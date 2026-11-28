@@ -1151,6 +1151,120 @@ impl<M: Clone> View<M> for Image {
 
 impl ViewMarker for Image {}
 
+// ── Segmented bar, sprite, tile ─────────────────────────────────────────────────────────────────────────────────
+
+/// A bar of separate ticks, lit up to a level: how much of something is used (context, signal, a job's steps).
+#[derive(Clone, Copy, Debug)]
+pub struct Segments {
+    permille: u16,
+    count: u8,
+}
+
+/// A segmented bar lit to `permille` thousandths, as many ticks as fit.
+#[must_use]
+pub const fn segments(permille: u16) -> Segments {
+    Segments { permille, count: 0 }
+}
+
+impl Segments {
+    /// Exactly `count` ticks (as many as fit by default).
+    #[must_use]
+    pub const fn count(mut self, count: u8) -> Self {
+        self.count = count;
+        self
+    }
+}
+
+impl<M: Clone> View<M> for Segments {
+    fn build<const N: usize, const K: usize>(
+        &self,
+        cx: &mut Cx<'_, M, N, K>,
+        parent: Option<NodeId>,
+    ) -> Result<NodeId, BuildError> {
+        cx.tree.segments(parent, self.permille, self.count)
+    }
+
+    fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        cx.tree.set_segments(node, self.permille, self.count);
+    }
+}
+
+impl ViewMarker for Segments {}
+
+/// Pixel art in the theme's colours (`#` is the text colour, `o` the main action's, `i s w d` the four tones, `b` the strong border, anything else is empty), drawn as large a whole number of times
+/// as its box allows.
+#[derive(Clone, Copy, Debug)]
+pub struct Sprite {
+    art: &'static [&'static str],
+    size: Option<(u32, u32)>,
+}
+
+/// Pixel art, one string per row.
+#[must_use]
+pub const fn sprite(art: &'static [&'static str]) -> Sprite {
+    Sprite { art, size: None }
+}
+
+impl Sprite {
+    /// A box of `width` x `height` pixels; the art is drawn as large as fits it, in the middle.
+    #[must_use]
+    pub const fn boxed(mut self, width: u32, height: u32) -> Self {
+        self.size = Some((width, height));
+        self
+    }
+
+    fn style(&self) -> Style {
+        match self.size {
+            Some((w, h)) => Style::new()
+                .width(Length::Fixed(w))
+                .height(Length::Fixed(h)),
+            None => Style::new(),
+        }
+    }
+}
+
+impl<M: Clone> View<M> for Sprite {
+    fn build<const N: usize, const K: usize>(
+        &self,
+        cx: &mut Cx<'_, M, N, K>,
+        parent: Option<NodeId>,
+    ) -> Result<NodeId, BuildError> {
+        let node = cx.tree.sprite(parent, self.art)?;
+        cx.tree.set_style(node, self.style());
+        Ok(node)
+    }
+
+    fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        cx.tree.set_sprite(node, self.art);
+        cx.tree.set_style(node, self.style());
+    }
+}
+
+impl ViewMarker for Sprite {}
+
+/// A square card for one thing among many (a session, a device, a room): its picture, its name and a line of state under
+/// it, centred, `width` wide. `active` raises it so the one that needs a look stands out.
+#[must_use]
+pub fn tile<'a, M: Clone + 'a>(
+    art: &'static [&'static str],
+    title: &'a str,
+    state: &'a str,
+    active: bool,
+    width: Length,
+) -> impl View<M> + 'a {
+    column((sprite(art), text(title), text(state).caption()))
+        .gap(4)
+        .padding(8)
+        .width(width)
+        .align(CrossAlign::Center)
+        .background(if active {
+            Surface::Raised
+        } else {
+            Surface::Surface
+        })
+        .round(Round::Medium)
+}
+
 // ── Select, combobox, tree item ─────────────────────────────────────────────────────────────────────────────────
 
 /// A drop-down: a button that shows the chosen option and, when pressed, a menu of all of them under it.

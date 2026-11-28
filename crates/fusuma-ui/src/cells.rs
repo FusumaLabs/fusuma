@@ -787,6 +787,53 @@ impl<const N: usize> Tree<N> {
                     }
                 }
             }
+            Kind::Segments { permille, count } => {
+                let n = if count == 0 {
+                    rect.w
+                } else {
+                    u32::from(count).min(rect.w)
+                };
+                let lit = (u64::from(n) * u64::from(permille)).div_ceil(1000) as u32;
+                let on = look.style(
+                    if disabled { c.border } else { c.primary },
+                    None,
+                    Attrs::NONE,
+                );
+                let off = look.style(c.border, None, Attrs::NONE);
+                for k in 0..n {
+                    let x = rect.x + (k * rect.w / n.max(1)) as i32;
+                    if k < lit {
+                        pen.put(x, row, g.bar_full, on);
+                    } else {
+                        pen.put(x, row, g.bar_empty, off);
+                    }
+                }
+            }
+            Kind::Sprite { art } => {
+                // Two rows of art to a cell: the top pixel is the character's colour, the bottom its background.
+                let at = |x: usize, y: usize| {
+                    art.get(y)
+                        .and_then(|r| r.as_bytes().get(x))
+                        .and_then(|b| crate::widgets::sprite_color(c, char::from(*b)))
+                };
+                for cy in 0..rect.h as usize {
+                    for cx in 0..rect.w as usize {
+                        let (top, bottom) = (at(cx, cy * 2), at(cx, cy * 2 + 1));
+                        let (ch, fg, bg) = match (top, bottom) {
+                            (None, None) => continue,
+                            (Some(t), None) => ('\u{2580}', t, None),
+                            (None, Some(b)) => ('\u{2584}', b, None),
+                            (Some(t), Some(b)) => ('\u{2580}', t, Some(b)),
+                        };
+                        pen.put(
+                            rect.x + cx as i32,
+                            rect.y + cy as i32,
+                            ch,
+                            look.style(fg, bg, Attrs::NONE),
+                        );
+                    }
+                }
+            }
             Kind::Spinner { phase } => {
                 // One cell: the four bars go round with the phase.
                 let ch = ['|', '/', '-', '\\'][usize::from(phase / 900) % 4];

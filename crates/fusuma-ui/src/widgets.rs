@@ -439,6 +439,33 @@ impl<const N: usize> Tree<N> {
         }
     }
 
+    /// Sets how far a segmented bar is lit, in thousandths (0 to 1000; more is 1000).
+    pub fn set_segments(&mut self, id: NodeId, permille: u16, count: u8) {
+        let Some(i) = self.slot(id) else { return };
+        let permille = permille.min(1000);
+        if let Kind::Segments {
+            permille: p,
+            count: c,
+        } = &mut self.nodes[i].kind
+            && (*p != permille || *c != count)
+        {
+            (*p, *c) = (permille, count);
+            self.request(i, Flags::PAINT);
+        }
+    }
+
+    /// Changes the art of a sprite; it is measured again when its size changes.
+    pub fn set_sprite(&mut self, id: NodeId, art: &'static [&'static str]) {
+        let Some(i) = self.slot(id) else { return };
+        if let Kind::Sprite { art: a } = &mut self.nodes[i].kind
+            && *a != art
+        {
+            let size = sprite_size(a) != sprite_size(art);
+            *a = art;
+            self.request(i, if size { Flags::LAYOUT } else { Flags::PAINT });
+        }
+    }
+
     /// Sets how full a progress bar is, in thousandths (0 to 1000; more is 1000).
     pub fn set_progress(&mut self, id: NodeId, permille: u16) {
         let Some(i) = self.slot(id) else { return };
@@ -504,6 +531,16 @@ impl<const N: usize> Tree<N> {
                 )
             }
             Kind::Progress { .. } => Size::new(0, theme.track_height),
+            Kind::Segments { .. } if theme.cells => Size::new(0, 1),
+            Kind::Segments { .. } => Size::new(0, theme.track_height.saturating_mul(2)),
+            Kind::Sprite { art } if theme.cells => {
+                let (w, h) = sprite_size(art);
+                Size::new(w, h.div_ceil(2))
+            }
+            Kind::Sprite { art } => {
+                let (w, h) = sprite_size(art);
+                Size::new(w * SPRITE_SCALE, h * SPRITE_SCALE)
+            }
             Kind::Spinner { .. } if theme.cells => Size::new(1, 1),
             Kind::Spinner { .. } => {
                 let side = theme.control_height;
@@ -952,6 +989,72 @@ impl<const N: usize> Tree<N> {
                 }
                 Ok(())
             }
+            Kind::Segments { permille, count } => {
+                if !sane(rect) {
+                    return Ok(());
+                }
+                let on = if n.disabled_eff { c.border } else { c.primary };
+                // Ticks one and a half track widths apart, a track wide, unless the count is given.
+                let tick = theme.track_height.max(2) / 2;
+                let count = if count == 0 {
+                    (rect.w / (tick * 2)).max(1)
+                } else {
+                    u32::from(count)
+                };
+                let pitch = rect.w / count;
+                let lit = (u64::from(count) * u64::from(permille)).div_ceil(1000) as u32;
+                let w = (pitch / 2).max(1).min(pitch);
+                for k in 0..count {
+                    let x = rect.x + (k * pitch + (pitch - w) / 2) as i32;
+                    let color = if k < lit { on } else { c.border_strong };
+                    r.fill_rect(Rect::new(x, rect.y, w, rect.h), 0, color)?;
+                }
+                Ok(())
+            }
+            Kind::Sprite { art } => {
+                if !sane(rect) {
+                    return Ok(());
+                }
+                let (sw, sh) = sprite_size(art);
+                if sw == 0 || sh == 0 {
+                    return Ok(());
+                }
+                let k = (rect.w / sw).min(rect.h / sh).max(1);
+                let (ox, oy) = (
+                    rect.x + (rect.w as i32 - (sw * k) as i32) / 2,
+                    rect.y + (rect.h as i32 - (sh * k) as i32) / 2,
+                );
+                let off = if n.disabled_eff { Some(c.border) } else { None };
+                Self::in_clip(r, rect, |r| {
+                    for (y, row) in art.iter().enumerate() {
+                        // One rectangle per run of the same colour.
+                        let mut x = 0;
+                        let cs = row.as_bytes();
+                        while x < cs.len() {
+                            let Some(color) = sprite_color(c, char::from(cs[x])) else {
+                                x += 1;
+                                continue;
+                            };
+                            let start = x;
+                            while x < cs.len() && sprite_color(c, char::from(cs[x])) == Some(color)
+                            {
+                                x += 1;
+                            }
+                            r.fill_rect(
+                                Rect::new(
+                                    ox + (start as u32 * k) as i32,
+                                    oy + (y as u32 * k) as i32,
+                                    (x - start) as u32 * k,
+                                    k,
+                                ),
+                                0,
+                                off.unwrap_or(color),
+                            )?;
+                        }
+                    }
+                    Ok(())
+                })
+            }
             Kind::Spinner { phase } => {
                 if !sane(rect) {
                     return Ok(());
@@ -1017,6 +1120,29 @@ impl<const N: usize> Tree<N> {
             r.stroke_rect(self.nodes[i].rect, radius, 2, theme.colors.text)?;
         }
         Ok(())
+    }
+}
+
+/// Pixels of a box per pixel of art when nothing says otherwise.
+pub(crate) const SPRITE_SCALE: u32 = 3;
+
+/// The width and height of pixel art in pixels (its longest row, its rows).
+pub(crate) fn sprite_size(art: &[&str]) -> (u32, u32) {
+    let w = art.iter().map(|r| r.len()).max().unwrap_or(0);
+    (w as u32, art.len() as u32)
+}
+
+/// The colour of one character of pixel art, `None` where it is empty.
+pub(crate) const fn sprite_color(c: &crate::Colors, ch: char) -> Option<fusuma_render::Color> {
+    match ch {
+        '#' => Some(c.text),
+        'o' => Some(c.primary),
+        'i' => Some(c.info),
+        's' => Some(c.success),
+        'w' => Some(c.warning),
+        'd' => Some(c.danger),
+        'b' => Some(c.border_strong),
+        _ => None,
     }
 }
 

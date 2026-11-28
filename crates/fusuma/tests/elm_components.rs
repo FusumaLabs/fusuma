@@ -1756,3 +1756,49 @@ fn a_dragged_view_and_a_drop_target_send_their_messages_through_the_apps_state()
     }
     assert_eq!(msgs(&mut tree, &host), [D::Pick(1), D::Cancel]);
 }
+
+/// A pixel is a colour, give or take what 16 bits keep.
+fn near(p: Option<fusuma_render::Color>, c: fusuma_render::Color) -> bool {
+    p.is_some_and(|p| p.r.abs_diff(c.r) < 9 && p.g.abs_diff(c.g) < 5 && p.b.abs_diff(c.b) < 9)
+}
+
+#[test]
+fn a_segmented_bar_lights_ticks_to_its_level_and_a_sprite_draws_in_the_theme_colours() {
+    let art: &'static [&'static str] = &["o#", "#o"];
+    let mut lit = std::vec::Vec::new();
+    for permille in [0u16, 250, 1000] {
+        let mut tree = Tree::<8>::new();
+        let mut host = Host::<Msg, 8>::new();
+        let top = tree.column(None, Style::new()).unwrap();
+        host.sync(
+            &mut tree,
+            Some(top),
+            &column((fusuma::segments(permille).count(8), fusuma::sprite(art)))
+                .width(Length::Fixed(200))
+                .align(CrossAlign::Stretch),
+        )
+        .unwrap();
+        let mut r = screen();
+        tree.update(&r, &THEME, BOUNDS);
+        tree.paint(&mut r, &THEME).unwrap();
+        let root = tree.first_child(top).unwrap();
+        let bar = tree.first_child(root).unwrap();
+        let at = tree.rect(bar).unwrap();
+        let primary = (0..at.w)
+            .filter(|&x| near(r.pixel(at.x + x as i32, at.y + 2), THEME.colors.primary))
+            .count();
+        lit.push(primary);
+        let sprite = tree.next_sibling(bar).unwrap();
+        let s = tree.rect(sprite).unwrap();
+        // Two art pixels of 3, in the middle of a box stretched to the column.
+        let (x0, y0) = (s.x + (s.w as i32 - 6) / 2, s.y + (s.h as i32 - 6) / 2);
+        assert!(near(r.pixel(x0, y0), THEME.colors.primary));
+        assert!(near(r.pixel(x0 + 4, y0), THEME.colors.text));
+        assert!(near(r.pixel(x0 + 4, y0 + 4), THEME.colors.primary));
+    }
+    // Nothing lit, two of eight, all eight.
+    assert!(
+        lit[0] == 0 && lit[0] < lit[1] && lit[1] * 3 < lit[2] * 2,
+        "{lit:?}"
+    );
+}

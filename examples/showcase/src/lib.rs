@@ -220,11 +220,17 @@ pub enum Page {
     Bars,
     /// Cards, badges, an avatar, a stepper and progress put together: what a screen made from the widgets looks like.
     Overview,
+    /// A grid of tiles with pixel art and page dots.
+    AgentGrid,
+    /// One session in detail: a segmented level, numbers and buttons.
+    AgentDetail,
+    /// The same session on a watch.
+    AgentWatch,
 }
 
 impl Page {
     /// Every page, in sidebar order.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 19] = [
         Self::Foundations,
         Self::Typography,
         Self::Icons,
@@ -241,6 +247,9 @@ impl Page {
         Self::Bars,
         Self::Components,
         Self::Overview,
+        Self::AgentGrid,
+        Self::AgentDetail,
+        Self::AgentWatch,
     ];
 
     /// The section of the sidebar the page is under: what a developer reaches for it to do.
@@ -253,7 +262,7 @@ impl Page {
             }
             Self::List | Self::Data | Self::Progress | Self::Reading => "Display",
             Self::Navigation | Self::Bars | Self::Components => "Structure",
-            Self::Overview => "Examples",
+            Self::Overview | Self::AgentGrid | Self::AgentDetail | Self::AgentWatch => "Examples",
         }
     }
 
@@ -262,7 +271,10 @@ impl Page {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Foundations => "Foundations",
-            Self::Overview => "Examples",
+            Self::Overview => "Account",
+            Self::AgentGrid => "Agent grid",
+            Self::AgentDetail => "Agent detail",
+            Self::AgentWatch => "Agent watch",
             Self::Buttons => "Buttons",
             Self::Selection => "Selection",
             Self::List => "List",
@@ -348,7 +360,7 @@ pub struct Showcase {
     scale: u32,
     bounds: Rect,
     page: Page,
-    sidebar: [Option<NodeId>; 16],
+    sidebar: [Option<NodeId>; 19],
     /// Compact layout only: the Previous button, the page name and the Next button.
     nav: [Option<NodeId>; 3],
     /// The class of screen the tree was built for.
@@ -364,7 +376,7 @@ pub struct Showcase {
     /// Watch only: a page is open (otherwise the tile grid shows).
     open: bool,
     /// Watch only: the tile of each page, and the back button.
-    tiles: [Option<NodeId>; 16],
+    tiles: [Option<NodeId>; 19],
     back: Option<NodeId>,
     body: Option<NodeId>,
     content: Option<NodeId>,
@@ -432,7 +444,7 @@ impl Showcase {
             palette: Palette::WASHI,
             bounds: Rect::new(0, 0, width, height),
             page: Page::Foundations,
-            sidebar: [None; 16],
+            sidebar: [None; 19],
             nav: [None; 3],
             class: Class::of(width),
             dialog: [None; 3],
@@ -440,7 +452,7 @@ impl Showcase {
             shape: fusuma::Shape::Rect,
             device: fusuma::Screen::new(0, 0),
             open: false,
-            tiles: [None; 16],
+            tiles: [None; 19],
             back: None,
             body: None,
             content: None,
@@ -494,9 +506,9 @@ impl Showcase {
         s.class = Class::of(cols.saturating_mul(CELL_PX));
         s.theme = s.make_theme();
         s.tree.clear();
-        s.sidebar = [None; 16];
+        s.sidebar = [None; 19];
         s.nav = [None; 3];
-        s.tiles = [None; 16];
+        s.tiles = [None; 19];
         s.back = None;
         s.content = None;
         let _ = s.build();
@@ -952,7 +964,7 @@ impl Showcase {
         let mut section = "";
         for (slot, page) in self.sidebar.iter_mut().zip(Page::ALL) {
             // A caption over the first page of each section (the Examples section is one page: its name says it).
-            if page.section() != section && page != Page::Overview {
+            if page.section() != section {
                 t.label(Some(side), page.section(), TextRole::Caption)?;
             }
             section = page.section();
@@ -1072,6 +1084,9 @@ impl Showcase {
         let _ = match self.page {
             Page::Foundations => host.sync_children(tree, c, &pages::foundations(look, state)),
             Page::Overview => host.sync_children(tree, c, &pages::overview(look, state)),
+            Page::AgentGrid => host.sync_children(tree, c, &pages::agent_grid(look, state)),
+            Page::AgentDetail => host.sync_children(tree, c, &pages::agent_detail(look, state)),
+            Page::AgentWatch => host.sync_children(tree, c, &pages::agent_watch(look, state)),
             Page::Buttons => host.sync_children(tree, c, &pages::buttons(look, state)),
             Page::Selection => host.sync_children(tree, c, &pages::selection(look, state)),
             Page::List => host.sync_children(tree, c, &pages::list(look, state)),
@@ -1355,9 +1370,9 @@ impl Showcase {
     fn rebuild(&mut self) {
         self.tree.clear();
         self.pages.forget();
-        self.sidebar = [None; 16];
+        self.sidebar = [None; 19];
         self.nav = [None; 3];
-        self.tiles = [None; 16];
+        self.tiles = [None; 19];
         self.back = None;
         self.content = None;
         let _ = self.build();
@@ -1920,9 +1935,9 @@ impl App for Showcase {
             self.bounds = bounds;
             self.tree.clear();
             self.pages.forget();
-            self.sidebar = [None; 16];
+            self.sidebar = [None; 19];
             self.nav = [None; 3];
-            self.tiles = [None; 16];
+            self.tiles = [None; 19];
             self.back = None;
             self.content = None;
             let _ = self.build();

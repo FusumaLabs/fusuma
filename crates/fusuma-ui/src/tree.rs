@@ -313,6 +313,18 @@ pub(crate) enum Kind {
     Progress {
         permille: u16,
     },
+    /// A bar of separate ticks lit to `permille`: a level that reads as a count (context used, signal, steps of a job).
+    /// `count` ticks, or 0 for as many as fit at the theme's tick width.
+    Segments {
+        permille: u16,
+        count: u8,
+    },
+    /// Pixel art that takes the theme's colours: `art` is one ASCII string per row, and each character is a pixel, `#` text colour,
+    /// `o` the main action's colour, `i` `s` `w` `d` the four tones, `b` the strong border, any other character empty. It is drawn
+    /// as large a whole number of times as fits its box.
+    Sprite {
+        art: &'static [&'static str],
+    },
     /// A chart of up to [`CHART_MAX`] samples, each 0 to 255 of the chart's height: a line, bars, or an area under a line.
     Chart {
         data: [u8; CHART_MAX],
@@ -1424,6 +1436,40 @@ impl<const N: usize> Tree<N> {
             },
             Style::DEFAULT,
         )
+    }
+
+    /// Adds a segmented bar lit to `permille` thousandths: `count` ticks, or 0 for as many as fit. It takes the width its
+    /// parent gives it, like [`progress_bar`](Self::progress_bar).
+    ///
+    /// # Errors
+    /// [`BuildError`] when the node cannot be added there.
+    pub fn segments(
+        &mut self,
+        parent: Option<NodeId>,
+        permille: u16,
+        count: u8,
+    ) -> Result<NodeId, BuildError> {
+        self.add(
+            parent,
+            Kind::Segments {
+                permille: permille.min(1000),
+                count,
+            },
+            Style::DEFAULT.width(Length::Fill(1)),
+        )
+    }
+
+    /// Adds pixel art: `art` rows of equal length, each character a pixel. Its box is 3 pixels per
+    /// art pixel unless the style gives one.
+    ///
+    /// # Errors
+    /// [`BuildError`] when the node cannot be added there.
+    pub fn sprite(
+        &mut self,
+        parent: Option<NodeId>,
+        art: &'static [&'static str],
+    ) -> Result<NodeId, BuildError> {
+        self.add(parent, Kind::Sprite { art }, Style::DEFAULT)
     }
 
     /// Adds a spinner: a quarter ring that turns while it is shown. Its size is square and from the theme (give it a fixed width

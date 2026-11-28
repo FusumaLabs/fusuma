@@ -289,6 +289,16 @@ impl<const N: usize> Tree<N> {
                 None,
                 Some(i32::from(*permille)),
             ),
+            Kind::Segments { permille, .. } => (
+                Role::Progress,
+                "",
+                "",
+                None,
+                None,
+                None,
+                Some(i32::from(*permille)),
+            ),
+            Kind::Sprite { .. } => (Role::Image, "", "", None, None, None, None),
             Kind::Gauge { permille, text } => (
                 Role::Progress,
                 text.as_str(),

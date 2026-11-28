@@ -328,6 +328,8 @@ impl<const N: usize> Tree<N> {
             | Kind::ListItem { .. }
             | Kind::Tab { .. }
             | Kind::Progress { .. }
+            | Kind::Segments { .. }
+            | Kind::Sprite { .. }
             | Kind::Gauge { .. }
             | Kind::Spinner { .. }
             | Kind::Switch { .. }

@@ -303,6 +303,8 @@ impl<const N: usize> Tree<N> {
             | Kind::Radio { .. }
             | Kind::ListItem { .. }
             | Kind::Progress { .. }
+            | Kind::Segments { .. }
+            | Kind::Sprite { .. }
             | Kind::Gauge { .. }
             | Kind::Spinner { .. }
             | Kind::Switch { .. }

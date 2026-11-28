@@ -14,8 +14,8 @@ use fusuma::{
     navigation_bar, search_bar, split_button, toggle_group, toolbar, top_bar,
 };
 use fusuma::{
-    bar_chart, calendar, carousel, kbd, line_chart, rating, select, show, spinner, split_view,
-    table, time_picker, timeline, tree_item,
+    bar_chart, calendar, carousel, kbd, line_chart, rating, segments, select, show, spinner,
+    split_view, sprite, table, tile, time_picker, timeline, tree_item,
 };
 
 /// The names the app gives the widgets the tests and the rest of the app look for.
@@ -509,7 +509,7 @@ pub fn overview<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         row(body).gap(look.md).align(CrossAlign::Stretch)
     };
     (
-        (!look.lite).then(|| text("Examples").title()),
+        (!look.lite).then(|| text("Account").title()),
         (!look.lite)
             .then(|| text("An account screen made from the widgets on the other pages.").caption()),
         cards,
@@ -517,11 +517,185 @@ pub fn overview<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     )
 }
 
+/// A pixel mascot: the body in the main action's colour, eyes cut out.
+pub const CRAB: &[&str] = &[
+    "..o.....o..",
+    "...o...o...",
+    "..ooooooo..",
+    ".oo.ooo.oo.",
+    "ooooooooooo",
+    "o.ooooooo.o",
+    "o.o.....o.o",
+    "...oo.oo...",
+];
+
+/// A grey robot under a hat in a tone (`i`, `s`, `w`, `d`): the same shape four times over.
+pub const BOT_INFO: &[&str] = &[
+    "..iiiii..",
+    ".ibbbbbi.",
+    "bb#bbb#bb",
+    "bbbbbbbbb",
+    "b.b.b.b.b",
+];
+pub const BOT_OK: &[&str] = &[
+    "..sssss..",
+    ".sbbbbbs.",
+    "bb#bbb#bb",
+    "bbbbbbbbb",
+    "b.b.b.b.b",
+];
+pub const BOT_WARN: &[&str] = &[
+    "..wwwww..",
+    ".wbbbbbw.",
+    "bb#bbb#bb",
+    "bbbbbbbbb",
+    "b.b.b.b.b",
+];
+pub const BOT_BAD: &[&str] = &[
+    "..ddddd..",
+    ".dbbbbbd.",
+    "bb#bbb#bb",
+    "bbbbbbbbb",
+    "b.b.b.b.b",
+];
+
 /// A number as text, held on the stack until the view that shows it is made.
 fn seats_text(n: u32) -> fusuma::SmallText {
     let mut t = fusuma::SmallText::EMPTY;
     let _ = core::fmt::Write::write_fmt(&mut t, format_args!("{n}"));
     t
+}
+
+/// What the three agent screens show: a name, the state under it, its art and whether it needs a look.
+const SESSIONS: [(&str, &str, &[&str], bool); 8] = [
+    ("Agents Deck 2", "hungry · feed me", CRAB, true),
+    ("CMM OS", "hungry · feed me", CRAB, true),
+    ("CMM server", "bash · 18% ctx", CRAB, false),
+    ("Agents Deck", "done · 42d ago", BOT_OK, false),
+    ("TV Hacker", "done · 42d ago", BOT_INFO, false),
+    ("Warden Tray", "done · 42d ago", BOT_WARN, false),
+    ("Heritage", "done · 42d ago", BOT_INFO, false),
+    ("Wall Panel", "done · 4mo ago", BOT_BAD, false),
+];
+
+/// Example: a grid of sessions, each a tile with its picture, name and state, and the page dots under it.
+pub fn agent_grid<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
+    let shown = if look.lite {
+        2
+    } else if look.compact {
+        4
+    } else {
+        SESSIONS.len()
+    };
+    (
+        (!look.lite).then(|| text("Agent grid").title()),
+        (!look.lite).then(|| {
+            text("Pixel art, tiles and page dots: a dashboard of things that run.").caption()
+        }),
+        wrap((each(
+            &SESSIONS[..shown],
+            |t| t.0.len() as u32 * 31 + t.1.len() as u32,
+            move |&(name, state, art, hot)| {
+                tile(
+                    art,
+                    name,
+                    state,
+                    hot,
+                    Length::Fixed(if look.lite { 96 } else { 132 }),
+                )
+            },
+        ),))
+        .width(Length::Fill(1))
+        .gap(look.sm),
+        row((fusuma::page_dots(4, usize::from(s.tab) % 4),)).padding(look.xs),
+    )
+}
+
+/// Example: one session: its state, how much of the context it has used, its numbers and the two things to do.
+pub fn agent_detail<'a>(look: Look, _: State<'a>) -> impl Children<PageMsg> + 'a {
+    let stats = wrap((
+        key_value("tokens out", "1.4m"),
+        key_value("cache read", "465m"),
+        key_value("cost", "$379.99"),
+        key_value("turns", "189"),
+    ))
+    .width(Length::Fill(1))
+    .gap(look.md);
+    (
+        (!look.lite).then(|| text("Agent detail").title()),
+        card((
+            row((
+                sprite(CRAB),
+                column((text("Agents Deck 2").title(), text("personal · hungry · 2m").caption())),
+                fusuma::spacer(),
+                tag(Tone::Warning, "hungry"),
+            ))
+            .gap(look.md)
+            .align(CrossAlign::Center),
+            text("session").caption(),
+            text("session transfer from work account"),
+            row((
+                text("context"),
+                text_fmt(format_args!("{}%", 340 / 10)),
+            ))
+            .gap(look.sm),
+            segments(340),
+            stats,
+            text("last prompt").caption(),
+            text("fast fix, when we are in the details of the agents, shake is turning on the sick and not release!"),
+            wrap((
+                button("continue on work").primary(),
+                button("stop"),
+            ))
+            .width(Length::Fill(1))
+            .gap(look.sm),
+        ))
+        .padding(look.md)
+        .gap(look.sm)
+        .align(CrossAlign::Stretch)
+        .width(Length::Fill(1)),
+    )
+}
+
+/// Example: the same session on a watch: a small face with the name, its state, the level and two round buttons.
+pub fn agent_watch<'a>(look: Look, _: State<'a>) -> impl Children<PageMsg> + 'a {
+    (
+        (!look.lite).then(|| text("Agent watch").title()),
+        card((
+            row((
+                sprite(CRAB).boxed(30, 24),
+                text("CMM server"),
+                tag(Tone::Success, "running 3m"),
+            ))
+            .gap(look.sm)
+            .align(CrossAlign::Center),
+            text("doing now").caption(),
+            text("bash · null; do sleep 15"),
+            row((
+                text("context"),
+                segments(340),
+                text_fmt(format_args!("{}%", 340 / 10)),
+            ))
+            .gap(look.sm)
+            .align(CrossAlign::Center),
+            wrap((
+                key_value("tokens", "6.2m"),
+                key_value("cost", "$1085"),
+                key_value("turns", "1267"),
+            ))
+            .width(Length::Fill(1))
+            .gap(look.sm),
+            row((
+                button("").icon(Icon::SquareTerminal),
+                button("").icon(Icon::Pause),
+            ))
+            .gap(look.md),
+        ))
+        .padding(look.sm)
+        .gap(look.xs)
+        .align(CrossAlign::Stretch)
+        .width(Length::Fixed(if look.lite { 200 } else { 280 })),
+    )
 }
 
 /// `children` side by side, wrapping onto the next line where the screen is too narrow (a tiny panel stacks them).
@@ -547,6 +721,27 @@ pub fn components<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     );
     (
         (!look.lite).then(|| text("Components").title()),
+        (!look.lite).then(|| {
+            row((
+                sprite(CRAB),
+                tile(
+                    BOT_INFO,
+                    "Wall Panel",
+                    "done · 4mo ago",
+                    false,
+                    Length::Fixed(140),
+                ),
+                tile(
+                    CRAB,
+                    "Agents Deck",
+                    "hungry · feed me",
+                    true,
+                    Length::Fixed(140),
+                ),
+            ))
+            .gap(look.md)
+            .align(CrossAlign::Center)
+        }),
         column((
             alert(Tone::Warning, "Low battery", "12 percent left"),
             banner(Tone::Success, "Saved"),
@@ -856,6 +1051,9 @@ pub fn progress_page<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + '
         ),
         (!look.lite).then(|| section("Tall, the same value")),
         (!look.lite).then(|| progress(s.permille).tall(80)),
+        (!look.lite).then(|| section("Segmented")),
+        segments(s.permille),
+        (!look.lite).then(|| segments(s.permille).count(10)),
         side_by_side(
             look,
             (
