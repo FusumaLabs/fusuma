@@ -64,10 +64,10 @@ just showcase-esp-restore      # boot the board's factory app again
 | [`fusuma-ui`](crates/fusuma-ui) | the toolkit: widget tree, layout, theme and palettes, events, focus, scrolling, dialogs, text input, paint | yes, no allocator |
 | [`fusuma-anim`](crates/fusuma-anim) | easing, tweens, keyframes, springs, fling decay, clips, in fixed point | yes |
 | [`fusuma-render`](crates/fusuma-render) | the `Renderer` trait, geometry, colours, paths, the conformance suite every backend passes | yes |
-| [`fusuma-render-integer`](crates/fusuma-render-integer) | the integer renderer for microcontrollers: RGB565, smooth text from glyph atlases, smooth shapes | yes |
+| [`fusuma-render-integer`](crates/fusuma-render-integer) | the integer renderer for microcontrollers: RGB565, smooth text from glyph atlases, smooth shapes, Lucide icons from their shapes | yes |
 | [`fusuma-render-vello-cpu`](crates/fusuma-render-vello-cpu), [`fusuma-render-vello`](crates/fusuma-render-vello) | Vello on the CPU and on the GPU (`wgpu`), sharing [`-vello-common`](crates/fusuma-render-vello-common) | CPU with `libm` |
 | [`fusuma-text`](crates/fusuma-text) | Parley layout over the linked fonts | with alloc |
-| [`fusuma-icons`](crates/fusuma-icons) | every [Lucide](https://lucide.dev/icons/) icon (2431) as a typed `Icon` enum, with the font and, for the integer renderer, atlases of the icons used | yes |
+| [`fusuma-icons`](crates/fusuma-icons) | every [Lucide](https://lucide.dev/icons/) icon (2431) as a typed `Icon` enum, with the font in three formats, each as SVG, and as Bézier shapes | yes |
 | [`fusuma-atlas`](crates/fusuma-atlas) | the glyph atlas types the fonts and icons crates generate | yes |
 | [`fusuma-fonts`](crates/fusuma-fonts) | the font catalog: ten OFL families, five presets, one feature each; glyph atlases | yes |
 | [`fusuma-platform`](crates/fusuma-platform) | the renderer choice, `fusuma.toml` and board files (catalog: [docs/BOARDS.md](docs/BOARDS.md)) | yes |

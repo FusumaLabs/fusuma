@@ -23,6 +23,8 @@ const FINE: (i64, i64) = (12, 16);
 const COARSE: (i64, i64) = (6, 8);
 /// The sharpest turn that is mitred, as 1000 x its cosine: Vello's miter limit of 4 means `1 + cos >= 1/8`.
 const MITER_COS: i64 = -875;
+/// A turn of a round-joined stroke gentler than this cosine (in 1/1000, about 20 degrees) is left without a join.
+const ROUND_GENTLE: i64 = 940;
 /// A turn gentler than this cosine (in 1/1000) needs only a bevel: its miter tip is a hair from the edge.
 const GENTLE: i64 = 900;
 
@@ -80,18 +82,20 @@ enum Ev {
     Close,
 }
 
-/// Walks `path` as straight steps (curves cut into pieces), moved by `(tx, ty)` pixels and `shift` (1/16 px).
+/// Walks `path` as straight steps (curves cut into pieces), moved by `(tx, ty)` and `shift` (1/16 px). A point is
+/// `unit` sixteenths of a pixel to the unit: `SUB` for pixels, 1 for a path already in sixteenths (an icon's).
 fn walk(
-    path: &[PathCmd],
+    path: impl Iterator<Item = PathCmd>,
     (tx, ty): (i64, i64),
     shift: i64,
     (quad_steps, cubic_steps): (i64, i64),
+    unit: i64,
     f: &mut impl FnMut(Ev) -> Result<(), TooComplex>,
 ) -> Result<(), TooComplex> {
     let pt = |p: Point| {
         (
-            (i64::from(p.x) + tx) * SUB + shift,
-            (i64::from(p.y) + ty) * SUB + shift,
+            (i64::from(p.x) + tx) * unit + shift,
+            (i64::from(p.y) + ty) * unit + shift,
         )
     };
     let mut cur = pt(Point::new(0, 0));
@@ -102,7 +106,7 @@ fn walk(
             f(Ev::Move(cur))?;
             open = true;
         }
-        match *cmd {
+        match cmd {
             PathCmd::MoveTo(p) => {
                 cur = pt(p);
                 start = cur;
@@ -204,13 +208,30 @@ impl Outline {
 
     /// The outline of filling `path` moved by `(tx, ty)` pixels: every sub-path closed.
     pub(crate) fn fill(path: &[PathCmd], t: (i64, i64)) -> Result<Self, TooComplex> {
-        Self::fill_with(path, t, FINE).or_else(|_| Self::fill_with(path, t, COARSE))
+        let p = || path.iter().copied();
+        Self::fill_with(p(), t, FINE, SUB).or_else(|_| Self::fill_with(p(), t, COARSE, SUB))
     }
 
-    fn fill_with(path: &[PathCmd], t: (i64, i64), steps: (i64, i64)) -> Result<Self, TooComplex> {
+    /// The outline of filling a path of an icon: its points are in 1/16 px, moved by `t` (1/16 px), curves cut into
+    /// `steps` pieces, or fewer when that is too many edges.
+    #[cfg(feature = "icons")]
+    pub(crate) fn fill_icon(
+        path: impl Iterator<Item = PathCmd> + Clone,
+        t: (i64, i64),
+        steps: (i64, i64),
+    ) -> Result<Self, TooComplex> {
+        Self::fill_with(path.clone(), t, steps, 1).or_else(|_| Self::fill_with(path, t, COARSE, 1))
+    }
+
+    fn fill_with(
+        path: impl Iterator<Item = PathCmd>,
+        t: (i64, i64),
+        steps: (i64, i64),
+        unit: i64,
+    ) -> Result<Self, TooComplex> {
         let mut o = Self::new();
         let (mut start, mut cur, mut open) = ((0, 0), (0, 0), false);
-        walk(path, t, 0, steps, &mut |ev| {
+        walk(path, t, 0, steps, unit, &mut |ev| {
             match ev {
                 Ev::Move(p) => {
                     if open {
@@ -239,30 +260,60 @@ impl Outline {
     /// The outline of stroking `path` `width` px wide, moved by `(tx, ty)` pixels, through pixel centres (as Vello
     /// does): miter joins, round caps.
     pub(crate) fn stroke(path: &[PathCmd], width: u32, t: (i64, i64)) -> Result<Self, TooComplex> {
-        Self::stroke_with(path, width, t, (10, 14))
-            .or_else(|_| Self::stroke_with(path, width, t, COARSE))
+        let p = || path.iter().copied();
+        let hw = i64::from(width) * SUB / 2;
+        let at = Place {
+            t,
+            shift: SUB / 2,
+            unit: SUB,
+        };
+        Self::stroke_with(p(), hw, at, (10, 14), false)
+            .or_else(|_| Self::stroke_with(p(), hw, at, COARSE, false))
     }
 
-    fn stroke_with(
-        path: &[PathCmd],
-        width: u32,
+    /// The outline of stroking a path of an icon `width` sixteenths of a pixel wide: its points are in 1/16 px, moved by
+    /// `t` (1/16 px) exactly (no half pixel), the joins round. Curves are cut into `steps` pieces, or fewer when that
+    /// is too many edges.
+    #[cfg(feature = "icons")]
+    pub(crate) fn stroke_icon(
+        path: impl Iterator<Item = PathCmd> + Clone,
+        width: i64,
         t: (i64, i64),
         steps: (i64, i64),
     ) -> Result<Self, TooComplex> {
+        let at = Place {
+            t,
+            shift: 0,
+            unit: 1,
+        };
+        Self::stroke_with(path.clone(), width / 2, at, steps, true)
+            .or_else(|_| Self::stroke_with(path, width / 2, at, COARSE, true))
+    }
+
+    fn stroke_with(
+        path: impl Iterator<Item = PathCmd>,
+        hw: i64,
+        at: Place,
+        steps: (i64, i64),
+        round: bool,
+    ) -> Result<Self, TooComplex> {
         let mut s = Stroker {
             o: Self::new(),
-            hw: i64::from(width) * SUB / 2,
+            round,
+            dot: false,
+            hw,
             start: (0, 0),
             prev: (0, 0),
             first: None,
             last: None,
             closed: false,
         };
-        walk(path, t, SUB / 2, steps, &mut |ev| match ev {
+        walk(path, at.t, at.shift, steps, at.unit, &mut |ev| match ev {
             Ev::Move(p) => {
                 s.finish()?;
                 (s.start, s.prev) = (p, p);
                 (s.first, s.last, s.closed) = (None, None, false);
+                s.dot = false;
                 Ok(())
             }
             Ev::Line(p) => s.line(p),
@@ -273,8 +324,20 @@ impl Outline {
     }
 }
 
+/// Where a path lands: moved by `t`, shifted by `shift` (1/16 px), at `unit` sixteenths of a pixel to its unit.
+#[derive(Clone, Copy)]
+struct Place {
+    t: (i64, i64),
+    shift: i64,
+    unit: i64,
+}
+
 struct Stroker {
     o: Outline,
+    /// Round joins (an icon's), else mitred ones up to Vello's limit.
+    round: bool,
+    /// The sub-path so far went nowhere (a dot: `M12 20h.01`), which a round cap still draws.
+    dot: bool,
     /// Half the width, in 1/16 px.
     hw: i64,
     start: P,
@@ -308,6 +371,7 @@ impl Stroker {
 
     fn line(&mut self, p: P) -> Result<(), TooComplex> {
         if p == self.prev || self.closed {
+            self.dot |= self.first.is_none() && !self.closed;
             return Ok(());
         }
         let (a, b) = (self.prev, p);
@@ -338,6 +402,15 @@ impl Stroker {
             }
             return Ok(());
         }
+        if self.round {
+            // A turn too slight to show is a flattened curve's: no join. A sharper one gets a disc.
+            let cos = (dot * 1000 / hw2.max(1)) as i64;
+            return if cos >= ROUND_GENTLE {
+                Ok(())
+            } else {
+                self.disc(p)
+            };
+        }
         let s: i64 = if cross > 0 { -1 } else { 1 };
         let at = |n: P| (p.0 + s * n.0, p.1 + s * n.1);
         let (a, b) = (at(n0), at(n1));
@@ -358,6 +431,18 @@ impl Stroker {
             }
         }
         self.o.polygon(&[p, a, b])
+    }
+
+    /// A disc of radius `hw` at `p`: a round join.
+    fn disc(&mut self, p: P) -> Result<(), TooComplex> {
+        let mut pts = [(0i64, 0i64); 12];
+        for (i, &(sin, cos)) in HALF.iter().enumerate() {
+            pts[i] = (p.0 + self.hw * cos / 1024, p.1 + self.hw * sin / 1024);
+        }
+        for (i, &(sin, cos)) in HALF[1..6].iter().rev().enumerate() {
+            pts[7 + i] = (p.0 - self.hw * cos / 1024, p.1 + self.hw * sin / 1024);
+        }
+        self.o.polygon(&pts)
     }
 
     /// A half circle at `p` bulging along the direction that `n` (a left normal) turns into: `(n.y, -n.x)`.
@@ -389,6 +474,10 @@ impl Stroker {
         if self.closed {
             return Ok(());
         }
+        if self.dot && self.round && self.first.is_none() {
+            self.disc(self.start)?;
+        }
+        self.dot = false;
         if let (Some(f), Some(l)) = (self.first, self.last) {
             // The start's cap bulges backwards: the direction of the first segment, reversed.
             self.cap(self.start, (-f.0, -f.1))?;

@@ -51,6 +51,8 @@ pub mod wid {
     pub const CARD_LABEL: Id = Id::new(33);
     pub const READING: Id = Id::new(34);
     pub const READING_TEXT: Id = Id::new(35);
+    /// The search field of the Icons page.
+    pub const ICON_FIELD: Id = Id::new(36);
     /// The first of the twelve rows of the list.
     pub const ITEM0: Id = Id::new(40);
 }
@@ -102,6 +104,12 @@ pub enum PageMsg {
     Segment(u8),
     /// A page of the pagination.
     PageTo(u32),
+    /// The search field of the Icons page changed (the app reads the text from the field).
+    IconQuery,
+    /// A page of the Icons page.
+    IconPage(u32),
+    /// An icon of the Icons page, by its index.
+    IconPick(u16),
     /// A chip.
     Chip(u8),
     /// A step is chosen (the Components page moves on to it).
@@ -175,6 +183,10 @@ pub struct Extra {
     pub toggles: [bool; 3],
     pub filters: [bool; 4],
     pub people: usize,
+    /// The page of icons on show, from 1.
+    pub icon_page: u32,
+    /// The icon chosen on the Icons page, by index.
+    pub icon_pick: u16,
 }
 
 impl Extra {
@@ -196,6 +208,8 @@ impl Extra {
         toggles: [false, true, false],
         filters: [true, false, false, true],
         people: 5,
+        icon_page: 1,
+        icon_pick: Icon::House as u16,
     };
 }
 
@@ -268,6 +282,8 @@ pub struct State<'a> {
     pub permille: u16,
     pub running: bool,
     pub typed: &'a str,
+    /// What the Icons page's search field holds.
+    pub icon_query: &'a str,
     pub tab: u8,
     pub menu_open: bool,
     pub swipes: u32,
@@ -865,6 +881,114 @@ pub fn text_page<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                 .caption()
         }),
     )
+}
+
+/// Most icons the Icons page shows at once.
+pub const ICONS_PER_PAGE: usize = 24;
+
+/// Whether `name` has `query` in it, whatever the case.
+pub fn has(name: &str, query: &str) -> bool {
+    query.is_empty()
+        || name
+            .as_bytes()
+            .windows(query.len())
+            .any(|w| w.eq_ignore_ascii_case(query.as_bytes()))
+}
+
+/// The Icons page: all of Lucide, found by name and turned through pages.
+pub fn icons_page<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
+    let query = s.icon_query.trim();
+    let per = if look.lite {
+        6
+    } else if look.compact {
+        12
+    } else {
+        ICONS_PER_PAGE
+    };
+    let found = || Icon::ALL.iter().filter(|i| has(i.name(), query));
+    let total = found().count();
+    let pages = u32::try_from(total.div_ceil(per).max(1)).unwrap_or(1);
+    let page = s.x.icon_page.clamp(1, pages);
+    let mut grid = [Icon::House; ICONS_PER_PAGE];
+    let mut n = 0;
+    for (slot, icon) in grid
+        .iter_mut()
+        .zip(found().skip((page as usize - 1) * per).take(per))
+    {
+        *slot = *icon;
+        n += 1;
+    }
+    let pick = Icon::ALL[usize::from(s.x.icon_pick).min(Icon::ALL.len() - 1)];
+    (
+        (!look.lite).then(|| text("Icons").title()),
+        row((
+            icon(Icon::Search),
+            named(
+                wid::ICON_FIELD,
+                text_field(s.icon_query)
+                    .placeholder("Search")
+                    .on_input(|_| PageMsg::IconQuery)
+                    .on_submit(PageMsg::IconQuery),
+            ),
+        ))
+        .gap(look.sm)
+        .align(CrossAlign::Center),
+        text_fmt(format_args!("{total} of {} icons", Icon::ALL.len())).caption(),
+        row((icon(pick), text_fmt(format_args!("{pick}"))))
+            .gap(look.md)
+            .align(CrossAlign::Center),
+        IconGrid {
+            icons: grid,
+            n,
+            gap: look.sm,
+            pick: s.x.icon_pick,
+        },
+        (!look.lite).then(|| pagination(page, pages, PageMsg::IconPage)),
+    )
+}
+
+/// The icons of a page of the Icons page, as buttons that wrap.
+#[derive(Clone, Copy, Debug)]
+struct IconGrid {
+    icons: [Icon; ICONS_PER_PAGE],
+    n: usize,
+    gap: u32,
+    pick: u16,
+}
+
+impl IconGrid {
+    fn view(&self) -> impl fusuma::View<PageMsg> + '_ {
+        let pick = self.pick;
+        wrap((each(
+            &self.icons[..self.n],
+            |i| *i as u32,
+            move |i| {
+                let b = button("").icon(*i).on_press(PageMsg::IconPick(*i as u16));
+                if *i as u16 == pick { b.primary() } else { b }
+            },
+        ),))
+        .gap(self.gap)
+    }
+}
+
+impl fusuma::ViewMarker for IconGrid {}
+
+impl fusuma::View<PageMsg> for IconGrid {
+    fn build<const N: usize, const K: usize>(
+        &self,
+        cx: &mut fusuma::Cx<'_, PageMsg, N, K>,
+        parent: Option<fusuma::NodeId>,
+    ) -> Result<fusuma::NodeId, fusuma::BuildError> {
+        self.view().build(cx, parent)
+    }
+
+    fn rebuild<const N: usize, const K: usize>(
+        &self,
+        cx: &mut fusuma::Cx<'_, PageMsg, N, K>,
+        node: fusuma::NodeId,
+    ) {
+        self.view().rebuild(cx, node);
+    }
 }
 
 /// The Typography page.

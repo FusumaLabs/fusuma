@@ -12,19 +12,20 @@ authors.workspace = true
 repository.workspace = true
 keywords = ["icons", "lucide", "gui", "embedded", "no-std"]
 categories = ["gui", "embedded", "no-std"]
-include = ["src/**", "fonts/**", "build.rs", "README.md", "LICENSE*"]
+include = ["src/**", "fonts/**", "data/**", "build.rs", "README.md", "LICENSE*"]
 
 [features]
 default = []
-# Glyph atlases of the icons an app uses (the toolkit's own and `[icons] used` in the file `FUSUMA_SETTINGS` names), at the
-# line heights `[fonts] sizes` gives, for a renderer without a vector rasteriser (the integer one).
-atlas = ["dep:ab_glyph", "dep:fusuma-atlas", "dep:serde", "dep:toml"]
-
-[dependencies]
-fusuma-atlas = { workspace = true, optional = true }
+# `Icon::svg()` and `Icon::svg_body()`: each icon as an SVG document (about 450 KB of text).
+svg = []
+# `Icon::shapes()` for every icon: the paths a vector renderer draws (the integer renderer on a microcontroller, with
+# no font). A few hundred KB of data; on a small chip use `paths-used`.
+paths = []
+# `Icon::shapes()` for the icons the toolkit draws and the ones named under `[icons] used` in the file `FUSUMA_SETTINGS`
+# names, and no others: a few KB. The build stops on a name Lucide does not have.
+paths-used = ["dep:serde", "dep:toml"]
 
 [build-dependencies]
-ab_glyph = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 

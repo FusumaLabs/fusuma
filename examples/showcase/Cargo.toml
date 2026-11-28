@@ -13,7 +13,7 @@ publish = false
 default = ["fonts"]
 # Smooth text (Inter, Inter Bold, JetBrains Mono) and icons (Lucide). Without them text is the built-in
 # bitmap font and the icons row is left out.
-fonts = ["fusuma/fonts-fusuma", "fusuma/icons"]
+fonts = ["fusuma/fonts-fusuma", "fusuma/icons-all"]
 
 [dependencies]
 fusuma.workspace = true

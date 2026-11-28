@@ -1049,8 +1049,6 @@ dependencies = [
 name = "fusuma-icons"
 version = "0.2.0"
 dependencies = [
- "ab_glyph",
- "fusuma-atlas",
  "serde",
  "toml 1.2.2+spec-1.1.0",
 ]

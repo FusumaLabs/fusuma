@@ -14,7 +14,7 @@ of this crate.
 - Paths (lines, quadratic and cubic curves) are flattened and filled by a four-samples-a-row scanline fill in integers,
   with no allocation. A path may have up to 160 edges (about 20 stroked segments); a bigger one is an `Error::TooComplex`
   and draws nothing. Coordinates anywhere in `i32` are fuzzed (with overflow checks on).
-- Text: with the `fonts` feature, the families `fusuma-fonts` links (and its icons) from glyph atlases made at build
+- Text: with the `fonts` feature, the families `fusuma-fonts` links from glyph atlases made at build
   time, blended in; otherwise, and for the bitmap font, the built-in mono fonts (6x10, 9x15, 10x20, ASCII).
 - Fills and text blend with their alpha on a target that can (`Blend`; the `Frame` of this crate does), and
   `Capabilities` then report alpha and anti-aliasing. A target that cannot blend gets the pixels at least half

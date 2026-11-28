@@ -203,6 +203,8 @@ pub enum Page {
     Text,
     /// The bundled fonts.
     Typography,
+    /// Every Lucide icon, found by name.
+    Icons,
     /// Tabs, a menu, a toast and gestures.
     Navigation,
     /// Wrapped text in a scrolling view.
@@ -222,9 +224,10 @@ pub enum Page {
 
 impl Page {
     /// Every page, in sidebar order.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Foundations,
         Self::Typography,
+        Self::Icons,
         Self::Buttons,
         Self::Selection,
         Self::Controls,
@@ -244,7 +247,7 @@ impl Page {
     #[must_use]
     pub const fn section(self) -> &'static str {
         match self {
-            Self::Foundations | Self::Typography => "Foundations",
+            Self::Foundations | Self::Typography | Self::Icons => "Foundations",
             Self::Buttons | Self::Selection | Self::Controls | Self::Text | Self::Pickers => {
                 "Input"
             }
@@ -267,6 +270,7 @@ impl Page {
             Self::Controls => "Controls",
             Self::Text => "Text",
             Self::Typography => "Typography",
+            Self::Icons => "Icons",
             Self::Navigation => "Navigation",
             Self::Reading => "Reading",
             Self::Components => "Components",
@@ -344,7 +348,7 @@ pub struct Showcase {
     scale: u32,
     bounds: Rect,
     page: Page,
-    sidebar: [Option<NodeId>; 15],
+    sidebar: [Option<NodeId>; 16],
     /// Compact layout only: the Previous button, the page name and the Next button.
     nav: [Option<NodeId>; 3],
     /// The class of screen the tree was built for.
@@ -360,7 +364,7 @@ pub struct Showcase {
     /// Watch only: a page is open (otherwise the tile grid shows).
     open: bool,
     /// Watch only: the tile of each page, and the back button.
-    tiles: [Option<NodeId>; 15],
+    tiles: [Option<NodeId>; 16],
     back: Option<NodeId>,
     body: Option<NodeId>,
     content: Option<NodeId>,
@@ -383,6 +387,8 @@ pub struct Showcase {
     volume: u16,
     /// What the text field holds, kept when the page is left.
     typed: fusuma::InputText,
+    /// What the search field of the Icons page holds.
+    icon_query: fusuma::InputText,
     /// The tab that is chosen, and how many swipes the card has seen.
     tab: usize,
     swipes: u32,
@@ -426,7 +432,7 @@ impl Showcase {
             palette: Palette::WASHI,
             bounds: Rect::new(0, 0, width, height),
             page: Page::Foundations,
-            sidebar: [None; 15],
+            sidebar: [None; 16],
             nav: [None; 3],
             class: Class::of(width),
             dialog: [None; 3],
@@ -434,7 +440,7 @@ impl Showcase {
             shape: fusuma::Shape::Rect,
             device: fusuma::Screen::new(0, 0),
             open: false,
-            tiles: [None; 15],
+            tiles: [None; 16],
             back: None,
             body: None,
             content: None,
@@ -452,6 +458,7 @@ impl Showcase {
             fill_ms: 0,
             volume: 500,
             typed: fusuma::InputText::new("Hello"),
+            icon_query: fusuma::InputText::new(""),
             tab: 0,
             swipes: 0,
             quantity: 2,
@@ -487,9 +494,9 @@ impl Showcase {
         s.class = Class::of(cols.saturating_mul(CELL_PX));
         s.theme = s.make_theme();
         s.tree.clear();
-        s.sidebar = [None; 15];
+        s.sidebar = [None; 16];
         s.nav = [None; 3];
-        s.tiles = [None; 15];
+        s.tiles = [None; 16];
         s.back = None;
         s.content = None;
         let _ = s.build();
@@ -985,7 +992,7 @@ impl Showcase {
         let c = if compact
             || matches!(
                 page,
-                Page::Components | Page::Data | Page::Pickers | Page::Bars
+                Page::Components | Page::Data | Page::Pickers | Page::Bars | Page::Icons
             ) {
             t.scroll(body, style)?
         } else {
@@ -1036,6 +1043,7 @@ impl Showcase {
         let Some(c) = self.content else { return };
         let look = self.page_look();
         let typed = self.typed;
+        let icon_query = self.icon_query;
         let state = pages::State {
             clicks: self.clicks,
             notify: self.notify,
@@ -1047,6 +1055,7 @@ impl Showcase {
             permille: self.permille(),
             running: self.running,
             typed: typed.as_str(),
+            icon_query: icon_query.as_str(),
             tab: u8::try_from(self.tab).unwrap_or(0),
             menu_open: self.menu_open,
             swipes: self.swipes,
@@ -1070,6 +1079,7 @@ impl Showcase {
             Page::Controls => host.sync_children(tree, c, &pages::controls(look, state)),
             Page::Text => host.sync_children(tree, c, &pages::text_page(look, state)),
             Page::Typography => host.sync_children(tree, c, &pages::typography(look, state)),
+            Page::Icons => host.sync_children(tree, c, &pages::icons_page(look, state)),
             Page::Navigation => host.sync_children(tree, c, &pages::navigation(look, state)),
             Page::Reading => host.sync_children(tree, c, &pages::reading(look, state)),
             Page::Components => host.sync_children(tree, c, &pages::components(look, state)),
@@ -1190,6 +1200,21 @@ impl Showcase {
             P::PageTo(p) => {
                 self.page_no = p.clamp(1, pages::PAGES);
                 let _ = write!(say, "Page {}", self.page_no);
+            }
+            P::IconQuery => {
+                if let Some(f) = self.tree.find(pages::wid::ICON_FIELD) {
+                    self.icon_query = fusuma::InputText::new(self.tree.text(f).unwrap_or(""));
+                }
+                self.x.icon_page = 1;
+            }
+            P::IconPage(p) => self.x.icon_page = p.max(1),
+            P::IconPick(i) => {
+                self.x.icon_pick = i;
+                let _ = write!(
+                    say,
+                    "{}",
+                    fusuma::Icon::ALL[usize::from(i).min(fusuma::Icon::ALL.len() - 1)]
+                );
             }
             P::Chip(i) => {
                 let i = usize::from(i).min(2);
@@ -1329,9 +1354,9 @@ impl Showcase {
     fn rebuild(&mut self) {
         self.tree.clear();
         self.pages.forget();
-        self.sidebar = [None; 15];
+        self.sidebar = [None; 16];
         self.nav = [None; 3];
-        self.tiles = [None; 15];
+        self.tiles = [None; 16];
         self.back = None;
         self.content = None;
         let _ = self.build();
@@ -1894,9 +1919,9 @@ impl App for Showcase {
             self.bounds = bounds;
             self.tree.clear();
             self.pages.forget();
-            self.sidebar = [None; 15];
+            self.sidebar = [None; 16];
             self.nav = [None; 3];
-            self.tiles = [None; 15];
+            self.tiles = [None; 16];
             self.back = None;
             self.content = None;
             let _ = self.build();
@@ -2251,9 +2276,9 @@ mod tests {
         );
         s.key(Key::Next);
         assert_eq!(s.tree().focused(), s.sidebar_item(Page::Foundations));
-        s.key(Key::Down);
-        s.key(Key::Down);
-        s.key(Key::Down);
+        for _ in 0..4 {
+            s.key(Key::Down);
+        }
         s.key(Key::Activate);
         assert_eq!(s.page(), Page::Selection);
     }
@@ -2413,6 +2438,30 @@ mod tests {
             84,
             "switching the theme keeps the 150% scale (56 x 1.5)"
         );
+    }
+
+    #[test]
+    fn the_icons_page_searches_pages_and_picks() {
+        let (mut s, mut r) = app();
+        go(&mut s, Page::Icons);
+        s.frame(&mut r).unwrap();
+        let f = s.tree.find(pages::wid::ICON_FIELD).unwrap();
+        tap(&mut s, f);
+        App::text(&mut s, "arrow-up");
+        assert_eq!(s.icon_query.as_str(), "arrow-up");
+        assert_eq!(s.x.icon_page, 1);
+        let mut say = Buf::new();
+        s.page_message(pages::PageMsg::IconPage(2), &mut say);
+        assert_eq!(s.x.icon_page, 2);
+        s.page_message(pages::PageMsg::IconPick(fusuma::Icon::Zap as u16), &mut say);
+        assert_eq!(say.text(), "zap");
+        App::text(&mut s, "-right");
+        assert_eq!(s.x.icon_page, 1, "a new search starts at the first page");
+        s.frame(&mut r).unwrap();
+        // The search is by name, whatever the case.
+        assert!(pages::has("arrow-up-right", "ARROW-UP"));
+        assert!(!pages::has("house", "arrow"));
+        assert!(s.tree().len() < NODES);
     }
 
     #[test]

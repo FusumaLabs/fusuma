@@ -48,14 +48,16 @@ fonts-noto = ["fonts", "fusuma-fonts/preset-noto"]
 # Every family.
 fonts-all = ["fonts", "fusuma-fonts/all-families"]
 # Icons (`fusuma::icons`: the typed `Icon` enum of every Lucide icon, `Tree::icon`): the Vello renderers draw them from the
-# Lucide font, the integer one from glyph atlases of the icons the app uses (`[icons] used` in `fusuma.toml` and the
-# toolkit's own).
+# Lucide font, the integer one from the shapes of the icons the app uses (`[icons] used` in `fusuma.toml` and the
+# toolkit's own), at any size.
 icons = [
     "fonts",
     "fusuma-render-vello-cpu?/icons",
     "fusuma-render-vello?/icons",
     "fusuma-render-integer?/icons",
 ]
+# The integer renderer draws every Lucide icon, not only the ones named (a few hundred KB of flash more).
+icons-all = ["icons", "fusuma-render-integer?/icons-all"]
 # `png()` for the CPU Vello renderer: the surface as a PNG file.
 png = ["renderer-vello-cpu", "fusuma-render-vello-cpu/png"]
 

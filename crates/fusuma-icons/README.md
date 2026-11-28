@@ -1,36 +1,47 @@
 # fusuma-icons
 
-Every [Lucide](https://lucide.dev/icons/) icon (lucide-static 1.80.0, 2431 names) as one typed enum, `Icon`. A typo is
-a compile error, an unused icon costs nothing, and `Icon::ALL` lists them. `no_std`, no dependencies.
+Every [Lucide](https://lucide.dev/icons/) icon (lucide-static 1.80.0, 2431 names) as one typed enum, `Icon`, offered four
+ways: **typed**, as a **font**, as **SVG**, and as **Rust shapes**. `no_std`, no dependencies.
 
 ```rust
 use fusuma_icons::Icon;
 
-let back = Icon::ArrowLeft;
-assert_eq!(back.name(), "arrow-left");              // the name on lucide.dev
+let back = Icon::ArrowLeft;                            // a typo is a compile error
+assert_eq!(back.name(), "arrow-left");                 // the name on lucide.dev
 assert_eq!(Icon::from_name("arrow-left"), Some(back)); // for a name read from a file
-let c: char = back.glyph();                         // its character in `FONT`
+let c: char = back.glyph();                            // its character in the font
+assert_eq!(Icon::from_glyph(c), Some(back));
 ```
 
 The variants are the lucide.dev names in PascalCase: `arrow-left` is `ArrowLeft`, `trash-2` is `Trash2`. (Lucide's
-`arrow-down-0-1` and `arrow-down-01` are two icons; the first is `ArrowDown0_1`.)
+`arrow-down-0-1` and `arrow-down-01` are two icons; the first is `ArrowDown0_1`.) `Icon::ALL` lists them.
 
-In Fusuma, widgets take an `Icon` (`button("Save").icon(Icon::Save)`, `tab(..).icon(..)`, `fusuma::icon(Icon::Bell)`)
-and the renderers draw it:
+| Form | What | Cost |
+|---|---|---|
+| font | `FONT` (TrueType), `FONT_WOFF`, `FONT_WOFF2`: draw `icon.glyph()` as text in the family `FONT_FAMILY` | 1 MB, 450 KB, 320 KB, linked only where used |
+| SVG | feature `svg`: `Icon::svg()` (a whole document, displays as text) and `Icon::svg_body()` | 450 KB of text |
+| Rust | feature `paths`: `Icon::shapes()` for every icon, cubic Bézier paths in 1/64 of the 24-unit grid; `paths-used`: only the icons the toolkit draws and `[icons] used` names | 360 KB, or a few KB |
 
-- **Vello** (CPU and GPU) draws it as text in `FONT`, the Lucide icon font, at any size. The font is about 1 MB, linked
-  only where a renderer uses it.
-- **The integer renderer** (microcontrollers) draws it from a glyph atlas made at build time, with the `atlas` feature
-  (the `fusuma` crate's `icons` feature turns it on): one atlas per line height of **the icons the app uses**, not the
-  whole set. Those are the toolkit's own (`fonts/toolkit.txt`) and the names in `[icons] used` of the `fusuma.toml` that
-  `FUSUMA_SETTINGS` names, which stops the build on a name Lucide does not have. An icon outside the list draws
-  nothing on that renderer.
-- **A text screen** (terminal, serial console) has no icon font: every icon is one stand-in character.
+```rust,ignore
+for shape in Icon::House.shapes().unwrap() {        // features `paths`
+    for cmd in shape {                              // Move, Line, Cubic, Close
+        // stroke it STROKE (2 grid units) wide, round caps and joins; fill it too when `shape.filled`
+    }
+}
+println!("{}", Icon::House.svg());                  // feature `svg`
+```
 
-**Updating.** `nu scripts/icons.nu fetch [--version <v>]` downloads the font and its name table and writes
-`src/names.rs`, which is committed, so a build needs no network.
+In Fusuma, widgets take an `Icon` (`button("Save").icon(Icon::Save)`, `tab(..).icon(..)`, `fusuma::icon(Icon::Bell)`) and the
+renderers draw it: **Vello** from the font, at any size; **the integer renderer** (microcontrollers, no font) from the
+shapes, at any size, with round joins and caps (`icons` for the toolkit's own and `[icons] used` in the `fusuma.toml` that
+`FUSUMA_SETTINGS` names, which stops the build on a name Lucide does not have; `icons-all` for every icon). A text screen
+has no icon font: every icon is one stand-in character.
+
+**Updating.** `nu scripts/icons.nu fetch [--version <v>]` downloads the package and writes `src/names.rs`, `data/svg.txt`
+and the fonts, all committed, so a build needs no network. The build turns `data/svg.txt` into the shapes: `path` with every
+command (arcs become quarter-turn cubics), `circle`, `ellipse`, `rect`, `line`, `polyline`, `polygon`.
 
 ## Licence
 
-The code is MIT. The Lucide font and names are ISC, with parts MIT from Feather: the text is `fonts/LICENSE-lucide.txt`,
-and `LICENCE` is the same text in the code. An application that ships the font should show it.
+The code is MIT. The Lucide icons and font are ISC, with parts MIT from Feather: the text is `fonts/LICENSE-lucide.txt`, and
+`LICENCE` is the same text in the code. An application that ships them should show it.

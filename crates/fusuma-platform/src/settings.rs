@@ -13,7 +13,7 @@
 //! sizes = [10, 15, 20]  # line heights of the glyph atlases (the integer renderer), read at build time
 //!
 //! [icons]
-//! used = ["house", "settings"]  # Lucide icons (lucide.dev names) the integer renderer has atlases of, besides the toolkit's own; read at build time
+//! used = ["house", "settings"]  # Lucide icons (lucide.dev names) the integer renderer has the shapes of, besides the toolkit's own; read at build time
 //!
 //! [theme]
 //! palette = "forest"    # fusuma (default), forest, ocean, petrol or violet; the app can switch at run time
@@ -129,7 +129,7 @@ pub struct CellsChoice {
         Option<std::collections::BTreeMap<std::string::String, std::vec::Vec<std::string::String>>>,
 }
 
-/// The `[icons]` table: which Lucide icons the integer renderer makes glyph atlases of, besides the toolkit's own. Read at
+/// The `[icons]` table: which Lucide icons the integer renderer has the shapes of, besides the toolkit's own. Read at
 /// build time (`fusuma-icons` reads the file `FUSUMA_SETTINGS` names, and stops the build on a name Lucide does not
 /// have); a renderer that draws from the font needs none.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]

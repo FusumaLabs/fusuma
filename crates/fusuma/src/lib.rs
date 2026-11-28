@@ -36,8 +36,8 @@ pub use fusuma_text as text;
 #[cfg(feature = "fonts")]
 pub use fusuma_fonts as fonts;
 
-/// Every Lucide icon as a typed [`Icon`], and the font and atlases that draw them. The font and
-/// the atlases are linked by the `icons` feature.
+/// Every Lucide icon as a typed [`Icon`], and what draws them: the font, SVG, and shapes. The font and
+/// the shapes are linked by the `icons` feature.
 pub use fusuma_icons as icons;
 pub use fusuma_icons::Icon;
 

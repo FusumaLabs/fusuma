@@ -60,7 +60,7 @@
     },
     "icons": {
       "type": "object",
-      "description": "Which Lucide icons the integer renderer makes glyph atlases of (fusuma-icons), besides the toolkit's own. Read at build time (FUSUMA_SETTINGS).",
+      "description": "Which Lucide icons the integer renderer has the shapes of (fusuma-icons, feature paths-used), besides the toolkit's own. Read at build time (FUSUMA_SETTINGS).",
       "additionalProperties": false,
       "properties": {
         "used": {

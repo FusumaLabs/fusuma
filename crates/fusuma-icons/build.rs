@@ -1,192 +1,609 @@
-//! With the `atlas` feature: writes `$OUT_DIR/atlas.rs`, a glyph atlas of the icons the app uses at each line height.
-//! The icons are `fonts/toolkit.txt` (what the toolkit draws) and `[icons] used` in the file `FUSUMA_SETTINGS` names (the
-//! app's `fusuma.toml`); the line heights are its `[fonts] sizes`, else 10, 15 and 20. Without the feature it does nothing.
+//! Writes what the features need from `data/svg.txt` (an icon a line: its name, a tab, its SVG elements):
+//!
+//! - `svg`: `$OUT_DIR/svg_index.rs`, where each icon's elements start and end in that text.
+//! - `paths` (every icon) or `paths-used` (the toolkit's own, `fonts/toolkit.txt`, and `[icons] used` in the file
+//!   `FUSUMA_SETTINGS` names): `$OUT_DIR/paths.bin` and `paths.rs`, the icons' shapes as cubic Bézier paths in 1/64 of
+//!   Lucide's 24-unit grid. The parts of SVG Lucide uses (`path` with every command, `circle`, `ellipse`, `rect`,
+//!   `line`, `polyline`, `polygon`) are turned into moves, lines and cubics; arcs are cut into quarter-turn cubics.
+//!
+//! The stream an icon has: per shape, its commands (`0` move, `1` line, `2` cubic, `3` close, each with its points as
+//! little-endian `i16`), then `4` (stroked) or `5` (stroked and filled). Without those features it does nothing.
 #![expect(
     clippy::unwrap_used,
     clippy::panic,
-    reason = "a build script: a broken font or setting must stop the build with the panic's message"
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    reason = "a build script: a broken table or setting must stop the build with the panic's message, and its maths is on floats"
 )]
 
-#[cfg(feature = "atlas")]
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::{env, fs};
+
 fn main() {
-    atlas::main();
-}
-
-#[cfg(not(feature = "atlas"))]
-fn main() {}
-
-#[cfg(feature = "atlas")]
-mod atlas {
-    use std::collections::BTreeMap;
-    use std::fmt::Write as _;
-    use std::path::PathBuf;
-    use std::{env, fs};
-
-    use ab_glyph::{Font, FontRef, ScaleFont, point};
-    use serde::Deserialize;
-
-    #[derive(Deserialize)]
-    struct Settings {
-        fonts: Option<Fonts>,
-        icons: Option<Icons>,
+    println!("cargo::rerun-if-changed=build.rs");
+    let svg = env::var_os("CARGO_FEATURE_SVG").is_some();
+    let all = env::var_os("CARGO_FEATURE_PATHS").is_some();
+    let used = env::var_os("CARGO_FEATURE_PATHS_USED").is_some();
+    if !(svg || all || used) {
+        return;
     }
-
-    #[derive(Deserialize)]
-    struct Fonts {
-        sizes: Option<Vec<u32>>,
+    let dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let out = PathBuf::from(env::var("OUT_DIR").unwrap());
+    println!("cargo::rerun-if-changed=data/svg.txt");
+    let text = fs::read_to_string(dir.join("data/svg.txt")).unwrap();
+    let rows: Vec<(&str, &str)> = text
+        .lines()
+        .map(|l| {
+            l.split_once('\t')
+                .unwrap_or_else(|| panic!("svg.txt: {l:?}"))
+        })
+        .collect();
+    if svg {
+        svg_index(&text, &out);
     }
-
-    #[derive(Deserialize)]
-    struct Icons {
-        used: Option<Vec<String>>,
-    }
-
-    pub fn main() {
-        let dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-        let out = PathBuf::from(env::var("OUT_DIR").unwrap());
-        println!("cargo::rerun-if-changed=build.rs");
-        println!("cargo::rerun-if-changed=fonts");
-        println!("cargo::rerun-if-changed=src/names.rs");
+    if all || used {
+        println!("cargo::rerun-if-changed=fonts/toolkit.txt");
         println!("cargo::rerun-if-env-changed=FUSUMA_SETTINGS");
-        let names: BTreeMap<String, char> =
-            table(&fs::read_to_string(dir.join("src/names.rs")).unwrap());
-        let mut used: Vec<String> = fs::read_to_string(dir.join("fonts/toolkit.txt"))
-            .unwrap()
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with('#'))
-            .map(str::to_string)
-            .collect();
-        let mut sizes = vec![10, 15, 20];
-        if let Ok(path) = env::var("FUSUMA_SETTINGS") {
-            println!("cargo::rerun-if-changed={path}");
-            let text =
-                fs::read_to_string(&path).unwrap_or_else(|e| panic!("FUSUMA_SETTINGS={path}: {e}"));
-            let s: Settings = toml::from_str(&text).unwrap_or_else(|e| panic!("{path}: {e}"));
-            used.extend(s.icons.and_then(|i| i.used).unwrap_or_default());
-            if let Some(v) = s.fonts.and_then(|f| f.sizes) {
-                sizes = v;
+        let keep: Option<Vec<String>> = if all { None } else { Some(wanted(&dir)) };
+        if let Some(keep) = &keep {
+            for n in keep {
+                assert!(
+                    rows.iter().any(|(name, _)| name == n),
+                    "[icons] used: '{n}' is not a Lucide icon (see lucide.dev/icons)"
+                );
             }
         }
-        assert!(!sizes.is_empty(), "[fonts] sizes is empty");
-        sizes.sort_unstable();
-        sizes.dedup();
-        let mut cps: Vec<u32> = used
-            .iter()
-            .map(|n| {
-                *names.get(n).unwrap_or_else(|| {
-                    panic!("[icons] used: '{n}' is not a Lucide icon (see lucide.dev/icons)")
-                }) as u32
-            })
-            .collect();
-        cps.sort_unstable();
-        cps.dedup();
-        let data = fs::read(dir.join("fonts/lucide.ttf")).unwrap();
-        let font = FontRef::try_from_slice(&data).unwrap();
-        let mut src = String::from("// Generated by build.rs. Do not edit.\n\n");
-        src.push_str("/// Icons have no kerning.\npub const KERN: Kerning = Kerning { upm: 1, pairs: &[] };\n");
-        let mut consts = Vec::new();
-        for &line in &sizes {
-            assert!(
-                (6..=96).contains(&line),
-                "[fonts] sizes: {line} is not a line height of 6 to 96"
-            );
-            let name = format!("LUCIDE_{line}");
-            one(&font, line, &cps, &name, &out, &mut src);
-            consts.push(name);
-        }
-        let _ = writeln!(
-            src,
-            "/// Every atlas the build made, one a line height.\npub const ATLASES: &[Atlas] = &[{}];",
-            consts.join(", ")
-        );
-        fs::write(out.join("atlas.rs"), src).unwrap();
+        paths(&rows, keep.as_deref(), &out);
     }
+}
 
-    /// The name and character of each icon in the generated `names.rs`, from its two tables.
-    fn table(text: &str) -> BTreeMap<String, char> {
-        let section = |start: &str| -> Vec<String> {
-            let from = text
-                .find(start)
-                .unwrap_or_else(|| panic!("names.rs has no {start}"));
-            let body = &text[from..];
-            let body = &body[body.find("= [").unwrap() + 3..];
-            // `cargo fmt` may put several on a line: split on the commas.
-            body[..body.find("];").unwrap()]
-                .split(',')
-                .map(|l| l.trim().to_string())
-                .filter(|l| !l.is_empty())
-                .collect()
+/// Where each icon's elements are in `data/svg.txt`.
+fn svg_index(text: &str, out: &std::path::Path) {
+    let mut rows = String::new();
+    let (mut at, mut n) = (0usize, 0usize);
+    for line in text.split_inclusive('\n') {
+        let tab = line.find('\t').unwrap();
+        let (a, b) = (at + tab + 1, at + line.trim_end_matches('\n').len());
+        let _ = write!(rows, "({a}, {b}), ");
+        at += line.len();
+        n += 1;
+    }
+    let src = format!(
+        "// Generated by build.rs. Do not edit.\n\n/// Each icon's elements: where they start and end in the text.\npub(crate) static SVG: [(u32, u32); {n}] = [{rows}];\n"
+    );
+    fs::write(out.join("svg_index.rs"), src).unwrap();
+}
+
+/// The names the app wants paths of: the toolkit's and `[icons] used`.
+#[cfg_attr(not(feature = "paths-used"), expect(unused_mut))]
+fn wanted(dir: &std::path::Path) -> Vec<String> {
+    let mut used: Vec<String> = fs::read_to_string(dir.join("fonts/toolkit.txt"))
+        .unwrap()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_string)
+        .collect();
+    #[cfg(feature = "paths-used")]
+    if let Ok(path) = env::var("FUSUMA_SETTINGS") {
+        println!("cargo::rerun-if-changed={path}");
+        #[derive(serde::Deserialize)]
+        struct Settings {
+            icons: Option<Icons>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Icons {
+            used: Option<Vec<String>>,
+        }
+        let text =
+            fs::read_to_string(&path).unwrap_or_else(|e| panic!("FUSUMA_SETTINGS={path}: {e}"));
+        let s: Settings = toml::from_str(&text).unwrap_or_else(|e| panic!("{path}: {e}"));
+        used.extend(s.icons.and_then(|i| i.used).unwrap_or_default());
+    }
+    used
+}
+
+/// The path data of the icons in `keep` (all when `None`), and the table of where each icon's is.
+fn paths(rows: &[(&str, &str)], keep: Option<&[String]>, out: &std::path::Path) {
+    let mut bin: Vec<u8> = Vec::new();
+    let mut index = String::new();
+    let mut count = 0;
+    for (i, (name, body)) in rows.iter().enumerate() {
+        if keep.is_some_and(|k| !k.iter().any(|n| n == name)) {
+            continue;
+        }
+        let start = bin.len();
+        for shape in elements(body, name) {
+            shape.write(&mut bin);
+        }
+        let _ = write!(index, "({i}, {start}, {}), ", bin.len());
+        count += 1;
+    }
+    fs::write(out.join("paths.bin"), &bin).unwrap();
+    let src = format!(
+        "// Generated by build.rs. Do not edit.\n\n/// The shapes of the icons this build has, as the stream the crate documents.\npub(crate) static DATA: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/paths.bin\"));\n\n/// Each icon this build has: its index, and where its shapes start and end in `DATA`.\npub(crate) static INDEX: [(u16, u32, u32); {count}] = [{index}];\n"
+    );
+    fs::write(out.join("paths.rs"), src).unwrap();
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// SVG to cubic paths
+
+/// A shape: its commands in grid units, and whether it is filled as well as stroked.
+struct Shape {
+    cmds: Vec<Cmd>,
+    filled: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Cmd {
+    Move(f64, f64),
+    Line(f64, f64),
+    Cubic([f64; 6]),
+    Close,
+}
+
+impl Shape {
+    fn write(&self, out: &mut Vec<u8>) {
+        let q = |v: f64| {
+            let r = (v * 64.0).round();
+            assert!(
+                (f64::from(i16::MIN)..=f64::from(i16::MAX)).contains(&r),
+                "{v} is out of range"
+            );
+            (r as i16).to_le_bytes()
         };
-        let names = section("static NAMES");
-        let glyphs = section("static GLYPHS");
-        assert_eq!(names.len(), glyphs.len());
-        names
-            .iter()
-            .zip(&glyphs)
-            .map(|(n, g)| {
-                let hex = g.trim_start_matches("'\\u{").trim_end_matches("}'");
-                (
-                    n.trim_matches('"').to_string(),
-                    char::from_u32(u32::from_str_radix(hex, 16).unwrap()).unwrap(),
-                )
-            })
-            .collect()
-    }
-
-    /// One atlas: an icon fills a square as high as the line, standing on its bottom.
-    fn one(
-        font: &FontRef<'_>,
-        line: u32,
-        cps: &[u32],
-        name: &str,
-        out: &std::path::Path,
-        src: &mut String,
-    ) {
-        let em = line as f32;
-        // `PxScale` is the font's ascent-to-descent height in pixels, not the em: convert `em` pixels per em to it.
-        let scale =
-            ab_glyph::PxScale::from(em * font.height_unscaled() / font.units_per_em().unwrap());
-        let scaled = font.as_scaled(scale);
-        let mut glyphs = String::new();
-        let mut coverage: Vec<u8> = Vec::new();
-        for &cp in cps {
-            let ch = char::from_u32(cp).unwrap();
-            let id = font.glyph_id(ch);
-            assert!(id.0 != 0, "U+{cp:04X} is not in the font");
-            let advance = (scaled.h_advance(id) * 64.0).round().clamp(0.0, 65535.0) as u16;
-            let glyph = id.with_scale_and_position(scale, point(0.0, em));
-            let (left, top, w, h, at) = match font.outline_glyph(glyph) {
-                Some(o) => {
-                    let b = o.px_bounds();
-                    let (w, h) = ((b.max.x - b.min.x) as u32, (b.max.y - b.min.y) as u32);
-                    let stride = w.div_ceil(2) as usize;
-                    let mut bits = vec![0u8; stride * h as usize];
-                    o.draw(|x, y, c| {
-                        let v = (c.clamp(0.0, 1.0) * 15.0).round() as u8;
-                        let i = y as usize * stride + x as usize / 2;
-                        bits[i] |= if x % 2 == 0 { v << 4 } else { v };
-                    });
-                    let at = coverage.len();
-                    coverage.extend_from_slice(&bits);
-                    (b.min.x as i32, b.min.y as i32, w, h, at)
+        for c in &self.cmds {
+            match *c {
+                Cmd::Move(x, y) => {
+                    out.push(0);
+                    out.extend(q(x));
+                    out.extend(q(y));
                 }
-                None => (0, 0, 0, 0, coverage.len()),
-            };
+                Cmd::Line(x, y) => {
+                    out.push(1);
+                    out.extend(q(x));
+                    out.extend(q(y));
+                }
+                Cmd::Cubic(p) => {
+                    out.push(2);
+                    for v in p {
+                        out.extend(q(v));
+                    }
+                }
+                Cmd::Close => out.push(3),
+            }
+        }
+        out.push(if self.filled { 5 } else { 4 });
+    }
+}
+
+/// The shapes of one icon's elements.
+fn elements(body: &str, name: &str) -> Vec<Shape> {
+    let mut shapes = Vec::new();
+    let mut rest = body;
+    while let Some(open) = rest.find('<') {
+        let end = rest[open..]
+            .find("/>")
+            .unwrap_or_else(|| panic!("{name}: an element without `/>`"))
+            + open;
+        let tag = &rest[open + 1..end];
+        rest = &rest[end + 2..];
+        let (kind, attrs) = tag.split_once(' ').unwrap_or((tag, ""));
+        let attrs = attributes(attrs);
+        let get = |k: &str| attrs.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        let num = |k: &str| {
+            get(k).map(|v| {
+                v.parse::<f64>()
+                    .unwrap_or_else(|_| panic!("{name}: {k}={v}"))
+            })
+        };
+        let cmds = match kind {
+            "path" => path(get("d").unwrap(), name),
+            "circle" => {
+                let r = num("r").unwrap();
+                ellipse(num("cx").unwrap(), num("cy").unwrap(), r, r)
+            }
+            "ellipse" => ellipse(
+                num("cx").unwrap(),
+                num("cy").unwrap(),
+                num("rx").unwrap(),
+                num("ry").unwrap(),
+            ),
+            "rect" => rect(
+                num("x").unwrap_or(0.0),
+                num("y").unwrap_or(0.0),
+                num("width").unwrap(),
+                num("height").unwrap(),
+                num("rx"),
+                num("ry"),
+            ),
+            "line" => vec![
+                Cmd::Move(num("x1").unwrap(), num("y1").unwrap()),
+                Cmd::Line(num("x2").unwrap(), num("y2").unwrap()),
+            ],
+            "polyline" | "polygon" => {
+                let v: Vec<f64> = get("points")
+                    .unwrap()
+                    .split(|c: char| c == ',' || c.is_whitespace())
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.parse().unwrap())
+                    .collect();
+                let mut c: Vec<Cmd> = v
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        if i == 0 {
+                            Cmd::Move(p[0], p[1])
+                        } else {
+                            Cmd::Line(p[0], p[1])
+                        }
+                    })
+                    .collect();
+                if kind == "polygon" {
+                    c.push(Cmd::Close);
+                }
+                c
+            }
+            other => panic!("{name}: the element <{other}> is not handled"),
+        };
+        for (k, v) in &attrs {
             assert!(
-                w <= 255 && h <= 255 && (-128..=127).contains(&left) && (-128..=127).contains(&top)
-            );
-            let _ = write!(
-                glyphs,
-                "AtlasGlyph {{ ch: {cp}, advance: {advance}, left: {left}, top: {top}, width: {w}, height: {h}, at: {at} }}, "
+                matches!(
+                    k.as_str(),
+                    "d" | "cx"
+                        | "cy"
+                        | "r"
+                        | "rx"
+                        | "ry"
+                        | "x"
+                        | "y"
+                        | "width"
+                        | "height"
+                        | "x1"
+                        | "y1"
+                        | "x2"
+                        | "y2"
+                        | "points"
+                ) || (k == "fill" && v == "currentColor"),
+                "{name}: the attribute {k}={v} is not handled"
             );
         }
-        let bin = format!("{name}.bin");
-        fs::write(out.join(&bin), &coverage).unwrap();
-        let _ = writeln!(
-            src,
-            "/// Lucide with a line of {line} pixels.\npub const {name}: Atlas = Atlas {{ family: \"lucide\", bold: false, line: {line}, baseline: {line}, em64: {}, kern: &KERN, glyphs: &[{glyphs}], coverage: include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{bin}\")) }};",
-            (em * 64.0).round() as u32
-        );
+        shapes.push(Shape {
+            cmds,
+            filled: get("fill") == Some("currentColor"),
+        });
     }
+    shapes
+}
+
+/// `a="1" b="2"` as pairs.
+fn attributes(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rest = text.trim();
+    while let Some(eq) = rest.find("=\"") {
+        let key = rest[..eq].trim().to_string();
+        let after = &rest[eq + 2..];
+        let close = after.find('"').unwrap();
+        out.push((key, after[..close].to_string()));
+        rest = after[close + 1..].trim_start();
+    }
+    out
+}
+
+/// A circle or ellipse as four cubics, from its right-hand point, clockwise (as SVG draws it).
+fn ellipse(cx: f64, cy: f64, rx: f64, ry: f64) -> Vec<Cmd> {
+    const K: f64 = 0.552_284_749_830_793_4;
+    let (kx, ky) = (rx * K, ry * K);
+    vec![
+        Cmd::Move(cx + rx, cy),
+        Cmd::Cubic([cx + rx, cy + ky, cx + kx, cy + ry, cx, cy + ry]),
+        Cmd::Cubic([cx - kx, cy + ry, cx - rx, cy + ky, cx - rx, cy]),
+        Cmd::Cubic([cx - rx, cy - ky, cx - kx, cy - ry, cx, cy - ry]),
+        Cmd::Cubic([cx + kx, cy - ry, cx + rx, cy - ky, cx + rx, cy]),
+        Cmd::Close,
+    ]
+}
+
+/// A rectangle, rounded when `rx` or `ry` is given (a missing one takes the other's value; each is at most half a side).
+fn rect(x: f64, y: f64, w: f64, h: f64, rx: Option<f64>, ry: Option<f64>) -> Vec<Cmd> {
+    let (rx, ry) = match (rx, ry) {
+        (None, None) => (0.0, 0.0),
+        (Some(a), None) | (None, Some(a)) => (a, a),
+        (Some(a), Some(b)) => (a, b),
+    };
+    let (rx, ry) = (rx.min(w / 2.0), ry.min(h / 2.0));
+    if rx <= 0.0 || ry <= 0.0 {
+        return vec![
+            Cmd::Move(x, y),
+            Cmd::Line(x + w, y),
+            Cmd::Line(x + w, y + h),
+            Cmd::Line(x, y + h),
+            Cmd::Close,
+        ];
+    }
+    let a = (rx, ry, 0.0, false, true);
+    let mut c = vec![Cmd::Move(x + rx, y), Cmd::Line(x + w - rx, y)];
+    arc(&mut c, (x + w - rx, y), a, (x + w, y + ry));
+    c.push(Cmd::Line(x + w, y + h - ry));
+    arc(&mut c, (x + w, y + h - ry), a, (x + w - rx, y + h));
+    c.push(Cmd::Line(x + rx, y + h));
+    arc(&mut c, (x + rx, y + h), a, (x, y + h - ry));
+    c.push(Cmd::Line(x, y + ry));
+    arc(&mut c, (x, y + ry), a, (x + rx, y));
+    c.push(Cmd::Close);
+    c
+}
+
+/// An arc's radii, rotation (degrees), large-arc flag and sweep flag.
+type ArcParams = (f64, f64, f64, bool, bool);
+
+/// The cubics of the elliptical arc from `(x1, y1)` to `(x2, y2)` (SVG's endpoint form), appended to `out`.
+fn arc(
+    out: &mut Vec<Cmd>,
+    (x1, y1): (f64, f64),
+    (rx, ry, rot, large, sweep): ArcParams,
+    (x2, y2): (f64, f64),
+) {
+    use std::f64::consts::PI;
+    let (mut rx, mut ry) = (rx.abs(), ry.abs());
+    if (x1 == x2 && y1 == y2) || rx == 0.0 || ry == 0.0 {
+        out.push(Cmd::Line(x2, y2));
+        return;
+    }
+    let (sin, cos) = rot.to_radians().sin_cos();
+    let (dx, dy) = ((x1 - x2) / 2.0, (y1 - y2) / 2.0);
+    let (x1p, y1p) = (cos * dx + sin * dy, -sin * dx + cos * dy);
+    let lambda = x1p * x1p / (rx * rx) + y1p * y1p / (ry * ry);
+    if lambda > 1.0 {
+        let s = lambda.sqrt();
+        rx *= s;
+        ry *= s;
+    }
+    let num = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p;
+    let den = rx * rx * y1p * y1p + ry * ry * x1p * x1p;
+    let sign = if large == sweep { -1.0 } else { 1.0 };
+    let coef = sign * (num / den).max(0.0).sqrt();
+    let (cxp, cyp) = (coef * rx * y1p / ry, -coef * ry * x1p / rx);
+    let (cx, cy) = (
+        cos * cxp - sin * cyp + (x1 + x2) / 2.0,
+        sin * cxp + cos * cyp + (y1 + y2) / 2.0,
+    );
+    let angle = |ux: f64, uy: f64, vx: f64, vy: f64| (ux * vy - uy * vx).atan2(ux * vx + uy * vy);
+    let theta = angle(1.0, 0.0, (x1p - cxp) / rx, (y1p - cyp) / ry);
+    let mut delta = angle(
+        (x1p - cxp) / rx,
+        (y1p - cyp) / ry,
+        (-x1p - cxp) / rx,
+        (-y1p - cyp) / ry,
+    );
+    if !sweep && delta > 0.0 {
+        delta -= 2.0 * PI;
+    } else if sweep && delta < 0.0 {
+        delta += 2.0 * PI;
+    }
+    let n = ((delta.abs() / (PI / 2.0)) - 1e-9).ceil().max(1.0) as usize;
+    let step = delta / n as f64;
+    let t = 4.0 / 3.0 * (step / 4.0).tan();
+    let at = |a: f64| {
+        (
+            cx + rx * a.cos() * cos - ry * a.sin() * sin,
+            cy + rx * a.cos() * sin + ry * a.sin() * cos,
+        )
+    };
+    let d = |a: f64| {
+        (
+            -rx * a.sin() * cos - ry * a.cos() * sin,
+            -rx * a.sin() * sin + ry * a.cos() * cos,
+        )
+    };
+    for i in 0..n {
+        let (a1, a2) = (theta + step * i as f64, theta + step * (i + 1) as f64);
+        let (p1, p2) = (at(a1), at(a2));
+        let (d1, d2) = (d(a1), d(a2));
+        let end = if i + 1 == n { (x2, y2) } else { p2 };
+        out.push(Cmd::Cubic([
+            p1.0 + t * d1.0,
+            p1.1 + t * d1.1,
+            p2.0 - t * d2.0,
+            p2.1 - t * d2.1,
+            end.0,
+            end.1,
+        ]));
+    }
+}
+
+/// A scanner over the numbers and commands of a path's `d`.
+struct Scan<'a> {
+    s: &'a [u8],
+    i: usize,
+}
+
+impl Scan<'_> {
+    fn skip(&mut self) {
+        while self.i < self.s.len()
+            && (self.s[self.i] == b',' || self.s[self.i].is_ascii_whitespace())
+        {
+            self.i += 1;
+        }
+    }
+
+    /// Whether a number comes next (not a command letter, not the end).
+    fn number_next(&mut self) -> bool {
+        self.skip();
+        self.s
+            .get(self.i)
+            .is_some_and(|c| c.is_ascii_digit() || matches!(c, b'-' | b'+' | b'.'))
+    }
+
+    fn number(&mut self) -> f64 {
+        self.skip();
+        let start = self.i;
+        if matches!(self.s.get(self.i), Some(b'-' | b'+')) {
+            self.i += 1;
+        }
+        let mut dot = false;
+        while let Some(&c) = self.s.get(self.i) {
+            if c.is_ascii_digit() {
+                self.i += 1;
+            } else if c == b'.' && !dot {
+                dot = true;
+                self.i += 1;
+            } else if (c == b'e' || c == b'E') && self.i > start {
+                self.i += 1;
+                if matches!(self.s.get(self.i), Some(b'-' | b'+')) {
+                    self.i += 1;
+                }
+            } else {
+                break;
+            }
+        }
+        std::str::from_utf8(&self.s[start..self.i])
+            .unwrap()
+            .parse()
+            .unwrap_or_else(|_| panic!("a number at {start} of {:?}", std::str::from_utf8(self.s)))
+    }
+
+    /// An arc's flag: one `0` or `1`, which may touch the next number.
+    fn flag(&mut self) -> bool {
+        self.skip();
+        let c = self.s[self.i];
+        assert!(c == b'0' || c == b'1', "an arc flag");
+        self.i += 1;
+        c == b'1'
+    }
+}
+
+/// Starts a sub-path at the current point when the last command closed one.
+fn begin(out: &mut Vec<Cmd>, moved: &mut bool, (cx, cy): (f64, f64)) {
+    if !*moved {
+        out.push(Cmd::Move(cx, cy));
+        *moved = true;
+    }
+}
+
+/// The commands of a path's `d`, every one absolute and as moves, lines, cubics and closes.
+fn path(d: &str, name: &str) -> Vec<Cmd> {
+    let mut sc = Scan {
+        s: d.as_bytes(),
+        i: 0,
+    };
+    let mut out = Vec::new();
+    let (mut cx, mut cy) = (0.0f64, 0.0f64);
+    let (mut sx, mut sy) = (0.0f64, 0.0f64);
+    // The last control point, for the smooth commands, and whether it was a cubic's (`false`: a quadratic's).
+    let mut ctrl: Option<(f64, f64, bool)> = None;
+    let mut cmd = b' ';
+    let mut moved = true;
+    loop {
+        sc.skip();
+        let Some(&c) = sc.s.get(sc.i) else { break };
+        if c.is_ascii_alphabetic() {
+            cmd = c;
+            sc.i += 1;
+            if cmd == b'z' || cmd == b'Z' {
+                out.push(Cmd::Close);
+                (cx, cy) = (sx, sy);
+                moved = false;
+                ctrl = None;
+                continue;
+            }
+        } else if !sc.number_next() {
+            panic!("{name}: stray {:?} in a path", c as char);
+        } else if cmd == b'M' {
+            cmd = b'L';
+        } else if cmd == b'm' {
+            cmd = b'l';
+        }
+        let (ox, oy) = if cmd.is_ascii_lowercase() {
+            (cx, cy)
+        } else {
+            (0.0, 0.0)
+        };
+        match cmd.to_ascii_uppercase() {
+            b'M' => {
+                let (x, y) = (sc.number() + ox, sc.number() + oy);
+                out.push(Cmd::Move(x, y));
+                (cx, cy, sx, sy) = (x, y, x, y);
+                moved = true;
+                ctrl = None;
+            }
+            b'L' | b'H' | b'V' => {
+                let (x, y) = match cmd.to_ascii_uppercase() {
+                    b'L' => (sc.number() + ox, sc.number() + oy),
+                    b'H' => (sc.number() + ox, cy),
+                    _ => (cx, sc.number() + oy),
+                };
+                begin(&mut out, &mut moved, (cx, cy));
+                out.push(Cmd::Line(x, y));
+                (cx, cy) = (x, y);
+                ctrl = None;
+            }
+            b'C' => {
+                let p: Vec<f64> = (0..6)
+                    .map(|i| sc.number() + if i % 2 == 0 { ox } else { oy })
+                    .collect();
+                begin(&mut out, &mut moved, (cx, cy));
+                out.push(Cmd::Cubic([p[0], p[1], p[2], p[3], p[4], p[5]]));
+                ctrl = Some((p[2], p[3], true));
+                (cx, cy) = (p[4], p[5]);
+            }
+            b'S' => {
+                let p: Vec<f64> = (0..4)
+                    .map(|i| sc.number() + if i % 2 == 0 { ox } else { oy })
+                    .collect();
+                let (c1x, c1y) = match ctrl {
+                    Some((x, y, true)) => (2.0 * cx - x, 2.0 * cy - y),
+                    _ => (cx, cy),
+                };
+                begin(&mut out, &mut moved, (cx, cy));
+                out.push(Cmd::Cubic([c1x, c1y, p[0], p[1], p[2], p[3]]));
+                ctrl = Some((p[0], p[1], true));
+                (cx, cy) = (p[2], p[3]);
+            }
+            b'Q' | b'T' => {
+                let (qx, qy) = if cmd.eq_ignore_ascii_case(&b'Q') {
+                    (sc.number() + ox, sc.number() + oy)
+                } else {
+                    match ctrl {
+                        Some((x, y, false)) => (2.0 * cx - x, 2.0 * cy - y),
+                        _ => (cx, cy),
+                    }
+                };
+                let (x, y) = (sc.number() + ox, sc.number() + oy);
+                begin(&mut out, &mut moved, (cx, cy));
+                out.push(Cmd::Cubic([
+                    cx + 2.0 / 3.0 * (qx - cx),
+                    cy + 2.0 / 3.0 * (qy - cy),
+                    x + 2.0 / 3.0 * (qx - x),
+                    y + 2.0 / 3.0 * (qy - y),
+                    x,
+                    y,
+                ]));
+                ctrl = Some((qx, qy, false));
+                (cx, cy) = (x, y);
+            }
+            b'A' => {
+                let (rx, ry, rot) = (sc.number(), sc.number(), sc.number());
+                let (large, sweep) = (sc.flag(), sc.flag());
+                let (x, y) = (sc.number() + ox, sc.number() + oy);
+                begin(&mut out, &mut moved, (cx, cy));
+                arc(&mut out, (cx, cy), (rx, ry, rot, large, sweep), (x, y));
+                (cx, cy) = (x, y);
+                ctrl = None;
+            }
+            other => panic!(
+                "{name}: the path command {:?} is not handled",
+                other as char
+            ),
+        }
+    }
+    out
 }

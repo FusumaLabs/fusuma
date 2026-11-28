@@ -4,6 +4,8 @@
 mod cover;
 mod fill;
 mod frame;
+#[cfg(feature = "icons")]
+mod icon;
 mod mono;
 pub mod raster;
 
@@ -386,10 +388,7 @@ fn atlas_for(
         fusuma_render::Font::Sans => Face::Sans,
         fusuma_render::Font::SansBold => Face::SansBold,
         fusuma_render::Font::Mono => Face::Mono,
-        // The icons are `fusuma-icons`': Lucide, from the atlases of the icons the app uses.
-        #[cfg(feature = "icons")]
-        fusuma_render::Font::Icons => return fusuma_icons::atlas::for_size(style.size),
-        #[cfg(not(feature = "icons"))]
+        // The icons are drawn from their shapes (`icon.rs`), not from an atlas.
         fusuma_render::Font::Icons => return None,
         fusuma_render::Font::Bitmap => return None,
     };
@@ -572,6 +571,10 @@ where
         if text.is_empty() || style.color.a == 0 {
             return Ok(());
         }
+        #[cfg(feature = "icons")]
+        if matches!(style.font, fusuma_render::Font::Icons) {
+            return self.draw_icons(text, at, style);
+        }
         #[cfg(feature = "fonts")]
         if let Some(atlas) = atlas_for(&self.fonts, style) {
             return self.draw_atlas_text(atlas, text, at, style);
@@ -602,6 +605,10 @@ where
     }
 
     fn measure_text(&self, text: &str, style: &TextStyle) -> Size {
+        #[cfg(feature = "icons")]
+        if matches!(style.font, fusuma_render::Font::Icons) {
+            return Self::icons_size(text, style.size);
+        }
         #[cfg(feature = "fonts")]
         if let Some(atlas) = atlas_for(&self.fonts, style) {
             let width = atlas.width(text);
@@ -1214,6 +1221,128 @@ mod tests {
 }
 
 #[cfg(test)]
+#[cfg(feature = "icons")]
+mod icon_tests {
+    extern crate std;
+    use std::vec;
+    use std::vec::Vec;
+
+    use fusuma_render::{Font, Probe, Renderer, TextStyle};
+
+    use super::*;
+
+    type Screen = Embedded<Frame<Vec<u16>>>;
+
+    fn screen(w: u16, h: u16) -> Screen {
+        Embedded::new(Frame::new(w, h, vec![0u16; usize::from(w) * usize::from(h)]).unwrap())
+    }
+
+    /// The brightness (0 to 255) of every pixel of a `w x h` area of `r`.
+    fn grey(r: &impl Probe, w: u32, h: u32) -> Vec<u8> {
+        (0..h as i32)
+            .flat_map(|y| (0..w as i32).map(move |x| (x, y)))
+            .map(|(x, y)| r.pixel(x, y).map_or(0, |c| c.g))
+            .collect()
+    }
+
+    /// White `text` on black in `font` at line `size`, drawn by `r`.
+    fn paint<R: Renderer>(r: &mut R, text: &str, font: Font, size: u32) {
+        r.clear(Color::BLACK).unwrap();
+        r.draw_text(
+            text,
+            Point::new(2, 2),
+            &TextStyle::new(size, Color::WHITE).font(font),
+        )
+        .unwrap();
+    }
+
+    /// Every icon, drawn by the integer renderer from its shapes and by Vello from the font's outlines: the same ink in
+    /// the same square (the line's), at every size. The weighted overlap of the two pictures is how alike they are.
+    #[test]
+    fn every_icon_looks_like_vellos() {
+        use fusuma_icons::Icon;
+        let mut total = 0.0;
+        let mut n = 0.0;
+        let (mut dx, mut dy, mut ratio) = (0.0, 0.0, 0.0);
+        let mut bad: Vec<(f64, std::string::String)> = Vec::new();
+        for size in [16u32, 24, 40] {
+            let (w, h) = (size + 8, size + 8);
+            let (mut a, mut v) = (
+                screen(w as u16, h as u16),
+                fusuma_render_vello_cpu::new(w, h).unwrap(),
+            );
+            for icon in Icon::ALL {
+                let mut text = [0u8; 4];
+                let text = icon.glyph().encode_utf8(&mut text);
+                a.clear(Color::BLACK).unwrap();
+                v.clear(Color::BLACK).unwrap();
+                paint(&mut a, text, Font::Icons, size);
+                paint(&mut v, text, Font::Icons, size);
+                let (pa, pv) = (grey(&a, w, h), grey(&v, w, h));
+                let ink = |p: &[u8]| p.iter().map(|&g| u64::from(g)).sum::<u64>();
+                assert!(ink(&pv) > 0, "{icon} {size}: Vello drew nothing");
+                assert!(ink(&pa) > 0, "{icon} {size}: drew nothing");
+                let inter: u64 = pa.iter().zip(&pv).map(|(&x, &y)| u64::from(x.min(y))).sum();
+                let union: u64 = pa.iter().zip(&pv).map(|(&x, &y)| u64::from(x.max(y))).sum();
+                let like = inter as f64 / union as f64;
+                total += like;
+                n += 1.0;
+                {
+                    let c = |p: &[u8]| {
+                        let (mut sx, mut sy, mut t) = (0f64, 0f64, 0f64);
+                        for (i, &g) in p.iter().enumerate() {
+                            let (x, y) = ((i as u32 % w) as f64, (i as u32 / w) as f64);
+                            sx += x * f64::from(g);
+                            sy += y * f64::from(g);
+                            t += f64::from(g);
+                        }
+                        (sx / t, sy / t, t)
+                    };
+                    let (ca, cv) = (c(&pa), c(&pv));
+                    dx += ca.0 - cv.0;
+                    dy += ca.1 - cv.1;
+                    ratio += ca.2 / cv.2;
+                    bad.push((like, std::format!("{icon} {size}")));
+                }
+                // Inside the square (with a pixel for the stroke's round ends).
+                for y in 0..h {
+                    for x in 0..w {
+                        let inside = (1..3 + size).contains(&x) && (1..3 + size).contains(&y);
+                        assert!(
+                            inside || pa[(y * w + x) as usize] == 0,
+                            "{icon} {size}: ink at ({x}, {y})"
+                        );
+                    }
+                }
+            }
+        }
+        bad.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (dx, dy, ratio, mean) = (dx / n, dy / n, ratio / n, total / n);
+        // Vello places the glyphs on whole pixels and draws the font's outlines; ours are the strokes themselves.
+        assert!(
+            dx.abs() < 0.3 && dy.abs() < 0.3,
+            "the ink is shifted by ({dx:.3}, {dy:.3}) px"
+        );
+        assert!((0.85..1.15).contains(&ratio), "ink ratio {ratio:.3}");
+        assert!(mean > 0.75, "mean overlap {mean:.3}");
+        assert!(bad[0].0 > 0.3, "{}: overlap {:.3}", bad[0].1, bad[0].0);
+    }
+
+    /// An icon is a square of its size, like the atlas icon it replaces.
+    #[test]
+    fn an_icon_measures_as_a_square() {
+        use fusuma_icons::Icon;
+        let a = screen(20, 20);
+        for size in [10u32, 15, 20, 33] {
+            let mut text = [0u8; 4];
+            let text = Icon::Settings.glyph().encode_utf8(&mut text);
+            let m = a.measure_text(text, &TextStyle::new(size, Color::WHITE).font(Font::Icons));
+            assert_eq!((m.w, m.h), (size, size));
+        }
+    }
+}
+
+#[cfg(test)]
 #[cfg(feature = "fonts")]
 mod atlas_text_tests {
     extern crate std;
@@ -1445,54 +1574,6 @@ mod atlas_text_tests {
             }
         }
         assert_eq!(closer, 5, "every line is nearer Vello's with kerning");
-    }
-
-    /// An icon, drawn by the integer renderer from its atlas and by Vello from the font's outlines: the same ink in the
-    /// same square (the line's), at every size.
-    #[cfg(feature = "icons")]
-    #[test]
-    fn icons_fill_their_square_like_vellos() {
-        use fusuma_icons::Icon;
-        for (icon, size) in [
-            (Icon::Settings, 20u32),
-            (Icon::House, 15),
-            (Icon::Wifi, 10),
-            (Icon::Zap, 20),
-            (Icon::Trash2, 15),
-            (Icon::Search, 10),
-            (Icon::ChevronDown, 20),
-        ] {
-            let mut text = [0u8; 4];
-            let text = icon.glyph().encode_utf8(&mut text);
-            let (w, h) = (40u32, 40u32);
-            let (mut a, mut v) = (
-                screen(w as u16, h as u16),
-                fusuma_render_vello_cpu::new(w, h).unwrap(),
-            );
-            paint(&mut a, text, Font::Icons, size);
-            paint(&mut v, text, Font::Icons, size);
-            let (pa, pv) = (grey(&a, w, h), grey(&v, w, h));
-            let ink = |p: &[u8]| p.iter().map(|&g| u64::from(g)).sum::<u64>();
-            assert!(ink(&pv) > 0, "{icon} {size}: Vello drew nothing");
-            let ratio = ink(&pa) as f64 / ink(&pv) as f64;
-            assert!(
-                (0.75..1.25).contains(&ratio),
-                "{icon} {size}: ink {ratio:.3}"
-            );
-            for y in 0..h {
-                for x in 0..w {
-                    let inside = (2..2 + size).contains(&x) && (2..2 + size).contains(&y);
-                    assert!(
-                        inside || pa[(y * w + x) as usize] == 0,
-                        "{icon} {size}: ink at ({x}, {y})"
-                    );
-                }
-            }
-            let m = a.measure_text(text, &TextStyle::new(size, Color::WHITE).font(Font::Icons));
-            assert_eq!((m.w, m.h), (size, size), "{icon}: a square");
-            let mv = v.measure_text(text, &TextStyle::new(size, Color::WHITE).font(Font::Icons));
-            assert_eq!((mv.w, mv.h), (size, size), "{icon}: Vello's square");
-        }
     }
 
     /// The atlas draws the same text as Vello with the same font: the same ink in the same place. Not the same
