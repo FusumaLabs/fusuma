@@ -271,6 +271,7 @@ impl<const N: usize> Tree<N> {
                             theme.radius(n.style.round),
                             n.style.elevation,
                             theme.elevation_style,
+                            theme.elevation_blur,
                             &theme.colors,
                         )?;
                     }

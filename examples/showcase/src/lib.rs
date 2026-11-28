@@ -1237,6 +1237,11 @@ impl Showcase {
                 self.theme = self.make_theme();
                 self.rebuild();
             }
+            P::Blur(v) => {
+                self.x.blur = v.min(1000);
+                self.theme = self.make_theme();
+                self.rebuild();
+            }
             P::IconPick(i) => {
                 self.x.icon_pick = i;
                 let _ = write!(
@@ -1552,6 +1557,7 @@ impl Showcase {
             3 => fusuma::ElevationStyle::Off,
             _ => t.elevation_style,
         };
+        t.elevation_blur = self.x.blur;
         t.with_text_scale(self.text_scale)
             .scaled(self.scale)
             .with_motion(budget)
@@ -2534,13 +2540,23 @@ mod tests {
         if let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") {
             go(&mut s, Page::Foundations);
             s.page_message(pages::PageMsg::Shadows(2), &mut say);
+            s.page_message(pages::PageMsg::Blur(500), &mut say);
             s.frame(&mut r).unwrap();
-            if let Some(c) = s.content {
-                s.tree.scroll_to(c, 400);
-                App::tick(&mut s, 1000);
-            }
-            s.frame(&mut r).unwrap();
-            let png = fusuma::renderers::vello_cpu::png(&r).unwrap();
+            let mut shot = |s: &mut Showcase, v: u16| {
+                s.page_message(pages::PageMsg::Blur(v), &mut say);
+                s.frame(&mut r).unwrap();
+                if let Some(c) = s.content {
+                    s.tree.scroll_to(c, 400);
+                }
+                App::tick(s, 1000);
+                s.redraw_all();
+                s.frame(&mut r).unwrap();
+                fusuma::renderers::vello_cpu::png(&r).unwrap()
+            };
+            let soft = shot(&mut s, 1000);
+            let hard = shot(&mut s, 0);
+            assert!(soft != hard, "the softness changes the shadow");
+            let png = shot(&mut s, 500);
             std::fs::write(std::format!("{dir}/elevation-card.png"), png).unwrap();
         }
     }

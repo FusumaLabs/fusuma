@@ -173,6 +173,8 @@ pub struct Theme {
     pub elevation: u32,
     /// How the elevation of a box (and of the floating panels) is drawn (see [`ElevationStyle`](crate::ElevationStyle)).
     pub elevation_style: crate::elevation::ElevationStyle,
+    /// How soft a blurred elevation is, in thousandths: 1000 is the full blur, 0 a hard edge.
+    pub elevation_blur: u16,
     /// Width of outlines, in pixels.
     pub border_width: u32,
     /// Side of the box of a checkbox and the diameter of a radio button, in pixels.
@@ -321,6 +323,15 @@ impl Fonts {
 }
 
 impl Theme {
+    /// This theme with a blurred elevation `permille` thousandths as soft as the full blur.
+    #[must_use]
+    pub const fn with_elevation_blur(self, permille: u16) -> Self {
+        Self {
+            elevation_blur: permille,
+            ..self
+        }
+    }
+
     /// This theme with elevation drawn as `style` (see [`ElevationStyle`](crate::ElevationStyle)).
     #[must_use]
     pub const fn with_elevation_style(self, style: crate::ElevationStyle) -> Self {
@@ -440,6 +451,7 @@ impl Theme {
             control_height: s(self.control_height, p, 1),
             elevation: s(self.elevation, p, 0),
             elevation_style: self.elevation_style,
+            elevation_blur: self.elevation_blur,
             border_width: s(self.border_width, p, 1),
             indicator: s(self.indicator, p, 1),
             track_height: s(self.track_height, p, 1),
@@ -1581,6 +1593,7 @@ impl Theme {
         control_height: 44,
         elevation: 8,
         elevation_style: crate::elevation::ElevationStyle::Off,
+        elevation_blur: 1000,
         border_width: 1,
         indicator: 20,
         track_height: 8,
@@ -1631,6 +1644,7 @@ impl Theme {
         control_height: 1,
         elevation: 0,
         elevation_style: crate::elevation::ElevationStyle::Off,
+        elevation_blur: 1000,
         border_width: 1,
         indicator: 3,
         track_height: 1,

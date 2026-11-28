@@ -400,6 +400,7 @@ impl<const N: usize> Tree<N> {
                 radius,
                 crate::Elevation::Lifted,
                 theme.elevation_style,
+                theme.elevation_blur,
                 &theme.colors,
             )?;
         } else if let Some(shadow) = look.shadow {

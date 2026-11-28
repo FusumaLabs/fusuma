@@ -269,6 +269,7 @@ impl<const N: usize> Tree<N> {
                         look.radius,
                         crate::Elevation::Raised,
                         theme.elevation_style,
+                        theme.elevation_blur,
                         &theme.colors,
                     )?;
                 }

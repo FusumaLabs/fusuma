@@ -191,6 +191,7 @@ pub(crate) const THEME: Theme = Theme {
     control_height: 44,
     elevation: 0,
     elevation_style: ElevationStyle::Sheets,
+    elevation_blur: 1000,
     border_width: 1,
     indicator: 20,
     track_height: 6,

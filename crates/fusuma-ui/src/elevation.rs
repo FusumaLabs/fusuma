@@ -93,7 +93,8 @@ impl ElevationStyle {
     }
 }
 
-/// Draws what lifts a box of `rect` with corners of `radius` to `level`, under it: draw this first, then the box.
+/// Draws what lifts a box of `rect` with corners of `radius` to `level`, under it: draw this first, then the box. `soft` is how
+/// soft a blurred shadow is, in thousandths of the full softness (see [`Theme::elevation_blur`](crate::Theme::elevation_blur)).
 ///
 /// # Errors
 /// What the renderer returns.
@@ -103,6 +104,7 @@ pub fn paint_elevation<R: Renderer>(
     radius: u32,
     level: Elevation,
     style: ElevationStyle,
+    soft: u16,
     colors: &Colors,
 ) -> Result<(), R::Error> {
     if level == Elevation::Flat || rect.is_empty() {
@@ -117,6 +119,9 @@ pub fn paint_elevation<R: Renderer>(
         ElevationStyle::Off => Ok(()),
         ElevationStyle::Blur => {
             let (blur, dy) = level.blur();
+            let soft = u32::from(soft.min(1000));
+            let blur = (blur * soft / 1000).max(1);
+            let dy = dy * i32::try_from(soft).unwrap_or(1000) / 1000;
             let c = colors.background;
             let dark = u32::from(c.r) + u32::from(c.g) + u32::from(c.b) < 384;
             r.draw_shadow(

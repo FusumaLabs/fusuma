@@ -112,6 +112,8 @@ pub enum PageMsg {
     IconFill(u8),
     /// How the elevation is drawn: 0 as the design says, 1 sheets, 2 blur, 3 off.
     Shadows(u8),
+    /// The softness of the blurred elevation, in thousandths.
+    Blur(u16),
     /// An icon of the Icons page, by its index.
     IconPick(u16),
     /// A chip.
@@ -195,6 +197,8 @@ pub struct Extra {
     pub icon_filled: bool,
     /// How the elevation is drawn (see [`PageMsg::Shadows`]).
     pub shadows: u8,
+    /// How soft the blurred elevation is, in thousandths.
+    pub blur: u16,
 }
 
 impl Extra {
@@ -220,6 +224,7 @@ impl Extra {
         icon_pick: Icon::House as u16,
         icon_filled: false,
         shadows: 0,
+        blur: 1000,
     };
 }
 
@@ -465,6 +470,12 @@ pub fn foundations<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a 
             usize::from(s.x.shadows),
             |i| PageMsg::Shadows(i as u8),
         ),
+        row((
+            text("Softness").caption(),
+            slider(s.x.blur).on_change(PageMsg::Blur),
+        ))
+        .gap(look.sm)
+        .align(CrossAlign::Center),
         row((
             elevated(
                 Elevation::Flat,
