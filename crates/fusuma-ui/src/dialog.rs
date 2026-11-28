@@ -393,7 +393,16 @@ impl<const N: usize> Tree<N> {
         };
         let look = theme.panel_in(self.nodes[i].class, kind);
         let radius = look.radius;
-        if let Some(shadow) = look.shadow {
+        if theme.elevation_style != crate::ElevationStyle::Off {
+            crate::paint_elevation(
+                r,
+                rect,
+                radius,
+                crate::Elevation::Lifted,
+                theme.elevation_style,
+                &theme.colors,
+            )?;
+        } else if let Some(shadow) = look.shadow {
             r.draw_shadow(rect, radius, shadow)?;
         }
         r.fill_rect(rect, radius, look.fill)?;

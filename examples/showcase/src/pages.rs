@@ -4,11 +4,11 @@
 use fusuma::Tone;
 use fusuma::{
     Children, accordion, alert, area_chart, avatar, badge, banner, breadcrumbs, button, card,
-    checkbox, chip, column, divider, each, gauge, gestures, icon, item, menu, named, pagination,
-    paragraph, progress, radio, row, scroll, section, segmented, slider, snackbar, stat_card,
-    stepper, steps, switch, tab, tab_bar, tag, text, text_field, text_fmt, toast, wrap,
+    checkbox, chip, column, divider, each, elevated, gauge, gestures, icon, item, menu, named,
+    pagination, paragraph, progress, radio, row, scroll, section, segmented, slider, snackbar,
+    stat_card, stepper, steps, switch, tab, tab_bar, tag, text, text_field, text_fmt, toast, wrap,
 };
-use fusuma::{CrossAlign, Icon, Id, Length, Round, Surface, Swipe, SwipeDir};
+use fusuma::{CrossAlign, Elevation, Icon, Id, Length, Round, Surface, Swipe, SwipeDir};
 use fusuma::{
     avatar_group, button_group, chip_group, fab, form_field, icon_badge, key_value, marks,
     navigation_bar, search_bar, split_button, toggle_group, toolbar, top_bar,
@@ -110,6 +110,8 @@ pub enum PageMsg {
     IconPage(u32),
     /// Outline (0) or filled (1) on the Icons page.
     IconFill(u8),
+    /// How the elevation is drawn: 0 as the design says, 1 sheets, 2 blur, 3 off.
+    Shadows(u8),
     /// An icon of the Icons page, by its index.
     IconPick(u16),
     /// A chip.
@@ -191,6 +193,8 @@ pub struct Extra {
     pub icon_pick: u16,
     /// Whether the Icons page shows the icons filled in.
     pub icon_filled: bool,
+    /// How the elevation is drawn (see [`PageMsg::Shadows`]).
+    pub shadows: u8,
 }
 
 impl Extra {
@@ -215,6 +219,7 @@ impl Extra {
         icon_page: 1,
         icon_pick: Icon::House as u16,
         icon_filled: false,
+        shadows: 0,
     };
 }
 
@@ -378,7 +383,7 @@ fn gap_bar<'a>(look: Look, name: &'a str, px: u32) -> impl fusuma::View<PageMsg>
 
 /// The Foundations page: what every widget is made from, drawn from the theme in force (the colours, the corners and the
 /// type), so it changes with the design and the palette.
-pub fn foundations<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
+pub fn foundations<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     let colours = card((
         section("Colour"),
         wrap((
@@ -453,11 +458,46 @@ pub fn foundations<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a
     .padding(look.md)
     .gap(look.sm)
     .width(Length::Fill(1));
+    let lift = card((
+        section("Elevation"),
+        segmented(
+            &["Design", "Sheets", "Blur", "Off"],
+            usize::from(s.x.shadows),
+            |i| PageMsg::Shadows(i as u8),
+        ),
+        row((
+            elevated(
+                Elevation::Flat,
+                (text("Flat"), text("on the page").caption()),
+            )
+            .gap(look.xs)
+            .width(Length::Fixed(116)),
+            elevated(
+                Elevation::Raised,
+                (text("Raised"), text("a card").caption()),
+            )
+            .gap(look.xs)
+            .width(Length::Fixed(126)),
+            elevated(
+                Elevation::Lifted,
+                (text("Lifted"), text("a menu").caption()),
+            )
+            .gap(look.xs)
+            .width(Length::Fixed(136)),
+        ))
+        .gap(look.sm)
+        .align(CrossAlign::Center),
+        text("How high a box sits is the app's; how that looks is the theme's.").caption(),
+    ))
+    .padding(look.md)
+    .gap(look.sm)
+    .width(Length::Fill(1));
     (
         (!look.lite).then(|| text("Foundations").title()),
         (!look.lite).then(|| text("What every widget is made from.").caption()),
         colours,
         (!look.lite).then_some(shape),
+        (!look.lite).then_some(lift),
         (!look.lite).then_some(space),
         (!look.lite).then_some(type_scale),
         (!look.lite).then_some(icon_card),
@@ -601,7 +641,7 @@ pub fn agent_grid<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                     name,
                     state,
                     hot,
-                    Length::Fixed(if look.lite { 96 } else { 132 }),
+                    Length::Fixed(if look.lite { 104 } else { 148 }),
                 )
             },
         ),))
@@ -623,7 +663,9 @@ pub fn agent_detail<'a>(look: Look, _: State<'a>) -> impl Children<PageMsg> + 'a
     .gap(look.md);
     (
         (!look.lite).then(|| text("Agent detail").title()),
-        card((
+        elevated(
+            Elevation::Raised,
+            (
             row((
                 sprite(CRAB),
                 column((text("Agents Deck 2").title(), text("personal · hungry · 2m").caption())),
@@ -632,24 +674,35 @@ pub fn agent_detail<'a>(look: Look, _: State<'a>) -> impl Children<PageMsg> + 'a
             ))
             .gap(look.md)
             .align(CrossAlign::Center),
-            text("session").caption(),
-            text("session transfer from work account"),
+            divider(),
+            column((
+                text("session").caption(),
+                text("session transfer from work account"),
+            ))
+            .gap(look.xs),
+            divider(),
             row((
                 text("context"),
                 text_fmt(format_args!("{}%", 340 / 10)),
             ))
             .gap(look.sm),
             segments(340),
+            divider(),
             stats,
-            text("last prompt").caption(),
-            text("fast fix, when we are in the details of the agents, shake is turning on the sick and not release!"),
+            divider(),
+            column((
+                text("last prompt").caption(),
+                text("fast fix, when we are in the details of the agents, shake is turning on the sick and not release!"),
+            ))
+            .gap(look.xs),
             wrap((
                 button("continue on work").primary(),
                 button("stop"),
             ))
             .width(Length::Fill(1))
             .gap(look.sm),
-        ))
+        ),
+        )
         .padding(look.md)
         .gap(look.sm)
         .align(CrossAlign::Stretch)
@@ -661,36 +714,39 @@ pub fn agent_detail<'a>(look: Look, _: State<'a>) -> impl Children<PageMsg> + 'a
 pub fn agent_watch<'a>(look: Look, _: State<'a>) -> impl Children<PageMsg> + 'a {
     (
         (!look.lite).then(|| text("Agent watch").title()),
-        card((
-            row((
-                sprite(CRAB).boxed(30, 24),
-                text("CMM server"),
-                tag(Tone::Success, "running 3m"),
-            ))
-            .gap(look.sm)
-            .align(CrossAlign::Center),
-            text("doing now").caption(),
-            text("bash · null; do sleep 15"),
-            row((
-                text("context"),
-                segments(340),
-                text_fmt(format_args!("{}%", 340 / 10)),
-            ))
-            .gap(look.sm)
-            .align(CrossAlign::Center),
-            wrap((
-                key_value("tokens", "6.2m"),
-                key_value("cost", "$1085"),
-                key_value("turns", "1267"),
-            ))
-            .width(Length::Fill(1))
-            .gap(look.sm),
-            row((
-                button("").icon(Icon::SquareTerminal),
-                button("").icon(Icon::Pause),
-            ))
-            .gap(look.md),
-        ))
+        elevated(
+            Elevation::Raised,
+            (
+                row((
+                    sprite(CRAB).boxed(30, 24),
+                    text("CMM server"),
+                    tag(Tone::Success, "running 3m"),
+                ))
+                .gap(look.sm)
+                .align(CrossAlign::Center),
+                text("doing now").caption(),
+                text("bash · null; do sleep 15"),
+                row((
+                    text("context"),
+                    segments(340),
+                    text_fmt(format_args!("{}%", 340 / 10)),
+                ))
+                .gap(look.sm)
+                .align(CrossAlign::Center),
+                wrap((
+                    key_value("tokens", "6.2m"),
+                    key_value("cost", "$1085"),
+                    key_value("turns", "1267"),
+                ))
+                .width(Length::Fill(1))
+                .gap(look.sm),
+                row((
+                    button("").icon(Icon::SquareTerminal),
+                    button("").icon(Icon::Pause),
+                ))
+                .gap(look.md),
+            ),
+        )
         .padding(look.sm)
         .gap(look.xs)
         .align(CrossAlign::Stretch)
@@ -729,14 +785,14 @@ pub fn components<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                     "Wall Panel",
                     "done · 4mo ago",
                     false,
-                    Length::Fixed(140),
+                    Length::Fixed(156),
                 ),
                 tile(
                     CRAB,
                     "Agents Deck",
                     "hungry · feed me",
                     true,
-                    Length::Fixed(140),
+                    Length::Fixed(156),
                 ),
             ))
             .gap(look.md)

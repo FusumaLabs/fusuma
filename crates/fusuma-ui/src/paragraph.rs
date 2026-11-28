@@ -234,7 +234,7 @@ impl<const N: usize> Tree<N> {
         let Kind::Paragraph { text, role, .. } = n.kind else {
             return Ok(());
         };
-        let inner = n.rect.inset(n.style.padding);
+        let inner = n.rect.inset(n.style.pad());
         let style = theme.text_style(role);
         let (h, gap) = Self::line_metrics(r, theme, role);
         let text = text.as_str();

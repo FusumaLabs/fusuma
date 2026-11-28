@@ -22,6 +22,8 @@ pub struct Decor {
     pub lattice: u32,
     /// Width in pixels of the bar on the left edge of the chosen list item, in the main action's colour; 0 for none.
     pub bar: u32,
+    /// Cards (a surface or a raised surface) get a thin outline even without ticks or a lattice.
+    pub outline: bool,
 }
 
 impl Decor {
@@ -33,6 +35,7 @@ impl Decor {
         frame: false,
         lattice: 0,
         bar: 0,
+        outline: false,
     };
 
     /// This decoration for a glass that shows no greys (e-paper, a memory LCD): what is made of lines (ticks, the frame)

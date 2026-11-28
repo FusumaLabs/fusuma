@@ -1243,7 +1243,8 @@ impl<M: Clone> View<M> for Sprite {
 impl ViewMarker for Sprite {}
 
 /// A square card for one thing among many (a session, a device, a room): its picture, its name and a line of state under
-/// it, centred, `width` wide. `active` raises it so the one that needs a look stands out.
+/// it, centred, `width` wide (the room the theme keeps for its elevation is in it). `active` fills it a step so the one that needs a look
+/// stands out.
 #[must_use]
 pub fn tile<'a, M: Clone + 'a>(
     art: &'static [&'static str],
@@ -1252,17 +1253,22 @@ pub fn tile<'a, M: Clone + 'a>(
     active: bool,
     width: Length,
 ) -> impl View<M> + 'a {
-    column((sprite(art), text(title), text(state).caption()))
-        .gap(4)
-        .padding(8)
-        .width(width)
-        .align(CrossAlign::Center)
-        .background(if active {
-            Surface::Raised
-        } else {
-            Surface::Surface
-        })
-        .round(Round::Medium)
+    column((
+        sprite(art).boxed(36, 27),
+        text(title),
+        text(state).caption(),
+    ))
+    .gap(4)
+    .padding(8)
+    .width(width)
+    .align(CrossAlign::Center)
+    .background(if active {
+        Surface::Raised
+    } else {
+        Surface::Surface
+    })
+    .round(Round::Medium)
+    .elevation(fusuma_ui::Elevation::Raised)
 }
 
 // ── Select, combobox, tree item ─────────────────────────────────────────────────────────────────────────────────

@@ -513,6 +513,7 @@ impl Screen {
         if self.is_reflective() {
             Theme {
                 elevation: 0,
+                elevation_style: t.elevation_style.flat(),
                 decor: t.decor.flat(),
                 ..t
             }

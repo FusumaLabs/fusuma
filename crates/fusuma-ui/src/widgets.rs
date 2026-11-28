@@ -235,7 +235,7 @@ impl<const N: usize> Tree<N> {
         };
         let inner = self.nodes[usize::from(parent)]
             .rect
-            .inset(self.nodes[usize::from(parent)].style.padding);
+            .inset(self.nodes[usize::from(parent)].style.pad());
         let (pos, from, len) = if self.splitter_is_vertical(i) {
             (p.y, inner.y, inner.h)
         } else {
@@ -297,7 +297,7 @@ impl<const N: usize> Tree<N> {
     pub(crate) fn scroll_max_at(&self, i: usize) -> i32 {
         match self.nodes[i].kind {
             Kind::Scroll { content, .. } => {
-                let view = self.nodes[i].rect.inset(self.nodes[i].style.padding).h;
+                let view = self.nodes[i].rect.inset(self.nodes[i].style.pad()).h;
                 i32::try_from(content.saturating_sub(view)).unwrap_or(i32::MAX)
             }
             _ => 0,
@@ -361,7 +361,7 @@ impl<const N: usize> Tree<N> {
         let mut cur = self.nodes[i].parent.map(usize::from);
         while let Some(s) = cur {
             if matches!(self.nodes[s].kind, Kind::Scroll { .. }) {
-                let view = self.nodes[s].rect.inset(self.nodes[s].style.padding);
+                let view = self.nodes[s].rect.inset(self.nodes[s].style.pad());
                 let r = self.nodes[i].rect;
                 let off = self.scroll_offset_at(s);
                 // 64-bit: the rectangles can be anywhere in the coordinate range.

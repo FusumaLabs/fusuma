@@ -4,6 +4,7 @@ use fusuma_anim::Fx;
 use fusuma_icons::Icon;
 use fusuma_render::{Point, Rect, Size};
 
+use crate::elevation::Elevation;
 use crate::theme::{ButtonVariant, Round, Surface, TextRole};
 
 use crate::textinput::InputText;
@@ -157,14 +158,16 @@ pub struct Style {
     pub height: Length,
     /// Space between the edge and the content, on all sides.
     pub padding: u32,
-    /// Space between children.
-    pub gap: u32,
+    /// Space between children, in pixels (up to 65 535: a wider gap is that).
+    pub gap: u16,
     /// Where children sit across the container's direction.
     pub align: CrossAlign,
     /// The container's background.
     pub background: Surface,
     /// The container's corner rounding.
     pub round: Round,
+    /// How far the container lifts off what is under it (see [`Elevation`]): it keeps room for the shadow, inside its place.
+    pub elevation: Elevation,
 }
 
 impl Style {
@@ -177,6 +180,7 @@ impl Style {
         align: CrossAlign::Start,
         background: Surface::None,
         round: Round::None,
+        elevation: Elevation::Flat,
     };
 
     /// The default style.
@@ -206,6 +210,11 @@ impl Style {
     /// With a gap between children.
     #[must_use]
     pub const fn gap(self, gap: u32) -> Self {
+        let gap = if gap > u16::MAX as u32 {
+            u16::MAX
+        } else {
+            gap as u16
+        };
         Self { gap, ..self }
     }
 
@@ -225,6 +234,18 @@ impl Style {
     #[must_use]
     pub const fn round(self, round: Round) -> Self {
         Self { round, ..self }
+    }
+
+    /// With an elevation.
+    #[must_use]
+    pub const fn elevation(self, elevation: Elevation) -> Self {
+        Self { elevation, ..self }
+    }
+
+    /// The room between the edge and the content: the padding and what the elevation keeps for its shadow.
+    #[must_use]
+    pub const fn pad(&self) -> u32 {
+        self.padding.saturating_add(self.elevation.margin())
     }
 }
 

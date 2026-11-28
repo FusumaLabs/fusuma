@@ -42,7 +42,7 @@ fn px(v: i32) -> Fx {
 impl<const N: usize> Tree<N> {
     /// The visible height of container `s`, in pixels.
     fn view_h(&self, s: usize) -> i32 {
-        i32::try_from(self.nodes[s].rect.inset(self.nodes[s].style.padding).h).unwrap_or(i32::MAX)
+        i32::try_from(self.nodes[s].rect.inset(self.nodes[s].style.pad()).h).unwrap_or(i32::MAX)
     }
 
     /// Where container `s` shows the content when the finger would have it at `raw` pixels (unclamped): the offset

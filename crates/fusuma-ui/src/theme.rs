@@ -171,6 +171,8 @@ pub struct Theme {
     /// How far a floating panel (a dialog, a menu, a toast) lifts off the page, in pixels: the blur of its shadow, 0 for none.
     /// A reflective screen (e-paper) takes it away, a shadow of grays is not a thing it can show.
     pub elevation: u32,
+    /// How the elevation of a box (and of the floating panels) is drawn (see [`ElevationStyle`](crate::ElevationStyle)).
+    pub elevation_style: crate::elevation::ElevationStyle,
     /// Width of outlines, in pixels.
     pub border_width: u32,
     /// Side of the box of a checkbox and the diameter of a radio button, in pixels.
@@ -319,6 +321,15 @@ impl Fonts {
 }
 
 impl Theme {
+    /// This theme with elevation drawn as `style` (see [`ElevationStyle`](crate::ElevationStyle)).
+    #[must_use]
+    pub const fn with_elevation_style(self, style: crate::ElevationStyle) -> Self {
+        Self {
+            elevation_style: style,
+            ..self
+        }
+    }
+
     /// This theme with its motion cut to `budget`: half the durations, or none. Apply it to the base theme.
     #[must_use]
     pub const fn with_motion(self, budget: MotionBudget) -> Self {
@@ -428,6 +439,7 @@ impl Theme {
             },
             control_height: s(self.control_height, p, 1),
             elevation: s(self.elevation, p, 0),
+            elevation_style: self.elevation_style,
             border_width: s(self.border_width, p, 1),
             indicator: s(self.indicator, p, 1),
             track_height: s(self.track_height, p, 1),
@@ -1568,6 +1580,7 @@ impl Theme {
         fonts: Fonts::DEFAULT,
         control_height: 44,
         elevation: 8,
+        elevation_style: crate::elevation::ElevationStyle::Off,
         border_width: 1,
         indicator: 20,
         track_height: 8,
@@ -1617,6 +1630,7 @@ impl Theme {
         },
         control_height: 1,
         elevation: 0,
+        elevation_style: crate::elevation::ElevationStyle::Off,
         border_width: 1,
         indicator: 3,
         track_height: 1,

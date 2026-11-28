@@ -189,6 +189,7 @@ pub(crate) const DECOR: Decor = Decor {
     frame: true,
     lattice: 0,
     bar: 0,
+    outline: false,
 };
 
 /// The hooks that put the palette on the widgets.

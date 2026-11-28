@@ -31,7 +31,7 @@ system:
 | --- | --- |
 | Palettes | one page: a dark and a light row of 16 swatches for each of the 27 palettes, bound to that palette's variables |
 | Foundations | the 16 colour roles as swatches, the type scale, spacing bars, radii |
-| Controls | buttons (primary, hover, pressed, secondary, disabled), the chosen and the idle list row (hatched in cyberdeck, a seal bar in fusuma), the dotted progress bar at three values, the progress round the frame, a card and a dialog with corner ticks (cyberdeck) or a lattice line (fusuma) |
+| Controls | buttons (primary, hover, pressed, secondary, disabled), the chosen and the idle list row (hatched in cyberdeck, a seal bar in fusuma), the dotted progress bar at three values, the progress round the frame, a card and a dialog with corner ticks (cyberdeck) or an outline on a sheet of paper (fusuma) |
 
 Fills, strokes, radii and sizes are bound to variables. The decoration is drawn from the `decor/*` numbers, so a system with
 a design without it (none today) shows solid fills and plain bars.

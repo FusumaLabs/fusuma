@@ -1,6 +1,6 @@
 # Fusuma design spec
 
-Named for the sliding paper door: sumi ink (dark) and washi paper (light), one vermilion accent, small corners, no shadow, thin outlines; a second thin outline inside cards and dialogs like the lattice of a shoji screen, a bar on the chosen list row like a seal, an underline under the chosen tab.
+Named for the sliding paper door: sumi ink (dark) and washi paper (light), one vermilion accent, small corners, thin outlines; what floats sits on stacked sheets of paper (hard 1 px edges, no blur; a theme can ask for a blurred shadow instead), a bar on the chosen list row like a seal, an underline under the chosen tab.
 
 Generated from `Theme` and `Palette` by `crates/fusuma-ui/tests/design.rs`; do not edit. The tokens are in `design/tokens/fusuma/`, the design file is built with `nu scripts/design.nu build`.
 
@@ -44,7 +44,7 @@ Contrast is the WCAG ratio of the colour against the surface it is read on (`on-
 | `decor/bar` | 4 |
 | `decor/dots` | 0 |
 | `decor/hatch` | 0 |
-| `decor/lattice` | 4 |
+| `decor/lattice` | 0 |
 | `decor/ticks` | 0 |
 | `radius/lg` | 4 |
 | `radius/md` | 3 |
@@ -69,7 +69,6 @@ fast 100 ms, normal 240 ms, slow 420 ms.
 
 | piece | rule | on a glass without greys |
 | --- | --- | --- |
-| lattice | a 1 px outline `4` px inside the edge of a card and a dialog, in `border` mixed 80 % over the fill | kept (it is a line) |
 | seal bar | a `4` px bar in `primary` on the left edge of the chosen list row, inset a sixth of the height top and bottom | kept |
 
 ## Widgets

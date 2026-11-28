@@ -574,7 +574,7 @@ impl<const N: usize> Tree<N> {
                 pen.clip = outer.intersect(&rect);
                 self.cells_children(i, pen, look);
                 // The scrollbar: always there when there is more than fits (nothing fades in a text UI).
-                let view = rect.inset(n.style.padding).h;
+                let view = rect.inset(n.style.pad()).h;
                 if content > view && rect.w > 0 && view > 0 {
                     let x = rect.right() - 1;
                     let track = look.style(c.border, None, Attrs::DIM);
@@ -620,11 +620,11 @@ impl<const N: usize> Tree<N> {
                         pen.put(rect.x + k as i32, row, ch, st);
                     }
                 } else {
-                    pen.text(rect.x.saturating_add(n.style.padding as i32), row, s, st);
+                    pen.text(rect.x.saturating_add(n.style.pad() as i32), row, s, st);
                 }
             }
             Kind::Paragraph { text, role, .. } => {
-                let inner = rect.inset(n.style.padding);
+                let inner = rect.inset(n.style.pad());
                 let st = match role {
                     TextRole::Title => look.text(look.cells.emphasis.title),
                     TextRole::Caption => {

@@ -9,7 +9,7 @@ use fusuma::{
     column, empty_state, page_window, pagination, segmented, skeleton, snackbar, stat_card,
     step_state, steps, tag, text,
 };
-use fusuma_render::{Point, Probe, Rect};
+use fusuma_render::{Point, Probe, Rect, Renderer};
 use fusuma_render_integer::{Embedded, Frame};
 use fusuma_ui::{CrossAlign, Length, NodeId, Pointer, Style, Theme, Tree};
 
@@ -1801,4 +1801,48 @@ fn a_segmented_bar_lights_ticks_to_its_level_and_a_sprite_draws_in_the_theme_col
         lit[0] == 0 && lit[0] < lit[1] && lit[1] * 3 < lit[2] * 2,
         "{lit:?}"
     );
+}
+
+#[test]
+fn a_lifted_box_keeps_room_for_its_shadow_and_draws_it_as_the_theme_says() {
+    use fusuma::{Elevation, ElevationStyle, elevated};
+    let mut shots = std::vec::Vec::new();
+    for style in [
+        ElevationStyle::Off,
+        ElevationStyle::Sheets,
+        ElevationStyle::Blur,
+    ] {
+        let theme = Theme {
+            elevation_style: style,
+            ..Theme::LIGHT
+        };
+        let mut tree = Tree::<8>::new();
+        let mut host = Host::<Msg, 8>::new();
+        let top = tree.column(None, Style::new()).unwrap();
+        host.sync(
+            &mut tree,
+            Some(top),
+            &elevated(Elevation::Raised, (text("hello"),)).padding(0),
+        )
+        .unwrap();
+        let mut r = screen();
+        r.clear(Theme::LIGHT.colors.background).unwrap();
+        tree.update(&r, &theme, BOUNDS);
+        tree.paint(&mut r, &theme).unwrap();
+        let card = tree.first_child(top).unwrap();
+        let at = tree.rect(card).unwrap();
+        // The text sits inside the room kept for the shadow, whatever the style.
+        let label = tree.first_child(card).unwrap();
+        let t = tree.rect(label).unwrap();
+        assert!(
+            t.x >= at.x + 5 && t.y >= at.y + 5,
+            "{style:?}: {t:?} in {at:?}"
+        );
+        // Under the card (inside its room, below the body) is paper-coloured sheets, a blur, or the page.
+        let below = r.pixel(at.x + at.w as i32 / 2, at.y + at.h as i32 - 3);
+        shots.push(below);
+    }
+    assert_ne!(shots[0], shots[1], "sheets show under the card");
+    assert_ne!(shots[0], shots[2], "a blur shows under the card");
+    assert_ne!(shots[1], shots[2]);
 }

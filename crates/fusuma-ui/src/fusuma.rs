@@ -1,7 +1,7 @@
 //! The `fusuma` design, named for the sliding paper door of a Japanese house: sumi ink (a warm near-black) and washi paper
-//! (a warm off-white), one vermilion accent, small corners, no shadows, thin outlines. Two decorations belong to it: a
-//! second, thin outline inside cards and dialogs like the frame of a shoji screen ([`Decor::lattice`]), and a bar on the
-//! left edge of the chosen list item like a seal mark ([`Decor::bar`]). Tabs are underlined in the accent.
+//! (a warm off-white), one vermilion accent, small corners, thin outlines. Things that float sit on stacked sheets of
+//! paper, hard one-pixel edges and no blur ([`ElevationStyle::Sheets`]; the theme can ask for a blurred shadow instead).
+//! A bar on the left edge of the chosen list item is its seal mark ([`Decor::bar`]). Tabs are underlined in the accent.
 //!
 //! The same four places as [`cyberdeck`](crate::cyberdeck): [`PALETTE`], [`THEME`] (shapes and sizes), [`DECOR`] and the
 //! [`HOOKS`].
@@ -9,6 +9,7 @@
 use fusuma_render::Color;
 
 use crate::decor::Decor;
+use crate::elevation::ElevationStyle;
 use crate::theme::{
     ButtonState, ButtonStyle, ButtonVariant, Class, Colors, Fonts, Hooks, ItemStyle, MotionTimes,
     Palette, PanelKind, PanelStyle, Radii, Spacing, TabStyle, TextSizes, Theme,
@@ -146,14 +147,15 @@ pub(crate) const SAKURA: Palette = with_accent(
     ],
 );
 
-/// The decoration: a lattice line 4 pixels inside cards and dialogs, a 4 pixel bar on the chosen item.
+/// The decoration: a thin outline on cards, a 4 pixel bar on the chosen item.
 pub(crate) const DECOR: Decor = Decor {
     ticks: 0,
     hatch: 0,
     dots: 0,
     frame: false,
-    lattice: 4,
+    lattice: 0,
     bar: 4,
+    outline: true,
 };
 
 /// The hooks that put the palette on the widgets.
@@ -188,6 +190,7 @@ pub(crate) const THEME: Theme = Theme {
     fonts: Fonts::DEFAULT,
     control_height: 44,
     elevation: 0,
+    elevation_style: ElevationStyle::Sheets,
     border_width: 1,
     indicator: 20,
     track_height: 6,
@@ -375,7 +378,9 @@ mod tests {
         assert_eq!((THEME.radii.sm, THEME.radii.md, THEME.radii.lg), (2, 3, 4));
         assert_eq!((THEME.elevation, THEME.border_width), (0, 1));
         const { assert!(THEME.control_height >= 44) };
-        assert_eq!((THEME.decor.lattice, THEME.decor.bar), (4, 4));
+        assert_eq!((THEME.decor.lattice, THEME.decor.bar), (0, 4));
+        const { assert!(THEME.decor.outline) };
+        assert_eq!(THEME.elevation_style, ElevationStyle::Sheets);
         assert_eq!((THEME.decor.ticks, THEME.decor.hatch), (0, 0));
         assert!(
             THEME.hooks.panel.unwrap()(&THEME, 0, PanelKind::Dialog)

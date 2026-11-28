@@ -70,7 +70,13 @@ impl<const N: usize> Tree<N> {
     /// only the changed subtrees can follow without changing this interface.
     pub fn update<M: fusuma_render::Measure>(&mut self, renderer: &M, theme: &Theme, bounds: Rect) {
         self.update_disabled();
-        self.shadow_reach = theme.elevation.saturating_mul(2);
+        self.shadow_reach = theme.elevation.saturating_mul(2).max(
+            if theme.elevation_style == crate::elevation::ElevationStyle::Off {
+                0
+            } else {
+                crate::elevation::Elevation::Lifted.margin()
+            },
+        );
         self.layout(renderer, theme, bounds);
     }
 
@@ -205,7 +211,7 @@ impl<const N: usize> Tree<N> {
             if let Kind::Paragraph { wrap_w, .. } | Kind::Flow { wrap_w, .. } = &mut n.kind
                 && n.alive
             {
-                let width = n.rect.w.saturating_sub(n.style.padding.saturating_mul(2));
+                let width = n.rect.w.saturating_sub(n.style.pad().saturating_mul(2));
                 if *wrap_w != width {
                     *wrap_w = width;
                     changed = true;
@@ -282,7 +288,7 @@ impl<const N: usize> Tree<N> {
     /// The size node `i` wants, from its content and its style.
     fn measure<M: fusuma_render::Measure>(&self, i: usize, renderer: &M, theme: &Theme) -> Size {
         let n = &self.nodes[i];
-        let pad = n.style.padding.saturating_mul(2);
+        let pad = n.style.pad().saturating_mul(2);
         let content = match n.kind {
             Kind::Label { text, role } => {
                 renderer.measure_text(text.as_str(), &theme.text_style(role))
@@ -358,7 +364,8 @@ impl<const N: usize> Tree<N> {
                     count += 1;
                     c = child.next;
                 }
-                main = main.saturating_add(n.style.gap.saturating_mul(count.saturating_sub(1)));
+                main = main
+                    .saturating_add(u32::from(n.style.gap).saturating_mul(count.saturating_sub(1)));
                 size_of(axis, main, cross)
             }
         };
@@ -387,10 +394,8 @@ impl<const N: usize> Tree<N> {
     /// How wide a grid's columns are at `avail`: its width shared out, or, when it has no width of its own yet (`natural`), as
     /// wide as the widest cell.
     fn grid_cell(&self, i: usize, avail: u32, cols: u8, natural: bool) -> u32 {
-        let gaps = self.nodes[i]
-            .style
-            .gap
-            .saturating_mul(u32::from(cols).saturating_sub(1));
+        let gaps =
+            u32::from(self.nodes[i].style.gap).saturating_mul(u32::from(cols).saturating_sub(1));
         let shared = avail.saturating_sub(gaps) / u32::from(cols.max(1));
         if !natural {
             return shared;
@@ -414,7 +419,7 @@ impl<const N: usize> Tree<N> {
         grid: (u8, u32),
         cur: &mut FlowCursor,
     ) -> Option<(usize, u32, u32, u32, u32)> {
-        let gap = self.nodes[i].style.gap;
+        let gap = u32::from(self.nodes[i].style.gap);
         let (cols, cell) = grid;
         if cur.left == 0 {
             // Start a line: how many children fit it, and how tall it is.
@@ -494,7 +499,7 @@ impl<const N: usize> Tree<N> {
     /// Puts the children of a flow inside it, line by line.
     fn place_flow(&mut self, i: usize) {
         let st = self.nodes[i].style;
-        let inner = self.nodes[i].rect.inset(st.padding);
+        let inner = self.nodes[i].rect.inset(st.pad());
         let mut c = self.nodes[i].first;
         while let Some(ci) = c {
             let ci = usize::from(ci);
@@ -546,7 +551,7 @@ impl<const N: usize> Tree<N> {
             _ => return,
         };
         let st = self.nodes[i].style;
-        let inner = self.nodes[i].rect.inset(st.padding);
+        let inner = self.nodes[i].rect.inset(st.pad());
         // What a child's length means here: in a scroll container the height is the natural one, because
         // there is no fixed room to share out.
         let main_of_child = |style: &Style| match main_len(axis, style) {
@@ -573,7 +578,7 @@ impl<const N: usize> Tree<N> {
             }
             c = child.next;
         }
-        let gaps = st.gap.saturating_mul(count.saturating_sub(1));
+        let gaps = u32::from(st.gap).saturating_mul(count.saturating_sub(1));
         // A scroll container: how tall the content is, and where the window onto it starts.
         let mut start: i64 = 0;
         if scrolls {
@@ -1286,7 +1291,7 @@ mod tests {
                     continue;
                 };
                 let (st, rect) = (t.nodes[i].style, t.nodes[i].rect);
-                let inner = rect.inset(st.padding);
+                let inner = rect.inset(st.pad());
                 let (main_total, cross_total) = match axis {
                     Axis::Column => (inner.h, inner.w),
                     Axis::Row => (inner.w, inner.h),
@@ -1298,7 +1303,7 @@ mod tests {
                 };
                 let is_fill =
                     |k: usize| matches!(main_len(axis, &t.nodes[k].style), Length::Fill(_));
-                let gaps = st.gap.saturating_mul(kids.len().saturating_sub(1) as u32);
+                let gaps = u32::from(st.gap).saturating_mul(kids.len().saturating_sub(1) as u32);
                 let taken: u32 = kids
                     .iter()
                     .filter(|&&k| !is_fill(k))

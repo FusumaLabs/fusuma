@@ -79,7 +79,30 @@ pub const fn card<C>(children: C) -> Container<C> {
     }
 }
 
+/// Children on a sheet that sits `level` above the page: a column on the card surface, rounded, with room inside and room
+/// around it for what the theme draws under it (stacked sheets of paper or a blurred shadow, by the theme's
+/// [`ElevationStyle`](fusuma_ui::ElevationStyle)).
+#[must_use]
+pub fn elevated<C>(level: fusuma_ui::Elevation, children: C) -> Container<C> {
+    Container {
+        shape: Shape::Column,
+        style: Style::DEFAULT
+            .background(Surface::Surface)
+            .round(fusuma_ui::Round::Medium)
+            .elevation(level)
+            .padding(12),
+        children,
+    }
+}
+
 impl<C> Container<C> {
+    /// How far this lifts off the page (see [`elevated`]).
+    #[must_use]
+    pub fn elevation(mut self, level: fusuma_ui::Elevation) -> Self {
+        self.style = self.style.elevation(level);
+        self
+    }
+
     /// Room around the children, in pixels.
     #[must_use]
     pub fn padding(mut self, px: u32) -> Self {

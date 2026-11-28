@@ -260,7 +260,19 @@ impl<const N: usize> Tree<N> {
                 )
             };
             let look = theme.panel_in(n.class, crate::theme::PanelKind::Toast);
-            if let Some(sh) = look.shadow {
+            if theme.elevation_style != crate::ElevationStyle::Off {
+                // Hard sheets do not fade: a fading toast leaves them out until it is whole.
+                if alpha == 255 || theme.elevation_style == crate::ElevationStyle::Blur {
+                    crate::paint_elevation(
+                        r,
+                        rect,
+                        look.radius,
+                        crate::Elevation::Raised,
+                        theme.elevation_style,
+                        &theme.colors,
+                    )?;
+                }
+            } else if let Some(sh) = look.shadow {
                 r.draw_shadow(
                     rect,
                     look.radius,

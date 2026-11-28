@@ -37,7 +37,7 @@ fn systems() -> [System; 2] {
         System {
             id: "fusuma",
             title: "Fusuma",
-            about: "Named for the sliding paper door: sumi ink (dark) and washi paper (light), one vermilion accent, small corners, no shadow, thin outlines; a second thin outline inside cards and dialogs like the lattice of a shoji screen, a bar on the chosen list row like a seal, an underline under the chosen tab.",
+            about: "Named for the sliding paper door: sumi ink (dark) and washi paper (light), one vermilion accent, small corners, thin outlines; what floats sits on stacked sheets of paper (hard 1 px edges, no blur; a theme can ask for a blurred shadow instead), a bar on the chosen list row like a seal, an underline under the chosen tab.",
             theme: Theme::FUSUMA,
             palette: Palette::WASHI,
         },
@@ -646,12 +646,12 @@ fn the_tokens_are_valid_and_carry_every_role_and_number() {
     );
 }
 
-/// The fusuma design on the real renderer: the lattice line is `lattice` px inside a card's edge and the seal bar is `bar`
-/// px wide on the chosen row, as the tokens say.
+/// The fusuma design on the real renderer: a card has an outline, a lifted one has sheets under it that a blur or `Off`
+/// replaces, and the seal bar is `bar` px wide on the chosen row, as the tokens say.
 #[test]
-fn the_fusuma_lattice_and_bar_are_where_the_tokens_say() {
+fn the_fusuma_card_sheets_and_bar_are_where_the_tokens_say() {
     use fusuma_render::{Probe, Rect, Renderer};
-    use fusuma_ui::{Style, Tree};
+    use fusuma_ui::{Elevation, ElevationStyle, Style, Tree};
     let t = Theme::FUSUMA;
     let c = t.colors;
     let d = t.decor;
@@ -671,15 +671,44 @@ fn the_fusuma_lattice_and_bar_are_where_the_tokens_say() {
     s.clear(c.background).unwrap();
     tree.paint(&mut s, &t).unwrap();
     let r = tree.rect(card).unwrap();
-    let (mid, inset) = (r.y + (r.h / 2) as i32, d.lattice as i32);
-    // Scanning in from the left edge: the outline, then the fill, then the lattice line, then the fill again.
+    let mid = r.y + (r.h / 2) as i32;
+    // Scanning in from the left edge: the outline, then the fill, and no second line inside it.
     assert_eq!(s.pixel(r.x, mid), Some(c.border), "the outline");
-    let fill = s.pixel(r.x + 1, mid).unwrap();
-    assert_eq!(fill, c.surface);
-    let line = s.pixel(r.x + inset, mid).unwrap();
-    assert_ne!(line, fill, "the lattice line");
-    assert_eq!(s.pixel(r.x + inset - 1, mid), Some(fill));
-    assert_eq!(s.pixel(r.x + inset + 1, mid), Some(fill), "one pixel wide");
+    assert_eq!(s.pixel(r.x + 1, mid), Some(c.surface));
+    assert_eq!(s.pixel(r.x + 4, mid), Some(c.surface), "no lattice");
+
+    // Lifted: the edge of a sheet under the box, and nothing there when the theme says Off.
+    for (style, sheet) in [(ElevationStyle::Sheets, true), (ElevationStyle::Off, false)] {
+        let t = Theme {
+            elevation_style: style,
+            ..Theme::FUSUMA
+        };
+        let mut tree = Tree::<8>::new();
+        let lifted = tree
+            .column(
+                None,
+                Style::new()
+                    .padding(12)
+                    .background(fusuma_ui::Surface::Surface)
+                    .elevation(Elevation::Raised),
+            )
+            .unwrap();
+        tree.label(Some(lifted), "x", fusuma_ui::TextRole::Body)
+            .unwrap();
+        let mut s = fusuma_render_vello_cpu::new(120, 100).unwrap();
+        tree.update(&s, &t, Rect::new(0, 0, 120, 100));
+        s.clear(c.background).unwrap();
+        tree.paint(&mut s, &t).unwrap();
+        let r = tree.rect(lifted).unwrap();
+        // The body ends `margin` above the bottom of its place; the first sheet is the row under it.
+        let body_bottom = r.y + r.h as i32 - Elevation::Raised.margin() as i32;
+        let x = r.x + (r.w / 2) as i32;
+        assert_eq!(
+            s.pixel(x, body_bottom) != Some(c.background),
+            sheet,
+            "{style:?}"
+        );
+    }
 
     // The chosen row: a bar `bar` px wide in the main action's colour on its left edge.
     let mut tree = Tree::<8>::new();

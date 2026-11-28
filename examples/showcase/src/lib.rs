@@ -1004,7 +1004,15 @@ impl Showcase {
         let c = if compact
             || matches!(
                 page,
-                Page::Components | Page::Data | Page::Pickers | Page::Bars | Page::Icons
+                Page::Components
+                    | Page::Data
+                    | Page::Pickers
+                    | Page::Bars
+                    | Page::Icons
+                    | Page::Foundations
+                    | Page::Typography
+                    | Page::AgentDetail
+                    | Page::AgentWatch
             ) {
             t.scroll(body, style)?
         } else {
@@ -1224,6 +1232,11 @@ impl Showcase {
             }
             P::IconPage(p) => self.x.icon_page = p.max(1),
             P::IconFill(f) => self.x.icon_filled = f == 1,
+            P::Shadows(i) => {
+                self.x.shadows = i.min(3);
+                self.theme = self.make_theme();
+                self.rebuild();
+            }
             P::IconPick(i) => {
                 self.x.icon_pick = i;
                 let _ = write!(
@@ -1533,6 +1546,12 @@ impl Showcase {
         if self.class == Class::Watch || self.device.is_reflective() {
             t.elevation = 0;
         }
+        t.elevation_style = match self.x.shadows {
+            1 => fusuma::ElevationStyle::Sheets,
+            2 => fusuma::ElevationStyle::Blur,
+            3 => fusuma::ElevationStyle::Off,
+            _ => t.elevation_style,
+        };
         t.with_text_scale(self.text_scale)
             .scaled(self.scale)
             .with_motion(budget)
@@ -2491,6 +2510,42 @@ mod tests {
     }
 
     #[test]
+    fn the_elevation_is_drawn_as_the_theme_says_and_differs_between_the_styles() {
+        let (mut s, mut r) = app();
+        go(&mut s, Page::AgentGrid);
+        let mut say = Buf::new();
+        let mut seen = std::vec::Vec::new();
+        for (i, name) in ["design", "sheets", "blur", "off"].into_iter().enumerate() {
+            s.page_message(pages::PageMsg::Shadows(i as u8), &mut say);
+            s.frame(&mut r).unwrap();
+            assert!(s.tree().len() < NODES);
+            let png = fusuma::renderers::vello_cpu::png(&r).unwrap();
+            if let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") {
+                std::fs::write(std::format!("{dir}/elevation-{name}.png"), &png).unwrap();
+            }
+            seen.push(png);
+        }
+        // The design's own is the sheets (washi), so those two are the same picture; blur and off differ from it and each other.
+        assert_eq!(seen[0], seen[1], "washi draws sheets");
+        assert_ne!(seen[1], seen[2], "a blur is not sheets");
+        assert_ne!(seen[1], seen[3], "off draws nothing under the tiles");
+        assert_ne!(seen[2], seen[3]);
+        // The card that shows them all, scrolled into view.
+        if let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") {
+            go(&mut s, Page::Foundations);
+            s.page_message(pages::PageMsg::Shadows(2), &mut say);
+            s.frame(&mut r).unwrap();
+            if let Some(c) = s.content {
+                s.tree.scroll_to(c, 400);
+                App::tick(&mut s, 1000);
+            }
+            s.frame(&mut r).unwrap();
+            let png = fusuma::renderers::vello_cpu::png(&r).unwrap();
+            std::fs::write(std::format!("{dir}/elevation-card.png"), png).unwrap();
+        }
+    }
+
+    #[test]
     fn the_text_page_edits_echoes_and_keeps_the_text_when_the_page_is_left() {
         let (mut s, mut r) = app();
         go(&mut s, Page::Text);
@@ -2662,7 +2717,11 @@ mod tests {
                     (t.radii.sm, t.elevation, t.fonts.body),
                     (3, 0, Theme::FUSUMA.fonts.body)
                 );
-                assert_eq!((t.decor.lattice, t.decor.bar), (4, 4));
+                assert_eq!(
+                    (t.decor.lattice, t.decor.bar, t.decor.outline),
+                    (0, 4, true)
+                );
+                assert_eq!(t.elevation_style, fusuma::ElevationStyle::Sheets);
                 assert_eq!(
                     t.colors,
                     if dark {

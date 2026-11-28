@@ -150,7 +150,7 @@ impl<const N: usize> Tree<N> {
             ..
         } = n.kind
         {
-            let view = n.rect.inset(n.style.padding).h;
+            let view = n.rect.inset(n.style.pad()).h;
             let alpha = crate::scrollbar::bar_alpha(shown, theme);
             let color = crate::scrollbar::bar_color(theme, alpha, r.capabilities().alpha);
             if let Some(color) = color.filter(|_| content > view && view > 0) {
@@ -165,7 +165,7 @@ impl<const N: usize> Tree<N> {
                     .right()
                     .saturating_sub(i32::try_from(bar).unwrap_or(0) + 2);
                 let y = track.y.saturating_add(
-                    i32::try_from(n.style.padding.saturating_add(at)).unwrap_or(i32::MAX),
+                    i32::try_from(n.style.pad().saturating_add(at)).unwrap_or(i32::MAX),
                 );
                 result = r.fill_rect(Rect::new(x, y, bar, thumb), bar / 2, color);
             }
@@ -260,9 +260,26 @@ impl<const N: usize> Tree<N> {
         match n.kind {
             Kind::Stack(_) | Kind::Flow { .. } | Kind::Scroll { .. } => {
                 if let Some(color) = theme.surface_in(n.class, n.style.background) {
+                    // A lifted box is drawn inside the room it keeps for what is under it.
+                    let lifted = n.style.elevation != crate::Elevation::Flat
+                        && theme.elevation_style != crate::ElevationStyle::Off;
+                    let rect = rect.inset(n.style.elevation.margin());
+                    if lifted {
+                        crate::paint_elevation(
+                            r,
+                            rect,
+                            theme.radius(n.style.round),
+                            n.style.elevation,
+                            theme.elevation_style,
+                            &theme.colors,
+                        )?;
+                    }
                     r.fill_rect(rect, theme.radius(n.style.round), color)?;
                     // A card gets an outline and ticks in the corners.
-                    if (theme.decor.ticks != 0 || theme.decor.lattice != 0)
+                    if (theme.decor.ticks != 0
+                        || theme.decor.lattice != 0
+                        || theme.decor.outline
+                        || lifted)
                         && matches!(
                             n.style.background,
                             crate::theme::Surface::Surface | crate::theme::Surface::Raised
@@ -327,7 +344,7 @@ impl<const N: usize> Tree<N> {
                     style.knockout = Some(self.behind(i, theme));
                 }
                 let size = r.measure_text(text.as_str(), &style);
-                let at = Point::new(rect.inset(n.style.padding).x, centred(rect, size).y);
+                let at = Point::new(rect.inset(n.style.pad()).x, centred(rect, size).y);
                 Self::in_clip(r, rect, |r| r.draw_text(text.as_str(), at, &style))
             }
             Kind::Tab { .. } => self.paint_tab(i, r, theme),
