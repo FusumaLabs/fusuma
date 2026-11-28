@@ -206,6 +206,17 @@ impl TextEngine {
         size: u32,
         icons: bool,
     ) -> Option<Laid> {
+        // A filled icon's character is not in the font: it is the icon's, which the renderer fills in afterwards.
+        #[cfg(feature = "icons")]
+        let plain: alloc::string::String = if icons {
+            text.chars()
+                .map(fusuma_icons::Icon::unfilled_glyph)
+                .collect()
+        } else {
+            text.into()
+        };
+        #[cfg(feature = "icons")]
+        let text = plain.as_str();
         let em = if icons { size as f32 } else { Self::em(size) };
         let mut b = self
             .layouts

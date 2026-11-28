@@ -31,6 +31,11 @@ for shape in Icon::House.shapes().unwrap() {        // features `paths`
 println!("{}", Icon::House.svg());                  // feature `svg`
 ```
 
+**Filled.** Lucide draws outlines only. `icon.glyph_filled()` is a character (the font has none like it) that asks a renderer
+for the icon filled: its closed shapes (`shape.is_closed()`) are filled in, and what lies inside them (`Shapes::parts()`:
+`Part::Solid`, `Part::Detail`) is cut out in the colour behind it, which a Fusuma widget knows (`TextStyle::knockout`). A
+shape with nothing closed (an arrow) is unchanged.
+
 In Fusuma, widgets take an `Icon` (`button("Save").icon(Icon::Save)`, `tab(..).icon(..)`, `fusuma::icon(Icon::Bell)`) and the
 renderers draw it: **Vello** from the font, at any size; **the integer renderer** (microcontrollers, no font) from the
 shapes, at any size, with round joins and caps (`icons` for the toolkit's own and `[icons] used` in the `fusuma.toml` that

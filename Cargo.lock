@@ -1462,6 +1462,7 @@ name = "fusuma-render-vello-common"
 version = "0.2.0"
 dependencies = [
  "embedded-graphics",
+ "fusuma-icons",
  "fusuma-render",
  "fusuma-text",
  "vello_common",

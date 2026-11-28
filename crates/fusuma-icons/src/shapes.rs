@@ -47,6 +47,77 @@ pub struct Shapes<'a> {
     bytes: &'a [u8],
 }
 
+impl Shape<'_> {
+    /// Whether the shape ends by closing itself (a circle, a polygon, a path ending in `z`): the ones an icon filled
+    /// fills in.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.clone().last() == Some(Cmd::Close)
+    }
+}
+
+impl Shape<'_> {
+    /// The box around the shape's points, `[left, top, right, bottom]` in path units.
+    #[must_use]
+    pub fn bounds(&self) -> [i16; 4] {
+        let mut b = [i16::MAX, i16::MAX, i16::MIN, i16::MIN];
+        let mut add = |p: Pt| {
+            b = [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)];
+        };
+        for cmd in self.clone() {
+            match cmd {
+                Cmd::Move(p) | Cmd::Line(p) => add(p),
+                Cmd::Cubic(a, c, p) => {
+                    add(a);
+                    add(c);
+                    add(p);
+                }
+                Cmd::Close => {}
+            }
+        }
+        b
+    }
+}
+
+/// What a shape is when its icon is filled in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// Only an outline: stroked, as it always is.
+    Outline,
+    /// A closed shape: filled in. `holes` when other shapes of the icon lie inside it, which are cut out of the fill.
+    Solid {
+        /// Whether details lie inside.
+        holes: bool,
+    },
+    /// Lies inside a closed shape: cut out of its fill (stroked, and filled too when closed, in the colour behind).
+    Detail,
+}
+
+impl<'a> Shapes<'a> {
+    /// The shapes with what each is when the icon is filled in. A shape whose box lies inside the box of a closed shape
+    /// (and is not the same box) is a detail of it; a closed shape that is not a detail is solid.
+    pub fn parts(&self) -> impl Iterator<Item = (Shape<'a>, Part)> + '_ {
+        let inside = |a: [i16; 4], b: [i16; 4]| {
+            a != b && a[0] >= b[0] && a[1] >= b[1] && a[2] <= b[2] && a[3] <= b[3]
+        };
+        self.clone().map(move |s| {
+            let b = s.bounds();
+            let detail = self.clone().any(|o| o.is_closed() && inside(b, o.bounds()));
+            let part = if detail {
+                Part::Detail
+            } else if s.is_closed() {
+                let holes = self
+                    .clone()
+                    .any(|o| o.bounds() != b && inside(o.bounds(), b));
+                Part::Solid { holes }
+            } else {
+                Part::Outline
+            };
+            (s, part)
+        })
+    }
+}
+
 impl<'a> Shapes<'a> {
     #[cfg(any(feature = "paths", feature = "paths-used"))]
     pub(crate) const fn new(bytes: &'a [u8]) -> Self {

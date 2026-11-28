@@ -425,12 +425,29 @@ impl ViewMarker for Paragraph {}
 
 /// An icon as a view of its own.
 #[derive(Clone, Copy, Debug)]
-pub struct IconView(fusuma_icons::Icon);
+pub struct IconView(fusuma_icons::Icon, bool);
 
-/// An icon.
+/// An icon, as an outline (see [`IconView::filled`]).
 #[must_use]
 pub const fn icon(icon: fusuma_icons::Icon) -> IconView {
-    IconView(icon)
+    IconView(icon, false)
+}
+
+impl IconView {
+    /// Whether the icon is filled in (its closed shapes as well as its outline), as for a chosen item; an outline when
+    /// not, which is how it starts.
+    #[must_use]
+    pub const fn filled(self, filled: bool) -> Self {
+        Self(self.0, filled)
+    }
+
+    fn glyph(&self) -> char {
+        if self.1 {
+            self.0.glyph_filled()
+        } else {
+            self.0.glyph()
+        }
+    }
 }
 
 impl<M: Clone> View<M> for IconView {
@@ -439,12 +456,12 @@ impl<M: Clone> View<M> for IconView {
         cx: &mut Cx<'_, M, N, K>,
         parent: Option<NodeId>,
     ) -> Result<NodeId, BuildError> {
-        cx.tree.icon(parent, self.0)
+        cx.tree.icon_filled(parent, self.0, self.1)
     }
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
         let mut buf = [0u8; 4];
-        cx.tree.set_text(node, self.0.glyph().encode_utf8(&mut buf));
+        cx.tree.set_text(node, self.glyph().encode_utf8(&mut buf));
     }
 }
 

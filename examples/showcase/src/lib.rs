@@ -1208,6 +1208,7 @@ impl Showcase {
                 self.x.icon_page = 1;
             }
             P::IconPage(p) => self.x.icon_page = p.max(1),
+            P::IconFill(f) => self.x.icon_filled = f == 1,
             P::IconPick(i) => {
                 self.x.icon_pick = i;
                 let _ = write!(
@@ -2462,6 +2463,16 @@ mod tests {
         assert!(pages::has("arrow-up-right", "ARROW-UP"));
         assert!(!pages::has("house", "arrow"));
         assert!(s.tree().len() < NODES);
+        // Filled in, the same icons: the grid's buttons and the pick draw them filled.
+        s.page_message(pages::PageMsg::IconFill(1), &mut say);
+        assert!(s.x.icon_filled);
+        App::edit(&mut s, fusuma::Edit::SelectAll);
+        App::text(&mut s, "circle-");
+        s.frame(&mut r).unwrap();
+        if let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") {
+            let png = fusuma::renderers::vello_cpu::png(&r).unwrap();
+            std::fs::write(std::format!("{dir}/icons-filled.png"), png).unwrap();
+        }
     }
 
     #[test]

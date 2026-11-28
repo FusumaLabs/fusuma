@@ -395,6 +395,64 @@ impl<S: Scene> Inner<S> {
             .all(|r| self.scene.draw_glyphs(&r.font, r.size, &r.glyphs, origin))
     }
 
+    /// Fills in the closed shapes of the icons of `text` that ask to be filled (the font drew their strokes).
+    #[cfg(feature = "icons")]
+    fn fill_icons(&mut self, text: &str, at: Point, style: &TextStyle) {
+        use fusuma_icons::{Cmd, GRID, Icon, Part, Pt, STROKE};
+        let n = u32::try_from(text.chars().count()).unwrap_or(u32::MAX);
+        let size = f64::from(style.size);
+        let left = left_edge(at.x, n.saturating_mul(style.size), style.align);
+        if i64::from(left).abs() > 1 << 22 || i64::from(at.y).abs() > 1 << 22 {
+            return;
+        }
+        let k = size / f64::from(GRID);
+        for (j, c) in text.chars().enumerate() {
+            if !Icon::is_filled_glyph(c) {
+                continue;
+            }
+            let Some(shapes) = Icon::from_glyph(c).and_then(Icon::shapes) else {
+                continue;
+            };
+            let (ox, oy) = (f64::from(left) + size * j as f64, f64::from(at.y));
+            let pt = |p: Pt| kurbo::Point::new(ox + f64::from(p.x) * k, oy + f64::from(p.y) * k);
+            let path = |shape: fusuma_icons::Shape<'_>| {
+                let mut path = BezPath::new();
+                for cmd in shape {
+                    match cmd {
+                        Cmd::Move(p) => path.move_to(pt(p)),
+                        Cmd::Line(p) => path.line_to(pt(p)),
+                        Cmd::Cubic(a, b, p) => path.curve_to(pt(a), pt(b), pt(p)),
+                        Cmd::Close => path.close_path(),
+                    }
+                }
+                path
+            };
+            // The font drew every stroke in the colour; fill the solid shapes, then cut the details out in the colour
+            // behind (an icon with details and no such colour stays an outline).
+            self.scene.set_paint(solid(style.color));
+            for (shape, part) in shapes.parts() {
+                if let Part::Solid { holes } = part
+                    && (!holes || style.knockout.is_some())
+                {
+                    self.scene.fill_path(&path(shape));
+                }
+            }
+            let Some(knock) = style.knockout else {
+                continue;
+            };
+            self.scene.set_paint(solid(knock));
+            for (shape, part) in shapes.parts() {
+                if part == Part::Detail {
+                    let p = path(shape.clone());
+                    if shape.is_closed() {
+                        self.scene.fill_path(&p);
+                    }
+                    self.scene.stroke_path(&p, f64::from(STROKE) * k);
+                }
+            }
+        }
+    }
+
     /// Whether a local point, once translated, is inside the safe band.
     fn point_ok(&self, x: i64, y: i64) -> bool {
         in_band(x + i64::from(self.state.tx)) && in_band(y + i64::from(self.state.ty))
@@ -638,6 +696,10 @@ impl<S: Scene> Renderer for Backend<S> {
         }
         #[cfg(feature = "text")]
         if i.draw_vector_text(text, at, style) {
+            #[cfg(feature = "icons")]
+            if style.font == fusuma_render::Font::Icons {
+                i.fill_icons(text, at, style);
+            }
             return Ok(());
         }
         let font = font_for(style.size);

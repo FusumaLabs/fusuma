@@ -7,7 +7,7 @@ mod shapes;
 use core::fmt;
 
 pub use names::{COUNT, Icon};
-pub use shapes::{Cmd, GRID, Pt, STROKE, Shape, Shapes, UNIT};
+pub use shapes::{Cmd, GRID, Part, Pt, STROKE, Shape, Shapes, UNIT};
 
 /// The Lucide font as TrueType, every icon of it (about 1 MB, linked only where it is used).
 pub const FONT: &[u8] = include_bytes!("../fonts/lucide.ttf");
@@ -27,6 +27,10 @@ pub const LICENCE: &str = include_str!("../fonts/LICENSE-lucide.txt");
 /// The lucide-static version the font and the names are from.
 pub const VERSION: &str = "1.80.0";
 
+/// Added to an icon's character to ask for it filled (a character of Unicode's private plane 15, which the font does not
+/// have): see [`Icon::glyph_filled`].
+pub const FILLED: u32 = 0xF_0000;
+
 impl Icon {
     /// The character of the icon in [`FONT`]: drawn as text in that font, it is the icon.
     #[must_use]
@@ -40,10 +44,35 @@ impl Icon {
         names::NAMES[self as usize]
     }
 
-    /// The icon whose character in [`FONT`] is `c`, when there is one. An alias shares its character with its icon: the
-    /// first of them, in name order, is the one found.
+    /// The character that asks for the icon filled: [`glyph`](Self::glyph) plus [`FILLED`]. The font has no such
+    /// character; a renderer that knows it fills the closed shapes of the icon as well as stroking it.
+    #[must_use]
+    pub fn glyph_filled(self) -> char {
+        let g = self.glyph();
+        char::from_u32(u32::from(g) + FILLED).unwrap_or(g)
+    }
+
+    /// The character of the icon, filled or not, in [`FONT`] terms: `c` with the fill request taken off.
+    #[must_use]
+    pub fn unfilled_glyph(c: char) -> char {
+        if Self::is_filled_glyph(c) {
+            char::from_u32(u32::from(c) - FILLED).unwrap_or(c)
+        } else {
+            c
+        }
+    }
+
+    /// Whether `c` is a [`glyph_filled`](Self::glyph_filled) character.
+    #[must_use]
+    pub fn is_filled_glyph(c: char) -> bool {
+        (FILLED..FILLED + 0x1_0000).contains(&u32::from(c))
+    }
+
+    /// The icon whose character in [`FONT`] is `c`, when there is one; a [`glyph_filled`](Self::glyph_filled) character
+    /// gives its icon too. An alias shares its character with its icon: the first of them, in name order, is the one found.
     #[must_use]
     pub fn from_glyph(c: char) -> Option<Self> {
+        let c = Self::unfilled_glyph(c);
         let at = names::BY_GLYPH.partition_point(|&(g, _)| g < c);
         match names::BY_GLYPH.get(at) {
             Some(&(g, i)) if g == c => Some(Self::ALL[usize::from(i)]),
@@ -134,6 +163,38 @@ impl fmt::Display for Icon {
 mod tests {
     extern crate std;
     use super::*;
+
+    #[test]
+    fn what_a_shape_is_when_filled_follows_what_lies_inside_it() {
+        use crate::Part;
+        // A circle with two lines inside: the circle is solid with holes, the lines are details of it.
+        let parts: std::vec::Vec<Part> = Icon::Info
+            .shapes()
+            .unwrap()
+            .parts()
+            .map(|(_, p)| p)
+            .collect();
+        assert!(parts.contains(&Part::Solid { holes: true }));
+        assert!(parts.contains(&Part::Detail));
+        // A plain arrow has nothing to fill.
+        assert!(
+            Icon::ArrowRight
+                .shapes()
+                .unwrap()
+                .parts()
+                .all(|(_, p)| p == Part::Outline)
+        );
+    }
+
+    #[test]
+    fn a_filled_glyph_is_the_same_icon_asked_to_be_filled() {
+        for icon in Icon::ALL {
+            let f = icon.glyph_filled();
+            assert!(Icon::is_filled_glyph(f) && !Icon::is_filled_glyph(icon.glyph()));
+            assert_eq!(Icon::unfilled_glyph(f), icon.glyph());
+            assert_eq!(Icon::from_glyph(f), Icon::from_glyph(icon.glyph()));
+        }
+    }
 
     #[test]
     fn the_names_are_sorted_and_every_icon_finds_itself_by_its_name() {

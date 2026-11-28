@@ -21,6 +21,9 @@ const CHUNK: usize = 256;
 /// Segments a quadratic and a cubic curve are cut into, finely, and when that is too many edges, coarsely.
 const FINE: (i64, i64) = (12, 16);
 const COARSE: (i64, i64) = (6, 8);
+/// Fewest pieces a curve of an icon is cut into, for one with very many curves.
+#[cfg(feature = "icons")]
+const COARSEST: (i64, i64) = (2, 3);
 /// The sharpest turn that is mitred, as 1000 x its cosine: Vello's miter limit of 4 means `1 + cos >= 1/8`.
 const MITER_COS: i64 = -875;
 /// A turn of a round-joined stroke gentler than this cosine (in 1/1000, about 20 degrees) is left without a join.
@@ -220,7 +223,9 @@ impl Outline {
         t: (i64, i64),
         steps: (i64, i64),
     ) -> Result<Self, TooComplex> {
-        Self::fill_with(path.clone(), t, steps, 1).or_else(|_| Self::fill_with(path, t, COARSE, 1))
+        Self::fill_with(path.clone(), t, steps, 1)
+            .or_else(|_| Self::fill_with(path.clone(), t, COARSE, 1))
+            .or_else(|_| Self::fill_with(path, t, COARSEST, 1))
     }
 
     fn fill_with(

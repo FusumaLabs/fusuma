@@ -271,6 +271,8 @@ pub(crate) enum Kind {
         blend: Fx,
         /// An icon (a character of the icon font) before the text.
         icon: Option<Icon>,
+        /// Whether the icon is filled in (see [`Icon::glyph_filled`]) rather than an outline.
+        filled: bool,
     },
     Spacer,
     /// A place the host fills (a video, a camera, a native view): it takes room like a spacer and draws nothing. The
@@ -1060,8 +1062,26 @@ impl<const N: usize> Tree<N> {
     /// # Errors
     /// [`BuildError`] as for [`label`](Self::label).
     pub fn icon(&mut self, parent: Option<NodeId>, icon: Icon) -> Result<NodeId, BuildError> {
+        self.icon_filled(parent, icon, false)
+    }
+
+    /// Adds an icon that is `filled` in (its closed shapes as well as its outline) or just an outline.
+    ///
+    /// # Errors
+    /// [`BuildError`] as for [`label`](Self::label).
+    pub fn icon_filled(
+        &mut self,
+        parent: Option<NodeId>,
+        icon: Icon,
+        filled: bool,
+    ) -> Result<NodeId, BuildError> {
         let mut buf = [0u8; 4];
-        self.label(parent, icon.glyph().encode_utf8(&mut buf), TextRole::Icon)
+        let c = if filled {
+            icon.glyph_filled()
+        } else {
+            icon.glyph()
+        };
+        self.label(parent, c.encode_utf8(&mut buf), TextRole::Icon)
     }
 
     /// Adds a label.
@@ -1101,6 +1121,7 @@ impl<const N: usize> Tree<N> {
                 variant,
                 blend: Fx::ZERO,
                 icon: None,
+                filled: false,
             },
             Style::DEFAULT,
         )

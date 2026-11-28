@@ -23,7 +23,7 @@ png = ["std", "vello_cpu/png"]
 # there, or through the `fusuma` facade's `fonts-*` features).
 text = ["fusuma-render-vello-common/text", "vello_cpu/text", "dep:fusuma-text"]
 # Icons (`fusuma-icons`' Lucide font) drawn like text.
-icons = ["text", "fusuma-text/icons"]
+icons = ["text", "fusuma-text/icons", "fusuma-render-vello-common/icons"]
 
 [dependencies]
 fusuma-render.workspace = true

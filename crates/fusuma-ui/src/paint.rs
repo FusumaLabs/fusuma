@@ -321,13 +321,18 @@ impl<const N: usize> Tree<N> {
                 {
                     style.color = c;
                 }
+                if role == crate::TextRole::Icon {
+                    style.knockout = Some(self.behind(i, theme));
+                }
                 let size = r.measure_text(text.as_str(), &style);
                 let at = Point::new(rect.inset(n.style.padding).x, centred(rect, size).y);
                 Self::in_clip(r, rect, |r| r.draw_text(text.as_str(), at, &style))
             }
             Kind::Tab { .. } => self.paint_tab(i, r, theme),
             Kind::Paragraph { .. } => self.paint_paragraph(i, r, theme),
-            Kind::Button { text, icon, .. } => {
+            Kind::Button {
+                text, icon, filled, ..
+            } => {
                 let Some(look) = self.button_look(i, theme) else {
                     return Ok(());
                 };
@@ -335,9 +340,17 @@ impl<const N: usize> Tree<N> {
                 if let Some(border) = look.border {
                     r.stroke_rect(rect, look.radius, theme.border_width, border)?;
                 }
-                let m = Self::measure_icon_text(r, theme, icon, text.as_str());
+                let m = Self::measure_icon_text(r, theme, icon, filled, text.as_str());
                 let x = centred(rect, m.size()).x;
-                Self::paint_icon_text(r, theme, rect, x, m, text.as_str(), look.text)?;
+                Self::paint_icon_text(
+                    r,
+                    theme,
+                    rect,
+                    x,
+                    m,
+                    text.as_str(),
+                    (look.text, look.background),
+                )?;
                 self.ring(i, r, theme, look.radius)
             }
         }

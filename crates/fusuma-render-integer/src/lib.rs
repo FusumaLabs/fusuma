@@ -1251,7 +1251,9 @@ mod icon_tests {
         r.draw_text(
             text,
             Point::new(2, 2),
-            &TextStyle::new(size, Color::WHITE).font(font),
+            &TextStyle::new(size, Color::WHITE)
+                .font(font)
+                .knockout(Color::BLACK),
         )
         .unwrap();
     }
@@ -1326,6 +1328,53 @@ mod icon_tests {
         assert!((0.85..1.15).contains(&ratio), "ink ratio {ratio:.3}");
         assert!(mean > 0.75, "mean overlap {mean:.3}");
         assert!(bad[0].0 > 0.3, "{}: overlap {:.3}", bad[0].1, bad[0].0);
+    }
+
+    /// Filled in, an icon has more ink than its outline, on both renderers, and they agree on how much.
+    #[test]
+    fn a_filled_icon_has_its_closed_shapes_filled_on_both_renderers() {
+        use fusuma_icons::Icon;
+        let size = 24u32;
+        let (w, h) = (size + 8, size + 8);
+        let (mut a, mut v) = (
+            screen(w as u16, h as u16),
+            fusuma_render_vello_cpu::new(w, h).unwrap(),
+        );
+        let ink = |p: &[u8]| p.iter().map(|&g| u64::from(g)).sum::<u64>();
+        let (mut total, mut n, mut grew) = (0.0, 0.0, 0);
+        for icon in Icon::ALL {
+            let closed = icon.shapes().is_some_and(|mut s| s.any(|s| s.is_closed()));
+            let mut pics = [(Vec::new(), Vec::new()), (Vec::new(), Vec::new())];
+            for (k, glyph) in [icon.glyph(), icon.glyph_filled()].into_iter().enumerate() {
+                let mut text = [0u8; 4];
+                let text = glyph.encode_utf8(&mut text);
+                a.clear(Color::BLACK).unwrap();
+                v.clear(Color::BLACK).unwrap();
+                paint(&mut a, text, Font::Icons, size);
+                paint(&mut v, text, Font::Icons, size);
+                pics[k] = (grey(&a, w, h), grey(&v, w, h));
+            }
+            let [(oa, ov), (fa, fv)] = pics;
+            if closed {
+                // A closed shape the stroke already covers (a dot) gains nothing; where Vello gains a good deal, so must we.
+                let (ga, gv) = (
+                    ink(&fa).saturating_sub(ink(&oa)),
+                    ink(&fv).saturating_sub(ink(&ov)),
+                );
+                if gv * 10 > ink(&ov) {
+                    assert!(ga * 20 > ink(&oa), "{icon}: Vello gains {gv}, integer {ga}");
+                    grew += 1;
+                }
+            } else {
+                assert_eq!(oa, fa, "{icon}: nothing to fill, yet it changed");
+            }
+            let inter: u64 = fa.iter().zip(&fv).map(|(&x, &y)| u64::from(x.min(y))).sum();
+            let union: u64 = fa.iter().zip(&fv).map(|(&x, &y)| u64::from(x.max(y))).sum();
+            total += inter as f64 / union as f64;
+            n += 1.0;
+        }
+        assert!(grew > 1000, "only {grew} icons have a closed shape");
+        assert!(total / n > 0.8, "mean overlap {:.3}", total / n);
     }
 
     /// An icon is a square of its size, like the atlas icon it replaces.

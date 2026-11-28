@@ -115,6 +115,7 @@ pub struct Button<'a, M> {
     on_press: Option<M>,
     enabled: bool,
     icon: Option<fusuma_icons::Icon>,
+    filled: bool,
 }
 
 /// A button with `text`, secondary until [`Button::primary`].
@@ -126,6 +127,7 @@ pub const fn button<M>(text: &str) -> Button<'_, M> {
         on_press: None,
         enabled: true,
         icon: None,
+        filled: false,
     }
 }
 
@@ -151,7 +153,14 @@ impl<'a, M> Button<'a, M> {
         self
     }
 
-    /// An icon (a character of the icon font) before the text.
+    /// Fills in the icon (its closed shapes as well as its outline): a chosen state, a liked heart. An outline when not.
+    #[must_use]
+    pub const fn icon_filled(mut self, filled: bool) -> Self {
+        self.filled = filled;
+        self
+    }
+
+    /// An icon before the text.
     #[must_use]
     pub const fn icon(mut self, icon: fusuma_icons::Icon) -> Self {
         self.icon = Some(icon);
@@ -165,6 +174,7 @@ impl<M: Clone> Button<'_, M> {
         cx.tree.set_variant(node, self.variant);
         cx.tree.set_enabled(node, self.enabled);
         cx.tree.set_icon(node, self.icon);
+        cx.tree.set_icon_filled(node, self.filled);
         if let Some(m) = &self.on_press {
             cx.msgs.on(node, Handler::Press(m.clone()));
         }

@@ -124,16 +124,53 @@ impl<const N: usize> Tree<N> {
         }
     }
 
-    /// Measures an icon and the text after it, as a widget draws them.
+    /// The colour behind node `i`: that of the nearest surface it sits on, or the background.
+    pub(crate) fn behind(&self, i: usize, theme: &Theme) -> Color {
+        let mut at = self.nodes[i].parent;
+        while let Some(p) = at {
+            let n = &self.nodes[usize::from(p)];
+            if let Some(c) = theme.surface_in(n.class, n.style.background) {
+                return c;
+            }
+            at = n.parent;
+        }
+        theme.colors.background
+    }
+
+    /// Whether the icon of a button is filled in.
+    #[must_use]
+    pub fn icon_is_filled(&self, id: NodeId) -> bool {
+        self.slot(id)
+            .is_some_and(|i| matches!(self.nodes[i].kind, Kind::Button { filled: true, .. }))
+    }
+
+    /// Fills in the icon of a button (or leaves it an outline); a chosen state, a liked heart. The layout is not
+    /// redone: the icon is as wide either way.
+    pub fn set_icon_filled(&mut self, id: NodeId, to: bool) {
+        let Some(i) = self.slot(id) else { return };
+        if let Kind::Button { filled, .. } = &mut self.nodes[i].kind
+            && *filled != to
+        {
+            *filled = to;
+            self.request(i, Flags::PAINT);
+        }
+    }
+
+    /// Measures an icon (`filled` in, or just its outline) and the text after it, as a widget draws them.
     pub(crate) fn measure_icon_text<M: fusuma_render::Measure>(
         r: &M,
         theme: &Theme,
         icon: Option<Icon>,
+        filled: bool,
         text: &str,
     ) -> IconText {
         let body = TextStyle::new(theme.text.body, Color::BLACK).font(theme.fonts.body);
         let icon = icon.map(|icon| {
-            let c = icon.glyph();
+            let c = if filled {
+                icon.glyph_filled()
+            } else {
+                icon.glyph()
+            };
             let mut buf = [0u8; 4];
             let style = TextStyle::new(theme.text.icon, Color::BLACK).font(theme.fonts.icons);
             (c, r.measure_text(c.encode_utf8(&mut buf), &style))
@@ -154,13 +191,15 @@ impl<const N: usize> Tree<N> {
         x: i32,
         m: IconText,
         text: &str,
-        color: Color,
+        (color, behind): (Color, Color),
     ) -> Result<(), R::Error> {
         Self::in_clip(r, area, |r| {
             let mut at = x;
             if let Some((c, size)) = m.icon {
                 let mut buf = [0u8; 4];
-                let style = TextStyle::new(theme.text.icon, color).font(theme.fonts.icons);
+                let style = TextStyle::new(theme.text.icon, color)
+                    .font(theme.fonts.icons)
+                    .knockout(behind);
                 let y = centred(area, size).y;
                 r.draw_text(c.encode_utf8(&mut buf), Point::new(at, y), &style)?;
                 at = at.saturating_add(i32::try_from(size.w.saturating_add(m.gap)).unwrap_or(0));
@@ -203,10 +242,11 @@ impl<const N: usize> Tree<N> {
                 crate::cyberdeck::hatch_color(theme),
             )?;
         }
-        let m = Self::measure_icon_text(r, theme, icon, text.as_str());
+        let m = Self::measure_icon_text(r, theme, icon, selected, text.as_str());
         let size = m.size();
         let x = centred(rect, size).x;
-        Self::paint_icon_text(r, theme, rect, x, m, text.as_str(), color)?;
+        let behind = fill.unwrap_or_else(|| self.behind(i, theme));
+        Self::paint_icon_text(r, theme, rect, x, m, text.as_str(), (color, behind))?;
         if let Some(color) = look.indicator {
             // The indicator of the chosen tab: a bar along the bottom edge.
             let bar = theme.border_width.max(3);

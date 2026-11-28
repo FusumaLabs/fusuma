@@ -288,7 +288,7 @@ impl<const N: usize> Tree<N> {
                 renderer.measure_text(text.as_str(), &theme.text_style(role))
             }
             Kind::Button { text, icon, .. } => {
-                let t = Self::measure_icon_text(renderer, theme, icon, text.as_str()).size();
+                let t = Self::measure_icon_text(renderer, theme, icon, false, text.as_str()).size();
                 // In cells a button has brackets and a space inside each.
                 let extra = if theme.cells { 2 } else { 0 };
                 Size::new(

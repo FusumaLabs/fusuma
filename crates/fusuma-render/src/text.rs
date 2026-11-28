@@ -43,6 +43,9 @@ pub struct TextStyle {
     pub align: Align,
     /// Which font.
     pub font: Font,
+    /// For an icon asked to be filled: the colour of the details cut out of the fill (the inside of a house's door, an
+    /// info icon's `i`), which is the colour behind it. Without one an icon with such details is not filled in.
+    pub knockout: Option<Color>,
 }
 
 impl TextStyle {
@@ -54,6 +57,7 @@ impl TextStyle {
             color,
             align: Align::Left,
             font: Font::Sans,
+            knockout: None,
         }
     }
 
@@ -61,6 +65,15 @@ impl TextStyle {
     #[must_use]
     pub const fn font(self, font: Font) -> Self {
         Self { font, ..self }
+    }
+
+    /// The same style with the colour behind it, for the details of a filled icon (see [`knockout`](Self::knockout)).
+    #[must_use]
+    pub const fn knockout(self, knockout: Color) -> Self {
+        Self {
+            knockout: Some(knockout),
+            ..self
+        }
     }
 
     /// The same style with another alignment.

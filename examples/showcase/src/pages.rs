@@ -108,6 +108,8 @@ pub enum PageMsg {
     IconQuery,
     /// A page of the Icons page.
     IconPage(u32),
+    /// Outline (0) or filled (1) on the Icons page.
+    IconFill(u8),
     /// An icon of the Icons page, by its index.
     IconPick(u16),
     /// A chip.
@@ -187,6 +189,8 @@ pub struct Extra {
     pub icon_page: u32,
     /// The icon chosen on the Icons page, by index.
     pub icon_pick: u16,
+    /// Whether the Icons page shows the icons filled in.
+    pub icon_filled: bool,
 }
 
 impl Extra {
@@ -210,6 +214,7 @@ impl Extra {
         people: 5,
         icon_page: 1,
         icon_pick: Icon::House as u16,
+        icon_filled: false,
     };
 }
 
@@ -441,8 +446,9 @@ pub fn foundations<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a
     .width(Length::Fill(1));
     let icon_card = card((
         section("Icons"),
-        IconRow(ICON_ROW, look.md),
-        text("Lucide: one colour, any size, drawn like text.").caption(),
+        IconRow(ICON_ROW, look.md, false),
+        IconRow(ICON_ROW, look.md, true),
+        text("Lucide: one colour, any size. Outline above, filled below.").caption(),
     ))
     .padding(look.md)
     .gap(look.sm)
@@ -933,15 +939,22 @@ pub fn icons_page<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         ))
         .gap(look.sm)
         .align(CrossAlign::Center),
+        segmented(&["Outline", "Filled"], usize::from(s.x.icon_filled), |i| {
+            PageMsg::IconFill(i as u8)
+        }),
         text_fmt(format_args!("{total} of {} icons", Icon::ALL.len())).caption(),
-        row((icon(pick), text_fmt(format_args!("{pick}"))))
-            .gap(look.md)
-            .align(CrossAlign::Center),
+        row((
+            icon(pick).filled(s.x.icon_filled),
+            text_fmt(format_args!("{pick}")),
+        ))
+        .gap(look.md)
+        .align(CrossAlign::Center),
         IconGrid {
             icons: grid,
             n,
             gap: look.sm,
             pick: s.x.icon_pick,
+            filled: s.x.icon_filled,
         },
         (!look.lite).then(|| pagination(page, pages, PageMsg::IconPage)),
     )
@@ -954,16 +967,20 @@ struct IconGrid {
     n: usize,
     gap: u32,
     pick: u16,
+    filled: bool,
 }
 
 impl IconGrid {
     fn view(&self) -> impl fusuma::View<PageMsg> + '_ {
-        let pick = self.pick;
+        let (pick, filled) = (self.pick, self.filled);
         wrap((each(
             &self.icons[..self.n],
             |i| *i as u32,
             move |i| {
-                let b = button("").icon(*i).on_press(PageMsg::IconPick(*i as u16));
+                let b = button("")
+                    .icon(*i)
+                    .icon_filled(filled)
+                    .on_press(PageMsg::IconPick(*i as u16));
                 if *i as u16 == pick { b.primary() } else { b }
             },
         ),))
@@ -1091,7 +1108,7 @@ pub fn reading<'a>(look: Look, _: State<'a>) -> impl Children<PageMsg> + 'a {
 
 /// A row of icons, a key each (the icon's own index).
 #[derive(Clone, Copy, Debug)]
-struct IconRow([Icon; 8], u32);
+struct IconRow([Icon; 8], u32, bool);
 
 impl fusuma::ViewMarker for IconRow {}
 
@@ -1101,7 +1118,8 @@ impl fusuma::View<PageMsg> for IconRow {
         cx: &mut fusuma::Cx<'_, PageMsg, N, K>,
         parent: Option<fusuma::NodeId>,
     ) -> Result<fusuma::NodeId, fusuma::BuildError> {
-        row((each(&self.0, |i| *i as u32, |i| icon(*i)),))
+        let filled = self.2;
+        row((each(&self.0, |i| *i as u32, |i| icon(*i).filled(filled)),))
             .gap(self.1)
             .build(cx, parent)
     }
@@ -1111,7 +1129,8 @@ impl fusuma::View<PageMsg> for IconRow {
         cx: &mut fusuma::Cx<'_, PageMsg, N, K>,
         node: fusuma::NodeId,
     ) {
-        row((each(&self.0, |i| *i as u32, |i| icon(*i)),))
+        let filled = self.2;
+        row((each(&self.0, |i| *i as u32, |i| icon(*i).filled(filled)),))
             .gap(self.1)
             .rebuild(cx, node);
     }

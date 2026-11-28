@@ -4,7 +4,7 @@
 //! joins, as Lucide draws them (and as Vello draws the icon font, whose glyphs are those strokes).
 
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
-use fusuma_icons::{Cmd, GRID, Icon, STROKE, Shape};
+use fusuma_icons::{Cmd, GRID, Icon, Part, STROKE, Shape};
 use fusuma_render::{Color, Error, PathCmd, Point, Size, TextStyle, left_edge};
 
 use crate::{Blend, Embedded, fill, in_band};
@@ -57,17 +57,22 @@ impl<T: DrawTarget<Color = Rgb565> + Blend> Embedded<T> {
         let (mut x, step) = (i64::from(left), i64::from(size));
         for c in text.chars() {
             if let Some(icon) = Icon::from_glyph(c) {
-                self.draw_icon(icon, x, i64::from(at.y), size, style.color)?;
+                let filled = Icon::is_filled_glyph(c);
+                let fill = filled.then_some(style.knockout);
+                self.draw_icon(icon, fill, x, i64::from(at.y), size, style.color)?;
             }
             x += step;
         }
         Ok(())
     }
 
-    /// Draws `icon` with its top left at `(x, y)`, `size` pixels square, in `color`.
+    /// Draws `icon` with its top left at `(x, y)`, `size` pixels square, in `color`. With a `fill` (`Some`) its closed shapes
+    /// are filled in as well as stroked, and the details inside them cut out in the colour inside `fill`; with none of
+    /// that colour (`Some(None)`) a shape with details is not filled in.
     pub(crate) fn draw_icon(
         &mut self,
         icon: Icon,
+        fill: Option<Option<Color>>,
         x: i64,
         y: i64,
         size: u32,
@@ -91,20 +96,36 @@ impl<T: DrawTarget<Color = Rgb565> + Blend> Embedded<T> {
         let origin = (px * 16, py * 16);
         let width =
             (i64::from(STROKE) * n * 16 * 2 + i64::from(GRID)).div_euclid(2 * i64::from(GRID));
-        for shape in shapes {
-            if shape.filled
-                && let Ok(o) =
-                    fill::Outline::fill_icon(commands(shape.clone(), n), origin, steps(size))
-            {
-                self.cover_outline(&o, color)?;
-            }
-            let whole =
-                fill::Outline::stroke_icon(commands(shape.clone(), n), width, origin, steps(size))
-                    .ok();
-            // Too many edges (or crossings of a line) for one outline: stroke it a command at a time, the round caps
-            // joining the pieces.
-            if !whole.is_some_and(|o| self.cover_outline(&o, color).unwrap_or(true)) {
-                self.stroke_pieces(shape, n, width, origin, size, color)?;
+        // The solid shapes and outlines first, the details cut out of them after.
+        for pass in [false, true] {
+            for (shape, part) in shapes.parts() {
+                if (part == Part::Detail) != pass {
+                    continue;
+                }
+                let (fills, ink) = match (fill, part) {
+                    (None, _) => (shape.filled, color),
+                    (Some(_), Part::Outline) => (shape.filled, color),
+                    (Some(knock), Part::Solid { holes }) => (!holes || knock.is_some(), color),
+                    (Some(knock), Part::Detail) => (shape.is_closed(), knock.unwrap_or(color)),
+                };
+                if fills
+                    && let Ok(o) =
+                        fill::Outline::fill_icon(commands(shape.clone(), n), origin, steps(size))
+                {
+                    self.cover_outline(&o, ink)?;
+                }
+                let whole = fill::Outline::stroke_icon(
+                    commands(shape.clone(), n),
+                    width,
+                    origin,
+                    steps(size),
+                )
+                .ok();
+                // Too many edges (or crossings of a line) for one outline: stroke it a command at a time, the round
+                // caps joining the pieces.
+                if !whole.is_some_and(|o| self.cover_outline(&o, ink).unwrap_or(true)) {
+                    self.stroke_pieces(shape, n, width, origin, size, ink)?;
+                }
             }
         }
         Ok(())

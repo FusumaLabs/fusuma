@@ -23,12 +23,15 @@ libm = ["vello_common/libm"]
 # Vector fonts through Parley for `draw_text` and `measure_text`, from the families `fusuma-fonts` links; without it,
 # or for a role no linked family fills, text is the built-in bitmap font.
 text = ["dep:fusuma-text"]
+# Icons filled: the shapes of Lucide's icons (`fusuma-icons`), whose closed ones are filled in over the font's strokes.
+icons = ["text", "fusuma-text/icons", "dep:fusuma-icons", "fusuma-icons/paths"]
 
 [dependencies]
 fusuma-render = { workspace = true, features = ["bitmap"] }
 embedded-graphics.workspace = true
 vello_common.workspace = true
 fusuma-text = { workspace = true, optional = true }
+fusuma-icons = { workspace = true, optional = true }
 
 [dev-dependencies]
 fusuma-render = { workspace = true, features = ["conformance"] }

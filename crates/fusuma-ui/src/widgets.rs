@@ -476,7 +476,7 @@ impl<const N: usize> Tree<N> {
                 Size::new(w, t.h.max(box_h).max(theme.control_height))
             }
             Kind::Tab { text: t, icon, .. } => {
-                let t = Self::measure_icon_text(r, theme, icon, t.as_str()).size();
+                let t = Self::measure_icon_text(r, theme, icon, false, t.as_str()).size();
                 // In cells a tab has a space inside its brackets.
                 let extra = if theme.cells { 2 } else { 0 };
                 Size::new(
@@ -486,7 +486,7 @@ impl<const N: usize> Tree<N> {
                 )
             }
             Kind::ListItem { text: t, icon, .. } => {
-                let t = Self::measure_icon_text(r, theme, icon, t.as_str()).size();
+                let t = Self::measure_icon_text(r, theme, icon, false, t.as_str()).size();
                 // In cells a row has a marker in front of its text.
                 let extra = if theme.cells { 2 } else { 0 };
                 Size::new(
@@ -692,9 +692,10 @@ impl<const N: usize> Tree<N> {
                     )?;
                 }
                 let label = look.text;
-                let m = Self::measure_icon_text(r, theme, icon, text.as_str());
+                let m = Self::measure_icon_text(r, theme, icon, selected, text.as_str());
                 let x = px(rect.x, theme.spacing.md);
-                Self::paint_icon_text(r, theme, rect, x, m, text.as_str(), label)?;
+                let behind = look.fill.unwrap_or_else(|| self.behind(i, theme));
+                Self::paint_icon_text(r, theme, rect, x, m, text.as_str(), (label, behind))?;
                 self.ring(i, r, theme, look.radius)
             }
             Kind::Switch { text, on } => {
