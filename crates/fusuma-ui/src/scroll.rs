@@ -284,7 +284,8 @@ fn nothing_is_drawn_outside_the_window_and_the_scrollbar_shows_the_position() {
     // The scrollbar is at the right edge: hidden at rest, as Material shows it.
     let bar_x = view.right() - 5;
     let column = |s: &VelloCpu| {
-        (view.y..view.bottom()).any(|y| s.pixel(bar_x, y).unwrap() == THEME.colors.border_strong)
+        (view.y..view.bottom())
+            .any(|y| s.pixel(bar_x, y).unwrap() == crate::scrollbar::bar_base(&THEME))
     };
     assert!(!column(&s), "no bar before anything moved");
     // A move shows it, near the top for a small offset.
@@ -292,23 +293,23 @@ fn nothing_is_drawn_outside_the_window_and_the_scrollbar_shows_the_position() {
     paint(&mut u, &mut s);
     assert_eq!(
         s.pixel(bar_x, view.y + 6).unwrap(),
-        THEME.colors.border_strong,
+        crate::scrollbar::bar_base(&THEME),
         "thumb at the top"
     );
     assert_ne!(
         s.pixel(bar_x, view.bottom() - 6).unwrap(),
-        THEME.colors.border_strong
+        crate::scrollbar::bar_base(&THEME)
     );
     u.t.scroll_to(u.scroll, 10_000);
     paint(&mut u, &mut s);
     assert_eq!(
         s.pixel(bar_x, view.bottom() - 6).unwrap(),
-        THEME.colors.border_strong,
+        crate::scrollbar::bar_base(&THEME),
         "thumb at the bottom"
     );
     assert_ne!(
         s.pixel(bar_x, view.y + 6).unwrap(),
-        THEME.colors.border_strong
+        crate::scrollbar::bar_base(&THEME)
     );
     // Still while held, gone after the fade.
     let (hold, fade) = (THEME.motion.bar_hold_ms, THEME.motion.bar_fade_ms);

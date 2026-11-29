@@ -144,7 +144,7 @@ fn sheets<R: Renderer>(
     colors: &Colors,
 ) -> Result<(), R::Error> {
     let edge = colors.border;
-    let shade = mix(colors.background, colors.border, 500);
+    let shade = mix(colors.background, colors.border, 750);
     let steps = level.depth().div_ceil(2);
     for k in (0..steps).rev() {
         let dy = 2 * k + 1;

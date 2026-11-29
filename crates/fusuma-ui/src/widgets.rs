@@ -713,11 +713,20 @@ impl<const N: usize> Tree<N> {
                 icon,
             } => {
                 let state = self.widget_state(i);
-                let look = theme.item_in(n.class, state, selected);
+                let mut look = theme.item_in(n.class, state, selected);
+                let segment = n.class == crate::theme::SEGMENT;
+                if segment && selected && state != crate::theme::ButtonState::Disabled {
+                    // A raised sheet in the bar.
+                    look.fill = Some(theme.colors.background);
+                    look.text = theme.colors.text;
+                }
                 if let Some(fill) = look.fill {
                     r.fill_rect(rect, look.radius, fill)?;
+                    if segment && selected {
+                        r.stroke_rect(rect, look.radius, theme.border_width, theme.colors.border)?;
+                    }
                 }
-                if selected {
+                if selected && !segment {
                     crate::decor::side_bar(r, rect, theme.decor.bar, theme.colors.primary)?;
                 }
                 if selected && theme.decor.hatch != 0 {
@@ -730,7 +739,12 @@ impl<const N: usize> Tree<N> {
                 }
                 let label = look.text;
                 let m = Self::measure_icon_text(r, theme, icon, selected, text.as_str());
-                let x = px(rect.x, theme.spacing.md);
+                let x = if segment {
+                    let w = i32::try_from(m.size().w).unwrap_or(0);
+                    px(rect.x, 0).saturating_add((rect.w as i32 - w) / 2)
+                } else {
+                    px(rect.x, theme.spacing.md)
+                };
                 let behind = look.fill.unwrap_or_else(|| self.behind(i, theme));
                 Self::paint_icon_text(r, theme, rect, x, m, text.as_str(), (label, behind))?;
                 self.ring(i, r, theme, look.radius)

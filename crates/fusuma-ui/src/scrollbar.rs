@@ -31,10 +31,15 @@ pub(crate) fn bar_alpha(ms: u16, theme: &Theme) -> u8 {
     }
 }
 
+/// The colour of a bar at full strength: between the hairline and the strong ink.
+pub(crate) fn bar_base(theme: &Theme) -> Color {
+    crate::theme::mix(theme.colors.border, theme.colors.border_strong, 450)
+}
+
 /// The colour a bar at `alpha` is drawn in: the theme's strong border, faded; without blending (`can_blend` false)
 /// it is drawn whole until half faded, then not at all. `None` when nothing is drawn.
 pub(crate) fn bar_color(theme: &Theme, alpha: u8, can_blend: bool) -> Option<Color> {
-    let base = theme.colors.border_strong;
+    let base = bar_base(theme);
     match (alpha, can_blend) {
         (0, _) => None,
         (a, true) => Some(base.with_alpha((u16::from(base.a) * u16::from(a) / 255) as u8)),
@@ -139,7 +144,7 @@ mod tests {
 
     #[test]
     fn without_blending_a_bar_is_whole_until_half_faded() {
-        let full = T.colors.border_strong;
+        let full = super::bar_base(&T);
         assert_eq!(bar_color(&T, 255, true), Some(full));
         assert_eq!(bar_color(&T, 0, true), None);
         assert!(bar_color(&T, 100, true).is_some_and(|c| c.a < full.a));

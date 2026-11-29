@@ -195,6 +195,9 @@ pub struct Theme {
 /// look, so a widget is restyled by name and not by changing the widget. 0 is the default look.
 pub type Class = u8;
 
+/// The class of one choice of a segmented control: the chosen one is a raised sheet in the bar, not a bar on the edge of a row.
+pub const SEGMENT: Class = 250;
+
 /// A function that decides how a button looks.
 pub type ButtonHook = fn(&Theme, Class, ButtonVariant, ButtonState) -> ButtonStyle;
 /// A function that decides the colour of a container background.

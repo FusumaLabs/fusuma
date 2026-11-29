@@ -160,7 +160,7 @@ impl<const N: usize> Tree<N> {
                 let range = u64::from(view - thumb);
                 let max = u64::from(content - view);
                 let at = (range * offset.max(0) as u64 / max).min(range) as u32;
-                let bar = theme.track_height.clamp(2, 6);
+                let bar = theme.track_height.clamp(2, 4);
                 let x = track
                     .right()
                     .saturating_sub(i32::try_from(bar).unwrap_or(0) + 2);

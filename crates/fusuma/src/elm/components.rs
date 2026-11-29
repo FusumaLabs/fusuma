@@ -189,6 +189,7 @@ impl<M: Clone> View<M> for Segmented<'_, M> {
         for (i, label) in self.labels.iter().enumerate() {
             let id = cx.tree.list_item(Some(bar), label, i == self.selected)?;
             cx.tree.set_style(id, Style::new().width(Length::Fill(1)));
+            cx.tree.set_class(id, fusuma_ui::SEGMENT);
         }
         self.sync(cx, bar);
         Ok(bar)

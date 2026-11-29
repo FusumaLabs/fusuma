@@ -330,6 +330,14 @@ design:
 
 # ── Showcase (examples/showcase, examples/showcase-esp) ───────────────────────
 
+# Run the showcase in a window, release build (short for showcase-desktop); renderer: auto, vello-cpu or vello-gpu
+showcase renderer="auto":
+    cargo run --release -p fusuma-showcase-desktop -- --renderer {{ renderer }}
+
+# Run the showcase in a window on the CPU renderer (what a laptop without a GPU gets)
+showcase-cpu:
+    cargo run --release -p fusuma-showcase-desktop -- --renderer vello-cpu
+
 # Render every showcase page to PNG on the host (docs/screenshots)
 showcase-shots:
     FUSUMA_SHOWCASE_PNG=docs/screenshots cargo test -p fusuma-showcase
