@@ -61,13 +61,21 @@ fn offset(base: i32, by: i64) -> i32 {
     (i64::from(base) + by).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
+#[cfg(test)]
+std::thread_local! {
+    /// How many nodes `place_from` has visited on this thread, for the tests that count the work of a layout.
+    static PLACED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
 impl<const N: usize> Tree<N> {
     /// Runs the rewrite passes after events and mutations: disabled state is passed down, the
     /// layout is redone if something asked for it (or `bounds` changed), and the hovered widget is
     /// refreshed against the new layout. Does nothing when nothing changed.
     ///
-    /// The whole tree is laid out when anything needs it; the flags already say where, so laying out
-    /// only the changed subtrees can follow without changing this interface.
+    /// Only what changed is laid out: a node is measured again when it or something under it asked for it, and a subtree
+    /// is placed again when its arrangement can have changed (it was changed itself, a child changed size, or its length
+    /// is shared out by a parent that was changed). A new screen size, theme or font measures and places everything.
+    /// A paragraph or flow whose width came out other than the one it was measured at settles in a second, full pass.
     pub fn update<M: fusuma_render::Measure>(&mut self, renderer: &M, theme: &Theme, bounds: Rect) {
         self.update_disabled();
         self.shadow_reach = theme.elevation.saturating_mul(2).max(
@@ -147,12 +155,25 @@ impl<const N: usize> Tree<N> {
             let mut cur = Some(self.leftmost_leaf(root));
             while let Some(i) = cur {
                 if all || self.nodes[i].sub.has(Flags::LAYOUT) {
+                    let before = self.nodes[i].size;
                     self.nodes[i].size = self.measure(i, renderer, theme);
+                    if !all {
+                        self.mark_arrangement(i, before);
+                    }
                 }
                 cur = if i == root { None } else { self.post_next(i) };
             }
-            // Place: every node before its children.
-            self.place_all(root, bounds, margin);
+            // Place: every node before its children. When only some nodes changed, only the subtrees whose arrangement
+            // can have changed are placed again (a node that kept its size and its place leaves its parent's other
+            // children where they are).
+            if all {
+                self.place_all(root, bounds, margin);
+            } else {
+                self.place_dirty(bounds, margin);
+                self.place_overlays(bounds, margin);
+                #[cfg(test)]
+                self.assert_placed_like_a_full_layout(root, bounds, margin);
+            }
             // A paragraph wraps to the width its parent gave it, which is only known now: if that is not the width it
             // was measured at, measure again with it (a paragraph's height depends on its width). Twice is enough for
             // text nested in text-sized containers; more would only chase a layout that does not settle.
@@ -192,6 +213,54 @@ impl<const N: usize> Tree<N> {
         if let Some(p) = self.pointer {
             let h = self.hit(p);
             self.set_hover(h);
+        }
+    }
+
+    /// After node `i` was measured again (it was `before`): asks for the placing of what its change can move. A node
+    /// that was changed itself (its children, its style) places its children again, and its parent too, because its
+    /// length (fill, fixed, content) is the parent's to share out; a node whose size changed moves its siblings.
+    fn mark_arrangement(&mut self, i: usize, before: Size) {
+        let changed = self.nodes[i].size != before;
+        let touched = self.nodes[i].own.has(Flags::LAYOUT);
+        if !(changed || touched) {
+            return;
+        }
+        if touched {
+            self.request_quiet(i, Flags::PLACE);
+        }
+        if let Some(p) = self.nodes[i].parent {
+            self.request_quiet(usize::from(p), Flags::PLACE);
+        }
+    }
+
+    /// A dialog, a menu or a toast is placed by where something else is (the middle of the screen, a widget it hangs from),
+    /// so it is placed again after the nodes that may have moved.
+    fn place_overlays(&mut self, bounds: Rect, margin: u32) {
+        for i in 0..N {
+            if self.nodes[i].alive
+                && matches!(self.nodes[i].kind, Kind::Dialog { .. } | Kind::Toast { .. })
+            {
+                self.place_from(i, i, bounds, margin);
+            }
+        }
+    }
+
+    /// Test only: lays the whole tree out from the root on a copy and requires the same places as the incremental pass
+    /// gave. Every test that lays a tree out twice checks that skipping the untouched subtrees is not visible.
+    #[cfg(test)]
+    fn assert_placed_like_a_full_layout(&self, root: usize, bounds: Rect, margin: u32) {
+        let counted = PLACED.with(core::cell::Cell::get);
+        let mut full = self.clone();
+        full.place_all(root, bounds, margin);
+        PLACED.with(|c| c.set(counted));
+        for i in 0..N {
+            if self.nodes[i].alive {
+                assert_eq!(
+                    self.nodes[i].rect, full.nodes[i].rect,
+                    "node {i} ({:?}) is not where a full layout puts it",
+                    self.nodes[i].kind
+                );
+            }
         }
     }
 
@@ -239,6 +308,8 @@ impl<const N: usize> Tree<N> {
     fn place_from(&mut self, start: usize, top: usize, bounds: Rect, margin: u32) {
         let mut cur = Some(start);
         while let Some(i) = cur {
+            #[cfg(test)]
+            PLACED.with(|c| c.set(c.get() + 1));
             // A hidden node is given no place and nothing in it is placed: it keeps what it had for when it is shown.
             if self.nodes[i].hidden {
                 cur = self.after_subtree(i, top);
@@ -1520,6 +1591,28 @@ mod tests {
         t.invalidate();
         t.update(&r, &THEME, Rect::new(0, 0, 280, 400));
         assert!(r.take() >= 26, "a theme change measures all");
+    }
+
+    #[test]
+    fn a_change_that_keeps_its_size_places_its_group_and_not_the_page() {
+        let r = Counting::new();
+        let (mut t, labels, _) = page(&r);
+        let all = PLACED.with(|c| c.replace(0));
+        assert!(all >= 26, "the first layout places everything ({all})");
+        // Same length, same size: nothing moves, so only the label's group is placed again.
+        t.set_text(labels[5], "label 9 9");
+        t.update(&r, &THEME, Rect::new(0, 0, 300, 400));
+        let placed = PLACED.with(|c| c.replace(0));
+        assert!(placed > 0, "the changed group is placed");
+        assert!(
+            placed * 3 < all,
+            "a group of five, not the page: placed {placed} of {all}"
+        );
+        // A label that grows moves what is below it in its group, and the groups after it keep their places: still
+        // not the page (the page column is placed because the group's height changed).
+        t.set_text(labels[5], "a much longer label than before, really");
+        t.update(&r, &THEME, Rect::new(0, 0, 300, 400));
+        assert!(PLACED.with(|c| c.replace(0)) > 0);
     }
 
     /// Mixed changes, each followed by a layout of only what changed, give the same places as a layout from scratch.
