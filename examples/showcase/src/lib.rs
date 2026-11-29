@@ -723,6 +723,8 @@ impl Showcase {
     fn build_screen(&mut self) -> Result<(), fusuma::BuildError> {
         let side_w = self.wide(240);
         let micro = self.micro();
+        let (shown, count) = self.shown();
+        let hide = |p: Page| p == Page::Elevation && self.palette.design() == Design::Cyberdeck;
         let t = &mut self.tree;
         // A tiny panel has no pixels to spend on margins.
         let pad = if micro {
@@ -879,6 +881,9 @@ impl Showcase {
             if micro {
                 // A tiny panel: one tile to a row, a list the keys walk through, and no palette (the glass has none).
                 for (i, page) in Page::ALL.iter().enumerate() {
+                    if hide(*page) {
+                        continue;
+                    }
                     let id = t.button(Some(grid), page.name(), ButtonVariant::Secondary)?;
                     t.set_style(
                         id,
@@ -890,7 +895,7 @@ impl Showcase {
                 }
                 return Ok(());
             }
-            for (r, pair) in Page::ALL.chunks(2).enumerate() {
+            for pair in shown[..count].chunks(2) {
                 let row = t.row(
                     Some(grid),
                     Style::new().gap(sp.md).align(CrossAlign::Stretch),
@@ -903,7 +908,9 @@ impl Showcase {
                             .width(Length::Fill(1))
                             .height(Length::Fixed(tile_h)),
                     );
-                    self.tiles[r * 2 + k] = Some(id);
+                    if let Some(i) = Page::ALL.iter().position(|p| p == &pair[k]) {
+                        self.tiles[i] = Some(id);
+                    }
                 }
                 if pair.len() == 1 {
                     // The last row has room for one more: the palette switcher.
@@ -921,7 +928,7 @@ impl Showcase {
                     self.palette_button = Some(id);
                 }
             }
-            if Page::ALL.len().is_multiple_of(2) {
+            if count.is_multiple_of(2) {
                 // An even number of pages leaves no room in the last row: the palette switcher gets one of its own.
                 let row = t.row(
                     Some(grid),
@@ -975,6 +982,9 @@ impl Showcase {
         )?;
         let mut section = "";
         for (slot, page) in self.sidebar.iter_mut().zip(Page::ALL) {
+            if hide(page) {
+                continue;
+            }
             // A caption over the first page of each section (the Examples section is one page: its name says it).
             if page.section() != section {
                 t.label(Some(side), page.section(), TextRole::Caption)?;
@@ -1400,6 +1410,24 @@ impl Showcase {
     }
 
     /// Builds the whole tree again, for a change of screen: the pages' state lives in the app, not in the tree.
+    /// Elevation is Fusuma's: Cyberdeck is flat by design, so it has no such page.
+    fn hidden(&self, page: Page) -> bool {
+        page == Page::Elevation && self.palette.design() == Design::Cyberdeck
+    }
+
+    /// The pages in the order they are shown, and how many.
+    fn shown(&self) -> ([Page; 21], usize) {
+        let mut out = [Page::Foundations; 21];
+        let mut n = 0;
+        for p in Page::ALL {
+            if !self.hidden(p) {
+                out[n] = p;
+                n += 1;
+            }
+        }
+        (out, n)
+    }
+
     fn rebuild(&mut self) {
         self.tree.clear();
         self.pages.forget();
@@ -1588,8 +1616,17 @@ impl Showcase {
     }
 
     fn set_palette(&mut self, palette: Palette) {
+        let hidden_before = self.hidden(Page::Elevation);
         self.palette = palette;
         self.theme = self.make_theme();
+        if self.hidden(Page::Elevation) != hidden_before {
+            // The Elevation page comes and goes with the design: the lists of pages are built again.
+            if self.hidden(self.page) {
+                self.page = Page::Foundations;
+            }
+            self.rebuild();
+            return;
+        }
         if let Some(b) = self.palette_button {
             self.tree.set_text(b, palette_button_text(&palette));
         }
@@ -1672,15 +1709,15 @@ impl Showcase {
                         self.open = false;
                         self.rebuild();
                     } else if id.is_some() && (id == self.nav[0] || id == self.nav[2]) {
-                        let n = Page::ALL.len();
-                        let at = Page::ALL.iter().position(|&p| p == self.page).unwrap_or(0);
+                        let (shown, n) = self.shown();
+                        let at = shown[..n].iter().position(|&p| p == self.page).unwrap_or(0);
                         let to = if id == self.nav[2] {
                             (at + 1) % n
                         } else {
                             (at + n - 1) % n
                         };
-                        self.set_page(Page::ALL[to]);
-                        let _ = write!(b, "Page: {}", Page::ALL[to].name());
+                        self.set_page(shown[to]);
+                        let _ = write!(b, "Page: {}", shown[to].name());
                     } else if id.is_some() && id == self.theme_button {
                         if let (Some(m), Some(a)) = (self.theme_menu, self.theme_button) {
                             self.tree.open_menu(m, a);
@@ -2772,12 +2809,28 @@ mod tests {
         }
     }
 
+    /// Elevation is Fusuma's own: Cyberdeck has no such page, and choosing it while on the page leaves for Foundations.
+    #[test]
+    fn the_elevation_page_is_only_in_the_fusuma_design() {
+        let (mut s, mut r) = app();
+        s.frame(&mut r).unwrap();
+        assert!(s.sidebar_item(Page::Elevation).is_some());
+        go(&mut s, Page::Elevation);
+        choose_design(&mut s, Design::Cyberdeck);
+        s.frame(&mut r).unwrap();
+        assert!(s.sidebar_item(Page::Elevation).is_none());
+        assert_eq!(s.page(), Page::Foundations);
+        choose_design(&mut s, Design::Fusuma);
+        s.frame(&mut r).unwrap();
+        assert!(s.sidebar_item(Page::Elevation).is_some());
+    }
+
     /// The cyberdeck design on every page in both modes: it draws, nothing overflows, and its own colours and shapes are
     /// the ones on show (the PNG is written when asked).
     #[test]
     fn every_page_draws_in_the_cyberdeck_design_in_both_modes() {
         for dark in [true, false] {
-            for p in Page::ALL {
+            for p in Page::ALL.into_iter().filter(|&p| p != Page::Elevation) {
                 let (mut s, mut r) = app();
                 choose_design(&mut s, Design::Cyberdeck);
                 if !dark {

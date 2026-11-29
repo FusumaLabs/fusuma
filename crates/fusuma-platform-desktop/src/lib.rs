@@ -15,7 +15,7 @@ pub use fusuma::platform::{Backend, BackendSetting, RenderLayer};
 use fusuma::platform::{FontChoice, Plan, Render, Settings, ThemeChoice};
 use fusuma::{App, Input, Pointer, Shell};
 use winit::application::ApplicationHandler;
-use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
@@ -74,7 +74,7 @@ pub use present::{Change, History};
 pub struct Options {
     /// The window title.
     pub title: &'static str,
-    /// The first size of the drawing area, in physical pixels.
+    /// The first size of the drawing area, in logical pixels (the display's scale is applied; it is kept inside the screen).
     pub size: (u32, u32),
     /// The text of the project's settings file (`fusuma.toml`), usually `Some(include_str!("../fusuma.toml"))`:
     /// the middle layer of the renderer choice.
@@ -87,7 +87,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             title: "Fusuma",
-            size: (1024, 600),
+            size: (1024, 640),
             settings: None,
             build: RenderLayer::EMPTY,
         }
@@ -268,9 +268,22 @@ fn font_set(choice: &FontChoice) -> anyhow::Result<FontSet> {
 
 impl<A: App> Handler<A> {
     fn start(&mut self, el: &ActiveEventLoop) -> anyhow::Result<State<A>> {
+        // Logical pixels, as iced, egui and Slint take them: the system multiplies by the display's scale, so the window is
+        // the same size to the eye on a 1x and a 2x screen. Never bigger than 90% of the screen it opens on.
+        let (mut w, mut h) = (
+            f64::from(self.options.size.0),
+            f64::from(self.options.size.1),
+        );
+        if let Some(m) = el.primary_monitor() {
+            let screen = m.size().to_logical::<f64>(m.scale_factor());
+            let fit = (screen.width * 0.9 / w)
+                .min(screen.height * 0.9 / h)
+                .min(1.0);
+            (w, h) = ((w * fit).round(), (h * fit).round());
+        }
         let attrs = Window::default_attributes()
             .with_title(self.options.title)
-            .with_inner_size(PhysicalSize::new(self.options.size.0, self.options.size.1));
+            .with_inner_size(LogicalSize::new(w, h));
         // With an assistive technology to talk to, the adapter must exist before the window is first shown.
         #[cfg(feature = "accessibility")]
         let attrs = attrs.with_visible(false);

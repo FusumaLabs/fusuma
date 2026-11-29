@@ -39,9 +39,9 @@ fn main() -> anyhow::Result<()> {
         Showcase::new,
         Options {
             title: "Fusuma components",
+            size: (1180, 760),
             settings: Some(include_str!("../fusuma.toml")),
             build: layer(std::env::args().skip(1))?,
-            ..Options::default()
         },
     )
 }
