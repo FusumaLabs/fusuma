@@ -310,6 +310,7 @@ impl<const N: usize> Tree<N> {
                 Ok(())
             }
             Kind::Spacer | Kind::Surface { .. } | Kind::Toast { .. } => Ok(()),
+            Kind::Custom { .. } => self.paint_custom(i, r, theme),
             Kind::Dialog { open, .. } => {
                 if open {
                     self.paint_dialog_panel(i, r, theme)

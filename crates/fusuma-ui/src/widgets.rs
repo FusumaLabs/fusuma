@@ -82,6 +82,11 @@ impl<const N: usize> Tree<N> {
             }
             // Enter in a text field submits it.
             Kind::TextInput { .. } => Some(ActionKind::Clicked),
+            // A custom widget decides what a press from the keyboard (or a screen reader) means.
+            Kind::Custom { .. } => {
+                self.custom_key(i, crate::focus::Key::Activate);
+                None
+            }
             Kind::Radio { checked, .. } if !checked => {
                 self.choose(i);
                 Some(ActionKind::Selected)

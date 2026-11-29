@@ -78,6 +78,15 @@ Where the watch stands, the same showcase on the S3 with ESP-IDF at 240 MHz:
   that is there afterwards, so the views around it never hold a stale one. A `Runner` tells every message it had no room for
   (`Runner::lost`; a debug build stops at the first), and `Task::and` and `Sub::and` do the same past their caps. The tree
   is not handed out: `Runner::focus_node` is the one way in that is not an input or a message.
+* **An open widget layer.** The built-in widgets are a closed `Kind` enum (no `dyn`, a known node size, nothing to allocate), and
+  a widget from outside that set is a type that implements `Widget` (`fusuma-ui/src/custom.rs`) in a `static`, held by a node as a
+  reference. It is not a base class: it says how big it wants to be, draws itself through a `Canvas` (and a `CellCanvas` for a text
+  UI), takes `pointer` and `key`, steps in `tick`, and describes itself; the tree does the rest (focus, disabled, damage, scroll,
+  accessibility, the simulator's selectors). Masonry's `Widget` and Iced's `Widget` are the same idea with `Box<dyn ..>` and
+  `Box<dyn Any>` state; here the data is a few words in the node (`Pack`, `pack_struct!`) and the size is checked at compile time.
+  The canvas is cut to the widget and starts at its corner, a press that turns into a scroll arrives as `Cancel`, Tab never reaches
+  a widget, and a change of state repaints it. In a view: `widget(&METER, props).on_change(Msg::Set)`. Not yet: widgets that
+  contain children (a custom container with its own layout), and text input.
 * **Native only, MIT.** The web is a canvas drawn by Vello from WebAssembly, not a webview or DOM widgets. Fusuma is not published yet:
   no versions, no deprecations; breaking changes are fine.
 

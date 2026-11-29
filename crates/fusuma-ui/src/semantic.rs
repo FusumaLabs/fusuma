@@ -4,6 +4,7 @@
 
 use fusuma_render::Rect;
 
+use crate::focus::Key;
 use crate::theme::TextRole;
 use crate::tree::{Kind, NodeId, Tree};
 
@@ -138,7 +139,13 @@ impl<const N: usize> Tree<N> {
             Assist::Focus(id) => done(self.focus(id)),
             Assist::Step(id, by) => {
                 let Some(v) = self.slider_value(id) else {
-                    return Assisted::Ignored;
+                    // A custom widget is stepped with the arrow keys.
+                    let key = if by < 0 { Key::Left } else { Key::Right };
+                    let used = self
+                        .slot(id)
+                        .filter(|&i| self.focusable(i))
+                        .is_some_and(|i| self.custom_key(i, key));
+                    return done(used);
                 };
                 let step = i32::from(crate::focus::SLIDER_STEP);
                 let to = (i32::from(v) + by.signum() * step).clamp(0, 1000);
@@ -309,6 +316,12 @@ impl<const N: usize> Tree<N> {
                 Some(i32::from(*permille)),
             ),
             Kind::Chart { .. } => (Role::Image, "Chart", "", None, None, None, None),
+            Kind::Custom { .. } => {
+                let d = self
+                    .describe_custom(i)
+                    .unwrap_or(crate::custom::Description::new(Role::Group));
+                (d.role, d.label, "", None, d.checked, None, d.value)
+            }
             Kind::Image { .. } => (Role::Image, "", "", None, None, None, None),
             Kind::Spinner { .. } => (Role::Progress, "Loading", "", None, None, None, None),
             Kind::Slider { permille } | Kind::Splitter { permille } => (

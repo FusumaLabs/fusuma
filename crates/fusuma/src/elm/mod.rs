@@ -6,6 +6,7 @@ mod calendar;
 mod component;
 mod components;
 mod container;
+mod custom;
 mod host;
 mod keyed;
 mod leaf;
@@ -36,6 +37,7 @@ pub use container::{
     Animated, Classed, Column, Container, Named, Row, Show, animate, card, class, column, elevated,
     grid, named, row, show, wrap,
 };
+pub use custom::{Hosted, widget};
 pub use host::Host;
 pub use keyed::{Custom, Each, Either, Either3, Either4, Imperative, Memo, each, imperative, memo};
 pub use leaf::{

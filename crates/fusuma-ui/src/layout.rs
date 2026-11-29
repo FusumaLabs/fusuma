@@ -108,6 +108,7 @@ impl<const N: usize> Tree<N> {
                 self.request(i, Flags::PAINT | Flags::ANIM);
                 if now {
                     // A widget that can no longer be used lets go of the pointer.
+                    self.cancel_custom_press(i);
                     self.nodes[i].active = false;
                     self.nodes[i].hovered = false;
                     let id = self.id_of(i);
@@ -416,6 +417,7 @@ impl<const N: usize> Tree<N> {
             | Kind::Chart { .. }
             | Kind::Toast { .. }
             | Kind::TextInput { .. } => self.measure_widget(i, renderer, theme),
+            Kind::Custom { .. } => self.measure_custom(i, renderer, theme),
             Kind::Stack(_) | Kind::Scroll { .. } | Kind::Dialog { .. } | Kind::Surface { .. } => {
                 let axis = match n.kind {
                     Kind::Stack(axis) => axis,

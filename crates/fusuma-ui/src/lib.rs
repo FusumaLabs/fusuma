@@ -5,6 +5,7 @@ mod anim;
 mod app;
 mod blocks;
 mod cells;
+mod custom;
 mod cyberdeck;
 #[cfg(test)]
 mod damage;
@@ -50,6 +51,10 @@ mod widgets;
 pub use app::App;
 pub use blocks::Stepper;
 pub use cells::{CellMeasure, CellSink, CellTheme, CellThemeError, Emphasis, Glyphs};
+pub use custom::{
+    Canvas, CellCanvas, CellCx, Description, EventCx, Handle, Ink, MeasureCx, PROPS_WORDS, Pack,
+    PaintCx, PointerEvent, STATE_WORDS, Widget,
+};
 pub use decor::Decor;
 pub use elevation::{Elevation, ElevationStyle, paint_elevation};
 pub use event::Pointer;

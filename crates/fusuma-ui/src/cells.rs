@@ -393,6 +393,57 @@ impl<S: CellSink> Pen<'_, S> {
     }
 }
 
+/// What a custom widget draws cells with: the pen, moved to the widget's corner and cut to its rectangle.
+struct CellBrush<'p, 'a, S: CellSink> {
+    pen: &'p mut Pen<'a, S>,
+    look: &'p Look<'p>,
+    origin: Rect,
+}
+
+impl<S: CellSink> CellBrush<'_, '_, S> {
+    fn style(&self, ink: crate::custom::Ink) -> Style {
+        self.look.style(ink.fg, ink.bg, ink.attrs)
+    }
+}
+
+impl<S: CellSink> crate::custom::CellCanvas for CellBrush<'_, '_, S> {
+    fn size(&self) -> Size {
+        Size::new(self.origin.w, self.origin.h)
+    }
+
+    fn put(&mut self, x: i32, y: i32, ch: char, ink: crate::custom::Ink) {
+        let style = self.style(ink);
+        self.pen.put(
+            self.origin.x.saturating_add(x),
+            self.origin.y.saturating_add(y),
+            ch,
+            style,
+        );
+    }
+
+    fn text(&mut self, x: i32, y: i32, text: &str, ink: crate::custom::Ink) -> i32 {
+        let style = self.style(ink);
+        let at = self.pen.text(
+            self.origin.x.saturating_add(x),
+            self.origin.y.saturating_add(y),
+            text,
+            style,
+        );
+        at.saturating_sub(self.origin.x)
+    }
+
+    fn fill(&mut self, rect: Rect, ch: char, ink: crate::custom::Ink) {
+        let style = self.style(ink);
+        let at = Rect::new(
+            self.origin.x.saturating_add(rect.x),
+            self.origin.y.saturating_add(rect.y),
+            rect.w,
+            rect.h,
+        );
+        self.pen.fill(at, ch, style);
+    }
+}
+
 /// The colours and attributes a widget is drawn with, from the theme and the state.
 struct Look<'a> {
     theme: &'a Theme,
@@ -833,6 +884,17 @@ impl<const N: usize> Tree<N> {
                         );
                     }
                 }
+            }
+            Kind::Custom { .. } => {
+                let outer = pen.clip;
+                pen.clip = outer.intersect(&rect);
+                let mut canvas = CellBrush {
+                    pen,
+                    look,
+                    origin: rect,
+                };
+                self.cells_custom(i, look.theme, look.cells, &mut canvas);
+                pen.clip = outer;
             }
             Kind::Spinner { phase } => {
                 // One cell: the four bars go round with the phase.

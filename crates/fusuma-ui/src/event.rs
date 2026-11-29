@@ -102,6 +102,9 @@ impl<const N: usize> Tree<N> {
     }
 
     pub(crate) fn set_active(&mut self, i: usize, active: bool) {
+        if !active {
+            self.cancel_custom_press(i);
+        }
         if self.nodes[i].active != active {
             self.nodes[i].active = active;
             self.request(i, Flags::PAINT | Flags::ANIM);
@@ -119,6 +122,9 @@ impl<const N: usize> Tree<N> {
                     return false;
                 }
                 self.set_active(i, true);
+                if let Some(p) = self.pointer {
+                    self.custom_pointer_at(i, crate::custom::PointerEvent::Down(p));
+                }
                 if let (Some(p), true) = (self.pointer, self.is_slider(i)) {
                     self.slider_to(i, p);
                 }
@@ -131,6 +137,17 @@ impl<const N: usize> Tree<N> {
             Phase::Up { inside } => {
                 if !self.nodes[i].active {
                     return false;
+                }
+                if matches!(self.nodes[i].kind, Kind::Custom { .. }) {
+                    // The widget gets the release itself and decides what it means: no click is made for it. It lets go
+                    // of the press without being told it was cancelled.
+                    let at = self
+                        .pointer
+                        .unwrap_or(Point::new(self.nodes[i].rect.x, self.nodes[i].rect.y));
+                    self.custom_pointer_at(i, crate::custom::PointerEvent::Up { at, inside });
+                    self.nodes[i].active = false;
+                    self.request(i, Flags::PAINT | Flags::ANIM);
+                    return true;
                 }
                 self.set_active(i, false);
                 if inside
@@ -181,6 +198,13 @@ impl<const N: usize> Tree<N> {
                     && self.is_slider(held)
                 {
                     self.slider_to(held, p);
+                }
+                // A custom widget that holds the press follows the pointer too.
+                if let Some(held) = self.captured.and_then(|id| self.slot(id))
+                    && self.nodes[held].active
+                    && matches!(self.nodes[held].kind, Kind::Custom { .. })
+                {
+                    self.custom_pointer_at(held, crate::custom::PointerEvent::Move(p));
                 }
                 // A text field that holds the press extends its selection to the pointer.
                 if let Some(held) = self.captured.and_then(|id| self.slot(id))

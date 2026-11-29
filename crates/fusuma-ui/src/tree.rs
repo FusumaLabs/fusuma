@@ -301,6 +301,12 @@ pub(crate) enum Kind {
     Surface {
         id: u32,
     },
+    /// A widget from outside this crate (see [`crate::Widget`]): the widget, what the view said and what it remembers.
+    Custom {
+        handle: crate::custom::Handle,
+        props: [u32; crate::custom::PROPS_WORDS],
+        state: [u32; crate::custom::STATE_WORDS],
+    },
     /// Text that wraps to the width it is given, over as many lines as it needs.
     Paragraph {
         text: crate::paragraph::Para,
@@ -464,19 +470,22 @@ impl Kind {
     }
 
     /// Whether the widget reacts to the pointer and the keyboard (it can be pressed and focused).
-    pub(crate) const fn pressable(&self) -> bool {
-        matches!(
-            self,
-            Self::Button { .. }
-                | Self::Checkbox { .. }
-                | Self::Radio { .. }
-                | Self::ListItem { .. }
-                | Self::Tab { .. }
-                | Self::Switch { .. }
-                | Self::Slider { .. }
-                | Self::Splitter { .. }
-                | Self::TextInput { .. }
-        )
+    pub(crate) fn pressable(&self) -> bool {
+        match self {
+            Self::Custom { handle, .. } => handle.interactive(),
+            _ => matches!(
+                self,
+                Self::Button { .. }
+                    | Self::Checkbox { .. }
+                    | Self::Radio { .. }
+                    | Self::ListItem { .. }
+                    | Self::Tab { .. }
+                    | Self::Switch { .. }
+                    | Self::Slider { .. }
+                    | Self::Splitter { .. }
+                    | Self::TextInput { .. }
+            ),
+        }
     }
 
     pub(crate) const fn text(&self) -> Option<&SmallText> {
@@ -757,7 +766,7 @@ pub struct Tree<const N: usize> {
     actions: [Option<Action>; ACTION_QUEUE],
     action_head: usize,
     action_len: usize,
-    dropped_actions: u32,
+    pub(crate) dropped_actions: u32,
 }
 
 impl<const N: usize> Default for Tree<N> {

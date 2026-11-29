@@ -128,6 +128,15 @@ impl<const N: usize> Tree<N> {
     /// The key pass: moves the focus or presses the focused widget. Like the pointer pass it only
     /// changes state and queues [`Action`](crate::Action)s.
     pub fn key(&mut self, key: Key) {
+        // A custom widget with the focus is offered every key but the two that move the focus on (so it cannot trap it) and
+        // Enter (which `activate` hands it). What it does not use goes on to the tree.
+        if !matches!(key, Key::Next | Key::Prev | Key::Activate)
+            && let Some(i) = self.focus.and_then(|id| self.slot(id))
+            && self.focusable(i)
+            && self.custom_key(i, key)
+        {
+            return;
+        }
         match key {
             Key::Cancel => {
                 if self.dragging.is_some() {
