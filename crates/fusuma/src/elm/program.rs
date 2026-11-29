@@ -12,6 +12,29 @@ pub const TIMERS: usize = 8;
 /// How many messages can be waiting to be handled at once (a message that sends more than this many is cut off).
 pub const QUEUE: usize = 16;
 
+/// What a [`Runner`] had no room for. An Elm program is told every message it is sent, so each of these is a bug in the
+/// capacities (`QUEUE`, `TIMERS`, `SUB_CAP`, the `K` of the runner), not a normal event: a debug build stops at the first one,
+/// and a release build keeps going and counts, so a test or a simulator can show the number.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Lost {
+    /// Messages that found the queue full ([`QUEUE`]).
+    pub messages: u32,
+    /// Delayed messages that found every timer busy ([`TIMERS`]).
+    pub timers: u32,
+    /// Recipes of a subscription that found every place busy ([`SUB_CAP`](super::SUB_CAP)).
+    pub recipes: u32,
+    /// Handlers of widgets that found the table full (`K`): a widget that then answers nothing.
+    pub handlers: u32,
+}
+
+impl Lost {
+    /// Whether anything was lost.
+    #[must_use]
+    pub const fn any(&self) -> bool {
+        self.messages | self.timers | self.recipes | self.handlers != 0
+    }
+}
+
 /// An Elm program.
 pub trait Program {
     /// Everything the program knows.
@@ -99,6 +122,8 @@ pub struct Runner<P: Program, const N: usize, const K: usize, const L: usize = 0
     now: u32,
     log: [Option<(u32, P::Msg)>; L],
     logged: usize,
+    /// What did not fit, so far.
+    lost: Lost,
 }
 
 impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K, L> {
@@ -146,6 +171,7 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
             now: 0,
             log: [None; L],
             logged: 0,
+            lost: Lost::default(),
         };
         r.refresh_subscriptions();
         r
@@ -163,9 +189,17 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
         &self.tree
     }
 
-    /// The tree, to drive (a simulator presses and types through it).
-    pub fn tree_mut(&mut self) -> &mut Tree<N> {
-        &mut self.tree
+    /// Gives the keyboard focus to `node`, as a user tabbing to it would: for a simulator or an assistive tool that
+    /// activates a widget by keyboard. Returns whether it could take the focus. This is the only way in that is not an input
+    /// event or a message: the tree is not handed out to be changed, so what is on screen is always what the views say.
+    pub fn focus_node(&mut self, node: NodeId) -> bool {
+        self.tree.focus(node)
+    }
+
+    /// What the runner had no room for, so far: all zeros for a program whose capacities are big enough.
+    #[must_use]
+    pub const fn lost(&self) -> Lost {
+        self.lost
     }
 
     /// The program's clock, in milliseconds since it started.
@@ -196,6 +230,13 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
         if let Some(slot) = self.queue.get_mut(self.queued) {
             *slot = Some(msg);
             self.queued += 1;
+        } else {
+            self.lost.messages = self.lost.messages.saturating_add(1);
+            debug_assert!(
+                false,
+                "a message was lost: the queue holds {QUEUE} and is full (a message that sends many more, or many \
+                 subscriptions due at once)"
+            );
         }
     }
 
@@ -253,6 +294,12 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
                 Effect::After(ms, m) => {
                     if let Some(slot) = self.timers.iter_mut().find(|t| t.is_none()) {
                         *slot = Some(Timer { left: ms, msg: m });
+                    } else {
+                        self.lost.timers = self.lost.timers.saturating_add(1);
+                        debug_assert!(
+                            false,
+                            "a delayed message was lost: all {TIMERS} timers are waiting"
+                        );
                     }
                 }
                 Effect::Focus(id) => {
@@ -304,6 +351,13 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
                     left,
                     spent: false,
                 });
+            } else {
+                self.lost.recipes = self.lost.recipes.saturating_add(1);
+                debug_assert!(
+                    false,
+                    "a subscription was lost: all {} places are in use",
+                    super::SUB_CAP
+                );
             }
         }
     }
@@ -328,6 +382,14 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
         let _ = self
             .host
             .sync_children(&mut self.tree, self.root, &children);
+        let handlers = self.host.msgs().dropped();
+        if handlers > self.lost.handlers {
+            self.lost.handlers = handlers;
+            debug_assert!(
+                false,
+                "a widget's handler was lost: the table of {K} is full, so a widget on the page answers nothing"
+            );
+        }
     }
 
     /// Whether anything keeps frames running: a frame subscription, or a change not yet shown.

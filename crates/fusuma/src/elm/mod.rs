@@ -3,6 +3,7 @@
 
 mod blocks;
 mod calendar;
+mod component;
 mod components;
 mod container;
 mod host;
@@ -21,6 +22,7 @@ pub use calendar::{
     CALENDAR_CELLS, Calendar, MINUTE_STEP, MONTHS, TimePart, TimePicker, WEEKDAYS, calendar,
     days_in_month, first_cell, is_leap, shift_month, step_time, time_picker, weekday,
 };
+pub use component::{Component, Here, Lift, Then};
 pub use components::{
     Breadcrumbs, Chart, Gauge, Image, Kbd, PAGE_SLOTS, PageDots, PageSlot, Pagination, STARS,
     SUGGESTIONS, Segmented, Segments, Select, Spinner, Splitter, Sprite, StepState, Steps, Table,
@@ -35,7 +37,7 @@ pub use container::{
     grid, named, row, show, wrap,
 };
 pub use host::Host;
-pub use keyed::{Custom, Each, Imperative, Memo, each, imperative, memo};
+pub use keyed::{Custom, Each, Either, Either3, Either4, Imperative, Memo, each, imperative, memo};
 pub use leaf::{
     Button, Checkbox, HostSurface, Progress, Spacer, Text, Toast, button, checkbox, host_surface,
     progress, spacer, text, text_fmt, toast,
@@ -46,7 +48,7 @@ pub use more::{
     toggle_group, toolbar, top_bar,
 };
 pub use msgs::{Handler, Msgs};
-pub use program::{Preset, Program, QUEUE, Runner, TIMERS};
+pub use program::{Lost, Preset, Program, QUEUE, Runner, TIMERS};
 pub use task::{Effect, Recipe, SUB_CAP, Sub, TASK_CAP, Task};
 pub use widgets::{
     Dnd, Gestures, IconView, Item, Paragraph, Radio, Slider, Special, Switch, Tab, TextField,
@@ -63,6 +65,41 @@ pub struct Cx<'a, M, const N: usize, const K: usize> {
     pub tree: &'a mut Tree<N>,
     /// The messages of the widgets, filled in as the views are visited.
     pub msgs: &'a mut Msgs<M, K>,
+    /// The node a view put in place of the one it was asked to rebuild (see [`Cx::rebuild`]).
+    replaced: Option<NodeId>,
+    /// Where in a node's branch tag the next [`Either`] writes: 0 for the first, 3 more for each one inside it, so two
+    /// of them on one node do not overwrite each other. Back to 0 under a container, whose children are other nodes.
+    pub(crate) branch_shift: u8,
+}
+
+impl<'a, M, const N: usize, const K: usize> Cx<'a, M, N, K> {
+    /// A context over `tree` and `msgs`.
+    pub fn new(tree: &'a mut Tree<N>, msgs: &'a mut Msgs<M, K>) -> Self {
+        Self {
+            tree,
+            msgs,
+            replaced: None,
+            branch_shift: 0,
+        }
+    }
+
+    /// Rebuilds `node` against `view` and returns the node that is there afterwards: `node` itself, or, when the view
+    /// changed what it is (a [`Either`] that went from one branch to the other), the node that took its place, in the same
+    /// spot among its siblings. A caller that goes on to use the node (to name it, to key it, to read its next sibling) must
+    /// use the one returned, and a view that wraps another must [`publish`](Self::publish) it in turn.
+    pub fn rebuild<V: View<M>>(&mut self, view: &V, node: NodeId) -> NodeId
+    where
+        M: Clone,
+    {
+        self.replaced = None;
+        view.rebuild(self, node);
+        self.replaced.take().unwrap_or(node)
+    }
+
+    /// Says that the view being rebuilt (which was given `old`) left `now` in its place. Does nothing when they are the same.
+    pub fn publish(&mut self, old: NodeId, now: NodeId) {
+        self.replaced = (old != now).then_some(now);
+    }
 }
 
 /// Marks a type as a view. It exists so that `Option` and tuples can be given parts of their own without clashing with
@@ -129,8 +166,10 @@ impl<M: Clone, V: View<M>> Part<M> for V {
         cursor: &mut Option<NodeId>,
     ) {
         if let Some(node) = *cursor {
-            self.rebuild(cx, node);
-            *cursor = cx.tree.next_sibling(node);
+            // Read before: a view that replaces its node leaves the next one where it was.
+            let next = cx.tree.next_sibling(node);
+            cx.rebuild(self, node);
+            *cursor = next;
         }
     }
 }
@@ -195,7 +234,10 @@ macro_rules! tuple_children {
                 cx: &mut Cx<'_, M, N, K>,
                 parent: NodeId,
             ) -> Result<(), BuildError> {
+                // The children are other nodes than the one the views around this container wrote their tags on.
+                let shift = core::mem::take(&mut cx.branch_shift);
                 $( self.$i.build_part(cx, parent)?; )+
+                cx.branch_shift = shift;
                 Ok(())
             }
 
@@ -204,9 +246,11 @@ macro_rules! tuple_children {
                 cx: &mut Cx<'_, M, N, K>,
                 parent: NodeId,
             ) {
+                let shift = core::mem::take(&mut cx.branch_shift);
                 let mut at = cx.tree.first_child(parent);
                 $( self.$i.rebuild_part(cx, parent, &mut at); )+
                 let _ = at;
+                cx.branch_shift = shift;
             }
         }
     )+};

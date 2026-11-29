@@ -4,12 +4,24 @@
 
 use crate::tree::{Flags, NodeId, Tree};
 
+/// The top bit of the branch tag: the node is a row of a keyed list, which a list finds as the run of such siblings it
+/// starts at. The views with variants use the three bits below it for each of up to five levels, so the two do not meet.
+const KEYED: u16 = 0x8000;
+
 impl<const N: usize> Tree<N> {
-    /// Gives node `id` the key `key`.
+    /// Gives node `id` the key `key`, which makes it a row of a keyed list.
     pub fn set_key(&mut self, id: NodeId, key: u32) {
         if let Some(i) = self.slot(id) {
             self.nodes[i].key = key;
+            self.nodes[i].branch |= KEYED;
         }
+    }
+
+    /// Whether node `id` is a row of a keyed list (it was given a key).
+    #[must_use]
+    pub fn is_keyed(&self, id: NodeId) -> bool {
+        self.slot(id)
+            .is_some_and(|i| self.nodes[i].branch & KEYED != 0)
     }
 
     /// The key of node `id` (0 when it has none).
@@ -40,6 +52,21 @@ impl<const N: usize> Tree<N> {
         if let Some(i) = self.slot(id) {
             self.nodes[i].memo = value;
         }
+    }
+
+    /// Remembers which branches of the views with variants node `id` was built from (three bits for each of up to five views
+    /// one inside the other), so the next pass can tell a node of the same branch (to be changed) from one of another (to
+    /// be replaced). 0 is no branch.
+    pub fn set_branch(&mut self, id: NodeId, branch: u16) {
+        if let Some(i) = self.slot(id) {
+            self.nodes[i].branch = branch;
+        }
+    }
+
+    /// The branch node `id` was built from (0 when it has none).
+    #[must_use]
+    pub fn branch_of(&self, id: NodeId) -> u16 {
+        self.slot(id).map_or(0, |i| self.nodes[i].branch)
     }
 
     /// What node `id` was last made from (0 when never set).

@@ -212,8 +212,9 @@ impl<M: Clone, V: View<M>> View<M> for Show<V> {
     }
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
-        self.view.rebuild(cx, node);
-        cx.tree.set_hidden(node, !self.when);
+        let now = cx.rebuild(&self.view, node);
+        cx.tree.set_hidden(now, !self.when);
+        cx.publish(node, now);
     }
 }
 
@@ -242,7 +243,12 @@ impl<M: Clone, V: View<M>> View<M> for Named<V> {
     }
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
-        self.view.rebuild(cx, node);
+        let now = cx.rebuild(&self.view, node);
+        if now != node {
+            // A node that replaced the one called this is called this now.
+            cx.tree.set_id(now, self.id);
+        }
+        cx.publish(node, now);
     }
 }
 
@@ -278,8 +284,14 @@ impl<M: Clone, V: View<M>> View<M> for Animated<V> {
     }
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
-        self.view.rebuild(cx, node);
-        cx.tree.animate_to(node, self.to, self.spring);
+        let now = cx.rebuild(&self.view, node);
+        if now == node {
+            cx.tree.animate_to(now, self.to, self.spring);
+        } else {
+            // A new node starts at its target, as a built one does.
+            cx.tree.set_offset(now, self.to);
+        }
+        cx.publish(node, now);
     }
 }
 
@@ -311,8 +323,9 @@ impl<M: Clone, V: View<M>> View<M> for Classed<V> {
     }
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
-        self.view.rebuild(cx, node);
-        cx.tree.set_class(node, self.class);
+        let now = cx.rebuild(&self.view, node);
+        cx.tree.set_class(now, self.class);
+        cx.publish(node, now);
     }
 }
 

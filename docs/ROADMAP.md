@@ -68,6 +68,16 @@ Where the watch stands, the same showcase on the S3 with ESP-IDF at 240 MHz:
   removal is the tree's), and no message routing (a widget's action is turned into a `Copy` message by a table). What it
   adds is that every setter compares first and records exactly what it touched, so damage comes out of the diff instead of
   out of a second comparison of the drawn primitives (Iced) or being absent (Xilem, see below).
+* **Components, variants, no lost messages.** A piece of a program with its own state, messages, `update` and `view` is a
+  `Component` (`elm/component.rs`); where it sits is a `Lift<Child, Parent>` type with no value (`lift!`), so the same
+  component is placed twice (`Left`, `Right`) and inside another (`Then`) with no closure and no allocation, and a handler that
+  carries a value is a non-capturing closure that names the lift. This is what stands in for Xilem's `map_state` and Elm's
+  `Html.map`: both need a closure to capture, which a `Copy` message and a plain `fn` handler rule out. `Either`,
+  `Either3` and `Either4` are views with variants: the same branch changes its node, another branch removes the old node and builds the
+  new one in the same place (the tag is on the node, because the tree is the previous state); `Cx::rebuild` hands back the node
+  that is there afterwards, so the views around it never hold a stale one. A `Runner` tells every message it had no room for
+  (`Runner::lost`; a debug build stops at the first), and `Task::and` and `Sub::and` do the same past their caps. The tree
+  is not handed out: `Runner::focus_node` is the one way in that is not an input or a message.
 * **Native only, MIT.** The web is a canvas drawn by Vello from WebAssembly, not a webview or DOM widgets. Fusuma is not published yet:
   no versions, no deprecations; breaking changes are fine.
 

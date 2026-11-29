@@ -263,7 +263,7 @@ where
     pub fn activate<'a>(&mut self, sel: impl Into<Selector<'a>>) -> Result<(), Error> {
         let sel = sel.into();
         let node = self.enabled(sel)?.node;
-        if !self.run.tree_mut().focus(node) {
+        if !self.run.focus_node(node) {
             return Err(Error::Disabled(format!("{sel} cannot take the focus")));
         }
         self.steps.push(format!("activate {}", label(sel)));

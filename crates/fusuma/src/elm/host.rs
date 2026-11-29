@@ -34,12 +34,9 @@ impl<M: Clone, const K: usize> Host<M, K> {
         view: &V,
     ) -> Result<(), BuildError> {
         self.msgs.clear();
-        let mut cx = Cx {
-            tree,
-            msgs: &mut self.msgs,
-        };
+        let mut cx = Cx::new(tree, &mut self.msgs);
         match self.root.filter(|&r| cx.tree.contains(r)) {
-            Some(root) => view.rebuild(&mut cx, root),
+            Some(root) => self.root = Some(cx.rebuild(view, root)),
             None => self.root = Some(view.build(&mut cx, parent)?),
         }
         Ok(())
@@ -57,10 +54,7 @@ impl<M: Clone, const K: usize> Host<M, K> {
         children: &C,
     ) -> Result<(), BuildError> {
         self.msgs.clear();
-        let mut cx = Cx {
-            tree,
-            msgs: &mut self.msgs,
-        };
+        let mut cx = Cx::new(tree, &mut self.msgs);
         if self.root == Some(parent) && cx.tree.contains(parent) {
             children.rebuild_all(&mut cx, parent);
         } else {

@@ -8,8 +8,10 @@ use super::{Cx, Part, View, ViewMarker};
 /// A keyed list: one view per item, found again by a key the app chooses, so rows that stay keep their node (their text,
 /// focus and scroll), rows that arrive are made, rows that leave are removed and rows that move are moved.
 ///
-/// An `each` must be the **last part** of its container: the rows are all the children from where it starts. Keys must
-/// differ within one list; a repeated key is not an error but the rows will not keep their identity.
+/// An `each` can sit anywhere among the parts of its container (a header before it, a footer after it): its rows are the run
+/// of keyed children it starts at. Two `each`s must have another part between them, or they are one list. Keys must differ
+/// within one list (a debug build stops at a repeated one). A list that did not change costs one step per row; each row that
+/// came, went or moved costs a look through the rest of the list.
 #[derive(Clone, Copy, Debug)]
 pub struct Each<'a, T, F> {
     items: &'a [T],
@@ -42,55 +44,73 @@ impl<M: Clone, T, V: View<M>, F: Fn(&T) -> V> Part<M> for Each<'_, T, F> {
         parent: NodeId,
         cursor: &mut Option<NodeId>,
     ) {
-        // Where the rows start: after what is before the cursor, or at the first child.
-        let before = match *cursor {
-            Some(c) => cx.tree.nodes_prev(c),
-            None => cx.tree.children(parent).last(),
-        };
-        let start = |cx: &Cx<'_, M, N, K>| match before {
-            Some(b) => cx.tree.next_sibling(b),
-            None => cx.tree.first_child(parent),
-        };
-        // Rows whose key is no longer in the list go.
-        let mut at = start(cx);
-        while let Some(row) = at {
-            at = cx.tree.next_sibling(row);
-            let key = cx.tree.key_of(row);
-            if !self.items.iter().any(|i| (self.key)(i) == key) {
-                cx.tree.remove(row);
-            }
+        #[cfg(debug_assertions)]
+        for (n, a) in self.items.iter().enumerate() {
+            debug_assert!(
+                !self.items[..n]
+                    .iter()
+                    .any(|b| (self.key)(b) == (self.key)(a)),
+                "two items of one keyed list have the same key"
+            );
         }
-        // Then each item, in order, against the rows that are left.
-        let mut at = start(cx);
-        for item in self.items {
+        // The rows are the run of keyed nodes the cursor stands at; what follows the run (a footer, another part) is not
+        // ours, and is where a new row goes when the run is used up.
+        let mut at = *cursor;
+        for (i, item) in self.items.iter().enumerate() {
             let key = (self.key)(item);
-            let mut found = at;
-            while let Some(n) = found {
-                if cx.tree.key_of(n) == key {
-                    break;
-                }
-                found = cx.tree.next_sibling(n);
-            }
             let view = (self.row)(item);
-            match found {
-                Some(n) if Some(n) == at => {
-                    view.rebuild(cx, n);
-                    at = cx.tree.next_sibling(n);
-                }
-                Some(n) => {
-                    // A row that moved up.
-                    cx.tree.move_before(n, at);
-                    view.rebuild(cx, n);
-                }
-                None => {
-                    if let Ok(n) = view.build(cx, Some(parent)) {
-                        cx.tree.set_key(n, key);
-                        cx.tree.move_before(n, at);
+            loop {
+                let row = at.filter(|&n| cx.tree.is_keyed(n));
+                match row {
+                    Some(n) if cx.tree.key_of(n) == key => {
+                        // The usual case, and all it costs: the row is where it was.
+                        let next = cx.tree.next_sibling(n);
+                        let now = cx.rebuild(&view, n);
+                        if now != n {
+                            cx.tree.set_key(now, key);
+                        }
+                        at = next;
+                    }
+                    Some(n)
+                        if !self.items[i..]
+                            .iter()
+                            .any(|x| (self.key)(x) == cx.tree.key_of(n)) =>
+                    {
+                        // The row in the way is no longer in the list: it goes, and the item is tried again.
+                        at = cx.tree.next_sibling(n);
+                        cx.tree.remove(n);
+                        continue;
+                    }
+                    _ => {
+                        // The row is further on (it moved up), or there is none (it is new).
+                        let mut found = row;
+                        while let Some(n) = found {
+                            if cx.tree.key_of(n) == key {
+                                break;
+                            }
+                            found = cx.tree.next_sibling(n).filter(|&n| cx.tree.is_keyed(n));
+                        }
+                        if let Some(n) = found {
+                            cx.tree.move_before(n, at);
+                            let now = cx.rebuild(&view, n);
+                            if now != n {
+                                cx.tree.set_key(now, key);
+                            }
+                        } else if let Ok(n) = view.build(cx, Some(parent)) {
+                            cx.tree.set_key(n, key);
+                            cx.tree.move_before(n, at);
+                        }
                     }
                 }
+                break;
             }
         }
-        *cursor = None;
+        // Rows left over are not in the list.
+        while let Some(n) = at.filter(|&n| cx.tree.is_keyed(n)) {
+            at = cx.tree.next_sibling(n);
+            cx.tree.remove(n);
+        }
+        *cursor = at;
     }
 }
 
@@ -123,8 +143,9 @@ impl<M: Clone, V: View<M>> View<M> for Memo<V> {
         if cx.tree.memo_of(node) == self.value {
             cx.msgs.carry_over(cx.tree, node);
         } else {
-            self.view.rebuild(cx, node);
-            cx.tree.set_memo(node, self.value);
+            let now = cx.rebuild(&self.view, node);
+            cx.tree.set_memo(now, self.value);
+            cx.publish(node, now);
         }
     }
 }
@@ -173,3 +194,115 @@ impl<M: Clone, T: Imperative<M>> View<M> for Custom<T> {
 }
 
 impl<T> ViewMarker for Custom<T> {}
+
+/// How many bits of a node's branch tag one [`Either`] takes (so up to seven variants).
+const BRANCH_BITS: u8 = 3;
+
+/// Sets the branch of the `Either` that is `shift` bits in, keeping the tags of the ones inside it.
+fn tag_branch<M, const N: usize, const K: usize>(
+    cx: &mut Cx<'_, M, N, K>,
+    node: NodeId,
+    shift: u8,
+    tag: u16,
+) {
+    let mask = 0b111u16 << shift;
+    let now = (cx.tree.branch_of(node) & !mask) | (tag << shift);
+    cx.tree.set_branch(node, now);
+}
+
+macro_rules! either {
+    ($(#[$meta:meta])* $name:ident, $(($v:ident, $t:ident, $tag:expr)),+) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug)]
+        pub enum $name<$($t),+> {
+            $(
+                #[doc = "This view."]
+                $v($t),
+            )+
+        }
+
+        impl<M: Clone, $($t: View<M>),+> View<M> for $name<$($t),+> {
+            fn build<const N: usize, const K: usize>(
+                &self,
+                cx: &mut Cx<'_, M, N, K>,
+                parent: Option<NodeId>,
+            ) -> Result<NodeId, BuildError> {
+                let shift = cx.branch_shift;
+                debug_assert!(shift + BRANCH_BITS <= 16, "views with variants nested too deep");
+                cx.branch_shift = shift + BRANCH_BITS;
+                let built = match self {
+                    $( Self::$v(v) => (v.build(cx, parent), $tag), )+
+                };
+                cx.branch_shift = shift;
+                let (node, tag) = built;
+                let node = node?;
+                tag_branch(cx, node, shift, tag);
+                Ok(node)
+            }
+
+            fn rebuild<const N: usize, const K: usize>(
+                &self,
+                cx: &mut Cx<'_, M, N, K>,
+                node: NodeId,
+            ) {
+                let shift = cx.branch_shift;
+                debug_assert!(shift + BRANCH_BITS <= 16, "views with variants nested too deep");
+                let tag: u16 = match self {
+                    $( Self::$v(_) => $tag, )+
+                };
+                if (cx.tree.branch_of(node) >> shift) & 0b111 == tag {
+                    // The same branch: the node is changed, as any view changes its node.
+                    cx.branch_shift = shift + BRANCH_BITS;
+                    let now = match self {
+                        $( Self::$v(v) => cx.rebuild(v, node), )+
+                    };
+                    cx.branch_shift = shift;
+                    if now != node {
+                        // A view inside this one replaced the node: the new one has not got this choice written on it yet.
+                        tag_branch(cx, now, shift, tag);
+                    }
+                    cx.publish(node, now);
+                    return;
+                }
+                // Another branch: what was there is torn down (the tree lets go of its focus, its hover and its press,
+                // and draws what was under it) and the new branch is built in the same place among its siblings. There
+                // is nothing else to stop: what a view asks the runtime for (a timer, a key, a frame) lives in the
+                // subscription, which the state decides.
+                let parent = cx.tree.parent_of(node);
+                let next = cx.tree.next_sibling(node);
+                cx.tree.remove(node);
+                cx.branch_shift = shift + BRANCH_BITS;
+                let built = match self {
+                    $( Self::$v(v) => v.build(cx, parent), )+
+                };
+                cx.branch_shift = shift;
+                // The tree is full: this place stays empty (the page is smaller, as when any view cannot be built).
+                if let Ok(new) = built {
+                    tag_branch(cx, new, shift, tag);
+                    cx.tree.move_before(new, next);
+                    cx.publish(node, new);
+                }
+            }
+        }
+
+        impl<$($t),+> ViewMarker for $name<$($t),+> {}
+    };
+}
+
+either! {
+    /// One of two views, chosen by the state: a login form or a profile, a list or an empty message. While the same branch is
+    /// chosen its node is changed; when the other one is, the old node and everything under it is removed and the new one
+    /// is built in the same place among its siblings. Use [`show`](super::show) instead when the node should stay (its
+    /// scroll, its text, its focus) and only be hidden.
+    Either, (First, A, 1), (Second, B, 2)
+}
+
+either! {
+    /// One of three views (see [`Either`]).
+    Either3, (First, A, 1), (Second, B, 2), (Third, C, 3)
+}
+
+either! {
+    /// One of four views (see [`Either`]).
+    Either4, (First, A, 1), (Second, B, 2), (Third, C, 3), (Fourth, D, 4)
+}

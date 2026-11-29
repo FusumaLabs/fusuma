@@ -80,7 +80,9 @@ impl<M: Copy> Task<M> {
         Self::of(Effect::Toast(id, text, hold_ms))
     }
 
-    /// This task, then `other`. Effects past [`TASK_CAP`] are dropped ([`Task::is_full`] says when it is at the cap).
+    /// This task, then `other`. Past [`TASK_CAP`] effects a debug build panics (an effect that is asked for and never
+    /// happens is a bug, not a choice), and a release build drops the rest; [`Task::is_full`] says when it is at the cap, so
+    /// a program that has more to ask sends a message that continues.
     #[must_use]
     pub fn and(mut self, other: Self) -> Self {
         for e in other.effects().copied() {
@@ -88,10 +90,30 @@ impl<M: Copy> Task<M> {
                 self.effects[self.len] = Some(e);
                 self.len += 1;
             } else {
+                debug_assert!(false, "an effect was lost: a task holds {TASK_CAP}");
                 break;
             }
         }
         self
+    }
+
+    /// The same task for a parent's message type: every message in it goes through `L`, the way a component's task is
+    /// handed to the program that holds the component (see [`Component`](super::Component)).
+    #[must_use]
+    pub fn lift<L: super::Lift<M, N>, N: Copy>(self) -> Task<N> {
+        let mut out = Task::none();
+        for e in self.effects().copied() {
+            out.effects[out.len] = Some(match e {
+                Effect::Send(m) => Effect::Send(L::lift(m)),
+                Effect::After(ms, m) => Effect::After(ms, L::lift(m)),
+                Effect::Focus(id) => Effect::Focus(id),
+                Effect::ScrollTo(id, y) => Effect::ScrollTo(id, y),
+                Effect::Toast(id, text, hold) => Effect::Toast(id, text, hold),
+                Effect::HideToast(id) => Effect::HideToast(id),
+            });
+            out.len += 1;
+        }
+        out
     }
 
     /// Whether the task is at its cap, so a further `and` drops effects. A program that needs more sends a message that
@@ -214,13 +236,15 @@ impl<M: Copy> Sub<M> {
         Self::of(Recipe::Resize(id, f))
     }
 
-    /// This subscription and `other`; what does not fit is dropped.
+    /// This subscription and `other`. Past [`SUB_CAP`] recipes a debug build panics and a release build drops the rest.
     #[must_use]
     pub fn and(mut self, other: Self) -> Self {
         for r in other.recipes().copied() {
             if self.len < SUB_CAP {
                 self.recipes[self.len] = Some(r);
                 self.len += 1;
+            } else {
+                debug_assert!(false, "a recipe was lost: a subscription holds {SUB_CAP}");
             }
         }
         self
@@ -274,9 +298,10 @@ mod tests {
     }
 
     #[test]
-    fn a_task_past_its_cap_drops_the_rest_and_says_it_is_full() {
+    fn a_task_at_its_cap_says_it_is_full_and_keeps_the_first_ones() {
         let mut t = Task::send(Msg::A);
-        for _ in 0..10 {
+        for _ in 1..TASK_CAP {
+            assert!(!t.is_full());
             t = t.and(Task::send(Msg::B));
         }
         assert_eq!(t.effects().count(), TASK_CAP);
@@ -295,7 +320,7 @@ mod tests {
         let ids: Vec<u16> = s.recipes().map(Recipe::id).collect();
         assert_eq!(ids, [1, 2]);
         let mut many = Sub::<Msg>::none();
-        for k in 0..10 {
+        for k in 0..SUB_CAP as u16 {
             many = many.and(Sub::every(k, 1, Msg::B));
         }
         assert_eq!(many.recipes().count(), SUB_CAP);
@@ -303,5 +328,26 @@ mod tests {
             panic!()
         };
         assert_eq!(f(16), Msg::Tick(16));
+    }
+
+    /// An effect that is asked for and never happens is a bug: a debug build says so at once.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "an effect was lost")]
+    fn a_task_past_its_cap_is_loud_in_a_debug_build() {
+        let mut t = Task::send(Msg::A);
+        for _ in 0..TASK_CAP {
+            t = t.and(Task::send(Msg::B));
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "a recipe was lost")]
+    fn a_subscription_past_its_cap_is_loud_in_a_debug_build() {
+        let mut many = Sub::<Msg>::none();
+        for k in 0..=SUB_CAP as u16 {
+            many = many.and(Sub::every(k, 1, Msg::B));
+        }
     }
 }

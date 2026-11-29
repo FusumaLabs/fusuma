@@ -709,6 +709,13 @@ const SESSIONS: [(&str, &str, &[&str], bool); 8] = [
     ("Wall Panel", "done · 4mo ago", BOT_BAD, false),
 ];
 
+/// A key for a session from its name (FNV-1a). The lengths of the name and the state are not one: two sessions had both.
+fn name_key(name: &str) -> u32 {
+    name.bytes().fold(0x811c_9dc5, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    })
+}
+
 /// Example: a grid of sessions, each a tile with its picture, name and state, and the page dots under it.
 pub fn agent_grid<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     let shown = if look.lite {
@@ -725,7 +732,7 @@ pub fn agent_grid<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         }),
         wrap((each(
             &SESSIONS[..shown],
-            |t| t.0.len() as u32 * 31 + t.1.len() as u32,
+            |t| name_key(t.0),
             move |&(name, state, art, hot)| {
                 tile(
                     art,

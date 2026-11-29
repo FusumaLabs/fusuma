@@ -76,7 +76,7 @@ impl core::fmt::Write for SmallText {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct NodeId {
     pub(crate) index: u16,
-    pub(crate) generation: u8,
+    pub(crate) generation: u16,
 }
 
 impl NodeId {
@@ -93,7 +93,7 @@ impl NodeId {
     pub const fn from_raw(raw: u32) -> Self {
         Self {
             index: (raw & 0xFFFF) as u16,
-            generation: ((raw >> 16) & 0xFF) as u8,
+            generation: (raw >> 16) as u16,
         }
     }
 }
@@ -549,7 +549,7 @@ impl Flags {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Node {
     pub(crate) alive: bool,
-    pub(crate) generation: u8,
+    pub(crate) generation: u16,
     pub(crate) kind: Kind,
     pub(crate) style: Style,
     pub(crate) parent: Option<u16>,
@@ -580,6 +580,8 @@ pub(crate) struct Node {
     pub(crate) key: u32,
     /// What a memoised subtree was last made from (see `Tree::set_memo`).
     pub(crate) memo: u16,
+    /// Which branch of a view with variants this node was built from (see `Tree::set_branch`); 0 for none.
+    pub(crate) branch: u16,
     /// The style class a design system's hooks map to a look (see `Theme::button_in`); 0 is the default.
     pub(crate) class: u8,
 }
@@ -613,6 +615,7 @@ impl Node {
         hidden: false,
         key: 0,
         memo: 0,
+        branch: 0,
         class: 0,
     };
 
@@ -818,7 +821,7 @@ impl<const N: usize> Tree<N> {
     pub fn clear(&mut self) {
         // Every handle to a node of the old tree goes stale for good: a new node in the same slot has a new generation, so
         // an old handle (in a message table, say) can never name it by accident.
-        let mut generations = [0u8; N];
+        let mut generations = [0u16; N];
         for (g, n) in generations.iter_mut().zip(&self.nodes) {
             *g = n.generation.wrapping_add(1);
         }
@@ -2107,12 +2110,13 @@ mod clear_tests {
         assert!(!t.contains(old) && t.contains(new));
         assert_eq!(t.text(old), None);
         assert_eq!(t.text(new), Some("b"));
-        // And after many clears.
-        for _ in 0..300 {
+        // And after many clears: a one-byte generation would come round to the old handle after 256 of them, and a
+        // stale handle would name a new node.
+        for _ in 0..1000 {
             t.clear();
             t.column(None, Style::new()).unwrap();
+            assert!(!t.contains(old), "a handle must not come back to life");
         }
-        assert!(!t.contains(old));
     }
 }
 

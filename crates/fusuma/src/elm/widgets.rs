@@ -718,8 +718,9 @@ impl<M: Clone, V: View<M>> View<M> for Gestures<V, M> {
     }
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
-        self.view.rebuild(cx, node);
-        self.sync(cx, node);
+        let now = cx.rebuild(&self.view, node);
+        self.sync(cx, now);
+        cx.publish(node, now);
     }
 }
 
@@ -813,8 +814,9 @@ impl<M: Clone, V: View<M>> View<M> for Dnd<V, M> {
     }
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
-        self.view.rebuild(cx, node);
-        self.sync(cx, node);
+        let now = cx.rebuild(&self.view, node);
+        self.sync(cx, now);
+        cx.publish(node, now);
     }
 }
 
