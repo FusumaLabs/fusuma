@@ -925,7 +925,11 @@ impl<const N: usize> Tree<N> {
                 self.ring(i, r, theme, theme.radii.sm)
             }
             Kind::Slider { permille } => {
-                let thumb = rect.h.min(rect.w);
+                // The thumb is a little over twice the track: the whole row is what a finger hits, not what is drawn.
+                let thumb = (theme.indicator * 2 / 3)
+                    .max(theme.track_height + 6)
+                    .min(rect.h)
+                    .min(rect.w);
                 let span = rect.w.saturating_sub(thumb);
                 let th = theme.track_height.min(rect.h);
                 let track = Rect::new(

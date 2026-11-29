@@ -388,7 +388,7 @@ fn gap_bar<'a>(look: Look, name: &'a str, px: u32) -> impl fusuma::View<PageMsg>
 
 /// The Foundations page: what every widget is made from, drawn from the theme in force (the colours, the corners and the
 /// type), so it changes with the design and the palette.
-pub fn foundations<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
+pub fn foundations<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
     let colours = card((
         section("Colour"),
         wrap((
@@ -463,8 +463,32 @@ pub fn foundations<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a 
     .padding(look.md)
     .gap(look.sm)
     .width(Length::Fill(1));
+    (
+        (!look.lite).then(|| text("Foundations").title()),
+        (!look.lite).then(|| text("What every widget is made from.").caption()),
+        colours,
+        (!look.lite).then_some(shape),
+        (!look.lite).then_some(space),
+        (!look.lite).then_some(type_scale),
+        (!look.lite).then_some(icon_card),
+    )
+}
+
+/// One box at one level, as wide to look at as the others (a lifted box reserves room for its shadow) and in a slot as wide as
+/// the others, so the gaps between the three are the same.
+fn slot(level: Elevation, name: &'static str, what: &'static str) -> impl fusuma::View<PageMsg> {
+    let room = level.margin() * 2;
+    column((elevated(level, (text(name), text(what).caption()))
+        .gap(4)
+        .width(Length::Fixed(116 + room)),))
+    .width(Length::Fixed(146))
+    .align(CrossAlign::Center)
+}
+
+/// The Elevation page: the style, how soft a blur is, and the three levels on real boxes.
+pub fn elevation<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     let lift = card((
-        section("Elevation"),
+        section("Style"),
         segmented(
             &["Design", "Sheets", "Blur", "Off"],
             usize::from(s.x.shadows),
@@ -474,27 +498,13 @@ pub fn foundations<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a 
             text("Softness").caption(),
             slider(s.x.blur).on_change(PageMsg::Blur),
         ))
+        .width(Length::Fill(1))
         .gap(look.sm)
         .align(CrossAlign::Center),
         row((
-            elevated(
-                Elevation::Flat,
-                (text("Flat"), text("on the page").caption()),
-            )
-            .gap(look.xs)
-            .width(Length::Fixed(116)),
-            elevated(
-                Elevation::Raised,
-                (text("Raised"), text("a card").caption()),
-            )
-            .gap(look.xs)
-            .width(Length::Fixed(126)),
-            elevated(
-                Elevation::Lifted,
-                (text("Lifted"), text("a menu").caption()),
-            )
-            .gap(look.xs)
-            .width(Length::Fixed(136)),
+            slot(Elevation::Flat, "Flat", "on the page"),
+            slot(Elevation::Raised, "Raised", "a card"),
+            slot(Elevation::Lifted, "Lifted", "a menu"),
         ))
         .gap(look.sm)
         .align(CrossAlign::Center),
@@ -503,15 +513,85 @@ pub fn foundations<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a 
     .padding(look.md)
     .gap(look.sm)
     .width(Length::Fill(1));
+    let stack = column((
+        section("On components"),
+        elevated(
+            Elevation::Raised,
+            (
+                text("A card").title(),
+                text("Raised: it sits just above the page.").caption(),
+                divider(),
+                row((text("Status"), fusuma::spacer(), tag(Tone::Success, "ok")))
+                    .align(CrossAlign::Center),
+            ),
+        )
+        .gap(look.sm)
+        .width(Length::Fill(1)),
+        elevated(
+            Elevation::Lifted,
+            (
+                text("A menu or a dialog").title(),
+                text("Lifted: the highest it gets.").caption(),
+                divider(),
+                row((text("Cost"), fusuma::spacer(), text("$379.99"))).align(CrossAlign::Center),
+            ),
+        )
+        .gap(look.sm)
+        .width(Length::Fill(1)),
+    ))
+    .padding(look.md)
+    .gap(look.md)
+    .width(Length::Fill(1));
     (
-        (!look.lite).then(|| text("Foundations").title()),
-        (!look.lite).then(|| text("What every widget is made from.").caption()),
-        colours,
-        (!look.lite).then_some(shape),
-        (!look.lite).then_some(lift),
-        (!look.lite).then_some(space),
-        (!look.lite).then_some(type_scale),
-        (!look.lite).then_some(icon_card),
+        (!look.lite).then(|| text("Elevation").title()),
+        (!look.lite).then(|| text("How high a box sits, and how the theme draws it.").caption()),
+        lift,
+        (!look.lite).then_some(stack),
+    )
+}
+
+/// The Examples page for a room: tabs, a reading with a bar, a list with a selected row and a few tags, as a small control panel.
+pub fn climate<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
+    let reading = elevated(
+        Elevation::Raised,
+        (
+            row((
+                text("TEMPERATURE").caption(),
+                fusuma::spacer(),
+                text("KYOTO").caption(),
+            )),
+            divider(),
+            row((text("21.4°").title(), text("C").caption()))
+                .gap(look.xs)
+                .align(CrossAlign::End),
+            progress(590),
+        ),
+    )
+    .gap(look.sm);
+    let rooms = card((
+        item("Living room", true).icon(Icon::DoorOpen),
+        item("Garden", false),
+        item("Entrance", false),
+    ))
+    .padding(look.xs)
+    .gap(look.xs)
+    .width(Length::Fill(1));
+    (
+        (!look.lite).then(|| text("Fusuma").title()),
+        tab_bar((
+            tab("Overview", true),
+            tab("Climate", false),
+            tab("Settings", false),
+        )),
+        reading,
+        rooms,
+        row((
+            tag(Tone::Success, "Online"),
+            tag(Tone::Info, "Update"),
+            tag(Tone::Warning, "Low battery"),
+        ))
+        .gap(look.sm),
+        row((button("Apply").primary(), button("Cancel"))).gap(look.sm),
     )
 }
 

@@ -181,6 +181,7 @@ impl<M: Clone> View<M> for Segmented<'_, M> {
             Style::new()
                 .padding(2)
                 .gap(2)
+                .width(Length::Fill(1))
                 .align(CrossAlign::Stretch)
                 .background(Surface::Raised)
                 .round(Round::Medium),

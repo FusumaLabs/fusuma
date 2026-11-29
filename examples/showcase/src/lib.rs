@@ -201,6 +201,8 @@ pub enum Page {
     Controls,
     /// A text field.
     Text,
+    /// How high a box sits and how the theme draws it.
+    Elevation,
     /// The bundled fonts.
     Typography,
     /// Every Lucide icon, found by name.
@@ -220,6 +222,8 @@ pub enum Page {
     Bars,
     /// Cards, badges, an avatar, a stepper and progress put together: what a screen made from the widgets looks like.
     Overview,
+    /// A small control panel for a room: tabs, a reading, a list and tags.
+    Climate,
     /// A grid of tiles with pixel art and page dots.
     AgentGrid,
     /// One session in detail: a segmented level, numbers and buttons.
@@ -230,8 +234,9 @@ pub enum Page {
 
 impl Page {
     /// Every page, in sidebar order.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 21] = [
         Self::Foundations,
+        Self::Elevation,
         Self::Typography,
         Self::Icons,
         Self::Buttons,
@@ -247,6 +252,7 @@ impl Page {
         Self::Bars,
         Self::Components,
         Self::Overview,
+        Self::Climate,
         Self::AgentGrid,
         Self::AgentDetail,
         Self::AgentWatch,
@@ -256,13 +262,17 @@ impl Page {
     #[must_use]
     pub const fn section(self) -> &'static str {
         match self {
-            Self::Foundations | Self::Typography | Self::Icons => "Foundations",
+            Self::Foundations | Self::Elevation | Self::Typography | Self::Icons => "Foundations",
             Self::Buttons | Self::Selection | Self::Controls | Self::Text | Self::Pickers => {
                 "Input"
             }
             Self::List | Self::Data | Self::Progress | Self::Reading => "Display",
             Self::Navigation | Self::Bars | Self::Components => "Structure",
-            Self::Overview | Self::AgentGrid | Self::AgentDetail | Self::AgentWatch => "Examples",
+            Self::Overview
+            | Self::Climate
+            | Self::AgentGrid
+            | Self::AgentDetail
+            | Self::AgentWatch => "Examples",
         }
     }
 
@@ -272,6 +282,7 @@ impl Page {
         match self {
             Self::Foundations => "Foundations",
             Self::Overview => "Account",
+            Self::Climate => "Climate",
             Self::AgentGrid => "Agent grid",
             Self::AgentDetail => "Agent detail",
             Self::AgentWatch => "Agent watch",
@@ -281,6 +292,7 @@ impl Page {
             Self::Progress => "Progress",
             Self::Controls => "Controls",
             Self::Text => "Text",
+            Self::Elevation => "Elevation",
             Self::Typography => "Typography",
             Self::Icons => "Icons",
             Self::Navigation => "Navigation",
@@ -360,7 +372,7 @@ pub struct Showcase {
     scale: u32,
     bounds: Rect,
     page: Page,
-    sidebar: [Option<NodeId>; 19],
+    sidebar: [Option<NodeId>; 21],
     /// Compact layout only: the Previous button, the page name and the Next button.
     nav: [Option<NodeId>; 3],
     /// The class of screen the tree was built for.
@@ -376,7 +388,7 @@ pub struct Showcase {
     /// Watch only: a page is open (otherwise the tile grid shows).
     open: bool,
     /// Watch only: the tile of each page, and the back button.
-    tiles: [Option<NodeId>; 19],
+    tiles: [Option<NodeId>; 21],
     back: Option<NodeId>,
     body: Option<NodeId>,
     content: Option<NodeId>,
@@ -444,7 +456,7 @@ impl Showcase {
             palette: Palette::WASHI,
             bounds: Rect::new(0, 0, width, height),
             page: Page::Foundations,
-            sidebar: [None; 19],
+            sidebar: [None; 21],
             nav: [None; 3],
             class: Class::of(width),
             dialog: [None; 3],
@@ -452,7 +464,7 @@ impl Showcase {
             shape: fusuma::Shape::Rect,
             device: fusuma::Screen::new(0, 0),
             open: false,
-            tiles: [None; 19],
+            tiles: [None; 21],
             back: None,
             body: None,
             content: None,
@@ -506,9 +518,9 @@ impl Showcase {
         s.class = Class::of(cols.saturating_mul(CELL_PX));
         s.theme = s.make_theme();
         s.tree.clear();
-        s.sidebar = [None; 19];
+        s.sidebar = [None; 21];
         s.nav = [None; 3];
-        s.tiles = [None; 19];
+        s.tiles = [None; 21];
         s.back = None;
         s.content = None;
         let _ = s.build();
@@ -1010,6 +1022,7 @@ impl Showcase {
                     | Page::Bars
                     | Page::Icons
                     | Page::Foundations
+                    | Page::Elevation
                     | Page::Typography
                     | Page::AgentDetail
                     | Page::AgentWatch
@@ -1092,6 +1105,7 @@ impl Showcase {
         let _ = match self.page {
             Page::Foundations => host.sync_children(tree, c, &pages::foundations(look, state)),
             Page::Overview => host.sync_children(tree, c, &pages::overview(look, state)),
+            Page::Climate => host.sync_children(tree, c, &pages::climate(look, state)),
             Page::AgentGrid => host.sync_children(tree, c, &pages::agent_grid(look, state)),
             Page::AgentDetail => host.sync_children(tree, c, &pages::agent_detail(look, state)),
             Page::AgentWatch => host.sync_children(tree, c, &pages::agent_watch(look, state)),
@@ -1101,6 +1115,7 @@ impl Showcase {
             Page::Progress => host.sync_children(tree, c, &pages::progress_page(look, state)),
             Page::Controls => host.sync_children(tree, c, &pages::controls(look, state)),
             Page::Text => host.sync_children(tree, c, &pages::text_page(look, state)),
+            Page::Elevation => host.sync_children(tree, c, &pages::elevation(look, state)),
             Page::Typography => host.sync_children(tree, c, &pages::typography(look, state)),
             Page::Icons => host.sync_children(tree, c, &pages::icons_page(look, state)),
             Page::Navigation => host.sync_children(tree, c, &pages::navigation(look, state)),
@@ -1388,9 +1403,9 @@ impl Showcase {
     fn rebuild(&mut self) {
         self.tree.clear();
         self.pages.forget();
-        self.sidebar = [None; 19];
+        self.sidebar = [None; 21];
         self.nav = [None; 3];
-        self.tiles = [None; 19];
+        self.tiles = [None; 21];
         self.back = None;
         self.content = None;
         let _ = self.build();
@@ -1512,7 +1527,8 @@ impl Showcase {
         }
     }
 
-    fn set_page(&mut self, page: Page) {
+    /// Shows `page`, as choosing it in the sidebar does (which scrolls, so a page far down is not always a visible item).
+    pub fn set_page(&mut self, page: Page) {
         if page != self.page {
             self.page = page;
             if let Some(l) = self.nav[1] {
@@ -1960,9 +1976,9 @@ impl App for Showcase {
             self.bounds = bounds;
             self.tree.clear();
             self.pages.forget();
-            self.sidebar = [None; 19];
+            self.sidebar = [None; 21];
             self.nav = [None; 3];
-            self.tiles = [None; 19];
+            self.tiles = [None; 21];
             self.back = None;
             self.content = None;
             let _ = self.build();
@@ -2317,7 +2333,7 @@ mod tests {
         );
         s.key(Key::Next);
         assert_eq!(s.tree().focused(), s.sidebar_item(Page::Foundations));
-        for _ in 0..4 {
+        for _ in 0..5 {
             s.key(Key::Down);
         }
         s.key(Key::Activate);
@@ -2538,16 +2554,13 @@ mod tests {
         assert_ne!(seen[2], seen[3]);
         // The card that shows them all, scrolled into view.
         if let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") {
-            go(&mut s, Page::Foundations);
+            go(&mut s, Page::Elevation);
             s.page_message(pages::PageMsg::Shadows(2), &mut say);
             s.page_message(pages::PageMsg::Blur(500), &mut say);
             s.frame(&mut r).unwrap();
             let mut shot = |s: &mut Showcase, v: u16| {
                 s.page_message(pages::PageMsg::Blur(v), &mut say);
                 s.frame(&mut r).unwrap();
-                if let Some(c) = s.content {
-                    s.tree.scroll_to(c, 400);
-                }
                 App::tick(s, 1000);
                 s.redraw_all();
                 s.frame(&mut r).unwrap();
@@ -3286,6 +3299,11 @@ mod tests {
                 s.set_page(Page::Buttons);
             }
             s.frame(&mut r).unwrap();
+            if s.page() != Page::Buttons {
+                // The tile is below the fold of a round screen: the page list scrolls, so go there directly.
+                s.set_page(Page::Buttons);
+                s.frame(&mut r).unwrap();
+            }
             let del = s.widgets().delete.unwrap();
             tap_id(&mut s, del);
             s.frame(&mut r).unwrap();

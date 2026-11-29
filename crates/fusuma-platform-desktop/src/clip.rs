@@ -116,8 +116,7 @@ mod tests {
             shell.input(Input::Pointer(Pointer::Down(p)));
             shell.input(Input::Pointer(Pointer::Up(p)));
         };
-        let page = shell.app.sidebar_item(Page::Text).unwrap();
-        tap(&mut shell, page);
+        shell.app.set_page(Page::Text);
         shell.frame(16, &mut r).unwrap();
         let field = shell.app.widgets().field.unwrap();
         tap(&mut shell, field);
