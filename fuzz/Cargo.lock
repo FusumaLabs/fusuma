@@ -73,9 +73,9 @@ checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 
 [[package]]
 name = "arrayvec"
-version = "0.7.8"
+version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
+checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
 name = "ascii-canvas"
@@ -513,6 +513,7 @@ dependencies = [
  "fusuma-anim",
  "fusuma-cells",
  "fusuma-fonts",
+ "fusuma-icons",
  "fusuma-platform",
  "fusuma-render",
  "fusuma-render-integer",
@@ -526,6 +527,10 @@ name = "fusuma-anim"
 version = "0.2.0"
 
 [[package]]
+name = "fusuma-atlas"
+version = "0.2.0"
+
+[[package]]
 name = "fusuma-cells"
 version = "0.2.0"
 
@@ -534,6 +539,7 @@ name = "fusuma-fonts"
 version = "0.2.0"
 dependencies = [
  "ab_glyph",
+ "fusuma-atlas",
  "serde",
  "toml",
  "ttf-parser",
@@ -552,6 +558,10 @@ dependencies = [
  "fusuma-ui",
  "libfuzzer-sys",
 ]
+
+[[package]]
+name = "fusuma-icons"
+version = "0.2.0"
 
 [[package]]
 name = "fusuma-platform"
@@ -627,6 +637,7 @@ version = "0.2.0"
 dependencies = [
  "fusuma-anim",
  "fusuma-cells",
+ "fusuma-icons",
  "fusuma-render",
 ]
 
