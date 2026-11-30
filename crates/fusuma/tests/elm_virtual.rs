@@ -1,10 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::print_stdout)]
 //! A virtual list in an Elm program: a thousand rows in a tree that holds a few dozen nodes.
 
+use fusuma::Env;
 use fusuma::{App, Children, Program, Runner, Task, button, text, virtual_list};
 use fusuma_render::Point;
 use fusuma_render_vello_cpu::VelloCpu;
-use fusuma_ui::{Length, Pointer, Screen};
+use fusuma_ui::{Length, Pointer};
 
 const ROWS: usize = 1000;
 const ROW_H: u32 = 20;
@@ -41,7 +42,7 @@ impl Program for Big {
         Task::none()
     }
 
-    fn view<'a>(s: &'a State, _: &Screen) -> impl Children<Msg> + 'a {
+    fn view<'a>(s: &'a State, _: &Env) -> impl Children<Msg> + 'a {
         (
             button("clear").on_press(Msg::Clear),
             text("header"),

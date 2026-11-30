@@ -7,6 +7,7 @@ mod component;
 mod components;
 mod container;
 mod custom;
+mod env;
 mod host;
 mod keyed;
 mod leaf;
@@ -39,6 +40,7 @@ pub use container::{
     grid, named, row, show, wrap,
 };
 pub use custom::{Hosted, widget};
+pub use env::{Env, Locale};
 pub use host::Host;
 pub use keyed::{Custom, Each, Either, Either3, Either4, Imperative, Memo, each, imperative, memo};
 pub use leaf::{

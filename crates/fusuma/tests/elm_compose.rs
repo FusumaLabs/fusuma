@@ -3,12 +3,13 @@
 //! its own state, a handler that carries a value (a checkbox) and a task (a delayed message) both find their way
 //! up through the lifts, and two instances do not share a subscription.
 
+use fusuma::Env;
 use fusuma::{
     Component, Here, Lift, Program, Runner, Sub, Task, Then, View, button, card, checkbox, column,
     lift, row, text_fmt,
 };
 use fusuma_render::Point;
-use fusuma_ui::{App, Pointer, Screen};
+use fusuma_ui::{App, Pointer};
 
 // --- the leaf: a counter ---------------------------------------------------------------------------------------------
 
@@ -43,7 +44,7 @@ impl Component for Counter {
         Task::none()
     }
 
-    fn view<'a, M: Copy + 'a, L: Lift<Step, M>>(s: &'a Count, _: &Screen) -> impl View<M> + 'a {
+    fn view<'a, M: Copy + 'a, L: Lift<Step, M>>(s: &'a Count, _: &Env) -> impl View<M> + 'a {
         card((
             text_fmt(format_args!("n={}{}", s.n, if s.loud { "!" } else { "" })),
             row((
@@ -97,10 +98,7 @@ impl Component for Pair {
         }
     }
 
-    fn view<'a, M: Copy + 'a, L: Lift<PairMsg, M>>(
-        s: &'a Two,
-        screen: &Screen,
-    ) -> impl View<M> + 'a {
+    fn view<'a, M: Copy + 'a, L: Lift<PairMsg, M>>(s: &'a Two, screen: &Env) -> impl View<M> + 'a {
         let l = screen;
         column((
             Counter::view::<M, Then<Left, L, PairMsg>>(&s.left, l),
@@ -145,7 +143,7 @@ impl Program for Outer {
         }
     }
 
-    fn view<'a>(s: &'a Self::State, screen: &Screen) -> impl fusuma::Children<Msg> + 'a {
+    fn view<'a>(s: &'a Self::State, screen: &Env) -> impl fusuma::Children<Msg> + 'a {
         (
             Pair::view::<Msg, A>(&s.0, screen),
             Pair::view::<Msg, B>(&s.1, screen),

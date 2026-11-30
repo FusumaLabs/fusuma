@@ -5,7 +5,7 @@
 use fusuma_render::{Rect, Renderer};
 use fusuma_ui::{App, Edit, Key, NodeId, Palette, Pointer, Screen, Shape, Style, Theme, Tree};
 
-use super::{Children, Effect, Host, Recipe, Sub, Task};
+use super::{Children, Effect, Env, Host, Locale, Recipe, Sub, Task};
 
 /// How many timers (`Task::after`) can be waiting at once.
 pub const TIMERS: usize = 8;
@@ -49,9 +49,11 @@ pub trait Program {
     /// The one place the state changes. Returns what should happen next.
     fn update(state: &mut Self::State, msg: Self::Msg) -> Task<Self::Msg>;
 
-    /// The screen for this state: the children of the page's root column. `screen` is the size, scale, shape and class of
-    /// the display, so the layout can change with it.
-    fn view<'a>(state: &'a Self::State, screen: &Screen) -> impl Children<Self::Msg> + 'a;
+    /// The screen for this state: the children of the page's root column. `env` is what the view is made for besides the
+    /// state: the size, scale, shape and class of the display (`env.width`, `env.class()`), the text-size setting and the
+    /// language (`env.t(key)`), so the layout and the words can change with them. When any of them changes the view is made
+    /// again.
+    fn view<'a>(state: &'a Self::State, env: &Env) -> impl Children<Self::Msg> + 'a;
 
     /// Named starting states: a place to begin a demo, a screenshot or a test from (`Runner::from_preset`). None by
     /// default.
@@ -63,8 +65,8 @@ pub trait Program {
     /// layout cares about: the form factor, the layout class, the size class or the orientation (a rotation, a window dragged
     /// narrow, a monitor with another scale). Not for every pixel of a resize. The first screen the platform sends counts as a
     /// change from the one the program started with.
-    fn on_screen(screen: &Screen) -> Option<Self::Msg> {
-        let _ = screen;
+    fn on_screen(env: &Env) -> Option<Self::Msg> {
+        let _ = env;
         None
     }
 
@@ -110,8 +112,12 @@ pub struct Runner<P: Program, const N: usize, const K: usize, const L: usize = 0
     host: Host<P::Msg, K>,
     root: NodeId,
     theme: Theme,
+    /// The theme before the person's text size and the display's scale are applied.
+    base: Theme,
     dark: bool,
     screen: Screen,
+    text_scale: u16,
+    locale: Locale,
     timers: [Option<Timer<P::Msg>>; TIMERS],
     active: [Option<Active<P::Msg>>; super::SUB_CAP],
     queue: [Option<P::Msg>; QUEUE],
@@ -161,8 +167,11 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
             host: Host::new(),
             root,
             theme: Theme::DARK,
+            base: Theme::DARK,
             dark: true,
             screen: Screen::new(width, height),
+            text_scale: 100,
+            locale: Locale::NONE,
             timers: [None; TIMERS],
             active: [None; super::SUB_CAP],
             queue: [None; QUEUE],
@@ -212,6 +221,42 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
     #[must_use]
     pub const fn screen(&self) -> &Screen {
         &self.screen
+    }
+
+    /// What the view is made for: the screen, the text-size setting and the language.
+    #[must_use]
+    pub const fn env(&self) -> Env {
+        Env {
+            screen: self.screen,
+            text_scale: self.text_scale,
+            locale: self.locale,
+        }
+    }
+
+    /// Changes the language. The view is made again, and only the texts that differ are touched.
+    pub fn set_locale(&mut self, locale: Locale) {
+        if self.locale != locale {
+            self.locale = locale;
+            self.dirty = true;
+        }
+    }
+
+    /// Changes the person's text-size setting (`percent`, 50 to 400; 100 is the theme's own sizes). The tree draws with it
+    /// and the view is made again, since it may choose another layout for large text.
+    pub fn set_text_scale(&mut self, percent: u32) {
+        let percent = percent.clamp(50, 400) as u16;
+        if self.text_scale != percent {
+            self.text_scale = percent;
+            self.retheme();
+            self.dirty = true;
+        }
+    }
+
+    /// The theme for the base theme, the text size and the display.
+    fn retheme(&mut self) {
+        let themed = self.base.with_text_scale(u32::from(self.text_scale));
+        self.theme = self.screen.theme(&themed);
+        self.tree.invalidate();
     }
 
     /// The last messages handled, oldest first, with the time each was handled at (at most `L`: older ones are
@@ -266,13 +311,14 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
 
     /// Tells the program about a change that a layout cares about (see [`Program::on_screen`]).
     fn screen_changed(&mut self, before: &Screen) {
-        let now = &self.screen;
+        let env = self.env();
+        let now = &env.screen;
         let same = before.form_factor() == now.form_factor()
             && before.class() == now.class()
             && before.size_class() == now.size_class()
             && before.is_reflective() == now.is_reflective()
             && (before.width >= before.height) == (now.width >= now.height);
-        if !same && let Some(m) = P::on_screen(now) {
+        if !same && let Some(m) = P::on_screen(&env) {
             self.push(m);
             self.drain();
         }
@@ -386,7 +432,8 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
             return;
         }
         self.dirty = false;
-        let children = P::view(&self.state, &self.screen);
+        let env = self.env();
+        let children = P::view(&self.state, &env);
         // The tree has room for the program (a program is checked to fit), so a failure leaves a smaller page.
         let _ = self
             .host
@@ -478,8 +525,8 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> App for Runner<
     }
 
     fn palette(&mut self, palette: Palette) {
-        self.theme = Theme::DARK.with_colors(palette.colors(self.dark));
-        self.tree.invalidate();
+        self.base = Theme::DARK.with_colors(palette.colors(self.dark));
+        self.retheme();
     }
 
     fn shape(&mut self, shape: Shape) {
@@ -496,8 +543,7 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> App for Runner<
             scale_percent: self.screen.scale_percent,
             ..screen
         };
-        self.theme = self.screen.theme(&self.theme);
-        self.tree.invalidate();
+        self.retheme();
         self.dirty = true;
         self.screen_changed(&before);
     }
@@ -510,8 +556,7 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> App for Runner<
             ..self.screen
         }
         .with_scale(scale_percent);
-        self.theme = self.screen.theme(&self.theme);
-        self.tree.invalidate();
+        self.retheme();
         // The view can choose its layout by the screen.
         self.dirty = true;
         // Whoever asked to hear of every resize does.

@@ -3,12 +3,13 @@
 //! for an animation, a message log that replays, and a session that allocates nothing.
 
 use allocation_counter::measure;
+use fusuma::Env;
 use fusuma::{
     Children, Program, Runner, Sub, Task, button, card, column, named, row, show, text_fmt, toast,
 };
 use fusuma_render::{Point, Rect};
 use fusuma_render_integer::{Embedded, Frame};
-use fusuma_ui::{App, Id, Pointer, Screen, Shell};
+use fusuma_ui::{App, Id, Pointer, Shell};
 
 const TOAST: Id = Id::new(1);
 
@@ -74,7 +75,7 @@ impl Program for App2 {
         }
     }
 
-    fn view<'a>(s: &'a State, _: &Screen) -> impl Children<Msg> + 'a {
+    fn view<'a>(s: &'a State, _: &Env) -> impl Children<Msg> + 'a {
         (
             card((
                 text_fmt(format_args!("{} s", s.seconds)),
@@ -315,7 +316,7 @@ mod animated {
             }
             Task::none()
         }
-        fn view<'a>(open: &'a bool, _: &Screen) -> impl Children<M2> + 'a {
+        fn view<'a>(open: &'a bool, _: &Env) -> impl Children<M2> + 'a {
             (
                 button("toggle").on_press(M2::Toggle),
                 animate(
@@ -402,11 +403,11 @@ impl Program for Watcher {
         Task::none()
     }
 
-    fn view<'a>(s: &'a u32, _: &Screen) -> impl Children<Sm> + 'a {
+    fn view<'a>(s: &'a u32, _: &Env) -> impl Children<Sm> + 'a {
         (text_fmt(format_args!("{s}")),)
     }
 
-    fn on_screen(screen: &Screen) -> Option<Sm> {
+    fn on_screen(screen: &Env) -> Option<Sm> {
         // 1 for a phone or smaller, 10 for a tablet or bigger: the form of the layout the view should use.
         Some(Sm::Screen(if screen.class().is_compact() { 1 } else { 10 }))
     }
@@ -441,12 +442,12 @@ fn a_program_hears_about_a_change_of_screen_that_a_layout_cares_about_and_only_t
     // What the device is: a declared form factor, sent by a platform, is news, and the same again is not.
     App::screen(
         &mut r,
-        Screen::new(700, 390).with_form_factor(fusuma_ui::FormFactor::Desktop),
+        fusuma_ui::Screen::new(700, 390).with_form_factor(fusuma_ui::FormFactor::Desktop),
     );
     let after = *r.state();
     App::screen(
         &mut r,
-        Screen::new(700, 390).with_form_factor(fusuma_ui::FormFactor::Desktop),
+        fusuma_ui::Screen::new(700, 390).with_form_factor(fusuma_ui::FormFactor::Desktop),
     );
     assert_eq!(*r.state(), after, "the same device again says nothing");
 }
@@ -471,7 +472,7 @@ impl Program for Clicker {
         Task::none()
     }
 
-    fn view<'a>(s: &'a u32, _: &Screen) -> impl Children<Cm> + 'a {
+    fn view<'a>(s: &'a u32, _: &Env) -> impl Children<Cm> + 'a {
         (
             text_fmt(format_args!("Pressed {s}")),
             button("Press me").on_press(Cm::Press),
@@ -570,7 +571,7 @@ impl Program for Scoped {
         Task::none()
     }
 
-    fn view<'a>(s: &'a SbState, _: &Screen) -> impl Children<Sb> + 'a {
+    fn view<'a>(s: &'a SbState, _: &Env) -> impl Children<Sb> + 'a {
         (
             text_fmt(format_args!("{} {}", s.hides, s.keys)),
             button("Show").on_press(Sb::Show),

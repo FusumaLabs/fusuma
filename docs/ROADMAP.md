@@ -440,7 +440,7 @@ the same pixels as the hand-built page, a message log that replays to the same s
   takes **129 to 312 us** (22 nodes 135 us, 32 nodes 205 to 278 us, 40 nodes about 190 us; about 6 to 9 us a node, nothing
   changed or one value changed alike), a small update stays 11 ms and a scroll step 36 ms
 - [x] **`Program` and `Runner`** (an Elm program is an `App`, so it runs wherever the showcase does): `update -> Task`,
-  `view(&State, &Screen)`, `subscription`, `presets`. **`Task`** is a closed, fixed-size value (send, after, focus,
+  `view(&State, &Env)`, `subscription`, `presets`. **`Task`** is a closed, fixed-size value (send, after, focus,
   scroll, toast, hide); **`Sub`** is at most four recipes (frames, every) diffed by id after every `update`, so a recipe
   that is no longer wanted stops by itself; timers and recipes give a `deadline`, so the runner sleeps (`Wake`) between
   them. Tested: a timer subscription, a toast task, a delayed message, a frame subscription that stops when the
@@ -456,6 +456,12 @@ the same pixels as the hand-built page, a message log that replays to the same s
   window before a frame and runs the view again if so (the row text comes from `label`, so the state owns the data);
   a tap sends the row's index in the list, not the pool's. 100 000 rows: a 64-node tree, a rebuild of 1 us (a keyed
   `each` of 1 600 rows: 4 801 nodes, 125 us; `examples/rebuild_bench.rs`)
+- [x] **`Env`** (`view(&State, &Env)`, `on_screen(&Env)`, `Component::view(state, &Env)`): what a view is made for besides the state: the
+  `Screen` (`env.width`, `env.class()`, by deref), the person's text size (`env.text_scale`, 50 to 400) and a `Locale` (a tag and a static
+  table; `env.t(key)`). A view stays a pure function of `(state, env)`: no hidden reader. `Runner::set_locale` and `set_text_scale` make
+  the view again, so only what differs is touched; the text size is applied to the base theme (so it does not compound with the display
+  scale) and reaches the tree. Changing both while running: 0 allocations (`tests/elm_env.rs`). Not done: the showcase is not a `Program`
+  yet, so it does not read the `Env`; a theme or dark flag in `Env` (the tree applies the theme, a view has no use for its colours)
 - [x] **Nodes on springs** (`animate_to`, `set_offset`, the `animate` view modifier): the node owns the spring, so the
   view runs once for a new target, not once a frame; a new target in flight keeps its momentum; every frame equals a
   full redraw

@@ -4,8 +4,8 @@
 //! clicks it through the same screen a user sees.
 
 use fusuma::{
-    Canvas, Children, Description, EventCx, Length, MeasureCx, PaintCx, PointerEvent, Program,
-    Role, Screen, Task, Widget, text_fmt, widget,
+    Canvas, Children, Description, Env, EventCx, Length, MeasureCx, PaintCx, PointerEvent, Program,
+    Role, Task, Widget, text_fmt, widget,
 };
 use fusuma_render::{Rect, Size};
 use fusuma_test::Sim;
@@ -65,7 +65,7 @@ impl Program for Demo {
         Task::none()
     }
 
-    fn view<'a>(s: &'a u16, _: &Screen) -> impl Children<Msg> + 'a {
+    fn view<'a>(s: &'a u16, _: &Env) -> impl Children<Msg> + 'a {
         (
             widget(&STEPS, *s)
                 .on_change(Msg::Set)

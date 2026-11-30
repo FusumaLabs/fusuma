@@ -9,7 +9,7 @@
 //! handler is, so `|on| L::lift(Counter::Toggled(on))` is a handler like any other.
 //!
 //! ```
-//! use fusuma::{Component, Lift, Screen, Task, View, button, column, lift, text_fmt};
+//! use fusuma::{Component, Env, Lift, Task, View, button, column, lift, text_fmt};
 //!
 //! #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 //! enum Step { Up }
@@ -19,7 +19,7 @@
 //!     type State = i32;
 //!     type Msg = Step;
 //!     fn update(n: &mut i32, Step::Up: Step) -> Task<Step> { *n += 1; Task::none() }
-//!     fn view<'a, M: Copy + 'a, L: Lift<Step, M>>(n: &'a i32, _: &Screen) -> impl View<M> + 'a {
+//!     fn view<'a, M: Copy + 'a, L: Lift<Step, M>>(n: &'a i32, _: &Env) -> impl View<M> + 'a {
 //!         column((text_fmt(format_args!("{n}")), button("+").on_press(L::lift(Step::Up))))
 //!     }
 //! }
@@ -36,7 +36,7 @@
 
 use core::marker::PhantomData;
 
-use fusuma_ui::Screen;
+use super::Env;
 
 use super::{Sub, Task, View};
 
@@ -110,7 +110,7 @@ pub trait Component {
     /// The component's part of the page: one view, with a node of its own as root. `L` takes its messages to the program's, `M`: every handler is made with it.
     fn view<'a, M: Copy + 'a, L: Lift<Self::Msg, M>>(
         state: &'a Self::State,
-        screen: &Screen,
+        env: &Env,
     ) -> impl View<M> + 'a;
 
     /// What the component wants to hear while its state is this. Nothing by default.

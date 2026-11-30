@@ -2,8 +2,9 @@
 //! An Elm program is told every message it is sent. When the runner has no room for one it says so: a debug build stops, and
 //! a release build counts it where a test or a simulator can read it.
 
+use fusuma::Env;
 use fusuma::{Children, Lost, Program, Runner, TIMERS, Task, button};
-use fusuma_ui::{App, Screen};
+use fusuma_ui::App;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Msg {
@@ -32,7 +33,7 @@ impl Program for Bursty {
         }
     }
 
-    fn view<'a>(_: &'a u32, _: &Screen) -> impl Children<Msg> + 'a {
+    fn view<'a>(_: &'a u32, _: &Env) -> impl Children<Msg> + 'a {
         (button("go").on_press(Msg::Burst),)
     }
 }

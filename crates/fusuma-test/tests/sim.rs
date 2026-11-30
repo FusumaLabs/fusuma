@@ -1,12 +1,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::print_stdout)]
 //! The simulator driving a small program: find, click, activate, type, time, messages, scripts, screenshots.
 
+use fusuma::Env;
 use fusuma::{
     Children, Preset, Program, Sub, Task, button, card, column, named, row, show, text, text_field,
     text_fmt, toast,
 };
 use fusuma_test::{Error, Sim};
-use fusuma_ui::{Id, Key, Role, Screen};
+use fusuma_ui::{Id, Key, Role};
 
 const TOAST: Id = Id::new(1);
 const FIELD: Id = Id::new(2);
@@ -71,7 +72,7 @@ impl Program for Counter {
         Task::none()
     }
 
-    fn view<'a>(s: &'a State, _: &Screen) -> impl Children<Msg> + 'a {
+    fn view<'a>(s: &'a State, _: &Env) -> impl Children<Msg> + 'a {
         (
             card((
                 text_fmt(format_args!("Count: {}", s.n)),
