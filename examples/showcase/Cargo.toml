@@ -1,6 +1,6 @@
 [package]
 name = "fusuma-showcase"
-description = "A Fusuma components showcase: one app, drawn on a host window-less renderer or flashed on a board"
+description = "A small app written as an Elm program: a live market, a form from data, the environment. Runs in a desktop window"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,17 +10,26 @@ repository.workspace = true
 publish = false
 
 [features]
-default = ["fonts"]
-# Smooth text (Inter, Inter Bold, JetBrains Mono) and icons (Lucide). Without them text is the built-in
-# bitmap font and the icons row is left out.
-fonts = ["fusuma/fonts-fusuma", "fusuma/icons-all"]
+default = ["desktop"]
+# The window (`cargo run -p fusuma-showcase`); the web page uses the library alone.
+desktop = ["dep:fusuma-platform-desktop", "dep:anyhow", "dep:env_logger"]
+
+[[bin]]
+name = "fusuma-showcase"
+path = "src/main.rs"
+required-features = ["desktop"]
 
 [dependencies]
-fusuma.workspace = true
+fusuma = { workspace = true, features = ["std"] }
+fusuma-platform-desktop = { path = "../../crates/fusuma-platform-desktop", optional = true }
+anyhow = { version = "1", optional = true }
+env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"], optional = true }
 
 [dev-dependencies]
+fusuma = { workspace = true, features = ["std", "renderer-integer"] }
 allocation-counter = "0.8.1"
-fusuma = { workspace = true, features = ["std", "png", "renderer-integer"] }
+fusuma-ui = { path = "../../crates/fusuma-ui" }
+fusuma-render-integer = { path = "../../crates/fusuma-render-integer" }
 
 [lints]
 workspace = true

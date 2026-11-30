@@ -10,7 +10,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-fusuma-showcase = { path = "../showcase" }
+fusuma-showcase-manual = { path = "../showcase-manual" }
 fusuma-platform-desktop = { path = "../../crates/fusuma-platform-desktop" }
 anyhow = "1"
 env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }

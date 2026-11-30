@@ -1381,7 +1381,7 @@ version = "0.2.0"
 dependencies = [
  "fusuma-cells",
  "fusuma-render",
- "fusuma-showcase",
+ "fusuma-showcase-manual",
  "fusuma-ui",
 ]
 
@@ -1394,7 +1394,7 @@ dependencies = [
  "arboard",
  "fusuma",
  "fusuma-access",
- "fusuma-showcase",
+ "fusuma-showcase-manual",
  "log",
  "softbuffer",
  "winit",
@@ -1405,7 +1405,7 @@ name = "fusuma-platform-embedded"
 version = "0.2.0"
 dependencies = [
  "fusuma",
- "fusuma-showcase",
+ "fusuma-showcase-manual",
 ]
 
 [[package]]
@@ -1488,24 +1488,6 @@ name = "fusuma-showcase"
 version = "0.2.0"
 dependencies = [
  "allocation-counter",
- "fusuma",
-]
-
-[[package]]
-name = "fusuma-showcase-desktop"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "env_logger",
- "fusuma-platform-desktop",
- "fusuma-showcase",
-]
-
-[[package]]
-name = "fusuma-showcase-elm"
-version = "0.2.0"
-dependencies = [
- "allocation-counter",
  "anyhow",
  "env_logger",
  "fusuma",
@@ -1515,13 +1497,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "fusuma-showcase-desktop"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "env_logger",
+ "fusuma-platform-desktop",
+ "fusuma-showcase-manual",
+]
+
+[[package]]
+name = "fusuma-showcase-manual"
+version = "0.2.0"
+dependencies = [
+ "allocation-counter",
+ "fusuma",
+]
+
+[[package]]
 name = "fusuma-showcase-tui"
 version = "0.2.0"
 dependencies = [
  "crossterm",
  "fusuma",
  "fusuma-platform-tui",
- "fusuma-showcase",
+ "fusuma-showcase-manual",
 ]
 
 [[package]]
@@ -1531,7 +1531,7 @@ dependencies = [
  "console_error_panic_hook",
  "fusuma",
  "fusuma-showcase",
- "fusuma-showcase-elm",
+ "fusuma-showcase-manual",
  "js-sys",
  "wasm-bindgen",
  "wasm-bindgen-futures",

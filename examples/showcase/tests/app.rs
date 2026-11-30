@@ -1,14 +1,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! The Elm showcase, driven the way a user would: pages, a moving market, a form from data.
+//! The showcase, driven the way a user would: pages, a moving market, a form from data.
 
 use allocation_counter::measure;
 use fusuma::App;
 use fusuma::render::Point;
 use fusuma_render_integer::{Embedded, Frame};
-use fusuma_showcase_elm::{Msg, SYMBOLS};
+use fusuma_showcase::{Msg, SYMBOLS};
 use fusuma_ui::{Pointer, Role};
 
-type Run = fusuma_showcase_elm::App;
+type Run = fusuma_showcase::App;
 type Target = Embedded<Frame<Vec<u16>>>;
 
 fn start() -> (Run, Target) {

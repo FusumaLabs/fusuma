@@ -7,7 +7,7 @@ use fusuma::render::Rect;
 use fusuma::{Input, Key};
 use fusuma_platform_embedded::eink::ssd1680::{Bus, Call, Config, Recorder, Ssd1680};
 use fusuma_platform_embedded::eink::{EinkDriver, Panel, Refresh, RefreshPolicy};
-use fusuma_showcase::Showcase;
+use fusuma_showcase_manual::Showcase;
 
 fn policy() -> RefreshPolicy {
     RefreshPolicy {

@@ -10,7 +10,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-fusuma-showcase = { path = "../showcase" }
+fusuma-showcase-manual = { path = "../showcase-manual" }
 fusuma-platform-tui = { path = "../../crates/fusuma-platform-tui" }
 fusuma = { path = "../../crates/fusuma", default-features = false, features = ["std"] }
 crossterm = "0.29"

@@ -183,7 +183,7 @@ pub fn search_bar<'a, M: Clone + 'a>(
     on_submit: M,
 ) -> impl View<M> + 'a {
     row((
-        crate::elm::icon(icon),
+        crate::reactive::icon(icon),
         text_field(value)
             .placeholder("Search")
             .on_input(on_input)

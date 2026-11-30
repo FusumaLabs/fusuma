@@ -69,7 +69,7 @@ Where the watch stands, the same showcase on the S3 with ESP-IDF at 240 MHz:
   adds is that every setter compares first and records exactly what it touched, so damage comes out of the diff instead of
   out of a second comparison of the drawn primitives (Iced) or being absent (Xilem, see below).
 * **Components, variants, no lost messages.** A piece of a program with its own state, messages, `update` and `view` is a
-  `Component` (`elm/component.rs`); where it sits is a `Lift<Child, Parent>` type with no value (`lift!`), so the same
+  `Component` (`reactive/component.rs`); where it sits is a `Lift<Child, Parent>` type with no value (`lift!`), so the same
   component is placed twice (`Left`, `Right`) and inside another (`Then`) with no closure and no allocation, and a handler that
   carries a value is a non-capturing closure that names the lift. This is what stands in for Xilem's `map_state` and Elm's
   `Html.map`: both need a closure to capture, which a `Copy` message and a plain `fn` handler rule out. `Either`,
@@ -137,7 +137,7 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
 | planned: `fusuma-shaders` | shader engine | no |
 | `fusuma-platform-mobile` | what every phone host shares: the surface lifecycle (a surface is made only with a window and the app in front, dropped the moment the system takes it), safe areas with the soft keyboard as an inset, the keyboard's show and hide once per change, back as cancel | yes |
 | `fusuma-platform-mobile` | **scaffold** (not published): the shared phone lifecycle, insets and back, and per OS, behind the features `android`, `ios` and `linux`, touch and key translation, the shell and output rotation of Linux phones, and the `display(..)` conversions; no activity, view or window runs an app yet | yes |
-| `examples/showcase`, `-desktop`, `-tui`, `-web`, `-esp` | the one app and its hosts: window, terminal, browser (wasm), boards | `showcase` yes |
+| `examples/showcase-manual`, `-desktop`, `-tui`, `-web`, `-esp` | the one app and its hosts: window, terminal, browser (wasm), boards | `showcase` yes |
 
 ## Renderers
 
@@ -298,12 +298,12 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
   amber, mint, sky, indigo, slate, crimson, lime. Cyberdeck design: cyberdeck (vermilion), orange, cyan, lime, magenta,
   amber, violet. Any palette's main action goes on any other; `[theme]` in `fusuma.toml`, switched at run time. Every
   combination keeps the contrast rules (text 7:1, muted 4.5:1, text on the main action 4.5:1, the main action 3:1 on the page)
-- [x] **More components, from the Dodai gpui set and Material 3** (`crates/fusuma/src/elm/more.rs`, the **Bars** page of
+- [x] **More components, from the Dodai gpui set and Material 3** (`crates/fusuma/src/reactive/more.rs`, the **Bars** page of
   the showcase): `top_bar`, `toolbar`, `form_field` (a hint that becomes an error in the same line), `key_value`,
   `icon_badge` (a count, `99+` above 99), `fab`, `split_button`, `search_bar`, `avatar_group` (initials and `+n`),
   `navigation_bar` and `navigation_rail` (one place), `toggle_group` and `chip_group` (any number on, buttons, so a press
   never clears the others as list rows would), `button_group` (actions). Built from the views that exist: no new node kind.
-  `Tree::is_primary` reads a button's variant. Tests: `crates/fusuma/tests/elm_more.rs` (messages, one-of or any-of,
+  `Tree::is_primary` reads a button's variant. Tests: `crates/fusuma/tests/reactive_more.rs` (messages, one-of or any-of,
   the count, the avatars, no allocation on an unchanged pass).
   - Open, from the same lists: a tooltip, popover and hover card (they need an overlay layer that is not a dialog), a
     context menu, a command palette, an OTP input, a colour picker, a date range picker, an indeterminate bar, a side
@@ -392,7 +392,7 @@ the tree. On a chip the tree is a fixed arena with the widgets as a closed enum.
 - [x] **Tones** (`Tone`: info, success, warning, danger; `Colors::{success, warning, info}` in every palette and in the generated
   ones, found by the same contrast search as `danger`; `Surface::Tone` solid with black or white text that reads, `Surface::ToneSoft`
   a tinted card): every tone stands out of every page at 3:1 and its text reads at 4.5:1 in all palettes
-- [x] **Components made of views** (`crates/fusuma/src/elm/components.rs`, no new node kinds, tested in `elm_components.rs`: what
+- [x] **Components made of views** (`crates/fusuma/src/reactive/components.rs`, no new node kinds, tested in `reactive_components.rs`: what
   each builds, which message each part sends, 0 allocations when nothing changed): `alert`, `banner`, `tag`, `stat_card`,
   `empty_state`, `skeleton`, `snackbar` (with an action), `chip` (a toggle button: any number on), `segmented`, `breadcrumbs`,
   `pagination` (`page_window` for every page of every size, checked against the rules), `steps`, `accordion` (the body is kept and
@@ -402,7 +402,7 @@ the tree. On a chip the tree is a fixed arena with the widgets as a closed enum.
 - [x] **Layout:** a wrapping row (`Kind::Flow`, `wrap()`), a grid of equal columns (`grid(cols, ..)`, `Tree::grid`; each row as tall as its
   tallest cell), both without allocation and following the width the parent gives them (two passes, like a paragraph); and
   **right-to-left** (`Tree::set_rtl`: rows, wraps and grids start at the right; the text itself is not reordered or shaped)
-- [x] **More components made of views** (all in `components.rs` / `calendar.rs`, tested in `elm_components.rs`): `spinner` (a real
+- [x] **More components made of views** (all in `components.rs` / `calendar.rs`, tested in `reactive_components.rs`): `spinner` (a real
   turning node, still where there is no motion), `bottom_sheet` (a modal dialog on the bottom edge), `kbd`, `dismissible_alert`,
   `rating`, `page_dots`, `carousel`, `timeline`, `table`, `split_view` and `split_view_vertical` (a `Splitter` node that a drag or the
   arrow keys move, along its parent), `select` (button and menu), `combobox` (suggestions under the field, so it keeps the focus),
@@ -434,7 +434,7 @@ the same pixels as the hand-built page, a message log that replays to the same s
   that sends them (no closures, no id paths). Views for every widget: text, buttons, checkbox, radio, switch, slider,
   text field (controlled), list rows, tabs, paragraph, scroll, dialog, menu, toast, gestures, card, badge, avatar,
   stepper, divider. Builds `no_std` for RISC-V and Cortex-M0
-- [x] **Every showcase page is a view** (`examples/showcase/src/pages.rs`): ten pages, one `PageMsg`, one `Host` (ten pages then, thirteen now); the
+- [x] **Every showcase page is a view** (`examples/showcase-manual/src/pages.rs`): ten pages, one `PageMsg`, one `Host` (ten pages then, thirteen now); the
   45 screenshots (desktop dark and light, phone, watch, dialogs) are **pixel-identical** to the hand-built pages, the 46
   showcase tests pass, a running showcase makes **0 allocations** on every page. On the S3 watch a pass of a page's view
   takes **129 to 312 us** (22 nodes 135 us, 32 nodes 205 to 278 us, 40 nodes about 190 us; about 6 to 9 us a node, nothing
@@ -462,15 +462,19 @@ the same pixels as the hand-built page, a message log that replays to the same s
   `id` and first values); the app gives one function per widget kind to make the message from the id. Unknown kinds or fields,
   a slider past 1000, nesting past 24 or more than 4096 nodes are errors that say what. `Ui::walk_mut` puts the state's values
   into it. Parse once, not in `view`. Any serde format would do; TOML is the one linked.
-- [x] **`examples/showcase-elm`**: a small app as a `Program` on desktop (`cargo run -p fusuma-showcase-elm`): a market of 2 000 symbols in
+- [x] **`examples/showcase`**: a small app as a `Program` on desktop (`cargo run -p fusuma-showcase`): a market of 2 000 symbols in
   `virtual_rows` ticking every 100 ms (0 allocations per tick), a form from `Ui`, an About page showing `Env`. The big
   `showcase` stays hand-driven (3 900 lines, 4 hosts); a port of it is not done.
 - [x] **The Elm showcase on the web**: `cargo build -p fusuma-showcase-web --target wasm32-unknown-unknown --features elm` runs it on the
   same canvas host (`Runner::invalidate` added for a lost surface). Looked at in a real browser (Brave, `?renderer=cpu`): it found
   that the example's root column and list had to fill the window (the list grew to 88 000 px otherwise), now a test.
   Not verified: the web dark/light hook (headless Brave ignores `--force-prefers-color-scheme`), the desktop window, WebGPU.
+- [x] **Renames and overflow report.** The Elm architecture is the default, so it is no longer named for itself: `examples/showcase` is the
+  `Program` example (`fusuma-showcase`), the hand-driven one is `examples/showcase-manual`, the web crate's feature is `program`, and
+  `crates/fusuma/src/elm/` is `src/reactive/` (Xilem's name for the layer; tests `reactive_*.rs`). A page that does not fit the tree was
+  silently smaller; now `Tree::refused()` counts it, `Lost::nodes` reports it and a debug build asserts (`reactive_overflow.rs`).
 - [x] **Coverage** (`cargo llvm-cov -p fusuma --features ui-data`): 81.7 % of lines, 84.6 % of regions. New tests
-  (`elm_coverage.rs`): every `Ui` kind built, changed and swapped for every other, slices that grow and shrink, the leaf replace
+  (`reactive_coverage.rs`): every `Ui` kind built, changed and swapped for every other, slices that grow and shrink, the leaf replace
   guards, `Locale`, `Option` parts (which keep their shape; `show` toggles); TOML: every kind, depth and size limits.
 - Decided against, with reasons: Xilem-style message paths (the handler table is allocation-free and works); dirty subtrees and
   entities (a tick costs about 6 us with `lazy`; revisit when a profile says otherwise).
@@ -486,7 +490,7 @@ the same pixels as the hand-built page, a message log that replays to the same s
   widgets). The pool is `pool` empty boxes, each `row_h` high and as wide as the list, and the view of row `i` is built into
   the box that stands for it, so a widget's message is made with its own row's `i` (no list-level pick). 5 000 rows of
   name, price and a button: a tree of a few dozen nodes, a tap on a scrolled row's button sends that row's index, scrolling
-  and updating on the integer renderer allocate nothing (`tests/elm_virtual_rows.rs`). Not done: rows of different heights; a
+  and updating on the integer renderer allocate nothing (`tests/reactive_virtual_rows.rs`). Not done: rows of different heights; a
   row that is a `lazy` view is the way to skip a row whose data did not change
 - [x] **`lazy(&key, || view)`** (Elm's `lazy`): a subtree made from any `Hash` key, hashed to 32 bits (FNV-1a, `no_std`); while the key is
   the same the closure is not called, the subtree is not visited and its messages are kept (`Env::stamp()` goes in the key when the
@@ -500,11 +504,11 @@ the same pixels as the hand-built page, a message log that replays to the same s
   `Screen` (`env.width`, `env.class()`, by deref), the person's text size (`env.text_scale`, 50 to 400) and a `Locale` (a tag and a static
   table; `env.t(key)`). A view stays a pure function of `(state, env)`: no hidden reader. `Runner::set_locale` and `set_text_scale` make
   the view again, so only what differs is touched; the text size is applied to the base theme (so it does not compound with the display
-  scale) and reaches the tree. Changing both while running: 0 allocations (`tests/elm_env.rs`). **Theme switching** is a runner setting, not a view concern: `Runner::set_dark`, `set_palette`, `set_theme` / `clear_theme` rebuild the
+  scale) and reaches the tree. Changing both while running: 0 allocations (`tests/reactive_env.rs`). **Theme switching** is a runner setting, not a view concern: `Runner::set_dark`, `set_palette`, `set_theme` / `clear_theme` rebuild the
   base theme (a chosen theme wins, else the palette's colours for dark or light, else `Theme::DARK` / `LIGHT`) and repaint; the text size
   and display scale are put on top again. `env.dark` is read-only for views that pick a picture. The host hook is `App::appearance` /
   `Input::Appearance`: desktop sends the window's theme and `ThemeChanged`, web sends `prefers-color-scheme` and its changes (0
-  allocations, tests in `elm_env.rs`). Not done: the showcase is not a `Program` yet, so it ignores the hook; mobile does not send it
+  allocations, tests in `reactive_env.rs`). Not done: the showcase is not a `Program` yet, so it ignores the hook; mobile does not send it
 - [x] **Nodes on springs** (`animate_to`, `set_offset`, the `animate` view modifier): the node owns the spring, so the
   view runs once for a new target, not once a frame; a new target in flight keeps its momentum; every frame equals a
   full redraw

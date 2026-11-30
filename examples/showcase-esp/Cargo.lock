@@ -1130,7 +1130,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "fusuma-showcase"
+name = "fusuma-showcase-manual"
 version = "0.2.0"
 dependencies = [
  "fusuma",
@@ -1144,7 +1144,7 @@ dependencies = [
  "embuild",
  "esp-idf-svc",
  "fusuma-platform-esp",
- "fusuma-showcase",
+ "fusuma-showcase-manual",
  "log",
 ]
 

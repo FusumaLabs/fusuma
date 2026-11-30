@@ -30,7 +30,7 @@ fusuma = { workspace = true, features = ["renderer-integer"] }
 
 [dev-dependencies]
 fusuma = { workspace = true, features = ["std", "renderer-integer", "renderer-vello-cpu"] }
-fusuma-showcase = { path = "../../examples/showcase" }
+fusuma-showcase-manual = { path = "../../examples/showcase-manual" }
 
 [lints]
 workspace = true

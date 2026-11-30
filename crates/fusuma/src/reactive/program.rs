@@ -25,13 +25,15 @@ pub struct Lost {
     pub recipes: u32,
     /// Handlers of widgets that found the table full (`K`): a widget that then answers nothing.
     pub handlers: u32,
+    /// Nodes the tree had no room for (`N`): widgets missing from the page.
+    pub nodes: u32,
 }
 
 impl Lost {
     /// Whether anything was lost.
     #[must_use]
     pub const fn any(&self) -> bool {
-        self.messages | self.timers | self.recipes | self.handlers != 0
+        self.messages | self.timers | self.recipes | self.handlers | self.nodes != 0
     }
 }
 
@@ -499,6 +501,14 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
         let _ = self
             .host
             .sync_children(&mut self.tree, self.root, &children);
+        let refused = self.tree.refused();
+        if refused > self.lost.nodes {
+            self.lost.nodes = refused;
+            debug_assert!(
+                false,
+                "a widget did not fit: the tree of {N} nodes is full, so the page is missing some (a bigger N, or virtual_rows)"
+            );
+        }
         let handlers = self.host.msgs().dropped();
         if handlers > self.lost.handlers {
             self.lost.handlers = handlers;

@@ -328,7 +328,7 @@ design:
     nu scripts/design.nu build
     nu scripts/design.nu verify
 
-# ── Showcase (examples/showcase, examples/showcase-esp) ───────────────────────
+# ── Showcase (examples/showcase-manual, examples/showcase-esp) ───────────────────────
 
 # Run the showcase in a window, release build (short for showcase-desktop); renderer: auto, vello-cpu or vello-gpu
 showcase renderer="auto":
@@ -340,7 +340,7 @@ showcase-cpu:
 
 # Render every showcase page to PNG on the host (docs/screenshots)
 showcase-shots:
-    FUSUMA_SHOWCASE_PNG=docs/screenshots cargo test -p fusuma-showcase
+    FUSUMA_SHOWCASE_PNG=docs/screenshots cargo test -p fusuma-showcase-manual
 
 # Which showcase board is connected (asks the chip); e.g. just showcase-esp-detect /dev/ttyACM0
 showcase-esp-detect port="":

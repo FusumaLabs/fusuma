@@ -19,7 +19,7 @@ fusuma-cells.workspace = true
 fusuma-render.workspace = true
 
 [dev-dependencies]
-fusuma-showcase = { path = "../../examples/showcase" }
+fusuma-showcase-manual = { path = "../../examples/showcase-manual" }
 
 [lints]
 workspace = true

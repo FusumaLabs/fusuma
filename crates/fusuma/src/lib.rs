@@ -14,13 +14,13 @@ pub use fusuma_render as render;
 /// serial console or a character panel.
 pub use fusuma_cells as cells;
 
-mod elm;
+mod reactive;
 
 // The Elm architecture at the top level: `fusuma::Program`, `fusuma::button`, `fusuma::column`. An explicit export wins over
 // the glob of the toolkit below it, so a name both have (`Stepper`) is the Elm view here and the widget under `fusuma::ui`.
-pub use elm::*;
+pub use reactive::*;
 // A name both layers have: here it is the Elm view; the toolkit's widget is `fusuma::ui::Stepper`.
-pub use elm::Stepper;
+pub use reactive::Stepper;
 
 /// The toolkit under the Elm layer (the retained tree, layout, widgets, themes), for what the views do not cover.
 pub use fusuma_ui as ui;

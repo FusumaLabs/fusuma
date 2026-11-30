@@ -32,7 +32,7 @@ default = []
 accessibility = ["dep:fusuma-access", "dep:accesskit_winit"]
 
 [dev-dependencies]
-fusuma-showcase = { path = "../../examples/showcase" }
+fusuma-showcase-manual = { path = "../../examples/showcase-manual" }
 
 [lints]
 workspace = true

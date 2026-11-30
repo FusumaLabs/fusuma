@@ -715,6 +715,8 @@ const ACTION_QUEUE: usize = 8;
 #[derive(Clone, Debug)]
 pub struct Tree<const N: usize> {
     pub(crate) nodes: [Node; N],
+    /// How many nodes were asked for when every one of the `N` was in use.
+    pub(crate) refused: u32,
     pub(crate) root: Option<u16>,
     /// The last place the pointer was, if it is over the tree.
     pub(crate) pointer: Option<Point>,
@@ -804,12 +806,19 @@ impl<const N: usize> Default for Tree<N> {
 }
 
 impl<const N: usize> Tree<N> {
+    /// How many nodes were asked for when the tree was full: each is a widget missing from the page. Never reset.
+    #[must_use]
+    pub const fn refused(&self) -> u32 {
+        self.refused
+    }
+
     /// An empty tree.
     #[must_use]
     pub fn new() -> Self {
         const { assert!(N <= u16::MAX as usize, "a tree holds at most 65535 nodes") };
         Self {
             nodes: [Node::EMPTY; N],
+            refused: 0,
             root: None,
             pointer: None,
             captured: None,
@@ -1064,11 +1073,10 @@ impl<const N: usize> Tree<N> {
                 Some(i)
             }
         };
-        let free = self
-            .nodes
-            .iter()
-            .position(|n| !n.alive())
-            .ok_or(BuildError::Full)?;
+        let Some(free) = self.nodes.iter().position(|n| !n.alive()) else {
+            self.refused = self.refused.saturating_add(1);
+            return Err(BuildError::Full);
+        };
         let generation = self.nodes[free].generation;
         let prev = parent_slot.and_then(|p| self.nodes[p].last);
         self.count_kind(&kind, true);

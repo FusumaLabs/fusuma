@@ -1,6 +1,6 @@
 //! The Fusuma components showcase in a web page.
 //!
-//! One `<canvas id="fusuma">` and nothing else on the page: the app is `fusuma-showcase`, the same code the window,
+//! One `<canvas id="fusuma">` and nothing else on the page: the app is `fusuma-showcase-manual`, the same code the window,
 //! the terminal and the watch run. Where the browser has WebGPU, Vello draws on the GPU and shows each frame on the
 //! canvas without reading it back; otherwise (or with `?renderer=cpu` in the address) Vello draws on the CPU into
 //! WebAssembly memory and the changed rectangle is copied to the canvas. Pointer, touch, wheel and keys come from the
@@ -18,17 +18,17 @@ use fusuma::render::Point;
 use fusuma::renderers::vello_cpu::{self, Scene as _, VelloCpu};
 use fusuma::renderers::vello_gpu::{self, VelloGpu};
 use fusuma::{App, Edit, Input, InputText, Key, Pointer, Shell};
-#[cfg(not(feature = "elm"))]
-use fusuma_showcase::Showcase;
+#[cfg(not(feature = "program"))]
+use fusuma_showcase_manual::Showcase;
 
-/// The app the page runs: the hand-driven showcase, or with `--features elm` the Elm program.
-#[cfg(not(feature = "elm"))]
+/// The app the page runs: the hand-driven showcase, or with `--features program` the `Program` example.
+#[cfg(not(feature = "program"))]
 type Demo = Showcase;
-// With `elm` the hand-driven showcase is not run, but stays a dependency so the page builds either way.
-#[cfg(feature = "elm")]
-use fusuma_showcase as _;
-#[cfg(feature = "elm")]
-type Demo = fusuma_showcase_elm::App;
+// With `program` the hand-driven showcase is not run, but stays a dependency so the page builds either way.
+#[cfg(feature = "program")]
+use fusuma_showcase_manual as _;
+#[cfg(feature = "program")]
+type Demo = fusuma_showcase::App;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::{Clamped, JsCast};
 use web_sys::{
@@ -684,9 +684,9 @@ async fn run() -> Result<(), JsValue> {
     }
     doc.body().ok_or("no body")?.append_child(&textarea)?;
 
-    #[cfg(not(feature = "elm"))]
+    #[cfg(not(feature = "program"))]
     let app = Showcase::new(size.0, size.1);
-    #[cfg(feature = "elm")]
+    #[cfg(feature = "program")]
     let app = Demo::new(size.0, size.1);
     // The address can ask for a look, so a screenshot test takes the same picture every time: `?page=Navigation&dark=0
     // &palette=ember&still=1&menu=1`.
@@ -698,7 +698,7 @@ async fn run() -> Result<(), JsValue> {
     let param = |k: &str| query.as_ref().and_then(|q| q.get(k));
     let mut shell = Shell::new(app);
     shell.input(Input::Palette(palette));
-    #[cfg(not(feature = "elm"))]
+    #[cfg(not(feature = "program"))]
     shell.app.set_start(
         param("page").as_deref(),
         param("dark").map(|v| v != "0"),
@@ -706,7 +706,7 @@ async fn run() -> Result<(), JsValue> {
         param("still").is_some(),
         param("menu").is_some(),
     );
-    #[cfg(feature = "elm")]
+    #[cfg(feature = "program")]
     let _ = param;
 
     // A page knows its pixel ratio and, from the browser, whether there is a touch screen; it cannot know the glass's size in

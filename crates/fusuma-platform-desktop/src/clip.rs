@@ -91,7 +91,7 @@ mod tests {
     use super::*;
     use fusuma::Pointer;
     use fusuma::render::Point;
-    use fusuma_showcase::{Page, Showcase};
+    use fusuma_showcase_manual::{Page, Showcase};
 
     #[derive(Default)]
     struct Fake(Option<String>);

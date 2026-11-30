@@ -1,11 +1,11 @@
-//! The Fusuma components showcase in a window. The app is `fusuma-showcase`, the same code the tests draw and
+//! The Fusuma components showcase in a window. The app is `fusuma-showcase-manual`, the same code the tests draw and
 //! the ESP32-P4 firmware runs; the window and the choice of renderer are `fusuma-platform-desktop`.
 //!
 //! `cargo run -p fusuma-showcase-desktop` picks the renderer from the hardware;
 //! `-- --renderer vello-cpu` (or `vello-gpu`, or `auto`) overrides it. `RUST_LOG=info` shows the choice.
 
 use fusuma_platform_desktop::{Backend, BackendSetting, Options, RenderLayer, run};
-use fusuma_showcase::Showcase;
+use fusuma_showcase_manual::Showcase;
 
 /// The `--renderer` flag as the build's layer of the choice.
 fn layer(args: impl IntoIterator<Item = String>) -> anyhow::Result<RenderLayer> {
