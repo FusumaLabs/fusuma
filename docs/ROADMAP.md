@@ -456,6 +456,17 @@ the same pixels as the hand-built page, a message log that replays to the same s
   window before a frame and runs the view again if so (the row text comes from `label`, so the state owns the data);
   a tap sends the row's index in the list, not the pool's. 100 000 rows: a 64-node tree, a rebuild of 1 us (a keyed
   `each` of 1 600 rows: 4 801 nodes, 125 us; `examples/rebuild_bench.rs`)
+- [x] **Leaf views check their node** (Xilem's view-state idea): `text(..).title()` that becomes `.caption()` changes its role on the same
+  node; a text, button, checkbox or progress view given a node of another kind replaces it in the same place (`Cx::replace`).
+- [x] **`Ui::from_toml(text, Events)`** (`ui-data` feature): a screen as TOML (`kind = "column"`, `children = [...]`, widgets with an
+  `id` and first values); the app gives one function per widget kind to make the message from the id. Unknown kinds or fields,
+  a slider past 1000, nesting past 24 or more than 4096 nodes are errors that say what. `Ui::walk_mut` puts the state's values
+  into it. Parse once, not in `view`. Any serde format would do; TOML is the one linked.
+- [x] **`examples/showcase-elm`**: a small app as a `Program` on desktop (`cargo run -p fusuma-showcase-elm`): a market of 2 000 symbols in
+  `virtual_rows` ticking every 100 ms (0 allocations per tick), a form from `Ui`, an About page showing `Env`. The big
+  `showcase` stays hand-driven (3 900 lines, 4 hosts); a port of it is not done.
+- Decided against, with reasons: Xilem-style message paths (the handler table is allocation-free and works); dirty subtrees and
+  entities (a tick costs about 6 us with `lazy`; revisit when a profile says otherwise).
 - [x] **UI defined at run time** (`alloc` feature, on with `std`): **`Ui<M>`**, a screen as data (text, title, caption, button,
   checkbox, switch, slider, text field, progress, divider, spacer, and column, row and card holding a `Vec<Ui>`) that is a `View`
   like any other; and `Children` for `&[V]` and `Vec<V>` (as many as there are: extra nodes go, new ones are added at the end,

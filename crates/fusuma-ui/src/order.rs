@@ -2,7 +2,8 @@
 //! changes, rows that are still in it keep their node (and so their text, focus and scroll), new ones are made, gone
 //! ones removed, and rows that moved are moved, not rebuilt.
 
-use crate::tree::{Flags, NodeId, Tree};
+use crate::theme::TextRole;
+use crate::tree::{Flags, Kind, NodeId, Tree};
 
 /// The top bit of the branch tag: the node is a row of a keyed list, which a list finds as the run of such siblings it
 /// starts at. The views with variants use the three bits below it for each of up to five levels, so the two do not meet.
@@ -45,6 +46,46 @@ impl<const N: usize> Tree<N> {
     #[must_use]
     pub fn class_of(&self, id: NodeId) -> u8 {
         self.slot(id).map_or(0, |i| self.nodes[i].class)
+    }
+
+    /// Whether `id` is a label (`text`, a title, a caption).
+    #[must_use]
+    pub fn is_label(&self, id: NodeId) -> bool {
+        self.slot(id)
+            .is_some_and(|i| matches!(self.nodes[i].kind, Kind::Label { .. }))
+    }
+
+    /// Whether `id` is a button.
+    #[must_use]
+    pub fn is_button(&self, id: NodeId) -> bool {
+        self.slot(id)
+            .is_some_and(|i| matches!(self.nodes[i].kind, Kind::Button { .. }))
+    }
+
+    /// Whether `id` is a checkbox.
+    #[must_use]
+    pub fn is_checkbox(&self, id: NodeId) -> bool {
+        self.slot(id)
+            .is_some_and(|i| matches!(self.nodes[i].kind, Kind::Checkbox { .. }))
+    }
+
+    /// Whether `id` is a progress bar.
+    #[must_use]
+    pub fn is_progress(&self, id: NodeId) -> bool {
+        self.slot(id)
+            .is_some_and(|i| matches!(self.nodes[i].kind, Kind::Progress { .. }))
+    }
+
+    /// Changes what a label is for (a title that became a caption); the node is laid out and drawn again when it differs.
+    pub fn set_text_role(&mut self, id: NodeId, role: TextRole) {
+        let Some(i) = self.slot(id) else { return };
+        if let Kind::Label { role: r, .. } | Kind::Paragraph { role: r, .. } =
+            &mut self.nodes[i].kind
+            && *r != role
+        {
+            *r = role;
+            self.request(i, Flags::LAYOUT | Flags::PAINT);
+        }
     }
 
     /// Writes which kind (1 to 15) of a screen described as data this node was made from, so the next pass can tell a node to

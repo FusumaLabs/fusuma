@@ -231,6 +231,22 @@ impl<M> Ui<M> {
     }
 }
 
+impl<M> Ui<M> {
+    /// Calls `f` on this node and then on every node under it: to put the app's current values into a screen read from a file
+    /// (the file gives its shape and first values; the state has the rest).
+    pub fn walk_mut(&mut self, f: &mut impl FnMut(&mut Self)) {
+        f(self);
+        if let Self::Column { children, .. }
+        | Self::Row { children, .. }
+        | Self::Card { children, .. } = self
+        {
+            for c in children {
+                c.walk_mut(f);
+            }
+        }
+    }
+}
+
 impl<M: Clone> Ui<M> {
     /// Builds the node of this kind under `parent`, with the handler of a widget that answers the user.
     fn make<const N: usize, const K: usize>(

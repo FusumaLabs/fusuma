@@ -18,6 +18,8 @@ mod more;
 mod msgs;
 mod program;
 mod task;
+#[cfg(feature = "ui-data")]
+mod ui_data;
 mod widgets;
 
 pub use blocks::{
@@ -63,6 +65,8 @@ pub use more::{
 pub use msgs::{Handler, Msgs};
 pub use program::{Lost, Preset, Program, QUEUE, Runner, TIMERS};
 pub use task::{Effect, Recipe, SUB_CAP, Sub, TASK_CAP, Task};
+#[cfg(feature = "ui-data")]
+pub use ui_data::{Events, UiError};
 pub use widgets::{
     Dnd, Gestures, IconView, Item, Paragraph, Radio, Slider, Special, Switch, Tab, TextField,
     bottom_sheet, dialog, draggable, drop_target, gestures, icon, item, menu, paragraph, radio,
@@ -107,6 +111,23 @@ impl<'a, M, const N: usize, const K: usize> Cx<'a, M, N, K> {
         self.replaced = None;
         view.rebuild(self, node);
         self.replaced.take().unwrap_or(node)
+    }
+
+    /// For a view whose node is not the kind it makes (the app moved a view to a place that held another kind): removes `node`,
+    /// builds `view` in the same spot among its siblings and publishes it. Returns whether it did.
+    pub fn replace<V: View<M>>(&mut self, view: &V, node: NodeId) -> bool
+    where
+        M: Clone,
+    {
+        let parent = self.tree.parent_of(node);
+        let next = self.tree.next_sibling(node);
+        self.tree.remove(node);
+        let Ok(new) = view.build(self, parent) else {
+            return true;
+        };
+        self.tree.move_before(new, next);
+        self.publish(node, new);
+        true
     }
 
     /// Says that the view being rebuilt (which was given `old`) left `now` in its place. Does nothing when they are the same.

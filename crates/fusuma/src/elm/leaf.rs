@@ -55,6 +55,11 @@ impl<M: Clone> View<M> for Text<'_> {
     }
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        if !cx.tree.is_label(node) {
+            cx.replace(self, node);
+            return;
+        }
+        cx.tree.set_text_role(node, self.role);
         cx.tree.set_text(node, self.text);
     }
 }
@@ -103,6 +108,11 @@ impl<M: Clone> View<M> for FmtText {
     }
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        if !cx.tree.is_label(node) {
+            cx.replace(self, node);
+            return;
+        }
+        cx.tree.set_text_role(node, self.role);
         cx.tree.set_text(node, self.buf.as_str());
     }
 }
@@ -193,6 +203,10 @@ impl<M: Clone> View<M> for Button<'_, M> {
     }
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        if !cx.tree.is_button(node) {
+            cx.replace(self, node);
+            return;
+        }
         self.sync(cx, node);
     }
 }
@@ -257,6 +271,10 @@ impl<M: Clone> View<M> for Checkbox<'_, M> {
     }
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        if !cx.tree.is_checkbox(node) {
+            cx.replace(self, node);
+            return;
+        }
         self.sync(cx, node);
     }
 }
@@ -308,6 +326,10 @@ impl<M: Clone> View<M> for Progress {
     }
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        if !cx.tree.is_progress(node) {
+            cx.replace(self, node);
+            return;
+        }
         cx.tree.set_progress(node, self.permille);
     }
 }

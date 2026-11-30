@@ -1304,6 +1304,8 @@ dependencies = [
  "fusuma-render-vello-cpu",
  "fusuma-text",
  "fusuma-ui",
+ "serde",
+ "toml",
 ]
 
 [[package]]
@@ -1497,6 +1499,19 @@ dependencies = [
  "env_logger",
  "fusuma-platform-desktop",
  "fusuma-showcase",
+]
+
+[[package]]
+name = "fusuma-showcase-elm"
+version = "0.2.0"
+dependencies = [
+ "allocation-counter",
+ "anyhow",
+ "env_logger",
+ "fusuma",
+ "fusuma-platform-desktop",
+ "fusuma-render-integer",
+ "fusuma-ui",
 ]
 
 [[package]]
