@@ -50,6 +50,10 @@ struct Cols {
     cell: u32,
     w: [u32; 8],
     tracks: bool,
+    /// How tall every row is, where the grid says (fixed rows, or equal rows sharing its height).
+    row_h: Option<u32>,
+    /// Or the room that `rows` equal rows share (the heights add up to it exactly).
+    share: Option<(u32, u32)>,
 }
 
 impl Cols {
@@ -58,6 +62,8 @@ impl Cols {
         cell: 0,
         w: [0; 8],
         tracks: false,
+        row_h: None,
+        share: None,
     };
 
     fn width(&self, col: u32) -> u32 {
@@ -95,6 +101,8 @@ struct FlowCursor {
     y: u32,
     line_h: u32,
     widest: u32,
+    /// How many lines have been started.
+    row: u32,
 }
 
 fn weight(w: u16) -> u32 {
@@ -652,7 +660,30 @@ impl<const N: usize> Tree<N> {
 
     /// How wide a grid's columns are at `avail`: each track as it says, or, with no tracks, equal columns that share the width.
     /// With no width of its own yet (`natural`) a column is as wide as its widest cell.
-    fn grid_cols(&self, i: usize, avail: u32, natural: bool) -> Cols {
+    fn grid_cols(&self, i: usize, avail: u32, natural: bool, avail_h: Option<u32>) -> Cols {
+        #[allow(unused_mut)]
+        let mut cols = self.grid_widths(i, avail, natural);
+        #[cfg(feature = "box-model")]
+        if cols.n > 0 {
+            let st = &self.nodes[i].style;
+            match (st.rows.size(), avail_h) {
+                (TrackSize::Fixed(px), _) => cols.row_h = Some(u32::from(px)),
+                // Equal rows share a height the grid has of its own (not one it takes from its rows).
+                (TrackSize::Fill(_), Some(h)) if st.height != Length::Content => {
+                    let mut rows = 0u32;
+                    self.grid_each(i, cols.n, |_, col, _| rows += u32::from(col == 0));
+                    let gaps = st.row_gap_px().saturating_mul(rows.saturating_sub(1));
+                    cols.share = Some((h.saturating_sub(gaps), rows));
+                }
+                _ => {}
+            }
+        }
+        let _ = avail_h;
+        cols
+    }
+
+    /// How wide the columns of grid `i` are (see `grid_cols`).
+    fn grid_widths(&self, i: usize, avail: u32, natural: bool) -> Cols {
         let Kind::Flow { cols, tracks, .. } = self.nodes[i].kind else {
             return Cols::NONE;
         };
@@ -776,6 +807,8 @@ impl<const N: usize> Tree<N> {
             w,
             tracks: true,
             n: cols,
+            row_h: None,
+            share: None,
         }
     }
 
@@ -836,7 +869,16 @@ impl<const N: usize> Tree<N> {
             }
             cur.started = true;
             cur.left = count;
-            cur.line_h = height;
+            cur.line_h = match (grid.row_h, grid.share) {
+                (Some(h), _) => h,
+                // Equal rows: the cumulative share, so they add up to the room exactly.
+                (None, Some((room, n))) => {
+                    let at = |k: u32| (u64::from(room) * u64::from(k) / u64::from(n.max(1))) as u32;
+                    at(cur.row + 1) - at(cur.row)
+                }
+                _ => height,
+            };
+            cur.row += 1;
             cur.x = 0;
             cur.col = 0;
             cur.next = Some(first);
@@ -867,7 +909,7 @@ impl<const N: usize> Tree<N> {
 
     /// The size of flow `i` wrapped at `avail`: the widest line and the height of all lines.
     fn flow_size(&self, i: usize, avail: u32, natural: bool) -> Size {
-        let grid = self.grid_cols(i, avail, natural);
+        let grid = self.grid_cols(i, avail, natural, None);
         let mut cur = FlowCursor::default();
         while self.flow_next(i, avail, &grid, &mut cur).is_some() {}
         let h = if cur.started {
@@ -892,7 +934,7 @@ impl<const N: usize> Tree<N> {
             }
             c = self.nodes[ci].next;
         }
-        let grid = self.grid_cols(i, inner.w, false);
+        let grid = self.grid_cols(i, inner.w, false, Some(inner.h));
         let mut cur = FlowCursor::default();
         while let Some((ci, x, y, line_h, w)) = self.flow_next(i, inner.w, &grid, &mut cur) {
             let n = &self.nodes[ci];
@@ -1899,6 +1941,49 @@ mod tests {
         t.update(&screen(), &THEME, Rect::new(0, 0, 100, 50));
         // 100 - 20 fixed = 80 left over for the two auto columns (their content is 10 each): 40 each.
         assert_eq!((rect(&t, a).w, rect(&t, b).x, rect(&t, c).x), (20, 20, 60));
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn grid_rows_can_be_fixed_or_share_the_height_equally() {
+        let mut t = Tree::<16>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let g = t
+            .grid(
+                Some(root),
+                2,
+                Style::new()
+                    .width(Length::Fixed(100))
+                    .rows(Track::fixed(20))
+                    .row_gap(2),
+            )
+            .unwrap();
+        let ids: Vec<_> = (0..4)
+            .map(|_| t.spacer(Some(g), fixed(10, 5)).unwrap())
+            .collect();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 200));
+        assert_eq!(rect(&t, ids[2]).y - rect(&t, ids[0]).y, 22);
+        assert_eq!(rect(&t, g).h, 42);
+        // Equal rows share the height of the grid, to the pixel.
+        let mut t = Tree::<16>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let g = t
+            .grid(
+                Some(root),
+                1,
+                Style::new()
+                    .width(Length::Fixed(50))
+                    .height(Length::Fixed(100))
+                    .rows(Track::fill(1)),
+            )
+            .unwrap();
+        let ids: Vec<_> = (0..3)
+            .map(|_| t.spacer(Some(g), fixed(10, 5)).unwrap())
+            .collect();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 200));
+        let sum: u32 = ids.iter().map(|&k| rect(&t, k).h.max(5)).sum();
+        assert!(rect(&t, ids[2]).bottom() <= rect(&t, g).bottom());
+        assert!(sum <= 100);
     }
 
     #[cfg(feature = "box-model")]

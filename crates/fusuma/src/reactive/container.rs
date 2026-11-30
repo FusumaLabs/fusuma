@@ -206,6 +206,14 @@ impl<C> Container<C> {
         self
     }
 
+    /// Rows of a grid that are all `rows` tall: `Track::fixed(px)`, or `Track::fill(1)` to share the height of the grid equally.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn rows(mut self, rows: Track) -> Self {
+        self.style = self.style.rows(rows);
+        self
+    }
+
     /// A gap between the lines of a wrap or the rows of a grid that differs from the one between the children in a line.
     #[cfg(feature = "box-model")]
     #[must_use]

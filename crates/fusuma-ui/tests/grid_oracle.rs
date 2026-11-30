@@ -58,6 +58,9 @@ struct Case {
     row_gap: u32,
     align: CrossAlign,
     cols: Vec<Col>,
+    /// The height of every row: none (content), a length, or an equal share of a height the grid has.
+    rows: Option<Col>,
+    h: u32,
     kids: Vec<Kid>,
 }
 
@@ -82,7 +85,14 @@ fn case(r: &mut Rng) -> Case {
             },
         })
         .collect();
+    let rows = match r.next(4) {
+        0 => Some(Col::Fixed(10 + r.next(80) as u16)),
+        1 => Some(Col::Fill(1)),
+        _ => None,
+    };
     Case {
+        rows,
+        h: 200 + r.next(400),
         w: 300 + r.next(400),
         gap: r.next(9),
         row_gap: r.next(9),
@@ -108,15 +118,26 @@ fn ours(c: &Case) -> Vec<Rect> {
             Col::Auto => Track::AUTO,
         })
         .collect();
+    // Inside a column, which takes the screen: a root takes the size of its screen, a child its own.
+    let outer = tree.column(None, Style::new()).unwrap();
     let root = tree
         .grid_tracks(
-            None,
+            Some(outer),
             &tracks,
             Style::new()
                 .width(Length::Fixed(c.w))
                 .gap(c.gap)
                 .row_gap(c.row_gap)
-                .align(c.align),
+                .align(c.align)
+                .rows(match c.rows {
+                    Some(Col::Fixed(p)) => Track::fixed(p),
+                    Some(Col::Fill(_)) => Track::fill(1),
+                    _ => Track::AUTO,
+                })
+                .height(match c.rows {
+                    Some(Col::Fill(_)) => Length::Fixed(c.h),
+                    _ => Length::Content,
+                }),
         )
         .unwrap();
     let ids: Vec<NodeId> = c
@@ -192,7 +213,15 @@ fn taffy(c: &Case) -> Vec<Rect> {
                 display: t::Display::Grid,
                 size: t::Size {
                     width: t::Dimension::from_length(c.w as f32),
-                    height: t::Dimension::AUTO,
+                    height: match c.rows {
+                        Some(Col::Fill(_)) => t::Dimension::from_length(c.h as f32),
+                        _ => t::Dimension::AUTO,
+                    },
+                },
+                grid_auto_rows: match c.rows {
+                    Some(Col::Fixed(p)) => vec![t::length(f32::from(p))],
+                    Some(Col::Fill(_)) => vec![t::minmax(t::length(0.0), t::fr(1.0))],
+                    _ => vec![],
                 },
                 grid_template_columns: cols,
                 gap: t::Size {
@@ -237,6 +266,31 @@ fn grids_agree_with_taffys_css_grid() {
             && c.cols.iter().filter(|k| matches!(k, Col::Auto)).count() >= 2
         {
             continue;
+        }
+        // A child taller than its fixed row: CSS lets it spill past the start edge under `End` and `Center`; ours starts at the edge.
+        let row = match c.rows {
+            Some(Col::Fixed(row)) => u32::from(row),
+            _ => 0,
+        };
+        if c.kids.iter().any(|k| row > 0 && k.h + 2 * k.margin > row) {
+            continue;
+        }
+        if matches!(c.rows, Some(Col::Fill(_))) {
+            // How many rows the children make, and whether one of them is taller than an equal share.
+            let n = c.cols.len() as u8;
+            let (mut rows, mut col) = (0u32, 0u8);
+            for k in &c.kids {
+                let span = k.span.min(n);
+                if col + span > n {
+                    col = 0;
+                }
+                rows += u32::from(col == 0);
+                col = (col + span) % n;
+            }
+            let share = c.h.saturating_sub(c.row_gap * (rows - 1)) / rows;
+            if c.kids.iter().any(|k| k.h + 2 * k.margin > share) {
+                continue;
+            }
         }
         let (a, b) = (ours(&c), taffy(&c));
         let same = a.iter().zip(&b).all(|(a, b)| {

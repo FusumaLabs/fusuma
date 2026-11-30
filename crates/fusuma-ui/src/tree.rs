@@ -176,6 +176,10 @@ pub struct Style {
     #[cfg(feature = "box-model")]
     /// Which margins are `auto` (take the room that is left): bit 0 left, 1 top, 2 right, 3 bottom.
     pub auto: u8,
+    #[cfg(feature = "box-model")]
+    /// How tall the rows of a grid are: `Track::AUTO` (as tall as the tallest child), `Track::fixed(px)`, or `Track::fill(_)` (all
+    /// the same, sharing the grid's height when it has one of its own).
+    pub rows: Track,
 }
 
 impl Style {
@@ -217,6 +221,8 @@ impl Style {
         row_gap: u16::MAX,
         #[cfg(feature = "box-model")]
         auto: 0,
+        #[cfg(feature = "box-model")]
+        rows: Track::AUTO,
     };
 
     /// The default style.
@@ -283,6 +289,13 @@ impl Style {
             let _ = (row, rtl);
             ((false, false), (false, false))
         }
+    }
+
+    /// With rows of a grid that are all `rows` tall: fixed, or filling the height of the grid equally.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn rows(self, rows: Track) -> Self {
+        Self { rows, ..self }
     }
 
     /// With a gap between the lines of a wrap or the rows of a grid that differs from the one between the children in a line.
@@ -2756,10 +2769,10 @@ mod size_budget {
 
     /// The size now, in bytes, and the size a node must reach.
     /// With `long-text` a text field keeps 250 bytes and every node grows with it (a host with room turns it on).
-    /// With `box-model` a style keeps 28 more bytes (32 in a node).
+    /// With `box-model` a style keeps 32 more bytes (40 in a node).
     const NODE_NOW: usize = 184
         + if cfg!(feature = "long-text") { 184 } else { 0 }
-        + if cfg!(feature = "box-model") { 32 } else { 0 };
+        + if cfg!(feature = "box-model") { 40 } else { 0 };
     const NODE_AIM: usize = 128;
 
     #[test]
