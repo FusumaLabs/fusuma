@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/fusuma-layout",
     "crates/fusuma-render",
     "crates/fusuma-render-integer",
     "crates/fusuma-anim",
@@ -49,6 +50,7 @@ serde = { version = "1", default-features = false, features = ["derive", "std"] 
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 ab_glyph = "0.2"
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+fusuma-layout = { path = "crates/fusuma-layout", version = "0.2.0" }
 fusuma-render = { path = "crates/fusuma-render", version = "0.2.0" }
 fusuma-render-integer = { path = "crates/fusuma-render-integer", version = "0.2.0" }
 embedded-graphics = "0.8.2"

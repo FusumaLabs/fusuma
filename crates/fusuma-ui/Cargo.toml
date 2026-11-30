@@ -22,6 +22,7 @@ box-model = []
 alloc = []
 
 [dependencies]
+fusuma-layout.workspace = true
 fusuma-anim.workspace = true
 fusuma-render.workspace = true
 fusuma-cells.workspace = true

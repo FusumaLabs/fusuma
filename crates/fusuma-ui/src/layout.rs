@@ -798,7 +798,7 @@ impl<const N: usize> Tree<N> {
                     CrossAlign::Center => (i64::from(cross_total) - i64::from(cross_px + m2)) / 2,
                     CrossAlign::End => i64::from(cross_total) - i64::from(cross_px + m2),
                 };
-            let before = justify_before(justify, left, count, index);
+            let before = justify.before(left, count, index);
             index += 1;
             let at = pos + before + i64::from(m);
             let rect = match axis {
@@ -828,21 +828,6 @@ impl<const N: usize> Tree<N> {
             c = next;
         }
     }
-}
-
-/// How far into the room that is left over a child is pushed, before the child at `index` of `count`.
-fn justify_before(justify: Justify, left: u32, count: u32, index: u32) -> i64 {
-    let (left, count, index) = (u64::from(left), u64::from(count), u64::from(index));
-    let v = match justify {
-        Justify::Start => 0,
-        Justify::Center => left / 2,
-        Justify::End => left,
-        Justify::SpaceBetween if count > 1 => left * index / (count - 1),
-        Justify::SpaceBetween => 0,
-        Justify::SpaceAround => left * (2 * index + 1) / (2 * count.max(1)),
-        Justify::SpaceEvenly => left * (index + 1) / (count + 1),
-    };
-    v as i64
 }
 
 #[cfg(test)]

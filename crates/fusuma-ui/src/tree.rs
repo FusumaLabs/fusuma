@@ -2,6 +2,8 @@
 
 use fusuma_anim::Fx;
 use fusuma_icons::Icon;
+#[cfg_attr(not(feature = "box-model"), allow(unused_imports))]
+pub use fusuma_layout::{Axis, CrossAlign, Justify, Length, SelfAlign};
 use fusuma_render::{Point, Rect, Size};
 
 use crate::elevation::Elevation;
@@ -111,76 +113,6 @@ pub enum ChartStyle {
     Area,
     /// One bar for each sample.
     Bars,
-}
-
-/// The direction a container lays its children out in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Axis {
-    /// Top to bottom.
-    #[default]
-    Column,
-    /// Left to right.
-    Row,
-}
-
-/// How much room a node takes along one axis.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Length {
-    /// What its content needs.
-    #[default]
-    Content,
-    /// Exactly this many pixels.
-    Fixed(u32),
-    /// A share of the room that is left, in proportion to the weight (0 counts as 1).
-    Fill(u16),
-}
-
-/// Where a container puts a child across its own direction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum CrossAlign {
-    /// At the start.
-    #[default]
-    Start,
-    /// In the middle.
-    Center,
-    /// At the end.
-    End,
-    /// Stretched to the full width (or height); a fixed size stays as it is.
-    Stretch,
-}
-
-/// How a container spreads its children along its own direction when there is room left over and no child takes it (no `Fill`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Justify {
-    /// Packed at the start.
-    #[default]
-    Start,
-    /// Packed in the middle.
-    Center,
-    /// Packed at the end.
-    End,
-    /// The first at the start, the last at the end, the room shared between.
-    SpaceBetween,
-    /// The room shared around each child: half of a share at the edges.
-    SpaceAround,
-    /// The room shared evenly, the edges included.
-    SpaceEvenly,
-}
-
-/// Where one child sits across its container's direction, overriding the container's [`CrossAlign`] (CSS `align-self`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum SelfAlign {
-    /// As the container says.
-    #[default]
-    Auto,
-    /// At the start.
-    Start,
-    /// In the middle.
-    Center,
-    /// At the end.
-    End,
-    /// Stretched.
-    Stretch,
 }
 
 /// How a node is sized and drawn.

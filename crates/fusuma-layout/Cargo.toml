@@ -1,0 +1,14 @@
+[package]
+name = "fusuma-layout"
+description = "Integer, no_std, allocation-free box layout: geometry, lengths, alignment and justification, checked against Taffy's flexbox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lints]
+workspace = true

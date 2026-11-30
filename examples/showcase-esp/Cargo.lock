@@ -1054,6 +1054,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fusuma-layout"
+version = "0.2.0"
+
+[[package]]
 name = "fusuma-platform"
 version = "0.2.0"
 dependencies = [
@@ -1085,6 +1089,7 @@ name = "fusuma-render"
 version = "0.2.0"
 dependencies = [
  "embedded-graphics",
+ "fusuma-layout",
 ]
 
 [[package]]
@@ -1165,6 +1170,7 @@ dependencies = [
  "fusuma-anim",
  "fusuma-cells",
  "fusuma-icons",
+ "fusuma-layout",
  "fusuma-render",
 ]
 

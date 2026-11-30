@@ -14,7 +14,7 @@
 pub mod bitmap;
 pub mod color;
 pub mod effects;
-pub mod geometry;
+pub use fusuma_layout::geometry;
 pub mod image;
 pub mod measure;
 pub mod path;
