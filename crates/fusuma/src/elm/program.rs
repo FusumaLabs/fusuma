@@ -115,6 +115,10 @@ pub struct Runner<P: Program, const N: usize, const K: usize, const L: usize = 0
     /// The theme before the person's text size and the display's scale are applied.
     base: Theme,
     dark: bool,
+    /// The palette asked for, if any: its colours for the dark or the light appearance.
+    palette: Option<Palette>,
+    /// A whole theme set by the program: it wins over the palette and the appearance.
+    chosen: Option<Theme>,
     screen: Screen,
     text_scale: u16,
     locale: Locale,
@@ -169,6 +173,8 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
             theme: Theme::DARK,
             base: Theme::DARK,
             dark: true,
+            palette: None,
+            chosen: None,
             screen: Screen::new(width, height),
             text_scale: 100,
             locale: Locale::NONE,
@@ -230,7 +236,57 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
             screen: self.screen,
             text_scale: self.text_scale,
             locale: self.locale,
+            dark: self.dark,
         }
+    }
+
+    /// Whether the dark appearance is on.
+    #[must_use]
+    pub const fn is_dark(&self) -> bool {
+        self.dark
+    }
+
+    /// Switches to the dark (`true`) or the light appearance: the palette's colours for it, or the plain dark or light
+    /// theme. The tree is painted again and the view is made again (it may choose a picture by `env.dark`). Nothing
+    /// happens when it is already so. A theme set by [`set_theme`](Self::set_theme) has its own colours and stays.
+    pub fn set_dark(&mut self, dark: bool) {
+        if self.dark != dark {
+            self.dark = dark;
+            self.rebase();
+            self.dirty = true;
+        }
+    }
+
+    /// Uses `theme` as it is (its colours, sizes and design), until [`set_palette`](Self::set_palette) or
+    /// [`clear_theme`](Self::clear_theme).
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.chosen = Some(theme);
+        self.rebase();
+    }
+
+    /// Goes back to the palette and the appearance after a [`set_theme`](Self::set_theme).
+    pub fn clear_theme(&mut self) {
+        if self.chosen.take().is_some() {
+            self.rebase();
+        }
+    }
+
+    /// Uses the colours of `palette` (for the appearance that is on), and drops a theme set by `set_theme`.
+    pub fn set_palette(&mut self, palette: Palette) {
+        self.palette = Some(palette);
+        self.chosen = None;
+        self.rebase();
+    }
+
+    /// The base theme from what was asked for, then the text size and the display on top.
+    fn rebase(&mut self) {
+        self.base = match (self.chosen, self.palette) {
+            (Some(t), _) => t,
+            (None, Some(p)) => Theme::DARK.with_colors(p.colors(self.dark)),
+            (None, None) if self.dark => Theme::DARK,
+            (None, None) => Theme::LIGHT,
+        };
+        self.retheme();
     }
 
     /// Changes the language. The view is made again, and only the texts that differ are touched.
@@ -525,8 +581,11 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> App for Runner<
     }
 
     fn palette(&mut self, palette: Palette) {
-        self.base = Theme::DARK.with_colors(palette.colors(self.dark));
-        self.retheme();
+        self.set_palette(palette);
+    }
+
+    fn appearance(&mut self, dark: bool) {
+        self.set_dark(dark);
     }
 
     fn shape(&mut self, shape: Shape) {

@@ -73,6 +73,12 @@ pub trait App {
         let _ = palette;
     }
 
+    /// The system (or the person) asks for the dark (`true`) or the light appearance. A host that knows sends it at start
+    /// and when it changes; a board with one theme never does, so the default does nothing.
+    fn appearance(&mut self, dark: bool) {
+        let _ = dark;
+    }
+
     /// The drawing area changed to `width` x `height` pixels, or the display's scale did (`scale_percent`: 100
     /// is one pixel per logical pixel). A window being resized or a phone being rotated calls this; a fixed
     /// screen never does, so the default does nothing.

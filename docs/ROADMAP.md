@@ -460,8 +460,11 @@ the same pixels as the hand-built page, a message log that replays to the same s
   `Screen` (`env.width`, `env.class()`, by deref), the person's text size (`env.text_scale`, 50 to 400) and a `Locale` (a tag and a static
   table; `env.t(key)`). A view stays a pure function of `(state, env)`: no hidden reader. `Runner::set_locale` and `set_text_scale` make
   the view again, so only what differs is touched; the text size is applied to the base theme (so it does not compound with the display
-  scale) and reaches the tree. Changing both while running: 0 allocations (`tests/elm_env.rs`). Not done: the showcase is not a `Program`
-  yet, so it does not read the `Env`; a theme or dark flag in `Env` (the tree applies the theme, a view has no use for its colours)
+  scale) and reaches the tree. Changing both while running: 0 allocations (`tests/elm_env.rs`). **Theme switching** is a runner setting, not a view concern: `Runner::set_dark`, `set_palette`, `set_theme` / `clear_theme` rebuild the
+  base theme (a chosen theme wins, else the palette's colours for dark or light, else `Theme::DARK` / `LIGHT`) and repaint; the text size
+  and display scale are put on top again. `env.dark` is read-only for views that pick a picture. The host hook is `App::appearance` /
+  `Input::Appearance`: desktop sends the window's theme and `ThemeChanged`, web sends `prefers-color-scheme` and its changes (0
+  allocations, tests in `elm_env.rs`). Not done: the showcase is not a `Program` yet, so it ignores the hook; mobile does not send it
 - [x] **Nodes on springs** (`animate_to`, `set_offset`, the `animate` view modifier): the node owns the spring, so the
   view runs once for a new target, not once a frame; a new target in flight keeps its momentum; every frame equals a
   full redraw

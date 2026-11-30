@@ -28,6 +28,9 @@ pub enum Input {
     Screen(crate::Screen),
     /// The colours the settings ask for (`[theme]` in `fusuma.toml`); a platform sends it once at start.
     Palette(crate::Palette),
+    /// The dark (`true`) or the light appearance is asked for (the system's setting, or the person's); a platform that
+    /// knows sends it at start and when it changes.
+    Appearance(bool),
     /// The drawing area changed size, or the display's scale did.
     Resize {
         /// Width in pixels.
@@ -68,6 +71,7 @@ pub fn deliver<A: App>(app: &mut A, input: Input) {
         Input::Shape(s) => app.shape(s),
         Input::Screen(s) => app.screen(s),
         Input::Palette(p) => app.palette(p),
+        Input::Appearance(dark) => app.appearance(dark),
         Input::Resize {
             width,
             height,

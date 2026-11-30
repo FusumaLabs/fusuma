@@ -78,6 +78,9 @@ pub struct Env {
     pub text_scale: u16,
     /// The language.
     pub locale: Locale,
+    /// Whether the dark appearance is on. The tree already paints with the matching theme; a view reads it to choose what
+    /// a theme cannot, such as a light or a dark picture.
+    pub dark: bool,
 }
 
 impl Env {
@@ -88,6 +91,7 @@ impl Env {
             screen,
             text_scale: 100,
             locale: Locale::NONE,
+            dark: true,
         }
     }
 

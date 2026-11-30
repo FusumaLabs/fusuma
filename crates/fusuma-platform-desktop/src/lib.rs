@@ -320,6 +320,10 @@ impl<A: App> Handler<A> {
             .ok_or_else(|| anyhow::anyhow!("the app was already made"))?;
         let mut shell = Shell::new(make(w, h));
         shell.input(Input::Palette(self.palette));
+        // The system's appearance, when the platform tells (some do not).
+        if let Some(theme) = window.theme() {
+            shell.input(Input::Appearance(theme == winit::window::Theme::Dark));
+        }
         shell.input(Input::Screen(input::device(false)));
         shell.input(Input::Resize {
             width: w,
@@ -552,6 +556,11 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
         match event {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::Resized(size) => st.resize(size, &layers),
+            WindowEvent::ThemeChanged(theme) => {
+                st.shell
+                    .input(Input::Appearance(theme == winit::window::Theme::Dark));
+                st.window.request_redraw();
+            }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 let (width, height) = st.canvas.size();
                 st.shell.input(Input::Resize {

@@ -411,6 +411,20 @@ fn install(state: &Shared) {
     let st = state.clone();
     let win: web_sys::EventTarget = window().into();
     listen(&win, "resize", move |_: web_sys::Event| resize(&st));
+
+    // The system's light or dark appearance, now and when it changes.
+    if let Ok(Some(query)) = window().match_media("(prefers-color-scheme: dark)") {
+        state
+            .borrow_mut()
+            .shell
+            .input(Input::Appearance(query.matches()));
+        let st = state.clone();
+        let target: web_sys::EventTarget = query.into();
+        listen(&target, "change", move |e: web_sys::MediaQueryListEvent| {
+            st.borrow_mut().shell.input(Input::Appearance(e.matches()));
+            schedule(&st);
+        });
+    }
 }
 
 /// The window changed: a new surface, and the app told.

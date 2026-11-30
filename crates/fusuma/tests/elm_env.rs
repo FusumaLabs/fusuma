@@ -142,3 +142,81 @@ fn changing_the_language_and_the_text_size_asks_the_allocator_for_nothing() {
     });
     assert_eq!(info.count_total, 0, "{info:?}");
 }
+
+mod appearance {
+    use super::*;
+    use fusuma::Palette;
+    use fusuma_ui::Theme;
+
+    fn corner(r: &Target) -> u16 {
+        r.target().pixels()[0]
+    }
+
+    #[test]
+    fn dark_and_light_repaint_and_the_view_sees_it() {
+        let (mut run, mut r) = started();
+        assert!(run.is_dark() && run.env().dark);
+        let dark = corner(&r);
+        run.set_dark(false);
+        assert!(!run.env().dark);
+        run.frame(&mut r).unwrap();
+        let light = corner(&r);
+        assert_ne!(dark, light, "the background changed");
+        // Same again changes nothing and asks for nothing.
+        run.set_dark(false);
+        assert!(run.frame(&mut r).unwrap().is_none());
+        run.set_dark(true);
+        run.frame(&mut r).unwrap();
+        assert_eq!(corner(&r), dark);
+    }
+
+    #[test]
+    fn a_palette_keeps_its_colours_across_the_switch_and_a_theme_wins() {
+        let (mut run, mut r) = started();
+        run.set_palette(Palette::CYBERDECK);
+        run.frame(&mut r).unwrap();
+        let cd_dark = corner(&r);
+        run.set_dark(false);
+        run.frame(&mut r).unwrap();
+        assert_ne!(corner(&r), cd_dark);
+        run.set_dark(true);
+        run.set_theme(Theme::LIGHT);
+        run.frame(&mut r).unwrap();
+        let chosen = corner(&r);
+        run.set_dark(false);
+        run.frame(&mut r).unwrap();
+        assert_eq!(corner(&r), chosen, "a chosen theme has its own colours");
+        run.clear_theme();
+        run.frame(&mut r).unwrap();
+        assert_ne!(corner(&r), chosen);
+    }
+
+    #[test]
+    fn the_text_size_survives_a_theme_switch() {
+        let (mut run, mut r) = started();
+        run.set_text_scale(200);
+        run.frame(&mut r).unwrap();
+        let big = run.tree().rect(first_text(&run)).unwrap().h;
+        run.set_dark(false);
+        run.set_palette(Palette::CYBERDECK);
+        run.frame(&mut r).unwrap();
+        assert_eq!(run.tree().rect(first_text(&run)).unwrap().h, big);
+    }
+
+    #[test]
+    fn the_host_hook_switches_and_nothing_allocates() {
+        let (mut run, mut r) = started();
+        for d in [false, true] {
+            App::appearance(&mut run, d);
+            run.frame(&mut r).unwrap();
+        }
+        let info = measure(|| {
+            for k in 0..20 {
+                App::appearance(&mut run, k % 2 == 1);
+                run.set_palette(Palette::CYBERDECK);
+                run.frame(&mut r).unwrap();
+            }
+        });
+        assert_eq!(info.count_total, 0, "{info:?}");
+    }
+}
