@@ -747,3 +747,17 @@ retained (focus, scrolling, dialogs built in), one app for pixels and cells, `no
 - A webview, HTML or CSS
 - The C++ Skia
 - A design-tool file format such as Rive's (playing Lottie and SVG is in scope)
+
+## Layout against Taffy (`crates/fusuma-ui/tests/taffy_bench.rs`, run by hand with `--ignored`)
+
+Same dashboard (36 cards in a 4-column grid, each a header row and five rows of three filling cells, 902 nodes), after checking that
+both put the last card in the same place. Release build, one Apple M-series core:
+
+| | ours | Taffy 0.15 | |
+|---|---|---|---|
+| from scratch (page width changes) | 32 µs | 92 µs | 2.9x |
+| a cell changes height inside its row | 2 µs | 20 µs | 10x |
+| a cell grows, so the cards below move | 25 µs | 28 µs | 1.1x |
+| allocations in one from-scratch pass | 0 | 1,551 | |
+
+Open: the last case lays out nearly the whole page again; nodes whose size did not change could be moved instead.
