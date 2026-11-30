@@ -149,6 +149,12 @@ pub struct Style {
     #[cfg(feature = "box-model")]
     /// Where this node sits across its container's direction, if not where the container puts its children.
     pub align_self: SelfAlign,
+    #[cfg(feature = "box-model")]
+    /// How much this child gives up when the children of its container do not fit (CSS `flex-shrink`, 0: nothing).
+    pub shrink: u8,
+    #[cfg(feature = "box-model")]
+    /// Width over height times 1024 (0: none, up to 64:1): the side that has no length of its own follows the other.
+    pub ratio: u16,
 }
 
 impl Style {
@@ -172,6 +178,10 @@ impl Style {
         justify: Justify::Start,
         #[cfg(feature = "box-model")]
         align_self: SelfAlign::Auto,
+        #[cfg(feature = "box-model")]
+        shrink: 0,
+        #[cfg(feature = "box-model")]
+        ratio: 0,
     };
 
     /// The default style.
@@ -266,6 +276,81 @@ impl Style {
     #[must_use]
     pub const fn align_self(self, align_self: SelfAlign) -> Self {
         Self { align_self, ..self }
+    }
+
+    /// With a share in what gives way when the children do not fit.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn shrink(self, shrink: u8) -> Self {
+        Self { shrink, ..self }
+    }
+
+    /// With a width-to-height ratio (`w` and `h` in any unit): the side without a length of its own follows the other.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn aspect(self, w: u16, h: u16) -> Self {
+        let ratio = if h == 0 {
+            0
+        } else {
+            {
+                let r = (w as u32 * 1024 + h as u32 / 2) / h as u32;
+                if r > 65_535 { 65_535 } else { r as u16 }
+            }
+        };
+        Self { ratio, ..self }
+    }
+
+    /// The least and the most along `axis` (0 and `u32::MAX` for none).
+    #[must_use]
+    pub const fn bounds(&self, axis: Axis) -> (u32, u32) {
+        #[cfg(feature = "box-model")]
+        {
+            let (lo, hi) = match axis {
+                Axis::Row => (self.min.0, self.max.0),
+                Axis::Column => (self.min.1, self.max.1),
+            };
+            (lo as u32, if hi == 0 { u32::MAX } else { hi as u32 })
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            let _ = axis;
+            (0, u32::MAX)
+        }
+    }
+
+    /// Its share in what gives way (0 without `box-model`).
+    #[must_use]
+    pub const fn shrink_of(&self) -> u32 {
+        #[cfg(feature = "box-model")]
+        {
+            self.shrink as u32
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            0
+        }
+    }
+
+    /// The other side by the ratio, if there is one: `from_width` says which side is `known`.
+    #[must_use]
+    pub const fn by_ratio(&self, known: u32, from_width: bool) -> Option<u32> {
+        #[cfg(feature = "box-model")]
+        {
+            if self.ratio == 0 {
+                return None;
+            }
+            let r = self.ratio as u64;
+            Some(if from_width {
+                ((known as u64 * 1024 + r / 2) / r) as u32
+            } else {
+                ((known as u64 * r + 512) / 1024) as u32
+            })
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            let _ = (known, from_width);
+            None
+        }
     }
 
     /// `size` held between the least and the most the style asks for (as it is without `box-model`).

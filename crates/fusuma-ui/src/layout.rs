@@ -3,7 +3,7 @@
 use fusuma_render::{Rect, Size};
 
 use crate::theme::Theme;
-use crate::tree::{Axis, CrossAlign, Flags, Justify, Kind, Length, Style, Tree};
+use crate::tree::{Axis, CrossAlign, Flags, Justify, Kind, Length, Node, Style, Tree};
 
 fn main_of(axis: Axis, s: Size) -> u32 {
     match axis {
@@ -500,14 +500,20 @@ impl<const N: usize> Tree<N> {
                 size_of(axis, main, cross)
             }
         };
-        let w = match n.style.width {
+        let mut w = match n.style.width {
             Length::Fixed(w) => w,
             _ => content.w.saturating_add(pad),
         };
-        let h = match n.style.height {
+        let mut h = match n.style.height {
             Length::Fixed(h) => h,
             _ => content.h.saturating_add(pad),
         };
+        // One side with a length and the other without: the ratio says what the other is.
+        match (n.style.width, n.style.height) {
+            (Length::Fixed(_), Length::Content) => h = n.style.by_ratio(w, true).unwrap_or(h),
+            (Length::Content, Length::Fixed(_)) => w = n.style.by_ratio(h, false).unwrap_or(w),
+            _ => {}
+        }
         n.style.clamp(Size::new(w, h))
     }
 
@@ -733,15 +739,23 @@ impl<const N: usize> Tree<N> {
                 start = -(i64::from(*offset) + i64::from(*over));
             }
         }
-        let mut room = main_total.saturating_sub(gaps).saturating_sub(taken);
-        // With nothing to share the room out as a fill, `justify` spreads what is left.
-        let (justify, left) = if weights == 0 && !scrolls {
-            (st.justify_of(), room)
+        let plan = self.flex_plan(
+            i,
+            axis,
+            scrolls,
+            main_total,
+            gaps.saturating_add(taken),
+            weights,
+        );
+        let (mut room, mut weights_left, mut cut_left) = (plan.room, plan.weights, plan.cut);
+        // With no fill to take the room that is left, `justify` spreads it.
+        let justify = if plan.left > 0 {
+            st.justify_of()
         } else {
-            (Justify::Start, 0)
+            Justify::Start
         };
+        let left = plan.left;
         let mut index = 0u32;
-        let mut weights_left = weights;
         let mut pos: i64 = start;
         let mut c = self.nodes[i].first;
         while let Some(ci) = c {
@@ -762,16 +776,33 @@ impl<const N: usize> Tree<N> {
             let m = child_style.margin_px();
             let m2 = m.saturating_mul(2);
             let inner_main = match main_of_child(&child_style) {
-                Length::Fill(w) => {
-                    let w = weight(w);
-                    let share = if weights_left == 0 {
-                        0
-                    } else {
-                        (u64::from(room) * u64::from(w) / u64::from(weights_left)) as u32
-                    };
-                    room = room.saturating_sub(share);
-                    weights_left = weights_left.saturating_sub(w);
-                    share
+                Length::Fill(w) => match plan.frozen_grow(&child_style, axis, weight(w)) {
+                    Some(v) => v,
+                    None => {
+                        let w = weight(w);
+                        let share = if weights_left == 0 {
+                            0
+                        } else {
+                            (u64::from(room) * u64::from(w) / u64::from(weights_left)) as u32
+                        };
+                        room = room.saturating_sub(share);
+                        weights_left = weights_left.saturating_sub(w);
+                        share
+                    }
+                },
+                _ if plan.shrinks => {
+                    let base = main_of(axis, child_size);
+                    match plan.frozen_shrink(&child_style, axis, base) {
+                        Some(v) => v,
+                        None => {
+                            let w = u64::from(child_style.shrink_of()) * u64::from(base);
+                            let wl = u64::from(weights_left);
+                            let cut = (u64::from(cut_left) * w).checked_div(wl).unwrap_or(0);
+                            cut_left = cut_left.saturating_sub(cut as u32);
+                            weights_left = weights_left.saturating_sub(w as u32);
+                            base.saturating_sub(cut as u32)
+                        }
+                    }
                 }
                 _ => main_of(axis, child_size),
             };
@@ -782,8 +813,12 @@ impl<const N: usize> Tree<N> {
             let text_in_column =
                 axis == Axis::Column && matches!(self.nodes[ci].kind, Kind::Label { .. });
             let cross_room = cross_total.saturating_sub(m2);
+            // Along a row the width is the main side and the height follows it; along a column the other way round.
+            let ratio = child_style.by_ratio(main_px, axis == Axis::Row);
             let cross_px = match (cross_len(axis, &child_style), align) {
                 (Length::Fill(_), _) => cross_room,
+                // A side that follows the other by the ratio is not stretched.
+                (Length::Content, _) if ratio.is_some() => ratio.unwrap_or(0).min(cross_room),
                 (Length::Content, CrossAlign::Stretch) if !text_in_column => cross_room,
                 (Length::Fixed(f), _) => f,
                 (Length::Content, _) => cross_of(axis, child_size).min(cross_room),
@@ -827,6 +862,208 @@ impl<const N: usize> Tree<N> {
             pos += i64::from(outer_main) + i64::from(st.gap);
             c = next;
         }
+    }
+}
+
+/// How the room along a container's direction is settled: shared among `Fill` children (held between their least and most) or,
+/// when nothing fills and the children do not fit, taken back from those that shrink.
+///
+/// CSS freezes a child that the share would push out of its bounds and shares again among the rest. This finds the same
+/// outcome without remembering which children are frozen: `lambda` is the one level (room per weight, or the fraction taken
+/// back) at which the bounded sizes add up to the room, found by bisection, and a child is frozen when its own size at that
+/// level is out of bounds. No allocation, and nothing at all when no child has bounds or shrinks.
+#[derive(Clone, Copy, Default)]
+struct Plan {
+    /// Whether the level applies (some child has bounds, or the children shrink).
+    bounded: bool,
+    shrinks: bool,
+    lambda: u64,
+    /// For the children that are not frozen: the room to share (grow) and the sum of weights.
+    room: u32,
+    weights: u32,
+    /// What is to be taken back from the children that are not frozen (shrink).
+    cut: u32,
+    /// Room left over after the children have what they take, for `justify`.
+    left: u32,
+}
+
+impl Plan {
+    /// The size of a `Fill` child when its bounds freeze it.
+    fn frozen_grow(&self, style: &Style, axis: Axis, w: u32) -> Option<u32> {
+        if !self.bounded || self.shrinks {
+            return None;
+        }
+        let (lo, hi) = style.bounds(axis);
+        let v = (u64::from(w) * self.lambda) >> 8;
+        // The least wins over the most, as in CSS.
+        let held = v.min(u64::from(hi)).max(u64::from(lo));
+        (held != v).then_some(held as u32)
+    }
+
+    /// The size of a child that gives way when its bounds, or not shrinking at all, freeze it.
+    fn frozen_shrink(&self, style: &Style, axis: Axis, base: u32) -> Option<u32> {
+        let s = u64::from(style.shrink_of());
+        if s == 0 {
+            return Some(base);
+        }
+        let (lo, _) = style.bounds(axis);
+        let v = i64::from(base)
+            - i64::try_from((u64::from(base) * s * self.lambda) >> 16).unwrap_or(i64::MAX);
+        (v < i64::from(lo)).then_some(lo.min(base))
+    }
+}
+
+impl<const N: usize> Tree<N> {
+    /// Settles the room along `i`'s direction (see [`Plan`]). `used` is the gaps and what every child that is not a fill takes.
+    fn flex_plan(
+        &self,
+        i: usize,
+        axis: Axis,
+        scrolls: bool,
+        total: u32,
+        used: u32,
+        fills: u32,
+    ) -> Plan {
+        let first = self.nodes[i].first;
+        let each = |f: &mut dyn FnMut(&Style, &Node)| {
+            let mut c = first;
+            while let Some(ci) = c {
+                let child = &self.nodes[usize::from(ci)];
+                if !child.skipped() {
+                    f(&child.style, child);
+                }
+                c = child.next;
+            }
+        };
+        let room = total.saturating_sub(used);
+        let mut plan = Plan {
+            room,
+            weights: fills,
+            left: if fills == 0 && !scrolls { room } else { 0 },
+            ..Plan::default()
+        };
+        if scrolls {
+            return plan;
+        }
+        let fill_of = |s: &Style| match main_len(axis, s) {
+            Length::Fill(w) => Some(weight(w)),
+            _ => None,
+        };
+        // What the children take when a fill counts for its least (its base is 0): if that is more than there is, the ones that
+        // shrink give way, fills or not.
+        let mut least = 0u32;
+        each(&mut |s, _| {
+            if fill_of(s).is_some() {
+                least = least.saturating_add(s.bounds(axis).0);
+            }
+        });
+        let used = used.saturating_add(least);
+        let mut any = false;
+        each(&mut |s, _| any |= s.shrink_of() > 0 && fill_of(s).is_none());
+        if fills > 0 && !(any && used > total) {
+            let used = used - least;
+            let _ = used;
+            let mut bounded = false;
+            each(&mut |s, _| {
+                if fill_of(s).is_some() {
+                    let (lo, hi) = s.bounds(axis);
+                    bounded |= lo > 0 || hi < u32::MAX;
+                }
+            });
+            if !bounded {
+                return plan;
+            }
+            // The most `lambda` (a fixed-point share of room per weight, 8 bits) at which the bounded fills fit in the room.
+            let sum = |lambda: u64| {
+                let mut t = 0u64;
+                each(&mut |s, _| {
+                    if let Some(w) = fill_of(s) {
+                        let (lo, hi) = s.bounds(axis);
+                        t += ((u64::from(w) * lambda) >> 8)
+                            .min(u64::from(hi))
+                            .max(u64::from(lo));
+                    }
+                });
+                t
+            };
+            let (mut lo, mut hi) = (0u64, u64::from(room) << 8);
+            while lo < hi {
+                let mid = (lo + hi).div_ceil(2);
+                if sum(mid) <= u64::from(room) {
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            plan.bounded = true;
+            plan.lambda = lo;
+            let (mut frozen, mut weights) = (0u64, 0u32);
+            each(&mut |s, _| {
+                if let Some(w) = fill_of(s) {
+                    match plan.frozen_grow(s, axis, w) {
+                        Some(v) => frozen += u64::from(v),
+                        None => weights = weights.saturating_add(w),
+                    }
+                }
+            });
+            plan.room = room.saturating_sub(u32::try_from(frozen).unwrap_or(u32::MAX));
+            plan.weights = weights;
+            plan.left = if weights == 0 { plan.room } else { 0 };
+            return plan;
+        }
+        // Nothing fills. When the children do not fit, those that shrink give way, in proportion to their size.
+        if used <= total || !any {
+            return plan;
+        }
+        let over = u64::from(used - total);
+        // The least `lambda` (a fraction of the size, 16 bits) at which what is left of the children fits.
+        let kept = |lambda: u64| {
+            let mut t = 0u64;
+            let at = Plan { lambda, ..plan };
+            each(&mut |s, child| {
+                let base = if fill_of(s).is_some() {
+                    0
+                } else {
+                    main_of(axis, child.size)
+                };
+                let v = at.frozen_shrink(s, axis, base).unwrap_or_else(|| {
+                    base.saturating_sub(
+                        ((u64::from(base) * u64::from(s.shrink_of()) * lambda) >> 16) as u32,
+                    )
+                });
+                t += u64::from(base) - u64::from(v.min(base));
+            });
+            t
+        };
+        let (mut lo, mut hi) = (0u64, 1u64 << 24);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if kept(mid) >= over {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        plan.shrinks = true;
+        plan.bounded = true;
+        plan.lambda = lo;
+        let (mut taken_back, mut weights) = (0u64, 0u64);
+        each(&mut |s, child| {
+            let base = if fill_of(s).is_some() {
+                0
+            } else {
+                main_of(axis, child.size)
+            };
+            match plan.frozen_shrink(s, axis, base) {
+                Some(v) => taken_back += u64::from(base - v.min(base)),
+                None => weights += u64::from(s.shrink_of()) * u64::from(base),
+            }
+        });
+        plan.cut = u32::try_from(over.saturating_sub(taken_back)).unwrap_or(u32::MAX);
+        plan.weights = u32::try_from(weights).unwrap_or(u32::MAX);
+        plan.room = 0;
+        plan.left = 0;
+        plan
     }
 }
 
@@ -1188,6 +1425,94 @@ mod tests {
         assert_eq!(rect(&t, root), Rect::new(0, 0, 100, 100));
         assert_eq!(rect(&t, a), Rect::new(5, 5, 20, 10));
         assert_eq!(rect(&t, b), Rect::new(5, 18, 30, 12));
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn children_that_do_not_fit_give_way_in_proportion_to_their_size() {
+        let mut t = Tree::<8>::new();
+        let root = t.row(None, Style::new().width(Length::Fixed(100))).unwrap();
+        let a = t.spacer(Some(root), fixed(80, 10).shrink(1)).unwrap();
+        let b = t.spacer(Some(root), fixed(40, 10).shrink(1)).unwrap();
+        let rigid = t.spacer(Some(root), fixed(20, 10)).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 40));
+        // 140 asked, 100 there: 40 to give, 2/3 from the 80 and 1/3 from the 40 (the cuts add up to 40); the rigid one keeps its 20.
+        assert_eq!(rect(&t, a).w, 54);
+        assert_eq!(rect(&t, b).w, 26);
+        assert_eq!(rect(&t, rigid).w, 20);
+        assert_eq!(rect(&t, rigid).right(), 100);
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_child_that_shrinks_stops_at_its_least_and_the_others_give_the_rest() {
+        let mut t = Tree::<8>::new();
+        let root = t.row(None, Style::new().width(Length::Fixed(100))).unwrap();
+        let a = t
+            .spacer(Some(root), fixed(80, 10).shrink(1).min_size(70, 0))
+            .unwrap();
+        let b = t.spacer(Some(root), fixed(40, 10).shrink(1)).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 40));
+        assert_eq!(rect(&t, a).w, 70);
+        assert_eq!(rect(&t, b).w, 30);
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_fill_held_by_its_most_hands_the_rest_to_the_others() {
+        let mut t = Tree::<8>::new();
+        let root = t.row(None, Style::new().width(Length::Fixed(100))).unwrap();
+        let a = t
+            .spacer(
+                Some(root),
+                Style::new().width(Length::Fill(1)).max_size(10, 0),
+            )
+            .unwrap();
+        let b = t
+            .spacer(Some(root), Style::new().width(Length::Fill(1)))
+            .unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 40));
+        assert_eq!((rect(&t, a).w, rect(&t, b).w), (10, 90));
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn the_least_wins_over_the_most_and_nothing_panics() {
+        let mut t = Tree::<8>::new();
+        let root = t.row(None, Style::new().width(Length::Fixed(100))).unwrap();
+        let a = t
+            .spacer(
+                Some(root),
+                Style::new()
+                    .width(Length::Fill(1))
+                    .min_size(48, 0)
+                    .max_size(37, 0),
+            )
+            .unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 40));
+        assert_eq!(rect(&t, a).w, 48);
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn an_aspect_ratio_gives_the_side_without_a_length_its_size() {
+        let mut t = Tree::<8>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let wide = t
+            .spacer(
+                Some(root),
+                Style::new().width(Length::Fixed(160)).aspect(16, 9),
+            )
+            .unwrap();
+        let tall = t
+            .spacer(
+                Some(root),
+                Style::new().height(Length::Fixed(90)).aspect(16, 9),
+            )
+            .unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 400, 400));
+        assert_eq!((rect(&t, wide).w, rect(&t, wide).h), (160, 90));
+        assert_eq!((rect(&t, tall).w, rect(&t, tall).h), (160, 90));
     }
 
     #[test]

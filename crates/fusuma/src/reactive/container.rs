@@ -170,6 +170,22 @@ impl<C> Container<C> {
         self
     }
 
+    /// How much this container gives up when its parent's children do not fit (0: nothing).
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn shrink(mut self, shrink: u8) -> Self {
+        self.style = self.style.shrink(shrink);
+        self
+    }
+
+    /// A width-to-height ratio: the side without a length of its own follows the other.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn aspect(mut self, w: u16, h: u16) -> Self {
+        self.style = self.style.aspect(w, h);
+        self
+    }
+
     /// Where this container sits across its parent's axis, if not where the parent puts its children.
     #[cfg(feature = "box-model")]
     #[must_use]
