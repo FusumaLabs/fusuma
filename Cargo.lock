@@ -1531,6 +1531,7 @@ dependencies = [
  "console_error_panic_hook",
  "fusuma",
  "fusuma-showcase",
+ "fusuma-showcase-elm",
  "js-sys",
  "wasm-bindgen",
  "wasm-bindgen-futures",

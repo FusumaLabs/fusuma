@@ -289,6 +289,11 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
         self.retheme();
     }
 
+    /// Draws everything again on the next frame (the surface was lost or replaced).
+    pub fn invalidate(&mut self) {
+        self.tree.invalidate();
+    }
+
     /// Changes the language. The view is made again, and only the texts that differ are touched.
     pub fn set_locale(&mut self, locale: Locale) {
         if self.locale != locale {

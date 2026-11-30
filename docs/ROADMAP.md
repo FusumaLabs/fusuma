@@ -465,6 +465,13 @@ the same pixels as the hand-built page, a message log that replays to the same s
 - [x] **`examples/showcase-elm`**: a small app as a `Program` on desktop (`cargo run -p fusuma-showcase-elm`): a market of 2 000 symbols in
   `virtual_rows` ticking every 100 ms (0 allocations per tick), a form from `Ui`, an About page showing `Env`. The big
   `showcase` stays hand-driven (3 900 lines, 4 hosts); a port of it is not done.
+- [x] **The Elm showcase on the web**: `cargo build -p fusuma-showcase-web --target wasm32-unknown-unknown --features elm` runs it on the
+  same canvas host (`Runner::invalidate` added for a lost surface). Looked at in a real browser (Brave, `?renderer=cpu`): it found
+  that the example's root column and list had to fill the window (the list grew to 88 000 px otherwise), now a test.
+  Not verified: the web dark/light hook (headless Brave ignores `--force-prefers-color-scheme`), the desktop window, WebGPU.
+- [x] **Coverage** (`cargo llvm-cov -p fusuma --features ui-data`): 81.7 % of lines, 84.6 % of regions. New tests
+  (`elm_coverage.rs`): every `Ui` kind built, changed and swapped for every other, slices that grow and shrink, the leaf replace
+  guards, `Locale`, `Option` parts (which keep their shape; `show` toggles); TOML: every kind, depth and size limits.
 - Decided against, with reasons: Xilem-style message paths (the handler table is allocation-free and works); dirty subtrees and
   entities (a tick costs about 6 us with `lazy`; revisit when a profile says otherwise).
 - [x] **UI defined at run time** (`alloc` feature, on with `std`): **`Ui<M>`**, a screen as data (text, title, caption, button,

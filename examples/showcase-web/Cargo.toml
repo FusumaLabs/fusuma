@@ -9,11 +9,16 @@ authors.workspace = true
 repository.workspace = true
 publish = false
 
+# `--features elm`: the page runs `fusuma-showcase-elm` (an Elm program) instead of the hand-driven showcase.
+[features]
+elm = ["dep:fusuma-showcase-elm"]
+
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 fusuma-showcase = { path = "../showcase" }
+fusuma-showcase-elm = { path = "../showcase-elm", default-features = false, optional = true }
 fusuma = { path = "../../crates/fusuma", features = ["std", "toml", "renderer-vello-cpu", "renderer-vello-gpu", "fonts-fusuma", "icons"] }
 # Vello on WebGPU (the browser's), with the CPU as the fallback.
 wgpu = { workspace = true, features = ["webgpu"] }

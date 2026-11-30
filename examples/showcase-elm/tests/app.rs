@@ -2,13 +2,13 @@
 //! The Elm showcase, driven the way a user would: pages, a moving market, a form from data.
 
 use allocation_counter::measure;
+use fusuma::App;
 use fusuma::render::Point;
-use fusuma::{App, Runner};
 use fusuma_render_integer::{Embedded, Frame};
-use fusuma_showcase_elm::{Msg, SYMBOLS, Showcase};
+use fusuma_showcase_elm::{Msg, SYMBOLS};
 use fusuma_ui::{Pointer, Role};
 
-type Run = Runner<Showcase, 160, 48, 0>;
+type Run = fusuma_showcase_elm::App;
 type Target = Embedded<Frame<Vec<u16>>>;
 
 fn start() -> (Run, Target) {
@@ -37,7 +37,7 @@ fn tap(run: &mut Run, r: &mut Target, name: &str) {
 fn the_market_is_a_small_tree_however_many_symbols() {
     let (run, _) = start();
     const { assert!(SYMBOLS >= 2000) };
-    assert!(run.tree().len() < 160, "{}", run.tree().len());
+    assert!(run.tree().len() < 320, "{}", run.tree().len());
 }
 
 #[test]
@@ -91,4 +91,25 @@ fn ticking_the_market_asks_the_allocator_for_nothing() {
         }
     });
     assert_eq!(info.count_total, 0, "{info:?}");
+}
+
+#[test]
+fn the_list_fills_the_window_width_and_the_buttons_line_up_at_its_edge() {
+    let mut run = Run::new(900, 700);
+    let mut r = Embedded::new(Frame::new(900, 700, vec![0u16; 900 * 700]).unwrap());
+    run.frame(&mut r).unwrap();
+    let widest = run.tree().semantics().map(|s| s.rect.w).max().unwrap();
+    assert!(widest <= 900, "{widest}");
+    // The buy buttons sit at the right edge, in a column.
+    let xs: Vec<i32> = run
+        .tree()
+        .semantics()
+        .filter(|s| s.name == "Buy")
+        .map(|s| s.rect.x + s.rect.w as i32)
+        .collect();
+    assert!(
+        xs.len() > 5 && xs.windows(2).all(|w| w[0] == w[1]),
+        "{xs:?}"
+    );
+    assert!(xs[0] > 800, "{xs:?}");
 }

@@ -10,8 +10,8 @@
 //! when the page or the environment changes.
 
 use fusuma::{
-    Children, Either3, Env, Length, Program, Sub, Task, Ui, View, button, card, column, lazy, row,
-    scroll, show, tab, tab_bar, text, text_fmt, virtual_rows,
+    Children, CrossAlign, Either3, Env, Length, Program, Sub, Task, Ui, View, button, card, column,
+    lazy, row, scroll, show, spacer, tab, tab_bar, text, text_fmt, virtual_rows,
 };
 
 /// Symbols in the market.
@@ -51,6 +51,9 @@ pub enum Msg {
     /// The form was sent.
     Send,
 }
+
+/// The app as a host runs it: a tree of 320 nodes and 64 message slots, which hold the market's 14 pooled rows with room over.
+pub type App = fusuma::Runner<Showcase, 320, 64, 0>;
 
 /// Everything the app knows.
 #[derive(Debug)]
@@ -149,7 +152,7 @@ impl Program for Showcase {
         let page = s.page;
         let env = *env;
         let key = (page, env.stamp());
-        (
+        (column((
             lazy(&key, move || {
                 column((
                     text(["Market", "Form", "About"][usize::from(page)]).title(),
@@ -166,7 +169,11 @@ impl Program for Showcase {
                 1 => Either3::Second(form(s)),
                 _ => Either3::Third(about(env)),
             },
-        )
+        ))
+        .padding(16)
+        .gap(12)
+        .width(Length::Fill(1))
+        .height(Length::Fill(1)),)
     }
 }
 
@@ -180,21 +187,30 @@ fn market(s: &State) -> impl View<Msg> + '_ {
         .caption(),
         virtual_rows(SYMBOLS, 44, 14, |i| {
             row((
-                text(SYMS[i % SYMS.len()]).title(),
-                text_fmt(format_args!(
+                column((text(SYMS[i % SYMS.len()]).title(),)).width(Length::Fixed(96)),
+                column((text_fmt(format_args!(
                     "{}.{:02}",
                     s.prices[i] / 100,
                     s.prices[i] % 100
-                )),
-                show(s.up[i], text("▲").caption()),
-                show(!s.up[i], text("▼").caption()),
+                )),))
+                .width(Length::Fixed(96)),
+                column((
+                    show(s.up[i], text("up").caption()),
+                    show(!s.up[i], text("down").caption()),
+                ))
+                .width(Length::Fixed(56)),
+                spacer(),
                 button("Buy").on_press(Msg::Buy(i)),
             ))
             .gap(12)
+            .width(Length::Fill(1))
+            .align(CrossAlign::Center)
         })
         .height(Length::Fill(1)),
     ))
     .gap(8)
+    .width(Length::Fill(1))
+    .height(Length::Fill(1))
 }
 
 /// Names for symbols, so a row has a label that is not built by formatting.

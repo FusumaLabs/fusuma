@@ -119,3 +119,55 @@ fn a_hostile_file_cannot_nest_the_stack_away() {
     let text = format!("kind = \"column\"\nchildren = [{s}{}]", "]}".repeat(40));
     assert!(Ui::from_toml(&text, EVENTS).is_err());
 }
+
+#[test]
+fn every_kind_of_the_file_format_reads() {
+    let text = r#"
+kind = "card"
+gap = 2
+children = [
+  { kind = "text", text = "a" },
+  { kind = "caption", text = "b" },
+  { kind = "checkbox", label = "c", id = 5, checked = true },
+  { kind = "progress", value = 250 },
+  { kind = "divider" },
+  { kind = "spacer" },
+  { kind = "row", gap = 1, children = [{ kind = "text", text = "r" }] },
+  { kind = "card", children = [] },
+]
+"#;
+    let ui = Ui::from_toml(text, EVENTS).unwrap();
+    let Ui::Card { gap: 2, children } = ui else {
+        panic!("a card")
+    };
+    assert_eq!(children.len(), 8);
+    assert!(matches!(
+        children[2],
+        Ui::Checkbox {
+            checked: true,
+            id: 5,
+            ..
+        }
+    ));
+    assert!(matches!(children[3], Ui::Progress(250)));
+    assert!(matches!(children[6], Ui::Row { gap: 1, .. }));
+}
+
+#[test]
+fn limits_of_depth_and_size_are_errors_that_say_so() {
+    // Deep, in a file the parser itself accepts: a column inside a column, 30 times, as nested tables of arrays.
+    let mut text = String::from("kind = \"column\"\n");
+    let mut inner = String::from("{ kind = \"text\", text = \"x\" }");
+    for _ in 0..30 {
+        inner = format!("{{ kind = \"column\", children = [{inner}] }}");
+    }
+    text.push_str(&format!("children = [{inner}]"));
+    let e = Ui::from_toml(&text, EVENTS).unwrap_err().to_string();
+    assert!(e.contains("deeper") || e.contains("recursion"), "{e}");
+    // Wide: more nodes than allowed.
+    let many = vec!["{ kind = \"spacer\" }"; 4100].join(",");
+    let e = Ui::from_toml(&format!("kind = \"column\"\nchildren = [{many}]"), EVENTS)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("4096"), "{e}");
+}

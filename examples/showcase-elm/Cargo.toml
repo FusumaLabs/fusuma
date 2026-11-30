@@ -9,11 +9,21 @@ authors.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+default = ["desktop"]
+# The window (`cargo run -p fusuma-showcase-elm`); the web page uses the library alone.
+desktop = ["dep:fusuma-platform-desktop", "dep:anyhow", "dep:env_logger"]
+
+[[bin]]
+name = "fusuma-showcase-elm"
+path = "src/main.rs"
+required-features = ["desktop"]
+
 [dependencies]
 fusuma = { workspace = true, features = ["std"] }
-fusuma-platform-desktop = { path = "../../crates/fusuma-platform-desktop" }
-anyhow = "1"
-env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
+fusuma-platform-desktop = { path = "../../crates/fusuma-platform-desktop", optional = true }
+anyhow = { version = "1", optional = true }
+env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"], optional = true }
 
 [dev-dependencies]
 fusuma = { workspace = true, features = ["std", "renderer-integer"] }
