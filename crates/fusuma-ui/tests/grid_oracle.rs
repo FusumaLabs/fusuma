@@ -14,6 +14,16 @@ use taffy::prelude as t;
 #[allow(unused_imports)]
 use taffy::prelude::{FromLength as _, TaffyAuto as _, TaffyMaxContent as _};
 
+/// The seed and the number of cases: fixed by default, so a run is the same every time; `ORACLE_SEED` and `ORACLE_CASES` change
+/// them (the weekly CI run draws a new seed and runs ten times as many cases).
+fn plan() -> (u64, u32) {
+    let get = |k: &str| std::env::var(k).ok().and_then(|v| v.parse().ok());
+    (
+        get("ORACLE_SEED").unwrap_or(7),
+        get("ORACLE_CASES").unwrap_or(20_000) as u32,
+    )
+}
+
 struct Rng(u64);
 
 impl Rng {
@@ -216,9 +226,9 @@ fn taffy(c: &Case) -> Vec<Rect> {
 
 #[test]
 fn grids_agree_with_taffys_css_grid() {
-    let mut r = Rng(7);
+    let (seed, n) = plan();
+    let mut r = Rng(seed);
     let (mut bad, mut first) = (0, None);
-    let n = 20_000;
     for k in 0..n {
         let c = case(&mut r);
         // Known difference (about 1 in 1,300 random grids): several children that span two or more columns over several auto
@@ -241,7 +251,7 @@ fn grids_agree_with_taffys_css_grid() {
     }
     // Known: about 1 in 20,000 grids with auto columns and one spanning child, where CSS sizes the tracks in two phases (base size,
     // then growth limit) and we in one. More than a handful means something broke.
-    if let (true, Some((k, text))) = (bad > 5, first) {
-        panic!("{bad} of {n} cases differ; first is #{k}: {text}");
+    if let (true, Some((k, text))) = (bad > 5 * n / 20_000, first) {
+        panic!("{bad} of {n} cases (seed {seed}) differ; first is #{k}: {text}");
     }
 }

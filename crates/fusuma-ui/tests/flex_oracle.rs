@@ -14,6 +14,16 @@ use taffy::prelude as t;
 #[allow(unused_imports)]
 use taffy::prelude::{FromLength as _, TaffyAuto as _, TaffyMaxContent as _};
 
+/// The seed and the number of cases: fixed by default, so a run is the same every time; `ORACLE_SEED` and `ORACLE_CASES` change
+/// them (the weekly CI run draws a new seed and runs ten times as many cases).
+fn plan() -> (u64, u32) {
+    let get = |k: &str| std::env::var(k).ok().and_then(|v| v.parse().ok());
+    (
+        get("ORACLE_SEED").unwrap_or(7),
+        get("ORACLE_CASES").unwrap_or(20_000) as u32,
+    )
+}
+
 /// A small deterministic generator (the same cases on every run).
 struct Rng(u64);
 
@@ -384,9 +394,10 @@ fn theirs(c: &Case) -> Vec<Rect> {
 
 #[test]
 fn rows_and_columns_agree_with_taffys_flexbox() {
-    let mut rng = Rng(7);
+    let (seed, cases) = plan();
+    let mut rng = Rng(seed);
     let mut bad = Vec::new();
-    for n in 0..20000 {
+    for n in 0..cases {
         let c = case(&mut rng);
         let (a, b) = (ours(&c), theirs(&c));
         // CSS lets content that overflows spill past the start edge (negative places) under `Center` and `End`; ours is safe and
@@ -440,7 +451,7 @@ fn rows_and_columns_agree_with_taffys_flexbox() {
     }
     if let Some((n, c, a, b)) = bad.first() {
         panic!(
-            "{} of 20000 cases differ; first is #{n}: {c:#?}\nours   {a:?}\ntaffy  {b:?}",
+            "{} of {cases} cases (seed {seed}) differ; first is #{n}: {c:#?}\nours   {a:?}\ntaffy  {b:?}",
             bad.len()
         );
     }
