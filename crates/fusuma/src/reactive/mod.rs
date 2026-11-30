@@ -41,7 +41,7 @@ pub use components::{
 };
 pub use container::{
     Animated, Classed, Column, Container, Named, Row, Show, animate, card, class, column, elevated,
-    grid, named, row, show, wrap,
+    grid, grid_tracks, named, row, show, wrap,
 };
 pub use custom::{Hosted, widget};
 #[cfg(feature = "alloc")]

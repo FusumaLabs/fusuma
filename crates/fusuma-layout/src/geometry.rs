@@ -133,6 +133,21 @@ impl Rect {
         }
     }
 
+    /// The rectangle shrunk by `left`, `top`, `right` and `bottom` (empty when it vanishes).
+    #[must_use]
+    pub fn inset_by(&self, left: u32, top: u32, right: u32, bottom: u32) -> Self {
+        let (across, down) = (left.saturating_add(right), top.saturating_add(bottom));
+        if across >= self.w || down >= self.h {
+            return Self::new(self.x, self.y, 0, 0);
+        }
+        Self::new(
+            self.x.saturating_add(left.min(i32::MAX as u32) as i32),
+            self.y.saturating_add(top.min(i32::MAX as u32) as i32),
+            self.w - across,
+            self.h - down,
+        )
+    }
+
     /// The rectangle shrunk by `by` on every side (empty when it vanishes).
     #[must_use]
     pub fn inset(&self, by: u32) -> Self {

@@ -3,7 +3,7 @@
 use fusuma_anim::Fx;
 use fusuma_icons::Icon;
 #[cfg_attr(not(feature = "box-model"), allow(unused_imports))]
-pub use fusuma_layout::{Axis, CrossAlign, Justify, Length, SelfAlign};
+pub use fusuma_layout::{Axis, CrossAlign, Justify, Length, Pin, SelfAlign, Track};
 use fusuma_render::{Point, Rect, Size};
 
 use crate::elevation::Elevation;
@@ -155,6 +155,21 @@ pub struct Style {
     #[cfg(feature = "box-model")]
     /// Width over height times 1024 (0: none, up to 64:1): the side that has no length of its own follows the other.
     pub ratio: u16,
+    #[cfg(feature = "box-model")]
+    /// The size along the container's direction a fill starts from before it takes its share (CSS `flex-basis`, 0: none).
+    pub basis: u16,
+    #[cfg(feature = "box-model")]
+    /// How many columns of a grid this child covers (0 and 1: one).
+    pub span: u8,
+    #[cfg(feature = "box-model")]
+    /// Whether this child is out of the flow, pinned to a corner of its container (see [`Pin`]).
+    pub pin: Pin,
+    #[cfg(feature = "box-model")]
+    /// How far in from the corner a pinned child sits, across and down (up to 32 767).
+    pub at: (i16, i16),
+    #[cfg(feature = "box-model")]
+    /// Padding added on the left, top, right and bottom to [`padding`](Self::padding), up to 255 each.
+    pub edges: [u8; 4],
 }
 
 impl Style {
@@ -182,6 +197,16 @@ impl Style {
         shrink: 0,
         #[cfg(feature = "box-model")]
         ratio: 0,
+        #[cfg(feature = "box-model")]
+        basis: 0,
+        #[cfg(feature = "box-model")]
+        span: 0,
+        #[cfg(feature = "box-model")]
+        pin: Pin::Flow,
+        #[cfg(feature = "box-model")]
+        at: (0, 0),
+        #[cfg(feature = "box-model")]
+        edges: [0; 4],
     };
 
     /// The default style.
@@ -353,6 +378,42 @@ impl Style {
         }
     }
 
+    /// Padding on each side instead of the same on all: left, top, right and bottom, up to 255 each (a [`padding`](Self::padding) set
+    /// as well is added to each).
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn padding_sides(self, left: u8, top: u8, right: u8, bottom: u8) -> Self {
+        Self {
+            edges: [left, top, right, bottom],
+            ..self
+        }
+    }
+
+    /// A fill's size before it takes its share of the room that is left (CSS `flex-basis`); 0 is none.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn basis(self, basis: u16) -> Self {
+        Self { basis, ..self }
+    }
+
+    /// How many columns of a grid this child covers.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn span(self, span: u8) -> Self {
+        Self { span, ..self }
+    }
+
+    /// Takes this child out of the flow and pins it `x` across and `y` down from `corner` of its container's padding box.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn pin(self, corner: Pin, x: i16, y: i16) -> Self {
+        Self {
+            pin: corner,
+            at: (x, y),
+            ..self
+        }
+    }
+
     /// `size` held between the least and the most the style asks for (as it is without `box-model`).
     #[must_use]
     #[cfg(not(feature = "box-model"))]
@@ -398,6 +459,7 @@ impl Style {
                 SelfAlign::Center => CrossAlign::Center,
                 SelfAlign::End => CrossAlign::End,
                 SelfAlign::Stretch => CrossAlign::Stretch,
+                SelfAlign::Baseline => CrossAlign::Baseline,
             }
         }
         #[cfg(not(feature = "box-model"))]
@@ -432,10 +494,87 @@ impl Style {
         Self { elevation, ..self }
     }
 
-    /// The room between the edge and the content: the padding and what the elevation keeps for its shadow.
+    /// The room between the edge and the content on all sides: the padding and what the elevation keeps for its shadow (the
+    /// padding of each side is [`pads`](Self::pads)).
     #[must_use]
     pub const fn pad(&self) -> u32 {
         self.padding.saturating_add(self.elevation.margin())
+    }
+
+    /// The room on the left, top, right and bottom: [`pad`](Self::pad) and what [`padding_sides`](Self::padding_sides) adds.
+    #[must_use]
+    pub const fn pads(&self) -> [u32; 4] {
+        let p = self.pad();
+        #[cfg(feature = "box-model")]
+        let e = self.edges;
+        #[cfg(not(feature = "box-model"))]
+        let e = [0u8; 4];
+        [
+            p.saturating_add(e[0] as u32),
+            p.saturating_add(e[1] as u32),
+            p.saturating_add(e[2] as u32),
+            p.saturating_add(e[3] as u32),
+        ]
+    }
+
+    /// The padding on the left and the right together.
+    #[must_use]
+    pub const fn pad_w(&self) -> u32 {
+        let p = self.pads();
+        p[0].saturating_add(p[2])
+    }
+
+    /// The padding at the top and the bottom together.
+    #[must_use]
+    pub const fn pad_h(&self) -> u32 {
+        let p = self.pads();
+        p[1].saturating_add(p[3])
+    }
+
+    /// `rect` less the padding of every side.
+    #[must_use]
+    pub fn inner(&self, rect: Rect) -> Rect {
+        let p = self.pads();
+        rect.inset_by(p[0], p[1], p[2], p[3])
+    }
+
+    /// Whether this node is pinned to a corner of its container, out of the flow.
+    #[must_use]
+    pub const fn pinned(&self) -> bool {
+        #[cfg(feature = "box-model")]
+        {
+            !matches!(self.pin, Pin::Flow)
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            false
+        }
+    }
+
+    /// How many columns a grid gives this child (at least one).
+    #[must_use]
+    pub const fn span_of(&self) -> u32 {
+        #[cfg(feature = "box-model")]
+        {
+            if self.span > 1 { self.span as u32 } else { 1 }
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            1
+        }
+    }
+
+    /// The size a fill starts from (0: none).
+    #[must_use]
+    pub const fn basis_of(&self) -> u32 {
+        #[cfg(feature = "box-model")]
+        {
+            self.basis as u32
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            0
+        }
     }
 }
 
@@ -470,6 +609,8 @@ pub(crate) enum Kind {
         wrap_w: u32,
         /// 0 for a row that wraps; else a grid: this many equal columns, each row as tall as its tallest cell.
         cols: u8,
+        /// The width of each of the first eight columns of a grid; all [`Track::EQUAL`] for equal columns.
+        tracks: [Track; 8],
     },
     Label {
         text: SmallText,
@@ -782,6 +923,9 @@ pub(crate) struct Node {
     pub(crate) branch: u16,
     /// The style class a design system's hooks map to a look (see `Theme::button_in`); 0 is the default.
     pub(crate) class: u8,
+    /// How far down from the top of the node the first line of text sits, from the measure pass (see `CrossAlign::Baseline`).
+    #[cfg(feature = "box-model")]
+    pub(crate) baseline: u16,
 }
 
 impl Node {
@@ -813,6 +957,8 @@ impl Node {
         memo: 0,
         branch: 0,
         class: 0,
+        #[cfg(feature = "box-model")]
+        baseline: 0,
     };
 
     pub(crate) const ALIVE: u8 = 1;
@@ -842,9 +988,21 @@ impl Node {
         }
     }
 
+    /// How far down from its top the first line of text sits, for lining up by baseline (the bottom edge when it has none).
+    pub(crate) const fn base(&self) -> u32 {
+        #[cfg(feature = "box-model")]
+        {
+            self.baseline as u32
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            self.size.h
+        }
+    }
+
     /// Whether the parent leaves this node out of its flow: a dialog or toast (placed on their own) or a hidden node.
     pub(crate) const fn skipped(&self) -> bool {
-        self.hidden() || self.kind.out_of_flow()
+        self.hidden() || self.kind.out_of_flow() || self.style.pinned()
     }
 }
 
@@ -1393,7 +1551,15 @@ impl<const N: usize> Tree<N> {
     /// # Errors
     /// [`BuildError`] when the node cannot be added there.
     pub fn flow(&mut self, parent: Option<NodeId>, style: Style) -> Result<NodeId, BuildError> {
-        self.add(parent, Kind::Flow { wrap_w: 0, cols: 0 }, style)
+        self.add(
+            parent,
+            Kind::Flow {
+                wrap_w: 0,
+                cols: 0,
+                tracks: [Track::EQUAL; 8],
+            },
+            style,
+        )
     }
 
     /// Adds a grid: `cols` columns of equal width (the width of the grid shared out), each row as tall as its tallest cell; `gap` is
@@ -1413,6 +1579,40 @@ impl<const N: usize> Tree<N> {
             Kind::Flow {
                 wrap_w: 0,
                 cols: cols.max(1),
+                tracks: [Track::EQUAL; 8],
+            },
+            style,
+        )
+    }
+
+    /// Adds a grid with columns of the widths given (the first eight count): [`Track::fixed`], [`Track::AUTO`] (as wide as the
+    /// widest cell) or [`Track::fill`] (a share of what is left). A child with [`Style::span`] covers more than one column. Each
+    /// row is as tall as its tallest cell; a cell covers rows of its own only (no row spans).
+    ///
+    /// # Errors
+    /// [`BuildError`] when the node cannot be added there.
+    pub fn grid_tracks(
+        &mut self,
+        parent: Option<NodeId>,
+        tracks: &[Track],
+        style: Style,
+    ) -> Result<NodeId, BuildError> {
+        let mut t = [Track::EQUAL; 8];
+        let n = tracks.len().clamp(1, 8);
+        for (slot, track) in t.iter_mut().zip(tracks) {
+            // A track of equal columns inside a list of tracks is an automatic one.
+            *slot = if *track == Track::EQUAL {
+                Track::AUTO
+            } else {
+                *track
+            };
+        }
+        self.add(
+            parent,
+            Kind::Flow {
+                wrap_w: 0,
+                cols: n as u8,
+                tracks: t,
             },
             style,
         )
@@ -2486,10 +2686,10 @@ mod size_budget {
 
     /// The size now, in bytes, and the size a node must reach.
     /// With `long-text` a text field keeps 250 bytes and every node grows with it (a host with room turns it on).
-    /// With `box-model` a style keeps 12 more bytes (16 in a node).
+    /// With `box-model` a style keeps 28 more bytes (32 in a node).
     const NODE_NOW: usize = 184
         + if cfg!(feature = "long-text") { 184 } else { 0 }
-        + if cfg!(feature = "box-model") { 16 } else { 0 };
+        + if cfg!(feature = "box-model") { 32 } else { 0 };
     const NODE_AIM: usize = 128;
 
     #[test]

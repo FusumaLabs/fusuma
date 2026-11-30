@@ -4,6 +4,7 @@ use fusuma_render::{Rect, Size};
 
 use crate::theme::Theme;
 use crate::tree::{Axis, CrossAlign, Flags, Justify, Kind, Length, Node, Style, Tree};
+use fusuma_layout::{Track, TrackSize};
 
 fn main_of(axis: Axis, s: Size) -> u32 {
     match axis {
@@ -41,10 +42,53 @@ fn size_of(axis: Axis, main: u32, cross: u32) -> Size {
 }
 
 /// Where a walk over the lines of a flow is.
+/// How wide the columns of a grid are: all the same (`cell`), or one width for each of the first eight (`tracks`).
+#[derive(Clone, Copy)]
+struct Cols {
+    /// How many columns (0: not a grid).
+    n: u8,
+    cell: u32,
+    w: [u32; 8],
+    tracks: bool,
+}
+
+impl Cols {
+    const NONE: Self = Self {
+        n: 0,
+        cell: 0,
+        w: [0; 8],
+        tracks: false,
+    };
+
+    fn width(&self, col: u32) -> u32 {
+        if self.tracks {
+            self.w.get(col as usize).copied().unwrap_or(0)
+        } else {
+            self.cell
+        }
+    }
+
+    /// Where column `col` starts, across the grid.
+    fn start(&self, col: u32, gap: u32) -> u32 {
+        (0..col).fold(0u32, |at, k| {
+            at.saturating_add(self.width(k)).saturating_add(gap)
+        })
+    }
+
+    /// How wide `span` columns from `col` are with the gaps between them.
+    fn span(&self, col: u32, span: u32, gap: u32) -> u32 {
+        (col..col + span)
+            .fold(0u32, |w, k| w.saturating_add(self.width(k)))
+            .saturating_add(gap.saturating_mul(span.saturating_sub(1)))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 struct FlowCursor {
     started: bool,
     left: u32,
+    /// The column the next child of a grid goes in.
+    col: u32,
     next: Option<u16>,
     after: Option<u16>,
     x: u32,
@@ -161,8 +205,8 @@ impl<const N: usize> Tree<N> {
             });
             while let Some(i) = cur {
                 if all || self.nodes[i].sub.has(Flags::LAYOUT) {
-                    let before = self.nodes[i].size;
-                    self.nodes[i].size = self.measure(i, renderer, theme);
+                    let before = (self.nodes[i].size, self.nodes[i].base());
+                    self.remeasure(i, renderer, theme);
                     if !all {
                         self.mark_arrangement(i, before);
                     }
@@ -195,7 +239,7 @@ impl<const N: usize> Tree<N> {
                 }
                 let mut cur = Some(self.leftmost_leaf(root));
                 while let Some(i) = cur {
-                    self.nodes[i].size = self.measure(i, renderer, theme);
+                    self.remeasure(i, renderer, theme);
                     cur = if i == root { None } else { self.post_next(i) };
                 }
                 self.place_all(root, bounds, margin);
@@ -231,8 +275,8 @@ impl<const N: usize> Tree<N> {
     /// After node `i` was measured again (it was `before`): asks for the placing of what its change can move. A node
     /// that was changed itself (its children, its style) places its children again, and its parent too, because its
     /// length (fill, fixed, content) is the parent's to share out; a node whose size changed moves its siblings.
-    fn mark_arrangement(&mut self, i: usize, before: Size) {
-        let changed = self.nodes[i].size != before;
+    fn mark_arrangement(&mut self, i: usize, before: (Size, u32)) {
+        let changed = (self.nodes[i].size, self.nodes[i].base()) != before;
         let touched = self.nodes[i].own.has(Flags::LAYOUT);
         if !(changed || touched) {
             return;
@@ -334,11 +378,11 @@ impl<const N: usize> Tree<N> {
         }
         let mut changed = false;
         for n in &mut self.nodes {
-            let (alive, rect_w, pad) = (n.alive(), n.rect.w, n.style.pad());
+            let (alive, rect_w, pad) = (n.alive(), n.rect.w, n.style.pad_w());
             if let Kind::Paragraph { wrap_w, .. } | Kind::Flow { wrap_w, .. } = &mut n.kind
                 && alive
             {
-                let width = rect_w.saturating_sub(pad.saturating_mul(2));
+                let width = rect_w.saturating_sub(pad);
                 if *wrap_w != width {
                     *wrap_w = width;
                     changed = true;
@@ -414,10 +458,60 @@ impl<const N: usize> Tree<N> {
         }
     }
 
+    /// Measures node `i` and keeps its size and where its first line of text sits.
+    fn remeasure<M: fusuma_render::Measure>(&mut self, i: usize, renderer: &M, theme: &Theme) {
+        let size = self.measure(i, renderer, theme);
+        #[cfg(feature = "box-model")]
+        {
+            let base = self.measure_baseline(i, size, renderer, theme);
+            self.nodes[i].baseline = u16::try_from(base).unwrap_or(u16::MAX);
+        }
+        self.nodes[i].size = size;
+    }
+
+    /// How far down from its top the first line of text of node `i` (of `size`) sits: a line's ascent is taken as four fifths
+    /// of its height, which holds across fonts well enough to line text of different sizes up. A container takes its first
+    /// child's; a node with no text has its bottom edge.
+    #[cfg(feature = "box-model")]
+    fn measure_baseline<M: fusuma_render::Measure>(
+        &self,
+        i: usize,
+        size: Size,
+        renderer: &M,
+        theme: &Theme,
+    ) -> u32 {
+        let n = &self.nodes[i];
+        let top = n.style.pads()[1];
+        match n.kind {
+            // The height measured already, less what is around it: no second measuring of the text.
+            Kind::Label { .. } => top + size.h.saturating_sub(n.style.pad_h()) * 4 / 5,
+            Kind::Paragraph { role, .. } => {
+                top + Self::line_metrics(renderer, theme, role).0 * 4 / 5
+            }
+            Kind::Button { .. } => {
+                let text = size.h.saturating_sub(theme.spacing.sm.saturating_mul(2));
+                size.h / 2 + text * 3 / 10
+            }
+            Kind::Stack(_)
+            | Kind::Flow { .. }
+            | Kind::Scroll { .. }
+            | Kind::Dialog { .. }
+            | Kind::Surface { .. } => match self.live(n.first) {
+                Some(c) => {
+                    let child = &self.nodes[usize::from(c)];
+                    top + child.style.margin_px() + child.base()
+                }
+                None => size.h,
+            },
+            _ => size.h,
+        }
+    }
+
     /// The size node `i` wants, from its content and its style.
     fn measure<M: fusuma_render::Measure>(&self, i: usize, renderer: &M, theme: &Theme) -> Size {
         let n = &self.nodes[i];
-        let pad = n.style.pad().saturating_mul(2);
+        let (pad_w, pad_h) = (n.style.pad_w(), n.style.pad_h());
+        let pad = pad_w;
         let content = match n.kind {
             Kind::Label { text, role } => {
                 renderer.measure_text(text.as_str(), &theme.text_style(role))
@@ -443,19 +537,15 @@ impl<const N: usize> Tree<N> {
                 };
                 Self::measure_paragraph(renderer, theme, text.as_str(), role, wrap)
             }
-            Kind::Flow { wrap_w, cols } => {
+            Kind::Flow { wrap_w, cols, .. } => {
                 // Wrapped to its own width if that is fixed, else the one it was last placed at, else the screen's.
                 let avail = match n.style.width {
                     Length::Fixed(w) => w.saturating_sub(pad),
                     _ if wrap_w > 0 => wrap_w,
                     _ => self.bounds.map_or(u32::MAX, |b| b.w).saturating_sub(pad),
                 };
-                self.flow_size(
-                    i,
-                    avail,
-                    cols,
-                    n.style.width == Length::Content && wrap_w == 0,
-                )
+                let _ = cols;
+                self.flow_size(i, avail, n.style.width == Length::Content && wrap_w == 0)
             }
             Kind::Spacer => Size::new(0, 0),
             Kind::Checkbox { .. }
@@ -481,6 +571,8 @@ impl<const N: usize> Tree<N> {
                     _ => Axis::Column,
                 };
                 let (mut main, mut cross, mut count) = (0u32, 0u32, 0u32);
+                // Children lined up by baseline take what is above it and what is below it, not the tallest of them.
+                let (mut above, mut below) = (0u32, 0u32);
                 let mut c = n.first;
                 while let Some(ci) = c {
                     let child = &self.nodes[usize::from(ci)];
@@ -491,10 +583,19 @@ impl<const N: usize> Tree<N> {
                     }
                     let m = child.style.margin_px().saturating_mul(2);
                     main = main.saturating_add(main_of(axis, child.size).saturating_add(m));
-                    cross = cross.max(cross_of(axis, child.size).saturating_add(m));
+                    if axis == Axis::Row
+                        && child.style.align_in(n.style.align) == CrossAlign::Baseline
+                    {
+                        let up = child.style.margin_px().saturating_add(child.base());
+                        above = above.max(up);
+                        below = below.max(child.size.h.saturating_add(m).saturating_sub(up));
+                    } else {
+                        cross = cross.max(cross_of(axis, child.size).saturating_add(m));
+                    }
                     count += 1;
                     c = child.next;
                 }
+                cross = cross.max(above.saturating_add(below));
                 main = main
                     .saturating_add(u32::from(n.style.gap).saturating_mul(count.saturating_sub(1)));
                 size_of(axis, main, cross)
@@ -502,11 +603,11 @@ impl<const N: usize> Tree<N> {
         };
         let mut w = match n.style.width {
             Length::Fixed(w) => w,
-            _ => content.w.saturating_add(pad),
+            _ => content.w.saturating_add(pad_w),
         };
         let mut h = match n.style.height {
             Length::Fixed(h) => h,
-            _ => content.h.saturating_add(pad),
+            _ => content.h.saturating_add(pad_h),
         };
         // One side with a length and the other without: the ratio says what the other is.
         match (n.style.width, n.style.height) {
@@ -528,36 +629,113 @@ impl<const N: usize> Tree<N> {
         c
     }
 
-    /// How wide a grid's columns are at `avail`: its width shared out, or, when it has no width of its own yet (`natural`), as
-    /// wide as the widest cell.
-    fn grid_cell(&self, i: usize, avail: u32, cols: u8, natural: bool) -> u32 {
-        let gaps =
-            u32::from(self.nodes[i].style.gap).saturating_mul(u32::from(cols).saturating_sub(1));
-        let shared = avail.saturating_sub(gaps) / u32::from(cols.max(1));
-        if !natural {
-            return shared;
-        }
-        let mut widest = 0;
+    /// Visits the live children of grid `i` with the column each starts in and how many it covers (a child that does not fit
+    /// the rest of the row starts the next one), the way `flow_next` sets them out.
+    fn grid_each(&self, i: usize, cols: u8, mut f: impl FnMut(&Node, u32, u32)) {
+        let cols = u32::from(cols.max(1));
+        let mut col = 0;
         let mut c = self.live(self.nodes[i].first);
         while let Some(ci) = c {
-            widest = widest.max(self.nodes[usize::from(ci)].size.w);
-            c = self.live(self.nodes[usize::from(ci)].next);
+            let n = &self.nodes[usize::from(ci)];
+            let span = n.style.span_of().min(cols);
+            if col + span > cols {
+                col = 0;
+            }
+            f(n, col, span);
+            col += span;
+            if col >= cols {
+                col = 0;
+            }
+            c = self.live(n.next);
         }
-        widest.min(shared)
+    }
+
+    /// How wide a grid's columns are at `avail`: each track as it says, or, with no tracks, equal columns that share the width.
+    /// With no width of its own yet (`natural`) a column is as wide as its widest cell.
+    fn grid_cols(&self, i: usize, avail: u32, natural: bool) -> Cols {
+        let Kind::Flow { cols, tracks, .. } = self.nodes[i].kind else {
+            return Cols::NONE;
+        };
+        if cols == 0 {
+            return Cols::NONE;
+        }
+        let gap = u32::from(self.nodes[i].style.gap);
+        let gaps = gap.saturating_mul(u32::from(cols).saturating_sub(1));
+        let shared = avail.saturating_sub(gaps);
+        let outer = |n: &Node| {
+            n.size
+                .w
+                .saturating_add(n.style.margin_px().saturating_mul(2))
+        };
+        if tracks[0] == Track::EQUAL {
+            let each = shared / u32::from(cols);
+            let cell = if natural {
+                let mut widest = 0;
+                self.grid_each(i, cols, |n, _, span| {
+                    let w = outer(n).saturating_sub(gap.saturating_mul(span - 1)) / span;
+                    widest = widest.max(w);
+                });
+                widest.min(each)
+            } else {
+                each
+            };
+            return Cols {
+                n: cols,
+                cell,
+                ..Cols::NONE
+            };
+        }
+        let mut widest = [0u32; 8];
+        self.grid_each(i, cols, |n, col, span| {
+            if span == 1 {
+                widest[col as usize] = widest[col as usize].max(outer(n));
+            }
+        });
+        let mut w = [0u32; 8];
+        let (mut taken, mut weights) = (0u32, 0u32);
+        for k in 0..usize::from(cols.min(8)) {
+            match tracks[k].size() {
+                TrackSize::Fixed(px) => w[k] = u32::from(px),
+                TrackSize::Fill(f) if !natural => {
+                    weights = weights.saturating_add(u32::from(f));
+                    continue;
+                }
+                _ => w[k] = widest[k],
+            }
+            taken = taken.saturating_add(w[k]);
+        }
+        let (mut room, mut left) = (shared.saturating_sub(taken), weights);
+        for k in 0..usize::from(cols.min(8)) {
+            if let (TrackSize::Fill(f), false) = (tracks[k].size(), natural) {
+                let f = u32::from(f);
+                let share = (u64::from(room) * u64::from(f))
+                    .checked_div(u64::from(left))
+                    .unwrap_or(0) as u32;
+                w[k] = share;
+                room = room.saturating_sub(share);
+                left = left.saturating_sub(f);
+            }
+        }
+        Cols {
+            cell: 0,
+            w,
+            tracks: true,
+            n: cols,
+        }
     }
 
     /// The next child of flow `i` and where it goes, breaking lines at `avail` (a child wider than that has a line of its
-    /// own) or, in a grid, after `cols` cells of width `cell`: `(child, x, y, line height, width)`. `None` at the end. Nothing
-    /// is allocated, so a layout walks the children once.
+    /// own) or, in a grid, when the columns are used up: `(child, x, y, line height, width)`, all of the child with its margins.
+    /// `None` at the end. Nothing is allocated, so a layout walks the children once.
     fn flow_next(
         &self,
         i: usize,
         avail: u32,
-        grid: (u8, u32),
+        grid: &Cols,
         cur: &mut FlowCursor,
     ) -> Option<(usize, u32, u32, u32, u32)> {
         let gap = u32::from(self.nodes[i].style.gap);
-        let (cols, cell) = grid;
+        let cols = u32::from(grid.n);
         if cur.left == 0 {
             // Start a line: how many children fit it, and how tall it is.
             let at = if cur.started {
@@ -566,31 +744,34 @@ impl<const N: usize> Tree<N> {
                 self.live(self.nodes[i].first)
             };
             let first = at?;
-            let (mut width, mut height, mut count) = (0u32, 0u32, 0u32);
+            let (mut width, mut height, mut count, mut used) = (0u32, 0u32, 0u32, 0u32);
             let mut d = Some(first);
             while let Some(di) = d {
-                let s = self.nodes[usize::from(di)].size;
+                let n = &self.nodes[usize::from(di)];
+                let m2 = n.style.margin_px().saturating_mul(2);
                 if cols > 0 {
-                    if count == u32::from(cols) {
+                    let span = n.style.span_of().min(cols);
+                    if count > 0 && used + span > cols {
                         break;
                     }
-                    width = width
-                        .saturating_add(if count > 0 { gap } else { 0 })
-                        .saturating_add(cell);
+                    used += span;
                 } else {
                     let add = if count > 0 {
-                        gap.saturating_add(s.w)
+                        gap.saturating_add(n.size.w).saturating_add(m2)
                     } else {
-                        s.w
+                        n.size.w.saturating_add(m2)
                     };
                     if count > 0 && width.saturating_add(add) > avail {
                         break;
                     }
                     width = width.saturating_add(add);
                 }
-                height = height.max(s.h);
+                height = height.max(n.size.h.saturating_add(m2));
                 count += 1;
-                d = self.live(self.nodes[usize::from(di)].next);
+                d = self.live(n.next);
+            }
+            if cols > 0 {
+                width = grid.span(0, used, gap);
             }
             if cur.started {
                 cur.y = cur.y.saturating_add(cur.line_h).saturating_add(gap);
@@ -599,32 +780,38 @@ impl<const N: usize> Tree<N> {
             cur.left = count;
             cur.line_h = height;
             cur.x = 0;
+            cur.col = 0;
             cur.next = Some(first);
             cur.after = d;
             cur.widest = cur.widest.max(width);
         }
         let ci = cur.next?;
-        let w = if cols > 0 {
-            cell
+        let n = &self.nodes[usize::from(ci)];
+        let (x, w) = if cols > 0 {
+            let span = n.style.span_of().min(cols);
+            let at = (grid.start(cur.col, gap), grid.span(cur.col, span, gap));
+            cur.col += span;
+            at
         } else {
-            self.nodes[usize::from(ci)].size.w
+            (
+                cur.x,
+                n.size
+                    .w
+                    .saturating_add(n.style.margin_px().saturating_mul(2)),
+            )
         };
-        let out = (usize::from(ci), cur.x, cur.y, cur.line_h, w);
+        let out = (usize::from(ci), x, cur.y, cur.line_h, w);
         cur.x = cur.x.saturating_add(w).saturating_add(gap);
-        cur.next = self.live(self.nodes[usize::from(ci)].next);
+        cur.next = self.live(n.next);
         cur.left -= 1;
         Some(out)
     }
 
     /// The size of flow `i` wrapped at `avail`: the widest line and the height of all lines.
-    fn flow_size(&self, i: usize, avail: u32, cols: u8, natural: bool) -> Size {
-        let cell = if cols > 0 {
-            self.grid_cell(i, avail, cols, natural)
-        } else {
-            0
-        };
+    fn flow_size(&self, i: usize, avail: u32, natural: bool) -> Size {
+        let grid = self.grid_cols(i, avail, natural);
         let mut cur = FlowCursor::default();
-        while self.flow_next(i, avail, (cols, cell), &mut cur).is_some() {}
+        while self.flow_next(i, avail, &grid, &mut cur).is_some() {}
         let h = if cur.started {
             cur.y.saturating_add(cur.line_h)
         } else {
@@ -636,7 +823,7 @@ impl<const N: usize> Tree<N> {
     /// Puts the children of a flow inside it, line by line.
     fn place_flow(&mut self, i: usize) {
         let st = self.nodes[i].style;
-        let inner = self.nodes[i].rect.inset(st.pad());
+        let inner = st.inner(self.nodes[i].rect);
         let mut c = self.nodes[i].first;
         while let Some(ci) = c {
             let ci = usize::from(ci);
@@ -647,40 +834,108 @@ impl<const N: usize> Tree<N> {
             }
             c = self.nodes[ci].next;
         }
-        let (cols, cell) = match self.nodes[i].kind {
-            Kind::Flow { cols, .. } if cols > 0 => (cols, self.grid_cell(i, inner.w, cols, false)),
-            _ => (0, 0),
-        };
+        let grid = self.grid_cols(i, inner.w, false);
         let mut cur = FlowCursor::default();
-        while let Some((ci, x, y, line_h, w)) = self.flow_next(i, inner.w, (cols, cell), &mut cur) {
-            let s = self.nodes[ci].size;
-            let h = match (self.nodes[ci].style.height, st.align) {
+        while let Some((ci, x, y, line_h, w)) = self.flow_next(i, inner.w, &grid, &mut cur) {
+            let n = &self.nodes[ci];
+            let (s, style) = (n.size, n.style);
+            let m = style.margin_px();
+            let m2 = m.saturating_mul(2);
+            let bw = if grid.n > 0 {
+                w.saturating_sub(m2)
+            } else {
+                s.w
+            };
+            let h = match (style.height, st.align) {
                 (Length::Fixed(f), _) => f,
-                (_, CrossAlign::Stretch) => line_h,
+                (_, CrossAlign::Stretch) => line_h.saturating_sub(m2),
                 _ => s.h,
             };
             let dy = match st.align {
-                CrossAlign::Start | CrossAlign::Stretch => 0,
-                CrossAlign::Center => line_h.saturating_sub(h) / 2,
-                CrossAlign::End => line_h.saturating_sub(h),
+                CrossAlign::Start | CrossAlign::Stretch | CrossAlign::Baseline => 0,
+                CrossAlign::Center => line_h.saturating_sub(h.saturating_add(m2)) / 2,
+                CrossAlign::End => line_h.saturating_sub(h.saturating_add(m2)),
             };
             let (sx, sy) = self.nodes[ci].shift;
+            let x = i64::from(x) + i64::from(m);
             let left = if self.rtl {
-                offset(inner.right(), -(i64::from(x) + i64::from(w)))
+                offset(inner.right(), -(x + i64::from(bw)))
             } else {
-                offset(inner.x, i64::from(x))
+                offset(inner.x, x)
             };
-            let rect = Rect::new(left, offset(inner.y, i64::from(y) + i64::from(dy)), w, h);
+            let rect = Rect::new(
+                left,
+                offset(inner.y, i64::from(y) + i64::from(m) + i64::from(dy)),
+                bw,
+                h,
+            );
             self.set_rect(ci, rect.translate(i32::from(sx), i32::from(sy)));
         }
     }
 
-    /// Puts the children of a container inside it.
+    /// Puts the children of a container inside it: those in the flow, then those pinned to a corner.
     fn place_children(&mut self, i: usize) {
         if matches!(self.nodes[i].kind, Kind::Flow { .. }) {
             self.place_flow(i);
+        } else {
+            self.place_in_flow(i);
+        }
+        #[cfg(feature = "box-model")]
+        self.place_pinned(i);
+    }
+
+    /// Puts the children that are pinned (see [`Style::pin`]) at their corner of the padding box of `i`, at the size they ask for.
+    #[cfg(feature = "box-model")]
+    fn place_pinned(&mut self, i: usize) {
+        use crate::tree::Pin;
+        if !matches!(
+            self.nodes[i].kind,
+            Kind::Stack(_)
+                | Kind::Scroll { .. }
+                | Kind::Dialog { .. }
+                | Kind::Surface { .. }
+                | Kind::Flow { .. }
+        ) {
             return;
         }
+        let area = self.nodes[i].style.inner(self.nodes[i].rect);
+        let mut c = self.nodes[i].first;
+        while let Some(ci) = c {
+            let ci = usize::from(ci);
+            c = self.nodes[ci].next;
+            let n = &self.nodes[ci];
+            if !n.style.pinned() || n.hidden() || n.kind.out_of_flow() {
+                continue;
+            }
+            let (st, size, (sx, sy)) = (n.style, n.size, n.shift);
+            let (ax, ay) = (i64::from(st.at.0), i64::from(st.at.1));
+            let along = |len: Length, own: u32, room: u32, at: i64| match len {
+                Length::Fixed(f) => f,
+                Length::Fill(_) => i64::from(room).saturating_sub(at.abs()).max(0) as u32,
+                Length::Content => own,
+            };
+            let held = st.clamp(Size::new(
+                along(st.width, size.w, area.w, ax),
+                along(st.height, size.h, area.h, ay),
+            ));
+            let (w, h) = (held.w, held.h);
+            let x = match st.pin {
+                Pin::TopLeft | Pin::BottomLeft | Pin::Flow => offset(area.x, ax),
+                Pin::TopRight | Pin::BottomRight => offset(area.right(), -(ax + i64::from(w))),
+            };
+            let y = match st.pin {
+                Pin::TopLeft | Pin::TopRight | Pin::Flow => offset(area.y, ay),
+                Pin::BottomLeft | Pin::BottomRight => offset(area.bottom(), -(ay + i64::from(h))),
+            };
+            self.set_rect(
+                ci,
+                Rect::new(x, y, w, h).translate(i32::from(sx), i32::from(sy)),
+            );
+        }
+    }
+
+    /// Puts the children of a stack, a scroll area, a dialog or a surface inside it, along its direction.
+    fn place_in_flow(&mut self, i: usize) {
         let (axis, scrolls) = match self.nodes[i].kind {
             Kind::Stack(axis) => (axis, false),
             Kind::Scroll { .. } => (Axis::Column, true),
@@ -688,7 +943,7 @@ impl<const N: usize> Tree<N> {
             _ => return,
         };
         let st = self.nodes[i].style;
-        let inner = self.nodes[i].rect.inset(st.pad());
+        let inner = st.inner(self.nodes[i].rect);
         // What a child's length means here: in a scroll container the height is the natural one, because
         // there is no fixed room to share out.
         let main_of_child = |style: &Style| match main_len(axis, style) {
@@ -713,7 +968,9 @@ impl<const N: usize> Tree<N> {
             match main_of_child(&child.style) {
                 Length::Fill(w) => {
                     weights = weights.saturating_add(weight(w));
-                    taken = taken.saturating_add(m);
+                    taken = taken
+                        .saturating_add(m)
+                        .saturating_add(child.style.basis_of());
                 }
                 _ => taken = taken.saturating_add(main_of(axis, child.size).saturating_add(m)),
             }
@@ -755,6 +1012,19 @@ impl<const N: usize> Tree<N> {
             Justify::Start
         };
         let left = plan.left;
+        // Along a row, children aligned by their baseline hang from the lowest first line among them.
+        let mut line_base = 0i64;
+        if axis == Axis::Row {
+            let mut c = self.nodes[i].first;
+            while let Some(ci) = c {
+                let child = &self.nodes[usize::from(ci)];
+                if !child.skipped() && child.style.align_in(st.align) == CrossAlign::Baseline {
+                    let m = i64::from(child.style.margin_px());
+                    line_base = line_base.max(m + i64::from(child.base()));
+                }
+                c = child.next;
+            }
+        }
         let mut index = 0u32;
         let mut pos: i64 = start;
         let mut c = self.nodes[i].first;
@@ -775,11 +1045,30 @@ impl<const N: usize> Tree<N> {
             }
             let m = child_style.margin_px();
             let m2 = m.saturating_mul(2);
-            let inner_main = match main_of_child(&child_style) {
-                Length::Fill(w) => match plan.frozen_grow(&child_style, axis, weight(w)) {
+            let fill = match main_of_child(&child_style) {
+                Length::Fill(w) => Some(weight(w)),
+                _ => None,
+            };
+            let base = match fill {
+                Some(_) => child_style.basis_of(),
+                None => main_of(axis, child_size),
+            };
+            let inner_main = if plan.shrinks {
+                match plan.frozen_shrink(&child_style, axis, base) {
                     Some(v) => v,
                     None => {
-                        let w = weight(w);
+                        let w = u64::from(child_style.shrink_of()) * u64::from(base);
+                        let wl = u64::from(weights_left);
+                        let cut = (u64::from(cut_left) * w).checked_div(wl).unwrap_or(0);
+                        cut_left = cut_left.saturating_sub(cut as u32);
+                        weights_left = weights_left.saturating_sub(w as u32);
+                        base.saturating_sub(cut as u32)
+                    }
+                }
+            } else if let Some(w) = fill {
+                match plan.frozen_grow(&child_style, axis, w) {
+                    Some(v) => v,
+                    None => {
                         let share = if weights_left == 0 {
                             0
                         } else {
@@ -787,27 +1076,18 @@ impl<const N: usize> Tree<N> {
                         };
                         room = room.saturating_sub(share);
                         weights_left = weights_left.saturating_sub(w);
-                        share
-                    }
-                },
-                _ if plan.shrinks => {
-                    let base = main_of(axis, child_size);
-                    match plan.frozen_shrink(&child_style, axis, base) {
-                        Some(v) => v,
-                        None => {
-                            let w = u64::from(child_style.shrink_of()) * u64::from(base);
-                            let wl = u64::from(weights_left);
-                            let cut = (u64::from(cut_left) * w).checked_div(wl).unwrap_or(0);
-                            cut_left = cut_left.saturating_sub(cut as u32);
-                            weights_left = weights_left.saturating_sub(w as u32);
-                            base.saturating_sub(cut as u32)
-                        }
+                        base.saturating_add(share)
                     }
                 }
-                _ => main_of(axis, child_size),
+            } else {
+                base
             };
             let main_px = inner_main;
-            let align = child_style.align_in(st.align);
+            let align = match child_style.align_in(st.align) {
+                // A column has no baseline to line up on.
+                CrossAlign::Baseline if axis == Axis::Column => CrossAlign::Start,
+                other => other,
+            };
             // A label's text is drawn from its left edge, so stretching it across a column changes nothing that is
             // seen: it keeps its text width, which is also all that needs redrawing when the text changes.
             let text_in_column =
@@ -827,12 +1107,14 @@ impl<const N: usize> Tree<N> {
             let held = child_style.clamp(size_of(axis, main_px, cross_px));
             let (main_px, cross_px) = (main_of(axis, held), cross_of(axis, held));
             let outer_main = main_px.saturating_add(m2);
-            let cross_off = i64::from(m)
-                + match align {
-                    CrossAlign::Start | CrossAlign::Stretch => 0,
-                    CrossAlign::Center => (i64::from(cross_total) - i64::from(cross_px + m2)) / 2,
-                    CrossAlign::End => i64::from(cross_total) - i64::from(cross_px + m2),
-                };
+            let cross_off = match align {
+                CrossAlign::Baseline => line_base - i64::from(self.nodes[ci].base()),
+                _ => i64::from(m),
+            } + match align {
+                CrossAlign::Start | CrossAlign::Stretch | CrossAlign::Baseline => 0,
+                CrossAlign::Center => (i64::from(cross_total) - i64::from(cross_px + m2)) / 2,
+                CrossAlign::End => i64::from(cross_total) - i64::from(cross_px + m2),
+            };
             let before = justify.before(left, count, index);
             index += 1;
             let at = pos + before + i64::from(m);
@@ -894,7 +1176,7 @@ impl Plan {
             return None;
         }
         let (lo, hi) = style.bounds(axis);
-        let v = (u64::from(w) * self.lambda) >> 8;
+        let v = u64::from(style.basis_of()) + ((u64::from(w) * self.lambda) >> 8);
         // The least wins over the most, as in CSS.
         let held = v.min(u64::from(hi)).max(u64::from(lo));
         (held != v).then_some(held as u32)
@@ -903,10 +1185,11 @@ impl Plan {
     /// The size of a child that gives way when its bounds, or not shrinking at all, freeze it.
     fn frozen_shrink(&self, style: &Style, axis: Axis, base: u32) -> Option<u32> {
         let s = u64::from(style.shrink_of());
+        let (lo, hi) = style.bounds(axis);
         if s == 0 {
-            return Some(base);
+            // It does not give way, but its bounds hold it all the same.
+            return Some(base.min(hi).max(lo));
         }
-        let (lo, _) = style.bounds(axis);
         let v = i64::from(base)
             - i64::try_from((u64::from(base) * s * self.lambda) >> 16).unwrap_or(i64::MAX);
         (v < i64::from(lo)).then_some(lo.min(base))
@@ -954,13 +1237,25 @@ impl<const N: usize> Tree<N> {
         let mut least = 0u32;
         each(&mut |s, _| {
             if fill_of(s).is_some() {
-                least = least.saturating_add(s.bounds(axis).0);
+                least = least.saturating_add(s.bounds(axis).0.saturating_sub(s.basis_of()));
             }
         });
+        let used_base = used;
         let used = used.saturating_add(least);
+        // Whether the children fit is judged by the sizes the bases are held to: a fill with a most under its basis takes less.
+        let mut held = i64::from(used);
+        each(&mut |s, _| {
+            if fill_of(s).is_some() {
+                let (lo, hi) = s.bounds(axis);
+                let base = s.basis_of();
+                held += i64::from(base.min(hi).max(lo)) - i64::from(base.max(lo));
+            }
+        });
         let mut any = false;
-        each(&mut |s, _| any |= s.shrink_of() > 0 && fill_of(s).is_none());
-        if fills > 0 && !(any && used > total) {
+        each(&mut |s, _| {
+            any |= s.shrink_of() > 0 && (fill_of(s).is_none() || s.basis_of() > 0);
+        });
+        if fills > 0 && !(any && held > i64::from(total)) {
             let used = used - least;
             let _ = used;
             let mut bounded = false;
@@ -975,21 +1270,26 @@ impl<const N: usize> Tree<N> {
             }
             // The most `lambda` (a fixed-point share of room per weight, 8 bits) at which the bounded fills fit in the room.
             let sum = |lambda: u64| {
-                let mut t = 0u64;
+                // What the fills take beyond their bases (less, when a most holds one under its base).
+                let mut t = 0i64;
                 each(&mut |s, _| {
                     if let Some(w) = fill_of(s) {
                         let (lo, hi) = s.bounds(axis);
-                        t += ((u64::from(w) * lambda) >> 8)
+                        let base = u64::from(s.basis_of());
+                        let v = (base + ((u64::from(w) * lambda) >> 8))
                             .min(u64::from(hi))
                             .max(u64::from(lo));
+                        t += v as i64 - base as i64;
                     }
                 });
                 t
             };
-            let (mut lo, mut hi) = (0u64, u64::from(room) << 8);
+            // The room can be below nothing when the bases are more than there is: a fill held under its base gives it back.
+            let room_signed = i64::from(total) - i64::from(used_base);
+            let (mut lo, mut hi) = (0u64, u64::from(total) << 8);
             while lo < hi {
                 let mid = (lo + hi).div_ceil(2);
-                if sum(mid) <= u64::from(room) {
+                if sum(mid) <= room_signed {
                     lo = mid;
                 } else {
                     hi = mid - 1;
@@ -997,16 +1297,16 @@ impl<const N: usize> Tree<N> {
             }
             plan.bounded = true;
             plan.lambda = lo;
-            let (mut frozen, mut weights) = (0u64, 0u32);
+            let (mut frozen, mut weights) = (0i64, 0u32);
             each(&mut |s, _| {
                 if let Some(w) = fill_of(s) {
                     match plan.frozen_grow(s, axis, w) {
-                        Some(v) => frozen += u64::from(v),
+                        Some(v) => frozen += i64::from(v) - i64::from(s.basis_of()),
                         None => weights = weights.saturating_add(w),
                     }
                 }
             });
-            plan.room = room.saturating_sub(u32::try_from(frozen).unwrap_or(u32::MAX));
+            plan.room = u32::try_from((room_signed - frozen).max(0)).unwrap_or(u32::MAX);
             plan.weights = weights;
             plan.left = if weights == 0 { plan.room } else { 0 };
             return plan;
@@ -1022,7 +1322,7 @@ impl<const N: usize> Tree<N> {
             let at = Plan { lambda, ..plan };
             each(&mut |s, child| {
                 let base = if fill_of(s).is_some() {
-                    0
+                    s.basis_of()
                 } else {
                     main_of(axis, child.size)
                 };
@@ -1050,7 +1350,7 @@ impl<const N: usize> Tree<N> {
         let (mut taken_back, mut weights) = (0u64, 0u64);
         each(&mut |s, child| {
             let base = if fill_of(s).is_some() {
-                0
+                s.basis_of()
             } else {
                 main_of(axis, child.size)
             };
@@ -1071,6 +1371,8 @@ impl<const N: usize> Tree<N> {
 mod tests {
     use super::*;
     use crate::theme::{ButtonVariant, Surface, TextRole};
+    #[cfg(feature = "box-model")]
+    use fusuma_layout::Track;
     use fusuma_render::Renderer;
     use fusuma_render_vello_cpu::VelloCpu;
 
@@ -1304,7 +1606,7 @@ mod tests {
                 CrossAlign::Start => 0,
                 CrossAlign::Center => 1,
                 CrossAlign::End => 2,
-                CrossAlign::Stretch => 0,
+                CrossAlign::Stretch | CrossAlign::Baseline => 0,
             };
             assert_eq!(r0.y, want0, "{align:?}");
             if align == CrossAlign::Stretch {
@@ -1491,6 +1793,203 @@ mod tests {
             .unwrap();
         t.update(&screen(), &THEME, Rect::new(0, 0, 100, 40));
         assert_eq!(rect(&t, a).w, 48);
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_fill_with_a_basis_starts_from_it_and_takes_its_share_of_the_rest() {
+        let mut t = Tree::<8>::new();
+        let root = t.row(None, Style::new().width(Length::Fixed(200))).unwrap();
+        let a = t
+            .spacer(Some(root), Style::new().width(Length::Fill(1)).basis(40))
+            .unwrap();
+        let b = t
+            .spacer(Some(root), Style::new().width(Length::Fill(1)))
+            .unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 200, 40));
+        // 200 less the 40 basis leaves 160 to share, 80 each: 120 and 80.
+        assert_eq!((rect(&t, a).w, rect(&t, b).w), (120, 80));
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn padding_can_differ_on_each_side() {
+        let mut t = Tree::<8>::new();
+        let root = t
+            .column(
+                None,
+                Style::new()
+                    .width(Length::Fixed(100))
+                    .height(Length::Fixed(60))
+                    .padding_sides(1, 2, 3, 4),
+            )
+            .unwrap();
+        let a = t
+            .spacer(
+                Some(root),
+                Style::new().width(Length::Fill(1)).height(Length::Fill(1)),
+            )
+            .unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 60));
+        assert_eq!(rect(&t, a), Rect::new(1, 2, 96, 54));
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_pinned_child_is_out_of_the_flow_and_sits_at_its_corner() {
+        let mut t = Tree::<8>::new();
+        let root = t
+            .column(
+                None,
+                Style::new()
+                    .width(Length::Fixed(100))
+                    .height(Length::Fixed(80))
+                    .padding(4),
+            )
+            .unwrap();
+        let a = t.spacer(Some(root), fixed(20, 10)).unwrap();
+        let badge = t
+            .spacer(
+                Some(root),
+                fixed(12, 12).pin(crate::tree::Pin::TopRight, 2, 3),
+            )
+            .unwrap();
+        let foot = t
+            .spacer(
+                Some(root),
+                fixed(10, 6).pin(crate::tree::Pin::BottomLeft, 0, 0),
+            )
+            .unwrap();
+        let wide = t
+            .spacer(
+                Some(root),
+                Style::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Fixed(5))
+                    .pin(crate::tree::Pin::TopLeft, 10, 20),
+            )
+            .unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 80));
+        // The flow does not know of them: the first child is at the padding, and the root is as it was given.
+        assert_eq!(rect(&t, a), Rect::new(4, 4, 20, 10));
+        assert_eq!(rect(&t, badge), Rect::new(100 - 4 - 2 - 12, 4 + 3, 12, 12));
+        assert_eq!(rect(&t, foot), Rect::new(4, 80 - 4 - 6, 10, 6));
+        // A fill takes what is left of the padding box after its offset.
+        assert_eq!(rect(&t, wide), Rect::new(14, 24, 82, 5));
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_pinned_child_takes_no_room_in_what_its_container_wants() {
+        let mut t = Tree::<8>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let _ = t.spacer(Some(root), fixed(20, 10)).unwrap();
+        let _ = t
+            .spacer(
+                Some(root),
+                fixed(50, 50).pin(crate::tree::Pin::TopLeft, 0, 0),
+            )
+            .unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 200, 200));
+        let r = t.rect(root).unwrap();
+        assert_eq!((r.w, r.h), (200, 200));
+        let want = t.nodes[usize::from(root.index)].size;
+        assert_eq!((want.w, want.h), (20, 10));
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_grid_with_tracks_and_spans() {
+        let mut t = Tree::<16>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let g = t
+            .grid_tracks(
+                Some(root),
+                &[
+                    Track::fixed(30),
+                    Track::AUTO,
+                    Track::fill(1),
+                    Track::fill(3),
+                ],
+                Style::new().width(Length::Fixed(200)).gap(4),
+            )
+            .unwrap();
+        let cell = |t: &mut Tree<16>, w: u32, span: u8| {
+            t.spacer(Some(g), fixed(w, 10).span(span)).unwrap()
+        };
+        let a = cell(&mut t, 5, 1); // col 0, fixed 30
+        let b = cell(&mut t, 20, 1); // col 1, auto: 20
+        let c = cell(&mut t, 7, 1); // col 2 fill
+        let d = cell(&mut t, 7, 1); // col 3 fill
+        let e = cell(&mut t, 7, 2); // row 2: cols 0-1
+        let f = cell(&mut t, 7, 3); // cols 2-3 only has 2: a span of 3 cannot start at col 2 so it starts a new row
+        t.update(&screen(), &THEME, Rect::new(0, 0, 300, 200));
+        // 200 less 3 gaps (12) less fixed 30 and auto 20 leaves 138 to share 1:3: 34 and 104.
+        assert_eq!(rect(&t, a).w, 30);
+        assert_eq!(rect(&t, b).w, 20);
+        assert_eq!(rect(&t, b).x, rect(&t, a).x + 34);
+        assert_eq!(rect(&t, c).w, 34);
+        assert_eq!(rect(&t, d).w, 104);
+        assert_eq!(rect(&t, d).x, rect(&t, c).x + 34 + 4);
+        // A span covers its columns and the gap between.
+        assert_eq!(rect(&t, e).w, 30 + 4 + 20);
+        assert_eq!(rect(&t, e).y, rect(&t, a).y + 14);
+        assert_eq!(rect(&t, e).x, rect(&t, a).x);
+        // One wider than what is left of the row goes to the next row, and one wider than the grid takes the grid.
+        assert_eq!(rect(&t, f).x, rect(&t, a).x);
+        assert_eq!(rect(&t, f).y, rect(&t, e).y + 14);
+        assert_eq!(rect(&t, f).w, 30 + 4 + 20 + 4 + 34);
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn margins_count_in_a_flow_and_a_grid() {
+        let mut t = Tree::<16>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let flow = t
+            .flow(Some(root), Style::new().width(Length::Fixed(100)).gap(2))
+            .unwrap();
+        let a = t.spacer(Some(flow), fixed(30, 10).margin(3)).unwrap();
+        let b = t.spacer(Some(flow), fixed(30, 10).margin(3)).unwrap();
+        let c = t.spacer(Some(flow), fixed(30, 10).margin(3)).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 200, 200));
+        // 36 wide each with its margin: two fit in 100 (36 + 2 + 36), the third wraps.
+        assert_eq!(rect(&t, a), Rect::new(3, 3, 30, 10));
+        assert_eq!(rect(&t, b), Rect::new(3 + 38, 3, 30, 10));
+        assert_eq!(rect(&t, c), Rect::new(3, 3 + 16 + 2, 30, 10));
+        let g = t
+            .grid(Some(root), 2, Style::new().width(Length::Fixed(100)))
+            .unwrap();
+        let x = t
+            .spacer(Some(g), Style::new().height(Length::Fixed(10)).margin(5))
+            .unwrap();
+        let y = t.spacer(Some(g), fixed(10, 10)).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 200, 200));
+        // Cells of 50: the margin is inside the cell.
+        assert_eq!(rect(&t, x).w, 40);
+        assert_eq!(rect(&t, x).x - rect(&t, g).x, 5);
+        assert_eq!(rect(&t, y).x - rect(&t, g).x, 50);
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn text_of_different_sizes_lines_up_on_its_baseline() {
+        let mut t = Tree::<8>::new();
+        let row = t
+            .row(None, Style::new().align(CrossAlign::Baseline))
+            .unwrap();
+        let small = t.label(Some(row), "small", TextRole::Body).unwrap();
+        let big = t.label(Some(row), "BIG", TextRole::Title).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 300, 100));
+        let (s, b) = (rect(&t, small), rect(&t, big));
+        let base = |id: crate::tree::NodeId| t.nodes[usize::from(id.index)].base();
+        let (sb, bb) = (
+            t.nodes[usize::from(small.index)].size,
+            t.nodes[usize::from(big.index)].size,
+        );
+        // Their baselines are on one line: the smaller is let down by the difference of their ascents.
+        assert_eq!(s.y + base(small) as i32, b.y + base(big) as i32);
+        assert!(bb.h >= sb.h);
     }
 
     #[cfg(feature = "box-model")]

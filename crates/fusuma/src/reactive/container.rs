@@ -1,6 +1,6 @@
 //! Views that hold other views: a column, a row, a card, and the two that change how one view behaves.
 
-use fusuma_ui::{BuildError, CrossAlign, Id, Length, NodeId, Style, Surface};
+use fusuma_ui::{BuildError, CrossAlign, Id, Length, NodeId, Style, Surface, Track};
 
 use super::{Children, Cx, View, ViewMarker};
 
@@ -11,6 +11,8 @@ enum Shape {
     Row,
     Wrap,
     Grid(u8),
+    /// Columns of the widths given (the first eight), and how many.
+    Tracks([Track; 8], u8),
     Card,
 }
 
@@ -64,6 +66,23 @@ pub const fn wrap<C>(children: C) -> Row<C> {
 pub const fn grid<C>(cols: u8, children: C) -> Row<C> {
     Container {
         shape: Shape::Grid(cols),
+        style: Style::DEFAULT,
+        children,
+    }
+}
+
+/// A grid whose columns have the widths given (at most eight): [`Track::fixed`], [`Track::AUTO`] (as wide as the widest cell) or
+/// [`Track::fill`] (a share of what is left). A child with `.span(n)` covers `n` columns; give the grid a width.
+#[must_use]
+pub const fn grid_tracks<C>(tracks: &[Track], children: C) -> Row<C> {
+    let mut t = [Track::AUTO; 8];
+    let mut n = 0;
+    while n < tracks.len() && n < 8 {
+        t[n] = tracks[n];
+        n += 1;
+    }
+    Container {
+        shape: Shape::Tracks(t, if n == 0 { 1 } else { n as u8 }),
         style: Style::DEFAULT,
         children,
     }
@@ -170,6 +189,38 @@ impl<C> Container<C> {
         self
     }
 
+    /// Padding on each side instead of the same on all: left, top, right and bottom.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn padding_sides(mut self, left: u8, top: u8, right: u8, bottom: u8) -> Self {
+        self.style = self.style.padding_sides(left, top, right, bottom);
+        self
+    }
+
+    /// The size this container starts from, along its parent's axis, before it takes its share of the room left (when it fills).
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn basis(mut self, basis: u16) -> Self {
+        self.style = self.style.basis(basis);
+        self
+    }
+
+    /// How many columns of a grid this container covers.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn span(mut self, span: u8) -> Self {
+        self.style = self.style.span(span);
+        self
+    }
+
+    /// Takes this container out of its parent's flow and pins it `x` across and `y` down from `corner` of the parent.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn pin(mut self, corner: fusuma_ui::Pin, x: i16, y: i16) -> Self {
+        self.style = self.style.pin(corner, x, y);
+        self
+    }
+
     /// How much this container gives up when its parent's children do not fit (0: nothing).
     #[cfg(feature = "box-model")]
     #[must_use]
@@ -230,6 +281,10 @@ impl<M: Clone, C: Children<M>> View<M> for Container<C> {
             Shape::Row => cx.tree.row(parent, self.style())?,
             Shape::Wrap => cx.tree.flow(parent, self.style())?,
             Shape::Grid(cols) => cx.tree.grid(parent, cols, self.style())?,
+            Shape::Tracks(t, n) => {
+                cx.tree
+                    .grid_tracks(parent, &t[..usize::from(n)], self.style())?
+            }
             Shape::Column | Shape::Card => cx.tree.column(parent, self.style())?,
         };
         self.children.build_all(cx, node)?;

@@ -61,7 +61,7 @@ pub use decor::Decor;
 pub use elevation::{Elevation, ElevationStyle, paint_elevation};
 pub use event::Pointer;
 pub use focus::Key;
-pub use fusuma_layout::{Axis, CrossAlign, Justify, Length, SelfAlign};
+pub use fusuma_layout::{Axis, CrossAlign, Justify, Length, Pin, SelfAlign, Track, TrackSize};
 pub use gesture::{LONG_PRESS_MS, SWIPE_PX, Swipe, SwipeDir};
 pub use ids::{Id, MAX_IDS};
 pub use layers::{Layer, LayerKind, LayerPlan, MAX_SURFACES};

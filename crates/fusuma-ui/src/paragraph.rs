@@ -193,7 +193,11 @@ impl<const N: usize> Tree<N> {
     }
 
     /// The height of one line of `role`'s text and the space added between lines.
-    fn line_metrics<M: fusuma_render::Measure>(r: &M, theme: &Theme, role: TextRole) -> (u32, u32) {
+    pub(crate) fn line_metrics<M: fusuma_render::Measure>(
+        r: &M,
+        theme: &Theme,
+        role: TextRole,
+    ) -> (u32, u32) {
         let h = r.measure_text("Ag", &theme.text_style(role)).h.max(1);
         (h, h / 5)
     }
@@ -234,7 +238,7 @@ impl<const N: usize> Tree<N> {
         let Kind::Paragraph { text, role, .. } = n.kind else {
             return Ok(());
         };
-        let inner = n.rect.inset(n.style.pad());
+        let inner = n.style.inner(n.rect);
         let style = theme.text_style(role);
         let (h, gap) = Self::line_metrics(r, theme, role);
         let text = text.as_str();

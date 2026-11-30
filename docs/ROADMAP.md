@@ -481,8 +481,10 @@ the same pixels as the hand-built page, a message log that replays to the same s
   demands the same places (2 px for the rounding of shares). Also in: `shrink` (children that do not fit give way in proportion to
   their size, down to their least), fills held by least/most (frozen and shared again, found by bisection with no allocation), the
   least wins over the most, and `aspect`. Differences kept on purpose: `Center`/`End` overflow starts at the edge (CSS spills past the
-  start), and a fixed length outside its own min/max is weighed by the clamped size. Not done, in this order: flex basis, margins on `wrap`/`grid`, absolute positioning in a container, grid with
-  tracks and spans, baselines. `fusuma-layout` exists (geometry moved from `fusuma-render`, plus `Axis`/`Length`/`CrossAlign`/`Justify`/`SelfAlign`); the
+  start), and a fixed length outside its own min/max is weighed by the clamped size. Also in: `basis` (checked against Taffy), `CrossAlign::Baseline`/`SelfAlign::Baseline` along a row (checked against Taffy; the
+  ascent is four fifths of a line, the renderer gives no real one), margins on `wrap` and `grid`, `Style::pin` (out of the flow, at a
+  corner of the padding box), `grid_tracks` (fixed, auto and fill columns, `span`; no row spans), and `padding_sides`. A node is 216
+  bytes with `box-model` (184 without). Not done: `fusuma-layout` exists (geometry moved from `fusuma-render`, plus `Axis`/`Length`/`CrossAlign`/`Justify`/`SelfAlign`); the
   arrangement still sits in `fusuma-ui` (it reads `Kind` and the theme for content size, so it needs a tree trait with an intrinsic-size
   callback before it moves). Not done: the move itself and an open widget set (a trait object per node costs the speed and the allocation-free guarantee; still waiting for an app
   that needs third-party widgets).

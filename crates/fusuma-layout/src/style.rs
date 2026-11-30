@@ -34,6 +34,8 @@ pub enum CrossAlign {
     End,
     /// Stretched to the full width (or height); a fixed size stays as it is.
     Stretch,
+    /// Lined up on the first line of text (along a row; a column treats it as `Start`).
+    Baseline,
 }
 
 /// How a container spreads its children along its own direction when there is room left over and no child takes it (no `Fill`).
@@ -68,6 +70,79 @@ pub enum SelfAlign {
     End,
     /// Stretched.
     Stretch,
+    /// Lined up with the others on the first line of text.
+    Baseline,
+}
+
+/// Where a child that is out of the flow is pinned in its container, and from which corner its offset is counted (CSS
+/// `position: absolute` with `top`/`left`/`right`/`bottom`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Pin {
+    /// Not pinned: the child is in the flow.
+    #[default]
+    Flow,
+    /// From the top left corner.
+    TopLeft,
+    /// From the top right corner.
+    TopRight,
+    /// From the bottom left corner.
+    BottomLeft,
+    /// From the bottom right corner.
+    BottomRight,
+}
+
+/// How wide one column of a grid is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Track(u16);
+
+/// What a [`Track`] holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackSize {
+    /// No track of its own: every column of the grid is as wide as the others.
+    Equal,
+    /// As wide as the widest cell in the column.
+    Auto,
+    /// This many pixels (up to 16 383).
+    Fixed(u16),
+    /// A share of the room left once the others have theirs, in proportion to this weight.
+    Fill(u16),
+}
+
+impl Track {
+    /// As wide as the widest cell in the column.
+    pub const AUTO: Self = Self(1);
+    /// Every column as wide as the others (what a grid with no tracks does).
+    pub const EQUAL: Self = Self(0);
+
+    /// `px` pixels wide (at most 16 383).
+    #[must_use]
+    pub const fn fixed(px: u16) -> Self {
+        Self(0x4000 | if px > 0x3FFF { 0x3FFF } else { px })
+    }
+
+    /// A share of the room left, in proportion to `weight` (1 to 32 767).
+    #[must_use]
+    pub const fn fill(weight: u16) -> Self {
+        let w = if weight == 0 {
+            1
+        } else if weight > 0x7FFF {
+            0x7FFF
+        } else {
+            weight
+        };
+        Self(0x8000 | w)
+    }
+
+    /// What this track is.
+    #[must_use]
+    pub const fn size(self) -> TrackSize {
+        match self.0 {
+            0 => TrackSize::Equal,
+            1 => TrackSize::Auto,
+            v if v & 0x8000 != 0 => TrackSize::Fill(v & 0x7FFF),
+            v => TrackSize::Fixed(v & 0x3FFF),
+        }
+    }
 }
 
 impl Justify {

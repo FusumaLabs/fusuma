@@ -36,6 +36,7 @@ struct Child {
     max: (u16, u16),
     align_self: SelfAlign,
     shrink: u8,
+    basis: u16,
 }
 
 #[derive(Debug)]
@@ -59,6 +60,8 @@ fn case(r: &mut Rng) -> Case {
     let kids = (0..1 + r.next(6))
         .map(|_| {
             let fill = r.next(3) == 0;
+            let has_basis = fill && r.next(3) == 0;
+            let basis = if has_basis { 5 + r.next(80) as u16 } else { 0 };
             let main = if fill {
                 Length::Fill(1 + r.next(3) as u16)
             } else {
@@ -108,11 +111,12 @@ fn case(r: &mut Rng) -> Case {
                 margin: if r.next(2) == 0 { r.next(7) as u8 } else { 0 },
                 min,
                 max,
-                shrink: if !fill && r.next(2) == 0 {
+                shrink: if (!fill || has_basis) && r.next(2) == 0 {
                     1 + r.next(3) as u8
                 } else {
                     0
                 },
+                basis,
                 align_self: [
                     SelfAlign::Auto,
                     SelfAlign::Auto,
@@ -120,7 +124,8 @@ fn case(r: &mut Rng) -> Case {
                     SelfAlign::Center,
                     SelfAlign::End,
                     SelfAlign::Stretch,
-                ][r.next(6) as usize],
+                    SelfAlign::Baseline,
+                ][r.next(7) as usize],
             }
         })
         .collect();
@@ -135,7 +140,8 @@ fn case(r: &mut Rng) -> Case {
             CrossAlign::Center,
             CrossAlign::End,
             CrossAlign::Stretch,
-        ][r.next(4) as usize],
+            CrossAlign::Baseline,
+        ][r.next(5) as usize],
         justify: [
             Justify::Start,
             Justify::Center,
@@ -175,7 +181,7 @@ fn ours(c: &Case) -> Vec<Rect> {
                 Axis::Row => (k.main, k.cross.map_or(Length::Content, Length::Fixed)),
                 Axis::Column => (k.cross.map_or(Length::Content, Length::Fixed), k.main),
             };
-            s = s.width(w).height(h).shrink(k.shrink);
+            s = s.width(w).height(h).shrink(k.shrink).basis(k.basis);
             tree.spacer(Some(root), s).unwrap()
         })
         .collect();
@@ -225,7 +231,7 @@ fn theirs(c: &Case) -> Vec<Rect> {
             };
             let m = t::LengthPercentageAuto::from_length(f32::from(k.margin));
             let (grow, basis) = match k.main {
-                Length::Fill(w) => (f32::from(w), t::Dimension::from_length(0.0)),
+                Length::Fill(w) => (f32::from(w), t::Dimension::from_length(f32::from(k.basis))),
                 _ => (0.0, t::Dimension::AUTO),
             };
             tree.new_leaf(t::Style {
@@ -253,6 +259,7 @@ fn theirs(c: &Case) -> Vec<Rect> {
                     SelfAlign::Center => Some(t::AlignSelf::CENTER),
                     SelfAlign::End => Some(t::AlignSelf::FLEX_END),
                     SelfAlign::Stretch => Some(t::AlignSelf::STRETCH),
+                    SelfAlign::Baseline => Some(t::AlignSelf::BASELINE),
                 },
                 ..Default::default()
             })
@@ -288,6 +295,7 @@ fn theirs(c: &Case) -> Vec<Rect> {
                     CrossAlign::Center => t::AlignItems::CENTER,
                     CrossAlign::End => t::AlignItems::FLEX_END,
                     CrossAlign::Stretch => t::AlignItems::STRETCH,
+                    CrossAlign::Baseline => t::AlignItems::BASELINE,
                 },
                 justify_content: match c.justify {
                     Justify::Start => t::JustifyContent::FLEX_START,
@@ -338,6 +346,16 @@ fn rows_and_columns_agree_with_taffys_flexbox() {
         let fill_min = c.kids.iter().any(|k| {
             matches!(k.main, Length::Fill(_)) && (if row { k.min.0 } else { k.min.1 }) > 0
         });
+        // Another: a fill with a basis and bounds that also shrinks. CSS weighs it by its basis but freezes it by its clamped size.
+        let held_basis = c.kids.iter().any(|k| {
+            matches!(k.main, Length::Fill(_))
+                && k.basis > 0
+                && k.shrink > 0
+                && (k.min != (0, 0) || k.max != (0, 0))
+        });
+        if held_basis {
+            continue;
+        }
         if used >= inner && fill_min && c.kids.iter().any(|k| k.shrink > 0) {
             continue;
         }
