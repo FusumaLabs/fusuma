@@ -156,9 +156,10 @@ fn ours(c: &Case) -> Vec<Rect> {
                     Some(Col::Fill(_)) => Track::fill(1),
                     _ => Track::AUTO,
                 })
-                .height(match c.rows {
-                    Some(Col::Fill(_)) => Length::Fixed(c.h),
-                    _ => Length::Content,
+                .height(if has_height(&c) {
+                    Length::Fixed(c.h)
+                } else {
+                    Length::Content
                 }),
         )
         .unwrap();
@@ -237,9 +238,10 @@ fn taffy(c: &Case) -> Vec<Rect> {
                 display: t::Display::Grid,
                 size: t::Size {
                     width: t::Dimension::from_length(c.w as f32),
-                    height: match c.rows {
-                        Some(Col::Fill(_)) => t::Dimension::from_length(c.h as f32),
-                        _ => t::Dimension::AUTO,
+                    height: if has_height(&c) {
+                        t::Dimension::from_length(c.h as f32)
+                    } else {
+                        t::Dimension::AUTO
                     },
                 },
                 grid_auto_rows: match c.rows {
@@ -275,6 +277,16 @@ fn taffy(c: &Case) -> Vec<Rect> {
             )
         })
         .collect()
+}
+
+/// Whether the grid has a height of its own: equal rows need one, and about half of the grids with auto rows have one (they grow by
+/// an equal share each to fill it).
+fn has_height(c: &Case) -> bool {
+    match c.rows {
+        Some(Col::Fill(_)) => true,
+        None => c.h % 2 == 0,
+        _ => false,
+    }
 }
 
 #[test]

@@ -54,6 +54,8 @@ struct Cols {
     row_h: Option<u32>,
     /// Or the room that `rows` equal rows share (the heights add up to it exactly).
     share: Option<(u32, u32)>,
+    /// Or the room a grid with a height of its own has left over, which `rows` auto rows share (CSS `align-content: stretch`).
+    extra: Option<(u32, u32)>,
 }
 
 impl Cols {
@@ -64,6 +66,7 @@ impl Cols {
         tracks: false,
         row_h: None,
         share: None,
+        extra: None,
     };
 
     fn width(&self, col: u32) -> u32 {
@@ -782,12 +785,12 @@ impl<const N: usize> Tree<N> {
     /// With no width of its own yet (`natural`) a column is as wide as its widest cell.
     fn grid_cols(&self, i: usize, avail: u32, natural: bool, avail_h: Option<u32>) -> Cols {
         let cols = self.grid_widths(i, avail, natural);
-        self.grid_rows(i, cols, avail_h)
+        self.grid_rows(i, cols, (avail, avail_h))
     }
 
     /// Adds how tall the rows are, where the grid says: all of one length, or equal shares of the height the grid has.
     #[cfg(feature = "box-model")]
-    fn grid_rows(&self, i: usize, mut cols: Cols, avail_h: Option<u32>) -> Cols {
+    fn grid_rows(&self, i: usize, mut cols: Cols, (avail, avail_h): (u32, Option<u32>)) -> Cols {
         let st = &self.nodes[i].style;
         if cols.n == 0 {
             return cols;
@@ -803,13 +806,22 @@ impl<const N: usize> Tree<N> {
                 let gaps = st.row_gap_px().saturating_mul(rows.saturating_sub(1));
                 cols.share = Some((h.saturating_sub(gaps), rows));
             }
+            // Auto rows in a grid taller than they are: they grow by an equal share each, as CSS does.
+            (TrackSize::Auto, Some(h)) if st.height != Length::Content => {
+                let used = self.flow_size(i, avail, false).h;
+                let mut rows = 0u32;
+                self.grid_each(i, cols.n, |n, _, _, row| {
+                    rows = rows.max(row + n.style.rspan_of())
+                });
+                cols.extra = Some((h.saturating_sub(used), rows));
+            }
             _ => {}
         }
         cols
     }
 
     #[cfg(not(feature = "box-model"))]
-    fn grid_rows(&self, _: usize, cols: Cols, _: Option<u32>) -> Cols {
+    fn grid_rows(&self, _: usize, cols: Cols, _: (u32, Option<u32>)) -> Cols {
         cols
     }
 
@@ -940,6 +952,7 @@ impl<const N: usize> Tree<N> {
             n: cols,
             row_h: None,
             share: None,
+            extra: None,
         }
     }
 
@@ -1018,7 +1031,11 @@ impl<const N: usize> Tree<N> {
                             |k: u32| (u64::from(room) * u64::from(k) / u64::from(n.max(1))) as u32;
                         at(cur.row + 1) - at(cur.row)
                     }
-                    _ => height,
+                    _ => height.saturating_add(grid.extra.map_or(0, |(room, n)| {
+                        let at =
+                            |k: u32| (u64::from(room) * u64::from(k) / u64::from(n.max(1))) as u32;
+                        at(cur.row + 1) - at(cur.row)
+                    })),
                 };
                 cur.row += 1;
                 cur.spans.end_row(cur.y.saturating_add(cur.line_h));
@@ -2253,6 +2270,44 @@ mod tests {
         );
         assert_ne!(c.index, b.index);
         assert_eq!(t.len(), 3);
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn auto_rows_grow_to_fill_a_grid_with_a_height_of_its_own() {
+        let mut t = Tree::<16>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let g = t
+            .grid(
+                Some(root),
+                1,
+                Style::new()
+                    .width(Length::Fixed(50))
+                    .height(Length::Fixed(100))
+                    .row_gap(2),
+            )
+            .unwrap();
+        let a = t.spacer(Some(g), fixed(10, 10)).unwrap();
+        let b = t.spacer(Some(g), fixed(10, 10)).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 200));
+        // 100 - (10 + 10 + 2) = 78 left over: 39 for each row.
+        assert_eq!(rect(&t, b).y - rect(&t, a).y, 10 + 39 + 2);
+        // Taller than the grid: nothing to share.
+        let mut t = Tree::<16>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let g = t
+            .grid(
+                Some(root),
+                1,
+                Style::new()
+                    .width(Length::Fixed(50))
+                    .height(Length::Fixed(15)),
+            )
+            .unwrap();
+        let a = t.spacer(Some(g), fixed(10, 10)).unwrap();
+        let b = t.spacer(Some(g), fixed(10, 10)).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 200));
+        assert_eq!(rect(&t, b).y - rect(&t, a).y, 10);
     }
 
     #[cfg(feature = "box-model")]
