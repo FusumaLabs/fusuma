@@ -56,6 +56,8 @@ struct Cols {
     share: Option<(u32, u32)>,
     /// Or the room a grid with a height of its own has left over, which `rows` auto rows share (CSS `align-content: stretch`).
     extra: Option<(u32, u32)>,
+    /// The height of a first row of its own.
+    head: Option<u32>,
 }
 
 impl Cols {
@@ -67,6 +69,7 @@ impl Cols {
         row_h: None,
         share: None,
         extra: None,
+        head: None,
     };
 
     fn width(&self, col: u32) -> u32 {
@@ -795,6 +798,10 @@ impl<const N: usize> Tree<N> {
         if cols.n == 0 {
             return cols;
         }
+        if let TrackSize::Fixed(px) = st.first_row.size() {
+            cols.head = Some(u32::from(px));
+        }
+        let (head, head_rows) = (cols.head.unwrap_or(0), u32::from(cols.head.is_some()));
         match (st.rows.size(), avail_h) {
             (TrackSize::Fixed(px), _) => cols.row_h = Some(u32::from(px)),
             // Equal rows share a height the grid has of its own (not one it takes from its rows).
@@ -804,7 +811,8 @@ impl<const N: usize> Tree<N> {
                     rows = rows.max(row + n.style.rspan_of())
                 });
                 let gaps = st.row_gap_px().saturating_mul(rows.saturating_sub(1));
-                cols.share = Some((h.saturating_sub(gaps), rows));
+                let room = h.saturating_sub(gaps).saturating_sub(head);
+                cols.share = Some((room, rows.saturating_sub(head_rows)));
             }
             // Auto rows in a grid taller than they are: they grow by an equal share each, as CSS does.
             (TrackSize::Auto, Some(h)) if st.height != Length::Content => {
@@ -813,7 +821,7 @@ impl<const N: usize> Tree<N> {
                 self.grid_each(i, cols.n, |n, _, _, row| {
                     rows = rows.max(row + n.style.rspan_of())
                 });
-                cols.extra = Some((h.saturating_sub(used), rows));
+                cols.extra = Some((h.saturating_sub(used), rows.saturating_sub(head_rows)));
             }
             _ => {}
         }
@@ -953,6 +961,7 @@ impl<const N: usize> Tree<N> {
             row_h: None,
             share: None,
             extra: None,
+            head: None,
         }
     }
 
@@ -1023,19 +1032,18 @@ impl<const N: usize> Tree<N> {
                 // The row reaches down to the bottom of any child that ends in it.
                 height = height.max(cur.spans.floor.saturating_sub(cur.y));
                 cur.left = count;
-                cur.line_h = match (grid.row_h, grid.share) {
-                    (Some(h), _) => h,
+                // A first row of its own is what it says; the rows after it count from there.
+                let k = cur.row.saturating_sub(u32::from(grid.head.is_some()));
+                let slice = |room: u32, n: u32| {
+                    let at = |k: u32| (u64::from(room) * u64::from(k) / u64::from(n.max(1))) as u32;
+                    at(k + 1) - at(k)
+                };
+                cur.line_h = match (grid.head, grid.row_h, grid.share) {
+                    (Some(h), ..) if cur.row == 0 => h,
+                    (_, Some(h), _) => h,
                     // Equal rows: the cumulative share, so they add up to the room exactly.
-                    (None, Some((room, n))) => {
-                        let at =
-                            |k: u32| (u64::from(room) * u64::from(k) / u64::from(n.max(1))) as u32;
-                        at(cur.row + 1) - at(cur.row)
-                    }
-                    _ => height.saturating_add(grid.extra.map_or(0, |(room, n)| {
-                        let at =
-                            |k: u32| (u64::from(room) * u64::from(k) / u64::from(n.max(1))) as u32;
-                        at(cur.row + 1) - at(cur.row)
-                    })),
+                    (_, None, Some((room, n))) => slice(room, n),
+                    _ => height.saturating_add(grid.extra.map_or(0, |(room, n)| slice(room, n))),
                 };
                 cur.row += 1;
                 cur.spans.end_row(cur.y.saturating_add(cur.line_h));
@@ -2308,6 +2316,32 @@ mod tests {
         let b = t.spacer(Some(g), fixed(10, 10)).unwrap();
         t.update(&screen(), &THEME, Rect::new(0, 0, 100, 200));
         assert_eq!(rect(&t, b).y - rect(&t, a).y, 10);
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_first_row_of_its_own_is_a_header_and_the_rest_share_what_is_left() {
+        let mut t = Tree::<16>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let g = t
+            .grid(
+                Some(root),
+                1,
+                Style::new()
+                    .width(Length::Fixed(50))
+                    .height(Length::Fixed(100))
+                    .first_row(Track::fixed(20))
+                    .rows(Track::fill(1))
+                    .row_gap(0),
+            )
+            .unwrap();
+        let ids: Vec<_> = (0..3)
+            .map(|_| t.spacer(Some(g), fixed(10, 5)).unwrap())
+            .collect();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 200));
+        // 20 for the header, 80 shared by two rows.
+        let y: Vec<_> = ids.iter().map(|&k| rect(&t, k).y).collect();
+        assert_eq!(y, [0, 20, 60]);
     }
 
     #[cfg(feature = "box-model")]

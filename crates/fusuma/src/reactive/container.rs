@@ -214,6 +214,14 @@ impl<C> Container<C> {
         self
     }
 
+    /// A first row of its own in a grid (a header): `Track::fixed(px)`. The rows after it follow `rows`.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn first_row(mut self, first_row: Track) -> Self {
+        self.style = self.style.first_row(first_row);
+        self
+    }
+
     /// A gap between the lines of a wrap or the rows of a grid that differs from the one between the children in a line.
     #[cfg(feature = "box-model")]
     #[must_use]

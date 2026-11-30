@@ -183,6 +183,9 @@ pub struct Style {
     /// How tall the rows of a grid are: `Track::AUTO` (as tall as the tallest child), `Track::fixed(px)`, or `Track::fill(_)` (all
     /// the same, sharing the grid's height when it has one of its own).
     pub rows: Track,
+    #[cfg(feature = "box-model")]
+    /// A first row of its own (a header): `Track::fixed(px)`, or `Track::EQUAL` (the default) for no special first row.
+    pub first_row: Track,
 }
 
 impl Style {
@@ -228,6 +231,8 @@ impl Style {
         auto: 0,
         #[cfg(feature = "box-model")]
         rows: Track::AUTO,
+        #[cfg(feature = "box-model")]
+        first_row: Track::EQUAL,
     };
 
     /// The default style.
@@ -301,6 +306,13 @@ impl Style {
     #[must_use]
     pub const fn rows(self, rows: Track) -> Self {
         Self { rows, ..self }
+    }
+
+    /// With a first row of its own, `px` tall (a header); the rows after it follow `rows`.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn first_row(self, first_row: Track) -> Self {
+        Self { first_row, ..self }
     }
 
     /// With a gap between the lines of a wrap or the rows of a grid that differs from the one between the children in a line.

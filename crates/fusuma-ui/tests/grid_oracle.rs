@@ -62,6 +62,8 @@ struct Case {
     cols: Vec<Col>,
     /// The height of every row: none (content), a length, or an equal share of a height the grid has.
     rows: Option<Col>,
+    /// A first row of its own, this tall (taller than any child, which CSS would let spill).
+    head: Option<u16>,
     h: u32,
     kids: Vec<Kid>,
 }
@@ -97,8 +99,10 @@ fn case(r: &mut Rng) -> Case {
         1 => Some(Col::Fill(1)),
         _ => None,
     };
+    let head = (r.next(4) == 0).then(|| 75 + r.next(40) as u16);
     let mut c = Case {
         rows,
+        head,
         h: 200 + r.next(400),
         w: 300 + r.next(400),
         gap: r.next(9),
@@ -156,6 +160,7 @@ fn ours(c: &Case) -> Vec<Rect> {
                     Some(Col::Fill(_)) => Track::fill(1),
                     _ => Track::AUTO,
                 })
+                .first_row(c.head.map_or(Track::EQUAL, Track::fixed))
                 .height(if has_height(c) {
                     Length::Fixed(c.h)
                 } else {
@@ -249,6 +254,11 @@ fn taffy(c: &Case) -> Vec<Rect> {
                     Some(Col::Fill(_)) => vec![t::minmax(t::length(0.0), t::fr(1.0))],
                     _ => vec![],
                 },
+                grid_template_rows: c
+                    .head
+                    .map(|h| t::length(f32::from(h)))
+                    .into_iter()
+                    .collect(),
                 grid_template_columns: cols,
                 gap: t::Size {
                     width: len(c.gap as f32),
@@ -323,7 +333,9 @@ fn grids_agree_with_taffys_css_grid() {
                 rows += u32::from(col == 0);
                 col = (col + span) % n;
             }
-            let share = c.h.saturating_sub(c.row_gap * (rows - 1)) / rows;
+            let head = c.head.map_or(0, u32::from);
+            let rest = rows - u32::from(c.head.is_some());
+            let share = c.h.saturating_sub(c.row_gap * (rows - 1) + head) / rest.max(1);
             if c.kids.iter().any(|k| k.h + 2 * k.margin > share) {
                 continue;
             }
