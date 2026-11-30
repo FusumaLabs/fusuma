@@ -485,6 +485,7 @@ the same pixels as the hand-built page, a message log that replays to the same s
   ascent is four fifths of a line, the renderer gives no real one), margins on `wrap` and `grid`, `Style::pin` (out of the flow, at a
   corner of the padding box), `grid_tracks` (fixed, auto and fill columns, `span`; no row spans), and `padding_sides`. A node is 216
   bytes with `box-model` (184 without). Not done: `fusuma-layout` exists (geometry moved from `fusuma-render`, plus `Axis`/`Length`/`CrossAlign`/`Justify`/`SelfAlign`); the
+  flex solver (`Plan`, `Item`: grow, shrink, bounds, basis, found by bisection) now lives in `fusuma-layout`, over items, with no idea of a widget; the rest of the
   arrangement still sits in `fusuma-ui` (it reads `Kind` and the theme for content size, so it needs a tree trait with an intrinsic-size
   callback before it moves). Not done: the move itself and an open widget set (a trait object per node costs the speed and the allocation-free guarantee; still waiting for an app
   that needs third-party widgets).

@@ -6,8 +6,10 @@
 //! [Taffy](https://github.com/DioxusLabs/taffy) in the tests of `fusuma-ui`.
 #![no_std]
 
+pub mod flex;
 pub mod geometry;
 mod style;
 
+pub use flex::{Each, Item, Plan};
 pub use geometry::{Point, Rect, Size};
 pub use style::{Axis, CrossAlign, Justify, Length, Pin, SelfAlign, Track, TrackSize};

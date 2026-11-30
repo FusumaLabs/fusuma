@@ -4,7 +4,7 @@ use fusuma_render::{Rect, Size};
 
 use crate::theme::Theme;
 use crate::tree::{Axis, CrossAlign, Flags, Justify, Kind, Length, Node, Style, Tree};
-use fusuma_layout::{Track, TrackSize};
+use fusuma_layout::{Item, Plan, Track, TrackSize};
 
 fn main_of(axis: Axis, s: Size) -> u32 {
     match axis {
@@ -1049,12 +1049,14 @@ impl<const N: usize> Tree<N> {
                 Length::Fill(w) => Some(weight(w)),
                 _ => None,
             };
-            let base = match fill {
-                Some(_) => child_style.basis_of(),
-                None => main_of(axis, child_size),
-            };
+            let mut item = Self::flex_item(axis, &child_style, &self.nodes[ci]);
+            // In a scroll container a fill is its natural size.
+            if fill.is_none() {
+                item.fill = None;
+            }
+            let base = item.base();
             let inner_main = if plan.shrinks {
-                match plan.frozen_shrink(&child_style, axis, base) {
+                match plan.frozen_shrink(&item) {
                     Some(v) => v,
                     None => {
                         let w = u64::from(child_style.shrink_of()) * u64::from(base);
@@ -1066,7 +1068,7 @@ impl<const N: usize> Tree<N> {
                     }
                 }
             } else if let Some(w) = fill {
-                match plan.frozen_grow(&child_style, axis, w) {
+                match plan.frozen_grow(&item) {
                     Some(v) => v,
                     None => {
                         let share = if weights_left == 0 {
@@ -1147,56 +1149,23 @@ impl<const N: usize> Tree<N> {
     }
 }
 
-/// How the room along a container's direction is settled: shared among `Fill` children (held between their least and most) or,
-/// when nothing fills and the children do not fit, taken back from those that shrink.
-///
-/// CSS freezes a child that the share would push out of its bounds and shares again among the rest. This finds the same
-/// outcome without remembering which children are frozen: `lambda` is the one level (room per weight, or the fraction taken
-/// back) at which the bounded sizes add up to the room, found by bisection, and a child is frozen when its own size at that
-/// level is out of bounds. No allocation, and nothing at all when no child has bounds or shrinks.
-#[derive(Clone, Copy, Default)]
-struct Plan {
-    /// Whether the level applies (some child has bounds, or the children shrink).
-    bounded: bool,
-    shrinks: bool,
-    lambda: u64,
-    /// For the children that are not frozen: the room to share (grow) and the sum of weights.
-    room: u32,
-    weights: u32,
-    /// What is to be taken back from the children that are not frozen (shrink).
-    cut: u32,
-    /// Room left over after the children have what they take, for `justify`.
-    left: u32,
-}
-
-impl Plan {
-    /// The size of a `Fill` child when its bounds freeze it.
-    fn frozen_grow(&self, style: &Style, axis: Axis, w: u32) -> Option<u32> {
-        if !self.bounded || self.shrinks {
-            return None;
-        }
-        let (lo, hi) = style.bounds(axis);
-        let v = u64::from(style.basis_of()) + ((u64::from(w) * self.lambda) >> 8);
-        // The least wins over the most, as in CSS.
-        let held = v.min(u64::from(hi)).max(u64::from(lo));
-        (held != v).then_some(held as u32)
-    }
-
-    /// The size of a child that gives way when its bounds, or not shrinking at all, freeze it.
-    fn frozen_shrink(&self, style: &Style, axis: Axis, base: u32) -> Option<u32> {
-        let s = u64::from(style.shrink_of());
-        let (lo, hi) = style.bounds(axis);
-        if s == 0 {
-            // It does not give way, but its bounds hold it all the same.
-            return Some(base.min(hi).max(lo));
-        }
-        let v = i64::from(base)
-            - i64::try_from((u64::from(base) * s * self.lambda) >> 16).unwrap_or(i64::MAX);
-        (v < i64::from(lo)).then_some(lo.min(base))
-    }
-}
-
 impl<const N: usize> Tree<N> {
+    /// What the child `child` asks for along `axis`, for the solver in `fusuma-layout`.
+    fn flex_item(axis: Axis, style: &Style, child: &Node) -> Item {
+        let (lo, hi) = style.bounds(axis);
+        Item {
+            fill: match main_len(axis, style) {
+                Length::Fill(w) => Some(weight(w)),
+                _ => None,
+            },
+            natural: main_of(axis, child.size),
+            lo,
+            hi,
+            basis: style.basis_of(),
+            shrink: style.shrink_of(),
+        }
+    }
+
     /// Settles the room along `i`'s direction (see [`Plan`]). `used` is the gaps and what every child that is not a fill takes.
     fn flex_plan(
         &self,
@@ -1208,162 +1177,17 @@ impl<const N: usize> Tree<N> {
         fills: u32,
     ) -> Plan {
         let first = self.nodes[i].first;
-        let each = |f: &mut dyn FnMut(&Style, &Node)| {
+        let each = |f: &mut dyn FnMut(&Item)| {
             let mut c = first;
             while let Some(ci) = c {
                 let child = &self.nodes[usize::from(ci)];
                 if !child.skipped() {
-                    f(&child.style, child);
+                    f(&Self::flex_item(axis, &child.style, child));
                 }
                 c = child.next;
             }
         };
-        let room = total.saturating_sub(used);
-        let mut plan = Plan {
-            room,
-            weights: fills,
-            left: if fills == 0 && !scrolls { room } else { 0 },
-            ..Plan::default()
-        };
-        if scrolls {
-            return plan;
-        }
-        let fill_of = |s: &Style| match main_len(axis, s) {
-            Length::Fill(w) => Some(weight(w)),
-            _ => None,
-        };
-        // What the children take when a fill counts for its least (its base is 0): if that is more than there is, the ones that
-        // shrink give way, fills or not.
-        let mut least = 0u32;
-        each(&mut |s, _| {
-            if fill_of(s).is_some() {
-                least = least.saturating_add(s.bounds(axis).0.saturating_sub(s.basis_of()));
-            }
-        });
-        let used_base = used;
-        let used = used.saturating_add(least);
-        // Whether the children fit is judged by the sizes the bases are held to: a fill with a most under its basis takes less.
-        let mut held = i64::from(used);
-        each(&mut |s, _| {
-            if fill_of(s).is_some() {
-                let (lo, hi) = s.bounds(axis);
-                let base = s.basis_of();
-                held += i64::from(base.min(hi).max(lo)) - i64::from(base.max(lo));
-            }
-        });
-        let mut any = false;
-        each(&mut |s, _| {
-            any |= s.shrink_of() > 0 && (fill_of(s).is_none() || s.basis_of() > 0);
-        });
-        if fills > 0 && !(any && held > i64::from(total)) {
-            let used = used - least;
-            let _ = used;
-            let mut bounded = false;
-            each(&mut |s, _| {
-                if fill_of(s).is_some() {
-                    let (lo, hi) = s.bounds(axis);
-                    bounded |= lo > 0 || hi < u32::MAX;
-                }
-            });
-            if !bounded {
-                return plan;
-            }
-            // The most `lambda` (a fixed-point share of room per weight, 8 bits) at which the bounded fills fit in the room.
-            let sum = |lambda: u64| {
-                // What the fills take beyond their bases (less, when a most holds one under its base).
-                let mut t = 0i64;
-                each(&mut |s, _| {
-                    if let Some(w) = fill_of(s) {
-                        let (lo, hi) = s.bounds(axis);
-                        let base = u64::from(s.basis_of());
-                        let v = (base + ((u64::from(w) * lambda) >> 8))
-                            .min(u64::from(hi))
-                            .max(u64::from(lo));
-                        t += v as i64 - base as i64;
-                    }
-                });
-                t
-            };
-            // The room can be below nothing when the bases are more than there is: a fill held under its base gives it back.
-            let room_signed = i64::from(total) - i64::from(used_base);
-            let (mut lo, mut hi) = (0u64, u64::from(total) << 8);
-            while lo < hi {
-                let mid = (lo + hi).div_ceil(2);
-                if sum(mid) <= room_signed {
-                    lo = mid;
-                } else {
-                    hi = mid - 1;
-                }
-            }
-            plan.bounded = true;
-            plan.lambda = lo;
-            let (mut frozen, mut weights) = (0i64, 0u32);
-            each(&mut |s, _| {
-                if let Some(w) = fill_of(s) {
-                    match plan.frozen_grow(s, axis, w) {
-                        Some(v) => frozen += i64::from(v) - i64::from(s.basis_of()),
-                        None => weights = weights.saturating_add(w),
-                    }
-                }
-            });
-            plan.room = u32::try_from((room_signed - frozen).max(0)).unwrap_or(u32::MAX);
-            plan.weights = weights;
-            plan.left = if weights == 0 { plan.room } else { 0 };
-            return plan;
-        }
-        // Nothing fills. When the children do not fit, those that shrink give way, in proportion to their size.
-        if used <= total || !any {
-            return plan;
-        }
-        let over = u64::from(used - total);
-        // The least `lambda` (a fraction of the size, 16 bits) at which what is left of the children fits.
-        let kept = |lambda: u64| {
-            let mut t = 0u64;
-            let at = Plan { lambda, ..plan };
-            each(&mut |s, child| {
-                let base = if fill_of(s).is_some() {
-                    s.basis_of()
-                } else {
-                    main_of(axis, child.size)
-                };
-                let v = at.frozen_shrink(s, axis, base).unwrap_or_else(|| {
-                    base.saturating_sub(
-                        ((u64::from(base) * u64::from(s.shrink_of()) * lambda) >> 16) as u32,
-                    )
-                });
-                t += u64::from(base) - u64::from(v.min(base));
-            });
-            t
-        };
-        let (mut lo, mut hi) = (0u64, 1u64 << 24);
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            if kept(mid) >= over {
-                hi = mid;
-            } else {
-                lo = mid + 1;
-            }
-        }
-        plan.shrinks = true;
-        plan.bounded = true;
-        plan.lambda = lo;
-        let (mut taken_back, mut weights) = (0u64, 0u64);
-        each(&mut |s, child| {
-            let base = if fill_of(s).is_some() {
-                s.basis_of()
-            } else {
-                main_of(axis, child.size)
-            };
-            match plan.frozen_shrink(s, axis, base) {
-                Some(v) => taken_back += u64::from(base - v.min(base)),
-                None => weights += u64::from(s.shrink_of()) * u64::from(base),
-            }
-        });
-        plan.cut = u32::try_from(over.saturating_sub(taken_back)).unwrap_or(u32::MAX);
-        plan.weights = u32::try_from(weights).unwrap_or(u32::MAX);
-        plan.room = 0;
-        plan.left = 0;
-        plan
+        Plan::solve(&each, total, used, fills, scrolls)
     }
 }
 
