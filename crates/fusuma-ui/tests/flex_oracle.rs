@@ -37,6 +37,8 @@ struct Child {
     align_self: SelfAlign,
     shrink: u8,
     basis: u16,
+    /// A cross length as a percent of the container (0: none), used when `cross` is none.
+    cross_pct: u8,
 }
 
 #[derive(Debug)]
@@ -67,7 +69,11 @@ fn case(r: &mut Rng) -> Case {
             } else {
                 {
                     let big = r.next(3) == 0;
-                    Length::Fixed(10 + r.next(if big { 300 } else { 40 }))
+                    if r.next(5) == 0 {
+                        Length::Percent(10 + r.next(90) as u8)
+                    } else {
+                        Length::Fixed(10 + r.next(if big { 300 } else { 40 }))
+                    }
                 }
             };
             let cross = (r.next(4) != 0).then(|| 10 + r.next(50));
@@ -89,6 +95,8 @@ fn case(r: &mut Rng) -> Case {
                         max_main
                     },
                 ),
+                // The same for a percent: what it comes to depends on the room.
+                Length::Percent(_) => (0, 0),
                 _ => (min_main, max_main),
             };
             let (min_cross, max_cross) = (
@@ -117,6 +125,11 @@ fn case(r: &mut Rng) -> Case {
                     0
                 },
                 basis,
+                cross_pct: if cross.is_none() && r.next(5) == 0 {
+                    10 + r.next(90) as u8
+                } else {
+                    0
+                },
                 align_self: [
                     SelfAlign::Auto,
                     SelfAlign::Auto,
@@ -177,9 +190,14 @@ fn ours(c: &Case) -> Vec<Rect> {
                 .min_size(k.min.0, k.min.1)
                 .max_size(k.max.0, k.max.1)
                 .align_self(k.align_self);
+            let cross = match (k.cross, k.cross_pct) {
+                (Some(f), _) => Length::Fixed(f),
+                (None, 0) => Length::Content,
+                (None, p) => Length::Percent(p),
+            };
             let (w, h) = match c.axis {
-                Axis::Row => (k.main, k.cross.map_or(Length::Content, Length::Fixed)),
-                Axis::Column => (k.cross.map_or(Length::Content, Length::Fixed), k.main),
+                Axis::Row => (k.main, cross),
+                Axis::Column => (cross, k.main),
             };
             s = s.width(w).height(h).shrink(k.shrink).basis(k.basis);
             tree.spacer(Some(root), s).unwrap()
@@ -206,11 +224,14 @@ fn theirs(c: &Case) -> Vec<Rect> {
         .map(|k| {
             let main = match k.main {
                 Length::Fixed(f) => t::Dimension::from_length(f as f32),
+                Length::Percent(p) => t::Dimension::percent(f32::from(p) / 100.0),
                 _ => t::Dimension::AUTO,
             };
-            let cross = k
-                .cross
-                .map_or(t::Dimension::AUTO, |f| t::Dimension::from_length(f as f32));
+            let cross = match (k.cross, k.cross_pct) {
+                (Some(f), _) => t::Dimension::from_length(f as f32),
+                (None, 0) => t::Dimension::AUTO,
+                (None, p) => t::Dimension::percent(f32::from(p) / 100.0),
+            };
             let size = if row {
                 t::Size {
                     width: main,
@@ -354,6 +375,15 @@ fn rows_and_columns_agree_with_taffys_flexbox() {
                 && (k.min != (0, 0) || k.max != (0, 0))
         });
         if held_basis {
+            continue;
+        }
+        // And one more: a percent that shrinks. Taffy keeps the fraction (94% of 573 is 538.62) while it weighs what gives way; we
+        // round it first, which moves a pixel or two.
+        if used >= inner
+            && c.kids
+                .iter()
+                .any(|k| matches!(k.main, Length::Percent(_)) && k.shrink > 0)
+        {
             continue;
         }
         if used >= inner && fill_min && c.kids.iter().any(|k| k.shrink > 0) {

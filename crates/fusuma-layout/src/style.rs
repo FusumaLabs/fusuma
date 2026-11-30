@@ -20,6 +20,9 @@ pub enum Length {
     Fixed(u32),
     /// A share of the room that is left, in proportion to the weight (0 counts as 1).
     Fill(u16),
+    /// This percent (0 to 100) of the room inside its parent, along a row or column. Where the parent has no room of its own to measure
+    /// against (it scrolls, or is a flow or grid) it counts as `Content`, as in CSS.
+    Percent(u8),
 }
 
 /// Where a container puts a child across its own direction.

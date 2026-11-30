@@ -774,7 +774,10 @@ impl<const N: usize> Tree<N> {
                 width = grid.span(0, used, gap);
             }
             if cur.started {
-                cur.y = cur.y.saturating_add(cur.line_h).saturating_add(gap);
+                cur.y = cur
+                    .y
+                    .saturating_add(cur.line_h)
+                    .saturating_add(self.nodes[i].style.row_gap_px());
             }
             cur.started = true;
             cur.left = count;
@@ -912,6 +915,7 @@ impl<const N: usize> Tree<N> {
             let along = |len: Length, own: u32, room: u32, at: i64| match len {
                 Length::Fixed(f) => f,
                 Length::Fill(_) => i64::from(room).saturating_sub(at.abs()).max(0) as u32,
+                Length::Percent(p) => ((u64::from(room) * u64::from(p) + 50) / 100) as u32,
                 Length::Content => own,
             };
             let held = st.clamp(Size::new(
@@ -954,6 +958,7 @@ impl<const N: usize> Tree<N> {
             Axis::Column => (inner.h, inner.w),
             Axis::Row => (inner.w, inner.h),
         };
+        let room_main = if scrolls { None } else { Some(main_total) };
         // How much the fixed and content-sized children take, and how many shares there are.
         let (mut count, mut taken, mut weights) = (0u32, 0u32, 0u32);
         let mut c = self.nodes[i].first;
@@ -965,14 +970,15 @@ impl<const N: usize> Tree<N> {
             }
             count += 1;
             let m = child.style.margin_px().saturating_mul(2);
-            match main_of_child(&child.style) {
+            let (rstyle, rsize) = Self::resolve_percent(child, axis, room_main, cross_total);
+            match main_of_child(&rstyle) {
                 Length::Fill(w) => {
                     weights = weights.saturating_add(weight(w));
                     taken = taken
                         .saturating_add(m)
                         .saturating_add(child.style.basis_of());
                 }
-                _ => taken = taken.saturating_add(main_of(axis, child.size).saturating_add(m)),
+                _ => taken = taken.saturating_add(main_of(axis, rsize).saturating_add(m)),
             }
             c = child.next;
         }
@@ -1000,7 +1006,7 @@ impl<const N: usize> Tree<N> {
             i,
             axis,
             scrolls,
-            main_total,
+            (main_total, cross_total),
             gaps.saturating_add(taken),
             weights,
         );
@@ -1020,7 +1026,9 @@ impl<const N: usize> Tree<N> {
                 let child = &self.nodes[usize::from(ci)];
                 if !child.skipped() && child.style.align_in(st.align) == CrossAlign::Baseline {
                     let m = i64::from(child.style.margin_px());
-                    line_base = line_base.max(m + i64::from(child.base()));
+                    let (rs, size) = Self::resolve_percent(child, axis, room_main, cross_total);
+                    let size = rs.clamp(size);
+                    line_base = line_base.max(m + i64::from(Self::base_in(child, size)));
                 }
                 c = child.next;
             }
@@ -1030,10 +1038,9 @@ impl<const N: usize> Tree<N> {
         let mut c = self.nodes[i].first;
         while let Some(ci) = c {
             let ci = usize::from(ci);
-            let (child_style, child_size, next) = {
-                let child = &self.nodes[ci];
-                (child.style, child.size, child.next)
-            };
+            let (child_style, child_size) =
+                Self::resolve_percent(&self.nodes[ci], axis, room_main, cross_total);
+            let next = self.nodes[ci].next;
             if self.nodes[ci].skipped() {
                 if self.nodes[ci].hidden() {
                     // No room, and no place: it keeps the state of what it holds for when it comes back.
@@ -1049,7 +1056,7 @@ impl<const N: usize> Tree<N> {
                 Length::Fill(w) => Some(weight(w)),
                 _ => None,
             };
-            let mut item = Self::flex_item(axis, &child_style, &self.nodes[ci]);
+            let mut item = Self::flex_item(axis, &child_style, child_size);
             // In a scroll container a fill is its natural size.
             if fill.is_none() {
                 item.fill = None;
@@ -1103,14 +1110,16 @@ impl<const N: usize> Tree<N> {
                 (Length::Content, _) if ratio.is_some() => ratio.unwrap_or(0).min(cross_room),
                 (Length::Content, CrossAlign::Stretch) if !text_in_column => cross_room,
                 (Length::Fixed(f), _) => f,
-                (Length::Content, _) => cross_of(axis, child_size).min(cross_room),
+                (Length::Content | Length::Percent(_), _) => {
+                    cross_of(axis, child_size).min(cross_room)
+                }
             };
             // Held between the least and the most the child asks for.
             let held = child_style.clamp(size_of(axis, main_px, cross_px));
             let (main_px, cross_px) = (main_of(axis, held), cross_of(axis, held));
             let outer_main = main_px.saturating_add(m2);
             let cross_off = match align {
-                CrossAlign::Baseline => line_base - i64::from(self.nodes[ci].base()),
+                CrossAlign::Baseline => line_base - i64::from(Self::base_in(&self.nodes[ci], held)),
                 _ => i64::from(m),
             } + match align {
                 CrossAlign::Start | CrossAlign::Stretch | CrossAlign::Baseline => 0,
@@ -1150,15 +1159,45 @@ impl<const N: usize> Tree<N> {
 }
 
 impl<const N: usize> Tree<N> {
+    /// A child's baseline at `size` (the size its percent lengths come to): the bottom edge when it has no text to line up on.
+    fn base_in(child: &Node, size: Size) -> u32 {
+        if child.base() == child.size.h {
+            size.h
+        } else {
+            child.base()
+        }
+    }
+
+    /// A child's style and size with its percent lengths turned into pixels of the room in its parent (`main` is `None` where the
+    /// parent has no room along its direction to measure against).
+    fn resolve_percent(child: &Node, axis: Axis, main: Option<u32>, cross: u32) -> (Style, Size) {
+        let (mut st, mut size) = (child.style, child.size);
+        let part = |len: Length, total: Option<u32>, own: u32| match (len, total) {
+            (Length::Percent(p), Some(t)) => (
+                Length::Fixed(((u64::from(t) * u64::from(p) + 50) / 100) as u32),
+                ((u64::from(t) * u64::from(p) + 50) / 100) as u32,
+            ),
+            (Length::Percent(_), None) => (Length::Content, own),
+            (other, _) => (other, own),
+        };
+        let (wt, ht) = match axis {
+            Axis::Row => (main, Some(cross)),
+            Axis::Column => (Some(cross), main),
+        };
+        (st.width, size.w) = part(st.width, wt, size.w);
+        (st.height, size.h) = part(st.height, ht, size.h);
+        (st, size)
+    }
+
     /// What the child `child` asks for along `axis`, for the solver in `fusuma-layout`.
-    fn flex_item(axis: Axis, style: &Style, child: &Node) -> Item {
+    fn flex_item(axis: Axis, style: &Style, size: Size) -> Item {
         let (lo, hi) = style.bounds(axis);
         Item {
             fill: match main_len(axis, style) {
                 Length::Fill(w) => Some(weight(w)),
                 _ => None,
             },
-            natural: main_of(axis, child.size),
+            natural: main_of(axis, size),
             lo,
             hi,
             basis: style.basis_of(),
@@ -1172,17 +1211,19 @@ impl<const N: usize> Tree<N> {
         i: usize,
         axis: Axis,
         scrolls: bool,
-        total: u32,
+        (total, cross_total): (u32, u32),
         used: u32,
         fills: u32,
     ) -> Plan {
+        let room_main = if scrolls { None } else { Some(total) };
         let first = self.nodes[i].first;
         let each = |f: &mut dyn FnMut(&Item)| {
             let mut c = first;
             while let Some(ci) = c {
                 let child = &self.nodes[usize::from(ci)];
                 if !child.skipped() {
-                    f(&Self::flex_item(axis, &child.style, child));
+                    let (style, size) = Self::resolve_percent(child, axis, room_main, cross_total);
+                    f(&Self::flex_item(axis, &style, size));
                 }
                 c = child.next;
             }
@@ -1633,6 +1674,82 @@ mod tests {
         t.update(&screen(), &THEME, Rect::new(0, 0, 200, 40));
         // 200 less the 40 basis leaves 160 to share, 80 each: 120 and 80.
         assert_eq!((rect(&t, a).w, rect(&t, b).w), (120, 80));
+    }
+
+    #[test]
+    fn a_percent_is_a_share_of_the_room_inside_its_parent() {
+        let mut t = Tree::<8>::new();
+        let root = t
+            .row(
+                None,
+                Style::new()
+                    .width(Length::Fixed(200))
+                    .height(Length::Fixed(100))
+                    .padding(10)
+                    .gap(4),
+            )
+            .unwrap();
+        let a = t
+            .spacer(
+                Some(root),
+                Style::new()
+                    .width(Length::Percent(50))
+                    .height(Length::Percent(25)),
+            )
+            .unwrap();
+        let b = t
+            .spacer(
+                Some(root),
+                Style::new().width(Length::Fill(1)).height(Length::Fixed(5)),
+            )
+            .unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 200, 100));
+        // 180 wide and 80 tall inside the padding: half and a quarter; the fill takes the rest after the gap.
+        assert_eq!((rect(&t, a).w, rect(&t, a).h), (90, 20));
+        assert_eq!(rect(&t, b).w, 180 - 90 - 4);
+    }
+
+    #[test]
+    fn a_percent_with_no_room_to_measure_against_is_its_content() {
+        let mut t = Tree::<8>::new();
+        let root = t
+            .column(None, Style::new().height(Length::Fixed(100)))
+            .unwrap();
+        let scroll = t
+            .scroll(Some(root), Style::new().height(Length::Fixed(50)))
+            .unwrap();
+        let a = t
+            .spacer(
+                Some(scroll),
+                Style::new()
+                    .height(Length::Percent(80))
+                    .width(Length::Fixed(10)),
+            )
+            .unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 100));
+        // A scrolling parent has no height to take a share of: the child is as tall as its content (nothing).
+        assert_eq!(rect(&t, a).h, 0);
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn lines_and_rows_can_have_a_gap_of_their_own() {
+        let mut t = Tree::<16>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let g = t
+            .grid(
+                Some(root),
+                2,
+                Style::new().width(Length::Fixed(100)).gap(10).row_gap(3),
+            )
+            .unwrap();
+        let a = t.spacer(Some(g), fixed(10, 10)).unwrap();
+        let b = t.spacer(Some(g), fixed(10, 10)).unwrap();
+        let c = t.spacer(Some(g), fixed(10, 10)).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 200, 200));
+        // Two columns of 45 with 10 between; the next row starts 10 + 3 down.
+        assert_eq!(rect(&t, b).x - rect(&t, a).x, 55);
+        assert_eq!(rect(&t, c).y - rect(&t, a).y, 13);
     }
 
     #[cfg(feature = "box-model")]

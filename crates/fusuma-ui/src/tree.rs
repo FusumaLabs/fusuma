@@ -170,6 +170,9 @@ pub struct Style {
     #[cfg(feature = "box-model")]
     /// Padding added on the left, top, right and bottom to [`padding`](Self::padding), up to 255 each.
     pub edges: [u8; 4],
+    #[cfg(feature = "box-model")]
+    /// The gap between the lines of a wrap or the rows of a grid (`u16::MAX`: the same as `gap`).
+    pub row_gap: u16,
 }
 
 impl Style {
@@ -207,6 +210,8 @@ impl Style {
         at: (0, 0),
         #[cfg(feature = "box-model")]
         edges: [0; 4],
+        #[cfg(feature = "box-model")]
+        row_gap: u16::MAX,
     };
 
     /// The default style.
@@ -242,6 +247,35 @@ impl Style {
             gap as u16
         };
         Self { gap, ..self }
+    }
+
+    /// With a gap between the lines of a wrap or the rows of a grid that differs from the one between the children in a line.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn row_gap(self, gap: u32) -> Self {
+        let row_gap = if gap >= u16::MAX as u32 {
+            u16::MAX - 1
+        } else {
+            gap as u16
+        };
+        Self { row_gap, ..self }
+    }
+
+    /// The gap between lines or rows.
+    #[must_use]
+    pub const fn row_gap_px(&self) -> u32 {
+        #[cfg(feature = "box-model")]
+        {
+            if self.row_gap == u16::MAX {
+                self.gap as u32
+            } else {
+                self.row_gap as u32
+            }
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            self.gap as u32
+        }
     }
 
     /// With a cross-axis alignment.

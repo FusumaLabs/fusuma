@@ -197,6 +197,14 @@ impl<C> Container<C> {
         self
     }
 
+    /// A gap between the lines of a wrap or the rows of a grid that differs from the one between the children in a line.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn row_gap(mut self, gap: u32) -> Self {
+        self.style = self.style.row_gap(gap);
+        self
+    }
+
     /// The size this container starts from, along its parent's axis, before it takes its share of the room left (when it fills).
     #[cfg(feature = "box-model")]
     #[must_use]

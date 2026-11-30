@@ -483,7 +483,7 @@ the same pixels as the hand-built page, a message log that replays to the same s
   least wins over the most, and `aspect`. Differences kept on purpose: `Center`/`End` overflow starts at the edge (CSS spills past the
   start), and a fixed length outside its own min/max is weighed by the clamped size. Also in: `basis` (checked against Taffy), `CrossAlign::Baseline`/`SelfAlign::Baseline` along a row (checked against Taffy; the
   ascent is four fifths of a line, the renderer gives no real one), margins on `wrap` and `grid`, `Style::pin` (out of the flow, at a
-  corner of the padding box), `grid_tracks` (fixed, auto and fill columns, `span`; no row spans), and `padding_sides`. A node is 216
+  corner of the padding box), `grid_tracks` (fixed, auto and fill columns, `span`; no row spans), `padding_sides`, `Length::Percent` (a share of the room inside the parent; a content length where the parent scrolls, as CSS; checked against Taffy, which keeps the fraction while shrinking, so an overflowing percent that shrinks is skipped in the test) and `row_gap` (lines of a wrap, rows of a grid). Not done: row spans and row tracks in a grid, auto margins, `align-content`. A node is 216
   bytes with `box-model` (184 without). Not done: `fusuma-layout` exists (geometry moved from `fusuma-render`, plus `Axis`/`Length`/`CrossAlign`/`Justify`/`SelfAlign`); the
   flex solver (`Plan`, `Item`: grow, shrink, bounds, basis, found by bisection) now lives in `fusuma-layout`, over items, with no idea of a widget; the rest of the
   arrangement still sits in `fusuma-ui` (it reads `Kind` and the theme for content size, so it needs a tree trait with an intrinsic-size
