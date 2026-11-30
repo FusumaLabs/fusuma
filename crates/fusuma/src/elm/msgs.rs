@@ -26,6 +26,10 @@ pub enum Handler<M> {
     DragCancel(M),
     /// Something was dropped on this node.
     Drop(M),
+    /// A virtual list. A row chosen sends a message made from its index in the list, if there is a function for it. The
+    /// runner also asks every virtual list that is registered whether it has scrolled to another window, and runs the
+    /// view again when it has.
+    Virtual(Option<fn(usize) -> M>),
 }
 
 /// A fixed table of `(node, handler)`. When it is full the extra handlers are dropped and counted.
@@ -104,6 +108,14 @@ impl<M: Clone, const K: usize> Msgs<M, K> {
         self.dropped
     }
 
+    /// The virtual lists the views registered this time.
+    pub fn virtual_lists(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.slots[..self.len]
+            .iter()
+            .flatten()
+            .filter_map(|(n, h)| matches!(h, Handler::Virtual(_)).then_some(*n))
+    }
+
     /// The message an action of the tree stands for, if its node has a handler of the right kind (a node may have
     /// several: a card that takes a swipe and a long press).
     #[must_use]
@@ -118,6 +130,19 @@ impl<M: Clone, const K: usize> Msgs<M, K> {
                     Handler::Drop(m) => Some(m.clone()),
                     _ => None,
                 });
+        }
+        // A row of a virtual list is a pool node: its handler is the list's, and its message is made from its index.
+        if matches!(action.kind, ActionKind::Clicked | ActionKind::Selected)
+            && let Some(list) = tree.parent(action.source)
+            && let Some(f) = self.slots[..self.len]
+                .iter()
+                .flatten()
+                .find_map(|(n, h)| match h {
+                    Handler::Virtual(Some(f)) if *n == list => Some(*f),
+                    _ => None,
+                })
+        {
+            return tree.virtual_index(list, action.source).map(f);
         }
         self.slots[..self.len]
             .iter()

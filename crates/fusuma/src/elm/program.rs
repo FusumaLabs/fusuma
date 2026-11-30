@@ -371,6 +371,15 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
         }
     }
 
+    /// A virtual list that has scrolled to another window needs its rows filled again, which is the view's work.
+    fn refresh_virtual(&mut self) {
+        for list in self.host.msgs().virtual_lists() {
+            if self.tree.virtual_stale(list) {
+                self.dirty = true;
+            }
+        }
+    }
+
     /// Makes the tree match the view of the state, if the state changed.
     fn sync(&mut self) {
         if !self.dirty {
@@ -590,6 +599,7 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> App for Runner<
     }
 
     fn frame<R: Renderer>(&mut self, renderer: &mut R) -> Result<Option<Rect>, R::Error> {
+        self.refresh_virtual();
         self.sync();
         let bounds = self.screen.bounds();
         self.tree.update(renderer, &self.theme, bounds);

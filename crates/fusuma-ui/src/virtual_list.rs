@@ -17,6 +17,8 @@ pub(crate) struct Virt {
     pool: u32,
     /// The index of the first row in the pool.
     first: u32,
+    /// The `first` the pool's rows were last filled for ([`Tree::virtual_shown`]); `u32::MAX` before the first time.
+    shown: u32,
 }
 
 /// The rows that are in the pool now: row `first + k` is the pool's row number `k`.
@@ -68,6 +70,7 @@ impl<const N: usize> Tree<N> {
             row_h: row_h.max(1),
             pool: u32::try_from(pool.max(1)).unwrap_or(u32::MAX),
             first: 0,
+            shown: u32::MAX,
         };
         self.spacer(Some(list), Style::new().height(Length::Fixed(0)))?;
         for _ in 0..virt.rows() {
@@ -109,6 +112,30 @@ impl<const N: usize> Tree<N> {
             first: v.first as usize,
             rows: v.rows() as usize,
         })
+    }
+
+    /// Whether the pool of virtual list `list` has moved since its rows were last filled (see
+    /// [`virtual_shown`](Self::virtual_shown)): the list was scrolled to a window other than the one on show. Moves the
+    /// pool, as [`virtual_window`](Self::virtual_window) does.
+    pub fn virtual_stale(&mut self, list: NodeId) -> bool {
+        let Some(w) = self.virtual_window(list) else {
+            return false;
+        };
+        let shown = self
+            .virt_slot(list)
+            .and_then(|s| self.virts[s])
+            .map(|v| v.shown);
+        shown != u32::try_from(w.first).ok()
+    }
+
+    /// Says the rows of virtual list `list` now show the window starting at `first`, so
+    /// [`virtual_stale`](Self::virtual_stale) is false until the list scrolls on.
+    pub fn virtual_shown(&mut self, list: NodeId, first: usize) {
+        if let Some(s) = self.virt_slot(list)
+            && let Some(v) = &mut self.virts[s]
+        {
+            v.shown = u32::try_from(first).unwrap_or(u32::MAX);
+        }
     }
 
     /// The pool's row nodes of virtual list `list`, in order: row `k` shows the list's row `first + k`.

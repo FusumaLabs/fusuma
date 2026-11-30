@@ -451,6 +451,11 @@ the same pixels as the hand-built page, a message log that replays to the same s
 - [x] **Keyed lists** (`each`: rows that stay keep their node, text and focus; new ones are made, gone ones removed, moved
   ones moved: a 200-step random test against the list), **`memo`** (a 16-bit version of the data; a skipped subtree keeps
   its messages), **`imperative`** (hand-built subtrees in a view, so pages can move one by one)
+- [x] **`virtual_list` view** (`fusuma::virtual_list(count, row_h, pool, |i| label)`, `.selected`, `.on_pick(fn(usize) -> Msg)`):
+  a list of any length in a pool of row nodes. The runner asks each list in the view whether it has scrolled to another
+  window before a frame and runs the view again if so (the row text comes from `label`, so the state owns the data);
+  a tap sends the row's index in the list, not the pool's. 100 000 rows: a 64-node tree, a rebuild of 1 us (a keyed
+  `each` of 1 600 rows: 4 801 nodes, 125 us; `examples/rebuild_bench.rs`)
 - [x] **Nodes on springs** (`animate_to`, `set_offset`, the `animate` view modifier): the node owns the spring, so the
   view runs once for a new target, not once a frame; a new target in flight keeps its momentum; every frame equals a
   full redraw
