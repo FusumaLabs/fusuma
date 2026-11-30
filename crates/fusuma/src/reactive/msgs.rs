@@ -39,15 +39,36 @@ pub enum Handler<M> {
     Virtual(Option<fn(usize) -> M>),
 }
 
-/// A fixed table of `(node, handler)`. When it is full the extra handlers are dropped and counted.
+/// The places of the table: an array of `K`, or with `alloc` a vector that starts at `K` and grows.
+#[cfg(not(feature = "alloc"))]
+type Slots<M, const K: usize> = [Option<(NodeId, Handler<M>)>; K];
+/// The places of the table: an array of `K`, or with `alloc` a vector that starts at `K` and grows.
+#[cfg(feature = "alloc")]
+type Slots<M, const K: usize> = alloc::vec::Vec<Option<(NodeId, Handler<M>)>>;
+
+fn slots<M, const K: usize>() -> Slots<M, K> {
+    #[cfg(not(feature = "alloc"))]
+    {
+        core::array::from_fn(|_| None)
+    }
+    #[cfg(feature = "alloc")]
+    {
+        let mut v = alloc::vec::Vec::with_capacity(K);
+        v.resize_with(K, || None);
+        v
+    }
+}
+
+/// A table of `(node, handler)` with room for `K`. When it is full the extra handlers are dropped and counted; with `alloc` the
+/// table grows instead (once, when a page needs more), and nothing is dropped.
 #[derive(Clone, Debug)]
 pub struct Msgs<M, const K: usize> {
-    slots: [Option<(NodeId, Handler<M>)>; K],
+    slots: Slots<M, K>,
     len: usize,
     dropped: u32,
     /// What the table held before the last [`clear`](Self::clear), so a memoised subtree that is not visited again can
     /// keep its handlers.
-    before: [Option<(NodeId, Handler<M>)>; K],
+    before: Slots<M, K>,
     before_len: usize,
 }
 
@@ -56,10 +77,10 @@ impl<M: Clone, const K: usize> Msgs<M, K> {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            slots: core::array::from_fn(|_| None),
+            slots: slots::<M, K>(),
             len: 0,
             dropped: 0,
-            before: core::array::from_fn(|_| None),
+            before: slots::<M, K>(),
             before_len: 0,
         }
     }
@@ -88,6 +109,10 @@ impl<M: Clone, const K: usize> Msgs<M, K> {
 
     /// Registers `handler` for `node`.
     pub fn on(&mut self, node: NodeId, handler: Handler<M>) {
+        #[cfg(feature = "alloc")]
+        if self.len == self.slots.len() && self.len < usize::from(u16::MAX) {
+            self.slots.push(None);
+        }
         match self.slots.get_mut(self.len) {
             Some(slot) => {
                 *slot = Some((node, handler));

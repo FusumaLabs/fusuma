@@ -3,7 +3,7 @@
 use fusuma_render::{Rect, Size};
 
 use crate::theme::Theme;
-use crate::tree::{Axis, CrossAlign, Flags, Kind, Length, Style, Tree};
+use crate::tree::{Axis, CrossAlign, Flags, Justify, Kind, Length, Style, Tree};
 
 fn main_of(axis: Axis, s: Size) -> u32 {
     match axis {
@@ -489,8 +489,9 @@ impl<const N: usize> Tree<N> {
                         c = child.next;
                         continue;
                     }
-                    main = main.saturating_add(main_of(axis, child.size));
-                    cross = cross.max(cross_of(axis, child.size));
+                    let m = child.style.margin_px().saturating_mul(2);
+                    main = main.saturating_add(main_of(axis, child.size).saturating_add(m));
+                    cross = cross.max(cross_of(axis, child.size).saturating_add(m));
                     count += 1;
                     c = child.next;
                 }
@@ -507,7 +508,7 @@ impl<const N: usize> Tree<N> {
             Length::Fixed(h) => h,
             _ => content.h.saturating_add(pad),
         };
-        Size::new(w, h)
+        n.style.clamp(Size::new(w, h))
     }
 
     /// The next non-skipped child at or after `c`.
@@ -702,9 +703,13 @@ impl<const N: usize> Tree<N> {
                 continue;
             }
             count += 1;
+            let m = child.style.margin_px().saturating_mul(2);
             match main_of_child(&child.style) {
-                Length::Fill(w) => weights = weights.saturating_add(weight(w)),
-                _ => taken = taken.saturating_add(main_of(axis, child.size)),
+                Length::Fill(w) => {
+                    weights = weights.saturating_add(weight(w));
+                    taken = taken.saturating_add(m);
+                }
+                _ => taken = taken.saturating_add(main_of(axis, child.size).saturating_add(m)),
             }
             c = child.next;
         }
@@ -729,6 +734,13 @@ impl<const N: usize> Tree<N> {
             }
         }
         let mut room = main_total.saturating_sub(gaps).saturating_sub(taken);
+        // With nothing to share the room out as a fill, `justify` spreads what is left.
+        let (justify, left) = if weights == 0 && !scrolls {
+            (st.justify_of(), room)
+        } else {
+            (Justify::Start, 0)
+        };
+        let mut index = 0u32;
         let mut weights_left = weights;
         let mut pos: i64 = start;
         let mut c = self.nodes[i].first;
@@ -747,7 +759,9 @@ impl<const N: usize> Tree<N> {
                 c = next;
                 continue;
             }
-            let main_px = match main_of_child(&child_style) {
+            let m = child_style.margin_px();
+            let m2 = m.saturating_mul(2);
+            let inner_main = match main_of_child(&child_style) {
                 Length::Fill(w) => {
                     let w = weight(w);
                     let share = if weights_left == 0 {
@@ -761,37 +775,48 @@ impl<const N: usize> Tree<N> {
                 }
                 _ => main_of(axis, child_size),
             };
+            let main_px = inner_main;
+            let align = child_style.align_in(st.align);
             // A label's text is drawn from its left edge, so stretching it across a column changes nothing that is
             // seen: it keeps its text width, which is also all that needs redrawing when the text changes.
             let text_in_column =
                 axis == Axis::Column && matches!(self.nodes[ci].kind, Kind::Label { .. });
-            let cross_px = match (cross_len(axis, &child_style), st.align) {
-                (Length::Fill(_), _) => cross_total,
-                (Length::Content, CrossAlign::Stretch) if !text_in_column => cross_total,
+            let cross_room = cross_total.saturating_sub(m2);
+            let cross_px = match (cross_len(axis, &child_style), align) {
+                (Length::Fill(_), _) => cross_room,
+                (Length::Content, CrossAlign::Stretch) if !text_in_column => cross_room,
                 (Length::Fixed(f), _) => f,
-                (Length::Content, _) => cross_of(axis, child_size).min(cross_total),
+                (Length::Content, _) => cross_of(axis, child_size).min(cross_room),
             };
-            let cross_off = match st.align {
-                CrossAlign::Start | CrossAlign::Stretch => 0,
-                CrossAlign::Center => (i64::from(cross_total) - i64::from(cross_px)) / 2,
-                CrossAlign::End => i64::from(cross_total) - i64::from(cross_px),
-            };
+            // Held between the least and the most the child asks for.
+            let held = child_style.clamp(size_of(axis, main_px, cross_px));
+            let (main_px, cross_px) = (main_of(axis, held), cross_of(axis, held));
+            let outer_main = main_px.saturating_add(m2);
+            let cross_off = i64::from(m)
+                + match align {
+                    CrossAlign::Start | CrossAlign::Stretch => 0,
+                    CrossAlign::Center => (i64::from(cross_total) - i64::from(cross_px + m2)) / 2,
+                    CrossAlign::End => i64::from(cross_total) - i64::from(cross_px + m2),
+                };
+            let before = justify_before(justify, left, count, index);
+            index += 1;
+            let at = pos + before + i64::from(m);
             let rect = match axis {
                 Axis::Column => Rect::new(
                     offset(inner.x, cross_off),
-                    offset(inner.y, pos),
+                    offset(inner.y, at),
                     cross_px,
                     main_px,
                 ),
                 // Right to left: the row starts at its right edge, so a position along it is measured from there.
                 Axis::Row if self.rtl => Rect::new(
-                    offset(inner.right(), -(pos + i64::from(main_px))),
+                    offset(inner.right(), -(at + i64::from(main_px))),
                     offset(inner.y, cross_off),
                     main_px,
                     cross_px,
                 ),
                 Axis::Row => Rect::new(
-                    offset(inner.x, pos),
+                    offset(inner.x, at),
                     offset(inner.y, cross_off),
                     main_px,
                     cross_px,
@@ -799,10 +824,25 @@ impl<const N: usize> Tree<N> {
             };
             let (sx, sy) = self.nodes[ci].shift;
             self.set_rect(ci, rect.translate(i32::from(sx), i32::from(sy)));
-            pos += i64::from(main_px) + i64::from(st.gap);
+            pos += i64::from(outer_main) + i64::from(st.gap);
             c = next;
         }
     }
+}
+
+/// How far into the room that is left over a child is pushed, before the child at `index` of `count`.
+fn justify_before(justify: Justify, left: u32, count: u32, index: u32) -> i64 {
+    let (left, count, index) = (u64::from(left), u64::from(count), u64::from(index));
+    let v = match justify {
+        Justify::Start => 0,
+        Justify::Center => left / 2,
+        Justify::End => left,
+        Justify::SpaceBetween if count > 1 => left * index / (count - 1),
+        Justify::SpaceBetween => 0,
+        Justify::SpaceAround => left * (2 * index + 1) / (2 * count.max(1)),
+        Justify::SpaceEvenly => left * (index + 1) / (count + 1),
+    };
+    v as i64
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! A page that does not fit its tree is reported, not silently smaller.
 
-use fusuma::{App, Children, Env, Program, Runner, Task, column, text};
+use fusuma::{App, Children, Env, Program, Runner, Task, button, column, text};
 
 #[derive(Clone, Copy)]
 enum Msg {}
@@ -57,4 +57,49 @@ fn a_tree_too_small_for_the_page_grows_instead() {
     run.frame(&mut r).unwrap();
     assert!(!run.lost().any(), "{:?}", run.lost());
     assert!(run.tree().len() >= 9);
+}
+
+#[derive(Clone, Copy)]
+enum Press {
+    Hit,
+}
+
+struct Buttons;
+
+impl Program for Buttons {
+    type State = ();
+    type Msg = Press;
+    fn init() {}
+    fn update((): &mut (), _: Press) -> Task<Press> {
+        Task::none()
+    }
+    fn view<'a>((): &'a (), _: &Env) -> impl Children<Press> + 'a {
+        (column((
+            button("1").on_press(Press::Hit),
+            button("2").on_press(Press::Hit),
+            button("3").on_press(Press::Hit),
+            button("4").on_press(Press::Hit),
+            button("5").on_press(Press::Hit),
+            button("6").on_press(Press::Hit),
+        )),)
+    }
+}
+
+/// The handler table grows too, so a page with more buttons than `K` still answers to every one.
+#[cfg(feature = "alloc")]
+#[test]
+fn a_full_handler_table_grows_instead_of_losing_handlers() {
+    let mut run = Runner::<Buttons, 32, 2, 0>::new(200, 300);
+    let mut r = fusuma_render_vello_cpu::new(200, 300).unwrap();
+    run.frame(&mut r).unwrap();
+    assert!(!run.lost().any(), "{:?}", run.lost());
+}
+
+#[cfg(not(feature = "alloc"))]
+#[test]
+fn a_full_handler_table_counts_what_it_dropped() {
+    let mut run = Runner::<Buttons, 32, 2, 0>::new(200, 300);
+    let mut r = fusuma_render_vello_cpu::new(200, 300).unwrap();
+    run.frame(&mut r).unwrap();
+    assert!(run.lost().handlers > 0);
 }

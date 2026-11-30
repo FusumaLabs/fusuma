@@ -15,10 +15,12 @@ categories = ["gui", "embedded", "no-std"]
 [features]
 default = ["std", "renderer-vello-cpu", "fonts-fusuma"]
 # The standard library. Without it the crate is `no_std` (the Vello renderers then need `libm`, see their README).
-std = ["alloc", "fusuma-render-vello-cpu?/std"]
+std = ["alloc", "box-model", "fusuma-render-vello-cpu?/std"]
 # An allocator, for what is only known at run time: `Ui`, a screen described as data (a form from a file, a layout the server
 # sends), and views over a `Vec`. A chip leaves it off; the rest of the crate never allocates.
 alloc = ["fusuma-ui/alloc"]
+# The box model of a container: `min_size`, `max_size`, `margin`, `justify`, `align_self`. A node grows 16 bytes; a chip leaves it off.
+box-model = ["fusuma-ui/box-model"]
 # `Ui::from_toml`: a screen read from a TOML text (a file the app ships, a layout from a server).
 ui-data = ["alloc", "dep:serde", "dep:toml"]
 # Software floating point (the `libm` crate) for the Vello renderers without `std`, on a chip with no FPU or no libm.

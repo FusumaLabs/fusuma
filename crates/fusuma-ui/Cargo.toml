@@ -15,6 +15,8 @@ categories = ["gui", "embedded", "no-std"]
 [features]
 # Text fields keep 250 bytes instead of 64. Every node of a tree grows by the difference, so leave it off on a chip.
 long-text = []
+# The box model of a style: least and most size, margin, `justify` and `align_self`. Every node grows by 16 bytes with it, so a chip leaves it off.
+box-model = []
 # The tree grows: `N` is the room it starts with, and a page that needs more gets it (up to 65 535 nodes) instead of coming out smaller.
 # Growing allocates, once, when the tree is full; a chip leaves this off and keeps the fixed array.
 alloc = []
@@ -28,6 +30,8 @@ fusuma-icons.workspace = true
 [dev-dependencies]
 fusuma-render-vello-cpu = { workspace = true, features = ["std"] }
 fusuma-render-integer.workspace = true
+# The oracle of the layout tests: the same trees laid out by Taffy (CSS flexbox, checked against browsers) must agree with ours.
+taffy = { version = "0.15", default-features = false, features = ["std", "taffy_tree", "flexbox"] }
 
 [lints]
 workspace = true

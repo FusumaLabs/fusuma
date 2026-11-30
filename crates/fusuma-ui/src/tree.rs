@@ -149,6 +149,40 @@ pub enum CrossAlign {
     Stretch,
 }
 
+/// How a container spreads its children along its own direction when there is room left over and no child takes it (no `Fill`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Justify {
+    /// Packed at the start.
+    #[default]
+    Start,
+    /// Packed in the middle.
+    Center,
+    /// Packed at the end.
+    End,
+    /// The first at the start, the last at the end, the room shared between.
+    SpaceBetween,
+    /// The room shared around each child: half of a share at the edges.
+    SpaceAround,
+    /// The room shared evenly, the edges included.
+    SpaceEvenly,
+}
+
+/// Where one child sits across its container's direction, overriding the container's [`CrossAlign`] (CSS `align-self`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SelfAlign {
+    /// As the container says.
+    #[default]
+    Auto,
+    /// At the start.
+    Start,
+    /// In the middle.
+    Center,
+    /// At the end.
+    End,
+    /// Stretched.
+    Stretch,
+}
+
 /// How a node is sized and drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Style {
@@ -168,6 +202,21 @@ pub struct Style {
     pub round: Round,
     /// How far the container lifts off what is under it (see [`Elevation`]): it keeps room for the shadow, inside its place.
     pub elevation: Elevation,
+    #[cfg(feature = "box-model")]
+    /// The least width and height (0: no least), in pixels up to 65 535.
+    pub min: (u16, u16),
+    #[cfg(feature = "box-model")]
+    /// The most width and height (0: no most), in pixels up to 65 535.
+    pub max: (u16, u16),
+    #[cfg(feature = "box-model")]
+    /// Room around the node, outside its box, on all sides (up to 255).
+    pub margin: u8,
+    #[cfg(feature = "box-model")]
+    /// How the children are spread along the direction when there is room left over.
+    pub justify: Justify,
+    #[cfg(feature = "box-model")]
+    /// Where this node sits across its container's direction, if not where the container puts its children.
+    pub align_self: SelfAlign,
 }
 
 impl Style {
@@ -181,6 +230,16 @@ impl Style {
         background: Surface::None,
         round: Round::None,
         elevation: Elevation::Flat,
+        #[cfg(feature = "box-model")]
+        min: (0, 0),
+        #[cfg(feature = "box-model")]
+        max: (0, 0),
+        #[cfg(feature = "box-model")]
+        margin: 0,
+        #[cfg(feature = "box-model")]
+        justify: Justify::Start,
+        #[cfg(feature = "box-model")]
+        align_self: SelfAlign::Auto,
     };
 
     /// The default style.
@@ -234,6 +293,120 @@ impl Style {
     #[must_use]
     pub const fn round(self, round: Round) -> Self {
         Self { round, ..self }
+    }
+
+    #[cfg(feature = "box-model")]
+    /// With a least width and height (0 for none).
+    #[must_use]
+    pub const fn min_size(self, w: u16, h: u16) -> Self {
+        Self {
+            min: (w, h),
+            ..self
+        }
+    }
+
+    #[cfg(feature = "box-model")]
+    /// With a most width and height (0 for none).
+    #[must_use]
+    pub const fn max_size(self, w: u16, h: u16) -> Self {
+        Self {
+            max: (w, h),
+            ..self
+        }
+    }
+
+    #[cfg(feature = "box-model")]
+    /// With room around the node.
+    #[must_use]
+    pub const fn margin(self, margin: u8) -> Self {
+        Self { margin, ..self }
+    }
+
+    #[cfg(feature = "box-model")]
+    /// With the way the children spread along the direction.
+    #[must_use]
+    pub const fn justify(self, justify: Justify) -> Self {
+        Self { justify, ..self }
+    }
+
+    #[cfg(feature = "box-model")]
+    /// With its own cross-axis place.
+    #[must_use]
+    pub const fn align_self(self, align_self: SelfAlign) -> Self {
+        Self { align_self, ..self }
+    }
+
+    /// `size` held between the least and the most the style asks for (as it is without `box-model`).
+    #[must_use]
+    #[cfg(not(feature = "box-model"))]
+    pub const fn clamp(&self, size: Size) -> Size {
+        size
+    }
+
+    /// Room around the node (0 without `box-model`).
+    #[must_use]
+    #[cfg(not(feature = "box-model"))]
+    pub const fn margin_px(&self) -> u32 {
+        0
+    }
+
+    /// Room around the node (0 without `box-model`).
+    #[must_use]
+    #[cfg(feature = "box-model")]
+    pub const fn margin_px(&self) -> u32 {
+        self.margin as u32
+    }
+
+    /// How the children spread along the direction ([`Justify::Start`] without `box-model`).
+    #[must_use]
+    pub const fn justify_of(&self) -> Justify {
+        #[cfg(feature = "box-model")]
+        {
+            self.justify
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            Justify::Start
+        }
+    }
+
+    /// The cross-axis place of this node under a container that aligns by `parent`.
+    #[must_use]
+    pub const fn align_in(&self, parent: CrossAlign) -> CrossAlign {
+        #[cfg(feature = "box-model")]
+        {
+            match self.align_self {
+                SelfAlign::Auto => parent,
+                SelfAlign::Start => CrossAlign::Start,
+                SelfAlign::Center => CrossAlign::Center,
+                SelfAlign::End => CrossAlign::End,
+                SelfAlign::Stretch => CrossAlign::Stretch,
+            }
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            parent
+        }
+    }
+
+    /// `size` held between the least and the most the style asks for.
+    #[must_use]
+    #[cfg(feature = "box-model")]
+    pub const fn clamp(&self, size: Size) -> Size {
+        let (mut w, mut h) = (size.w, size.h);
+        if self.max.0 != 0 && w > self.max.0 as u32 {
+            w = self.max.0 as u32;
+        }
+        if self.max.1 != 0 && h > self.max.1 as u32 {
+            h = self.max.1 as u32;
+        }
+        if w < self.min.0 as u32 {
+            w = self.min.0 as u32;
+        }
+        if h < self.min.1 as u32 {
+            h = self.min.1 as u32;
+        }
+        Size { w, h }
     }
 
     /// With an elevation.
@@ -717,6 +890,8 @@ pub struct Tree<const N: usize> {
     pub(crate) nodes: Slots<N>,
     /// How many nodes were asked for when every one of the `N` was in use.
     pub(crate) refused: u32,
+    /// Every slot before this one is in use: where the search for a free slot starts, so building many nodes is not quadratic.
+    pub(crate) free_from: usize,
     pub(crate) root: Option<u16>,
     /// The last place the pointer was, if it is over the tree.
     pub(crate) pointer: Option<Point>,
@@ -858,6 +1033,7 @@ impl<const N: usize> Tree<N> {
         Self {
             nodes: Self::slots(),
             refused: 0,
+            free_from: 0,
             root: None,
             pointer: None,
             captured: None,
@@ -1112,10 +1288,17 @@ impl<const N: usize> Tree<N> {
                 Some(i)
             }
         };
-        let free = match self.nodes.iter().position(|n| !n.alive()) {
-            Some(free) => free,
+        let from = self.free_from.min(self.nodes.len());
+        let free = match self.nodes[from..].iter().position(|n| !n.alive()) {
+            Some(free) => {
+                self.free_from = from + free + 1;
+                from + free
+            }
             None => match self.grow() {
-                Some(free) => free,
+                Some(free) => {
+                    self.free_from = free + 1;
+                    free
+                }
                 None => {
                     self.refused = self.refused.saturating_add(1);
                     return Err(BuildError::Full);
@@ -1700,6 +1883,8 @@ impl<const N: usize> Tree<N> {
             self.count_kind(&kind, false);
             let n = &mut self.nodes[c];
             n.set_bit(Node::ALIVE, false);
+            self.free_from = self.free_from.min(c);
+            let n = &mut self.nodes[c];
             n.generation = n.generation.wrapping_add(1);
             n.own = Flags::default();
             n.sub = Flags::default();
@@ -2284,11 +2469,10 @@ mod size_budget {
 
     /// The size now, in bytes, and the size a node must reach.
     /// With `long-text` a text field keeps 250 bytes and every node grows with it (a host with room turns it on).
-    const NODE_NOW: usize = if cfg!(feature = "long-text") {
-        368
-    } else {
-        184
-    };
+    /// With `box-model` a style keeps 12 more bytes (16 in a node).
+    const NODE_NOW: usize = 184
+        + if cfg!(feature = "long-text") { 184 } else { 0 }
+        + if cfg!(feature = "box-model") { 16 } else { 0 };
     const NODE_AIM: usize = 128;
 
     #[test]

@@ -138,6 +138,46 @@ impl<C> Container<C> {
         self
     }
 
+    /// The least width and height (0 for none).
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn min_size(mut self, w: u16, h: u16) -> Self {
+        self.style = self.style.min_size(w, h);
+        self
+    }
+
+    /// The most width and height (0 for none).
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn max_size(mut self, w: u16, h: u16) -> Self {
+        self.style = self.style.max_size(w, h);
+        self
+    }
+
+    /// Room around this container, outside its box.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn margin(mut self, px: u8) -> Self {
+        self.style = self.style.margin(px);
+        self
+    }
+
+    /// How the children spread along the axis when there is room left over.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn justify(mut self, justify: fusuma_ui::Justify) -> Self {
+        self.style = self.style.justify(justify);
+        self
+    }
+
+    /// Where this container sits across its parent's axis, if not where the parent puts its children.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn align_self(mut self, align: fusuma_ui::SelfAlign) -> Self {
+        self.style = self.style.align_self(align);
+        self
+    }
+
     /// A background.
     #[must_use]
     pub fn background(mut self, surface: Surface) -> Self {

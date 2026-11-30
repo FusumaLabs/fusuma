@@ -1,0 +1,322 @@
+#![cfg(feature = "box-model")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::too_many_lines,
+    clippy::cast_precision_loss
+)]
+//! Our row and column against Taffy's flexbox, which is checked against browsers: the same random containers (fixed and filling
+//! children, gap, padding, margins, least and most sizes, `align`, `align_self`, `justify`) laid out by both must put every child
+//! at the same place. Two pixels of size and of place are allowed where Taffy rounds each share of f32 room and we hand out integers (the shares add up to the room exactly, so the error does not grow).
+
+use fusuma_render::Rect;
+use fusuma_ui::{Axis, CrossAlign, Justify, Length, NodeId, SelfAlign, Style, Theme, Tree};
+use taffy::prelude as t;
+#[allow(unused_imports)]
+use taffy::prelude::{FromLength as _, TaffyAuto as _, TaffyMaxContent as _};
+
+/// A small deterministic generator (the same cases on every run).
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self, n: u32) -> u32 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((self.0 >> 33) as u32) % n
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Child {
+    main: Length,
+    cross: Option<u32>,
+    margin: u8,
+    min: (u16, u16),
+    max: (u16, u16),
+    align_self: SelfAlign,
+}
+
+#[derive(Debug)]
+struct Case {
+    axis: Axis,
+    w: u32,
+    h: u32,
+    gap: u32,
+    padding: u32,
+    align: CrossAlign,
+    justify: Justify,
+    kids: Vec<Child>,
+}
+
+fn case(r: &mut Rng) -> Case {
+    let axis = if r.next(2) == 0 {
+        Axis::Row
+    } else {
+        Axis::Column
+    };
+    let kids = (0..1 + r.next(6))
+        .map(|_| {
+            let fill = r.next(3) == 0;
+            let main = if fill {
+                Length::Fill(1 + r.next(3) as u16)
+            } else {
+                Length::Fixed(10 + r.next(40))
+            };
+            let cross = (r.next(4) != 0).then(|| 10 + r.next(50));
+            // Least and most apply to what is not shared out (a share clamped is another algorithm in CSS).
+            let (min_main, max_main) = if fill {
+                (0, 0)
+            } else {
+                (
+                    if r.next(3) == 0 { 5 + r.next(50) } else { 0 },
+                    if r.next(3) == 0 { 20 + r.next(50) } else { 0 },
+                )
+            };
+            let (min_cross, max_cross) = (
+                if r.next(4) == 0 { 5 + r.next(60) } else { 0 },
+                if r.next(4) == 0 { 20 + r.next(50) } else { 0 },
+            );
+            let (min, max) = match axis {
+                Axis::Row => (
+                    (min_main as u16, min_cross as u16),
+                    (max_main as u16, max_cross as u16),
+                ),
+                Axis::Column => (
+                    (min_cross as u16, min_main as u16),
+                    (max_cross as u16, max_main as u16),
+                ),
+            };
+            Child {
+                main,
+                cross,
+                margin: if r.next(2) == 0 { r.next(7) as u8 } else { 0 },
+                min,
+                max,
+                align_self: [
+                    SelfAlign::Auto,
+                    SelfAlign::Auto,
+                    SelfAlign::Start,
+                    SelfAlign::Center,
+                    SelfAlign::End,
+                    SelfAlign::Stretch,
+                ][r.next(6) as usize],
+            }
+        })
+        .collect();
+    Case {
+        axis,
+        w: 500 + r.next(200),
+        h: 500 + r.next(200),
+        gap: r.next(9),
+        padding: r.next(11),
+        align: [
+            CrossAlign::Start,
+            CrossAlign::Center,
+            CrossAlign::End,
+            CrossAlign::Stretch,
+        ][r.next(4) as usize],
+        justify: [
+            Justify::Start,
+            Justify::Center,
+            Justify::End,
+            Justify::SpaceBetween,
+            Justify::SpaceAround,
+            Justify::SpaceEvenly,
+        ][r.next(6) as usize],
+        kids,
+    }
+}
+
+fn ours(c: &Case) -> Vec<Rect> {
+    let mut tree = Tree::<64>::new();
+    let size = Style::new()
+        .width(Length::Fixed(c.w))
+        .height(Length::Fixed(c.h))
+        .padding(c.padding)
+        .gap(c.gap)
+        .align(c.align)
+        .justify(c.justify);
+    let root = match c.axis {
+        Axis::Row => tree.row(None, size),
+        Axis::Column => tree.column(None, size),
+    }
+    .unwrap();
+    let ids: Vec<NodeId> = c
+        .kids
+        .iter()
+        .map(|k| {
+            let mut s = Style::new()
+                .margin(k.margin)
+                .min_size(k.min.0, k.min.1)
+                .max_size(k.max.0, k.max.1)
+                .align_self(k.align_self);
+            let (w, h) = match c.axis {
+                Axis::Row => (k.main, k.cross.map_or(Length::Content, Length::Fixed)),
+                Axis::Column => (k.cross.map_or(Length::Content, Length::Fixed), k.main),
+            };
+            s = s.width(w).height(h);
+            tree.spacer(Some(root), s).unwrap()
+        })
+        .collect();
+    let screen = fusuma_render_vello_cpu::new(8, 8).unwrap();
+    tree.update(&screen, &Theme::CYBERDECK, Rect::new(0, 0, c.w, c.h));
+    let o = tree.rect(root).unwrap();
+    ids.iter()
+        .map(|&id| {
+            let r = tree.rect(id).unwrap();
+            Rect::new(r.x - o.x, r.y - o.y, r.w, r.h)
+        })
+        .collect()
+}
+
+fn theirs(c: &Case) -> Vec<Rect> {
+    let len = t::LengthPercentage::from_length;
+    let mut tree: t::TaffyTree<()> = t::TaffyTree::new();
+    let row = c.axis == Axis::Row;
+    let kids: Vec<_> = c
+        .kids
+        .iter()
+        .map(|k| {
+            let main = match k.main {
+                Length::Fixed(f) => t::Dimension::from_length(f as f32),
+                _ => t::Dimension::AUTO,
+            };
+            let cross = k
+                .cross
+                .map_or(t::Dimension::AUTO, |f| t::Dimension::from_length(f as f32));
+            let size = if row {
+                t::Size {
+                    width: main,
+                    height: cross,
+                }
+            } else {
+                t::Size {
+                    width: cross,
+                    height: main,
+                }
+            };
+            let opt = |v: u16| {
+                if v == 0 {
+                    t::LengthPercentageAuto::AUTO
+                } else {
+                    t::LengthPercentageAuto::from_length(f32::from(v))
+                }
+            };
+            let m = t::LengthPercentageAuto::from_length(f32::from(k.margin));
+            let (grow, basis) = match k.main {
+                Length::Fill(w) => (f32::from(w), t::Dimension::from_length(0.0)),
+                _ => (0.0, t::Dimension::AUTO),
+            };
+            tree.new_leaf(t::Style {
+                size,
+                min_size: t::Size {
+                    width: opt(k.min.0),
+                    height: opt(k.min.1),
+                },
+                max_size: t::Size {
+                    width: opt(k.max.0),
+                    height: opt(k.max.1),
+                },
+                margin: t::Rect {
+                    left: m,
+                    right: m,
+                    top: m,
+                    bottom: m,
+                },
+                flex_grow: grow,
+                flex_shrink: 0.0,
+                flex_basis: basis,
+                align_self: match k.align_self {
+                    SelfAlign::Auto => None,
+                    SelfAlign::Start => Some(t::AlignSelf::FLEX_START),
+                    SelfAlign::Center => Some(t::AlignSelf::CENTER),
+                    SelfAlign::End => Some(t::AlignSelf::FLEX_END),
+                    SelfAlign::Stretch => Some(t::AlignSelf::STRETCH),
+                },
+                ..Default::default()
+            })
+            .unwrap()
+        })
+        .collect();
+    let p = len(c.padding as f32);
+    let root = tree
+        .new_with_children(
+            t::Style {
+                display: t::Display::Flex,
+                flex_direction: if row {
+                    t::FlexDirection::Row
+                } else {
+                    t::FlexDirection::Column
+                },
+                size: t::Size {
+                    width: t::Dimension::from_length(c.w as f32),
+                    height: t::Dimension::from_length(c.h as f32),
+                },
+                padding: t::Rect {
+                    left: p,
+                    right: p,
+                    top: p,
+                    bottom: p,
+                },
+                gap: t::Size {
+                    width: len(c.gap as f32),
+                    height: len(c.gap as f32),
+                },
+                align_items: match c.align {
+                    CrossAlign::Start => t::AlignItems::FLEX_START,
+                    CrossAlign::Center => t::AlignItems::CENTER,
+                    CrossAlign::End => t::AlignItems::FLEX_END,
+                    CrossAlign::Stretch => t::AlignItems::STRETCH,
+                },
+                justify_content: match c.justify {
+                    Justify::Start => t::JustifyContent::FLEX_START,
+                    Justify::Center => t::JustifyContent::CENTER,
+                    Justify::End => t::JustifyContent::FLEX_END,
+                    Justify::SpaceBetween => t::JustifyContent::SPACE_BETWEEN,
+                    Justify::SpaceAround => t::JustifyContent::SPACE_AROUND,
+                    Justify::SpaceEvenly => t::JustifyContent::SPACE_EVENLY,
+                },
+                ..Default::default()
+            },
+            &kids,
+        )
+        .unwrap();
+    tree.compute_layout(root, t::Size::MAX_CONTENT).unwrap();
+    kids.iter()
+        .map(|&k| {
+            let l = tree.layout(k).unwrap();
+            Rect::new(
+                l.location.x as i32,
+                l.location.y as i32,
+                l.size.width as u32,
+                l.size.height as u32,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn rows_and_columns_agree_with_taffys_flexbox() {
+    let mut rng = Rng(7);
+    let mut bad = Vec::new();
+    for n in 0..1500 {
+        let c = case(&mut rng);
+        let (a, b) = (ours(&c), theirs(&c));
+        let near = |x: Rect, y: Rect| {
+            (x.x - y.x).abs() <= 2
+                && (x.y - y.y).abs() <= 2
+                && x.w.abs_diff(y.w) <= 2
+                && x.h.abs_diff(y.h) <= 2
+        };
+        if !a.iter().zip(&b).all(|(x, y)| near(*x, *y)) {
+            bad.push((n, c, a, b));
+        }
+    }
+    if let Some((n, c, a, b)) = bad.first() {
+        panic!(
+            "{} of 1500 cases differ; first is #{n}: {c:#?}\nours   {a:?}\ntaffy  {b:?}",
+            bad.len()
+        );
+    }
+}

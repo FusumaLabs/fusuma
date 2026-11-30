@@ -473,6 +473,16 @@ the same pixels as the hand-built page, a message log that replays to the same s
   `Program` example (`fusuma-showcase`), the hand-driven one is `examples/showcase-manual`, the web crate's feature is `program`, and
   `crates/fusuma/src/elm/` is `src/reactive/` (Xilem's name for the layer; tests `reactive_*.rs`). A page that does not fit the tree was
   silently smaller; now `Tree::refused()` counts it, `Lost::nodes` reports it and a debug build asserts (`reactive_overflow.rs`).
+- [x] **Free slots and handlers that grow** (`alloc`): the search for a free node slot starts after the last one taken (1 600 rows: first
+  build 10 ms to 0.3 ms), and the handler table `K` grows like the node store, so `Lost::handlers` stays 0 with `alloc`.
+- [x] **Box model, checked against Taffy** (feature `box-model`, on with `std`; a chip leaves it off and a node stays 184 bytes, 200 with
+  it): least and most size, margin, `justify` (start, center, end, space between/around/evenly) and `align_self`, on rows and columns.
+  `crates/fusuma-ui/tests/flex_oracle.rs` lays out 1 500 random containers with Taffy's flexbox (dev-dependency only) and ours and
+  demands the same places (2 px for the rounding of shares). Not done, in this order: flex shrink and basis, a share clamped by
+  least/most (CSS freezes and shares again), aspect ratio, margins on `wrap`/`grid`, absolute positioning in a container, grid with
+  tracks and spans, baselines. Not done: the `fusuma-layout` crate (layout still reads `Kind` of the node, so it needs a tree trait
+  first) and an open widget set (a trait object per node costs the speed and the allocation-free guarantee; still waiting for an app
+  that needs third-party widgets).
 - [x] **A tree that grows** (`alloc`, on with `std`): `N` is the room a tree starts with; when it is full the node store (a `Vec` instead of
   the array) doubles, up to 65 535 nodes, what a node id can name. Without `alloc` (a chip) nothing changes: the fixed array, and a
   page that does not fit is counted in `Lost::nodes`. Ids stay dense indexes (no hashing, unlike Xilem's `HashMap` arena), so the
