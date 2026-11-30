@@ -4,6 +4,7 @@ use fusuma_render::{Rect, Size};
 
 use crate::theme::Theme;
 use crate::tree::{Axis, CrossAlign, Flags, Justify, Kind, Length, Node, Style, Tree};
+use fusuma_layout::SelfAlign;
 use fusuma_layout::{Item, Plan, Track, TrackSize};
 
 fn main_of(axis: Axis, s: Size) -> u32 {
@@ -867,14 +868,17 @@ impl<const N: usize> Tree<N> {
                 ..Cols::NONE
             };
         }
-        let mut widest = [0u32; 8];
+        let (mut widest, mut limited) = ([0u32; 8], [false; 8]);
         self.grid_each(i, cols, |n, col, span, _| {
             if span == 1 {
                 widest[col as usize] = widest[col as usize].max(outer(n));
+                // A column that nothing asks for anything of (a percent, an empty box) has no limit to how far it may grow.
+                limited[col as usize] |= outer(n) > 0;
             }
         });
         // A child over several columns asks the auto ones it covers for what the columns it covers do not already give it, equally;
-        // the shortest spans first, as CSS does.
+        // the shortest spans first, as CSS does. A column whose children ask for something is as wide as they ask and is only
+        // widened when every column the spanning child covers is like that: the others take the need first.
         for sp in 2..=u32::from(cols.min(8)) {
             self.grid_each(i, cols, |n, col, span, _| {
                 if span != sp {
@@ -897,15 +901,16 @@ impl<const N: usize> Tree<N> {
                 {
                     return;
                 }
-                let autos = range
-                    .clone()
-                    .filter(|&k| tracks[k].size() == TrackSize::Auto)
-                    .count() as u32;
+                let auto = |k: usize| tracks[k].size() == TrackSize::Auto;
+                let free = |k: usize| auto(k) && !limited[k];
+                let only_free = range.clone().any(free);
+                let takes = |k: usize| if only_free { free(k) } else { auto(k) };
+                let autos = range.clone().filter(|&k| takes(k)).count() as u32;
                 let need = outer(n).saturating_sub(have);
                 if autos > 0 && need > 0 {
                     let (each, mut extra) = (need / autos, need % autos);
                     for k in range {
-                        if tracks[k].size() == TrackSize::Auto {
+                        if takes(k) {
                             widest[k] += each + u32::from(extra > 0);
                             extra = extra.saturating_sub(1);
                         }
@@ -930,9 +935,11 @@ impl<const N: usize> Tree<N> {
         for k in 0..usize::from(cols.min(8)) {
             if let (TrackSize::Fill(f), false) = (tracks[k].size(), natural) {
                 let f = u32::from(f);
-                let share = (u64::from(room) * u64::from(f))
+                // To the nearest pixel; what is over or short is carried to the next, so the columns add up to the room.
+                let share = ((u64::from(room) * u64::from(f) + u64::from(left) / 2)
                     .checked_div(u64::from(left))
-                    .unwrap_or(0) as u32;
+                    .unwrap_or(0) as u32)
+                    .min(room);
                 w[k] = share;
                 room = room.saturating_sub(share);
                 left = left.saturating_sub(f);
@@ -1146,10 +1153,10 @@ impl<const N: usize> Tree<N> {
             let (s, style) = (n.size, n.style);
             let m = style.margin_px();
             let m2 = m.saturating_mul(2);
-            let bw = if grid.n > 0 {
-                w.saturating_sub(m2)
+            let (bw, dx) = if grid.n > 0 {
+                Self::in_cell(&style, &st, s.w, (w, m2))
             } else {
-                s.w
+                (s.w, 0)
             };
             let h = match (style.height, st.align) {
                 (Length::Fixed(f), _) => f,
@@ -1162,7 +1169,7 @@ impl<const N: usize> Tree<N> {
                 CrossAlign::End => line_h.saturating_sub(h.saturating_add(m2)),
             };
             let (sx, sy) = self.nodes[ci].shift;
-            let x = i64::from(x) + i64::from(m);
+            let x = i64::from(x) + i64::from(m) + i64::from(dx);
             let left = if self.rtl {
                 offset(inner.right(), -(x + i64::from(bw)))
             } else {
@@ -1176,6 +1183,47 @@ impl<const N: usize> Tree<N> {
             );
             self.set_rect(ci, rect.translate(i32::from(sx), i32::from(sy)));
         }
+    }
+
+    /// How wide a child of a grid is in its cell and how far from the start of the cell it begins. A child with a width of its
+    /// own (fixed, or a percent) keeps it, and one without fills the cell, as in CSS. With the box model `justify-self` (or the
+    /// grid's `justify-items`) changes that: `Start`, `Center` and `End` give any child its own width at that place in the cell.
+    /// `own` is the width the child asks for; `area` is the width of the cell with the margins of the child, and `margins` both of
+    /// them. A percent is a share of the cell, as in CSS.
+    fn in_cell(child: &Style, grid: &Style, own: u32, (area, margins): (u32, u32)) -> (u32, u32) {
+        let place = Self::cell_place(child, grid);
+        let cell = area.saturating_sub(margins);
+        let (sized, own) = match child.width {
+            Length::Fixed(_) => (true, own),
+            Length::Percent(p) => (true, ((u64::from(area) * u64::from(p) + 50) / 100) as u32),
+            _ => (false, own),
+        };
+        let width = match place {
+            SelfAlign::Stretch | SelfAlign::Auto if !sized => cell,
+            _ => own.min(cell),
+        };
+        let spare = cell - width;
+        let dx = match place {
+            SelfAlign::Center => spare / 2,
+            SelfAlign::End => spare,
+            _ => 0,
+        };
+        (width, dx)
+    }
+
+    /// Where a child of `grid` sits in its cell: its own `justify-self`, else the grid's `justify-items`.
+    #[cfg(feature = "box-model")]
+    fn cell_place(child: &Style, grid: &Style) -> SelfAlign {
+        match child.justify_self {
+            SelfAlign::Auto => grid.justify_items,
+            other => other,
+        }
+    }
+
+    /// Without the box model every child is placed as `Auto` says.
+    #[cfg(not(feature = "box-model"))]
+    fn cell_place(_: &Style, _: &Style) -> SelfAlign {
+        SelfAlign::Auto
     }
 
     /// Puts the children of a container inside it: those in the flow, then those pinned to a corner.
@@ -1667,11 +1715,14 @@ mod tests {
             .unwrap();
         let kids = (0..n)
             .map(|i| {
-                t.spacer(
-                    Some(g),
-                    fixed(10 + (i as u32 % 2) * 5, 8 + (i as u32 % 3) * 4),
-                )
-                .unwrap()
+                let (w, h) = (10 + (i as u32 % 2) * 5, 8 + (i as u32 % 3) * 4);
+                // Cells with no width of their own fill their column; a grid that is as wide as its cells needs them to say how wide.
+                let cell = if width == Length::Content {
+                    fixed(w, h)
+                } else {
+                    Style::new().height(Length::Fixed(h))
+                };
+                t.spacer(Some(g), cell).unwrap()
             })
             .collect();
         t.update(&screen(), &THEME, Rect::new(0, 0, room, 300));
@@ -1710,7 +1761,11 @@ mod tests {
         let (t, k, g) = grid_of(3, 6, 4, Length::Content, 300);
         // Widest cell is 15: three columns and two gaps.
         assert_eq!(rect(&t, g).w, 15 * 3 + 4 * 2);
-        assert!(k.iter().all(|c| rect(&t, *c).w == 15));
+        // A cell with a width of its own keeps it, and the columns are as wide as the widest of theirs.
+        for (i, c) in k.iter().enumerate() {
+            let at = rect(&t, *c);
+            assert_eq!((at.w, at.x), (10 + (i as u32 % 2) * 5, (i as i32 % 3) * 19));
+        }
         // A screen narrower than that squeezes the columns.
         let (t, _, g) = grid_of(3, 6, 4, Length::Content, 30);
         assert!(rect(&t, g).w <= 30, "{}", rect(&t, g).w);
@@ -2140,9 +2195,11 @@ mod tests {
                 Style::new().width(Length::Fixed(100)),
             )
             .unwrap();
-        let a = t.spacer(Some(g), fixed(10, 5)).unwrap();
-        let b = t.spacer(Some(g), fixed(10, 5)).unwrap();
-        let c = t.spacer(Some(g), fixed(10, 5)).unwrap();
+        // Cells that ask for 10 and fill the column they are given.
+        let cell = Style::new().height(Length::Fixed(5)).min_size(10, 0);
+        let a = t.spacer(Some(g), cell).unwrap();
+        let b = t.spacer(Some(g), cell).unwrap();
+        let c = t.spacer(Some(g), cell).unwrap();
         t.update(&screen(), &THEME, Rect::new(0, 0, 100, 50));
         // 100 - 20 fixed = 80 left over for the two auto columns (their content is 10 each): 40 each.
         assert_eq!((rect(&t, a).w, rect(&t, b).x, rect(&t, c).x), (20, 20, 60));
@@ -2318,6 +2375,114 @@ mod tests {
         assert_eq!(rect(&t, b).y - rect(&t, a).y, 10);
     }
 
+    #[test]
+    fn fill_columns_are_rounded_to_the_nearest_pixel_and_add_up_to_the_room() {
+        let widths = |weights: &[u16], room: u32| {
+            let mut t = Tree::<16>::new();
+            let root = t.column(None, Style::new()).unwrap();
+            let tracks: std::vec::Vec<_> = weights.iter().map(|&w| Track::fill(w)).collect();
+            let g = t
+                .grid_tracks(Some(root), &tracks, Style::new().width(Length::Fixed(room)))
+                .unwrap();
+            let cells: std::vec::Vec<_> = weights
+                .iter()
+                .map(|_| {
+                    t.spacer(Some(g), Style::new().height(Length::Fixed(4)))
+                        .unwrap()
+                })
+                .collect();
+            t.update(&screen(), &THEME, Rect::new(0, 0, 300, 50));
+            cells
+                .iter()
+                .map(|&c| rect(&t, c).w)
+                .collect::<std::vec::Vec<_>>()
+        };
+        // 2.5 and 7.5 are 3 and 7 (a tie goes up), where cutting both down would give 2 and 8.
+        assert_eq!(widths(&[1, 3], 10), [3, 7]);
+        // 3.33, 3.33, 3.33: the pixel that is over is carried on, never lost.
+        assert_eq!(widths(&[1, 1, 1], 10), [3, 4, 3]);
+        for room in [97, 100, 331] {
+            assert_eq!(widths(&[2, 3, 1, 3], room).iter().sum::<u32>(), room);
+        }
+    }
+
+    #[test]
+    fn a_child_with_a_width_of_its_own_keeps_it_in_its_cell_and_one_without_fills_it() {
+        let mut t = Tree::<16>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let g = t
+            .grid(Some(root), 2, Style::new().width(Length::Fixed(100)).gap(0))
+            .unwrap();
+        let own = t.spacer(Some(g), fixed(20, 5)).unwrap();
+        let percent = t
+            .spacer(
+                Some(g),
+                Style::new()
+                    .width(Length::Percent(50))
+                    .height(Length::Fixed(5)),
+            )
+            .unwrap();
+        let fills = t
+            .spacer(Some(g), Style::new().height(Length::Fixed(5)))
+            .unwrap();
+        // One wider than its cell is held to the cell.
+        let wide = t.spacer(Some(g), fixed(90, 5)).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 50));
+        assert_eq!((rect(&t, own).x, rect(&t, own).w), (0, 20));
+        assert_eq!(rect(&t, percent).w, 25);
+        assert_eq!((rect(&t, fills).x, rect(&t, fills).w), (0, 50));
+        assert_eq!((rect(&t, wide).x, rect(&t, wide).w), (50, 50));
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn justify_self_and_justify_items_place_a_child_in_its_cell() {
+        let cell = |own: SelfAlign, items: SelfAlign, width: Length, rtl: bool| {
+            let mut t = Tree::<16>::new();
+            t.set_rtl(rtl);
+            let root = t.column(None, Style::new()).unwrap();
+            let g = t
+                .grid(
+                    Some(root),
+                    2,
+                    Style::new()
+                        .width(Length::Fixed(100))
+                        .gap(0)
+                        .justify_items(items),
+                )
+                .unwrap();
+            let c = t
+                .spacer(
+                    Some(g),
+                    Style::new()
+                        .width(width)
+                        .height(Length::Fixed(5))
+                        .justify_self(own),
+                )
+                .unwrap();
+            t.update(&screen(), &THEME, Rect::new(0, 0, 100, 50));
+            let r = rect(&t, c);
+            (r.x, r.w)
+        };
+        let (auto, own) = (SelfAlign::Auto, Length::Fixed(20));
+        // The cell is 50 wide. A child of its own width goes to the start, the middle or the end of it.
+        assert_eq!(cell(SelfAlign::Start, auto, own, false), (0, 20));
+        assert_eq!(cell(SelfAlign::Center, auto, own, false), (15, 20));
+        assert_eq!(cell(SelfAlign::End, auto, own, false), (30, 20));
+        // The grid's `justify-items` is for every child that does not say; the child's own word comes first.
+        assert_eq!(cell(auto, SelfAlign::End, own, false), (30, 20));
+        assert_eq!(cell(SelfAlign::Start, SelfAlign::End, own, false), (0, 20));
+        // Stretch does not change a width of its own; a child without one is made as wide as the cell unless it is placed.
+        assert_eq!(cell(SelfAlign::Stretch, auto, own, false), (0, 20));
+        assert_eq!(
+            cell(SelfAlign::Stretch, auto, Length::Content, false),
+            (0, 50)
+        );
+        // The start is the other side in a right-to-left tree.
+        assert_eq!(cell(SelfAlign::Start, auto, own, true), (80, 20));
+        assert_eq!(cell(SelfAlign::End, auto, own, true), (50, 20));
+    }
+
     #[cfg(feature = "box-model")]
     #[test]
     fn a_first_row_of_its_own_is_a_header_and_the_rest_share_what_is_left() {
@@ -2448,7 +2613,9 @@ mod tests {
             )
             .unwrap();
         let cell = |t: &mut Tree<16>, w: u32, span: u8| {
-            t.spacer(Some(g), fixed(w, 10).span(span)).unwrap()
+            // The cell asks for `w` and fills the columns it is given.
+            let style = Style::new().height(Length::Fixed(10)).min_size(w as u16, 0);
+            t.spacer(Some(g), style.span(span)).unwrap()
         };
         let a = cell(&mut t, 5, 1); // col 0, fixed 30
         let b = cell(&mut t, 20, 1); // col 1, auto: 20
@@ -2457,13 +2624,13 @@ mod tests {
         let e = cell(&mut t, 7, 2); // row 2: cols 0-1
         let f = cell(&mut t, 7, 3); // cols 2-3 only has 2: a span of 3 cannot start at col 2 so it starts a new row
         t.update(&screen(), &THEME, Rect::new(0, 0, 300, 200));
-        // 200 less 3 gaps (12) less fixed 30 and auto 20 leaves 138 to share 1:3: 34 and 104.
+        // 200 less 3 gaps (12) less fixed 30 and auto 20 leaves 138 to share 1:3: 34.5 and 103.5, to the nearest pixel 35 and 103.
         assert_eq!(rect(&t, a).w, 30);
         assert_eq!(rect(&t, b).w, 20);
         assert_eq!(rect(&t, b).x, rect(&t, a).x + 34);
-        assert_eq!(rect(&t, c).w, 34);
-        assert_eq!(rect(&t, d).w, 104);
-        assert_eq!(rect(&t, d).x, rect(&t, c).x + 34 + 4);
+        assert_eq!(rect(&t, c).w, 35);
+        assert_eq!(rect(&t, d).w, 103);
+        assert_eq!(rect(&t, d).x, rect(&t, c).x + 35 + 4);
         // A span covers its columns and the gap between.
         assert_eq!(rect(&t, e).w, 30 + 4 + 20);
         assert_eq!(rect(&t, e).y, rect(&t, a).y + 14);
@@ -2471,7 +2638,7 @@ mod tests {
         // One wider than what is left of the row goes to the next row, and one wider than the grid takes the grid.
         assert_eq!(rect(&t, f).x, rect(&t, a).x);
         assert_eq!(rect(&t, f).y, rect(&t, e).y + 14);
-        assert_eq!(rect(&t, f).w, 30 + 4 + 20 + 4 + 34);
+        assert_eq!(rect(&t, f).w, 30 + 4 + 20 + 4 + 35);
     }
 
     #[cfg(feature = "box-model")]

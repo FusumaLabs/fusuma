@@ -61,7 +61,9 @@ pub const fn wrap<C>(children: C) -> Row<C> {
 }
 
 /// `cols` columns of equal width, each row as tall as its tallest cell (give it `.width(Length::Fill(1))` or a fixed width; the
-/// gap is between cells and between rows): a launcher, a settings grid, a keypad.
+/// gap is between cells and between rows): a launcher, a settings grid, a keypad. A cell with no width of its own fills its
+/// column; one with a width keeps it, at the start of the column unless `.justify_self(..)` (or the grid's `.justify_items(..)`)
+/// says otherwise.
 #[must_use]
 pub const fn grid<C>(cols: u8, children: C) -> Row<C> {
     Container {
@@ -283,6 +285,22 @@ impl<C> Container<C> {
     #[must_use]
     pub fn align_self(mut self, align: fusuma_ui::SelfAlign) -> Self {
         self.style = self.style.align_self(align);
+        self
+    }
+
+    /// Where this container sits across its grid cell, if not where the grid puts its children (CSS `justify-self`).
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn justify_self(mut self, align: fusuma_ui::SelfAlign) -> Self {
+        self.style = self.style.justify_self(align);
+        self
+    }
+
+    /// Where the children of this grid sit in their cells (CSS `justify-items`).
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn justify_items(mut self, align: fusuma_ui::SelfAlign) -> Self {
+        self.style = self.style.justify_items(align);
         self
     }
 

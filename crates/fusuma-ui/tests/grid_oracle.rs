@@ -4,12 +4,12 @@
     clippy::too_many_lines,
     clippy::cast_precision_loss
 )]
-//! Our grid (column tracks `Fixed`, `Fill` and `Auto`, spans, gaps, a gap of its own between rows, margins, `align`) against
-//! Taffy's CSS grid. Every child is compared by where it starts and how tall it is; widths are not compared, because ours stretch to
-//! the cell and a CSS item with a width of its own does not.
+//! Our grid (column tracks `Fixed`, `Fill` and `Auto`, spans, gaps, a gap of its own between rows, margins, `align`, `justify-items`
+//! and `justify-self`) against Taffy's CSS grid. Every child is compared by where it is and how big it is. Half of the children have
+//! a width of its own (which CSS keeps) and half have none (they fill their cell unless `justify` puts them at their own size).
 
 use fusuma_render::Rect;
-use fusuma_ui::{CrossAlign, Length, NodeId, Style, Theme, Track, Tree};
+use fusuma_ui::{CrossAlign, Length, NodeId, SelfAlign, Style, Theme, Track, Tree};
 use taffy::prelude as t;
 #[allow(unused_imports)]
 use taffy::prelude::{FromLength as _, TaffyAuto as _, TaffyMaxContent as _};
@@ -43,6 +43,17 @@ enum Col {
     Auto,
 }
 
+/// How a child is wide.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Look {
+    /// `w` pixels, which CSS keeps.
+    Fixed,
+    /// `w` percent (10 to 90) of its cell.
+    Percent,
+    /// None of its own: it asks for `w` as a least width and fills its cell.
+    Fills,
+}
+
 #[derive(Debug)]
 struct Kid {
     w: u32,
@@ -51,6 +62,37 @@ struct Kid {
     span: u8,
     /// How many rows it covers.
     rspan: u8,
+    /// How it is wide.
+    look: Look,
+    /// Its own `justify-self`.
+    justify: Option<SelfAlign>,
+}
+
+impl Kid {
+    /// The percent of a `Look::Percent` child.
+    fn pct(&self) -> u8 {
+        10 + (self.w % 81) as u8
+    }
+}
+
+/// A place in the cell, drawn for the grid or for a child.
+fn place(r: &mut Rng) -> SelfAlign {
+    [
+        SelfAlign::Start,
+        SelfAlign::Center,
+        SelfAlign::End,
+        SelfAlign::Stretch,
+    ][r.next(4) as usize]
+}
+
+/// The same place for Taffy.
+fn css(p: SelfAlign) -> t::AlignItems {
+    match p {
+        SelfAlign::Center => t::AlignItems::CENTER,
+        SelfAlign::End => t::AlignItems::END,
+        SelfAlign::Stretch => t::AlignItems::STRETCH,
+        _ => t::AlignItems::START,
+    }
 }
 
 #[derive(Debug)]
@@ -64,6 +106,8 @@ struct Case {
     rows: Option<Col>,
     /// A first row of its own, this tall (taller than any child, which CSS would let spill).
     head: Option<u16>,
+    /// The grid's `justify-items`.
+    items: Option<SelfAlign>,
     h: u32,
     kids: Vec<Kid>,
 }
@@ -92,6 +136,8 @@ fn case(r: &mut Rng) -> Case {
             } else {
                 1
             },
+            look: [Look::Fixed, Look::Percent, Look::Fills][r.next(3) as usize],
+            justify: (r.next(4) == 0).then(|| place(r)),
         })
         .collect();
     let rows = match r.next(4) {
@@ -100,9 +146,11 @@ fn case(r: &mut Rng) -> Case {
         _ => None,
     };
     let head = (r.next(4) == 0).then(|| 75 + r.next(40) as u16);
+    let items = (r.next(3) == 0).then(|| place(r));
     let mut c = Case {
         rows,
         head,
+        items,
         h: 200 + r.next(400),
         w: 300 + r.next(400),
         gap: r.next(9),
@@ -161,6 +209,7 @@ fn ours(c: &Case) -> Vec<Rect> {
                     _ => Track::AUTO,
                 })
                 .first_row(c.head.map_or(Track::EQUAL, Track::fixed))
+                .justify_items(c.items.unwrap_or(SelfAlign::Auto))
                 .height(if has_height(c) {
                     Length::Fixed(c.h)
                 } else {
@@ -172,12 +221,19 @@ fn ours(c: &Case) -> Vec<Rect> {
         .kids
         .iter()
         .map(|k| {
-            let s = Style::new()
-                .width(Length::Fixed(k.w))
+            let mut s = Style::new()
                 .height(Length::Fixed(k.h))
                 .margin(k.margin as u8)
                 .span(k.span)
                 .row_span(k.rspan);
+            s = match k.look {
+                Look::Fixed => s.width(Length::Fixed(k.w)),
+                Look::Percent => s.width(Length::Percent(k.pct())),
+                Look::Fills => s.min_size(k.w as u16, 0),
+            };
+            if let Some(j) = k.justify {
+                s = s.justify_self(j);
+            }
             tree.spacer(Some(root), s).unwrap()
         })
         .collect();
@@ -200,20 +256,26 @@ fn taffy(c: &Case) -> Vec<Rect> {
         .iter()
         .map(|k| {
             let m = t::LengthPercentageAuto::from_length(k.margin as f32);
+            let own = t::LengthPercentageAuto::from_length(k.w as f32);
             tree.new_leaf(t::Style {
                 size: t::Size {
-                    width: t::Dimension::AUTO,
+                    width: match k.look {
+                        Look::Fixed => t::Dimension::from_length(k.w as f32),
+                        Look::Percent => t::Dimension::percent(f32::from(k.pct()) / 100.0),
+                        Look::Fills => t::Dimension::AUTO,
+                    },
                     height: t::Dimension::from_length(k.h as f32),
                 },
-                // Our widths are the cell's; the content width a CSS item reports to an auto track is what it asks for.
+                // A child with no width of its own asks for `w` as a least width: what an auto track is made of.
                 min_size: t::Size {
-                    width: t::LengthPercentageAuto::from_length(k.w as f32),
+                    width: if k.look == Look::Fills {
+                        own
+                    } else {
+                        t::LengthPercentageAuto::AUTO
+                    },
                     height: t::LengthPercentageAuto::AUTO,
                 },
-                max_size: t::Size {
-                    width: t::LengthPercentageAuto::from_length(k.w as f32),
-                    height: t::LengthPercentageAuto::AUTO,
-                },
+                justify_self: k.justify.map(css),
                 margin: t::Rect {
                     left: m,
                     right: m,
@@ -264,6 +326,7 @@ fn taffy(c: &Case) -> Vec<Rect> {
                     width: len(c.gap as f32),
                     height: len(c.row_gap as f32),
                 },
+                justify_items: c.items.map_or_else(t::AlignItems::default, css),
                 align_items: match c.align {
                     CrossAlign::Start => t::AlignItems::START,
                     CrossAlign::Center => t::AlignItems::CENTER,
@@ -303,16 +366,9 @@ fn has_height(c: &Case) -> bool {
 fn grids_agree_with_taffys_css_grid() {
     let (seed, n) = plan();
     let mut r = Rng(seed);
-    let (mut bad, mut first) = (0, None);
+    let (mut bad, mut first) = (0, Vec::new());
     for k in 0..n {
         let c = case(&mut r);
-        // Known difference (about 1 in 1,300 random grids): several children that span two or more columns over several auto
-        // ones, which CSS grows in two phases (base size, then growth limit) and we in one.
-        if c.kids.iter().filter(|k| k.span >= 2).count() >= 2
-            && c.cols.iter().filter(|k| matches!(k, Col::Auto)).count() >= 2
-        {
-            continue;
-        }
         // A child taller than its fixed row: CSS lets it spill past the start edge under `End` and `Center`; ours starts at the edge.
         let row = match c.rows {
             Some(Col::Fixed(row)) => u32::from(row),
@@ -341,19 +397,47 @@ fn grids_agree_with_taffys_css_grid() {
             }
         }
         let (a, b) = (ours(&c), taffy(&c));
-        let same = a.iter().zip(&b).all(|(a, b)| {
-            (a.x - b.x).abs() <= 2 && (a.y - b.y).abs() <= 1 && a.h.abs_diff(b.h) <= 1
+        let same = c.kids.iter().zip(a.iter().zip(&b)).all(|(k, (a, b))| {
+            // A child wider than its cell (a width of its own, or a least width, in a narrow fill column): ours is narrowed to the
+            // cell, CSS lets it spill (to the right, or past both edges for `center`), so only where it starts is compared, and not
+            // at all when it is placed in the middle or at the end.
+            let narrowed = a.w < b.w
+                && match k.look {
+                    Look::Fixed => b.w == k.w,
+                    Look::Percent => true,
+                    Look::Fills => b.w >= k.w,
+                };
+            // A percent of a column that is a pixel or two off is a pixel or so more off (and CSS rounds both edges of a box, we the
+            // start and the size).
+            let slack = if k.look == Look::Percent { 2 } else { 1 };
+            let wide = narrowed || a.w.abs_diff(b.w) <= slack;
+            // Nothing to compare where there is no room: a box with no width in a cell narrower than its margins.
+            let none = a.w == 0 && b.w == 0;
+            let at = none
+                || narrowed
+                    && matches!(
+                        k.justify.or(c.items),
+                        Some(SelfAlign::Center | SelfAlign::End)
+                    );
+            wide && (at || (a.x - b.x).abs() <= 2)
+                && (a.y - b.y).abs() <= 1
+                && a.h.abs_diff(b.h) <= 1
         });
         if !same {
             bad += 1;
-            if first.is_none() {
-                first = Some((k, format!("{c:#?}\nours  {a:?}\ntaffy {b:?}")));
+            if first.len() < 3 {
+                first.push(format!("#{k}: {c:?}\nours  {a:?}\ntaffy {b:?}"));
             }
         }
     }
-    // Known: about 1 in 20,000 grids with auto columns and one spanning child, where CSS sizes the tracks in two phases (base size,
-    // then growth limit) and we in one. More than a handful means something broke.
-    if let (true, Some((k, text))) = (bad > 5 * n / 20_000, first) {
-        panic!("{bad} of {n} cases (seed {seed}) differ; first is #{k}: {text}");
+    // Known: about 1 in 50,000 grids with several auto columns and children spanning two or more of them, where CSS sizes the tracks
+    // in more steps (base size, growth limit, then the free space) than we do, so a column can differ by a pixel or two. More than a
+    // handful means something broke.
+    println!("{bad} of {n} cases differ (seed {seed})");
+    if bad > 5 * n / 20_000 {
+        panic!(
+            "{bad} of {n} cases (seed {seed}) differ; the first ones:\n{}",
+            first.join("\n\n")
+        );
     }
 }

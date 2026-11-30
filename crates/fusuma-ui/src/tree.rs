@@ -150,6 +150,13 @@ pub struct Style {
     /// Where this node sits across its container's direction, if not where the container puts its children.
     pub align_self: SelfAlign,
     #[cfg(feature = "box-model")]
+    /// Where this node sits across its grid cell horizontally, if not where the grid puts its children (CSS `justify-self`).
+    pub justify_self: SelfAlign,
+    #[cfg(feature = "box-model")]
+    /// Where the children of this grid sit in their cells horizontally (CSS `justify-items`): `Auto` stretches the ones with
+    /// no width of their own and puts the others at the start.
+    pub justify_items: SelfAlign,
+    #[cfg(feature = "box-model")]
     /// How much this child gives up when the children of its container do not fit (CSS `flex-shrink`, 0: nothing).
     pub shrink: u8,
     #[cfg(feature = "box-model")]
@@ -209,6 +216,10 @@ impl Style {
         justify: Justify::Start,
         #[cfg(feature = "box-model")]
         align_self: SelfAlign::Auto,
+        #[cfg(feature = "box-model")]
+        justify_self: SelfAlign::Auto,
+        #[cfg(feature = "box-model")]
+        justify_items: SelfAlign::Auto,
         #[cfg(feature = "box-model")]
         shrink: 0,
         #[cfg(feature = "box-model")]
@@ -401,6 +412,26 @@ impl Style {
     #[must_use]
     pub const fn align_self(self, align_self: SelfAlign) -> Self {
         Self { align_self, ..self }
+    }
+
+    /// With its own place across its grid cell (CSS `justify-self`).
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn justify_self(self, justify_self: SelfAlign) -> Self {
+        Self {
+            justify_self,
+            ..self
+        }
+    }
+
+    /// With the children of a grid placed in their cells as `justify_items` says (CSS `justify-items`).
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn justify_items(self, justify_items: SelfAlign) -> Self {
+        Self {
+            justify_items,
+            ..self
+        }
     }
 
     /// With a share in what gives way when the children do not fit.
