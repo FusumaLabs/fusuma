@@ -21,6 +21,9 @@ box-model = []
 # Growing allocates, once, when the tree is full; a chip leaves this off and keeps the fixed array.
 alloc = []
 
+# After every layout of only what changed, lays the whole tree out on a copy and panics when the two differ. Slow; for the fuzz targets.
+check-layout = []
+
 [dependencies]
 fusuma-layout.workspace = true
 fusuma-anim.workspace = true

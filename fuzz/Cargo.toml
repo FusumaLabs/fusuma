@@ -11,7 +11,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 fusuma-render = { path = "../crates/fusuma-render" }
 fusuma-anim = { path = "../crates/fusuma-anim" }
-fusuma-ui = { path = "../crates/fusuma-ui" }
+fusuma-ui = { path = "../crates/fusuma-ui", features = ["check-layout", "box-model"] }
 fusuma-render-integer = { path = "../crates/fusuma-render-integer" }
 fusuma-render-vello-cpu = { path = "../crates/fusuma-render-vello-cpu" }
 fusuma-platform-embedded = { path = "../crates/fusuma-platform-embedded" }

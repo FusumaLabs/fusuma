@@ -21,8 +21,24 @@ impl<const N: usize> Tree<N> {
         }
         // Its parent places its children again, and the node itself is measured (it may have changed while hidden).
         self.request(i, Flags::LAYOUT | Flags::PAINT);
+        if !hidden {
+            // Nothing under a hidden node is placed while it is hidden, so what is in it is not where it would be put now, and the
+            // places it has are not to be trusted: every node in it is placed again, not moved.
+            self.request_place_below(i);
+        }
         if let Some(p) = self.nodes[i].parent {
             self.request(usize::from(p), Flags::LAYOUT | Flags::PAINT);
+        }
+    }
+
+    /// Asks for the placing of every node under `i` (and `i`), so that none of them is taken to be where it was.
+    fn request_place_below(&mut self, i: usize) {
+        self.request(i, Flags::PLACE);
+        let mut cur = self.preorder_next(i, i);
+        while let Some(d) = cur {
+            self.nodes[d].own.insert(Flags::PLACE);
+            self.nodes[d].sub.insert(Flags::PLACE);
+            cur = self.preorder_next(d, i);
         }
     }
 

@@ -3,7 +3,7 @@
 //! wrong parents, removing, changing text and style, disabling, pointer events in any order,
 //! layout in absurd bounds, animation and painting.
 
-use fusuma_ui::{BuildError, ButtonVariant, ChartStyle, CrossAlign, Key, Length, NodeId, Pointer, Style, TextRole, Theme, Tree};
+use fusuma_ui::{BuildError, ButtonVariant, ChartStyle, CrossAlign, Justify, Key, Length, NodeId, Pin, Pointer, SelfAlign, Style, TextRole, Theme, Track, Tree};
 use fusuma_render::{Point, Rect, Renderer};
 use fusuma_render_integer::{Embedded, Frame};
 use libfuzzer_sys::fuzz_target;
@@ -15,14 +15,43 @@ fn screen_renderer() -> Embedded<Frame<Vec<u16>>> {
 }
 
 fn length(a: u8, b: u8) -> Length {
-    match a % 3 {
+    match a % 4 {
         0 => Length::Content,
         1 => Length::Fixed(u32::from(b) << (a % 25)),
+        2 => Length::Percent(b),
         _ => Length::Fill(u16::from(b)),
     }
 }
 
+fn place(a: u8) -> SelfAlign {
+    [SelfAlign::Auto, SelfAlign::Start, SelfAlign::Center, SelfAlign::End, SelfAlign::Stretch, SelfAlign::Baseline][usize::from(a) % 6]
+}
+
+/// The parts of a style that the box model adds: least and most size, margins (and auto ones), spreading, shrinking, a ratio, a
+/// basis, spans, a pin, tracks and where a child sits in its cell.
+fn boxed(s: Style, a: u8, b: u8) -> Style {
+    let s = match a % 5 {
+        0 => s.min_size(u16::from(b), u16::from(a)).max_size(u16::from(a) << 2, u16::from(b) << 2),
+        1 => s.margin(a % 12).margin_auto(b % 2 == 0, b % 3 == 0, b % 5 == 0, b % 7 == 0),
+        2 => s.justify([Justify::Start, Justify::Center, Justify::End, Justify::SpaceBetween, Justify::SpaceAround, Justify::SpaceEvenly][usize::from(b) % 6]).shrink(b),
+        3 => s.aspect(u16::from(a), u16::from(b)).basis(u16::from(b) << (a % 9)),
+        _ => s.pin([Pin::Flow, Pin::TopLeft, Pin::TopRight, Pin::BottomLeft, Pin::BottomRight][usize::from(b) % 5], i16::from(a) - 100, i16::from(b) - 100),
+    };
+    match b % 6 {
+        0 => s.span(a % 5).row_span(b % 4),
+        1 => s.rows(Track::fixed(u16::from(a))).first_row(Track::fixed(u16::from(b))),
+        2 => s.rows(Track::fill(u16::from(a))).row_gap(u32::from(b)),
+        3 => s.justify_self(place(a)).justify_items(place(b)),
+        4 => s.align_self(place(b)),
+        _ => s.padding_sides(a % 9, b % 9, a % 5, b % 7),
+    }
+}
+
 fn style(a: u8, b: u8) -> Style {
+    boxed(plain(a, b), b, a)
+}
+
+fn plain(a: u8, b: u8) -> Style {
     Style::new()
         .width(length(a, b))
         .height(length(b, a))
@@ -32,7 +61,8 @@ fn style(a: u8, b: u8) -> Style {
 }
 
 fn check<const M: usize>(t: &Tree<M>, ids: &[NodeId]) {
-    assert!(t.len() <= M);
+    // The tree grows past its first `M` places when `alloc` is on (the other crates of this package turn it on), up to what an id can hold.
+    assert!(t.len() <= M.max(usize::from(u16::MAX)));
     for &id in ids {
         for c in t.children(id) {
             assert_eq!(t.parent(c), Some(id), "a child knows its parent");
@@ -83,6 +113,7 @@ fuzz_target!(|data: &[u8]| {
             }
             8 => {
                 if let Some(id) = pick(&ids, a) {
+                    tree.set_hidden(id, b % 3 == 0);
                     tree.set_enabled(id, b % 2 == 0);
                     tree.set_variant(id, ButtonVariant::Secondary);
                 }

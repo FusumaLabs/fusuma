@@ -51,7 +51,7 @@ pub struct Plan {
     /// For the children that are not frozen: the room to share (grow) and the sum of weights.
     pub room: u32,
     /// The sum of the weights of the children that are not frozen.
-    pub weights: u32,
+    pub weights: u64,
     /// What is to be taken back from the children that are not frozen (shrink).
     pub cut: u32,
     /// Room left over after the children have what they take, for `justify`.
@@ -92,7 +92,7 @@ impl Plan {
         let room = total.saturating_sub(used);
         let mut plan = Self {
             room,
-            weights: fills,
+            weights: u64::from(fills),
             left: if fills == 0 && !scrolls { room } else { 0 },
             ..Self::default()
         };
@@ -150,12 +150,12 @@ impl Plan {
             }
             plan.bounded = true;
             plan.lambda = lo;
-            let (mut frozen, mut weights) = (0i64, 0u32);
+            let (mut frozen, mut weights) = (0i64, 0u64);
             each(&mut |s| {
                 if let Some(w) = s.fill {
                     match plan.frozen_grow(s) {
                         Some(v) => frozen += i64::from(v) - i64::from(s.basis),
-                        None => weights = weights.saturating_add(w),
+                        None => weights = weights.saturating_add(u64::from(w)),
                     }
                 }
             });
@@ -205,7 +205,7 @@ impl Plan {
             }
         });
         plan.cut = u32::try_from(over.saturating_sub(taken_back)).unwrap_or(u32::MAX);
-        plan.weights = u32::try_from(weights).unwrap_or(u32::MAX);
+        plan.weights = weights;
         plan.room = 0;
         plan.left = 0;
         plan

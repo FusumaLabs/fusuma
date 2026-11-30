@@ -763,4 +763,11 @@ both put the last card in the same place. Release build, one Apple M-series core
 A first version of this table (from scratch 32 µs, 2.9x) was wrong: it changed the style of the root, whose width the screen sets, so
 it measured a place again and not a layout at another width. A box that grows used to place the whole page again (25 µs); the
 cards that came out as big as they were are now moved as they are (`Tree::put_child`), which is the 3.8 µs. Open: a layout from
-scratch measures every node and places every node; most of its 53 µs is the walk over the nodes (about a fifth is measuring, the rest placing), not the arithmetic; a sampling profile (`xtrace` Time Profiler on a release build with symbols) is the way to find the next cost.
+scratch measures every node and places every node; most of its 53 µs is the walk over the nodes (about a fifth is measuring, the rest placing), not the arithmetic; a sampling profile (`xctrace` Time Profiler on a release build with symbols) is the way to find the next cost.
+
+The `ui` fuzz target now builds the box model (percent, least and most sizes, margins, spans, pins, tracks, `justify_self`) and turns on
+`fusuma-ui`'s `check-layout` feature, which lays the whole tree out on a copy after every layout of only what changed and panics when
+the two differ. In about an hour of fuzzing it found, and each has a test: a baseline that overflowed on boxes of billions of pixels, a
+shrink share that overflowed, moving a box that sits at the edge of what an `i32` holds (not the same as placing it), moving
+half of a group before finding it could not be moved, and a page shown again after it changed while it was hidden (nothing under a
+hidden node is placed, so none of it can be taken as it was).

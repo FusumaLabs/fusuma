@@ -226,6 +226,12 @@ fn weight(w: u16) -> u32 {
     u32::from(w.max(1))
 }
 
+/// `n * num / den`, without overflowing.
+#[cfg(feature = "box-model")]
+fn share(n: u32, num: u32, den: u32) -> u32 {
+    (u64::from(n) * u64::from(num) / u64::from(den.max(1))) as u32
+}
+
 fn offset(base: i32, by: i64) -> i32 {
     (i64::from(base) + by).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
@@ -352,7 +358,7 @@ impl<const N: usize> Tree<N> {
             } else {
                 self.place_dirty(bounds, margin);
                 self.place_overlays(bounds, margin);
-                #[cfg(test)]
+                #[cfg(any(test, feature = "check-layout"))]
                 self.assert_placed_like_a_full_layout(root, bounds, margin);
             }
             // A paragraph wraps to the width its parent gave it, which is only known now: if that is not the width it
@@ -429,16 +435,20 @@ impl<const N: usize> Tree<N> {
         }
     }
 
-    /// Test only: lays the whole tree out from the root on a copy and requires the same places as the incremental pass
-    /// gave. Every test that lays a tree out twice checks that skipping the untouched subtrees is not visible.
-    #[cfg(test)]
+    /// For tests and the `check-layout` feature: lays the whole tree out from the root on a copy and requires the same places as
+    /// the incremental pass gave. Every test that lays a tree out twice, and the fuzz targets, check that skipping the untouched
+    /// subtrees is not visible.
+    #[cfg(any(test, feature = "check-layout"))]
     fn assert_placed_like_a_full_layout(&self, root: usize, bounds: Rect, margin: u32) {
+        #[cfg(test)]
         let counted = PLACED.with(core::cell::Cell::get);
         let mut full = self.clone();
         full.place_all(root, bounds, margin);
+        #[cfg(test)]
         PLACED.with(|c| c.set(counted));
         for i in 0..self.nodes.len() {
-            if self.nodes[i].alive() {
+            // A root that is hidden is not placed by anything, so it is wherever it was; a full layout puts it on the screen.
+            if self.nodes[i].alive() && !(i == root && self.nodes[i].hidden()) {
                 assert!(
                     !self.nodes[i].own.has(Flags::KEPT),
                     "node {i} is still marked as moved with its parent"
@@ -621,13 +631,15 @@ impl<const N: usize> Tree<N> {
         let top = n.style.pads()[1];
         match n.kind {
             // The height measured already, less what is around it: no second measuring of the text.
-            Kind::Label { .. } => top + size.h.saturating_sub(n.style.pad_h()) * 4 / 5,
+            Kind::Label { .. } => {
+                top.saturating_add(share(size.h.saturating_sub(n.style.pad_h()), 4, 5))
+            }
             Kind::Paragraph { role, .. } => {
-                top + Self::line_metrics(renderer, theme, role).0 * 4 / 5
+                top.saturating_add(share(Self::line_metrics(renderer, theme, role).0, 4, 5))
             }
             Kind::Button { .. } => {
                 let text = size.h.saturating_sub(theme.spacing.sm.saturating_mul(2));
-                size.h / 2 + text * 3 / 10
+                (size.h / 2).saturating_add(share(text, 3, 10))
             }
             Kind::Stack(_)
             | Kind::Flow { .. }
@@ -636,7 +648,8 @@ impl<const N: usize> Tree<N> {
             | Kind::Surface { .. } => match self.live(n.first) {
                 Some(c) => {
                     let child = &self.nodes[usize::from(c)];
-                    top + child.style.margin_px() + child.base()
+                    top.saturating_add(child.style.margin_px())
+                        .saturating_add(child.base())
                 }
                 None => size.h,
             },
@@ -1254,33 +1267,39 @@ impl<const N: usize> Tree<N> {
         if !(self.reuse && unchanged) {
             return;
         }
-        let (dx, dy) = (rect.x.wrapping_sub(old.x), rect.y.wrapping_sub(old.y));
-        // A dialog or a toast under it is put by the screen or by what it hangs from, not by where its parent is: place that
-        // part again as usual.
-        if (dx == 0 && dy == 0) || self.move_under(ci, dx, dy) {
-            self.nodes[ci].own.insert(Flags::KEPT);
+        let (Some(dx), Some(dy)) = (rect.x.checked_sub(old.x), rect.y.checked_sub(old.y)) else {
+            return;
+        };
+        if Self::moved(old, dx, dy).is_none() {
+            return;
         }
+        if dx != 0 || dy != 0 {
+            // What cannot be moved is left as it is (all of it, so that `ci` is placed from the state it was in), and `ci` is
+            // placed as usual.
+            if !self.can_move_under(ci, dx, dy) {
+                return;
+            }
+            self.move_under(ci, dx, dy);
+        }
+        self.nodes[ci].own.insert(Flags::KEPT);
     }
 
-    /// Moves everything under `ci` by `(dx, dy)`. A hidden node has no room but keeps a place in its parent's line, so that one
-    /// moves, and what is in it stays as it is (it is placed when it is shown). A dialog or a toast is put by the screen, so it
-    /// stays, with what is in it; only a menu that hangs from a widget is not where it should be after the move, and then this
-    /// is false: `ci` has to be placed again so that the menu is put under its widget.
-    fn move_under(&mut self, ci: usize, dx: i32, dy: i32) -> bool {
-        let mut clean = true;
+    /// Whether everything under `ci` can be moved by `(dx, dy)` and be where a placing would put it: false when a menu that hangs
+    /// from a widget is under it (it is put under its widget, wherever that is), or a box has a position that is held at the
+    /// edge of what an `i32` holds (see [`Self::moved`]). Then nothing is moved at all, so that `ci` and what is under it can be
+    /// placed as usual from the state they had.
+    fn can_move_under(&self, ci: usize, dx: i32, dy: i32) -> bool {
         let mut cur = self.preorder_next(ci, ci);
         while let Some(i) = cur {
-            let hidden = self.nodes[i].hidden();
-            let overlay = matches!(self.nodes[i].kind, Kind::Dialog { .. } | Kind::Toast { .. });
-            if !(overlay && !hidden) {
-                let r = self.nodes[i].rect;
-                self.set_rect(
-                    i,
-                    Rect::new(r.x.wrapping_add(dx), r.y.wrapping_add(dy), r.w, r.h),
-                );
+            let (hidden, overlay) = (
+                self.nodes[i].hidden(),
+                matches!(self.nodes[i].kind, Kind::Dialog { .. } | Kind::Toast { .. }),
+            );
+            if !(overlay && !hidden) && Self::moved(self.nodes[i].rect, dx, dy).is_none() {
+                return false;
             }
             if overlay && !hidden && self.hangs_from_a_widget(i) {
-                clean = false;
+                return false;
             }
             cur = if hidden || overlay {
                 self.after_subtree(i, ci)
@@ -1288,7 +1307,40 @@ impl<const N: usize> Tree<N> {
                 self.preorder_next(i, ci)
             };
         }
-        clean
+        true
+    }
+
+    /// Moves everything under `ci` by `(dx, dy)` (after [`Self::can_move_under`] said it can be). A hidden node has no room but
+    /// keeps a place in its parent's line, so that one moves, and what is in it stays as it is (it is placed when it is shown). A
+    /// dialog or a toast is put by the screen, so it stays, with what is in it.
+    fn move_under(&mut self, ci: usize, dx: i32, dy: i32) {
+        let mut cur = self.preorder_next(ci, ci);
+        while let Some(i) = cur {
+            let hidden = self.nodes[i].hidden();
+            let overlay = matches!(self.nodes[i].kind, Kind::Dialog { .. } | Kind::Toast { .. });
+            if !(overlay && !hidden)
+                && let Some(to) = Self::moved(self.nodes[i].rect, dx, dy)
+            {
+                self.set_rect(i, to);
+            }
+            cur = if hidden || overlay {
+                self.after_subtree(i, ci)
+            } else {
+                self.preorder_next(i, ci)
+            };
+        }
+    }
+
+    /// `r` moved by `(dx, dy)`, or `None` when that is not exactly where a placing puts it. Positions are held to what an `i32`
+    /// holds and so are the far edges of a box (`Rect::right`, which the children of a right-to-left row or a pinned one are put
+    /// from): a box with any of them at that limit, before or after, has lost how far it really was, and moving it would carry
+    /// the error to what is in it.
+    fn moved(r: Rect, dx: i32, dy: i32) -> Option<Rect> {
+        let limit = i64::from(i32::MAX);
+        let within = |at: i32, len: u32| at > i32::MIN && i64::from(at) + i64::from(len) < limit;
+        let (x, y) = (r.x.checked_add(dx)?, r.y.checked_add(dy)?);
+        (within(r.x, r.w) && within(r.y, r.h) && within(x, r.w) && within(y, r.h))
+            .then_some(Rect::new(x, y, r.w, r.h))
     }
 
     /// Whether node `i` is a menu or a popover that is on the screen: where it is depends on where its widget is.
@@ -1495,25 +1547,26 @@ impl<const N: usize> Tree<N> {
                 match plan.frozen_shrink(&item) {
                     Some(v) => v,
                     None => {
+                        // What the child gives up is its share of the weights that are left (a weight can be as much as a
+                        // size times a shrink factor, so the product is taken wide).
                         let w = u64::from(child_style.shrink_of()) * u64::from(base);
-                        let wl = u64::from(weights_left);
-                        let cut = (u64::from(cut_left) * w).checked_div(wl).unwrap_or(0);
-                        cut_left = cut_left.saturating_sub(cut as u32);
-                        weights_left = weights_left.saturating_sub(w as u32);
-                        base.saturating_sub(cut as u32)
+                        let cut = (u128::from(cut_left) * u128::from(w))
+                            .checked_div(u128::from(weights_left))
+                            .map_or(0, |c| u32::try_from(c).unwrap_or(u32::MAX));
+                        cut_left = cut_left.saturating_sub(cut);
+                        weights_left = weights_left.saturating_sub(w);
+                        base.saturating_sub(cut)
                     }
                 }
             } else if let Some(w) = fill {
                 match plan.frozen_grow(&item) {
                     Some(v) => v,
                     None => {
-                        let share = if weights_left == 0 {
-                            0
-                        } else {
-                            (u64::from(room) * u64::from(w) / u64::from(weights_left)) as u32
-                        };
+                        let share = (u64::from(room) * u64::from(w))
+                            .checked_div(weights_left)
+                            .unwrap_or(0) as u32;
                         room = room.saturating_sub(share);
-                        weights_left = weights_left.saturating_sub(w);
+                        weights_left = weights_left.saturating_sub(u64::from(w));
                         base.saturating_add(share)
                     }
                 }
@@ -2550,6 +2603,44 @@ mod tests {
 
     #[cfg(feature = "box-model")]
     #[test]
+    fn children_too_big_for_a_u32_to_count_give_way_alike() {
+        let mut t = Tree::<8>::new();
+        let root = t.row(None, Style::new()).unwrap();
+        let big = Style::new()
+            .width(Length::Fixed(u32::MAX - 1))
+            .height(Length::Fixed(4))
+            .shrink(255);
+        let kids: std::vec::Vec<_> = (0..3).map(|_| t.spacer(Some(root), big).unwrap()).collect();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 100));
+        let w: std::vec::Vec<_> = kids.iter().map(|&k| rect(&t, k).w).collect();
+        // Alike, a pixel apart at most (the share that does not divide goes to the first).
+        let (lo, hi) = (w.iter().min().unwrap(), w.iter().max().unwrap());
+        assert!(hi - lo <= 1, "{w:?}");
+        assert!(w[0] < u32::MAX - 1, "they gave way: {w:?}");
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_baseline_of_a_huge_box_saturates_instead_of_wrapping() {
+        let mut t = Tree::<8>::new();
+        let root = t.row(None, Style::new()).unwrap();
+        // Four times this is 2^32: a count that wraps comes out as 0.
+        let big = Style::new().height(Length::Fixed(1 << 30));
+        let label = t.label(Some(root), "tall", TextRole::Body).unwrap();
+        t.set_style(label, big);
+        let button = t
+            .button(Some(root), "tall", ButtonVariant::Primary)
+            .unwrap();
+        t.set_style(button, big);
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 100));
+        for id in [label, button] {
+            let i = t.slot(id).unwrap();
+            assert_eq!(t.nodes[i].baseline, u16::MAX, "{:?}", t.nodes[i].kind);
+        }
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
     fn a_first_row_of_its_own_is_a_header_and_the_rest_share_what_is_left() {
         let mut t = Tree::<16>::new();
         let root = t.column(None, Style::new()).unwrap();
@@ -3334,6 +3425,50 @@ mod tests {
         t.set_style(ids[3][2], fixed(20, 6));
         t.update(&screen(), &THEME, Rect::new(0, 0, 100, 2000));
         assert_eq!(rect(&t, ids[19][4]), before[19]);
+    }
+
+    #[test]
+    fn a_group_with_a_box_too_wide_to_be_moved_is_placed_again_whole() {
+        let mut t = Tree::<16>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let head = t.spacer(Some(root), fixed(10, 10)).unwrap();
+        let group = t.column(Some(root), Style::new()).unwrap();
+        let row = t.row(Some(group), Style::new()).unwrap();
+        // So wide that its far edge is held at the limit of an `i32`: moving it is not the same as placing it.
+        let wide = t.spacer(Some(row), fixed(4_000_000_000, 5)).unwrap();
+        let near = t.spacer(Some(row), fixed(3, 5)).unwrap();
+        let bounds = Rect::new(0, 0, 100, 100);
+        t.update(&screen(), &THEME, bounds);
+        // The group moves down by 7 (checked against a full layout inside `update`), and what is in it with it.
+        let (was_wide, was_near) = (rect(&t, wide), rect(&t, near));
+        t.set_style(head, fixed(10, 17));
+        t.update(&screen(), &THEME, bounds);
+        assert_eq!(rect(&t, wide).y, was_wide.y + 7);
+        assert_eq!(rect(&t, near).y, was_near.y + 7);
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn what_changed_in_a_hidden_page_is_placed_when_it_is_shown_not_taken_as_it_was() {
+        let mut t = Tree::<16>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let group = t.column(Some(root), Style::new()).unwrap();
+        t.spacer(Some(group), fixed(10, 10)).unwrap();
+        // A pinned box takes no room, so its group is as big as it was whatever size it comes to.
+        let pin = |w, h| fixed(w, h).pin(crate::tree::Pin::TopLeft, 1, 1);
+        let pinned = t.spacer(Some(group), pin(8, 5)).unwrap();
+        let bounds = Rect::new(0, 0, 100, 100);
+        t.update(&screen(), &THEME, bounds);
+        t.set_hidden(root, true);
+        t.update(&screen(), &THEME, bounds);
+        // While it is hidden nothing in it is placed, whatever changes.
+        t.set_style(pinned, pin(20, 30));
+        // The page asks to be placed too, which is skipped, with everything in it, as it is hidden.
+        t.set_style(root, Style::new().padding(3));
+        t.update(&screen(), &THEME, bounds);
+        t.set_hidden(root, false);
+        t.update(&screen(), &THEME, bounds);
+        assert_eq!((rect(&t, pinned).w, rect(&t, pinned).h), (20, 30));
     }
 
     #[test]
