@@ -557,7 +557,7 @@ impl Flags {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Node {
-    /// Alive, hidden and disabled by itself, one bit each (see `Node::alive`): three flags in a byte, so the node keeps its size.
+    /// Alive, hidden and disabled by itself, one bit each in the low nibble (see `Node::alive`), and in the high nibble which kind of a run-time screen the node was made from (`Tree::set_shape`): a byte, so the node keeps its size.
     pub(crate) bits: u8,
     pub(crate) generation: u16,
     pub(crate) kind: Kind,

@@ -16,11 +16,6 @@ use super::{
     spacer, switch, text, text_field,
 };
 
-/// What a [`Ui`] node was built from, written on the node so a later pass can tell a node of the same kind (to be changed)
-/// from one of another (to be replaced). The high bits are a mark that no hash of a [`lazy`](super::lazy) key is likely to
-/// carry, so a node that was given another number reads as another kind and is replaced, never changed as the wrong kind.
-const MARK: u32 = 0xD1A0_0000;
-
 /// A widget, or a box of widgets, described as data.
 #[derive(Clone, Debug)]
 pub enum Ui<M> {
@@ -216,8 +211,8 @@ impl<M> Ui<M> {
     }
 
     /// The number written on the node this builds.
-    const fn tag(&self) -> u32 {
-        MARK | match self {
+    const fn tag(&self) -> u8 {
+        match self {
             Self::Text(_) => 1,
             Self::Title(_) => 2,
             Self::Caption(_) => 3,
@@ -347,15 +342,15 @@ impl<M: Clone> View<M> for Ui<M> {
         parent: Option<NodeId>,
     ) -> Result<NodeId, BuildError> {
         let node = self.make(cx, parent)?;
-        cx.tree.set_memo(node, self.tag());
+        cx.tree.set_shape(node, self.tag());
         Ok(node)
     }
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
-        if cx.tree.memo_of(node) == self.tag() {
+        if cx.tree.shape_of(node) == self.tag() {
             let now = self.change(cx, node);
             if now != node {
-                cx.tree.set_memo(now, self.tag());
+                cx.tree.set_shape(now, self.tag());
             }
             cx.publish(node, now);
             return;

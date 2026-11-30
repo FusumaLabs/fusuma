@@ -47,6 +47,22 @@ impl<const N: usize> Tree<N> {
         self.slot(id).map_or(0, |i| self.nodes[i].class)
     }
 
+    /// Writes which kind (1 to 15) of a screen described as data this node was made from, so the next pass can tell a node to
+    /// change from a node to replace. It lives in the high bits of the node's flag byte, apart from `memo`, so a `lazy` around
+    /// the node does not overwrite it.
+    pub fn set_shape(&mut self, id: NodeId, shape: u8) {
+        debug_assert!(shape < 16, "a shape is four bits");
+        if let Some(i) = self.slot(id) {
+            self.nodes[i].bits = (self.nodes[i].bits & 0x0F) | (shape << 4);
+        }
+    }
+
+    /// What [`set_shape`](Self::set_shape) wrote; 0 for a node it was not written on.
+    #[must_use]
+    pub fn shape_of(&self, id: NodeId) -> u8 {
+        self.slot(id).map_or(0, |i| self.nodes[i].bits >> 4)
+    }
+
     /// Remembers what node `id` (the root of a memoised view) was last made from: 32 bits, a version or a hash of the data it shows.
     pub fn set_memo(&mut self, id: NodeId, value: u32) {
         if let Some(i) = self.slot(id) {

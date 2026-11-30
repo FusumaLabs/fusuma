@@ -247,3 +247,84 @@ fn fewer_fields_remove_their_nodes_and_the_button_stays_last() {
     tap(&mut run, &mut r, "Save");
     assert_eq!(run.state().submitted, 1);
 }
+
+mod seams {
+    use super::*;
+    use fusuma::lazy;
+
+    struct Wrapped;
+
+    impl Program for Wrapped {
+        type State = (u32, u32);
+        type Msg = Msg;
+        fn init() -> (u32, u32) {
+            (0, 0)
+        }
+        fn update(s: &mut (u32, u32), m: Msg) -> Task<Msg> {
+            match m {
+                Msg::Submit => s.0 += 1,
+                Msg::Typed(_, n) => s.1 = n as u32,
+                Msg::Volume(_, v) => s.1 = u32::from(v),
+                _ => {}
+            }
+            Task::none()
+        }
+        fn view<'a>(s: &'a (u32, u32), _: &Env) -> impl Children<Msg> + 'a {
+            (
+                lazy(&s.0, move || {
+                    Ui::column(vec![
+                        Ui::text_field("", 7, |i, t| Msg::Typed(i, t.len())),
+                        Ui::slider(500, 3, Msg::Volume),
+                        Ui::text(format!("n{}", s.0)),
+                    ])
+                }),
+                Ui::button("Go", Msg::Submit),
+            )
+        }
+    }
+
+    #[test]
+    fn a_ui_under_lazy_is_changed_not_replaced() {
+        let mut run = Runner::<Wrapped, 32, 16, 0>::new(320, 300);
+        let mut r = fusuma_render_vello_cpu::new(320, 300).unwrap();
+        run.frame(&mut r).unwrap();
+        let field = |run: &Runner<Wrapped, 32, 16, 0>| {
+            run.tree()
+                .semantics()
+                .find(|s| s.role == Role::TextField)
+                .unwrap()
+                .id
+        };
+        let before = field(&run);
+        run.send(Msg::Submit);
+        run.frame(&mut r).unwrap();
+        assert!(
+            run.tree().semantics().any(|s| s.name == "n1"),
+            "the closure ran again"
+        );
+        assert_eq!(before, field(&run), "the text field kept its node");
+    }
+
+    #[test]
+    fn slider_and_text_field_send_their_own_number() {
+        let mut run = Runner::<Wrapped, 32, 16, 0>::new(320, 300);
+        let mut r = fusuma_render_vello_cpu::new(320, 300).unwrap();
+        run.frame(&mut r).unwrap();
+        let s = run
+            .tree()
+            .semantics()
+            .find(|s| s.role == Role::Slider)
+            .unwrap();
+        let rect = run.tree().rect(s.id).unwrap();
+        let p = Point::new(rect.x + rect.w as i32 - 4, rect.y + rect.h as i32 / 2);
+        for e in [Pointer::Down(p), Pointer::Up(p), Pointer::Leave] {
+            run.pointer(e);
+        }
+        run.frame(&mut r).unwrap();
+        assert!(
+            run.state().1 > 800,
+            "slider 3 sent its value: {:?}",
+            run.state()
+        );
+    }
+}
