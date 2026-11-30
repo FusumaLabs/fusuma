@@ -156,7 +156,7 @@ fn ours(c: &Case) -> Vec<Rect> {
                     Some(Col::Fill(_)) => Track::fill(1),
                     _ => Track::AUTO,
                 })
-                .height(if has_height(&c) {
+                .height(if has_height(c) {
                     Length::Fixed(c.h)
                 } else {
                     Length::Content
@@ -238,7 +238,7 @@ fn taffy(c: &Case) -> Vec<Rect> {
                 display: t::Display::Grid,
                 size: t::Size {
                     width: t::Dimension::from_length(c.w as f32),
-                    height: if has_height(&c) {
+                    height: if has_height(c) {
                         t::Dimension::from_length(c.h as f32)
                     } else {
                         t::Dimension::AUTO
@@ -284,7 +284,7 @@ fn taffy(c: &Case) -> Vec<Rect> {
 fn has_height(c: &Case) -> bool {
     match c.rows {
         Some(Col::Fill(_)) => true,
-        None => c.h % 2 == 0,
+        None => c.h.is_multiple_of(2),
         _ => false,
     }
 }
