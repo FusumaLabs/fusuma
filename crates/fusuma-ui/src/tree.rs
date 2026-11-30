@@ -173,6 +173,9 @@ pub struct Style {
     #[cfg(feature = "box-model")]
     /// The gap between the lines of a wrap or the rows of a grid (`u16::MAX`: the same as `gap`).
     pub row_gap: u16,
+    #[cfg(feature = "box-model")]
+    /// Which margins are `auto` (take the room that is left): bit 0 left, 1 top, 2 right, 3 bottom.
+    pub auto: u8,
 }
 
 impl Style {
@@ -212,6 +215,8 @@ impl Style {
         edges: [0; 4],
         #[cfg(feature = "box-model")]
         row_gap: u16::MAX,
+        #[cfg(feature = "box-model")]
+        auto: 0,
     };
 
     /// The default style.
@@ -247,6 +252,37 @@ impl Style {
             gap as u16
         };
         Self { gap, ..self }
+    }
+
+    /// With `auto` margins on the sides that are true (left, top, right, bottom): along the flow they take the room left over
+    /// (so `auto` on the left of the last child of a row pushes it to the right edge); across it they put the child in the middle
+    /// (both sides) or at the far edge (the near side). A child with one does not stretch.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn margin_auto(self, left: bool, top: bool, right: bool, bottom: bool) -> Self {
+        let auto = (left as u8) | (top as u8) << 1 | (right as u8) << 2 | (bottom as u8) << 3;
+        Self { auto, ..self }
+    }
+
+    /// Which margins are `auto` along the flow of `axis` (start, end) and across it (start, end), left to right in a row.
+    #[must_use]
+    pub const fn autos(&self, row: bool, rtl: bool) -> ((bool, bool), (bool, bool)) {
+        #[cfg(feature = "box-model")]
+        {
+            let a = self.auto;
+            let (l, t, r, b) = (a & 1 == 1, a & 2 == 2, a & 4 == 4, a & 8 == 8);
+            if row {
+                let main = if rtl { (r, l) } else { (l, r) };
+                (main, (t, b))
+            } else {
+                ((t, b), (l, r))
+            }
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            let _ = (row, rtl);
+            ((false, false), (false, false))
+        }
     }
 
     /// With a gap between the lines of a wrap or the rows of a grid that differs from the one between the children in a line.

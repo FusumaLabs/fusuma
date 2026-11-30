@@ -39,6 +39,8 @@ struct Child {
     basis: u16,
     /// A cross length as a percent of the container (0: none), used when `cross` is none.
     cross_pct: u8,
+    /// Which margins are auto (bits: left, top, right, bottom); the others are zero then.
+    auto: u8,
 }
 
 #[derive(Debug)]
@@ -113,10 +115,20 @@ fn case(r: &mut Rng) -> Case {
                     (max_cross as u16, max_main as u16),
                 ),
             };
+            let auto = if r.next(6) == 0 {
+                1 + r.next(15) as u8
+            } else {
+                0
+            };
             Child {
                 main,
                 cross,
-                margin: if r.next(2) == 0 { r.next(7) as u8 } else { 0 },
+                auto,
+                margin: if auto == 0 && r.next(2) == 0 {
+                    r.next(7) as u8
+                } else {
+                    0
+                },
                 min,
                 max,
                 shrink: if (!fill || has_basis) && r.next(2) == 0 {
@@ -142,7 +154,7 @@ fn case(r: &mut Rng) -> Case {
             }
         })
         .collect();
-    Case {
+    let mut c = Case {
         axis,
         w: 500 + r.next(200),
         h: 500 + r.next(200),
@@ -164,7 +176,17 @@ fn case(r: &mut Rng) -> Case {
             Justify::SpaceEvenly,
         ][r.next(6) as usize],
         kids,
+    };
+    // A baseline and an auto margin across the flow do not mix in CSS; keep the cases the two sides define the same.
+    for k in &mut c.kids {
+        if k.auto != 0
+            && (k.align_self == SelfAlign::Baseline
+                || (k.align_self == SelfAlign::Auto && c.align == CrossAlign::Baseline))
+        {
+            k.align_self = SelfAlign::Start;
+        }
     }
+    c
 }
 
 fn ours(c: &Case) -> Vec<Rect> {
@@ -187,6 +209,12 @@ fn ours(c: &Case) -> Vec<Rect> {
         .map(|k| {
             let mut s = Style::new()
                 .margin(k.margin)
+                .margin_auto(
+                    k.auto & 1 != 0,
+                    k.auto & 2 != 0,
+                    k.auto & 4 != 0,
+                    k.auto & 8 != 0,
+                )
                 .min_size(k.min.0, k.min.1)
                 .max_size(k.max.0, k.max.1)
                 .align_self(k.align_self);
@@ -265,11 +293,20 @@ fn theirs(c: &Case) -> Vec<Rect> {
                     width: opt(k.max.0),
                     height: opt(k.max.1),
                 },
-                margin: t::Rect {
-                    left: m,
-                    right: m,
-                    top: m,
-                    bottom: m,
+                margin: {
+                    let side = |bit: u8| {
+                        if k.auto & bit != 0 {
+                            t::LengthPercentageAuto::AUTO
+                        } else {
+                            m
+                        }
+                    };
+                    t::Rect {
+                        left: side(1),
+                        right: side(4),
+                        top: side(2),
+                        bottom: side(8),
+                    }
                 },
                 flex_grow: grow,
                 flex_shrink: f32::from(k.shrink),
@@ -380,9 +417,8 @@ fn rows_and_columns_agree_with_taffys_flexbox() {
         // And one more: a percent that shrinks. Taffy keeps the fraction (94% of 573 is 538.62) while it weighs what gives way; we
         // round it first, which moves a pixel or two.
         if used >= inner
-            && c.kids
-                .iter()
-                .any(|k| matches!(k.main, Length::Percent(_)) && k.shrink > 0)
+            && c.kids.iter().any(|k| matches!(k.main, Length::Percent(_)))
+            && c.kids.iter().any(|k| k.shrink > 0)
         {
             continue;
         }

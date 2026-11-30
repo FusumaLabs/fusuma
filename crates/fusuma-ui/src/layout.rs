@@ -691,6 +691,46 @@ impl<const N: usize> Tree<N> {
                 widest[col as usize] = widest[col as usize].max(outer(n));
             }
         });
+        // A child over several columns asks the auto ones it covers for what the columns it covers do not already give it, equally;
+        // the shortest spans first, as CSS does.
+        for sp in 2..=u32::from(cols.min(8)) {
+            self.grid_each(i, cols, |n, col, span| {
+                if span != sp {
+                    return;
+                }
+                let range = col as usize..(col + span) as usize;
+                let have = range
+                    .clone()
+                    .fold(0u32, |a, k| {
+                        a.saturating_add(match tracks[k].size() {
+                            TrackSize::Fixed(px) => u32::from(px),
+                            _ => widest[k],
+                        })
+                    })
+                    .saturating_add(gap.saturating_mul(span - 1));
+                // One that covers a filling column leaves the auto ones alone: the fill takes what it needs.
+                if range
+                    .clone()
+                    .any(|k| matches!(tracks[k].size(), TrackSize::Fill(_)))
+                {
+                    return;
+                }
+                let autos = range
+                    .clone()
+                    .filter(|&k| tracks[k].size() == TrackSize::Auto)
+                    .count() as u32;
+                let need = outer(n).saturating_sub(have);
+                if autos > 0 && need > 0 {
+                    let (each, mut extra) = (need / autos, need % autos);
+                    for k in range {
+                        if tracks[k].size() == TrackSize::Auto {
+                            widest[k] += each + u32::from(extra > 0);
+                            extra = extra.saturating_sub(1);
+                        }
+                    }
+                }
+            });
+        }
         let mut w = [0u32; 8];
         let (mut taken, mut weights) = (0u32, 0u32);
         for k in 0..usize::from(cols.min(8)) {
@@ -714,6 +754,21 @@ impl<const N: usize> Tree<N> {
                 w[k] = share;
                 room = room.saturating_sub(share);
                 left = left.saturating_sub(f);
+            }
+        }
+        // With nothing to fill, what is left goes to the auto tracks, equally (CSS stretches them, `justify-content: normal`).
+        if weights == 0 && !natural && room > 0 {
+            let autos = (0..usize::from(cols.min(8)))
+                .filter(|&k| tracks[k].size() == TrackSize::Auto)
+                .count() as u32;
+            if let Some(each) = room.checked_div(autos) {
+                let mut extra = room % autos;
+                for k in 0..usize::from(cols.min(8)) {
+                    if tracks[k].size() == TrackSize::Auto {
+                        w[k] += each + u32::from(extra > 0);
+                        extra = extra.saturating_sub(1);
+                    }
+                }
             }
         }
         Cols {
@@ -1018,6 +1073,26 @@ impl<const N: usize> Tree<N> {
             Justify::Start
         };
         let left = plan.left;
+        // Auto margins along the flow take what `justify` would have spread.
+        let row = axis == Axis::Row;
+        let mut slots = 0u32;
+        let mut c = self.nodes[i].first;
+        while let Some(ci) = c {
+            let child = &self.nodes[usize::from(ci)];
+            if !child.skipped() {
+                let ((a, b), _) = child.style.autos(row, self.rtl);
+                slots += u32::from(a) + u32::from(b);
+            }
+            c = child.next;
+        }
+        let (justify, auto_room) = if slots > 0 && left > 0 {
+            (Justify::Start, left)
+        } else {
+            (justify, 0)
+        };
+        let mut slot = 0u32;
+        let auto_at =
+            |k: u32| (u64::from(auto_room) * u64::from(k) / u64::from(slots.max(1))) as i64;
         // Along a row, children aligned by their baseline hang from the lowest first line among them.
         let mut line_base = 0i64;
         if axis == Axis::Row {
@@ -1092,9 +1167,12 @@ impl<const N: usize> Tree<N> {
                 base
             };
             let main_px = inner_main;
+            let ((auto_a, auto_b), (cross_a, cross_b)) = child_style.autos(row, self.rtl);
             let align = match child_style.align_in(st.align) {
                 // A column has no baseline to line up on.
                 CrossAlign::Baseline if axis == Axis::Column => CrossAlign::Start,
+                // An auto margin across the flow decides where the child sits, and it does not stretch.
+                _ if cross_a || cross_b => CrossAlign::Start,
                 other => other,
             };
             // A label's text is drawn from its left edge, so stretching it across a column changes nothing that is
@@ -1118,15 +1196,23 @@ impl<const N: usize> Tree<N> {
             let held = child_style.clamp(size_of(axis, main_px, cross_px));
             let (main_px, cross_px) = (main_of(axis, held), cross_of(axis, held));
             let outer_main = main_px.saturating_add(m2);
+            let cross_free = (i64::from(cross_total) - i64::from(cross_px + m2)).max(0);
             let cross_off = match align {
                 CrossAlign::Baseline => line_base - i64::from(Self::base_in(&self.nodes[ci], held)),
                 _ => i64::from(m),
+            } + match (cross_a, cross_b) {
+                (true, true) => cross_free / 2,
+                (true, false) => cross_free,
+                (false, true) => 0,
+                (false, false) => 0,
             } + match align {
                 CrossAlign::Start | CrossAlign::Stretch | CrossAlign::Baseline => 0,
                 CrossAlign::Center => (i64::from(cross_total) - i64::from(cross_px + m2)) / 2,
                 CrossAlign::End => i64::from(cross_total) - i64::from(cross_px + m2),
             };
-            let before = justify.before(left, count, index);
+            slot += u32::from(auto_a);
+            let before = justify.before(left, count, index) + auto_at(slot);
+            slot += u32::from(auto_b);
             index += 1;
             let at = pos + before + i64::from(m);
             let rect = match axis {
@@ -1750,6 +1836,69 @@ mod tests {
         // Two columns of 45 with 10 between; the next row starts 10 + 3 down.
         assert_eq!(rect(&t, b).x - rect(&t, a).x, 55);
         assert_eq!(rect(&t, c).y - rect(&t, a).y, 13);
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn an_auto_margin_takes_the_room_left_in_a_row_and_a_column() {
+        let mut t = Tree::<16>::new();
+        let root = t
+            .row(
+                None,
+                Style::new()
+                    .width(Length::Fixed(100))
+                    .height(Length::Fixed(60)),
+            )
+            .unwrap();
+        let a = t.spacer(Some(root), fixed(10, 10)).unwrap();
+        // Auto on the left pushes the child to the end of the row; auto above and below centres it across.
+        let b = t
+            .spacer(
+                Some(root),
+                fixed(10, 10).margin_auto(true, true, false, true),
+            )
+            .unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 60));
+        assert_eq!(rect(&t, a).x, 0);
+        assert_eq!(rect(&t, b).x, 90);
+        assert_eq!(rect(&t, b).y, 25);
+        // Two autos share the room: the child sits in the middle.
+        let mut t = Tree::<16>::new();
+        let root = t
+            .column(
+                None,
+                Style::new()
+                    .width(Length::Fixed(60))
+                    .height(Length::Fixed(100)),
+            )
+            .unwrap();
+        let c = t
+            .spacer(
+                Some(root),
+                fixed(10, 10).margin_auto(true, true, true, true),
+            )
+            .unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 60, 100));
+        assert_eq!((rect(&t, c).x, rect(&t, c).y), (25, 45));
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn auto_columns_share_what_is_left_when_nothing_fills() {
+        let mut t = Tree::<16>::new();
+        let g = t
+            .grid_tracks(
+                None,
+                &[Track::fixed(20), Track::AUTO, Track::AUTO],
+                Style::new().width(Length::Fixed(100)),
+            )
+            .unwrap();
+        let a = t.spacer(Some(g), fixed(10, 5)).unwrap();
+        let b = t.spacer(Some(g), fixed(10, 5)).unwrap();
+        let c = t.spacer(Some(g), fixed(10, 5)).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 50));
+        // 100 - 20 fixed = 80 left over for the two auto columns (their content is 10 each): 40 each.
+        assert_eq!((rect(&t, a).w, rect(&t, b).x, rect(&t, c).x), (20, 20, 60));
     }
 
     #[cfg(feature = "box-model")]

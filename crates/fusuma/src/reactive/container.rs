@@ -197,6 +197,15 @@ impl<C> Container<C> {
         self
     }
 
+    /// `auto` margins on the sides that are true (left, top, right, bottom): along the flow they take the room left over, across it
+    /// they centre the child or put it at the far edge.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn margin_auto(mut self, left: bool, top: bool, right: bool, bottom: bool) -> Self {
+        self.style = self.style.margin_auto(left, top, right, bottom);
+        self
+    }
+
     /// A gap between the lines of a wrap or the rows of a grid that differs from the one between the children in a line.
     #[cfg(feature = "box-model")]
     #[must_use]
