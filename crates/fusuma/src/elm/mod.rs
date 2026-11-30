@@ -42,7 +42,10 @@ pub use container::{
 pub use custom::{Hosted, widget};
 pub use env::{Env, Locale};
 pub use host::Host;
-pub use keyed::{Custom, Each, Either, Either3, Either4, Imperative, Memo, each, imperative, memo};
+pub use keyed::{
+    Custom, Each, Either, Either3, Either4, Imperative, Lazy, Memo, each, imperative, lazy, memo,
+    stamp,
+};
 pub use leaf::{
     Button, Checkbox, HostSurface, Progress, Spacer, Text, Toast, button, checkbox, host_surface,
     progress, spacer, text, text_fmt, toast,

@@ -204,7 +204,7 @@ impl<const N: usize> Tree<N> {
 
     /// Whether node `i` is not on the screen by itself: a closed dialog, a toast that is not showing.
     fn is_absent(&self, i: usize) -> bool {
-        if self.nodes[i].hidden {
+        if self.nodes[i].hidden() {
             return true;
         }
         match self.nodes[i].kind {

@@ -3,7 +3,7 @@
 
 use fusuma::{
     Cx, Handler, Host, Imperative, button, card, column, dialog, each, gestures, imperative, item,
-    memo, menu, named, radio, row, scroll, slider, switch, tab, tab_bar, text, text_field,
+    lazy, memo, menu, named, radio, row, scroll, slider, switch, tab, tab_bar, text, text_field,
 };
 use fusuma_render::{Point, Rect};
 use fusuma_render_vello_cpu::VelloCpu;
@@ -497,4 +497,59 @@ fn a_view_listens_for_a_long_press_and_a_swipe_on_its_node() {
         source: card_node,
         kind: ActionKind::Clicked,
     },);
+}
+
+#[test]
+fn a_lazy_view_does_not_even_call_its_closure_while_its_key_is_the_same() {
+    let calls = Counter(std::cell::Cell::new(0));
+    let view = |label: &'static str, price: u32, qty: u32| {
+        (lazy(&(price, qty), || {
+            calls.0.set(calls.0.get() + 1);
+            card((text(label), button("go").on_press(Msg::Plain)))
+        }),)
+    };
+    let mut p = Page::new();
+    p.sync(&view("one", 100, 5));
+    assert_eq!(p.names(), ["one", "go"]);
+    assert_eq!(calls.0.get(), 1);
+    // Same key: the closure is not called, the old picture stays and its message still works.
+    p.sync(&view("two", 100, 5));
+    assert_eq!(p.names(), ["one", "go"]);
+    assert_eq!(calls.0.get(), 1);
+    let go = p.named("go");
+    assert_eq!(p.tap(go), Some(Msg::Plain));
+    // Either part of the key changing makes it again, and a change back does too.
+    p.sync(&view("two", 101, 5));
+    assert_eq!(p.names(), ["two", "go"]);
+    assert_eq!(calls.0.get(), 2);
+    p.sync(&view("three", 101, 6));
+    assert_eq!(p.names(), ["three", "go"]);
+    assert_eq!(calls.0.get(), 3);
+    p.sync(&view("four", 100, 5));
+    assert_eq!(p.names(), ["four", "go"]);
+    assert_eq!(calls.0.get(), 4);
+    assert_eq!(p.tap(p.named("go")), Some(Msg::Plain));
+}
+
+#[test]
+fn the_stamp_tells_apart_neighbouring_numbers_and_the_environment() {
+    use fusuma::{Env, Locale, stamp};
+    // No two of the first thousand price/quantity pairs share a stamp.
+    let mut seen = std::collections::HashSet::new();
+    for price in 0..40u32 {
+        for qty in 0..25u32 {
+            assert!(seen.insert(stamp(&(price, qty))), "{price} {qty}");
+        }
+    }
+    let env = Env::new(fusuma_ui::Screen::new(240, 200));
+    let mut other = env;
+    assert_eq!(env.stamp(), other.stamp());
+    other.text_scale = 150;
+    assert_ne!(env.stamp(), other.stamp());
+    other = env;
+    other.dark = false;
+    assert_ne!(env.stamp(), other.stamp());
+    other = env;
+    other.locale = Locale::new("ro", &["x"]);
+    assert_ne!(env.stamp(), other.stamp());
 }

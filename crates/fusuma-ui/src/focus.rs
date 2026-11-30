@@ -32,7 +32,7 @@ impl<const N: usize> Tree<N> {
     /// Whether node `i` can take the focus: something that can be pressed and is enabled.
     pub(crate) fn focusable(&self, i: usize) -> bool {
         let n = &self.nodes[i];
-        n.alive && n.kind.pressable() && !n.disabled_eff && !self.blocked(i)
+        n.alive() && n.kind.pressable() && !n.disabled_eff && !self.blocked(i)
     }
 
     /// Gives the focus to `target` (or takes it away with `None`), redrawing the two that change.

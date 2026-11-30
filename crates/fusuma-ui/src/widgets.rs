@@ -45,7 +45,7 @@ impl<const N: usize> Tree<N> {
     pub fn activate_node(&mut self, id: NodeId) -> bool {
         let Some(i) = self.slot(id) else { return false };
         if self.nodes[i].disabled_eff
-            || self.nodes[i].hidden
+            || self.nodes[i].hidden()
             || self.blocked(i)
             || !self.focusable(i)
         {

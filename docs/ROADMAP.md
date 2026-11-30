@@ -456,6 +456,14 @@ the same pixels as the hand-built page, a message log that replays to the same s
   window before a frame and runs the view again if so (the row text comes from `label`, so the state owns the data);
   a tap sends the row's index in the list, not the pool's. 100 000 rows: a 64-node tree, a rebuild of 1 us (a keyed
   `each` of 1 600 rows: 4 801 nodes, 125 us; `examples/rebuild_bench.rs`)
+- [x] **`lazy(&key, || view)`** (Elm's `lazy`): a subtree made from any `Hash` key, hashed to 32 bits (FNV-1a, `no_std`); while the key is
+  the same the closure is not called, the subtree is not visited and its messages are kept (`Env::stamp()` goes in the key when the
+  subtree reads the environment). The node's memo grew from 16 to 32 bits; `alive`, `hidden` and `disabled` share one byte so a node
+  stays 184 bytes. `memo(u16, view)` stays for a value you control. **Layout follows what changed, not the tree's capacity**: the
+  clearing of the layout, place and paint requests, the measuring walk and the placing walk go only where a request was made (a
+  request marks every ancestor), and the dialog and paragraph scans run only when there are some. Trading screen (2 x 40 order
+  book levels + 200 quotes, 924 nodes, 5 cells change per tick, `examples/trading_bench.rs`): view + rebuild 31-42 us -> 6 us with
+  `lazy`; layout 78-160 us (growing with a capacity of 1 024 to 16 384 slots) -> 31 us at any capacity, most of it text shaping
 - [x] **`Env`** (`view(&State, &Env)`, `on_screen(&Env)`, `Component::view(state, &Env)`): what a view is made for besides the state: the
   `Screen` (`env.width`, `env.class()`, by deref), the person's text size (`env.text_scale`, 50 to 400) and a `Locale` (a tag and a static
   table; `env.t(key)`). A view stays a pure function of `(state, env)`: no hidden reader. `Runner::set_locale` and `set_text_scale` make

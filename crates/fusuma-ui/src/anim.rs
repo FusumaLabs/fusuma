@@ -37,7 +37,7 @@ impl<const N: usize> Tree<N> {
         let mut any = false;
         for i in 0..N {
             let n = &self.nodes[i];
-            if !n.alive || n.hidden || n.rect.is_empty() {
+            if !n.alive() || n.hidden() || n.rect.is_empty() {
                 continue;
             }
             if let Kind::Spinner { phase } = &mut self.nodes[i].kind {
@@ -82,7 +82,7 @@ impl<const N: usize> Tree<N> {
             n.sub.remove(Flags::ANIM);
         }
         for i in 0..N {
-            if self.nodes[i].alive && self.nodes[i].own.has(Flags::ANIM) {
+            if self.nodes[i].alive() && self.nodes[i].own.has(Flags::ANIM) {
                 let mut up = Some(i);
                 while let Some(c) = up {
                     self.nodes[c].sub.insert(Flags::ANIM);

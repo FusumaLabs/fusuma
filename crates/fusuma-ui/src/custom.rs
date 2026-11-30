@@ -1180,7 +1180,7 @@ impl<const N: usize> Tree<N> {
         let mut any = false;
         for i in 0..N {
             let n = &self.nodes[i];
-            if !n.alive || n.hidden || n.rect.is_empty() {
+            if !n.alive() || n.hidden() || n.rect.is_empty() {
                 continue;
             }
             let Kind::Custom { handle, .. } = n.kind else {

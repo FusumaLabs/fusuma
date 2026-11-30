@@ -220,7 +220,7 @@ impl<const N: usize> Tree<N> {
         while let Some(c) = cur {
             match self.nodes[c].kind {
                 Kind::Dialog { open: false, .. } => return true,
-                _ if self.nodes[c].hidden => return true,
+                _ if self.nodes[c].hidden() => return true,
                 Kind::Dialog { open: true, .. } if Some(c) == modal => inside_modal = true,
                 _ => {}
             }
@@ -259,7 +259,7 @@ impl<const N: usize> Tree<N> {
         let alpha = r.capabilities().alpha;
         let mut cur = Some(root);
         while let Some(i) = cur {
-            if self.nodes[i].hidden {
+            if self.nodes[i].hidden() {
                 cur = self.after_subtree(i, root);
                 continue;
             }
@@ -323,7 +323,7 @@ impl<const N: usize> Tree<N> {
     pub(crate) fn advance_dialogs(&mut self, theme: &Theme, dt_ms: u32) -> bool {
         let mut running = false;
         for i in 0..N {
-            if !self.nodes[i].alive {
+            if !self.nodes[i].alive() {
                 continue;
             }
             let Kind::Dialog {

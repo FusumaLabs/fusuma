@@ -105,7 +105,7 @@ impl<const N: usize> Tree<N> {
             if i != source
                 && n.gestures & DROP != 0
                 && !n.disabled_eff
-                && !n.hidden
+                && !n.hidden()
                 && n.rect.contains(p)
                 && self.in_viewports(i, p)
                 && !self.is_inside(i, source)

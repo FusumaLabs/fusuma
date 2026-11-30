@@ -200,7 +200,7 @@ impl<const N: usize> Tree<N> {
         }
         for i in 0..N {
             let n = &self.nodes[i];
-            if !n.alive
+            if !n.alive()
                 || n.first.is_none()
                 || !matches!(n.kind, Kind::Surface { id: s } if s == id)
                 || self.in_hidden(i)
@@ -296,7 +296,7 @@ impl<const N: usize> Tree<N> {
     /// fills the stale surfaces after the frame fills this one. Does nothing for a name that is not in the tree.
     pub fn surface_changed(&mut self, id: u32) {
         for i in 0..N {
-            if self.nodes[i].alive
+            if self.nodes[i].alive()
                 && matches!(self.nodes[i].kind, Kind::Surface { id: s } if s == id)
                 && !self.in_hidden(i)
             {
@@ -315,7 +315,7 @@ impl<const N: usize> Tree<N> {
         let mut at = Some(root);
         while let Some(i) = at {
             let n = &self.nodes[i];
-            if n.hidden {
+            if n.hidden() {
                 // Skip this subtree: next sibling, or the next one up.
                 at = self.next_after(i, root);
                 continue;

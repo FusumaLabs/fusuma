@@ -59,7 +59,7 @@ impl<const N: usize> Tree<N> {
         self.paint_dialogs(renderer, theme, None)?;
         self.paint_toasts(renderer, theme, None)?;
         self.paint_drag(renderer, theme, None)?;
-        self.clear_flag(Flags::PAINT);
+        self.clear_requests(Flags::PAINT);
         self.damage = None;
         self.pieces.clear();
         self.rest = None;
@@ -102,7 +102,7 @@ impl<const N: usize> Tree<N> {
                 result = result.and(done);
             }
             // A hidden node, and all it holds, is not drawn.
-            if i != root && self.nodes[i].hidden {
+            if i != root && self.nodes[i].hidden() {
                 cur = self.after_subtree(i, root);
                 continue;
             }
@@ -218,7 +218,7 @@ impl<const N: usize> Tree<N> {
         // Everything that changed lies inside the region: nothing is left to redraw.
         let covered = self.damage.is_none_or(|d| region.intersect(&d) == d);
         if covered {
-            self.clear_flag(Flags::PAINT);
+            self.clear_requests(Flags::PAINT);
             self.damage = None;
             self.pieces.clear();
             self.rest = None;

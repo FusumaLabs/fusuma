@@ -102,7 +102,7 @@ impl<const N: usize> Tree<N> {
             let inherited = self.nodes[i]
                 .parent
                 .is_some_and(|p| self.nodes[usize::from(p)].disabled_eff);
-            let now = self.nodes[i].disabled || inherited;
+            let now = self.nodes[i].disabled() || inherited;
             if now != self.nodes[i].disabled_eff {
                 self.nodes[i].disabled_eff = now;
                 self.request(i, Flags::PAINT | Flags::ANIM);
@@ -153,7 +153,12 @@ impl<const N: usize> Tree<N> {
                     }
                 }
             }
-            let mut cur = Some(self.leftmost_leaf(root));
+            // Without `all`, only the nodes whose subtree changed, and the walk goes down only where something did.
+            let mut cur = Some(if all {
+                self.leftmost_leaf(root)
+            } else {
+                self.first_changed_leaf(root)
+            });
             while let Some(i) = cur {
                 if all || self.nodes[i].sub.has(Flags::LAYOUT) {
                     let before = self.nodes[i].size;
@@ -162,7 +167,13 @@ impl<const N: usize> Tree<N> {
                         self.mark_arrangement(i, before);
                     }
                 }
-                cur = if i == root { None } else { self.post_next(i) };
+                cur = if i == root {
+                    None
+                } else if all {
+                    self.post_next(i)
+                } else {
+                    self.post_next_changed(i)
+                };
             }
             // Place: every node before its children. When only some nodes changed, only the subtrees whose arrangement
             // can have changed are placed again (a node that kept its size and its place leaves its parent's other
@@ -206,8 +217,8 @@ impl<const N: usize> Tree<N> {
         }
         // The cursor of a text field a press landed on, and where the caret is.
         self.resolve_input(renderer, theme);
-        self.clear_flag(Flags::LAYOUT);
-        self.clear_flag(Flags::PLACE);
+        self.clear_requests(Flags::LAYOUT);
+        self.clear_requests(Flags::PLACE);
         // From here the rows are where they will be drawn, so a change in the shifting window can be drawn over it.
         self.shift_laid = self.shift.is_some();
         // Things may have moved under the pointer.
@@ -237,8 +248,11 @@ impl<const N: usize> Tree<N> {
     /// A dialog, a menu or a toast is placed by where something else is (the middle of the screen, a widget it hangs from),
     /// so it is placed again after the nodes that may have moved.
     fn place_overlays(&mut self, bounds: Rect, margin: u32) {
+        if self.overlays == 0 {
+            return;
+        }
         for i in 0..N {
-            if self.nodes[i].alive
+            if self.nodes[i].alive()
                 && matches!(self.nodes[i].kind, Kind::Dialog { .. } | Kind::Toast { .. })
             {
                 self.place_from(i, i, bounds, margin);
@@ -255,7 +269,7 @@ impl<const N: usize> Tree<N> {
         full.place_all(root, bounds, margin);
         PLACED.with(|c| c.set(counted));
         for i in 0..N {
-            if self.nodes[i].alive {
+            if self.nodes[i].alive() {
                 assert_eq!(
                     self.nodes[i].rect, full.nodes[i].rect,
                     "node {i} ({:?}) is not where a full layout puts it",
@@ -265,23 +279,66 @@ impl<const N: usize> Tree<N> {
         }
     }
 
-    /// Places the subtrees of the nodes that asked for it ([`Flags::PLACE`]).
+    /// The first node, going down through the children that changed ([`Flags::LAYOUT`] in their subtree), after which `i` is
+    /// the next to measure in the order children before parents.
+    fn first_changed_leaf(&self, mut i: usize) -> usize {
+        while let Some(c) = self.first_changed_child(self.nodes[i].first) {
+            i = c;
+        }
+        i
+    }
+
+    /// The first of the siblings from `from` on whose subtree changed.
+    fn first_changed_child(&self, mut from: Option<u16>) -> Option<usize> {
+        while let Some(c) = from {
+            if self.nodes[usize::from(c)].sub.has(Flags::LAYOUT) {
+                return Some(usize::from(c));
+            }
+            from = self.nodes[usize::from(c)].next;
+        }
+        None
+    }
+
+    /// After `i`, the next node to measure when only what changed is measured: a later sibling that changed (and what changed
+    /// under it), or the parent.
+    fn post_next_changed(&self, i: usize) -> Option<usize> {
+        match self.first_changed_child(self.nodes[i].next) {
+            Some(n) => Some(self.first_changed_leaf(n)),
+            None => self.nodes[i].parent.map(usize::from),
+        }
+    }
+
+    /// Places the subtrees of the nodes that asked for it ([`Flags::PLACE`]), looking only where something asked. A node that
+    /// asked is placed with everything under it, so what is under it is not looked at again.
     fn place_dirty(&mut self, bounds: Rect, margin: u32) {
-        for i in 0..N {
-            if self.nodes[i].alive && self.nodes[i].own.has(Flags::PLACE) {
+        let Some(root) = self.root.map(usize::from) else {
+            return;
+        };
+        let mut cur = Some(root);
+        while let Some(i) = cur {
+            if !self.nodes[i].sub.has(Flags::PLACE) {
+                cur = self.after_subtree(i, root);
+            } else if self.nodes[i].own.has(Flags::PLACE) {
                 self.place_from(i, i, bounds, margin);
+                cur = self.after_subtree(i, root);
+            } else {
+                cur = self.preorder_next(i, root);
             }
         }
     }
 
     /// Remembers for every paragraph and flow the width it was placed at; true when one changed.
     fn settle_paragraphs(&mut self) -> bool {
+        if self.wrapped == 0 {
+            return false;
+        }
         let mut changed = false;
         for n in &mut self.nodes {
+            let (alive, rect_w, pad) = (n.alive(), n.rect.w, n.style.pad());
             if let Kind::Paragraph { wrap_w, .. } | Kind::Flow { wrap_w, .. } = &mut n.kind
-                && n.alive
+                && alive
             {
-                let width = n.rect.w.saturating_sub(n.style.pad().saturating_mul(2));
+                let width = rect_w.saturating_sub(pad.saturating_mul(2));
                 if *wrap_w != width {
                     *wrap_w = width;
                     changed = true;
@@ -312,7 +369,7 @@ impl<const N: usize> Tree<N> {
             #[cfg(test)]
             PLACED.with(|c| c.set(c.get() + 1));
             // A hidden node is given no place and nothing in it is placed: it keeps what it had for when it is shown.
-            if self.nodes[i].hidden {
+            if self.nodes[i].hidden() {
                 cur = self.after_subtree(i, top);
                 continue;
             }
@@ -576,7 +633,7 @@ impl<const N: usize> Tree<N> {
         let mut c = self.nodes[i].first;
         while let Some(ci) = c {
             let ci = usize::from(ci);
-            if self.nodes[ci].hidden {
+            if self.nodes[ci].hidden() {
                 // No room, and no place: it keeps the state of what it holds for when it comes back.
                 let at = self.nodes[i].rect;
                 self.set_rect(ci, Rect::new(at.x, at.y, 0, 0));
@@ -682,7 +739,7 @@ impl<const N: usize> Tree<N> {
                 (child.style, child.size, child.next)
             };
             if self.nodes[ci].skipped() {
-                if self.nodes[ci].hidden {
+                if self.nodes[ci].hidden() {
                     // No room, and no place: it keeps the state of what it holds for when it comes back.
                     let at = self.nodes[i].rect;
                     self.set_rect(ci, Rect::new(at.x, at.y, 0, 0));

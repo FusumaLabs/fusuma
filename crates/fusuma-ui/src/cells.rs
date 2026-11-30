@@ -507,7 +507,7 @@ impl<const N: usize> Tree<N> {
         // Dialogs and menus, in tree order, on top.
         let mut cur = Some(root);
         while let Some(i) = cur {
-            if self.nodes[i].hidden {
+            if self.nodes[i].hidden() {
                 cur = self.after_subtree(i, root);
                 continue;
             }
@@ -530,7 +530,7 @@ impl<const N: usize> Tree<N> {
             }
         }
         for i in 0..N {
-            if self.nodes[i].alive && !self.in_hidden(i) {
+            if self.nodes[i].alive() && !self.in_hidden(i) {
                 pen.clip = screen;
                 self.cells_toast(i, &mut pen, &look);
             }

@@ -3,7 +3,9 @@
 //! only what differs is touched, with no allocation.
 
 use allocation_counter::measure;
-use fusuma::{App, Children, Env, Locale, Program, Runner, Task, button, column, text, text_fmt};
+use fusuma::{
+    App, Children, Env, Locale, Program, Runner, Task, button, column, lazy, text, text_fmt,
+};
 use fusuma_render_integer::{Embedded, Frame};
 
 #[repr(usize)]
@@ -39,8 +41,10 @@ impl Program for P {
     fn view<'a>(s: &'a u32, env: &Env) -> impl Children<Msg> + 'a {
         // The layout can follow the setting: a button of its own line either way, but a hint only at the normal size.
         let large = env.text_scale > 100;
+        let env = *env;
         (
-            text(env.t(T::Title as usize)).title(),
+            // The title reads the language, so the environment's stamp is its key: it is made again only when that changes.
+            lazy(&env.stamp(), move || text(env.t(T::Title as usize)).title()),
             text_fmt(format_args!("{} x{s}", env.locale.tag())),
             column((button(env.t(T::Save as usize)).on_press(Msg::Save),)),
             fusuma::show(!large, text("hint").caption()),

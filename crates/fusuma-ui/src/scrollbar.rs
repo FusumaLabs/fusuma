@@ -71,7 +71,7 @@ impl<const N: usize> Tree<N> {
         let step = u16::try_from(dt_ms).unwrap_or(u16::MAX - 1);
         let (mut awake, mut changed) = (false, false);
         for i in 0..N {
-            if !self.nodes[i].alive {
+            if !self.nodes[i].alive() {
                 continue;
             }
             let Kind::Scroll { bar, .. } = self.nodes[i].kind else {

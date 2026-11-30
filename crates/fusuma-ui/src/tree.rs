@@ -557,7 +557,8 @@ impl Flags {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Node {
-    pub(crate) alive: bool,
+    /// Alive, hidden and disabled by itself, one bit each (see `Node::alive`): three flags in a byte, so the node keeps its size.
+    pub(crate) bits: u8,
     pub(crate) generation: u16,
     pub(crate) kind: Kind,
     pub(crate) style: Style,
@@ -576,7 +577,6 @@ pub(crate) struct Node {
     pub(crate) sub: Flags,
     pub(crate) hovered: bool,
     pub(crate) active: bool,
-    pub(crate) disabled: bool,
     /// Disabled itself or through an ancestor.
     pub(crate) disabled_eff: bool,
     /// Which gestures the node listens for (see `gesture`).
@@ -584,11 +584,10 @@ pub(crate) struct Node {
     /// How far the node is moved from where its parent puts it, in pixels (a slide in progress, see `transition`).
     pub(crate) shift: (i16, i16),
     /// Alive but not on the screen: no room in its parent, no drawing, no focus, no presses (see `Tree::set_hidden`).
-    pub(crate) hidden: bool,
     /// What a keyed list calls this row, so a rebuilt list finds it again (see `Tree::set_key`).
     pub(crate) key: u32,
     /// What a memoised subtree was last made from (see `Tree::set_memo`).
-    pub(crate) memo: u16,
+    pub(crate) memo: u32,
     /// Which branch of a view with variants this node was built from (see `Tree::set_branch`); 0 for none.
     pub(crate) branch: u16,
     /// The style class a design system's hooks map to a look (see `Theme::button_in`); 0 is the default.
@@ -597,7 +596,7 @@ pub(crate) struct Node {
 
 impl Node {
     const EMPTY: Self = Self {
-        alive: false,
+        bits: 0,
         generation: 0,
         kind: Kind::Spacer,
         style: Style::DEFAULT,
@@ -617,20 +616,45 @@ impl Node {
         sub: Flags(0),
         hovered: false,
         active: false,
-        disabled: false,
         disabled_eff: false,
         gestures: 0,
         shift: (0, 0),
-        hidden: false,
         key: 0,
         memo: 0,
         branch: 0,
         class: 0,
     };
 
+    pub(crate) const ALIVE: u8 = 1;
+    pub(crate) const HIDDEN: u8 = 2;
+    pub(crate) const DISABLED: u8 = 4;
+
+    /// The node is in use (not a free slot).
+    pub(crate) const fn alive(&self) -> bool {
+        self.bits & Self::ALIVE != 0
+    }
+
+    /// Alive but not on the screen (see `Tree::set_hidden`).
+    pub(crate) const fn hidden(&self) -> bool {
+        self.bits & Self::HIDDEN != 0
+    }
+
+    /// Disabled by itself (`disabled_eff` also counts an ancestor).
+    pub(crate) const fn disabled(&self) -> bool {
+        self.bits & Self::DISABLED != 0
+    }
+
+    pub(crate) fn set_bit(&mut self, bit: u8, on: bool) {
+        if on {
+            self.bits |= bit;
+        } else {
+            self.bits &= !bit;
+        }
+    }
+
     /// Whether the parent leaves this node out of its flow: a dialog or toast (placed on their own) or a hidden node.
     pub(crate) const fn skipped(&self) -> bool {
-        self.hidden || self.kind.out_of_flow()
+        self.hidden() || self.kind.out_of_flow()
     }
 }
 
@@ -743,6 +767,10 @@ pub struct Tree<const N: usize> {
     pub(crate) disabled_dirty: bool,
     /// Measure every node again at the next layout, not only the ones that changed (a theme or font change).
     pub(crate) measure_all: bool,
+    /// How many dialogs and toasts are alive: they are placed on their own, so layout looks for them only when there are some.
+    pub(crate) overlays: u16,
+    /// How many paragraphs and flows are alive: their width settles after placing, so layout looks at them only when there are some.
+    pub(crate) wrapped: u16,
     /// The area that needs painting again: everything that changed, as one bounding rectangle.
     pub(crate) damage: Option<Rect>,
     /// The same damage as a few separate rectangles (see `pieces`), so a frame can skip what lies between them.
@@ -810,6 +838,8 @@ impl<const N: usize> Tree<N> {
             bounds: None,
             disabled_dirty: false,
             measure_all: false,
+            overlays: 0,
+            wrapped: 0,
             damage: None,
             pieces: crate::pieces::Pieces::new(),
             drawn: crate::pieces::Pieces::new(),
@@ -844,7 +874,7 @@ impl<const N: usize> Tree<N> {
     pub(crate) fn slot(&self, id: NodeId) -> Option<usize> {
         let i = usize::from(id.index);
         let n = self.nodes.get(i)?;
-        (n.alive && n.generation == id.generation).then_some(i)
+        (n.alive() && n.generation == id.generation).then_some(i)
     }
 
     pub(crate) fn id_of(&self, i: usize) -> NodeId {
@@ -863,7 +893,7 @@ impl<const N: usize> Tree<N> {
     /// How many nodes there are.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.nodes.iter().filter(|n| n.alive).count()
+        self.nodes.iter().filter(|n| n.alive()).count()
     }
 
     /// Whether the tree has no nodes.
@@ -965,6 +995,39 @@ impl<const N: usize> Tree<N> {
         }
     }
 
+    /// Keeps the counts of the kinds layout looks for ([`overlays`](Self::overlays), [`wrapped`](Self::wrapped)).
+    fn count_kind(&mut self, kind: &Kind, added: bool) {
+        let count = match kind {
+            Kind::Dialog { .. } | Kind::Toast { .. } => &mut self.overlays,
+            Kind::Paragraph { .. } | Kind::Flow { .. } => &mut self.wrapped,
+            _ => return,
+        };
+        *count = if added {
+            count.saturating_add(1)
+        } else {
+            count.saturating_sub(1)
+        };
+    }
+
+    /// Takes `flag` off every node, looking only where it was asked for: a request marks the node and every ancestor, so a
+    /// subtree whose root does not carry it holds none. Cost follows what was changed, not the size of the tree.
+    pub(crate) fn clear_requests(&mut self, flag: u8) {
+        let Some(root) = self.root.map(usize::from) else {
+            return;
+        };
+        let mut cur = Some(root);
+        while let Some(i) = cur {
+            if self.nodes[i].sub.has(flag) {
+                self.nodes[i].own.remove(flag);
+                self.nodes[i].sub.remove(flag);
+                cur = self.preorder_next(i, root);
+            } else {
+                cur = self.after_subtree(i, root);
+            }
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn clear_flag(&mut self, flag: u8) {
         for n in &mut self.nodes {
             n.own.remove(flag);
@@ -1004,12 +1067,13 @@ impl<const N: usize> Tree<N> {
         let free = self
             .nodes
             .iter()
-            .position(|n| !n.alive)
+            .position(|n| !n.alive())
             .ok_or(BuildError::Full)?;
         let generation = self.nodes[free].generation;
         let prev = parent_slot.and_then(|p| self.nodes[p].last);
+        self.count_kind(&kind, true);
         self.nodes[free] = Node {
-            alive: true,
+            bits: Node::ALIVE,
             generation,
             kind,
             style,
@@ -1579,8 +1643,10 @@ impl<const N: usize> Tree<N> {
             }
             let gone = self.nodes[c].rect;
             self.add_damage(gone);
+            let kind = self.nodes[c].kind;
+            self.count_kind(&kind, false);
             let n = &mut self.nodes[c];
-            n.alive = false;
+            n.set_bit(Node::ALIVE, false);
             n.generation = n.generation.wrapping_add(1);
             n.own = Flags::default();
             n.sub = Flags::default();
@@ -1770,8 +1836,8 @@ impl<const N: usize> Tree<N> {
     /// Enables or disables a node and everything below it.
     pub fn set_enabled(&mut self, id: NodeId, enabled: bool) {
         let Some(i) = self.slot(id) else { return };
-        if self.nodes[i].disabled == enabled {
-            self.nodes[i].disabled = !enabled;
+        if self.nodes[i].disabled() == enabled {
+            self.nodes[i].set_bit(Node::DISABLED, !enabled);
             self.disabled_dirty = true;
             self.request(i, Flags::PAINT);
         }

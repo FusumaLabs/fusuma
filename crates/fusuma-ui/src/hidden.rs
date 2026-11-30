@@ -3,16 +3,16 @@
 //! in a field, how far a list is scrolled, a checkbox's state) for when it is shown again. It is what an accordion that
 //! is folded and a tab page that is not on show need, and it costs the node one flag.
 
-use crate::tree::{Flags, NodeId, Tree};
+use crate::tree::{Flags, Node, NodeId, Tree};
 
 impl<const N: usize> Tree<N> {
     /// Hides or shows node `id` and everything in it. The room it takes is given back or taken again at the next layout.
     pub fn set_hidden(&mut self, id: NodeId, hidden: bool) {
         let Some(i) = self.slot(id) else { return };
-        if self.nodes[i].hidden == hidden {
+        if self.nodes[i].hidden() == hidden {
             return;
         }
-        self.nodes[i].hidden = hidden;
+        self.nodes[i].set_bit(Node::HIDDEN, hidden);
         if hidden {
             // It leaves the screen: draw what it covered, and let go of the focus and the pointer.
             let rect = self.nodes[i].rect;
@@ -29,14 +29,14 @@ impl<const N: usize> Tree<N> {
     /// Whether node `id` is hidden itself (not through an ancestor).
     #[must_use]
     pub fn is_hidden(&self, id: NodeId) -> bool {
-        self.slot(id).is_some_and(|i| self.nodes[i].hidden)
+        self.slot(id).is_some_and(|i| self.nodes[i].hidden())
     }
 
     /// Whether node `i` or an ancestor of it is hidden.
     pub(crate) fn in_hidden(&self, i: usize) -> bool {
         let mut cur = Some(i);
         while let Some(c) = cur {
-            if self.nodes[c].hidden {
+            if self.nodes[c].hidden() {
                 return true;
             }
             cur = self.nodes[c].parent.map(usize::from);

@@ -118,14 +118,17 @@ impl<M: Clone, T, V: View<M>, F: Fn(&T) -> V> Part<M> for Each<'_, T, F> {
 /// different values that collide are not told apart) is not what it was: while it is the same the whole subtree is skipped, and its messages are kept as they were.
 #[derive(Clone, Copy, Debug)]
 pub struct Memo<V> {
-    value: u16,
+    value: u32,
     view: V,
 }
 
 /// `view`, skipped while `value` stays the same.
 #[must_use]
 pub const fn memo<V>(value: u16, view: V) -> Memo<V> {
-    Memo { value, view }
+    Memo {
+        value: value as u32,
+        view,
+    }
 }
 
 impl<M: Clone, V: View<M>> View<M> for Memo<V> {
@@ -151,6 +154,83 @@ impl<M: Clone, V: View<M>> View<M> for Memo<V> {
 }
 
 impl<V> ViewMarker for Memo<V> {}
+
+/// FNV-1a over 32 bits: the same bytes give the same number on every machine and in every build, and it needs no
+/// allocation and no `std`.
+struct Fnv(u32);
+
+impl core::hash::Hasher for Fnv {
+    fn finish(&self) -> u64 {
+        u64::from(self.0)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0 ^ u32::from(b)).wrapping_mul(0x0100_0193);
+        }
+    }
+}
+
+/// The 32-bit hash [`lazy`] compares.
+#[must_use]
+pub fn stamp<K: core::hash::Hash + ?Sized>(key: &K) -> u32 {
+    let mut h = Fnv(0x811c_9dc5);
+    key.hash(&mut h);
+    h.0
+}
+
+/// A view made from `key` by `build`, and not made at all while the key stays the same: the closure is not called, the
+/// subtree is not visited and its messages are kept. `key` is everything the subtree shows or reads: what the state holds
+/// for it and what it takes from the [`Env`](crate::Env) ([`Env::stamp`](crate::Env::stamp)). A key that leaves something
+/// out leaves the old picture in place.
+///
+/// The key is hashed to 32 bits, so two different keys are told apart except by a 1 in 4 billion chance per change (use
+/// [`memo`] with a value you control when that is too much). A float is not `Hash`: use `f32::to_bits` or whole units.
+///
+/// ```
+/// use fusuma::{Lazy, lazy, text_fmt};
+///
+/// let (price, qty) = (10_025u32, 300u32);
+/// let _row: Lazy<_> = lazy(&(price, qty), || text_fmt(format_args!("{price} x {qty}")));
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct Lazy<F> {
+    stamp: u32,
+    build: F,
+}
+
+/// `build()`, called only when `key` is not what it was.
+#[must_use]
+pub fn lazy<K: core::hash::Hash + ?Sized, F>(key: &K, build: F) -> Lazy<F> {
+    Lazy {
+        stamp: stamp(key),
+        build,
+    }
+}
+
+impl<M: Clone, V: View<M>, F: Fn() -> V> View<M> for Lazy<F> {
+    fn build<const N: usize, const K: usize>(
+        &self,
+        cx: &mut Cx<'_, M, N, K>,
+        parent: Option<NodeId>,
+    ) -> Result<NodeId, BuildError> {
+        let node = (self.build)().build(cx, parent)?;
+        cx.tree.set_memo(node, self.stamp);
+        Ok(node)
+    }
+
+    fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        if cx.tree.memo_of(node) == self.stamp {
+            cx.msgs.carry_over(cx.tree, node);
+        } else {
+            let now = cx.rebuild(&(self.build)(), node);
+            cx.tree.set_memo(now, self.stamp);
+            cx.publish(node, now);
+        }
+    }
+}
+
+impl<F> ViewMarker for Lazy<F> {}
 
 /// Code that builds and updates a subtree by hand, for what the views do not cover (or for a page that has not been moved
 /// over yet). It gets the tree and the table of messages; what it makes is part of the page like any other node.

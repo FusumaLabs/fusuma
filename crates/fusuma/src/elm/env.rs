@@ -95,6 +95,20 @@ impl Env {
         }
     }
 
+    /// A number that changes when anything in the environment does: put it in the key of a [`lazy`](crate::lazy) view that
+    /// reads the screen, the text size, the appearance or the language.
+    #[must_use]
+    pub fn stamp(&self) -> u32 {
+        crate::stamp(&(
+            self.screen.width,
+            self.screen.height,
+            self.text_scale,
+            self.dark,
+            self.locale.tag,
+            self.locale.strings.as_ptr() as usize,
+        ))
+    }
+
     /// The text for `key` in the language ([`Locale::get`]).
     #[must_use]
     pub const fn t(&self, key: usize) -> &'static str {
