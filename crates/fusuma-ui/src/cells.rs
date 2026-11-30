@@ -529,7 +529,7 @@ impl<const N: usize> Tree<N> {
                 _ => cur = self.preorder_next(i, root),
             }
         }
-        for i in 0..N {
+        for i in 0..self.nodes.len() {
             if self.nodes[i].alive() && !self.in_hidden(i) {
                 pen.clip = screen;
                 self.cells_toast(i, &mut pen, &look);

@@ -251,7 +251,7 @@ impl<const N: usize> Tree<N> {
         if self.overlays == 0 {
             return;
         }
-        for i in 0..N {
+        for i in 0..self.nodes.len() {
             if self.nodes[i].alive()
                 && matches!(self.nodes[i].kind, Kind::Dialog { .. } | Kind::Toast { .. })
             {
@@ -268,7 +268,7 @@ impl<const N: usize> Tree<N> {
         let mut full = self.clone();
         full.place_all(root, bounds, margin);
         PLACED.with(|c| c.set(counted));
-        for i in 0..N {
+        for i in 0..self.nodes.len() {
             if self.nodes[i].alive() {
                 assert_eq!(
                     self.nodes[i].rect, full.nodes[i].rect,

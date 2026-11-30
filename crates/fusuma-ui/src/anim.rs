@@ -35,7 +35,7 @@ impl<const N: usize> Tree<N> {
             return false;
         }
         let mut any = false;
-        for i in 0..N {
+        for i in 0..self.nodes.len() {
             let n = &self.nodes[i];
             if !n.alive() || n.hidden() || n.rect.is_empty() {
                 continue;
@@ -81,7 +81,7 @@ impl<const N: usize> Tree<N> {
         for n in &mut self.nodes {
             n.sub.remove(Flags::ANIM);
         }
-        for i in 0..N {
+        for i in 0..self.nodes.len() {
             if self.nodes[i].alive() && self.nodes[i].own.has(Flags::ANIM) {
                 let mut up = Some(i);
                 while let Some(c) = up {

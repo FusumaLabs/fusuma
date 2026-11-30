@@ -70,7 +70,7 @@ impl<const N: usize> Tree<N> {
         let shifting = self.shift.and_then(|s| self.slot(s.scroll));
         let step = u16::try_from(dt_ms).unwrap_or(u16::MAX - 1);
         let (mut awake, mut changed) = (false, false);
-        for i in 0..N {
+        for i in 0..self.nodes.len() {
             if !self.nodes[i].alive() {
                 continue;
             }

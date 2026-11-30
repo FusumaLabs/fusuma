@@ -714,7 +714,7 @@ const ACTION_QUEUE: usize = 8;
 /// [`advance`](Self::advance) (animation) and [`paint`](Self::paint).
 #[derive(Clone, Debug)]
 pub struct Tree<const N: usize> {
-    pub(crate) nodes: [Node; N],
+    pub(crate) nodes: Slots<N>,
     /// How many nodes were asked for when every one of the `N` was in use.
     pub(crate) refused: u32,
     pub(crate) root: Option<u16>,
@@ -805,7 +805,46 @@ impl<const N: usize> Default for Tree<N> {
     }
 }
 
+/// Where the nodes are: an array of `N`, or with `alloc` a vector that starts at `N` and grows.
+#[cfg(not(feature = "alloc"))]
+pub(crate) type Slots<const N: usize> = [Node; N];
+/// Where the nodes are: an array of `N`, or with `alloc` a vector that starts at `N` and grows.
+#[cfg(feature = "alloc")]
+pub(crate) type Slots<const N: usize> = alloc::vec::Vec<Node>;
+
 impl<const N: usize> Tree<N> {
+    #[cfg(not(feature = "alloc"))]
+    fn slots() -> Slots<N> {
+        [Node::EMPTY; N]
+    }
+
+    #[cfg(feature = "alloc")]
+    fn slots() -> Slots<N> {
+        let mut v = alloc::vec::Vec::with_capacity(N);
+        v.resize_with(N, || Node::EMPTY);
+        v
+    }
+
+    /// Room for more nodes when every slot is in use: the number of the first new slot, or `None` when the tree
+    /// cannot grow (no `alloc`, or 65 535 nodes already).
+    #[cfg(feature = "alloc")]
+    fn grow(&mut self) -> Option<usize> {
+        let old = self.nodes.len();
+        let max = usize::from(u16::MAX);
+        if old >= max {
+            return None;
+        }
+        let new = (old * 2).max(16).min(max);
+        self.nodes.resize_with(new, || Node::EMPTY);
+        Some(old)
+    }
+
+    #[cfg(not(feature = "alloc"))]
+    #[allow(clippy::unused_self)]
+    const fn grow(&mut self) -> Option<usize> {
+        None
+    }
+
     /// How many nodes were asked for when the tree was full: each is a widget missing from the page. Never reset.
     #[must_use]
     pub const fn refused(&self) -> u32 {
@@ -817,7 +856,7 @@ impl<const N: usize> Tree<N> {
     pub fn new() -> Self {
         const { assert!(N <= u16::MAX as usize, "a tree holds at most 65535 nodes") };
         Self {
-            nodes: [Node::EMPTY; N],
+            nodes: Self::slots(),
             refused: 0,
             root: None,
             pointer: None,
@@ -1073,9 +1112,15 @@ impl<const N: usize> Tree<N> {
                 Some(i)
             }
         };
-        let Some(free) = self.nodes.iter().position(|n| !n.alive()) else {
-            self.refused = self.refused.saturating_add(1);
-            return Err(BuildError::Full);
+        let free = match self.nodes.iter().position(|n| !n.alive()) {
+            Some(free) => free,
+            None => match self.grow() {
+                Some(free) => free,
+                None => {
+                    self.refused = self.refused.saturating_add(1);
+                    return Err(BuildError::Full);
+                }
+            },
         };
         let generation = self.nodes[free].generation;
         let prev = parent_slot.and_then(|p| self.nodes[p].last);
@@ -1994,6 +2039,26 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "alloc")]
+    #[test]
+    fn a_full_tree_grows_up_to_the_most_a_node_id_can_name() {
+        let mut t = Tree::<2>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        for _ in 0..1000 {
+            t.spacer(Some(root), Style::new()).unwrap();
+        }
+        assert_eq!(t.len(), 1001);
+        assert!(t.nodes.len() >= 1001 && t.nodes.len() < 4096);
+        let first = t.first_child(root).unwrap();
+        assert!(t.contains(first));
+        // The last place there is.
+        while t.spacer(Some(root), Style::new()).is_ok() {}
+        assert_eq!(t.refused(), 1);
+        assert_eq!(t.len(), usize::from(u16::MAX));
+        assert_eq!(t.spacer(Some(root), Style::new()), Err(BuildError::Full));
+        assert_eq!(t.refused(), 2);
+    }
+
     #[test]
     fn building_rules_are_enforced() {
         let mut t = Tree::<3>::new();
@@ -2007,8 +2072,18 @@ mod tests {
             Err(BuildError::NotContainer)
         );
         t.button(Some(root), "ok", ButtonVariant::Primary).unwrap();
-        assert_eq!(t.spacer(Some(root), Style::new()), Err(BuildError::Full));
-        assert_eq!(t.len(), 3);
+        #[cfg(not(feature = "alloc"))]
+        {
+            assert_eq!(t.spacer(Some(root), Style::new()), Err(BuildError::Full));
+            assert_eq!(t.len(), 3);
+        }
+        #[cfg(feature = "alloc")]
+        {
+            // Full means a bigger tree, not a refusal.
+            t.spacer(Some(root), Style::new()).unwrap();
+            assert_eq!(t.len(), 4);
+            assert_eq!(t.refused(), 0);
+        }
         let stale = NodeId {
             index: 2,
             generation: 9,

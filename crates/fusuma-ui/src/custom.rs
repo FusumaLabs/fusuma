@@ -1178,7 +1178,7 @@ impl<const N: usize> Tree<N> {
     /// Steps every shown custom widget that animates; true while one wants another frame.
     pub(crate) fn advance_customs(&mut self, dt_ms: u32) -> bool {
         let mut any = false;
-        for i in 0..N {
+        for i in 0..self.nodes.len() {
             let n = &self.nodes[i];
             if !n.alive() || n.hidden() || n.rect.is_empty() {
                 continue;

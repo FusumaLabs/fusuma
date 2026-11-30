@@ -18,7 +18,7 @@ default = ["std", "renderer-vello-cpu", "fonts-fusuma"]
 std = ["alloc", "fusuma-render-vello-cpu?/std"]
 # An allocator, for what is only known at run time: `Ui`, a screen described as data (a form from a file, a layout the server
 # sends), and views over a `Vec`. A chip leaves it off; the rest of the crate never allocates.
-alloc = []
+alloc = ["fusuma-ui/alloc"]
 # `Ui::from_toml`: a screen read from a TOML text (a file the app ships, a layout from a server).
 ui-data = ["alloc", "dep:serde", "dep:toml"]
 # Software floating point (the `libm` crate) for the Vello renderers without `std`, on a chip with no FPU or no libm.

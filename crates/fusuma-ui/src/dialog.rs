@@ -322,7 +322,7 @@ impl<const N: usize> Tree<N> {
     /// Moves the openness of the dialogs towards open or closed. True while one is on its way.
     pub(crate) fn advance_dialogs(&mut self, theme: &Theme, dt_ms: u32) -> bool {
         let mut running = false;
-        for i in 0..N {
+        for i in 0..self.nodes.len() {
             if !self.nodes[i].alive() {
                 continue;
             }

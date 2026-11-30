@@ -29,6 +29,7 @@ impl Program for P {
     }
 }
 
+#[cfg(not(feature = "alloc"))]
 #[test]
 fn a_tree_too_small_for_the_page_counts_what_it_refused() {
     let mut run = Runner::<P, 6, 4, 0>::new(200, 100);
@@ -45,4 +46,15 @@ fn a_tree_with_room_loses_nothing() {
     let mut r = fusuma_render_vello_cpu::new(200, 100).unwrap();
     run.frame(&mut r).unwrap();
     assert!(!run.lost().any());
+}
+
+/// With an allocator the tree grows: the same page that did not fit now does, and nothing is lost.
+#[cfg(feature = "alloc")]
+#[test]
+fn a_tree_too_small_for_the_page_grows_instead() {
+    let mut run = Runner::<P, 6, 4, 0>::new(200, 100);
+    let mut r = fusuma_render_vello_cpu::new(200, 100).unwrap();
+    run.frame(&mut r).unwrap();
+    assert!(!run.lost().any(), "{:?}", run.lost());
+    assert!(run.tree().len() >= 9);
 }

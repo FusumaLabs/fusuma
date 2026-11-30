@@ -127,7 +127,7 @@ impl<const N: usize> Tree<N> {
     pub(crate) fn advance_toasts(&mut self, theme: &Theme, dt_ms: u32) -> bool {
         let ms = theme.motion.normal_ms;
         let mut running = false;
-        for i in 0..N {
+        for i in 0..self.nodes.len() {
             if !self.nodes[i].alive() {
                 continue;
             }
@@ -190,7 +190,7 @@ impl<const N: usize> Tree<N> {
 
     /// Milliseconds until the next toast that is holding hides, if one is.
     pub(crate) fn toast_deadline(&self) -> Option<u32> {
-        (0..N)
+        (0..self.nodes.len())
             .filter(|&i| self.nodes[i].alive())
             .filter_map(|i| match self.nodes[i].kind {
                 Kind::Toast {
@@ -226,7 +226,7 @@ impl<const N: usize> Tree<N> {
         region: Option<Rect>,
     ) -> Result<(), R::Error> {
         let alpha_ok = r.capabilities().alpha;
-        for i in 0..N {
+        for i in 0..self.nodes.len() {
             let n = &self.nodes[i];
             let Kind::Toast { text, phase, t, .. } = n.kind else {
                 continue;

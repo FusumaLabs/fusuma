@@ -473,6 +473,11 @@ the same pixels as the hand-built page, a message log that replays to the same s
   `Program` example (`fusuma-showcase`), the hand-driven one is `examples/showcase-manual`, the web crate's feature is `program`, and
   `crates/fusuma/src/elm/` is `src/reactive/` (Xilem's name for the layer; tests `reactive_*.rs`). A page that does not fit the tree was
   silently smaller; now `Tree::refused()` counts it, `Lost::nodes` reports it and a debug build asserts (`reactive_overflow.rs`).
+- [x] **A tree that grows** (`alloc`, on with `std`): `N` is the room a tree starts with; when it is full the node store (a `Vec` instead of
+  the array) doubles, up to 65 535 nodes, what a node id can name. Without `alloc` (a chip) nothing changes: the fixed array, and a
+  page that does not fit is counted in `Lost::nodes`. Ids stay dense indexes (no hashing, unlike Xilem's `HashMap` arena), so the
+  benches did not move (trading 5.5 us view+rebuild, 29 us layout; 4 801 nodes rebuild 128 us). Not done: the free-slot search is
+  linear, so building thousands of nodes at once is slower than it needs to be (1 600 rows: 10 ms); a free list would fix it.
 - [x] **Coverage** (`cargo llvm-cov -p fusuma --features ui-data`): 81.7 % of lines, 84.6 % of regions. New tests
   (`reactive_coverage.rs`): every `Ui` kind built, changed and swapped for every other, slices that grow and shrink, the leaf replace
   guards, `Locale`, `Option` parts (which keep their shape; `show` toggles); TOML: every kind, depth and size limits.

@@ -170,7 +170,7 @@ impl<const N: usize> Tree<N> {
     }
 
     /// A slider or a splitter: the widgets a press on drags.
-    pub(crate) const fn is_slider(&self, i: usize) -> bool {
+    pub(crate) fn is_slider(&self, i: usize) -> bool {
         matches!(
             self.nodes[i].kind,
             Kind::Slider { .. } | Kind::Splitter { .. }

@@ -198,7 +198,7 @@ impl<const N: usize> Tree<N> {
         if !self.host_surfaces {
             return Ok(());
         }
-        for i in 0..N {
+        for i in 0..self.nodes.len() {
             let n = &self.nodes[i];
             if !n.alive()
                 || n.first.is_none()
@@ -295,7 +295,7 @@ impl<const N: usize> Tree<N> {
     /// Says that what the host shows in surface `id` changed: its rectangle is part of the next frame, so a host that
     /// fills the stale surfaces after the frame fills this one. Does nothing for a name that is not in the tree.
     pub fn surface_changed(&mut self, id: u32) {
-        for i in 0..N {
+        for i in 0..self.nodes.len() {
             if self.nodes[i].alive()
                 && matches!(self.nodes[i].kind, Kind::Surface { id: s } if s == id)
                 && !self.in_hidden(i)

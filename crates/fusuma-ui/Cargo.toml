@@ -15,6 +15,9 @@ categories = ["gui", "embedded", "no-std"]
 [features]
 # Text fields keep 250 bytes instead of 64. Every node of a tree grows by the difference, so leave it off on a chip.
 long-text = []
+# The tree grows: `N` is the room it starts with, and a page that needs more gets it (up to 65 535 nodes) instead of coming out smaller.
+# Growing allocates, once, when the tree is full; a chip leaves this off and keeps the fixed array.
+alloc = []
 
 [dependencies]
 fusuma-anim.workspace = true
