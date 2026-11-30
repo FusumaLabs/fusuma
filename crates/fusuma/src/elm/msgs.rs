@@ -14,6 +14,13 @@ pub enum Handler<M> {
     Value(fn(u16) -> M),
     /// A text field sends a message made from its text.
     Text(fn(&str) -> M),
+    /// Like `Toggle`, with a number the view gave the node (which field of a form built at run time): the message is made from
+    /// the number and the new state.
+    ToggleOf(u16, fn(u16, bool) -> M),
+    /// Like `Value`, with the node's number.
+    ValueOf(u16, fn(u16, u16) -> M),
+    /// Like `Text`, with the node's number.
+    TextOf(u16, fn(u16, &str) -> M),
     /// A dialog or menu was dismissed (a press outside, Escape).
     Dismiss(M),
     /// A held press sends this message.
@@ -151,6 +158,11 @@ impl<M: Clone, const K: usize> Msgs<M, K> {
             .find_map(|(_, handler)| match (handler, action.kind) {
                 (Handler::Press(m), ActionKind::Clicked | ActionKind::Selected) => Some(m.clone()),
                 (Handler::Toggle(f), ActionKind::Toggled(on)) => Some(f(on)),
+                (Handler::ToggleOf(id, f), ActionKind::Toggled(on)) => Some(f(*id, on)),
+                (Handler::ValueOf(id, f), ActionKind::Changed(v)) => Some(f(*id, v)),
+                (Handler::TextOf(id, f), ActionKind::TextChanged) => {
+                    Some(f(*id, tree.text(action.source)?))
+                }
                 (Handler::Value(f), ActionKind::Changed(v)) => Some(f(v)),
                 (Handler::Text(f), ActionKind::TextChanged) => Some(f(tree.text(action.source)?)),
                 (Handler::Dismiss(m), ActionKind::Dismissed) => Some(m.clone()),

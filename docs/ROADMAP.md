@@ -456,6 +456,14 @@ the same pixels as the hand-built page, a message log that replays to the same s
   window before a frame and runs the view again if so (the row text comes from `label`, so the state owns the data);
   a tap sends the row's index in the list, not the pool's. 100 000 rows: a 64-node tree, a rebuild of 1 us (a keyed
   `each` of 1 600 rows: 4 801 nodes, 125 us; `examples/rebuild_bench.rs`)
+- [x] **UI defined at run time** (`alloc` feature, on with `std`): **`Ui<M>`**, a screen as data (text, title, caption, button,
+  checkbox, switch, slider, text field, progress, divider, spacer, and column, row and card holding a `Vec<Ui>`) that is a `View`
+  like any other; and `Children` for `&[V]` and `Vec<V>` (as many as there are: extra nodes go, new ones are added at the end,
+  the first ones keep their node, text and focus). A node whose kind changed is replaced in the same place; a widget that
+  answers the user carries a number of its own (`Handler::ToggleOf`, `ValueOf`, `TextOf`), so one function makes the message
+  for every field of a form built from a file. `Program::Msg` stays `Copy`, so a text field sends a number made from its text, as
+  before. Not done: reading a `Ui` from JSON or TOML (a `serde` feature on `Ui`); a `Box<dyn View>` (the view trait is generic over
+  the tree's capacity, so the open set of views is `Ui` plus the `imperative` hook); entities with `notify` on top of it
 - [x] **`virtual_rows(count, row_h, pool, |i| view)`**: a virtual list whose rows are views of any kind (text, price, button: any
   widgets). The pool is `pool` empty boxes, each `row_h` high and as wide as the list, and the view of row `i` is built into
   the box that stands for it, so a widget's message is made with its own row's `i` (no list-level pick). 5 000 rows of

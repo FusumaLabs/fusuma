@@ -1,6 +1,9 @@
 #![doc = include_str!("../README.md")]
 #![cfg_attr(not(feature = "std"), no_std)]
 
+#[cfg(feature = "alloc")]
+extern crate alloc;
+
 // The toolkit at the top level: `fusuma::Tree`, `fusuma::Button...`.
 pub use fusuma_ui::*;
 

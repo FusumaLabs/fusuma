@@ -7,6 +7,8 @@ mod component;
 mod components;
 mod container;
 mod custom;
+#[cfg(feature = "alloc")]
+mod dynamic;
 mod env;
 mod host;
 mod keyed;
@@ -40,6 +42,8 @@ pub use container::{
     grid, named, row, show, wrap,
 };
 pub use custom::{Hosted, widget};
+#[cfg(feature = "alloc")]
+pub use dynamic::Ui;
 pub use env::{Env, Locale};
 pub use host::Host;
 pub use keyed::{
@@ -233,6 +237,65 @@ impl<M: Clone> Children<M> for () {
     }
 
     fn rebuild_all<const N: usize, const K: usize>(&self, _: &mut Cx<'_, M, N, K>, _: NodeId) {}
+}
+
+/// Children from a slice: as many as it has, one after the other. When it has more or fewer than the last time the extra
+/// nodes are removed and the new ones added at the end, so the first ones keep their node, text and focus.
+impl<M: Clone, V: Part<M>> Children<M> for &[V] {
+    fn build_all<const N: usize, const K: usize>(
+        &self,
+        cx: &mut Cx<'_, M, N, K>,
+        parent: NodeId,
+    ) -> Result<(), BuildError> {
+        let shift = core::mem::take(&mut cx.branch_shift);
+        for v in *self {
+            v.build_part(cx, parent)?;
+        }
+        cx.branch_shift = shift;
+        Ok(())
+    }
+
+    fn rebuild_all<const N: usize, const K: usize>(
+        &self,
+        cx: &mut Cx<'_, M, N, K>,
+        parent: NodeId,
+    ) {
+        let shift = core::mem::take(&mut cx.branch_shift);
+        let mut at = cx.tree.first_child(parent);
+        for v in *self {
+            if at.is_some() {
+                v.rebuild_part(cx, parent, &mut at);
+            } else {
+                // More than there were: the tree being full leaves the page smaller, as for any view that does not fit.
+                let _ = v.build_part(cx, parent);
+            }
+        }
+        // Fewer than there were: the rest goes.
+        while let Some(extra) = at {
+            at = cx.tree.next_sibling(extra);
+            cx.tree.remove(extra);
+        }
+        cx.branch_shift = shift;
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl<M: Clone, V: Part<M>> Children<M> for alloc::vec::Vec<V> {
+    fn build_all<const N: usize, const K: usize>(
+        &self,
+        cx: &mut Cx<'_, M, N, K>,
+        parent: NodeId,
+    ) -> Result<(), BuildError> {
+        self.as_slice().build_all(cx, parent)
+    }
+
+    fn rebuild_all<const N: usize, const K: usize>(
+        &self,
+        cx: &mut Cx<'_, M, N, K>,
+        parent: NodeId,
+    ) {
+        self.as_slice().rebuild_all(cx, parent);
+    }
 }
 
 macro_rules! tuple_children {
