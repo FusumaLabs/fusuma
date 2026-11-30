@@ -50,7 +50,7 @@ pub use leaf::{
     Button, Checkbox, HostSurface, Progress, Spacer, Text, Toast, button, checkbox, host_surface,
     progress, spacer, text, text_fmt, toast,
 };
-pub use lists::{VirtualList, virtual_list};
+pub use lists::{VirtualList, VirtualRows, virtual_list, virtual_rows};
 pub use more::{
     AvatarGroup, Choices, IconBadge, avatar_group, button_group, chip_group, fab, form_field,
     icon_badge, key_value, marks, navigation_bar, navigation_rail, search_bar, split_button,

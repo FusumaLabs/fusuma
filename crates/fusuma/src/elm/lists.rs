@@ -113,3 +113,104 @@ impl<'a, M: Clone, F: Fn(usize) -> &'a str> View<M> for VirtualList<'a, M, F> {
 }
 
 impl<M, F> ViewMarker for VirtualList<'_, M, F> {}
+
+/// A list of `count` rows of one height whose rows are views of any kind (a name, a price and a button, say), drawn from a
+/// small pool that moves along the list as it scrolls. `row(i)` is the view of row `i`, and is asked only for the rows in
+/// the pool, each time the window moves or the state changes: the messages the row's widgets send are made with the row's
+/// own `i`, so there is no list-level pick. Each row is given `row_h` pixels and the list's width. The tree holds `pool`
+/// rows and what is in them, however long the list is.
+#[derive(Clone, Copy)]
+pub struct VirtualRows<M, F> {
+    count: usize,
+    row_h: u32,
+    pool: usize,
+    height: Length,
+    row: F,
+    _msg: core::marker::PhantomData<fn() -> M>,
+}
+
+impl<M, F> core::fmt::Debug for VirtualRows<M, F> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("VirtualRows")
+            .field("count", &self.count)
+            .field("row_h", &self.row_h)
+            .field("pool", &self.pool)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A list of `count` rows, each `row_h` pixels high, with `pool` row boxes (the rows that show, plus two:
+/// `height / row_h + 2`), and the view of row `i` from `row(i)`.
+#[must_use]
+pub const fn virtual_rows<M, V, F: Fn(usize) -> V>(
+    count: usize,
+    row_h: u32,
+    pool: usize,
+    row: F,
+) -> VirtualRows<M, F> {
+    VirtualRows {
+        count,
+        row_h,
+        pool,
+        height: Length::Fill(1),
+        row,
+        _msg: core::marker::PhantomData,
+    }
+}
+
+impl<M, F> VirtualRows<M, F> {
+    /// The list's height, which has to be fixed or filling (see [`VirtualList::height`]).
+    pub const fn height(mut self, height: Length) -> Self {
+        self.height = height;
+        self
+    }
+}
+
+impl<M: Clone, V: View<M>, F: Fn(usize) -> V> VirtualRows<M, F> {
+    /// Makes each row of the pool the view of the row of the list it stands for.
+    fn fill<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, list: NodeId) {
+        cx.tree.set_virtual_count(list, self.count);
+        let Some(window) = cx.tree.virtual_window(list) else {
+            return;
+        };
+        for k in 0..window.rows {
+            let Some(slot) = cx.tree.virtual_rows(list).nth(k) else {
+                break;
+            };
+            let view = (self.row)(window.first + k);
+            let child = cx.tree.children(slot).next();
+            match child {
+                Some(child) => {
+                    cx.rebuild(&view, child);
+                }
+                None => {
+                    // The tree is full: the row stays empty, as any view that does not fit.
+                    let _ = view.build(cx, Some(slot));
+                }
+            }
+        }
+        cx.tree.virtual_shown(list, window.first);
+        cx.msgs.on(list, Handler::Virtual(None));
+    }
+}
+
+impl<M: Clone, V: View<M>, F: Fn(usize) -> V> View<M> for VirtualRows<M, F> {
+    fn build<const N: usize, const K: usize>(
+        &self,
+        cx: &mut Cx<'_, M, N, K>,
+        parent: Option<NodeId>,
+    ) -> Result<NodeId, BuildError> {
+        let style = Style::new().width(Length::Fill(1)).height(self.height);
+        let list = cx
+            .tree
+            .virtual_list_of_boxes(parent, style, self.count, self.row_h, self.pool)?;
+        self.fill(cx, list);
+        Ok(list)
+    }
+
+    fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        self.fill(cx, node);
+    }
+}
+
+impl<M, F> ViewMarker for VirtualRows<M, F> {}

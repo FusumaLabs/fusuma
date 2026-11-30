@@ -456,6 +456,12 @@ the same pixels as the hand-built page, a message log that replays to the same s
   window before a frame and runs the view again if so (the row text comes from `label`, so the state owns the data);
   a tap sends the row's index in the list, not the pool's. 100 000 rows: a 64-node tree, a rebuild of 1 us (a keyed
   `each` of 1 600 rows: 4 801 nodes, 125 us; `examples/rebuild_bench.rs`)
+- [x] **`virtual_rows(count, row_h, pool, |i| view)`**: a virtual list whose rows are views of any kind (text, price, button: any
+  widgets). The pool is `pool` empty boxes, each `row_h` high and as wide as the list, and the view of row `i` is built into
+  the box that stands for it, so a widget's message is made with its own row's `i` (no list-level pick). 5 000 rows of
+  name, price and a button: a tree of a few dozen nodes, a tap on a scrolled row's button sends that row's index, scrolling
+  and updating on the integer renderer allocate nothing (`tests/elm_virtual_rows.rs`). Not done: rows of different heights; a
+  row that is a `lazy` view is the way to skip a row whose data did not change
 - [x] **`lazy(&key, || view)`** (Elm's `lazy`): a subtree made from any `Hash` key, hashed to 32 bits (FNV-1a, `no_std`); while the key is
   the same the closure is not called, the subtree is not visited and its messages are kept (`Env::stamp()` goes in the key when the
   subtree reads the environment). The node's memo grew from 16 to 32 bits; `alive`, `hidden` and `disabled` share one byte so a node

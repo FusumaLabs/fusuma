@@ -58,6 +58,35 @@ impl<const N: usize> Tree<N> {
         row_h: u32,
         pool: usize,
     ) -> Result<NodeId, BuildError> {
+        self.make_virtual(parent, style, count, row_h, pool, false)
+    }
+
+    /// Like [`virtual_list`](Self::virtual_list), but each row of the pool is an empty box, `row_h` high and as wide as the
+    /// list, for the caller to build a row into (any widgets): the first child of
+    /// each of [`virtual_rows`](Self::virtual_rows). The rows are the caller's to bind to the window.
+    ///
+    /// # Errors
+    /// [`BuildError`] when the nodes cannot be added there, or the tree already holds the most virtual lists.
+    pub fn virtual_list_of_boxes(
+        &mut self,
+        parent: Option<NodeId>,
+        style: Style,
+        count: usize,
+        row_h: u32,
+        pool: usize,
+    ) -> Result<NodeId, BuildError> {
+        self.make_virtual(parent, style, count, row_h, pool, true)
+    }
+
+    fn make_virtual(
+        &mut self,
+        parent: Option<NodeId>,
+        style: Style,
+        count: usize,
+        row_h: u32,
+        pool: usize,
+        boxes: bool,
+    ) -> Result<NodeId, BuildError> {
         let slot = self
             .virts
             .iter()
@@ -74,7 +103,14 @@ impl<const N: usize> Tree<N> {
         };
         self.spacer(Some(list), Style::new().height(Length::Fixed(0)))?;
         for _ in 0..virt.rows() {
-            self.list_item(Some(list), "", false)?;
+            if boxes {
+                let row = Style::new()
+                    .width(Length::Fill(1))
+                    .align(CrossAlign::Stretch);
+                self.column(Some(list), row)?;
+            } else {
+                self.list_item(Some(list), "", false)?;
+            }
         }
         self.spacer(Some(list), Style::new().height(Length::Fixed(0)))?;
         self.virts[slot] = Some(virt);
@@ -199,9 +235,10 @@ impl<const N: usize> Tree<N> {
                 px(below)
             };
             let id = self.id_of(c);
-            let style = Style::new()
-                .height(Length::Fixed(h))
-                .width(self.nodes[c].style.width);
+            let style = Style {
+                height: Length::Fixed(h),
+                ..self.nodes[c].style
+            };
             self.set_style(id, style);
             child = next;
             at += 1;
