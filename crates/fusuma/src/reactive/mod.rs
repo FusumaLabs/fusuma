@@ -18,6 +18,7 @@ mod more;
 mod msgs;
 mod program;
 mod task;
+mod tiling;
 #[cfg(feature = "ui-data")]
 mod ui_data;
 mod widgets;
@@ -65,6 +66,7 @@ pub use more::{
 pub use msgs::{Handler, Msgs};
 pub use program::{Lost, Preset, Program, QUEUE, Runner, TIMERS};
 pub use task::{Effect, Recipe, SUB_CAP, Sub, TASK_CAP, Task};
+pub use tiling::{Tiles, tiling};
 #[cfg(feature = "ui-data")]
 pub use ui_data::{Events, UiError};
 pub use widgets::{
