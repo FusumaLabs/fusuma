@@ -439,6 +439,10 @@ impl<const N: usize> Tree<N> {
         PLACED.with(|c| c.set(counted));
         for i in 0..self.nodes.len() {
             if self.nodes[i].alive() {
+                assert!(
+                    !self.nodes[i].own.has(Flags::KEPT),
+                    "node {i} is still marked as moved with its parent"
+                );
                 assert_eq!(
                     self.nodes[i].rect, full.nodes[i].rect,
                     "node {i} ({:?}) is not where a full layout puts it",
@@ -483,6 +487,7 @@ impl<const N: usize> Tree<N> {
         let Some(root) = self.root.map(usize::from) else {
             return;
         };
+        self.reuse = true;
         let mut cur = Some(root);
         while let Some(i) = cur {
             if !self.nodes[i].sub.has(Flags::PLACE) {
@@ -494,6 +499,7 @@ impl<const N: usize> Tree<N> {
                 cur = self.preorder_next(i, root);
             }
         }
+        self.reuse = false;
     }
 
     /// Remembers for every paragraph and flow the width it was placed at; true when one changed.
@@ -539,6 +545,12 @@ impl<const N: usize> Tree<N> {
             PLACED.with(|c| c.set(c.get() + 1));
             // A hidden node is given no place and nothing in it is placed: it keeps what it had for when it is shown.
             if self.nodes[i].hidden() {
+                cur = self.after_subtree(i, top);
+                continue;
+            }
+            // Moved with its parent, as it was: what is under it is where it should be already.
+            if self.nodes[i].own.has(Flags::KEPT) {
+                self.nodes[i].own.remove(Flags::KEPT);
                 cur = self.after_subtree(i, top);
                 continue;
             }
@@ -1181,7 +1193,7 @@ impl<const N: usize> Tree<N> {
                 bw,
                 h,
             );
-            self.set_rect(ci, rect.translate(i32::from(sx), i32::from(sy)));
+            self.put_child(ci, rect.translate(i32::from(sx), i32::from(sy)));
         }
     }
 
@@ -1224,6 +1236,67 @@ impl<const N: usize> Tree<N> {
     #[cfg(not(feature = "box-model"))]
     fn cell_place(_: &Style, _: &Style) -> SelfAlign {
         SelfAlign::Auto
+    }
+
+    /// Puts child `ci` of a container at `rect`. When only what changed is being placed, and `ci` came out as big as it was
+    /// with nothing under it asking for anything, what is under it is where it was relative to it: it is moved by as much as
+    /// `ci` moved and marked [`Flags::KEPT`], so the walk does not place it again. That is what keeps a cell that grew from
+    /// placing every card on the page again.
+    fn put_child(&mut self, ci: usize, rect: Rect) {
+        let old = self.nodes[ci].rect;
+        self.set_rect(ci, rect);
+        let n = &self.nodes[ci];
+        let unchanged = !n.sub.has(Flags::PLACE | Flags::LAYOUT)
+            && !n.own.has(Flags::PLACE | Flags::LAYOUT)
+            && (old.w, old.h) == (rect.w, rect.h)
+            && !n.hidden()
+            && !matches!(n.kind, Kind::Dialog { .. } | Kind::Toast { .. });
+        if !(self.reuse && unchanged) {
+            return;
+        }
+        let (dx, dy) = (rect.x.wrapping_sub(old.x), rect.y.wrapping_sub(old.y));
+        // A dialog or a toast under it is put by the screen or by what it hangs from, not by where its parent is: place that
+        // part again as usual.
+        if (dx == 0 && dy == 0) || self.move_under(ci, dx, dy) {
+            self.nodes[ci].own.insert(Flags::KEPT);
+        }
+    }
+
+    /// Moves everything under `ci` by `(dx, dy)`. A hidden node has no room but keeps a place in its parent's line, so that one
+    /// moves, and what is in it stays as it is (it is placed when it is shown). A dialog or a toast is put by the screen, so it
+    /// stays, with what is in it; only a menu that hangs from a widget is not where it should be after the move, and then this
+    /// is false: `ci` has to be placed again so that the menu is put under its widget.
+    fn move_under(&mut self, ci: usize, dx: i32, dy: i32) -> bool {
+        let mut clean = true;
+        let mut cur = self.preorder_next(ci, ci);
+        while let Some(i) = cur {
+            let hidden = self.nodes[i].hidden();
+            let overlay = matches!(self.nodes[i].kind, Kind::Dialog { .. } | Kind::Toast { .. });
+            if !(overlay && !hidden) {
+                let r = self.nodes[i].rect;
+                self.set_rect(
+                    i,
+                    Rect::new(r.x.wrapping_add(dx), r.y.wrapping_add(dy), r.w, r.h),
+                );
+            }
+            if overlay && !hidden && self.hangs_from_a_widget(i) {
+                clean = false;
+            }
+            cur = if hidden || overlay {
+                self.after_subtree(i, ci)
+            } else {
+                self.preorder_next(i, ci)
+            };
+        }
+        clean
+    }
+
+    /// Whether node `i` is a menu or a popover that is on the screen: where it is depends on where its widget is.
+    fn hangs_from_a_widget(&self, i: usize) -> bool {
+        matches!(
+            self.nodes[i].kind,
+            Kind::Dialog { open, popover: Some(_), .. } if open || self.dialog_visible(i)
+        )
     }
 
     /// Puts the children of a container inside it: those in the flow, then those pinned to a corner.
@@ -1532,7 +1605,7 @@ impl<const N: usize> Tree<N> {
                 ),
             };
             let (sx, sy) = self.nodes[ci].shift;
-            self.set_rect(ci, rect.translate(i32::from(sx), i32::from(sy)));
+            self.put_child(ci, rect.translate(i32::from(sx), i32::from(sy)));
             pos += i64::from(outer_main) + i64::from(st.gap);
             c = next;
         }
@@ -3221,6 +3294,157 @@ mod tests {
         t.set_text(labels[5], "a much longer label than before, really");
         t.update(&r, &THEME, Rect::new(0, 0, 300, 400));
         assert!(PLACED.with(|c| c.replace(0)) > 0);
+    }
+
+    /// A page of `n` groups of five boxes under one column; the boxes of group `k` are `ids[k]`.
+    fn groups(
+        n: usize,
+    ) -> (
+        Tree<256>,
+        crate::tree::NodeId,
+        std::vec::Vec<std::vec::Vec<crate::tree::NodeId>>,
+    ) {
+        let mut t = Tree::<256>::new();
+        let root = t.column(None, Style::new().gap(2)).unwrap();
+        let ids = (0..n)
+            .map(|_| {
+                let g = t.column(Some(root), Style::new().padding(1)).unwrap();
+                (0..5)
+                    .map(|_| t.spacer(Some(g), fixed(20, 6)).unwrap())
+                    .collect()
+            })
+            .collect();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 2000));
+        (t, root, ids)
+    }
+
+    #[test]
+    fn a_box_that_grows_moves_the_groups_below_it_without_placing_them_again() {
+        let (mut t, _, ids) = groups(20);
+        let all = PLACED.with(|c| c.replace(0));
+        let before: std::vec::Vec<_> = ids.iter().map(|g| rect(&t, g[4])).collect();
+        t.set_style(ids[3][2], fixed(20, 10));
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 2000));
+        let placed = PLACED.with(|c| c.replace(0));
+        // The page, the group that changed and its boxes are placed; each of the other groups is visited once and moved whole
+        // (the check against a full layout runs inside `update`).
+        assert!(
+            placed * 3 < all,
+            "twenty groups moved, not placed: {placed} of {all}"
+        );
+        for (k, g) in ids.iter().enumerate() {
+            let (was, now) = (before[k], rect(&t, g[4]));
+            // The group of the box that grew, and everything after it, is 4 lower; the groups before it did not move.
+            assert_eq!(now.y - was.y, if k >= 3 { 4 } else { 0 }, "group {k}");
+            assert_eq!((now.x, now.w, now.h), (was.x, was.w, was.h));
+        }
+        // A shrink moves them back up, and a group that did not change keeps its boxes in the same order.
+        t.set_style(ids[3][2], fixed(20, 6));
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 2000));
+        assert_eq!(rect(&t, ids[19][4]), before[19]);
+    }
+
+    #[test]
+    fn a_menu_under_a_group_that_moves_is_put_below_its_widget_again() {
+        let (mut t, _, ids) = groups(6);
+        let anchor = ids[4][1];
+        // The menu is in the group that moves.
+        let group = t.parent_of(anchor).unwrap();
+        let menu = t.menu(Some(group), Style::new().padding(1)).unwrap();
+        t.spacer(Some(menu), fixed(10, 6)).unwrap();
+        t.open_menu(menu, anchor);
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 2000));
+        let below = |t: &Tree<256>| rect(t, menu).y - rect(t, anchor).bottom();
+        let gap = below(&t);
+        // The group the anchor is in moves with the box that grew above it, and the menu goes with its anchor.
+        t.set_style(ids[1][0], fixed(20, 30));
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 2000));
+        assert_eq!(below(&t), gap);
+    }
+
+    #[test]
+    fn a_menu_in_a_row_that_a_scroll_moves_follows_its_widget() {
+        let mut t = Tree::<128>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let list = t
+            .scroll(Some(root), Style::new().height(Length::Fixed(100)))
+            .unwrap();
+        let groups: std::vec::Vec<_> = (0..8)
+            .map(|_| {
+                let g = t.column(Some(list), Style::new().padding(1)).unwrap();
+                (g, t.spacer(Some(g), fixed(20, 24)).unwrap())
+            })
+            .collect();
+        let (group, anchor) = groups[2];
+        let menu = t.menu(Some(group), Style::new().padding(1)).unwrap();
+        t.spacer(Some(menu), fixed(10, 6)).unwrap();
+        t.open_menu(menu, anchor);
+        let bounds = Rect::new(0, 0, 100, 1000);
+        t.update(&screen(), &THEME, bounds);
+        let below = |t: &Tree<128>| rect(t, menu).y - rect(t, anchor).bottom();
+        let (gap, was) = (below(&t), rect(&t, anchor).y);
+        t.scroll_to(list, 20);
+        t.update(&screen(), &THEME, bounds);
+        assert_eq!(rect(&t, anchor).y, was - 20, "the row moved");
+        assert_eq!(below(&t), gap, "and the menu went with it");
+    }
+
+    /// Boxes that grow, shrink, hide and show in nested groups, with a menu open on one and a scroll area around some: after every
+    /// change, moving what did not change is the same as placing it (`update` checks it against a full layout).
+    #[test]
+    fn moving_what_did_not_change_gives_the_places_placing_it_gives() {
+        let mut t = Tree::<512>::new();
+        let root = t.column(None, Style::new().gap(3)).unwrap();
+        let mut boxes = std::vec::Vec::new();
+        let mut groups = std::vec::Vec::new();
+        for g in 0..10 {
+            let parent = if g % 3 == 0 {
+                t.scroll(Some(root), Style::new().height(Length::Fixed(60)))
+                    .unwrap()
+            } else {
+                root
+            };
+            let group = t.row(Some(parent), Style::new().gap(2).padding(1)).unwrap();
+            groups.push(group);
+            for _ in 0..3 {
+                let inner = t.column(Some(group), Style::new().gap(1)).unwrap();
+                for _ in 0..3 {
+                    boxes.push(t.spacer(Some(inner), fixed(8, 5)).unwrap());
+                }
+            }
+        }
+        let menu = t.menu(Some(groups[4]), Style::new().padding(1)).unwrap();
+        t.spacer(Some(menu), fixed(10, 6)).unwrap();
+        t.open_menu(menu, boxes[4 * 9 + 2]);
+        // A dialog in the middle of the screen, and a toast, in groups that move.
+        let dialog = t.dialog(Some(groups[2]), Style::new().padding(2)).unwrap();
+        t.spacer(Some(dialog), fixed(30, 12)).unwrap();
+        t.open_dialog(dialog);
+        t.toast(Some(groups[6])).unwrap();
+        let bounds = Rect::new(0, 0, 200, 1500);
+        t.update(&screen(), &THEME, bounds);
+        let mut seed = 11u64;
+        let mut next = |n: usize| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((seed >> 33) as usize) % n
+        };
+        for _ in 0..400 {
+            match next(5) {
+                0 | 1 => {
+                    let b = boxes[next(boxes.len())];
+                    t.set_style(b, fixed(4 + next(10) as u32, 3 + next(9) as u32));
+                }
+                2 => t.set_hidden(groups[next(groups.len())], next(2) == 0),
+                3 => {
+                    let b = boxes[next(boxes.len())];
+                    t.set_hidden(b, next(3) == 0);
+                }
+                _ => t.scroll_to(groups[0], next(40) as i32),
+            }
+            t.update(&screen(), &THEME, bounds);
+        }
     }
 
     /// Mixed changes, each followed by a layout of only what changed, give the same places as a layout from scratch.

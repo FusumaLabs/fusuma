@@ -755,9 +755,12 @@ both put the last card in the same place. Release build, one Apple M-series core
 
 | | ours | Taffy 0.15 | |
 |---|---|---|---|
-| from scratch (page width changes) | 32 µs | 92 µs | 2.9x |
-| a cell changes height inside its row | 2 µs | 20 µs | 10x |
-| a cell grows, so the cards below move | 25 µs | 28 µs | 1.1x |
+| from scratch (the screen gets another width) | 68 µs | 96 µs | 1.4x |
+| a cell changes height inside its row | 2.5 µs | 21 µs | 8x |
+| a cell grows, so the cards below move | 3.9 µs | 28 µs | 7x |
 | allocations in one from-scratch pass | 0 | 1,551 | |
 
-Open: the last case lays out nearly the whole page again; nodes whose size did not change could be moved instead.
+A first version of this table (from scratch 32 µs, 2.9x) was wrong: it changed the style of the root, whose width the screen sets, so
+it measured a place again and not a layout at another width. A box that grows used to place the whole page again (25 µs); the
+cards that came out as big as they were are now moved as they are (`Tree::put_child`), which is the 3.9 µs. Open: a layout from
+scratch measures every node and places every node; most of its 68 µs is the walk, not the arithmetic.

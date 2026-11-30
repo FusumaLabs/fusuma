@@ -1024,6 +1024,9 @@ impl Flags {
     pub(crate) const ANIM: u8 = 4;
     /// Only the placing of children is stale (a scroll moved, a node slid), not any size: no measuring is needed.
     pub(crate) const PLACE: u8 = 8;
+    /// Set for the length of one placing: the node came out the size it was and nothing under it changed, so it was moved
+    /// as it was (see `Tree::put_child`) and its children are not placed again.
+    pub(crate) const KEPT: u8 = 16;
 
     pub(crate) const fn has(self, f: u8) -> bool {
         self.0 & f != 0
@@ -1242,6 +1245,9 @@ pub struct Tree<const N: usize> {
     pub(crate) pending_y: i32,
     /// Right-to-left layout: rows, wrapping rows and grids start at the right.
     pub(crate) rtl: bool,
+    /// Set while only what changed is placed: a child of a subtree that was placed again that did not change is moved, not
+    /// placed again (see `Tree::put_child`).
+    pub(crate) reuse: bool,
     /// The edits of the text fields that can be undone and redone.
     pub(crate) history: crate::textedit::History,
     /// Milliseconds the animation clock has run, to tell a double click from two clicks.
@@ -1375,6 +1381,7 @@ impl<const N: usize> Tree<N> {
             dragging: None,
             shadow_reach: 0,
             rtl: false,
+            reuse: false,
             history: crate::textedit::History::new(),
             clock: 0,
             last_press: None,
@@ -1543,6 +1550,8 @@ impl<const N: usize> Tree<N> {
                 self.add_damage(new_seen);
             }
             self.nodes[i].rect = rect;
+            // Where a node is is no longer where its children were put by the move that kept them.
+            self.nodes[i].own.remove(Flags::KEPT);
         }
     }
 

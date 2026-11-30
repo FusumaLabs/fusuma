@@ -27,9 +27,8 @@ struct Ours {
 
 fn ours() -> Ours {
     let mut tree = Tree::<1200>::new();
-    let root = tree
-        .column(None, Style::new().width(Length::Fixed(WIDE)).padding(8))
-        .unwrap();
+    // The page is as wide as the screen it is laid out on (see `bounds`).
+    let root = tree.column(None, Style::new().padding(8)).unwrap();
     let grid = tree
         .grid(
             Some(root),
@@ -210,9 +209,10 @@ fn nanos(runs: u32, mut f: impl FnMut(u32)) -> f64 {
 fn ours_against_taffy() {
     let screen = fusuma_render_vello_cpu::new(8, 8).unwrap();
     let theme = Theme::CYBERDECK;
-    let bounds = Rect::new(0, 0, 2000, 20000);
+    // The screen the page is laid out on: its width is the page's.
+    let bounds = |w: u32| Rect::new(0, 0, w, 20000);
     let (mut a, mut b) = (ours(), theirs());
-    a.tree.update(&screen, &theme, bounds);
+    a.tree.update(&screen, &theme, bounds(WIDE));
     b.tree.compute_layout(b.root, t::Size::MAX_CONTENT).unwrap();
 
     // The same page: the last card is where the other says it is.
@@ -237,13 +237,11 @@ fn ours_against_taffy() {
     );
     println!("nodes: {}", a.tree.len());
 
-    // From scratch: the page gets another width, so every card is laid out again.
-    let (root, taffy_root) = (a.root, b.root);
+    // From scratch: the screen gets another width, so every card is laid out again.
+    let taffy_root = b.root;
     let full_ours = nanos(2000, |k| {
         let w = if k % 2 == 0 { NARROW } else { WIDE };
-        a.tree
-            .set_style(root, Style::new().width(Length::Fixed(w)).padding(8));
-        a.tree.update(&screen, &theme, bounds);
+        a.tree.update(&screen, &theme, bounds(w));
     });
     let full_theirs = nanos(2000, |k| {
         let w = if k % 2 == 0 { NARROW } else { WIDE };
@@ -254,6 +252,15 @@ fn ours_against_taffy() {
             .compute_layout(taffy_root, t::Size::MAX_CONTENT)
             .unwrap();
     });
+
+    // Back to the wide page, for the rest.
+    a.tree.update(&screen, &theme, bounds(WIDE));
+    let mut s = b.tree.style(taffy_root).unwrap().clone();
+    s.size.width = t::Dimension::from_length(WIDE as f32);
+    b.tree.set_style(taffy_root, s).unwrap();
+    b.tree
+        .compute_layout(taffy_root, t::Size::MAX_CONTENT)
+        .unwrap();
 
     // A cell that changes height inside its row: shorter than a neighbour, nothing around it moves; taller, its card grows and
     // the cards below move.
@@ -267,7 +274,7 @@ fn ours_against_taffy() {
                     .width(Length::Fill(1))
                     .height(Length::Fixed(height(k))),
             );
-            a.tree.update(&screen, &theme, bounds);
+            a.tree.update(&screen, &theme, bounds(WIDE));
         });
         let th = nanos(5000, |k| {
             let mut s = b.tree.style(tcell).unwrap().clone();
@@ -290,15 +297,13 @@ fn ours_against_taffy() {
                 .width(Length::Fill(1))
                 .height(Length::Fixed(18)),
         );
-        a.tree.update(&screen, &theme, bounds);
+        a.tree.update(&screen, &theme, bounds(WIDE));
     });
     println!("nothing moved {:>9.1} µs (ours)", still_ours / 1e3);
 
     // Allocations of one pass.
     let al_full_ours = measure(|| {
-        a.tree
-            .set_style(root, Style::new().width(Length::Fixed(NARROW)).padding(8));
-        a.tree.update(&screen, &theme, bounds);
+        a.tree.update(&screen, &theme, bounds(NARROW));
     });
     let al_full_theirs = measure(|| {
         let mut s = b.tree.style(taffy_root).unwrap().clone();
