@@ -230,6 +230,14 @@ impl<C> Container<C> {
         self
     }
 
+    /// How many rows of a grid this container covers.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn row_span(mut self, rspan: u8) -> Self {
+        self.style = self.style.row_span(rspan);
+        self
+    }
+
     /// How many columns of a grid this container covers.
     #[cfg(feature = "box-model")]
     #[must_use]

@@ -49,6 +49,8 @@ struct Kid {
     h: u32,
     margin: u32,
     span: u8,
+    /// How many rows it covers.
+    rspan: u8,
 }
 
 #[derive(Debug)]
@@ -78,6 +80,11 @@ fn case(r: &mut Rng) -> Case {
             w: 10 + r.next(80),
             h: 5 + r.next(60),
             margin: if r.next(3) == 0 { r.next(6) } else { 0 },
+            rspan: if r.next(5) == 0 {
+                2 + r.next(2) as u8
+            } else {
+                1
+            },
             span: if r.next(4) == 0 {
                 1 + r.next(n as u32) as u8
             } else {
@@ -90,7 +97,7 @@ fn case(r: &mut Rng) -> Case {
         1 => Some(Col::Fill(1)),
         _ => None,
     };
-    Case {
+    let mut c = Case {
         rows,
         h: 200 + r.next(400),
         w: 300 + r.next(400),
@@ -104,7 +111,22 @@ fn case(r: &mut Rng) -> Case {
         ][r.next(4) as usize],
         cols,
         kids,
+    };
+    // A child over rows is checked where CSS and ours agree on how the rows share it: auto rows, and a child at the start of its
+    // area (CSS spreads what the child needs over the rows it covers; ours gives it to the last).
+    if c.rows.is_some() || !matches!(c.align, CrossAlign::Start | CrossAlign::Stretch) {
+        c.kids.iter_mut().for_each(|k| k.rspan = 1);
     }
+    // To a child over rows the gaps between them are room it need not ask the rows for. Here its height is below the gap, so it never
+    // makes its rows grow, which is the one thing the two do differently (see the unit tests for ours).
+    if c.kids.iter().any(|k| k.rspan > 1) {
+        c.row_gap = c.row_gap.max(7);
+        for k in c.kids.iter_mut().filter(|k| k.rspan > 1) {
+            k.h = 1 + k.h % 5;
+            k.margin = 0;
+        }
+    }
+    c
 }
 
 fn ours(c: &Case) -> Vec<Rect> {
@@ -148,7 +170,8 @@ fn ours(c: &Case) -> Vec<Rect> {
                 .width(Length::Fixed(k.w))
                 .height(Length::Fixed(k.h))
                 .margin(k.margin as u8)
-                .span(k.span);
+                .span(k.span)
+                .row_span(k.rspan);
             tree.spacer(Some(root), s).unwrap()
         })
         .collect();
@@ -192,6 +215,7 @@ fn taffy(c: &Case) -> Vec<Rect> {
                     bottom: m,
                 },
                 grid_column: t::span(u16::from(k.span)),
+                grid_row: t::span(u16::from(k.rspan)),
                 ..Default::default()
             })
             .unwrap()

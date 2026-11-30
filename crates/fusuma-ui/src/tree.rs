@@ -162,6 +162,9 @@ pub struct Style {
     /// How many columns of a grid this child covers (0 and 1: one).
     pub span: u8,
     #[cfg(feature = "box-model")]
+    /// How many rows of a grid this child covers (0 and 1: one). Only the first eight columns can be spanned downwards.
+    pub rspan: u8,
+    #[cfg(feature = "box-model")]
     /// Whether this child is out of the flow, pinned to a corner of its container (see [`Pin`]).
     pub pin: Pin,
     #[cfg(feature = "box-model")]
@@ -211,6 +214,8 @@ impl Style {
         basis: 0,
         #[cfg(feature = "box-model")]
         span: 0,
+        #[cfg(feature = "box-model")]
+        rspan: 0,
         #[cfg(feature = "box-model")]
         pin: Pin::Flow,
         #[cfg(feature = "box-model")]
@@ -486,6 +491,14 @@ impl Style {
         Self { span, ..self }
     }
 
+    /// How many rows of a grid this child covers. It lies over the rows below its own: later children go round it, and it
+    /// is as tall as those rows together (the last of them grows if it needs more).
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn row_span(self, rspan: u8) -> Self {
+        Self { rspan, ..self }
+    }
+
     /// Takes this child out of the flow and pins it `x` across and `y` down from `corner` of its container's padding box.
     #[cfg(feature = "box-model")]
     #[must_use]
@@ -631,6 +644,19 @@ impl Style {
         #[cfg(not(feature = "box-model"))]
         {
             false
+        }
+    }
+
+    /// How many rows a grid gives this child (at least one).
+    #[must_use]
+    pub const fn rspan_of(&self) -> u32 {
+        #[cfg(feature = "box-model")]
+        {
+            if self.rspan > 1 { self.rspan as u32 } else { 1 }
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            1
         }
     }
 
@@ -1670,7 +1696,7 @@ impl<const N: usize> Tree<N> {
 
     /// Adds a grid with columns of the widths given (the first eight count): [`Track::fixed`], [`Track::AUTO`] (as wide as the
     /// widest cell) or [`Track::fill`] (a share of what is left). A child with [`Style::span`] covers more than one column. Each
-    /// row is as tall as its tallest cell; a cell covers rows of its own only (no row spans).
+    /// row is as tall as its tallest cell; a cell covers rows of its own only (a child can span rows too: see `Style::row_span`).
     ///
     /// # Errors
     /// [`BuildError`] when the node cannot be added there.
