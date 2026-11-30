@@ -99,34 +99,26 @@ impl Plan {
         if scrolls {
             return plan;
         }
-        // What the children take when a fill counts for its least (its base is 0): if that is more than there is, the ones that
-        // shrink give way, fills or not.
-        let mut least = 0u32;
+        // One look at the children for all four things the rest needs:
+        // - what the fills take when each counts for its least (its base is 0): if that is more than there is, the ones that
+        //   shrink give way, fills or not;
+        // - how far the sizes the bases are held to are from the bases (a fill with a most under its basis takes less), which
+        //   is how it is judged whether the children fit;
+        // - whether any child gives way;
+        // - whether any fill has bounds.
+        let (mut least, mut held_by, mut any, mut bounded) = (0u32, 0i64, false, false);
         each(&mut |s| {
             if s.fill.is_some() {
                 least = least.saturating_add(s.lo.saturating_sub(s.basis));
+                held_by += i64::from(s.basis.min(s.hi).max(s.lo)) - i64::from(s.basis.max(s.lo));
+                bounded |= s.lo > 0 || s.hi < u32::MAX;
             }
+            any |= s.shrink > 0 && (s.fill.is_none() || s.basis > 0);
         });
         let used_base = used;
         let used = used.saturating_add(least);
-        // Whether the children fit is judged by the sizes the bases are held to: a fill with a most under its basis takes less.
-        let mut held = i64::from(used);
-        each(&mut |s| {
-            if s.fill.is_some() {
-                held += i64::from(s.basis.min(s.hi).max(s.lo)) - i64::from(s.basis.max(s.lo));
-            }
-        });
-        let mut any = false;
-        each(&mut |s| {
-            any |= s.shrink > 0 && (s.fill.is_none() || s.basis > 0);
-        });
+        let held = i64::from(used) + held_by;
         if fills > 0 && !(any && held > i64::from(total)) {
-            let mut bounded = false;
-            each(&mut |s| {
-                if s.fill.is_some() {
-                    bounded |= s.lo > 0 || s.hi < u32::MAX;
-                }
-            });
             if !bounded {
                 return plan;
             }

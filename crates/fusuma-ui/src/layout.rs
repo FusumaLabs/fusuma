@@ -1382,8 +1382,12 @@ impl<const N: usize> Tree<N> {
             Axis::Row => (inner.w, inner.h),
         };
         let room_main = if scrolls { None } else { Some(main_total) };
-        // How much the fixed and content-sized children take, and how many shares there are.
+        // In one look at the children: how much the fixed and content-sized ones take, how many shares there are, how many auto
+        // margins along the flow will take what `justify` would have spread, and, along a row, where the lowest first line of text
+        // is among the children that are aligned by their baseline (they hang from it).
+        let row = axis == Axis::Row;
         let (mut count, mut taken, mut weights) = (0u32, 0u32, 0u32);
+        let (mut slots, mut line_base) = (0u32, 0i64);
         let mut c = self.nodes[i].first;
         while let Some(ci) = c {
             let child = &self.nodes[usize::from(ci)];
@@ -1394,6 +1398,14 @@ impl<const N: usize> Tree<N> {
             count += 1;
             let m = child.style.margin_px().saturating_mul(2);
             let (rstyle, rsize) = Self::resolve_percent(child, axis, room_main, cross_total);
+            let ((a, b), _) = child.style.autos(row, self.rtl);
+            slots += u32::from(a) + u32::from(b);
+            if row && child.style.align_in(st.align) == CrossAlign::Baseline {
+                let size = rstyle.clamp(rsize);
+                line_base = line_base.max(
+                    i64::from(child.style.margin_px()) + i64::from(Self::base_in(child, size)),
+                );
+            }
             match main_of_child(&rstyle) {
                 Length::Fill(w) => {
                     weights = weights.saturating_add(weight(w));
@@ -1442,17 +1454,6 @@ impl<const N: usize> Tree<N> {
         };
         let left = plan.left;
         // Auto margins along the flow take what `justify` would have spread.
-        let row = axis == Axis::Row;
-        let mut slots = 0u32;
-        let mut c = self.nodes[i].first;
-        while let Some(ci) = c {
-            let child = &self.nodes[usize::from(ci)];
-            if !child.skipped() {
-                let ((a, b), _) = child.style.autos(row, self.rtl);
-                slots += u32::from(a) + u32::from(b);
-            }
-            c = child.next;
-        }
         let (justify, auto_room) = if slots > 0 && left > 0 {
             (Justify::Start, left)
         } else {
@@ -1461,21 +1462,6 @@ impl<const N: usize> Tree<N> {
         let mut slot = 0u32;
         let auto_at =
             |k: u32| (u64::from(auto_room) * u64::from(k) / u64::from(slots.max(1))) as i64;
-        // Along a row, children aligned by their baseline hang from the lowest first line among them.
-        let mut line_base = 0i64;
-        if axis == Axis::Row {
-            let mut c = self.nodes[i].first;
-            while let Some(ci) = c {
-                let child = &self.nodes[usize::from(ci)];
-                if !child.skipped() && child.style.align_in(st.align) == CrossAlign::Baseline {
-                    let m = i64::from(child.style.margin_px());
-                    let (rs, size) = Self::resolve_percent(child, axis, room_main, cross_total);
-                    let size = rs.clamp(size);
-                    line_base = line_base.max(m + i64::from(Self::base_in(child, size)));
-                }
-                c = child.next;
-            }
-        }
         let mut index = 0u32;
         let mut pos: i64 = start;
         let mut c = self.nodes[i].first;
@@ -1625,6 +1611,12 @@ impl<const N: usize> Tree<N> {
     /// A child's style and size with its percent lengths turned into pixels of the room in its parent (`main` is `None` where the
     /// parent has no room along its direction to measure against).
     fn resolve_percent(child: &Node, axis: Axis, main: Option<u32>, cross: u32) -> (Style, Size) {
+        // Most children have no percent: they are what they are.
+        if !matches!(child.style.width, Length::Percent(_))
+            && !matches!(child.style.height, Length::Percent(_))
+        {
+            return (child.style, child.size);
+        }
         let (mut st, mut size) = (child.style, child.size);
         let part = |len: Length, total: Option<u32>, own: u32| match (len, total) {
             (Length::Percent(p), Some(t)) => (

@@ -755,12 +755,12 @@ both put the last card in the same place. Release build, one Apple M-series core
 
 | | ours | Taffy 0.15 | |
 |---|---|---|---|
-| from scratch (the screen gets another width) | 68 µs | 96 µs | 1.4x |
-| a cell changes height inside its row | 2.5 µs | 21 µs | 8x |
-| a cell grows, so the cards below move | 3.9 µs | 28 µs | 7x |
+| from scratch (the screen gets another width) | 53 µs | 96 µs | 1.8x |
+| a cell changes height inside its row | 2.4 µs | 21 µs | 9x |
+| a cell grows, so the cards below move | 3.8 µs | 29 µs | 7.6x |
 | allocations in one from-scratch pass | 0 | 1,551 | |
 
 A first version of this table (from scratch 32 µs, 2.9x) was wrong: it changed the style of the root, whose width the screen sets, so
 it measured a place again and not a layout at another width. A box that grows used to place the whole page again (25 µs); the
-cards that came out as big as they were are now moved as they are (`Tree::put_child`), which is the 3.9 µs. Open: a layout from
-scratch measures every node and places every node; most of its 68 µs is the walk, not the arithmetic.
+cards that came out as big as they were are now moved as they are (`Tree::put_child`), which is the 3.8 µs. Open: a layout from
+scratch measures every node and places every node; most of its 53 µs is the walk over the nodes (about a fifth is measuring, the rest placing), not the arithmetic; a sampling profile (`xtrace` Time Profiler on a release build with symbols) is the way to find the next cost.
