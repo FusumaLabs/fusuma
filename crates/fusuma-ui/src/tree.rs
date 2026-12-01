@@ -263,6 +263,9 @@ impl Style {
     /// fit starts at the edge, as in CSS `safe center`. Set with [`safe`](Self::safe).
     #[cfg(feature = "box-model")]
     pub const SAFE: u8 = 2;
+    /// Three bits (16, 32 and 64) hold where the lines of a wrapping flow sit when the flow is taller than they are: a [`Justify`].
+    #[cfg(feature = "box-model")]
+    const CONTENT_ALIGN: u8 = 0x70;
     /// Two bits (4 and 8) hold how a wrapping child is as wide as its text: an [`Intrinsic`].
     #[cfg(feature = "box-model")]
     const INTRINSIC: u8 = 12;
@@ -467,6 +470,38 @@ impl Style {
         #[cfg(not(feature = "box-model"))]
         {
             Intrinsic::Auto
+        }
+    }
+
+    /// Where the lines of a wrapping flow sit when the flow is taller than the lines are (CSS `align-content`): packed at the start
+    /// (the default), in the middle, at the end, or with the spare room shared between, around or evenly. Ignored in a grid.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn align_content(self, how: Justify) -> Self {
+        let bits = (how as u8) << 4;
+        Self {
+            flags: (self.flags & !Self::CONTENT_ALIGN) | bits,
+            ..self
+        }
+    }
+
+    /// Where the lines of a wrapping flow sit ([`Justify::Start`] without the box model).
+    #[must_use]
+    pub const fn content_align(&self) -> Justify {
+        #[cfg(feature = "box-model")]
+        {
+            match (self.flags & Self::CONTENT_ALIGN) >> 4 {
+                1 => Justify::Center,
+                2 => Justify::End,
+                3 => Justify::SpaceBetween,
+                4 => Justify::SpaceAround,
+                5 => Justify::SpaceEvenly,
+                _ => Justify::Start,
+            }
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            Justify::Start
         }
     }
 

@@ -781,3 +781,6 @@ Ten seeds of 200 000 cases on both oracles pass, the `ui` fuzz target ran 400 00
 `min-content`, `max-content` and `fit-content()` for the width of a paragraph or flow: `Style::wrap_to(Intrinsic)` and `fit_content(limit)`
 (two bits in `Style.flags`, no node growth), `width_min_content()` / `width_max_content()` / `width_fit_content(px)` on containers. A max-content
 child is not wrapped and overflows its container as CSS does; a fit-content limit below the narrowest cuts it (CSS keeps the narrowest).
+
+`align-content` for a wrapping flow (`Style::align_content(Justify)`, three more bits in `Style.flags`): when the flow is taller than its lines, they sit
+at the start, middle or end or with the spare room shared between, around or evenly. Ignored in a grid. Mutation-checked.

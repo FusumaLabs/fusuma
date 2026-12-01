@@ -42,6 +42,38 @@ fn size_of(axis: Axis, main: u32, cross: u32) -> Size {
     }
 }
 
+/// How `align-content` moves the lines of a wrapping flow: `free` is the room under them, `lines` how many there are.
+#[derive(Clone, Copy)]
+struct LineShifts {
+    how: Justify,
+    free: u32,
+    lines: u32,
+}
+
+impl LineShifts {
+    const NONE: Self = Self {
+        how: Justify::Start,
+        free: 0,
+        lines: 0,
+    };
+
+    /// How far line `k` (from 0) moves down.
+    fn shift(self, k: u32) -> u32 {
+        let (free, n) = (u64::from(self.free), u64::from(self.lines));
+        let k = u64::from(k);
+        let moved = match self.how {
+            Justify::Start => 0,
+            Justify::Center => free / 2,
+            Justify::End => free,
+            Justify::SpaceBetween if n > 1 => free * k / (n - 1),
+            Justify::SpaceBetween => 0,
+            Justify::SpaceAround => free * (2 * k + 1) / (2 * n.max(1)),
+            Justify::SpaceEvenly => free * (k + 1) / (n + 1),
+        };
+        moved as u32
+    }
+}
+
 /// Where a walk over the lines of a flow is.
 /// How wide the columns of a grid are: all the same (`cell`), or one width for each of the first eight (`tracks`).
 #[derive(Clone, Copy)]
@@ -1163,6 +1195,27 @@ impl<const N: usize> Tree<N> {
     #[cfg(not(feature = "box-model"))]
     fn stretch_spanning(&mut self, _: usize, _: Rect, _: &mut Spans) {}
 
+    /// How far down each line of wrapping flow `i` is moved by its `align-content`: the room the flow has left under the lines,
+    /// handed out as it says. Nothing for a grid or for lines packed at the start.
+    fn line_shifts(&self, i: usize, inner: Rect, grid: &Cols) -> LineShifts {
+        let how = self.nodes[i].style.content_align();
+        if how == Justify::Start || grid.n > 0 {
+            return LineShifts::NONE;
+        }
+        let mut cur = FlowCursor::default();
+        while self.flow_next(i, inner.w, grid, &mut cur).is_some() {}
+        let used = if cur.started {
+            cur.y.saturating_add(cur.line_h)
+        } else {
+            0
+        };
+        LineShifts {
+            how,
+            free: inner.h.saturating_sub(used),
+            lines: cur.row,
+        }
+    }
+
     /// Puts the children of a flow inside it, line by line.
     fn place_flow(&mut self, i: usize) {
         let st = self.nodes[i].style;
@@ -1178,6 +1231,7 @@ impl<const N: usize> Tree<N> {
             c = self.nodes[ci].next;
         }
         let grid = self.grid_cols(i, inner.w, false, Some(inner.h));
+        let lines = self.line_shifts(i, inner, &grid);
         let mut cur = FlowCursor::default();
         loop {
             let next = self.flow_next(i, inner.w, &grid, &mut cur);
@@ -1185,6 +1239,7 @@ impl<const N: usize> Tree<N> {
             let Some((ci, x, y, line_h, w)) = next else {
                 break;
             };
+            let y = y.saturating_add(lines.shift(cur.row.saturating_sub(1)));
             let n = &self.nodes[ci];
             let (s, style) = (n.size, n.style);
             let m = style.margin_px();
@@ -2157,6 +2212,36 @@ mod tests {
             (10, 66),
             "a limit below the narrowest cuts the box to it, as a most width does (CSS would keep the narrowest)"
         );
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn the_lines_of_a_taller_flow_sit_as_align_content_says() {
+        // Two lines of 10 with a gap of 4 (24) in a flow 100 tall: 76 is left.
+        let ys = |how: Justify| {
+            let mut t = Tree::<16>::new();
+            let root = t.column(None, Style::new()).unwrap();
+            let f = t
+                .flow(
+                    Some(root),
+                    Style::new()
+                        .gap(4)
+                        .height(Length::Fixed(100))
+                        .align_content(how),
+                )
+                .unwrap();
+            let kids: Vec<_> = (0..5)
+                .map(|_| t.spacer(Some(f), fixed(40, 10)).unwrap())
+                .collect();
+            t.update(&screen(), &THEME, Rect::new(0, 0, 130, 200));
+            (rect(&t, kids[0]).y, rect(&t, kids[4]).y)
+        };
+        assert_eq!(ys(Justify::Start), (0, 14));
+        assert_eq!(ys(Justify::Center), (38, 52));
+        assert_eq!(ys(Justify::End), (76, 90));
+        assert_eq!(ys(Justify::SpaceBetween), (0, 90));
+        assert_eq!(ys(Justify::SpaceAround), (19, 71));
+        assert_eq!(ys(Justify::SpaceEvenly), (25, 64));
     }
 
     #[cfg(feature = "box-model")]

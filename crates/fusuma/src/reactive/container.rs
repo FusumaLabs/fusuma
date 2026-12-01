@@ -241,6 +241,14 @@ impl<C> Container<C> {
         self
     }
 
+    /// Where the lines of a wrapping flow sit when it is taller than they are (CSS `align-content`).
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn align_content(mut self, how: fusuma_ui::Justify) -> Self {
+        self.style = self.style.align_content(how);
+        self
+    }
+
     /// A paragraph or flow with no width of its own is as narrow as it can be (CSS `width: min-content`): a paragraph is as wide
     /// as its longest word.
     #[cfg(feature = "box-model")]
