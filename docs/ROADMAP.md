@@ -759,8 +759,10 @@ both put the last card in the same place. Release build, one Apple M-series core
 | a cell changes height inside its row | 2.4 µs | 21 µs | 9x |
 | a cell grows, so the cards below move | 3.8 µs | 29 µs | 7.6x |
 | allocations in one from-scratch pass | 0 | 1,551 | |
+| 600 boxes of different widths in a wrapping flow, the width changes | 46 µs | 47 µs | 1.0x |
+| a tree 60 levels deep, the leaf at the bottom changes width | 17 µs | 137 µs | 8x |
 
-A first version of this table (from scratch 32 µs, 2.9x) was wrong: it changed the style of the root, whose width the screen sets, so
+(On a later run on the same machine the from-scratch row read 62 µs against 96–103 µs: the machine, not the code; the ratio is what to read.) Wrapping is the shape where we are not ahead: a wrapped flow walks its lines twice (measure, place) and every child moves, so damage is recorded for each (Taffy has no damage to record). A first version of this table (from scratch 32 µs, 2.9x) was wrong: it changed the style of the root, whose width the screen sets, so
 it measured a place again and not a layout at another width. A box that grows used to place the whole page again (25 µs); the
 cards that came out as big as they were are now moved as they are (`Tree::put_child`), which is the 3.8 µs. Open: a layout from
 scratch measures every node and places every node; most of its 53 µs is the walk over the nodes (about a fifth is measuring, the rest placing), not the arithmetic; a sampling profile (`xctrace` Time Profiler on a release build with symbols) is the way to find the next cost.

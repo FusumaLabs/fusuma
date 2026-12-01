@@ -339,3 +339,201 @@ fn ours_against_taffy() {
         al_full_ours.count_total, al_full_theirs.count_total
     );
 }
+
+/// A page that wraps (600 boxes of different widths in a flow) and one that nests (a column in a row in a column, 60 deep): the two
+/// shapes the dashboard does not have.
+#[test]
+#[ignore = "a benchmark: run it by hand"]
+fn wrapping_and_nesting_against_taffy() {
+    let screen = fusuma_render_vello_cpu::new(8, 8).unwrap();
+    let theme = Theme::CYBERDECK;
+    let bounds = |w: u32| Rect::new(0, 0, w, 100_000);
+    let width = |k: usize| 20 + (k * 37 % 60) as u32;
+    let len = t::LengthPercentage::from_length;
+
+    // Wrapping.
+    let mut ours = Tree::<1500>::new();
+    let root = ours.column(None, Style::new().padding(4)).unwrap();
+    let flow = ours
+        .flow(Some(root), Style::new().gap(4).row_gap(4))
+        .unwrap();
+    let mut theirs: t::TaffyTree<()> = t::TaffyTree::new();
+    let mut kids = Vec::new();
+    for k in 0..600 {
+        ours.spacer(
+            Some(flow),
+            Style::new()
+                .width(Length::Fixed(width(k)))
+                .height(Length::Fixed(16 + (k % 3) as u32 * 4)),
+        )
+        .unwrap();
+        kids.push(
+            theirs
+                .new_leaf(t::Style {
+                    size: t::Size {
+                        width: t::Dimension::from_length(width(k) as f32),
+                        height: t::Dimension::from_length((16 + (k % 3) * 4) as f32),
+                    },
+                    flex_shrink: 0.0,
+                    ..Default::default()
+                })
+                .unwrap(),
+        );
+    }
+    let wrap_style = |w: f32| t::Style {
+        display: t::Display::Flex,
+        flex_wrap: t::FlexWrap::Wrap,
+        align_items: t::AlignItems::START,
+        align_content: t::AlignContent::START,
+        gap: t::Size {
+            width: len(4.0),
+            height: len(4.0),
+        },
+        size: t::Size {
+            width: t::Dimension::from_length(w),
+            height: t::Dimension::AUTO,
+        },
+        ..Default::default()
+    };
+    let troot = theirs.new_with_children(wrap_style(800.0), &kids).unwrap();
+    ours.update(&screen, &theme, bounds(808));
+    theirs.compute_layout(troot, t::Size::MAX_CONTENT).unwrap();
+    let (mine, others) = (ours.rect(flow).unwrap(), theirs.layout(troot).unwrap());
+    assert!(
+        (mine.h as i32 - others.size.height as i32).abs() <= 4,
+        "wrapped heights {} {}",
+        mine.h,
+        others.size.height
+    );
+    let wrap_ours = nanos(2000, |k| {
+        ours.update(&screen, &theme, bounds(if k % 2 == 0 { 608 } else { 808 }));
+    });
+    let wrap_theirs = nanos(2000, |k| {
+        theirs
+            .set_style(troot, wrap_style(if k % 2 == 0 { 600.0 } else { 800.0 }))
+            .unwrap();
+        theirs.compute_layout(troot, t::Size::MAX_CONTENT).unwrap();
+    });
+
+    // Nesting: row { box, column { box, row { ... } } }.
+    let mut ours = Tree::<1000>::new();
+    let mut parent = ours.row(None, Style::new().padding(2).gap(2)).unwrap();
+    let mut theirs: t::TaffyTree<()> = t::TaffyTree::new();
+    let boxed = |tree: &mut t::TaffyTree<()>| {
+        tree.new_leaf(t::Style {
+            size: t::Size {
+                width: t::Dimension::from_length(10.0),
+                height: t::Dimension::from_length(10.0),
+            },
+            ..Default::default()
+        })
+        .unwrap()
+    };
+    let container = |dir: t::FlexDirection, kids: &[t::NodeId], tree: &mut t::TaffyTree<()>| {
+        tree.new_with_children(
+            t::Style {
+                display: t::Display::Flex,
+                flex_direction: dir,
+                padding: t::Rect {
+                    left: len(2.0),
+                    right: len(2.0),
+                    top: len(2.0),
+                    bottom: len(2.0),
+                },
+                gap: t::Size {
+                    width: len(2.0),
+                    height: len(2.0),
+                },
+                ..Default::default()
+            },
+            kids,
+        )
+        .unwrap()
+    };
+    const DEPTH: usize = 60;
+    let mut chain = Vec::new();
+    for d in 0..DEPTH {
+        ours.spacer(
+            Some(parent),
+            Style::new()
+                .width(Length::Fixed(10))
+                .height(Length::Fixed(10)),
+        )
+        .unwrap();
+        let style = Style::new().padding(2).gap(2);
+        parent = if d % 2 == 0 {
+            ours.column(Some(parent), style).unwrap()
+        } else {
+            ours.row(Some(parent), style).unwrap()
+        };
+        chain.push(d);
+    }
+    ours.spacer(
+        Some(parent),
+        Style::new()
+            .width(Length::Fixed(10))
+            .height(Length::Fixed(10)),
+    )
+    .unwrap();
+    // Taffy builds from the inside out.
+    let mut inner = boxed(&mut theirs);
+    for d in chain.into_iter().rev() {
+        let leaf = boxed(&mut theirs);
+        let dir = if d % 2 == 0 {
+            t::FlexDirection::Column
+        } else {
+            t::FlexDirection::Row
+        };
+        inner = container(dir, &[leaf, inner], &mut theirs);
+    }
+    let leaf = boxed(&mut theirs);
+    let troot = container(t::FlexDirection::Row, &[leaf, inner], &mut theirs);
+    ours.update(&screen, &theme, bounds(2000));
+    theirs.compute_layout(troot, t::Size::MAX_CONTENT).unwrap();
+    // The root fills the screen, so compare the first nested container.
+    let root = ours.root().unwrap();
+    let first = ours
+        .first_child(root)
+        .and_then(|c| ours.next_sibling(c))
+        .unwrap();
+    assert_eq!(
+        ours.rect(first).unwrap().h,
+        theirs.layout(inner).unwrap().size.height as u32,
+        "nested heights"
+    );
+    // A change at the bottom: the leaf of the deepest level changes size, every level above grows.
+    let deepest = ours.first_child(parent).unwrap();
+    let mut tdeep = inner;
+    while let Ok(c) = theirs.child_at_index(tdeep, 1) {
+        tdeep = c;
+    }
+    let nest_ours = nanos(5000, |k| {
+        ours.set_style(
+            deepest,
+            Style::new()
+                .width(Length::Fixed(10 + k % 2))
+                .height(Length::Fixed(10)),
+        );
+        ours.update(&screen, &theme, bounds(2000));
+    });
+    let nest_theirs = nanos(5000, |k| {
+        let mut s = theirs.style(tdeep).unwrap().clone();
+        s.size.width = t::Dimension::from_length((10 + k % 2) as f32);
+        theirs.set_style(tdeep, s).unwrap();
+        theirs.compute_layout(troot, t::Size::MAX_CONTENT).unwrap();
+    });
+
+    println!("                    ours        taffy     ratio");
+    println!(
+        "600 wrapped   {:>9.1} µs {:>9.1} µs   {:.1}x",
+        wrap_ours / 1e3,
+        wrap_theirs / 1e3,
+        wrap_theirs / wrap_ours
+    );
+    println!(
+        "60 deep, leaf {:>9.1} µs {:>9.1} µs   {:.1}x",
+        nest_ours / 1e3,
+        nest_theirs / 1e3,
+        nest_theirs / nest_ours
+    );
+}

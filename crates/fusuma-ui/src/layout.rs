@@ -1040,6 +1040,109 @@ impl<const N: usize> Tree<N> {
         }
     }
 
+    /// Begins the next line of flow `i`: how many children fit it and how tall it is, with the cursor left before its first child.
+    /// False when there are no more lines. A line that no child fits (columns taken by children from above) is empty, and the
+    /// next one begins.
+    fn flow_line(&self, i: usize, avail: u32, grid: &Cols, cur: &mut FlowCursor) -> bool {
+        let gap = u32::from(self.nodes[i].style.gap);
+        let cols = u32::from(grid.n);
+        // Start a line: how many children fit it, and how tall it is. A line that no child fits (columns taken by
+        // children from above) is empty, and the next one begins.
+        loop {
+            let at = if cur.started {
+                cur.after
+            } else {
+                self.live(self.nodes[i].first)
+            };
+            if at.is_none() && !cur.spans.pending() {
+                return false;
+            }
+            if cur.started {
+                cur.y = cur
+                    .y
+                    .saturating_add(cur.line_h)
+                    .saturating_add(self.nodes[i].style.row_gap_px());
+            }
+            cur.started = true;
+            if cols > 0 {
+                cur.spans.begin_row();
+            }
+            let (mut width, mut height, mut count, mut end) = (0u32, 0u32, 0u32, 0u32);
+            let mut d = at;
+            while let Some(di) = d {
+                let n = &self.nodes[usize::from(di)];
+                let m2 = n.style.margin_px().saturating_mul(2);
+                if cols > 0 {
+                    let span = n.style.span_of().min(cols);
+                    let Some(at) = free_run(end, span, cols, cur.spans.occ) else {
+                        break;
+                    };
+                    end = at + span;
+                } else {
+                    let add = if count > 0 {
+                        gap.saturating_add(n.size.w).saturating_add(m2)
+                    } else {
+                        n.size.w.saturating_add(m2)
+                    };
+                    if count > 0 && width.saturating_add(add) > avail {
+                        break;
+                    }
+                    width = width.saturating_add(add);
+                }
+                // A child that lies over rows below is as tall as them all: it does not set this row's height.
+                if cols == 0 || n.style.rspan_of() == 1 {
+                    height = height.max(n.size.h.saturating_add(m2));
+                }
+                count += 1;
+                d = self.live(n.next);
+            }
+            if cols > 0 {
+                width = grid.span(0, end, gap);
+            }
+            // The row reaches down to the bottom of any child that ends in it.
+            height = height.max(cur.spans.floor.saturating_sub(cur.y));
+            cur.left = count;
+            // A first row of its own is what it says; the rows after it count from there.
+            let k = cur.row.saturating_sub(u32::from(grid.head.is_some()));
+            let slice = |room: u32, n: u32| {
+                let at = |k: u32| (u64::from(room) * u64::from(k) / u64::from(n.max(1))) as u32;
+                at(k + 1) - at(k)
+            };
+            cur.line_h = match (grid.head, grid.row_h, grid.share) {
+                (Some(h), ..) if cur.row == 0 => h,
+                (_, Some(h), _) => h,
+                // Equal rows: the cumulative share, so they add up to the room exactly.
+                (_, None, Some((room, n))) => slice(room, n),
+                _ => height.saturating_add(grid.extra.map_or(0, |(room, n)| slice(room, n))),
+            };
+            cur.row += 1;
+            if cols > 0 {
+                cur.spans.end_row(cur.y.saturating_add(cur.line_h));
+            }
+            cur.x = 0;
+            cur.col = 0;
+            cur.next = at;
+            cur.after = d;
+            cur.widest = cur.widest.max(width);
+            if count > 0 {
+                break;
+            }
+        }
+        true
+    }
+
+    /// Walks every line of flow `i` without handing out its children, leaving the cursor at the end. A grid has to see its children
+    /// (the ones that lie over rows below take columns from the lines after), so it goes through them one by one.
+    fn flow_lines(&self, i: usize, avail: u32, grid: &Cols, cur: &mut FlowCursor) {
+        if grid.n > 0 {
+            while self.flow_next(i, avail, grid, cur).is_some() {}
+        } else {
+            while self.flow_line(i, avail, grid, cur) {
+                cur.left = 0;
+            }
+        }
+    }
+
     /// The next child of flow `i` and where it goes, breaking lines at `avail` (a child wider than that has a line of its
     /// own) or, in a grid, when the columns are used up: `(child, x, y, line height, width)`, all of the child with its margins.
     /// `None` at the end. Nothing is allocated, so a layout walks the children once.
@@ -1052,85 +1155,8 @@ impl<const N: usize> Tree<N> {
     ) -> Option<(usize, u32, u32, u32, u32)> {
         let gap = u32::from(self.nodes[i].style.gap);
         let cols = u32::from(grid.n);
-        if cur.left == 0 {
-            // Start a line: how many children fit it, and how tall it is. A line that no child fits (columns taken by
-            // children from above) is empty, and the next one begins.
-            loop {
-                let at = if cur.started {
-                    cur.after
-                } else {
-                    self.live(self.nodes[i].first)
-                };
-                if at.is_none() && !cur.spans.pending() {
-                    return None;
-                }
-                if cur.started {
-                    cur.y = cur
-                        .y
-                        .saturating_add(cur.line_h)
-                        .saturating_add(self.nodes[i].style.row_gap_px());
-                }
-                cur.started = true;
-                cur.spans.begin_row();
-                let (mut width, mut height, mut count, mut end) = (0u32, 0u32, 0u32, 0u32);
-                let mut d = at;
-                while let Some(di) = d {
-                    let n = &self.nodes[usize::from(di)];
-                    let m2 = n.style.margin_px().saturating_mul(2);
-                    if cols > 0 {
-                        let span = n.style.span_of().min(cols);
-                        let Some(at) = free_run(end, span, cols, cur.spans.occ) else {
-                            break;
-                        };
-                        end = at + span;
-                    } else {
-                        let add = if count > 0 {
-                            gap.saturating_add(n.size.w).saturating_add(m2)
-                        } else {
-                            n.size.w.saturating_add(m2)
-                        };
-                        if count > 0 && width.saturating_add(add) > avail {
-                            break;
-                        }
-                        width = width.saturating_add(add);
-                    }
-                    // A child that lies over rows below is as tall as them all: it does not set this row's height.
-                    if cols == 0 || n.style.rspan_of() == 1 {
-                        height = height.max(n.size.h.saturating_add(m2));
-                    }
-                    count += 1;
-                    d = self.live(n.next);
-                }
-                if cols > 0 {
-                    width = grid.span(0, end, gap);
-                }
-                // The row reaches down to the bottom of any child that ends in it.
-                height = height.max(cur.spans.floor.saturating_sub(cur.y));
-                cur.left = count;
-                // A first row of its own is what it says; the rows after it count from there.
-                let k = cur.row.saturating_sub(u32::from(grid.head.is_some()));
-                let slice = |room: u32, n: u32| {
-                    let at = |k: u32| (u64::from(room) * u64::from(k) / u64::from(n.max(1))) as u32;
-                    at(k + 1) - at(k)
-                };
-                cur.line_h = match (grid.head, grid.row_h, grid.share) {
-                    (Some(h), ..) if cur.row == 0 => h,
-                    (_, Some(h), _) => h,
-                    // Equal rows: the cumulative share, so they add up to the room exactly.
-                    (_, None, Some((room, n))) => slice(room, n),
-                    _ => height.saturating_add(grid.extra.map_or(0, |(room, n)| slice(room, n))),
-                };
-                cur.row += 1;
-                cur.spans.end_row(cur.y.saturating_add(cur.line_h));
-                cur.x = 0;
-                cur.col = 0;
-                cur.next = at;
-                cur.after = d;
-                cur.widest = cur.widest.max(width);
-                if count > 0 {
-                    break;
-                }
-            }
+        if cur.left == 0 && !self.flow_line(i, avail, grid, cur) {
+            return None;
         }
         let ci = cur.next?;
         let n = &self.nodes[usize::from(ci)];
@@ -1168,7 +1194,7 @@ impl<const N: usize> Tree<N> {
     fn flow_size(&self, i: usize, avail: u32, natural: bool) -> Size {
         let grid = self.grid_cols(i, avail, natural, None);
         let mut cur = FlowCursor::default();
-        while self.flow_next(i, avail, &grid, &mut cur).is_some() {}
+        self.flow_lines(i, avail, &grid, &mut cur);
         let h = if cur.started {
             cur.y.saturating_add(cur.line_h)
         } else {
@@ -1203,7 +1229,7 @@ impl<const N: usize> Tree<N> {
             return LineShifts::NONE;
         }
         let mut cur = FlowCursor::default();
-        while self.flow_next(i, inner.w, grid, &mut cur).is_some() {}
+        self.flow_lines(i, inner.w, grid, &mut cur);
         let used = if cur.started {
             cur.y.saturating_add(cur.line_h)
         } else {
