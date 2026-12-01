@@ -1,0 +1,987 @@
+//! Rows that wrap, and grids: children go one after the other and start a new line when the line is full (a flow) or when the
+//! columns are used up (a grid).
+//!
+//! The walk is over any list of children ([`Cells`]): a [`Wrap`] says how the container is set out, [`Wrap::cols`] works out how
+//! wide the columns of a grid are, and a [`Cursor`] hands out the children one by one with their place ([`Wrap::next`]). Nothing is
+//! allocated: what a grid remembers of the children that lie over several rows is eight small entries in the cursor.
+//!
+//! A grid follows CSS grid with automatic placement in rows: equal columns, or up to eight tracks (fixed, as wide as the widest
+//! cell, or a share of what is left), children over several columns and rows, rows that are fixed, equal, or as tall as their
+//! tallest cell, and a first row of its own. `fusuma-ui` checks it against Taffy (`grid_oracle.rs`).
+
+use crate::{Justify, SelfAlign, Size, Track, TrackSize};
+
+/// What a flow or a grid needs to know of one child.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cell {
+    /// The size it asks for, without its margin.
+    pub size: Size,
+    /// Room around it, on all sides.
+    pub margin: u32,
+    /// How many columns of a grid it covers (at least one).
+    pub span: u32,
+    /// How many rows of a grid it covers (at least one).
+    pub rows: u32,
+}
+
+impl Cell {
+    /// A child of this size that covers one cell and has no margin.
+    #[must_use]
+    pub const fn new(size: Size) -> Self {
+        Self {
+            size,
+            margin: 0,
+            span: 1,
+            rows: 1,
+        }
+    }
+
+    const fn outer_w(&self) -> u32 {
+        self.size.w.saturating_add(self.margin.saturating_mul(2))
+    }
+
+    const fn outer_h(&self) -> u32 {
+        self.size.h.saturating_add(self.margin.saturating_mul(2))
+    }
+}
+
+/// The children of a flow or a grid, in the order they are set out.
+pub trait Cells {
+    /// What names a child.
+    type Id: Copy;
+
+    /// The first child.
+    fn first(&self) -> Option<Self::Id>;
+    /// The child after `id`.
+    fn after(&self, id: Self::Id) -> Option<Self::Id>;
+    /// What `id` asks for.
+    fn cell(&self, id: Self::Id) -> Cell;
+    /// The row and the column `id` goes in, where the caller has worked the places out itself ([`Wrap::dense`]).
+    fn placed(&self, id: Self::Id) -> Option<(u32, u32)> {
+        let _ = id;
+        None
+    }
+}
+
+/// How a flow or a grid sets its children out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wrap {
+    /// How many columns (0: a row that wraps, not a grid).
+    pub cols: u8,
+    /// The width of each of the first eight columns; all [`Track::EQUAL`] for equal columns.
+    pub tracks: [Track; 8],
+    /// Room between two children on a line.
+    pub gap: u32,
+    /// Room between two lines.
+    pub row_gap: u32,
+    /// How tall the rows of a grid are: fixed, equal shares of its height ([`TrackSize::Fill`]), or as their cells ask.
+    pub rows: TrackSize,
+    /// How tall the first row is, when it has a height of its own ([`TrackSize::Fixed`]).
+    pub first_row: TrackSize,
+    /// Whether the container has a height of its own, which its rows may share (not one it takes from them).
+    pub own_height: bool,
+    /// Whether the children's places come from [`Cells::placed`] (CSS `grid-auto-flow: dense`, worked out by the caller).
+    pub dense: bool,
+}
+
+impl Wrap {
+    /// A row that wraps, with `gap` between children and between lines.
+    #[must_use]
+    pub const fn flow(gap: u32) -> Self {
+        Self {
+            cols: 0,
+            tracks: [Track::EQUAL; 8],
+            gap,
+            row_gap: gap,
+            rows: TrackSize::Auto,
+            first_row: TrackSize::Auto,
+            own_height: false,
+            dense: false,
+        }
+    }
+
+    /// A grid of `cols` equal columns, with `gap` between cells.
+    #[must_use]
+    pub const fn grid(cols: u8, gap: u32) -> Self {
+        Self {
+            cols,
+            ..Self::flow(gap)
+        }
+    }
+}
+
+/// How `align-content` moves the lines of a wrapping flow: `free` is the room under them, `lines` how many there are.
+#[derive(Clone, Copy, Debug)]
+pub struct LineShifts {
+    how: Justify,
+    free: u32,
+    lines: u32,
+}
+
+impl LineShifts {
+    /// Nothing moves.
+    pub const NONE: Self = Self {
+        how: Justify::Start,
+        free: 0,
+        lines: 0,
+    };
+
+    /// How far line `k` (from 0) moves down.
+    #[must_use]
+    pub fn shift(self, k: u32) -> u32 {
+        let (free, n) = (u64::from(self.free), u64::from(self.lines));
+        let k = u64::from(k);
+        let moved = match self.how {
+            Justify::Start => 0,
+            Justify::Center => free / 2,
+            Justify::End => free,
+            Justify::SpaceBetween if n > 1 => free * k / (n - 1),
+            Justify::SpaceBetween => 0,
+            Justify::SpaceAround => free * (2 * k + 1) / (2 * n.max(1)),
+            Justify::SpaceEvenly => free * (k + 1) / (n + 1),
+        };
+        moved as u32
+    }
+}
+
+/// How wide the columns of a grid are: all the same, or one width for each of the first eight; and how tall its rows are, where
+/// the grid says.
+#[derive(Clone, Copy, Debug)]
+pub struct Cols {
+    /// How many columns (0: not a grid).
+    n: u8,
+    cell: u32,
+    w: [u32; 8],
+    tracks: bool,
+    /// How tall every row is, where the grid says (fixed rows).
+    row_h: Option<u32>,
+    /// Or the room that `rows` equal rows share (the heights add up to it exactly).
+    share: Option<(u32, u32)>,
+    /// Or the room a grid with a height of its own has left over, which `rows` auto rows share (CSS `align-content: stretch`).
+    extra: Option<(u32, u32)>,
+    /// The height of a first row of its own.
+    head: Option<u32>,
+}
+
+impl Cols {
+    /// Not a grid.
+    pub const NONE: Self = Self {
+        n: 0,
+        cell: 0,
+        w: [0; 8],
+        tracks: false,
+        row_h: None,
+        share: None,
+        extra: None,
+        head: None,
+    };
+
+    /// How many columns (0: not a grid).
+    #[must_use]
+    pub const fn count(&self) -> u32 {
+        self.n as u32
+    }
+
+    /// How wide column `col` is.
+    #[must_use]
+    pub fn width(&self, col: u32) -> u32 {
+        if self.tracks {
+            self.w.get(col as usize).copied().unwrap_or(0)
+        } else {
+            self.cell
+        }
+    }
+
+    /// Where column `col` starts, across the grid.
+    #[must_use]
+    pub fn start(&self, col: u32, gap: u32) -> u32 {
+        (0..col).fold(0u32, |at, k| {
+            at.saturating_add(self.width(k)).saturating_add(gap)
+        })
+    }
+
+    /// How wide `span` columns from `col` are with the gaps between them.
+    #[must_use]
+    pub fn span(&self, col: u32, span: u32, gap: u32) -> u32 {
+        (col..col.saturating_add(span))
+            .fold(0u32, |w, k| w.saturating_add(self.width(k)))
+            .saturating_add(gap.saturating_mul(span.saturating_sub(1)))
+    }
+}
+
+/// The first column at or after `col` where `span` columns in a row of `cols` are all free (`occ` has a bit set for each column
+/// a child from a row above still lies over), or none if the rest of the row has no such place.
+fn free_run(col: u32, span: u32, cols: u32, occ: u8) -> Option<u32> {
+    (col..=cols.checked_sub(span)?).find(|&c| (c..c + span).all(|k| k >= 8 || occ >> k & 1 == 0))
+}
+
+/// A child that lies over rows below the one it starts in, in one column.
+#[derive(Clone, Copy, Debug)]
+struct Over<Id> {
+    /// The rows it still lies over after the current one.
+    left: u8,
+    /// Whether this is the first of the columns it covers (the one that reports it).
+    lead: bool,
+    kid: Option<Id>,
+    /// Where its row started and how tall it asks to be.
+    y: u32,
+    need: u32,
+}
+
+/// What a grid walk remembers of the children that span rows: small, on the stack, nothing to allocate.
+#[derive(Clone, Copy, Debug)]
+struct Spans<Id> {
+    over: [Over<Id>; 8],
+    /// The spanning children whose last row is done, and the bottom of that row (0: not known yet).
+    ended: [(Option<Id>, u32); 8],
+    ended_n: u8,
+    /// The columns the current row has taken by children from above.
+    occ: u8,
+    /// How far down the current row must reach for a child that ends in it.
+    floor: u32,
+}
+
+impl<Id: Copy> Spans<Id> {
+    const NEW: Self = Self {
+        over: [Over {
+            left: 0,
+            lead: false,
+            kid: None,
+            y: 0,
+            need: 0,
+        }; 8],
+        ended: [(None, 0); 8],
+        ended_n: 0,
+        occ: 0,
+        floor: 0,
+    };
+
+    fn pending(&self) -> bool {
+        self.over.iter().any(|o| o.left > 0)
+    }
+
+    /// A new row begins: note which columns are taken, which children end here, then use up a row of each.
+    fn begin_row(&mut self) {
+        self.occ = 0;
+        self.floor = 0;
+        for (k, o) in self.over.iter_mut().enumerate() {
+            if o.left == 0 {
+                continue;
+            }
+            self.occ |= 1 << k;
+            if o.left == 1 {
+                self.floor = self.floor.max(o.y.saturating_add(o.need));
+                if o.lead && usize::from(self.ended_n) < self.ended.len() {
+                    self.ended[usize::from(self.ended_n)] = (o.kid, 0);
+                    self.ended_n += 1;
+                }
+            }
+            o.left -= 1;
+        }
+    }
+
+    /// The row is as tall as it will be: the children that end in it reach down to `bottom`.
+    fn end_row(&mut self, bottom: u32) {
+        for e in &mut self.ended[..usize::from(self.ended_n)] {
+            if e.1 == 0 {
+                e.1 = bottom;
+            }
+        }
+    }
+
+    fn lie_over(&mut self, col: u32, span: u32, rows: u32, kid: Id, y: u32, need: u32) {
+        let left = rows.saturating_sub(1).min(255) as u8;
+        // A child of one row lies over nothing; what was there has run out, or the place would not be free.
+        if left == 0 {
+            return;
+        }
+        for k in col..col.saturating_add(span).min(8) {
+            self.over[k as usize] = Over {
+                left,
+                lead: k == col,
+                kid: Some(kid),
+                y,
+                need,
+            };
+        }
+    }
+}
+
+/// Where a walk over the lines of a flow or a grid is.
+#[derive(Clone, Copy, Debug)]
+pub struct Cursor<Id> {
+    spans: Spans<Id>,
+    started: bool,
+    left: u32,
+    /// The column the next child of a grid goes in.
+    col: u32,
+    next: Option<Id>,
+    after: Option<Id>,
+    x: u32,
+    y: u32,
+    line_h: u32,
+    widest: u32,
+    /// How many lines have been started.
+    row: u32,
+}
+
+impl<Id: Copy> Default for Cursor<Id> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<Id: Copy> Cursor<Id> {
+    /// Before the first child.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            spans: Spans::NEW,
+            started: false,
+            left: 0,
+            col: 0,
+            next: None,
+            after: None,
+            x: 0,
+            y: 0,
+            line_h: 0,
+            widest: 0,
+            row: 0,
+        }
+    }
+
+    /// How many lines have been started.
+    #[must_use]
+    pub const fn lines(&self) -> u32 {
+        self.row
+    }
+
+    /// The size of what has been walked: the widest line, and down to the bottom of the last one.
+    #[must_use]
+    pub const fn size(&self) -> Size {
+        let h = if self.started {
+            self.y.saturating_add(self.line_h)
+        } else {
+            0
+        };
+        Size::new(self.widest, h)
+    }
+
+    /// A child that lies over several rows whose last row is now known, and how far down that row reaches (from the top of the
+    /// grid): a caller that stretches such a child makes it end there. Ask until there is none, after every [`Wrap::next`].
+    pub fn take_ended(&mut self) -> Option<(Id, u32)> {
+        loop {
+            self.spans.ended_n = self.spans.ended_n.checked_sub(1)?;
+            if let (Some(kid), bottom) = self.spans.ended[usize::from(self.spans.ended_n)] {
+                return Some((kid, bottom));
+            }
+        }
+    }
+}
+
+/// A child and where it goes, from [`Wrap::next`]. The place and the width are of the child with its margins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Slot<Id> {
+    /// The child.
+    pub id: Id,
+    /// How far from the start of the line.
+    pub x: u32,
+    /// How far down its line starts.
+    pub y: u32,
+    /// How tall its line is.
+    pub line_h: u32,
+    /// The width it has: its own in a flow, the columns it covers in a grid.
+    pub w: u32,
+}
+
+impl Wrap {
+    /// Visits the children of a grid with the column each starts in, how many it covers and its row (a child that does not fit
+    /// the rest of the row starts the next one), the way [`next`](Self::next) sets them out.
+    pub fn each<K: Cells>(&self, kids: &K, mut f: impl FnMut(&Cell, u32, u32, u32)) {
+        let cols = u32::from(self.cols.max(1));
+        let mut walk = Spans::<K::Id>::NEW;
+        let (mut col, mut row) = (0, 0);
+        let mut c = kids.first();
+        while let Some(ci) = c {
+            let n = kids.cell(ci);
+            let span = n.span.clamp(1, cols);
+            if self.dense {
+                let (row, col) = kids.placed(ci).unwrap_or_default();
+                f(&n, col, span, row);
+                c = kids.after(ci);
+                continue;
+            }
+            // Past the end of the row, or no free place in it: the next row (children lying over it keep their columns).
+            let at = loop {
+                if let Some(at) = free_run(col, span, cols, walk.occ) {
+                    break at;
+                }
+                walk.begin_row();
+                row += 1;
+                col = 0;
+            };
+            f(&n, at, span, row);
+            walk.lie_over(at, span, n.rows, ci, 0, 0);
+            col = at + span;
+            if col >= cols {
+                walk.begin_row();
+                row += 1;
+                col = 0;
+            }
+            c = kids.after(ci);
+        }
+    }
+
+    /// How wide a grid's columns are at `avail`: each track as it says, or, with no tracks, equal columns that share the width.
+    /// With no width of its own yet (`natural`) a column is as wide as its widest cell. `avail_h` is the height the grid has,
+    /// when it is being placed: rows that share a height need it.
+    pub fn cols<K: Cells>(
+        &self,
+        kids: &K,
+        avail: u32,
+        natural: bool,
+        avail_h: Option<u32>,
+    ) -> Cols {
+        let cols = self.widths(kids, avail, natural);
+        self.heights(kids, cols, avail, avail_h)
+    }
+
+    /// How many rows the grid has.
+    fn row_count<K: Cells>(&self, kids: &K) -> u32 {
+        let mut rows = 0u32;
+        self.each(kids, |n, _, _, row| {
+            rows = rows.max(row.saturating_add(n.rows.max(1)));
+        });
+        rows
+    }
+
+    /// Adds how tall the rows are, where the grid says: all of one length, or equal shares of the height the grid has.
+    fn heights<K: Cells>(
+        &self,
+        kids: &K,
+        mut cols: Cols,
+        avail: u32,
+        avail_h: Option<u32>,
+    ) -> Cols {
+        if cols.n == 0 {
+            return cols;
+        }
+        if let TrackSize::Fixed(px) = self.first_row {
+            cols.head = Some(u32::from(px));
+        }
+        let (head, head_rows) = (cols.head.unwrap_or(0), u32::from(cols.head.is_some()));
+        match (self.rows, avail_h) {
+            (TrackSize::Fixed(px), _) => cols.row_h = Some(u32::from(px)),
+            // Equal rows share a height the grid has of its own (not one it takes from its rows).
+            (TrackSize::Fill(_), Some(h)) if self.own_height => {
+                let rows = self.row_count(kids);
+                let gaps = self.row_gap.saturating_mul(rows.saturating_sub(1));
+                let room = h.saturating_sub(gaps).saturating_sub(head);
+                cols.share = Some((room, rows.saturating_sub(head_rows)));
+            }
+            // Auto rows in a grid taller than they are: they grow by an equal share each, as CSS does.
+            (TrackSize::Auto, Some(h)) if self.own_height => {
+                let used = self.size(kids, avail, false).h;
+                let rows = self.row_count(kids);
+                cols.extra = Some((h.saturating_sub(used), rows.saturating_sub(head_rows)));
+            }
+            _ => {}
+        }
+        cols
+    }
+
+    /// How wide the columns are (see [`cols`](Self::cols)).
+    fn widths<K: Cells>(&self, kids: &K, avail: u32, natural: bool) -> Cols {
+        let (cols, tracks) = (self.cols, self.tracks);
+        if cols == 0 {
+            return Cols::NONE;
+        }
+        let gap = self.gap;
+        let gaps = gap.saturating_mul(u32::from(cols).saturating_sub(1));
+        let shared = avail.saturating_sub(gaps);
+        if tracks[0] == Track::EQUAL {
+            let each = shared / u32::from(cols);
+            let cell = if natural {
+                let mut widest = 0;
+                self.each(kids, |n, _, span, _| {
+                    let w = n.outer_w().saturating_sub(gap.saturating_mul(span - 1)) / span;
+                    widest = widest.max(w);
+                });
+                widest.min(each)
+            } else {
+                each
+            };
+            return Cols {
+                n: cols,
+                cell,
+                ..Cols::NONE
+            };
+        }
+        let (mut widest, mut limited) = ([0u32; 8], [false; 8]);
+        self.each(kids, |n, col, span, _| {
+            if span == 1 && col < 8 {
+                widest[col as usize] = widest[col as usize].max(n.outer_w());
+                // A column that nothing asks for anything of (a percent, an empty box) has no limit to how far it may grow.
+                limited[col as usize] |= n.outer_w() > 0;
+            }
+        });
+        // A child over several columns asks the auto ones it covers for what the columns it covers do not already give it, equally;
+        // the shortest spans first, as CSS does. A column whose children ask for something is as wide as they ask and is only
+        // widened when every column the spanning child covers is like that: the others take the need first.
+        for sp in 2..=u32::from(cols.min(8)) {
+            self.each(kids, |n, col, span, _| {
+                if span != sp || col + span > 8 {
+                    return;
+                }
+                let range = col as usize..(col + span) as usize;
+                let have = range
+                    .clone()
+                    .fold(0u32, |a, k| {
+                        a.saturating_add(match tracks[k].size() {
+                            TrackSize::Fixed(px) => u32::from(px),
+                            _ => widest[k],
+                        })
+                    })
+                    .saturating_add(gap.saturating_mul(span - 1));
+                // One that covers a filling column leaves the auto ones alone: the fill takes what it needs.
+                if range
+                    .clone()
+                    .any(|k| matches!(tracks[k].size(), TrackSize::Fill(_)))
+                {
+                    return;
+                }
+                let auto = |k: usize| tracks[k].size() == TrackSize::Auto;
+                let free = |k: usize| auto(k) && !limited[k];
+                let only_free = range.clone().any(free);
+                let takes = |k: usize| if only_free { free(k) } else { auto(k) };
+                let autos = range.clone().filter(|&k| takes(k)).count() as u32;
+                let need = n.outer_w().saturating_sub(have);
+                if autos > 0 && need > 0 {
+                    let (each, mut extra) = (need / autos, need % autos);
+                    for k in range {
+                        if takes(k) {
+                            widest[k] = widest[k]
+                                .saturating_add(each)
+                                .saturating_add(u32::from(extra > 0));
+                            extra = extra.saturating_sub(1);
+                        }
+                    }
+                }
+            });
+        }
+        let mut w = [0u32; 8];
+        let (mut taken, mut weights) = (0u32, 0u32);
+        for k in 0..usize::from(cols.min(8)) {
+            match tracks[k].size() {
+                TrackSize::Fixed(px) => w[k] = u32::from(px),
+                TrackSize::Fill(f) if !natural => {
+                    weights = weights.saturating_add(u32::from(f));
+                    continue;
+                }
+                _ => w[k] = widest[k],
+            }
+            taken = taken.saturating_add(w[k]);
+        }
+        let (mut room, mut left) = (shared.saturating_sub(taken), weights);
+        for k in 0..usize::from(cols.min(8)) {
+            if let (TrackSize::Fill(f), false) = (tracks[k].size(), natural) {
+                let f = u32::from(f);
+                // To the nearest pixel; what is over or short is carried to the next, so the columns add up to the room.
+                let share = ((u64::from(room) * u64::from(f) + u64::from(left) / 2)
+                    .checked_div(u64::from(left))
+                    .unwrap_or(0) as u32)
+                    .min(room);
+                w[k] = share;
+                room = room.saturating_sub(share);
+                left = left.saturating_sub(f);
+            }
+        }
+        // With nothing to fill, what is left goes to the auto tracks, equally (CSS stretches them, `justify-content: normal`).
+        if weights == 0 && !natural && room > 0 {
+            let autos = (0..usize::from(cols.min(8)))
+                .filter(|&k| tracks[k].size() == TrackSize::Auto)
+                .count() as u32;
+            if let Some(each) = room.checked_div(autos) {
+                let mut extra = room % autos;
+                for k in 0..usize::from(cols.min(8)) {
+                    if tracks[k].size() == TrackSize::Auto {
+                        w[k] = w[k]
+                            .saturating_add(each)
+                            .saturating_add(u32::from(extra > 0));
+                        extra = extra.saturating_sub(1);
+                    }
+                }
+            }
+        }
+        Cols {
+            w,
+            tracks: true,
+            n: cols,
+            ..Cols::NONE
+        }
+    }
+
+    /// Begins the next line: how many children fit it and how tall it is, with the cursor left before its first child. False
+    /// when there are no more lines. A line that no child fits (columns taken by children from above) is empty, and the next
+    /// one begins.
+    fn line<K: Cells>(&self, kids: &K, avail: u32, grid: &Cols, cur: &mut Cursor<K::Id>) -> bool {
+        let gap = self.gap;
+        let cols = u32::from(grid.n);
+        let dense = cols > 0 && self.dense;
+        loop {
+            let at = if cur.started { cur.after } else { kids.first() };
+            if at.is_none() && !cur.spans.pending() {
+                return false;
+            }
+            if cur.started {
+                cur.y = cur
+                    .y
+                    .saturating_add(cur.line_h)
+                    .saturating_add(self.row_gap);
+            }
+            cur.started = true;
+            if cols > 0 {
+                cur.spans.begin_row();
+            }
+            let (mut width, mut height, mut count, mut end) = (0u32, 0u32, 0u32, 0u32);
+            let mut d = at;
+            while let Some(di) = d {
+                let n = kids.cell(di);
+                if cols > 0 {
+                    let span = n.span.clamp(1, cols);
+                    let place = if dense {
+                        // Where the table put it, if that is this row.
+                        kids.placed(di)
+                            .filter(|&(row, _)| row == cur.row)
+                            .map(|(_, col)| col)
+                    } else {
+                        free_run(end, span, cols, cur.spans.occ)
+                    };
+                    let Some(at) = place else {
+                        break;
+                    };
+                    end = end.max(at.saturating_add(span));
+                } else {
+                    let add = if count > 0 {
+                        gap.saturating_add(n.outer_w())
+                    } else {
+                        n.outer_w()
+                    };
+                    if count > 0 && width.saturating_add(add) > avail {
+                        break;
+                    }
+                    width = width.saturating_add(add);
+                }
+                // A child that lies over rows below is as tall as them all: it does not set this row's height.
+                if cols == 0 || n.rows <= 1 {
+                    height = height.max(n.outer_h());
+                }
+                count += 1;
+                d = kids.after(di);
+            }
+            if cols > 0 {
+                width = grid.span(0, end, gap);
+            }
+            // The row reaches down to the bottom of any child that ends in it.
+            height = height.max(cur.spans.floor.saturating_sub(cur.y));
+            cur.left = count;
+            // A first row of its own is what it says; the rows after it count from there.
+            let k = cur.row.saturating_sub(u32::from(grid.head.is_some()));
+            let slice = |room: u32, n: u32| {
+                let at = |k: u32| (u64::from(room) * u64::from(k) / u64::from(n.max(1))) as u32;
+                at(k + 1) - at(k)
+            };
+            cur.line_h = match (grid.head, grid.row_h, grid.share) {
+                (Some(h), ..) if cur.row == 0 => h,
+                (_, Some(h), _) => h,
+                // Equal rows: the cumulative share, so they add up to the room exactly.
+                (_, None, Some((room, n))) => slice(room, n),
+                _ => height.saturating_add(grid.extra.map_or(0, |(room, n)| slice(room, n))),
+            };
+            cur.row += 1;
+            if cols > 0 {
+                cur.spans.end_row(cur.y.saturating_add(cur.line_h));
+            }
+            cur.x = 0;
+            cur.col = 0;
+            cur.next = at;
+            cur.after = d;
+            cur.widest = cur.widest.max(width);
+            if count > 0 {
+                break;
+            }
+        }
+        true
+    }
+
+    /// Walks every line without handing out the children, leaving the cursor at the end. A grid has to see its children (the ones
+    /// that lie over rows below take columns from the lines after), so it goes through them one by one.
+    pub fn lines<K: Cells>(&self, kids: &K, avail: u32, grid: &Cols, cur: &mut Cursor<K::Id>) {
+        if grid.n > 0 {
+            while self.next(kids, avail, grid, cur).is_some() {}
+        } else {
+            while self.line(kids, avail, grid, cur) {
+                cur.left = 0;
+            }
+        }
+    }
+
+    /// The next child and where it goes, breaking lines at `avail` (a child wider than that has a line of its own) or, in a grid,
+    /// when the columns are used up. `None` at the end. Nothing is allocated, so a layout walks the children once.
+    pub fn next<K: Cells>(
+        &self,
+        kids: &K,
+        avail: u32,
+        grid: &Cols,
+        cur: &mut Cursor<K::Id>,
+    ) -> Option<Slot<K::Id>> {
+        let gap = self.gap;
+        let cols = u32::from(grid.n);
+        if cur.left == 0 && !self.line(kids, avail, grid, cur) {
+            return None;
+        }
+        let ci = cur.next?;
+        let n = kids.cell(ci);
+        let (x, w) = if cols > 0 {
+            let span = n.span.clamp(1, cols);
+            // The line was worked out with this same walk, so there is a place.
+            let col = if self.dense {
+                kids.placed(ci).map_or(cur.col, |(_, col)| col)
+            } else {
+                free_run(cur.col, span, cols, cur.spans.occ).unwrap_or(cur.col)
+            };
+            cur.spans
+                .lie_over(col, span, n.rows, ci, cur.y, n.outer_h());
+            cur.col = col.saturating_add(span);
+            (grid.start(col, gap), grid.span(col, span, gap))
+        } else {
+            (cur.x, n.outer_w())
+        };
+        let out = Slot {
+            id: ci,
+            x,
+            y: cur.y,
+            line_h: cur.line_h,
+            w,
+        };
+        cur.x = cur.x.saturating_add(w).saturating_add(gap);
+        cur.next = kids.after(ci);
+        cur.left -= 1;
+        Some(out)
+    }
+
+    /// The size of the flow or grid wrapped at `avail`: the widest line and the height of all lines.
+    pub fn size<K: Cells>(&self, kids: &K, avail: u32, natural: bool) -> Size {
+        let grid = self.cols(kids, avail, natural, None);
+        let mut cur = Cursor::new();
+        self.lines(kids, avail, &grid, &mut cur);
+        cur.size()
+    }
+
+    /// How far down each line of a wrapping flow is moved by `how` (its `align-content`): the room it has left under the lines
+    /// in `height`, handed out as `how` says. Nothing for a grid or for lines packed at the start.
+    pub fn shifts<K: Cells>(
+        &self,
+        kids: &K,
+        (width, height): (u32, u32),
+        grid: &Cols,
+        how: Justify,
+    ) -> LineShifts {
+        if how == Justify::Start || grid.n > 0 {
+            return LineShifts::NONE;
+        }
+        let mut cur = Cursor::new();
+        self.lines(kids, width, grid, &mut cur);
+        LineShifts {
+            how,
+            free: height.saturating_sub(cur.size().h),
+            lines: cur.row,
+        }
+    }
+}
+
+/// How wide a child of a grid is in its cell and how far from the start of the cell it begins. A child with a width of its own
+/// (`sized`: fixed, or a percent) keeps it, and one without fills the cell, as in CSS. `place` (its `justify-self`, else the
+/// grid's `justify-items`) changes that: `Start`, `Center` and `End` give any child its own width at that place in the cell.
+/// `own` is the width the child asks for; `area` is the width of the cell with the margins of the child, and `margins` both of them.
+#[must_use]
+pub fn in_cell(place: SelfAlign, sized: bool, own: u32, area: u32, margins: u32) -> (u32, u32) {
+    let cell = area.saturating_sub(margins);
+    let width = match place {
+        SelfAlign::Stretch | SelfAlign::Auto if !sized => cell,
+        _ => own.min(cell),
+    };
+    let spare = cell - width;
+    let dx = match place {
+        SelfAlign::Center => spare / 2,
+        SelfAlign::End => spare,
+        _ => 0,
+    };
+    (width, dx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Children in an array, named by their index.
+    struct Kids<'a>(&'a [Cell]);
+
+    impl Cells for Kids<'_> {
+        type Id = usize;
+        fn first(&self) -> Option<usize> {
+            (!self.0.is_empty()).then_some(0)
+        }
+        fn after(&self, id: usize) -> Option<usize> {
+            (id + 1 < self.0.len()).then_some(id + 1)
+        }
+        fn cell(&self, id: usize) -> Cell {
+            self.0[id]
+        }
+    }
+
+    fn cell(w: u32, h: u32) -> Cell {
+        Cell::new(Size::new(w, h))
+    }
+
+    /// Every child with its place: `(x, y, line height, width)`.
+    fn walk(
+        wrap: &Wrap,
+        kids: &[Cell],
+        avail: u32,
+        avail_h: Option<u32>,
+    ) -> [(u32, u32, u32, u32); 8] {
+        let kids = Kids(kids);
+        let grid = wrap.cols(&kids, avail, false, avail_h);
+        let mut cur = Cursor::new();
+        let mut out = [(0, 0, 0, 0); 8];
+        while let Some(s) = wrap.next(&kids, avail, &grid, &mut cur) {
+            out[s.id] = (s.x, s.y, s.line_h, s.w);
+        }
+        out
+    }
+
+    #[test]
+    fn a_flow_breaks_where_the_next_child_does_not_fit_and_a_line_is_as_tall_as_its_tallest() {
+        let kids = [cell(40, 10), cell(40, 30), cell(40, 10), cell(200, 5)];
+        let wrap = Wrap::flow(10);
+        let p = walk(&wrap, &kids, 100, None);
+        assert_eq!(p[0], (0, 0, 30, 40));
+        assert_eq!(p[1], (50, 0, 30, 40));
+        // The third does not fit after the gap; the fourth is wider than the flow and has a line of its own.
+        assert_eq!(p[2], (0, 40, 10, 40));
+        assert_eq!(p[3], (0, 60, 5, 200));
+        assert_eq!(wrap.size(&Kids(&kids), 100, false), Size::new(200, 65));
+    }
+
+    #[test]
+    fn a_margin_counts_in_what_a_child_takes() {
+        let wide = Cell {
+            margin: 6,
+            ..cell(40, 10)
+        };
+        // 52 + 10 + 40 = 102 does not fit 100.
+        let p = walk(&Wrap::flow(10), &[wide, cell(40, 10)], 100, None);
+        assert_eq!((p[1].0, p[1].1), (0, 32));
+    }
+
+    #[test]
+    fn equal_columns_share_the_width_and_a_row_is_as_tall_as_its_tallest_cell() {
+        let kids = [cell(1, 10), cell(1, 25), cell(1, 5), cell(1, 8)];
+        let p = walk(&Wrap::grid(3, 10), &kids, 320, None);
+        assert_eq!(p[0], (0, 0, 25, 100));
+        assert_eq!(p[2], (220, 0, 25, 100));
+        assert_eq!(p[3], (0, 35, 8, 100));
+    }
+
+    #[test]
+    fn tracks_are_fixed_as_wide_as_their_cells_or_share_what_is_left() {
+        let wrap = Wrap {
+            tracks: {
+                let mut t = [Track::AUTO; 8];
+                t[0] = Track::fixed(50);
+                t[2] = Track::fill(1);
+                t[3] = Track::fill(3);
+                t
+            },
+            ..Wrap::grid(4, 0)
+        };
+        let kids = [cell(9, 9), cell(70, 9), cell(9, 9), cell(9, 9)];
+        let p = walk(&wrap, &kids, 320, None);
+        assert_eq!([p[0].3, p[1].3, p[2].3, p[3].3], [50, 70, 50, 150]);
+        assert_eq!([p[0].0, p[1].0, p[2].0, p[3].0], [0, 50, 120, 170]);
+    }
+
+    #[test]
+    fn a_child_over_columns_and_rows_keeps_its_place_and_the_others_go_around_it() {
+        let big = Cell {
+            span: 2,
+            rows: 2,
+            ..cell(1, 50)
+        };
+        let kids = [big, cell(1, 10), cell(1, 10), cell(1, 10)];
+        let wrap = Wrap::grid(3, 0);
+        let p = walk(&wrap, &kids, 300, None);
+        assert_eq!(p[0], (0, 0, 10, 200));
+        assert_eq!((p[1].0, p[1].1), (200, 0));
+        // The second row has only the third column free; it reaches down to the bottom of the big child.
+        assert_eq!(p[2], (200, 10, 40, 100));
+        assert_eq!((p[3].0, p[3].1), (0, 50));
+        // The walk reports the big child when its last row is known.
+        let kids = Kids(&kids);
+        let grid = wrap.cols(&kids, 300, false, None);
+        let mut cur = Cursor::new();
+        let mut ended = None;
+        while wrap.next(&kids, 300, &grid, &mut cur).is_some() {
+            if let Some(e) = cur.take_ended() {
+                ended = Some(e);
+            }
+        }
+        assert_eq!(ended, Some((0, 50)));
+    }
+
+    #[test]
+    fn rows_are_fixed_or_share_the_height_and_a_first_row_is_its_own() {
+        let kids = [cell(1, 10), cell(1, 10), cell(1, 10)];
+        let fixed = Wrap {
+            rows: TrackSize::Fixed(40),
+            ..Wrap::grid(1, 0)
+        };
+        let p = walk(&fixed, &kids, 100, None);
+        assert_eq!([p[0].1, p[1].1, p[2].1], [0, 40, 80]);
+        let shared = Wrap {
+            rows: TrackSize::Fill(1),
+            first_row: TrackSize::Fixed(20),
+            own_height: true,
+            ..Wrap::grid(1, 0)
+        };
+        // 20 for the head, and 101 shared by two rows: 50 and 51, adding up exactly.
+        let p = walk(&shared, &kids, 100, Some(121));
+        assert_eq!([p[0].2, p[1].2, p[2].2], [20, 50, 51]);
+    }
+
+    #[test]
+    fn align_content_hands_out_the_room_under_the_lines() {
+        let kids = [cell(60, 10), cell(60, 10), cell(60, 10)];
+        let (wrap, kids) = (Wrap::flow(0), Kids(&kids));
+        // Three lines of 10 in 90: 60 left.
+        let at = |how| {
+            let s = wrap.shifts(&kids, (100, 90), &Cols::NONE, how);
+            [s.shift(0), s.shift(1), s.shift(2)]
+        };
+        assert_eq!(at(Justify::Start), [0, 0, 0]);
+        assert_eq!(at(Justify::End), [60, 60, 60]);
+        assert_eq!(at(Justify::SpaceBetween), [0, 30, 60]);
+        assert_eq!(at(Justify::SpaceEvenly), [15, 30, 45]);
+    }
+
+    #[test]
+    fn a_child_fills_its_cell_unless_it_has_a_width_or_a_place_of_its_own() {
+        assert_eq!(in_cell(SelfAlign::Auto, false, 30, 100, 10), (90, 0));
+        assert_eq!(in_cell(SelfAlign::Auto, true, 30, 100, 10), (30, 0));
+        assert_eq!(in_cell(SelfAlign::Center, false, 30, 100, 10), (30, 30));
+        assert_eq!(in_cell(SelfAlign::End, true, 30, 100, 10), (30, 60));
+        // Never wider than the cell.
+        assert_eq!(in_cell(SelfAlign::Start, true, 300, 100, 10), (90, 0));
+    }
+}

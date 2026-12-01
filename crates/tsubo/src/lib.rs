@@ -20,6 +20,7 @@ pub mod flex;
 pub mod geometry;
 mod style;
 pub mod tree;
+pub mod wrap;
 
 pub use flex::{Child, Cross, Each, Item, Line, Placed, Plan, Run, Stick, Sums};
 pub use geometry::{Point, Rect, Size};
