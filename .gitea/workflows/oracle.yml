@@ -23,11 +23,12 @@ jobs:
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: "0.116.1"
+      - name: Install system packages
+        run: nu scripts/ci/apt.nu
       - name: Compare
         env:
-          ORACLE_CASES: "200000"
           SEED_INPUT: ${{ github.event.inputs.seed }}
-        run: |
-          export ORACLE_SEED="${SEED_INPUT:-$(date +%Y%m%d)}"
-          echo "seed $ORACLE_SEED"
-          cargo test --release -p fusuma-ui --features box-model,alloc --test flex_oracle --test grid_oracle
+        run: nu scripts/ci/oracle.nu --seed "$SEED_INPUT"

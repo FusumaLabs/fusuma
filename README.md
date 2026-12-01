@@ -85,7 +85,7 @@ and a platform crate draws nothing itself; CI checks both.
 
 ## Development
 
-`scripts/gate.sh` is the check to pass before a layout or toolkit commit (fmt, clippy over the feature sets, release and debug tests,
+`just layout-gate` is the check to pass before a layout or toolkit commit (fmt, clippy over the feature sets, release and debug tests,
 `no_std`/alloc/wasm builds, node size). `just check-all` runs the quality gate (fmt, clippy, tests, docs, unused dependencies, the layer rules, the Nushell
 tests). `just fuzz-all` runs the fuzz targets (nightly). `just fonts-list` and `just fonts-fetch` manage the font
 catalog. Scripts are Nushell, in `scripts/`, with their tests.

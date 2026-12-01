@@ -5,7 +5,7 @@
 # `fusuma-render*` crates (the renderer) must not depend on any other `fusuma-*` crate (the
 # toolkit), so a project that only needs drawing, such as a microcontroller firmware, never pulls
 # in toolkit code. The renderer crates may depend on each other, and on the font and text crates they draw with
-# (`fusuma-fonts`, `fusuma-icons`, `fusuma-text`).
+# (`fusuma-fonts`, `fusuma-icons`, `fusuma-text`) and on the layout vocabulary (`fusuma-layout`).
 #
 #   nu scripts/ci/layers.nu      # exit 1 and list the offending dependencies on a violation
 # ──────────────────────────────────────────────────────────────────────────────
@@ -15,9 +15,9 @@ export def is_renderer [name: string]: nothing -> bool {
     ($name == "fusuma-render") or ($name | str starts-with "fusuma-render-")
 }
 
-# The crates that draw text for the renderers: font data and text layout. They sit below the renderers (a renderer
-# measures and draws text with them) and know nothing of widgets, so a renderer may depend on them.
-export const DRAWING_SUPPORT = ["fusuma-atlas" "fusuma-fonts" "fusuma-icons" "fusuma-text"]
+# The crates below the renderers that know nothing of widgets: font data and text layout (a renderer measures and draws text
+# with them) and the layout vocabulary (geometry such as `Rect`). A renderer may depend on them.
+export const DRAWING_SUPPORT = ["fusuma-atlas" "fusuma-fonts" "fusuma-icons" "fusuma-layout" "fusuma-text"]
 
 # Whether `name` is a toolkit crate: a `fusuma` crate that is neither a renderer crate nor drawing support.
 export def is_toolkit [name: string]: nothing -> bool {
