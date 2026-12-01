@@ -2,8 +2,9 @@
 //! Keyed lists, memoised views, hand-built subtrees, and the views for the other widgets.
 
 use fusuma::{
-    Cx, Handler, Host, Imperative, button, card, column, dialog, each, gestures, imperative, item,
-    lazy, memo, menu, named, radio, row, scroll, slider, switch, tab, tab_bar, text, text_field,
+    Cx, Handler, Host, Imperative, button, card, column, dialog, each, gestures, hover_card,
+    imperative, item, lazy, memo, menu, named, radio, row, scroll, slider, switch, tab, tab_bar,
+    text, text_field,
 };
 use fusuma_render::{Point, Rect};
 use fusuma_render_vello_cpu::VelloCpu;
@@ -552,4 +553,47 @@ fn the_stamp_tells_apart_neighbouring_numbers_and_the_environment() {
     other = env;
     other.locale = Locale::new("ro", &["x"]);
     assert_ne!(env.stamp(), other.stamp());
+}
+
+#[test]
+fn a_hover_card_opens_when_the_pointer_rests_on_its_anchor_even_though_the_view_is_synced_every_frame()
+ {
+    let mut p = Page::new();
+    let anchor = Id::new(6);
+    let view = || {
+        (
+            row((named(anchor, button("info").on_press(Msg::Plain)),)),
+            hover_card(anchor, (text("Details"),)).after_ms(300),
+        )
+    };
+    p.sync(&view());
+    assert!(
+        p.tree.semantics().all(|s| s.name != "Details"),
+        "closed: not there"
+    );
+    let r = p.tree.rect(p.tree.find(anchor).unwrap()).unwrap();
+    p.tree.pointer(Pointer::Move(Point::new(r.x + 3, r.y + 3)));
+    // A frame every 100 ms, the view built each time: the wait is not started over by it.
+    for _ in 0..2 {
+        p.sync(&view());
+        p.tree.advance(&THEME, 100);
+    }
+    p.sync(&view());
+    assert!(
+        p.tree.semantics().all(|s| s.name != "Details"),
+        "200 ms: not yet"
+    );
+    p.tree.advance(&THEME, 150);
+    p.sync(&view());
+    assert!(
+        p.tree.semantics().any(|s| s.name == "Details"),
+        "300 ms: open"
+    );
+    p.tree.pointer(Pointer::Move(Point::new(290, 590)));
+    p.tree.advance(&THEME, 16);
+    p.sync(&view());
+    assert!(
+        p.tree.semantics().all(|s| s.name != "Details"),
+        "gone with the pointer"
+    );
 }

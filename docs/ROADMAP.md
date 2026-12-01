@@ -818,3 +818,13 @@ rows are free, so a small one fills the hole an earlier row left. It needs `allo
 whenever the grid is walked) and 2 to 8 columns; otherwise the grid is the plain one. The tree is not reordered: the walk takes the children in
 reading order from the table, and everything after (heights, spans, stretch) is the walk it was. In the grid oracle (a third of the cases are dense, and the
 oracle test fails with 3 079 of 50 000 differing when dense is switched off), fuzzed (360 000 inputs, with `check-layout`).
+
+Anchored panels (`anchor.rs`): `Tree::popover(parent, side, align, style)`, `tooltip(parent, anchor, text, side)`, `open_on_hover(panel, anchor, delay_ms)`,
+`open_popover` / `close_popover`, `set_popover_side`; in a view `hover_card(anchor_id, children).side(..).after_ms(..)`. The place is CSS anchor positioning's
+`position-area` with flip fallbacks: on its `Side` of the anchor (Below, Above, Right, Left), lined up Start / Center / End, on the opposite side when only that
+one fits, shifted in at last (the menu is the same code, `Side::Below` + `Start`, as wide as its anchor). The answer to "how does a child name its anchor": a
+popover holds the `NodeId` of its anchor (set when it opens), which is a stable id, so no cross-node pointers in `Style`. A tooltip or hover card is not modal:
+no focus, no dimming, presses go through to the page; it opens after the pointer has rested on the anchor (`hover_deadline` wakes a platform that sleeps) and
+closes when the pointer is on neither the anchor nor the card (so it can move onto it). A popover cannot hang from itself or from what is in it (the fuzz
+target found it). Up to `MAX_HOVERS` (8) hover links; a view that says the same card each frame does not restart its wait. Not done: touch (long press opens a
+tooltip), keyboard focus opening a tooltip, arrow, a fade in, `Side` for `fusuma-ui`'s own `open_menu`.

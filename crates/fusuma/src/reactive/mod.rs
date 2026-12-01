@@ -71,8 +71,8 @@ pub use tiling::{Tiles, tiling};
 pub use ui_data::{Events, UiError};
 pub use widgets::{
     Dnd, Gestures, IconView, Item, Paragraph, Radio, Slider, Special, Switch, Tab, TextField,
-    bottom_sheet, dialog, draggable, drop_target, gestures, icon, item, menu, paragraph, radio,
-    scroll, slider, switch, tab, tab_bar, text_field, variant,
+    bottom_sheet, dialog, draggable, drop_target, gestures, hover_card, icon, item, menu,
+    paragraph, radio, scroll, slider, switch, tab, tab_bar, text_field, variant,
 };
 
 use fusuma_ui::{BuildError, NodeId, Tree};

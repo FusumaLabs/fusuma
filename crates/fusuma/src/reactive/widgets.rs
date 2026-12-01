@@ -475,6 +475,7 @@ enum Kind {
     Dialog,
     Sheet,
     Menu,
+    Hover,
 }
 
 /// A container with a window onto taller content, a tab bar, a dialog or a menu.
@@ -486,6 +487,8 @@ pub struct Special<C, M> {
     open: bool,
     anchor: Option<fusuma_ui::Id>,
     on_dismiss: Option<M>,
+    /// A hover card: the side of its anchor, how it lines up, and the wait in milliseconds.
+    hover: (fusuma_ui::Side, fusuma_ui::Align, u16),
 }
 
 /// A column that scrolls when its content is taller than it is (give it a height).
@@ -498,6 +501,7 @@ pub const fn scroll<C, M>(children: C) -> Special<C, M> {
         open: true,
         anchor: None,
         on_dismiss: None,
+        hover: HOVER,
     }
 }
 
@@ -511,6 +515,7 @@ pub const fn tab_bar<C, M>(children: C) -> Special<C, M> {
         open: true,
         anchor: None,
         on_dismiss: None,
+        hover: HOVER,
     }
 }
 
@@ -524,6 +529,7 @@ pub const fn dialog<C, M>(open: bool, children: C) -> Special<C, M> {
         open,
         anchor: None,
         on_dismiss: None,
+        hover: HOVER,
     }
 }
 
@@ -537,6 +543,25 @@ pub const fn bottom_sheet<C, M>(open: bool, children: C) -> Special<C, M> {
         open,
         anchor: None,
         on_dismiss: None,
+        hover: HOVER,
+    }
+}
+
+const HOVER: (fusuma_ui::Side, fusuma_ui::Align, u16) =
+    (fusuma_ui::Side::Below, fusuma_ui::Align::Center, 500);
+
+/// A hover card: a panel that opens by itself under the node called `anchor` when the pointer has rested on it for half a second,
+/// and closes when it leaves the anchor and the card. It is not modal. Move it with `.side(..)` and `.after_ms(..)`.
+#[must_use]
+pub const fn hover_card<C, M>(anchor: fusuma_ui::Id, children: C) -> Special<C, M> {
+    Special {
+        kind: Kind::Hover,
+        style: Style::DEFAULT,
+        children,
+        open: false,
+        anchor: Some(anchor),
+        on_dismiss: None,
+        hover: HOVER,
     }
 }
 
@@ -550,6 +575,7 @@ pub const fn menu<C, M>(open: bool, anchor: fusuma_ui::Id, children: C) -> Speci
         open,
         anchor: Some(anchor),
         on_dismiss: None,
+        hover: HOVER,
     }
 }
 
@@ -589,6 +615,21 @@ impl<C, M> Special<C, M> {
         self
     }
 
+    /// Which side of its anchor a hover card sits on, and how it lines up with it.
+    #[must_use]
+    pub const fn side(mut self, side: fusuma_ui::Side, align: fusuma_ui::Align) -> Self {
+        self.hover.0 = side;
+        self.hover.1 = align;
+        self
+    }
+
+    /// How long the pointer rests on the anchor before a hover card opens.
+    #[must_use]
+    pub const fn after_ms(mut self, ms: u16) -> Self {
+        self.hover.2 = ms;
+        self
+    }
+
     /// Sends `message` when a dialog or menu is dismissed (a press outside, Escape).
     #[must_use]
     pub fn on_dismiss(mut self, message: M) -> Self {
@@ -621,6 +662,12 @@ impl<M: Clone, C: Children<M>> Special<C, M> {
                     }
                 }
             }
+            Kind::Hover => {
+                cx.tree.set_popover_side(node, self.hover.0, self.hover.1);
+                if let Some(anchor) = self.anchor.and_then(|id| cx.tree.find(id)) {
+                    cx.tree.open_on_hover(node, anchor, self.hover.2);
+                }
+            }
             Kind::Scroll | Kind::TabBar => {}
         }
         if let Some(m) = &self.on_dismiss {
@@ -641,6 +688,9 @@ impl<M: Clone, C: Children<M>> View<M> for Special<C, M> {
             Kind::Dialog => cx.tree.dialog(parent, self.style)?,
             Kind::Sheet => cx.tree.bottom_sheet(parent, self.style)?,
             Kind::Menu => cx.tree.menu(parent, self.style)?,
+            Kind::Hover => cx
+                .tree
+                .popover(parent, self.hover.0, self.hover.1, self.style)?,
         };
         self.children.build_all(cx, node)?;
         self.sync(cx, node);

@@ -3,6 +3,7 @@
 #[cfg(feature = "alloc")]
 extern crate alloc;
 
+mod anchor;
 mod anim;
 mod app;
 #[cfg(feature = "box-model")]
@@ -53,6 +54,7 @@ mod virtual_list;
 mod wake;
 mod widgets;
 
+pub use anchor::{Align, MAX_HOVERS, Side};
 pub use app::App;
 #[cfg(feature = "box-model")]
 pub use areas::{AreaError, Areas, MAX_AREAS, auto_fill};

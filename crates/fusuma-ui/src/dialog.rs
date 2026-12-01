@@ -6,7 +6,7 @@
 use fusuma_render::{Color, Rect, Renderer};
 
 use crate::theme::Theme;
-use crate::tree::{Action, ActionKind, BuildError, Flags, Kind, NodeId, Style, Tree};
+use crate::tree::{Action, ActionKind, BuildError, Flags, Kind, NodeId, Popover, Style, Tree};
 
 /// The dimming layer behind an open dialog. Only drawn on a renderer that blends alpha: on one that does not, a
 /// translucent black would be painted opaque and hide the whole screen.
@@ -102,10 +102,24 @@ impl<const N: usize> Tree<N> {
         if !self.is_popover(i) {
             self.damage_all();
         }
-        if let Some(first) = self.first_focusable_in(i) {
+        // A tooltip or a hover card leaves the focus where it is.
+        if self.is_modal_kind(i)
+            && let Some(first) = self.first_focusable_in(i)
+        {
             let visible = self.focus_visible;
             self.set_focus(Some(first), visible);
         }
+    }
+
+    /// Whether dialog `i` takes the focus and the pointer while open: a dialog or a menu, not a tooltip or a hover card.
+    pub(crate) fn is_modal_kind(&self, i: usize) -> bool {
+        !matches!(
+            self.nodes[i].kind,
+            Kind::Dialog {
+                popover: Some(Popover { modal: false, .. }),
+                ..
+            }
+        )
     }
 
     /// Closes dialog `id`, and gives the focus back to what had it before the dialog opened, if that can take it.
@@ -189,7 +203,9 @@ impl<const N: usize> Tree<N> {
         while let Some(i) = cur {
             match self.nodes[i].kind {
                 Kind::Dialog { open: true, .. } => {
-                    found = Some(i);
+                    if self.is_modal_kind(i) {
+                        found = Some(i);
+                    }
                     cur = self.preorder_next(i, root);
                 }
                 // What is inside a closed dialog is not there at all.

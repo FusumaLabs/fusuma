@@ -1300,6 +1300,22 @@ pub(crate) enum Kind {
 pub(crate) struct Popover {
     /// The widget the menu hangs from; `None` until it is opened.
     pub anchor: Option<NodeId>,
+    /// Which side of the anchor it sits on (flipped to the other when it does not fit).
+    pub side: crate::anchor::Side,
+    /// How it lines up with the anchor along that side.
+    pub align: crate::anchor::Align,
+    /// A menu is modal (it takes the focus, closes on a press outside); a tooltip or a hover card is not.
+    pub modal: bool,
+}
+
+impl Popover {
+    /// A menu: below its widget, as wide as it, modal.
+    pub(crate) const MENU: Self = Self {
+        anchor: None,
+        side: crate::anchor::Side::Below,
+        align: crate::anchor::Align::Start,
+        modal: true,
+    };
 }
 
 /// [`Kind::Scroll`]'s `bar` when the scrollbar is not shown.
@@ -1619,6 +1635,8 @@ pub struct Tree<const N: usize> {
     pub(crate) pending_y: i32,
     /// Right-to-left layout: rows, wrapping rows and grids start at the right.
     pub(crate) rtl: bool,
+    /// The popovers that open when their anchor is hovered (see `anchor`).
+    pub(crate) hovers: [Option<crate::anchor::HoverLink>; crate::anchor::MAX_HOVERS],
     /// Where the children of dense grids go (see `dense`).
     #[cfg(all(feature = "alloc", feature = "box-model"))]
     pub(crate) dense: crate::dense::Table,
@@ -1758,6 +1776,7 @@ impl<const N: usize> Tree<N> {
             dragging: None,
             shadow_reach: 0,
             rtl: false,
+            hovers: [None; crate::anchor::MAX_HOVERS],
             #[cfg(all(feature = "alloc", feature = "box-model"))]
             dense: crate::dense::Table::new(),
             reuse: false,
@@ -2928,10 +2947,14 @@ impl<const N: usize> Tree<N> {
     /// [`Wake`](crate::Wake)) and runs a frame, which advances the time.
     #[must_use]
     pub fn deadline(&self) -> Option<u32> {
-        match (self.toast_deadline(), self.gesture_deadline()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        [
+            self.toast_deadline(),
+            self.gesture_deadline(),
+            self.hover_deadline(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 }
 

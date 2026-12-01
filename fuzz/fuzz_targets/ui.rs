@@ -3,7 +3,7 @@
 //! wrong parents, removing, changing text and style, disabling, pointer events in any order,
 //! layout in absurd bounds, animation and painting.
 
-use fusuma_ui::{BuildError, ButtonVariant, ChartStyle, CrossAlign, Intrinsic, Justify, Key, Length, NodeId, Pin, Pointer, SelfAlign, Style, TextRole, Theme, Track, Tree};
+use fusuma_ui::{Align, BuildError, ButtonVariant, ChartStyle, CrossAlign, Intrinsic, Justify, Key, Length, NodeId, Pin, Pointer, SelfAlign, Side, Style, TextRole, Theme, Track, Tree};
 use fusuma_render::{Point, Rect, Renderer};
 use fusuma_render_integer::{Embedded, Frame};
 use libfuzzer_sys::fuzz_target;
@@ -203,6 +203,13 @@ fuzz_target!(|data: &[u8]| {
                         tree.close_dialog(id);
                     }
                     let _ = tree.is_dialog_open(id);
+                    if let Some(anchor) = pick(&ids, a) {
+                        match b % 3 {
+                            0 => tree.open_popover(id, anchor),
+                            1 => tree.open_on_hover(id, anchor, u16::from(b)),
+                            _ => tree.set_popover_side(id, Side::Left, Align::End),
+                        }
+                    }
                     let _ = (tree.scroll_offset(id), tree.scroll_max(id), tree.slider_value(id), tree.is_checked(id));
                 }
             }
@@ -243,7 +250,7 @@ fuzz_target!(|data: &[u8]| {
                 static PIXELS: [u8; 16] = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 9, 9, 9, 9];
                 let parent = if a % 5 == 0 { None } else { pick(&ids, a) };
                 let samples: Vec<u8> = (0..usize::from(b % 40)).map(|i| (i as u8).wrapping_mul(a)).collect();
-                let added = match b % 11 {
+                let added = match b % 13 {
                     0 => tree.flow(parent, style(a, b)),
                     1 => tree.grid(parent, a % 9, style(b, a)),
                     2 => tree.chart(parent, [ChartStyle::Line, ChartStyle::Area, ChartStyle::Bars][usize::from(a) % 3], &samples),
@@ -254,6 +261,11 @@ fuzz_target!(|data: &[u8]| {
                     7 => tree.text_area(parent, "one\ntwo\nthree", a % 6),
                     8 => tree.bottom_sheet(parent, style(a, b)),
                     9 => tree.menu(parent, style(a, b)),
+                    10 => tree.popover(parent, [Side::Below, Side::Above, Side::Right, Side::Left][usize::from(a) % 4], [Align::Start, Align::Center, Align::End][usize::from(b) % 3], style(a, b)),
+                    11 => match pick(&ids, a) {
+                        Some(anchor) => tree.tooltip(parent, anchor, "tip", Side::Above),
+                        None => tree.spinner(parent),
+                    },
                     _ => tree.text_input(parent, "x"),
                 };
                 if let Ok(id) = added {

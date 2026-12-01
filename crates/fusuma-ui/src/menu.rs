@@ -4,12 +4,7 @@
 //! [`ActionKind::Dismissed`](crate::ActionKind::Dismissed) from the menu. While open it is modal like a dialog: the
 //! focus stays in it and the widgets behind it do not answer.
 
-use fusuma_render::{Rect, Size};
-
 use crate::tree::{BuildError, CrossAlign, Kind, NodeId, Popover, Style, Tree};
-
-/// Space between the widget and its menu.
-const OFFSET: u32 = 2;
 
 impl<const N: usize> Tree<N> {
     /// Adds a menu under `parent` (usually the root), closed. Its children are the rows (see
@@ -25,7 +20,7 @@ impl<const N: usize> Tree<N> {
             Kind::Dialog {
                 open: false,
                 prev: None,
-                popover: Some(Popover { anchor: None }),
+                popover: Some(Popover::MENU),
                 shown: 0,
                 sheet: false,
             },
@@ -36,14 +31,7 @@ impl<const N: usize> Tree<N> {
     /// Opens `menu` below `anchor` (above it when there is no room below), at least as wide as `anchor` and kept
     /// on the screen. The focus moves to its first row.
     pub fn open_menu(&mut self, menu: NodeId, anchor: NodeId) {
-        let Some(i) = self.slot(menu) else { return };
-        let anchor = self.slot(anchor).map(|a| self.id_of(a));
-        if let Kind::Dialog {
-            popover: Some(p), ..
-        } = &mut self.nodes[i].kind
-        {
-            p.anchor = anchor;
-        } else {
+        if !self.anchor_to(menu, anchor) {
             return;
         }
         self.open_dialog(menu);
@@ -75,7 +63,7 @@ impl<const N: usize> Tree<N> {
         while let Some(c) = cur {
             if let Kind::Dialog {
                 open: true,
-                popover: Some(_),
+                popover: Some(Popover { modal: true, .. }),
                 ..
             } = self.nodes[c].kind
             {
@@ -84,44 +72,6 @@ impl<const N: usize> Tree<N> {
             cur = self.nodes[c].parent.map(usize::from);
         }
         None
-    }
-
-    /// Where menu `i` goes: below its anchor, flipped above when it does not fit, never outside `bounds` less
-    /// `margin`.
-    pub(crate) fn popover_rect(&self, i: usize, p: Popover, bounds: Rect, margin: u32) -> Rect {
-        let inner = Rect::new(
-            bounds.x.saturating_add(margin as i32),
-            bounds.y.saturating_add(margin as i32),
-            bounds.w.saturating_sub(margin.saturating_mul(2)),
-            bounds.h.saturating_sub(margin.saturating_mul(2)),
-        );
-        let anchor = p
-            .anchor
-            .and_then(|a| self.slot(a))
-            .map_or(Rect::new(inner.x, inner.y, 0, 0), |a| self.nodes[a].rect);
-        let want: Size = self.nodes[i].size;
-        let w = want.w.max(anchor.w).min(inner.w);
-        let h = want.h.min(inner.h);
-        let clamp = |v: i64, lo: i64, hi: i64| v.clamp(lo, hi.max(lo));
-        let x = clamp(
-            i64::from(anchor.x),
-            i64::from(inner.x),
-            i64::from(inner.right()) - i64::from(w),
-        );
-        let below = i64::from(anchor.bottom()) + i64::from(OFFSET);
-        let above = i64::from(anchor.y) - i64::from(OFFSET) - i64::from(h);
-        let fits_below = below + i64::from(h) <= i64::from(inner.bottom());
-        let y = if fits_below || above < i64::from(inner.y) {
-            below
-        } else {
-            above
-        };
-        let y = clamp(
-            y,
-            i64::from(inner.y),
-            i64::from(inner.bottom()) - i64::from(h),
-        );
-        Rect::new(x as i32, y as i32, w, h)
     }
 }
 
