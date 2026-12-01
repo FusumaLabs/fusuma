@@ -15,6 +15,7 @@ use std::rc::Rc;
 
 use fusuma::platform::Settings;
 use fusuma::render::Point;
+#[cfg(feature = "integer")]
 use fusuma::renderers::embedded::{Embedded, Frame};
 use fusuma::renderers::vello_cpu::{self, Scene as _, VelloCpu};
 use fusuma::renderers::vello_gpu::{self, VelloGpu};
@@ -50,15 +51,19 @@ enum Gfx {
     /// Vello on WebGPU, shown through the canvas's own surface.
     Gpu(Box<Gpu>),
     /// The integer renderer of the microcontrollers (`?renderer=integer`): the picture a chip would draw, in a page.
+    /// Only in a build with the `integer` feature: no page falls back to it, so the usual build does not carry it.
+    #[cfg(feature = "integer")]
     Integer(Box<Integer>),
 }
 
+#[cfg(feature = "integer")]
 /// The integer side: a picture of 16-bit pixels, room for a group that fades as one, and the canvas's 2D context.
 struct Integer {
     renderer: Embedded<Frame<Vec<u16>>, Vec<u16>>,
     ctx: CanvasRenderingContext2d,
 }
 
+#[cfg(feature = "integer")]
 /// The integer renderer on a picture of `size`, or `None` for a size it does not take (a side over 65 535).
 fn integer(
     size: (u32, u32),
@@ -173,6 +178,7 @@ fn frame(state: &Shared) {
                     }
                 }
             }
+            #[cfg(feature = "integer")]
             Gfx::Integer(int) => {
                 let Integer { renderer, ctx } = &mut **int;
                 if let Ok(Some(r)) = s.shell.frame(now, renderer) {
@@ -223,6 +229,7 @@ fn frame(state: &Shared) {
     }
 }
 
+#[cfg(feature = "integer")]
 /// A 16-bit pixel (5 bits of red, 6 of green, 5 of blue) as the four bytes the canvas takes; the low bits repeat the high
 /// ones, so white is white.
 const fn rgba_of(p: u16) -> [u8; 4] {
@@ -235,6 +242,7 @@ const fn rgba_of(p: u16) -> [u8; 4] {
     ]
 }
 
+#[cfg(feature = "integer")]
 /// Copies `region` of the 16-bit picture `pixels` (`width` pixels a row) onto the canvas.
 fn show_565(
     ctx: &CanvasRenderingContext2d,
@@ -536,6 +544,7 @@ fn resize(state: &Shared) {
                 r.set_fonts(fonts);
                 cpu.renderer = r;
             }
+            #[cfg(feature = "integer")]
             Gfx::Integer(int) => {
                 let Some(r) = integer(size, fonts) else {
                     return;
@@ -735,19 +744,25 @@ async fn run() -> Result<(), JsValue> {
                 .get_context("2d")?
                 .ok_or("the canvas has no 2d context")?
                 .dyn_into()?;
-            if wanted.as_deref() == Some("integer") {
-                let renderer = integer(size, fonts).ok_or("cannot make a surface")?;
-                Gfx::Integer(Box::new(Integer { renderer, ctx }))
-            } else {
-                let mut renderer = vello_cpu::new(size.0, size.1).ok_or("cannot make a surface")?;
-                renderer.set_fonts(fonts);
-                Gfx::Cpu(Box::new(Cpu { renderer, ctx }))
+            match wanted.as_deref() {
+                #[cfg(feature = "integer")]
+                Some("integer") => {
+                    let renderer = integer(size, fonts).ok_or("cannot make a surface")?;
+                    Gfx::Integer(Box::new(Integer { renderer, ctx }))
+                }
+                _ => {
+                    let mut renderer =
+                        vello_cpu::new(size.0, size.1).ok_or("cannot make a surface")?;
+                    renderer.set_fonts(fonts);
+                    Gfx::Cpu(Box::new(Cpu { renderer, ctx }))
+                }
             }
         }
     };
     let which = match &gfx {
         Gfx::Cpu(_) => "cpu",
         Gfx::Gpu(_) => "gpu",
+        #[cfg(feature = "integer")]
         Gfx::Integer(_) => "integer",
     };
     let _ = canvas.set_attribute("data-renderer", which);

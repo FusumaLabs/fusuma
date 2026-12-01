@@ -9,8 +9,11 @@
 # is a scalar fallback without it, and the integer renderer's mixing is then several pixels at a time. Every current browser
 # has it (Chrome 91, Firefox 89, Safari 16.4); `--no-simd` builds for one that does not.
 #
+# `--integer` adds the microcontrollers' renderer to the page (`?renderer=integer`), to look at what a chip would draw. It
+# is never a fallback, and costs over a megabyte of glyph atlases, so it is not in the usual build.
+#
 #   nu scripts/web.nu install              # the wasm target and wasm-bindgen's CLI, if missing
-#   nu scripts/web.nu build [--debug] [--no-simd]
+#   nu scripts/web.nu build [--debug] [--no-simd] [--integer]
 #   nu scripts/web.nu serve [--port 8080]
 #   nu scripts/web.nu size                 # the .wasm and the pkg, in bytes
 # ──────────────────────────────────────────────────────────────────────────────
@@ -23,9 +26,10 @@ export const DIR = "examples/showcase-web"
 export const BINDGEN = "0.2.130"
 
 # The cargo arguments that compile the crate for the web.
-export def cargo_args [debug: bool]: nothing -> list<string> {
+export def cargo_args [debug: bool, integer: bool = false]: nothing -> list<string> {
     let profile = if $debug { [] } else { ["--release"] }
-    ["build" "--target" $TARGET "-p" $CRATE ...$profile]
+    let features = if $integer { ["--features" "integer"] } else { [] }
+    ["build" "--target" $TARGET "-p" $CRATE ...$profile ...$features]
 }
 
 # The compiler flags of the web build, as cargo reads them from `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS`.
@@ -59,17 +63,18 @@ def "main install" [] {
     ^rustup target add $TARGET
 }
 
-def "main build" [--debug, --no-simd] {
+def "main build" [--debug, --no-simd, --integer] {
     cd $ROOT
     let installed = rustup target list --installed | lines | str trim
     let problem = missing $installed (which wasm-bindgen | is-not-empty)
     if $problem != "" { error make { msg: $problem } }
-    # The page's settings are read when the fonts are built: the sizes of the integer renderer's glyph atlases.
+    # The page's settings are read when the fonts are built: the sizes of the integer renderer's glyph atlases (made
+    # only with `--integer`).
     with-env {
         CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS: (rustflags (not $no_simd))
         FUSUMA_SETTINGS: ($ROOT | path join $DIR fusuma.toml)
     } {
-        ^cargo ...(cargo_args $debug)
+        ^cargo ...(cargo_args $debug $integer)
     }
     ^wasm-bindgen ...(bindgen_args (wasm_path $debug))
     print -e $"built ($DIR)/pkg"

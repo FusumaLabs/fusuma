@@ -1,6 +1,6 @@
 [package]
 name = "fusuma-showcase-web"
-description = "The Fusuma components showcase in a web page: one canvas, drawn by Vello (or the integer renderer) from WebAssembly"
+description = "The Fusuma components showcase in a web page: one canvas, drawn by Vello from WebAssembly"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,6 +12,10 @@ publish = false
 # `--features program`: the page runs `fusuma-showcase` (a `Program`) instead of the hand-driven showcase.
 [features]
 program = ["dep:fusuma-showcase"]
+# `?renderer=integer` draws the page with the microcontrollers' renderer, to see in a browser what a chip would draw. No
+# page falls back to it (Vello on the CPU runs wherever WebAssembly does), and its glyph atlases at the page's sizes are
+# over a megabyte, so the usual build leaves it out.
+integer = ["fusuma/renderer-integer"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -19,7 +23,7 @@ crate-type = ["cdylib", "rlib"]
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 fusuma-showcase-manual = { path = "../showcase-manual" }
 fusuma-showcase = { path = "../showcase", default-features = false, optional = true }
-fusuma = { path = "../../crates/fusuma", features = ["std", "toml", "renderer-integer", "renderer-vello-cpu", "renderer-vello-gpu", "fonts-fusuma", "icons"] }
+fusuma = { path = "../../crates/fusuma", features = ["std", "toml", "renderer-vello-cpu", "renderer-vello-gpu", "fonts-fusuma", "icons"] }
 # Vello on WebGPU (the browser's), with the CPU as the fallback.
 wgpu = { workspace = true, features = ["webgpu"] }
 wasm-bindgen-futures = "0.4"

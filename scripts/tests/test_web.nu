@@ -9,6 +9,7 @@ use ../web.nu [cargo_args wasm_path bindgen_args missing rustflags]
 def "test web: the release build targets wasm and the crate" [] {
     assert equal (cargo_args false) ["build" "--target" "wasm32-unknown-unknown" "-p" "fusuma-showcase-web" "--release"]
     assert equal (cargo_args true) ["build" "--target" "wasm32-unknown-unknown" "-p" "fusuma-showcase-web"]
+    assert equal (cargo_args true true | last 2) ["--features" "integer"]
 }
 
 def "test web: the build turns SIMD on unless told not to" [] {
