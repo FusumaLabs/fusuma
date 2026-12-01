@@ -19,6 +19,8 @@ pub struct Capabilities {
     pub antialiasing: bool,
     /// Gradients and shadows are drawn natively and smoothly (every backend can draw them, from rectangles, with bands and steps).
     pub effects: bool,
+    /// A group can be faded as one ([`Renderer::push_layer`] returns true where there is room for it).
+    pub layers: bool,
     /// What was drawn stays until it is drawn over: a frame that draws only the changed parts leaves the rest of the
     /// picture as it was. A backend that starts every frame from nothing (a GPU scene) says false, and the toolkit
     /// then draws the whole screen each frame.
@@ -152,6 +154,28 @@ pub trait Renderer {
         effects::shadow_layers(rect, radius, &shadow, |r, radius, color| {
             self.fill_rect(r, radius, color)
         })
+    }
+
+    /// Begins a group that is faded as one: what is drawn until the matching [`pop_layer`](Self::pop_layer) shows through at
+    /// `alpha` (255: as drawn), so two shapes of the group that overlap are not darker where they do. `rect` (in the current
+    /// space) is the area the group draws in; what it draws outside is not faded.
+    ///
+    /// Returns false when this backend cannot (the default), or has no room for this area: the group is then drawn as it is, at
+    /// full strength, and the caller may fade each colour itself instead. Call `pop_layer` either way.
+    ///
+    /// # Errors
+    /// [`Error::StackFull`] when layers are nested deeper than the backend allows.
+    fn push_layer(&mut self, rect: Rect, alpha: u8) -> Result<bool, Self::Error> {
+        let _ = (rect, alpha);
+        Ok(false)
+    }
+
+    /// Ends the group of the matching [`push_layer`](Self::push_layer) and fades it.
+    ///
+    /// # Errors
+    /// Returns the backend's error.
+    fn pop_layer(&mut self) -> Result<(), Self::Error> {
+        Ok(())
     }
 
     /// Fills the disc around `center` that covers the pixels within `radius` of it.

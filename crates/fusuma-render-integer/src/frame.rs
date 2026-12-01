@@ -53,6 +53,13 @@ pub trait Blend {
         true
     }
 
+    /// Copies the pixels of row `y` from column `x` into `out` (RGB565 values), all of which must lie inside the target: what a
+    /// layer keeps of the picture under it. False when the target cannot read its pixels (the default).
+    fn read_row(&self, x: i32, y: i32, out: &mut [u16]) -> bool {
+        let _ = (x, y, out);
+        false
+    }
+
     /// Moves the pixels inside the rectangle `x, y, w, h` (which lies inside the target) down by `dy` rows (up when
     /// negative), the way a scroll does; the rows that come into view are left as they were. False when the target
     /// cannot (the default), changing nothing.
@@ -125,6 +132,18 @@ impl<S: AsRef<[u16]> + AsMut<[u16]>> Blend for Frame<S> {
         for p in &mut row[cols] {
             *p = mix565(*p, color, alpha);
         }
+        true
+    }
+
+    fn read_row(&self, x: i32, y: i32, out: &mut [u16]) -> bool {
+        let (w, h) = (usize::from(self.width), usize::from(self.height));
+        let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y)) else {
+            return false;
+        };
+        if y >= h || x + out.len() > w {
+            return false;
+        }
+        out.copy_from_slice(&self.pixels.as_ref()[y * w + x..y * w + x + out.len()]);
         true
     }
 

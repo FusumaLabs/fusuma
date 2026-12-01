@@ -233,7 +233,29 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
   planner, byte regions, packing, one-bit drawing with its padding). They found five overflows in the first minutes (a bottom sheet
   at the edge of the range, a drag grab offset, a bar chart with more samples than pixels, and boxes near the ends of `i32` in the
   chart, gauge, spinner and splitter), all fixed with a test; each target ran clean for 8 more minutes afterwards
-- [ ] **Known gaps in the layer:** no gradients, shadows, blur, opacity layers or shaders (see *Effects and shaders*); the integer
+- [x] **The integer renderer draws the effects itself** (it used the strips and stacked boxes every backend can fall back on, and
+  said `effects: false`): a gradient has a colour for every row or column and smooth round corners; a shadow is one pass with
+  the alpha of each pixel worked out (the product of a smooth step along x and along y, the corner's circle where that leaves
+  less; it reaches `blur / 2` past its box, as the toolkit expects), no stack of twelve translucent boxes; and a group can be
+  faded as one (`Renderer::push_layer` / `pop_layer`, `Capabilities::layers`) where the renderer was given room for it
+  (`Embedded::with_layers(target, store)`: a `u16` per pixel of the group's area, none by default, so a chip pays nothing).
+  The layer keeps the picture under the group and mixes it back, so nothing else in the renderer knows about layers. In the
+  conformance suite, mutation-checked, fuzzed (`draw`: 570 000 inputs; it found two crashes in the new shadow, an overflow for
+  a box far off the screen and a shadow all beside the clip, both regression tests now).
+- [x] **Sparse strips in the path filler, and a mix without a branch or a division.** Vello's idea, not its code: a row of a
+  filled outline is its two edges with a coverage per pixel and a length in between. The crossings of a row are worked out once
+  (they were worked out again for every 256 columns, over all edges), only the edges that reach the row are looked at, and a row
+  with one stretch emits its inside as one run with no coverage worked out at all (`fill::Run`). `mix565` has no branch and
+  divides by a shift, so a row of it is worked several pixels at a time where the processor can (the compiler does it: `unsafe`
+  stays forbidden) and `Blend::blend_span` mixes a run at one alpha without a row of alphas. Same pixels as before (the
+  checksums of `tests/speed.rs` did not change, and a test holds the short way to the long one on 800 random polygons). On the
+  host, 480 x 480, best of five: a 360 px blob 218 to 40 us, the same translucent 305 to 50, a 12 px stroke 96 to 35, a
+  translucent 400 x 400 box 199 to 20, with round corners 247 to 75, a blurred shadow 986 to 62.
+- [ ] **Known gaps in the layer:** no blur of what is under a box and no shaders (see *Effects and shaders*); the Vello adapter
+  does not use Vello's layers for `push_layer` yet, and nothing in `fusuma-ui` calls `push_layer` (a toast or a page that fades
+  still fades each colour); the web and mobile platforms cannot pick the integer renderer, and the web build does not turn on
+  `simd128`, so there the mix is one pixel at a time; a gradient across (left to right) costs 100 us for 400 x 400, three times
+  one going down; the integer
   renderer has no dashes, no image scaling and no clip other than a rectangle; the GPU backend is not fuzzed (no GPU in CI)
 - [ ] Vello multithreading on the desktop (`vello_cpu`'s `multithreading` feature; unknown whether the partial
   render path uses the threads)
@@ -889,7 +911,15 @@ size without the padding (`Item::rigid`, `Item::soft`). `fusuma-ui` follows the 
 (`a_fill_is_never_squeezed_under_its_own_padding` fails without it). The 7 unit tests of `flex::Line` are mutation-checked too (without `safe`
 or without the sticky clamp, two fail).
 
-Not done, in order of what it would give: wrapping and the grid still live only in `fusuma-ui` (the next parts to move, behind the same `Nodes`
-trait); `tree::layout` lays out everything each time (the dirty flags and the cache of `fusuma-ui` are what make a changed cell 5 to 10 times
+Wrapping rows and grids are in `tsubo` too now (`tsubo::wrap`): `Wrap` (columns, tracks, gaps, row heights), the `Cells` trait (the children in
+order, with size, margin and spans; `placed` for a caller that packs densely) and a `Cursor` that hands out each child with its place, with no
+allocation. It is the code `fusuma-ui` had (`flow_next`, `grid_cols`, `flow_size`, `line_shifts`, the spans over rows), moved, so `fusuma-ui`'s
+flows and grids run on it and its 200 000-case grid oracle checks it as before; the benchmarks against Taffy did not move. `tree::layout` lays out
+`Style::wrap` and `Style::cols` with it, checked against Taffy's `flex-wrap` and CSS grid in the crate (`tests/wrap_oracle.rs`: 0 of 600 000
+wrapping rows and 3 of 600 000 grids differ on three seeds, a pixel in a column under a child over several auto columns, the known one). A
+wrapping row in `tree` breaks at its own width only when that is fixed (a measure does not know the width yet; `fusuma-ui` measures again).
+
+Not done, in order of what it would give: named areas, dense packing (the search for a free place) and pins still live only in `fusuma-ui`;
+`tree::layout` lays out everything each time (the dirty flags and the cache of `fusuma-ui` are what make a changed cell 5 to 10 times
 cheaper than Taffy, and they need a place to keep a flag per node, so one more method on the trait); a walk without recursion for deep trees on a
 small stack.

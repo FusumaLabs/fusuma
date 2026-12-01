@@ -38,7 +38,7 @@ fn steps(size: u32) -> (i64, i64) {
     (cubic, cubic)
 }
 
-impl<T: DrawTarget<Color = Rgb565> + Blend> Embedded<T> {
+impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
     /// The width and height of `text` as icons: a square of `size` for each character.
     pub(crate) fn icons_size(text: &str, size: u32) -> Size {
         let n = u32::try_from(text.chars().count()).unwrap_or(u32::MAX);

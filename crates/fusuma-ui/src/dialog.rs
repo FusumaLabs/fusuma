@@ -915,6 +915,7 @@ mod tests {
                 alpha: false,
                 antialiasing: true,
                 effects: false,
+                layers: false,
                 retains_picture: true,
             }
         }

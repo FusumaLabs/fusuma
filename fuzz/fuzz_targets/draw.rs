@@ -3,6 +3,7 @@
 //! stack, clip and translation stay consistent.
 
 use libfuzzer_sys::fuzz_target;
+use fusuma_render::effects::{Gradient, Shadow};
 use fusuma_render::{Align, Color, Image, PathCmd, Point, Probe, Rect, Renderer, TextStyle};
 use fusuma_render_integer::{Dither, Embedded, Frame, MonoFrame};
 
@@ -44,8 +45,9 @@ impl Bytes<'_> {
 fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
     let mut b = Bytes(data);
     let mut depth = 0usize;
+    let mut layers = 0usize;
     for _ in 0..64 {
-        match b.u8() % 14 {
+        match b.u8() % 18 {
             0 => {
                 if r.save().is_ok() {
                     depth += 1;
@@ -95,10 +97,37 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
                     drop(r.draw_image(&img, b.point()));
                 }
             }
+            13 => {
+                let g = if b.u8() % 2 == 0 {
+                    Gradient::vertical(b.color(), b.color())
+                } else {
+                    Gradient::horizontal(b.color(), b.color())
+                };
+                drop(r.fill_gradient(b.rect(), b.u32(), g));
+            }
+            14 => {
+                let shadow = Shadow { offset: (b.i32(), b.i32()), blur: b.u32(), spread: b.i32(), color: b.color() };
+                drop(r.draw_shadow(b.rect(), b.u32(), shadow));
+            }
+            15 => {
+                if r.push_layer(b.rect(), b.u8()).is_ok() {
+                    layers += 1;
+                }
+            }
+            16 => {
+                if layers > 0 {
+                    assert!(r.pop_layer().is_ok());
+                    layers -= 1;
+                }
+            }
             _ => {
                 let _ = r.pixel(b.i32(), b.i32());
             }
         }
+    }
+    // Every layer that was begun ends.
+    for _ in 0..layers {
+        assert!(r.pop_layer().is_ok());
     }
     // Every save can be undone, and nothing remains.
     for _ in 0..depth {
@@ -110,6 +139,10 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
 fuzz_target!(|data: &[u8]| {
     let mut e = Embedded::new(Frame::new(48, 40, vec![0u16; 48 * 40]).unwrap());
     run(&mut e, data);
+    // With room for layers (not for the whole screen, so some fit and some do not): what a faded group leaves outside its
+    // area is what the same calls leave without it.
+    let mut l = Embedded::with_layers(Frame::new(48, 40, vec![0u16; 48 * 40]).unwrap(), vec![0u16; 600]);
+    run(&mut l, data);
     let mut s = fusuma_render_vello_cpu::new(48, 40).unwrap();
     run(&mut s, data);
     // The one-bit frame (e-paper), both ways of turning colours to black and white; 45 wide so the last byte of a row is partly

@@ -508,6 +508,8 @@ impl<S: Scene> Renderer for Backend<S> {
             alpha: true,
             antialiasing: true,
             effects: true,
+            // Vello has layers; the adapter does not use them yet (see `Renderer::push_layer`).
+            layers: false,
             retains_picture: self.inner.borrow().scene.retains_picture(),
         }
     }

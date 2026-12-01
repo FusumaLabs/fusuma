@@ -81,6 +81,7 @@ pub fn run_all<R: Renderer + Probe>(make: impl Fn() -> R) {
     optional_antialiasing(&make);
     gradients(&make);
     shadows(&make);
+    layers(&make);
     accented_text(&make);
 }
 
@@ -586,6 +587,73 @@ fn gradients<R: Renderer + Probe>(make: &impl Fn() -> R) {
     r.restore().expect("restore");
     is(&r, 5, 5, RED, "inside the clip");
     is(&r, 20, 20, BLACK, "outside the clip");
+}
+
+fn layers<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    // Two red boxes that overlap, in a group at half strength over white.
+    let draw = |r: &mut R, alpha: u8| {
+        r.clear(Color::WHITE).expect("clear");
+        let faded = r
+            .push_layer(Rect::new(8, 8, 40, 40), alpha)
+            .expect("push_layer");
+        r.fill_rect(Rect::new(10, 10, 20, 20), 0, RED).expect("a");
+        r.fill_rect(Rect::new(20, 20, 20, 20), 0, RED).expect("b");
+        r.pop_layer().expect("pop_layer");
+        faded
+    };
+    let mut r = fresh(make);
+    let faded = draw(&mut r, 128);
+    assert!(
+        faded || !r.capabilities().layers,
+        "a backend that says it has layers fades a group this small"
+    );
+    if !faded {
+        // Drawn as it is, at full strength, and the picture is whole.
+        is(&r, 15, 15, RED, "without layers the group is as drawn");
+        is(&r, 25, 25, RED, "without layers the group is as drawn");
+        is(&r, 50, 50, Color::WHITE, "outside the group");
+        return;
+    }
+    // Faded as one: where the two overlap is the same as where one is alone, about half way from white to red.
+    let (alone, both) = (r.pixel(12, 12).expect("a"), r.pixel(25, 25).expect("ab"));
+    assert!(
+        within(alone, both, 4),
+        "the overlap is not darker: {alone:?} {both:?}"
+    );
+    assert!(
+        alone.r > 240 && (110..146).contains(&alone.g) && (110..146).contains(&alone.b),
+        "half red over white: {alone:?}"
+    );
+    is(&r, 35, 12, Color::WHITE, "where the group drew nothing");
+    is(&r, 50, 50, Color::WHITE, "outside the group");
+    // At no strength the picture is as it was, and at full strength the group is as drawn.
+    let mut r = fresh(make);
+    draw(&mut r, 0);
+    is(
+        &r,
+        15,
+        15,
+        Color::WHITE,
+        "a group at alpha 0 leaves nothing",
+    );
+    let mut r = fresh(make);
+    draw(&mut r, 255);
+    is(&r, 15, 15, RED, "a group at alpha 255 is as drawn");
+    // Layers nest, and the clip cuts the area a layer fades.
+    let mut r = fresh(make);
+    r.clear(Color::WHITE).expect("clear");
+    r.push_layer(Rect::new(0, 0, 40, 40), 128).expect("outer");
+    r.push_layer(Rect::new(0, 0, 20, 20), 128).expect("inner");
+    r.fill_rect(Rect::new(0, 0, 40, 40), 0, BLACK)
+        .expect("fill");
+    r.pop_layer().expect("inner");
+    r.pop_layer().expect("outer");
+    let (twice, once) = (
+        r.pixel(10, 10).expect("in").r,
+        r.pixel(30, 30).expect("out").r,
+    );
+    assert!((180..200).contains(&twice), "faded twice: {twice}");
+    assert!((120..136).contains(&once), "faded once: {once}");
 }
 
 fn shadows<R: Renderer + Probe>(make: &impl Fn() -> R) {

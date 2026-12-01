@@ -8,6 +8,7 @@ mod frame;
 mod icon;
 mod mono;
 pub mod raster;
+mod soft;
 
 pub use frame::{Blend, Frame, PixelSource, mix565};
 pub use mono::{Dither, MonoFrame, luma565};
@@ -23,6 +24,7 @@ use embedded_graphics::{
     primitives::Rectangle,
     text::{Baseline, Text},
 };
+use fusuma_render::effects::{self, Direction, Gradient, Shadow};
 use fusuma_render::{
     Capabilities, Color, Error, Image, PathCmd, Point, Probe, Rect, Renderer, Size, TextStyle,
     left_edge,
@@ -62,14 +64,38 @@ fn eg_rect(r: Rect) -> Rectangle {
     Rectangle::new(EgPoint::new(r.x, r.y), EgSize::new(r.w, r.h))
 }
 
+/// How many layers ([`Renderer::push_layer`]) may be open at once.
+pub const LAYER_DEPTH: usize = 4;
+
+/// An open layer: the area it fades (device pixels), by how much, and where the picture under it is kept.
+#[derive(Clone, Copy, Debug, Default)]
+struct Layer {
+    area: Rect,
+    alpha: u8,
+    /// Where its pixels start in the store; `None` for a layer there was no room for (drawn as it is).
+    kept: Option<usize>,
+}
+
+/// A shape in device pixels, with its rows and its columns that are inside the clip.
+type Placed = (cover::Shape, (i64, i64), (i64, i64));
+
 /// The Fusuma renderer for an `embedded-graphics` RGB565 target.
+///
+/// `L` is the room for layers (groups faded as one): none by default, so nothing is paid for it; give it a buffer with
+/// [`with_layers`](Self::with_layers).
 #[derive(Debug)]
-pub struct Embedded<T> {
+pub struct Embedded<T, L = [u16; 0]> {
     target: T,
     size: Size,
     state: State,
     stack: [State; STATE_DEPTH],
     depth: usize,
+    /// The picture under each open layer, one after the other.
+    store: L,
+    /// How much of the store is taken.
+    stored: usize,
+    layers: [Layer; LAYER_DEPTH],
+    layer_depth: usize,
     /// Which linked family draws each font role (smooth text).
     #[cfg(feature = "fonts")]
     fonts: fusuma_fonts::FontSet,
@@ -78,6 +104,15 @@ pub struct Embedded<T> {
 impl<T: DrawTarget<Color = Rgb565>> Embedded<T> {
     /// Draws on `target`; the surface is the target's bounding box, which must start at (0, 0).
     pub fn new(target: T) -> Self {
+        Embedded::with_layers(target, [])
+    }
+}
+
+impl<T: DrawTarget<Color = Rgb565>, L> Embedded<T, L> {
+    /// Draws on `target`, with `store` as the room for layers: a group that is faded as one keeps the picture under it there
+    /// while it is drawn, a pixel (`u16`) for each pixel of its area, so the store says how big a faded group can be (a toast
+    /// of 200 x 60 needs 12 000). A `Vec<u16>`, an array or a `&mut [u16]`.
+    pub fn with_layers(target: T, store: L) -> Self {
         let b = target.bounding_box();
         let size = Size::new(b.size.width, b.size.height);
         let state = State {
@@ -91,6 +126,10 @@ impl<T: DrawTarget<Color = Rgb565>> Embedded<T> {
             state,
             stack: [state; STATE_DEPTH],
             depth: 0,
+            store,
+            stored: 0,
+            layers: [Layer::default(); LAYER_DEPTH],
+            layer_depth: 0,
             #[cfg(feature = "fonts")]
             fonts: fusuma_fonts::FontSet::default_set(),
         }
@@ -142,7 +181,7 @@ impl<T: DrawTarget<Color = Rgb565>> Embedded<T> {
     }
 }
 
-impl<T: DrawTarget<Color = Rgb565> + Blend> Embedded<T> {
+impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
     /// Fills row `y` from `x0` to `x1` (device pixels, inside the clip) in `color` at `alpha` (0 to 255).
     fn span(
         &mut self,
@@ -192,9 +231,9 @@ impl<T: DrawTarget<Color = Rgb565> + Blend> Embedded<T> {
         self.target.draw_iter(solid).map_err(Error::Target)
     }
 
-    /// Paints `shape` (local pixels) in `color`, anti-aliased and clipped: rows without a curved edge as spans, the
-    /// others pixel by pixel.
-    fn cover(&mut self, shape: cover::Shape, color: Color) -> Result<(), Error<T::Error>> {
+    /// `shape` (local pixels) in device pixels, with the rows and the columns of it that are inside the clip; none when
+    /// nothing of it is.
+    fn placed(&self, shape: cover::Shape) -> Option<Placed> {
         let (tx, ty) = (i64::from(self.state.tx), i64::from(self.state.ty));
         let moved = |r: cover::RoundRect| cover::RoundRect {
             x0: r.x0 + tx,
@@ -211,41 +250,136 @@ impl<T: DrawTarget<Color = Rgb565> + Blend> Embedded<T> {
         let (cx0, cy0) = (i64::from(clip.x), i64::from(clip.y));
         let (cx1, cy1) = (cx0 + i64::from(clip.w), cy0 + i64::from(clip.h));
         let o = shape.outer;
-        let (y0, y1) = (o.y0.max(cy0), o.y1.min(cy1));
-        let (vx0, vx1) = (o.x0.max(cx0), o.x1.min(cx1));
-        if vx0 >= vx1 {
+        let rows = (o.y0.max(cy0), o.y1.min(cy1));
+        let cols = (o.x0.max(cx0), o.x1.min(cx1));
+        (cols.0 < cols.1 && rows.0 < rows.1).then_some((shape, rows, cols))
+    }
+
+    /// Paints `shape` (local pixels) in `color`, anti-aliased and clipped: rows without a curved edge as spans, the
+    /// others pixel by pixel.
+    fn cover(&mut self, shape: cover::Shape, color: Color) -> Result<(), Error<T::Error>> {
+        let Some((shape, (y0, y1), cols)) = self.placed(shape) else {
+            return Ok(());
+        };
+        for y in y0..y1 {
+            self.cover_row(&shape, y, cols, color)?;
+        }
+        Ok(())
+    }
+
+    /// Paints row `y` of `shape` (device pixels) between the columns `vx0` and `vx1` in `color`.
+    fn cover_row(
+        &mut self,
+        shape: &cover::Shape,
+        y: i64,
+        (vx0, vx1): (i64, i64),
+        color: Color,
+    ) -> Result<(), Error<T::Error>> {
+        let value = rgb565(color);
+        let opacity = u32::from(color.a);
+        match shape.row(y) {
+            cover::Row::Empty => {}
+            cover::Row::Span(a, b) => self.span(y, a.max(vx0), b.min(vx1), value, color.a)?,
+            cover::Row::Bars(a, b, c, d) => {
+                self.span(y, a.max(vx0), b.min(vx1), value, color.a)?;
+                self.span(y, c.max(vx0), d.min(vx1), value, color.a)?;
+            }
+            cover::Row::Curved(a, d) => {
+                // The corners pixel by pixel, the straight middle as one span.
+                let (b, c) = shape.corner_columns();
+                let alpha = |cov: u8| (u32::from(cov) * opacity / 255) as u8;
+                let mut buf = [0u8; 256];
+                for (from, to) in [(a, b), (c, d)] {
+                    let (mut x, end) = (from.max(vx0), to.min(vx1));
+                    while x < end {
+                        let n = (end - x).min(256) as usize;
+                        for (i, v) in buf[..n].iter_mut().enumerate() {
+                            *v = alpha(shape.coverage(x + i as i64, y));
+                        }
+                        self.blend(x as i32, y as i32, &buf[..n], value)?;
+                        x += n as i64;
+                    }
+                }
+                let middle = alpha(shape.coverage(b, y));
+                self.span(y, b.max(vx0), c.min(vx1), value, middle)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A gradient from the left to the right of `shape` (device pixels, `width` wide): every column has its colour, so a
+    /// chunk of columns is worked out once and mixed in row by row.
+    fn gradient_across(
+        &mut self,
+        shape: &cover::Shape,
+        (y0, y1): (i64, i64),
+        (vx0, vx1): (i64, i64),
+        (g, width): (&Gradient, u32),
+    ) -> Result<(), Error<T::Error>> {
+        let (mut colors, mut opacity, mut alpha) = ([0u16; 128], [0u8; 128], [0u8; 128]);
+        let mut x = vx0;
+        while x < vx1 {
+            let n = (vx1 - x).min(128) as usize;
+            for i in 0..n {
+                let c = g.at((x + i as i64 - shape.outer.x0) as u32, width);
+                colors[i] = rgb565(c).into_storage();
+                opacity[i] = c.a;
+            }
+            for y in y0..y1 {
+                match shape.row(y) {
+                    cover::Row::Empty => continue,
+                    cover::Row::Curved(..) => {
+                        for i in 0..n {
+                            let cov = u32::from(shape.coverage(x + i as i64, y));
+                            alpha[i] = (cov * u32::from(opacity[i]) / 255) as u8;
+                        }
+                    }
+                    _ => alpha[..n].copy_from_slice(&opacity[..n]),
+                }
+                self.target
+                    .blend_colors(x as i32, y as i32, &alpha[..n], &colors[..n]);
+            }
+            x += n as i64;
+        }
+        Ok(())
+    }
+
+    /// A soft shadow in one pass: every pixel gets the alpha its distance from the edge of `s` (the shadow's box, device
+    /// pixels) comes to. The rows are a span where the alpha does not change (under the box, and above and below it) and
+    /// pixel by pixel at the sides.
+    fn shadow(&mut self, s: &soft::Soft, color: Color) -> Result<(), Error<T::Error>> {
+        let clip = self.state.clip;
+        let (cx0, cy0) = (i64::from(clip.x), i64::from(clip.y));
+        let (cx1, cy1) = (cx0 + i64::from(clip.w), cy0 + i64::from(clip.h));
+        let (x0, y0, x1, y1) = s.reach();
+        let (x0, x1) = (x0.max(cx0), x1.min(cx1));
+        // All of it beside the clip.
+        if x0 >= x1 {
             return Ok(());
         }
         let value = rgb565(color);
-        let opacity = u32::from(color.a);
-        let mut buf = [0u8; 256];
-        for y in y0..y1 {
-            match shape.row(y) {
-                cover::Row::Empty => {}
-                cover::Row::Span(a, b) => self.span(y, a.max(vx0), b.min(vx1), value, color.a)?,
-                cover::Row::Bars(a, b, c, d) => {
-                    self.span(y, a.max(vx0), b.min(vx1), value, color.a)?;
-                    self.span(y, c.max(vx0), d.min(vx1), value, color.a)?;
-                }
-                cover::Row::Curved(a, d) => {
-                    // The corners pixel by pixel, the straight middle as one span.
-                    let (b, c) = shape.corner_columns();
-                    let alpha = |cov: u8| (u32::from(cov) * opacity / 255) as u8;
-                    for (from, to) in [(a, b), (c, d)] {
-                        let (mut x, end) = (from.max(vx0), to.min(vx1));
-                        while x < end {
-                            let n = (end - x).min(256) as usize;
-                            for (i, v) in buf[..n].iter_mut().enumerate() {
-                                *v = alpha(shape.coverage(x + i as i64, y));
-                            }
-                            self.blend(x as i32, y as i32, &buf[..n], value)?;
-                            x += n as i64;
-                        }
+        let mut buf = [0u8; 128];
+        for y in y0.max(cy0)..y1.min(cy1) {
+            // The columns of the row that all have one alpha.
+            let (a, b, flat) = s.flat(y);
+            let (a, b) = (a.clamp(x0, x1), b.clamp(x0, x1));
+            let row = s.row(y);
+            // A row the shadow does not reach (above and below a hard one).
+            if row.0 == 0 {
+                continue;
+            }
+            for (from, to) in [(x0, a), (b, x1)] {
+                let mut x = from;
+                while x < to {
+                    let n = (to - x).min(128) as usize;
+                    for (i, v) in buf[..n].iter_mut().enumerate() {
+                        *v = s.alpha_in(x + i as i64, row, color.a);
                     }
-                    let middle = alpha(shape.coverage(b, y));
-                    self.span(y, b.max(vx0), c.min(vx1), value, middle)?;
+                    self.blend(x as i32, y as i32, &buf[..n], value)?;
+                    x += n as i64;
                 }
             }
+            self.span(y, a, b, value, soft::scaled(flat, color.a))?;
         }
         Ok(())
     }
@@ -405,7 +539,8 @@ fn atlas_for(
     fusuma_fonts::atlas::for_face(set, face, style.size)
 }
 
-impl<T: DrawTarget<Color = Rgb565> + Blend> Renderer for Embedded<T>
+impl<T: DrawTarget<Color = Rgb565> + Blend, L: AsRef<[u16]> + AsMut<[u16]>> Renderer
+    for Embedded<T, L>
 where
     T::Error: Debug,
 {
@@ -421,8 +556,9 @@ where
         Capabilities {
             alpha: blend,
             antialiasing: blend,
-            // Gradients are bands and shadows are layers: right, not smooth.
-            effects: false,
+            // A colour for every row or column of a gradient with its corners smooth, and a shadow that fades pixel by pixel.
+            effects: blend,
+            layers: blend && !self.store.as_ref().is_empty(),
             retains_picture: true,
         }
     }
@@ -489,6 +625,110 @@ where
         self.target
             .fill_solid(&eg_rect(visible), rgb565(color))
             .map_err(Error::Target)
+    }
+
+    fn fill_gradient(
+        &mut self,
+        rect: Rect,
+        radius: u32,
+        gradient: Gradient,
+    ) -> Result<(), Self::Error> {
+        if rect.is_empty() {
+            return Ok(());
+        }
+        // Without blending there are no smooth corners to be had: the strips every backend can draw.
+        if !self.target.can_blend() {
+            return effects::bands(rect, radius, &gradient, |strip, color| {
+                self.fill_rect(strip, 0, color)
+            });
+        }
+        let shape = cover::Shape {
+            outer: round_rect(rect, i64::from(radius) * 256),
+            inner: None,
+        };
+        let Some((shape, rows, cols)) = self.placed(shape) else {
+            return Ok(());
+        };
+        match gradient.direction {
+            Direction::Vertical => {
+                for y in rows.0..rows.1 {
+                    let color = gradient.at((y - shape.outer.y0) as u32, rect.h);
+                    self.cover_row(&shape, y, cols, color)?;
+                }
+                Ok(())
+            }
+            Direction::Horizontal => self.gradient_across(&shape, rows, cols, (&gradient, rect.w)),
+        }
+    }
+
+    fn draw_shadow(&mut self, rect: Rect, radius: u32, shadow: Shadow) -> Result<(), Self::Error> {
+        if rect.is_empty() || shadow.color.a == 0 || !self.target.can_blend() {
+            return Ok(());
+        }
+        let (tx, ty) = self.offset();
+        let at = (
+            i64::from(rect.x) + i64::from(shadow.offset.0) + tx,
+            i64::from(rect.y) + i64::from(shadow.offset.1) + ty,
+        );
+        let Some(soft) = soft::Soft::new(at, (rect.w, rect.h), radius, &shadow) else {
+            return Ok(());
+        };
+        self.shadow(&soft, shadow.color)
+    }
+
+    fn push_layer(&mut self, rect: Rect, alpha: u8) -> Result<bool, Self::Error> {
+        let slot = self.layer_depth;
+        if slot >= LAYER_DEPTH {
+            return Err(Error::StackFull);
+        }
+        self.layer_depth += 1;
+        let area = rect
+            .translate(self.state.tx, self.state.ty)
+            .intersect(&self.state.clip);
+        self.layers[slot] = Layer {
+            area,
+            alpha,
+            kept: None,
+        };
+        // Nothing to fade, or nowhere to keep the picture under it: the group is drawn as it is.
+        let need = area.w as usize * area.h as usize;
+        let store = self.store.as_mut();
+        if alpha == 255 || area.is_empty() || need > store.len().saturating_sub(self.stored) {
+            return Ok(false);
+        }
+        let start = self.stored;
+        for (k, row) in store[start..start + need]
+            .chunks_exact_mut(area.w as usize)
+            .enumerate()
+        {
+            if !self.target.read_row(area.x, area.y + k as i32, row) {
+                return Ok(false);
+            }
+        }
+        self.stored += need;
+        self.layers[slot].kept = Some(start);
+        Ok(true)
+    }
+
+    fn pop_layer(&mut self) -> Result<(), Self::Error> {
+        self.layer_depth = self.layer_depth.checked_sub(1).ok_or(Error::StackEmpty)?;
+        let Layer { area, alpha, kept } = self.layers[self.layer_depth];
+        let Some(start) = kept else {
+            return Ok(());
+        };
+        // What was under the group, mixed back over what the group left: at `alpha` 0 the picture is as it was.
+        let back = [255 - alpha; 128];
+        let w = area.w as usize;
+        let kept = &self.store.as_ref()[start..start + w * area.h as usize];
+        for (k, row) in kept.chunks_exact(w).enumerate() {
+            for (i, part) in row.chunks(128).enumerate() {
+                let x = area.x + (i * 128) as i32;
+                self.target
+                    .blend_colors(x, area.y + k as i32, &back[..part.len()], part);
+            }
+        }
+        self.stored = start;
+        Ok(())
     }
 
     fn stroke_rect(
@@ -688,7 +928,7 @@ where
     }
 }
 
-impl<T: DrawTarget<Color = Rgb565> + PixelSource> Probe for Embedded<T> {
+impl<T: DrawTarget<Color = Rgb565> + PixelSource, L> Probe for Embedded<T, L> {
     fn pixel(&self, x: i32, y: i32) -> Option<Color> {
         self.target
             .pixel_at(x, y)
@@ -738,6 +978,150 @@ mod tests {
     fn passes_the_shared_conformance_suite() {
         fusuma_render::conformance::run_all(|| backend(64, 64));
         fusuma_render::conformance::run_all(|| backend(200, 120));
+    }
+
+    type Layered = Embedded<Frame<Vec<u16>>, Vec<u16>>;
+
+    fn layered(w: u16, h: u16, room: usize) -> Layered {
+        let frame = Frame::new(w, h, vec![0u16; usize::from(w) * usize::from(h)]).unwrap();
+        Embedded::with_layers(frame, vec![0u16; room])
+    }
+
+    #[test]
+    fn with_room_for_layers_it_passes_the_suite_and_fades_a_group_as_one() {
+        fusuma_render::conformance::run_all(|| layered(64, 64, 64 * 64));
+        let mut r = layered(64, 64, 40 * 40);
+        assert!(r.capabilities().layers && !backend(64, 64).capabilities().layers);
+        r.clear(Color::WHITE).unwrap();
+        assert!(r.push_layer(Rect::new(8, 8, 40, 40), 128).unwrap());
+        r.fill_rect(Rect::new(10, 10, 20, 20), 0, Color::rgb(255, 0, 0))
+            .unwrap();
+        r.fill_rect(Rect::new(20, 20, 20, 20), 0, Color::rgb(255, 0, 0))
+            .unwrap();
+        r.pop_layer().unwrap();
+        assert_eq!(
+            r.pixel(12, 12),
+            r.pixel(25, 25),
+            "the overlap is as one box"
+        );
+        assert_ne!(r.pixel(12, 12), Some(Color::rgb(255, 0, 0)));
+    }
+
+    #[test]
+    fn a_layer_with_no_room_is_drawn_as_it_is_and_the_room_comes_back() {
+        let red = Color::rgb(255, 0, 0);
+        let mut r = layered(64, 64, 30 * 30);
+        r.clear(Color::WHITE).unwrap();
+        // Too big for the store: not faded, and said so.
+        assert!(!r.push_layer(Rect::new(0, 0, 40, 40), 128).unwrap());
+        r.fill_rect(Rect::new(0, 0, 10, 10), 0, red).unwrap();
+        r.pop_layer().unwrap();
+        assert_eq!(r.pixel(5, 5), Some(red));
+        // One that fits, twice in a row: the store is given back when a layer ends.
+        for _ in 0..2 {
+            assert!(r.push_layer(Rect::new(20, 20, 30, 30), 100).unwrap());
+            // Nested, with what is left of the room: none, so the inner one is not faded.
+            assert!(!r.push_layer(Rect::new(20, 20, 5, 5), 100).unwrap());
+            r.pop_layer().unwrap();
+            r.pop_layer().unwrap();
+        }
+        // The clip cuts what a layer has to keep, so a big group in a small clip fits.
+        r.save().unwrap();
+        r.clip(Rect::new(0, 0, 20, 20)).unwrap();
+        assert!(r.push_layer(Rect::new(0, 0, 64, 64), 100).unwrap());
+        r.pop_layer().unwrap();
+        r.restore().unwrap();
+        // Deeper than the stack, and a pop with nothing open.
+        for _ in 0..LAYER_DEPTH {
+            r.push_layer(Rect::new(0, 0, 2, 2), 9).unwrap();
+        }
+        assert_eq!(
+            r.push_layer(Rect::new(0, 0, 2, 2), 9),
+            Err(Error::StackFull)
+        );
+        for _ in 0..LAYER_DEPTH {
+            r.pop_layer().unwrap();
+        }
+        assert_eq!(r.pop_layer(), Err(Error::StackEmpty));
+        // Outside the surface, and no area at all: nothing to keep, nothing breaks.
+        assert!(!r.push_layer(Rect::new(500, 500, 10, 10), 9).unwrap());
+        r.pop_layer().unwrap();
+        assert!(
+            !r.push_layer(Rect::new(i32::MAX, i32::MIN, u32::MAX, u32::MAX), 9)
+                .unwrap()
+        );
+        r.pop_layer().unwrap();
+    }
+
+    #[test]
+    fn a_gradient_has_a_colour_for_every_row_and_smooth_corners() {
+        // 400 rows: more than the 256 strips of the default, so two rows next to each other still differ somewhere.
+        let mut r = backend(64, 420);
+        let g = Gradient::vertical(Color::rgb(0, 0, 0), Color::rgb(255, 255, 255));
+        r.fill_gradient(Rect::new(2, 10, 60, 400), 16, g).unwrap();
+        let rows: Vec<u8> = (10..410).map(|y| r.pixel(32, y).unwrap().g).collect();
+        assert!(
+            rows.windows(2).all(|w| w[0] <= w[1]),
+            "it only gets lighter"
+        );
+        // Green has 64 levels in RGB565: every one of them is there, in runs of about six rows.
+        let levels = rows.windows(2).filter(|w| w[0] != w[1]).count();
+        assert_eq!(levels, 63);
+        // The corner is cut smoothly: a pixel on the curve is between the ground and the colour.
+        let mut r = backend(64, 64);
+        let red = Color::rgb(255, 0, 0);
+        r.fill_gradient(Rect::new(8, 8, 48, 48), 16, Gradient::vertical(red, red))
+            .unwrap();
+        let edge = (8..24)
+            .map(|x| r.pixel(x, 12).unwrap().r)
+            .filter(|&v| v > 20 && v < 235)
+            .count();
+        assert!(edge >= 1, "a partly covered pixel on the corner");
+        assert_eq!(r.pixel(8, 8).unwrap().r, 0);
+        // Across, with alpha at one end: it fades into what is under it.
+        let mut r = backend(64, 64);
+        r.clear(Color::WHITE).unwrap();
+        let fade = Gradient::horizontal(Color::rgba(0, 0, 0, 255), Color::rgba(0, 0, 0, 0));
+        r.fill_gradient(Rect::new(0, 0, 64, 64), 0, fade).unwrap();
+        assert!(r.pixel(0, 30).unwrap().r < 10 && r.pixel(63, 30).unwrap().r > 245);
+        let mid = r.pixel(32, 30).unwrap().r;
+        assert!((110..146).contains(&mid), "{mid}");
+    }
+
+    #[test]
+    fn a_shadow_fades_in_small_steps_and_is_drawn_once() {
+        let mut r = backend(120, 120);
+        r.clear(Color::WHITE).unwrap();
+        r.draw_shadow(Rect::new(40, 40, 40, 40), 8, Shadow::drop(32, 0, 255))
+            .unwrap();
+        // From the middle out to the right: darker to lighter, never a jump (a stack of boxes steps by a twelfth).
+        let line: Vec<u8> = (60..110).map(|x| r.pixel(x, 60).unwrap().g).collect();
+        assert!(line.windows(2).all(|w| w[0] <= w[1]), "{line:?}");
+        assert!(line.windows(2).all(|w| w[1] - w[0] <= 16), "{line:?}");
+        assert!(line[0] < 8 && line[49] == 255, "{line:?}");
+        // It reaches half the blur past the box and not a pixel more.
+        assert!(r.pixel(90, 60).unwrap().g < 255 && r.pixel(96, 60).unwrap().g == 255);
+        // Found by the fuzzer: a shadow all of which is beside the clip (its columns came out the wrong way round).
+        let mut r = backend(48, 40);
+        for x in [i32::MAX - 400, i32::MIN + 400, 900, -900] {
+            r.draw_shadow(Rect::new(x, 10, 20, 20), 4, Shadow::drop(8, 0, 255))
+                .unwrap();
+            r.draw_shadow(Rect::new(10, x, 20, 20), 4, Shadow::drop(8, 0, 255))
+                .unwrap();
+        }
+        assert!((0..48).all(|x| r.pixel(x, 20) == Some(Color::rgb(0, 0, 0))));
+        // Translated and clipped like everything else.
+        let mut r = backend(120, 120);
+        r.clear(Color::WHITE).unwrap();
+        r.translate(30, 30).unwrap();
+        r.clip(Rect::new(0, 0, 30, 60)).unwrap();
+        r.draw_shadow(Rect::new(10, 10, 40, 40), 8, Shadow::drop(8, 0, 255))
+            .unwrap();
+        assert!(
+            r.pixel(55, 60).unwrap().g < 8,
+            "inside the clip, under the box"
+        );
+        assert_eq!(r.pixel(65, 60).unwrap().g, 255, "outside the clip");
     }
 
     /// A target that cannot read its pixels: drawn one bit a pixel, and the renderer says so.

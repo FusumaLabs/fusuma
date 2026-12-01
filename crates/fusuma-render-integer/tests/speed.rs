@@ -7,10 +7,11 @@ use fusuma_render::effects::{Gradient, Shadow};
 use fusuma_render::{Color, PathCmd, Point, Rect, Renderer};
 use fusuma_render_integer::{Embedded, Frame};
 
-type Screen = Embedded<Frame<Vec<u16>>>;
+type Screen = Embedded<Frame<Vec<u16>>, Vec<u16>>;
 
 fn time(name: &str, rounds: u32, mut f: impl FnMut(&mut Screen)) {
-    let mut s: Screen = Embedded::new(Frame::new(480, 480, vec![0x39e7u16; 480 * 480]).unwrap());
+    let frame = Frame::new(480, 480, vec![0x39e7u16; 480 * 480]).unwrap();
+    let mut s: Screen = Embedded::with_layers(frame, vec![0u16; 240 * 120]);
     f(&mut s);
     // The best of five batches: the machine is rarely quiet, and the fastest batch is the one least disturbed.
     let mut us = f64::MAX;
@@ -85,8 +86,24 @@ fn speed() {
         )
         .unwrap();
     });
+    time("gradient 400x400, across, fading", 100, |s| {
+        s.fill_gradient(
+            Rect::new(40, 40, 400, 400),
+            32,
+            Gradient::horizontal(Color::rgb(20, 30, 90), Color::rgba(220, 120, 40, 0)),
+        )
+        .unwrap();
+    });
     time("shadow 300x200, blur 24", 100, |s| {
         s.draw_shadow(Rect::new(90, 140, 300, 200), 16, Shadow::drop(24, 8, 120))
             .unwrap();
+    });
+    time("a faded group, 240x120", 200, |s| {
+        s.push_layer(Rect::new(120, 180, 240, 120), 128).unwrap();
+        s.fill_rect(Rect::new(120, 180, 240, 120), 12, Color::rgb(30, 30, 40))
+            .unwrap();
+        s.fill_rect(Rect::new(140, 200, 80, 80), 8, Color::rgb(220, 60, 60))
+            .unwrap();
+        s.pop_layer().unwrap();
     });
 }
