@@ -2,7 +2,7 @@
 # ──────────────────────────────────────────────────────────────────────────────
 # Fusuma — Our layout against Taffy on random containers
 # ──────────────────────────────────────────────────────────────────────────────
-# The flex and grid oracles with a new seed (the date, unless one is given) and ten times the cases of a normal run.
+# The flex and grid oracles, and the one of `tsubo`'s own tree walk, with a new seed (the date, unless one is given) and ten times the cases of a normal run.
 #
 # Usage: nu scripts/ci/oracle.nu [--seed 12345]
 # ──────────────────────────────────────────────────────────────────────────────
@@ -18,4 +18,5 @@ def main [--seed: string = ""] {
     $env.ORACLE_SEED = $s
     $env.ORACLE_CASES = "200000"
     cargo test --release -p fusuma-ui --features "box-model,alloc" --test flex_oracle --test grid_oracle
+    cargo test --release -p tsubo --test taffy_oracle
 }

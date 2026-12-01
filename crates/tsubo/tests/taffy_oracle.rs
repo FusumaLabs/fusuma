@@ -1,0 +1,589 @@
+//! `tsubo::tree` against Taffy's flexbox (which is checked against browsers): the same random trees of nested rows and columns
+//! laid out by both must put every box at the same place inside its parent. Two pixels are allowed where Taffy rounds shares of
+//! `f32` room and we hand out integers. Taffy is a dev-dependency: the crate itself depends on nothing.
+#![allow(
+    clippy::unwrap_used,
+    clippy::too_many_lines,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+
+use taffy::prelude as t;
+use taffy::prelude::{FromLength as _, TaffyAuto as _, TaffyMaxContent as _};
+use tsubo::tree::{Nodes, Style, layout};
+use tsubo::{Axis, CrossAlign, Justify, Length, Rect, SelfAlign, Size};
+
+/// The seed and the number of cases; `ORACLE_SEED` and `ORACLE_CASES` change them.
+fn plan() -> (u64, u32) {
+    let get = |k: &str| std::env::var(k).ok().and_then(|v| v.parse().ok());
+    (
+        get("ORACLE_SEED").unwrap_or(7),
+        get("ORACLE_CASES").unwrap_or(5_000) as u32,
+    )
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self, n: u32) -> u32 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((self.0 >> 33) as u32) % n
+    }
+}
+
+#[derive(Default)]
+struct Node {
+    style: Style,
+    kids: Vec<usize>,
+    next: Option<usize>,
+    measured: Size,
+    rect: Rect,
+}
+
+#[derive(Default)]
+struct Tree(Vec<Node>);
+
+impl Nodes for Tree {
+    type Id = usize;
+    fn style(&self, id: usize) -> Style {
+        self.0[id].style
+    }
+    fn first_child(&self, id: usize) -> Option<usize> {
+        self.0[id].kids.first().copied()
+    }
+    fn next_sibling(&self, id: usize) -> Option<usize> {
+        self.0[id].next
+    }
+    fn measured(&self, id: usize) -> Size {
+        self.0[id].measured
+    }
+    fn set_measured(&mut self, id: usize, size: Size) {
+        self.0[id].measured = size;
+    }
+    fn set_rect(&mut self, id: usize, rect: Rect) {
+        self.0[id].rect = rect;
+    }
+}
+
+impl Tree {
+    fn add(&mut self, parent: Option<usize>, style: Style) -> usize {
+        let id = self.0.len();
+        self.0.push(Node {
+            style,
+            ..Node::default()
+        });
+        if let Some(p) = parent {
+            if let Some(&last) = self.0[p].kids.last() {
+                self.0[last].next = Some(id);
+            }
+            self.0[p].kids.push(id);
+        }
+        id
+    }
+}
+
+/// A box with a length of its own along its parent, or one that fills; `hug` says the parent is as long as its children, so
+/// nothing in it may fill or be a percent (what it comes to would depend on the parent, which depends on it).
+fn child_style(r: &mut Rng, parent: Axis, hug: bool, leaf: bool) -> Style {
+    let fill = !hug && r.next(3) == 0;
+    let main = if fill {
+        Length::Fill(1 + r.next(3) as u16)
+    } else if !hug && r.next(6) == 0 {
+        Length::Percent(10 + r.next(40) as u8)
+    } else if leaf || r.next(2) == 0 {
+        Length::Fixed(10 + r.next(if leaf { 60 } else { 200 }))
+    } else {
+        Length::Content
+    };
+    let cross = if r.next(3) != 0 {
+        Length::Fixed(10 + r.next(if leaf { 50 } else { 150 }))
+    } else {
+        Length::Content
+    };
+    let (lo, hi) = match main {
+        Length::Fill(_) => (
+            if r.next(3) == 0 { 5 + r.next(50) } else { 0 },
+            if r.next(3) == 0 {
+                20 + r.next(80)
+            } else {
+                u32::MAX
+            },
+        ),
+        _ => (0, u32::MAX),
+    };
+    let auto = if leaf && r.next(6) == 0 {
+        r.next(16)
+    } else {
+        0
+    };
+    let (width, height, min, max) = match parent {
+        Axis::Row => (main, cross, Size::new(lo, 0), Size::new(hi, u32::MAX)),
+        Axis::Column => (cross, main, Size::new(0, lo), Size::new(u32::MAX, hi)),
+    };
+    Style {
+        axis: if r.next(2) == 0 {
+            Axis::Row
+        } else {
+            Axis::Column
+        },
+        width,
+        height,
+        padding: [r.next(8), r.next(8), r.next(8), r.next(8)],
+        gap: r.next(9),
+        align: [
+            CrossAlign::Start,
+            CrossAlign::Center,
+            CrossAlign::End,
+            CrossAlign::Stretch,
+        ][r.next(4) as usize],
+        justify: [
+            Justify::Start,
+            Justify::Center,
+            Justify::End,
+            Justify::SpaceBetween,
+            Justify::SpaceAround,
+            Justify::SpaceEvenly,
+        ][r.next(6) as usize],
+        reverse: r.next(4) == 0,
+        align_self: [
+            SelfAlign::Auto,
+            SelfAlign::Auto,
+            SelfAlign::Start,
+            SelfAlign::Center,
+            SelfAlign::End,
+            SelfAlign::Stretch,
+        ][r.next(6) as usize],
+        margin: if auto == 0 && r.next(2) == 0 {
+            r.next(7)
+        } else {
+            0
+        },
+        auto_margin: [auto & 1 != 0, auto & 2 != 0, auto & 4 != 0, auto & 8 != 0],
+        min,
+        max,
+        shrink: if leaf && !fill && r.next(2) == 0 {
+            1 + r.next(3)
+        } else {
+            0
+        },
+        basis: if fill && r.next(3) == 0 {
+            5 + r.next(60)
+        } else {
+            0
+        },
+        ..Style::DEFAULT
+    }
+}
+
+fn grow(r: &mut Rng, tree: &mut Tree, parent: usize, depth: u32) {
+    let ps = tree.0[parent].style;
+    let hug = matches!(
+        match ps.axis {
+            Axis::Row => ps.width,
+            Axis::Column => ps.height,
+        },
+        Length::Content
+    );
+    for _ in 0..1 + r.next(4) {
+        let leaf = depth == 0 || r.next(2) == 0;
+        let id = tree.add(Some(parent), child_style(r, ps.axis, hug, leaf));
+        if !leaf {
+            grow(r, tree, id, depth - 1);
+        }
+    }
+}
+
+fn case(r: &mut Rng) -> Tree {
+    let mut tree = Tree::default();
+    let root = tree.add(
+        None,
+        Style {
+            width: Length::Fixed(500 + r.next(300)),
+            height: Length::Fixed(500 + r.next(300)),
+            margin: 0,
+            auto_margin: [false; 4],
+            min: Size::new(0, 0),
+            max: Size::new(u32::MAX, u32::MAX),
+            ..child_style(r, Axis::Row, true, false)
+        },
+    );
+    grow(r, &mut tree, root, 2);
+    tree
+}
+
+fn build_taffy(tree: &Tree) -> (t::TaffyTree<()>, Vec<Option<t::NodeId>>) {
+    let mut taffy: t::TaffyTree<()> = t::TaffyTree::new();
+    let len = t::LengthPercentage::from_length;
+    let mut ids = vec![None; tree.0.len()];
+    // Children are made after their parents, so build from the last node back.
+    for i in (0..tree.0.len()).rev() {
+        let s = &tree.0[i].style;
+        // What direction the parent of this node runs in decides which side is the one that fills.
+        let parent = tree
+            .0
+            .iter()
+            .find(|n| n.kids.contains(&i))
+            .map(|n| n.style.axis);
+        let dim = |l: Length| match l {
+            Length::Fixed(f) => t::Dimension::from_length(f as f32),
+            Length::Percent(p) => t::Dimension::percent(f32::from(p) / 100.0),
+            _ => t::Dimension::AUTO,
+        };
+        let main = match parent {
+            Some(Axis::Row) => s.width,
+            _ => s.height,
+        };
+        let (flex_grow, flex_basis) = match main {
+            Length::Fill(w) => (f32::from(w), t::Dimension::from_length(s.basis as f32)),
+            _ => (0.0, t::Dimension::AUTO),
+        };
+        // A least of 0 is said out loud: CSS would not let a box with children shrink under them (`min-width: auto`).
+        let least = |v: u32| t::LengthPercentageAuto::from_length(v as f32);
+        let most = |v: u32| {
+            if v == u32::MAX {
+                t::LengthPercentageAuto::AUTO
+            } else {
+                t::LengthPercentageAuto::from_length(v as f32)
+            }
+        };
+        let side = |k: usize| {
+            if s.auto_margin[k] {
+                t::LengthPercentageAuto::AUTO
+            } else {
+                t::LengthPercentageAuto::from_length(s.margin as f32)
+            }
+        };
+        let style = t::Style {
+            display: t::Display::Flex,
+            flex_direction: match (s.axis, s.reverse) {
+                (Axis::Row, false) => t::FlexDirection::Row,
+                (Axis::Row, true) => t::FlexDirection::RowReverse,
+                (Axis::Column, false) => t::FlexDirection::Column,
+                (Axis::Column, true) => t::FlexDirection::ColumnReverse,
+            },
+            size: t::Size {
+                width: dim(s.width),
+                height: dim(s.height),
+            },
+            min_size: t::Size {
+                width: least(s.min.w),
+                height: least(s.min.h),
+            },
+            max_size: t::Size {
+                width: most(s.max.w),
+                height: most(s.max.h),
+            },
+            padding: t::Rect {
+                left: len(s.padding[0] as f32),
+                top: len(s.padding[1] as f32),
+                right: len(s.padding[2] as f32),
+                bottom: len(s.padding[3] as f32),
+            },
+            margin: t::Rect {
+                left: side(0),
+                top: side(1),
+                right: side(2),
+                bottom: side(3),
+            },
+            gap: t::Size {
+                width: len(s.gap as f32),
+                height: len(s.gap as f32),
+            },
+            align_items: match s.align {
+                CrossAlign::Start => t::AlignItems::FLEX_START,
+                CrossAlign::Center => t::AlignItems::CENTER,
+                CrossAlign::End => t::AlignItems::FLEX_END,
+                CrossAlign::Stretch => t::AlignItems::STRETCH,
+                CrossAlign::Baseline => t::AlignItems::BASELINE,
+            },
+            justify_content: match s.justify {
+                Justify::Start => t::JustifyContent::FLEX_START,
+                Justify::Center => t::JustifyContent::CENTER,
+                Justify::End => t::JustifyContent::FLEX_END,
+                Justify::SpaceBetween => t::JustifyContent::SPACE_BETWEEN,
+                Justify::SpaceAround => t::JustifyContent::SPACE_AROUND,
+                Justify::SpaceEvenly => t::JustifyContent::SPACE_EVENLY,
+            },
+            align_self: match s.align_self {
+                SelfAlign::Auto => None,
+                SelfAlign::Start => Some(t::AlignSelf::FLEX_START),
+                SelfAlign::Center => Some(t::AlignSelf::CENTER),
+                SelfAlign::End => Some(t::AlignSelf::FLEX_END),
+                SelfAlign::Stretch => Some(t::AlignSelf::STRETCH),
+                SelfAlign::Baseline => Some(t::AlignSelf::BASELINE),
+            },
+            flex_grow,
+            flex_shrink: s.shrink as f32,
+            flex_basis,
+            ..Default::default()
+        };
+        let kids: Vec<_> = tree.0[i].kids.iter().map(|&k| ids[k].unwrap()).collect();
+        ids[i] = Some(taffy.new_with_children(style, &kids).unwrap());
+    }
+    (taffy, ids)
+}
+
+fn theirs(tree: &Tree) -> (Vec<Rect>, bool) {
+    let (mut taffy, ids) = build_taffy(tree);
+    taffy
+        .compute_layout(ids[0].unwrap(), t::Size::MAX_CONTENT)
+        .unwrap();
+    let rects: Vec<Rect> = ids
+        .iter()
+        .map(|id| {
+            let l = taffy.layout(id.unwrap()).unwrap();
+            Rect::new(
+                l.location.x as i32,
+                l.location.y as i32,
+                l.size.width as u32,
+                l.size.height as u32,
+            )
+        })
+        .collect();
+    // Whether the children of some box do not fit in it, along or across: where content overflows, CSS, Taffy and we differ on
+    // purpose (see `flex_oracle.rs` in `fusuma-ui`), so those trees are not compared.
+    let overflows = tree.0.iter().enumerate().any(|(i, n)| {
+        let s = &n.style;
+        let row = s.axis == Axis::Row;
+        let (iw, ih) = (
+            i64::from(rects[i].w) - i64::from(s.padding[0] + s.padding[2]),
+            i64::from(rects[i].h) - i64::from(s.padding[1] + s.padding[3]),
+        );
+        let along: i64 = n
+            .kids
+            .iter()
+            .map(|&k| {
+                i64::from(if row { rects[k].w } else { rects[k].h })
+                    + 2 * i64::from(tree.0[k].style.margin)
+            })
+            .sum::<i64>()
+            + i64::from(s.gap) * (n.kids.len() as i64 - 1).max(0);
+        let across = n
+            .kids
+            .iter()
+            .map(|&k| {
+                i64::from(if row { rects[k].h } else { rects[k].w })
+                    + 2 * i64::from(tree.0[k].style.margin)
+            })
+            .max()
+            .unwrap_or(0);
+        along > if row { iw } else { ih } || across > if row { ih } else { iw }
+    });
+    (rects, overflows)
+}
+
+#[test]
+fn nested_rows_and_columns_agree_with_taffys_flexbox() {
+    let (seed, cases) = plan();
+    let mut rng = Rng(seed);
+    let (mut bad, mut compared) = (Vec::new(), 0u32);
+    for n in 0..cases {
+        let mut tree = case(&mut rng);
+        let (want, overflows) = theirs(&tree);
+        if overflows {
+            continue;
+        }
+        compared += 1;
+        let bounds = Rect::new(0, 0, 2000, 2000);
+        layout(&mut tree, 0, bounds);
+        // Places inside the parent, as Taffy gives them.
+        let ok = tree.0.iter().all(|p| {
+            p.kids.iter().all(|&k| {
+                let (a, b) = (tree.0[k].rect, want[k]);
+                (a.x - p.rect.x - b.x).abs() <= 2
+                    && (a.y - p.rect.y - b.y).abs() <= 2
+                    && a.w.abs_diff(b.w) <= 2
+                    && a.h.abs_diff(b.h) <= 2
+            })
+        });
+        if !ok {
+            bad.push(n);
+        }
+    }
+    assert!(
+        compared > cases / 4,
+        "only {compared} of {cases} trees were compared"
+    );
+    eprintln!(
+        "{} of {compared} compared trees differ (seed {seed})",
+        bad.len()
+    );
+    if let Some(&n) = bad.first() {
+        // Show the first one in full.
+        let mut rng = Rng(seed);
+        let mut tree = case(&mut rng);
+        for _ in 0..n {
+            tree = case(&mut rng);
+        }
+        let (want, _) = theirs(&tree);
+        layout(&mut tree, 0, Rect::new(0, 0, 2000, 2000));
+        for (i, node) in tree.0.iter().enumerate() {
+            eprintln!(
+                "{i}: ours {:?} taffy {:?} kids {:?}\n   {:?}",
+                node.rect, want[i], node.kids, node.style
+            );
+        }
+    }
+    assert!(
+        bad.len() as u32 <= compared / 5_000,
+        "{} of {compared} trees differ from Taffy (seed {seed}): first {:?}",
+        bad.len(),
+        &bad[..bad.len().min(10)]
+    );
+}
+
+#[test]
+fn a_tree_is_laid_out_without_a_heap() {
+    // The README's promise, on a tree in an array: three boxes in a row, the middle one filling.
+    struct Flat {
+        style: [Style; 4],
+        measured: [Size; 4],
+        rect: [Rect; 4],
+    }
+    impl Nodes for Flat {
+        type Id = usize;
+        fn style(&self, id: usize) -> Style {
+            self.style[id]
+        }
+        fn first_child(&self, id: usize) -> Option<usize> {
+            (id == 0).then_some(1)
+        }
+        fn next_sibling(&self, id: usize) -> Option<usize> {
+            (id > 0 && id < 3).then_some(id + 1)
+        }
+        fn measured(&self, id: usize) -> Size {
+            self.measured[id]
+        }
+        fn set_measured(&mut self, id: usize, size: Size) {
+            self.measured[id] = size;
+        }
+        fn set_rect(&mut self, id: usize, rect: Rect) {
+            self.rect[id] = rect;
+        }
+    }
+    let fixed = Style {
+        width: Length::Fixed(50),
+        height: Length::Fixed(20),
+        ..Style::DEFAULT
+    };
+    let mut flat = Flat {
+        style: [
+            Style {
+                axis: Axis::Row,
+                width: Length::Fill(1),
+                gap: 10,
+                padding: [5; 4],
+                align: CrossAlign::Center,
+                ..Style::DEFAULT
+            },
+            fixed,
+            Style {
+                width: Length::Fill(1),
+                ..fixed
+            },
+            fixed,
+        ],
+        measured: [Size::default(); 4],
+        rect: [Rect::default(); 4],
+    };
+    layout(&mut flat, 0, Rect::new(0, 0, 320, 240));
+    assert_eq!(flat.rect[0], Rect::new(0, 0, 320, 30));
+    assert_eq!(flat.rect[1], Rect::new(5, 5, 50, 20));
+    assert_eq!(flat.rect[2], Rect::new(65, 5, 190, 20));
+    assert_eq!(flat.rect[3], Rect::new(265, 5, 50, 20));
+}
+
+/// Speed against Taffy on a dashboard of 36 cards (a header and five rows of three filling cells each), laid out from scratch at
+/// another width every time. Run by hand: `cargo test --release -p tsubo --test taffy_oracle -- --ignored --nocapture`.
+#[test]
+#[ignore = "a benchmark, run by hand"]
+fn speed_against_taffy() {
+    let mut tree = Tree::default();
+    let fill = Style {
+        width: Length::Fill(1),
+        ..Style::DEFAULT
+    };
+    let root = tree.add(
+        None,
+        Style {
+            width: Length::Fixed(1280),
+            gap: 8,
+            padding: [8; 4],
+            align: CrossAlign::Stretch,
+            ..Style::DEFAULT
+        },
+    );
+    for _ in 0..9 {
+        let band = tree.add(
+            Some(root),
+            Style {
+                axis: Axis::Row,
+                gap: 8,
+                ..Style::DEFAULT
+            },
+        );
+        for _ in 0..4 {
+            let card = tree.add(
+                Some(band),
+                Style {
+                    padding: [6; 4],
+                    gap: 4,
+                    align: CrossAlign::Stretch,
+                    ..fill
+                },
+            );
+            for row in 0..6 {
+                let line = tree.add(
+                    Some(card),
+                    Style {
+                        axis: Axis::Row,
+                        gap: 4,
+                        ..Style::DEFAULT
+                    },
+                );
+                for _ in 0..if row == 0 { 1 } else { 3 } {
+                    tree.add(
+                        Some(line),
+                        Style {
+                            height: Length::Fixed(18),
+                            ..fill
+                        },
+                    );
+                }
+            }
+        }
+    }
+    let (mut taffy, ids) = build_taffy(&tree);
+    let troot = ids[0].unwrap();
+    let rounds = 2_000u32;
+    let width = |k: u32| 1280 + (k % 2) * 40;
+    let start = std::time::Instant::now();
+    for k in 0..rounds {
+        tree.0[0].style.width = Length::Fixed(width(k));
+        layout(&mut tree, 0, Rect::new(0, 0, 4000, 4000));
+    }
+    let ours = start.elapsed().as_secs_f64() * 1e6 / f64::from(rounds);
+    let start = std::time::Instant::now();
+    for k in 0..rounds {
+        let mut s = taffy.style(troot).unwrap().clone();
+        s.size.width = t::Dimension::from_length(width(k) as f32);
+        taffy.set_style(troot, s).unwrap();
+        taffy.compute_layout(troot, t::Size::MAX_CONTENT).unwrap();
+    }
+    let theirs = start.elapsed().as_secs_f64() * 1e6 / f64::from(rounds);
+    // The same page: the last cell is as wide and as far down as Taffy puts it.
+    let last = tree.0.len() - 1;
+    let l = taffy.layout(ids[last].unwrap()).unwrap();
+    assert!(tree.0[last].rect.w.abs_diff(l.size.width as u32) <= 2);
+    assert!(tree.0[last].rect.w > 50);
+    eprintln!(
+        "{} boxes from scratch: tsubo {ours:.1} us, Taffy {theirs:.1} us ({:.1}x)",
+        tree.0.len(),
+        theirs / ours
+    );
+}

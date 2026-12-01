@@ -1695,6 +1695,7 @@ impl<const N: usize> Tree<N> {
             hi,
             basis: style.basis_of(),
             shrink: style.shrink_of(),
+            rigid: 0,
         }
     }
 

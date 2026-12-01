@@ -23,6 +23,9 @@ pub struct Item {
     pub basis: u32,
     /// How much it gives up when the children do not fit (0: nothing).
     pub shrink: u32,
+    /// The part of its size that does not count when it gives way (its padding: CSS weighs what shrinks by the size of the
+    /// content box). 0 weighs it by all of its size.
+    pub rigid: u32,
 }
 
 impl Item {
@@ -33,6 +36,12 @@ impl Item {
             Some(_) => self.basis,
             None => self.natural,
         }
+    }
+
+    /// What it is weighed by when the children give way: its base without the part that is rigid.
+    #[must_use]
+    pub const fn soft(&self) -> u32 {
+        self.base().saturating_sub(self.rigid)
     }
 }
 
@@ -84,7 +93,7 @@ impl Plan {
             return Some(base.min(item.hi).max(item.lo));
         }
         let v = i64::from(base)
-            - i64::try_from((u64::from(base) * s * self.lambda) >> 16).unwrap_or(i64::MAX);
+            - i64::try_from((u64::from(item.soft()) * s * self.lambda) >> 16).unwrap_or(i64::MAX);
         (v < i64::from(item.lo)).then_some(item.lo.min(base))
     }
 
@@ -179,7 +188,7 @@ impl Plan {
                 let base = s.base();
                 let v = at.frozen_shrink(s).unwrap_or_else(|| {
                     base.saturating_sub(
-                        ((u64::from(base) * u64::from(s.shrink) * lambda) >> 16) as u32,
+                        ((u64::from(s.soft()) * u64::from(s.shrink) * lambda) >> 16) as u32,
                     )
                 });
                 t += u64::from(base) - u64::from(v.min(base));
@@ -203,7 +212,7 @@ impl Plan {
             let base = s.base();
             match plan.frozen_shrink(s) {
                 Some(v) => taken_back += u64::from(base - v.min(base)),
-                None => weights += u64::from(s.shrink) * u64::from(base),
+                None => weights += u64::from(s.shrink) * u64::from(s.soft()),
             }
         });
         plan.cut = u32::try_from(over.saturating_sub(taken_back)).unwrap_or(u32::MAX);
@@ -517,7 +526,7 @@ impl Run {
                 None => {
                     // What the child gives up is its share of the weights that are left (a weight can be as much as a size
                     // times a shrink factor, so the product is taken wide).
-                    let w = u64::from(item.shrink) * u64::from(base);
+                    let w = u64::from(item.shrink) * u64::from(item.soft());
                     let cut = (u128::from(self.cut_left) * u128::from(w))
                         .checked_div(u128::from(self.weights_left))
                         .map_or(0, |c| u32::try_from(c).unwrap_or(u32::MAX));

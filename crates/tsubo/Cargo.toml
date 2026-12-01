@@ -10,5 +10,9 @@ repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[dev-dependencies]
+# The oracle of `tests/taffy_oracle.rs` only: the crate itself depends on nothing.
+taffy = { version = "0.15", default-features = false, features = ["std", "taffy_tree", "flexbox"] }
+
 [lints]
 workspace = true

@@ -3898,6 +3898,9 @@ dependencies = [
 [[package]]
 name = "tsubo"
 version = "0.2.0"
+dependencies = [
+ "taffy",
+]
 
 [[package]]
 name = "ttf-parser"
