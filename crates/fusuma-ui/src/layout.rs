@@ -1760,8 +1760,14 @@ impl<const N: usize> Tree<N> {
             let mut at = pos + before + i64::from(m);
             // Sticky: held at the top of the window, until the end of the content pushes it up.
             if scrolls && child_style.is_sticky() {
-                let limit = (content_end - i64::from(main_px) - i64::from(m)).max(at);
-                at = at.max(0).min(limit);
+                let (h, m) = (i64::from(main_px), i64::from(m));
+                if child_style.sticks_to_bottom() {
+                    // At the bottom edge of the window, but not above where the content starts.
+                    let held = at.min(i64::from(inner.h) - h - m);
+                    at = held.max(start.min(at));
+                } else {
+                    at = at.max(0).min((content_end - h - m).max(at));
+                }
             }
             let rect = match axis {
                 Axis::Column if flip => Rect::new(
@@ -2373,6 +2379,36 @@ mod tests {
         let b = t.spacer(Some(root), st).unwrap();
         t.update(&screen(), &THEME, Rect::new(0, 0, 100, 100));
         assert!(rect(&t, b).w > 0);
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_sticky_child_at_the_bottom_stays_in_view_until_the_content_starts() {
+        let mut t = Tree::<32>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let area = t
+            .scroll(Some(root), Style::new().height(Length::Fixed(60)))
+            .unwrap();
+        let kids: Vec<_> = (0..6)
+            .map(|n| {
+                let st = if n == 4 {
+                    fixed(50, 20).sticky_bottom(true)
+                } else {
+                    fixed(50, 20)
+                };
+                t.spacer(Some(area), st).unwrap()
+            })
+            .collect();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 200, 200));
+        let top = rect(&t, area).y;
+        let at = |t: &Tree<32>, k: usize| rect(t, kids[k]).y - top;
+        // Not scrolled: the fifth child is at 80, below the window of 60, so it is held at its bottom edge.
+        assert_eq!(at(&t, 4), 40);
+        assert_eq!(at(&t, 5), 100);
+        t.scroll_to(area, 60);
+        t.update(&screen(), &THEME, Rect::new(0, 0, 200, 200));
+        assert_eq!(at(&t, 4), 20, "scrolled to the end: in its place (80 - 60)");
+        assert_eq!(at(&t, 3), 0);
     }
 
     #[cfg(feature = "box-model")]

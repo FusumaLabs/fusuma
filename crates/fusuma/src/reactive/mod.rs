@@ -44,6 +44,8 @@ pub use container::{
     Animated, Classed, Column, Container, Named, Row, Show, animate, card, class, column, elevated,
     grid, grid_tracks, named, row, show, wrap,
 };
+#[cfg(feature = "box-model")]
+pub use container::{area, grid_areas};
 pub use custom::{Hosted, widget};
 #[cfg(feature = "alloc")]
 pub use dynamic::Ui;

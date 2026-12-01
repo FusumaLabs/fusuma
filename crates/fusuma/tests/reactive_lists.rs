@@ -597,3 +597,27 @@ fn a_hover_card_opens_when_the_pointer_rests_on_its_anchor_even_though_the_view_
         "gone with the pointer"
     );
 }
+
+#[test]
+fn a_grid_of_named_areas_puts_each_view_in_its_area() {
+    use fusuma::{area, grid_areas};
+    const T: &str = "head head / nav main";
+    let mut p = Page::new();
+    p.sync(&(grid_areas(
+        T,
+        (
+            area(T, "head", (text("Head"),)),
+            area(T, "nav", (text("Nav"),)),
+            area(T, "main", (text("Main"),)),
+        ),
+    )
+    .width(fusuma::Length::Fixed(200)),));
+    let r = |p: &Page, name: &str| {
+        let id = p.tree.semantics().find(|s| s.name == name).unwrap().id;
+        p.tree.rect(p.tree.parent_of(id).unwrap()).unwrap()
+    };
+    let (h, n, m) = (r(&p, "Head"), r(&p, "Nav"), r(&p, "Main"));
+    assert_eq!(h.w, 200, "the head covers both columns");
+    assert_eq!((n.x, n.y > h.y), (h.x, true), "nav under it, at the left");
+    assert!(m.x > n.x && m.y == n.y, "main beside nav");
+}

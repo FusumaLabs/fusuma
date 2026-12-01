@@ -828,3 +828,8 @@ no focus, no dimming, presses go through to the page; it opens after the pointer
 closes when the pointer is on neither the anchor nor the card (so it can move onto it). A popover cannot hang from itself or from what is in it (the fuzz
 target found it). Up to `MAX_HOVERS` (8) hover links; a view that says the same card each frame does not restart its wait. Not done: touch (long press opens a
 tooltip), keyboard focus opening a tooltip, arrow, a fade in, `Side` for `fusuma-ui`'s own `open_menu`.
+
+`Style::sticky_bottom` / `Container::sticky_bottom` (`position: sticky; bottom: 0`): held at the bottom edge of the scroll window until the start of the content pulls it
+down; fuzzed. The scroll container only scrolls along a column, so a sticky child on the row axis has nothing to stick to yet. In a view, `grid_areas("a a / b c", (area(T, "a", ..), ..))`
+(`area` gives the column the span and row span its name covers; names in reading order, no `.` holes: for holes use `Areas` by hand). Still not done: the
+cross-toolkit benchmark (postponed by choice) and looking at the tiling widget in a live window (no GUI here).

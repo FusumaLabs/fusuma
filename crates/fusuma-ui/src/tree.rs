@@ -369,7 +369,7 @@ impl Style {
         let auto = (left as u8) | (top as u8) << 1 | (right as u8) << 2 | (bottom as u8) << 3;
         // The high bits of the byte are not margins (see `sticky`).
         Self {
-            auto: auto | (self.auto & (Self::STICKY | Self::SNAP | Self::DENSE)),
+            auto: auto | (self.auto & (Self::STICKY | Self::SNAP | Self::DENSE | Self::STICKY_END)),
             ..self
         }
     }
@@ -453,12 +453,42 @@ impl Style {
         }
     }
 
-    /// Whether the child sticks to the top of its scroll container (false without the box model).
+    /// In `auto`: sticks to the bottom of the window instead of the top.
+    #[cfg(feature = "box-model")]
+    const STICKY_END: u8 = 128;
+
+    /// Like [`sticky`](Self::sticky), at the bottom edge of the window (`position: sticky; bottom: 0`): a footer or a total that stays
+    /// in view while the content above it is scrolled, until the start of the content pulls it back down.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn sticky_bottom(self, on: bool) -> Self {
+        let auto = if on {
+            self.auto | Self::STICKY_END
+        } else {
+            self.auto & !Self::STICKY_END
+        };
+        Self { auto, ..self }
+    }
+
+    /// Whether the child sticks to the bottom of its scroll container (false without the box model).
+    #[must_use]
+    pub const fn sticks_to_bottom(&self) -> bool {
+        #[cfg(feature = "box-model")]
+        {
+            self.auto & Self::STICKY_END != 0
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            false
+        }
+    }
+
+    /// Whether the child sticks to the top or the bottom of its scroll container (false without the box model).
     #[must_use]
     pub const fn is_sticky(&self) -> bool {
         #[cfg(feature = "box-model")]
         {
-            self.auto & Self::STICKY != 0
+            self.auto & (Self::STICKY | Self::STICKY_END) != 0
         }
         #[cfg(not(feature = "box-model"))]
         {

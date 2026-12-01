@@ -90,6 +90,32 @@ pub const fn grid_tracks<C>(tracks: &[Track], children: C) -> Row<C> {
     }
 }
 
+/// A grid laid out by a template of named areas, `"header header / nav main"`: rows are separated by `/`, cells by spaces. Its children
+/// are [`area`]s, one for each name, in reading order of the names (first cell, row by row) and the template has no `.` holes (for
+/// holes build the grid by hand with `fusuma_ui::Areas`). Give it a width. A template that does not parse gives a grid of one column.
+#[cfg(feature = "box-model")]
+#[must_use]
+pub fn grid_areas<C>(template: &'static str, children: C) -> Row<C> {
+    let cols = fusuma_ui::Areas::new(template).map_or(1, |a| a.columns());
+    grid(cols, children)
+}
+
+/// A column that fills the area `name` of the template `template` (the same string as the [`grid_areas`] it is in): it spans as many
+/// columns and rows as the area covers. A name that the template does not have gives a cell of one.
+#[cfg(feature = "box-model")]
+#[must_use]
+pub fn area<C>(template: &'static str, name: &str, children: C) -> Column<C> {
+    let (cols, rows) = fusuma_ui::Areas::new(template)
+        .ok()
+        .and_then(|a| a.size_of(name))
+        .unwrap_or((1, 1));
+    Container {
+        shape: Shape::Column,
+        style: Style::DEFAULT.span(cols).row_span(rows),
+        children,
+    }
+}
+
 /// A column on the raised, rounded card surface.
 #[must_use]
 pub const fn card<C>(children: C) -> Container<C> {
@@ -263,6 +289,14 @@ impl<C> Container<C> {
     #[must_use]
     pub fn dense(mut self) -> Self {
         self.style = self.style.dense(true);
+        self
+    }
+
+    /// Stays at the bottom of the scroll area it is in (CSS `position: sticky; bottom: 0`).
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn sticky_bottom(mut self) -> Self {
+        self.style = self.style.sticky_bottom(true);
         self
     }
 

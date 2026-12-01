@@ -123,6 +123,13 @@ impl<'a> Areas<'a> {
         self.rows
     }
 
+    /// How many columns and rows the area `name` covers, if the template has it.
+    #[must_use]
+    pub fn size_of(&self, name: &str) -> Option<(u8, u8)> {
+        let (r0, c0, r1, c1, _) = self.rect(name)?;
+        Some(((c1 - c0 + 1) as u8, (r1 - r0 + 1) as u8))
+    }
+
     /// The first cell, in reading order, that `name` owns.
     fn first_cell(&self, name: &str) -> Option<(usize, usize)> {
         (0..usize::from(self.rows))
@@ -472,5 +479,14 @@ mod tests {
         assert_eq!(auto_fill(0, 100, 10, 8), 1, "never none");
         assert_eq!(auto_fill(500, 0, 0, 8), 8);
         assert_eq!(auto_fill(u32::MAX, u32::MAX, u32::MAX, 8), 1);
+    }
+
+    #[test]
+    fn the_size_of_an_area_is_what_it_covers() {
+        let a = Areas::new("head head head / nav main main / nav foot foot").unwrap();
+        assert_eq!(a.size_of("head"), Some((3, 1)));
+        assert_eq!(a.size_of("nav"), Some((1, 2)));
+        assert_eq!(a.size_of("foot"), Some((2, 1)));
+        assert_eq!(a.size_of("none"), None);
     }
 }
