@@ -110,8 +110,8 @@ fusuma                       the front door: the Elm API (Program, views, Task, 
 A crate is split from its neighbour only for one of three reasons: a heavy dependency (Vello, `winit`, `crossterm`,
 `esp-idf-svc`) that a chip must never link, a different target (`no_std` against `std`), or a different audience (backend
 authors, app authors, platform authors). Features choose what an app gets: `renderer-integer`, `renderer-vello-cpu`,
-`renderer-vello-gpu`, `fonts-*`, `icons`; **a desktop app never compiles the integer renderer and a chip never compiles
-Vello.** Not done: presets (`desktop`, `web`, `embedded`), a CI `cargo tree` check that proves those opt-outs, merging the
+`renderer-vello-gpu`, `fonts-*`, `icons`; **a desktop app does not compile the integer renderer unless it asks to look at a
+chip's picture (`fusuma-platform-desktop`'s `integer` feature), and a chip never compiles Vello.** Not done: presets (`desktop`, `web`, `embedded`), a CI `cargo tree` check that proves those opt-outs, merging the
 three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build script and the board crates use it on its own).
 
 | Crate | What | `no_std` |
@@ -259,7 +259,7 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
   out is the first to use it: box, border, text and shadow fade as one picture, where each colour was faded and the shadow
   showed through the box (a test holds every pixel of the box to the page and the whole toast mixed by the one alpha).
 - [ ] **Known gaps in the layer:** no blur of what is under a box and no shaders (see *Effects and shaders*); nothing but a toast fades a group yet (a dialog slides, and its
-  scrim is one box); the phone hosts cannot pick the integer renderer (the desktop window can, see *Web*); a gradient across (left to right) costs 100 us for 400 x 400, three times
+  scrim is one box); the phone hosts cannot pick the integer renderer (the desktop window can, with its `integer` feature: `just showcase-integer`); a gradient across (left to right) costs 100 us for 400 x 400, three times
   one going down; the integer
   renderer has no dashes, no image scaling and no clip other than a rectangle; the GPU backend is not fuzzed (no GPU in CI)
 - [ ] Vello multithreading on the desktop (`vello_cpu`'s `multithreading` feature; unknown whether the partial
@@ -653,7 +653,7 @@ the same pixels as the hand-built page, a message log that replays to the same s
   method's composition (preedit underlined at the caret), paste, copy and cut; the keys edit by word and undo. It is
   `web-sys` on a canvas, not `winit`'s web backend. Not done: the semantic tree mirrored as hidden DOM for screen
   readers, `.wasm` size work (`wasm-opt`, `strip = false`), clipboard read for Ctrl+V outside paste events
-- [x] **The web build has SIMD, and the page can draw with the integer renderer.** `scripts/web.nu build` turns on `simd128`
+- [x] **The web build has SIMD, and a page built for it can draw with the integer renderer.** `scripts/web.nu build` turns on `simd128`
   (`--no-simd` for a browser without it): Vello picks its fast paths by it when it is compiled and was running its scalar
   fallback in every page so far, against the rule the renderers are chosen by. `?renderer=integer` (in a page built with
   `--integer`) draws the page with the renderer of the microcontrollers (16-bit pixels, a quarter of the page as room for a faded group), so what a chip draws
@@ -672,8 +672,8 @@ the same pixels as the hand-built page, a message log that replays to the same s
   and the input method's place are converted (`Canvas::zoomed`, `to_app`, `to_window`, `magnify`). So the glyph atlases are
   the ones a chip has (15, 20, 24 and 30 for the showcase, 200 KB), whatever the screen, and what is looked at is the chip's
   picture and not a sharper one. Never chosen automatically (a computer has what Vello needs), and not linked without the
-  feature. This is the place to look at a screen before flashing a board; the page's `--integer` build stays for now and can
-  go. Not done: a window the size of a given board (`--size 480x480`), a round screen's mask.
+  feature. This is the place to look at a screen before flashing a board; the page's `--integer` build is the second one, kept
+  because it costs the usual page nothing. Not done: a window the size of a given board (`--size 480x480`), a round screen's mask.
 - [ ] An `HtmlView` widget, optional and `std` only (desktop, phone, web): HTML or markdown content (help pages,
   documents, rich text) rendered by Blitz into a texture that Fusuma draws. Not the way to build Fusuma's own UI, and
   never on a chip (Stylo is large)
