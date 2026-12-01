@@ -25,6 +25,21 @@ pub enum Length {
     Percent(u8),
 }
 
+/// How wide a child that wraps its content (a paragraph, a flow) is when it has no width of its own: CSS `min-content`,
+/// `max-content` and `fit-content()`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Intrinsic {
+    /// What the room it is given says: it wraps there.
+    #[default]
+    Auto,
+    /// As narrow as it can go: wrapped at every break (a paragraph is as wide as its longest word).
+    MinContent,
+    /// As wide as it can go: not wrapped at all (a paragraph is its text on one line).
+    MaxContent,
+    /// Wrapped at the limit (the most width) or at the room it is given, whichever is less, and as wide as its widest line.
+    FitContent,
+}
+
 /// Where a container puts a child across its own direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum CrossAlign {

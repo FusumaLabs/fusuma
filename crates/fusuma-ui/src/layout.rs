@@ -4,7 +4,7 @@ use fusuma_render::{Rect, Size};
 
 use crate::theme::Theme;
 use crate::tree::{Axis, CrossAlign, Flags, Justify, Kind, Length, Node, Style, Tree};
-use fusuma_layout::SelfAlign;
+use fusuma_layout::{Intrinsic, SelfAlign};
 use fusuma_layout::{Item, Plan, Track, TrackSize};
 
 fn main_of(axis: Axis, s: Size) -> u32 {
@@ -512,6 +512,26 @@ impl<const N: usize> Tree<N> {
         self.reuse = false;
     }
 
+    /// The width a paragraph or flow `n` wraps at: its own if that is fixed, else (as its [`Intrinsic`] says) the narrowest or
+    /// widest it can be, or the width it was last placed at (`wrap_w`), else the screen's; a fit-content one is held to its limit.
+    fn wrap_at(&self, n: &Node, wrap_w: u32) -> u32 {
+        let pad = n.style.pad_w();
+        if let Length::Fixed(w) = n.style.width {
+            return w.saturating_sub(pad);
+        }
+        let room = if wrap_w > 0 {
+            wrap_w
+        } else {
+            self.bounds.map_or(u32::MAX, |b| b.w).saturating_sub(pad)
+        };
+        match n.style.wrapping() {
+            Intrinsic::Auto => room,
+            Intrinsic::MinContent => 1,
+            Intrinsic::MaxContent => u32::MAX,
+            Intrinsic::FitContent => room.min(n.style.bounds(Axis::Row).1.saturating_sub(pad)),
+        }
+    }
+
     /// Remembers for every paragraph and flow the width it was placed at; true when one changed.
     fn settle_paragraphs(&mut self) -> bool {
         if self.wrapped == 0 {
@@ -661,7 +681,6 @@ impl<const N: usize> Tree<N> {
     fn measure<M: fusuma_render::Measure>(&self, i: usize, renderer: &M, theme: &Theme) -> Size {
         let n = &self.nodes[i];
         let (pad_w, pad_h) = (n.style.pad_w(), n.style.pad_h());
-        let pad = pad_w;
         let content = match n.kind {
             Kind::Label { text, role } => {
                 renderer.measure_text(text.as_str(), &theme.text_style(role))
@@ -680,20 +699,12 @@ impl<const N: usize> Tree<N> {
             Kind::Paragraph { text, role, wrap_w } => {
                 // Wrapped to the width it was given, its own if that is fixed, else the last one it got, else the
                 // screen's.
-                let wrap = match n.style.width {
-                    Length::Fixed(w) => w.saturating_sub(pad),
-                    _ if wrap_w > 0 => wrap_w,
-                    _ => self.bounds.map_or(u32::MAX, |b| b.w).saturating_sub(pad),
-                };
+                let wrap = self.wrap_at(n, wrap_w);
                 Self::measure_paragraph(renderer, theme, text.as_str(), role, wrap)
             }
             Kind::Flow { wrap_w, cols, .. } => {
                 // Wrapped to its own width if that is fixed, else the one it was last placed at, else the screen's.
-                let avail = match n.style.width {
-                    Length::Fixed(w) => w.saturating_sub(pad),
-                    _ if wrap_w > 0 => wrap_w,
-                    _ => self.bounds.map_or(u32::MAX, |b| b.w).saturating_sub(pad),
-                };
+                let avail = self.wrap_at(n, wrap_w);
                 let _ = cols;
                 self.flow_size(i, avail, n.style.width == Length::Content && wrap_w == 0)
             }
@@ -1220,6 +1231,7 @@ impl<const N: usize> Tree<N> {
         let cell = area.saturating_sub(margins);
         let (sized, own) = match child.width {
             Length::Fixed(_) => (true, own),
+            _ if child.wrapping() != Intrinsic::Auto => (true, own),
             Length::Percent(p) => (true, ((u64::from(area) * u64::from(p) + 50) / 100) as u32),
             _ => (false, own),
         };
@@ -1586,8 +1598,10 @@ impl<const N: usize> Tree<N> {
             };
             // A label's text is drawn from its left edge, so stretching it across a column changes nothing that is
             // seen: it keeps its text width, which is also all that needs redrawing when the text changes.
-            let text_in_column =
-                axis == Axis::Column && matches!(self.nodes[ci].kind, Kind::Label { .. });
+            // (A child that is as wide as its text, by its own say, is not stretched either.)
+            let text_in_column = axis == Axis::Column
+                && (matches!(self.nodes[ci].kind, Kind::Label { .. })
+                    || child_style.wrapping() != Intrinsic::Auto);
             let cross_room = cross_total.saturating_sub(m2);
             // Along a row the width is the main side and the height follows it; along a column the other way round.
             let ratio = child_style.by_ratio(main_px, axis == Axis::Row);
@@ -1597,6 +1611,12 @@ impl<const N: usize> Tree<N> {
                 (Length::Content, _) if ratio.is_some() => ratio.unwrap_or(0).min(cross_room),
                 (Length::Content, CrossAlign::Stretch) if !text_in_column => cross_room,
                 (Length::Fixed(f), _) => f,
+                // Not wrapped at all (`max-content`), it overflows its container as CSS does, rather than being cut to it.
+                (Length::Content, _)
+                    if axis == Axis::Column && child_style.wrapping() == Intrinsic::MaxContent =>
+                {
+                    child_size.w
+                }
                 (Length::Content | Length::Percent(_), _) => {
                     cross_of(axis, child_size).min(cross_room)
                 }
@@ -2095,6 +2115,76 @@ mod tests {
             (128, 24),
             "and widens again"
         );
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_flow_is_as_narrow_as_it_can_be_as_wide_as_it_can_be_or_fits_its_limit() {
+        // Five boxes of 40 by 10 with a gap of 4, on a screen 130 wide: the room has three to a line.
+        let flow = |wrap: Style| {
+            let mut t = Tree::<16>::new();
+            let root = t.column(None, Style::new()).unwrap();
+            let f = t.flow(Some(root), wrap.gap(4)).unwrap();
+            for _ in 0..5 {
+                t.spacer(Some(f), fixed(40, 10)).unwrap();
+            }
+            t.update(&screen(), &THEME, Rect::new(0, 0, 130, 100));
+            (rect(&t, f).w, rect(&t, f).h)
+        };
+        assert_eq!(flow(Style::new()), (128, 24), "wrapped at the room");
+        assert_eq!(
+            flow(Style::new().wrap_to(Intrinsic::MaxContent)),
+            (216, 10),
+            "one line"
+        );
+        assert_eq!(
+            flow(Style::new().wrap_to(Intrinsic::MinContent)),
+            (40, 66),
+            "one in a line"
+        );
+        assert_eq!(
+            flow(Style::new().fit_content(100)),
+            (84, 38),
+            "wrapped at its limit, as wide as its widest line"
+        );
+        assert_eq!(
+            flow(Style::new().fit_content(500)),
+            (128, 24),
+            "a limit above the room is the room"
+        );
+        assert_eq!(
+            flow(Style::new().fit_content(10)),
+            (10, 66),
+            "a limit below the narrowest cuts the box to it, as a most width does (CSS would keep the narrowest)"
+        );
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_paragraph_is_its_longest_word_its_text_on_a_line_or_wrapped_at_its_limit() {
+        let para = |style: Style| {
+            let mut t = Tree::<16>::new();
+            let root = t
+                .column(None, Style::new().align(CrossAlign::Stretch))
+                .unwrap();
+            let p = t
+                .paragraph(Some(root), "alpha beta gamma delta", TextRole::Body)
+                .unwrap();
+            t.set_style(p, style);
+            t.update(&screen(), &THEME, Rect::new(0, 0, 100, 400));
+            (rect(&t, p).w, rect(&t, p).h)
+        };
+        let auto = para(Style::new());
+        let one_line = para(Style::new().wrap_to(Intrinsic::MaxContent));
+        let narrow = para(Style::new().wrap_to(Intrinsic::MinContent));
+        let fit = para(Style::new().fit_content(60));
+        assert_eq!(
+            auto.0, 100,
+            "a paragraph in a stretching column takes the width"
+        );
+        assert!(one_line.0 > narrow.0 && one_line.1 < narrow.1);
+        assert!(narrow.1 >= auto.1 && one_line.1 <= auto.1);
+        assert!(fit.0 <= 60 && fit.0 >= narrow.0, "{fit:?} {narrow:?}");
     }
 
     #[test]

@@ -777,3 +777,7 @@ or a most while the rest shrink) instead of skipping nothing and failing the wee
 Ten seeds of 200 000 cases on both oracles pass, the `ui` fuzz target ran 400 000 more inputs with the percent bounds, `min_content` and
 `safe` in it without a finding, and the first-from-scratch layout of 900 nodes is flat in a profile (the walk over the nodes, about
 70 ns each; `resolve_percent` is inlined for children without a percent).
+
+`min-content`, `max-content` and `fit-content()` for the width of a paragraph or flow: `Style::wrap_to(Intrinsic)` and `fit_content(limit)`
+(two bits in `Style.flags`, no node growth), `width_min_content()` / `width_max_content()` / `width_fit_content(px)` on containers. A max-content
+child is not wrapped and overflows its container as CSS does; a fit-content limit below the narrowest cuts it (CSS keeps the narrowest).

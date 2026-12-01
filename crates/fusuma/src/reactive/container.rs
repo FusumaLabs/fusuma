@@ -241,6 +241,31 @@ impl<C> Container<C> {
         self
     }
 
+    /// A paragraph or flow with no width of its own is as narrow as it can be (CSS `width: min-content`): a paragraph is as wide
+    /// as its longest word.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn width_min_content(mut self) -> Self {
+        self.style = self.style.wrap_to(fusuma_ui::Intrinsic::MinContent);
+        self
+    }
+
+    /// A paragraph or flow with no width of its own is as wide as it can be (CSS `width: max-content`): not wrapped.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn width_max_content(mut self) -> Self {
+        self.style = self.style.wrap_to(fusuma_ui::Intrinsic::MaxContent);
+        self
+    }
+
+    /// CSS `width: fit-content(limit)`: wrapped at `limit` pixels or the room it is given, whichever is less.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn width_fit_content(mut self, limit: u16) -> Self {
+        self.style = self.style.fit_content(limit);
+        self
+    }
+
     /// `Center` and `End` across the flow never go past the start edge when the children do not fit (CSS `safe center`).
     #[cfg(feature = "box-model")]
     #[must_use]

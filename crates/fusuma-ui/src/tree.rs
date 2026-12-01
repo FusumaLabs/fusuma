@@ -3,7 +3,7 @@
 use fusuma_anim::Fx;
 use fusuma_icons::Icon;
 #[cfg_attr(not(feature = "box-model"), allow(unused_imports))]
-pub use fusuma_layout::{Axis, CrossAlign, Justify, Length, Pin, SelfAlign, Track};
+pub use fusuma_layout::{Axis, CrossAlign, Intrinsic, Justify, Length, Pin, SelfAlign, Track};
 use fusuma_render::{Point, Rect, Size};
 
 use crate::elevation::Elevation;
@@ -263,6 +263,9 @@ impl Style {
     /// fit starts at the edge, as in CSS `safe center`. Set with [`safe`](Self::safe).
     #[cfg(feature = "box-model")]
     pub const SAFE: u8 = 2;
+    /// Two bits (4 and 8) hold how a wrapping child is as wide as its text: an [`Intrinsic`].
+    #[cfg(feature = "box-model")]
+    const INTRINSIC: u8 = 12;
 
     /// Content-sized, no padding, transparent.
     pub const DEFAULT: Self = Self {
@@ -418,6 +421,53 @@ impl Style {
             self.flags & !flag
         };
         Self { flags, ..self }
+    }
+
+    /// How a paragraph or flow with no width of its own is as wide as its text (CSS `min-content`, `max-content`; see
+    /// [`fit_content`](Self::fit_content) for `fit-content()`).
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn wrap_to(self, how: Intrinsic) -> Self {
+        let bits = match how {
+            Intrinsic::Auto => 0,
+            Intrinsic::MinContent => 4,
+            Intrinsic::MaxContent => 8,
+            Intrinsic::FitContent => 12,
+        };
+        Self {
+            flags: (self.flags & !Self::INTRINSIC) | bits,
+            ..self
+        }
+    }
+
+    /// CSS `fit-content(limit)` for the width: it wraps at `limit` pixels or at the room it is given, whichever is less, and is
+    /// as wide as its widest line (so it is also held to `limit` as its most width).
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn fit_content(self, limit: u16) -> Self {
+        let held = Self {
+            max: (px_bound(limit), self.max.1),
+            ..self
+        };
+        held.wrap_to(Intrinsic::FitContent)
+    }
+
+    /// How a paragraph or flow with no width of its own is as wide as its text ([`Intrinsic::Auto`] without the box model).
+    #[must_use]
+    pub const fn wrapping(&self) -> Intrinsic {
+        #[cfg(feature = "box-model")]
+        {
+            match self.flags & Self::INTRINSIC {
+                4 => Intrinsic::MinContent,
+                8 => Intrinsic::MaxContent,
+                12 => Intrinsic::FitContent,
+                _ => Intrinsic::Auto,
+            }
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            Intrinsic::Auto
+        }
     }
 
     /// Whether [`MIN_CONTENT`](Self::MIN_CONTENT) is set.

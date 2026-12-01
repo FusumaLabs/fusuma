@@ -3,7 +3,7 @@
 //! wrong parents, removing, changing text and style, disabling, pointer events in any order,
 //! layout in absurd bounds, animation and painting.
 
-use fusuma_ui::{BuildError, ButtonVariant, ChartStyle, CrossAlign, Justify, Key, Length, NodeId, Pin, Pointer, SelfAlign, Style, TextRole, Theme, Track, Tree};
+use fusuma_ui::{BuildError, ButtonVariant, ChartStyle, CrossAlign, Intrinsic, Justify, Key, Length, NodeId, Pin, Pointer, SelfAlign, Style, TextRole, Theme, Track, Tree};
 use fusuma_render::{Point, Rect, Renderer};
 use fusuma_render_integer::{Embedded, Frame};
 use libfuzzer_sys::fuzz_target;
@@ -30,7 +30,14 @@ fn place(a: u8) -> SelfAlign {
 /// The parts of a style that the box model adds: least and most size, margins (and auto ones), spreading, shrinking, a ratio, a
 /// basis, spans, a pin, tracks and where a child sits in its cell.
 fn boxed(s: Style, a: u8, b: u8) -> Style {
-    let s = match a % 7 {
+    let s = match a % 9 {
+        7 => s.wrap_to(match b % 4 {
+            0 => Intrinsic::MinContent,
+            1 => Intrinsic::MaxContent,
+            2 => Intrinsic::FitContent,
+            _ => Intrinsic::Auto,
+        }),
+        8 => s.fit_content(u16::from(b)),
         0 => s.min_size(u16::from(b), u16::from(a)).max_size(u16::from(a) << 2, u16::from(b) << 2),
         5 => s.min_percent(a % 101, b % 101).max_percent(b % 101, a % 101).min_content(b % 2 == 0).safe(a % 2 == 0),
         6 => s.min_size(u16::MAX, u16::from(a)).max_percent(a, b),

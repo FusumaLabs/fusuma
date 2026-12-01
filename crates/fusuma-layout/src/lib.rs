@@ -12,4 +12,4 @@ mod style;
 
 pub use flex::{Each, Item, Plan};
 pub use geometry::{Point, Rect, Size};
-pub use style::{Axis, CrossAlign, Justify, Length, Pin, SelfAlign, Track, TrackSize};
+pub use style::{Axis, CrossAlign, Intrinsic, Justify, Length, Pin, SelfAlign, Track, TrackSize};
