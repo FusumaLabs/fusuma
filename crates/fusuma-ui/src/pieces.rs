@@ -65,6 +65,17 @@ impl Pieces {
         Some(it.fold(first, |a, b| a.union(b)))
     }
 
+    /// Whether one piece holds all of `rect`: adding it would change nothing.
+    #[must_use]
+    pub fn covers(&self, rect: &Rect) -> bool {
+        self.as_slice().iter().any(|p| {
+            p.x <= rect.x
+                && p.y <= rect.y
+                && p.right() >= rect.right()
+                && p.bottom() >= rect.bottom()
+        })
+    }
+
     /// Adds `rect`. It joins any piece it overlaps, touches or sits so near that joining wastes at most a quarter of
     /// their area; when the storage is full the cheapest join is made.
     pub fn add(&mut self, rect: Rect) {
@@ -121,6 +132,25 @@ mod tests {
 
     fn r(x: i32, y: i32, w: u32, h: u32) -> Rect {
         Rect::new(x, y, w, h)
+    }
+
+    #[test]
+    fn a_rect_inside_one_piece_is_covered_and_adding_it_changes_nothing() {
+        let mut p = Pieces::new();
+        p.add(r(0, 0, 100, 100));
+        p.add(r(300, 0, 50, 50));
+        assert!(p.covers(&r(10, 10, 20, 20)));
+        assert!(!p.covers(&r(90, 90, 20, 20)), "sticks out of the piece");
+        assert!(!p.covers(&r(0, 0, 350, 50)), "spread over two pieces");
+        // The same pieces, in whatever order (a join takes a piece out and puts it back at the end).
+        let key = |p: &Pieces| {
+            let mut v: Vec<_> = p.as_slice().iter().map(|q| (q.x, q.y, q.w, q.h)).collect();
+            v.sort_unstable();
+            v
+        };
+        let before = key(&p);
+        p.add(r(10, 10, 20, 20));
+        assert_eq!(key(&p), before);
     }
 
     /// Whether every pixel of `inner` is in some piece.

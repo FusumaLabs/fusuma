@@ -854,3 +854,7 @@ so the card height is fixed in that side of the benchmark. Not compared: text an
 
 The tiling widget was rendered by the integer renderer into a picture and looked at (two cuts, one dragged: the dividers sit between the panes, the dragged one shows its
 highlighted grip, the labels are in the right panes). Still not seen in a real window, on the GPU, or with a touch.
+
+Performance pass on the from-scratch layout: damage that is already inside a piece (and inside the part that needs drawing) is not added again (`Pieces::covers`), and
+`clip_to_viewports` returns at once when the tree has no scroll container (a count kept like `wrapped`; it walked every ancestor of every moved node). From scratch on the cross-toolkit
+page 88 → 77 µs (iced 17), the Taffy page 67 → 63 µs, 600 wrapped 48 → 42 µs, 60 deep with a leaf change 17 → 9 µs (Taffy 138).

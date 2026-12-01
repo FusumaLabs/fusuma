@@ -1706,6 +1706,8 @@ pub struct Tree<const N: usize> {
     pub(crate) overlays: u16,
     /// How many paragraphs and flows are alive: their width settles after placing, so layout looks at them only when there are some.
     pub(crate) wrapped: u16,
+    /// How many scroll containers there are: with none, no rectangle is cut to a viewport.
+    pub(crate) scrolls: u16,
     /// The area that needs painting again: everything that changed, as one bounding rectangle.
     pub(crate) damage: Option<Rect>,
     /// The same damage as a few separate rectangles (see `pieces`), so a frame can skip what lies between them.
@@ -1826,6 +1828,7 @@ impl<const N: usize> Tree<N> {
             measure_all: false,
             overlays: 0,
             wrapped: 0,
+            scrolls: 0,
             damage: None,
             pieces: crate::pieces::Pieces::new(),
             drawn: crate::pieces::Pieces::new(),
@@ -1924,6 +1927,9 @@ impl<const N: usize> Tree<N> {
 
     /// `rect` cut to the viewports of the scroll containers above node `i`.
     pub(crate) fn clip_to_viewports(&self, i: usize, mut rect: Rect) -> Rect {
+        if self.scrolls == 0 {
+            return rect;
+        }
         let mut cur = self.nodes[i].parent.map(usize::from);
         while let Some(p) = cur {
             if matches!(self.nodes[p].kind, Kind::Scroll { .. }) {
@@ -1949,6 +1955,17 @@ impl<const N: usize> Tree<N> {
             });
         if hits && !self.shift_laid {
             self.cancel_shift();
+        }
+        // A layout that moves everything puts most rects inside what is already damaged (the pieces and the part that needs drawing),
+        // and then adding them changes nothing.
+        let in_rest = self.rest.is_some_and(|r| {
+            r.x <= rect.x
+                && r.y <= rect.y
+                && r.right() >= rect.right()
+                && r.bottom() >= rect.bottom()
+        });
+        if in_rest && self.pieces.covers(&rect) {
+            return;
         }
         self.damage = Some(self.damage.map_or(rect, |d| d.union(&rect)));
         self.pieces.add(rect);
@@ -1988,6 +2005,7 @@ impl<const N: usize> Tree<N> {
         let count = match kind {
             Kind::Dialog { .. } | Kind::Toast { .. } => &mut self.overlays,
             Kind::Paragraph { .. } | Kind::Flow { .. } => &mut self.wrapped,
+            Kind::Scroll { .. } => &mut self.scrolls,
             _ => return,
         };
         *count = if added {
