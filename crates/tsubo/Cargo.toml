@@ -1,6 +1,6 @@
 [package]
 name = "tsubo"
-description = "Integer, no_std, allocation-free box layout: geometry, lengths, alignment and justification, checked against Taffy's flexbox"
+description = "tsubo, the pot that holds your boxes: integer, no_std, allocation-free box layout: geometry, lengths, alignment and justification, checked against Taffy's flexbox"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -5,8 +5,11 @@ Integer, `no_std`, allocation-free box layout for user interfaces. It is the lay
 
 ## The name
 
-A *tsubo* is a traditional Japanese measure of floor area: two tatami mats, a fixed whole unit, never a fraction. The crate
-works the same way: every size, position and gap is a whole pixel (`u32` or `i32`), so no floating point is involved.
+*Tsubo* has two meanings in Japanese, and both fit:
+
+- **坪**, a traditional measure of floor area: two tatami mats, a whole unit, never a fraction. The crate works the same way:
+  every size, position and gap is a whole pixel, so no floating point is involved.
+- **壺**, a pot or vase: something that holds things. A layout holds the boxes of a user interface.
 
 ## Why integers
 
