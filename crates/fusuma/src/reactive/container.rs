@@ -216,6 +216,22 @@ impl<C> Container<C> {
         self
     }
 
+    /// This child does not shrink below what its content asks for along the flow of its container (CSS `min-width: auto`).
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn min_content(mut self) -> Self {
+        self.style = self.style.min_content(true);
+        self
+    }
+
+    /// `Center` and `End` across the flow never go past the start edge when the children do not fit (CSS `safe center`).
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn safe(mut self) -> Self {
+        self.style = self.style.safe(true);
+        self
+    }
+
     /// A first row of its own in a grid (a header): `Track::fixed(px)`. The rows after it follow `rows`.
     #[cfg(feature = "box-model")]
     #[must_use]

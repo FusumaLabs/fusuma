@@ -410,12 +410,7 @@ fn rows_and_columns_agree_with_taffys_flexbox() {
                 .map(|(k, r)| i64::from(if row { r.w } else { r.h }) + 2 * i64::from(k.margin))
                 .sum::<i64>();
         let inner = i64::from(if row { c.w } else { c.h }) - 2 * c.padding as i64;
-        // Known difference (about 1 in 20 000 random cases): when the children overflow, some shrink, and a fill has a least size, CSS
-        // freezes the fills at their least before it weighs what shrinks; ours counts them once.
-        let fill_min = c.kids.iter().any(|k| {
-            matches!(k.main, Length::Fill(_)) && (if row { k.min.0 } else { k.min.1 }) > 0
-        });
-        // Another: a fill with a basis and bounds that also shrinks. CSS weighs it by its basis but freezes it by its clamped size.
+        // A known difference (about 1 in 14 000 random cases): a fill with a basis and bounds that also shrinks. CSS weighs it by its basis but freezes it by its clamped size.
         let held_basis = c.kids.iter().any(|k| {
             matches!(k.main, Length::Fill(_))
                 && k.basis > 0
@@ -431,9 +426,6 @@ fn rows_and_columns_agree_with_taffys_flexbox() {
             && c.kids.iter().any(|k| matches!(k.main, Length::Percent(_)))
             && c.kids.iter().any(|k| k.shrink > 0)
         {
-            continue;
-        }
-        if used >= inner && fill_min && c.kids.iter().any(|k| k.shrink > 0) {
             continue;
         }
         if used >= inner && !matches!(c.justify, Justify::Start | Justify::SpaceBetween) {

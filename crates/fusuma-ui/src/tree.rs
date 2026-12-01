@@ -193,9 +193,21 @@ pub struct Style {
     #[cfg(feature = "box-model")]
     /// A first row of its own (a header): `Track::fixed(px)`, or `Track::EQUAL` (the default) for no special first row.
     pub first_row: Track,
+    #[cfg(feature = "box-model")]
+    /// Small switches: [`Style::MIN_CONTENT`] and [`Style::SAFE`].
+    pub flags: u8,
 }
 
 impl Style {
+    /// The least size of this child along the flow of its container is what its content asks for (CSS `min-width: auto`): it
+    /// gives way to its siblings only down to that, not to nothing. Set with [`min_content`](Self::min_content).
+    #[cfg(feature = "box-model")]
+    pub const MIN_CONTENT: u8 = 1;
+    /// The children of this container are never aligned (`Center`, `End`) past its start edge across the flow: what does not
+    /// fit starts at the edge, as in CSS `safe center`. Set with [`safe`](Self::safe).
+    #[cfg(feature = "box-model")]
+    pub const SAFE: u8 = 2;
+
     /// Content-sized, no padding, transparent.
     pub const DEFAULT: Self = Self {
         width: Length::Content,
@@ -244,6 +256,8 @@ impl Style {
         rows: Track::AUTO,
         #[cfg(feature = "box-model")]
         first_row: Track::EQUAL,
+        #[cfg(feature = "box-model")]
+        flags: 0,
     };
 
     /// The default style.
@@ -324,6 +338,56 @@ impl Style {
     #[must_use]
     pub const fn first_row(self, first_row: Track) -> Self {
         Self { first_row, ..self }
+    }
+
+    /// Sets or clears [`MIN_CONTENT`](Self::MIN_CONTENT): this child does not shrink below what its content asks for.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn min_content(self, on: bool) -> Self {
+        self.with_flag(Self::MIN_CONTENT, on)
+    }
+
+    /// Sets or clears [`SAFE`](Self::SAFE): `Center` and `End` across the flow never go past the start edge.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn safe(self, on: bool) -> Self {
+        self.with_flag(Self::SAFE, on)
+    }
+
+    #[cfg(feature = "box-model")]
+    const fn with_flag(self, flag: u8, on: bool) -> Self {
+        let flags = if on {
+            self.flags | flag
+        } else {
+            self.flags & !flag
+        };
+        Self { flags, ..self }
+    }
+
+    /// Whether [`MIN_CONTENT`](Self::MIN_CONTENT) is set.
+    #[must_use]
+    pub const fn floors_at_content(&self) -> bool {
+        #[cfg(feature = "box-model")]
+        {
+            self.flags & Self::MIN_CONTENT != 0
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            false
+        }
+    }
+
+    /// Whether [`SAFE`](Self::SAFE) is set.
+    #[must_use]
+    pub const fn is_safe(&self) -> bool {
+        #[cfg(feature = "box-model")]
+        {
+            self.flags & Self::SAFE != 0
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            false
+        }
     }
 
     /// With a gap between the lines of a wrap or the rows of a grid that differs from the one between the children in a line.

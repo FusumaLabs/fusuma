@@ -1614,8 +1614,14 @@ impl<const N: usize> Tree<N> {
                 (false, false) => 0,
             } + match align {
                 CrossAlign::Start | CrossAlign::Stretch | CrossAlign::Baseline => 0,
-                CrossAlign::Center => (i64::from(cross_total) - i64::from(cross_px + m2)) / 2,
-                CrossAlign::End => i64::from(cross_total) - i64::from(cross_px + m2),
+                CrossAlign::Center => {
+                    let free = i64::from(cross_total) - i64::from(cross_px + m2);
+                    (if st.is_safe() { free.max(0) } else { free }) / 2
+                }
+                CrossAlign::End => {
+                    let free = i64::from(cross_total) - i64::from(cross_px + m2);
+                    if st.is_safe() { free.max(0) } else { free }
+                }
             };
             slot += u32::from(auto_a);
             let before = justify.before(left, count, index) + auto_at(slot);
@@ -1691,6 +1697,13 @@ impl<const N: usize> Tree<N> {
     /// What the child `child` asks for along `axis`, for the solver in `fusuma-layout`.
     fn flex_item(axis: Axis, style: &Style, size: Size) -> Item {
         let (lo, hi) = style.bounds(axis);
+        // A child that asks to keep what its content needs holds that much, as the least (a fixed length is its own content).
+        let lo = if style.floors_at_content() && !matches!(main_len(axis, style), Length::Fixed(_))
+        {
+            lo.max(main_of(axis, size).min(hi))
+        } else {
+            lo
+        };
         Item {
             fill: match main_len(axis, style) {
                 Length::Fill(w) => Some(weight(w)),
@@ -2180,6 +2193,81 @@ mod tests {
         t.update(&screen(), &THEME, Rect::new(0, 0, 200, 40));
         // 200 less the 40 basis leaves 160 to share, 80 each: 120 and 80.
         assert_eq!((rect(&t, a).w, rect(&t, b).w), (120, 80));
+    }
+
+    /// A row of 120 holding two fills, the first a column with a box of 100 in it.
+    #[cfg(feature = "box-model")]
+    fn two_fills_one_with_content(
+        first: Style,
+    ) -> (Tree<8>, crate::tree::NodeId, crate::tree::NodeId) {
+        let mut t = Tree::<8>::new();
+        let root = t.row(None, Style::new().width(Length::Fixed(120))).unwrap();
+        let a = t
+            .column(Some(root), first.width(Length::Fill(1)).shrink(1))
+            .unwrap();
+        t.spacer(Some(a), fixed(100, 10)).unwrap();
+        let b = t
+            .spacer(Some(root), Style::new().width(Length::Fill(1)))
+            .unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 120, 40));
+        (t, a, b)
+    }
+
+    #[test]
+    #[cfg(feature = "box-model")]
+    fn a_fill_that_keeps_its_content_does_not_give_way_below_it() {
+        // Alone, the fills share 120 equally and a column of 100 is held to 60 by nothing (it is a fill).
+        let (t, a, b) = two_fills_one_with_content(Style::new());
+        assert_eq!((rect(&t, a).w, rect(&t, b).w), (60, 60));
+        // Keeping its content it takes 100 and the other gets what is left.
+        let (t, a, b) = two_fills_one_with_content(Style::new().min_content(true));
+        assert_eq!((rect(&t, a).w, rect(&t, b).w), (100, 20));
+        assert_eq!(rect(&t, b).x, 100);
+    }
+
+    #[test]
+    #[cfg(feature = "box-model")]
+    fn a_child_that_keeps_its_content_stays_that_size_when_the_row_is_too_small() {
+        let mut t = Tree::<8>::new();
+        let root = t.row(None, Style::new().width(Length::Fixed(100))).unwrap();
+        let wide = |keep| {
+            Style::new()
+                .width(Length::Content)
+                .shrink(1)
+                .min_content(keep)
+        };
+        let a = t.column(Some(root), wide(true)).unwrap();
+        t.spacer(Some(a), fixed(80, 10)).unwrap();
+        let b = t.column(Some(root), wide(false)).unwrap();
+        t.spacer(Some(b), fixed(80, 10)).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 40));
+        // 160 asked, 100 there: the one that keeps its content stays at 80, the other gives up all it can.
+        assert_eq!((rect(&t, a).w, rect(&t, b).w), (80, 20));
+    }
+
+    #[test]
+    #[cfg(feature = "box-model")]
+    fn centered_across_a_row_a_child_too_tall_starts_at_the_edge_when_safe() {
+        let build = |safe| {
+            let mut t = Tree::<8>::new();
+            let root = t
+                .row(
+                    None,
+                    Style::new()
+                        .width(Length::Fixed(100))
+                        .height(Length::Fixed(20))
+                        .align(CrossAlign::Center)
+                        .safe(safe),
+                )
+                .unwrap();
+            let a = t.spacer(Some(root), fixed(10, 50)).unwrap();
+            let b = t.spacer(Some(root), fixed(10, 10)).unwrap();
+            t.update(&screen(), &THEME, Rect::new(0, 0, 100, 20));
+            (rect(&t, a).y, rect(&t, b).y)
+        };
+        // As in CSS the tall child spills out above and below, and a safe one starts at the top. What fits is centered either way.
+        assert_eq!(build(false), (-15, 5));
+        assert_eq!(build(true), (0, 5));
     }
 
     #[test]
