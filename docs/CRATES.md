@@ -22,7 +22,7 @@ talk through `Bus` (command, data, reset, busy, delay). A chip family adds a **r
 it, named after the vendor and HAL, not the CPU architecture (`fusuma-platform-esp` covers the RISC-V C6 and the Xtensa S3 alike; an
 RP2040 or STM32 would be its own crate). A Linux computer with an e-paper HAT is a host crate that implements `Bus` over SPI and GPIO.
 
-`fusuma-layout` is the integer layout vocabulary and flex solver, `no_std` and without a tree: the walk stays in `fusuma-ui`, which owns the tree.
+`tsubo` (a Japanese floor measure of two tatami mats: a whole unit, never a fraction) is the integer layout vocabulary and flex solver, `no_std` and without a tree: the walk stays in `fusuma-ui`, which owns the tree. It is published on its own, like Taffy.
 
 ## Rules
 

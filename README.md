@@ -62,7 +62,7 @@ just showcase-esp-restore      # boot the board's factory app again
 |---|---|---|
 | [`fusuma`](crates/fusuma) | **the crate to add**: the toolkit, the renderer choice and the backends behind features (`renderer-*`, `fonts-*`, `icons`, `toml`) | with `default-features = false` |
 | [`fusuma-ui`](crates/fusuma-ui) | the toolkit: widget tree, layout, theme and palettes, events, focus, scrolling, dialogs, text input, paint | yes, no allocator |
-| [`fusuma-layout`](crates/fusuma-layout) | the integer layout vocabulary and flex solver; checked against Taffy | yes, no allocator |
+| [`tsubo`](crates/tsubo) | the integer layout vocabulary and flex solver; checked against Taffy | yes, no allocator |
 | [`fusuma-anim`](crates/fusuma-anim) | easing, tweens, keyframes, springs, fling decay, clips, in fixed point | yes |
 | [`fusuma-render`](crates/fusuma-render) | the `Renderer` trait, geometry, colours, paths, the conformance suite every backend passes | yes |
 | [`fusuma-render-integer`](crates/fusuma-render-integer) | the integer renderer for microcontrollers: RGB565, smooth text from glyph atlases, smooth shapes, Lucide icons from their shapes | yes |

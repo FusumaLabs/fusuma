@@ -18,7 +18,7 @@ export def steps [] {
         { name: "clippy ui box-model,alloc", args: [clippy --release ...$ui --features "box-model,alloc"] }
         { name: "build no features", args: [build -p fusuma --no-default-features] }
         { name: "build alloc", args: [build -p fusuma --no-default-features --features alloc] }
-        { name: "build layout", args: [build -p fusuma-layout] }
+        { name: "build layout", args: [build -p tsubo] }
         { name: "build web", args: [check -p fusuma-showcase-web --target wasm32-unknown-unknown] }
         { name: "test release workspace", args: [test --release --workspace --no-fail-fast] }
         { name: "test release ui-data", args: [test --release -p fusuma --features ui-data --no-fail-fast] }

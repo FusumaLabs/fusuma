@@ -4,8 +4,8 @@ use fusuma_render::{Rect, Size};
 
 use crate::theme::Theme;
 use crate::tree::{Axis, CrossAlign, Flags, Justify, Kind, Length, Node, Style, Tree};
-use fusuma_layout::{Intrinsic, SelfAlign};
-use fusuma_layout::{Item, Plan, Track, TrackSize};
+use tsubo::{Intrinsic, SelfAlign};
+use tsubo::{Item, Plan, Track, TrackSize};
 
 fn main_of(axis: Axis, s: Size) -> u32 {
     match axis {
@@ -1858,7 +1858,7 @@ impl<const N: usize> Tree<N> {
         (st, size)
     }
 
-    /// What the child `child` asks for along `axis`, for the solver in `fusuma-layout`.
+    /// What the child `child` asks for along `axis`, for the solver in `tsubo`.
     fn flex_item(axis: Axis, style: &Style, size: Size) -> Item {
         let (lo, hi) = style.bounds(axis);
         // A child that asks to keep what its content needs holds that much, as the least (a fixed length is its own content).
@@ -1912,10 +1912,10 @@ impl<const N: usize> Tree<N> {
 mod tests {
     use super::*;
     use crate::theme::{ButtonVariant, Surface, TextRole};
-    #[cfg(feature = "box-model")]
-    use fusuma_layout::Track;
     use fusuma_render::Renderer;
     use fusuma_render_vello_cpu::VelloCpu;
+    #[cfg(feature = "box-model")]
+    use tsubo::Track;
 
     type Screen = VelloCpu;
 

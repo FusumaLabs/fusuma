@@ -25,7 +25,7 @@ alloc = []
 check-layout = []
 
 [dependencies]
-fusuma-layout.workspace = true
+tsubo.workspace = true
 fusuma-anim.workspace = true
 fusuma-render.workspace = true
 fusuma-cells.workspace = true

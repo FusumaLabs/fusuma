@@ -1,5 +1,5 @@
 [package]
-name = "fusuma-layout"
+name = "tsubo"
 description = "Integer, no_std, allocation-free box layout: geometry, lengths, alignment and justification, checked against Taffy's flexbox"
 version.workspace = true
 edition.workspace = true

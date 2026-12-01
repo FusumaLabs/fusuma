@@ -68,9 +68,6 @@ pub use decor::Decor;
 pub use elevation::{Elevation, ElevationStyle, paint_elevation};
 pub use event::Pointer;
 pub use focus::Key;
-pub use fusuma_layout::{
-    Axis, CrossAlign, Intrinsic, Justify, Length, Pin, SelfAlign, Track, TrackSize,
-};
 pub use gesture::{LONG_PRESS_MS, SWIPE_PX, Swipe, SwipeDir};
 pub use ids::{Id, MAX_IDS};
 pub use layers::{Layer, LayerKind, LayerPlan, MAX_SURFACES};
@@ -94,5 +91,6 @@ pub use transition::Edge;
 pub use tree::{
     Action, ActionKind, BuildError, CHART_MAX, ChartStyle, NodeId, SmallText, Style, TEXT_CAP, Tree,
 };
+pub use tsubo::{Axis, CrossAlign, Intrinsic, Justify, Length, Pin, SelfAlign, Track, TrackSize};
 pub use virtual_list::Window;
 pub use wake::Wake;

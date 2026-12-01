@@ -22,7 +22,7 @@ bitmap-extended = ["bitmap"]
 conformance = []
 
 [dependencies]
-fusuma-layout.workspace = true
+tsubo.workspace = true
 embedded-graphics = { workspace = true, optional = true }
 
 [lints]

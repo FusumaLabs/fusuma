@@ -2,9 +2,9 @@
 
 use fusuma_anim::Fx;
 use fusuma_icons::Icon;
-#[cfg_attr(not(feature = "box-model"), allow(unused_imports))]
-pub use fusuma_layout::{Axis, CrossAlign, Intrinsic, Justify, Length, Pin, SelfAlign, Track};
 use fusuma_render::{Point, Rect, Size};
+#[cfg_attr(not(feature = "box-model"), allow(unused_imports))]
+pub use tsubo::{Axis, CrossAlign, Intrinsic, Justify, Length, Pin, SelfAlign, Track};
 
 use crate::elevation::Elevation;
 use crate::theme::{ButtonVariant, Round, Surface, TextRole};

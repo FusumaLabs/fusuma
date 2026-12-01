@@ -564,7 +564,7 @@ name = "fusuma-icons"
 version = "0.2.0"
 
 [[package]]
-name = "fusuma-layout"
+name = "tsubo"
 version = "0.2.0"
 
 [[package]]
@@ -583,7 +583,7 @@ name = "fusuma-render"
 version = "0.2.0"
 dependencies = [
  "embedded-graphics",
- "fusuma-layout",
+ "tsubo",
 ]
 
 [[package]]
@@ -643,7 +643,7 @@ dependencies = [
  "fusuma-anim",
  "fusuma-cells",
  "fusuma-icons",
- "fusuma-layout",
+ "tsubo",
  "fusuma-render",
 ]
 
