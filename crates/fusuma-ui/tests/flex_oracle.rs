@@ -64,6 +64,7 @@ struct Case {
     padding: u32,
     align: CrossAlign,
     justify: Justify,
+    reverse: bool,
     kids: Vec<Child>,
 }
 
@@ -206,6 +207,7 @@ fn case(r: &mut Rng) -> Case {
             Justify::SpaceEvenly,
         ][r.next(6) as usize],
         kids,
+        reverse: r.next(4) == 0,
     };
     // A baseline and an auto margin across the flow do not mix in CSS; keep the cases the two sides define the same.
     for k in &mut c.kids {
@@ -227,7 +229,8 @@ fn ours(c: &Case) -> Vec<Rect> {
         .padding(c.padding)
         .gap(c.gap)
         .align(c.align)
-        .justify(c.justify);
+        .justify(c.justify)
+        .reverse(c.reverse);
     let root = match c.axis {
         Axis::Row => tree.row(None, size),
         Axis::Column => tree.column(None, size),
@@ -386,10 +389,11 @@ fn theirs(c: &Case) -> Vec<Rect> {
         .new_with_children(
             t::Style {
                 display: t::Display::Flex,
-                flex_direction: if row {
-                    t::FlexDirection::Row
-                } else {
-                    t::FlexDirection::Column
+                flex_direction: match (row, c.reverse) {
+                    (true, false) => t::FlexDirection::Row,
+                    (true, true) => t::FlexDirection::RowReverse,
+                    (false, false) => t::FlexDirection::Column,
+                    (false, true) => t::FlexDirection::ColumnReverse,
                 },
                 size: t::Size {
                     width: t::Dimension::from_length(c.w as f32),
@@ -473,6 +477,11 @@ fn rows_and_columns_agree_with_taffys_flexbox() {
             && c.kids.iter().any(|k| matches!(k.main, Length::Percent(_)))
             && c.kids.iter().any(|k| k.shrink > 0)
         {
+            continue;
+        }
+        // Reversed and overflowing: browsers keep the first child at the start edge and let the rest spill the other way (we do);
+        // Taffy mirrors the places about the whole content, so the first sits past the far edge.
+        if c.reverse && used > inner {
             continue;
         }
         if used >= inner && !matches!(c.justify, Justify::Start | Justify::SpaceBetween) {

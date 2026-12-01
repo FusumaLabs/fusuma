@@ -792,3 +792,9 @@ Named grid areas (`Areas`, `crates/fusuma-ui/src/areas.rs`, box-model, no alloca
 so the grid's own auto-placement lands every area where the template says (areas are placed in reading order of their first cell; anything else is
 an `AreaError`). A random-template test checks 500 layouts; mutation-checked. Built on the engine as it is, so `align`/`justify_items` and the
 per-cell rules apply unchanged. Not done: a reactive container form (the typed tuple views fix the order of children, so it needs a keyed form).
+
+`Style::reverse` / `.reverse()` on a container: `row-reverse` and `column-reverse` (one flag bit; positions are mirrored about the inner box, `Start` packs at
+the far end, auto margins follow, and combined with right-to-left it is the usual way again). In the flex oracle (a quarter of the cases are reversed);
+reversed content that overflows is skipped there, because Taffy mirrors it about all the content and browsers (and we) keep the first child at the start edge.
+The fuzz run found an overflow older than the feature (`cross_px + margins` of a child as wide as a `u32`); it is fixed, tested (in a debug build, where
+overflow is checked) and 590 000 more inputs found nothing.

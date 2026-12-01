@@ -263,6 +263,9 @@ impl Style {
     /// fit starts at the edge, as in CSS `safe center`. Set with [`safe`](Self::safe).
     #[cfg(feature = "box-model")]
     pub const SAFE: u8 = 2;
+    /// The children run from the end (CSS `flex-direction: row-reverse` / `column-reverse`).
+    #[cfg(feature = "box-model")]
+    const REVERSE: u8 = 128;
     /// Three bits (16, 32 and 64) hold where the lines of a wrapping flow sit when the flow is taller than they are: a [`Justify`].
     #[cfg(feature = "box-model")]
     const CONTENT_ALIGN: u8 = 0x70;
@@ -367,23 +370,25 @@ impl Style {
         Self { auto, ..self }
     }
 
-    /// Which margins are `auto` along the flow of `axis` (start, end) and across it (start, end), left to right in a row.
+    /// Which margins are `auto` along the flow of `axis` (start, end) and across it (start, end), left to right in a row; `flipped` when
+    /// the flow runs from the right (a row, right to left) or from the bottom (a column, reversed).
     #[must_use]
-    pub const fn autos(&self, row: bool, rtl: bool) -> ((bool, bool), (bool, bool)) {
+    pub const fn autos(&self, row: bool, flipped: bool) -> ((bool, bool), (bool, bool)) {
         #[cfg(feature = "box-model")]
         {
             let a = self.auto;
             let (l, t, r, b) = (a & 1 == 1, a & 2 == 2, a & 4 == 4, a & 8 == 8);
             if row {
-                let main = if rtl { (r, l) } else { (l, r) };
+                let main = if flipped { (r, l) } else { (l, r) };
                 (main, (t, b))
             } else {
-                ((t, b), (l, r))
+                let main = if flipped { (b, t) } else { (t, b) };
+                (main, (l, r))
             }
         }
         #[cfg(not(feature = "box-model"))]
         {
-            let _ = (row, rtl);
+            let _ = (row, flipped);
             ((false, false), (false, false))
         }
     }
@@ -502,6 +507,27 @@ impl Style {
         #[cfg(not(feature = "box-model"))]
         {
             Justify::Start
+        }
+    }
+
+    /// The children of this row or column run from the end (CSS `row-reverse`, `column-reverse`): the first is last along the
+    /// flow, `Start` packs at the far end, and the shares and auto margins follow. Not in a scroll container.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn reverse(self, on: bool) -> Self {
+        self.with_flag(Self::REVERSE, on)
+    }
+
+    /// Whether the children run from the end (false without the box model).
+    #[must_use]
+    pub const fn is_reverse(&self) -> bool {
+        #[cfg(feature = "box-model")]
+        {
+            self.flags & Self::REVERSE != 0
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            false
         }
     }
 

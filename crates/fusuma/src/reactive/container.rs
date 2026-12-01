@@ -249,6 +249,14 @@ impl<C> Container<C> {
         self
     }
 
+    /// The children run from the end (CSS `row-reverse` / `column-reverse`).
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn reverse(mut self) -> Self {
+        self.style = self.style.reverse(true);
+        self
+    }
+
     /// A paragraph or flow with no width of its own is as narrow as it can be (CSS `width: min-content`): a paragraph is as wide
     /// as its longest word.
     #[cfg(feature = "box-model")]

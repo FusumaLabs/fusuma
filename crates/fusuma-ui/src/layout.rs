@@ -1533,6 +1533,10 @@ impl<const N: usize> Tree<N> {
         // margins along the flow will take what `justify` would have spread, and, along a row, where the lowest first line of text
         // is among the children that are aligned by their baseline (they hang from it).
         let row = axis == Axis::Row;
+        // The flow runs from the right (a row, right to left) or from the bottom (a column, reversed): its positions are mirrored.
+        // Reversed and right to left together are the usual way again.
+        let reversed = st.is_reverse() && !scrolls;
+        let flip = if row { self.rtl != reversed } else { reversed };
         let (mut count, mut taken, mut weights) = (0u32, 0u32, 0u32);
         let (mut slots, mut line_base) = (0u32, 0i64);
         let mut c = self.nodes[i].first;
@@ -1545,7 +1549,7 @@ impl<const N: usize> Tree<N> {
             count += 1;
             let m = child.style.margin_px().saturating_mul(2);
             let (rstyle, rsize) = Self::resolve_percent(child, axis, room_main, cross_total);
-            let ((a, b), _) = child.style.autos(row, self.rtl);
+            let ((a, b), _) = child.style.autos(row, flip);
             slots += u32::from(a) + u32::from(b);
             if row && child.style.align_in(st.align) == CrossAlign::Baseline {
                 let size = rstyle.clamp(rsize);
@@ -1669,7 +1673,7 @@ impl<const N: usize> Tree<N> {
                 base
             };
             let main_px = inner_main;
-            let ((auto_a, auto_b), (cross_a, cross_b)) = child_style.autos(row, self.rtl);
+            let ((auto_a, auto_b), (cross_a, cross_b)) = child_style.autos(row, flip);
             let align = match child_style.align_in(st.align) {
                 // A column has no baseline to line up on.
                 CrossAlign::Baseline if axis == Axis::Column => CrossAlign::Start,
@@ -1706,7 +1710,8 @@ impl<const N: usize> Tree<N> {
             let held = child_style.clamp(size_of(axis, main_px, cross_px));
             let (main_px, cross_px) = (main_of(axis, held), cross_of(axis, held));
             let outer_main = main_px.saturating_add(m2);
-            let cross_free = (i64::from(cross_total) - i64::from(cross_px + m2)).max(0);
+            let cross_free =
+                (i64::from(cross_total) - i64::from(cross_px.saturating_add(m2))).max(0);
             let cross_off = match align {
                 CrossAlign::Baseline => line_base - i64::from(Self::base_in(&self.nodes[ci], held)),
                 _ => i64::from(m),
@@ -1718,11 +1723,11 @@ impl<const N: usize> Tree<N> {
             } + match align {
                 CrossAlign::Start | CrossAlign::Stretch | CrossAlign::Baseline => 0,
                 CrossAlign::Center => {
-                    let free = i64::from(cross_total) - i64::from(cross_px + m2);
+                    let free = i64::from(cross_total) - i64::from(cross_px.saturating_add(m2));
                     (if st.is_safe() { free.max(0) } else { free }) / 2
                 }
                 CrossAlign::End => {
-                    let free = i64::from(cross_total) - i64::from(cross_px + m2);
+                    let free = i64::from(cross_total) - i64::from(cross_px.saturating_add(m2));
                     if st.is_safe() { free.max(0) } else { free }
                 }
             };
@@ -1732,14 +1737,20 @@ impl<const N: usize> Tree<N> {
             index += 1;
             let at = pos + before + i64::from(m);
             let rect = match axis {
+                Axis::Column if flip => Rect::new(
+                    offset(inner.x, cross_off),
+                    offset(inner.bottom(), -(at + i64::from(main_px))),
+                    cross_px,
+                    main_px,
+                ),
                 Axis::Column => Rect::new(
                     offset(inner.x, cross_off),
                     offset(inner.y, at),
                     cross_px,
                     main_px,
                 ),
-                // Right to left: the row starts at its right edge, so a position along it is measured from there.
-                Axis::Row if self.rtl => Rect::new(
+                // Right to left or reversed: the row starts at its right edge, so a position along it is measured from there.
+                Axis::Row if flip => Rect::new(
                     offset(inner.right(), -(at + i64::from(main_px))),
                     offset(inner.y, cross_off),
                     main_px,
@@ -2268,6 +2279,73 @@ mod tests {
         assert_eq!(ys(Justify::SpaceBetween), (0, 90));
         assert_eq!(ys(Justify::SpaceAround), (19, 71));
         assert_eq!(ys(Justify::SpaceEvenly), (25, 64));
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_reversed_row_and_column_run_from_the_end() {
+        let places = |axis: Axis, reverse: bool, justify: Justify| {
+            let mut t = Tree::<16>::new();
+            let st = Style::new()
+                .gap(5)
+                .padding(3)
+                .justify(justify)
+                .reverse(reverse)
+                .width(Length::Fixed(200))
+                .height(Length::Fixed(200));
+            let root = match axis {
+                Axis::Row => t.row(None, st),
+                Axis::Column => t.column(None, st),
+            }
+            .unwrap();
+            let kids: Vec<_> = [20, 30, 40]
+                .iter()
+                .map(|&n| t.spacer(Some(root), fixed(n, n)).unwrap())
+                .collect();
+            t.update(&screen(), &THEME, Rect::new(0, 0, 200, 200));
+            let o = rect(&t, root);
+            kids.iter()
+                .map(|&k| {
+                    let r = rect(&t, k);
+                    if axis == Axis::Row {
+                        (r.x - o.x, r.w)
+                    } else {
+                        (r.y - o.y, r.h)
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        for axis in [Axis::Row, Axis::Column] {
+            assert_eq!(
+                places(axis, false, Justify::Start),
+                [(3, 20), (28, 30), (63, 40)]
+            );
+            // The first child is at the far end, and `Start` packs there.
+            assert_eq!(
+                places(axis, true, Justify::Start),
+                [(177, 20), (142, 30), (97, 40)]
+            );
+            assert_eq!(
+                places(axis, true, Justify::End),
+                [(83, 20), (48, 30), (3, 40)]
+            );
+        }
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_child_as_wide_as_a_u32_with_a_margin_does_not_overflow_the_cross_size() {
+        let mut t = Tree::<16>::new();
+        let root = t
+            .column(None, Style::new().align(CrossAlign::Center))
+            .unwrap();
+        let st = Style::new()
+            .width(Length::Fixed(u32::MAX - 3))
+            .height(Length::Fixed(10))
+            .margin(7);
+        let b = t.spacer(Some(root), st).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 100));
+        assert!(rect(&t, b).w > 0);
     }
 
     #[cfg(feature = "box-model")]
