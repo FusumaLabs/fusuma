@@ -660,6 +660,12 @@ the same pixels as the hand-built page, a message log that replays to the same s
   can be looked at in a browser. Measured in Chrome on an M-series laptop, 3456 x 1826, the whole page drawn again 40 times
   (`?stats` keeps the count and the time on the canvas): Vello on the CPU 6.0 ms without SIMD and 4.5 with, the integer
   renderer 5.1 and 3.5 (per frame, half of them empty: read the ratios). The `.wasm` is 2 % smaller with it.
+  The integer renderer draws text from glyph atlases made at fixed sizes, the nearest not above the one asked: with the
+  three default sizes (10, 15, 20) a title was drawn at 20 for 30 and, on a screen with two device pixels to a CSS pixel,
+  all text at half its size. The web build now makes the atlases the page needs (`[fonts] sizes` in its `fusuma.toml`, the
+  theme's sizes at one and at two device pixels), which adds 1.3 MB to the `.wasm` (7.2 MB). Not done: text at any other
+  zoom (125 %, 150 %, 3x) is still the next size down; the answer is glyphs scaled down from a larger atlas or drawn from the
+  outlines by the path filler, not more atlases.
 - [ ] An `HtmlView` widget, optional and `std` only (desktop, phone, web): HTML or markdown content (help pages,
   documents, rich text) rendered by Blitz into a texture that Fusuma draws. Not the way to build Fusuma's own UI, and
   never on a chip (Stylo is large)

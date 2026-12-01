@@ -64,7 +64,11 @@ def "main build" [--debug, --no-simd] {
     let installed = rustup target list --installed | lines | str trim
     let problem = missing $installed (which wasm-bindgen | is-not-empty)
     if $problem != "" { error make { msg: $problem } }
-    with-env { CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS: (rustflags (not $no_simd)) } {
+    # The page's settings are read when the fonts are built: the sizes of the integer renderer's glyph atlases.
+    with-env {
+        CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS: (rustflags (not $no_simd))
+        FUSUMA_SETTINGS: ($ROOT | path join $DIR fusuma.toml)
+    } {
         ^cargo ...(cargo_args $debug)
     }
     ^wasm-bindgen ...(bindgen_args (wasm_path $debug))
