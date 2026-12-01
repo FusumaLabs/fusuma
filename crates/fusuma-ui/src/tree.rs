@@ -868,26 +868,23 @@ impl Style {
         }
     }
 
-    /// The other side by the ratio, if there is one: `from_width` says which side is `known`.
+    /// Width over height times 1024 (0: none, and without `box-model`).
     #[must_use]
-    pub const fn by_ratio(&self, known: u32, from_width: bool) -> Option<u32> {
+    pub const fn ratio_of(&self) -> u16 {
         #[cfg(feature = "box-model")]
         {
-            if self.ratio == 0 {
-                return None;
-            }
-            let r = self.ratio as u64;
-            Some(if from_width {
-                ((known as u64 * 1024 + r / 2) / r) as u32
-            } else {
-                ((known as u64 * r + 512) / 1024) as u32
-            })
+            self.ratio
         }
         #[cfg(not(feature = "box-model"))]
         {
-            let _ = (known, from_width);
-            None
+            0
         }
+    }
+
+    /// The other side by the ratio, if there is one: `from_width` says which side is `known`.
+    #[must_use]
+    pub const fn by_ratio(&self, known: u32, from_width: bool) -> Option<u32> {
+        tsubo::flex::by_ratio(self.ratio_of(), known, from_width)
     }
 
     /// Padding on each side instead of the same on all: left, top, right and bottom, up to 255 each (a [`padding`](Self::padding) set

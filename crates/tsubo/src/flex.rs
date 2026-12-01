@@ -3,6 +3,8 @@
 //! The container hands over its children as [`Item`]s (what each one asks for along the axis) and gets a [`Plan`] back, which
 //! says what each child takes. Nothing here knows what a child is, so the same solver serves any tree.
 
+use crate::{Axis, CrossAlign, Justify, Rect};
+
 /// Calls its argument once for every child of the container.
 pub type Each<'a> = dyn Fn(&mut dyn FnMut(&Item)) + 'a;
 
@@ -209,5 +211,575 @@ impl Plan {
         plan.room = 0;
         plan.left = 0;
         plan
+    }
+}
+
+/// How a child is sized across the line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cross {
+    /// All the room across the line.
+    Fill,
+    /// This many pixels.
+    Fixed(u32),
+    /// What its content asks for ([`Child::cross_natural`]), cut to the room across the line.
+    #[default]
+    Natural,
+    /// What its content asks for, or the other side by its ratio, or all the room when it is stretched.
+    Content {
+        /// Whether `Stretch` makes it as big as the line (a label in a column keeps its text width).
+        stretches: bool,
+        /// Whether it keeps its natural size where that is more than the room (`max-content`).
+        uncut: bool,
+    },
+}
+
+/// Whether a child of a scrolling line holds at an edge of the window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Stick {
+    /// It scrolls with the rest.
+    #[default]
+    No,
+    /// Held at the start of the window until the end of the content pushes it out.
+    Start,
+    /// Held at the end of the window until the start of the content pulls it away.
+    End,
+}
+
+/// One child of a [`Line`]: all the line needs to know to give it a place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Child {
+    /// What it asks for along the line.
+    pub item: Item,
+    /// Room around it, on all sides.
+    pub margin: u32,
+    /// Which of its margins along the line are `auto` (start, end).
+    pub auto_main: (bool, bool),
+    /// Which of its margins across the line are `auto` (start, end).
+    pub auto_cross: (bool, bool),
+    /// Where it sits across the line.
+    pub align: CrossAlign,
+    /// How it is sized across the line.
+    pub cross: Cross,
+    /// What its content asks for across the line.
+    pub cross_natural: u32,
+    /// Width over height times 1024 (0: none).
+    pub ratio: u16,
+    /// The least and the most along the line that the final size is held to.
+    pub main_bounds: (u32, u32),
+    /// The least and the most across the line.
+    pub cross_bounds: (u32, u32),
+    /// How far under its top its first line of text stands, if it has text (else its bottom edge is its baseline).
+    pub baseline: Option<u32>,
+    /// Whether it holds at an edge of a scrolling line.
+    pub stick: Stick,
+}
+
+impl Default for Child {
+    fn default() -> Self {
+        Self {
+            item: Item {
+                hi: u32::MAX,
+                ..Item::default()
+            },
+            margin: 0,
+            auto_main: (false, false),
+            auto_cross: (false, false),
+            align: CrossAlign::Start,
+            cross: Cross::Natural,
+            cross_natural: 0,
+            ratio: 0,
+            main_bounds: (0, u32::MAX),
+            cross_bounds: (0, u32::MAX),
+            baseline: None,
+            stick: Stick::No,
+        }
+    }
+}
+
+/// `v` held between `lo` and `hi`; the least wins over the most, as in CSS.
+const fn hold(v: u32, (lo, hi): (u32, u32)) -> u32 {
+    let v = if v > hi { hi } else { v };
+    if v < lo { lo } else { v }
+}
+
+/// The other side of a box by its ratio (width over height times 1024): `from_width` says which side is `known`.
+#[must_use]
+pub const fn by_ratio(ratio: u16, known: u32, from_width: bool) -> Option<u32> {
+    if ratio == 0 {
+        return None;
+    }
+    let r = ratio as u64;
+    Some(if from_width {
+        ((known as u64 * 1024 + r / 2) / r) as u32
+    } else {
+        ((known as u64 * r + 512) / 1024) as u32
+    })
+}
+
+/// The inside of a flex container, along which its children are put one after the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Line {
+    /// The direction the children follow.
+    pub axis: Axis,
+    /// The room along the direction.
+    pub main: u32,
+    /// The room across it.
+    pub cross: u32,
+    /// The room between two children.
+    pub gap: u32,
+    /// How the children spread along the direction when room is left over.
+    pub justify: Justify,
+    /// Whether `Center` and `End` across the line start at the edge when a child does not fit (CSS `safe`).
+    pub safe: bool,
+    /// Whether the line scrolls: the children keep their natural size and there is no room to share.
+    pub scrolls: bool,
+}
+
+/// What a first look at the children of a [`Line`] adds up: feed it every child, then ask the line for a [`Run`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Sums {
+    /// How many children.
+    pub count: u32,
+    /// What the children that do not fill take, with every margin and the bases of the fills.
+    pub taken: u32,
+    /// The sum of the weights of the fills.
+    pub weights: u32,
+    slots: u32,
+    line_base: i64,
+}
+
+impl Sums {
+    /// Counts `child` in.
+    #[inline]
+    pub fn add(&mut self, line: &Line, child: &Child) {
+        self.count += 1;
+        self.slots += u32::from(child.auto_main.0) + u32::from(child.auto_main.1);
+        if line.axis == Axis::Row && child.align == CrossAlign::Baseline {
+            let base = child
+                .baseline
+                .unwrap_or_else(|| hold(child.cross_natural, child.cross_bounds));
+            self.line_base = self
+                .line_base
+                .max(i64::from(child.margin) + i64::from(base));
+        }
+        if let Some(w) = child.item.fill {
+            self.weights = self.weights.saturating_add(w);
+        }
+        self.taken = self
+            .taken
+            .saturating_add(child.margin.saturating_mul(2))
+            .saturating_add(child.item.base());
+    }
+
+    /// The gaps between the children.
+    #[must_use]
+    pub const fn gaps(&self, line: &Line) -> u32 {
+        line.gap.saturating_mul(self.count.saturating_sub(1))
+    }
+
+    /// How long the content is along the line: what a scrolling line scrolls over.
+    #[must_use]
+    pub const fn content(&self, line: &Line) -> u32 {
+        self.taken.saturating_add(self.gaps(line))
+    }
+}
+
+/// Where a child was put: `at` and `cross_at` are measured from the start of the line's inside, along and across it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placed {
+    /// How far along the line it starts.
+    pub at: i64,
+    /// Its size along the line.
+    pub main: u32,
+    /// How far across the line it starts.
+    pub cross_at: i64,
+    /// Its size across the line.
+    pub cross: u32,
+}
+
+fn offset(base: i32, by: i64) -> i32 {
+    (i64::from(base) + by).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
+impl Placed {
+    /// The rectangle this is inside `inner` (the inside of the container). `flip` says the line runs from the far end (a row
+    /// from the right, a column from the bottom), so positions along it are mirrored.
+    #[must_use]
+    pub fn rect(&self, inner: Rect, axis: Axis, flip: bool) -> Rect {
+        let far = -(self.at + i64::from(self.main));
+        match (axis, flip) {
+            (Axis::Column, true) => Rect::new(
+                offset(inner.x, self.cross_at),
+                offset(inner.bottom(), far),
+                self.cross,
+                self.main,
+            ),
+            (Axis::Column, false) => Rect::new(
+                offset(inner.x, self.cross_at),
+                offset(inner.y, self.at),
+                self.cross,
+                self.main,
+            ),
+            (Axis::Row, true) => Rect::new(
+                offset(inner.right(), far),
+                offset(inner.y, self.cross_at),
+                self.main,
+                self.cross,
+            ),
+            (Axis::Row, false) => Rect::new(
+                offset(inner.x, self.at),
+                offset(inner.y, self.cross_at),
+                self.main,
+                self.cross,
+            ),
+        }
+    }
+}
+
+/// A walk along a [`Line`] that gives each child its place, in order.
+#[derive(Clone, Copy, Debug)]
+pub struct Run {
+    line: Line,
+    plan: Plan,
+    room: u32,
+    weights_left: u64,
+    cut_left: u32,
+    justify: Justify,
+    left: u32,
+    auto_room: u32,
+    slots: u32,
+    slot: u32,
+    count: u32,
+    index: u32,
+    pos: i64,
+    start: i64,
+    content_end: i64,
+    line_base: i64,
+}
+
+impl Line {
+    /// Settles the room between the children that `sums` counted, and starts the walk that places them. `each` calls its
+    /// argument with the [`Item`] of every child; `start` is where the content begins (not 0 in a line that has scrolled).
+    pub fn run(&self, sums: &Sums, each: &Each<'_>, start: i64) -> Run {
+        let used = sums.gaps(self).saturating_add(sums.taken);
+        let plan = Plan::solve(each, self.main, used, sums.weights, self.scrolls);
+        // With no fill to take the room that is left, `justify` spreads it; auto margins along the line take it first.
+        let (justify, auto_room) = if plan.left == 0 {
+            (Justify::Start, 0)
+        } else if sums.slots > 0 {
+            (Justify::Start, plan.left)
+        } else {
+            (self.justify, 0)
+        };
+        Run {
+            line: *self,
+            plan,
+            room: plan.room,
+            weights_left: plan.weights,
+            cut_left: plan.cut,
+            justify,
+            left: plan.left,
+            auto_room,
+            slots: sums.slots,
+            slot: 0,
+            count: sums.count,
+            index: 0,
+            pos: start,
+            start,
+            content_end: if self.scrolls {
+                start + i64::from(sums.content(self))
+            } else {
+                i64::MAX
+            },
+            line_base: sums.line_base,
+        }
+    }
+}
+
+impl Run {
+    /// The plan the room was settled by.
+    #[must_use]
+    pub const fn plan(&self) -> &Plan {
+        &self.plan
+    }
+
+    /// The place of the next child. Call it for every child the [`Sums`] counted, in the same order.
+    #[inline]
+    pub fn place(&mut self, child: &Child) -> Placed {
+        let line = self.line;
+        let row = line.axis == Axis::Row;
+        let (m, m2) = (child.margin, child.margin.saturating_mul(2));
+        let item = &child.item;
+        let base = item.base();
+        let main_px = if self.plan.shrinks {
+            match self.plan.frozen_shrink(item) {
+                Some(v) => v,
+                None => {
+                    // What the child gives up is its share of the weights that are left (a weight can be as much as a size
+                    // times a shrink factor, so the product is taken wide).
+                    let w = u64::from(item.shrink) * u64::from(base);
+                    let cut = (u128::from(self.cut_left) * u128::from(w))
+                        .checked_div(u128::from(self.weights_left))
+                        .map_or(0, |c| u32::try_from(c).unwrap_or(u32::MAX));
+                    self.cut_left = self.cut_left.saturating_sub(cut);
+                    self.weights_left = self.weights_left.saturating_sub(w);
+                    base.saturating_sub(cut)
+                }
+            }
+        } else if let Some(w) = item.fill {
+            match self.plan.frozen_grow(item) {
+                Some(v) => v,
+                None => {
+                    let share = (u64::from(self.room) * u64::from(w))
+                        .checked_div(self.weights_left)
+                        .unwrap_or(0) as u32;
+                    self.room = self.room.saturating_sub(share);
+                    self.weights_left = self.weights_left.saturating_sub(u64::from(w));
+                    base.saturating_add(share)
+                }
+            }
+        } else {
+            base
+        };
+        let (cross_a, cross_b) = child.auto_cross;
+        let align = match child.align {
+            // A column has no baseline to line up on.
+            CrossAlign::Baseline if !row => CrossAlign::Start,
+            // An auto margin across the line decides where the child sits, and it does not stretch.
+            _ if cross_a || cross_b => CrossAlign::Start,
+            other => other,
+        };
+        let cross_room = line.cross.saturating_sub(m2);
+        let cross_px = match (child.cross, align) {
+            (Cross::Fill, _) => cross_room,
+            (Cross::Fixed(f), _) => f,
+            (Cross::Natural, _) => child.cross_natural.min(cross_room),
+            (Cross::Content { stretches, uncut }, _) => {
+                // Along a row the width is the main side and the height follows it; along a column the other way round.
+                // A side that follows the other by the ratio is not stretched.
+                if let Some(r) = by_ratio(child.ratio, main_px, row) {
+                    r.min(cross_room)
+                } else if align == CrossAlign::Stretch && stretches {
+                    cross_room
+                } else if uncut {
+                    child.cross_natural
+                } else {
+                    child.cross_natural.min(cross_room)
+                }
+            }
+        };
+        // Held between the least and the most the child asks for.
+        let main_px = hold(main_px, child.main_bounds);
+        let cross_px = hold(cross_px, child.cross_bounds);
+        let free = i64::from(line.cross) - i64::from(cross_px.saturating_add(m2));
+        let cross_free = free.max(0);
+        let safe = if line.safe { cross_free } else { free };
+        let cross_at = match align {
+            CrossAlign::Baseline => self.line_base - i64::from(child.baseline.unwrap_or(cross_px)),
+            _ => i64::from(m),
+        } + match (cross_a, cross_b) {
+            (true, true) => cross_free / 2,
+            (true, false) => cross_free,
+            (false, _) => 0,
+        } + match align {
+            CrossAlign::Start | CrossAlign::Stretch | CrossAlign::Baseline => 0,
+            CrossAlign::Center => safe / 2,
+            CrossAlign::End => safe,
+        };
+        self.slot += u32::from(child.auto_main.0);
+        let auto = (u64::from(self.auto_room) * u64::from(self.slot) / u64::from(self.slots.max(1)))
+            as i64;
+        let before = self.justify.before(self.left, self.count, self.index) + auto;
+        self.slot += u32::from(child.auto_main.1);
+        self.index += 1;
+        let mut at = self.pos + before + i64::from(m);
+        if line.scrolls && child.stick != Stick::No {
+            let (len, m) = (i64::from(main_px), i64::from(m));
+            at = if child.stick == Stick::End {
+                // At the far edge of the window, but not before where the content starts.
+                at.min(i64::from(line.main) - len - m)
+                    .max(self.start.min(at))
+            } else {
+                // At the near edge of the window, until the end of the content pushes it out.
+                at.max(0).min((self.content_end - len - m).max(at))
+            };
+        }
+        self.pos += i64::from(main_px.saturating_add(m2)) + i64::from(line.gap);
+        Placed {
+            at,
+            main: main_px,
+            cross_at,
+            cross: cross_px,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixed(px: u32) -> Child {
+        Child {
+            item: Item {
+                natural: px,
+                hi: u32::MAX,
+                ..Item::default()
+            },
+            cross_natural: 10,
+            ..Child::default()
+        }
+    }
+
+    fn fill(weight: u32) -> Child {
+        Child {
+            item: Item {
+                fill: Some(weight),
+                hi: u32::MAX,
+                ..Item::default()
+            },
+            cross: Cross::Fill,
+            ..Child::default()
+        }
+    }
+
+    fn row(main: u32) -> Line {
+        Line {
+            axis: Axis::Row,
+            main,
+            cross: 40,
+            gap: 0,
+            justify: Justify::Start,
+            safe: false,
+            scrolls: false,
+        }
+    }
+
+    fn place(line: &Line, kids: &[Child], start: i64) -> [Placed; 4] {
+        let mut sums = Sums::default();
+        kids.iter().for_each(|k| sums.add(line, k));
+        let each = |f: &mut dyn FnMut(&Item)| kids.iter().for_each(|k| f(&k.item));
+        let mut run = line.run(&sums, &each, start);
+        let mut out = [Placed {
+            at: 0,
+            main: 0,
+            cross_at: 0,
+            cross: 0,
+        }; 4];
+        for (o, k) in out.iter_mut().zip(kids) {
+            *o = run.place(k);
+        }
+        out
+    }
+
+    #[test]
+    fn fills_share_what_the_fixed_children_and_the_gaps_leave() {
+        let line = Line {
+            gap: 10,
+            ..row(320)
+        };
+        let p = place(&line, &[fixed(100), fill(1), fill(2)], 0);
+        assert_eq!((p[0].at, p[0].main, p[0].cross), (0, 100, 10));
+        assert_eq!((p[1].at, p[1].main, p[1].cross), (110, 66, 40));
+        // The last fill takes what is left, so the shares add up to the room exactly.
+        assert_eq!((p[2].at, p[2].main), (186, 134));
+    }
+
+    #[test]
+    fn justify_and_auto_margins_spread_the_room_left_over() {
+        let line = Line {
+            justify: Justify::SpaceBetween,
+            ..row(300)
+        };
+        let p = place(&line, &[fixed(50), fixed(50), fixed(50)], 0);
+        assert_eq!([p[0].at, p[1].at, p[2].at], [0, 125, 250]);
+        // An auto margin takes the room before `justify` sees it.
+        let pushed = Child {
+            auto_main: (true, false),
+            ..fixed(50)
+        };
+        let p = place(&line, &[fixed(50), pushed], 0);
+        assert_eq!([p[0].at, p[1].at], [0, 250]);
+    }
+
+    #[test]
+    fn children_hang_from_the_lowest_baseline_of_a_row() {
+        let text = |h: u32, base: u32| Child {
+            align: CrossAlign::Baseline,
+            cross_natural: h,
+            baseline: Some(base),
+            ..fixed(20)
+        };
+        let p = place(&row(100), &[text(10, 8), text(30, 24)], 0);
+        assert_eq!([p[0].cross_at, p[1].cross_at], [16, 0]);
+    }
+
+    #[test]
+    fn across_the_line_center_end_stretch_and_safe() {
+        let at = |align, safe| {
+            let line = Line { safe, ..row(100) };
+            let kid = Child {
+                align,
+                cross: Cross::Content {
+                    stretches: true,
+                    uncut: true,
+                },
+                cross_natural: 60,
+                ..fixed(20)
+            };
+            let p = place(&line, &[kid], 0)[0];
+            (p.cross_at, p.cross)
+        };
+        assert_eq!(at(CrossAlign::Stretch, false), (0, 40));
+        // Too big for the line: it spills past both edges, or starts at the edge when `safe`.
+        assert_eq!(at(CrossAlign::Center, false), (-10, 60));
+        assert_eq!(at(CrossAlign::Center, true), (0, 60));
+        assert_eq!(at(CrossAlign::End, false), (-20, 60));
+    }
+
+    #[test]
+    fn a_sticky_child_holds_at_the_edge_of_a_scrolled_line() {
+        let line = Line {
+            axis: Axis::Column,
+            main: 100,
+            cross: 50,
+            scrolls: true,
+            ..row(0)
+        };
+        let head = Child {
+            stick: Stick::Start,
+            ..fixed(20)
+        };
+        let foot = Child {
+            stick: Stick::End,
+            ..fixed(20)
+        };
+        // Scrolled by 150 of 400: the head is at the top of the window and the foot at its bottom.
+        let p = place(&line, &[fixed(100), head, fixed(260), foot], -150);
+        assert_eq!([p[0].at, p[1].at, p[2].at, p[3].at], [-150, 0, -30, 80]);
+    }
+
+    #[test]
+    fn a_flipped_line_is_mirrored_inside_its_container() {
+        let p = Placed {
+            at: 10,
+            main: 30,
+            cross_at: 5,
+            cross: 20,
+        };
+        let inner = Rect::new(100, 200, 300, 400);
+        assert_eq!(p.rect(inner, Axis::Row, false), Rect::new(110, 205, 30, 20));
+        assert_eq!(p.rect(inner, Axis::Row, true), Rect::new(360, 205, 30, 20));
+        assert_eq!(
+            p.rect(inner, Axis::Column, true),
+            Rect::new(105, 560, 20, 30)
+        );
+    }
+
+    #[test]
+    fn the_ratio_gives_the_other_side() {
+        assert_eq!(by_ratio(0, 100, true), None);
+        // 2:1
+        assert_eq!(by_ratio(2048, 100, true), Some(50));
+        assert_eq!(by_ratio(2048, 50, false), Some(100));
     }
 }

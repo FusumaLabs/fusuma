@@ -4,8 +4,8 @@ use fusuma_render::{Rect, Size};
 
 use crate::theme::Theme;
 use crate::tree::{Axis, CrossAlign, Flags, Justify, Kind, Length, Node, Style, Tree};
+use tsubo::{Child, Cross, Item, Line, Stick, Sums, Track, TrackSize};
 use tsubo::{Intrinsic, SelfAlign};
-use tsubo::{Item, Plan, Track, TrackSize};
 
 fn main_of(axis: Axis, s: Size) -> u32 {
     match axis {
@@ -1538,62 +1538,44 @@ impl<const N: usize> Tree<N> {
         };
         let st = self.nodes[i].style;
         let inner = st.inner(self.nodes[i].rect);
-        // What a child's length means here: in a scroll container the height is the natural one, because
-        // there is no fixed room to share out.
-        let main_of_child = |style: &Style| match main_len(axis, style) {
-            Length::Fill(_) if scrolls => Length::Content,
-            other => other,
-        };
         let (main_total, cross_total) = match axis {
             Axis::Column => (inner.h, inner.w),
             Axis::Row => (inner.w, inner.h),
         };
         let room_main = if scrolls { None } else { Some(main_total) };
-        // In one look at the children: how much the fixed and content-sized ones take, how many shares there are, how many auto
-        // margins along the flow will take what `justify` would have spread, and, along a row, where the lowest first line of text
-        // is among the children that are aligned by their baseline (they hang from it).
         let row = axis == Axis::Row;
         // The flow runs from the right (a row, right to left) or from the bottom (a column, reversed): its positions are mirrored.
         // Reversed and right to left together are the usual way again.
         let reversed = st.is_reverse() && !scrolls;
         let flip = if row { self.rtl != reversed } else { reversed };
-        let (mut count, mut taken, mut weights) = (0u32, 0u32, 0u32);
-        let (mut slots, mut line_base) = (0u32, 0i64);
+        let line = Line {
+            axis,
+            main: main_total,
+            cross: cross_total,
+            gap: u32::from(st.gap),
+            justify: st.justify_of(),
+            safe: st.is_safe(),
+            scrolls,
+        };
+        // In one look at the children: how much the fixed and content-sized ones take, how many shares there are, how many auto
+        // margins along the flow will take what `justify` would have spread, and, along a row, where the lowest first line of text
+        // is among the children that are aligned by their baseline (they hang from it).
+        let mut sums = Sums::default();
         let mut c = self.nodes[i].first;
         while let Some(ci) = c {
             let child = &self.nodes[usize::from(ci)];
-            if child.skipped() {
-                c = child.next;
-                continue;
-            }
-            count += 1;
-            let m = child.style.margin_px().saturating_mul(2);
-            let (rstyle, rsize) = Self::resolve_percent(child, axis, room_main, cross_total);
-            let ((a, b), _) = child.style.autos(row, flip);
-            slots += u32::from(a) + u32::from(b);
-            if row && child.style.align_in(st.align) == CrossAlign::Baseline {
-                let size = rstyle.clamp(rsize);
-                line_base = line_base.max(
-                    i64::from(child.style.margin_px()) + i64::from(Self::base_in(child, size)),
+            if !child.skipped() {
+                sums.add(
+                    &line,
+                    &Self::flex_child(child, &line, st.align, flip, room_main),
                 );
-            }
-            match main_of_child(&rstyle) {
-                Length::Fill(w) => {
-                    weights = weights.saturating_add(weight(w));
-                    taken = taken
-                        .saturating_add(m)
-                        .saturating_add(child.style.basis_of());
-                }
-                _ => taken = taken.saturating_add(main_of(axis, rsize).saturating_add(m)),
             }
             c = child.next;
         }
-        let gaps = u32::from(st.gap).saturating_mul(count.saturating_sub(1));
         // A scroll container: how tall the content is, and where the window onto it starts.
         let mut start: i64 = 0;
-        let mut content_end = i64::MAX;
         if scrolls {
-            let content = taken.saturating_add(gaps);
+            let content = sums.content(&line);
             let max = content.saturating_sub(inner.h);
             if let Kind::Scroll {
                 offset,
@@ -1607,41 +1589,28 @@ impl<const N: usize> Tree<N> {
                 let reach = i32::try_from(inner.h).unwrap_or(i32::MAX);
                 *over = (*over).clamp(-reach, reach);
                 start = -(i64::from(*offset) + i64::from(*over));
-                content_end = start + i64::from(content);
             }
         }
-        let plan = self.flex_plan(
-            i,
-            axis,
-            scrolls,
-            (main_total, cross_total),
-            gaps.saturating_add(taken),
-            weights,
-        );
-        let (mut room, mut weights_left, mut cut_left) = (plan.room, plan.weights, plan.cut);
-        // With no fill to take the room that is left, `justify` spreads it.
-        let justify = if plan.left > 0 {
-            st.justify_of()
-        } else {
-            Justify::Start
+        let mut run = {
+            let first = self.nodes[i].first;
+            let nodes = &self.nodes;
+            let each = |f: &mut dyn FnMut(&Item)| {
+                let mut c = first;
+                while let Some(ci) = c {
+                    let child = &nodes[usize::from(ci)];
+                    if !child.skipped() {
+                        let (style, size) =
+                            Self::resolve_percent(child, axis, room_main, cross_total);
+                        f(&Self::flex_item(axis, &style, size));
+                    }
+                    c = child.next;
+                }
+            };
+            line.run(&sums, &each, start)
         };
-        let left = plan.left;
-        // Auto margins along the flow take what `justify` would have spread.
-        let (justify, auto_room) = if slots > 0 && left > 0 {
-            (Justify::Start, left)
-        } else {
-            (justify, 0)
-        };
-        let mut slot = 0u32;
-        let auto_at =
-            |k: u32| (u64::from(auto_room) * u64::from(k) / u64::from(slots.max(1))) as i64;
-        let mut index = 0u32;
-        let mut pos: i64 = start;
         let mut c = self.nodes[i].first;
         while let Some(ci) = c {
             let ci = usize::from(ci);
-            let (child_style, child_size) =
-                Self::resolve_percent(&self.nodes[ci], axis, room_main, cross_total);
             let next = self.nodes[ci].next;
             if self.nodes[ci].skipped() {
                 if self.nodes[ci].hidden() {
@@ -1652,168 +1621,16 @@ impl<const N: usize> Tree<N> {
                 c = next;
                 continue;
             }
-            let m = child_style.margin_px();
-            let m2 = m.saturating_mul(2);
-            let fill = match main_of_child(&child_style) {
-                Length::Fill(w) => Some(weight(w)),
-                _ => None,
-            };
-            let mut item = Self::flex_item(axis, &child_style, child_size);
-            // In a scroll container a fill is its natural size.
-            if fill.is_none() {
-                item.fill = None;
-            }
-            let base = item.base();
-            let inner_main = if plan.shrinks {
-                match plan.frozen_shrink(&item) {
-                    Some(v) => v,
-                    None => {
-                        // What the child gives up is its share of the weights that are left (a weight can be as much as a
-                        // size times a shrink factor, so the product is taken wide).
-                        let w = u64::from(child_style.shrink_of()) * u64::from(base);
-                        let cut = (u128::from(cut_left) * u128::from(w))
-                            .checked_div(u128::from(weights_left))
-                            .map_or(0, |c| u32::try_from(c).unwrap_or(u32::MAX));
-                        cut_left = cut_left.saturating_sub(cut);
-                        weights_left = weights_left.saturating_sub(w);
-                        base.saturating_sub(cut)
-                    }
-                }
-            } else if let Some(w) = fill {
-                match plan.frozen_grow(&item) {
-                    Some(v) => v,
-                    None => {
-                        let share = (u64::from(room) * u64::from(w))
-                            .checked_div(weights_left)
-                            .unwrap_or(0) as u32;
-                        room = room.saturating_sub(share);
-                        weights_left = weights_left.saturating_sub(u64::from(w));
-                        base.saturating_add(share)
-                    }
-                }
-            } else {
-                base
-            };
-            let main_px = inner_main;
-            let ((auto_a, auto_b), (cross_a, cross_b)) = child_style.autos(row, flip);
-            let align = match child_style.align_in(st.align) {
-                // A column has no baseline to line up on.
-                CrossAlign::Baseline if axis == Axis::Column => CrossAlign::Start,
-                // An auto margin across the flow decides where the child sits, and it does not stretch.
-                _ if cross_a || cross_b => CrossAlign::Start,
-                other => other,
-            };
-            // A label's text is drawn from its left edge, so stretching it across a column changes nothing that is
-            // seen: it keeps its text width, which is also all that needs redrawing when the text changes.
-            // (A child that is as wide as its text, by its own say, is not stretched either.)
-            let text_in_column = axis == Axis::Column
-                && (matches!(self.nodes[ci].kind, Kind::Label { .. })
-                    || child_style.wrapping() != Intrinsic::Auto);
-            let cross_room = cross_total.saturating_sub(m2);
-            // Along a row the width is the main side and the height follows it; along a column the other way round.
-            let ratio = child_style.by_ratio(main_px, axis == Axis::Row);
-            let cross_px = match (cross_len(axis, &child_style), align) {
-                (Length::Fill(_), _) => cross_room,
-                // A side that follows the other by the ratio is not stretched.
-                (Length::Content, _) if ratio.is_some() => ratio.unwrap_or(0).min(cross_room),
-                (Length::Content, CrossAlign::Stretch) if !text_in_column => cross_room,
-                (Length::Fixed(f), _) => f,
-                // Not wrapped at all (`max-content`), it overflows its container as CSS does, rather than being cut to it.
-                (Length::Content, _)
-                    if axis == Axis::Column && child_style.wrapping() == Intrinsic::MaxContent =>
-                {
-                    child_size.w
-                }
-                (Length::Content | Length::Percent(_), _) => {
-                    cross_of(axis, child_size).min(cross_room)
-                }
-            };
-            // Held between the least and the most the child asks for.
-            let held = child_style.clamp(size_of(axis, main_px, cross_px));
-            let (main_px, cross_px) = (main_of(axis, held), cross_of(axis, held));
-            let outer_main = main_px.saturating_add(m2);
-            let cross_free =
-                (i64::from(cross_total) - i64::from(cross_px.saturating_add(m2))).max(0);
-            let cross_off = match align {
-                CrossAlign::Baseline => line_base - i64::from(Self::base_in(&self.nodes[ci], held)),
-                _ => i64::from(m),
-            } + match (cross_a, cross_b) {
-                (true, true) => cross_free / 2,
-                (true, false) => cross_free,
-                (false, true) => 0,
-                (false, false) => 0,
-            } + match align {
-                CrossAlign::Start | CrossAlign::Stretch | CrossAlign::Baseline => 0,
-                CrossAlign::Center => {
-                    let free = i64::from(cross_total) - i64::from(cross_px.saturating_add(m2));
-                    (if st.is_safe() { free.max(0) } else { free }) / 2
-                }
-                CrossAlign::End => {
-                    let free = i64::from(cross_total) - i64::from(cross_px.saturating_add(m2));
-                    if st.is_safe() { free.max(0) } else { free }
-                }
-            };
-            slot += u32::from(auto_a);
-            let before = justify.before(left, count, index) + auto_at(slot);
-            slot += u32::from(auto_b);
-            index += 1;
-            let mut at = pos + before + i64::from(m);
-            // Sticky: held at the top of the window, until the end of the content pushes it up.
-            if scrolls && child_style.is_sticky() {
-                let (h, m) = (i64::from(main_px), i64::from(m));
-                if child_style.sticks_to_bottom() {
-                    // At the bottom edge of the window, but not above where the content starts.
-                    let held = at.min(i64::from(inner.h) - h - m);
-                    at = held.max(start.min(at));
-                } else {
-                    at = at.max(0).min((content_end - h - m).max(at));
-                }
-            }
-            let rect = match axis {
-                Axis::Column if flip => Rect::new(
-                    offset(inner.x, cross_off),
-                    offset(inner.bottom(), -(at + i64::from(main_px))),
-                    cross_px,
-                    main_px,
-                ),
-                Axis::Column => Rect::new(
-                    offset(inner.x, cross_off),
-                    offset(inner.y, at),
-                    cross_px,
-                    main_px,
-                ),
-                // Right to left or reversed: the row starts at its right edge, so a position along it is measured from there.
-                Axis::Row if flip => Rect::new(
-                    offset(inner.right(), -(at + i64::from(main_px))),
-                    offset(inner.y, cross_off),
-                    main_px,
-                    cross_px,
-                ),
-                Axis::Row => Rect::new(
-                    offset(inner.x, at),
-                    offset(inner.y, cross_off),
-                    main_px,
-                    cross_px,
-                ),
-            };
+            let child = Self::flex_child(&self.nodes[ci], &line, st.align, flip, room_main);
+            let rect = run.place(&child).rect(inner, axis, flip);
             let (sx, sy) = self.nodes[ci].shift;
             self.put_child(ci, rect.translate(i32::from(sx), i32::from(sy)));
-            pos += i64::from(outer_main) + i64::from(st.gap);
             c = next;
         }
     }
 }
 
 impl<const N: usize> Tree<N> {
-    /// A child's baseline at `size` (the size its percent lengths come to): the bottom edge when it has no text to line up on.
-    fn base_in(child: &Node, size: Size) -> u32 {
-        if child.base() == child.size.h {
-            size.h
-        } else {
-            child.base()
-        }
-    }
-
     /// A child's style and size with its percent lengths turned into pixels of the room in its parent (`main` is `None` where the
     /// parent has no room along its direction to measure against).
     #[inline(always)]
@@ -1881,30 +1698,62 @@ impl<const N: usize> Tree<N> {
         }
     }
 
-    /// Settles the room along `i`'s direction (see [`Plan`]). `used` is the gaps and what every child that is not a fill takes.
-    fn flex_plan(
-        &self,
-        i: usize,
-        axis: Axis,
-        scrolls: bool,
-        (total, cross_total): (u32, u32),
-        used: u32,
-        fills: u32,
-    ) -> Plan {
-        let room_main = if scrolls { None } else { Some(total) };
-        let first = self.nodes[i].first;
-        let each = |f: &mut dyn FnMut(&Item)| {
-            let mut c = first;
-            while let Some(ci) = c {
-                let child = &self.nodes[usize::from(ci)];
-                if !child.skipped() {
-                    let (style, size) = Self::resolve_percent(child, axis, room_main, cross_total);
-                    f(&Self::flex_item(axis, &style, size));
-                }
-                c = child.next;
-            }
-        };
-        Plan::solve(&each, total, used, fills, scrolls)
+    /// What `child` asks of the line `line` it sits in, for `tsubo` to place it: `align` is how the container lines its children
+    /// up, `flip` whether the line runs from its far end, `room_main` the room along it (none where it scrolls).
+    #[inline(always)]
+    fn flex_child(
+        child: &Node,
+        line: &Line,
+        align: CrossAlign,
+        flip: bool,
+        room_main: Option<u32>,
+    ) -> Child {
+        let axis = line.axis;
+        let row = axis == Axis::Row;
+        let (style, size) = Self::resolve_percent(child, axis, room_main, line.cross);
+        let mut item = Self::flex_item(axis, &style, size);
+        // In a scroll container a fill is its natural size.
+        if line.scrolls {
+            item.fill = None;
+        }
+        let (auto_main, auto_cross) = style.autos(row, flip);
+        // A label's text is drawn from its left edge, so stretching it across a column changes nothing that is
+        // seen: it keeps its text width, which is also all that needs redrawing when the text changes.
+        // (A child that is as wide as its text, by its own say, is not stretched either.)
+        let text_in_column = !row
+            && (matches!(child.kind, Kind::Label { .. }) || style.wrapping() != Intrinsic::Auto);
+        Child {
+            item,
+            margin: style.margin_px(),
+            auto_main,
+            auto_cross,
+            align: style.align_in(align),
+            cross: match cross_len(axis, &style) {
+                Length::Fill(_) => Cross::Fill,
+                Length::Fixed(f) => Cross::Fixed(f),
+                Length::Percent(_) => Cross::Natural,
+                Length::Content => Cross::Content {
+                    stretches: !text_in_column,
+                    // Not wrapped at all (`max-content`), it overflows its container as CSS does, rather than being cut to it.
+                    uncut: !row && style.wrapping() == Intrinsic::MaxContent,
+                },
+            },
+            cross_natural: cross_of(axis, size),
+            ratio: style.ratio_of(),
+            main_bounds: style.bounds(axis),
+            cross_bounds: style.bounds(match axis {
+                Axis::Row => Axis::Column,
+                Axis::Column => Axis::Row,
+            }),
+            baseline: (child.base() != child.size.h).then(|| child.base()),
+            stick: if !style.is_sticky() {
+                Stick::No
+            } else if style.sticks_to_bottom() {
+                Stick::End
+            } else {
+                Stick::Start
+            },
+        }
     }
 }
 

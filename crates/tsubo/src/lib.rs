@@ -14,7 +14,7 @@ pub mod flex;
 pub mod geometry;
 mod style;
 
-pub use flex::{Each, Item, Plan};
+pub use flex::{Child, Cross, Each, Item, Line, Placed, Plan, Run, Stick, Sums};
 pub use geometry::{Point, Rect, Size};
 pub use style::{Axis, CrossAlign, Intrinsic, Justify, Length, Pin, SelfAlign, Track, TrackSize};
 
