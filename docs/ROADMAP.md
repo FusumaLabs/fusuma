@@ -258,9 +258,8 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
   again (tests for each, mutation-checked; the `draw` fuzzer mixes them at random on both backends). A toast coming in or going
   out is the first to use it: box, border, text and shadow fade as one picture, where each colour was faded and the shadow
   showed through the box (a test holds every pixel of the box to the page and the whole toast mixed by the one alpha).
-- [ ] **Known gaps in the layer:** no blur of what is under a box and no shaders (see *Effects and shaders*); the scrim of a dialog and a view that fades
-  (`anim`) still fade each colour; the web and mobile platforms cannot pick the integer renderer, and the web build does not turn on
-  `simd128`, so there the mix is one pixel at a time; a gradient across (left to right) costs 100 us for 400 x 400, three times
+- [ ] **Known gaps in the layer:** no blur of what is under a box and no shaders (see *Effects and shaders*); nothing but a toast fades a group yet (a dialog slides, and its
+  scrim is one box); the desktop window and the phone hosts cannot pick the integer renderer (the page can, see *Web*); a gradient across (left to right) costs 100 us for 400 x 400, three times
   one going down; the integer
   renderer has no dashes, no image scaling and no clip other than a rectangle; the GPU backend is not fuzzed (no GPU in CI)
 - [ ] Vello multithreading on the desktop (`vello_cpu`'s `multithreading` feature; unknown whether the partial
@@ -654,6 +653,13 @@ the same pixels as the hand-built page, a message log that replays to the same s
   method's composition (preedit underlined at the caret), paste, copy and cut; the keys edit by word and undo. It is
   `web-sys` on a canvas, not `winit`'s web backend. Not done: the semantic tree mirrored as hidden DOM for screen
   readers, `.wasm` size work (`wasm-opt`, `strip = false`), clipboard read for Ctrl+V outside paste events
+- [x] **The web build has SIMD, and the page can draw with the integer renderer.** `scripts/web.nu build` turns on `simd128`
+  (`--no-simd` for a browser without it): Vello picks its fast paths by it when it is compiled and was running its scalar
+  fallback in every page so far, against the rule the renderers are chosen by. `?renderer=integer` draws the page with the
+  renderer of the microcontrollers (16-bit pixels, a quarter of the page as room for a faded group), so what a chip draws
+  can be looked at in a browser. Measured in Chrome on an M-series laptop, 3456 x 1826, the whole page drawn again 40 times
+  (`?stats` keeps the count and the time on the canvas): Vello on the CPU 6.0 ms without SIMD and 4.5 with, the integer
+  renderer 5.1 and 3.5 (per frame, half of them empty: read the ratios). The `.wasm` is 2 % smaller with it.
 - [ ] An `HtmlView` widget, optional and `std` only (desktop, phone, web): HTML or markdown content (help pages,
   documents, rich text) rendered by Blitz into a texture that Fusuma draws. Not the way to build Fusuma's own UI, and
   never on a chip (Stylo is large)

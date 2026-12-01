@@ -15,6 +15,7 @@ use std::rc::Rc;
 
 use fusuma::platform::Settings;
 use fusuma::render::Point;
+use fusuma::renderers::embedded::{Embedded, Frame};
 use fusuma::renderers::vello_cpu::{self, Scene as _, VelloCpu};
 use fusuma::renderers::vello_gpu::{self, VelloGpu};
 use fusuma::{App, Edit, Input, InputText, Key, Pointer, Shell};
@@ -48,6 +49,30 @@ enum Gfx {
     Cpu(Box<Cpu>),
     /// Vello on WebGPU, shown through the canvas's own surface.
     Gpu(Box<Gpu>),
+    /// The integer renderer of the microcontrollers (`?renderer=integer`): the picture a chip would draw, in a page.
+    Integer(Box<Integer>),
+}
+
+/// The integer side: a picture of 16-bit pixels, room for a group that fades as one, and the canvas's 2D context.
+struct Integer {
+    renderer: Embedded<Frame<Vec<u16>>, Vec<u16>>,
+    ctx: CanvasRenderingContext2d,
+}
+
+/// The integer renderer on a picture of `size`, or `None` for a size it does not take (a side over 65 535).
+fn integer(
+    size: (u32, u32),
+    fonts: fusuma::fonts::FontSet,
+) -> Option<Embedded<Frame<Vec<u16>>, Vec<u16>>> {
+    let (w, h) = (u16::try_from(size.0).ok()?, u16::try_from(size.1).ok()?);
+    let pixels = usize::from(w) * usize::from(h);
+    // Room for a faded group as big as a quarter of the page.
+    let mut r = Embedded::with_layers(
+        Frame::new(w, h, vec![0u16; pixels])?,
+        vec![0u16; pixels / 4],
+    );
+    r.set_fonts(fonts);
+    Some(r)
 }
 
 /// The CPU side: a Vello surface and the canvas's 2D context.
@@ -80,6 +105,9 @@ struct State {
     scheduled: bool,
     /// Whether the text area has the focus on behalf of a text field.
     typing: bool,
+    /// With `?stats` in the address: the frames drawn and the milliseconds the drawing took, kept on the canvas
+    /// (`data-frames`, `data-draw-ms`).
+    drawn: Option<(u32, f64)>,
 }
 
 type Shared = Rc<RefCell<State>>;
@@ -125,7 +153,7 @@ fn frame(state: &Shared) {
         let s = &mut *guard;
         s.scheduled = false;
         let (w, h) = s.size;
-        let now = now_ms() as u64;
+        let now = now_ms().floor() as u64;
         match &mut s.gfx {
             Gfx::Cpu(cpu) => {
                 let Cpu { renderer, ctx } = &mut **cpu;
@@ -145,6 +173,15 @@ fn frame(state: &Shared) {
                     }
                 }
             }
+            Gfx::Integer(int) => {
+                let Integer { renderer, ctx } = &mut **int;
+                if let Ok(Some(r)) = s.shell.frame(now, renderer) {
+                    let region = r.intersect(&fusuma::render::Rect::new(0, 0, w, h));
+                    if region.w > 0 && region.h > 0 {
+                        show_565(ctx, renderer.target().pixels(), w, region);
+                    }
+                }
+            }
             Gfx::Gpu(gpu) => {
                 // The scene keeps its picture in its own texture and draws only what changed over it; the swap chain needs
                 // no history, because each present copies the whole texture (on the GPU).
@@ -161,6 +198,13 @@ fn frame(state: &Shared) {
                 }
             }
         }
+        if let Some((frames, ms)) = &mut s.drawn {
+            // For a measurement (`?stats`): how many frames were drawn and how long the drawing took, on the canvas.
+            *frames += 1;
+            *ms += now_ms() - now as f64;
+            let _ = s.canvas.set_attribute("data-frames", &frames.to_string());
+            let _ = s.canvas.set_attribute("data-draw-ms", &format!("{ms:.1}"));
+        }
         sync_text_area(s);
         (s.shell.wants_frame(), s.shell.wake(now))
     };
@@ -176,6 +220,41 @@ fn frame(state: &Shared) {
             );
         }
         (false, _) => {}
+    }
+}
+
+/// A 16-bit pixel (5 bits of red, 6 of green, 5 of blue) as the four bytes the canvas takes; the low bits repeat the high
+/// ones, so white is white.
+const fn rgba_of(p: u16) -> [u8; 4] {
+    let (r, g, b) = ((p >> 11) as u8, ((p >> 5) & 0x3f) as u8, (p & 0x1f) as u8);
+    [
+        (r << 3) | (r >> 2),
+        (g << 2) | (g >> 4),
+        (b << 3) | (b >> 2),
+        255,
+    ]
+}
+
+/// Copies `region` of the 16-bit picture `pixels` (`width` pixels a row) onto the canvas.
+fn show_565(
+    ctx: &CanvasRenderingContext2d,
+    pixels: &[u16],
+    width: u32,
+    region: fusuma::render::Rect,
+) {
+    let (x, y) = (region.x.max(0) as usize, region.y.max(0) as usize);
+    let (w, h) = (region.w as usize, region.h as usize);
+    let mut out = Vec::with_capacity(w * h * 4);
+    for row in y..y + h {
+        let start = row * width as usize + x;
+        match pixels.get(start..start + w) {
+            Some(px) => out.extend(px.iter().flat_map(|p| rgba_of(*p))),
+            None => return,
+        }
+    }
+    if let Ok(img) = ImageData::new_with_u8_clamped_array_and_sh(Clamped(&out), w as u32, h as u32)
+    {
+        let _ = ctx.put_image_data(&img, x as f64, y as f64);
     }
 }
 
@@ -457,6 +536,12 @@ fn resize(state: &Shared) {
                 r.set_fonts(fonts);
                 cpu.renderer = r;
             }
+            Gfx::Integer(int) => {
+                let Some(r) = integer(size, fonts) else {
+                    return;
+                };
+                int.renderer = r;
+            }
             Gfx::Gpu(gpu) => {
                 configure(&gpu.surface, &gpu.device, size);
                 let Ok(mut r) =
@@ -569,12 +654,18 @@ fn fresh_canvas(old: &HtmlCanvasElement) -> Result<HtmlCanvasElement, JsValue> {
     Ok(new)
 }
 
-/// Which renderer the address asks for: `?renderer=cpu` or `?renderer=gpu`, else whichever works (the GPU first).
+/// Which renderer the address asks for: `?renderer=cpu`, `?renderer=gpu` or `?renderer=integer`, else whichever Vello works
+/// (the GPU first).
 fn wanted_renderer() -> Option<String> {
+    asked("renderer")
+}
+
+/// What the address says for `key` (`?key=value`; a bare `?key` is the empty text).
+fn asked(key: &str) -> Option<String> {
     let search = window().location().search().ok()?;
     web_sys::UrlSearchParams::new_with_str(&search)
         .ok()?
-        .get("renderer")
+        .get(key)
 }
 
 /// Builds the page's app and starts the loop.
@@ -623,7 +714,7 @@ async fn run() -> Result<(), JsValue> {
 
     let wanted = wanted_renderer();
     let mut gfx = None;
-    if wanted.as_deref() != Some("cpu") {
+    if !matches!(wanted.as_deref(), Some("cpu" | "integer")) {
         match try_gpu(&canvas, size, fonts).await {
             Ok(g) => gfx = Some(g),
             Err(why) => {
@@ -644,18 +735,34 @@ async fn run() -> Result<(), JsValue> {
                 .get_context("2d")?
                 .ok_or("the canvas has no 2d context")?
                 .dyn_into()?;
-            let mut renderer = vello_cpu::new(size.0, size.1).ok_or("cannot make a surface")?;
-            renderer.set_fonts(fonts);
-            Gfx::Cpu(Box::new(Cpu { renderer, ctx }))
+            if wanted.as_deref() == Some("integer") {
+                let renderer = integer(size, fonts).ok_or("cannot make a surface")?;
+                Gfx::Integer(Box::new(Integer { renderer, ctx }))
+            } else {
+                let mut renderer = vello_cpu::new(size.0, size.1).ok_or("cannot make a surface")?;
+                renderer.set_fonts(fonts);
+                Gfx::Cpu(Box::new(Cpu { renderer, ctx }))
+            }
         }
     };
     let which = match &gfx {
         Gfx::Cpu(_) => "cpu",
         Gfx::Gpu(_) => "gpu",
+        Gfx::Integer(_) => "integer",
     };
     let _ = canvas.set_attribute("data-renderer", which);
     web_sys::console::log_1(&JsValue::from_str(&format!(
-        "renderer: Vello on the {which}"
+        "renderer: {} (simd128 {})",
+        if which == "integer" {
+            "integer".into()
+        } else {
+            format!("Vello on the {which}")
+        },
+        if cfg!(target_feature = "simd128") {
+            "on"
+        } else {
+            "off"
+        }
     )));
 
     // The hidden text area: invisible, one pixel wide, and kept where the caret is.
@@ -736,6 +843,7 @@ async fn run() -> Result<(), JsValue> {
         composing: false,
         scheduled: false,
         typing: false,
+        drawn: asked("stats").map(|_| (0, 0.0)),
     }));
     install(&state);
     schedule(&state);

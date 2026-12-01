@@ -5,8 +5,12 @@
 # WebAssembly with Vello on the CPU drawing one canvas. `build` compiles the crate for `wasm32-unknown-unknown` and runs
 # `wasm-bindgen` over it into `examples/showcase-web/pkg`; `serve` serves that directory.
 #
+# The build turns on WebAssembly's 128-bit SIMD (`simd128`): Vello on the CPU picks its fast paths by it at compile time and
+# is a scalar fallback without it, and the integer renderer's mixing is then several pixels at a time. Every current browser
+# has it (Chrome 91, Firefox 89, Safari 16.4); `--no-simd` builds for one that does not.
+#
 #   nu scripts/web.nu install              # the wasm target and wasm-bindgen's CLI, if missing
-#   nu scripts/web.nu build [--debug]
+#   nu scripts/web.nu build [--debug] [--no-simd]
 #   nu scripts/web.nu serve [--port 8080]
 #   nu scripts/web.nu size                 # the .wasm and the pkg, in bytes
 # ──────────────────────────────────────────────────────────────────────────────
@@ -22,6 +26,11 @@ export const BINDGEN = "0.2.130"
 export def cargo_args [debug: bool]: nothing -> list<string> {
     let profile = if $debug { [] } else { ["--release"] }
     ["build" "--target" $TARGET "-p" $CRATE ...$profile]
+}
+
+# The compiler flags of the web build, as cargo reads them from `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS`.
+export def rustflags [simd: bool]: nothing -> string {
+    if $simd { "-Ctarget-feature=+simd128" } else { "" }
 }
 
 # Where cargo leaves the .wasm file.
@@ -50,12 +59,14 @@ def "main install" [] {
     ^rustup target add $TARGET
 }
 
-def "main build" [--debug] {
+def "main build" [--debug, --no-simd] {
     cd $ROOT
     let installed = rustup target list --installed | lines | str trim
     let problem = missing $installed (which wasm-bindgen | is-not-empty)
     if $problem != "" { error make { msg: $problem } }
-    ^cargo ...(cargo_args $debug)
+    with-env { CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS: (rustflags (not $no_simd)) } {
+        ^cargo ...(cargo_args $debug)
+    }
     ^wasm-bindgen ...(bindgen_args (wasm_path $debug))
     print -e $"built ($DIR)/pkg"
 }
