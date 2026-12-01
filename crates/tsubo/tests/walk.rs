@@ -1,0 +1,795 @@
+//! The walks of `tsubo::tree`: only what changed is laid out and it comes to the same places as a layout from scratch, no depth
+//! of tree needs more stack, a wrapping row takes its width from its parent (against Taffy), and children are pinned and packed
+//! dense.
+#![allow(
+    clippy::unwrap_used,
+    clippy::too_many_lines,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+
+use taffy::prelude as t;
+use taffy::prelude::{FromLength as _, TaffyAuto as _, TaffyMaxContent as _};
+use tsubo::tree::{Nodes, Style, layout};
+use tsubo::{Axis, CrossAlign, Justify, Length, Pin, Rect, Size, Track};
+
+fn plan() -> (u64, u32) {
+    let get = |k: &str| std::env::var(k).ok().and_then(|v| v.parse().ok());
+    (
+        get("ORACLE_SEED").unwrap_or(7),
+        get("ORACLE_CASES").unwrap_or(3_000) as u32,
+    )
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self, n: u32) -> u32 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((self.0 >> 33) % u64::from(n)) as u32
+    }
+}
+
+#[derive(Clone, Default)]
+struct Node {
+    style: Style,
+    content: Size,
+    parent: Option<usize>,
+    first: Option<usize>,
+    last: Option<usize>,
+    next: Option<usize>,
+    measured: Size,
+    rect: Rect,
+    changed: bool,
+    cell: Option<(u32, u32)>,
+}
+
+/// A tree that keeps a flag per node, and counts the work a layout does.
+#[derive(Clone, Default)]
+struct Tree {
+    nodes: Vec<Node>,
+    rows: Vec<u8>,
+    measured: usize,
+    placed: usize,
+    /// How many times a style was asked for: what a walk looked at.
+    looked: std::cell::Cell<usize>,
+}
+
+impl Nodes for Tree {
+    type Id = usize;
+    fn style(&self, id: usize) -> Style {
+        self.looked.set(self.looked.get() + 1);
+        self.nodes[id].style
+    }
+    fn parent(&self, id: usize) -> Option<usize> {
+        self.nodes[id].parent
+    }
+    fn first_child(&self, id: usize) -> Option<usize> {
+        self.nodes[id].first
+    }
+    fn next_sibling(&self, id: usize) -> Option<usize> {
+        self.nodes[id].next
+    }
+    fn content(&self, id: usize) -> Size {
+        self.nodes[id].content
+    }
+    fn measured(&self, id: usize) -> Size {
+        self.nodes[id].measured
+    }
+    fn set_measured(&mut self, id: usize, size: Size) {
+        self.measured += 1;
+        self.nodes[id].measured = size;
+    }
+    fn rect(&self, id: usize) -> Rect {
+        self.nodes[id].rect
+    }
+    fn set_rect(&mut self, id: usize, rect: Rect) {
+        self.placed += 1;
+        self.nodes[id].rect = rect;
+    }
+    fn changed(&self, id: usize) -> bool {
+        self.nodes[id].changed
+    }
+    fn set_changed(&mut self, id: usize, changed: bool) {
+        self.nodes[id].changed = changed;
+    }
+    fn cell(&self, id: usize) -> Option<(u32, u32)> {
+        self.nodes[id].cell
+    }
+    fn set_cell(&mut self, id: usize, cell: Option<(u32, u32)>) {
+        self.nodes[id].cell = cell;
+    }
+    fn scratch(&mut self) -> &mut [u8] {
+        &mut self.rows
+    }
+}
+
+impl Tree {
+    fn new() -> Self {
+        Self {
+            rows: vec![0; 64],
+            ..Self::default()
+        }
+    }
+
+    fn add(&mut self, parent: Option<usize>, style: Style) -> usize {
+        let id = self.nodes.len();
+        self.nodes.push(Node {
+            style,
+            parent,
+            changed: true,
+            ..Node::default()
+        });
+        if let Some(p) = parent {
+            match self.nodes[p].last {
+                Some(last) => self.nodes[last].next = Some(id),
+                None => self.nodes[p].first = Some(id),
+            }
+            self.nodes[p].last = Some(id);
+        }
+        id
+    }
+
+    /// Says that `id` changed: the flag on it and on every node above it.
+    fn touch(&mut self, id: usize) {
+        let mut up = Some(id);
+        while let Some(u) = up {
+            self.nodes[u].changed = true;
+            up = self.nodes[u].parent;
+        }
+    }
+
+    /// The same tree as if nothing had ever been laid out.
+    fn fresh(&self) -> Self {
+        let mut t = self.clone();
+        for n in &mut t.nodes {
+            (n.measured, n.rect, n.changed, n.cell) =
+                (Size::default(), Rect::default(), true, None);
+        }
+        t
+    }
+
+    fn rects(&self) -> Vec<Rect> {
+        self.nodes.iter().map(|n| n.rect).collect()
+    }
+}
+
+/// A wrapping row of the oracle: whether it takes its width from the page, its gap, its children's sizes.
+type Row = (bool, u32, Vec<(u32, u32)>);
+
+const BOUNDS: Rect = Rect::new(0, 0, 800, 600);
+
+fn length(r: &mut Rng, most: u32) -> Length {
+    match r.next(8) {
+        0 | 1 => Length::Fill(1 + r.next(3) as u16),
+        2 => Length::Percent(10 + r.next(80) as u8),
+        3 | 4 => Length::Content,
+        _ => Length::Fixed(5 + r.next(most)),
+    }
+}
+
+/// Any style: rows, columns, rows that wrap (with a width of their own or their parent's), grids (dense or not), pinned boxes.
+fn style(r: &mut Rng) -> Style {
+    let mut st = Style {
+        axis: if r.next(2) == 0 {
+            Axis::Row
+        } else {
+            Axis::Column
+        },
+        width: length(r, 300),
+        height: length(r, 200),
+        padding: if r.next(3) == 0 {
+            [r.next(9), r.next(9), r.next(9), r.next(9)]
+        } else {
+            [0; 4]
+        },
+        gap: r.next(10),
+        align: [
+            CrossAlign::Start,
+            CrossAlign::Center,
+            CrossAlign::End,
+            CrossAlign::Stretch,
+        ][r.next(4) as usize],
+        justify: [Justify::Start, Justify::Center, Justify::SpaceBetween][r.next(3) as usize],
+        reverse: r.next(8) == 0,
+        margin: if r.next(4) == 0 { r.next(6) } else { 0 },
+        shrink: r.next(2),
+        span: 1 + (r.next(6) == 0) as u8 * r.next(3) as u8,
+        row_span: 1 + (r.next(8) == 0) as u8 * r.next(3) as u8,
+        ..Style::DEFAULT
+    };
+    match r.next(8) {
+        0 | 1 => st.wrap = true,
+        2 => {
+            st.cols = 1 + r.next(5) as u8;
+            st.dense = r.next(2) == 0;
+            if r.next(2) == 0 {
+                st.tracks[0] = Track::fixed(20 + r.next(60) as u16);
+                st.tracks[1] = Track::fill(1);
+                st.tracks[2] = Track::AUTO;
+                st.tracks[3] = Track::AUTO;
+                st.tracks[4] = Track::fill(2);
+            }
+        }
+        _ => {}
+    }
+    if r.next(10) == 0 {
+        st.pin = [
+            Pin::TopLeft,
+            Pin::TopRight,
+            Pin::BottomLeft,
+            Pin::BottomRight,
+        ][r.next(4) as usize];
+        st.at = (r.next(30) as i32 - 5, r.next(30) as i32 - 5);
+    }
+    st
+}
+
+fn grow(r: &mut Rng, tree: &mut Tree, parent: usize, depth: u32) {
+    for _ in 0..r.next(5) {
+        let id = tree.add(Some(parent), style(r));
+        tree.nodes[id].content = Size::new(r.next(60), r.next(30));
+        if depth < 4 && r.next(3) != 0 {
+            grow(r, tree, id, depth + 1);
+        }
+    }
+}
+
+fn case(r: &mut Rng) -> Tree {
+    let mut tree = Tree::new();
+    let root = tree.add(None, style(r));
+    tree.nodes[root].style.pin = Pin::Flow;
+    grow(r, &mut tree, root, 0);
+    tree
+}
+
+#[test]
+fn a_changed_tree_is_laid_out_like_one_from_scratch() {
+    let (seed, cases) = plan();
+    let mut r = Rng(seed);
+    let (mut saved, mut all) = (0usize, 0usize);
+    for n in 0..cases {
+        let mut tree = case(&mut r);
+        layout(&mut tree, 0, BOUNDS);
+        for step in 0..6 {
+            // A style, a content, or the screen changes; then only the flags say what to look at.
+            let id = r.next(tree.nodes.len() as u32) as usize;
+            let mut bounds = BOUNDS;
+            match r.next(5) {
+                0 => {
+                    let pin = tree.nodes[id].style.pin;
+                    tree.nodes[id].style = style(&mut r);
+                    if id == 0 {
+                        tree.nodes[id].style.pin = pin;
+                    }
+                    tree.touch(id);
+                }
+                1 => {
+                    tree.nodes[id].content = Size::new(r.next(90), r.next(40));
+                    tree.touch(id);
+                }
+                2 => bounds = Rect::new(3, 4, 300 + r.next(600), 200 + r.next(500)),
+                3 => {
+                    let kid = tree.add(Some(id), style(&mut r));
+                    tree.touch(kid);
+                }
+                // Nothing at all.
+                _ => {}
+            }
+            let mut scratch = tree.fresh();
+            layout(&mut scratch, 0, bounds);
+            (tree.measured, tree.placed) = (0, 0);
+            layout(&mut tree, 0, bounds);
+            assert_eq!(
+                tree.rects(),
+                scratch.rects(),
+                "tree {n}, step {step} (seed {seed}): not where a layout from scratch puts it"
+            );
+            saved += scratch.placed - tree.placed.min(scratch.placed);
+            all += scratch.placed;
+            // The flags that are left are the ones of the wrapping rows that wait for their width, and of what is above them.
+            let flags: Vec<bool> = tree.nodes.iter().map(|n| n.changed).collect();
+            let kept: Vec<bool> = scratch.nodes.iter().map(|n| n.changed).collect();
+            assert_eq!(flags, kept, "tree {n}, step {step} (seed {seed}): flags");
+            for (i, node) in tree.nodes.iter().enumerate() {
+                if node.changed
+                    && let Some(p) = node.parent
+                {
+                    assert!(
+                        tree.nodes[p].changed,
+                        "node {i} is flagged under a clean one"
+                    );
+                }
+            }
+            // Back at the usual screen for the next step.
+            if bounds != BOUNDS {
+                layout(&mut tree, 0, BOUNDS);
+            }
+        }
+    }
+    eprintln!("{saved} of {all} placings were not needed (seed {seed}, {cases} trees)");
+    assert!(saved * 4 > all, "only {saved} of {all} placings saved");
+}
+
+/// A page of `cards` cards of three lines each, in a column.
+fn page(cards: usize) -> (Tree, Vec<usize>) {
+    let mut tree = Tree::new();
+    let root = tree.add(
+        None,
+        Style {
+            width: Length::Fixed(400),
+            gap: 4,
+            align: CrossAlign::Stretch,
+            ..Style::DEFAULT
+        },
+    );
+    let mut leaves = Vec::new();
+    for _ in 0..cards {
+        let card = tree.add(
+            Some(root),
+            Style {
+                padding: [4; 4],
+                gap: 2,
+                ..Style::DEFAULT
+            },
+        );
+        for _ in 0..3 {
+            let leaf = tree.add(Some(card), Style::DEFAULT);
+            tree.nodes[leaf].content = Size::new(100, 10);
+            leaves.push(leaf);
+        }
+    }
+    (tree, leaves)
+}
+
+#[test]
+fn a_change_costs_what_changed_not_the_tree() {
+    let (mut tree, leaves) = page(200);
+    layout(&mut tree, 0, BOUNDS);
+    assert_eq!(tree.measured, 801, "the first layout measures every node");
+    assert!(
+        tree.nodes.iter().all(|n| !n.changed),
+        "and clears the flags"
+    );
+
+    // Nothing changed: nothing is looked at but the page itself.
+    (tree.measured, tree.placed) = (0, 0);
+    tree.looked.set(0);
+    layout(&mut tree, 0, BOUNDS);
+    assert_eq!((tree.measured, tree.placed), (0, 0));
+    assert!(tree.looked.get() <= 2, "{} styles read", tree.looked.get());
+
+    // A text of the same height in the last card: the leaf, its card and the page are measured; only the leaf is placed.
+    let last = *leaves.last().unwrap();
+    tree.nodes[last].content = Size::new(140, 10);
+    tree.touch(last);
+    (tree.measured, tree.placed) = (0, 0);
+    tree.looked.set(0);
+    layout(&mut tree, 0, BOUNDS);
+    assert_eq!(tree.measured, 3);
+    assert_eq!(tree.placed, 1);
+    // The page's 200 cards are read to share its room out, and the card's three lines; no line of another card is.
+    assert!(
+        tree.looked.get() < 3000,
+        "{} styles read",
+        tree.looked.get()
+    );
+    assert_eq!(tree.nodes[last].rect.w, 140);
+
+    // A taller text in the first card: the cards under it move down (199 of them and their 597 lines), nothing is measured
+    // but the three.
+    let first = leaves[0];
+    tree.nodes[first].content = Size::new(100, 25);
+    tree.touch(first);
+    (tree.measured, tree.placed) = (0, 0);
+    layout(&mut tree, 0, BOUNDS);
+    assert_eq!(tree.measured, 3);
+    // The page, the card, its three lines, and the 199 cards under it with theirs.
+    assert_eq!(tree.placed, 1 + 1 + 3 + 199 * 4);
+    let mut scratch = tree.fresh();
+    layout(&mut scratch, 0, BOUNDS);
+    assert_eq!(tree.rects(), scratch.rects());
+}
+
+#[test]
+fn a_tree_of_any_depth_is_laid_out_on_a_small_stack() {
+    // 200 000 boxes, each inside the one before: a walk that called itself for every level would need tens of megabytes.
+    let mut tree = Tree::new();
+    let mut at = tree.add(
+        None,
+        Style {
+            padding: [0, 1, 0, 0],
+            ..Style::DEFAULT
+        },
+    );
+    for _ in 1..200_000 {
+        at = tree.add(
+            Some(at),
+            Style {
+                padding: [0, 1, 0, 0],
+                ..Style::DEFAULT
+            },
+        );
+    }
+    tree.nodes[at].content = Size::new(30, 10);
+    let tree = std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(move || {
+            layout(&mut tree, 0, Rect::new(0, 0, 4000, 4000));
+            tree
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(tree.nodes[0].rect, Rect::new(0, 0, 30, 200_010));
+    assert_eq!(tree.nodes[at].rect, Rect::new(0, 199_999, 30, 11));
+}
+
+#[test]
+fn a_wrapping_row_breaks_at_the_width_its_parent_gives_it() {
+    let mut tree = Tree::new();
+    let page = tree.add(
+        None,
+        Style {
+            width: Length::Fixed(100),
+            align: CrossAlign::Stretch,
+            ..Style::DEFAULT
+        },
+    );
+    let row = tree.add(
+        Some(page),
+        Style {
+            wrap: true,
+            ..Style::DEFAULT
+        },
+    );
+    let chips: Vec<usize> = (0..5)
+        .map(|_| {
+            tree.add(
+                Some(row),
+                Style {
+                    width: Length::Fixed(40),
+                    height: Length::Fixed(10),
+                    ..Style::DEFAULT
+                },
+            )
+        })
+        .collect();
+    let under = tree.add(
+        Some(page),
+        Style {
+            height: Length::Fixed(7),
+            ..Style::DEFAULT
+        },
+    );
+    layout(&mut tree, 0, BOUNDS);
+    // Two to a line of 100: three lines, and what is under the row is under all three.
+    assert_eq!(tree.nodes[row].rect, Rect::new(0, 0, 100, 30));
+    assert_eq!(tree.nodes[chips[1]].rect, Rect::new(40, 0, 40, 10));
+    assert_eq!(tree.nodes[chips[2]].rect, Rect::new(0, 10, 40, 10));
+    assert_eq!(tree.nodes[chips[4]].rect, Rect::new(0, 20, 40, 10));
+    assert_eq!(tree.nodes[under].rect, Rect::new(0, 30, 100, 7));
+    assert_eq!(tree.nodes[page].rect.h, 37);
+    // It waits for its width every time, so it and the page keep their flags; the chips do not.
+    assert!(tree.nodes[row].changed && tree.nodes[page].changed);
+    assert!(!tree.nodes[chips[0]].changed && !tree.nodes[under].changed);
+
+    // The page gets wider: four to a line now.
+    tree.nodes[page].style.width = Length::Fixed(170);
+    tree.touch(page);
+    layout(&mut tree, 0, BOUNDS);
+    assert_eq!(tree.nodes[row].rect, Rect::new(0, 0, 170, 20));
+    assert_eq!(tree.nodes[chips[4]].rect, Rect::new(0, 10, 40, 10));
+    assert_eq!(tree.nodes[under].rect.y, 20);
+}
+
+#[test]
+fn wrapping_rows_in_a_column_agree_with_taffy() {
+    let (seed, cases) = plan();
+    let mut r = Rng(seed);
+    let mut bad = Vec::new();
+    for n in 0..cases {
+        let (w, gap, pad) = (80 + r.next(300), r.next(8), r.next(6));
+        let stretch = r.next(2) == 0;
+        // Each row: whether it wraps at the page's width (a fill) or at its own, its gap, and its children's sizes.
+        let rows: Vec<Row> = (0..1 + r.next(3))
+            .map(|_| {
+                (
+                    r.next(4) != 0,
+                    r.next(8),
+                    (0..1 + r.next(9))
+                        .map(|_| (10 + r.next(70), 5 + r.next(30)))
+                        .collect(),
+                )
+            })
+            .collect();
+        let mut tree = Tree::new();
+        let page = tree.add(
+            None,
+            Style {
+                width: Length::Fixed(w),
+                gap,
+                padding: [pad; 4],
+                align: if stretch {
+                    CrossAlign::Stretch
+                } else {
+                    CrossAlign::Start
+                },
+                ..Style::DEFAULT
+            },
+        );
+        let mut taffy: t::TaffyTree<()> = t::TaffyTree::new();
+        let len = t::LengthPercentage::from_length;
+        let (mut ours, mut theirs, mut lines) = (Vec::new(), Vec::new(), Vec::new());
+        for (fills, row_gap, kids) in &rows {
+            let row = tree.add(
+                Some(page),
+                Style {
+                    wrap: true,
+                    width: if *fills && !stretch {
+                        Length::Percent(100)
+                    } else if *fills {
+                        Length::Content
+                    } else {
+                        Length::Fixed(w / 2)
+                    },
+                    gap: *row_gap,
+                    ..Style::DEFAULT
+                },
+            );
+            let mut ids = Vec::new();
+            for &(kw, kh) in kids {
+                ours.push(tree.add(
+                    Some(row),
+                    Style {
+                        width: Length::Fixed(kw),
+                        height: Length::Fixed(kh),
+                        ..Style::DEFAULT
+                    },
+                ));
+                ids.push(
+                    taffy
+                        .new_leaf(t::Style {
+                            size: t::Size {
+                                width: t::Dimension::from_length(kw as f32),
+                                height: t::Dimension::from_length(kh as f32),
+                            },
+                            flex_shrink: 0.0,
+                            ..Default::default()
+                        })
+                        .unwrap(),
+                );
+            }
+            theirs.extend(ids.iter().copied());
+            ours.push(row);
+            let line = taffy
+                .new_with_children(
+                    t::Style {
+                        display: t::Display::Flex,
+                        flex_wrap: t::FlexWrap::Wrap,
+                        flex_shrink: 0.0,
+                        size: t::Size {
+                            width: if *fills && !stretch {
+                                t::Dimension::percent(1.0)
+                            } else if *fills {
+                                t::Dimension::AUTO
+                            } else {
+                                t::Dimension::from_length((w / 2) as f32)
+                            },
+                            height: t::Dimension::AUTO,
+                        },
+                        align_items: t::AlignItems::START,
+                        gap: t::Size {
+                            width: len(*row_gap as f32),
+                            height: len(*row_gap as f32),
+                        },
+                        ..Default::default()
+                    },
+                    &ids,
+                )
+                .unwrap();
+            theirs.push(line);
+            lines.push(line);
+        }
+        let root = taffy
+            .new_with_children(
+                t::Style {
+                    display: t::Display::Flex,
+                    flex_direction: t::FlexDirection::Column,
+                    size: t::Size {
+                        width: t::Dimension::from_length(w as f32),
+                        height: t::Dimension::AUTO,
+                    },
+                    padding: t::Rect {
+                        left: len(pad as f32),
+                        right: len(pad as f32),
+                        top: len(pad as f32),
+                        bottom: len(pad as f32),
+                    },
+                    gap: t::Size {
+                        width: len(gap as f32),
+                        height: len(gap as f32),
+                    },
+                    align_items: if stretch {
+                        t::AlignItems::STRETCH
+                    } else {
+                        t::AlignItems::START
+                    },
+                    ..Default::default()
+                },
+                &lines,
+            )
+            .unwrap();
+        taffy.compute_layout(root, t::Size::MAX_CONTENT).unwrap();
+        layout(&mut tree, 0, Rect::new(0, 0, 4000, 4000));
+        // Every box inside its parent.
+        let same = ours.iter().zip(&theirs).all(|(&o, &th)| {
+            let l = taffy.layout(th).unwrap();
+            let (a, p) = (
+                tree.nodes[o].rect,
+                tree.nodes[tree.nodes[o].parent.unwrap()].rect,
+            );
+            (a.x - p.x, a.y - p.y, a.w, a.h)
+                == (
+                    l.location.x as i32,
+                    l.location.y as i32,
+                    l.size.width as u32,
+                    l.size.height as u32,
+                )
+        });
+        if !same {
+            if bad.is_empty() {
+                eprintln!("#{n}: w {w} gap {gap} pad {pad} stretch {stretch}\nrows {rows:?}");
+                for (&o, &th) in ours.iter().zip(&theirs) {
+                    let l = taffy.layout(th).unwrap();
+                    let (a, p) = (
+                        tree.nodes[o].rect,
+                        tree.nodes[tree.nodes[o].parent.unwrap()].rect,
+                    );
+                    eprintln!(
+                        "  ours {:?}  taffy {:?} {:?}",
+                        (a.x - p.x, a.y - p.y, a.w, a.h),
+                        l.location,
+                        l.size
+                    );
+                }
+            }
+            bad.push(n);
+        }
+    }
+    eprintln!(
+        "{} of {cases} columns of wrapping rows differ (seed {seed})",
+        bad.len()
+    );
+    assert!(
+        bad.is_empty(),
+        "{} of {cases} differ (seed {seed}): {:?}",
+        bad.len(),
+        &bad[..bad.len().min(10)]
+    );
+}
+
+#[test]
+fn a_pinned_child_is_out_of_the_flow_at_its_corner() {
+    let mut tree = Tree::new();
+    let card = tree.add(
+        None,
+        Style {
+            width: Length::Fixed(200),
+            padding: [10; 4],
+            gap: 5,
+            ..Style::DEFAULT
+        },
+    );
+    let fixed = |h: u32| Style {
+        width: Length::Fixed(50),
+        height: Length::Fixed(h),
+        ..Style::DEFAULT
+    };
+    let a = tree.add(Some(card), fixed(20));
+    let badge = tree.add(
+        Some(card),
+        Style {
+            pin: Pin::TopRight,
+            at: (2, 3),
+            ..fixed(8)
+        },
+    );
+    let b = tree.add(Some(card), fixed(30));
+    let bar = tree.add(
+        Some(card),
+        Style {
+            pin: Pin::BottomLeft,
+            width: Length::Fill(1),
+            ..fixed(4)
+        },
+    );
+    layout(&mut tree, 0, BOUNDS);
+    // The card is as tall as the two in the flow and the gap between them: the pinned ones take no room.
+    assert_eq!(tree.nodes[card].rect, Rect::new(0, 0, 200, 75));
+    assert_eq!(tree.nodes[a].rect, Rect::new(10, 10, 50, 20));
+    assert_eq!(tree.nodes[b].rect, Rect::new(10, 35, 50, 30));
+    assert_eq!(tree.nodes[badge].rect, Rect::new(138, 13, 50, 8));
+    assert_eq!(tree.nodes[bar].rect, Rect::new(10, 61, 180, 4));
+}
+
+#[test]
+fn a_dense_grid_fills_its_holes_when_the_tree_lends_the_bytes() {
+    let build = |dense: bool, bytes: usize| {
+        let mut tree = Tree::new();
+        tree.rows = vec![0; bytes];
+        let grid = tree.add(
+            None,
+            Style {
+                cols: 3,
+                width: Length::Fixed(300),
+                dense,
+                ..Style::DEFAULT
+            },
+        );
+        let cell = |span: u8| Style {
+            height: Length::Fixed(10),
+            span,
+            ..Style::DEFAULT
+        };
+        let kids = [2, 2, 1, 1].map(|s| tree.add(Some(grid), cell(s)));
+        layout(&mut tree, 0, BOUNDS);
+        (kids.map(|k| tree.nodes[k].rect), tree.nodes[grid].rect.h)
+    };
+    // In order: the second wide one starts a row, and the small ones follow it.
+    let (plain, h) = build(false, 64);
+    assert_eq!(plain[2], Rect::new(200, 10, 100, 10));
+    assert_eq!(plain[3], Rect::new(0, 20, 100, 10));
+    assert_eq!(h, 30);
+    // Dense: the first small one goes back up next to the first wide one.
+    let (dense, h) = build(true, 64);
+    assert_eq!(dense[0], Rect::new(0, 0, 200, 10));
+    assert_eq!(dense[1], Rect::new(0, 10, 200, 10));
+    assert_eq!(dense[2], Rect::new(200, 0, 100, 10));
+    assert_eq!(dense[3], Rect::new(200, 10, 100, 10));
+    assert_eq!(h, 20);
+    // With too few bytes for its rows it places in order, rather than half of each.
+    assert_eq!(build(true, 1), build(false, 64));
+    assert_eq!(build(true, 0), build(false, 64));
+}
+
+/// What a change costs next to a layout from scratch, on a page of 400 cards. Run by hand:
+/// `cargo test --release -p tsubo --test walk -- --ignored --nocapture`.
+#[test]
+#[ignore = "a benchmark, run by hand"]
+fn speed_of_a_change() {
+    let (mut tree, leaves) = page(400);
+    let rounds = 2_000u32;
+    let time = |tree: &mut Tree, all: bool, grows: bool| {
+        let start = std::time::Instant::now();
+        for k in 0..rounds {
+            let leaf = leaves[if grows { 0 } else { leaves.len() - 1 }];
+            tree.nodes[leaf].content =
+                Size::new(100 + k % 2 * 20, 10 + u32::from(grows) * (k % 2) * 6);
+            if all {
+                tree.nodes.iter_mut().for_each(|n| n.changed = true);
+            } else {
+                tree.touch(leaf);
+            }
+            layout(tree, 0, BOUNDS);
+        }
+        start.elapsed().as_secs_f64() * 1e6 / f64::from(rounds)
+    };
+    layout(&mut tree, 0, BOUNDS);
+    let scratch = time(&mut tree, true, false);
+    let wider = time(&mut tree, false, false);
+    let taller = time(&mut tree, false, true);
+    eprintln!(
+        "{} boxes: from scratch {scratch:.1} us; a text that got wider {wider:.2} us ({:.0}x); one that got taller, moving \
+         every card under it {taller:.1} us ({:.1}x)",
+        tree.nodes.len(),
+        scratch / wider,
+        scratch / taller
+    );
+    assert!(wider * 4.0 < scratch);
+}

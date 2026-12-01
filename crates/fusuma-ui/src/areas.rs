@@ -13,24 +13,8 @@
 //! Areas are placed in the order their first cell comes in (left to right, top to bottom), as a grid fills.
 
 use crate::tree::{BuildError, NodeId, Style, Tree};
-
-/// The most columns and rows a template has (a grid spans down in its first 8 columns).
-pub const MAX_AREAS: usize = 8;
-
-/// How many columns of at least `min` pixels, with `gap` between them, fit in `width` (CSS `repeat(auto-fill, minmax(min, 1fr))`):
-/// at least 1 and at most `max` (a grid has 8 columns to span down). Call it with the width the page has now (in `Env`, or the
-/// screen's) and build the grid with that many columns; the columns share the room evenly.
-#[must_use]
-pub const fn auto_fill(width: u32, min: u32, gap: u32, max: u8) -> u8 {
-    // n columns need n * min + (n - 1) * gap, so n <= (width + gap) / (min + gap).
-    let each = min.saturating_add(gap);
-    let n = match width.saturating_add(gap).checked_div(each) {
-        Some(n) => n,
-        None => max as u32,
-    };
-    let n = if n < 1 { 1 } else { n };
-    if n > max as u32 { max } else { n as u8 }
-}
+use tsubo::areas::Step;
+pub use tsubo::areas::{MAX_AREAS, auto_fill};
 
 /// Why a template or a placement was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,18 +37,21 @@ impl From<BuildError> for AreaError {
     }
 }
 
-/// A grid template of named areas, and how far the children have filled it.
-#[derive(Clone, Debug)]
-pub struct Areas<'a> {
-    cells: [[&'a str; MAX_AREAS]; MAX_AREAS],
-    cols: u8,
-    rows: u8,
-    /// The columns taken in each row, by a placed area or a spacer.
-    taken: [u8; MAX_AREAS],
-    /// Where the next child goes: the row and column the grid will put it at.
-    row: u8,
-    col: u8,
+impl From<tsubo::areas::AreaError> for AreaError {
+    fn from(e: tsubo::areas::AreaError) -> Self {
+        match e {
+            tsubo::areas::AreaError::BadShape => Self::BadShape,
+            tsubo::areas::AreaError::NotARectangle => Self::NotARectangle,
+            tsubo::areas::AreaError::Unknown => Self::Unknown,
+            tsubo::areas::AreaError::OutOfOrder => Self::OutOfOrder,
+        }
+    }
 }
+
+/// A grid template of named areas, and how far the children have filled it. The template and the search for each area's cells
+/// are `tsubo`'s ([`tsubo::areas::Areas`]); this puts the spacers in the tree.
+#[derive(Clone, Debug)]
+pub struct Areas<'a>(tsubo::areas::Areas<'a>);
 
 impl<'a> Areas<'a> {
     /// Reads a template: rows separated by `/`, cells by spaces, `.` for a cell no area owns.
@@ -73,112 +60,25 @@ impl<'a> Areas<'a> {
     /// [`AreaError::BadShape`] for an empty template, more than 8 rows or columns, or rows of different lengths;
     /// [`AreaError::NotARectangle`] when a name's cells are not one rectangle.
     pub fn new(template: &'a str) -> Result<Self, AreaError> {
-        let mut cells = [[""; MAX_AREAS]; MAX_AREAS];
-        let (mut rows, mut cols) = (0usize, 0usize);
-        for line in template.split('/') {
-            let mut n = 0;
-            for name in line.split_whitespace() {
-                if rows >= MAX_AREAS || n >= MAX_AREAS {
-                    return Err(AreaError::BadShape);
-                }
-                cells[rows][n] = name;
-                n += 1;
-            }
-            if n == 0 || (rows > 0 && n != cols) {
-                return Err(AreaError::BadShape);
-            }
-            cols = n;
-            rows += 1;
-        }
-        let areas = Self {
-            cells,
-            cols: cols as u8,
-            rows: rows as u8,
-            taken: [0; MAX_AREAS],
-            row: 0,
-            col: 0,
-        };
-        for (r, row) in areas.cells.iter().enumerate().take(rows) {
-            for (c, &name) in row.iter().enumerate().take(cols) {
-                if name != "."
-                    && areas.first_cell(name) == Some((r, c))
-                    && areas.rect(name) != Some(areas.measure(name))
-                {
-                    return Err(AreaError::NotARectangle);
-                }
-            }
-        }
-        Ok(areas)
+        Ok(Self(tsubo::areas::Areas::new(template)?))
     }
 
     /// How many columns the template has (what the grid needs: `Tree::grid(.., cols, ..)`).
     #[must_use]
     pub const fn columns(&self) -> u8 {
-        self.cols
+        self.0.columns()
     }
 
     /// How many rows the template has.
     #[must_use]
     pub const fn rows(&self) -> u8 {
-        self.rows
+        self.0.rows()
     }
 
     /// How many columns and rows the area `name` covers, if the template has it.
     #[must_use]
     pub fn size_of(&self, name: &str) -> Option<(u8, u8)> {
-        let (r0, c0, r1, c1, _) = self.rect(name)?;
-        Some(((c1 - c0 + 1) as u8, (r1 - r0 + 1) as u8))
-    }
-
-    /// The first cell, in reading order, that `name` owns.
-    fn first_cell(&self, name: &str) -> Option<(usize, usize)> {
-        (0..usize::from(self.rows))
-            .flat_map(|r| (0..usize::from(self.cols)).map(move |c| (r, c)))
-            .find(|&(r, c)| self.cells[r][c] == name)
-    }
-
-    /// The columns and rows from the first cell of `name` to the last one in each direction, and how many cells it owns.
-    fn measure(&self, name: &str) -> (usize, usize, usize, usize, usize) {
-        let mut b = (usize::MAX, usize::MAX, 0, 0, 0);
-        for (r, row) in self.cells.iter().enumerate().take(usize::from(self.rows)) {
-            for (c, &cell) in row.iter().enumerate().take(usize::from(self.cols)) {
-                if cell == name {
-                    b = (b.0.min(r), b.1.min(c), b.2.max(r), b.3.max(c), b.4 + 1);
-                }
-            }
-        }
-        b
-    }
-
-    /// The same shape as `measure` if the cells of `name` make a full rectangle: its bounds and the cells that fill them.
-    fn rect(&self, name: &str) -> Option<(usize, usize, usize, usize, usize)> {
-        let (r0, c0, r1, c1, _) = self.measure(name);
-        (r0 != usize::MAX).then(|| (r0, c0, r1, c1, (r1 - r0 + 1) * (c1 - c0 + 1)))
-    }
-
-    /// Where a child `span` columns wide goes next, as the grid will put it: the first run of free columns from the cursor in
-    /// this row, else the start of a later row.
-    fn next_run(&self, span: u8) -> Option<(u8, u8)> {
-        let (mut row, mut col) = (self.row, self.col);
-        while row < self.rows {
-            let free = |c: u8| (c..c + span).all(|k| self.taken[usize::from(row)] >> k & 1 == 0);
-            if let Some(c) = (col..=self.cols.checked_sub(span)?).find(|&c| free(c)) {
-                return Some((row, c));
-            }
-            row += 1;
-            col = 0;
-        }
-        None
-    }
-
-    /// Records a child of `span` columns and `rows` rows at the cursor `(row, col)` and moves the cursor past it.
-    fn take(&mut self, (row, col): (u8, u8), span: u8, rows: u8) {
-        for r in row..(row + rows).min(self.rows) {
-            for c in col..col + span {
-                self.taken[usize::from(r)] |= 1 << c;
-            }
-        }
-        (self.row, self.col) = (row, col + span);
+        self.0.size_of(name)
     }
 
     /// Adds `name` to `grid`: puts spacers in the empty cells before it, and returns the style (columns and rows covered) to
@@ -193,31 +93,12 @@ impl<'a> Areas<'a> {
         grid: NodeId,
         name: &str,
     ) -> Result<Style, AreaError> {
-        let (r0, c0, r1, c1, _) = self
-            .rect(name)
-            .filter(|_| name != ".")
-            .ok_or(AreaError::Unknown)?;
-        let (span, rows) = ((c1 - c0 + 1) as u8, (r1 - r0 + 1) as u8);
         loop {
-            let at = self.next_run(span).ok_or(AreaError::OutOfOrder)?;
-            if (usize::from(at.0), usize::from(at.1)) == (r0, c0) {
-                self.take(at, span, rows);
-                return Ok(Style::new().span(span).row_span(rows));
-            }
-            self.hole(tree, grid)?;
+            match self.0.step(name)? {
+                Step::Area { span, rows } => return Ok(Style::new().span(span).row_span(rows)),
+                Step::Hole => tree.spacer(Some(grid), Style::new())?,
+            };
         }
-    }
-
-    /// Fills the cell the grid would use next with a spacer, if no area owns it.
-    fn hole<const N: usize>(&mut self, tree: &mut Tree<N>, grid: NodeId) -> Result<(), AreaError> {
-        let at = self.next_run(1).ok_or(AreaError::OutOfOrder)?;
-        if self.cells[usize::from(at.0)][usize::from(at.1)] != "." {
-            // The cell belongs to an area that has not been placed yet.
-            return Err(AreaError::OutOfOrder);
-        }
-        tree.spacer(Some(grid), Style::new())?;
-        self.take(at, 1, 1);
-        Ok(())
     }
 
     /// Fills the cells after the last area with spacers, so that the grid has every row of the template.
@@ -229,8 +110,8 @@ impl<'a> Areas<'a> {
         tree: &mut Tree<N>,
         grid: NodeId,
     ) -> Result<(), AreaError> {
-        while self.next_run(1).is_some() {
-            self.hole(tree, grid)?;
+        while self.0.fill()? {
+            tree.spacer(Some(grid), Style::new())?;
         }
         Ok(())
     }

@@ -2,7 +2,8 @@
 //! small one fills a hole an earlier row left, even though it comes later in the view.
 //!
 //! The normal walk of a grid places each child once, in order, and never looks back, so it keeps no more than a few bytes. Dense
-//! has to remember which cells of every row above are taken, which is as many bytes as there are rows, so it needs `alloc`. It
+//! has to remember which cells of every row above are taken, which is as many bytes as there are rows, so it needs `alloc`
+//! here (the search itself is `tsubo::dense::Packer`, over bytes it is lent). It
 //! is worked out as a table, from the spans alone, before a grid is walked: where each child goes (row and column) and which child
 //! comes after which in reading order (row by row, left to right). The walk then takes the children in that order and the
 //! columns from the table; everything else (row heights, spans, stretching) is the walk it always was.
@@ -120,40 +121,23 @@ impl<const N: usize> Tree<N> {
         let Kind::Flow { cols, .. } = self.nodes[i].kind else {
             return;
         };
-        let cols = usize::from(cols);
-        let full: u16 = (1 << cols) - 1;
-        // One bit per column, one byte per row.
-        let mut taken: Vec<u8> = Vec::new();
-        let mut placed: Vec<(u16, u8, u16)> = Vec::new();
-        // Every row before this one is full: where the search for a place starts, so a long grid is not searched from the top each time.
-        let mut from = 0usize;
+        // A grid never has more rows than its children cover between them: one byte for each is enough for the search.
+        let mut rows = 0usize;
         let mut c = self.live(self.nodes[i].first);
         while let Some(ci) = c {
             let n = &self.nodes[usize::from(ci)];
-            let span = (n.style.span_of() as usize).min(cols);
-            let rows = (n.style.rspan_of() as usize).max(1);
-            let mask = (((1u16 << span) - 1) as u8, span);
-            let (row, col) = 'found: {
-                let mut r = from;
-                loop {
-                    if taken.len() < r + rows {
-                        taken.resize(r + rows, 0);
-                    }
-                    for col in 0..=cols - mask.1 {
-                        let bits = mask.0 << col;
-                        if taken[r..r + rows].iter().all(|t| t & bits == 0) {
-                            break 'found (r, col);
-                        }
-                    }
-                    r += 1;
-                }
-            };
-            for t in &mut taken[row..row + rows] {
-                *t |= mask.0 << col;
-            }
-            while from < taken.len() && u16::from(taken[from]) == full {
-                from += 1;
-            }
+            rows = rows.saturating_add((n.style.rspan_of() as usize).max(1));
+            c = self.live(n.next);
+        }
+        let mut taken: Vec<u8> = alloc::vec![0; rows];
+        let mut packer = tsubo::dense::Packer::new(cols, &mut taken);
+        let mut placed: Vec<(u16, u8, u16)> = Vec::new();
+        let mut c = self.live(self.nodes[i].first);
+        while let Some(ci) = c {
+            let n = &self.nodes[usize::from(ci)];
+            let (row, col) = packer
+                .place(&mut taken, n.style.span_of(), n.style.rspan_of())
+                .unwrap_or_default();
             placed.push((u16::try_from(row).unwrap_or(u16::MAX), col as u8, ci));
             c = self.live(n.next);
         }

@@ -912,7 +912,6 @@ impl<const N: usize> Tree<N> {
     /// Puts the children that are pinned (see [`Style::pin`]) at their corner of the padding box of `i`, at the size they ask for.
     #[cfg(feature = "box-model")]
     fn place_pinned(&mut self, i: usize) {
-        use crate::tree::Pin;
         if !matches!(
             self.nodes[i].kind,
             Kind::Stack(_)
@@ -933,32 +932,18 @@ impl<const N: usize> Tree<N> {
                 continue;
             }
             let (st, size, (sx, sy)) = (n.style, n.size, n.shift);
-            let (ax, ay) = (i64::from(st.at.0), i64::from(st.at.1));
-            let along = |len: Length, own: u32, room: u32, at: i64| match len {
-                Length::Fixed(f) => f,
-                Length::Fill(_) => i64::from(room).saturating_sub(at.abs()).max(0) as u32,
-                Length::Percent(p) => ((u64::from(room) * u64::from(p) + 50) / 100) as u32,
-                Length::Content => own,
-            };
             #[cfg(feature = "box-model")]
             let st = st.with_bounds_in((Some(area.w), Some(area.h)));
-            let held = st.clamp(Size::new(
-                along(st.width, size.w, area.w, ax),
-                along(st.height, size.h, area.h, ay),
+            let at = (i32::from(st.at.0), i32::from(st.at.1));
+            let held = st.clamp(tsubo::pin::size(
+                st.width,
+                st.height,
+                size,
+                Size::new(area.w, area.h),
+                at,
             ));
-            let (w, h) = (held.w, held.h);
-            let x = match st.pin {
-                Pin::TopLeft | Pin::BottomLeft | Pin::Flow => offset(area.x, ax),
-                Pin::TopRight | Pin::BottomRight => offset(area.right(), -(ax + i64::from(w))),
-            };
-            let y = match st.pin {
-                Pin::TopLeft | Pin::TopRight | Pin::Flow => offset(area.y, ay),
-                Pin::BottomLeft | Pin::BottomRight => offset(area.bottom(), -(ay + i64::from(h))),
-            };
-            self.set_rect(
-                ci,
-                Rect::new(x, y, w, h).translate(i32::from(sx), i32::from(sy)),
-            );
+            let at = tsubo::pin::rect(st.pin, at, area, held);
+            self.set_rect(ci, at.translate(i32::from(sx), i32::from(sy)));
         }
     }
 

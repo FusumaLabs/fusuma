@@ -41,12 +41,18 @@ struct Flat {
     content: Vec<Size>,
     measured: Vec<Size>,
     rect: Vec<Rect>,
+    /// Where a dense grid puts each child, and the bytes it works that out with.
+    cell: Vec<Option<(u32, u32)>>,
+    rows: [u8; 64],
 }
 
 impl Nodes for Flat {
     type Id = usize;
     fn style(&self, id: usize) -> Style {
         self.style[id]
+    }
+    fn parent(&self, id: usize) -> Option<usize> {
+        (id > 0).then_some(0)
     }
     fn first_child(&self, id: usize) -> Option<usize> {
         (id == 0 && self.style.len() > 1).then_some(1)
@@ -63,8 +69,20 @@ impl Nodes for Flat {
     fn set_measured(&mut self, id: usize, size: Size) {
         self.measured[id] = size;
     }
+    fn rect(&self, id: usize) -> Rect {
+        self.rect[id]
+    }
     fn set_rect(&mut self, id: usize, rect: Rect) {
         self.rect[id] = rect;
+    }
+    fn cell(&self, id: usize) -> Option<(u32, u32)> {
+        self.cell[id]
+    }
+    fn set_cell(&mut self, id: usize, cell: Option<(u32, u32)>) {
+        self.cell[id] = cell;
+    }
+    fn scratch(&mut self) -> &mut [u8] {
+        &mut self.rows
     }
 }
 
@@ -75,6 +93,8 @@ impl Flat {
             content: vec![Size::default()],
             measured: Vec::new(),
             rect: Vec::new(),
+            cell: Vec::new(),
+            rows: [0; 64],
         }
     }
 
@@ -87,6 +107,7 @@ impl Flat {
     fn run(mut self) -> Vec<Rect> {
         self.measured = vec![Size::default(); self.style.len()];
         self.rect = vec![Rect::default(); self.style.len()];
+        self.cell = vec![None; self.style.len()];
         layout(&mut self, 0, Rect::new(0, 0, 4000, 4000));
         self.rect[1..].to_vec()
     }
@@ -273,6 +294,8 @@ fn grids_agree_with_taffys_css_grid() {
             ][r.next(4) as usize]
         };
         let items = (r.next(3) == 0).then(|| place(&mut r));
+        // One grid in three places dense: a child goes back up into a hole an earlier row left.
+        let dense = count >= 2 && r.next(3) == 0;
         // Each child: width, height, margin, columns, whether the width is its own (else it asks for it and fills its cell),
         // its own place in the cell.
         let kids: Vec<(u32, u32, u32, u8, bool, Option<SelfAlign>)> = (0..1 + r.next(12))
@@ -301,6 +324,7 @@ fn grids_agree_with_taffys_css_grid() {
             row_gap: Some(row_gap),
             align: how,
             justify_items: items.unwrap_or(SelfAlign::Auto),
+            dense,
             ..Style::DEFAULT
         });
         let mut taffy: t::TaffyTree<()> = t::TaffyTree::new();
@@ -385,6 +409,11 @@ fn grids_agree_with_taffys_css_grid() {
                         height: len(row_gap as f32),
                     },
                     justify_items: items.map_or_else(t::AlignItems::default, css),
+                    grid_auto_flow: if dense {
+                        t::GridAutoFlow::RowDense
+                    } else {
+                        t::GridAutoFlow::Row
+                    },
                     align_items: css_align(how),
                     ..Default::default()
                 },
@@ -408,7 +437,7 @@ fn grids_agree_with_taffys_css_grid() {
         if !same {
             if bad == 0 {
                 first = format!(
-                    "#{n}: w {w} gap {gap}/{row_gap} {how:?} items {items:?}\ntracks {:?}\nkids  {kids:?}\nours  {a:?}\ntaffy {b:?}",
+                    "#{n}: w {w} gap {gap}/{row_gap} {how:?} items {items:?} dense {dense}\ntracks {:?}\nkids  {kids:?}\nours  {a:?}\ntaffy {b:?}",
                     tracks.iter().map(|k| k.size()).collect::<Vec<_>>()
                 );
             }

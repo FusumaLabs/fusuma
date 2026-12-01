@@ -41,6 +41,7 @@ struct Node {
     style: Style,
     kids: Vec<usize>,
     next: Option<usize>,
+    parent: Option<usize>,
     measured: Size,
     rect: Rect,
 }
@@ -52,6 +53,9 @@ impl Nodes for Tree {
     type Id = usize;
     fn style(&self, id: usize) -> Style {
         self.0[id].style
+    }
+    fn parent(&self, id: usize) -> Option<usize> {
+        self.0[id].parent
     }
     fn first_child(&self, id: usize) -> Option<usize> {
         self.0[id].kids.first().copied()
@@ -65,6 +69,9 @@ impl Nodes for Tree {
     fn set_measured(&mut self, id: usize, size: Size) {
         self.0[id].measured = size;
     }
+    fn rect(&self, id: usize) -> Rect {
+        self.0[id].rect
+    }
     fn set_rect(&mut self, id: usize, rect: Rect) {
         self.0[id].rect = rect;
     }
@@ -75,6 +82,7 @@ impl Tree {
         let id = self.0.len();
         self.0.push(Node {
             style,
+            parent,
             ..Node::default()
         });
         if let Some(p) = parent {
@@ -450,6 +458,9 @@ fn a_tree_is_laid_out_without_a_heap() {
         fn style(&self, id: usize) -> Style {
             self.style[id]
         }
+        fn parent(&self, id: usize) -> Option<usize> {
+            (id > 0).then_some(0)
+        }
         fn first_child(&self, id: usize) -> Option<usize> {
             (id == 0).then_some(1)
         }
@@ -461,6 +472,9 @@ fn a_tree_is_laid_out_without_a_heap() {
         }
         fn set_measured(&mut self, id: usize, size: Size) {
             self.measured[id] = size;
+        }
+        fn rect(&self, id: usize) -> Rect {
+            self.rect[id]
         }
         fn set_rect(&mut self, id: usize, rect: Rect) {
             self.rect[id] = rect;

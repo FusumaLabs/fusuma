@@ -20,42 +20,7 @@ const OFFSET: u32 = 2;
 /// How long the pointer rests on the anchor before a tooltip opens, in milliseconds.
 pub const TOOLTIP_DELAY_MS: u16 = 500;
 
-/// Which side of its anchor a panel sits on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Side {
-    /// Under it.
-    #[default]
-    Below,
-    /// Over it.
-    Above,
-    /// To its right.
-    Right,
-    /// To its left.
-    Left,
-}
-
-impl Side {
-    const fn flipped(self) -> Self {
-        match self {
-            Self::Below => Self::Above,
-            Self::Above => Self::Below,
-            Self::Right => Self::Left,
-            Self::Left => Self::Right,
-        }
-    }
-}
-
-/// How a panel lines up with its anchor along the side it is on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Align {
-    /// Its start edge on the anchor's (left for a panel above or below, top beside).
-    #[default]
-    Start,
-    /// Centred on the anchor.
-    Center,
-    /// Its end edge on the anchor's.
-    End,
-}
+pub use tsubo::anchor::{Align, Side};
 
 /// A popover that opens when the pointer has rested on its anchor for `delay` milliseconds, and closes when it leaves both.
 #[derive(Clone, Copy, Debug)]
@@ -263,41 +228,8 @@ impl<const N: usize> Tree<N> {
         }
         .min(inner.w);
         let h = want.h.min(inner.h);
-        place(anchor, Size::new(w, h), inner, p.side, p.align)
+        tsubo::anchor::place(anchor, Size::new(w, h), inner, p.side, p.align, OFFSET)
     }
-}
-
-/// The rectangle of a `size` panel on `side` of `anchor`, lined up by `align`, flipped when it does not fit and then clamped to `inner`.
-fn place(anchor: Rect, size: Size, inner: Rect, side: Side, align: Align) -> Rect {
-    let off = i64::from(OFFSET);
-    let (aw, ah) = (i64::from(anchor.w), i64::from(anchor.h));
-    let (w, h) = (i64::from(size.w), i64::from(size.h));
-    let (ax, ay) = (i64::from(anchor.x), i64::from(anchor.y));
-    let (il, it) = (i64::from(inner.x), i64::from(inner.y));
-    let (ir, ib) = (i64::from(inner.right()), i64::from(inner.bottom()));
-    // The start of the panel along `own` for an anchor spanning `at..at + len`.
-    let along = |at: i64, len: i64, own: i64| match align {
-        Align::Start => at,
-        Align::Center => at + (len - own) / 2,
-        Align::End => at + len - own,
-    };
-    // Where the panel's main-axis start is on `s`, and whether it lies inside.
-    let main = |s: Side| match s {
-        Side::Below => (ay + ah + off, ay + ah + off + h <= ib),
-        Side::Above => (ay - off - h, ay - off - h >= it),
-        Side::Right => (ax + aw + off, ax + aw + off + w <= ir),
-        Side::Left => (ax - off - w, ax - off - w >= il),
-    };
-    let (first, fits) = main(side);
-    let (other, other_fits) = main(side.flipped());
-    let at = if fits || !other_fits { first } else { other };
-    let clamp = |v: i64, lo: i64, hi: i64| v.clamp(lo, hi.max(lo));
-    let (x, y) = if matches!(side, Side::Below | Side::Above) {
-        (clamp(along(ax, aw, w), il, ir - w), clamp(at, it, ib - h))
-    } else {
-        (clamp(at, il, ir - w), clamp(along(ay, ah, h), it, ib - h))
-    };
-    Rect::new(x as i32, y as i32, size.w, size.h)
 }
 
 #[cfg(test)]
@@ -321,7 +253,8 @@ mod tests {
         let inner = Rect::new(0, 0, 300, 300);
         let anchor = Rect::new(100, 100, 40, 20);
         let size = Size::new(60, 30);
-        let at = |side, align, anchor| place(anchor, size, inner, side, align);
+        let at =
+            |side, align, anchor| tsubo::anchor::place(anchor, size, inner, side, align, OFFSET);
         assert_eq!(
             at(Side::Below, Align::Start, anchor),
             Rect::new(100, 122, 60, 30)
@@ -353,12 +286,13 @@ mod tests {
             at(Side::Below, Align::Start, Rect::new(280, 100, 40, 20)).x,
             240
         );
-        let tall = place(
+        let tall = tsubo::anchor::place(
             Rect::new(0, 140, 300, 20),
             Size::new(60, 200),
             inner,
             Side::Below,
             Align::Start,
+            OFFSET,
         );
         assert!(tall.y >= 0 && tall.bottom() <= 300);
         // Beside the anchor, flipped when the right side has no room.

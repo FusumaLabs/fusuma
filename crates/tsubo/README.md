@@ -28,7 +28,11 @@ Integer, `no_std`, allocation-free box layout for user interfaces. It is the lay
 | `flex::Item`, `flex::Plan` | the flex solver: given what each child asks for along the axis, it says what each one takes |
 | `flex::Line`, `flex::Child`, `flex::Run` | a whole row or column over plain values: every child gets its place along and across the line (margins and auto margins, `justify`, `align` and `align_self`, baselines, ratio, least and most, sticky children of a scrolling line) |
 | `wrap::Wrap`, `wrap::Cells`, `wrap::Cursor` | rows that wrap and grids over any list of children: up to eight column tracks (fixed, as wide as the widest cell, a share), children over several columns and rows, rows that are fixed, equal or as tall as their cells, `align-content`; each child is handed out with its place and nothing is allocated |
-| `tree::Nodes`, `tree::Style`, `tree::layout` | nested rows, columns, wrapping rows and grids over **your** tree: implement the trait (children, a size and a rectangle per node), call `layout` |
+| `tree::Nodes`, `tree::Style`, `tree::layout` | nested rows, columns, wrapping rows and grids over **your** tree: implement the trait (parent, children, a size and a rectangle per node), call `layout`. No recursion, so any depth of tree on the same stack; with a flag per node, only what changed is laid out |
+| `dense::Packer` | dense grid placement (`grid-auto-flow: row dense`): where each child goes, over bytes the caller lends |
+| `areas::Areas` | named grid areas (`grid-template-areas`): a template of up to 8 by 8 cells, and for each name the columns and rows it covers and the empty cells to fill before it |
+| `pin` | children out of the flow, at a corner of their container (`position: absolute`) |
+| `anchor::place` | a panel on a side of another box, flipped to the other side when it does not fit and kept inside the screen (CSS anchor positioning) |
 
 `Plan::solve` shares the room among `Fill` children, holds each between its least and most size, and takes room back from
 children that shrink when nothing fits. It finds the result CSS reaches by repeatedly freezing children, but with one
@@ -36,10 +40,16 @@ bisection and no list of frozen children, so it needs no memory.
 
 ## What is not in it
 
-Pins, scroll snap, named grid areas, dense packing (the walk takes the places from the caller: `Cells::placed`) and laying out only
-what changed live in `fusuma-ui`'s own tree walk, which is built on `flex::Line` and `wrap::Wrap`. `tsubo` knows nothing about
-widgets or drawing. `tree::layout` recurses, so the stack it needs grows with the depth of the tree; `fusuma-ui` walks without
-recursion. A wrapping row in `tree` breaks at its own width when that is fixed; with any other width it is measured as one line.
+Scrolling, sticky offsets while a list moves, scroll snap, hidden nodes, text that wraps (a leaf says what its content asks
+for, at one size) and overlays live in `fusuma-ui`'s own tree walk, which is built on the same `flex::Line`, `wrap::Wrap`,
+`dense::Packer`, `areas::Areas`, `pin` and `anchor::place`. `tsubo` knows nothing about widgets or drawing.
+
+## Only what changed
+
+Keep a flag per node and give it to `Nodes::changed` and `Nodes::set_changed`. When a node's style, content or children
+change, set its flag and the flag of every node above it; `layout` then measures only those, places only the boxes that changed
+or moved, and clears the flags. A subtree with clear flags whose rectangle comes out the same is not looked at. Without the two
+methods every layout is from scratch.
 
 ## Example
 
@@ -74,10 +84,12 @@ struct Page {
 impl Nodes for Page {
     type Id = usize;
     fn style(&self, id: usize) -> Style { self.style[id] }
+    fn parent(&self, id: usize) -> Option<usize> { (id > 0).then_some(0) }
     fn first_child(&self, id: usize) -> Option<usize> { (id == 0).then_some(1) }
     fn next_sibling(&self, id: usize) -> Option<usize> { (id == 1).then_some(2) }
     fn measured(&self, id: usize) -> Size { self.measured[id] }
     fn set_measured(&mut self, id: usize, size: Size) { self.measured[id] = size; }
+    fn rect(&self, id: usize) -> Rect { self.rect[id] }
     fn set_rect(&mut self, id: usize, rect: Rect) { self.rect[id] = rect; }
 }
 
@@ -99,8 +111,11 @@ assert_eq!(page.rect[2], Rect::new(110, 0, 210, 40));
 
 Against [Taffy](https://github.com/DioxusLabs/taffy) as an oracle, a dev-dependency only (the crate itself depends on nothing):
 `tests/taffy_oracle.rs` lays out random trees of nested rows and columns with both and demands the same places (0 of 314 000
-trees differed on four seeds), `tests/wrap_oracle.rs` does it for rows that wrap (0 of 600 000) and grids (3 of 600 000, a
-pixel in a column under a child over several auto columns), and `fusuma-ui`'s `flex_oracle.rs` and `grid_oracle.rs` do the same for its walk (a new seed every
-week in CI), which is also fuzzed with an incremental-versus-full check. Speed: a dashboard of 838 boxes from scratch takes
+trees differed on four seeds), `tests/wrap_oracle.rs` does it for rows that wrap (0 of 600 000) and grids, dense ones too (3 of
+600 000, a pixel in a column under a child over several auto columns), `tests/walk.rs` for wrapping rows that take their width
+from a column (0 of 500 000), and `fusuma-ui`'s `flex_oracle.rs` and `grid_oracle.rs` do the same for its walk (a new seed every
+week in CI), which is also fuzzed with an incremental-versus-full check. `tests/walk.rs` also changes random trees (rows,
+columns, wrapping rows, grids, pinned boxes) at random and demands, after every change, the places a layout from scratch gives,
+and lays out a tree 200 000 boxes deep on a 64 KB stack. Speed: a dashboard of 838 boxes from scratch takes
 `tree::layout` about a third of Taffy's time, with no allocation (`speed_against_taffy`, run by hand); `fusuma-ui` is compared
 in `taffy_bench.rs` and, against iced, in `benches/cross-toolkit`.

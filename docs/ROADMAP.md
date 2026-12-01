@@ -939,7 +939,32 @@ flows and grids run on it and its 200 000-case grid oracle checks it as before; 
 wrapping rows and 3 of 600 000 grids differ on three seeds, a pixel in a column under a child over several auto columns, the known one). A
 wrapping row in `tree` breaks at its own width only when that is fixed (a measure does not know the width yet; `fusuma-ui` measures again).
 
-Not done, in order of what it would give: named areas, dense packing (the search for a free place) and pins still live only in `fusuma-ui`;
-`tree::layout` lays out everything each time (the dirty flags and the cache of `fusuma-ui` are what make a changed cell 5 to 10 times
-cheaper than Taffy, and they need a place to keep a flag per node, so one more method on the trait); a walk without recursion for deep trees on a
-small stack.
+`tsubo` is a layout engine of its own now: what was left in `fusuma-ui` moved, and `tree::layout` got the three things it lacked.
+Moved, not rewritten, so `fusuma-ui`'s oracles and fuzzers check them as before: the search for a free place of a dense grid
+(`dense::Packer`, over bytes the caller lends: a grid never has more rows than its children's row spans added up, so `fusuma-ui`
+allocates that many), the template of named areas (`areas::Areas`: `step` says "a hole first" or "this area, so many columns and
+rows", `fill` the holes at the end; `fusuma-ui::Areas` keeps its API and only adds the spacers), the size and place of a pinned
+child (`pin::size`, `pin::rect`) and of a panel hung from another box (`anchor::place`, with `Side` and `Align`).
+`tree::layout` now lays out pinned children (`Style::pin`, `at`) and dense grids (`Style::dense`; the tree lends the bytes through
+`Nodes::scratch` and keeps a cell per child, and a grid with too few bytes places in order), and:
+- **does not recurse.** `Nodes` has `parent` and `rect`, and both walks go from a node to its child, its sibling or its parent. A
+  tree 200 000 boxes deep is laid out on a 64 KB stack (`a_tree_of_any_depth_is_laid_out_on_a_small_stack`).
+- **lays out only what changed**, for a tree that keeps a flag per node (`Nodes::changed`, `set_changed`; without them, all of it
+  each time). The caller sets the flag on what changed and on every node above; the measuring walk goes down only through set
+  flags, the placing walk skips a subtree whose flag is clear and whose rectangle came out the same, and the flags are cleared
+  on the way. `tests/walk.rs` changes random trees (rows, columns, wrapping rows, grids dense or not, pinned boxes) at random
+  1 200 000 times on four seeds and gets the places of a layout from scratch every time, with 73 % of the placings saved;
+  mutation-checked (a moved box that does not ask for its children to be placed, or a walk that does not skip, fails). On a page
+  of 1 601 boxes: 67 us from scratch, 15 us for a text that got wider (the page still shares its room among its 400 cards).
+- **wraps a row at the width its parent gives it.** A wrapping row without a fixed width (a fill, a percent, stretched across a
+  column) is measured as one line, placed, measured again at the width it got and what is under it placed again, as `fusuma-ui`
+  does for its flows. Such a row and what is above it keep their flags (their size depends on where they are put). Against Taffy's
+  `flex-wrap`: 0 of 500 000 columns of wrapping rows differ on four seeds; dense grids are in the grid oracle (Taffy's
+  `grid-auto-flow: row dense`), which fails without the packing.
+From scratch the dashboard of 838 boxes went from 28 to 30 us (Taffy 90): the flags and the pin of each child are looked at.
+
+Not done: `fusuma-ui` still has its own walk and is not a thin caller of `tree::layout`: it measures widgets and text that
+wraps, scrolls, hides nodes, places overlays, and moves an unchanged subtree without placing it (`KEPT`), which `tree::layout`
+does not do (a card that moves has its children placed again: 59 us of the 67 when the first card of the page grows). One flag
+does not tell "this node changed" from "something under it did", so a parent of a changed leaf places all its children; two
+flags, as in `fusuma-ui`, would save that. Publishing `tsubo` on its own (version, CI) is the step after.

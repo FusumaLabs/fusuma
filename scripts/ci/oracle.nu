@@ -18,5 +18,5 @@ def main [--seed: string = ""] {
     $env.ORACLE_SEED = $s
     $env.ORACLE_CASES = "200000"
     cargo test --release -p fusuma-ui --features "box-model,alloc" --test flex_oracle --test grid_oracle
-    cargo test --release -p tsubo --test taffy_oracle --test wrap_oracle
+    cargo test --release -p tsubo --test taffy_oracle --test wrap_oracle --test walk
 }
