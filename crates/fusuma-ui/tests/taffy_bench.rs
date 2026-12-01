@@ -1,9 +1,10 @@
-#![allow(clippy::unwrap_used, clippy::cast_precision_loss)]
 //! Ours against Taffy on the same page: a dashboard of cards in a grid, each card a header row and rows of three filling cells
 //! (about 900 nodes). Reports time and allocations for a layout from scratch (the width of the page changes) and for small changes
 //! (one cell gets shorter or taller), and checks first that the two agree on where things are, so the numbers compare like with like.
 //!
 //! Run: `cargo test --release -p fusuma-ui --features box-model --test taffy_bench -- --ignored --nocapture`.
+#![cfg(feature = "box-model")]
+#![allow(clippy::unwrap_used, clippy::cast_precision_loss)]
 
 use allocation_counter::measure;
 use fusuma_render::Rect;

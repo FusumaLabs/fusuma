@@ -1,12 +1,12 @@
+//! Our grid (column tracks `Fixed`, `Fill` and `Auto`, spans, gaps, a gap of its own between rows, margins, `align`, `justify-items`
+//! and `justify-self`) against Taffy's CSS grid. Every child is compared by where it is and how big it is. Half of the children have
+//! a width of its own (which CSS keeps) and half have none (they fill their cell unless `justify` puts them at their own size).
 #![cfg(feature = "box-model")]
 #![allow(
     clippy::unwrap_used,
     clippy::too_many_lines,
     clippy::cast_precision_loss
 )]
-//! Our grid (column tracks `Fixed`, `Fill` and `Auto`, spans, gaps, a gap of its own between rows, margins, `align`, `justify-items`
-//! and `justify-self`) against Taffy's CSS grid. Every child is compared by where it is and how big it is. Half of the children have
-//! a width of its own (which CSS keeps) and half have none (they fill their cell unless `justify` puts them at their own size).
 
 use fusuma_render::Rect;
 use fusuma_ui::{CrossAlign, Length, NodeId, SelfAlign, Style, Theme, Track, Tree};

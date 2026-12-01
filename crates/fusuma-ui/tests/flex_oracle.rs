@@ -1,12 +1,12 @@
+//! Our row and column against Taffy's flexbox, which is checked against browsers: the same random containers (fixed and filling
+//! children, gap, padding, margins, least and most sizes, `align`, `align_self`, `justify`) laid out by both must put every child
+//! at the same place. Two pixels of size and of place are allowed where Taffy rounds each share of f32 room and we hand out integers (the shares add up to the room exactly, so the error does not grow).
 #![cfg(feature = "box-model")]
 #![allow(
     clippy::unwrap_used,
     clippy::too_many_lines,
     clippy::cast_precision_loss
 )]
-//! Our row and column against Taffy's flexbox, which is checked against browsers: the same random containers (fixed and filling
-//! children, gap, padding, margins, least and most sizes, `align`, `align_self`, `justify`) laid out by both must put every child
-//! at the same place. Two pixels of size and of place are allowed where Taffy rounds each share of f32 room and we hand out integers (the shares add up to the room exactly, so the error does not grow).
 
 use fusuma_render::Rect;
 use fusuma_ui::{Axis, CrossAlign, Justify, Length, NodeId, SelfAlign, Style, Theme, Tree};

@@ -1671,6 +1671,7 @@ impl<const N: usize> Tree<N> {
 
     /// A child's style and size with its percent lengths turned into pixels of the room in its parent (`main` is `None` where the
     /// parent has no room along its direction to measure against).
+    #[inline(always)]
     fn resolve_percent(child: &Node, axis: Axis, main: Option<u32>, cross: u32) -> (Style, Size) {
         // Most children have no percent: they are what they are.
         if !matches!(child.style.width, Length::Percent(_))
@@ -1679,6 +1680,17 @@ impl<const N: usize> Tree<N> {
         {
             return (child.style, child.size);
         }
+        Self::resolve_percent_of(child, axis, main, cross)
+    }
+
+    /// [`resolve_percent`](Self::resolve_percent) for a child that has a percent.
+    #[inline(never)]
+    fn resolve_percent_of(
+        child: &Node,
+        axis: Axis,
+        main: Option<u32>,
+        cross: u32,
+    ) -> (Style, Size) {
         let (mut st, mut size) = (child.style, child.size);
         let part = |len: Length, total: Option<u32>, own: u32| match (len, total) {
             (Length::Percent(p), Some(t)) => (
