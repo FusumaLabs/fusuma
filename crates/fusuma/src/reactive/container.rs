@@ -216,6 +216,23 @@ impl<C> Container<C> {
         self
     }
 
+    /// A least width and height that are a percent of the room inside the parent (0 leaves a side as it is): CSS `min-width: 30%`.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn min_percent(mut self, w: u8, h: u8) -> Self {
+        self.style = self.style.min_percent(w, h);
+        self
+    }
+
+    /// A most width and height that are a percent of the room inside the parent (0 leaves a side as it is): CSS `max-width: 80%`.
+    /// With `Length::Percent` and `min_size` it is CSS `clamp()`.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn max_percent(mut self, w: u8, h: u8) -> Self {
+        self.style = self.style.max_percent(w, h);
+        self
+    }
+
     /// This child does not shrink below what its content asks for along the flow of its container (CSS `min-width: auto`).
     #[cfg(feature = "box-model")]
     #[must_use]

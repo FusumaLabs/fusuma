@@ -1393,6 +1393,8 @@ impl<const N: usize> Tree<N> {
                 Length::Percent(p) => ((u64::from(room) * u64::from(p) + 50) / 100) as u32,
                 Length::Content => own,
             };
+            #[cfg(feature = "box-model")]
+            let st = st.with_bounds_in((Some(area.w), Some(area.h)));
             let held = st.clamp(Size::new(
                 along(st.width, size.w, area.w, ax),
                 along(st.height, size.h, area.h, ay),
@@ -1673,6 +1675,7 @@ impl<const N: usize> Tree<N> {
         // Most children have no percent: they are what they are.
         if !matches!(child.style.width, Length::Percent(_))
             && !matches!(child.style.height, Length::Percent(_))
+            && !child.style.has_percent_bounds()
         {
             return (child.style, child.size);
         }
@@ -1691,6 +1694,10 @@ impl<const N: usize> Tree<N> {
         };
         (st.width, size.w) = part(st.width, wt, size.w);
         (st.height, size.h) = part(st.height, ht, size.h);
+        #[cfg(feature = "box-model")]
+        {
+            st = st.with_bounds_in((wt, ht));
+        }
         (st, size)
     }
 
@@ -2268,6 +2275,98 @@ mod tests {
         // As in CSS the tall child spills out above and below, and a safe one starts at the top. What fits is centered either way.
         assert_eq!(build(false), (-15, 5));
         assert_eq!(build(true), (0, 5));
+    }
+
+    /// The width a child comes to in a row of `room`, with `style` over a column holding a box 150 wide.
+    #[cfg(feature = "box-model")]
+    fn width_in_row(room: u32, style: Style) -> u32 {
+        let mut t = Tree::<8>::new();
+        let root = t
+            .row(None, Style::new().width(Length::Fixed(room)))
+            .unwrap();
+        let a = t.column(Some(root), style).unwrap();
+        t.spacer(Some(a), fixed(150, 10)).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, room, 40));
+        rect(&t, a).w
+    }
+
+    #[test]
+    #[cfg(feature = "box-model")]
+    fn a_most_that_is_a_percent_is_a_share_of_the_room_in_the_parent() {
+        // `max-width: 50%` of 200 holds the 150 box to 100; of 400 it is 200 and the box is as wide as it is.
+        let s = Style::new().max_percent(50, 0);
+        assert_eq!(width_in_row(200, s), 100);
+        assert_eq!(width_in_row(400, s), 150);
+    }
+
+    #[test]
+    #[cfg(feature = "box-model")]
+    fn a_least_that_is_a_percent_is_a_share_of_the_room_in_the_parent() {
+        let s = Style::new().min_percent(80, 0);
+        assert_eq!(width_in_row(100, s), 150);
+        assert_eq!(width_in_row(300, s), 240);
+    }
+
+    #[test]
+    #[cfg(feature = "box-model")]
+    fn a_percent_with_a_least_and_a_most_in_pixels_is_css_clamp() {
+        // clamp(60px, 50%, 120px)
+        let s = Style::new()
+            .width(Length::Percent(50))
+            .min_size(60, 0)
+            .max_size(120, 0);
+        assert_eq!(width_in_row(100, s), 60);
+        assert_eq!(width_in_row(200, s), 100);
+        assert_eq!(width_in_row(400, s), 120);
+        // clamp(30%, 50%, 40%) in the room: the most wins over the preferred, the least over the most.
+        let s = Style::new()
+            .width(Length::Percent(50))
+            .min_percent(30, 0)
+            .max_percent(40, 0);
+        assert_eq!(width_in_row(200, s), 80);
+    }
+
+    #[test]
+    #[cfg(feature = "box-model")]
+    fn a_parent_as_big_as_its_content_is_measured_without_a_percent_bound_of_its_child() {
+        let mut t = Tree::<8>::new();
+        let page = t
+            .column(None, Style::new().width(Length::Fixed(1000)))
+            .unwrap();
+        let root = t.row(Some(page), Style::new()).unwrap();
+        let a = t
+            .column(Some(root), Style::new().max_percent(10, 0))
+            .unwrap();
+        t.spacer(Some(a), fixed(150, 10)).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 1000, 40));
+        // The row is as wide as its content asks, as the bound has nothing to measure against then; once the row is that wide the
+        // bound is a tenth of it (CSS does the same: a percent maximum is no maximum to the parent's size, then it applies).
+        assert_eq!(rect(&t, root).w, 150);
+        assert_eq!(rect(&t, a).w, 15);
+    }
+
+    #[test]
+    #[cfg(feature = "box-model")]
+    fn a_pinned_child_with_a_percent_most_is_held_to_its_container() {
+        let mut t = Tree::<8>::new();
+        let root = t
+            .column(
+                None,
+                Style::new()
+                    .width(Length::Fixed(200))
+                    .height(Length::Fixed(100)),
+            )
+            .unwrap();
+        let p = t
+            .spacer(
+                Some(root),
+                fixed(180, 10)
+                    .pin(crate::tree::Pin::TopLeft, 0, 0)
+                    .max_percent(50, 0),
+            )
+            .unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 200, 100));
+        assert_eq!(rect(&t, p).w, 100);
     }
 
     #[test]

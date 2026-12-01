@@ -51,6 +51,8 @@ struct Child {
     cross_pct: u8,
     /// Which margins are auto (bits: left, top, right, bottom); the others are zero then.
     auto: u8,
+    /// A least and a most along the flow as a percent of the container's inner room (0: none), on fills with none in pixels.
+    pct: (u8, u8),
 }
 
 #[derive(Debug)]
@@ -130,8 +132,26 @@ fn case(r: &mut Rng) -> Case {
             } else {
                 0
             };
+            // Only a fill: a fixed length or a percent outside its own bounds is a contradiction CSS and we weigh apart.
+            let pct = if fill && min_main == 0 && max_main == 0 && r.next(4) == 0 {
+                (
+                    if r.next(2) == 0 {
+                        5 + r.next(35) as u8
+                    } else {
+                        0
+                    },
+                    if r.next(2) == 0 {
+                        41 + r.next(50) as u8
+                    } else {
+                        0
+                    },
+                )
+            } else {
+                (0, 0)
+            };
             Child {
                 main,
+                pct,
                 cross,
                 auto,
                 margin: if auto == 0 && r.next(2) == 0 {
@@ -228,6 +248,10 @@ fn ours(c: &Case) -> Vec<Rect> {
                 .min_size(k.min.0, k.min.1)
                 .max_size(k.max.0, k.max.1)
                 .align_self(k.align_self);
+            s = match c.axis {
+                Axis::Row => s.min_percent(k.pct.0, 0).max_percent(k.pct.1, 0),
+                Axis::Column => s.min_percent(0, k.pct.0).max_percent(0, k.pct.1),
+            };
             let cross = match (k.cross, k.cross_pct) {
                 (Some(f), _) => Length::Fixed(f),
                 (None, 0) => Length::Content,
@@ -293,15 +317,38 @@ fn theirs(c: &Case) -> Vec<Rect> {
                 Length::Fill(w) => (f32::from(w), t::Dimension::from_length(f32::from(k.basis))),
                 _ => (0.0, t::Dimension::AUTO),
             };
+            // A percent bound sits on the side along the flow, where the pixel bounds of a fill are none.
+            let pct = |p: u8, px: u16| {
+                if p == 0 {
+                    opt(px)
+                } else {
+                    t::LengthPercentageAuto::percent(f32::from(p) / 100.0)
+                }
+            };
+            let (min_w, min_h, max_w, max_h) = if row {
+                (
+                    pct(k.pct.0, k.min.0),
+                    opt(k.min.1),
+                    pct(k.pct.1, k.max.0),
+                    opt(k.max.1),
+                )
+            } else {
+                (
+                    opt(k.min.0),
+                    pct(k.pct.0, k.min.1),
+                    opt(k.max.0),
+                    pct(k.pct.1, k.max.1),
+                )
+            };
             tree.new_leaf(t::Style {
                 size,
                 min_size: t::Size {
-                    width: opt(k.min.0),
-                    height: opt(k.min.1),
+                    width: min_w,
+                    height: min_h,
                 },
                 max_size: t::Size {
-                    width: opt(k.max.0),
-                    height: opt(k.max.1),
+                    width: max_w,
+                    height: max_h,
                 },
                 margin: {
                     let side = |bit: u8| {

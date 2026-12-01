@@ -30,8 +30,10 @@ fn place(a: u8) -> SelfAlign {
 /// The parts of a style that the box model adds: least and most size, margins (and auto ones), spreading, shrinking, a ratio, a
 /// basis, spans, a pin, tracks and where a child sits in its cell.
 fn boxed(s: Style, a: u8, b: u8) -> Style {
-    let s = match a % 5 {
+    let s = match a % 7 {
         0 => s.min_size(u16::from(b), u16::from(a)).max_size(u16::from(a) << 2, u16::from(b) << 2),
+        5 => s.min_percent(a % 101, b % 101).max_percent(b % 101, a % 101).min_content(b % 2 == 0).safe(a % 2 == 0),
+        6 => s.min_size(u16::MAX, u16::from(a)).max_percent(a, b),
         1 => s.margin(a % 12).margin_auto(b % 2 == 0, b % 3 == 0, b % 5 == 0, b % 7 == 0),
         2 => s.justify([Justify::Start, Justify::Center, Justify::End, Justify::SpaceBetween, Justify::SpaceAround, Justify::SpaceEvenly][usize::from(b) % 6]).shrink(b),
         3 => s.aspect(u16::from(a), u16::from(b)).basis(u16::from(b) << (a % 9)),

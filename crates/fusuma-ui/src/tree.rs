@@ -135,10 +135,12 @@ pub struct Style {
     /// How far the container lifts off what is under it (see [`Elevation`]): it keeps room for the shadow, inside its place.
     pub elevation: Elevation,
     #[cfg(feature = "box-model")]
-    /// The least width and height (0: no least), in pixels up to 65 535.
+    /// The least width and height (0: no least), in pixels up to 32 767, or a percent of the room in the parent (see
+    /// [`Style::min_percent`]).
     pub min: (u16, u16),
     #[cfg(feature = "box-model")]
-    /// The most width and height (0: no most), in pixels up to 65 535.
+    /// The most width and height (0: no most), in pixels up to 32 767, or a percent of the room in the parent (see
+    /// [`Style::max_percent`]).
     pub max: (u16, u16),
     #[cfg(feature = "box-model")]
     /// Room around the node, outside its box, on all sides (up to 255).
@@ -196,6 +198,60 @@ pub struct Style {
     #[cfg(feature = "box-model")]
     /// Small switches: [`Style::MIN_CONTENT`] and [`Style::SAFE`].
     pub flags: u8,
+}
+
+/// The top bit of a least or most size says it is a percent of the room in the parent, not pixels.
+#[cfg(feature = "box-model")]
+const PERCENT: u16 = 0x8000;
+
+/// A pixel bound, held under the percent bit.
+#[cfg(feature = "box-model")]
+const fn px_bound(v: u16) -> u16 {
+    if v >= PERCENT { PERCENT - 1 } else { v }
+}
+
+/// A percent bound of `p` (0: the bound that was).
+#[cfg(feature = "box-model")]
+const fn percent_bound(p: u8, was: u16) -> u16 {
+    if p == 0 {
+        was
+    } else {
+        PERCENT | (if p > 100 { 100 } else { p } as u16)
+    }
+}
+
+/// A least in pixels (a percent holds nothing until it is turned into pixels).
+#[cfg(feature = "box-model")]
+const fn least_px(v: u16) -> u32 {
+    if v & PERCENT != 0 { 0 } else { v as u32 }
+}
+
+/// A most in pixels (0 and a percent hold nothing).
+#[cfg(feature = "box-model")]
+const fn most_px(v: u16) -> u32 {
+    if v == 0 || v & PERCENT != 0 {
+        u32::MAX
+    } else {
+        v as u32
+    }
+}
+
+/// A bound as pixels of `room` (`floor` is the least it comes to: a most of nothing is none, so a most is at least 1).
+#[cfg(feature = "box-model")]
+const fn bound_in(v: u16, room: Option<u32>, floor: u32) -> u16 {
+    if v & PERCENT == 0 {
+        return v;
+    }
+    let Some(room) = room else {
+        return 0;
+    };
+    let px = (room as u64 * (v & !PERCENT) as u64 + 50) / 100;
+    let px = if px < floor as u64 { floor as u64 } else { px };
+    if px >= PERCENT as u64 {
+        PERCENT - 1
+    } else {
+        px as u16
+    }
 }
 
 impl Style {
@@ -442,7 +498,31 @@ impl Style {
     #[must_use]
     pub const fn min_size(self, w: u16, h: u16) -> Self {
         Self {
-            min: (w, h),
+            min: (px_bound(w), px_bound(h)),
+            ..self
+        }
+    }
+
+    #[cfg(feature = "box-model")]
+    /// With a least width and height that are a percent (1 to 100) of the room inside the parent (0 leaves that side as it is):
+    /// `width: Fill` with `min_percent(30, 0)` is CSS `min-width: 30%`. A parent that is as big as its content is
+    /// measured without the bound (CSS does the same); where it scrolls there is no room and the bound holds nothing.
+    #[must_use]
+    pub const fn min_percent(self, w: u8, h: u8) -> Self {
+        Self {
+            min: (percent_bound(w, self.min.0), percent_bound(h, self.min.1)),
+            ..self
+        }
+    }
+
+    #[cfg(feature = "box-model")]
+    /// With a most width and height that are a percent (1 to 100) of the room inside the parent (0 leaves that side as it is):
+    /// `max_percent(80, 0)` is CSS `max-width: 80%`, and with `Length::Percent` and [`min_size`](Self::min_size) it is
+    /// `clamp()`. A parent that is as big as its content is measured without the bound.
+    #[must_use]
+    pub const fn max_percent(self, w: u8, h: u8) -> Self {
+        Self {
+            max: (percent_bound(w, self.max.0), percent_bound(h, self.max.1)),
             ..self
         }
     }
@@ -452,7 +532,7 @@ impl Style {
     #[must_use]
     pub const fn max_size(self, w: u16, h: u16) -> Self {
         Self {
-            max: (w, h),
+            max: (px_bound(w), px_bound(h)),
             ..self
         }
     }
@@ -529,7 +609,7 @@ impl Style {
                 Axis::Row => (self.min.0, self.max.0),
                 Axis::Column => (self.min.1, self.max.1),
             };
-            (lo as u32, if hi == 0 { u32::MAX } else { hi as u32 })
+            (least_px(lo), most_px(hi))
         }
         #[cfg(not(feature = "box-model"))]
         {
@@ -675,20 +755,43 @@ impl Style {
     #[must_use]
     #[cfg(feature = "box-model")]
     pub const fn clamp(&self, size: Size) -> Size {
-        let (mut w, mut h) = (size.w, size.h);
-        if self.max.0 != 0 && w > self.max.0 as u32 {
-            w = self.max.0 as u32;
+        let (lo_w, hi_w) = self.bounds(Axis::Row);
+        let (lo_h, hi_h) = self.bounds(Axis::Column);
+        // The most first, then the least: a least above the most wins, as in CSS.
+        let w = if size.w > hi_w { hi_w } else { size.w };
+        let h = if size.h > hi_h { hi_h } else { size.h };
+        Size {
+            w: if w < lo_w { lo_w } else { w },
+            h: if h < lo_h { lo_h } else { h },
         }
-        if self.max.1 != 0 && h > self.max.1 as u32 {
-            h = self.max.1 as u32;
+    }
+
+    /// This style with the percent bounds (see [`min_percent`](Self::min_percent)) turned into pixels of `room` (the room inside
+    /// the parent across and down; `None` where there is none to measure against, and the bound holds nothing then).
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn with_bounds_in(self, (w, h): (Option<u32>, Option<u32>)) -> Self {
+        Self {
+            min: (bound_in(self.min.0, w, 0), bound_in(self.min.1, h, 0)),
+            max: (bound_in(self.max.0, w, 1), bound_in(self.max.1, h, 1)),
+            ..self
         }
-        if w < self.min.0 as u32 {
-            w = self.min.0 as u32;
+    }
+
+    /// Whether a least or most is a percent, which needs the room in the parent to be pixels.
+    #[must_use]
+    pub const fn has_percent_bounds(&self) -> bool {
+        #[cfg(feature = "box-model")]
+        {
+            self.min.0 & PERCENT != 0
+                || self.min.1 & PERCENT != 0
+                || self.max.0 & PERCENT != 0
+                || self.max.1 & PERCENT != 0
         }
-        if h < self.min.1 as u32 {
-            h = self.min.1 as u32;
+        #[cfg(not(feature = "box-model"))]
+        {
+            false
         }
-        Size { w, h }
     }
 
     /// With an elevation.
