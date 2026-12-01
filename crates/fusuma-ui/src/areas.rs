@@ -131,7 +131,7 @@ impl<'a> Areas<'a> {
     /// The same shape as `measure` if the cells of `name` make a full rectangle: its bounds and the cells that fill them.
     fn rect(&self, name: &str) -> Option<(usize, usize, usize, usize, usize)> {
         let (r0, c0, r1, c1, _) = self.measure(name);
-        (r0 != usize::MAX).then_some((r0, c0, r1, c1, (r1 - r0 + 1) * (c1 - c0 + 1)))
+        (r0 != usize::MAX).then(|| (r0, c0, r1, c1, (r1 - r0 + 1) * (c1 - c0 + 1)))
     }
 
     /// Where a child `span` columns wide goes next, as the grid will put it: the first run of free columns from the cursor in
