@@ -858,3 +858,9 @@ highlighted grip, the labels are in the right panes). Still not seen in a real w
 Performance pass on the from-scratch layout: damage that is already inside a piece (and inside the part that needs drawing) is not added again (`Pieces::covers`), and
 `clip_to_viewports` returns at once when the tree has no scroll container (a count kept like `wrapped`; it walked every ancestor of every moved node). From scratch on the cross-toolkit
 page 88 → 77 µs (iced 17), the Taffy page 67 → 63 µs, 600 wrapped 48 → 42 µs, 60 deep with a leaf change 17 → 9 µs (Taffy 138).
+
+Tooling: the checks before a layout or toolkit commit are `just layout-gate` (`scripts/ci/layout_gate.nu`: fmt, clippy over the feature sets, release and debug tests, no_std/alloc/wasm
+builds, the Nushell tests, node size; silence is a pass). The weekly oracle is `scripts/ci/oracle.nu` (seed from the date, 200,000 cases). Running the Nushell tests in the gate found three
+breakages that had gone unseen: the layer rule refused `fusuma-render` depending on `fusuma-layout` (it is now allowed below the renderers, like fonts and text), `fusuma-layout` was
+missing from the crates.io publish list (now first), and the oracle workflows lacked the system-package step. Next: the small layout leftovers (sticky on the row axis, `.` holes in reactive
+areas, snap after a wheel step), and the from-scratch gap to iced if it matters (profile is flat; `Plan::solve` is about 11 %).
