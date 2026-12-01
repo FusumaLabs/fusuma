@@ -158,7 +158,8 @@ pub trait Renderer {
 
     /// Begins a group that is faded as one: what is drawn until the matching [`pop_layer`](Self::pop_layer) shows through at
     /// `alpha` (255: as drawn), so two shapes of the group that overlap are not darker where they do. `rect` (in the current
-    /// space) is the area the group draws in; what it draws outside is not faded.
+    /// space) is the area the group draws in: what it draws outside may be left as drawn or cut off, so draw inside. Begin and
+    /// end a group between the same `save` and `restore`.
     ///
     /// Returns false when this backend cannot (the default), or has no room for this area: the group is then drawn as it is, at
     /// full strength, and the caller may fade each colour itself instead. Call `pop_layer` either way.

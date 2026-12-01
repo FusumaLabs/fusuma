@@ -639,14 +639,16 @@ fn layers<R: Renderer + Probe>(make: &impl Fn() -> R) {
     let mut r = fresh(make);
     draw(&mut r, 255);
     is(&r, 15, 15, RED, "a group at alpha 255 is as drawn");
-    // Layers nest, and the clip cuts the area a layer fades.
+    // Layers nest.
     let mut r = fresh(make);
     r.clear(Color::WHITE).expect("clear");
     r.push_layer(Rect::new(0, 0, 40, 40), 128).expect("outer");
     r.push_layer(Rect::new(0, 0, 20, 20), 128).expect("inner");
-    r.fill_rect(Rect::new(0, 0, 40, 40), 0, BLACK)
+    r.fill_rect(Rect::new(0, 0, 20, 20), 0, BLACK)
         .expect("fill");
     r.pop_layer().expect("inner");
+    r.fill_rect(Rect::new(20, 20, 20, 20), 0, BLACK)
+        .expect("fill");
     r.pop_layer().expect("outer");
     let (twice, once) = (
         r.pixel(10, 10).expect("in").r,

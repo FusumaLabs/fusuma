@@ -40,7 +40,7 @@ pub struct CpuScene {
     /// The clips pushed and not yet popped, each with the transform it was pushed under: emptying the scene after a render
     /// (`forget_drawn`) drops the context's own clip stack, and a clip still open (the picture was read between a `clip` and
     /// its `restore`) has to be pushed again or the `restore` pops what is not there.
-    open_clips: alloc::vec::Vec<(KRect, Affine)>,
+    open_clips: alloc::vec::Vec<(KRect, Affine, Option<f32>)>,
     /// Draw commands in the scene not yet in the picture; for the tests, which check the scene does not grow.
     #[cfg(test)]
     queued: u32,
@@ -80,6 +80,7 @@ impl CpuScene {
     /// the memory grew with it. Painting over the picture gives the same pixels, because it holds exactly what those
     /// old commands drew.
     fn render_frame(&mut self) {
+        self.close_open();
         let damage = core::mem::take(&mut self.damage);
         let shifts = core::mem::take(&mut self.shifts);
         let whole = (0, 0, self.size.0, self.size.1);
@@ -115,6 +116,20 @@ impl CpuScene {
         self.forget_drawn();
     }
 
+    /// Ends the groups that are open, and the clips with them (they end in order), before a render: Vello does not render a
+    /// scene with a layer open. `forget_drawn` begins them again.
+    fn close_open(&mut self) {
+        if self.open_clips.iter().all(|c| c.2.is_none()) {
+            return;
+        }
+        for (_, _, opacity) in self.open_clips.iter().rev() {
+            match opacity {
+                None => self.ctx.pop_clip(),
+                Some(_) => self.ctx.pop_layer(),
+            }
+        }
+    }
+
     /// Empties the scene once its commands are in the picture, keeping the drawing state (transform, paint, stroke,
     /// fill rule, blend mode) that the next commands are drawn with.
     fn forget_drawn(&mut self) {
@@ -130,9 +145,21 @@ impl CpuScene {
             self.queued = 0;
         }
         // The clips still open come back, each under the transform it had.
-        for (rect, at) in &self.open_clips {
+        for (rect, at, opacity) in &self.open_clips {
             self.ctx.set_transform(*at);
-            self.ctx.push_clip_rect(rect);
+            match opacity {
+                None => self.ctx.push_clip_rect(rect),
+                // A group that was open when the picture was read goes on as a new one.
+                Some(o) => self.ctx.push_layer(
+                    Some(&fusuma_render_vello_common::kurbo::Shape::to_path(
+                        rect, 0.1,
+                    )),
+                    None,
+                    Some(*o),
+                    None,
+                    None,
+                ),
+            }
         }
         self.ctx.set_transform(transform);
         self.ctx.set_paint_transform(paint_transform);
@@ -336,13 +363,39 @@ impl Scene for CpuScene {
     }
 
     fn push_clip(&mut self, rect: &KRect) {
-        self.open_clips.push((*rect, *self.ctx.transform()));
+        self.open_clips.push((*rect, *self.ctx.transform(), None));
         self.ctx.push_clip_rect(rect);
     }
 
     fn pop_clip(&mut self) {
         self.open_clips.pop();
         self.ctx.pop_clip();
+    }
+
+    fn has_groups(&self) -> bool {
+        true
+    }
+
+    fn push_group(&mut self, rect: &KRect, opacity: f32) -> bool {
+        self.open_clips
+            .push((*rect, *self.ctx.transform(), Some(opacity)));
+        self.ctx.push_layer(
+            Some(&fusuma_render_vello_common::kurbo::Shape::to_path(
+                rect, 0.1,
+            )),
+            None,
+            Some(opacity),
+            None,
+            None,
+        );
+        self.dirty = true;
+        true
+    }
+
+    fn pop_group(&mut self) {
+        self.open_clips.pop();
+        self.ctx.pop_layer();
+        self.dirty = true;
     }
 
     #[cfg(feature = "text")]
@@ -433,6 +486,82 @@ mod tests {
     fn passes_the_shared_conformance_suite() {
         fusuma_render::conformance::run_all(|| new(64, 64).unwrap());
         fusuma_render::conformance::run_all(|| new(200, 120).unwrap());
+    }
+
+    #[test]
+    fn a_group_is_faded_as_one_also_when_ended_out_of_order_or_read_half_way() {
+        use fusuma_render::Renderer;
+        let red = Color::rgb(255, 0, 0);
+        let mut r = new(64, 64).unwrap();
+        assert!(r.capabilities().layers);
+        r.clear(Color::WHITE).unwrap();
+        assert!(r.push_layer(Rect::new(8, 8, 40, 40), 128).unwrap());
+        r.fill_rect(Rect::new(10, 10, 20, 20), 0, red).unwrap();
+        r.fill_rect(Rect::new(20, 20, 20, 20), 0, red).unwrap();
+        // Cut to its area.
+        r.fill_rect(Rect::new(0, 0, 64, 4), 0, red).unwrap();
+        r.pop_layer().unwrap();
+        let (alone, both) = (r.pixel(12, 12).unwrap(), r.pixel(25, 25).unwrap());
+        assert_eq!(alone, both);
+        assert!((120..136).contains(&alone.g), "{alone:?}");
+        assert_eq!(r.pixel(30, 2), Some(Color::WHITE));
+        // Nothing is left open: the next shape is whole.
+        r.fill_rect(Rect::new(50, 50, 4, 4), 0, red).unwrap();
+        assert_eq!(r.pixel(51, 51), Some(red));
+
+        // A restore before the layer ended, with a clip begun inside it: both end, in order, and the late `pop_layer` and
+        // what follows find the scene as it was before the save.
+        let mut r = new(64, 64).unwrap();
+        r.clear(Color::WHITE).unwrap();
+        r.save().unwrap();
+        r.clip(Rect::new(0, 0, 60, 60)).unwrap();
+        assert!(r.push_layer(Rect::new(0, 0, 40, 40), 128).unwrap());
+        r.clip(Rect::new(0, 0, 30, 30)).unwrap();
+        r.fill_rect(Rect::new(0, 0, 64, 64), 0, red).unwrap();
+        r.restore().unwrap();
+        // The restore ended the layer: this is outside its area and whole.
+        r.fill_rect(Rect::new(50, 50, 4, 4), 0, red).unwrap();
+        r.pop_layer().unwrap();
+        assert_eq!(r.pop_layer(), Err(fusuma_render::Error::StackEmpty));
+        assert_eq!(r.pixel(51, 51), Some(red));
+        assert!((120..136).contains(&r.pixel(10, 10).unwrap().g));
+        assert_eq!(r.pixel(35, 35), Some(Color::WHITE));
+
+        // And a layer ended with a clip of an inner save still open: the save's restore pops nothing twice.
+        let mut r = new(64, 64).unwrap();
+        r.clear(Color::WHITE).unwrap();
+        assert!(r.push_layer(Rect::new(0, 0, 40, 40), 128).unwrap());
+        r.save().unwrap();
+        r.clip(Rect::new(0, 0, 30, 30)).unwrap();
+        r.save().unwrap();
+        r.pop_layer().unwrap();
+        r.restore().unwrap();
+        r.restore().unwrap();
+        assert!(r.restore().is_err());
+
+        // The picture read in the middle of a group: the group goes on.
+        let mut r = new(64, 64).unwrap();
+        r.clear(Color::WHITE).unwrap();
+        assert!(r.push_layer(Rect::new(0, 0, 40, 40), 128).unwrap());
+        r.fill_rect(Rect::new(0, 0, 10, 10), 0, red).unwrap();
+        let _ = r.pixel(5, 5);
+        r.fill_rect(Rect::new(20, 20, 10, 10), 0, red).unwrap();
+        r.pop_layer().unwrap();
+        assert!((120..136).contains(&r.pixel(25, 25).unwrap().g));
+        r.fill_rect(Rect::new(50, 50, 4, 4), 0, red).unwrap();
+        assert_eq!(r.pixel(51, 51), Some(red));
+
+        // Deeper than allowed is an error, at full strength or out of sight there is no group.
+        let mut r = new(64, 64).unwrap();
+        assert!(!r.push_layer(Rect::new(0, 0, 40, 40), 255).unwrap());
+        assert!(!r.push_layer(Rect::new(100, 100, 40, 40), 9).unwrap());
+        for _ in 2..fusuma_render_vello_common::LAYER_DEPTH {
+            r.push_layer(Rect::new(0, 0, 4, 4), 9).unwrap();
+        }
+        assert_eq!(
+            r.push_layer(Rect::new(0, 0, 4, 4), 9),
+            Err(fusuma_render::Error::StackFull)
+        );
     }
 
     #[test]

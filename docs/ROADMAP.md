@@ -251,9 +251,15 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
   checksums of `tests/speed.rs` did not change, and a test holds the short way to the long one on 800 random polygons). On the
   host, 480 x 480, best of five: a 360 px blob 218 to 40 us, the same translucent 305 to 50, a 12 px stroke 96 to 35, a
   translucent 400 x 400 box 199 to 20, with round corners 247 to 75, a blurred shadow 986 to 62.
-- [ ] **Known gaps in the layer:** no blur of what is under a box and no shaders (see *Effects and shaders*); the Vello adapter
-  does not use Vello's layers for `push_layer` yet, and nothing in `fusuma-ui` calls `push_layer` (a toast or a page that fades
-  still fades each colour); the web and mobile platforms cannot pick the integer renderer, and the web build does not turn on
+- [x] **Groups on Vello, and the first user.** `push_layer` is a Vello layer with an opacity on both Vello backends
+  (`Scene::push_group` in the adapter, `Capabilities::layers` true). Vello ends clips and layers strictly in order and does not
+  render with a layer open, and the trait promises neither, so the adapter keeps the order: a `restore` ends a layer begun
+  inside it, a `pop_layer` ends the clips begun inside it, and a picture read in the middle of a group closes it and begins it
+  again (tests for each, mutation-checked; the `draw` fuzzer mixes them at random on both backends). A toast coming in or going
+  out is the first to use it: box, border, text and shadow fade as one picture, where each colour was faded and the shadow
+  showed through the box (a test holds every pixel of the box to the page and the whole toast mixed by the one alpha).
+- [ ] **Known gaps in the layer:** no blur of what is under a box and no shaders (see *Effects and shaders*); the scrim of a dialog and a view that fades
+  (`anim`) still fade each colour; the web and mobile platforms cannot pick the integer renderer, and the web build does not turn on
   `simd128`, so there the mix is one pixel at a time; a gradient across (left to right) costs 100 us for 400 x 400, three times
   one going down; the integer
   renderer has no dashes, no image scaling and no clip other than a rectangle; the GPU backend is not fuzzed (no GPU in CI)

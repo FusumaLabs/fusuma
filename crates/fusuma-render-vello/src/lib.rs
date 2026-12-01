@@ -128,7 +128,7 @@ pub struct GpuScene {
     translation: (f64, f64),
     paint_transform: Affine,
     /// Clips pushed and not yet popped, with the transform each had: emptying the scene drops them, and they come back.
-    open_clips: Vec<(KRect, Affine)>,
+    open_clips: Vec<(KRect, Affine, Option<f32>)>,
     dirty: bool,
     /// Renders in a row that failed. The frame's commands are kept and drawn again with the next one, so a failure
     /// loses no part of the picture (see [`MAX_FAILED`]).
@@ -384,6 +384,7 @@ impl GpuScene {
     /// full pool is rebuilt). When it fails again the frame is kept, not dropped: the commands, the moves and the damage
     /// stay in the scene and are drawn with the next frame, so no part of the picture is left stale for good.
     fn recorded(&mut self) -> Option<(wgpu::CommandEncoder, (u32, u32, u32, u32))> {
+        let closed = self.close_open();
         for _ in 0..2 {
             let mut encoder = self
                 .device
@@ -397,6 +398,12 @@ impl GpuScene {
             self.rebuild_renderer();
         }
         self.failed = self.failed.saturating_add(1);
+        // The frame stays in the scene: what was open goes on.
+        if closed {
+            self.reopen();
+            self.scene
+                .set_transform(Affine::translate(self.translation));
+        }
         None
     }
 
@@ -545,15 +552,46 @@ impl GpuScene {
         self.scene.reset();
         // The images of the frame are in the picture; they are not needed any more.
         self.bindings = TextureBindings::new();
-        // The clips still open come back, each under the transform it had.
-        for (rect, at) in &self.open_clips {
-            self.scene.set_transform(*at);
-            self.scene.push_clip_rect(rect);
-        }
+        self.reopen();
         self.scene
             .set_transform(Affine::translate(self.translation));
         self.scene.set_paint_transform(self.paint_transform);
         self.scene.set_paint(paint);
+    }
+
+    /// Ends the groups that are open, and the clips with them (they end in order), before a render: Vello does not render a
+    /// scene with a layer open. Returns whether anything was ended; [`reopen`](Self::reopen) begins them again.
+    fn close_open(&mut self) -> bool {
+        if self.open_clips.iter().all(|c| c.2.is_none()) {
+            return false;
+        }
+        for (_, _, opacity) in self.open_clips.iter().rev() {
+            match opacity {
+                None => self.scene.pop_clip(),
+                Some(_) => self.scene.pop_layer(),
+            }
+        }
+        true
+    }
+
+    /// The clips and groups still open come back, each under the transform it had. The transform is left at the last one.
+    fn reopen(&mut self) {
+        for (rect, at, opacity) in &self.open_clips {
+            self.scene.set_transform(*at);
+            match opacity {
+                None => self.scene.push_clip_rect(rect),
+                // A group that was open when the picture was read goes on as a new one.
+                Some(o) => self.scene.push_layer(
+                    Some(&fusuma_render_vello_common::kurbo::Shape::to_path(
+                        rect, 0.1,
+                    )),
+                    None,
+                    Some(*o),
+                    None,
+                    None,
+                ),
+            }
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -752,13 +790,39 @@ impl Scene for GpuScene {
 
     fn push_clip(&mut self, rect: &KRect) {
         self.open_clips
-            .push((*rect, Affine::translate(self.translation)));
+            .push((*rect, Affine::translate(self.translation), None));
         self.scene.push_clip_rect(rect);
     }
 
     fn pop_clip(&mut self) {
         self.open_clips.pop();
         self.scene.pop_clip();
+    }
+
+    fn has_groups(&self) -> bool {
+        true
+    }
+
+    fn push_group(&mut self, rect: &KRect, opacity: f32) -> bool {
+        self.open_clips
+            .push((*rect, Affine::translate(self.translation), Some(opacity)));
+        self.scene.push_layer(
+            Some(&fusuma_render_vello_common::kurbo::Shape::to_path(
+                rect, 0.1,
+            )),
+            None,
+            Some(opacity),
+            None,
+            None,
+        );
+        self.dirty = true;
+        true
+    }
+
+    fn pop_group(&mut self) {
+        self.open_clips.pop();
+        self.scene.pop_layer();
+        self.dirty = true;
     }
 
     #[cfg(feature = "text")]

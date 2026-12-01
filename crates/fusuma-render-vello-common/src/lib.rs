@@ -47,6 +47,20 @@ pub const MAX_SIDE: u32 = u16::MAX as u32;
 /// How many nested `save` calls the renderer allows.
 pub const STATE_DEPTH: usize = 64;
 
+/// How many layers ([`Renderer::push_layer`]) may be open at once.
+pub const LAYER_DEPTH: usize = 16;
+
+/// A layer that was begun and not yet ended.
+#[derive(Clone, Copy, Debug)]
+struct Group {
+    /// Whether the scene has a group for it (not for one at full strength, out of sight, or that a `restore` ended).
+    open: bool,
+    /// How many clips the state had pushed when it began: the clips after it end before it does.
+    pushed: u32,
+    /// How deep the `save` stack was when it began.
+    depth: usize,
+}
+
 fn in_band(v: i64) -> bool {
     (-BAND..=BAND).contains(&v)
 }
@@ -99,6 +113,22 @@ pub trait Scene {
 
     /// Ends the innermost clip.
     fn pop_clip(&mut self);
+
+    /// Whether [`push_group`](Self::push_group) works. The default cannot.
+    fn has_groups(&self) -> bool {
+        false
+    }
+
+    /// Begins a group that is cut to `rect` (in the current translated space) and shows at `opacity` (0 to 1) as one,
+    /// until the matching [`pop_group`](Self::pop_group). Clips and groups end in the order they began, last first.
+    /// Returns false when this scene cannot (the default), and then nothing was begun.
+    fn push_group(&mut self, rect: &kurbo::Rect, opacity: f32) -> bool {
+        let _ = (rect, opacity);
+        false
+    }
+
+    /// Ends the innermost group.
+    fn pop_group(&mut self) {}
 
     /// Whether this scene can draw glyph runs. Vector text is used (for measuring as well as drawing) only when
     /// it can, so the size a text was measured at is the size it is drawn at. The default cannot.
@@ -166,6 +196,7 @@ struct Inner<S> {
     size: Size,
     state: State,
     stack: Vec<State>,
+    groups: Vec<Group>,
     /// Vector fonts, set up on first use.
     #[cfg(feature = "text")]
     text: Option<fusuma_text::TextEngine>,
@@ -266,6 +297,7 @@ impl<S: Scene> Backend<S> {
                 size,
                 state,
                 stack: Vec::new(),
+                groups: Vec::new(),
                 #[cfg(feature = "text")]
                 text: None,
                 #[cfg(feature = "text")]
@@ -508,8 +540,7 @@ impl<S: Scene> Renderer for Backend<S> {
             alpha: true,
             antialiasing: true,
             effects: true,
-            // Vello has layers; the adapter does not use them yet (see `Renderer::push_layer`).
-            layers: false,
+            layers: self.inner.borrow().scene.has_groups(),
             retains_picture: self.inner.borrow().scene.retains_picture(),
         }
     }
@@ -526,8 +557,27 @@ impl<S: Scene> Renderer for Backend<S> {
     fn restore(&mut self) -> Res {
         let i = self.inner.get_mut();
         let saved = i.stack.pop().ok_or(Error::StackEmpty)?;
-        for _ in saved.pushed..i.state.pushed {
-            i.scene.pop_clip();
+        // The clips of this state end, and with them a layer that was begun in it and not ended (it should have been): the
+        // scene ends clips and groups in the order they began, so the layer goes when the clips after it have gone.
+        loop {
+            let depth = i.stack.len();
+            let late = i
+                .groups
+                .iter_mut()
+                .rev()
+                .find(|g| g.open)
+                .filter(|g| g.depth > depth);
+            match late {
+                Some(g) if g.pushed >= i.state.pushed => {
+                    g.open = false;
+                    i.scene.pop_group();
+                }
+                _ if i.state.pushed > saved.pushed => {
+                    i.scene.pop_clip();
+                    i.state.pushed -= 1;
+                }
+                _ => break,
+            }
         }
         i.state = saved;
         i.sync_transform();
@@ -582,7 +632,8 @@ impl<S: Scene> Renderer for Backend<S> {
         }
         let full = Rect::new(0, 0, i.size.w, i.size.h);
         // Nothing before this can show any more, so the scene can forget it and stay small.
-        if i.stack.is_empty() && i.state.pushed == 0 && i.state.clip == full {
+        if i.stack.is_empty() && i.groups.is_empty() && i.state.pushed == 0 && i.state.clip == full
+        {
             i.scene.reset();
             i.sync_transform();
         }
@@ -653,6 +704,44 @@ impl<S: Scene> Renderer for Backend<S> {
         };
         i.scene.set_paint(solid(color));
         i.scene.stroke_path(&path, f64::from(width));
+        Ok(())
+    }
+
+    fn push_layer(&mut self, rect: Rect, alpha: u8) -> Result<bool, Self::Error> {
+        let i = self.inner.get_mut();
+        if i.groups.len() >= LAYER_DEPTH {
+            return Err(Error::StackFull);
+        }
+        let mut group = Group {
+            open: false,
+            pushed: i.state.pushed,
+            depth: i.stack.len(),
+        };
+        // At full strength a group is what it draws; out of sight there is nothing to fade.
+        if alpha < 255 && !i.visible(rect).is_empty() && i.rect_ok(rect) {
+            group.open = i
+                .scene
+                .push_group(&kurbo_rect(rect), f32::from(alpha) / 255.0);
+        }
+        i.groups.push(group);
+        Ok(group.open)
+    }
+
+    fn pop_layer(&mut self) -> Res {
+        let i = self.inner.get_mut();
+        let group = i.groups.pop().ok_or(Error::StackEmpty)?;
+        if !group.open {
+            return Ok(());
+        }
+        // Clips begun in the group and still open (they should not be) end first; the states that began them forget them.
+        while i.state.pushed > group.pushed {
+            i.scene.pop_clip();
+            i.state.pushed -= 1;
+        }
+        for s in i.stack.iter_mut().skip(group.depth) {
+            s.pushed = s.pushed.min(group.pushed);
+        }
+        i.scene.pop_group();
         Ok(())
     }
 

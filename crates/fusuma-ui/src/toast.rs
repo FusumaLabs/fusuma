@@ -228,7 +228,7 @@ impl<const N: usize> Tree<N> {
         let alpha_ok = r.capabilities().alpha;
         for i in 0..self.nodes.len() {
             let n = &self.nodes[i];
-            let Kind::Toast { text, phase, t, .. } = n.kind else {
+            let Kind::Toast { phase, t, .. } = n.kind else {
                 continue;
             };
             if !n.alive() || phase == Phase::Hidden || n.rect.is_empty() || self.in_hidden(i) {
@@ -251,6 +251,33 @@ impl<const N: usize> Tree<N> {
                 continue;
             };
             let rect = Rect::new(n.rect.x, n.rect.y.saturating_add(slide), n.rect.w, n.rect.h);
+            // Faded as one where the renderer can (the shadow does not show through the box, the border is not darker
+            // over the fill); each colour faded where it cannot.
+            let grouped = alpha < 255 && r.push_layer(travel, alpha)?;
+            let alpha = if grouped { 255 } else { alpha };
+            let drawn = self.paint_toast(i, r, theme, rect, alpha);
+            if grouped {
+                r.pop_layer()?;
+            }
+            drawn?;
+        }
+        Ok(())
+    }
+
+    /// Draws toast `i` at `rect`, every colour at `alpha`.
+    fn paint_toast<R: Renderer>(
+        &self,
+        i: usize,
+        r: &mut R,
+        theme: &Theme,
+        rect: Rect,
+        alpha: u8,
+    ) -> Result<(), R::Error> {
+        let n = &self.nodes[i];
+        let Kind::Toast { text, .. } = n.kind else {
+            return Ok(());
+        };
+        {
             let with = |c: Color| {
                 Color::rgba(
                     c.r,
@@ -290,9 +317,8 @@ impl<const N: usize> Tree<N> {
             let style = TextStyle::new(theme.text.body, with(look.text)).font(theme.fonts.body);
             let size = r.measure_text(text.as_str(), &style);
             let at: Point = centred(rect, size);
-            Self::in_clip(r, rect, |r| r.draw_text(text.as_str(), at, &style))?;
+            Self::in_clip(r, rect, |r| r.draw_text(text.as_str(), at, &style))
         }
-        Ok(())
     }
 }
 
@@ -456,7 +482,7 @@ mod tests {
         assert!(u.t.is_toast_shown(u.toast));
         u.t.show_toast(u.toast, "Two", 5000);
         // Restarted: after half the entrance it is still coming in, not fully in.
-        u.t.advance(&THEME, THEME.motion.normal_ms / 2);
+        u.t.advance(&THEME, THEME.motion.normal_ms / 4);
         let mut s = screen();
         u.t.update(&s, &THEME, BOUNDS);
         s.clear(THEME.colors.background).unwrap();
@@ -496,6 +522,50 @@ mod tests {
         u.t.update(&screen(), &THEME, BOUNDS);
         let r = u.t.rect(u.toast).unwrap();
         assert!(r.x >= 0 && r.right() <= W as i32, "{r:?}");
+    }
+
+    #[test]
+    fn a_toast_half_in_is_the_whole_toast_faded_as_one() {
+        let mut u = ui();
+        let mut s = screen();
+        assert!(s.capabilities().layers);
+        frame(&mut u, &mut s);
+        let page = pixels(&s);
+        u.t.show_toast(u.toast, "Saved", 400);
+        u.t.update(&s, &THEME, BOUNDS);
+        u.t.advance(&THEME, THEME.motion.normal_ms / 4);
+        let i = usize::from(u.toast.index);
+        let super::Kind::Toast { phase, t, .. } = u.t.nodes[i].kind else {
+            panic!("a toast");
+        };
+        let (alpha, slide) = super::look(phase, t, &THEME);
+        assert!((40..220).contains(&alpha), "half in: {alpha}");
+        let half = full(&mut u);
+        // The same toast whole, where it is now.
+        let r = u.t.rect(u.toast).unwrap();
+        let rect = Rect::new(r.x, r.y + slide, r.w, r.h);
+        let mut whole = screen();
+        whole.clear(THEME.colors.background).unwrap();
+        u.t.paint_toast(i, &mut whole, &THEME, rect, 255).unwrap();
+        let whole = pixels(&whole);
+        // Inside the box every pixel (fill, border, text) is the page and the whole toast mixed by the one alpha.
+        let a = u32::from(alpha);
+        let mix = |p: u8, w: u8| ((u32::from(p) * (255 - a) + u32::from(w) * a) / 255) as i32;
+        let mut text_seen = false;
+        for y in rect.y..rect.bottom() {
+            for x in rect.x..rect.right() {
+                let k = (y as u32 * W + x as u32) as usize;
+                let (p, w, h) = (page[k], whole[k], half[k]);
+                text_seen |= w == THEME.colors.background || w.r.abs_diff(whole[k - 1].r) > 40;
+                for (p, w, h) in [(p.r, w.r, h.r), (p.g, w.g, h.g), (p.b, w.b, h.b)] {
+                    assert!(
+                        (mix(p, w) - i32::from(h)).abs() <= 4,
+                        "({x}, {y}): {h} is not {p} and {w} at {alpha}"
+                    );
+                }
+            }
+        }
+        assert!(text_seen, "the text is part of it");
     }
 
     #[test]
