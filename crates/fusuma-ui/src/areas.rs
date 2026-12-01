@@ -49,8 +49,6 @@ pub struct Areas<'a> {
     /// Where the next child goes: the row and column the grid will put it at.
     row: u8,
     col: u8,
-    /// The areas placed so far, one bit per first cell in reading order.
-    placed: u64,
 }
 
 impl<'a> Areas<'a> {
@@ -84,11 +82,9 @@ impl<'a> Areas<'a> {
             taken: [0; MAX_AREAS],
             row: 0,
             col: 0,
-            placed: 0,
         };
-        for r in 0..rows {
-            for c in 0..cols {
-                let name = areas.cells[r][c];
+        for (r, row) in areas.cells.iter().enumerate().take(rows) {
+            for (c, &name) in row.iter().enumerate().take(cols) {
                 if name != "."
                     && areas.first_cell(name) == Some((r, c))
                     && areas.rect(name) != Some(areas.measure(name))
@@ -122,9 +118,9 @@ impl<'a> Areas<'a> {
     /// The columns and rows from the first cell of `name` to the last one in each direction, and how many cells it owns.
     fn measure(&self, name: &str) -> (usize, usize, usize, usize, usize) {
         let mut b = (usize::MAX, usize::MAX, 0, 0, 0);
-        for r in 0..usize::from(self.rows) {
-            for c in 0..usize::from(self.cols) {
-                if self.cells[r][c] == name {
+        for (r, row) in self.cells.iter().enumerate().take(usize::from(self.rows)) {
+            for (c, &cell) in row.iter().enumerate().take(usize::from(self.cols)) {
+                if cell == name {
                     b = (b.0.min(r), b.1.min(c), b.2.max(r), b.3.max(c), b.4 + 1);
                 }
             }
