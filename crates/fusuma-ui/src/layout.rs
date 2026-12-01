@@ -1685,17 +1685,24 @@ impl<const N: usize> Tree<N> {
         } else {
             lo
         };
+        // A box is never smaller than its own padding (CSS: the sizes a flex container works with are those of the content box,
+        // which stops at nothing): a fill starts from at least that, nothing is squeezed under it, and what gives way is weighed
+        // without it.
+        let pad = match axis {
+            Axis::Row => style.pad_w(),
+            Axis::Column => style.pad_h(),
+        };
         Item {
             fill: match main_len(axis, style) {
                 Length::Fill(w) => Some(weight(w)),
                 _ => None,
             },
             natural: main_of(axis, size),
-            lo,
+            lo: lo.max(pad.min(hi)),
             hi,
-            basis: style.basis_of(),
+            basis: style.basis_of().max(pad),
             shrink: style.shrink_of(),
-            rigid: 0,
+            rigid: pad,
         }
     }
 
@@ -3570,6 +3577,27 @@ mod tests {
     }
 
     #[test]
+    fn a_fill_is_never_squeezed_under_its_own_padding() {
+        // CSS: a flex item's content box stops at nothing, so the box stops at its padding. Two fills in 30 px: the padded one
+        // starts from its 2 x 12, and the 6 that are left are shared. In 20 px it keeps its padding and the other has nothing.
+        let mut t: Tree<8> = Tree::new();
+        let root = t.row(None, Style::new().height(Length::Fixed(20))).unwrap();
+        let padded = t
+            .column(Some(root), Style::new().width(Length::Fill(1)).padding(12))
+            .unwrap();
+        let plain = t
+            .spacer(Some(root), Style::new().width(Length::Fill(1)))
+            .unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 30, 20));
+        assert_eq!(t.rect(padded).unwrap().w, 27);
+        assert_eq!(t.rect(plain).unwrap().w, 3);
+        assert_eq!(t.rect(plain).unwrap().x, 27);
+        t.update(&screen(), &THEME, Rect::new(0, 0, 20, 20));
+        assert_eq!(t.rect(padded).unwrap().w, 24);
+        assert_eq!(t.rect(plain).unwrap().w, 0);
+    }
+
+    #[test]
     fn random_trees_share_exactly_the_room_that_is_left_and_follow_each_other() {
         let mut rng = Lcg(7);
         for round in 0..400 {
@@ -3648,11 +3676,26 @@ mod tests {
                     .map(|&k| main(k).0)
                     .sum();
                 let any_fill = kids.iter().any(|&k| is_fill(k));
-                assert_eq!(
-                    shared,
-                    if any_fill { room } else { 0 },
-                    "round {round}: fill children share exactly the room that is left"
-                );
+                // A fill is never squeezed under its own padding, as in CSS: where one is held there, they take more than the room.
+                let held = kids.iter().any(|&k| {
+                    let pad = match axis {
+                        Axis::Column => t.nodes[k].style.pad_h(),
+                        Axis::Row => t.nodes[k].style.pad_w(),
+                    };
+                    is_fill(k) && pad > 0 && main(k).0 <= pad
+                });
+                if held {
+                    assert!(
+                        shared >= room,
+                        "round {round}: held fills take at least the room"
+                    );
+                } else {
+                    assert_eq!(
+                        shared,
+                        if any_fill { room } else { 0 },
+                        "round {round}: fill children share exactly the room that is left"
+                    );
+                }
                 let mut at = i64::from(match axis {
                     Axis::Column => inner.y,
                     Axis::Row => inner.x,

@@ -867,6 +867,29 @@ areas, snap after a wheel step), and the from-scratch gap to iced if it matters 
 
 Rename: `fusuma-layout` is now `tsubo` (`crates/tsubo`), so it can be published and found on its own like Taffy; `fusuma-layout`, `tatami`, `shoji`, `kumiko` and `engawa` were taken or too tied to Fusuma on crates.io. The README explains the name, why integers, what is and is not in the crate, and its example is compiled as a doctest.
 
-`tsubo` stays in the workspace for now. It is self-reliant: copied out alone (no Fusuma crate, no dependency) it builds, passes its 8 tests and the README doctest, and builds for `thumbv6m-none-eabi`
-(Cortex-M0, no FPU). To publish it on its own later: copy `crates/tsubo`, give it its own version, licence and repository fields, add CI, and write a solver-only Taffy oracle inside it (the tree
-oracles need `fusuma-ui` and stay here). `fusuma-ui` and `fusuma-render` would then depend on the published version.
+`tsubo` stays in the workspace for now. It is self-reliant: copied out alone (no Fusuma crate, no dependency) it builds, passes its tests and the README doctests, and builds for `thumbv6m-none-eabi`
+(Cortex-M0, no FPU). To publish it on its own later: copy `crates/tsubo`, give it its own version, licence and repository fields, add CI, (it has its own Taffy oracle now, see below; the oracles of wrapping
+and grids need `fusuma-ui` and stay here). `fusuma-ui` and `fusuma-render` would then depend on the published version.
+
+`tsubo` now holds a whole row or column, and a tree walk of its own. Until now only the sharing of room (`Plan`) was in the crate and the placing of a
+row or column was 300 lines inside `fusuma-ui`'s `place_children`, so nobody else could use it. `flex::Line` (axis, room along and across, gap,
+`justify`, `safe`, scrolls), `flex::Child` (its `Item`, margin, auto margins, alignment, how it is sized across the line, ratio, least and most,
+baseline, sticky) and `flex::Run` do that over plain values: `Sums::add` for every child, `Line::run`, then `Run::place` for every child gives a
+`Placed`, which `Placed::rect` turns into a rectangle (mirrored for right to left and reversed lines). `fusuma-ui` calls it and keeps what belongs to
+a toolkit (percent lengths, labels that do not stretch, the scroll offset, hidden nodes). `tsubo::tree` is the second new part: `Nodes` (children,
+a measured size and a rectangle per node, about 30 lines to implement for an array or an arena) and `layout`, which lays out nested rows and columns
+in two walks. It is checked against Taffy inside the crate (`tests/taffy_oracle.rs`, a dev-dependency only: 0 of 314 000 compared trees differ on
+four seeds; the weekly oracle job runs it with the date as the seed) and on a dashboard of 838 boxes from scratch it takes about a third of Taffy's
+time, with no allocation (`speed_against_taffy`, run by hand; machine noise is large). It recurses, so `fusuma-ui` keeps its own walk, which does not.
+
+The oracle found a difference from CSS that the old one could not see, because its children had no padding: a box is never smaller than its own
+padding (the sizes a flex container works with are those of the content box, which stops at nothing). So a fill starts from at least its padding
+and is not squeezed under it, a fixed length under the padding is the padding, and what gives way when the children do not fit is weighed by its
+size without the padding (`Item::rigid`, `Item::soft`). `fusuma-ui` follows the same rule now (`flex_item`); mutation-checked
+(`a_fill_is_never_squeezed_under_its_own_padding` fails without it). The 7 unit tests of `flex::Line` are mutation-checked too (without `safe`
+or without the sticky clamp, two fail).
+
+Not done, in order of what it would give: wrapping and the grid still live only in `fusuma-ui` (the next parts to move, behind the same `Nodes`
+trait); `tree::layout` lays out everything each time (the dirty flags and the cache of `fusuma-ui` are what make a changed cell 5 to 10 times
+cheaper than Taffy, and they need a place to keep a flag per node, so one more method on the trait); a walk without recursion for deep trees on a
+small stack.
