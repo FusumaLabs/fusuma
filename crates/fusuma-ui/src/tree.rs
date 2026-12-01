@@ -369,7 +369,7 @@ impl Style {
         let auto = (left as u8) | (top as u8) << 1 | (right as u8) << 2 | (bottom as u8) << 3;
         // The high bits of the byte are not margins (see `sticky`).
         Self {
-            auto: auto | (self.auto & Self::STICKY),
+            auto: auto | (self.auto & (Self::STICKY | Self::SNAP)),
             ..self
         }
     }
@@ -390,6 +390,36 @@ impl Style {
             self.auto & !Self::STICKY
         };
         Self { auto, ..self }
+    }
+
+    /// In `auto`: a scroll container whose rest places are the tops of its children.
+    #[cfg(feature = "box-model")]
+    const SNAP: u8 = 32;
+
+    /// A scroll container that comes to rest with the top of a child at the top of the window (CSS `scroll-snap-type: y mandatory`,
+    /// `scroll-snap-align: start`): a flick is carried to the nearest one and the finger's lift to the one it is closest to.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn snap(self, on: bool) -> Self {
+        let auto = if on {
+            self.auto | Self::SNAP
+        } else {
+            self.auto & !Self::SNAP
+        };
+        Self { auto, ..self }
+    }
+
+    /// Whether the scroll container rests on its children's tops (false without the box model).
+    #[must_use]
+    pub const fn snaps(&self) -> bool {
+        #[cfg(feature = "box-model")]
+        {
+            self.auto & Self::SNAP != 0
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            false
+        }
     }
 
     /// Whether the child sticks to the top of its scroll container (false without the box model).

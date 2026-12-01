@@ -249,6 +249,14 @@ impl<C> Container<C> {
         self
     }
 
+    /// A scroll area that comes to rest with the top of a child at its top (CSS `scroll-snap-type: y mandatory`).
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn snap(mut self) -> Self {
+        self.style = self.style.snap(true);
+        self
+    }
+
     /// Stays at the top of the scroll area it is in (CSS `position: sticky; top: 0`).
     #[cfg(feature = "box-model")]
     #[must_use]

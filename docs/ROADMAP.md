@@ -807,3 +807,8 @@ anchor positioning, scroll snap.
 the content pushes it out; it is drawn last inside the scroll and hit first, and a scroll with one is redrawn whole instead of shifted. One bit in
 `Style.auto` (no node growth); unit test mutation-checked, fuzzed (250 000 inputs). Not done: sticky at the bottom or on the row axis, `sticky` in
 a scrolling row, anchor positioning, scroll snap, dense auto-flow, `order`.
+
+`snap` (`Style::snap`, `Container::snap`): a scroll column that comes to rest with the top of a child at its top (`scroll-snap-type: y mandatory`, `scroll-snap-align: start`).
+When the finger lifts, the place a fling would reach is taken to the nearest top; the content is set there and the way left to go runs out as the
+bounce spring does. A bit in `Style.auto`, no node growth. Not done: snapping after a wheel step or `scroll_to`, `proximity`, other alignments,
+the row axis.

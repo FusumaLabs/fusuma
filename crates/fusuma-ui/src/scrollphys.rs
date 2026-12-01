@@ -97,6 +97,40 @@ impl<const N: usize> Tree<N> {
         true
     }
 
+    /// Where a snapping container `s` should come to rest after a lift at `offset` with `vel` pixels a second: the top of the child
+    /// nearest to where a fling would have ended (or the end of the content, if that is nearer). `None` if it does not snap.
+    fn snap_target(&self, s: usize, offset: i32, vel: i32) -> Option<i32> {
+        if !self.nodes[s].style.snaps() {
+            return None;
+        }
+        let max = self.scroll_max_at(s);
+        let end = if vel.abs() >= MIN_FLING {
+            offset.saturating_add(vel / FRICTION)
+        } else {
+            offset
+        };
+        // The tops are counted down the column from the sizes, not read from the rects: a scroll that has not been laid out
+        // yet has them where the last layout put them.
+        let gap = i64::from(self.nodes[s].style.gap);
+        let mut pos = 0i64;
+        let mut best: Option<i32> = None;
+        let mut child = self.nodes[s].first;
+        while let Some(c) = child {
+            let n = &self.nodes[usize::from(c)];
+            if !n.hidden() {
+                if !n.style.is_sticky() {
+                    let at = i32::try_from(pos).unwrap_or(i32::MAX).clamp(0, max);
+                    if best.is_none_or(|b| (at - end).abs() < (b - end).abs()) {
+                        best = Some(at);
+                    }
+                }
+                pos += i64::from(n.rect.h) + gap;
+            }
+            child = n.next;
+        }
+        best
+    }
+
     /// The finger let go of a dragged container: a fling if it was moving, a bounce if it was pulled past an end.
     pub(crate) fn release_scroll(&mut self, d: Drag) {
         let Some(s) = self.slot(d.scroll) else { return };
@@ -104,7 +138,24 @@ impl<const N: usize> Tree<N> {
             return;
         };
         let vel = d.vel.clamp(-MAX_FLING, MAX_FLING);
-        self.motion = if over != 0 {
+        let snap = if over == 0 {
+            self.snap_target(s, offset, vel)
+        } else {
+            None
+        };
+        self.motion = if let Some(target) = snap {
+            // Carried to a rest place: the content is put there and the way left to go is the spring's `over`, which runs out.
+            let reach = self.view_h(s);
+            let left = (offset - target).clamp(-reach, reach);
+            let mut spring = Spring::new(SpringConfig::SPATIAL, px(left));
+            spring.set_target(Fx::ZERO);
+            spring.impulse(px(vel / 4));
+            self.set_motion_offset(s, target, left);
+            Some(Motion::Bounce {
+                scroll: d.scroll,
+                spring,
+            })
+        } else if over != 0 {
             let mut spring = Spring::new(SpringConfig::SPATIAL, px(over));
             spring.set_target(Fx::ZERO);
             spring.impulse(px(vel / 4));
@@ -305,6 +356,32 @@ mod tests {
             "and the extra 300 px of pull gave far less than 300"
         );
         assert_eq!(offset(&u), 0);
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_snapping_container_comes_to_rest_on_the_top_of_a_row() {
+        // Rows are 44 px with 4 between: tops at multiples of 48.
+        let mut u = ui(10);
+        let st = Style::new()
+            .height(Length::Fixed(100))
+            .gap(4)
+            .align(CrossAlign::Stretch)
+            .snap(true);
+        u.t.set_style(u.sc, st);
+        u.t.update(&screen(), &THEME, Rect::new(0, 0, 200, 300));
+        // A slow drag of 70 px (up) and a lift: nearest top is 48 (70 is closer to 48 than 96).
+        flick(&mut u, -7, 10);
+        settle(&mut u, 16, 5000);
+        assert_eq!(offset(&u) % 48, 0, "on a top: {}", offset(&u));
+        assert!(offset(&u) > 0);
+        assert_eq!(over(&u), 0);
+        // A hard flick goes further, and still lands on a top or the end.
+        flick(&mut u, -30, 6);
+        settle(&mut u, 16, 5000);
+        let max = u.t.scroll_max(u.sc).unwrap();
+        assert!(offset(&u) % 48 == 0 || offset(&u) == max, "{}", offset(&u));
+        assert!(offset(&u) >= 96);
     }
 
     #[test]
