@@ -66,6 +66,14 @@ impl<const N: usize> Tree<N> {
         Ok(())
     }
 
+    /// Whether node `i` is a sticky child of a scroll container.
+    pub(crate) fn is_sticky_child(&self, i: usize) -> bool {
+        self.nodes[i].style.is_sticky()
+            && self.nodes[i]
+                .parent
+                .is_some_and(|p| matches!(self.nodes[usize::from(p)].kind, Kind::Scroll { .. }))
+    }
+
     /// Whether node `i` is inside (a descendant of) node `ancestor`.
     pub(crate) fn is_inside(&self, i: usize, ancestor: usize) -> bool {
         let mut cur = self.nodes[i].parent.map(usize::from);
@@ -106,6 +114,11 @@ impl<const N: usize> Tree<N> {
                 cur = self.after_subtree(i, root);
                 continue;
             }
+            // A sticky child of a scroll container is drawn last inside it (see `end_scroll`), over what scrolls under it.
+            if i != root && self.is_sticky_child(i) {
+                cur = self.after_subtree(i, root);
+                continue;
+            }
             // A dialog is drawn after everything else, on top (see `paint_dialogs`), not here in its tree order.
             if i != root && self.nodes[i].kind.out_of_flow() {
                 cur = self.after_subtree(i, root);
@@ -143,6 +156,14 @@ impl<const N: usize> Tree<N> {
     fn end_scroll<R: Renderer>(&self, i: usize, r: &mut R, theme: &Theme) -> Result<(), R::Error> {
         let n = &self.nodes[i];
         let mut result = Ok(());
+        let mut child = n.first;
+        while let Some(c) = child {
+            let c = usize::from(c);
+            if result.is_ok() && !self.nodes[c].hidden() && self.nodes[c].style.is_sticky() {
+                result = self.paint_walk(c, r, theme, None);
+            }
+            child = self.nodes[c].next;
+        }
         if let Kind::Scroll {
             offset,
             content,

@@ -89,6 +89,14 @@ impl<const N: usize> Tree<N> {
         let root_layout = self
             .root
             .is_some_and(|r| self.nodes[usize::from(r)].sub.has(Flags::LAYOUT));
+        // A sticky child does not move with the pixels.
+        let mut child = self.nodes[i].first;
+        while let Some(c) = child {
+            if self.nodes[usize::from(c)].style.is_sticky() {
+                return false;
+            }
+            child = self.nodes[usize::from(c)].next;
+        }
         if rect.w == 0
             || rect.h == 0
             || root_layout

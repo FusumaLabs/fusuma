@@ -367,7 +367,42 @@ impl Style {
     #[must_use]
     pub const fn margin_auto(self, left: bool, top: bool, right: bool, bottom: bool) -> Self {
         let auto = (left as u8) | (top as u8) << 1 | (right as u8) << 2 | (bottom as u8) << 3;
+        // The high bits of the byte are not margins (see `sticky`).
+        Self {
+            auto: auto | (self.auto & Self::STICKY),
+            ..self
+        }
+    }
+
+    /// In `auto`, above the four margin bits: the child stays in view at the top of the scroll container it is in.
+    #[cfg(feature = "box-model")]
+    const STICKY: u8 = 16;
+
+    /// A child of a scrolling column that stays at the top edge of the window once the content scrolls past it (CSS `position:
+    /// sticky; top: 0`) until the end of the content pushes it out. It is drawn, and hit, over the other children. A scroll
+    /// container with one is redrawn whole when it scrolls, not shifted.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn sticky(self, on: bool) -> Self {
+        let auto = if on {
+            self.auto | Self::STICKY
+        } else {
+            self.auto & !Self::STICKY
+        };
         Self { auto, ..self }
+    }
+
+    /// Whether the child sticks to the top of its scroll container (false without the box model).
+    #[must_use]
+    pub const fn is_sticky(&self) -> bool {
+        #[cfg(feature = "box-model")]
+        {
+            self.auto & Self::STICKY != 0
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            false
+        }
     }
 
     /// Which margins are `auto` along the flow of `axis` (start, end) and across it (start, end), left to right in a row; `flipped` when

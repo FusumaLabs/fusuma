@@ -249,6 +249,14 @@ impl<C> Container<C> {
         self
     }
 
+    /// Stays at the top of the scroll area it is in (CSS `position: sticky; top: 0`).
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn sticky(mut self) -> Self {
+        self.style = self.style.sticky(true);
+        self
+    }
+
     /// The children run from the end (CSS `row-reverse` / `column-reverse`).
     #[cfg(feature = "box-model")]
     #[must_use]

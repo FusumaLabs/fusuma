@@ -802,3 +802,8 @@ overflow is checked) and 590 000 more inputs found nothing.
 `auto_fill(width, min, gap, max)`: the column count of `repeat(auto-fill, minmax(min, 1fr))` for the width the page has now; build the grid with it and
 the columns share the room. Not done: `order` (reorder the view instead; the style has no bit left for it without growing), dense auto-flow, `sticky`,
 anchor positioning, scroll snap.
+
+`sticky` (`Style::sticky`, `Container::sticky`): a child of a scrolling column holds at the top of the window (`position: sticky; top: 0`) until the end of
+the content pushes it out; it is drawn last inside the scroll and hit first, and a scroll with one is redrawn whole instead of shifted. One bit in
+`Style.auto` (no node growth); unit test mutation-checked, fuzzed (250 000 inputs). Not done: sticky at the bottom or on the row axis, `sticky` in
+a scrolling row, anchor positioning, scroll snap, dense auto-flow, `order`.

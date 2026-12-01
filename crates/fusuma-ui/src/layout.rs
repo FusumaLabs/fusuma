@@ -1571,6 +1571,7 @@ impl<const N: usize> Tree<N> {
         let gaps = u32::from(st.gap).saturating_mul(count.saturating_sub(1));
         // A scroll container: how tall the content is, and where the window onto it starts.
         let mut start: i64 = 0;
+        let mut content_end = i64::MAX;
         if scrolls {
             let content = taken.saturating_add(gaps);
             let max = content.saturating_sub(inner.h);
@@ -1586,6 +1587,7 @@ impl<const N: usize> Tree<N> {
                 let reach = i32::try_from(inner.h).unwrap_or(i32::MAX);
                 *over = (*over).clamp(-reach, reach);
                 start = -(i64::from(*offset) + i64::from(*over));
+                content_end = start + i64::from(content);
             }
         }
         let plan = self.flex_plan(
@@ -1735,7 +1737,12 @@ impl<const N: usize> Tree<N> {
             let before = justify.before(left, count, index) + auto_at(slot);
             slot += u32::from(auto_b);
             index += 1;
-            let at = pos + before + i64::from(m);
+            let mut at = pos + before + i64::from(m);
+            // Sticky: held at the top of the window, until the end of the content pushes it up.
+            if scrolls && child_style.is_sticky() {
+                let limit = (content_end - i64::from(main_px) - i64::from(m)).max(at);
+                at = at.max(0).min(limit);
+            }
             let rect = match axis {
                 Axis::Column if flip => Rect::new(
                     offset(inner.x, cross_off),
@@ -2346,6 +2353,45 @@ mod tests {
         let b = t.spacer(Some(root), st).unwrap();
         t.update(&screen(), &THEME, Rect::new(0, 0, 100, 100));
         assert!(rect(&t, b).w > 0);
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_sticky_child_stays_at_the_top_of_the_scroll_until_the_content_ends() {
+        let mut t = Tree::<32>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let area = t
+            .scroll(Some(root), Style::new().height(Length::Fixed(60)))
+            .unwrap();
+        let kids: Vec<_> = (0..6)
+            .map(|n| {
+                let st = if n == 1 {
+                    fixed(50, 20).sticky(true)
+                } else {
+                    fixed(50, 20)
+                };
+                t.spacer(Some(area), st).unwrap()
+            })
+            .collect();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 200, 200));
+        let top = rect(&t, area).y;
+        let at = |t: &Tree<32>, k: usize| rect(t, kids[k]).y - top;
+        assert_eq!(
+            (at(&t, 0), at(&t, 1), at(&t, 2)),
+            (0, 20, 40),
+            "not scrolled: in order"
+        );
+        t.scroll_to(area, 35);
+        t.update(&screen(), &THEME, Rect::new(0, 0, 200, 200));
+        assert_eq!(at(&t, 0), -35);
+        assert_eq!(at(&t, 1), 0, "held at the top (it would be at -15)");
+        assert_eq!(at(&t, 2), 5);
+        // To the end: the content is 120 tall and the sticky child is the second of six, so it stays.
+        t.scroll_to(area, 60);
+        t.update(&screen(), &THEME, Rect::new(0, 0, 200, 200));
+        assert_eq!(at(&t, 1), 0);
+        assert_eq!(at(&t, 5), 40);
+        assert!(t.is_sticky_child(t.slot(kids[1]).unwrap()));
     }
 
     #[cfg(feature = "box-model")]

@@ -36,6 +36,8 @@ impl<const N: usize> Tree<N> {
     pub(crate) fn hit(&self, p: Point) -> Option<usize> {
         let root = usize::from(self.root?);
         let mut found = None;
+        // What sticks is drawn over the rest, so it is hit first.
+        let mut on_top = false;
         let mut cur = Some(root);
         while let Some(i) = cur {
             let n = &self.nodes[i];
@@ -45,11 +47,27 @@ impl<const N: usize> Tree<N> {
                 && self.in_viewports(i, p)
                 && !self.blocked(i)
             {
-                found = Some(i);
+                let sticky = self.in_sticky(i);
+                if sticky || !on_top {
+                    found = Some(i);
+                    on_top |= sticky;
+                }
             }
             cur = self.preorder_next(i, root);
         }
         found
+    }
+
+    /// Whether node `i` is, or is inside, a sticky child of a scroll container.
+    fn in_sticky(&self, i: usize) -> bool {
+        let mut cur = Some(i);
+        while let Some(c) = cur {
+            if self.is_sticky_child(c) {
+                return true;
+            }
+            cur = self.nodes[c].parent.map(usize::from);
+        }
+        false
     }
 
     /// Whether `p` is inside the viewport of every scroll container above node `i`: a widget scrolled out of
