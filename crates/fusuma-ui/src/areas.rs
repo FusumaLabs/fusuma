@@ -24,10 +24,9 @@ pub const MAX_AREAS: usize = 8;
 pub const fn auto_fill(width: u32, min: u32, gap: u32, max: u8) -> u8 {
     // n columns need n * min + (n - 1) * gap, so n <= (width + gap) / (min + gap).
     let each = min.saturating_add(gap);
-    let n = if each == 0 {
-        max as u32
-    } else {
-        width.saturating_add(gap) / each
+    let n = match width.saturating_add(gap).checked_div(each) {
+        Some(n) => n,
+        None => max as u32,
     };
     let n = if n < 1 { 1 } else { n };
     if n > max as u32 { max } else { n as u8 }
