@@ -12,7 +12,7 @@ categories.workspace = true
 
 [dev-dependencies]
 # The oracle of `tests/taffy_oracle.rs` only: the crate itself depends on nothing.
-taffy = { version = "0.15", default-features = false, features = ["std", "taffy_tree", "flexbox"] }
+taffy = { version = "0.15", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid"] }
 
 [lints]
 workspace = true

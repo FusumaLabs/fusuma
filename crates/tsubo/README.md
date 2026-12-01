@@ -27,7 +27,8 @@ Integer, `no_std`, allocation-free box layout for user interfaces. It is the lay
 | `Axis`, `Length`, `CrossAlign`, `Justify`, `SelfAlign`, `Intrinsic`, `Pin`, `Track` (`style`) | the words a layout is described in: fixed, fill (with a weight), percent, min-content and so on; alignment and justification as in CSS |
 | `flex::Item`, `flex::Plan` | the flex solver: given what each child asks for along the axis, it says what each one takes |
 | `flex::Line`, `flex::Child`, `flex::Run` | a whole row or column over plain values: every child gets its place along and across the line (margins and auto margins, `justify`, `align` and `align_self`, baselines, ratio, least and most, sticky children of a scrolling line) |
-| `tree::Nodes`, `tree::Style`, `tree::layout` | nested rows and columns over **your** tree: implement the trait (children, a size and a rectangle per node), call `layout` |
+| `wrap::Wrap`, `wrap::Cells`, `wrap::Cursor` | rows that wrap and grids over any list of children: up to eight column tracks (fixed, as wide as the widest cell, a share), children over several columns and rows, rows that are fixed, equal or as tall as their cells, `align-content`; each child is handed out with its place and nothing is allocated |
+| `tree::Nodes`, `tree::Style`, `tree::layout` | nested rows, columns, wrapping rows and grids over **your** tree: implement the trait (children, a size and a rectangle per node), call `layout` |
 
 `Plan::solve` shares the room among `Fill` children, holds each between its least and most size, and takes room back from
 children that shrink when nothing fits. It finds the result CSS reaches by repeatedly freezing children, but with one
@@ -35,9 +36,10 @@ bisection and no list of frozen children, so it needs no memory.
 
 ## What is not in it
 
-Wrapping, grids, spans, pins, scroll snap and laying out only what changed live in `fusuma-ui`'s own tree walk, which is built on
-`flex::Line`. `tsubo` knows nothing about widgets or drawing. `tree::layout` recurses, so the stack it needs grows with the depth of
-the tree; `fusuma-ui` walks without recursion.
+Pins, scroll snap, named grid areas, dense packing (the walk takes the places from the caller: `Cells::placed`) and laying out only
+what changed live in `fusuma-ui`'s own tree walk, which is built on `flex::Line` and `wrap::Wrap`. `tsubo` knows nothing about
+widgets or drawing. `tree::layout` recurses, so the stack it needs grows with the depth of the tree; `fusuma-ui` walks without
+recursion. A wrapping row in `tree` breaks at its own width when that is fixed; with any other width it is measured as one line.
 
 ## Example
 
@@ -97,7 +99,8 @@ assert_eq!(page.rect[2], Rect::new(110, 0, 210, 40));
 
 Against [Taffy](https://github.com/DioxusLabs/taffy) as an oracle, a dev-dependency only (the crate itself depends on nothing):
 `tests/taffy_oracle.rs` lays out random trees of nested rows and columns with both and demands the same places (0 of 314 000
-trees differed on four seeds), and `fusuma-ui`'s `flex_oracle.rs` and `grid_oracle.rs` do the same for its walk (a new seed every
+trees differed on four seeds), `tests/wrap_oracle.rs` does it for rows that wrap (0 of 600 000) and grids (3 of 600 000, a
+pixel in a column under a child over several auto columns), and `fusuma-ui`'s `flex_oracle.rs` and `grid_oracle.rs` do the same for its walk (a new seed every
 week in CI), which is also fuzzed with an incremental-versus-full check. Speed: a dashboard of 838 boxes from scratch takes
 `tree::layout` about a third of Taffy's time, with no allocation (`speed_against_taffy`, run by hand); `fusuma-ui` is compared
 in `taffy_bench.rs` and, against iced, in `benches/cross-toolkit`.

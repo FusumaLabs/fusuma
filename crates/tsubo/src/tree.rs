@@ -4,12 +4,18 @@
 //! a rectangle) and call [`layout`]. Two walks, as in Fusuma: every node is measured after its children, then every node is
 //! placed before its children. Nothing is allocated; the walks recurse, so the stack they need grows with the depth of the tree.
 //!
-//! This is CSS flexbox without wrapping, in whole pixels: fixed, content, fill (`flex-grow` with a basis) and percent lengths,
+//! This is CSS flexbox, in whole pixels: fixed, content, fill (`flex-grow` with a basis) and percent lengths,
 //! padding, gap, margins and auto margins, least and most sizes, `flex-shrink`, `aspect-ratio`, `justify-content`,
 //! `align-items` and `align-self` with baselines, and reversed directions. It is checked against Taffy in `tests/taffy_oracle.rs`.
+//!
+//! A box can also be a row that wraps ([`Style::wrap`]) or a grid ([`Style::cols`], see [`crate::wrap`]). Their children are
+//! as wide as they measure (in a grid: as their cell) and nothing in them fills along the line. A wrapping box breaks its lines
+//! at its own width when that is fixed; with any other width it is measured as one line, since a measure does not know yet how
+//! wide the box will be (`fusuma-ui` measures again once it does).
 
 use crate::flex::{Child, Cross, Item, Line, Stick, Sums, by_ratio};
-use crate::{Axis, CrossAlign, Justify, Length, Rect, SelfAlign, Size};
+use crate::wrap::{Cell, Cells, Cursor, Wrap, in_cell};
+use crate::{Axis, CrossAlign, Justify, Length, Rect, SelfAlign, Size, Track};
 
 /// How one box is sized, and how it lays its children out if it has any.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +54,28 @@ pub struct Style {
     pub basis: u32,
     /// Width over height times 1024 (0: none).
     pub ratio: u16,
+    /// Whether it is a row that wraps: a child that does not fit the line starts the next one (`axis` is not looked at).
+    pub wrap: bool,
+    /// How many columns, if it is a grid (0: not a grid; at most 8 with `tracks`).
+    pub cols: u8,
+    /// The width of each column of a grid; all [`Track::EQUAL`] for equal columns.
+    pub tracks: [Track; 8],
+    /// How tall the rows of a grid are: [`Track::AUTO`] (as their cells ask), fixed, or equal shares of its height (a fill).
+    pub rows: Track,
+    /// The height of the first row of a grid, when it is fixed.
+    pub first_row: Track,
+    /// Room between the lines of a wrapping row or a grid, if not `gap`.
+    pub row_gap: Option<u32>,
+    /// How the lines of a wrapping row spread down its height when room is left over (`align-content`).
+    pub align_content: Justify,
+    /// Where the children of a grid sit in their cells, along the row (`justify-items`).
+    pub justify_items: SelfAlign,
+    /// Where this box sits in its cell of a grid, if not where the grid puts its children (`justify-self`).
+    pub justify_self: SelfAlign,
+    /// How many columns of its parent grid it covers (0 and 1: one).
+    pub span: u8,
+    /// How many rows of its parent grid it covers (0 and 1: one).
+    pub row_span: u8,
 }
 
 impl Style {
@@ -70,6 +98,17 @@ impl Style {
         shrink: 0,
         basis: 0,
         ratio: 0,
+        wrap: false,
+        cols: 0,
+        tracks: [Track::EQUAL; 8],
+        rows: Track::AUTO,
+        first_row: Track::AUTO,
+        row_gap: None,
+        align_content: Justify::Start,
+        justify_items: SelfAlign::Auto,
+        justify_self: SelfAlign::Auto,
+        span: 1,
+        row_span: 1,
     };
 
     /// `size` held between the least and the most; the least wins, as in CSS.
@@ -95,6 +134,28 @@ impl Style {
         )
     }
 
+    /// Whether the children go on lines that wrap or in a grid, rather than on one line.
+    const fn wraps(&self) -> bool {
+        self.wrap || self.cols > 0
+    }
+
+    /// How its children are set out when it wraps or is a grid.
+    fn wrapping(&self) -> Wrap {
+        Wrap {
+            cols: self.cols,
+            tracks: self.tracks,
+            gap: self.gap,
+            row_gap: match self.row_gap {
+                Some(g) => g,
+                None => self.gap,
+            },
+            rows: self.rows.size(),
+            first_row: self.first_row.size(),
+            own_height: !matches!(self.height, Length::Content),
+            dense: false,
+        }
+    }
+
     const fn bounds(&self, axis: Axis) -> (u32, u32) {
         match axis {
             Axis::Row => (self.min.w, self.max.w),
@@ -112,7 +173,7 @@ impl Default for Style {
 /// A tree that [`layout`] can lay out.
 pub trait Nodes {
     /// What names a node.
-    type Id: Copy;
+    type Id: Copy + PartialEq;
 
     /// The style of `id`.
     fn style(&self, id: Self::Id) -> Style;
@@ -163,6 +224,34 @@ const fn percent(of: u32, p: u8) -> u32 {
     ((of as u64 * p as u64 + 50) / 100) as u32
 }
 
+/// The children of a wrapping box or a grid, for [`Wrap`].
+struct Kids<'a, T: Nodes> {
+    tree: &'a T,
+    parent: T::Id,
+}
+
+impl<T: Nodes> Cells for Kids<'_, T> {
+    type Id = T::Id;
+
+    fn first(&self) -> Option<T::Id> {
+        self.tree.first_child(self.parent)
+    }
+
+    fn after(&self, id: T::Id) -> Option<T::Id> {
+        self.tree.next_sibling(id)
+    }
+
+    fn cell(&self, id: T::Id) -> Cell {
+        let st = self.tree.style(id);
+        Cell {
+            size: self.tree.measured(id),
+            margin: st.margin,
+            span: (st.span as u32).max(1),
+            rows: (st.row_span as u32).max(1),
+        }
+    }
+}
+
 /// Measures the tree under `root` and places it: `root` gets `bounds` where it fills or asks for a percent, its own size
 /// otherwise, at the corner of `bounds`.
 pub fn layout<T: Nodes>(tree: &mut T, root: T::Id, bounds: Rect) {
@@ -187,6 +276,26 @@ pub fn measure<T: Nodes>(tree: &mut T, id: T::Id) -> Size {
     let mut c = tree.first_child(id);
     let content = if c.is_none() {
         tree.content(id)
+    } else if st.wraps() {
+        while let Some(ci) = c {
+            measure(tree, ci);
+            c = tree.next_sibling(ci);
+        }
+        let [l, _, r, _] = st.padding;
+        // Its own width if that is fixed; else one line, held to the most it may be.
+        let (avail, natural) = match st.width {
+            Length::Fixed(w) => (w, false),
+            _ => (st.max.w, true),
+        };
+        let avail = avail.saturating_sub(l.saturating_add(r));
+        st.wrapping().size(
+            &Kids {
+                tree: &*tree,
+                parent: id,
+            },
+            avail,
+            natural,
+        )
     } else {
         let (mut main, mut cross, mut count) = (0u32, 0u32, 0u32);
         // Children lined up by baseline take what is above it and what is below it, not the tallest of them.
@@ -245,6 +354,10 @@ pub fn place<T: Nodes>(tree: &mut T, id: T::Id, rect: Rect) {
     };
     let st = tree.style(id);
     let inner = st.inner(rect);
+    if st.wraps() {
+        place_wrapped(tree, id, &st, inner);
+        return;
+    }
     let axis = st.axis;
     let (main, cross) = (
         main_of(axis, Size::new(inner.w, inner.h)),
@@ -284,6 +397,89 @@ pub fn place<T: Nodes>(tree: &mut T, id: T::Id, rect: Rect) {
             .rect(inner, axis, st.reverse);
         place(tree, ci, at);
         c = next;
+    }
+}
+
+/// Puts the children of a wrapping row or a grid inside `inner`, line by line.
+fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
+    let wrap = st.wrapping();
+    let (grid, lines) = {
+        let kids = Kids {
+            tree: &*tree,
+            parent: id,
+        };
+        let grid = wrap.cols(&kids, inner.w, false, Some(inner.h));
+        let lines = wrap.shifts(&kids, (inner.w, inner.h), &grid, st.align_content);
+        (grid, lines)
+    };
+    let mut cur = Cursor::new();
+    loop {
+        let kids = Kids {
+            tree: &*tree,
+            parent: id,
+        };
+        let Some(slot) = wrap.next(&kids, inner.w, &grid, &mut cur) else {
+            break;
+        };
+        // The walk tells when a child over several rows has ended; here that is asked for when the child is met (below).
+        while cur.take_ended().is_some() {}
+        let (cs, size) = (tree.style(slot.id), tree.measured(slot.id));
+        let (m, m2) = (cs.margin, cs.margin.saturating_mul(2));
+        let (w, dx) = if grid.count() > 0 {
+            let place = match cs.justify_self {
+                SelfAlign::Auto => st.justify_items,
+                other => other,
+            };
+            let (sized, own) = match cs.width {
+                Length::Fixed(_) => (true, size.w),
+                Length::Percent(p) => (true, percent(slot.w, p)),
+                _ => (false, size.w),
+            };
+            in_cell(place, sized, own, slot.w, m2)
+        } else {
+            (size.w, 0)
+        };
+        let mut h = match (cs.height, st.align) {
+            (Length::Fixed(f), _) => f,
+            (_, CrossAlign::Stretch) => slot.line_h.saturating_sub(m2),
+            _ => size.h,
+        };
+        // A stretched child over several rows reaches down to the bottom of its last one: a copy of the walk goes on until
+        // that row is known.
+        if cs.row_span > 1 && st.align == CrossAlign::Stretch && cs.height == Length::Content {
+            let mut ahead = cur;
+            'ahead: loop {
+                let more = wrap.next(&kids, inner.w, &grid, &mut ahead).is_some();
+                while let Some((kid, bottom)) = ahead.take_ended() {
+                    if kid == slot.id {
+                        h = h.max(bottom.saturating_sub(slot.y).saturating_sub(m2));
+                        break 'ahead;
+                    }
+                }
+                if !more {
+                    break;
+                }
+            }
+        }
+        let free = slot.line_h.saturating_sub(h.saturating_add(m2));
+        let dy = match st.align {
+            CrossAlign::Start | CrossAlign::Stretch | CrossAlign::Baseline => 0,
+            CrossAlign::Center => free / 2,
+            CrossAlign::End => free,
+        };
+        let y = slot
+            .y
+            .saturating_add(lines.shift(cur.lines().saturating_sub(1)));
+        let far = |base: i32, by: u32| {
+            (i64::from(base) + i64::from(by)).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+        };
+        let rect = Rect::new(
+            far(inner.x, slot.x.saturating_add(m).saturating_add(dx)),
+            far(inner.y, y.saturating_add(m).saturating_add(dy)),
+            w,
+            h,
+        );
+        place(tree, slot.id, rect);
     }
 }
 

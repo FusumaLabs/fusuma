@@ -9,11 +9,14 @@
 //!   [`CrossAlign`], [`Justify`], [`SelfAlign`]);
 //! - the flex solver over plain values: [`Plan`] settles the room between [`Item`]s, and a [`Line`] gives every [`Child`] of a
 //!   row or column its place (grow, shrink, bounds, margins and auto margins, alignment, baselines, sticky children);
-//! - [`tree`]: rows and columns over any tree that implements [`tree::Nodes`], measured and placed in two walks.
+//! - [`wrap`]: rows that wrap and grids (tracks, children over columns and rows, rows of a fixed or shared height) over any
+//!   list of children, handed out one by one with their place;
+//! - [`tree`]: rows, columns, wrapping rows and grids over any tree that implements [`tree::Nodes`], measured and placed in
+//!   two walks.
 //!
 //! Rows and columns follow CSS flexbox and are checked against [Taffy](https://github.com/DioxusLabs/taffy), here
-//! (`tests/taffy_oracle.rs`) and in the tests of `fusuma-ui`, whose own tree walk (wrapping, grids, scrolling, only what
-//! changed) is built on the solver.
+//! (`tests/taffy_oracle.rs`, `tests/wrap_oracle.rs`) and in the tests of `fusuma-ui`, whose own tree walk (scrolling, pins,
+//! only what changed) is built on the same solver and the same walk over lines.
 #![no_std]
 
 pub mod flex;
