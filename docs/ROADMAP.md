@@ -851,3 +851,6 @@ well inside a frame. A faster from-scratch path (a leaf fast path in `put_child`
 that does not record damage for a first layout) is the thing to try when it matters. iced's grid also gives every cell the same height and cannot ask the cells,
 so the card height is fixed in that side of the benchmark. Not compared: text and drawing (the layout of text is the toolkit's font stack, not its layout engine), Xilem
 (masonry needs a window and a font stack to build a tree), and Slint/egui (immediate mode: there is no layout to keep).
+
+The tiling widget was rendered by the integer renderer into a picture and looked at (two cuts, one dragged: the dividers sit between the panes, the dragged one shows its
+highlighted grip, the labels are in the right panes). Still not seen in a real window, on the GPU, or with a touch.
