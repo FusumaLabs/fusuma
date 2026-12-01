@@ -14,6 +14,11 @@
 # mono = "roboto-mono"
 # sizes = [10, 15, 20]    # line heights of the glyph atlases (the integer renderer), read at build time
 
+# The showcase's theme draws text at 15 (captions), 20 (body), 24 (icons) and 30 (titles) pixels: atlases at those sizes for
+# the integer renderer (`just showcase-integer` names this file in `FUSUMA_SETTINGS` when it builds), as the ESP firmware has.
+[fonts]
+sizes = [15, 20, 24, 30]
+
 # The colours the app starts with; its palette button switches them at run time.
 # [theme]
 # palette = "forest"      # fusuma (default), forest, ocean, petrol or violet

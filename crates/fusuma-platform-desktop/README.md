@@ -47,6 +47,14 @@ reports an animation.
   keystrokes in a window: I could not drive the window's keyboard here. Try the Text page of the showcase.
 - On Wayland the clipboard needs a compositor with a data-control protocol or falls back to X11.
 
+## What a chip would draw
+
+With the `integer` feature and `backend = "integer"` (never chosen automatically) the window is drawn by the
+microcontrollers' renderer: the picture a chip's screen would show, each of its pixels a square of whole screen pixels (2
+across on a dense laptop screen). The app is told of a screen that much smaller, one pixel to a point. Its text comes from
+glyph atlases made at build time, so name the settings file when building (`FUSUMA_SETTINGS=.../fusuma.toml`, its
+`[fonts] sizes`), as a firmware build does. In this repository: `just showcase-integer`.
+
 ## What this crate does not contain
 
 Components, layout, theme, focus, scrolling, the frame clock and the turning of samples into pointer events are in

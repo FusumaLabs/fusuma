@@ -6,16 +6,25 @@
 
 use fusuma::fonts::FontSet;
 use fusuma::platform::Backend;
-use fusuma::render::Rect;
+use fusuma::render::{Point, Rect};
+#[cfg(feature = "integer")]
+use fusuma::renderers::embedded::{Embedded, Frame};
 use fusuma::renderers::vello_cpu::{self, Scene as _, VelloCpu};
 use fusuma::renderers::vello_gpu::{self, VelloGpu};
 use fusuma::{App, Shell};
 
 use crate::Surfaces;
 
-/// A surface on one of the two Vello backends.
+/// The integer renderer on a picture of 16-bit pixels, with room for a group that fades as one.
+#[cfg(feature = "integer")]
+type Chip = Embedded<Frame<Vec<u16>>, Vec<u16>>;
+
+/// A surface on one of the backends.
 #[derive(Debug)]
 enum Surface {
+    /// The microcontrollers' renderer: the picture a chip would draw.
+    #[cfg(feature = "integer")]
+    Integer(Box<Chip>),
     /// Boxed, like the GPU one: a surface is made once, and this keeps the enum small.
     Cpu(Box<VelloCpu>),
     /// Boxed: a GPU scene is several kilobytes.
@@ -31,13 +40,47 @@ pub struct Canvas {
     frame: Vec<u32>,
     bufs: Bufs,
     backend: Backend,
+    /// How many screen pixels across one pixel of the app's picture is: 1, but for the integer renderer on a dense screen.
+    zoom: u32,
 }
 
 impl Canvas {
     /// A canvas of `width` x `height` pixels on `backend`, drawing the font roles with `fonts`; `None` if that
     /// surface cannot be made (no GPU, or a size Vello does not take).
     pub fn new(backend: Backend, width: u32, height: u32, fonts: FontSet) -> Option<Self> {
+        Self::zoomed(backend, width, height, 1, fonts)
+    }
+
+    /// Like [`new`](Self::new), for a screen with `zoom` pixels to a point. Vello draws every pixel of it. The integer
+    /// renderer draws the picture a chip's screen of `width / zoom` x `height / zoom` would show, and each of its pixels is
+    /// shown as a square `zoom` across: its text comes from glyph atlases at the sizes a chip uses, and the point is to see
+    /// that picture.
+    pub fn zoomed(
+        backend: Backend,
+        width: u32,
+        height: u32,
+        zoom: u32,
+        fonts: FontSet,
+    ) -> Option<Self> {
+        let shown = if backend == Backend::Integer {
+            zoom.clamp(1, MAX_ZOOM)
+        } else {
+            1
+        };
         let surface = match backend {
+            #[cfg(feature = "integer")]
+            Backend::Integer => {
+                let (w, h) = ((width / shown).max(1), (height / shown).max(1));
+                let (w, h) = (u16::try_from(w).ok()?, u16::try_from(h).ok()?);
+                let pixels = usize::from(w) * usize::from(h);
+                // Room for a faded group as big as a quarter of the picture.
+                let mut r = Embedded::with_layers(
+                    Frame::new(w, h, vec![0u16; pixels])?,
+                    vec![0u16; pixels / 4],
+                );
+                r.set_fonts(fonts);
+                Surface::Integer(Box::new(r))
+            }
             Backend::VelloCpu => {
                 let mut r = vello_cpu::new(width, height)?;
                 r.set_fonts(fonts);
@@ -53,7 +96,8 @@ impl Canvas {
                     return None;
                 }
             },
-            _ => return None,
+            #[cfg(not(feature = "integer"))]
+            Backend::Integer => return None,
         };
         Some(Self {
             surface,
@@ -62,6 +106,7 @@ impl Canvas {
             frame: vec![0; (width as usize) * (height as usize)],
             bufs: Bufs::default(),
             backend,
+            zoom: shown,
         })
     }
 
@@ -70,9 +115,37 @@ impl Canvas {
         self.backend
     }
 
-    /// Width and height in pixels.
+    /// Width and height in pixels of the window.
     pub const fn size(&self) -> (u32, u32) {
         (self.width, self.height)
+    }
+
+    /// How many window pixels across one pixel of the app's picture is (1 on Vello).
+    pub const fn zoom(&self) -> u32 {
+        self.zoom
+    }
+
+    /// Width and height of the picture the app draws: the window's, divided by the [`zoom`](Self::zoom).
+    pub const fn app_size(&self) -> (u32, u32) {
+        let (w, h) = (self.width / self.zoom, self.height / self.zoom);
+        (if w == 0 { 1 } else { w }, if h == 0 { 1 } else { h })
+    }
+
+    /// A place in the window as the place in the app's picture.
+    pub const fn to_app(&self, p: Point) -> Point {
+        let z = self.zoom.cast_signed();
+        Point::new(p.x.div_euclid(z), p.y.div_euclid(z))
+    }
+
+    /// A rectangle of the app's picture as the rectangle of the window that shows it.
+    pub const fn to_window(&self, r: Rect) -> Rect {
+        let z = self.zoom;
+        Rect::new(
+            r.x.saturating_mul(z.cast_signed()),
+            r.y.saturating_mul(z.cast_signed()),
+            r.w.saturating_mul(z),
+            r.h.saturating_mul(z),
+        )
     }
 
     /// The whole picture, row by row, `0x00RRGGBB`.
@@ -81,7 +154,7 @@ impl Canvas {
     }
 
     /// One frame of the shell: time passes, the app draws what changed, and that part of the picture is
-    /// updated. Returns the redrawn rectangle, or `None` when nothing changed.
+    /// updated. Returns the redrawn rectangle of the window, or `None` when nothing changed.
     pub fn frame<A: App>(&mut self, shell: &mut Shell<A>, now_ms: u64) -> Option<Rect> {
         self.frame_with(shell, now_ms, &mut Surfaces::default())
     }
@@ -103,6 +176,24 @@ impl Canvas {
         let (width, frame) = (self.width, &mut self.frame);
         let bufs = &mut self.bufs;
         match &mut self.surface {
+            #[cfg(feature = "integer")]
+            Surface::Integer(r) => {
+                let r: &mut Chip = r;
+                let drawn = log_err(shell.frame(now_ms, r))?;
+                let region = if hosts.any() {
+                    compose(shell, r, drawn, true, |r, id, rect| {
+                        hosts
+                            .pixels
+                            .as_mut()
+                            .is_some_and(|f| put_pixels(r, bufs, f, id, rect))
+                    })
+                } else {
+                    drawn
+                };
+                let target = r.target();
+                let from = (target.pixels(), u32::from(target.width()));
+                Some(magnify(from, region, self.zoom, width, frame))
+            }
             Surface::Cpu(r) => {
                 let r: &mut VelloCpu = r;
                 r.with_scene(vello_cpu::Scene::reset);
@@ -374,6 +465,61 @@ fn compose<A: App, R: fusuma::render::Renderer>(
     total
 }
 
+/// The most window pixels across one pixel of the integer renderer's picture.
+const MAX_ZOOM: u32 = 8;
+
+/// A 16-bit pixel (5 bits of red, 6 of green, 5 of blue) as `0x00RRGGBB`; the low bits repeat the high ones, so white is
+/// white.
+#[cfg(feature = "integer")]
+const fn rgb_of(p: u16) -> u32 {
+    let (r, g, b) = (
+        (p >> 11) as u32,
+        ((p >> 5) & 0x3f) as u32,
+        (p & 0x1f) as u32,
+    );
+    (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2))
+}
+
+/// Copies `region` of the 16-bit picture `from` (its pixels, and how many a row) into `dst` (`width` pixels a row), each
+/// pixel as a square `zoom` across. Returns the rectangle of `dst` that was written. The region is cut to the picture and
+/// the squares to `dst`.
+#[cfg(feature = "integer")]
+fn magnify(from: (&[u16], u32), region: Rect, zoom: u32, width: u32, dst: &mut [u32]) -> Rect {
+    let (src, src_w) = (from.0, from.1 as usize);
+    let (z, w) = (zoom.max(1) as usize, width as usize);
+    if src_w == 0 || w == 0 {
+        return Rect::new(0, 0, 0, 0);
+    }
+    let x0 = region.x.max(0) as usize;
+    let y0 = region.y.max(0) as usize;
+    let x1 = (region.right().max(0) as usize).min(src_w).min(w / z);
+    let y1 = (region.bottom().max(0) as usize)
+        .min(src.len() / src_w)
+        .min(dst.len() / w / z);
+    if x0 >= x1 || y0 >= y1 {
+        return Rect::new(0, 0, 0, 0);
+    }
+    for y in y0..y1 {
+        let row = &src[y * src_w + x0..y * src_w + x1];
+        let first = y * z * w;
+        for (i, p) in row.iter().enumerate() {
+            let at = first + (x0 + i) * z;
+            dst[at..at + z].fill(rgb_of(*p));
+        }
+        // The other rows of the squares are the first one again.
+        let (a, b) = (first + x0 * z, first + x1 * z);
+        for k in 1..z {
+            dst.copy_within(a..b, a + k * w);
+        }
+    }
+    Rect::new(
+        (x0 * z) as i32,
+        (y0 * z) as i32,
+        ((x1 - x0) * z) as u32,
+        ((y1 - y0) * z) as u32,
+    )
+}
+
 fn log_err<T, E: core::fmt::Debug>(r: Result<Option<T>, E>) -> Option<T> {
     match r {
         Ok(v) => v,
@@ -460,6 +606,130 @@ mod tests {
         // The Buttons page has the widgets these tests press.
         app.set_start(Some("Buttons"), None, None, true, false);
         Some((canvas, Shell::new(app)))
+    }
+
+    #[cfg(feature = "integer")]
+    #[test]
+    fn a_16_bit_pixel_becomes_a_square_and_nothing_is_written_outside_the_region_or_the_window() {
+        assert_eq!(
+            [rgb_of(0xFFFF), rgb_of(0), rgb_of(0xF800), rgb_of(0x07E0)],
+            [0xFF_FFFF, 0, 0xFF_0000, 0x00_FF00]
+        );
+        // A picture of 3 x 2 in a window of 7 x 5 at a zoom of 2: the last column and row of the window show nothing.
+        let src: Vec<u16> = vec![0xF800, 0x07E0, 0x001F, 0xFFFF, 0xF800, 0x07E0];
+        let mut dst = vec![0xAAAAAA; 35];
+        let all = magnify((&src, 3), Rect::new(-4, -4, 100, 100), 2, 7, &mut dst);
+        assert_eq!(all, Rect::new(0, 0, 6, 4));
+        for (i, p) in dst.iter().enumerate() {
+            let (x, y) = (i % 7, i / 7);
+            let want = if x < 6 && y < 4 {
+                rgb_of(src[(y / 2) * 3 + x / 2])
+            } else {
+                0xAAAAAA
+            };
+            assert_eq!(*p, want, "{x},{y}");
+        }
+        let mut dst = vec![0xAAAAAA; 35];
+        let one = magnify((&src, 3), Rect::new(1, 1, 1, 1), 2, 7, &mut dst);
+        assert_eq!(one, Rect::new(2, 2, 2, 2));
+        let written: Vec<usize> = (0..35).filter(|&i| dst[i] != 0xAAAAAA).collect();
+        assert_eq!(written, [16, 17, 23, 24], "the four pixels of one square");
+        assert!(written.iter().all(|&i| dst[i] == 0xFF_0000));
+        // A window narrower than the picture shows the squares that fit whole.
+        let mut dst = vec![0xAAAAAA; 20];
+        let cut = magnify((&src, 3), Rect::new(0, 0, 3, 2), 2, 5, &mut dst);
+        assert_eq!(cut, Rect::new(0, 0, 4, 4));
+        assert!(
+            (0..20).all(|i| (dst[i] == 0xAAAAAA) == (i % 5 == 4)),
+            "{dst:x?}"
+        );
+        // Nonsense writes nothing and does not panic.
+        for (region, zoom, width) in [
+            (Rect::new(5, 0, 2, 2), 2, 7),
+            (Rect::new(0, 0, 3, 2), 2, 0),
+            (Rect::new(i32::MAX, i32::MIN, 9, 9), 3, 7),
+            (Rect::new(0, 0, 3, 2), 100, 7),
+        ] {
+            let mut dst = vec![0xAAAAAA; 35];
+            let r = magnify((&src, 3), region, zoom, width, &mut dst);
+            assert!(
+                r.is_empty() && dst.iter().all(|&p| p == 0xAAAAAA),
+                "{region:?}"
+            );
+        }
+        assert!(magnify((&src, 0), Rect::new(0, 0, 3, 2), 2, 7, &mut dst).is_empty());
+    }
+
+    /// The window shows what a chip's screen of half its size would: the picture the integer renderer draws alone, every
+    /// pixel four times, and a click lands where the eye sees the button.
+    #[cfg(feature = "integer")]
+    #[test]
+    fn the_integer_renderer_draws_a_chips_picture_shown_as_squares_and_a_click_lands_on_it() {
+        use fusuma::renderers::embedded::{Embedded, Frame};
+        let fonts = FontSet::default();
+        let mut canvas = Canvas::zoomed(Backend::Integer, 1025, 601, 2, fonts).unwrap();
+        assert_eq!(
+            (
+                canvas.size(),
+                canvas.app_size(),
+                canvas.zoom(),
+                canvas.backend()
+            ),
+            ((1025, 601), (512, 300), 2, Backend::Integer)
+        );
+        let app = || {
+            let mut app = Showcase::new(512, 300);
+            app.set_start(Some("Buttons"), None, None, true, false);
+            Shell::new(app)
+        };
+        let mut shell = app();
+        assert_eq!(
+            canvas.frame(&mut shell, 0),
+            Some(Rect::new(0, 0, 1024, 600))
+        );
+        let mut alone = Embedded::with_layers(
+            Frame::new(512, 300, vec![0u16; 512 * 300]).unwrap(),
+            vec![0u16; 512 * 300 / 4],
+        );
+        alone.set_fonts(fonts);
+        app().frame(0, &mut alone).unwrap();
+        let chip = alone.target().pixels();
+        assert!(chip.iter().any(|p| *p != chip[0]), "something is drawn");
+        for (i, p) in canvas.pixels().iter().enumerate() {
+            let (x, y) = (i % 1025, i / 1025);
+            let want = if x < 1024 && y < 600 {
+                rgb_of(chip[(y / 2) * 512 + x / 2])
+            } else {
+                0
+            };
+            assert_eq!(*p, want, "{x},{y}");
+        }
+        // A place in the window is the place in the picture, and back.
+        assert_eq!(canvas.to_app(Point::new(301, 99)), Point::new(150, 49));
+        assert_eq!(canvas.to_app(Point::new(-1, -3)), Point::new(-1, -2));
+        assert_eq!(
+            canvas.to_window(Rect::new(3, -4, 5, 6)),
+            Rect::new(6, -8, 10, 12)
+        );
+        // Moving over the page redraws only a part, given in the window's pixels: whole squares.
+        shell.input(fusuma::Input::Pointer(Pointer::Move(Point::new(256, 150))));
+        shell.input(fusuma::Input::Pointer(Pointer::Down(Point::new(256, 150))));
+        if let Some(r) = canvas.frame(&mut shell, 16) {
+            assert!(
+                r.x % 2 == 0 && r.y % 2 == 0 && r.w % 2 == 0 && r.h % 2 == 0,
+                "{r:?}"
+            );
+            assert!(r.right() <= 1024 && r.bottom() <= 600, "{r:?}");
+        }
+        // On Vello the zoom is not used: it draws every pixel of the window.
+        let v = Canvas::zoomed(Backend::VelloCpu, 64, 48, 2, fonts).unwrap();
+        assert_eq!((v.app_size(), v.zoom()), ((64, 48), 1));
+        assert_eq!(v.to_app(Point::new(9, 7)), Point::new(9, 7));
+        // A zoom of nothing is one, and a window smaller than a square still has a picture.
+        let tiny = Canvas::zoomed(Backend::Integer, 3, 3, 0, fonts).unwrap();
+        assert_eq!((tiny.zoom(), tiny.app_size()), (1, (3, 3)));
+        let tiny = Canvas::zoomed(Backend::Integer, 3, 3, 99, fonts).unwrap();
+        assert_eq!((tiny.zoom(), tiny.app_size()), (8, (1, 1)));
     }
 
     fn first_frame_and_a_click(backend: Backend) {
@@ -558,6 +828,7 @@ mod tests {
     fn sizes_vello_does_not_take_make_no_canvas() {
         assert!(Canvas::new(Backend::VelloCpu, 0, 10, FontSet::default()).is_none());
         assert!(Canvas::new(Backend::VelloCpu, 70_000, 10, FontSet::default()).is_none());
+        #[cfg(not(feature = "integer"))]
         assert!(
             Canvas::new(Backend::Integer, 10, 10, FontSet::default()).is_none(),
             "not a desktop backend"

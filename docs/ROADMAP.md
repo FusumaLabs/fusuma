@@ -259,7 +259,7 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
   out is the first to use it: box, border, text and shadow fade as one picture, where each colour was faded and the shadow
   showed through the box (a test holds every pixel of the box to the page and the whole toast mixed by the one alpha).
 - [ ] **Known gaps in the layer:** no blur of what is under a box and no shaders (see *Effects and shaders*); nothing but a toast fades a group yet (a dialog slides, and its
-  scrim is one box); the desktop window and the phone hosts cannot pick the integer renderer (the page can, see *Web*); a gradient across (left to right) costs 100 us for 400 x 400, three times
+  scrim is one box); the phone hosts cannot pick the integer renderer (the desktop window can, see *Web*); a gradient across (left to right) costs 100 us for 400 x 400, three times
   one going down; the integer
   renderer has no dashes, no image scaling and no clip other than a rectangle; the GPU backend is not fuzzed (no GPU in CI)
 - [ ] Vello multithreading on the desktop (`vello_cpu`'s `multithreading` feature; unknown whether the partial
@@ -665,6 +665,15 @@ the same pixels as the hand-built page, a message log that replays to the same s
   fixed sizes, the nearest not above the one asked, so a page that draws the theme's sizes at one and at two device pixels to a
   CSS pixel needs seven of them (`[fonts] sizes` in the page's `fusuma.toml`): 1.6 MB. The usual `.wasm` is 5.6 MB, with the
   integer renderer 7.2 MB. Not done: its text at any other zoom (125 %, 150 %, 3x) is the next size down.
+- [x] **The desktop window can show what a chip draws** (`just showcase-integer`; `fusuma-platform-desktop`'s `integer` feature
+  and `backend = "integer"`). The integer renderer draws the picture a chip's screen would show, and the window shows each of
+  its pixels as a square of whole screen pixels (the screen's scale rounded, so 2 on a laptop with a dense screen): the app
+  is told of a screen of the window's size divided by that, one pixel to a point, and pointer places, wheel turns in pixels
+  and the input method's place are converted (`Canvas::zoomed`, `to_app`, `to_window`, `magnify`). So the glyph atlases are
+  the ones a chip has (15, 20, 24 and 30 for the showcase, 200 KB), whatever the screen, and what is looked at is the chip's
+  picture and not a sharper one. Never chosen automatically (a computer has what Vello needs), and not linked without the
+  feature. This is the place to look at a screen before flashing a board; the page's `--integer` build stays for now and can
+  go. Not done: a window the size of a given board (`--size 480x480`), a round screen's mask.
 - [ ] An `HtmlView` widget, optional and `std` only (desktop, phone, web): HTML or markdown content (help pages,
   documents, rich text) rendered by Blitz into a texture that Fusuma draws. Not the way to build Fusuma's own UI, and
   never on a chip (Stylo is large)

@@ -143,6 +143,17 @@ pub fn touch(phase: TouchPhase, at: Point) -> [Option<Pointer>; 2] {
     }
 }
 
+/// How many pixels of a screen with scale `factor` show one pixel of the integer renderer's picture: the factor as a whole
+/// number, at least 1.
+#[must_use]
+pub fn zoom(factor: f64) -> u32 {
+    if factor.is_finite() && factor >= 1.0 {
+        factor.round().min(8.0) as u32
+    } else {
+        1
+    }
+}
+
 /// A scale factor (1.0, 1.5, 2.0) as the percent `Input::Resize` carries; 100 for nonsense.
 #[must_use]
 pub fn scale_percent(factor: f64) -> u32 {
@@ -250,6 +261,16 @@ mod tests {
         };
         assert_eq!(narrow.class(), fusuma::Class::Phone);
         assert!(!narrow.is_reflective());
+    }
+
+    #[test]
+    fn a_scale_factor_is_a_whole_zoom_of_at_least_one() {
+        for (f, z) in [(1.0, 1), (1.25, 1), (1.5, 2), (2.0, 2), (3.0, 3), (40.0, 8)] {
+            assert_eq!(zoom(f), z, "{f}");
+        }
+        for f in [0.0, 0.5, -2.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(zoom(f), 1, "{f}");
+        }
     }
 
     #[test]

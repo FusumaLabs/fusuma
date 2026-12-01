@@ -3,6 +3,9 @@
 //!
 //! `cargo run -p fusuma-showcase-desktop` picks the renderer from the hardware;
 //! `-- --renderer vello-cpu` (or `vello-gpu`, or `auto`) overrides it. `RUST_LOG=info` shows the choice.
+//!
+//! `just showcase-integer` (the `integer` feature and `-- --renderer integer`) shows the picture the microcontrollers'
+//! renderer draws: a chip's screen in a window, each of its pixels a square of whole screen pixels.
 
 use fusuma_platform_desktop::{Backend, BackendSetting, Options, RenderLayer, run};
 use fusuma_showcase_manual::Showcase;

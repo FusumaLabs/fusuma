@@ -342,6 +342,10 @@ showcase renderer="auto":
 showcase-cpu:
     cargo run --release -p fusuma-showcase-desktop -- --renderer vello-cpu
 
+# Run the showcase in a window as a chip would draw it: the integer renderer, each of its pixels a square of screen pixels
+showcase-integer:
+    FUSUMA_SETTINGS="{{ justfile_directory() }}/examples/showcase-desktop/fusuma.toml" cargo run --release -p fusuma-showcase-desktop --features integer -- --renderer integer
+
 # Render every showcase page to PNG on the host (docs/screenshots)
 showcase-shots:
     FUSUMA_SHOWCASE_PNG=docs/screenshots cargo test -p fusuma-showcase-manual

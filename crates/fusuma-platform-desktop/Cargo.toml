@@ -30,6 +30,9 @@ accesskit_winit = { version = "0.34", optional = true }
 [features]
 default = []
 accessibility = ["dep:fusuma-access", "dep:accesskit_winit"]
+# The microcontrollers' renderer in the window (`backend = "integer"`): the picture a chip would draw, each of its pixels
+# shown as a square of whole screen pixels. For looking at a screen before flashing a board; never chosen automatically.
+integer = ["fusuma/renderer-integer", "fusuma/icons"]
 
 [dev-dependencies]
 fusuma-showcase-manual = { path = "../../examples/showcase-manual" }

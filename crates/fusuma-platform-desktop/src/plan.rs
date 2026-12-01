@@ -2,8 +2,13 @@
 
 use fusuma::platform::{Backend, Hardware, Machine, Plan, Render, RenderLayer};
 
-/// The backends this crate links.
+/// The backends this crate links: the integer renderer only with the `integer` feature, and then only when asked for
+/// (a computer always has what Vello needs).
+#[cfg(not(feature = "integer"))]
 pub const LINKED: &[Backend] = &[Backend::VelloCpu, Backend::VelloGpu];
+/// The backends this crate links.
+#[cfg(feature = "integer")]
+pub const LINKED: &[Backend] = &[Backend::Integer, Backend::VelloCpu, Backend::VelloGpu];
 
 /// What a computer has, as far as the choice cares: memory is not a constraint (a frame is a few megabytes),
 /// and `gpu` says whether `wgpu` found an adapter.
@@ -80,6 +85,17 @@ mod tests {
         assert_eq!(p.fit, fusuma::platform::Fit::Fits);
     }
 
+    #[cfg(feature = "integer")]
+    #[test]
+    fn the_integer_renderer_is_used_when_asked_for_and_never_chosen() {
+        for gpu in [false, true] {
+            assert_ne!(plan_for(320, 240, gpu, &[]).unwrap().uses, Backend::Integer);
+            let p = plan_for(800, 600, gpu, &[pin(Backend::Integer)]).unwrap();
+            assert_eq!(p.uses, Backend::Integer);
+        }
+    }
+
+    #[cfg(not(feature = "integer"))]
     #[test]
     fn a_backend_the_desktop_does_not_link_is_replaced_and_the_plan_says_so() {
         let p = plan_for(800, 600, true, &[pin(Backend::Integer)]).unwrap();

@@ -225,14 +225,30 @@ struct Handler<A> {
     error: Option<anyhow::Error>,
 }
 
-/// A canvas for `plan` drawing with `fonts`, stepping down to the CPU when the GPU surface cannot be made.
-fn canvas_for(plan: &Plan, w: u32, h: u32, fonts: FontSet) -> Option<Canvas> {
-    Canvas::new(plan.uses, w, h, fonts).or_else(|| {
+/// A canvas for `plan` drawing with `fonts` on a screen of scale `factor`, stepping down to the CPU when the surface
+/// cannot be made.
+fn canvas_for(plan: &Plan, w: u32, h: u32, factor: f64, fonts: FontSet) -> Option<Canvas> {
+    Canvas::zoomed(plan.uses, w, h, input::zoom(factor), fonts).or_else(|| {
         (plan.uses != Backend::VelloCpu).then(|| {
             log::warn!("{} failed, using vello-cpu", plan.uses.name());
             Canvas::new(Backend::VelloCpu, w, h, fonts)
         })?
     })
+}
+
+/// What the app is told of its picture: its size, and how many pixels a point is. The integer renderer's picture is a
+/// chip's, one pixel to a point, however dense the screen that shows it.
+fn resized(canvas: &Canvas, factor: f64) -> Input {
+    let (width, height) = canvas.app_size();
+    Input::Resize {
+        width,
+        height,
+        scale_percent: if canvas.backend() == Backend::Integer {
+            100
+        } else {
+            input::scale_percent(factor)
+        },
+    }
 }
 
 /// The palette `[theme]` asks for, with its accent.
@@ -307,7 +323,7 @@ impl<A: App> Handler<A> {
             render.min_free_kb
         );
         log::info!("renderer: {plan}");
-        let canvas = canvas_for(&plan, w, h, self.fonts)
+        let canvas = canvas_for(&plan, w, h, window.scale_factor(), self.fonts)
             .ok_or_else(|| anyhow::anyhow!("cannot make a {w}x{h} surface"))?;
         log::info!("drawing with {}", canvas.backend().name());
         let context = softbuffer::Context::new(window.clone())
@@ -318,18 +334,15 @@ impl<A: App> Handler<A> {
             .make
             .take()
             .ok_or_else(|| anyhow::anyhow!("the app was already made"))?;
-        let mut shell = Shell::new(make(w, h));
+        let (app_w, app_h) = canvas.app_size();
+        let mut shell = Shell::new(make(app_w, app_h));
         shell.input(Input::Palette(self.palette));
         // The system's appearance, when the platform tells (some do not).
         if let Some(theme) = window.theme() {
             shell.input(Input::Appearance(theme == winit::window::Theme::Dark));
         }
         shell.input(Input::Screen(input::device(false)));
-        shell.input(Input::Resize {
-            width: w,
-            height: h,
-            scale_percent: input::scale_percent(window.scale_factor()),
-        });
+        shell.input(resized(&canvas, window.scale_factor()));
         Ok(State {
             fonts: self.fonts,
             window,
@@ -377,9 +390,10 @@ impl<A: App> State<A> {
             && let Some(c) = self.shell.app.text_cursor()
             && self.ime_area != Some(c)
         {
+            let w = self.canvas.to_window(c);
             self.window.set_ime_cursor_area(
-                PhysicalPosition::new(c.x, c.y),
-                PhysicalSize::new(c.w.max(1), c.h.max(1)),
+                PhysicalPosition::new(w.x, w.y),
+                PhysicalSize::new(w.w.max(1), w.h.max(1)),
             );
             self.ime_area = Some(c);
         }
@@ -427,22 +441,33 @@ impl<A: App> State<A> {
         if w == 0 || h == 0 || (w, h) == self.canvas.size() {
             return;
         }
+        self.remake(w, h, self.window.scale_factor(), layers);
+    }
+
+    /// The screen's scale changed: the app hears of it, and a picture shown magnified is made again for the new scale.
+    fn rescale(&mut self, factor: f64, layers: &[RenderLayer; 2]) {
+        let (w, h) = self.canvas.size();
+        if self.canvas.backend() == Backend::Integer && input::zoom(factor) != self.canvas.zoom() {
+            self.remake(w, h, factor, layers);
+        } else {
+            self.shell.input(resized(&self.canvas, factor));
+        }
+    }
+
+    /// A new surface for a window of `w` x `h` on a screen of scale `factor`.
+    fn remake(&mut self, w: u32, h: u32, factor: f64, layers: &[RenderLayer; 2]) {
         let gpu = self.canvas.backend() == Backend::VelloGpu;
         let Some(plan) = plan::plan_for(w, h, gpu, layers) else {
             return;
         };
-        match canvas_for(&plan, w, h, self.fonts) {
+        match canvas_for(&plan, w, h, factor, self.fonts) {
             Some(canvas) => self.canvas = canvas,
             None => {
                 log::warn!("cannot make a {w}x{h} surface, keeping the old one");
                 return;
             }
         }
-        self.shell.input(Input::Resize {
-            width: w,
-            height: h,
-            scale_percent: input::scale_percent(self.window.scale_factor()),
-        });
+        self.shell.input(resized(&self.canvas, factor));
         self.show = true;
         self.history = present::History::new();
     }
@@ -562,15 +587,10 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
                 st.window.request_redraw();
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                let (width, height) = st.canvas.size();
-                st.shell.input(Input::Resize {
-                    width,
-                    height,
-                    scale_percent: input::scale_percent(scale_factor),
-                });
+                st.rescale(scale_factor, &layers);
             }
             WindowEvent::CursorMoved { position, .. } => {
-                let p = input::point(position);
+                let p = st.canvas.to_app(input::point(position));
                 st.cursor = Some(p);
                 st.pointer(Pointer::Move(p));
             }
@@ -592,7 +612,13 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 if let Some(p) = st.cursor {
-                    st.pointer(Pointer::Wheel(p, input::wheel(delta)));
+                    // A turn in lines is in the app's pixels already; one in pixels is in the window's.
+                    let zoom = match delta {
+                        winit::event::MouseScrollDelta::PixelDelta(_) => st.canvas.zoom(),
+                        winit::event::MouseScrollDelta::LineDelta(..) => 1,
+                    };
+                    let by = input::wheel(delta) / zoom.cast_signed();
+                    st.pointer(Pointer::Wheel(p, by));
                 }
             }
             WindowEvent::Touch(t) => {
@@ -601,7 +627,7 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
                     st.touch_seen = true;
                     st.shell.input(Input::Screen(input::device(true)));
                 }
-                let at = input::point(t.location);
+                let at = st.canvas.to_app(input::point(t.location));
                 for e in input::touch(t.phase, at).into_iter().flatten() {
                     st.pointer(e);
                 }
@@ -666,6 +692,30 @@ mod wake_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "integer")]
+    #[test]
+    fn the_app_on_the_integer_renderer_hears_of_a_chips_screen_and_on_vello_of_the_windows() {
+        let fonts = FontSet::default();
+        let chip = Canvas::zoomed(Backend::Integer, 800, 600, input::zoom(2.0), fonts).unwrap();
+        assert!(matches!(
+            resized(&chip, 2.0),
+            Input::Resize {
+                width: 400,
+                height: 300,
+                scale_percent: 100
+            }
+        ));
+        let vello = Canvas::zoomed(Backend::VelloCpu, 800, 600, input::zoom(2.0), fonts).unwrap();
+        assert!(matches!(
+            resized(&vello, 2.0),
+            Input::Resize {
+                width: 800,
+                height: 600,
+                scale_percent: 200
+            }
+        ));
+    }
 
     #[test]
     fn the_theme_table_picks_a_palette_and_names_a_mistake() {
