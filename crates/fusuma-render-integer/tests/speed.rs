@@ -1,0 +1,92 @@
+//! How long the integer renderer takes for what a screen is made of, on the host. Run by hand:
+//! `cargo test --release -p fusuma-render-integer --test speed -- --ignored --nocapture`. The numbers are for comparing a change
+//! with what was before on the same machine (machine noise is large, so run it a few times); a chip is slower by its clock.
+#![allow(clippy::unwrap_used)]
+
+use fusuma_render::effects::{Gradient, Shadow};
+use fusuma_render::{Color, PathCmd, Point, Rect, Renderer};
+use fusuma_render_integer::{Embedded, Frame};
+
+type Screen = Embedded<Frame<Vec<u16>>>;
+
+fn time(name: &str, rounds: u32, mut f: impl FnMut(&mut Screen)) {
+    let mut s: Screen = Embedded::new(Frame::new(480, 480, vec![0x39e7u16; 480 * 480]).unwrap());
+    f(&mut s);
+    // The best of five batches: the machine is rarely quiet, and the fastest batch is the one least disturbed.
+    let mut us = f64::MAX;
+    for _ in 0..5 {
+        let start = std::time::Instant::now();
+        for _ in 0..rounds {
+            f(&mut s);
+        }
+        us = us.min(start.elapsed().as_secs_f64() * 1e6 / f64::from(rounds));
+    }
+    // A checksum, so the work cannot be optimised away and a change of picture shows.
+    let sum = s
+        .target()
+        .pixels()
+        .iter()
+        .fold(0u64, |a, &p| a.wrapping_mul(31).wrapping_add(u64::from(p)));
+    println!("{name:<34}{us:>9.1} us   {sum:016x}");
+}
+
+#[test]
+#[ignore = "a benchmark, run by hand"]
+fn speed() {
+    let blob = [
+        PathCmd::MoveTo(Point::new(240, 40)),
+        PathCmd::CubicTo(
+            Point::new(420, 40),
+            Point::new(440, 220),
+            Point::new(400, 400),
+        ),
+        PathCmd::QuadTo(Point::new(240, 460), Point::new(80, 400)),
+        PathCmd::CubicTo(Point::new(40, 220), Point::new(60, 40), Point::new(240, 40)),
+        PathCmd::Close,
+    ];
+    let tick = [
+        PathCmd::MoveTo(Point::new(100, 240)),
+        PathCmd::LineTo(Point::new(200, 340)),
+        PathCmd::LineTo(Point::new(380, 120)),
+    ];
+    let wash = Color::rgba(20, 120, 220, 96);
+    time("translucent rect 400x400", 200, |s| {
+        s.fill_rect(Rect::new(40, 40, 400, 400), 0, wash).unwrap();
+    });
+    time("translucent round rect 400x400", 200, |s| {
+        s.fill_rect(Rect::new(40, 40, 400, 400), 48, wash).unwrap();
+    });
+    time("opaque round rect 400x400", 200, |s| {
+        s.fill_rect(Rect::new(40, 40, 400, 400), 48, Color::rgb(200, 60, 40))
+            .unwrap();
+    });
+    time("opaque path, 360 px blob", 100, |s| {
+        s.fill_path(&blob, Color::rgb(40, 200, 90)).unwrap();
+    });
+    time("translucent path, 360 px blob", 100, |s| {
+        s.fill_path(&blob, wash).unwrap();
+    });
+    time("stroke 12 px, a tick", 200, |s| {
+        s.stroke_path(&tick, 12, Color::WHITE).unwrap();
+    });
+    time("gradient 400x400, round", 100, |s| {
+        s.fill_gradient(
+            Rect::new(40, 40, 400, 400),
+            32,
+            Gradient::vertical(Color::rgb(20, 30, 90), Color::rgb(220, 120, 40)),
+        )
+        .unwrap();
+    });
+    time("gradient 400x400, across", 100, |s| {
+        s.fill_gradient(
+            Rect::new(40, 40, 400, 400),
+            32,
+            Gradient::horizontal(Color::rgb(20, 30, 90), Color::rgb(220, 120, 40)),
+        )
+        .unwrap();
+    });
+    time("shadow 300x200, blur 24", 100, |s| {
+        s.draw_shadow(Rect::new(90, 140, 300, 200), 16, Shadow::drop(24, 8, 120))
+            .unwrap();
+    });
+}

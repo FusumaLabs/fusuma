@@ -493,10 +493,11 @@ impl Stroker {
     }
 }
 
-/// Adds the part of `[xa, xb)` (1/16 px) inside the chunk starting at column `cx` to `acc`, in 1/16 px of coverage.
-fn add_span(acc: &mut [u8; CHUNK], cx: i64, xa: i64, xb: i64) {
+/// Adds the part of `[xa, xb)` (1/16 px) inside the columns `acc` stands for, which start at column `cx`, in 1/16 px of
+/// coverage.
+fn add_span(acc: &mut [u8], cx: i64, xa: i64, xb: i64) {
     let lo = (xa - cx * SUB).max(0);
-    let hi = (xb - cx * SUB).min(CHUNK as i64 * SUB);
+    let hi = (xb - cx * SUB).min(acc.len() as i64 * SUB);
     if hi <= lo {
         return;
     }
@@ -509,7 +510,7 @@ fn add_span(acc: &mut [u8; CHUNK], cx: i64, xa: i64, xb: i64) {
     for v in &mut acc[pa + 1..pb] {
         *v += SUB as u8;
     }
-    if pb < CHUNK {
+    if pb < acc.len() {
         acc[pb] += (hi % SUB) as u8;
     }
 }
@@ -537,16 +538,107 @@ fn crossing(ax: i64, ay: i64, bx: i64, by: i64, sy: i64) -> i64 {
     (i128::from(ax) + step).clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
 }
 
-/// Fills `outline` inside `[cx0, cx1) x [cy0, cy1)` (device pixels): calls `emit(y, x, alpha)` for each run of
-/// pixels with some coverage, `alpha` 0 to 255 for each pixel from column `x`.
+/// A run of pixels on one row that a filled outline covers, the way sparse strips keep a shape: only its edges have a
+/// coverage for each pixel, and the inside is a length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Run<'a> {
+    /// Pixels covered partly: the alpha of each, 0 to 255.
+    Edge(&'a [u8]),
+    /// This many pixels covered wholly.
+    Solid(usize),
+}
+
+/// A run of whole or of empty pixels shorter than this stays in the edge it lies in: a call for a few pixels costs more
+/// than mixing them.
+const MIN_STRIP: usize = 8;
+
+/// What every sample of every pixel covered comes to.
+const FULL: u8 = (SAMPLES * SUB) as u8;
+
+/// The alpha of a pixel for each coverage it can have (in 1/16 px over the samples), so a row is looked up, not divided.
+const ALPHA: [u8; FULL as usize + 1] = {
+    let mut t = [0u8; FULL as usize + 1];
+    let mut a = 0;
+    while a < t.len() {
+        let v = (a as u32 * 255 + 32) / FULL as u32;
+        t[a] = if v > 255 { 255 } else { v as u8 };
+        a += 1;
+    }
+    t
+};
+
+/// How many values at the start of `acc` are `v`.
+fn run_of(acc: &[u8], v: u8) -> usize {
+    acc.iter().position(|&a| a != v).unwrap_or(acc.len())
+}
+
+/// Cuts the coverage of a row (`acc`, from column `x0`) into runs: nothing for what is empty, a length for what is whole, the
+/// alphas (written into `out`) for the rest.
+fn strips(
+    acc: &[u8],
+    out: &mut [u8; CHUNK],
+    x0: i64,
+    y: i64,
+    emit: &mut impl FnMut(i64, i64, Run<'_>),
+) {
+    let n = acc.len();
+    let mut i = 0;
+    while i < n {
+        let empty = run_of(&acc[i..], 0);
+        i += empty;
+        if i >= n {
+            break;
+        }
+        let whole = run_of(&acc[i..], FULL);
+        if whole >= MIN_STRIP {
+            emit(y, x0 + i as i64, Run::Solid(whole));
+            i += whole;
+            continue;
+        }
+        // An edge: up to the next long run of whole or of empty pixels.
+        let start = i;
+        i += whole.max(1);
+        while i < n {
+            let v = acc[i];
+            if v == 0 || v == FULL {
+                let same = run_of(&acc[i..], v);
+                if same >= MIN_STRIP || i + same == n && v == 0 {
+                    break;
+                }
+                i += same;
+            } else {
+                i += 1;
+            }
+        }
+        for (o, &a) in out[..i - start].iter_mut().zip(&acc[start..i]) {
+            *o = ALPHA[usize::from(a.min(FULL))];
+        }
+        emit(y, x0 + start as i64, Run::Edge(&out[..i - start]));
+    }
+}
+
+/// Fills `outline` inside `[cx0, cx1) x [cy0, cy1)` (device pixels): calls `emit(y, x, run)` for each [`Run`] of pixels
+/// with some coverage, from column `x` of row `y`. Nothing is emitted for what the outline does not cover.
 ///
 /// # Errors
 /// [`TooComplex`] when a sample line crosses more edges than fixed storage holds.
 pub(crate) fn rasterize(
     outline: &Outline,
     rule: Rule,
+    bounds: (i64, i64, i64, i64),
+    emit: impl FnMut(i64, i64, Run<'_>),
+) -> Result<(), TooComplex> {
+    rasterize_with(outline, rule, bounds, true, emit)
+}
+
+/// [`rasterize`], with the short way for a row with one stretch (`sparse`) or without it: the tests hold the two to the same
+/// picture.
+fn rasterize_with(
+    outline: &Outline,
+    rule: Rule,
     (cx0, cy0, cx1, cy1): (i64, i64, i64, i64),
-    mut emit: impl FnMut(i64, i64, &[u8]),
+    sparse: bool,
+    mut emit: impl FnMut(i64, i64, Run<'_>),
 ) -> Result<(), TooComplex> {
     let list = &outline.list[..outline.len];
     if list.is_empty() || cx1 <= cx0 || cy1 <= cy0 {
@@ -568,52 +660,317 @@ pub(crate) fn rasterize(
         (y_hi + SUB - 1).div_euclid(SUB).min(cy1),
     );
     let mut out = [0u8; CHUNK];
+    let mut acc = [0u8; CHUNK];
+    // Where each sample line of the row crosses the edges, in order, with the way the edge runs. Worked out once a row,
+    // whatever the number of chunks; an x lies between the ends of its edge, so it fits `i32`.
+    let mut xs = [[(0i32, 0i8); MAX_CROSSINGS]; SAMPLES as usize];
+    let mut counts = [0usize; SAMPLES as usize];
+    // The edges that reach into the row, so the four sample lines look at those only.
+    let mut active = [0u8; MAX_EDGES];
     for y in by0..by1 {
-        let mut chunk = bx0;
-        while chunk < bx1 {
-            let mut acc = [0u8; CHUNK];
-            let mut any = false;
-            for k in 0..SAMPLES {
-                let sy = y * SUB + SUB / (2 * SAMPLES) + k * SUB / SAMPLES;
-                let mut xs = [(0i64, 0i8); MAX_CROSSINGS];
-                let mut n = 0;
-                for e in list {
-                    let (ay, by) = (i64::from(e.ay), i64::from(e.by));
-                    let (lo, hi) = (ay.min(by), ay.max(by));
-                    if sy < lo || sy >= hi {
-                        continue;
-                    }
-                    let (ax, bx) = (i64::from(e.ax), i64::from(e.bx));
-                    let x = crossing(ax, ay, bx, by, sy);
-                    *xs.get_mut(n).ok_or(TooComplex)? = (x, if by > ay { 1 } else { -1 });
-                    n += 1;
+        let (top, bottom) = (y * SUB, (y + 1) * SUB);
+        let mut live = 0;
+        for (i, e) in list.iter().enumerate() {
+            let (ay, by) = (i64::from(e.ay), i64::from(e.by));
+            if ay.min(by) < bottom && ay.max(by) > top {
+                active[live] = i as u8;
+                live += 1;
+            }
+        }
+        if live == 0 {
+            continue;
+        }
+        // The columns the row has anything in.
+        let (mut lo, mut hi) = (i64::MAX, i64::MIN);
+        for k in 0..SAMPLES as usize {
+            let sy = top + SUB / (2 * SAMPLES) + k as i64 * SUB / SAMPLES;
+            let row = &mut xs[k];
+            let mut n = 0;
+            for &i in &active[..live] {
+                let e = &list[usize::from(i)];
+                let (ay, by) = (i64::from(e.ay), i64::from(e.by));
+                if sy < ay.min(by) || sy >= ay.max(by) {
+                    continue;
                 }
-                let row = &mut xs[..n];
-                row.sort_unstable_by_key(|c| c.0);
+                let x = crossing(i64::from(e.ax), ay, i64::from(e.bx), by, sy);
+                *row.get_mut(n).ok_or(TooComplex)? = (clamp32(x), if by > ay { 1 } else { -1 });
+                n += 1;
+            }
+            row[..n].sort_unstable_by_key(|c| c.0);
+            counts[k] = n;
+            if n > 0 {
+                lo = lo.min(i64::from(row[0].0));
+                hi = hi.max(i64::from(row[n - 1].0));
+            }
+        }
+        if hi <= lo {
+            continue;
+        }
+        let (row0, row1) = (
+            lo.div_euclid(SUB).max(bx0),
+            (hi + SUB - 1).div_euclid(SUB).min(bx1),
+        );
+        // All of it past the clip.
+        if row1 <= row0 {
+            continue;
+        }
+        let lines = Lines {
+            xs: &xs,
+            counts: &counts,
+            rule,
+        };
+        // The common row has one stretch on every sample line. Then what lies between the latest start and the earliest end
+        // is whole, and only the two edges need their coverage worked out: the shape is kept as sparse strips.
+        if sparse && counts.iter().all(|&n| n == 2) {
+            let start = xs.iter().map(|r| i64::from(r[0].0)).max().unwrap_or(0);
+            let end = xs.iter().map(|r| i64::from(r[1].0)).min().unwrap_or(0);
+            let whole0 = (start + SUB - 1).div_euclid(SUB).clamp(row0, row1);
+            let whole1 = end.div_euclid(SUB).clamp(whole0, row1);
+            if whole1 - whole0 >= MIN_STRIP as i64 {
+                lines.cover(&mut acc, &mut out, (row0, whole0), y, &mut emit);
+                emit(y, whole0, Run::Solid((whole1 - whole0) as usize));
+                lines.cover(&mut acc, &mut out, (whole1, row1), y, &mut emit);
+                continue;
+            }
+        }
+        lines.cover(&mut acc, &mut out, (row0, row1), y, &mut emit);
+    }
+    Ok(())
+}
+
+/// Where the sample lines of one pixel row cross the outline.
+struct Lines<'a> {
+    xs: &'a [[(i32, i8); MAX_CROSSINGS]; SAMPLES as usize],
+    counts: &'a [usize; SAMPLES as usize],
+    rule: Rule,
+}
+
+impl Lines<'_> {
+    /// Works out the coverage of the columns `from..to` of row `y`, a chunk at a time, and emits it as runs.
+    fn cover(
+        &self,
+        acc: &mut [u8; CHUNK],
+        out: &mut [u8; CHUNK],
+        (from, to): (i64, i64),
+        y: i64,
+        emit: &mut impl FnMut(i64, i64, Run<'_>),
+    ) {
+        let mut chunk = from;
+        while chunk < to {
+            let len = (to - chunk).min(CHUNK as i64) as usize;
+            let acc = &mut acc[..len];
+            acc.fill(0);
+            let mut any = false;
+            for (row, &n) in self.xs.iter().zip(self.counts) {
+                let row = &row[..n];
                 let mut wind = 0i32;
-                for i in 0..n {
+                for i in 0..row.len() {
                     let before = wind;
-                    wind = match rule {
+                    wind = match self.rule {
                         Rule::NonZero => wind + i32::from(row[i].1),
                         Rule::EvenOdd => 1 - wind,
                     };
                     if before != 0 && i > 0 {
                         any = true;
-                        add_span(&mut acc, chunk, row[i - 1].0, row[i].0);
+                        add_span(acc, chunk, i64::from(row[i - 1].0), i64::from(row[i].0));
                     }
                 }
             }
             if any {
-                let len = (bx1 - chunk).min(CHUNK as i64) as usize;
-                for (o, &a) in out[..len].iter_mut().zip(&acc) {
-                    *o = ((u32::from(a) * 255 + 32) / (SAMPLES as u32 * SUB as u32)).min(255) as u8;
-                }
-                emit(y, chunk, &out[..len]);
+                strips(acc, out, chunk, y, emit);
             }
             chunk += CHUNK as i64;
         }
     }
-    Ok(())
+}
+
+#[cfg(test)]
+mod strip_tests {
+    extern crate std;
+    use super::*;
+    use std::vec::Vec;
+
+    /// The runs of a row of coverages, as `(column, whole pixels)` or `(column, alphas)`.
+    fn cut(acc: &[u8]) -> Vec<(i64, Result<usize, Vec<u8>>)> {
+        let mut got = Vec::new();
+        let mut out = [0u8; CHUNK];
+        strips(acc, &mut out, 100, 7, &mut |y, x, run| {
+            assert_eq!(y, 7);
+            got.push((
+                x,
+                match run {
+                    Run::Solid(n) => Ok(n),
+                    Run::Edge(a) => Err(a.to_vec()),
+                },
+            ));
+        });
+        got
+    }
+
+    #[test]
+    fn a_row_is_cut_into_edges_and_a_whole_inside_and_nothing_where_it_is_empty() {
+        let mut acc = [0u8; 40];
+        acc[5] = 16;
+        acc[6] = 48;
+        acc[7..30].fill(FULL);
+        acc[30] = 32;
+        assert_eq!(
+            cut(&acc),
+            [
+                (105, Err(Vec::from([64, 191]))),
+                (107, Ok(23)),
+                (130, Err(Vec::from([128]))),
+            ]
+        );
+        assert_eq!(cut(&[0; 40]), []);
+        assert_eq!(cut(&[FULL; 40]), [(100, Ok(40))]);
+    }
+
+    #[test]
+    fn a_few_whole_or_empty_pixels_stay_in_the_edge_they_lie_in() {
+        // Two thin strokes side by side: one edge run, the gap of three and the four whole pixels in it.
+        let mut acc = [0u8; 24];
+        acc[2] = 20;
+        acc[3..7].fill(FULL);
+        acc[7] = 20;
+        acc[11] = 30;
+        let got = cut(&acc);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].0, 102);
+        let alphas = got[0].1.clone().unwrap_err();
+        assert_eq!(alphas.len(), 10);
+        assert_eq!(&alphas[1..5], &[255; 4]);
+        assert_eq!(&alphas[6..9], &[0; 3]);
+    }
+
+    #[test]
+    fn every_pixel_with_coverage_is_in_exactly_one_run_with_the_alpha_of_the_table() {
+        // Random rows: putting the runs back together gives the row.
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = |n: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % n
+        };
+        for _ in 0..2000 {
+            let len = 1 + next(CHUNK as u64) as usize;
+            let mut acc = std::vec![0u8; len];
+            let mut i = 0;
+            while i < len {
+                let run = 1 + next(20) as usize;
+                let v = match next(3) {
+                    0 => 0,
+                    1 => FULL,
+                    _ => 1 + next(u64::from(FULL) - 1) as u8,
+                };
+                for a in acc.iter_mut().skip(i).take(run) {
+                    *a = v;
+                }
+                i += run;
+            }
+            let mut back = std::vec![0u8; len];
+            for (x, run) in cut(&acc) {
+                let at = (x - 100) as usize;
+                match run {
+                    Ok(n) => {
+                        assert!(n >= MIN_STRIP);
+                        back[at..at + n].iter_mut().for_each(|b| {
+                            assert_eq!(*b, 0, "a pixel in two runs");
+                            *b = 255;
+                        });
+                    }
+                    Err(a) => back[at..at + a.len()]
+                        .iter_mut()
+                        .zip(&a)
+                        .for_each(|(b, &a)| {
+                            assert_eq!(*b, 0, "a pixel in two runs");
+                            *b = a;
+                        }),
+                }
+            }
+            let want: Vec<u8> = acc.iter().map(|&a| ALPHA[usize::from(a)]).collect();
+            assert_eq!(back, want);
+        }
+    }
+}
+
+#[cfg(test)]
+mod sparse_tests {
+    extern crate std;
+    use super::*;
+    use std::vec::Vec;
+
+    /// The alpha of every pixel of a 96 x 96 picture of `outline`, with the short way or without.
+    fn picture(
+        outline: &Outline,
+        rule: Rule,
+        sparse: bool,
+        clip: (i64, i64, i64, i64),
+    ) -> (Vec<u8>, usize) {
+        let mut px = std::vec![0u8; 96 * 96];
+        let mut solid = 0;
+        rasterize_with(outline, rule, clip, sparse, |y, x, run| {
+            let at = (y * 96 + x) as usize;
+            match run {
+                Run::Solid(n) => {
+                    solid += n;
+                    px[at..at + n].iter_mut().for_each(|p| {
+                        assert_eq!(*p, 0, "a pixel emitted twice");
+                        *p = 255;
+                    });
+                }
+                Run::Edge(a) => px[at..at + a.len()].iter_mut().zip(a).for_each(|(p, &a)| {
+                    assert_eq!(*p, 0, "a pixel emitted twice");
+                    *p = a;
+                }),
+            }
+        })
+        .unwrap();
+        (px, solid)
+    }
+
+    #[test]
+    fn the_short_way_for_a_row_with_one_stretch_gives_the_same_picture() {
+        let mut seed = 0x1234_5678_9ABC_DEF1u64;
+        let mut next = |n: i64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            ((seed >> 33) % n as u64) as i64
+        };
+        let mut whole = 0;
+        for round in 0..400 {
+            // A polygon of three to seven corners, some of them outside the picture; every other round a convex-ish fan
+            // around the middle, which is what has rows with one stretch.
+            let n = 3 + next(5);
+            let pts: Vec<P> = (0..n)
+                .map(|k| {
+                    if round % 2 == 0 {
+                        (next(120 * SUB) - 12 * SUB, next(120 * SUB) - 12 * SUB)
+                    } else {
+                        // Around a circle, in order.
+                        let (cx, cy, r) = (48 * SUB, 48 * SUB, 20 * SUB + next(30 * SUB));
+                        let (dx, dy) =
+                            [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1)]
+                                [k as usize];
+                        (cx + dx * r + next(SUB * 4), cy + dy * r + next(SUB * 4))
+                    }
+                })
+                .collect();
+            let mut o = Outline::new();
+            o.polygon(&pts).unwrap();
+            let clip = if round % 3 == 0 {
+                (10, 5, 70, 90)
+            } else {
+                (0, 0, 96, 96)
+            };
+            for rule in [Rule::NonZero, Rule::EvenOdd] {
+                let (a, _) = picture(&o, rule, false, clip);
+                let (b, solid) = picture(&o, rule, true, clip);
+                assert_eq!(a, b, "round {round} {rule:?}: {pts:?}");
+                whole += solid;
+            }
+        }
+        // The short way was taken: most of what was filled came as whole runs.
+        assert!(whole > 400_000, "{whole}");
+    }
 }
 
 #[cfg(test)]

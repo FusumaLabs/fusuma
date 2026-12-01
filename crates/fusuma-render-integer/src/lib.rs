@@ -161,12 +161,13 @@ impl<T: DrawTarget<Color = Rgb565> + Blend> Embedded<T> {
             let run = Rectangle::new(EgPoint::new(x, y), EgSize::new((x1 - x0) as u32, 1));
             return self.target.fill_solid(&run, color).map_err(Error::Target);
         }
-        let buf = [alpha; 256];
-        let mut at = x0;
-        while at < x1 {
-            let n = (x1 - at).min(256) as usize;
-            self.blend(at as i32, y, &buf[..n], color)?;
-            at += n as i64;
+        if self.target.blend_span(x, y, (x1 - x0) as u32, alpha, color) {
+            return Ok(());
+        }
+        // A target that cannot blend gets what is at least half covered, solid.
+        if alpha >= 128 {
+            let run = Rectangle::new(EgPoint::new(x, y), EgSize::new((x1 - x0) as u32, 1));
+            return self.target.fill_solid(&run, color).map_err(Error::Target);
         }
         Ok(())
     }
@@ -286,15 +287,24 @@ impl<T: DrawTarget<Color = Rgb565> + Blend> Embedded<T> {
         let opacity = u32::from(color.a);
         let mut result = Ok(());
         let mut buf = [0u8; 256];
-        fill::rasterize(outline, rule, bounds, |y, x, alpha| {
+        fill::rasterize(outline, rule, bounds, |y, x, run| {
             if result.is_err() {
                 return;
             }
-            let n = alpha.len().min(256);
-            for (b, &a) in buf.iter_mut().zip(&alpha[..n]) {
-                *b = (u32::from(a) * opacity / 255) as u8;
-            }
-            result = self.blend(x as i32, y as i32, &buf[..n], value);
+            result = match run {
+                // The inside of the shape: one fill, or one mix at the colour's alpha.
+                fill::Run::Solid(n) => self.span(y, x, x + n as i64, value, color.a),
+                fill::Run::Edge(alpha) if opacity == 255 => {
+                    self.blend(x as i32, y as i32, alpha, value)
+                }
+                fill::Run::Edge(alpha) => {
+                    let n = alpha.len().min(256);
+                    for (b, &a) in buf.iter_mut().zip(&alpha[..n]) {
+                        *b = (u32::from(a) * opacity / 255) as u8;
+                    }
+                    self.blend(x as i32, y as i32, &buf[..n], value)
+                }
+            };
         })
         .map_err(|_| Error::TooComplex)?;
         result

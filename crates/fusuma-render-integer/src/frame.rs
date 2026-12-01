@@ -37,6 +37,22 @@ pub trait Blend {
         false
     }
 
+    /// Mixes `color` at one `alpha` into `len` pixels of row `y` from column `x`: what the inside of a translucent shape is.
+    /// The default goes through [`blend_row`](Self::blend_row); a target overrides it to skip the row of alphas.
+    fn blend_span(&mut self, x: i32, y: i32, len: u32, alpha: u8, color: Rgb565) -> bool {
+        let buf = [alpha; 64];
+        let (mut at, mut left) = (x, len);
+        while left > 0 {
+            let n = left.min(64);
+            if !self.blend_row(at, y, &buf[..n as usize], color) {
+                return false;
+            }
+            at = at.saturating_add(n as i32);
+            left -= n;
+        }
+        true
+    }
+
     /// Moves the pixels inside the rectangle `x, y, w, h` (which lies inside the target) down by `dy` rows (up when
     /// negative), the way a scroll does; the rows that come into view are left as they were. False when the target
     /// cannot (the default), changing nothing.
@@ -46,18 +62,41 @@ pub trait Blend {
     }
 }
 
-/// `color` over `dst` (both RGB565) with coverage `a` out of 255, rounded.
+/// `t / 255` to the nearest, for `t` up to 255 x 255 with the 128 that rounds already added: a shift where a division was.
+#[inline(always)]
+const fn div255(t: u32) -> u32 {
+    (t + (t >> 8)) >> 8
+}
+
+/// `color` over `dst` (both RGB565) with coverage `a` out of 255, rounded. No branch and no division, so a row of them is
+/// worked several pixels at a time where the processor can (NEON, SSE, wasm SIMD) and is still cheap where it cannot.
 #[must_use]
-pub fn mix565(dst: u16, color: u16, a: u8) -> u16 {
-    let (a, b) = (u32::from(a), 255 - u32::from(a));
-    let ch = |shift: u32, mask: u32| {
-        let (d, c) = (
-            (u32::from(dst) >> shift) & mask,
-            (u32::from(color) >> shift) & mask,
-        );
-        ((c * a + d * b + 127) / 255) << shift
-    };
-    (ch(11, 0x1f) | ch(5, 0x3f) | ch(0, 0x1f)) as u16
+#[inline(always)]
+pub const fn mix565(dst: u16, color: u16, a: u8) -> u16 {
+    let (d, c) = (dst as u32, color as u32);
+    let (a, b) = (a as u32, 255 - a as u32);
+    let r = div255((c >> 11) * a + (d >> 11) * b + 128);
+    let g = div255(((c >> 5) & 0x3f) * a + ((d >> 5) & 0x3f) * b + 128);
+    let bl = div255((c & 0x1f) * a + (d & 0x1f) * b + 128);
+    ((r << 11) | (g << 5) | bl) as u16
+}
+
+/// The part of a run of `len` pixels from column `x` that is inside a row `w` wide: how many to skip, and the columns.
+fn visible(x: i32, len: usize, w: usize) -> Option<(usize, core::ops::Range<usize>)> {
+    let (x, w) = (i64::from(x), w as i64);
+    let (from, to) = (x.max(0), (x + len as i64).min(w));
+    (from < to).then(|| ((from - x) as usize, from as usize..to as usize))
+}
+
+impl<S: AsRef<[u16]> + AsMut<[u16]>> Frame<S> {
+    /// Row `y`, if it is inside.
+    fn row_mut(&mut self, y: i32) -> Option<&mut [u16]> {
+        let w = usize::from(self.width);
+        let y = usize::try_from(y)
+            .ok()
+            .filter(|&y| y < usize::from(self.height))?;
+        self.pixels.as_mut().get_mut(y * w..(y + 1) * w)
+    }
 }
 
 impl<S: AsRef<[u16]> + AsMut<[u16]>> Blend for Frame<S> {
@@ -66,25 +105,41 @@ impl<S: AsRef<[u16]> + AsMut<[u16]>> Blend for Frame<S> {
     }
 
     fn blend_row(&mut self, x: i32, y: i32, alpha: &[u8], color: Rgb565) -> bool {
-        let (w, h) = (i32::from(self.width), i32::from(self.height));
-        if y < 0 || y >= h {
+        let w = usize::from(self.width);
+        let (Some(row), Some((skip, cols))) = (self.row_mut(y), visible(x, alpha.len(), w)) else {
             return true;
-        }
+        };
         let color = color.into_storage();
-        let row = &mut self.pixels.as_mut()[(y * w) as usize..((y + 1) * w) as usize];
-        for (i, &a) in alpha.iter().enumerate() {
-            let Some(px) = i32::try_from(i).ok().and_then(|i| x.checked_add(i)) else {
-                break;
-            };
-            if a == 0 || px < 0 || px >= w {
-                continue;
-            }
-            let p = &mut row[px as usize];
-            *p = if a == 255 {
-                color
-            } else {
-                mix565(*p, color, a)
-            };
+        for (p, &a) in row[cols].iter_mut().zip(&alpha[skip..]) {
+            *p = mix565(*p, color, a);
+        }
+        true
+    }
+
+    fn blend_span(&mut self, x: i32, y: i32, len: u32, alpha: u8, color: Rgb565) -> bool {
+        let w = usize::from(self.width);
+        let (Some(row), Some((_, cols))) = (self.row_mut(y), visible(x, len as usize, w)) else {
+            return true;
+        };
+        let color = color.into_storage();
+        for p in &mut row[cols] {
+            *p = mix565(*p, color, alpha);
+        }
+        true
+    }
+
+    fn blend_colors(&mut self, x: i32, y: i32, alpha: &[u8], colors: &[u16]) -> bool {
+        let w = usize::from(self.width);
+        let n = alpha.len().min(colors.len());
+        let (Some(row), Some((skip, cols))) = (self.row_mut(y), visible(x, n, w)) else {
+            return true;
+        };
+        for ((p, &a), &c) in row[cols]
+            .iter_mut()
+            .zip(&alpha[skip..])
+            .zip(&colors[skip..])
+        {
+            *p = mix565(*p, c, a);
         }
         true
     }
@@ -112,25 +167,6 @@ impl<S: AsRef<[u16]> + AsMut<[u16]>> Blend for Frame<S> {
                 (y + by + i, y + i)
             };
             px.copy_within(from * fw + x..from * fw + x + w, to * fw + x);
-        }
-        true
-    }
-
-    fn blend_colors(&mut self, x: i32, y: i32, alpha: &[u8], colors: &[u16]) -> bool {
-        let (w, h) = (i32::from(self.width), i32::from(self.height));
-        if y < 0 || y >= h {
-            return true;
-        }
-        let row = &mut self.pixels.as_mut()[(y * w) as usize..((y + 1) * w) as usize];
-        for (i, (&a, &c)) in alpha.iter().zip(colors).enumerate() {
-            let Some(px) = i32::try_from(i).ok().and_then(|i| x.checked_add(i)) else {
-                break;
-            };
-            if a == 0 || px < 0 || px >= w {
-                continue;
-            }
-            let p = &mut row[px as usize];
-            *p = if a == 255 { c } else { mix565(*p, c, a) };
         }
         true
     }
@@ -285,6 +321,36 @@ mod tests {
             "a row outside is skipped"
         );
         assert_eq!(&f.pixels()[..4], &[0; 4]);
+    }
+
+    #[test]
+    fn the_mix_without_a_division_is_the_rounded_mix_for_every_value() {
+        // Every pair of 6-bit channel values at every alpha against the plain formula.
+        for a in 0..=255u32 {
+            for d in 0..64u32 {
+                for c in 0..64u32 {
+                    let want = (c * a + d * (255 - a) + 127) / 255;
+                    let got = u32::from(mix565((d << 5) as u16, (c << 5) as u16, a as u8)) >> 5;
+                    assert_eq!(got, want, "{c} over {d} at {a}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_span_at_one_alpha_is_a_row_of_that_alpha_and_is_cut_to_the_frame() {
+        let color = Rgb565::new(31, 10, 3);
+        let fresh = || Frame::new(5, 2, vec![0x39e7u16; 10]).unwrap();
+        let (mut a, mut b) = (fresh(), fresh());
+        assert!(a.blend_span(-2, 1, 9, 77, color));
+        assert!(b.blend_row(-2, 1, &[77; 9], color));
+        assert_eq!(a.pixels(), b.pixels());
+        assert_eq!(&a.pixels()[..5], &[0x39e7; 5], "the other row is as it was");
+        assert_ne!(a.pixels()[5], 0x39e7);
+        // Outside altogether, and nothing to draw.
+        assert!(a.blend_span(9, 0, 4, 255, color) && a.blend_span(0, 7, 4, 255, color));
+        assert!(a.blend_span(0, 0, 0, 255, color) && a.blend_span(i32::MAX, 0, 9, 255, color));
+        assert_eq!(&a.pixels()[..5], &[0x39e7; 5]);
     }
 
     #[test]
