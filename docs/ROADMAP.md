@@ -866,3 +866,7 @@ missing from the crates.io publish list (now first), and the oracle workflows la
 areas, snap after a wheel step), and the from-scratch gap to iced if it matters (profile is flat; `Plan::solve` is about 11 %).
 
 Rename: `fusuma-layout` is now `tsubo` (`crates/tsubo`), so it can be published and found on its own like Taffy; `fusuma-layout`, `tatami`, `shoji`, `kumiko` and `engawa` were taken or too tied to Fusuma on crates.io. The README explains the name, why integers, what is and is not in the crate, and its example is compiled as a doctest.
+
+`tsubo` stays in the workspace for now. It is self-reliant: copied out alone (no Fusuma crate, no dependency) it builds, passes its 8 tests and the README doctest, and builds for `thumbv6m-none-eabi`
+(Cortex-M0, no FPU). To publish it on its own later: copy `crates/tsubo`, give it its own version, licence and repository fields, add CI, and write a solver-only Taffy oracle inside it (the tree
+oracles need `fusuma-ui` and stay here). `fusuma-ui` and `fusuma-render` would then depend on the published version.
