@@ -5,6 +5,8 @@ extern crate alloc;
 
 mod anim;
 mod app;
+#[cfg(feature = "box-model")]
+mod areas;
 mod blocks;
 mod cells;
 mod custom;
@@ -51,6 +53,8 @@ mod wake;
 mod widgets;
 
 pub use app::App;
+#[cfg(feature = "box-model")]
+pub use areas::{AreaError, Areas, MAX_AREAS};
 pub use blocks::Stepper;
 pub use cells::{CellMeasure, CellSink, CellTheme, CellThemeError, Emphasis, Glyphs};
 pub use custom::{

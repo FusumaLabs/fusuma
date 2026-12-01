@@ -784,3 +784,9 @@ child is not wrapped and overflows its container as CSS does; a fit-content limi
 
 `align-content` for a wrapping flow (`Style::align_content(Justify)`, three more bits in `Style.flags`): when the flow is taller than its lines, they sit
 at the start, middle or end or with the spare room shared between, around or evenly. Ignored in a grid. Mutation-checked.
+
+Named grid areas (`Areas`, `crates/fusuma-ui/src/areas.rs`, box-model, no allocation): a template `"header header / nav main"` up to 8 by 8, and
+`areas.place(&mut tree, grid, "main")` returns the column and row span to build the child with, filling empty (`.`) cells before it with spacers
+so the grid's own auto-placement lands every area where the template says (areas are placed in reading order of their first cell; anything else is
+an `AreaError`). A random-template test checks 500 layouts; mutation-checked. Built on the engine as it is, so `align`/`justify_items` and the
+per-cell rules apply unchanged. Not done: a reactive container form (the typed tuple views fix the order of children, so it needs a keyed form).
