@@ -62,6 +62,7 @@ just showcase-esp-restore      # boot the board's factory app again
 |---|---|---|
 | [`fusuma`](crates/fusuma) | **the crate to add**: the toolkit, the renderer choice and the backends behind features (`renderer-*`, `fonts-*`, `icons`, `toml`) | with `default-features = false` |
 | [`fusuma-ui`](crates/fusuma-ui) | the toolkit: widget tree, layout, theme and palettes, events, focus, scrolling, dialogs, text input, paint | yes, no allocator |
+| [`fusuma-layout`](crates/fusuma-layout) | the integer layout vocabulary and flex solver; checked against Taffy | yes, no allocator |
 | [`fusuma-anim`](crates/fusuma-anim) | easing, tweens, keyframes, springs, fling decay, clips, in fixed point | yes |
 | [`fusuma-render`](crates/fusuma-render) | the `Renderer` trait, geometry, colours, paths, the conformance suite every backend passes | yes |
 | [`fusuma-render-integer`](crates/fusuma-render-integer) | the integer renderer for microcontrollers: RGB565, smooth text from glyph atlases, smooth shapes, Lucide icons from their shapes | yes |
@@ -84,7 +85,8 @@ and a platform crate draws nothing itself; CI checks both.
 
 ## Development
 
-`just check-all` runs the quality gate (fmt, clippy, tests, docs, unused dependencies, the layer rules, the Nushell
+`scripts/gate.sh` is the check to pass before a layout or toolkit commit (fmt, clippy over the feature sets, release and debug tests,
+`no_std`/alloc/wasm builds, node size). `just check-all` runs the quality gate (fmt, clippy, tests, docs, unused dependencies, the layer rules, the Nushell
 tests). `just fuzz-all` runs the fuzz targets (nightly). `just fonts-list` and `just fonts-fetch` manage the font
 catalog. Scripts are Nushell, in `scripts/`, with their tests.
 

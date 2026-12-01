@@ -43,7 +43,11 @@ draws it. Radio buttons (and list items) that share a parent are one group.
 
 **Layout** is flex-like, in whole pixels: sizes are `Content`, `Fixed` or `Fill(weight)`, containers
 have padding, a gap and a cross-axis alignment. Text is measured through the renderer, so the same
-tree lays out the same on every backend.
+tree lays out the same on every backend. The box model (feature `box-model`) adds min and max sizes, margins (auto too), shrink,
+percent lengths, spans and named areas in a grid, dense auto-flow (with `alloc`), pinned children, `justify-self`, reverse flows,
+`align-content`, content widths, sticky children and scroll snap; popovers, tooltips and hover cards are placed against an anchor. Rows,
+columns and grids are checked against Taffy by oracle tests, and fuzzed. Layout is about 1.5x faster than Taffy from scratch, 8 to 15x
+on a change, with no allocation (`docs/ROADMAP.md` has the numbers).
 
 **Theme** is plain tokens: colours as semantic roles, spacing, radii, text sizes and motion times,
 with a neutral default dark and light theme (blue-grey, one accent colour, no brand). Widgets read only from the theme, so a design system can

@@ -755,14 +755,14 @@ both put the last card in the same place. Release build, one Apple M-series core
 
 | | ours | Taffy 0.15 | |
 |---|---|---|---|
-| from scratch (the screen gets another width) | 53 µs | 96 µs | 1.8x |
+| from scratch (the screen gets another width) | 63 µs | 96 µs | 1.5x |
 | a cell changes height inside its row | 2.4 µs | 21 µs | 9x |
 | a cell grows, so the cards below move | 3.8 µs | 29 µs | 7.6x |
 | allocations in one from-scratch pass | 0 | 1,551 | |
-| 600 boxes of different widths in a wrapping flow, the width changes | 46 µs | 47 µs | 1.0x |
-| a tree 60 levels deep, the leaf at the bottom changes width | 17 µs | 137 µs | 8x |
+| 600 boxes of different widths in a wrapping flow, the width changes | 42 µs | 47 µs | 1.1x |
+| a tree 60 levels deep, the leaf at the bottom changes width | 9 µs | 138 µs | 15x |
 
-(On a later run on the same machine the from-scratch row read 62 µs against 96–103 µs: the machine, not the code; the ratio is what to read.) Wrapping is the shape where we are not ahead: a wrapped flow walks its lines twice (measure, place) and every child moves, so damage is recorded for each (Taffy has no damage to record). A first version of this table (from scratch 32 µs, 2.9x) was wrong: it changed the style of the root, whose width the screen sets, so
+(The figures are of the latest run, after the performance pass below; the machine is noisy, so read the ratio, and repeat runs.) Wrapping is the shape where we are not ahead: a wrapped flow walks its lines twice (measure, place) and every child moves, so damage is recorded for each (Taffy has no damage to record). A first version of this table (from scratch 32 µs, 2.9x) was wrong: it changed the style of the root, whose width the screen sets, so
 it measured a place again and not a layout at another width. A box that grows used to place the whole page again (25 µs); the
 cards that came out as big as they were are now moved as they are (`Tree::put_child`), which is the 3.8 µs. Open: a layout from
 scratch measures every node and places every node; most of its 53 µs is the walk over the nodes (about a fifth is measuring, the rest placing), not the arithmetic; a sampling profile (`xctrace` Time Profiler on a release build with symbols) is the way to find the next cost.
@@ -800,8 +800,8 @@ The fuzz run found an overflow older than the feature (`cross_px + margins` of a
 overflow is checked) and 590 000 more inputs found nothing.
 
 `auto_fill(width, min, gap, max)`: the column count of `repeat(auto-fill, minmax(min, 1fr))` for the width the page has now; build the grid with it and
-the columns share the room. Not done: `order` (reorder the view instead; the style has no bit left for it without growing), dense auto-flow, `sticky`,
-anchor positioning, scroll snap.
+the columns share the room. Not done: `order` (reorder the view instead; the style has no bit left for it without growing). Dense auto-flow, `sticky`, anchor
+positioning and scroll snap came after this and are described below.
 
 `sticky` (`Style::sticky`, `Container::sticky`): a child of a scrolling column holds at the top of the window (`position: sticky; top: 0`) until the end of
 the content pushes it out; it is drawn last inside the scroll and hit first, and a scroll with one is redrawn whole instead of shifted. One bit in
