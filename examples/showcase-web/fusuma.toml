@@ -1,10 +1,6 @@
 # The web build's settings: the same fonts and colours as the desktop window and the watch.
 [fonts]
 preset = "fusuma"
-# The glyph atlases of the integer renderer (`?renderer=integer`), read at build time (`scripts/web.nu` names this file in
-# `FUSUMA_SETTINGS`): the theme's text sizes, and twice each for a screen with two device pixels to a CSS pixel. It draws a
-# text at the nearest size not above, so at another zoom its text is a little small. Vello draws from the outlines.
-sizes = [15, 20, 24, 30, 40, 48, 60]
 
 [theme]
 palette = "washi"

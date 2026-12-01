@@ -653,18 +653,13 @@ the same pixels as the hand-built page, a message log that replays to the same s
   method's composition (preedit underlined at the caret), paste, copy and cut; the keys edit by word and undo. It is
   `web-sys` on a canvas, not `winit`'s web backend. Not done: the semantic tree mirrored as hidden DOM for screen
   readers, `.wasm` size work (`wasm-opt`, `strip = false`), clipboard read for Ctrl+V outside paste events
-- [x] **The web build has SIMD, and a page built for it can draw with the integer renderer.** `scripts/web.nu build` turns on `simd128`
-  (`--no-simd` for a browser without it): Vello picks its fast paths by it when it is compiled and was running its scalar
-  fallback in every page so far, against the rule the renderers are chosen by. `?renderer=integer` (in a page built with
-  `--integer`) draws the page with the renderer of the microcontrollers (16-bit pixels, a quarter of the page as room for a faded group), so what a chip draws
-  can be looked at in a browser. Measured in Chrome on an M-series laptop, 3456 x 1826, the whole page drawn again 40 times
-  (`?stats` keeps the count and the time on the canvas): Vello on the CPU 6.0 ms without SIMD and 4.5 with, the integer
-  renderer 5.1 and 3.5 (per frame, half of them empty: read the ratios). The `.wasm` is 2 % smaller with it.
-  The integer renderer is not in the usual page (`scripts/web.nu build --integer`, the crate's `integer` feature, adds it): no
-  page falls back to it, because Vello on the CPU runs wherever WebAssembly does, and it draws text from glyph atlases made at
-  fixed sizes, the nearest not above the one asked, so a page that draws the theme's sizes at one and at two device pixels to a
-  CSS pixel needs seven of them (`[fonts] sizes` in the page's `fusuma.toml`): 1.6 MB. The usual `.wasm` is 5.6 MB, with the
-  integer renderer 7.2 MB. Not done: its text at any other zoom (125 %, 150 %, 3x) is the next size down.
+- [x] **The web build has SIMD.** `scripts/web.nu build` turns on `simd128` (`--no-simd` for a browser without it): Vello
+  picks its fast paths by it when it is compiled and was running its scalar fallback in every page so far, against the rule
+  the renderers are chosen by. Measured in Chrome on an M-series laptop, 3456 x 1826, the whole page drawn again 40 times
+  (`?stats` keeps the count and the time on the canvas): Vello on the CPU 6.0 ms without SIMD and 4.5 with (per frame, half
+  of them empty: read the ratio). The `.wasm` is 2 % smaller with it. The page could draw with the integer renderer for a
+  while (`--integer`, `?renderer=integer`: 5.1 and 3.5 ms, 1.6 MB of glyph atlases for the page's seven text sizes); that is
+  removed, because the desktop window shows a chip's picture better (below) and no page falls back to it.
 - [x] **The desktop window can show what a chip draws** (`just showcase-integer`; `fusuma-platform-desktop`'s `integer` feature
   and `backend = "integer"`). The integer renderer draws the picture a chip's screen would show, and the window shows each of
   its pixels as a square of whole screen pixels (the screen's scale rounded, so 2 on a laptop with a dense screen): the app
@@ -672,8 +667,7 @@ the same pixels as the hand-built page, a message log that replays to the same s
   and the input method's place are converted (`Canvas::zoomed`, `to_app`, `to_window`, `magnify`). So the glyph atlases are
   the ones a chip has (15, 20, 24 and 30 for the showcase, 200 KB), whatever the screen, and what is looked at is the chip's
   picture and not a sharper one. Never chosen automatically (a computer has what Vello needs), and not linked without the
-  feature. This is the place to look at a screen before flashing a board; the page's `--integer` build is the second one, kept
-  because it costs the usual page nothing. Not done: a window the size of a given board (`--size 480x480`), a round screen's mask.
+  feature. This is the place to look at a screen before flashing a board (the page's `--integer` build is gone). Not done: a window the size of a given board (`--size 480x480`), a round screen's mask.
 - [ ] An `HtmlView` widget, optional and `std` only (desktop, phone, web): HTML or markdown content (help pages,
   documents, rich text) rendered by Blitz into a texture that Fusuma draws. Not the way to build Fusuma's own UI, and
   never on a chip (Stylo is large)
