@@ -833,3 +833,21 @@ tooltip), keyboard focus opening a tooltip, arrow, a fade in, `Side` for `fusuma
 down; fuzzed. The scroll container only scrolls along a column, so a sticky child on the row axis has nothing to stick to yet. In a view, `grid_areas("a a / b c", (area(T, "a", ..), ..))`
 (`area` gives the column the span and row span its name covers; names in reading order, no `.` holes: for holes use `Areas` by hand). Still not done: the
 cross-toolkit benchmark (postponed by choice) and looking at the tiling widget in a live window (no GUI here).
+
+Cross-toolkit benchmark (`benches/cross-toolkit`, outside the workspace; `cargo run --release` there): the same dashboard (36 cards in a grid of 4, 902 widgets, same page
+height of 1394 px in both) laid out by Fusuma and by iced 0.14 (a layout-only null renderer, as its own is built in debug only). What it says, honestly:
+
+| | Fusuma | iced | |
+|---|---|---|---|
+| layout from scratch (the page gets another width) | 88 µs | 17 µs | iced 5x faster |
+| a frame after one cell changed | 4.6 µs | 49 µs | Fusuma 10x faster |
+| allocations of one layout | 0 | 254 | |
+
+iced has nothing to remember between frames: its `view` builds the whole tree again (about 32 µs of the 49) and its layout is a plain recursive walk that writes nothing but a
+fresh `Node`; Fusuma keeps the tree and lays out only what changed, but a layout of everything also writes rects, flags and damage for every node and handles margins,
+spans, percent, baselines and the like per child (`place_in_flow` is 14 % of the samples, `set_rect` 12 %), so the case where everything changes at once (a resize) is
+its weak one: 5x behind iced's walk, 1.5x ahead of Taffy. A frame in which most of a page changes is rare; a window being dragged is the common one, and 88 µs is
+well inside a frame. A faster from-scratch path (a leaf fast path in `put_child`, no per-child percent and margin work for a subtree that has none, a mode
+that does not record damage for a first layout) is the thing to try when it matters. iced's grid also gives every cell the same height and cannot ask the cells,
+so the card height is fixed in that side of the benchmark. Not compared: text and drawing (the layout of text is the toolkit's font stack, not its layout engine), Xilem
+(masonry needs a window and a font stack to build a tree), and Slint/egui (immediate mode: there is no layout to keep).

@@ -7,3 +7,4 @@
 .DS_Store
 .codegraph/
 /examples/showcase-web/pkg/
+/benches/cross-toolkit/target/

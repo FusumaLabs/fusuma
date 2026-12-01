@@ -40,7 +40,10 @@ fn ours() -> Ours {
     let (mut cell, mut last_card) = (root, root);
     for _ in 0..CARDS {
         let card = tree
-            .column(Some(grid), Style::new().padding(8).gap(4))
+            .column(
+                Some(grid),
+                Style::new().padding(8).gap(4).align(CrossAlign::Stretch),
+            )
             .unwrap();
         last_card = card;
         let head = tree.row(Some(card), Style::new().gap(4)).unwrap();
