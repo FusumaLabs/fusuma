@@ -30,4 +30,4 @@ jobs:
         run: |
           export ORACLE_SEED="${SEED_INPUT:-$(date +%Y%m%d)}"
           echo "seed $ORACLE_SEED"
-          cargo test --release -p fusuma-ui --features box-model --test flex_oracle --test grid_oracle
+          cargo test --release -p fusuma-ui --features box-model,alloc --test flex_oracle --test grid_oracle

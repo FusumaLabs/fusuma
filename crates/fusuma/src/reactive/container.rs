@@ -257,6 +257,15 @@ impl<C> Container<C> {
         self
     }
 
+    /// A grid whose children each take the first place from the top left where they fit (CSS `grid-auto-flow: row dense`): a small one
+    /// fills a hole an earlier row left. Needs the `alloc` feature and 2 to 8 columns; otherwise the flow is the plain one.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub fn dense(mut self) -> Self {
+        self.style = self.style.dense(true);
+        self
+    }
+
     /// Stays at the top of the scroll area it is in (CSS `position: sticky; top: 0`).
     #[cfg(feature = "box-model")]
     #[must_use]

@@ -109,6 +109,8 @@ struct Case {
     /// The grid's `justify-items`.
     items: Option<SelfAlign>,
     h: u32,
+    /// `grid-auto-flow: row dense` (ours needs the `alloc` feature for it; without, the flow is the plain one).
+    dense: bool,
     kids: Vec<Kid>,
 }
 
@@ -152,6 +154,7 @@ fn case(r: &mut Rng) -> Case {
         head,
         items,
         h: 200 + r.next(400),
+        dense: cfg!(feature = "alloc") && r.next(3) == 0,
         w: 300 + r.next(400),
         gap: r.next(9),
         row_gap: r.next(9),
@@ -209,6 +212,7 @@ fn ours(c: &Case) -> Vec<Rect> {
                     _ => Track::AUTO,
                 })
                 .first_row(c.head.map_or(Track::EQUAL, Track::fixed))
+                .dense(c.dense)
                 .justify_items(c.items.unwrap_or(SelfAlign::Auto))
                 .height(if has_height(c) {
                     Length::Fixed(c.h)
@@ -322,6 +326,11 @@ fn taffy(c: &Case) -> Vec<Rect> {
                     .into_iter()
                     .collect(),
                 grid_template_columns: cols,
+                grid_auto_flow: if c.dense {
+                    t::GridAutoFlow::RowDense
+                } else {
+                    t::GridAutoFlow::Row
+                },
                 gap: t::Size {
                     width: len(c.gap as f32),
                     height: len(c.row_gap as f32),

@@ -812,3 +812,9 @@ a scrolling row, anchor positioning, scroll snap, dense auto-flow, `order`.
 When the finger lifts, the place a fling would reach is taken to the nearest top; the content is set there and the way left to go runs out as the
 bounce spring does. A bit in `Style.auto`, no node growth. Not done: snapping after a wheel step or `scroll_to`, `proximity`, other alignments,
 the row axis.
+
+`dense` (`Style::dense`, `Container::dense`): `grid-auto-flow: row dense`. Each child takes the first place from the top left where its columns and
+rows are free, so a small one fills the hole an earlier row left. It needs `alloc` (a table of one byte per grid row, `dense.rs`, worked out from the spans
+whenever the grid is walked) and 2 to 8 columns; otherwise the grid is the plain one. The tree is not reordered: the walk takes the children in
+reading order from the table, and everything after (heights, spans, stretch) is the walk it was. In the grid oracle (a third of the cases are dense, and the
+oracle test fails with 3 079 of 50 000 differing when dense is switched off), fuzzed (360 000 inputs, with `check-layout`).

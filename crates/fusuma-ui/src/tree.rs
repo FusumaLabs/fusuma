@@ -369,7 +369,7 @@ impl Style {
         let auto = (left as u8) | (top as u8) << 1 | (right as u8) << 2 | (bottom as u8) << 3;
         // The high bits of the byte are not margins (see `sticky`).
         Self {
-            auto: auto | (self.auto & (Self::STICKY | Self::SNAP)),
+            auto: auto | (self.auto & (Self::STICKY | Self::SNAP | Self::DENSE)),
             ..self
         }
     }
@@ -407,6 +407,37 @@ impl Style {
             self.auto & !Self::SNAP
         };
         Self { auto, ..self }
+    }
+
+    /// In `auto`: a grid that fills the holes of earlier rows.
+    #[cfg(feature = "box-model")]
+    const DENSE: u8 = 64;
+
+    /// A grid whose children each take the first place from the top left where they fit, so a small one fills a hole an earlier row
+    /// left (CSS `grid-auto-flow: row dense`). The children are then laid out out of the order of the view. It needs the `alloc`
+    /// feature and 2 to 8 columns; otherwise the grid is as it was.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn dense(self, on: bool) -> Self {
+        let auto = if on {
+            self.auto | Self::DENSE
+        } else {
+            self.auto & !Self::DENSE
+        };
+        Self { auto, ..self }
+    }
+
+    /// Whether the grid asks to fill holes (false without the box model).
+    #[must_use]
+    pub const fn is_dense(&self) -> bool {
+        #[cfg(feature = "box-model")]
+        {
+            self.auto & Self::DENSE != 0
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            false
+        }
     }
 
     /// Whether the scroll container rests on its children's tops (false without the box model).
@@ -1588,6 +1619,9 @@ pub struct Tree<const N: usize> {
     pub(crate) pending_y: i32,
     /// Right-to-left layout: rows, wrapping rows and grids start at the right.
     pub(crate) rtl: bool,
+    /// Where the children of dense grids go (see `dense`).
+    #[cfg(all(feature = "alloc", feature = "box-model"))]
+    pub(crate) dense: crate::dense::Table,
     /// Set while only what changed is placed: a child of a subtree that was placed again that did not change is moved, not
     /// placed again (see `Tree::put_child`).
     pub(crate) reuse: bool,
@@ -1724,6 +1758,8 @@ impl<const N: usize> Tree<N> {
             dragging: None,
             shadow_reach: 0,
             rtl: false,
+            #[cfg(all(feature = "alloc", feature = "box-model"))]
+            dense: crate::dense::Table::new(),
             reuse: false,
             history: crate::textedit::History::new(),
             clock: 0,

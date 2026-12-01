@@ -812,7 +812,7 @@ impl<const N: usize> Tree<N> {
     }
 
     /// The next non-skipped child at or after `c`.
-    fn live(&self, mut c: Option<u16>) -> Option<u16> {
+    pub(crate) fn live(&self, mut c: Option<u16>) -> Option<u16> {
         while let Some(ci) = c {
             if !self.nodes[usize::from(ci)].skipped() {
                 break;
@@ -828,10 +828,17 @@ impl<const N: usize> Tree<N> {
         let cols = u32::from(cols.max(1));
         let mut walk = Spans::default();
         let (mut col, mut row) = (0, 0);
-        let mut c = self.live(self.nodes[i].first);
+        let dense = self.dense_grid(i);
+        let mut c = self.first_in(i);
         while let Some(ci) = c {
             let n = &self.nodes[usize::from(ci)];
             let span = n.style.span_of().min(cols);
+            if dense {
+                let (row, col) = self.dense_place(ci).unwrap_or_default();
+                f(n, col, span, row);
+                c = self.after(i, ci);
+                continue;
+            }
             // Past the end of the row, or no free place in it: the next row (children lying over it keep their columns).
             let at = loop {
                 if let Some(at) = free_run(col, span, cols, walk.occ) {
@@ -849,7 +856,7 @@ impl<const N: usize> Tree<N> {
                 row += 1;
                 col = 0;
             }
-            c = self.live(n.next);
+            c = self.after(i, ci);
         }
     }
 
@@ -1046,13 +1053,14 @@ impl<const N: usize> Tree<N> {
     fn flow_line(&self, i: usize, avail: u32, grid: &Cols, cur: &mut FlowCursor) -> bool {
         let gap = u32::from(self.nodes[i].style.gap);
         let cols = u32::from(grid.n);
+        let dense = cols > 0 && self.dense_grid(i);
         // Start a line: how many children fit it, and how tall it is. A line that no child fits (columns taken by
         // children from above) is empty, and the next one begins.
         loop {
             let at = if cur.started {
                 cur.after
             } else {
-                self.live(self.nodes[i].first)
+                self.first_in(i)
             };
             if at.is_none() && !cur.spans.pending() {
                 return false;
@@ -1074,10 +1082,18 @@ impl<const N: usize> Tree<N> {
                 let m2 = n.style.margin_px().saturating_mul(2);
                 if cols > 0 {
                     let span = n.style.span_of().min(cols);
-                    let Some(at) = free_run(end, span, cols, cur.spans.occ) else {
+                    let place = if dense {
+                        // Where the table put it, if that is this row.
+                        self.dense_place(di)
+                            .filter(|&(row, _)| row == cur.row)
+                            .map(|(_, col)| col)
+                    } else {
+                        free_run(end, span, cols, cur.spans.occ)
+                    };
+                    let Some(at) = place else {
                         break;
                     };
-                    end = at + span;
+                    end = end.max(at + span);
                 } else {
                     let add = if count > 0 {
                         gap.saturating_add(n.size.w).saturating_add(m2)
@@ -1094,7 +1110,7 @@ impl<const N: usize> Tree<N> {
                     height = height.max(n.size.h.saturating_add(m2));
                 }
                 count += 1;
-                d = self.live(n.next);
+                d = self.after(i, di);
             }
             if cols > 0 {
                 width = grid.span(0, end, gap);
@@ -1163,7 +1179,11 @@ impl<const N: usize> Tree<N> {
         let (x, w) = if cols > 0 {
             let span = n.style.span_of().min(cols);
             // The line was worked out with this same walk, so there is a place.
-            let col = free_run(cur.col, span, cols, cur.spans.occ).unwrap_or(cur.col);
+            let col = if self.dense_grid(i) {
+                self.dense_place(ci).map_or(cur.col, |(_, col)| col)
+            } else {
+                free_run(cur.col, span, cols, cur.spans.occ).unwrap_or(cur.col)
+            };
             let m2 = n.style.margin_px().saturating_mul(2);
             cur.spans.lie_over(
                 col,
@@ -1185,7 +1205,7 @@ impl<const N: usize> Tree<N> {
         };
         let out = (usize::from(ci), x, cur.y, cur.line_h, w);
         cur.x = cur.x.saturating_add(w).saturating_add(gap);
-        cur.next = self.live(n.next);
+        cur.next = self.after(i, ci);
         cur.left -= 1;
         Some(out)
     }
@@ -2392,6 +2412,73 @@ mod tests {
         assert_eq!(at(&t, 1), 0);
         assert_eq!(at(&t, 5), 40);
         assert!(t.is_sticky_child(t.slot(kids[1]).unwrap()));
+    }
+
+    #[cfg(all(feature = "box-model", feature = "alloc"))]
+    #[test]
+    fn a_dense_grid_fills_the_holes_the_plain_one_leaves() {
+        // 3 columns of 100: A takes 2, B takes 2 (one is left in the row: it goes to the next), C takes 1.
+        let build = |dense: bool| {
+            let mut t = Tree::<16>::new();
+            let root = t.column(None, Style::new()).unwrap();
+            let g = t
+                .grid(
+                    Some(root),
+                    3,
+                    Style::new().width(Length::Fixed(300)).dense(dense),
+                )
+                .unwrap();
+            let kids: Vec<_> = [2u8, 2, 1]
+                .iter()
+                .map(|&span| {
+                    t.spacer(Some(g), Style::new().height(Length::Fixed(10)).span(span))
+                        .unwrap()
+                })
+                .collect();
+            t.update(&screen(), &THEME, Rect::new(0, 0, 400, 200));
+            let o = rect(&t, g);
+            kids.iter()
+                .map(|&k| (rect(&t, k).x - o.x, rect(&t, k).y - o.y))
+                .collect::<Vec<_>>()
+        };
+        // Plain: C comes after B, in the second row.
+        assert_eq!(build(false), [(0, 0), (0, 10), (200, 10)]);
+        // Dense: C goes back to the hole B left at the end of the first row.
+        assert_eq!(build(true), [(0, 0), (0, 10), (200, 0)]);
+    }
+
+    #[cfg(all(feature = "box-model", feature = "alloc"))]
+    #[test]
+    fn a_dense_grid_keeps_the_order_of_the_view_for_everything_but_the_places() {
+        // Hidden children are skipped, the view's order is what the tree keeps, and a changed span moves the others.
+        let mut t = Tree::<16>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let g = t
+            .grid(
+                Some(root),
+                2,
+                Style::new().width(Length::Fixed(200)).dense(true),
+            )
+            .unwrap();
+        let mk = |t: &mut Tree<16>, span: u8| {
+            t.spacer(Some(g), Style::new().height(Length::Fixed(10)).span(span))
+                .unwrap()
+        };
+        let (a, b, c) = (mk(&mut t, 1), mk(&mut t, 2), mk(&mut t, 1));
+        t.update(&screen(), &THEME, Rect::new(0, 0, 400, 200));
+        let o = rect(&t, g);
+        // C fills the hole next to A.
+        assert_eq!((rect(&t, c).x - o.x, rect(&t, c).y - o.y), (100, 0));
+        assert_eq!((rect(&t, b).x - o.x, rect(&t, b).y - o.y), (0, 10));
+        assert_eq!(
+            t.first_child(g),
+            Some(a),
+            "the tree itself is not reordered"
+        );
+        t.set_style(b, Style::new().height(Length::Fixed(10)).span(1));
+        t.update(&screen(), &THEME, Rect::new(0, 0, 400, 200));
+        assert_eq!((rect(&t, b).x - o.x, rect(&t, b).y - o.y), (100, 0));
+        assert_eq!((rect(&t, c).x - o.x, rect(&t, c).y - o.y), (0, 10));
     }
 
     #[cfg(feature = "box-model")]

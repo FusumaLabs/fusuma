@@ -14,6 +14,7 @@ mod cyberdeck;
 #[cfg(test)]
 mod damage;
 mod decor;
+mod dense;
 mod dialog;
 mod dnd;
 mod elevation;
