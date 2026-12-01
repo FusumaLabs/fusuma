@@ -798,3 +798,7 @@ the far end, auto margins follow, and combined with right-to-left it is the usua
 reversed content that overflows is skipped there, because Taffy mirrors it about all the content and browsers (and we) keep the first child at the start edge.
 The fuzz run found an overflow older than the feature (`cross_px + margins` of a child as wide as a `u32`); it is fixed, tested (in a debug build, where
 overflow is checked) and 590 000 more inputs found nothing.
+
+`auto_fill(width, min, gap, max)`: the column count of `repeat(auto-fill, minmax(min, 1fr))` for the width the page has now; build the grid with it and
+the columns share the room. Not done: `order` (reorder the view instead; the style has no bit left for it without growing), dense auto-flow, `sticky`,
+anchor positioning, scroll snap.

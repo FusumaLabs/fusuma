@@ -17,6 +17,22 @@ use crate::tree::{BuildError, NodeId, Style, Tree};
 /// The most columns and rows a template has (a grid spans down in its first 8 columns).
 pub const MAX_AREAS: usize = 8;
 
+/// How many columns of at least `min` pixels, with `gap` between them, fit in `width` (CSS `repeat(auto-fill, minmax(min, 1fr))`):
+/// at least 1 and at most `max` (a grid has 8 columns to span down). Call it with the width the page has now (in `Env`, or the
+/// screen's) and build the grid with that many columns; the columns share the room evenly.
+#[must_use]
+pub const fn auto_fill(width: u32, min: u32, gap: u32, max: u8) -> u8 {
+    // n columns need n * min + (n - 1) * gap, so n <= (width + gap) / (min + gap).
+    let each = min.saturating_add(gap);
+    let n = if each == 0 {
+        max as u32
+    } else {
+        width.saturating_add(gap) / each
+    };
+    let n = if n < 1 { 1 } else { n };
+    if n > max as u32 { max } else { n as u8 }
+}
+
 /// Why a template or a placement was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AreaError {
@@ -442,5 +458,20 @@ mod tests {
                 "{template}: rows run downwards {ys:?}"
             );
         }
+    }
+
+    #[test]
+    fn auto_fill_counts_the_columns_that_fit() {
+        assert_eq!(auto_fill(100, 100, 10, 8), 1);
+        assert_eq!(auto_fill(210, 100, 10, 8), 2, "2 * 100 + 10");
+        assert_eq!(auto_fill(209, 100, 10, 8), 1);
+        assert_eq!(
+            auto_fill(10_000, 100, 10, 8),
+            8,
+            "no more than the grid can span"
+        );
+        assert_eq!(auto_fill(0, 100, 10, 8), 1, "never none");
+        assert_eq!(auto_fill(500, 0, 0, 8), 8);
+        assert_eq!(auto_fill(u32::MAX, u32::MAX, u32::MAX, 8), 1);
     }
 }

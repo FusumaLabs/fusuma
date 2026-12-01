@@ -54,7 +54,7 @@ mod widgets;
 
 pub use app::App;
 #[cfg(feature = "box-model")]
-pub use areas::{AreaError, Areas, MAX_AREAS};
+pub use areas::{AreaError, Areas, MAX_AREAS, auto_fill};
 pub use blocks::Stepper;
 pub use cells::{CellMeasure, CellSink, CellTheme, CellThemeError, Emphasis, Glyphs};
 pub use custom::{
