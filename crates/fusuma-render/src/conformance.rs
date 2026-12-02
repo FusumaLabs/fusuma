@@ -69,6 +69,7 @@ pub fn run_all<R: Renderer + Probe>(make: impl Fn() -> R) {
     filled_path(&make);
     stroked_path(&make);
     dashed_path(&make);
+    rounded_clip(&make);
     clip_limits_drawing(&make);
     clip_limits_clear(&make);
     translate_moves_the_origin(&make);
@@ -258,6 +259,160 @@ fn dashed_path<R: Renderer + Probe>(make: &impl Fn() -> R) {
     // 20 along the first side is a dash (14..22) cut at 20 and going on for two down the second.
     is(&r, 29, 10, GREEN, "the dash round the corner");
     is(&r, 30, 11, GREEN, "the dash round the corner");
+}
+
+/// Draws `paint` inside a clip of `(10, 10, 40, 30)` with corners of 10 and returns the renderer.
+fn rounded<R: Renderer + Probe>(make: &impl Fn() -> R, paint: impl Fn(&mut R)) -> R {
+    let mut r = fresh(make);
+    r.save().expect("save");
+    r.clip_rounded(Rect::new(10, 10, 40, 30), 10)
+        .expect("rounded clip");
+    paint(&mut r);
+    r.restore().expect("restore");
+    r
+}
+
+/// Every pixel of the clip's four corners outside the curve, and the ones inside it.
+fn rounded_clip<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    let all = Rect::new(0, 0, 64, 64);
+    let r = rounded(make, |r| r.fill_rect(all, 0, RED).expect("fill"));
+    for (x, y) in [
+        (30, 20),
+        (30, 10),
+        (30, 39),
+        (10, 25),
+        (49, 25),
+        (13, 13),
+        (46, 36),
+    ] {
+        is(&r, x, y, RED, "inside the rounded clip");
+    }
+    for (x, y) in [
+        (10, 10),
+        (49, 10),
+        (10, 39),
+        (49, 39),
+        (11, 10),
+        (30, 9),
+        (9, 25),
+        (30, 40),
+        (0, 0),
+    ] {
+        is(&r, x, y, BLACK, "outside the rounded clip");
+    }
+    // Everything that draws is cut by the curve, not only fills.
+    let outside = |r: &R, what: &str| {
+        for (x, y) in [(10, 10), (49, 10), (10, 39), (49, 39)] {
+            is(r, x, y, BLACK, what);
+        }
+    };
+    let r = rounded(make, |r| {
+        r.fill_circle(Point::new(30, 25), 40, GREEN)
+            .expect("circle")
+    });
+    outside(&r, "a circle");
+    is(&r, 30, 25, GREEN, "the circle inside");
+    let r = rounded(make, |r| r.clear(BLUE).expect("clear"));
+    outside(&r, "clear");
+    is(&r, 30, 25, BLUE, "cleared inside");
+    let r = rounded(make, |r| {
+        r.fill_path(
+            &triangle(Point::new(0, 0), Point::new(63, 0), Point::new(0, 63)),
+            RED,
+        )
+        .expect("path");
+        r.fill_path(
+            &triangle(Point::new(63, 63), Point::new(63, 0), Point::new(0, 63)),
+            RED,
+        )
+        .expect("path");
+    });
+    outside(&r, "a path");
+    is(&r, 30, 25, RED, "the path inside");
+    let r = rounded(make, |r| {
+        r.stroke_rect(Rect::new(0, 0, 64, 64), 0, 20, WHITE)
+            .expect("stroke");
+        r.stroke_rect(Rect::new(9, 9, 42, 32), 0, 3, WHITE)
+            .expect("stroke");
+    });
+    is(&r, 30, 10, WHITE, "a stroke along the straight edge");
+    is(&r, 10, 10, BLACK, "a stroke at the corner");
+    let px = [255u8; 64 * 64 * 4];
+    let img = Image::new(64, 64, &px).expect("image");
+    let r = rounded(make, |r| r.draw_image_in(&img, all).expect("image"));
+    outside(&r, "an image");
+    is(&r, 30, 25, WHITE, "the image inside");
+    let r = rounded(make, |r| {
+        r.fill_gradient(all, 0, crate::effects::Gradient::vertical(RED, RED))
+            .expect("gradient");
+    });
+    outside(&r, "a gradient");
+    is(&r, 30, 25, RED, "the gradient inside");
+    let r = rounded(make, |r| {
+        r.fill_gradient(all, 0, crate::effects::Gradient::horizontal(RED, RED))
+            .expect("gradient");
+    });
+    outside(&r, "a gradient across");
+    is(&r, 30, 25, RED, "the gradient across inside");
+    // Clips narrow one another: a rectangle inside a rounded clip is still rounded, and the other way about.
+    let r = rounded(make, |r| {
+        r.clip(Rect::new(0, 0, 64, 20)).expect("clip");
+        r.fill_rect(all, 0, RED).expect("fill");
+    });
+    is(&r, 30, 15, RED, "inside both");
+    is(&r, 30, 25, BLACK, "outside the rectangle");
+    is(&r, 10, 10, BLACK, "still rounded");
+    let mut r = fresh(make);
+    r.save().expect("save");
+    r.clip(Rect::new(0, 0, 64, 20)).expect("clip");
+    r.clip_rounded(Rect::new(10, 10, 40, 30), 10)
+        .expect("rounded clip");
+    r.fill_rect(all, 0, RED).expect("fill");
+    r.restore().expect("restore");
+    is(&r, 30, 15, RED, "inside both");
+    is(&r, 30, 25, BLACK, "outside the rectangle");
+    is(&r, 10, 10, BLACK, "rounded");
+    // Two rounded clips, one in the other: only what is in both stays.
+    let r = rounded(make, |r| {
+        r.clip_rounded(Rect::new(0, 0, 40, 30), 15).expect("second");
+        r.fill_rect(all, 0, RED).expect("fill");
+    });
+    is(&r, 20, 20, RED, "inside both");
+    is(&r, 10, 10, BLACK, "outside the first");
+    is(&r, 12, 12, BLACK, "outside the first");
+    is(&r, 45, 20, BLACK, "outside the second");
+    is(&r, 39, 29, BLACK, "the second clip's corner");
+    is(&r, 35, 20, RED, "inside both");
+    // A square corner is a plain clip, and `restore` brings the old clip back.
+    let mut r = fresh(make);
+    r.save().expect("save");
+    r.clip_rounded(Rect::new(10, 10, 40, 30), 0)
+        .expect("square");
+    r.fill_rect(all, 0, RED).expect("fill");
+    r.restore().expect("restore");
+    is(&r, 10, 10, RED, "a square corner");
+    r.save().expect("save");
+    r.clip_rounded(Rect::new(10, 10, 40, 30), 10)
+        .expect("rounded");
+    r.restore().expect("restore");
+    r.fill_rect(Rect::new(0, 0, 5, 5), 0, BLUE).expect("fill");
+    is(&r, 0, 0, BLUE, "after the restore");
+    let mut r = fresh(make);
+    r.save().expect("save");
+    r.clip_rounded(Rect::new(10, 10, 40, 30), 10)
+        .expect("rounded");
+    r.translate(5, 5).expect("translate");
+    r.fill_rect(Rect::new(0, 0, 64, 64), 0, RED).expect("fill");
+    r.restore().expect("restore");
+    is(&r, 40, 30, RED, "the clip is where it was when it was made");
+    is(&r, 50, 40, BLACK, "and does not move with the translation");
+    // A radius past half the side is half the side.
+    let r = rounded(make, |r| {
+        r.clip_rounded(Rect::new(0, 0, 64, 64), 1000).expect("pill");
+        r.fill_rect(all, 0, RED).expect("fill");
+    });
+    is(&r, 30, 20, RED, "inside");
+    is(&r, 10, 10, BLACK, "the corner of the pill");
 }
 
 fn clip_limits_drawing<R: Renderer + Probe>(make: &impl Fn() -> R) {

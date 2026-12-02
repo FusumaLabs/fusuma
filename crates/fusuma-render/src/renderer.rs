@@ -100,6 +100,18 @@ pub trait Renderer {
     /// Returns the backend's error.
     fn translate(&mut self, dx: i32, dy: i32) -> Result<(), Self::Error>;
 
+    /// Limits drawing to `rect` with its corners rounded by `radius` (cut to half the shorter side), intersected with the current
+    /// clip: what a card, an avatar or a picture with round corners needs. Where a backend can smooth the edge it does; one
+    /// that cannot clip to a curve (the default) clips to `rect`. The integer renderer holds two rounded clips in a state, a
+    /// third is a rectangle.
+    ///
+    /// # Errors
+    /// Returns the backend's error.
+    fn clip_rounded(&mut self, rect: Rect, radius: u32) -> Result<(), Self::Error> {
+        let _ = radius;
+        self.clip(rect)
+    }
+
     /// Replaces every pixel inside the current clip with `color` (alpha is ignored).
     ///
     /// # Errors

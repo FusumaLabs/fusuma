@@ -114,6 +114,13 @@ pub trait Scene {
     /// Ends the innermost clip.
     fn pop_clip(&mut self);
 
+    /// Like [`push_clip`](Self::push_clip), with the corners rounded by `radius`; ended by [`pop_clip`](Self::pop_clip). The
+    /// default clips to the rectangle.
+    fn push_rounded_clip(&mut self, rect: &kurbo::Rect, radius: f64) {
+        let _ = radius;
+        self.push_clip(rect);
+    }
+
     /// Whether [`push_group`](Self::push_group) works. The default cannot.
     fn has_groups(&self) -> bool {
         false
@@ -581,6 +588,21 @@ impl<S: Scene> Renderer for Backend<S> {
         }
         i.state = saved;
         i.sync_transform();
+        Ok(())
+    }
+
+    fn clip_rounded(&mut self, rect: Rect, radius: u32) -> Res {
+        let i = self.inner.get_mut();
+        let r = radius.min(rect.w / 2).min(rect.h / 2);
+        let device = rect.translate(i.state.tx, i.state.ty);
+        i.state.clip = i.state.clip.intersect(&device);
+        // An empty rectangle hides everything and needs no clip on the scene.
+        if !rect.is_empty() && i.rect_ok(rect) {
+            i.scene.push_rounded_clip(&kurbo_rect(rect), f64::from(r));
+            i.state.pushed += 1;
+        } else {
+            i.state.clip = Rect::new(i.state.clip.x, i.state.clip.y, 0, 0);
+        }
         Ok(())
     }
 

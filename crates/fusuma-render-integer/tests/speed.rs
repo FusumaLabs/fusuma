@@ -74,6 +74,16 @@ fn speed() {
         s.stroke_path_dashed(&blob, 6, fusuma_render::Dash::new(12, 8), Color::WHITE)
             .unwrap();
     });
+    time(
+        "translucent rect 400x400 through a rounded clip",
+        200,
+        |s| {
+            s.save().unwrap();
+            s.clip_rounded(Rect::new(40, 40, 400, 400), 48).unwrap();
+            s.fill_rect(Rect::new(0, 0, 480, 480), 0, wash).unwrap();
+            s.restore().unwrap();
+        },
+    );
     time("gradient 400x400, round", 100, |s| {
         s.fill_gradient(
             Rect::new(40, 40, 400, 400),

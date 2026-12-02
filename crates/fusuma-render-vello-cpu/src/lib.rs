@@ -40,7 +40,7 @@ pub struct CpuScene {
     /// The clips pushed and not yet popped, each with the transform it was pushed under: emptying the scene after a render
     /// (`forget_drawn`) drops the context's own clip stack, and a clip still open (the picture was read between a `clip` and
     /// its `restore`) has to be pushed again or the `restore` pops what is not there.
-    open_clips: alloc::vec::Vec<(KRect, Affine, Option<f32>)>,
+    open_clips: alloc::vec::Vec<(KRect, Affine, Option<f32>, f64)>,
     /// Draw commands in the scene not yet in the picture; for the tests, which check the scene does not grow.
     #[cfg(test)]
     queued: u32,
@@ -122,7 +122,7 @@ impl CpuScene {
         if self.open_clips.iter().all(|c| c.2.is_none()) {
             return;
         }
-        for (_, _, opacity) in self.open_clips.iter().rev() {
+        for (_, _, opacity, _) in self.open_clips.iter().rev() {
             match opacity {
                 None => self.ctx.pop_clip(),
                 Some(_) => self.ctx.pop_layer(),
@@ -145,9 +145,18 @@ impl CpuScene {
             self.queued = 0;
         }
         // The clips still open come back, each under the transform it had.
-        for (rect, at, opacity) in &self.open_clips {
+        for (rect, at, opacity, radius) in &self.open_clips {
             self.ctx.set_transform(*at);
             match opacity {
+                None if *radius > 0.0 => {
+                    self.ctx
+                        .push_clip_path(&fusuma_render_vello_common::kurbo::Shape::to_path(
+                            &fusuma_render_vello_common::kurbo::RoundedRect::from_rect(
+                                *rect, *radius,
+                            ),
+                            0.1,
+                        ))
+                }
                 None => self.ctx.push_clip_rect(rect),
                 // A group that was open when the picture was read goes on as a new one.
                 Some(o) => self.ctx.push_layer(
@@ -363,8 +372,19 @@ impl Scene for CpuScene {
     }
 
     fn push_clip(&mut self, rect: &KRect) {
-        self.open_clips.push((*rect, *self.ctx.transform(), None));
+        self.open_clips
+            .push((*rect, *self.ctx.transform(), None, 0.0));
         self.ctx.push_clip_rect(rect);
+    }
+
+    fn push_rounded_clip(&mut self, rect: &KRect, radius: f64) {
+        self.open_clips
+            .push((*rect, *self.ctx.transform(), None, radius));
+        self.ctx
+            .push_clip_path(&fusuma_render_vello_common::kurbo::Shape::to_path(
+                &fusuma_render_vello_common::kurbo::RoundedRect::from_rect(*rect, radius),
+                0.1,
+            ));
     }
 
     fn pop_clip(&mut self) {
@@ -378,7 +398,7 @@ impl Scene for CpuScene {
 
     fn push_group(&mut self, rect: &KRect, opacity: f32) -> bool {
         self.open_clips
-            .push((*rect, *self.ctx.transform(), Some(opacity)));
+            .push((*rect, *self.ctx.transform(), Some(opacity), 0.0));
         self.ctx.push_layer(
             Some(&fusuma_render_vello_common::kurbo::Shape::to_path(
                 rect, 0.1,

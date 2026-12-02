@@ -128,7 +128,7 @@ pub struct GpuScene {
     translation: (f64, f64),
     paint_transform: Affine,
     /// Clips pushed and not yet popped, with the transform each had: emptying the scene drops them, and they come back.
-    open_clips: Vec<(KRect, Affine, Option<f32>)>,
+    open_clips: Vec<(KRect, Affine, Option<f32>, f64)>,
     dirty: bool,
     /// Renders in a row that failed. The frame's commands are kept and drawn again with the next one, so a failure
     /// loses no part of the picture (see [`MAX_FAILED`]).
@@ -565,7 +565,7 @@ impl GpuScene {
         if self.open_clips.iter().all(|c| c.2.is_none()) {
             return false;
         }
-        for (_, _, opacity) in self.open_clips.iter().rev() {
+        for (_, _, opacity, _) in self.open_clips.iter().rev() {
             match opacity {
                 None => self.scene.pop_clip(),
                 Some(_) => self.scene.pop_layer(),
@@ -576,9 +576,18 @@ impl GpuScene {
 
     /// The clips and groups still open come back, each under the transform it had. The transform is left at the last one.
     fn reopen(&mut self) {
-        for (rect, at, opacity) in &self.open_clips {
+        for (rect, at, opacity, radius) in &self.open_clips {
             self.scene.set_transform(*at);
             match opacity {
+                None if *radius > 0.0 => {
+                    self.scene
+                        .push_clip_path(&fusuma_render_vello_common::kurbo::Shape::to_path(
+                            &fusuma_render_vello_common::kurbo::RoundedRect::from_rect(
+                                *rect, *radius,
+                            ),
+                            0.1,
+                        ))
+                }
                 None => self.scene.push_clip_rect(rect),
                 // A group that was open when the picture was read goes on as a new one.
                 Some(o) => self.scene.push_layer(
@@ -790,8 +799,18 @@ impl Scene for GpuScene {
 
     fn push_clip(&mut self, rect: &KRect) {
         self.open_clips
-            .push((*rect, Affine::translate(self.translation), None));
+            .push((*rect, Affine::translate(self.translation), None, 0.0));
         self.scene.push_clip_rect(rect);
+    }
+
+    fn push_rounded_clip(&mut self, rect: &KRect, radius: f64) {
+        self.open_clips
+            .push((*rect, Affine::translate(self.translation), None, radius));
+        self.scene
+            .push_clip_path(&fusuma_render_vello_common::kurbo::Shape::to_path(
+                &fusuma_render_vello_common::kurbo::RoundedRect::from_rect(*rect, radius),
+                0.1,
+            ));
     }
 
     fn pop_clip(&mut self) {
@@ -804,8 +823,12 @@ impl Scene for GpuScene {
     }
 
     fn push_group(&mut self, rect: &KRect, opacity: f32) -> bool {
-        self.open_clips
-            .push((*rect, Affine::translate(self.translation), Some(opacity)));
+        self.open_clips.push((
+            *rect,
+            Affine::translate(self.translation),
+            Some(opacity),
+            0.0,
+        ));
         self.scene.push_layer(
             Some(&fusuma_render_vello_common::kurbo::Shape::to_path(
                 rect, 0.1,

@@ -260,7 +260,20 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
   showed through the box (a test holds every pixel of the box to the page and the whole toast mixed by the one alpha).
 - [ ] **Known gaps in the layer:** no blur of what is under a box and no shaders (see *Effects and shaders*); nothing but a toast fades a group yet (a dialog slides, and its
   scrim is one box); the phone hosts cannot pick the integer renderer (the desktop window can, with its `integer` feature: `just showcase-integer`); the integer
-  integer renderer has no clip other than a rectangle; the GPU backend is not fuzzed (no GPU in CI)
+  integer renderer cannot clip to any shape but a rounded rectangle; the GPU backend is not fuzzed (no GPU in CI)
+- [x] **Rounded clips** (`Renderer::clip_rounded(rect, radius)`; the default method is `clip`, so a backend that cannot still
+  works). Vello (CPU and GPU): a clip path on the scene (`Scene::push_rounded_clip`; clips still open when the picture is read are
+  pushed again with their radius). Integer renderer: the state holds up to two rounded rectangles beside the bounding clip (a third is
+  only a rectangle; `ROUNDS`), and every place that writes pixels goes through them: spans and blends multiply their alpha by the
+  corner's coverage (`clip_cover`, `mask_alpha`; the middle of a row, where the edge is straight, is not looked at pixel by pixel), images and
+  gradients through `blend_colors_in`, `clear` as spans, the bitmap font (solid pixels) through a `Masked` target that keeps the
+  pixels at least half inside, and a target that cannot blend gets the same hard edge. A faded layer (`pop_layer`) is not masked, it only
+  puts back what was under the group, which is what the clip left alone. No allocation, no `unsafe`; with no rounded clip the cost is one
+  `is_none` per row (checksums of the old speed cases unchanged). In the shared suite (fills, circle, clear, path, stroke, image,
+  both gradients, narrowed by a rectangle either way, two deep, square corner, restore, translation, radius past half), six tests on the
+  integer renderer (like Vello's ink, translucent, two deep, one bit a pixel, no blend, a layer, text and picture), the `draw` fuzzer and
+  a speed case. All mutation-checked. Not done: other shapes (a path clip), a third rounded clip, widgets that use it
+  (`overflow` of a rounded box still clips to the box).
 - [x] **Dashed strokes** (`Renderer::stroke_path_dashed(path, width, Dash::new(on, off).from(phase), color)`): one default method for every
   backend, in `fusuma_render::dash`. The path is walked (curves cut into 8 or 12 pieces, points rounded to pixels), the pattern starts
   again with each sub-path, and each dash is stroked through `stroke_path` (so Vello and the integer renderer draw the same dashes and none

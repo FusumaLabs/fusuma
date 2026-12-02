@@ -57,7 +57,14 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
                     depth -= 1;
                 }
             }
-            2 => drop(r.clip(b.rect())),
+            2 => {
+                let rect = b.rect();
+                if b.u8() % 2 == 0 {
+                    drop(r.clip(rect));
+                } else {
+                    drop(r.clip_rounded(rect, b.u32()));
+                }
+            }
             3 => drop(r.translate(b.i32(), b.i32())),
             4 => drop(r.clear(b.color())),
             5 => drop(r.fill_rect(b.rect(), b.u32(), b.color())),

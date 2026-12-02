@@ -52,6 +52,73 @@ struct State {
     clip: Rect,
     tx: i32,
     ty: i32,
+    /// The rounded rectangles the clip is also cut to ([`Renderer::clip_rounded`]), in device pixels; `clip` is their
+    /// bounding box. A third one is only a rectangle.
+    round: [Option<cover::RoundRect>; ROUNDS],
+}
+
+/// How many rounded clips ([`Renderer::clip_rounded`]) can be open in one state, one inside the other.
+const ROUNDS: usize = 2;
+
+/// Which of a run of pixels a clip leaves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cover {
+    /// All of them.
+    Full,
+    /// None.
+    Nothing,
+    /// Some, by the shares in the buffer.
+    Part,
+}
+
+/// A target that draws only what the rounded clips leave, pixel by pixel (the pixels at least half inside): what the
+/// bitmap font is drawn on, which is solid pixels.
+struct Masked<'a, T> {
+    target: &'a mut T,
+    round: [Option<cover::RoundRect>; ROUNDS],
+}
+
+impl<T: DrawTarget<Color = Rgb565>> embedded_graphics::geometry::Dimensions for Masked<'_, T> {
+    fn bounding_box(&self) -> Rectangle {
+        self.target.bounding_box()
+    }
+}
+
+impl<T: DrawTarget<Color = Rgb565>> DrawTarget for Masked<'_, T> {
+    type Color = Rgb565;
+    type Error = T::Error;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = embedded_graphics::Pixel<Rgb565>>,
+    {
+        let round = self.round;
+        self.target.draw_iter(pixels.into_iter().filter(|p| {
+            let (x, y) = (i64::from(p.0.x), i64::from(p.0.y));
+            round.iter().flatten().all(|r| r.coverage(x, y) >= 128)
+        }))
+    }
+}
+
+/// `text` (bitmap font, runs of one font each) from `origin` on `t`.
+fn bitmap_text<D: DrawTarget<Color = Rgb565>>(
+    t: &mut D,
+    (text, size): (&str, u32),
+    origin: EgPoint,
+    advance: i32,
+    colour: Rgb565,
+) -> Result<(), D::Error> {
+    // Nearly every text is one run of one font; a text with Romanian or Cyrillic letters is a few.
+    for run in runs(text, size) {
+        let x = origin
+            .x
+            .saturating_add(advance.saturating_mul(i32::try_from(run.before).unwrap_or(i32::MAX)));
+        let mono = MonoTextStyle::new(run.font, colour);
+        Text::with_baseline(run.text, EgPoint::new(x, origin.y), mono, Baseline::Top)
+            .draw(t)
+            .map(drop)?;
+    }
+    Ok(())
 }
 
 pub use fusuma_render::bitmap::{font_for, font_for_char, runs, text_size};
@@ -119,6 +186,7 @@ impl<T: DrawTarget<Color = Rgb565>, L> Embedded<T, L> {
             clip: Rect::new(0, 0, size.w, size.h),
             tx: 0,
             ty: 0,
+            round: [None; ROUNDS],
         };
         Self {
             target,
@@ -182,6 +250,70 @@ impl<T: DrawTarget<Color = Rgb565>, L> Embedded<T, L> {
 }
 
 impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
+    /// Which of the `buf.len()` pixels of row `y` from `x` the rounded clips leave, and for a part of them how much of each
+    /// (0 to 255, in `buf`). With no rounded clip, all of them.
+    fn clip_cover(&self, y: i64, x: i64, buf: &mut [u8]) -> Cover {
+        let n = buf.len() as i64;
+        let mut cover = Cover::Full;
+        for r in self.state.round.iter().flatten() {
+            if y < r.y0 || y >= r.y1 || x + n <= r.x0 || x >= r.x1 {
+                return Cover::Nothing;
+            }
+            // Between the corners' columns of a straight row, and of a curved one away from the corners.
+            if !r.curved_row(y) && x >= r.x0 && x + n <= r.x1 {
+                continue;
+            }
+            if cover == Cover::Full {
+                buf.fill(255);
+            }
+            for (i, b) in buf.iter_mut().enumerate() {
+                *b = ((u32::from(*b) * u32::from(r.coverage(x + i as i64, y)) + 127) / 255) as u8;
+            }
+            cover = Cover::Part;
+        }
+        if cover == Cover::Part && buf.iter().all(|&b| b == 0) {
+            return Cover::Nothing;
+        }
+        cover
+    }
+
+    /// Takes from `alpha` (the opacity of the pixels of row `y` from `x`) what the rounded clips take.
+    fn mask_alpha(&self, y: i64, x: i64, alpha: &mut [u8]) {
+        if self.state.round[0].is_none() {
+            return;
+        }
+        let mut buf = [0u8; 64];
+        for (k, part) in alpha.chunks_mut(64).enumerate() {
+            let at = x + (k * 64) as i64;
+            let cov = &mut buf[..part.len()];
+            match self.clip_cover(y, at, cov) {
+                Cover::Full => {}
+                Cover::Nothing => part.fill(0),
+                Cover::Part => {
+                    for (a, c) in part.iter_mut().zip(cov.iter()) {
+                        *a = ((u32::from(*a) * u32::from(*c) + 127) / 255) as u8;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Mixes `colors` into row `y` from `x`, each at its `alpha`, inside the clips (see [`Blend::blend_colors`]).
+    fn blend_colors_in(&mut self, x: i64, y: i64, alpha: &[u8], colors: &[u16]) {
+        if self.state.round[0].is_none() {
+            self.target.blend_colors(x as i32, y as i32, alpha, colors);
+            return;
+        }
+        let mut buf = [0u8; 64];
+        for (k, (a, c)) in alpha.chunks(64).zip(colors.chunks(64)).enumerate() {
+            let at = x + (k * 64) as i64;
+            buf[..a.len()].copy_from_slice(a);
+            self.mask_alpha(y, at, &mut buf[..a.len()]);
+            self.target
+                .blend_colors(at as i32, y as i32, &buf[..a.len()], c);
+        }
+    }
+
     /// Fills row `y` from `x0` to `x1` (device pixels, inside the clip) in `color` at `alpha` (0 to 255).
     fn span(
         &mut self,
@@ -194,6 +326,38 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
         if x1 <= x0 || alpha == 0 {
             return Ok(());
         }
+        if self.state.round[0].is_none() {
+            return self.span_plain(y, x0, x1, color, alpha);
+        }
+        let mut buf = [0u8; 64];
+        let mut x = x0;
+        while x < x1 {
+            let n = (x1 - x).min(64);
+            let cov = &mut buf[..n as usize];
+            match self.clip_cover(y, x, cov) {
+                Cover::Full => self.span_plain(y, x, x + n, color, alpha)?,
+                Cover::Nothing => {}
+                Cover::Part => {
+                    for c in cov.iter_mut() {
+                        *c = ((u32::from(*c) * u32::from(alpha) + 127) / 255) as u8;
+                    }
+                    self.blend_plain(x as i32, y as i32, cov, color)?;
+                }
+            }
+            x += n;
+        }
+        Ok(())
+    }
+
+    /// [`span`](Self::span) with no rounded clip to look at.
+    fn span_plain(
+        &mut self,
+        y: i64,
+        x0: i64,
+        x1: i64,
+        color: Rgb565,
+        alpha: u8,
+    ) -> Result<(), Error<T::Error>> {
         // Inside the clip, which is inside the target: these fit `i32`.
         let (x, y) = (x0 as i32, y as i32);
         if alpha == 255 {
@@ -211,9 +375,30 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
         Ok(())
     }
 
-    /// Mixes `alpha` (one entry a pixel from `(x, y)`) of `color` into the target; a target that cannot blend gets
-    /// the pixels at least half covered, solid.
+    /// Mixes `alpha` (one entry a pixel from `(x, y)`) of `color` into the target, inside the clips; a target that cannot
+    /// blend gets the pixels at least half covered, solid.
     fn blend(
+        &mut self,
+        x: i32,
+        y: i32,
+        alpha: &[u8],
+        color: Rgb565,
+    ) -> Result<(), Error<T::Error>> {
+        if self.state.round[0].is_none() {
+            return self.blend_plain(x, y, alpha, color);
+        }
+        let mut buf = [0u8; 64];
+        for (k, part) in alpha.chunks(64).enumerate() {
+            let at = i64::from(x) + (k * 64) as i64;
+            buf[..part.len()].copy_from_slice(part);
+            self.mask_alpha(i64::from(y), at, &mut buf[..part.len()]);
+            self.blend_plain(at as i32, y, &buf[..part.len()], color)?;
+        }
+        Ok(())
+    }
+
+    /// [`blend`](Self::blend) with no rounded clip to look at.
+    fn blend_plain(
         &mut self,
         x: i32,
         y: i32,
@@ -331,7 +516,12 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
                 match shape.row(y) {
                     cover::Row::Empty => continue,
                     cover::Row::Span(a, b) if solid && a <= x && b >= x + n as i64 => {
-                        self.target.put_colors(x as i32, y as i32, &colors[..n]);
+                        if self.state.round[0].is_none() {
+                            self.target.put_colors(x as i32, y as i32, &colors[..n]);
+                        } else {
+                            alpha[..n].fill(255);
+                            self.blend_colors_in(x, y, &alpha[..n], &colors[..n]);
+                        }
                         continue;
                     }
                     cover::Row::Curved(..) => {
@@ -342,8 +532,7 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
                     }
                     _ => alpha[..n].copy_from_slice(&opacity[..n]),
                 }
-                self.target
-                    .blend_colors(x as i32, y as i32, &alpha[..n], &colors[..n]);
+                self.blend_colors_in(x, y, &alpha[..n], &colors[..n]);
             }
             x += n as i64;
         }
@@ -502,19 +691,7 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
                     *a = (c * 17 * opacity / 255) as u8;
                 }
                 // Inside the band checked above, so these fit `i32`.
-                let (bx, by) = (x0 as i32, y as i32);
-                if !self.target.blend_row(bx, by, &buf[..n], color) {
-                    // The target cannot blend: the pixels at least half covered, solid.
-                    let solid =
-                        buf[..n]
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, a)| **a >= 128)
-                            .map(|(i, _)| {
-                                embedded_graphics::Pixel(EgPoint::new(bx + i as i32, by), color)
-                            });
-                    self.target.draw_iter(solid).map_err(Error::Target)?;
-                }
+                self.blend(x0 as i32, y as i32, &buf[..n], color)?;
             }
         }
         Ok(())
@@ -588,6 +765,20 @@ where
         Ok(())
     }
 
+    fn clip_rounded(&mut self, rect: Rect, radius: u32) -> Result<(), Self::Error> {
+        self.clip(rect)?;
+        let device = rect.translate(self.state.tx, self.state.ty);
+        let rad = i64::from(radius.min(device.w / 2).min(device.h / 2));
+        // A square corner is the rectangle already; so is a third rounded clip (two is what a state holds).
+        if rad == 0 {
+            return Ok(());
+        }
+        if let Some(slot) = self.state.round.iter_mut().find(|r| r.is_none()) {
+            *slot = Some(round_rect(device, rad * 256));
+        }
+        Ok(())
+    }
+
     fn shift_area(&mut self, rect: Rect, dy: i32) -> bool {
         let device = rect.translate(self.state.tx, self.state.ty);
         let surface = Rect::new(0, 0, self.size.w, self.size.h);
@@ -605,14 +796,30 @@ where
     }
 
     fn clear(&mut self, color: Color) -> Result<(), Self::Error> {
-        self.draw(|t| t.clear(rgb565(color)))
+        if self.state.round[0].is_none() {
+            return self.draw(|t| t.clear(rgb565(color)));
+        }
+        let clip = self.state.clip;
+        for y in i64::from(clip.y)..i64::from(clip.y) + i64::from(clip.h) {
+            self.span(
+                y,
+                i64::from(clip.x),
+                i64::from(clip.x) + i64::from(clip.w),
+                rgb565(color),
+                255,
+            )?;
+        }
+        Ok(())
     }
 
     fn fill_rect(&mut self, rect: Rect, radius: u32, color: Color) -> Result<(), Self::Error> {
         if rect.is_empty() || color.a == 0 {
             return Ok(());
         }
-        if radius.min(rect.w / 2).min(rect.h / 2) > 0 || color.a < 255 {
+        if radius.min(rect.w / 2).min(rect.h / 2) > 0
+            || color.a < 255
+            || self.state.round[0].is_some()
+        {
             return self.cover(
                 cover::Shape {
                     outer: round_rect(rect, i64::from(radius) * 256),
@@ -845,19 +1052,27 @@ where
         let advance =
             i32::try_from(font.character_size.width + font.character_spacing).unwrap_or(i32::MAX);
         let colour = rgb565(style.color);
-        self.draw(|t| {
-            // Nearly every text is one run of one font; a text with Romanian or Cyrillic letters is a few.
-            for run in runs(text, style.size) {
-                let x = origin.x.saturating_add(
-                    advance.saturating_mul(i32::try_from(run.before).unwrap_or(i32::MAX)),
-                );
-                let mono = MonoTextStyle::new(run.font, colour);
-                Text::with_baseline(run.text, EgPoint::new(x, origin.y), mono, Baseline::Top)
-                    .draw(t)
-                    .map(drop)?;
-            }
-            Ok(())
-        })
+        if self.state.clip.is_empty() {
+            return Ok(());
+        }
+        let area = eg_rect(self.state.clip);
+        let what = (text, style.size);
+        if self.state.round[0].is_none() {
+            bitmap_text(
+                &mut self.target.clipped(&area),
+                what,
+                origin,
+                advance,
+                colour,
+            )
+        } else {
+            let mut masked = Masked {
+                target: &mut self.target,
+                round: self.state.round,
+            };
+            bitmap_text(&mut masked.clipped(&area), what, origin, advance, colour)
+        }
+        .map_err(Error::Target)
     }
 
     fn measure_text(&self, text: &str, style: &TextStyle) -> Size {
@@ -948,8 +1163,9 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
                 // Inside the clip, so these fit `i32`.
                 let (bx, by) = (x as i32, y as i32);
                 if blend {
-                    self.target.blend_colors(bx, by, &alpha[..n], &colors[..n]);
+                    self.blend_colors_in(x, y, &alpha[..n], &colors[..n]);
                 } else {
+                    self.mask_alpha(y, x, &mut alpha[..n]);
                     // The target cannot blend: the pixels at least half opaque, solid.
                     let solid = (0..n).filter(|&i| alpha[i] >= 128).map(|i| {
                         embedded_graphics::Pixel(
@@ -1342,6 +1558,169 @@ mod tests {
             });
             assert_like_vello(name, got, 4, 8);
         }
+    }
+
+    /// A white fill through a rounded clip of 10 and then the same on Vello CPU: the ink and the soft pixels agree.
+    #[test]
+    fn a_rounded_clip_is_smooth_and_like_vellos() {
+        let paint = |r: &mut dyn DynRound| r.round_fill(Rect::new(5, 5, 50, 36), 12);
+        let (w, h) = (60u32, 46u32);
+        let mut a = backend(w as u16, h as u16);
+        let mut v = fusuma_render_vello_cpu::new(w, h).unwrap();
+        paint(&mut a);
+        paint(&mut v);
+        let grey = |r: &dyn Probe| -> Vec<i64> {
+            (0..h as i32)
+                .flat_map(|y| (0..w as i32).map(move |x| (x, y)))
+                .map(|(x, y)| r.pixel(x, y).map_or(0, |c| i64::from(c.g)))
+                .collect()
+        };
+        let (pa, pv) = (grey(&a), grey(&v));
+        let (ia, iv): (i64, i64) = (pa.iter().sum(), pv.iter().sum());
+        let diff: i64 = pa.iter().zip(&pv).map(|(x, y)| (x - y).abs()).sum();
+        let soft = pa.iter().filter(|&&g| g > 20 && g < 235).count();
+        // The same corners as a rounded box drawn with them (which is the shape the renderer draws everywhere), and Vello's
+        // within what its smooth fills differ by.
+        let mut plain = backend(w as u16, h as u16);
+        plain
+            .fill_rect(Rect::new(5, 5, 50, 36), 12, Color::WHITE)
+            .unwrap();
+        let same = grey(&plain);
+        let off: i64 = pa.iter().zip(&same).map(|(x, y)| (x - y).abs()).sum();
+        assert!(off * 100 < iv, "the clip and the box differ by {off}");
+        assert!((ia - iv).abs() * 100 < iv * 3, "ink {ia} vs {iv}");
+        assert!(diff * 100 < iv * 4, "pixels differ by {diff} of {iv}");
+        assert!(soft > 15, "{soft} soft pixels on the corners");
+    }
+
+    trait DynRound {
+        fn round_fill(&mut self, rect: Rect, radius: u32);
+    }
+    impl<R: Renderer> DynRound for R {
+        fn round_fill(&mut self, rect: Rect, radius: u32) {
+            self.clip_rounded(rect, radius).unwrap();
+            self.fill_rect(Rect::new(0, 0, 200, 200), 0, Color::WHITE)
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_translucent_fill_through_a_rounded_clip_is_translucent_everywhere() {
+        let mut b = backend(40, 40);
+        b.clip_rounded(Rect::new(0, 0, 40, 40), 16).unwrap();
+        b.fill_rect(Rect::new(0, 0, 40, 40), 0, Color::rgba(255, 255, 255, 128))
+            .unwrap();
+        let g = |x, y| b.pixel(x, y).map_or(0, |c| i32::from(c.g));
+        assert!((g(20, 20) - 128).abs() < 6, "the middle {}", g(20, 20));
+        assert!((g(20, 0) - 128).abs() < 6, "the straight edge {}", g(20, 0));
+        let soft = (0..40).filter(|&i| g(i, 3) > 0 && g(i, 3) < 120).count();
+        assert!(soft > 0, "the corner fades below the fill");
+    }
+
+    #[test]
+    fn a_picture_through_a_rounded_clip_on_a_target_that_cannot_blend() {
+        let mut r = Embedded::new(Opaque(Frame::new(40, 40, vec![0u16; 1600]).unwrap()));
+        r.clip_rounded(Rect::new(0, 0, 40, 40), 16).unwrap();
+        let px = vec![255u8; 40 * 40 * 4];
+        r.draw_image(&Image::new(40, 40, &px).unwrap(), Point::new(0, 0))
+            .unwrap();
+        let px = r.target().0.pixels();
+        assert_eq!(px[0], 0, "the corner is cut");
+        assert_eq!(px[20 * 40 + 20], 0xffff, "the middle is there");
+    }
+
+    #[test]
+    fn rounded_clips_hold_two_deep_and_come_back_with_restore() {
+        let mut b = backend(40, 40);
+        b.save().unwrap();
+        b.clip_rounded(Rect::new(0, 0, 40, 40), 20).unwrap();
+        b.clip_rounded(Rect::new(0, 0, 40, 40), 10).unwrap();
+        // A third is the rectangle, so the corner of the second still decides.
+        b.clip_rounded(Rect::new(0, 0, 40, 40), 5).unwrap();
+        b.fill_rect(Rect::new(0, 0, 40, 40), 0, Color::WHITE)
+            .unwrap();
+        assert!(
+            b.pixel(3, 3).is_some_and(|c| c.g < 40),
+            "the biggest radius decides"
+        );
+        b.restore().unwrap();
+        b.fill_rect(Rect::new(0, 0, 1, 1), 0, Color::WHITE).unwrap();
+        assert!(
+            b.pixel(0, 0).is_some_and(|c| c.g > 200),
+            "no clip after the restore"
+        );
+    }
+
+    /// A target that cannot blend (one bit a pixel) takes what is at least half inside.
+    #[test]
+    fn a_rounded_clip_on_a_one_bit_target_cuts_the_corners_hard() {
+        let frame = MonoFrame::new(
+            40,
+            40,
+            vec![0u8; MonoFrame::<Vec<u8>>::stride_of(40) * 40],
+            Dither::default(),
+        )
+        .unwrap();
+        let mut r = Embedded::new(frame);
+        r.clip_rounded(Rect::new(0, 0, 40, 40), 16).unwrap();
+        let px = vec![255u8; 40 * 40 * 4];
+        r.draw_image(&Image::new(40, 40, &px).unwrap(), Point::new(0, 0))
+            .unwrap();
+        let lit = |x, y| r.pixel(x, y).is_some_and(|c| c.g > 128);
+        assert_ne!(lit(0, 0), lit(20, 20), "the corner differs from the middle");
+        assert!(lit(20, 0) == lit(20, 20) && lit(0, 20) == lit(20, 20));
+    }
+
+    /// The bitmap font draws solid pixels through the clip's mask.
+    #[test]
+    fn solid_pixels_through_a_rounded_clip_stop_at_the_curve() {
+        use embedded_graphics::{prelude::*, primitives::PrimitiveStyle};
+        let mut frame = Frame::new(40, 40, vec![0u16; 1600]).unwrap();
+        let round = [Some(cover::RoundRect::new(0, 0, 40, 40, 16 * 256)), None];
+        let mut m = Masked {
+            target: &mut frame,
+            round,
+        };
+        Rectangle::new(EgPoint::new(0, 0), EgSize::new(40, 40))
+            .into_styled(PrimitiveStyle::with_fill(Rgb565::new(31, 63, 31)))
+            .draw(&mut m)
+            .unwrap();
+        assert_eq!(frame.pixel_at(0, 0), Some(Rgb565::new(0, 0, 0)));
+        assert_eq!(frame.pixel_at(20, 20), Some(Rgb565::new(31, 63, 31)));
+        assert_eq!(frame.pixel_at(20, 0), Some(Rgb565::new(31, 63, 31)));
+    }
+
+    #[test]
+    fn a_group_faded_inside_a_rounded_clip_leaves_the_corner_alone() {
+        let mut r = layered(64, 64, 64 * 64);
+        r.clear(Color::WHITE).unwrap();
+        r.clip_rounded(Rect::new(0, 0, 40, 40), 16).unwrap();
+        assert!(r.push_layer(Rect::new(0, 0, 40, 40), 128).unwrap());
+        r.fill_rect(Rect::new(0, 0, 40, 40), 0, Color::rgb(255, 0, 0))
+            .unwrap();
+        r.pop_layer().unwrap();
+        assert_eq!(r.pixel(0, 0), Some(Color::WHITE), "the corner is as it was");
+        assert_ne!(
+            r.pixel(20, 20),
+            Some(Color::WHITE),
+            "the middle is faded red"
+        );
+    }
+
+    #[test]
+    fn text_and_pictures_stay_inside_a_rounded_clip() {
+        let mut b = backend(60, 40);
+        b.clip_rounded(Rect::new(0, 0, 60, 40), 20).unwrap();
+        let big = TextStyle::new(40, Color::WHITE);
+        b.draw_text("MMMM", Point::new(0, 0), &big).unwrap();
+        for (x, y) in [(0, 0), (59, 0), (0, 39), (59, 39)] {
+            assert_eq!(b.pixel(x, y), Some(Color::BLACK), "text at ({x}, {y})");
+        }
+        let px = vec![255u8; 60 * 40 * 4];
+        let img = Image::new(60, 40, &px).unwrap();
+        b.draw_image(&img, Point::new(0, 0)).unwrap();
+        assert_eq!(b.pixel(0, 0), Some(Color::BLACK));
+        assert_eq!(b.pixel(30, 20), Some(Color::WHITE));
     }
 
     #[test]
