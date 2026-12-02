@@ -16,8 +16,9 @@ Integer, `no_std`, allocation-free box layout for user interfaces. It is the lay
 - The same tree lays out **identically** on a microcontroller without an FPU and on a desktop. No rounding differences, no
   "off by one pixel on this platform".
 - No allocation and no `std`: it builds with `#![no_std]` and needs no allocator.
-- Fast: about 1.5x faster than Taffy for a layout from scratch, 8 to 15x on a change, with zero allocations (see
-  `docs/ROADMAP.md` in the Fusuma repository).
+- Fast: a dashboard of 838 boxes is laid out from scratch in 30 us where Taffy takes 90, and a text that changed on a page
+  of 1 601 boxes in 3 us, with zero allocations (`cargo test --release --test taffy_oracle --test walk -- --ignored --nocapture`).
+- Checked: against Taffy on random trees (`tests/`), and its incremental layout against a layout from scratch by a fuzzer.
 
 ## What is in it
 

@@ -51,6 +51,9 @@ def main [--skip-fmt, --skip-test, --skip-nu] {
     $ok = (run_step "embedded platform on other architectures (RISC-V, Cortex-M0+/M4F, bare-metal ARM64)" {
         nu scripts/ci/embedded_matrix.nu
     }) and $ok
+    $ok = (run_step "tsubo on its own: packed, no dependencies, its tests, a Cortex-M0+" {
+        nu scripts/ci/tsubo_alone.nu
+    }) and $ok
     $ok = (run_step "vector text for a chip: the CPU renderer without std, with libm" {
         cargo clippy --lib --no-default-features --features libm,text -p fusuma-render-vello-cpu -- -D warnings
     }) and $ok

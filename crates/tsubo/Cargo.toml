@@ -1,14 +1,16 @@
 [package]
 name = "tsubo"
-description = "tsubo, the pot that holds your boxes: integer, no_std, allocation-free box layout: geometry, lengths, alignment and justification, checked against Taffy's flexbox"
+description = "Integer, no_std, allocation-free box layout: flex rows and columns, wrapping, grids, pins and anchors, incremental, checked against Taffy"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-keywords.workspace = true
-categories.workspace = true
+readme = "README.md"
+documentation = "https://docs.rs/tsubo"
+keywords = ["layout", "flexbox", "grid", "no-std", "embedded"]
+categories = ["gui", "embedded", "no-std::no-alloc"]
 
 [dev-dependencies]
 # The oracle of `tests/taffy_oracle.rs` only: the crate itself depends on nothing.

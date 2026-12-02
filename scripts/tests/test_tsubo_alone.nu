@@ -1,0 +1,38 @@
+#!/usr/bin/env nu
+# ── Fusuma · test_tsubo_alone.nu ───────────────────────────────────
+
+use std/assert
+use runner.nu *
+use ../ci/tsubo_alone.nu [CHIP manifest_problems missing_files]
+
+const FINE = { package: { description: "d", license: "MIT", repository: "r", readme: "README.md" } }
+
+def "test tsubo alone: a manifest with no dependencies and all its fields is fine" [] {
+    assert equal (manifest_problems $FINE) []
+    assert equal (manifest_problems ($FINE | insert dev-dependencies { taffy: "0.15" })) []
+}
+
+def "test tsubo alone: any dependency is a problem" [] {
+    assert equal (manifest_problems ($FINE | insert dependencies { fusuma-render: "0.2" })) ["depends on fusuma-render"]
+}
+
+def "test tsubo alone: a field crates.io shows may not be missing" [] {
+    assert equal (manifest_problems { package: { description: "d", license: "MIT", repository: "r" } }) ["no readme"]
+    assert equal (manifest_problems {} | length) 4
+}
+
+def "test tsubo alone: the licence and the readme are packed" [] {
+    assert equal (missing_files ["Cargo.toml" "README.md" "LICENSE" "src/lib.rs"]) []
+    assert equal (missing_files ["Cargo.toml" "README.md" "src/lib.rs"]) ["LICENSE"]
+}
+
+def "test tsubo alone: it is built for a chip with no FPU" [] {
+    assert equal $CHIP "thumbv6m-none-eabi"
+}
+
+def "test tsubo alone: the quality gate runs it" [] {
+    let gate = open --raw ($env.CURRENT_FILE | path dirname | path join ".." "ci" "quality_gate.nu")
+    assert ($gate | str contains "tsubo_alone.nu")
+}
+
+def main [] { run-tests }

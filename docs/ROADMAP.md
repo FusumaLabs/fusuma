@@ -989,4 +989,10 @@ would walk the moved subtree for it anyway. `Node::rect` is read as a screen pos
 16 bytes more per node, and a change costs 3 us of a 16 ms frame as it is. To look at again only for `tree::layout` alone, if a
 user of `tsubo` asks for it.
 
-Step 1 is done. Next: publishing `tsubo` on its own (version, licence, CI), then the view layer.
+Step 1 is done.
+
+**`tsubo` can be published on its own.** It stays in this repository (one place for the oracles and fuzzers that check it against
+`fusuma-ui`) and takes the workspace version, but has its own description, keywords, categories, readme and licence file, and
+the name is free on crates.io. `scripts/ci/tsubo_alone.nu`, run by the quality gate on both hosts, packs it as crates.io would get
+it, unpacks that outside the workspace and there requires: no dependency at all, the fields and files crates.io shows, its tests
+and Taffy oracles passing, and a build for a Cortex-M0+. It is first in the publish list, so the next release tag puts it there.
