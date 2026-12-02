@@ -217,6 +217,47 @@ pub trait Renderer {
     /// # Errors
     /// Returns the backend's error.
     fn draw_image(&mut self, image: &Image<'_>, at: Point) -> Result<(), Self::Error>;
+
+    /// Draws `image` over `rect`, made bigger or smaller to fill it: each pixel of `rect` shows the pixel of the image
+    /// under its middle ([`source_of`](crate::source_of), nearest neighbour; nothing is smoothed). Transparent pixels leave
+    /// the target alone.
+    ///
+    /// The default draws a rectangle for each pixel of the image, which every backend can do; a backend overrides it to
+    /// go row by row.
+    ///
+    /// # Errors
+    /// Returns the backend's error.
+    fn draw_image_in(&mut self, image: &Image<'_>, rect: Rect) -> Result<(), Self::Error> {
+        let (w, h) = (image.width(), image.height());
+        if (rect.w, rect.h) == (w, h) {
+            return self.draw_image(image, Point::new(rect.x, rect.y));
+        }
+        for sy in 0..h {
+            let (y0, y1) = crate::shown_at(sy, h, rect.h);
+            let Ok(dy) = i32::try_from(y0) else { break };
+            if y0 == y1 {
+                continue;
+            }
+            for sx in 0..w {
+                let (x0, x1) = crate::shown_at(sx, w, rect.w);
+                let Ok(dx) = i32::try_from(x0) else { break };
+                let Some([r, g, b, a]) = image.pixel(sx, sy) else {
+                    continue;
+                };
+                if x0 == x1 || a == 0 {
+                    continue;
+                }
+                let at = Rect::new(
+                    rect.x.saturating_add(dx),
+                    rect.y.saturating_add(dy),
+                    x1 - x0,
+                    y1 - y0,
+                );
+                self.fill_rect(at, 0, Color::rgba(r, g, b, a))?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Reads back what was drawn, for tests and screenshots.

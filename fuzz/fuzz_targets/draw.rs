@@ -94,6 +94,8 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
                 let px: Vec<u8> = (0..w * h * 4).map(|_| b.u8()).collect();
                 if let Some(img) = Image::new(w, h, &px) {
                     drop(r.draw_image(&img, b.point()));
+                    // And made bigger or smaller, to any rectangle.
+                    drop(r.draw_image_in(&img, b.rect()));
                 }
             }
             13 => {

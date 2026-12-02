@@ -960,6 +960,45 @@ mod tests {
         }
     }
 
+    /// `NoAlpha` has no scaled image of its own, so it draws one the way the trait does: a rectangle for each pixel. That
+    /// must be the picture the renderer under it draws row by row.
+    #[test]
+    fn an_image_scaled_by_rectangles_is_the_one_a_renderer_scales_itself() {
+        #[rustfmt::skip]
+        let data = [
+            255, 0, 0, 255,    0, 255, 0, 255,    0, 0, 255, 255,
+            255, 255, 0, 255,  9, 9, 9, 0,        0, 255, 255, 255,
+        ];
+        let img = fusuma_render::Image::new(3, 2, &data).unwrap();
+        for rect in [
+            Rect::new(4, 5, 7, 5),
+            Rect::new(4, 5, 2, 1),
+            Rect::new(4, 5, 1, 2),
+            Rect::new(4, 5, 30, 17),
+            Rect::new(4, 5, 3, 2),
+            Rect::new(-5, -4, 13, 11),
+            Rect::new(4, 5, 0, 9),
+        ] {
+            let (mut own, mut plain) = (screen(), NoAlpha(screen()));
+            own.clear(Color::BLACK).unwrap();
+            plain.0.clear(Color::BLACK).unwrap();
+            own.draw_image_in(&img, rect).unwrap();
+            plain.draw_image_in(&img, rect).unwrap();
+            let mut lit = 0;
+            for y in 0..H as i32 {
+                for x in 0..W as i32 {
+                    assert_eq!(
+                        own.pixel(x, y),
+                        plain.0.pixel(x, y),
+                        "{rect:?} at ({x}, {y})"
+                    );
+                    lit += u32::from(own.pixel(x, y) != Some(Color::BLACK));
+                }
+            }
+            assert_eq!(lit == 0, rect.w == 0, "{rect:?} draws something");
+        }
+    }
+
     #[test]
     fn a_renderer_that_cannot_blend_gets_no_dimming_layer_so_the_screen_is_not_blacked_out() {
         let mut u = ui();

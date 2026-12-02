@@ -27,7 +27,7 @@ use embedded_graphics::{
 use fusuma_render::effects::{self, Direction, Gradient, Shadow};
 use fusuma_render::{
     Capabilities, Color, Error, Image, PathCmd, Point, Probe, Rect, Renderer, Size, TextStyle,
-    left_edge,
+    left_edge, source_of,
 };
 
 /// Coordinates farther than this from the origin (after the translation) are not drawn, except
@@ -325,9 +325,15 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
                 colors[i] = rgb565(c).into_storage();
                 opacity[i] = c.a;
             }
+            // Columns that hide what is under them are copied where the edge is straight: nothing to mix.
+            let solid = opacity[..n].iter().all(|a| *a == 255);
             for y in y0..y1 {
                 match shape.row(y) {
                     cover::Row::Empty => continue,
+                    cover::Row::Span(a, b) if solid && a <= x && b >= x + n as i64 => {
+                        self.target.put_colors(x as i32, y as i32, &colors[..n]);
+                        continue;
+                    }
                     cover::Row::Curved(..) => {
                         for i in 0..n {
                             let cov = u32::from(shape.coverage(x + i as i64, y));
@@ -876,6 +882,24 @@ where
 
     fn draw_image(&mut self, image: &Image<'_>, at: Point) -> Result<(), Self::Error> {
         let origin = self.shift(at);
+        self.image_rows(image, origin, (image.width(), image.height()))
+    }
+
+    fn draw_image_in(&mut self, image: &Image<'_>, rect: Rect) -> Result<(), Self::Error> {
+        let origin = self.shift(Point::new(rect.x, rect.y));
+        self.image_rows(image, origin, (rect.w, rect.h))
+    }
+}
+
+impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
+    /// Draws `image` from `origin` (device pixels) over `shown` pixels, row by row inside the clip: each pixel shows the
+    /// one of the image under its middle.
+    fn image_rows(
+        &mut self,
+        image: &Image<'_>,
+        origin: EgPoint,
+        shown: (u32, u32),
+    ) -> Result<(), Error<T::Error>> {
         if !Self::point_ok(origin) || self.state.clip.is_empty() {
             return Ok(());
         }
@@ -884,7 +908,13 @@ where
         let (cx1, cy1) = (cx0 + i64::from(clip.w), cy0 + i64::from(clip.h));
         let (ox, oy) = (i64::from(origin.x), i64::from(origin.y));
         let (w, h) = (i64::from(image.width()), i64::from(image.height()));
-        let (x0, x1) = (ox.max(cx0), (ox + w).min(cx1));
+        let (dw, dh) = (i64::from(shown.0), i64::from(shown.1));
+        // At its own size a pixel is itself: no sum for each.
+        let same = (dw, dh) == (w, h);
+        let (x0, x1) = (ox.max(cx0), (ox + dw).min(cx1));
+        if w == 0 || h == 0 {
+            return Ok(());
+        }
         if x0 >= x1 {
             return Ok(());
         }
@@ -892,14 +922,24 @@ where
         let rgba = image.rgba();
         let mut alpha = [0u8; 64];
         let mut colors = [0u16; 64];
-        for y in oy.max(cy0)..(oy + h).min(cy1) {
-            let row = ((y - oy) * w) as usize * 4;
+        for y in oy.max(cy0)..(oy + dh).min(cy1) {
+            let sy = if same {
+                y - oy
+            } else {
+                i64::from(source_of((y - oy) as u32, image.height(), shown.1))
+            };
+            let row = (sy * w) as usize * 4;
             let mut x = x0;
             while x < x1 {
                 let n = (x1 - x).min(64) as usize;
-                let first = row + (x - ox) as usize * 4;
                 for i in 0..n {
-                    let px = &rgba[first + i * 4..first + i * 4 + 4];
+                    let at = (x - ox) as usize + i;
+                    let sx = if same {
+                        at
+                    } else {
+                        source_of(at as u32, image.width(), shown.0) as usize
+                    };
+                    let px = &rgba[row + sx * 4..row + sx * 4 + 4];
                     alpha[i] = px[3];
                     colors[i] = embedded_graphics::pixelcolor::IntoStorage::into_storage(rgb565(
                         Color::rgb(px[0], px[1], px[2]),

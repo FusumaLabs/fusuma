@@ -37,6 +37,20 @@ pub trait Blend {
         false
     }
 
+    /// Puts `colors` (RGB565 values) on row `y` from column `x` as they are: [`blend_colors`](Self::blend_colors) with every
+    /// alpha at 255, which is what the default does. A target overrides it to copy the row.
+    fn put_colors(&mut self, x: i32, y: i32, colors: &[u16]) -> bool {
+        let full = [255u8; 64];
+        let mut at = x;
+        for part in colors.chunks(64) {
+            if !self.blend_colors(at, y, &full[..part.len()], part) {
+                return false;
+            }
+            at = at.saturating_add(part.len() as i32);
+        }
+        true
+    }
+
     /// Mixes `color` at one `alpha` into `len` pixels of row `y` from column `x`: what the inside of a translucent shape is.
     /// The default goes through [`blend_row`](Self::blend_row); a target overrides it to skip the row of alphas.
     fn blend_span(&mut self, x: i32, y: i32, len: u32, alpha: u8, color: Rgb565) -> bool {
@@ -160,6 +174,16 @@ impl<S: AsRef<[u16]> + AsMut<[u16]>> Blend for Frame<S> {
         {
             *p = mix565(*p, c, a);
         }
+        true
+    }
+
+    fn put_colors(&mut self, x: i32, y: i32, colors: &[u16]) -> bool {
+        let w = usize::from(self.width);
+        let (Some(row), Some((skip, cols))) = (self.row_mut(y), visible(x, colors.len(), w)) else {
+            return true;
+        };
+        let n = cols.len();
+        row[cols].copy_from_slice(&colors[skip..skip + n]);
         true
     }
 
@@ -290,6 +314,46 @@ mod tests {
     use super::*;
     use std::vec;
     use std::vec::Vec;
+
+    /// A target that mixes and has no copy of its own: the trait's `put_colors`.
+    struct Mixing(Frame<Vec<u16>>);
+
+    impl Blend for Mixing {
+        fn blend_colors(&mut self, x: i32, y: i32, alpha: &[u8], colors: &[u16]) -> bool {
+            self.0.blend_colors(x, y, alpha, colors)
+        }
+    }
+
+    #[test]
+    fn colours_put_as_they_are_equal_colours_mixed_in_at_full_strength() {
+        let colors: Vec<u16> = (0..150u16).map(|i| i.wrapping_mul(977) ^ 0x5a5a).collect();
+        // Inside, over each edge, past each edge, on no row, and longer than the row and than one chunk of the default.
+        for (x, y, n) in [
+            (2, 1, 5),
+            (-3, 0, 7),
+            (6, 2, 9),
+            (-200, 1, 150),
+            (9, 1, 4),
+            (0, 7, 3),
+            (0, -1, 3),
+            (-70, 2, 150),
+            (0, 0, 0),
+        ] {
+            let mut copied = Frame::new(9, 3, vec![0x1234u16; 27]).unwrap();
+            let mut mixed = Mixing(Frame::new(9, 3, vec![0x1234u16; 27]).unwrap());
+            assert!(copied.put_colors(x, y, &colors[..n]));
+            assert!(mixed.put_colors(x, y, &colors[..n]));
+            assert_eq!(copied.pixels(), mixed.0.pixels(), "at ({x}, {y}), {n} long");
+        }
+        let mut f = Frame::new(9, 3, vec![0u16; 27]).unwrap();
+        f.put_colors(-70, 2, &colors);
+        assert_eq!(
+            f.pixels()[18..],
+            colors[70..79],
+            "each column gets its own colour"
+        );
+        assert!(f.pixels()[..18].iter().all(|p| *p == 0));
+    }
 
     #[test]
     fn size_must_match_and_pixels_read_back() {

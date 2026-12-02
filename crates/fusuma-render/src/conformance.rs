@@ -77,6 +77,7 @@ pub fn run_all<R: Renderer + Probe>(make: impl Fn() -> R) {
     text_alignment(&make);
     empty_text_and_clipped_text(&make);
     images(&make);
+    scaled_images(&make);
     optional_alpha(&make);
     optional_antialiasing(&make);
     gradients(&make);
@@ -457,6 +458,89 @@ fn images<R: Renderer + Probe>(make: &impl Fn() -> R) {
         .expect("fully off the surface is fine");
     is(&r, 0, 0, GREEN, "the visible part of a partly hidden image");
     is(&r, 0, 1, BLACK, "its transparent pixel");
+}
+
+fn scaled_images<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    #[rustfmt::skip]
+    let data = [
+        255, 0, 0, 255,   0, 255, 0, 255,
+        0, 0, 255, 255,   255, 255, 255, 0,
+    ];
+    let img = Image::new(2, 2, &data).expect("image");
+    // Three times as big: each pixel is a square of nine, and the transparent one leaves what is there.
+    let mut r = fresh(make);
+    r.draw_image_in(&img, Rect::new(10, 20, 6, 6))
+        .expect("draw_image_in");
+    for (x, y, want, what) in [
+        (10, 20, RED, "the first pixel begins at the corner"),
+        (12, 22, RED, "and is three across and down"),
+        (13, 20, GREEN, "then the next"),
+        (15, 22, GREEN, "to the edge"),
+        (10, 23, BLUE, "the row under it"),
+        (12, 25, BLUE, "to the corner"),
+        (14, 24, BLACK, "a transparent pixel leaves the target alone"),
+        (16, 21, BLACK, "outside, right"),
+        (9, 21, BLACK, "outside, left"),
+        (11, 19, BLACK, "outside, above"),
+        (11, 26, BLACK, "outside, under"),
+    ] {
+        is(&r, x, y, want, what);
+    }
+    // Not the same on both sides: wide, and one row high, which shows the row under its middle (the second).
+    let mut r = fresh(make);
+    r.draw_image_in(&img, Rect::new(4, 4, 8, 1)).expect("wide");
+    is(&r, 4, 4, BLUE, "the left half");
+    is(&r, 7, 4, BLUE, "the left half");
+    is(&r, 8, 4, BLACK, "the right half is the transparent pixel");
+    is(&r, 6, 5, BLACK, "one row only");
+    is(&r, 6, 3, BLACK, "one row only");
+    // And tall: two columns, each pixel four rows.
+    let mut r = fresh(make);
+    r.draw_image_in(&img, Rect::new(4, 4, 2, 8)).expect("tall");
+    is(&r, 4, 7, RED, "the top half");
+    is(&r, 5, 4, GREEN, "the top half");
+    is(&r, 4, 8, BLUE, "the bottom half");
+    is(&r, 4, 11, BLUE, "the bottom half");
+    is(&r, 6, 6, BLACK, "two columns only");
+    // Smaller: a picture of one colour is that colour, whichever pixels are shown.
+    let blue: [u8; 64] = core::array::from_fn(|i| [0, 0, 255, 255][i % 4]);
+    let four = Image::new(4, 4, &blue).expect("image");
+    let mut r = fresh(make);
+    r.save().expect("save");
+    r.translate(20, 0).expect("translate");
+    r.clip(Rect::new(0, 0, 2, 9)).expect("clip");
+    r.draw_image_in(&four, Rect::new(1, 1, 2, 2))
+        .expect("small");
+    r.restore().expect("restore");
+    is(&r, 21, 1, BLUE, "made smaller, moved");
+    is(&r, 21, 2, BLUE, "made smaller, moved");
+    is(&r, 22, 1, BLACK, "and cut by the clip");
+    is(&r, 21, 3, BLACK, "two rows only");
+    // At its own size it is `draw_image`; with nothing to fill, or nothing to show, nothing is drawn.
+    let mut r = fresh(make);
+    r.draw_image_in(&img, Rect::new(10, 10, 2, 2)).expect("own");
+    is(&r, 10, 10, RED, "its own size");
+    is(&r, 11, 10, GREEN, "its own size");
+    is(&r, 12, 10, BLACK, "its own size");
+    r.draw_image_in(&img, Rect::new(30, 30, 0, 5))
+        .expect("empty");
+    r.draw_image_in(&img, Rect::new(30, 30, 5, 0))
+        .expect("empty");
+    let empty = Image::new(0, 0, &[]).expect("empty image");
+    r.draw_image_in(&empty, Rect::new(30, 30, 5, 5))
+        .expect("no image");
+    r.draw_image_in(&img, Rect::new(-3, 14, 6, 6))
+        .expect("partly off the surface, left");
+    r.draw_image_in(&img, Rect::new(14, -3, 6, 6))
+        .expect("partly off the surface, above");
+    r.draw_image_in(&img, Rect::new(5000, 5000, 6, 6))
+        .expect("off the surface");
+    is(&r, 31, 31, BLACK, "nothing drawn");
+    is(&r, 2, 16, GREEN, "the part that is on the surface");
+    is(&r, 2, 17, BLACK, "the part that is on the surface");
+    is(&r, 3, 15, BLACK, "the part that is on the surface");
+    is(&r, 16, 2, BLUE, "the part that is on the surface");
+    is(&r, 17, 2, BLACK, "the part that is on the surface");
 }
 
 fn optional_alpha<R: Renderer + Probe>(make: &impl Fn() -> R) {

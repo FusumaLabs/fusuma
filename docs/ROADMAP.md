@@ -259,9 +259,19 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
   out is the first to use it: box, border, text and shadow fade as one picture, where each colour was faded and the shadow
   showed through the box (a test holds every pixel of the box to the page and the whole toast mixed by the one alpha).
 - [ ] **Known gaps in the layer:** no blur of what is under a box and no shaders (see *Effects and shaders*); nothing but a toast fades a group yet (a dialog slides, and its
-  scrim is one box); the phone hosts cannot pick the integer renderer (the desktop window can, with its `integer` feature: `just showcase-integer`); a gradient across (left to right) costs 100 us for 400 x 400, three times
-  one going down; the integer
-  renderer has no dashes, no image scaling and no clip other than a rectangle; the GPU backend is not fuzzed (no GPU in CI)
+  scrim is one box); the phone hosts cannot pick the integer renderer (the desktop window can, with its `integer` feature: `just showcase-integer`); the integer
+  renderer has no dashes and no clip other than a rectangle; the GPU backend is not fuzzed (no GPU in CI)
+- [x] **An image at any size** (`Renderer::draw_image_in(image, rect)`): each pixel of the rectangle shows the pixel of the image under
+  its middle (`fusuma_render::source_of`, and `shown_at` the other way round; nearest neighbour, nothing smoothed), so every backend
+  shows the same picture. The trait draws a rectangle for each pixel of the image, which any backend can do and costs what the
+  image has, not what the rectangle has; the integer renderer goes row by row inside the clip with no sum at an image's own size,
+  and Vello stretches the paint. In the shared suite (three times as big, wide, tall, smaller, clipped and moved, off the surface)
+  on the three backends, and a test holds the trait's rectangles to the renderer's own picture pixel for pixel. The `draw` fuzzer
+  scales to any rectangle. A custom widget has it (`Canvas::draw_image_in`); the `image` widget still shows its picture at its own
+  size (a fit mode is next).
+- [x] **A gradient across is copied where nothing is mixed.** 76 us for 400 x 400 was 2.5 times one going down, because every
+  pixel went through the mix. Columns that hide what is under them, on rows with a straight edge, are copied (`Blend::put_colors`;
+  a target without it mixes at full strength, which is the same pixels): 46 us, the same checksum.
 - [ ] Vello multithreading on the desktop (`vello_cpu`'s `multithreading` feature; unknown whether the partial
   render path uses the threads)
 - [ ] Benchmarks of a complex scene (many paths, blurs) and of the GPU without read-back

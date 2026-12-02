@@ -465,6 +465,8 @@ pub trait Canvas {
     fn measure_text(&self, text: &str, style: &TextStyle) -> Size;
     /// A picture with its top left at `at`.
     fn draw_image(&mut self, image: &Image<'_>, at: Point);
+    /// A picture made bigger or smaller to fill `rect` (nearest neighbour).
+    fn draw_image_in(&mut self, image: &Image<'_>, rect: Rect);
 }
 
 /// A [`Canvas`] over a renderer: it moves and cuts the renderer to the widget, remembers the first error and ignores the
@@ -527,6 +529,9 @@ impl<R: Renderer> Canvas for Brush<'_, R> {
     }
     fn draw_image(&mut self, image: &Image<'_>, at: Point) {
         self.run(|r| r.draw_image(image, at));
+    }
+    fn draw_image_in(&mut self, image: &Image<'_>, rect: Rect) {
+        self.run(|r| r.draw_image_in(image, rect));
     }
 }
 

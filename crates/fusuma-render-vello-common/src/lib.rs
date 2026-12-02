@@ -835,6 +835,11 @@ impl<S: Scene> Renderer for Backend<S> {
     }
 
     fn draw_image(&mut self, image: &Image<'_>, at: Point) -> Res {
+        self.draw_image_in(image, Rect::new(at.x, at.y, image.width(), image.height()))
+    }
+
+    fn draw_image_in(&mut self, image: &Image<'_>, rect: Rect) -> Res {
+        let at = Point::new(rect.x, rect.y);
         let i = self.inner.get_mut();
         let (w, h) = (image.width(), image.height());
         // `at` on its own must be small too: the rasterizer adds the image size to it.
@@ -842,8 +847,7 @@ impl<S: Scene> Renderer for Backend<S> {
         let (Ok(pw), Ok(ph)) = (u16::try_from(w), u16::try_from(h)) else {
             return Ok(());
         };
-        if i.hidden() || w == 0 || h == 0 || !near || !i.point_ok(i64::from(at.x), i64::from(at.y))
-        {
+        if i.hidden() || w == 0 || h == 0 || rect.is_empty() || !near || !i.rect_ok(rect) {
             return Ok(());
         }
         let pixmap = Pixmap::from_parts(
@@ -865,9 +869,19 @@ impl<S: Scene> Renderer for Backend<S> {
         };
         let (x, y) = (f64::from(at.x), f64::from(at.y));
         i.scene.set_paint(PaintType::Image(paint));
-        i.scene.set_paint_transform(Affine::translate((x, y)));
+        // The picture is stretched over the rectangle; pixel for pixel when that is its own size.
+        let (sx, sy) = (
+            f64::from(rect.w) / f64::from(w),
+            f64::from(rect.h) / f64::from(h),
+        );
         i.scene
-            .fill_rect(&kurbo::Rect::new(x, y, x + f64::from(w), y + f64::from(h)));
+            .set_paint_transform(Affine::translate((x, y)) * Affine::scale_non_uniform(sx, sy));
+        i.scene.fill_rect(&kurbo::Rect::new(
+            x,
+            y,
+            x + f64::from(rect.w),
+            y + f64::from(rect.h),
+        ));
         i.scene.set_paint_transform(Affine::IDENTITY);
         Ok(())
     }
