@@ -42,6 +42,8 @@ pub struct Canvas {
     backend: Backend,
     /// How many screen pixels across one pixel of the app's picture is: 1, but for the integer renderer on a dense screen.
     zoom: u32,
+    /// Whether the picture is shown as a round screen shows it (the integer renderer only).
+    round: bool,
 }
 
 impl Canvas {
@@ -107,7 +109,20 @@ impl Canvas {
             bufs: Bufs::default(),
             backend,
             zoom: shown,
+            round: false,
         })
+    }
+
+    /// Shows the integer renderer's picture as a round screen does: what is outside the circle (an ellipse, when the
+    /// picture is not square) stays black. The app still draws the whole rectangle, as it does on such a chip. Nothing
+    /// changes on Vello.
+    pub const fn set_round(&mut self, round: bool) {
+        self.round = round;
+    }
+
+    /// Whether the picture is shown as on a round screen ([`set_round`](Self::set_round)).
+    pub const fn is_round(&self) -> bool {
+        self.round
     }
 
     /// The backend this canvas draws with.
@@ -192,7 +207,15 @@ impl Canvas {
                 };
                 let target = r.target();
                 let from = (target.pixels(), u32::from(target.width()));
-                Some(magnify(from, region, self.zoom, width, frame))
+                let shown = (
+                    u32::from(target.width()) * self.zoom,
+                    u32::from(target.height()) * self.zoom,
+                );
+                let written = magnify(from, region, self.zoom, width, frame);
+                if self.round {
+                    mask_round(frame, width, shown, written);
+                }
+                Some(written)
             }
             Surface::Cpu(r) => {
                 let r: &mut VelloCpu = r;
@@ -465,6 +488,32 @@ fn compose<A: App, R: fusuma::render::Renderer>(
     total
 }
 
+/// Blackens the pixels of `region` of `dst` (`width` pixels a row) that are outside the ellipse a round screen of `shown`
+/// pixels is: a pixel is inside when its middle is.
+#[cfg(feature = "integer")]
+fn mask_round(dst: &mut [u32], width: u32, shown: (u32, u32), region: Rect) {
+    let (w, h) = (u128::from(shown.0), u128::from(shown.1));
+    let stride = width as usize;
+    if stride == 0 || w == 0 || h == 0 {
+        return;
+    }
+    let x0 = region.x.max(0) as usize;
+    let x1 = (region.right().max(0) as usize).min(stride);
+    let y0 = region.y.max(0) as usize;
+    let y1 = (region.bottom().max(0) as usize).min(dst.len() / stride);
+    for y in y0..y1 {
+        // In half pixels from the middle of the screen: the ellipse is (dx / w)^2 + (dy / h)^2 <= 1.
+        let dy = (2 * y as u128 + 1).abs_diff(h);
+        let row = &mut dst[y * stride..(y + 1) * stride];
+        for (x, p) in row.iter_mut().enumerate().take(x1).skip(x0) {
+            let dx = (2 * x as u128 + 1).abs_diff(w);
+            if dx * dx * h * h + dy * dy * w * w > w * w * h * h {
+                *p = 0;
+            }
+        }
+    }
+}
+
 /// The most window pixels across one pixel of the integer renderer's picture.
 const MAX_ZOOM: u32 = 8;
 
@@ -660,6 +709,52 @@ mod tests {
         assert!(magnify((&src, 0), Rect::new(0, 0, 3, 2), 2, 7, &mut dst).is_empty());
     }
 
+    #[cfg(feature = "integer")]
+    #[test]
+    fn a_round_screen_is_black_outside_its_circle_and_only_in_the_region() {
+        let mut dst = vec![0x00ff_ffff_u32; 12 * 10];
+        // A screen of 10 x 10 in a window 12 wide.
+        mask_round(&mut dst, 12, (10, 10), Rect::new(0, 0, 12, 10));
+        let at = |x: usize, y: usize| dst[y * 12 + x];
+        for (x, y) in [
+            (0, 0),
+            (9, 0),
+            (0, 9),
+            (9, 9),
+            (1, 0),
+            (0, 1),
+            (10, 5),
+            (11, 0),
+        ] {
+            assert_eq!(at(x, y), 0, "({x}, {y}) is outside");
+        }
+        for (x, y) in [(5, 0), (0, 5), (9, 4), (4, 9), (2, 2), (5, 5), (7, 7)] {
+            assert_eq!(at(x, y), 0x00ff_ffff, "({x}, {y}) is inside");
+        }
+        // The same on every side.
+        for y in 0..10 {
+            for x in 0..10 {
+                assert_eq!(at(x, y), at(9 - x, y));
+                assert_eq!(at(x, y), at(y, x));
+            }
+        }
+        // Only the region is touched, and one past the picture or with nothing in it does no harm.
+        let mut dst = vec![0x00ff_ffff_u32; 12 * 10];
+        mask_round(&mut dst, 12, (10, 10), Rect::new(0, 0, 1, 1));
+        assert_eq!(dst.iter().filter(|p| **p == 0).count(), 1);
+        mask_round(&mut dst, 12, (10, 10), Rect::new(-5, -5, 100, 100));
+        mask_round(&mut dst, 12, (0, 0), Rect::new(0, 0, 12, 10));
+        mask_round(&mut dst, 0, (10, 10), Rect::new(0, 0, 12, 10));
+        // Not square: an ellipse that touches the middle of every side.
+        let mut dst = vec![1_u32; 20 * 6];
+        mask_round(&mut dst, 20, (20, 6), Rect::new(0, 0, 20, 6));
+        assert_eq!((dst[0], dst[19], dst[5 * 20]), (0, 0, 0));
+        assert_eq!(
+            (dst[10], dst[3 * 20], dst[3 * 20 + 19], dst[5 * 20 + 10]),
+            (1, 1, 1, 1)
+        );
+    }
+
     /// The window shows what a chip's screen of half its size would: the picture the integer renderer draws alone, every
     /// pixel four times, and a click lands where the eye sees the button.
     #[cfg(feature = "integer")]
@@ -711,6 +806,24 @@ mod tests {
             canvas.to_window(Rect::new(3, -4, 5, 6)),
             Rect::new(6, -8, 10, 12)
         );
+        // A round screen: a new app draws all of it, and the corners are black where the same picture is in the middle.
+        let flat = canvas.pixels().to_vec();
+        assert_ne!(flat[0], 0);
+        canvas.set_round(true);
+        assert!(canvas.is_round());
+        canvas.frame(&mut app(), 0).unwrap();
+        let round = canvas.pixels();
+        assert_eq!(round[0], 0, "the corner of a round screen");
+        assert_eq!(round[599 * 1025 + 1023], 0, "and the one across");
+        for at in [300 * 1025 + 512, 300 * 1025 + 2, 2 * 1025 + 512] {
+            assert_eq!(
+                round[at], flat[at],
+                "inside the circle the picture is the same"
+            );
+        }
+        canvas.set_round(false);
+        canvas.frame(&mut app(), 0).unwrap();
+        assert_eq!(canvas.pixels(), flat);
         // Moving over the page redraws only a part, given in the window's pixels: whole squares.
         shell.input(fusuma::Input::Pointer(Pointer::Move(Point::new(256, 150))));
         shell.input(fusuma::Input::Pointer(Pointer::Down(Point::new(256, 150))));

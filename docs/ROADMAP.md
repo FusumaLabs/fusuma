@@ -667,7 +667,7 @@ the same pixels as the hand-built page, a message log that replays to the same s
   and the input method's place are converted (`Canvas::zoomed`, `to_app`, `to_window`, `magnify`). So the glyph atlases are
   the ones a chip has (15, 20, 24 and 30 for the showcase, 200 KB), whatever the screen, and what is looked at is the chip's
   picture and not a sharper one. Never chosen automatically (a computer has what Vello needs), and not linked without the
-  feature. This is the place to look at a screen before flashing a board (the page's `--integer` build is gone). Not done: a window the size of a given board (`--size 480x480`), a round screen's mask.
+  feature. This is the place to look at a screen before flashing a board (the page's `--integer` build is gone). `just showcase-integer --size 480x480` opens it at the size of a board (one pixel of the chip to a point of the screen), and `--round` shows it as a round panel does: black outside the circle (`Options::round`, `Canvas::set_round`).
 - [ ] An `HtmlView` widget, optional and `std` only (desktop, phone, web): HTML or markdown content (help pages,
   documents, rich text) rendered by Blitz into a texture that Fusuma draws. Not the way to build Fusuma's own UI, and
   never on a chip (Stylo is large)
@@ -997,6 +997,11 @@ make the box as big as what is around its content. `measure` and the bounds a ch
 0 of 600 000 cases differ on three seeds; a unit test for both directions; and the `ui` fuzzer has an op (`padded`) that puts four
 padded boxes with any length, most and shrink in a row or column of any room and requires each to be no smaller than its padding
 and to begin after the one before (without the fix it fails in seconds).
+
+**A group that is open when the GPU picture is read** (`fusuma-render-vello`). Only that backend keeps a scene between reads: it
+ends open groups and clips for the render and begins them again, each under the transform it had. The shared suite never reads
+inside a group, so nothing checked it. A test does now (a clip and a half-strength group, moved on since, a read in the middle);
+giving the group back at full strength, or under the transform of the moment, fails it.
 
 **`tsubo` can be published on its own.** It stays in this repository (one place for the oracles and fuzzers that check it against
 `fusuma-ui`) and takes the workspace version, but has its own description, keywords, categories, readme and licence file, and

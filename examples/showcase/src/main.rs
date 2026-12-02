@@ -12,6 +12,7 @@ fn main() -> anyhow::Result<()> {
             size: (900, 700),
             settings: None,
             build: RenderLayer::EMPTY,
+            ..Options::default()
         },
     )
 }

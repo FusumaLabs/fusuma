@@ -5,46 +5,83 @@
 //! `-- --renderer vello-cpu` (or `vello-gpu`, or `auto`) overrides it. `RUST_LOG=info` shows the choice.
 //!
 //! `just showcase-integer` (the `integer` feature and `-- --renderer integer`) shows the picture the microcontrollers'
-//! renderer draws: a chip's screen in a window, each of its pixels a square of whole screen pixels.
+//! renderer draws: a chip's screen in a window, each of its pixels a square of whole screen pixels. `--size 480x480`
+//! makes it the screen of a board, and `--round` a round one: `just showcase-integer --size 466x466 --round`.
 
 use fusuma_platform_desktop::{Backend, BackendSetting, Options, RenderLayer, run};
 use fusuma_showcase_manual::Showcase;
 
-/// The `--renderer` flag as the build's layer of the choice.
-fn layer(args: impl IntoIterator<Item = String>) -> anyhow::Result<RenderLayer> {
+/// The size of the window with no `--size`.
+const SIZE: (u32, u32) = (1180, 760);
+
+/// What the command line asks for.
+#[derive(Debug, PartialEq)]
+struct Flags {
+    /// The `--renderer` flag as the build's layer of the choice.
+    build: RenderLayer,
+    /// `--size 480x480`: the drawing area, which with the integer renderer is the screen of a board.
+    size: (u32, u32),
+    /// `--round`: a round screen.
+    round: bool,
+}
+
+/// `480x320` as a width and a height, each from 1 to 8192.
+fn size(text: &str) -> Option<(u32, u32)> {
+    let (w, h) = text.split_once(['x', 'X'])?;
+    let side = |s: &str| s.parse::<u32>().ok().filter(|n| (1..=8192).contains(n));
+    Some((side(w)?, side(h)?))
+}
+
+fn flags(args: impl IntoIterator<Item = String>) -> anyhow::Result<Flags> {
     let mut args = args.into_iter();
-    let mut backend = None;
+    let mut flags = Flags {
+        build: RenderLayer::EMPTY,
+        size: SIZE,
+        round: false,
+    };
     while let Some(a) = args.next() {
         match a.as_str() {
             "--renderer" => {
                 let name = args.next().ok_or_else(|| {
-                    anyhow::anyhow!("--renderer needs auto, vello-cpu or vello-gpu")
+                    anyhow::anyhow!("--renderer needs auto, integer, vello-cpu or vello-gpu")
                 })?;
-                backend = Some(match name.as_str() {
+                flags.build.backend = Some(match name.as_str() {
                     "auto" => BackendSetting::Auto,
                     other => BackendSetting::Fixed(Backend::from_name(other).ok_or_else(|| {
-                        anyhow::anyhow!("unknown renderer '{other}'; auto, vello-cpu or vello-gpu")
+                        anyhow::anyhow!(
+                            "unknown renderer '{other}'; auto, integer, vello-cpu or vello-gpu"
+                        )
                     })?),
                 });
             }
-            other => anyhow::bail!("unknown argument '{other}'; only --renderer is known"),
+            "--size" => {
+                let text = args.next().ok_or_else(|| {
+                    anyhow::anyhow!("--size needs a width and a height, as 480x480")
+                })?;
+                flags.size = size(&text).ok_or_else(|| {
+                    anyhow::anyhow!("--size '{text}' is not a width and a height, as 480x480")
+                })?;
+            }
+            "--round" => flags.round = true,
+            other => anyhow::bail!(
+                "unknown argument '{other}'; --renderer, --size and --round are known"
+            ),
         }
     }
-    Ok(RenderLayer {
-        backend,
-        ..RenderLayer::EMPTY
-    })
+    Ok(flags)
 }
 
 fn main() -> anyhow::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    let flags = flags(std::env::args().skip(1))?;
     run(
         Showcase::new,
         Options {
             title: "Fusuma components",
-            size: (1180, 760),
+            size: flags.size,
             settings: Some(include_str!("../fusuma.toml")),
-            build: layer(std::env::args().skip(1))?,
+            build: flags.build,
+            round: flags.round,
         },
     )
 }
@@ -59,22 +96,42 @@ mod tests {
 
     #[test]
     fn no_flag_says_nothing_and_a_flag_is_the_builds_layer() {
-        assert_eq!(layer(args("")).unwrap(), RenderLayer::EMPTY);
+        let none = flags(args("")).unwrap();
         assert_eq!(
-            layer(args("--renderer vello-cpu")).unwrap().backend,
+            (none.build, none.size, none.round),
+            (RenderLayer::EMPTY, SIZE, false)
+        );
+        assert_eq!(
+            flags(args("--renderer vello-cpu")).unwrap().build.backend,
             Some(BackendSetting::Fixed(Backend::VelloCpu))
         );
         assert_eq!(
-            layer(args("--renderer auto")).unwrap().backend,
+            flags(args("--renderer auto")).unwrap().build.backend,
             Some(BackendSetting::Auto)
         );
     }
 
     #[test]
+    fn a_board_is_a_size_and_may_be_round() {
+        let f = flags(args("--renderer integer --size 480x480 --round")).unwrap();
+        assert_eq!((f.size, f.round), ((480, 480), true));
+        assert_eq!(
+            f.build.backend,
+            Some(BackendSetting::Fixed(Backend::Integer))
+        );
+        assert_eq!(flags(args("--size 240X135")).unwrap().size, (240, 135));
+        assert!(!flags(args("--size 240x135")).unwrap().round);
+    }
+
+    #[test]
     fn mistakes_are_errors_that_name_the_problem() {
-        let err = |s: &str| layer(args(s)).unwrap_err().to_string();
+        let err = |s: &str| flags(args(s)).unwrap_err().to_string();
         assert!(err("--renderer vello").contains("unknown renderer 'vello'"));
         assert!(err("--renderer").contains("needs"));
         assert!(err("--bogus").contains("--bogus"));
+        assert!(err("--size").contains("needs"));
+        for bad in ["480", "0x10", "10x0", "axb", "9000x10", "10x10x10", "-4x4"] {
+            assert!(err(&format!("--size {bad}")).contains(bad), "{bad}");
+        }
     }
 }

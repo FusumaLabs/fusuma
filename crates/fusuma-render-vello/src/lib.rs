@@ -1000,6 +1000,43 @@ mod tests {
         same(&mut inc, &mut whole, 64, 64);
     }
 
+    /// Only this backend keeps a scene between reads: a group that is open when the picture is read is ended for the render
+    /// and begun again, so what is drawn in it after the read is faded like what was drawn before.
+    #[test]
+    fn a_group_that_is_open_when_the_picture_is_read_goes_on_fading() {
+        let Some(mut r) = gpu(64, 64) else { return };
+        let red = Color::rgb(255, 0, 0);
+        let half = |c: Color| c.r > 240 && (110..146).contains(&c.g) && (110..146).contains(&c.b);
+        r.clear(Color::WHITE).unwrap();
+        r.save().unwrap();
+        r.translate(4, 4).unwrap();
+        r.clip(Rect::new(0, 0, 50, 50)).unwrap();
+        assert!(r.push_layer(Rect::new(0, 0, 60, 60), 128).unwrap());
+        // Moved on since the clip and the group began: they come back where they were, not where drawing is now.
+        r.translate(8, 0).unwrap();
+        r.fill_rect(Rect::new(2, 2, 10, 10), 0, red).unwrap();
+        // The read renders with the group and the clip open.
+        let before = r.pixel(16, 10).unwrap();
+        assert!(half(before), "faded before the read: {before:?}");
+        r.fill_rect(Rect::new(20, 20, 10, 10), 0, red).unwrap();
+        // Past the clip, which is still there after the read.
+        r.fill_rect(Rect::new(44, 20, 6, 6), 0, red).unwrap();
+        // And one across its edge, at 54.
+        r.fill_rect(Rect::new(36, 2, 8, 8), 0, red).unwrap();
+        r.pop_layer().unwrap();
+        r.restore().unwrap();
+        // After the group nothing fades.
+        r.fill_rect(Rect::new(44, 6, 6, 6), 0, red).unwrap();
+        let after = r.pixel(36, 32).unwrap();
+        assert!(half(after), "faded after the read too: {after:?}");
+        assert!(half(r.pixel(16, 10).unwrap()), "what was read is as it was");
+        assert_eq!(r.pixel(58, 26).unwrap(), Color::WHITE, "the clip holds");
+        assert!(half(r.pixel(52, 10).unwrap()), "up to its edge");
+        assert_eq!(r.pixel(55, 10).unwrap(), Color::WHITE, "and not past it");
+        assert_eq!(r.pixel(46, 8).unwrap(), red, "the group is over");
+        assert_eq!(r.pixel(1, 1).unwrap(), Color::WHITE);
+    }
+
     #[test]
     fn a_device_that_keeps_failing_is_given_up_on_and_the_host_told() {
         let Some(mut r) = gpu(32, 32) else { return };

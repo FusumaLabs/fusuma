@@ -81,6 +81,9 @@ pub struct Options {
     pub settings: Option<&'static str>,
     /// The build's layer, the strongest: a command-line flag or what the program insists on.
     pub build: RenderLayer,
+    /// Show the picture as a round screen does, black outside its circle. Only with the integer renderer, to look at what
+    /// a round panel of [`size`](Self::size) shows.
+    pub round: bool,
 }
 
 impl Default for Options {
@@ -90,6 +93,7 @@ impl Default for Options {
             size: (1024, 640),
             settings: None,
             build: RenderLayer::EMPTY,
+            round: false,
         }
     }
 }
@@ -227,13 +231,22 @@ struct Handler<A> {
 
 /// A canvas for `plan` drawing with `fonts` on a screen of scale `factor`, stepping down to the CPU when the surface
 /// cannot be made.
-fn canvas_for(plan: &Plan, w: u32, h: u32, factor: f64, fonts: FontSet) -> Option<Canvas> {
-    Canvas::zoomed(plan.uses, w, h, input::zoom(factor), fonts).or_else(|| {
+fn canvas_for(
+    plan: &Plan,
+    w: u32,
+    h: u32,
+    factor: f64,
+    fonts: FontSet,
+    round: bool,
+) -> Option<Canvas> {
+    let mut canvas = Canvas::zoomed(plan.uses, w, h, input::zoom(factor), fonts).or_else(|| {
         (plan.uses != Backend::VelloCpu).then(|| {
             log::warn!("{} failed, using vello-cpu", plan.uses.name());
             Canvas::new(Backend::VelloCpu, w, h, fonts)
         })?
-    })
+    })?;
+    canvas.set_round(round);
+    Some(canvas)
 }
 
 /// What the app is told of its picture: its size, and how many pixels a point is. The integer renderer's picture is a
@@ -323,8 +336,15 @@ impl<A: App> Handler<A> {
             render.min_free_kb
         );
         log::info!("renderer: {plan}");
-        let canvas = canvas_for(&plan, w, h, window.scale_factor(), self.fonts)
-            .ok_or_else(|| anyhow::anyhow!("cannot make a {w}x{h} surface"))?;
+        let canvas = canvas_for(
+            &plan,
+            w,
+            h,
+            window.scale_factor(),
+            self.fonts,
+            self.options.round,
+        )
+        .ok_or_else(|| anyhow::anyhow!("cannot make a {w}x{h} surface"))?;
         log::info!("drawing with {}", canvas.backend().name());
         let context = softbuffer::Context::new(window.clone())
             .map_err(|e| anyhow::anyhow!("no display context: {e}"))?;
@@ -460,7 +480,8 @@ impl<A: App> State<A> {
         let Some(plan) = plan::plan_for(w, h, gpu, layers) else {
             return;
         };
-        match canvas_for(&plan, w, h, factor, self.fonts) {
+        let round = self.canvas.is_round();
+        match canvas_for(&plan, w, h, factor, self.fonts, round) {
             Some(canvas) => self.canvas = canvas,
             None => {
                 log::warn!("cannot make a {w}x{h} surface, keeping the old one");
