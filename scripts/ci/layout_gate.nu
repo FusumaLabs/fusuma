@@ -22,6 +22,7 @@ export def steps [] {
         { name: "build web", args: [check -p fusuma-showcase-web --target wasm32-unknown-unknown] }
         { name: "test release workspace", args: [test --release --workspace --no-fail-fast] }
         { name: "test release ui-data", args: [test --release -p fusuma --features ui-data --no-fail-fast] }
+        { name: "test release ui for a chip", args: [test --release -p fusuma-ui --no-default-features --no-fail-fast] }
         { name: "test release ui box-model", args: [test --release -p fusuma-ui --features box-model --no-fail-fast] }
         { name: "test release ui box-model,alloc", args: [test --release -p fusuma-ui --features "box-model,alloc" --no-fail-fast] }
         { name: "test debug ui box-model", args: [test -p fusuma-ui --features box-model --no-fail-fast] }

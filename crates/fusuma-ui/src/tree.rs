@@ -1460,7 +1460,7 @@ impl Flags {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Node {
-    /// Alive, hidden and disabled by itself, one bit each in the low nibble (see `Node::alive`), and in the high nibble which kind of a run-time screen the node was made from (`Tree::set_shape`): a byte, so the node keeps its size.
+    /// Alive, hidden, disabled by itself and under the pointer, one bit each in the low nibble (see `Node::alive`), and in the high nibble which kind of a run-time screen the node was made from (`Tree::set_shape`): a byte, so the node keeps its size.
     pub(crate) bits: u8,
     pub(crate) generation: u16,
     pub(crate) kind: Kind,
@@ -1478,7 +1478,6 @@ pub(crate) struct Node {
     pub(crate) own: Flags,
     /// Passes this node or one of its descendants asked for.
     pub(crate) sub: Flags,
-    pub(crate) hovered: bool,
     pub(crate) active: bool,
     /// Disabled itself or through an ancestor.
     pub(crate) disabled_eff: bool,
@@ -1493,6 +1492,8 @@ pub(crate) struct Node {
     pub(crate) memo: u32,
     /// Which branch of a view with variants this node was built from (see `Tree::set_branch`); 0 for none.
     pub(crate) branch: u16,
+    /// Which optional part of its parent's children this node is (see `Tree::set_part`); 0 for a part that is always there.
+    pub(crate) part: u8,
     /// The style class a design system's hooks map to a look (see `Theme::button_in`); 0 is the default.
     pub(crate) class: u8,
     /// How far down from the top of the node the first line of text sits, from the measure pass (see `CrossAlign::Baseline`).
@@ -1520,7 +1521,6 @@ impl Node {
         },
         own: Flags(0),
         sub: Flags(0),
-        hovered: false,
         active: false,
         disabled_eff: false,
         gestures: 0,
@@ -1528,6 +1528,7 @@ impl Node {
         key: 0,
         memo: 0,
         branch: 0,
+        part: 0,
         class: 0,
         #[cfg(feature = "box-model")]
         baseline: 0,
@@ -1536,6 +1537,7 @@ impl Node {
     pub(crate) const ALIVE: u8 = 1;
     pub(crate) const HIDDEN: u8 = 2;
     pub(crate) const DISABLED: u8 = 4;
+    pub(crate) const HOVERED: u8 = 8;
 
     /// The node is in use (not a free slot).
     pub(crate) const fn alive(&self) -> bool {
@@ -1545,6 +1547,11 @@ impl Node {
     /// Alive but not on the screen (see `Tree::set_hidden`).
     pub(crate) const fn hidden(&self) -> bool {
         self.bits & Self::HIDDEN != 0
+    }
+
+    /// The pointer is over the node.
+    pub(crate) const fn hovered(&self) -> bool {
+        self.bits & Self::HOVERED != 0
     }
 
     /// Disabled by itself (`disabled_eff` also counts an ancestor).
@@ -2828,7 +2835,7 @@ impl<const N: usize> Tree<N> {
     /// Whether the pointer is over `id`.
     #[must_use]
     pub fn is_hovered(&self, id: NodeId) -> bool {
-        self.slot(id).is_some_and(|i| self.nodes[i].hovered)
+        self.slot(id).is_some_and(|i| self.nodes[i].hovered())
     }
 
     /// Whether `id` is being pressed.

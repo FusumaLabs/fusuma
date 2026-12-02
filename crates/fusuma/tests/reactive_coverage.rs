@@ -150,7 +150,7 @@ fn a_leaf_view_given_the_wrong_kind_of_node_replaces_it_in_place() {
 #[test]
 fn optional_parts_and_locales() {
     use fusuma::Locale;
-    // An `Option` keeps its shape for the life of the host (use `show` to toggle): fixed `Some` and fixed `None`.
+    // A `None` has no node, a `Some` has one (see `reactive_option.rs` for parts that come and go).
     let mut p = Page::new();
     for n in 0..3 {
         p.sync((

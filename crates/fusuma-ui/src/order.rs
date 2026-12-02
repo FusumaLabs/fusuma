@@ -120,6 +120,20 @@ impl<const N: usize> Tree<N> {
         }
     }
 
+    /// Remembers that node `id` is the optional part number `part` of its parent's children (1 for the first), so the next
+    /// pass can tell it from the node of the part that follows when this one is gone. 0 is a part that is always there.
+    pub fn set_part(&mut self, id: NodeId, part: u8) {
+        if let Some(i) = self.slot(id) {
+            self.nodes[i].part = part;
+        }
+    }
+
+    /// Which optional part node `id` is (0 when it is not one).
+    #[must_use]
+    pub fn part_of(&self, id: NodeId) -> u8 {
+        self.slot(id).map_or(0, |i| self.nodes[i].part)
+    }
+
     /// The branch node `id` was built from (0 when it has none).
     #[must_use]
     pub fn branch_of(&self, id: NodeId) -> u16 {

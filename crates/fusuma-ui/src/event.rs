@@ -109,11 +109,11 @@ impl<const N: usize> Tree<N> {
             return;
         }
         if let Some(old) = self.hovered.and_then(|id| self.slot(id)) {
-            self.nodes[old].hovered = false;
+            self.nodes[old].set_bit(crate::tree::Node::HOVERED, false);
             self.request(old, Flags::PAINT | Flags::ANIM);
         }
         if let Some(i) = new {
-            self.nodes[i].hovered = true;
+            self.nodes[i].set_bit(crate::tree::Node::HOVERED, true);
             self.request(i, Flags::PAINT | Flags::ANIM);
         }
         self.hovered = new_id;

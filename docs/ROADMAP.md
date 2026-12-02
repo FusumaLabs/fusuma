@@ -581,6 +581,14 @@ the same pixels as the hand-built page, a message log that replays to the same s
   --example gen -- NAME R G B` prints the Rust of a palette. The shipped palettes are still hand tuned tables
 - [x] **Wake**, **hidden nodes**, **app ids**, **baselines** (0 allocations, node budget): see Decisions and the
   skill's pitfalls
+- [x] **An `Option` among the children may come and go.** It had to stay `Some` or stay `None` for the life of the host, and nothing
+  stopped a flip: the parts after it were then rebuilt against the wrong nodes. Now a part that comes is built in its place and one
+  that goes is removed, and every other part keeps its node, text and focus (Xilem's `Option` does the same with a generation in the
+  view's state; here the tree is the state, so the node carries the number of its optional part: one byte in `Node`, which stays 224
+  and 184 bytes: `hovered` went into the byte of bits to make the room, and the gate now runs the toolkit's tests as a chip builds it,
+  where the 184 is checked). Numbers start again under every container. Past 255 optional parts in one container the last number is shared.
+  `reactive_option.rs`: all 256 changes between 16 shapes of a page with four optional parts, focus and messages let go, a part whose
+  view replaced its node, slices, a part after a keyed list. `show` is still the one that keeps the node and hides it.
 - [ ] The ESP loop still sleeps a fixed 8 ms: touch is polled, so `Wake` saves nothing until the panel's interrupt line
   wakes the loop (the GT911 and FT3168 have one)
 - [ ] The showcase itself is not a `Program` (its header, tiles and dialog are imperative around the page views); a

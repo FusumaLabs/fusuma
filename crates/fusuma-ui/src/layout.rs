@@ -142,7 +142,7 @@ impl<const N: usize> Tree<N> {
                     // A widget that can no longer be used lets go of the pointer.
                     self.cancel_custom_press(i);
                     self.nodes[i].active = false;
-                    self.nodes[i].hovered = false;
+                    self.nodes[i].set_bit(Node::HOVERED, false);
                     let id = self.id_of(i);
                     if self.captured == Some(id) {
                         self.captured = None;
@@ -3025,9 +3025,12 @@ mod tests {
             }
             .unwrap();
             let short = t.spacer(Some(root), fixed(17, 9).padding(11)).unwrap();
-            let capped = t
-                .spacer(Some(root), fixed(60, 60).padding(12).max_size(21, 20))
-                .unwrap();
+            // A most under the padding (the box model has one; without it, a length under the padding again).
+            #[cfg(feature = "box-model")]
+            let capped = fixed(60, 60).padding(12).max_size(21, 20);
+            #[cfg(not(feature = "box-model"))]
+            let capped = fixed(21, 20).padding(12);
+            let capped = t.spacer(Some(root), capped).unwrap();
             let next = t.spacer(Some(root), fixed(5, 5)).unwrap();
             t.update(&screen(), &THEME, Rect::new(0, 0, 200, 200));
             let (a, b, c) = (rect(&t, short), rect(&t, capped), rect(&t, next));

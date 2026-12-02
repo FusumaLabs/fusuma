@@ -784,7 +784,7 @@ impl<const N: usize> Tree<N> {
             (c.border, theme.border_width)
         } else if focused {
             (c.primary, theme.border_width.saturating_mul(2))
-        } else if n.hovered {
+        } else if n.hovered() {
             (c.primary, theme.border_width)
         } else {
             (c.border_strong, theme.border_width)

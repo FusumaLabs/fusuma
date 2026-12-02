@@ -1001,7 +1001,7 @@ impl<const N: usize> Tree<N> {
         Info {
             theme,
             size: Size::new(n.rect.w, n.rect.h),
-            hovered: n.hovered && !n.disabled_eff,
+            hovered: n.hovered() && !n.disabled_eff,
             pressed: n.active,
             focused: self.focus_visible && self.focus == Some(self.id_of(i)),
             disabled: n.disabled_eff,

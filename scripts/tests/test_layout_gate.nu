@@ -25,4 +25,10 @@ def "test layout gate: the debug profile is tested" [] {
     assert (not ($debug.0.args | any { |a| $a == "--release" }))
 }
 
+def "test layout gate: the toolkit is tested as a chip builds it, where a node has its smaller budget" [] {
+    let chip = steps | where { |s| ($s.args | first) == "test" and ($s.args | any { |a| $a == "--no-default-features" }) }
+    assert equal ($chip | length) 1
+    assert ($chip.0.args | any { |a| $a == "fusuma-ui" })
+}
+
 def main [] { run-tests }

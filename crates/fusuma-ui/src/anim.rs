@@ -107,7 +107,7 @@ impl<const N: usize> Tree<N> {
     }
 
     fn step_node(&mut self, i: usize, step: Fx) {
-        let target = if self.nodes[i].disabled_eff || !self.nodes[i].hovered {
+        let target = if self.nodes[i].disabled_eff || !self.nodes[i].hovered() {
             Fx::ZERO
         } else {
             Fx::ONE

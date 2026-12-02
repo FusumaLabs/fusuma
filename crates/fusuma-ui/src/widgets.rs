@@ -608,7 +608,7 @@ impl<const N: usize> Tree<N> {
             ButtonState::Disabled
         } else if n.active {
             ButtonState::Pressed
-        } else if n.hovered {
+        } else if n.hovered() {
             ButtonState::Hovered
         } else {
             ButtonState::Idle
@@ -632,7 +632,7 @@ impl<const N: usize> Tree<N> {
         } else if checked {
             let fill = if n.active {
                 c.primary_active
-            } else if n.hovered {
+            } else if n.hovered() {
                 c.primary_hover
             } else {
                 c.primary
@@ -650,7 +650,7 @@ impl<const N: usize> Tree<N> {
                 } else {
                     c.surface
                 },
-                border: if n.hovered || n.active {
+                border: if n.hovered() || n.active {
                     c.primary
                 } else {
                     c.border_strong
@@ -895,7 +895,7 @@ impl<const N: usize> Tree<N> {
                     c.border
                 } else if n.active {
                     c.primary_active
-                } else if n.hovered {
+                } else if n.hovered() {
                     c.primary_hover
                 } else {
                     c.border_strong
@@ -966,7 +966,7 @@ impl<const N: usize> Tree<N> {
                     c.border
                 } else if n.active {
                     c.primary_active
-                } else if n.hovered {
+                } else if n.hovered() {
                     c.primary_hover
                 } else {
                     c.primary

@@ -91,6 +91,8 @@ pub struct Cx<'a, M, const N: usize, const K: usize> {
     /// Where in a node's branch tag the next [`Either`] writes: 0 for the first, 3 more for each one inside it, so two
     /// of them on one node do not overwrite each other. Back to 0 under a container, whose children are other nodes.
     pub(crate) branch_shift: u8,
+    /// How many optional parts the children being visited have had so far (see [`Cx::next_part`]).
+    pub(crate) parts: u8,
 }
 
 impl<'a, M, const N: usize, const K: usize> Cx<'a, M, N, K> {
@@ -101,7 +103,15 @@ impl<'a, M, const N: usize, const K: usize> Cx<'a, M, N, K> {
             msgs,
             replaced: None,
             branch_shift: 0,
+            parts: 0,
         }
+    }
+
+    /// The number of the next optional part among the children being visited: 1 for the first. Past 255 they share the
+    /// last number, and one of those that comes or goes may cost the ones after it their node.
+    pub(crate) fn next_part(&mut self) -> u8 {
+        self.parts = self.parts.saturating_add(1);
+        self.parts
     }
 
     /// Rebuilds `node` against `view` and returns the node that is there afterwards: `node` itself, or, when the view
@@ -164,9 +174,9 @@ pub trait View<M: Clone>: ViewMarker {
 
 /// A piece of a container's children: a view (one node) or an `Option` of one (a node, or none).
 ///
-/// An `Option` has to stay `Some` or stay `None` for as long as its [`Host`] lives: it chooses the *shape* of the page
-/// (a title on a big screen and none on a watch), not what is on show now. For that, use [`show`], which keeps the node
-/// and hides it.
+/// An `Option` may be `Some` on one pass and `None` on the next: its node, and what is under it, is built when it comes
+/// and removed when it goes, and the parts around it keep their nodes. Use [`show`] instead when the node should stay
+/// (its scroll, its text, its focus) and only be hidden.
 pub trait Part<M: Clone> {
     /// Adds this part's node, if it has one, under `parent`.
     ///
@@ -218,10 +228,12 @@ impl<M: Clone, V: View<M>> Part<M> for Option<V> {
         cx: &mut Cx<'_, M, N, K>,
         parent: NodeId,
     ) -> Result<(), BuildError> {
-        match self {
-            Some(v) => v.build(cx, Some(parent)).map(|_| ()),
-            None => Ok(()),
+        let part = cx.next_part();
+        if let Some(v) = self {
+            let node = v.build(cx, Some(parent))?;
+            cx.tree.set_part(node, part);
         }
+        Ok(())
     }
 
     fn rebuild_part<const N: usize, const K: usize>(
@@ -230,8 +242,33 @@ impl<M: Clone, V: View<M>> Part<M> for Option<V> {
         parent: NodeId,
         cursor: &mut Option<NodeId>,
     ) {
-        if let Some(v) = self {
-            v.rebuild_part(cx, parent, cursor);
+        let part = cx.next_part();
+        // The node at the cursor is this part's when it says so; otherwise this part had none the last time, and the
+        // node belongs to a part after it.
+        let mine = cursor.filter(|n| cx.tree.part_of(*n) == part);
+        match (self, mine) {
+            (Some(v), Some(node)) => {
+                // Read before: a view that replaces its node leaves the next one where it was.
+                let next = cx.tree.next_sibling(node);
+                let now = cx.rebuild(v, node);
+                if now != node {
+                    cx.tree.set_part(now, part);
+                }
+                *cursor = next;
+            }
+            // It came: built in its place, before the node the cursor is at. A full tree leaves the place empty.
+            (Some(v), None) => {
+                if let Ok(new) = v.build(cx, Some(parent)) {
+                    cx.tree.set_part(new, part);
+                    cx.tree.move_before(new, *cursor);
+                }
+            }
+            // It went: the tree lets go of its focus, its hover and its press, as for a branch not chosen any more.
+            (None, Some(node)) => {
+                *cursor = cx.tree.next_sibling(node);
+                cx.tree.remove(node);
+            }
+            (None, None) => {}
         }
     }
 }
@@ -273,10 +310,12 @@ impl<M: Clone, V: Part<M>> Children<M> for &[V] {
         parent: NodeId,
     ) -> Result<(), BuildError> {
         let shift = core::mem::take(&mut cx.branch_shift);
+        let parts = core::mem::take(&mut cx.parts);
         for v in *self {
             v.build_part(cx, parent)?;
         }
         cx.branch_shift = shift;
+        cx.parts = parts;
         Ok(())
     }
 
@@ -286,6 +325,7 @@ impl<M: Clone, V: Part<M>> Children<M> for &[V] {
         parent: NodeId,
     ) {
         let shift = core::mem::take(&mut cx.branch_shift);
+        let parts = core::mem::take(&mut cx.parts);
         let mut at = cx.tree.first_child(parent);
         for v in *self {
             if at.is_some() {
@@ -301,6 +341,7 @@ impl<M: Clone, V: Part<M>> Children<M> for &[V] {
             cx.tree.remove(extra);
         }
         cx.branch_shift = shift;
+        cx.parts = parts;
     }
 }
 
@@ -333,8 +374,10 @@ macro_rules! tuple_children {
             ) -> Result<(), BuildError> {
                 // The children are other nodes than the one the views around this container wrote their tags on.
                 let shift = core::mem::take(&mut cx.branch_shift);
+                let parts = core::mem::take(&mut cx.parts);
                 $( self.$i.build_part(cx, parent)?; )+
                 cx.branch_shift = shift;
+                cx.parts = parts;
                 Ok(())
             }
 
@@ -344,10 +387,12 @@ macro_rules! tuple_children {
                 parent: NodeId,
             ) {
                 let shift = core::mem::take(&mut cx.branch_shift);
+                let parts = core::mem::take(&mut cx.parts);
                 let mut at = cx.tree.first_child(parent);
                 $( self.$i.rebuild_part(cx, parent, &mut at); )+
                 let _ = at;
                 cx.branch_shift = shift;
+                cx.parts = parts;
             }
         }
     )+};

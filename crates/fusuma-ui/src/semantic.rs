@@ -376,7 +376,7 @@ impl<const N: usize> Tree<N> {
             depth,
             disabled: n.disabled_eff,
             focused: self.focus == Some(id),
-            hovered: n.hovered,
+            hovered: n.hovered(),
             pressed: n.active,
             gestures: n.gestures != 0,
         }
