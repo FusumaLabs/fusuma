@@ -132,6 +132,67 @@ fn plain(a: u8, b: u8) -> Style {
         )
 }
 
+/// Boxes with padding in a row or a column of their own, at any room: a box is never smaller than its padding, whatever
+/// length or most it was given, and each begins no sooner than where the one before it ends.
+fn padded(a: u8, b: u8, op: u8) {
+    let mut t = Tree::<8>::new();
+    let row = a % 2 == 0;
+    let (w, h) = (u32::from(a) * 2, u32::from(b) * 2);
+    let size = Style::new()
+        .width(Length::Fixed(w))
+        .height(Length::Fixed(h))
+        .gap(u32::from(op >> 5));
+    let Ok(root) = (if row {
+        t.row(None, size)
+    } else {
+        t.column(None, size)
+    }) else {
+        return;
+    };
+    let mut kids = Vec::new();
+    for k in 0..4u8 {
+        let (x, y) = (
+            a.rotate_left(u32::from(k) * 2),
+            b.rotate_left(u32::from(k) * 2),
+        );
+        let pad = u32::from(x % 14);
+        let main = match y % 4 {
+            0 => Length::Fill(u16::from(y >> 2) % 4),
+            1 => Length::Fixed(u32::from(y >> 2)),
+            2 => Length::Percent(y >> 1),
+            _ => Length::Content,
+        };
+        let cross = match x % 3 {
+            0 => Length::Fill(1),
+            1 => Length::Fixed(u32::from(x >> 3)),
+            _ => Length::Content,
+        };
+        let (width, height) = if row { (main, cross) } else { (cross, main) };
+        let st = Style::new()
+            .width(width)
+            .height(height)
+            .padding(pad)
+            .max_size(u16::from(y % 30), u16::from(x % 30))
+            .shrink(k % 3);
+        if let Ok(id) = t.spacer(Some(root), st) {
+            kids.push((id, pad * 2));
+        }
+    }
+    let screen = screen_renderer();
+    t.update(&screen, &Theme::DARK, Rect::new(0, 0, w, h));
+    let mut end = i64::MIN;
+    for (id, pad) in kids {
+        let r = t.rect(id).unwrap();
+        assert!(r.w >= pad && r.h >= pad, "{r:?} is under its padding {pad}");
+        let at = i64::from(if row { r.x } else { r.y });
+        assert!(
+            at >= end,
+            "a box begins at {at}, before {end} where the last one ends"
+        );
+        end = at + i64::from(if row { r.w } else { r.h });
+    }
+}
+
 fn check<const M: usize>(t: &Tree<M>, ids: &[NodeId]) {
     // The tree grows past its first `M` places when `alloc` is on (the other crates of this package turn it on), up to what an id can hold.
     assert!(t.len() <= M.max(usize::from(u16::MAX)));
@@ -157,7 +218,7 @@ fuzz_target!(|data: &[u8]| {
     while let (Some(op), Some(a), Some(b)) = (it.next(), it.next(), it.next()) {
         let pick = |ids: &[NodeId], k: u8| ids.get(usize::from(k) % ids.len().max(1)).copied();
         let point = Point::new(i32::from(a) * 3 - 30, i32::from(b) * 3 - 30);
-        match op % 22 {
+        match op % 23 {
             0..=4 => {
                 // The parent is sometimes none, sometimes stale, sometimes a leaf.
                 let parent = if a % 5 == 0 { None } else { pick(&ids, a) };
@@ -455,6 +516,7 @@ fuzz_target!(|data: &[u8]| {
                 tree.key([Key::Activate, Key::Up, Key::Down][usize::from(b) % 3]);
                 tree.type_text(["a\nb", "\n\n", "é"][usize::from(a) % 3]);
             }
+            22 => padded(a, b, op),
             _ => {
                 if let Some(id) = pick(&ids, a) {
                     let _ = (

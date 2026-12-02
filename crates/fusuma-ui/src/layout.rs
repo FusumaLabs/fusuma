@@ -36,6 +36,13 @@ fn cross_len(axis: Axis, st: &Style) -> Length {
     }
 }
 
+/// A least and a most that hold a box to no less than its padding: a most under it gives way (CSS: the content box stops at
+/// nothing, so the box is as wide as what is around it).
+#[inline]
+fn over_padding((lo, hi): (u32, u32), pad: u32) -> (u32, u32) {
+    (lo.max(pad), hi.max(pad))
+}
+
 /// The live children of a flow or grid, in the order a walk takes them, for `tsubo` to set out.
 struct Kids<'a, const N: usize> {
     tree: &'a Tree<N>,
@@ -617,7 +624,10 @@ impl<const N: usize> Tree<N> {
             (Length::Content, Length::Fixed(_)) => w = n.style.by_ratio(h, false).unwrap_or(w),
             _ => {}
         }
-        n.style.clamp(Size::new(w, h))
+        // A box is never smaller than its own padding, whatever length or most it was given (CSS: the content box stops at
+        // nothing).
+        let held = n.style.clamp(Size::new(w, h));
+        Size::new(held.w.max(pad_w), held.h.max(pad_h))
     }
 
     /// The next non-skipped child at or after `c`.
@@ -1096,8 +1106,8 @@ impl<const N: usize> Tree<N> {
                 _ => None,
             },
             natural: main_of(axis, size),
-            lo: lo.max(pad.min(hi)),
-            hi,
+            lo: lo.max(pad),
+            hi: hi.max(pad),
             basis: style.basis_of().max(pad),
             shrink: style.shrink_of(),
             rigid: pad,
@@ -1123,6 +1133,10 @@ impl<const N: usize> Tree<N> {
             item.fill = None;
         }
         let (auto_main, auto_cross) = style.autos(row, flip);
+        let (pad_main, pad_cross) = match axis {
+            Axis::Row => (style.pad_w(), style.pad_h()),
+            Axis::Column => (style.pad_h(), style.pad_w()),
+        };
         // A label's text is drawn from its left edge, so stretching it across a column changes nothing that is
         // seen: it keeps its text width, which is also all that needs redrawing when the text changes.
         // (A child that is as wide as its text, by its own say, is not stretched either.)
@@ -1146,11 +1160,14 @@ impl<const N: usize> Tree<N> {
             },
             cross_natural: cross_of(axis, size),
             ratio: style.ratio_of(),
-            main_bounds: style.bounds(axis),
-            cross_bounds: style.bounds(match axis {
-                Axis::Row => Axis::Column,
-                Axis::Column => Axis::Row,
-            }),
+            main_bounds: over_padding(style.bounds(axis), pad_main),
+            cross_bounds: over_padding(
+                style.bounds(match axis {
+                    Axis::Row => Axis::Column,
+                    Axis::Column => Axis::Row,
+                }),
+                pad_cross,
+            ),
             baseline: (child.base() != child.size.h).then(|| child.base()),
             stick: if !style.is_sticky() {
                 Stick::No
@@ -2998,6 +3015,33 @@ mod tests {
     }
 
     #[test]
+    fn a_box_is_never_smaller_than_its_padding_whatever_length_or_most_it_has() {
+        // Found by the flex oracle once children had padding: a fixed length, or a most, under the padding won.
+        for axis in [Axis::Row, Axis::Column] {
+            let mut t = Tree::<8>::new();
+            let root = match axis {
+                Axis::Row => t.row(None, fixed(200, 200)),
+                Axis::Column => t.column(None, fixed(200, 200)),
+            }
+            .unwrap();
+            let short = t.spacer(Some(root), fixed(17, 9).padding(11)).unwrap();
+            let capped = t
+                .spacer(Some(root), fixed(60, 60).padding(12).max_size(21, 20))
+                .unwrap();
+            let next = t.spacer(Some(root), fixed(5, 5)).unwrap();
+            t.update(&screen(), &THEME, Rect::new(0, 0, 200, 200));
+            let (a, b, c) = (rect(&t, short), rect(&t, capped), rect(&t, next));
+            assert_eq!((a.w, a.h), (22, 22), "{axis:?}");
+            assert_eq!((b.w, b.h), (24, 24), "{axis:?}");
+            // And what follows starts after what they really take.
+            match axis {
+                Axis::Row => assert_eq!(c.x, 22 + 24),
+                Axis::Column => assert_eq!(c.y, 22 + 24),
+            }
+        }
+    }
+
+    #[test]
     fn random_trees_share_exactly_the_room_that_is_left_and_follow_each_other() {
         let mut rng = Lcg(7);
         for round in 0..400 {
@@ -3113,8 +3157,14 @@ mod tests {
                         Axis::Row => t.nodes[k].rect.h,
                     };
                     if matches!(cross_len(axis, &t.nodes[k].style), Length::Fill(_)) {
+                        // Never under its own padding, though: with no room across it is as wide as that.
+                        let pad = match axis {
+                            Axis::Column => t.nodes[k].style.pad_w(),
+                            Axis::Row => t.nodes[k].style.pad_h(),
+                        };
                         assert_eq!(
-                            cross, cross_total,
+                            cross,
+                            cross_total.max(pad),
                             "round {round}: a fill child spans the cross axis"
                         );
                     }

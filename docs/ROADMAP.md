@@ -991,6 +991,13 @@ user of `tsubo` asks for it.
 
 Step 1 is done.
 
+**A box is never smaller than its padding** (`fusuma-ui`). The children of the flex oracle had no padding; with it (one in four,
+up to 12 px a side) 2.4 % of the cases differed from Taffy: a fixed length or a most under the padding won, where CSS and Taffy
+make the box as big as what is around its content. `measure` and the bounds a child brings to its line hold it now (`over_padding`).
+0 of 600 000 cases differ on three seeds; a unit test for both directions; and the `ui` fuzzer has an op (`padded`) that puts four
+padded boxes with any length, most and shrink in a row or column of any room and requires each to be no smaller than its padding
+and to begin after the one before (without the fix it fails in seconds).
+
 **`tsubo` can be published on its own.** It stays in this repository (one place for the oracles and fuzzers that check it against
 `fusuma-ui`) and takes the workspace version, but has its own description, keywords, categories, readme and licence file, and
 the name is free on crates.io. `scripts/ci/tsubo_alone.nu`, run by the quality gate on both hosts, packs it as crates.io would get

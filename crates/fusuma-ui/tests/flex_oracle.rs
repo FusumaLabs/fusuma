@@ -53,6 +53,8 @@ struct Child {
     auto: u8,
     /// A least and a most along the flow as a percent of the container's inner room (0: none), on fills with none in pixels.
     pct: (u8, u8),
+    /// Padding on every side (0: none): a box is never smaller than its padding, and a fill shares the room from there.
+    pad: u8,
 }
 
 #[derive(Debug)]
@@ -152,6 +154,11 @@ fn case(r: &mut Rng) -> Case {
             };
             Child {
                 main,
+                pad: if r.next(4) == 0 {
+                    1 + r.next(12) as u8
+                } else {
+                    0
+                },
                 pct,
                 cross,
                 auto,
@@ -241,6 +248,7 @@ fn ours(c: &Case) -> Vec<Rect> {
         .iter()
         .map(|k| {
             let mut s = Style::new()
+                .padding(u32::from(k.pad))
                 .margin(k.margin)
                 .margin_auto(
                     k.auto & 1 != 0,
@@ -343,8 +351,15 @@ fn theirs(c: &Case) -> Vec<Rect> {
                     pct(k.pct.1, k.max.1),
                 )
             };
+            let pad = len(f32::from(k.pad));
             tree.new_leaf(t::Style {
                 size,
+                padding: t::Rect {
+                    left: pad,
+                    right: pad,
+                    top: pad,
+                    bottom: pad,
+                },
                 min_size: t::Size {
                     width: min_w,
                     height: min_h,
