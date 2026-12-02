@@ -1,8 +1,10 @@
 //! A showcase of the Fusuma components: one small app that uses every widget there is.
 //!
-//! It is the same program everywhere. It owns a [`Tree`] and reacts to [`Pointer`] and [`Key`] events and to
-//! the passing of time; a host (a test, a window, a board) feeds those in and calls [`Showcase::frame`] to
-//! have what changed drawn on any [`Renderer`]. `no_std`, no allocator.
+//! It is the same program everywhere, written the Elm way: [`Model`] is everything it knows, [`Msg`] everything that can
+//! happen, [`Model::update`] the one place the state changes, and the screen a function of the state and the display
+//! ([`Demo`]). A [`fusuma::Runner`] owns the tree and does the rest; [`Showcase`] wraps it for a host (a test, a window, a
+//! board), which feeds in [`Pointer`] and [`Key`] events and the passing of time and calls [`Showcase::frame`] to have
+//! what changed drawn on any [`Renderer`]. `no_std`, no allocator.
 #![no_std]
 
 mod pages;
@@ -11,9 +13,11 @@ use core::fmt::{self, Write};
 
 use fusuma::render::{Rect, Renderer};
 use fusuma::{
-    ActionKind, App, ButtonVariant, CrossAlign, Design, Key, Length, NodeId, Palette, Pointer,
-    Round, Style, Surface, TextRole, Theme, Tree,
+    App, Children, CrossAlign, Design, Either, Either3, Env, Id, Key, Length, NodeId, Palette,
+    Pointer, Program, Round, Runner, Style, Sub, Surface, Task, Theme, Tree, View, button, column,
+    dialog, item, lazy, menu, named, row, scroll, show, spacer, styled, text,
 };
+use pages::wid;
 
 /// Nodes the tree can hold; the busiest page uses about 40.
 pub const NODES: usize = 256;
@@ -306,6 +310,7 @@ impl Page {
 }
 
 /// A fixed-size text buffer to format numbers into without an allocator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Buf {
     bytes: [u8; 40],
     len: usize,
@@ -317,6 +322,18 @@ impl Buf {
             bytes: [0; 40],
             len: 0,
         }
+    }
+
+    fn fmt(args: fmt::Arguments<'_>) -> Self {
+        let mut b = Self::new();
+        let _ = b.write_fmt(args);
+        b
+    }
+
+    fn of(text: &str) -> Self {
+        let mut b = Self::new();
+        let _ = b.write_str(text);
+        b
     }
 
     fn text(&self) -> &str {
@@ -336,77 +353,41 @@ impl Write for Buf {
     }
 }
 
-/// The widgets of the page on show that the app talks to.
-#[derive(Clone, Copy, Debug, Default)]
-struct Live {
-    click_me: Option<NodeId>,
-    checks: [Option<NodeId>; 3],
-    radios: [Option<NodeId>; 3],
-    items: [Option<NodeId>; 12],
-    list: Option<NodeId>,
-    bar: Option<NodeId>,
-    start: Option<NodeId>,
-    reset: Option<NodeId>,
-    switch: Option<NodeId>,
-    slider: Option<NodeId>,
-    field: Option<NodeId>,
-    delete: Option<NodeId>,
-    tabs: [Option<NodeId>; 3],
-    menu_button: Option<NodeId>,
-    menu: Option<NodeId>,
-    menu_items: [Option<NodeId>; 3],
-    toast: Option<NodeId>,
-    card: Option<NodeId>,
-    reading: [Option<NodeId>; 2],
-}
+/// How many widgets of the screen can answer at once: the busiest page has about 160, and the sidebar, the theme
+/// dropdown and the dialog about 60 more.
+pub const HANDLERS: usize = 256;
 
-/// The showcase app.
-#[derive(Debug)]
-pub struct Showcase {
-    tree: Tree<NODES>,
-    theme: Theme,
-    dark: bool,
-    /// The colours: the settings' palette at start, then whatever the palette button stepped to.
-    palette: Palette,
-    /// Display scale in percent; the theme and the fixed sizes follow it.
-    scale: u32,
-    bounds: Rect,
-    page: Page,
-    sidebar: [Option<NodeId>; 21],
-    /// Compact layout only: the Previous button, the page name and the Next button.
-    nav: [Option<NodeId>; 3],
-    /// The class of screen the tree was built for.
-    class: Class,
-    /// The confirmation dialog, its Cancel button and its Delete button.
-    dialog: [Option<NodeId>; 3],
-    /// How far each edge of the screen is cut off by its shape (rounded corners), in physical pixels.
-    insets: fusuma::Insets,
-    /// The shape of the screen, as the board said.
-    shape: fusuma::Shape,
-    /// What the device is, as the platform told us (a plain screen until then).
-    device: fusuma::Screen,
+/// What the pages and the screen around them send: the app's one kind of message.
+pub use pages::PageMsg as Msg;
+
+/// Everything the app knows. It changes in one place, [`Model::update`]; the screen is made from it by `screen`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Model {
+    /// The page on show.
+    pub page: Page,
     /// Watch only: a page is open (otherwise the tile grid shows).
-    open: bool,
-    /// Watch only: the tile of each page, and the back button.
-    tiles: [Option<NodeId>; 21],
-    back: Option<NodeId>,
-    body: Option<NodeId>,
-    content: Option<NodeId>,
-    theme_button: Option<NodeId>,
-    palette_button: Option<NodeId>,
-    /// The dropdown under the theme button: Dark and Light, and the palettes (a watch's menu has the modes only; its
-    /// palette tile steps through them).
-    theme_menu: Option<NodeId>,
-    theme_rows: [Option<NodeId>; 2],
-    palette_rows: [Option<NodeId>; 27],
-    /// The dropdown's Fusuma and Cyberdeck rows, and the group of palette rows of each design (only the one of the
-    /// design that is on shows).
-    design_rows: [Option<NodeId>; 2],
-    palette_groups: [Option<NodeId>; 2],
-    status: Option<NodeId>,
-    live: Live,
-    clicks: u32,
-    running: bool,
+    pub open: bool,
+    /// Dark or light.
+    pub dark: bool,
+    /// The colours: the settings' palette at start, then whatever the dropdown or the watch's tile chose.
+    pub palette: Palette,
+    /// A text UI: every length is in character cells (see [`Showcase::new_cells`]).
+    pub cells: bool,
+    /// Whether a page that is chosen slides in (off for a host that takes pictures).
+    pub slide: bool,
+    /// The class of screen the device last said it is, to close a watch's page when it changes.
+    class: Option<Class>,
+    /// What the status line says.
+    status: Buf,
+    /// What the theme dropdown's button says.
+    theme_label: Buf,
+    /// The theme dropdown and the confirmation dialog are open.
+    theme_open: bool,
+    dialog_open: bool,
+    /// How many times the Buttons page's button was clicked.
+    pub clicks: u32,
+    /// The progress bar is running, and how far it is.
+    pub running: bool,
     fill_ms: u32,
     volume: u16,
     /// What the text field holds, kept when the page is left.
@@ -414,7 +395,7 @@ pub struct Showcase {
     /// What the search field of the Icons page holds.
     icon_query: fusuma::InputText,
     /// The tab that is chosen, and how many swipes the card has seen.
-    tab: usize,
+    tab: u8,
     swipes: u32,
     /// The Examples page's stepper value.
     quantity: u32,
@@ -425,12 +406,6 @@ pub struct Showcase {
     chips: [bool; 3],
     /// What the Data and Pickers pages keep.
     x: pages::Extra,
-    /// The person's font size setting in percent, on top of the display's scale.
-    text_scale: u32,
-    /// The Examples page's view, kept in step with its part of the tree.
-    pages: fusuma::Host<pages::PageMsg, 160>,
-    /// The icon characters, looked up once (a lookup by name is not free on a chip).
-    /// The state the pages show, besides the ones above.
     notify: bool,
     location: bool,
     size: u8,
@@ -438,45 +413,27 @@ pub struct Showcase {
     wifi: bool,
     menu_open: bool,
     swiped: Option<fusuma::SwipeDir>,
-    /// Whether a page that is chosen slides in (off in the tests that take pictures).
-    slide: bool,
-    /// A text UI: every length is in character cells (see [`Showcase::new_cells`]).
-    cells: bool,
 }
 
-impl Showcase {
-    /// The app for a screen of `width` x `height` pixels, on the Buttons page, dark.
+/// What the Navigation page's toast says for each row of its menu.
+const CHOSEN: [&str; 3] = ["Share chosen", "Edit chosen", "Delete chosen"];
+
+impl Model {
+    /// The state the app starts in: the first page, dark, in the washi colours.
     #[must_use]
-    pub fn new(width: u32, height: u32) -> Self {
-        let mut s = Self {
-            tree: Tree::new(),
-            theme: theme(true, &Palette::WASHI),
-            scale: 100,
+    pub fn new() -> Self {
+        Self {
+            page: Page::Foundations,
+            open: false,
             dark: true,
             palette: Palette::WASHI,
-            bounds: Rect::new(0, 0, width, height),
-            page: Page::Foundations,
-            sidebar: [None; 21],
-            nav: [None; 3],
-            class: Class::of(width),
-            dialog: [None; 3],
-            insets: fusuma::Insets::all(0),
-            shape: fusuma::Shape::Rect,
-            device: fusuma::Screen::new(0, 0),
-            open: false,
-            tiles: [None; 21],
-            back: None,
-            body: None,
-            content: None,
-            theme_button: None,
-            palette_button: None,
-            theme_menu: None,
-            theme_rows: [None; 2],
-            palette_rows: [None; 27],
-            design_rows: [None; 2],
-            palette_groups: [None; 2],
-            status: None,
-            live: Live::default(),
+            cells: false,
+            slide: true,
+            class: None,
+            status: Buf::of("Tap something"),
+            theme_label: theme_button_text(&Palette::WASHI, true, false),
+            theme_open: false,
+            dialog_open: false,
             clicks: 0,
             running: false,
             fill_ms: 0,
@@ -491,8 +448,6 @@ impl Showcase {
             step: 1,
             chips: [true, false, false],
             x: pages::Extra::START,
-            text_scale: 100,
-            pages: fusuma::Host::new(),
             notify: true,
             location: false,
             size: 1,
@@ -500,916 +455,24 @@ impl Showcase {
             wifi: true,
             menu_open: false,
             swiped: None,
-            slide: true,
-            cells: false,
-        };
-        // The tree has room for all of it; a build failure would leave a smaller screen, not a crash.
-        let _ = s.build();
-        s
-    }
-
-    /// The app for a text UI of `cols` x `rows` character cells: the same widgets and pages, laid out in cells
-    /// (`Theme::CELLS`) and drawn with [`frame_cells`](Self::frame_cells).
-    #[must_use]
-    pub fn new_cells(cols: u32, rows: u32) -> Self {
-        let mut s = Self::new(1, 1);
-        s.cells = true;
-        s.bounds = Rect::new(0, 0, cols, rows);
-        s.class = Class::of(cols.saturating_mul(CELL_PX));
-        s.theme = s.make_theme();
-        s.tree.clear();
-        s.sidebar = [None; 21];
-        s.nav = [None; 3];
-        s.tiles = [None; 21];
-        s.back = None;
-        s.content = None;
-        let _ = s.build();
-        s
-    }
-
-    /// Lays out in cells and draws the page, dialogs and toasts into `sink` (a text UI's frame). Call
-    /// [`App::tick`] first for the time that passed.
-    pub fn frame_cells<S: fusuma::CellSink>(&mut self, sink: &mut S, cells: &fusuma::CellTheme) {
-        self.handle_actions();
-        self.tree
-            .update(&fusuma::CellMeasure, &self.theme, self.bounds);
-        self.tree.paint_cells(sink, &self.theme, cells);
-    }
-
-    /// The page on show.
-    #[must_use]
-    pub const fn page(&self) -> Page {
-        self.page
-    }
-
-    /// Whether the dark theme is on.
-    #[must_use]
-    pub const fn is_dark(&self) -> bool {
-        self.dark
-    }
-
-    /// The theme in use.
-    #[must_use]
-    pub const fn theme(&self) -> &Theme {
-        &self.theme
-    }
-
-    /// The widget tree, for a host that wants to look at it (a test, a debugger).
-    #[must_use]
-    pub const fn tree(&self) -> &Tree<NODES> {
-        &self.tree
-    }
-
-    /// The bounds of a node, for a host that taps by position.
-    #[must_use]
-    pub fn rect_of(&self, id: NodeId) -> Option<Rect> {
-        self.tree.rect(id)
-    }
-
-    /// The sidebar entry of `page`.
-    #[must_use]
-    pub fn sidebar_item(&self, page: Page) -> Option<NodeId> {
-        self.sidebar[Page::ALL.iter().position(|&p| p == page)?]
-    }
-
-    /// Opens the confirmation dialog, as the Delete button does.
-    pub fn ask_delete(&mut self) {
-        if let Some(d) = self.dialog[0] {
-            self.tree.open_dialog(d);
         }
     }
 
-    /// The dialog, its Cancel button and its Delete button.
-    #[must_use]
-    pub const fn dialog_nodes(&self) -> [Option<NodeId>; 3] {
-        self.dialog
-    }
-
-    /// The Previous and Next buttons of the compact layout; `None` in the wide one.
-    #[must_use]
-    pub const fn nav_buttons(&self) -> Option<(NodeId, NodeId)> {
-        match (self.nav[0], self.nav[2]) {
-            (Some(p), Some(n)) => Some((p, n)),
-            _ => None,
-        }
-    }
-
-    /// Whether the compact layout (a watch or a phone) is on.
-    #[must_use]
-    pub const fn is_compact(&self) -> bool {
-        self.class.is_compact()
-    }
-
-    /// The class of screen the layout was built for.
-    #[must_use]
-    pub const fn class(&self) -> Class {
-        self.class
-    }
-
-    /// Watch: the tile that opens `page`; `None` when the grid is not showing.
-    #[must_use]
-    pub fn tile(&self, page: Page) -> Option<NodeId> {
-        self.tiles[Page::ALL.iter().position(|&p| p == page)?]
-    }
-
-    /// Watch: the back button of an open page.
-    #[must_use]
-    pub const fn back_button(&self) -> Option<NodeId> {
-        self.back
-    }
-
-    /// Watch: whether a page is open (else the tile grid shows).
-    #[must_use]
-    pub const fn is_open(&self) -> bool {
-        self.open
-    }
-
-    /// The button that opens the theme dropdown.
-    #[must_use]
-    pub const fn theme_button(&self) -> Option<NodeId> {
-        self.theme_button
-    }
-
-    /// A row of the theme dropdown: 0 is Dark, 1 is Light.
-    #[must_use]
-    pub fn theme_row(&self, i: usize) -> Option<NodeId> {
-        self.theme_rows.get(i).copied().flatten()
-    }
-
-    /// The button that opens the palettes (a watch's tile steps through them).
-    #[must_use]
-    pub const fn palette_button(&self) -> Option<NodeId> {
-        self.palette_button
-    }
-
-    /// The colours in use.
-    #[must_use]
-    pub const fn palette(&self) -> &Palette {
-        &self.palette
-    }
-
-    /// The widgets of the page on show, by role: for tests and demos that tap them.
-    #[must_use]
-    pub const fn widgets(&self) -> Widgets {
-        Widgets {
-            click_me: self.live.click_me,
-            checks: self.live.checks,
-            radios: self.live.radios,
-            items: self.live.items,
-            list: self.live.list,
-            bar: self.live.bar,
-            start: self.live.start,
-            reset: self.live.reset,
-            delete: self.live.delete,
-            switch: self.live.switch,
-            slider: self.live.slider,
-            field: self.live.field,
-            tabs: self.live.tabs,
-            menu_button: self.live.menu_button,
-            menu: self.live.menu,
-            menu_items: self.live.menu_items,
-            toast: self.live.toast,
-            card: self.live.card,
-            reading: self.live.reading,
-        }
-    }
-
-    /// Whether the progress bar is running.
-    #[must_use]
-    pub const fn is_running(&self) -> bool {
-        self.running
-    }
-
-    /// How many times the page's button was clicked.
-    #[must_use]
-    pub const fn clicks(&self) -> u32 {
-        self.clicks
-    }
-
-    fn build(&mut self) -> Result<(), fusuma::BuildError> {
-        self.dialog = [None; 3];
-        self.build_screen()?;
-        self.build_dialog()
-    }
-
-    /// The confirmation dialog: a child of the root, closed until the Delete button opens it.
-    fn build_dialog(&mut self) -> Result<(), fusuma::BuildError> {
-        let sp = self.theme.spacing;
-        let dialog_w = self.wide(300);
-        let Some(root) = self.tree.root() else {
-            return Ok(());
-        };
-        let t = &mut self.tree;
-        let d = t.dialog(
-            Some(root),
-            Style::new()
-                .width(Length::Fixed(dialog_w))
-                .padding(sp.lg)
-                .gap(sp.md)
-                .align(CrossAlign::Stretch),
-        )?;
-        t.label(Some(d), "Delete item?", TextRole::Title)?;
-        t.label(Some(d), "This cannot be undone.", TextRole::Body)?;
-        let row = t.row(Some(d), Style::new().gap(sp.md).align(CrossAlign::Stretch))?;
-        let cancel = t.button(Some(row), "Cancel", ButtonVariant::Secondary)?;
-        let ok = t.button(Some(row), "Delete", ButtonVariant::Primary)?;
-        for b in [cancel, ok] {
-            t.set_style(b, Style::new().width(Length::Fill(1)));
-        }
-        self.dialog = [Some(d), Some(cancel), Some(ok)];
-        Ok(())
-    }
-
-    fn build_screen(&mut self) -> Result<(), fusuma::BuildError> {
-        let side_w = self.wide(240);
-        let micro = self.micro();
-        let (shown, count) = self.shown();
-        let hide = |p: Page| p == Page::Elevation && self.palette.design() == Design::Cyberdeck;
-        let t = &mut self.tree;
-        // A tiny panel has no pixels to spend on margins.
-        let pad = if micro {
-            self.theme.spacing.xs
+    /// The class of screen to lay out for: the device's, or for a text UI the one its columns count for.
+    fn class(&self, env: &Env) -> Class {
+        if self.cells {
+            Class::of(env.width.saturating_mul(CELL_PX))
         } else {
-            self.theme.spacing.md
-        };
-        let content = Style::new()
-            .padding(pad)
-            .gap(self.theme.spacing.md)
-            .align(CrossAlign::Stretch)
-            .background(Surface::Background);
-        let ins = self.insets;
-        // On a screen with rounded corners the page sits inside a frame of the screen's own background, so nothing
-        // lands where the corners cut it off. On a rectangle there is no frame.
-        let root = if ins.max() == 0 {
-            t.column(None, content)?
-        } else {
-            let frame = t.column(
-                None,
-                Style::new()
-                    .align(CrossAlign::Stretch)
-                    .background(Surface::Background),
-            )?;
-            t.spacer(Some(frame), Style::new().height(Length::Fixed(ins.top)))?;
-            let mid = t.row(
-                Some(frame),
-                Style::new()
-                    .height(Length::Fill(1))
-                    .align(CrossAlign::Stretch),
-            )?;
-            t.spacer(Some(mid), Style::new().width(Length::Fixed(ins.left)))?;
-            let page = t.column(Some(mid), content.width(Length::Fill(1)))?;
-            t.spacer(Some(mid), Style::new().width(Length::Fixed(ins.right)))?;
-            t.spacer(Some(frame), Style::new().height(Length::Fixed(ins.bottom)))?;
-            page
-        };
-        let header = t.row(
-            Some(root),
-            Style::new()
-                .gap(self.theme.spacing.md)
-                .align(CrossAlign::Center),
-        )?;
-        let class = self.class;
-        let compact = class.is_compact();
-        if class == Class::Watch && self.open {
-            self.back = Some(t.button(Some(header), "<", ButtonVariant::Secondary)?);
-            t.label(
-                Some(header),
-                self.page.name(),
-                if micro {
-                    TextRole::Body
-                } else {
-                    TextRole::Title
-                },
-            )?;
-        } else {
-            t.label(
-                Some(header),
-                if compact {
-                    "Fusuma"
-                } else {
-                    "Fusuma components"
-                },
-                TextRole::Title,
-            )?;
-        }
-        t.spacer(Some(header), Style::new().width(Length::Fill(1)))?;
-        self.palette_rows = [None; 27];
-        self.design_rows = [None; 2];
-        self.palette_groups = [None; 2];
-        // The chevron of a dropdown.
-        let dropdown = |t: &mut Tree<NODES>, parent, text| {
-            t.button_with_icon(
-                Some(parent),
-                fusuma::Icon::ChevronDown,
-                text,
-                ButtonVariant::Secondary,
-            )
-        };
-        // On a watch the header has no room for the palette: it is a tile of the home screen instead (see below).
-        self.palette_button = None;
-        let watch = class == Class::Watch;
-        self.theme_button = None;
-        self.theme_menu = None;
-        self.theme_rows = [None; 2];
-        let label = theme_button_text(&self.palette, self.dark, watch);
-        if !micro {
-            self.theme_button = Some(dropdown(t, header, label.text())?);
-        }
-        // One dropdown for the whole look, a menu out of the flow that opens under its button: the mode (Dark and
-        // Light side by side) and, except on a watch whose menu would not fit, every palette.
-        let sp = self.theme.spacing;
-        if !micro {
-            let menu = t.menu(Some(root), Style::new().padding(sp.xs).gap(sp.xs))?;
-            let modes = t.row(Some(menu), Style::new().gap(sp.xs))?;
-            for (i, name) in ["Dark", "Light"].into_iter().enumerate() {
-                let id = t.list_item(Some(modes), name, (i == 0) == self.dark)?;
-                t.set_style(id, Style::new().width(Length::Fill(1)));
-                self.theme_rows[i] = Some(id);
-            }
-            if !watch {
-                // The design, then the palettes that go with each: a group of columns of seven rows per design, and only
-                // the group of the design that is on shows.
-                let designs = t.row(Some(menu), Style::new().gap(sp.xs))?;
-                for (i, d) in Design::ALL.into_iter().enumerate() {
-                    let id = t.list_item(Some(designs), d.title(), d == self.palette.design())?;
-                    t.set_style(id, Style::new().width(Length::Fill(1)));
-                    self.design_rows[i] = Some(id);
-                }
-                for (g, d) in Design::ALL.into_iter().enumerate() {
-                    let group = t.row(Some(menu), Style::new().gap(sp.xs))?;
-                    for chunk in 0..palette_order(d).count().div_ceil(7) {
-                        let column =
-                            t.column(Some(group), Style::new().gap(sp.xs).width(Length::Fill(1)))?;
-                        for i in palette_order(d).skip(chunk * 7).take(7) {
-                            let id = t.list_item(
-                                Some(column),
-                                PALETTE_NAMES[i],
-                                Palette::ALL[i].name == self.palette.name,
-                            )?;
-                            t.set_style(id, Style::new().width(Length::Fill(1)));
-                            self.palette_rows[i] = Some(id);
-                        }
-                    }
-                    t.set_hidden(group, d != self.palette.design());
-                    self.palette_groups[g] = Some(group);
-                }
-            }
-            self.theme_menu = Some(menu);
-        }
-        let body_style = Style::new()
-            .height(Length::Fill(1))
-            .gap(self.theme.spacing.md)
-            .align(CrossAlign::Stretch);
-        if class == Class::Watch {
-            let body = t.column(Some(root), body_style)?;
-            self.body = Some(body);
-            if self.open {
-                return self.build_page();
-            }
-            // The home screen: big tiles, two to a row, in a window that scrolls.
-            let sp = self.theme.spacing;
-            let grid = t.scroll(
-                Some(body),
-                Style::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Fill(1))
-                    .gap(sp.md)
-                    .align(CrossAlign::Stretch),
-            )?;
-            self.content = Some(grid);
-            let tile_h = self.theme.control_height.saturating_mul(3) / 2;
-            if micro {
-                // A tiny panel: one tile to a row, a list the keys walk through, and no palette (the glass has none).
-                for (i, page) in Page::ALL.iter().enumerate() {
-                    if hide(*page) {
-                        continue;
-                    }
-                    let id = t.button(Some(grid), page.name(), ButtonVariant::Secondary)?;
-                    t.set_style(
-                        id,
-                        Style::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Fixed(self.theme.control_height)),
-                    );
-                    self.tiles[i] = Some(id);
-                }
-                return Ok(());
-            }
-            for pair in shown[..count].chunks(2) {
-                let row = t.row(
-                    Some(grid),
-                    Style::new().gap(sp.md).align(CrossAlign::Stretch),
-                )?;
-                for (k, page) in pair.iter().enumerate() {
-                    let id = t.button(Some(row), page.name(), ButtonVariant::Secondary)?;
-                    t.set_style(
-                        id,
-                        Style::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Fixed(tile_h)),
-                    );
-                    if let Some(i) = Page::ALL.iter().position(|p| p == &pair[k]) {
-                        self.tiles[i] = Some(id);
-                    }
-                }
-                if pair.len() == 1 {
-                    // The last row has room for one more: the palette switcher.
-                    let id = t.button(
-                        Some(row),
-                        palette_button_text(&self.palette),
-                        ButtonVariant::Primary,
-                    )?;
-                    t.set_style(
-                        id,
-                        Style::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Fixed(tile_h)),
-                    );
-                    self.palette_button = Some(id);
-                }
-            }
-            if count.is_multiple_of(2) {
-                // An even number of pages leaves no room in the last row: the palette switcher gets one of its own.
-                let row = t.row(
-                    Some(grid),
-                    Style::new().gap(sp.md).align(CrossAlign::Stretch),
-                )?;
-                let id = t.button(
-                    Some(row),
-                    palette_button_text(&self.palette),
-                    ButtonVariant::Primary,
-                )?;
-                t.set_style(
-                    id,
-                    Style::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Fixed(tile_h)),
-                );
-                self.palette_button = Some(id);
-                // Half a row, like the tiles above it.
-                t.spacer(Some(row), Style::new().width(Length::Fill(1)))?;
-            }
-            return Ok(());
-        }
-        if compact {
-            let body = t.column(Some(root), body_style)?;
-            self.body = Some(body);
-            let nav = t.row(
-                Some(body),
-                Style::new()
-                    .gap(self.theme.spacing.sm)
-                    .align(CrossAlign::Center),
-            )?;
-            self.nav[0] = Some(t.button(Some(nav), "<", ButtonVariant::Secondary)?);
-            self.nav[1] = Some(t.label(Some(nav), self.page.name(), TextRole::Body)?);
-            t.spacer(Some(nav), Style::new().width(Length::Fill(1)))?;
-            self.nav[2] = Some(t.button(Some(nav), ">", ButtonVariant::Secondary)?);
-            self.status = Some(t.label(Some(root), "Tap something", TextRole::Caption)?);
-            return self.build_page();
-        }
-        let body = t.row(Some(root), body_style)?;
-        self.body = Some(body);
-        let side = t.scroll(
-            Some(body),
-            Style::new()
-                .width(Length::Fixed(side_w))
-                .height(Length::Fill(1))
-                .padding(self.theme.spacing.sm)
-                .gap(self.theme.spacing.xs)
-                .align(CrossAlign::Stretch)
-                .background(Surface::Surface)
-                .round(Round::Medium),
-        )?;
-        let mut section = "";
-        for (slot, page) in self.sidebar.iter_mut().zip(Page::ALL) {
-            if hide(page) {
-                continue;
-            }
-            // A caption over the first page of each section (the Examples section is one page: its name says it).
-            if page.section() != section {
-                t.label(Some(side), page.section(), TextRole::Caption)?;
-            }
-            section = page.section();
-            *slot = Some(t.list_item(Some(side), page.name(), page == self.page)?);
-        }
-        self.status = Some(t.label(Some(root), "Tap something", TextRole::Caption)?);
-        self.build_page()
-    }
-
-    /// Replaces the content column with the one of the current page.
-    fn build_page(&mut self) -> Result<(), fusuma::BuildError> {
-        if let Some(old) = self.content.take() {
-            self.tree.remove(old);
-        }
-        self.live = Live::default();
-        let sp = self.theme.spacing;
-        let micro = self.micro();
-        let page = self.page;
-        let body = self.body;
-        let permille = self.permille();
-        let scale = self.scale;
-        let cells = self.cells;
-        let class = self.class;
-        let compact = class.is_compact();
-        // A watch shows a few things at a time: the header names the page, and the extras are left out.
-        let lite = class == Class::Watch;
-        let t = &mut self.tree;
-        let style = Style::new()
-            .width(Length::Fill(1))
-            .height(Length::Fill(1))
-            .padding(if micro { sp.xs } else { sp.md })
-            .gap(sp.md)
-            .align(CrossAlign::Stretch)
-            .background(Surface::Surface)
-            .round(Round::Medium);
-        // A small screen shows a window onto the page, which scrolls: the pages are taller than a watch.
-        let c = if compact
-            || matches!(
-                page,
-                Page::Components
-                    | Page::Data
-                    | Page::Pickers
-                    | Page::Bars
-                    | Page::Icons
-                    | Page::Foundations
-                    | Page::Elevation
-                    | Page::Typography
-                    | Page::AgentDetail
-                    | Page::AgentWatch
-            ) {
-            t.scroll(body, style)?
-        } else {
-            t.column(body, style)?
-        };
-        self.content = Some(c);
-        // Every page is a view of the app's state, built into the container above (see `sync_pages`).
-        let _ = (
-            t, sp, body, permille, scale, cells, class, compact, lite, page,
-        );
-        self.live = Live::default();
-        self.pages.forget();
-        self.sync_pages();
-        Ok(())
-    }
-
-    /// How a page is laid out on this screen.
-    fn page_look(&self) -> pages::Look {
-        let sp = self.theme.spacing;
-        let cells = self.cells;
-        let scale = self.scale;
-        let wide = |px: u32| {
-            if cells {
-                px / CELL_PX
-            } else {
-                scaled(px, scale)
-            }
-        };
-        let tall = |px: u32| if cells { px / 20 } else { scaled(px, scale) };
-        let lite = self.class == Class::Watch;
-        pages::Look {
-            compact: self.class.is_compact(),
-            lite,
-            micro: self.micro(),
-            xs: sp.xs,
-            sm: sp.sm,
-            md: sp.md,
-            lg: sp.lg,
-            list_w: wide(360),
-            list_h: tall(if lite { 150 } else { 260 }),
-            avatar: if cells { 3 } else { scaled(44, scale) },
-            reading_h: tall(if lite { 150 } else { 120 }),
+            env.class()
         }
     }
 
-    /// Makes the page on show match the state: built the first time, then only what differs is touched.
-    fn sync_pages(&mut self) {
-        let Some(c) = self.content else { return };
-        let look = self.page_look();
-        let typed = self.typed;
-        let icon_query = self.icon_query;
-        let state = pages::State {
-            clicks: self.clicks,
-            notify: self.notify,
-            location: self.location,
-            size: self.size,
-            chosen: self.chosen,
-            wifi: self.wifi,
-            volume: self.volume,
-            permille: self.permille(),
-            running: self.running,
-            typed: typed.as_str(),
-            icon_query: icon_query.as_str(),
-            tab: u8::try_from(self.tab).unwrap_or(0),
-            menu_open: self.menu_open,
-            swipes: self.swipes,
-            swiped: self.swiped,
-            quantity: self.quantity,
-            segment: self.segment,
-            page_no: self.page_no,
-            step: self.step,
-            chips: self.chips,
-            x: self.x,
-        };
-        // The tree has room for the page (the whole app is checked to fit), so a failure leaves a smaller page.
-        let (tree, host) = (&mut self.tree, &mut self.pages);
-        let _ = match self.page {
-            Page::Foundations => host.sync_children(tree, c, &pages::foundations(look, state)),
-            Page::Overview => host.sync_children(tree, c, &pages::overview(look, state)),
-            Page::Climate => host.sync_children(tree, c, &pages::climate(look, state)),
-            Page::AgentGrid => host.sync_children(tree, c, &pages::agent_grid(look, state)),
-            Page::AgentDetail => host.sync_children(tree, c, &pages::agent_detail(look, state)),
-            Page::AgentWatch => host.sync_children(tree, c, &pages::agent_watch(look, state)),
-            Page::Buttons => host.sync_children(tree, c, &pages::buttons(look, state)),
-            Page::Selection => host.sync_children(tree, c, &pages::selection(look, state)),
-            Page::List => host.sync_children(tree, c, &pages::list(look, state)),
-            Page::Progress => host.sync_children(tree, c, &pages::progress_page(look, state)),
-            Page::Controls => host.sync_children(tree, c, &pages::controls(look, state)),
-            Page::Text => host.sync_children(tree, c, &pages::text_page(look, state)),
-            Page::Elevation => host.sync_children(tree, c, &pages::elevation(look, state)),
-            Page::Typography => host.sync_children(tree, c, &pages::typography(look, state)),
-            Page::Icons => host.sync_children(tree, c, &pages::icons_page(look, state)),
-            Page::Navigation => host.sync_children(tree, c, &pages::navigation(look, state)),
-            Page::Reading => host.sync_children(tree, c, &pages::reading(look, state)),
-            Page::Components => host.sync_children(tree, c, &pages::components(look, state)),
-            Page::Data => host.sync_children(tree, c, &pages::data(look, state)),
-            Page::Pickers => host.sync_children(tree, c, &pages::pickers(look, state)),
-            Page::Bars => host.sync_children(tree, c, &pages::bars(look, state)),
-        };
-        self.refresh_live();
+    /// Whether this is a tiny board (a 128 px panel, a Micro form factor): a list and the keys, no palette switcher.
+    fn micro(&self, env: &Env) -> bool {
+        // A grid of text cells is counted in cells, not pixels: 40 of them is not a 40 px panel.
+        !self.cells && env.form_factor() == fusuma::FormFactor::Micro
     }
 
-    /// Finds the widgets of the page by the names the app gave them.
-    fn refresh_live(&mut self) {
-        use pages::wid;
-        let t = &self.tree;
-        let id = |name: fusuma::Id| t.find(name);
-        let at = |base: fusuma::Id, i: usize| t.find(fusuma::Id::new(base.0 + i as u16));
-        self.live = Live {
-            click_me: id(wid::CLICK_ME),
-            checks: [id(wid::CHECK0), id(wid::CHECK1), id(wid::CHECK2)],
-            radios: [at(wid::RADIO0, 0), at(wid::RADIO0, 1), at(wid::RADIO0, 2)],
-            items: core::array::from_fn(|i| at(wid::ITEM0, i)),
-            list: id(wid::LIST),
-            bar: id(wid::BAR),
-            start: id(wid::START),
-            reset: id(wid::RESET),
-            switch: id(wid::SWITCH),
-            slider: id(wid::SLIDER),
-            field: id(wid::FIELD),
-            delete: id(wid::DELETE),
-            tabs: [at(wid::TAB0, 0), at(wid::TAB0, 1), at(wid::TAB0, 2)],
-            menu_button: id(wid::MENU_BUTTON),
-            menu: id(wid::MENU),
-            menu_items: [
-                at(wid::MENU_ITEM0, 0),
-                at(wid::MENU_ITEM0, 1),
-                at(wid::MENU_ITEM0, 2),
-            ],
-            toast: id(wid::TOAST),
-            card: id(wid::CARD),
-            reading: [id(wid::READING), id(wid::READING_TEXT)],
-        };
-    }
-
-    /// What a message from a page does: the one place the pages' state changes. `say` is what the status line says.
-    fn page_message(&mut self, m: pages::PageMsg, say: &mut Buf) {
-        use pages::PageMsg as P;
-        let on_off = |on: bool| if on { "on" } else { "off" };
-        match m {
-            P::Click => {
-                self.clicks += 1;
-                let _ = write!(say, "Clicked {} times", self.clicks);
-            }
-            P::AskDelete => {
-                if let Some(d) = self.dialog[0] {
-                    self.tree.open_dialog(d);
-                }
-            }
-            P::Notify(on) => {
-                self.notify = on;
-                let _ = write!(say, "Notifications {}", on_off(on));
-            }
-            P::Location(on) => {
-                self.location = on;
-                let _ = write!(say, "Location {}", on_off(on));
-            }
-            P::Size(i) => {
-                self.size = i;
-                let _ = write!(say, "Size: {}", pages::RADIO_NAMES[usize::from(i).min(2)]);
-            }
-            P::Pick(i) => {
-                self.chosen = i;
-                let _ = write!(say, "Chosen: {}", pages::ITEM_NAMES[usize::from(i).min(11)]);
-            }
-            P::Wifi(on) => {
-                self.wifi = on;
-                let _ = write!(say, "Wi-Fi {}", on_off(on));
-            }
-            P::Volume(v) => {
-                self.volume = v;
-                let _ = write!(say, "Volume: {}%", v / 10);
-            }
-            P::StartStop => {
-                self.running = !self.running;
-                if self.running && self.fill_ms >= FILL_MS {
-                    self.fill_ms = 0;
-                }
-            }
-            P::Reset => {
-                self.running = false;
-                self.fill_ms = 0;
-            }
-            P::Typed => {
-                if let Some(f) = self.tree.find(pages::wid::FIELD) {
-                    self.typed = fusuma::InputText::new(self.tree.text(f).unwrap_or(""));
-                }
-            }
-            P::Submit => {
-                let _ = write!(say, "Submitted: {}", self.typed.as_str());
-            }
-            P::Tab(i) => {
-                self.tab = usize::from(i).min(2);
-                let _ = write!(say, "{} tab", pages::TAB_NAMES[self.tab]);
-            }
-            P::MenuOpen => self.menu_open = true,
-            P::MenuChoice(i) => {
-                self.menu_open = false;
-                let name = pages::MENU_NAMES[usize::from(i).min(2)];
-                let _ = write!(say, "{name}");
-                let mut m = Buf::new();
-                let _ = write!(m, "{name} chosen");
-                self.show_toast(m.text());
-            }
-            P::MenuDismiss => self.menu_open = false,
-            P::Segment(i) => {
-                self.segment = i.min(2);
-                let _ = write!(say, "{}", pages::SEGMENT_NAMES[usize::from(self.segment)]);
-            }
-            P::PageTo(p) => {
-                self.page_no = p.clamp(1, pages::PAGES);
-                let _ = write!(say, "Page {}", self.page_no);
-            }
-            P::IconQuery => {
-                if let Some(f) = self.tree.find(pages::wid::ICON_FIELD) {
-                    self.icon_query = fusuma::InputText::new(self.tree.text(f).unwrap_or(""));
-                }
-                self.x.icon_page = 1;
-            }
-            P::IconPage(p) => self.x.icon_page = p.max(1),
-            P::IconFill(f) => self.x.icon_filled = f == 1,
-            P::Shadows(i) => {
-                self.x.shadows = i.min(3);
-                self.theme = self.make_theme();
-                self.rebuild();
-            }
-            P::Blur(v) => {
-                self.x.blur = v.min(1000);
-                self.theme = self.make_theme();
-                self.rebuild();
-            }
-            P::IconPick(i) => {
-                self.x.icon_pick = i;
-                let _ = write!(
-                    say,
-                    "{}",
-                    fusuma::Icon::ALL[usize::from(i).min(fusuma::Icon::ALL.len() - 1)]
-                );
-            }
-            P::Chip(i) => {
-                let i = usize::from(i).min(2);
-                self.chips[i] ^= true;
-                let _ = write!(say, "{} {}", pages::CHIP_NAMES[i], on_off(self.chips[i]));
-            }
-            P::StepTo(i) => {
-                self.step = i.min(2);
-                let _ = write!(say, "Step {}", self.step + 1);
-            }
-            P::Crumb(i) => {
-                let _ = write!(say, "Back to {}", pages::CRUMB_NAMES[usize::from(i).min(2)]);
-            }
-            P::Undo => {
-                let _ = write!(say, "Undone");
-            }
-            P::Split(p) => {
-                self.x.split = p.clamp(50, 950);
-                let _ = write!(say, "Split {}%", self.x.split / 10);
-            }
-            P::Day(d) => {
-                self.x.day = d;
-                let _ = write!(
-                    say,
-                    "{} {} {}",
-                    d,
-                    fusuma::MONTHS[usize::from(self.x.month - 1)],
-                    self.x.year
-                );
-            }
-            P::MonthBy(by) => {
-                (self.x.year, self.x.month) = fusuma::shift_month(self.x.year, self.x.month, by);
-                self.x.day = self
-                    .x
-                    .day
-                    .min(fusuma::days_in_month(self.x.year, self.x.month));
-                let _ = write!(
-                    say,
-                    "{} {}",
-                    fusuma::MONTHS[usize::from(self.x.month - 1)],
-                    self.x.year
-                );
-            }
-            P::TimeStep(part, by) => {
-                (self.x.hour, self.x.minute) =
-                    fusuma::step_time(self.x.hour, self.x.minute, part, by);
-                let _ = write!(say, "{:02}:{:02}", self.x.hour, self.x.minute);
-            }
-            P::SelectToggle => self.x.size_open = !self.x.size_open,
-            P::SelectClose => self.x.size_open = false,
-            P::SelectPick(i) => {
-                self.x.size = Some(i.min(2));
-                self.x.size_open = false;
-                let _ = write!(say, "Size {}", pages::SIZES[i.min(2)]);
-            }
-            P::BarNav(i) => {
-                self.x.bar_nav = i;
-                let _ = write!(say, "{}", pages::BAR_NAV[usize::from(i).min(2)]);
-            }
-            P::BarToggle(i) => {
-                self.x.toggles[usize::from(i).min(2)] ^= true;
-                let _ = write!(say, "{}", pages::BAR_TOGGLES[usize::from(i).min(2)]);
-            }
-            P::BarChip(i) => {
-                self.x.filters[usize::from(i).min(3)] ^= true;
-                let _ = write!(say, "{}", pages::BAR_CHIPS[usize::from(i).min(3)]);
-            }
-            P::BarAct(i) => {
-                let _ = write!(say, "{}", pages::BAR_ACTIONS[usize::from(i).min(2)]);
-            }
-            P::BarMain => {
-                let _ = write!(say, "Charge");
-            }
-            P::BarMore => {
-                let _ = write!(say, "More ways to charge");
-            }
-            P::BarAdd => {
-                self.x.people = (self.x.people % 5) + 1;
-                let _ = write!(say, "{} people", self.x.people);
-            }
-            P::BarSearch | P::BarSubmit => {}
-            P::Rate(n) => {
-                self.x.rating = if self.x.rating == n { 0 } else { n };
-                let _ = write!(say, "{} of 5", self.x.rating);
-            }
-            P::Slide(i) => {
-                self.x.slide = i.min(pages::SLIDES.len() - 1);
-                let _ = write!(say, "Slide {}", self.x.slide + 1);
-            }
-            P::Fold => {
-                self.x.fold = !self.x.fold;
-                let _ = write!(say, "{}", if self.x.fold { "Opened" } else { "Closed" });
-            }
-            P::TreeToggle => {
-                self.x.tree_open = !self.x.tree_open;
-                if !self.x.tree_open && self.x.tree_row > 0 {
-                    self.x.tree_row = 0;
-                }
-            }
-            P::TreeSelect(i) => {
-                self.x.tree_row = i;
-                let _ = write!(
-                    say,
-                    "{}",
-                    ["src", "lib.rs", "main.rs"][usize::from(i.min(2))]
-                );
-            }
-            P::Swiped(dir) => {
-                self.swipes += 1;
-                self.swiped = Some(dir);
-                let _ = write!(say, "Swiped {dir:?}");
-            }
-            P::Held => {
-                let _ = write!(say, "Long press");
-                self.show_toast("Held for half a second");
-            }
-            P::Fewer => {
-                self.quantity = self.quantity.saturating_sub(1);
-                let _ = write!(say, "Seats: {}", self.quantity);
-            }
-            P::More => {
-                self.quantity = (self.quantity + 1).min(99);
-                let _ = write!(say, "Seats: {}", self.quantity);
-            }
-        }
-        self.sync_pages();
-    }
-
-    /// Shows `text` in the Navigation page's toast.
-    fn show_toast(&mut self, text: &str) {
-        if let Some(t) = self.live.toast {
-            self.tree.show_toast(t, text, 1500);
-        }
-    }
-
-    /// Builds the whole tree again, for a change of screen: the pages' state lives in the app, not in the tree.
     /// Elevation is Fusuma's: Cyberdeck is flat by design, so it has no such page.
     fn hidden(&self, page: Page) -> bool {
         page == Page::Elevation && self.palette.design() == Design::Cyberdeck
@@ -1428,66 +491,1279 @@ impl Showcase {
         (out, n)
     }
 
-    fn rebuild(&mut self) {
-        self.tree.clear();
-        self.pages.forget();
-        self.sidebar = [None; 21];
-        self.nav = [None; 3];
-        self.tiles = [None; 21];
-        self.back = None;
-        self.content = None;
-        let _ = self.build();
+    fn permille(&self) -> u16 {
+        (self.fill_ms.min(FILL_MS) * 1000 / FILL_MS) as u16
+    }
+
+    /// The theme for the colours, the scale and the class: a watch redraws slowly, so it gets half the motion.
+    fn theme(&self, env: &Env) -> Theme {
+        if self.cells {
+            return Theme::CELLS.with_colors(self.palette.colors(self.dark));
+        }
+        let watch = self.class(env) == Class::Watch;
+        let budget = if env.is_reflective() {
+            fusuma::MotionBudget::Off
+        } else if watch {
+            fusuma::MotionBudget::Reduced
+        } else {
+            fusuma::MotionBudget::Full
+        };
+        let mut t = theme(self.dark, &self.palette);
+        // A shadow is a dozen translucent layers over the page: more than a watch's chip should do for a dialog, and nothing a
+        // reflective glass can show.
+        if watch || env.is_reflective() {
+            t.elevation = 0;
+        }
+        t.elevation_style = match self.x.shadows {
+            1 => fusuma::ElevationStyle::Sheets,
+            2 => fusuma::ElevationStyle::Blur,
+            3 => fusuma::ElevationStyle::Off,
+            _ => t.elevation_style,
+        };
+        t.elevation_blur = self.x.blur;
+        t.with_text_scale(u32::from(env.text_scale))
+            .scaled(env.scale())
+            .with_motion(budget)
+    }
+
+    /// Shows `page`.
+    fn show(&mut self, page: Page) {
+        self.page = page;
+    }
+
+    fn set_palette(&mut self, palette: Palette) {
+        self.palette = palette;
+        // The Elevation page comes and goes with the design.
+        if self.hidden(self.page) {
+            self.page = Page::Foundations;
+        }
+        self.theme_label = theme_button_text(&self.palette, self.dark, false);
+    }
+
+    fn set_dark(&mut self, dark: bool) {
+        self.dark = dark;
+        self.theme_label = theme_button_text(&self.palette, self.dark, false);
+    }
+
+    /// The one place the state changes. Returns what should happen next (the Navigation page's toast).
+    #[allow(clippy::too_many_lines)]
+    pub fn update(&mut self, m: Msg) -> Task<Msg> {
+        use pages::PageMsg as P;
+        let on_off = |on: bool| if on { "on" } else { "off" };
+        match m {
+            P::Click => {
+                self.clicks += 1;
+                self.status = Buf::fmt(format_args!("Clicked {} times", self.clicks));
+            }
+            P::AskDelete => self.dialog_open = true,
+            P::Notify(on) => {
+                self.notify = on;
+                self.status = Buf::fmt(format_args!("Notifications {}", on_off(on)));
+            }
+            P::Location(on) => {
+                self.location = on;
+                self.status = Buf::fmt(format_args!("Location {}", on_off(on)));
+            }
+            P::Size(i) => {
+                self.size = i;
+                self.status = Buf::fmt(format_args!(
+                    "Size: {}",
+                    pages::RADIO_NAMES[usize::from(i).min(2)]
+                ));
+            }
+            P::Pick(i) => {
+                self.chosen = i;
+                self.status = Buf::fmt(format_args!(
+                    "Chosen: {}",
+                    pages::ITEM_NAMES[usize::from(i).min(11)]
+                ));
+            }
+            P::Wifi(on) => {
+                self.wifi = on;
+                self.status = Buf::fmt(format_args!("Wi-Fi {}", on_off(on)));
+            }
+            P::Volume(v) => {
+                self.volume = v;
+                self.status = Buf::fmt(format_args!("Volume: {}%", v / 10));
+            }
+            P::StartStop => {
+                self.running = !self.running;
+                if self.running && self.fill_ms >= FILL_MS {
+                    self.fill_ms = 0;
+                }
+            }
+            P::Reset => {
+                self.running = false;
+                self.fill_ms = 0;
+            }
+            P::Tick(dt) => {
+                if self.running {
+                    self.fill_ms = self.fill_ms.saturating_add(dt);
+                    if self.fill_ms >= FILL_MS {
+                        self.fill_ms = FILL_MS;
+                        self.running = false;
+                    }
+                }
+            }
+            P::Typed(text) => self.typed = text,
+            P::Submit => {
+                let typed = self.typed;
+                self.status = Buf::fmt(format_args!("Submitted: {}", typed.as_str()));
+            }
+            P::Tab(i) => {
+                self.tab = i.min(2);
+                self.status = Buf::fmt(format_args!(
+                    "{} tab",
+                    pages::TAB_NAMES[usize::from(self.tab)]
+                ));
+            }
+            P::MenuOpen => self.menu_open = true,
+            P::MenuChoice(i) => {
+                self.menu_open = false;
+                let i = usize::from(i).min(2);
+                self.status = Buf::fmt(format_args!("{}", pages::MENU_NAMES[i]));
+                return Task::toast(pages::wid::TOAST, CHOSEN[i], 1500);
+            }
+            P::MenuDismiss => self.menu_open = false,
+            P::Segment(i) => {
+                self.segment = i.min(2);
+                self.status = Buf::fmt(format_args!(
+                    "{}",
+                    pages::SEGMENT_NAMES[usize::from(self.segment)]
+                ));
+            }
+            P::PageTo(p) => {
+                self.page_no = p.clamp(1, pages::PAGES);
+                self.status = Buf::fmt(format_args!("Page {}", self.page_no));
+            }
+            P::IconQuery(text) => {
+                self.icon_query = text;
+                self.x.icon_page = 1;
+            }
+            P::IconSubmit => self.x.icon_page = 1,
+            P::IconPage(p) => self.x.icon_page = p.max(1),
+            P::IconFill(f) => self.x.icon_filled = f == 1,
+            P::Shadows(i) => self.x.shadows = i.min(3),
+            P::Blur(v) => self.x.blur = v.min(1000),
+            P::IconPick(i) => {
+                self.x.icon_pick = i;
+                self.status = Buf::fmt(format_args!(
+                    "{}",
+                    fusuma::Icon::ALL[usize::from(i).min(fusuma::Icon::ALL.len() - 1)]
+                ));
+            }
+            P::Chip(i) => {
+                let i = usize::from(i).min(2);
+                self.chips[i] ^= true;
+                self.status = Buf::fmt(format_args!(
+                    "{} {}",
+                    pages::CHIP_NAMES[i],
+                    on_off(self.chips[i])
+                ));
+            }
+            P::StepTo(i) => {
+                self.step = i.min(2);
+                self.status = Buf::fmt(format_args!("Step {}", self.step + 1));
+            }
+            P::Crumb(i) => {
+                self.status = Buf::fmt(format_args!(
+                    "Back to {}",
+                    pages::CRUMB_NAMES[usize::from(i).min(2)]
+                ));
+            }
+            P::Undo => self.status = Buf::fmt(format_args!("Undone")),
+            P::Split(p) => {
+                self.x.split = p.clamp(50, 950);
+                self.status = Buf::fmt(format_args!("Split {}%", self.x.split / 10));
+            }
+            P::Day(d) => {
+                self.x.day = d;
+                self.status = Buf::fmt(format_args!(
+                    "{} {} {}",
+                    d,
+                    fusuma::MONTHS[usize::from(self.x.month - 1)],
+                    self.x.year
+                ));
+            }
+            P::MonthBy(by) => {
+                (self.x.year, self.x.month) = fusuma::shift_month(self.x.year, self.x.month, by);
+                self.x.day = self
+                    .x
+                    .day
+                    .min(fusuma::days_in_month(self.x.year, self.x.month));
+                self.status = Buf::fmt(format_args!(
+                    "{} {}",
+                    fusuma::MONTHS[usize::from(self.x.month - 1)],
+                    self.x.year
+                ));
+            }
+            P::TimeStep(part, by) => {
+                (self.x.hour, self.x.minute) =
+                    fusuma::step_time(self.x.hour, self.x.minute, part, by);
+                self.status = Buf::fmt(format_args!("{:02}:{:02}", self.x.hour, self.x.minute));
+            }
+            P::SelectToggle => self.x.size_open = !self.x.size_open,
+            P::SelectClose => self.x.size_open = false,
+            P::SelectPick(i) => {
+                self.x.size = Some(i.min(2));
+                self.x.size_open = false;
+                self.status = Buf::fmt(format_args!("Size {}", pages::SIZES[i.min(2)]));
+            }
+            P::BarNav(i) => {
+                self.x.bar_nav = i;
+                self.status = Buf::fmt(format_args!("{}", pages::BAR_NAV[usize::from(i).min(2)]));
+            }
+            P::BarToggle(i) => {
+                self.x.toggles[usize::from(i).min(2)] ^= true;
+                self.status = Buf::fmt(format_args!(
+                    "{}",
+                    pages::BAR_TOGGLES[usize::from(i).min(2)]
+                ));
+            }
+            P::BarChip(i) => {
+                self.x.filters[usize::from(i).min(3)] ^= true;
+                self.status = Buf::fmt(format_args!("{}", pages::BAR_CHIPS[usize::from(i).min(3)]));
+            }
+            P::BarAct(i) => {
+                self.status = Buf::fmt(format_args!(
+                    "{}",
+                    pages::BAR_ACTIONS[usize::from(i).min(2)]
+                ));
+            }
+            P::BarMain => self.status = Buf::fmt(format_args!("Charge")),
+            P::BarMore => self.status = Buf::fmt(format_args!("More ways to charge")),
+            P::BarAdd => {
+                self.x.people = (self.x.people % 5) + 1;
+                self.status = Buf::fmt(format_args!("{} people", self.x.people));
+            }
+            P::BarSearch | P::BarSubmit | P::Idle => {}
+            P::Rate(n) => {
+                self.x.rating = if self.x.rating == n { 0 } else { n };
+                self.status = Buf::fmt(format_args!("{} of 5", self.x.rating));
+            }
+            P::Slide(i) => {
+                self.x.slide = i.min(pages::SLIDES.len() - 1);
+                self.status = Buf::fmt(format_args!("Slide {}", self.x.slide + 1));
+            }
+            P::Fold => {
+                self.x.fold = !self.x.fold;
+                self.status = Buf::fmt(format_args!(
+                    "{}",
+                    if self.x.fold { "Opened" } else { "Closed" }
+                ));
+            }
+            P::TreeToggle => {
+                self.x.tree_open = !self.x.tree_open;
+                if !self.x.tree_open && self.x.tree_row > 0 {
+                    self.x.tree_row = 0;
+                }
+            }
+            P::TreeSelect(i) => {
+                self.x.tree_row = i;
+                self.status = Buf::fmt(format_args!(
+                    "{}",
+                    ["src", "lib.rs", "main.rs"][usize::from(i.min(2))]
+                ));
+            }
+            P::Swiped(dir) => {
+                self.swipes += 1;
+                self.swiped = Some(dir);
+                self.status = Buf::fmt(format_args!("Swiped {dir:?}"));
+            }
+            P::Held => {
+                self.status = Buf::fmt(format_args!("Long press"));
+                return Task::toast(pages::wid::TOAST, "Held for half a second", 1500);
+            }
+            P::Fewer => {
+                self.quantity = self.quantity.saturating_sub(1);
+                self.status = Buf::fmt(format_args!("Seats: {}", self.quantity));
+            }
+            P::More => {
+                self.quantity = (self.quantity + 1).min(99);
+                self.status = Buf::fmt(format_args!("Seats: {}", self.quantity));
+            }
+            P::Bench => {
+                self.clicks = self.clicks.wrapping_add(1);
+                self.quantity = (self.quantity + 1) % 100;
+            }
+
+            // The screen around the page.
+            P::Go(page) => {
+                self.show(page);
+                self.status = Buf::fmt(format_args!("Page: {}", page.name()));
+            }
+            P::Show(page) => self.show(page),
+            P::Open(page) => {
+                self.page = page;
+                self.open = true;
+            }
+            P::Back => self.open = false,
+            P::Prev | P::Next => {
+                let (shown, n) = self.shown();
+                let at = shown[..n].iter().position(|&p| p == self.page).unwrap_or(0);
+                let to = if m == P::Next {
+                    (at + 1) % n
+                } else {
+                    (at + n - 1) % n
+                };
+                self.show(shown[to]);
+                self.status = Buf::fmt(format_args!("Page: {}", shown[to].name()));
+            }
+            P::ThemeMenu(open) => self.theme_open = open,
+            P::Dark(dark) => {
+                self.theme_open = false;
+                self.set_dark(dark);
+                self.status = Buf::fmt(format_args!(
+                    "Theme: {}",
+                    if dark { "Dark" } else { "Light" }
+                ));
+            }
+            P::Palette(i) => {
+                self.theme_open = false;
+                self.set_palette(Palette::ALL[usize::from(i).min(Palette::ALL.len() - 1)]);
+                self.status = Buf::fmt(format_args!("Colours: {}", self.palette.name));
+            }
+            P::Design(i) => {
+                // A design starts with its own palette.
+                let design = Design::ALL[usize::from(i).min(Design::ALL.len() - 1)];
+                self.theme_open = false;
+                self.set_palette(design.palette());
+                self.status = Buf::fmt(format_args!("Design: {}", design.title()));
+            }
+            P::NextPalette => {
+                // The watch's tile steps through the palettes of the design that is on.
+                self.set_palette(*self.palette.next_in_design());
+                self.status = Buf::fmt(format_args!("Colours: {}", self.palette.name));
+            }
+            P::UsePalette(base, accent) => {
+                let base = Palette::ALL[usize::from(base).min(Palette::ALL.len() - 1)];
+                self.set_palette(match fusuma::Accent::ALL.get(usize::from(accent)) {
+                    Some(accent) => base.with_accent(accent),
+                    None => base,
+                });
+            }
+            P::UseDark(dark) => self.set_dark(dark),
+            P::DialogCancel | P::DialogDismiss => {
+                self.dialog_open = false;
+                self.status = Buf::fmt(format_args!("Cancelled"));
+            }
+            P::DialogDelete => {
+                self.dialog_open = false;
+                self.status = Buf::fmt(format_args!("Deleted"));
+            }
+            P::Device(screen) => {
+                // Black ink on white paper where the glass has too few levels for colour (and no dark mode: ink is dark).
+                let palette = screen.palette(self.palette);
+                if palette != self.palette {
+                    self.set_palette(palette);
+                    self.set_dark(false);
+                }
+                // A page that was open on a watch is not open on the watch the window becomes again later.
+                let class = screen.class();
+                if !self.cells && self.class != Some(class) {
+                    self.open = false;
+                    self.class = Some(class);
+                }
+            }
+            P::Sliding(on) => self.slide = on,
+        }
+        Task::none()
+    }
+}
+
+impl Default for Model {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The showcase as an Elm program: [`Model`] is its state, [`Msg`] what can happen, and the screen a function of the two.
+#[derive(Debug)]
+pub struct Demo;
+
+impl Program for Demo {
+    type State = Model;
+    type Msg = Msg;
+
+    fn init() -> Model {
+        Model::new()
+    }
+
+    fn update(state: &mut Model, msg: Msg) -> Task<Msg> {
+        state.update(msg)
+    }
+
+    fn view<'a>(state: &'a Model, env: &Env) -> impl Children<Msg> + 'a {
+        screen(state, *env)
+    }
+
+    fn theme(state: &Model, env: &Env) -> Option<Theme> {
+        Some(state.theme(env))
+    }
+
+    fn on_screen(env: &Env) -> Option<Msg> {
+        Some(Msg::Device(env.screen))
+    }
+
+    fn subscription(state: &Model) -> Sub<Msg> {
+        // Time only matters while the bar fills.
+        if state.running {
+            Sub::frames(1, Msg::Tick)
+        } else {
+            Sub::none()
+        }
+    }
+}
+
+/// A button as wide as the room it is given and `height` high: a tile.
+fn tile<'a>(id: Id, label: &'a str, primary: bool, height: u32, msg: Msg) -> impl View<Msg> + 'a {
+    let b = button(label).on_press(msg);
+    named(
+        id,
+        styled(
+            Style::new()
+                .width(Length::Fill(1))
+                .height(Length::Fixed(height)),
+            if primary { b.primary() } else { b },
+        ),
+    )
+}
+
+/// A row of a list that fills its column.
+fn wide_item<'a>(id: Id, label: &'a str, selected: bool, msg: Msg) -> impl View<Msg> + 'a {
+    named(
+        id,
+        styled(
+            Style::new().width(Length::Fill(1)),
+            item(label, selected).on_select(msg),
+        ),
+    )
+}
+
+/// A watch's home screen: a window as big as the room there is, which scrolls.
+fn grid<C>(window: fusuma::Special<C, Msg>, gap: u32) -> fusuma::Special<C, Msg> {
+    window
+        .width(Length::Fill(1))
+        .height(Length::Fill(1))
+        .gap(gap)
+        .align(CrossAlign::Stretch)
+}
+
+/// A name `i` places after `base`.
+const fn nth(base: Id, i: usize) -> Id {
+    Id::new(base.0 + i as u16)
+}
+
+/// The whole screen for this state on this display.
+#[allow(clippy::too_many_lines)]
+fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
+    let theme = m.theme(&env);
+    let sp = theme.spacing;
+    let class = m.class(&env);
+    let micro = m.micro(&env);
+    let watch = class == Class::Watch;
+    let compact = class.is_compact();
+    let (cells, scale) = (m.cells, env.scale());
+    let wide = move |px: u32| {
+        if cells {
+            px / CELL_PX
+        } else {
+            scaled(px, scale)
+        }
+    };
+    let (shown, count) = m.shown();
+    let design = m.palette.design();
+
+    let header = row((
+        (watch && m.open).then(|| named(wid::BACK, button("<").on_press(Msg::Back))),
+        if watch && m.open {
+            let name = text(m.page.name());
+            if micro { name } else { name.title() }
+        } else if compact {
+            text("Fusuma").title()
+        } else {
+            text("Fusuma components").title()
+        },
+        styled(Style::new().width(Length::Fill(1)), spacer()),
+        // On a watch the header has no room for the palette: it is a tile of the home screen instead.
+        (!micro).then(|| {
+            named(
+                wid::THEME_BUTTON,
+                button(if !watch {
+                    m.theme_label.text()
+                } else if m.dark {
+                    "Dark"
+                } else {
+                    "Light"
+                })
+                .icon(fusuma::Icon::ChevronDown)
+                .on_press(Msg::ThemeMenu(true)),
+            )
+        }),
+    ))
+    .gap(sp.md)
+    .align(CrossAlign::Center);
+
+    // One dropdown for the whole look, a menu out of the flow that opens under its button: the mode (Dark and Light side
+    // by side) and, except on a watch whose menu would not fit, every palette.
+    //
+    // The big parts of the screen (this, the sidebar, a watch's tiles) are made only when what they show changes: on any
+    // other pass they are skipped, and the views of all three are never on the stack at once.
+    let theme_menu = (!micro).then(|| {
+        let key = (m.theme_open, m.dark, m.palette.name, watch, sp.xs);
+        named(
+            wid::THEME_MENU,
+            lazy(&key, move || theme_menu(m, watch, sp.xs)),
+        )
+    });
+
+    let page = move || {
+        named(
+            wid::CONTENT,
+            PageView {
+                m,
+                look: page_look(m, &theme, class, micro, scale),
+                scrolls: compact
+                    || matches!(
+                        m.page,
+                        Page::Components
+                            | Page::Data
+                            | Page::Pickers
+                            | Page::Bars
+                            | Page::Icons
+                            | Page::Foundations
+                            | Page::Elevation
+                            | Page::Typography
+                            | Page::AgentDetail
+                            | Page::AgentWatch
+                    ),
+                padding: if micro { sp.xs } else { sp.md },
+                gap: sp.md,
+                slide: m.slide.then(|| wide(48)),
+            },
+        )
+    };
+
+    let body = if watch {
+        Either3::First(
+            column((if m.open {
+                Either::First(page())
+            } else {
+                // The home screen: big tiles, two to a row, in a window that scrolls.
+                let tile_h = theme.control_height.saturating_mul(3) / 2;
+                let tile_of = move |p: Page| {
+                    let i = Page::ALL.iter().position(|x| *x == p).unwrap_or(0);
+                    tile(nth(wid::TILE0, i), p.name(), false, tile_h, Msg::Open(p))
+                };
+                let gap = sp.md;
+                let palette_tile = move || {
+                    tile(
+                        wid::PALETTE_BUTTON,
+                        palette_button_text(&m.palette),
+                        true,
+                        tile_h,
+                        Msg::NextPalette,
+                    )
+                };
+                let key = (micro, m.palette.name, tile_h, theme.control_height, gap);
+                Either::Second(named(
+                    wid::CONTENT,
+                    lazy(&key, move || {
+                        if micro {
+                            // A tiny panel: one tile to a row, a list the keys walk through, and no palette (the glass
+                            // has none).
+                            let tiles: [_; 21] = core::array::from_fn(|i| {
+                                let p = Page::ALL[i];
+                                (!m.hidden(p)).then(|| {
+                                    tile(
+                                        nth(wid::TILE0, i),
+                                        p.name(),
+                                        false,
+                                        theme.control_height,
+                                        Msg::Open(p),
+                                    )
+                                })
+                            });
+                            Either::First(grid(scroll(tiles), gap))
+                        } else {
+                            let rows: [_; 11] = core::array::from_fn(|r| {
+                                let k = 2 * r;
+                                // The last row has room for one more when the pages are an odd number: the palette
+                                // switcher. An even number leaves it a row of its own, half as wide, like the tiles.
+                                (k <= count && (k < count || count.is_multiple_of(2))).then(|| {
+                                    row((
+                                        if k < count {
+                                            Either::First(tile_of(shown[k]))
+                                        } else {
+                                            Either::Second(palette_tile())
+                                        },
+                                        (k < count).then(|| {
+                                            if k + 1 < count {
+                                                Either::First(tile_of(shown[k + 1]))
+                                            } else {
+                                                Either::Second(palette_tile())
+                                            }
+                                        }),
+                                        (k == count).then(|| {
+                                            styled(Style::new().width(Length::Fill(1)), spacer())
+                                        }),
+                                    ))
+                                    .gap(sp.md)
+                                    .align(CrossAlign::Stretch)
+                                })
+                            });
+                            Either::Second(grid(scroll(rows), gap))
+                        }
+                    }),
+                ))
+            },))
+            .height(Length::Fill(1))
+            .gap(sp.md)
+            .align(CrossAlign::Stretch),
+        )
+    } else if compact {
+        Either3::Second(
+            column((
+                row((
+                    named(wid::PREV, button("<").on_press(Msg::Prev)),
+                    named(wid::NAV_LABEL, text(m.page.name())),
+                    styled(Style::new().width(Length::Fill(1)), spacer()),
+                    named(wid::NEXT, button(">").on_press(Msg::Next)),
+                ))
+                .gap(sp.sm)
+                .align(CrossAlign::Center),
+                page(),
+            ))
+            .height(Length::Fill(1))
+            .gap(sp.md)
+            .align(CrossAlign::Stretch),
+        )
+    } else {
+        let key = (m.page.name(), design.title(), sp.sm, sp.xs, wide(240));
+        let sidebar = lazy(&key, move || {
+            // A caption over the first page of each section, then the pages.
+            let entries: [_; 42] = core::array::from_fn(|k| {
+                let p = Page::ALL[k / 2];
+                if m.hidden(p) {
+                    None
+                } else if k % 2 == 1 {
+                    Some(Either::Second(named(
+                        nth(wid::SIDEBAR0, k / 2),
+                        item(p.name(), p == m.page).on_select(Msg::Go(p)),
+                    )))
+                } else {
+                    let before = shown[..count]
+                        .iter()
+                        .position(|x| *x == p)
+                        .and_then(|at| at.checked_sub(1))
+                        .map(|at| shown[at].section());
+                    (before != Some(p.section()))
+                        .then(|| Either::First(text(p.section()).caption()))
+                }
+            });
+            scroll(entries)
+                .width(Length::Fixed(wide(240)))
+                .height(Length::Fill(1))
+                .padding(sp.sm)
+                .gap(sp.xs)
+                .align(CrossAlign::Stretch)
+                .background(Surface::Surface)
+                .round(Round::Medium)
+        });
+        Either3::Third(
+            row((sidebar, page()))
+                .height(Length::Fill(1))
+                .gap(sp.md)
+                .align(CrossAlign::Stretch),
+        )
+    };
+
+    let page_column = column((
+        header,
+        theme_menu,
+        body,
+        (!watch).then(|| named(wid::STATUS, text(m.status.text()).caption())),
+    ))
+    // A tiny panel has no pixels to spend on margins.
+    .padding(if micro { sp.xs } else { sp.md })
+    .gap(sp.md)
+    .align(CrossAlign::Stretch)
+    .background(Surface::Background);
+
+    // On a screen with rounded corners the page sits inside a frame of the screen's own background, so nothing lands
+    // where the corners cut it off. On a rectangle there is no frame.
+    let ins = env.insets();
+    let fixed_h = |px: u32| styled(Style::new().height(Length::Fixed(px)), spacer());
+    let fixed_w = |px: u32| styled(Style::new().width(Length::Fixed(px)), spacer());
+    let framed = if ins.max() == 0 {
+        Either::First(page_column.width(Length::Fill(1)).height(Length::Fill(1)))
+    } else {
+        Either::Second(
+            column((
+                fixed_h(ins.top),
+                row((
+                    fixed_w(ins.left),
+                    page_column.width(Length::Fill(1)),
+                    fixed_w(ins.right),
+                ))
+                .height(Length::Fill(1))
+                .align(CrossAlign::Stretch),
+                fixed_h(ins.bottom),
+            ))
+            .width(Length::Fill(1))
+            .height(Length::Fill(1))
+            .align(CrossAlign::Stretch)
+            .background(Surface::Background),
+        )
+    };
+
+    // The confirmation dialog: closed until the Delete button opens it.
+    let confirm = named(
+        wid::DIALOG,
+        dialog(
+            m.dialog_open,
+            (
+                text("Delete item?").title(),
+                text("This cannot be undone."),
+                row((
+                    named(
+                        wid::DIALOG_CANCEL,
+                        styled(
+                            Style::new().width(Length::Fill(1)),
+                            button("Cancel").on_press(Msg::DialogCancel),
+                        ),
+                    ),
+                    named(
+                        wid::DIALOG_OK,
+                        styled(
+                            Style::new().width(Length::Fill(1)),
+                            button("Delete").primary().on_press(Msg::DialogDelete),
+                        ),
+                    ),
+                ))
+                .gap(sp.md)
+                .align(CrossAlign::Stretch),
+            ),
+        )
+        .width(Length::Fixed(wide(300)))
+        .padding(sp.lg)
+        .gap(sp.md)
+        .align(CrossAlign::Stretch)
+        .on_dismiss(Msg::DialogDismiss),
+    );
+    (framed, confirm)
+}
+
+/// The dropdown for the whole look: Dark and Light side by side and, except on a watch whose menu would not fit, the
+/// designs and every palette of the one that is on.
+fn theme_menu<'a>(m: &'a Model, watch: bool, xs: u32) -> impl View<Msg> + 'a {
+    let design = m.palette.design();
+    let palettes = move |d: Design| {
+        let columns: [_; 3] = core::array::from_fn(|chunk| {
+            (chunk < palette_order(d).count().div_ceil(7)).then(|| {
+                let rows: [_; 7] = core::array::from_fn(|k| {
+                    palette_order(d).nth(chunk * 7 + k).map(|i| {
+                        wide_item(
+                            nth(wid::PALETTE_ROW0, i),
+                            PALETTE_NAMES[i],
+                            Palette::ALL[i].name == m.palette.name,
+                            Msg::Palette(i as u8),
+                        )
+                    })
+                });
+                column(rows).gap(xs).width(Length::Fill(1))
+            })
+        });
+        // Only the group of the design that is on shows.
+        show(d == design, row(columns).gap(xs))
+    };
+    menu(
+        m.theme_open,
+        wid::THEME_BUTTON,
+        (
+            row((
+                wide_item(nth(wid::THEME_ROW0, 0), "Dark", m.dark, Msg::Dark(true)),
+                wide_item(nth(wid::THEME_ROW0, 1), "Light", !m.dark, Msg::Dark(false)),
+            ))
+            .gap(xs),
+            (!watch).then(|| {
+                row((
+                    wide_item(
+                        nth(wid::DESIGN_ROW0, 0),
+                        Design::ALL[0].title(),
+                        design == Design::ALL[0],
+                        Msg::Design(0),
+                    ),
+                    wide_item(
+                        nth(wid::DESIGN_ROW0, 1),
+                        Design::ALL[1].title(),
+                        design == Design::ALL[1],
+                        Msg::Design(1),
+                    ),
+                ))
+                .gap(xs)
+            }),
+            (!watch).then(|| palettes(Design::ALL[0])),
+            (!watch).then(|| palettes(Design::ALL[1])),
+        ),
+    )
+    .padding(xs)
+    .gap(xs)
+    .on_dismiss(Msg::ThemeMenu(false))
+}
+
+/// How a page is laid out on this screen.
+fn page_look(m: &Model, theme: &Theme, class: Class, micro: bool, scale: u32) -> pages::Look {
+    let sp = theme.spacing;
+    let cells = m.cells;
+    let wide = |px: u32| {
+        if cells {
+            px / CELL_PX
+        } else {
+            scaled(px, scale)
+        }
+    };
+    let tall = |px: u32| if cells { px / 20 } else { scaled(px, scale) };
+    // A watch shows a few things at a time: the header names the page, and the extras are left out.
+    let lite = class == Class::Watch;
+    pages::Look {
+        compact: class.is_compact(),
+        lite,
+        micro,
+        xs: sp.xs,
+        sm: sp.sm,
+        md: sp.md,
+        lg: sp.lg,
+        list_w: wide(360),
+        list_h: tall(if lite { 150 } else { 260 }),
+        avatar: if cells { 3 } else { scaled(44, scale) },
+        reading_h: tall(if lite { 150 } else { 120 }),
+    }
+}
+
+/// The page on show: a box (one that scrolls, on a small screen or for a long page) holding the page's view. Another page
+/// is another box, which comes in from the right.
+struct PageView<'a> {
+    m: &'a Model,
+    look: pages::Look,
+    scrolls: bool,
+    padding: u32,
+    gap: u32,
+    /// How far a new page slides in, when pages slide.
+    slide: Option<u32>,
+}
+
+/// Where a page's view goes: under a parent, as a new node, or onto the node it has.
+#[derive(Clone, Copy)]
+enum At {
+    Build(Option<NodeId>),
+    Rebuild(NodeId),
+}
+
+impl PageView<'_> {
+    /// What tells one page's box from another's.
+    fn key(&self) -> u32 {
+        let at = Page::ALL
+            .iter()
+            .position(|p| *p == self.m.page)
+            .unwrap_or(0);
+        (at as u32 + 1) | (u32::from(self.scrolls) << 8)
+    }
+
+    /// The box, around `children`.
+    fn put<C: Children<Msg>, const N: usize, const K: usize>(
+        &self,
+        cx: &mut fusuma::Cx<'_, Msg, N, K>,
+        at: At,
+        children: C,
+    ) -> Result<NodeId, fusuma::BuildError> {
+        // The box is made by hand, a window that scrolls or a plain column, so that the page's view is compiled once and
+        // not once for each kind of box.
+        let style = Style::new()
+            .width(Length::Fill(1))
+            .height(Length::Fill(1))
+            .padding(self.padding)
+            .gap(self.gap)
+            .align(CrossAlign::Stretch)
+            .background(Surface::Surface)
+            .round(Round::Medium);
+        match at {
+            At::Build(parent) => {
+                // A small screen shows a window onto the page, which scrolls: the pages are taller than a watch.
+                let node = if self.scrolls {
+                    cx.tree.scroll(parent, style)?
+                } else {
+                    cx.tree.column(parent, style)?
+                };
+                children.build_all(cx, node)?;
+                Ok(node)
+            }
+            At::Rebuild(node) => {
+                cx.tree.set_style(node, style);
+                children.rebuild_all(cx, node);
+                Ok(node)
+            }
+        }
+    }
+
+    /// Every page is a view of the app's state.
+    fn page<const N: usize, const K: usize>(
+        &self,
+        cx: &mut fusuma::Cx<'_, Msg, N, K>,
+        at: At,
+    ) -> Result<NodeId, fusuma::BuildError> {
+        let (m, look) = (self.m, self.look);
+        let s = pages::State {
+            clicks: m.clicks,
+            notify: m.notify,
+            location: m.location,
+            size: m.size,
+            chosen: m.chosen,
+            wifi: m.wifi,
+            volume: m.volume,
+            permille: m.permille(),
+            running: m.running,
+            typed: m.typed.as_str(),
+            icon_query: m.icon_query.as_str(),
+            tab: m.tab,
+            menu_open: m.menu_open,
+            swipes: m.swipes,
+            swiped: m.swiped,
+            quantity: m.quantity,
+            segment: m.segment,
+            page_no: m.page_no,
+            step: m.step,
+            chips: m.chips,
+            x: m.x,
+        };
+        match m.page {
+            Page::Foundations => self.put(cx, at, pages::foundations(look, s)),
+            Page::Overview => self.put(cx, at, pages::overview(look, s)),
+            Page::Climate => self.put(cx, at, pages::climate(look, s)),
+            Page::AgentGrid => self.put(cx, at, pages::agent_grid(look, s)),
+            Page::AgentDetail => self.put(cx, at, pages::agent_detail(look, s)),
+            Page::AgentWatch => self.put(cx, at, pages::agent_watch(look, s)),
+            Page::Buttons => self.put(cx, at, pages::buttons(look, s)),
+            Page::Selection => self.put(cx, at, pages::selection(look, s)),
+            Page::List => self.put(cx, at, pages::list(look, s)),
+            Page::Progress => self.put(cx, at, pages::progress_page(look, s)),
+            Page::Controls => self.put(cx, at, pages::controls(look, s)),
+            Page::Text => self.put(cx, at, pages::text_page(look, s)),
+            Page::Elevation => self.put(cx, at, pages::elevation(look, s)),
+            Page::Typography => self.put(cx, at, pages::typography(look, s)),
+            Page::Icons => self.put(cx, at, pages::icons_page(look, s)),
+            Page::Navigation => self.put(cx, at, pages::navigation(look, s)),
+            Page::Reading => self.put(cx, at, pages::reading(look, s)),
+            Page::Components => self.put(cx, at, pages::components(look, s)),
+            Page::Data => self.put(cx, at, pages::data(look, s)),
+            Page::Pickers => self.put(cx, at, pages::pickers(look, s)),
+            Page::Bars => self.put(cx, at, pages::bars(look, s)),
+        }
+    }
+}
+
+impl fusuma::ViewMarker for PageView<'_> {}
+
+impl View<Msg> for PageView<'_> {
+    fn build<const N: usize, const K: usize>(
+        &self,
+        cx: &mut fusuma::Cx<'_, Msg, N, K>,
+        parent: Option<NodeId>,
+    ) -> Result<NodeId, fusuma::BuildError> {
+        let node = self.page(cx, At::Build(parent))?;
+        cx.tree.set_memo(node, self.key());
+        Ok(node)
+    }
+
+    fn rebuild<const N: usize, const K: usize>(
+        &self,
+        cx: &mut fusuma::Cx<'_, Msg, N, K>,
+        node: NodeId,
+    ) {
+        if cx.tree.memo_of(node) == self.key() {
+            let _ = self.page(cx, At::Rebuild(node));
+            return;
+        }
+        // Another page: its box takes the place of the old one, and comes in from the right.
+        let (parent, next) = (cx.tree.parent_of(node), cx.tree.next_sibling(node));
+        cx.tree.remove(node);
+        if let Ok(new) = self.build(cx, parent) {
+            cx.tree.move_before(new, next);
+            if let Some(distance) = self.slide {
+                cx.tree.slide_in(new, fusuma::Edge::Right, distance);
+            }
+            cx.publish(node, new);
+        }
+    }
+}
+
+/// The showcase app: the [`Demo`] program and the tree it runs on.
+#[derive(Debug)]
+pub struct Showcase {
+    app: Runner<Demo, NODES, HANDLERS>,
+}
+
+impl Showcase {
+    /// The app for a screen of `width` x `height` pixels, on the first page, dark.
+    #[must_use]
+    pub fn new(width: u32, height: u32) -> Self {
+        Self::with(Model::new(), width, height)
+    }
+
+    /// The app for a text UI of `cols` x `rows` character cells: the same widgets and pages, laid out in cells
+    /// (`Theme::CELLS`) and drawn with [`frame_cells`](Self::frame_cells).
+    #[must_use]
+    pub fn new_cells(cols: u32, rows: u32) -> Self {
+        let mut model = Model::new();
+        model.cells = true;
+        Self::with(model, cols, rows)
+    }
+
+    fn with(model: Model, width: u32, height: u32) -> Self {
+        let mut s = Self {
+            app: Runner::with_state(model, width, height),
+        };
+        // The app knows its device from the start, and the tree is there for a host that looks before it draws.
+        let device = *s.app.screen();
+        s.send(Msg::Device(device));
+        s
+    }
+
+    /// Makes the tree match the state. In one place, and not inside what is compiled again for every renderer, so the
+    /// code of the views is in the program once.
+    #[inline(never)]
+    fn settle(&mut self) {
+        self.app.settle();
+    }
+
+    /// Asks for the colours `palette`: one of [`Palette::ALL`], as it is or with the main action of another (what
+    /// `Palette::choose` gives). Colours made any other way are taken as the palette of that name.
+    fn use_palette(&mut self, palette: Palette) {
+        let Some(base) = Palette::ALL.iter().position(|p| p.name == palette.name) else {
+            return;
+        };
+        let accent = fusuma::Accent::ALL
+            .iter()
+            .position(|a| {
+                Palette::ALL[base] != palette && Palette::ALL[base].with_accent(a) == palette
+            })
+            .unwrap_or(255);
+        self.send(Msg::UsePalette(base as u8, accent as u8));
+    }
+
+    /// Sends the app a message, as a widget would.
+    pub fn send(&mut self, msg: Msg) {
+        self.app.send(msg);
+        self.settle();
+    }
+
+    /// Everything the app knows.
+    #[must_use]
+    pub const fn model(&self) -> &Model {
+        self.app.state()
+    }
+
+    fn find(&self, id: Id) -> Option<NodeId> {
+        self.app.tree().find(id)
+    }
+
+    fn env(&self) -> Env {
+        self.app.env()
+    }
+
+    /// Lays out in cells and draws the page, dialogs and toasts into `sink` (a text UI's frame). Call
+    /// [`App::tick`] first for the time that passed.
+    pub fn frame_cells<S: fusuma::CellSink>(&mut self, sink: &mut S, cells: &fusuma::CellTheme) {
+        self.settle();
+        self.app.paint_cells(sink, cells);
+    }
+
+    /// The page on show.
+    #[must_use]
+    pub const fn page(&self) -> Page {
+        self.model().page
+    }
+
+    /// Whether the dark theme is on.
+    #[must_use]
+    pub const fn is_dark(&self) -> bool {
+        self.model().dark
+    }
+
+    /// The theme in use.
+    #[must_use]
+    pub const fn theme(&self) -> &Theme {
+        self.app.theme()
+    }
+
+    /// The widget tree, for a host that wants to look at it (a test, a debugger).
+    #[must_use]
+    pub const fn tree(&self) -> &Tree<NODES> {
+        self.app.tree()
+    }
+
+    /// The bounds of a node, for a host that taps by position.
+    #[must_use]
+    pub fn rect_of(&self, id: NodeId) -> Option<Rect> {
+        self.tree().rect(id)
+    }
+
+    /// The sidebar entry of `page`.
+    #[must_use]
+    pub fn sidebar_item(&self, page: Page) -> Option<NodeId> {
+        self.find(nth(
+            wid::SIDEBAR0,
+            Page::ALL.iter().position(|&p| p == page)?,
+        ))
+    }
+
+    /// Opens the confirmation dialog, as the Delete button does.
+    pub fn ask_delete(&mut self) {
+        self.send(Msg::AskDelete);
+    }
+
+    /// The dialog, its Cancel button and its Delete button.
+    #[must_use]
+    pub fn dialog_nodes(&self) -> [Option<NodeId>; 3] {
+        [
+            self.find(wid::DIALOG),
+            self.find(wid::DIALOG_CANCEL),
+            self.find(wid::DIALOG_OK),
+        ]
+    }
+
+    /// The Previous and Next buttons of the compact layout; `None` in the wide one.
+    #[must_use]
+    pub fn nav_buttons(&self) -> Option<(NodeId, NodeId)> {
+        Some((self.find(wid::PREV)?, self.find(wid::NEXT)?))
+    }
+
+    /// Whether the compact layout (a watch or a phone) is on.
+    #[must_use]
+    pub fn is_compact(&self) -> bool {
+        self.class().is_compact()
+    }
+
+    /// The class of screen the layout is made for.
+    #[must_use]
+    pub fn class(&self) -> Class {
+        self.model().class(&self.env())
+    }
+
+    /// Watch: the tile that opens `page`; `None` when the grid is not showing.
+    #[must_use]
+    pub fn tile(&self, page: Page) -> Option<NodeId> {
+        self.find(nth(wid::TILE0, Page::ALL.iter().position(|&p| p == page)?))
+    }
+
+    /// Watch: the back button of an open page.
+    #[must_use]
+    pub fn back_button(&self) -> Option<NodeId> {
+        self.find(wid::BACK)
+    }
+
+    /// Watch: whether a page is open (else the tile grid shows).
+    #[must_use]
+    pub const fn is_open(&self) -> bool {
+        self.model().open
+    }
+
+    /// The button that opens the theme dropdown.
+    #[must_use]
+    pub fn theme_button(&self) -> Option<NodeId> {
+        self.find(wid::THEME_BUTTON)
+    }
+
+    /// A row of the theme dropdown: 0 is Dark, 1 is Light.
+    #[must_use]
+    pub fn theme_row(&self, i: usize) -> Option<NodeId> {
+        (i < 2).then(|| self.find(nth(wid::THEME_ROW0, i)))?
+    }
+
+    /// The button that steps through the palettes (a watch's tile; the other screens have the dropdown).
+    #[must_use]
+    pub fn palette_button(&self) -> Option<NodeId> {
+        self.find(wid::PALETTE_BUTTON)
+    }
+
+    /// The colours in use.
+    #[must_use]
+    pub const fn palette(&self) -> &Palette {
+        &self.model().palette
+    }
+
+    /// The widgets of the page on show, by role: for tests and demos that tap them.
+    #[must_use]
+    pub fn widgets(&self) -> Widgets {
+        let id = |name: Id| self.find(name);
+        let at = |base: Id, i: usize| self.find(nth(base, i));
+        Widgets {
+            click_me: id(wid::CLICK_ME),
+            checks: [id(wid::CHECK0), id(wid::CHECK1), id(wid::CHECK2)],
+            radios: [at(wid::RADIO0, 0), at(wid::RADIO0, 1), at(wid::RADIO0, 2)],
+            items: core::array::from_fn(|i| at(wid::ITEM0, i)),
+            list: id(wid::LIST),
+            bar: id(wid::BAR),
+            start: id(wid::START),
+            reset: id(wid::RESET),
+            delete: id(wid::DELETE),
+            switch: id(wid::SWITCH),
+            slider: id(wid::SLIDER),
+            field: id(wid::FIELD),
+            tabs: [at(wid::TAB0, 0), at(wid::TAB0, 1), at(wid::TAB0, 2)],
+            menu_button: id(wid::MENU_BUTTON),
+            menu: id(wid::MENU),
+            menu_items: [
+                at(wid::MENU_ITEM0, 0),
+                at(wid::MENU_ITEM0, 1),
+                at(wid::MENU_ITEM0, 2),
+            ],
+            toast: id(wid::TOAST),
+            card: id(wid::CARD),
+            reading: [id(wid::READING), id(wid::READING_TEXT)],
+        }
+    }
+
+    /// Whether the progress bar is running.
+    #[must_use]
+    pub const fn is_running(&self) -> bool {
+        self.model().running
+    }
+
+    /// How many times the page's button was clicked.
+    #[must_use]
+    pub const fn clicks(&self) -> u32 {
+        self.model().clicks
     }
 
     /// Whether this is a tiny board (a 128 px panel, a Micro form factor): a list and the keys, no palette switcher.
     #[must_use]
     pub fn micro(&self) -> bool {
-        // A grid of text cells is counted in cells, not pixels: 40 of them is not a 40 px panel.
-        if self.cells {
-            return false;
-        }
-        fusuma::Screen {
-            width: self.bounds.w,
-            height: self.bounds.h,
-            ..self.device
-        }
-        .with_scale(self.scale)
-        .form_factor()
-            == fusuma::FormFactor::Micro
+        self.model().micro(&self.env())
     }
 
     /// The person's font size, in percent (50 to 400): the text and the controls grow, everything else stays. The page is laid out
     /// again with it.
     pub fn set_text_scale(&mut self, percent: u32) {
-        let percent = percent.clamp(50, 400);
-        if percent != self.text_scale {
-            self.text_scale = percent;
-            self.theme = self.make_theme();
-            self.rebuild();
-        }
+        self.app.set_text_scale(percent);
+        self.settle();
     }
 
     /// Lays the whole app out right to left (rows start at the right); the pages and the state are kept.
     pub fn set_rtl(&mut self, rtl: bool) {
-        self.tree.set_rtl(rtl);
+        self.app.tree_mut().set_rtl(rtl);
     }
 
     /// The font size setting in percent.
     #[must_use]
-    pub const fn text_scale(&self) -> u32 {
-        self.text_scale
+    pub fn text_scale(&self) -> u32 {
+        u32::from(self.env().text_scale)
     }
 
     /// What the platform said the device is (a plain screen until it says).
     #[must_use]
     pub const fn device(&self) -> fusuma::Screen {
-        self.device
-    }
-
-    /// A point on the page that is not on the menu or its button, for a test that dismisses by pressing outside.
-    #[cfg(test)]
-    fn tab_outside_point(&self) -> fusuma::render::Point {
-        fusuma::render::Point::new(self.bounds.w as i32 - 3, self.bounds.h as i32 - 3)
+        *self.app.screen()
     }
 
     /// Starts in a given look, for a host that takes it from its address or its settings: `page`, dark or light and a
@@ -1501,338 +1777,104 @@ impl Showcase {
         open_menu: bool,
     ) {
         if still {
-            self.slide = false;
+            self.send(Msg::Sliding(false));
         }
         if let Some(p) = palette.and_then(Palette::named) {
-            self.set_palette(*p);
+            self.use_palette(*p);
         }
-        if let Some(d) = dark {
-            self.set_dark(d);
+        if let Some(d) = dark
+            && d != self.is_dark()
+        {
+            self.send(Msg::UseDark(d));
         }
         if let Some(p) =
             page.and_then(|n| Page::ALL.iter().find(|p| p.name().eq_ignore_ascii_case(n)))
         {
             self.choose_page(*p);
         }
-        if open_menu && let (Some(m), Some(b)) = (self.theme_menu, self.theme_button) {
-            self.tree.open_menu(m, b);
+        if open_menu {
+            self.send(Msg::ThemeMenu(true));
         }
     }
 
     /// Everything is drawn again at the next frame (a new surface, a new theme).
     pub fn invalidate(&mut self) {
-        self.tree.invalidate();
+        self.app.invalidate();
     }
 
     /// Shows `page` (the layout that has a sidebar or a Previous and Next row; on a watch's tile grid it opens the
     /// page). For a host that picks a page by name.
     pub fn choose_page(&mut self, page: Page) {
-        if self.class == Class::Watch {
-            self.page = page;
-            self.open = true;
-            self.rebuild();
+        if self.class() == Class::Watch {
+            self.send(Msg::Open(page));
         } else {
-            self.set_page(page);
+            self.send(Msg::Show(page));
         }
     }
 
-    /// A width of `px` pixels at the screen's scale, or the columns a text UI gives it.
-    fn wide(&self, px: u32) -> u32 {
-        if self.cells {
-            px / CELL_PX
-        } else {
-            scaled(px, self.scale)
-        }
-    }
-
-    fn permille(&self) -> u16 {
-        (self.fill_ms.min(FILL_MS) * 1000 / FILL_MS) as u16
-    }
-
-    fn say(&mut self, text: &str) {
-        if let Some(s) = self.status {
-            self.tree.set_text(s, text);
-        }
-    }
-
-    /// Shows `page`, as choosing it in the sidebar does (which scrolls, so a page far down is not always a visible item).
+    /// Shows `page`, as choosing it in the sidebar does (which scrolls, so a page far down is not always a visible item);
+    /// on a watch, as its tile does.
     pub fn set_page(&mut self, page: Page) {
-        if page != self.page {
-            self.page = page;
-            if let Some(l) = self.nav[1] {
-                self.tree.set_text(l, page.name());
-            }
-            // The sidebar shows the page that is on.
-            for (slot, p) in self.sidebar.iter().zip(Page::ALL) {
-                if let Some(id) = *slot {
-                    self.tree.set_checked(id, p == page);
-                }
-            }
-            let _ = self.build_page();
-            // The new page comes in from the right.
-            if let Some(c) = self.content.filter(|_| self.slide) {
-                let distance = self.wide(48);
-                self.tree.slide_in(c, fusuma::Edge::Right, distance);
-            }
-        }
-    }
-
-    /// The theme for the current colours, scale and class: a watch redraws slowly, so it gets half the motion.
-    fn make_theme(&self) -> Theme {
-        let budget = if self.device.is_reflective() {
-            fusuma::MotionBudget::Off
-        } else if self.class == Class::Watch {
-            fusuma::MotionBudget::Reduced
-        } else {
-            fusuma::MotionBudget::Full
-        };
-        if self.cells {
-            return Theme::CELLS.with_colors(self.palette.colors(self.dark));
-        }
-        let mut t = theme(self.dark, &self.palette);
-        // A shadow is a dozen translucent layers over the page: more than a watch's chip should do for a dialog, and nothing a
-        // reflective glass can show.
-        if self.class == Class::Watch || self.device.is_reflective() {
-            t.elevation = 0;
-        }
-        t.elevation_style = match self.x.shadows {
-            1 => fusuma::ElevationStyle::Sheets,
-            2 => fusuma::ElevationStyle::Blur,
-            3 => fusuma::ElevationStyle::Off,
-            _ => t.elevation_style,
-        };
-        t.elevation_blur = self.x.blur;
-        t.with_text_scale(self.text_scale)
-            .scaled(self.scale)
-            .with_motion(budget)
-    }
-
-    /// The dropdown button says which palette and mode are on.
-    fn refresh_theme_button(&mut self) {
-        if let Some(b) = self.theme_button {
-            let label = theme_button_text(&self.palette, self.dark, self.class == Class::Watch);
-            self.tree.set_text(b, label.text());
-        }
-    }
-
-    fn set_palette(&mut self, palette: Palette) {
-        let hidden_before = self.hidden(Page::Elevation);
-        self.palette = palette;
-        self.theme = self.make_theme();
-        if self.hidden(Page::Elevation) != hidden_before {
-            // The Elevation page comes and goes with the design: the lists of pages are built again.
-            if self.hidden(self.page) {
-                self.page = Page::Foundations;
-            }
-            self.rebuild();
-            return;
-        }
-        if let Some(b) = self.palette_button {
-            self.tree.set_text(b, palette_button_text(&palette));
-        }
-        self.refresh_theme_button();
-        for (row, p) in self.palette_rows.iter().zip(Palette::ALL) {
-            if let Some(r) = *row {
-                self.tree.set_checked(r, p.name == palette.name);
-            }
-        }
-        for ((row, group), d) in self
-            .design_rows
-            .iter()
-            .zip(self.palette_groups)
-            .zip(Design::ALL)
-        {
-            if let Some(r) = *row {
-                self.tree.set_checked(r, d == palette.design());
-            }
-            if let Some(g) = group {
-                self.tree.set_hidden(g, d != palette.design());
-            }
-        }
-        self.tree.invalidate();
-    }
-
-    fn set_dark(&mut self, dark: bool) {
-        self.dark = dark;
-        self.theme = self.make_theme();
-        for (i, row) in self.theme_rows.iter().enumerate() {
-            if let Some(r) = *row {
-                self.tree.set_checked(r, (i == 0) == dark);
-            }
-        }
-        self.refresh_theme_button();
-        self.tree.invalidate();
-    }
-
-    /// Reacts to what the widgets reported since the last call.
-    fn handle_actions(&mut self) {
-        while let Some(a) = self.tree.pop_action() {
-            let id = Some(a.source);
-            let mut b = Buf::new();
-            // A message from a page's view (see `pages`): the state changes in `page_message` and the view follows.
-            if let Some(m) = self.pages.message(&self.tree, a) {
-                self.page_message(m, &mut b);
-                if !b.text().is_empty() {
-                    self.say(b.text());
-                }
-                continue;
-            }
-            match a.kind {
-                ActionKind::Dismissed => {
-                    // A menu closes itself when it is dismissed (the page's view hears about it); only the dialog's
-                    // dismissal is ours to answer.
-                    if let Some(d) = self.dialog[0].filter(|&d| Some(d) == id) {
-                        self.tree.close_dialog(d);
-                        let _ = write!(b, "Cancelled");
-                    }
-                }
-                ActionKind::Clicked => {
-                    if id.is_some() && (id == self.dialog[1] || id == self.dialog[2]) {
-                        if let Some(d) = self.dialog[0] {
-                            self.tree.close_dialog(d);
-                        }
-                        let _ = write!(
-                            b,
-                            "{}",
-                            if id == self.dialog[2] {
-                                "Deleted"
-                            } else {
-                                "Cancelled"
-                            }
-                        );
-                    } else if let Some(i) = self.tiles.iter().position(|&t| t.is_some() && t == id)
-                    {
-                        self.open = true;
-                        self.page = Page::ALL[i];
-                        self.rebuild();
-                    } else if id.is_some() && id == self.back {
-                        self.open = false;
-                        self.rebuild();
-                    } else if id.is_some() && (id == self.nav[0] || id == self.nav[2]) {
-                        let (shown, n) = self.shown();
-                        let at = shown[..n].iter().position(|&p| p == self.page).unwrap_or(0);
-                        let to = if id == self.nav[2] {
-                            (at + 1) % n
-                        } else {
-                            (at + n - 1) % n
-                        };
-                        self.set_page(shown[to]);
-                        let _ = write!(b, "Page: {}", shown[to].name());
-                    } else if id.is_some() && id == self.theme_button {
-                        if let (Some(m), Some(a)) = (self.theme_menu, self.theme_button) {
-                            self.tree.open_menu(m, a);
-                        }
-                    } else if let Some(i) =
-                        self.theme_rows.iter().position(|&r| r.is_some() && r == id)
-                    {
-                        self.set_dark(i == 0);
-                        let _ = write!(b, "Theme: {}", if i == 0 { "Dark" } else { "Light" });
-                    } else if let Some(i) = self
-                        .palette_rows
-                        .iter()
-                        .position(|&r| r.is_some() && r == id)
-                    {
-                        self.set_palette(Palette::ALL[i]);
-                        let _ = write!(b, "Colours: {}", self.palette.name);
-                    } else if let Some(i) = self
-                        .design_rows
-                        .iter()
-                        .position(|&r| r.is_some() && r == id)
-                    {
-                        // A design starts with its own palette.
-                        self.set_palette(Design::ALL[i].palette());
-                        let _ = write!(b, "Design: {}", Design::ALL[i].title());
-                    } else if id.is_some() && id == self.palette_button {
-                        // The watch's tile steps through the palettes of the design that is on.
-                        self.set_palette(*self.palette.next_in_design());
-                        let _ = write!(b, "Colours: {}", self.palette.name);
-                    }
-                }
-                ActionKind::Selected => {
-                    if let Some(i) = self.sidebar.iter().position(|&s| s == id) {
-                        self.set_page(Page::ALL[i]);
-                        let _ = write!(b, "Page: {}", Page::ALL[i].name());
-                    }
-                }
-                _ => {}
-            }
-            if !b.text().is_empty() {
-                let line = b;
-                self.say(line.text());
-            }
-        }
+        self.choose_page(page);
     }
 
     /// A pointer event (a finger or a mouse) in screen pixels.
     pub fn pointer(&mut self, event: Pointer) {
-        self.tree.pointer(event);
-        self.handle_actions();
+        self.app.pointer(event);
+        self.settle();
     }
 
     /// A key.
     pub fn key(&mut self, key: Key) {
-        self.tree.key(key);
-        self.handle_actions();
+        self.app.key(key);
+        self.settle();
     }
 
-    /// One pass of the page's view over its nodes, with nothing changed: what a benchmark times. Not part of the app.
+    /// One pass of the screen's view over its nodes, with nothing changed: what a benchmark times. Not part of the app.
     #[doc(hidden)]
     pub fn view_pass(&mut self) {
-        self.sync_pages();
+        self.send(Msg::Idle);
     }
 
     /// One pass after a value the page shows changed (a count, a quantity). Not part of the app.
     #[doc(hidden)]
     pub fn view_pass_changed(&mut self) {
-        self.clicks = self.clicks.wrapping_add(1);
-        self.quantity = (self.quantity + 1) % 100;
-        self.sync_pages();
+        self.send(Msg::Bench);
     }
 
     /// How many nodes the tree holds now. Not part of the app.
     #[doc(hidden)]
     #[must_use]
     pub fn node_count(&self) -> usize {
-        self.tree.len()
+        self.tree().len()
     }
 
     /// Whether the Navigation page's toast is on the screen.
     #[must_use]
     pub fn toast_shown(&self) -> bool {
-        self.live.toast.is_some_and(|t| self.tree.is_toast_shown(t))
+        self.find(wid::TOAST)
+            .is_some_and(|t| self.tree().is_toast_shown(t))
     }
 
     /// Milliseconds until time has to pass for something that is not moving (a toast that hides, a long press).
     #[must_use]
     pub fn deadline(&self) -> Option<u32> {
-        self.tree.deadline()
+        self.app.deadline()
     }
 
     /// Time passes by `dt_ms`: animations run and the progress bar fills while it is running. Returns
     /// whether anything wants a frame.
     pub fn tick(&mut self, dt_ms: u32) -> bool {
-        if self.running {
-            self.fill_ms = self.fill_ms.saturating_add(dt_ms);
-            if self.fill_ms >= FILL_MS {
-                self.fill_ms = FILL_MS;
-                self.running = false;
-            }
-            // The bar, its label and the button's text follow the state (only the progress page has them).
-            if self.page == Page::Progress {
-                self.sync_pages();
-            }
-        }
-        let moving = self.tree.advance(&self.theme, dt_ms);
-        // What time itself caused (a long press that came due, a slide that finished) is answered now, not at the next
-        // input.
-        self.handle_actions();
-        moving || self.tree.needs_frame()
+        let moving = self.app.tick(dt_ms);
+        self.settle();
+        moving
     }
 
     /// Lays out the widgets without drawing, so a pointer event right after a change (a new page) finds
     /// them where they will be drawn. [`frame`](Self::frame) does this too.
     pub fn layout<M: fusuma::render::Measure>(&mut self, renderer: &M) {
-        self.tree.update(renderer, &self.theme, self.bounds);
+        self.settle();
+        self.app.layout(renderer);
     }
 
     /// Lays out and draws what changed since the last frame, onto `renderer` (whose surface is the whole
@@ -1842,9 +1884,8 @@ impl Showcase {
     /// # Errors
     /// The renderer's error.
     pub fn frame<R: Renderer>(&mut self, renderer: &mut R) -> Result<Option<Rect>, R::Error> {
-        self.tree.update(renderer, &self.theme, self.bounds);
-        // Draws only what changed; a list that only scrolled has its pixels moved instead of redrawn.
-        self.tree.paint_frame(renderer, &self.theme, self.bounds)
+        self.settle();
+        self.app.paint(renderer)
     }
 }
 
@@ -1854,19 +1895,19 @@ impl App for Showcase {
     }
 
     fn frame_rects(&self) -> &[Rect] {
-        self.tree.frame_rects()
+        self.app.frame_rects()
     }
 
     fn changed(&self) -> Option<Rect> {
-        self.tree.changed()
+        self.app.changed()
     }
 
     fn redraw_all(&mut self) {
-        self.tree.invalidate();
+        self.app.redraw_all();
     }
 
     fn host_surfaces(&mut self, on: bool) {
-        self.tree.set_host_surfaces(on);
+        self.app.host_surfaces(on);
     }
 
     fn paint_over<R: Renderer>(
@@ -1875,7 +1916,7 @@ impl App for Showcase {
         id: u32,
         region: Rect,
     ) -> Result<(), R::Error> {
-        self.tree.paint_over(renderer, &self.theme, id, region)
+        self.app.paint_over(renderer, id, region)
     }
 
     fn paint_overlays<R: Renderer>(
@@ -1883,7 +1924,7 @@ impl App for Showcase {
         renderer: &mut R,
         region: Rect,
     ) -> Result<(), R::Error> {
-        self.tree.paint_overlays(renderer, &self.theme, region)
+        self.app.paint_overlays(renderer, region)
     }
 
     fn paint_topmost<R: Renderer>(
@@ -1891,21 +1932,21 @@ impl App for Showcase {
         renderer: &mut R,
         region: Rect,
     ) -> Result<(), R::Error> {
-        self.tree.paint_topmost(renderer, &self.theme, region)
+        self.app.paint_topmost(renderer, region)
     }
 
     fn layers(&self) -> Option<fusuma::LayerPlan> {
-        Some(self.tree.layers())
+        self.app.layers()
     }
 
     fn semantics(&self, visit: &mut dyn FnMut(&fusuma::Semantic<'_>)) {
-        for s in self.tree.semantics() {
-            visit(&s);
-        }
+        self.app.semantics(visit);
     }
 
     fn assist(&mut self, request: fusuma::Assist<'_>) -> fusuma::Assisted {
-        self.tree.assist(request)
+        let r = self.app.assist(request);
+        self.settle();
+        r
     }
 
     fn pointer(&mut self, event: Pointer) {
@@ -1921,108 +1962,49 @@ impl App for Showcase {
     }
 
     fn text(&mut self, text: &str) {
-        self.tree.type_text(text);
-        self.handle_actions();
+        self.app.text(text);
+        self.settle();
     }
 
     fn edit(&mut self, edit: fusuma::Edit) {
-        self.tree.edit(edit);
-        self.handle_actions();
+        self.app.edit(edit);
+        self.settle();
     }
 
     fn preedit(&mut self, text: &str) {
-        self.tree.set_preedit(text);
+        self.app.preedit(text);
     }
 
     fn wants_text(&self) -> bool {
-        self.tree.wants_text()
+        self.app.wants_text()
     }
 
     fn text_cursor(&self) -> Option<Rect> {
-        self.tree.text_cursor()
+        self.app.text_cursor()
     }
 
     fn selected_text(&self) -> Option<&str> {
-        self.tree.selected_text()
+        self.app.selected_text()
     }
 
     fn palette(&mut self, palette: Palette) {
-        self.set_palette(palette);
+        // The colours are the app's own state: its dropdown changes them too.
+        self.use_palette(palette);
     }
 
     fn screen(&mut self, screen: fusuma::Screen) {
-        // What the device is: the layout class is the device's (a small board is the watch layout at any scale), and a
-        // glass that reflects light has no motion.
-        self.device = screen;
-        // Black ink on white paper where the glass has too few levels for colour (and no dark mode: ink is dark).
-        let palette = screen.palette(self.palette);
-        if palette != self.palette {
-            self.palette = palette;
-            self.dark = false;
-        }
-        let class = fusuma::Screen {
-            width: self.bounds.w,
-            height: self.bounds.h,
-            ..screen
-        }
-        .with_scale(self.scale)
-        .class();
-        if class != self.class {
-            self.class = class;
-            self.open = false;
-        }
-        self.theme = self.make_theme();
-        self.rebuild();
+        App::screen(&mut self.app, screen);
+        self.settle();
     }
 
     fn shape(&mut self, shape: fusuma::Shape) {
-        let (w, h) = (self.bounds.w, self.bounds.h);
-        let insets = shape.safe_insets(w, h);
-        if insets != self.insets {
-            self.insets = insets;
-            self.shape = shape;
-            self.rebuild();
-        } else {
-            self.shape = shape;
-        }
+        self.app.shape(shape);
+        self.settle();
     }
 
     fn resized(&mut self, width: u32, height: u32, scale_percent: u32) {
-        let bounds = Rect::new(0, 0, width, height);
-        let scale = scale_percent.clamp(50, 800);
-        let class = if self.cells {
-            Class::of(width.saturating_mul(CELL_PX))
-        } else {
-            fusuma::Screen {
-                width,
-                height: self.bounds.h,
-                ..self.device
-            }
-            .with_scale(scale)
-            .class()
-        };
-        if scale != self.scale || class != self.class {
-            // Spacing and sizes are in the styles the tree was built with, so a new scale is a new tree.
-            self.scale = scale;
-            self.class = class;
-            self.open = false;
-            self.insets = fusuma::Screen::new(width, height)
-                .with_shape(self.shape)
-                .insets();
-            self.theme = self.make_theme();
-            self.bounds = bounds;
-            self.tree.clear();
-            self.pages.forget();
-            self.sidebar = [None; 21];
-            self.nav = [None; 3];
-            self.tiles = [None; 21];
-            self.back = None;
-            self.content = None;
-            let _ = self.build();
-        } else if bounds != self.bounds {
-            self.bounds = bounds;
-            self.tree.invalidate();
-        }
+        self.app.resized(width, height, scale_percent);
+        self.settle();
     }
 
     fn frame<R: Renderer>(&mut self, renderer: &mut R) -> Result<Option<Rect>, R::Error> {
@@ -2083,7 +2065,7 @@ mod tests {
 
     fn app() -> (Showcase, fusuma::renderers::vello_cpu::VelloCpu) {
         let mut s = Showcase::new(1024, 600);
-        s.slide = false;
+        s.send(Msg::Sliding(false));
         s.set_page(Page::Buttons);
         let mut r = fusuma::renderers::vello_cpu::new(1024, 600).unwrap();
         assert!(s.frame(&mut r).unwrap().is_some());
@@ -2103,7 +2085,7 @@ mod tests {
     fn go(s: &mut Showcase, page: Page) {
         let id = s.sidebar_item(page).unwrap();
         // The sidebar scrolls: bring the entry into view first.
-        let _ = s.tree.focus(id);
+        let _ = s.app.tree_mut().focus(id);
         tap(s, id);
         assert_eq!(s.page(), page);
     }
@@ -2153,7 +2135,7 @@ mod tests {
         assert!(s.widgets().radios[0].is_some() && s.widgets().click_me.is_none());
         go(&mut s, Page::Progress);
         assert!(s.widgets().bar.is_some() && s.widgets().radios[0].is_none());
-        let status = s.tree().text(s.status.unwrap()).unwrap();
+        let status = s.tree().text(s.find(wid::STATUS).unwrap()).unwrap();
         assert_eq!(status, "Page: Progress");
     }
 
@@ -2164,14 +2146,18 @@ mod tests {
         let w = s.widgets();
         tap(&mut s, w.radios[2].unwrap());
         assert_eq!(
-            s.tree().text(s.tree.find(pages::wid::RADIO_LABEL).unwrap()),
+            s.tree()
+                .text(s.tree().find(pages::wid::RADIO_LABEL).unwrap()),
             Some("Size: Large")
         );
         assert!(
             s.tree().is_checked(w.radios[2].unwrap()) && !s.tree().is_checked(w.radios[1].unwrap())
         );
         tap(&mut s, w.checks[1].unwrap());
-        assert_eq!(s.tree().text(s.status.unwrap()), Some("Location on"));
+        assert_eq!(
+            s.tree().text(s.find(wid::STATUS).unwrap()),
+            Some("Location on")
+        );
         tap(&mut s, w.checks[2].unwrap());
         assert!(
             !s.tree().is_checked(w.checks[2].unwrap()),
@@ -2181,7 +2167,8 @@ mod tests {
         let w = s.widgets();
         tap(&mut s, w.items[3].unwrap());
         assert_eq!(
-            s.tree().text(s.tree.find(pages::wid::LIST_LABEL).unwrap()),
+            s.tree()
+                .text(s.tree().find(pages::wid::LIST_LABEL).unwrap()),
             Some("Chosen: Dune")
         );
     }
@@ -2197,7 +2184,7 @@ mod tests {
         s.tick(4000);
         assert_eq!(s.tree().progress_value(w.bar.unwrap()), Some(500));
         assert_eq!(
-            s.tree().text(s.tree.find(pages::wid::BAR_LABEL).unwrap()),
+            s.tree().text(s.tree().find(pages::wid::BAR_LABEL).unwrap()),
             Some("50%")
         );
         tap(&mut s, w.start.unwrap());
@@ -2237,12 +2224,12 @@ mod tests {
         let target = s.theme_button().unwrap();
         tap(&mut s, target);
         assert!(s.is_dark(), "opening the dropdown changes nothing");
-        assert!(s.tree().is_menu_open(s.theme_menu.unwrap()));
-        let light = s.theme_rows[1].unwrap();
+        assert!(s.tree().is_menu_open(s.find(wid::THEME_MENU).unwrap()));
+        let light = s.theme_row(1).unwrap();
         tap(&mut s, light);
         assert!(!s.is_dark());
         assert!(
-            !s.tree().is_menu_open(s.theme_menu.unwrap()),
+            !s.tree().is_menu_open(s.find(wid::THEME_MENU).unwrap()),
             "choosing closes it"
         );
         let region = s.frame(&mut r).unwrap().unwrap();
@@ -2255,8 +2242,8 @@ mod tests {
             Some("Washi \u{b7} Light")
         );
         assert!(
-            s.tree().is_checked(s.theme_rows[1].unwrap())
-                && !s.tree().is_checked(s.theme_rows[0].unwrap())
+            s.tree().is_checked(s.theme_row(1).unwrap())
+                && !s.tree().is_checked(s.theme_row(0).unwrap())
         );
     }
 
@@ -2317,8 +2304,8 @@ mod tests {
     fn on_a_watch_the_palette_switcher_is_a_tile_of_the_home_screen() {
         let (mut s, mut r) = watch();
         // Eleven tiles are more than the grid shows at once: scroll to the last row.
-        let grid = s.content.unwrap();
-        s.tree.scroll_to(grid, 10_000);
+        let grid = s.find(wid::CONTENT).unwrap();
+        s.app.tree_mut().scroll_to(grid, 10_000);
         s.frame(&mut r).unwrap();
         let tile = s.palette_button().unwrap();
         let last = s.tile(*Page::ALL.last().unwrap()).unwrap();
@@ -2409,7 +2396,10 @@ mod tests {
         assert!(s.tree().is_checked(sw));
         tap(&mut s, sw);
         assert!(!s.tree().is_checked(sw));
-        assert_eq!(s.tree().text(s.status.unwrap()), Some("Wi-Fi off"));
+        assert_eq!(
+            s.tree().text(s.find(wid::STATUS).unwrap()),
+            Some("Wi-Fi off")
+        );
         s.frame(&mut r).unwrap();
         let rect = s.rect_of(sl).unwrap();
         let y = rect.y + (rect.h / 2) as i32;
@@ -2418,7 +2408,7 @@ mod tests {
         assert_eq!(s.tree().slider_value(sl), Some(1000));
         assert_eq!(
             s.tree()
-                .text(s.tree.find(pages::wid::SLIDER_LABEL).unwrap()),
+                .text(s.tree().find(pages::wid::SLIDER_LABEL).unwrap()),
             Some("Volume: 100%")
         );
         go(&mut s, Page::Buttons);
@@ -2429,7 +2419,8 @@ mod tests {
             "the value is kept"
         );
         s.key(Key::Next);
-        s.tree.focus(s.widgets().slider.unwrap());
+        let slider = s.widgets().slider.unwrap();
+        s.app.tree_mut().focus(slider);
         s.key(Key::Left);
         assert_eq!(
             s.tree().slider_value(s.widgets().slider.unwrap()),
@@ -2456,7 +2447,8 @@ mod tests {
         let row = w.items[6].unwrap();
         tap(&mut s, row);
         assert_eq!(
-            s.tree().text(s.tree.find(pages::wid::LIST_LABEL).unwrap()),
+            s.tree()
+                .text(s.tree().find(pages::wid::LIST_LABEL).unwrap()),
             Some("Chosen: Glacier")
         );
         // Dragging scrolls back without choosing anything.
@@ -2467,7 +2459,8 @@ mod tests {
         s.pointer(Pointer::Leave);
         assert_eq!(s.tree().scroll_offset(list), Some(0));
         assert_eq!(
-            s.tree().text(s.tree.find(pages::wid::LIST_LABEL).unwrap()),
+            s.tree()
+                .text(s.tree().find(pages::wid::LIST_LABEL).unwrap()),
             Some("Chosen: Glacier")
         );
     }
@@ -2539,26 +2532,29 @@ mod tests {
         let (mut s, mut r) = app();
         go(&mut s, Page::Icons);
         s.frame(&mut r).unwrap();
-        let f = s.tree.find(pages::wid::ICON_FIELD).unwrap();
+        let f = s.tree().find(pages::wid::ICON_FIELD).unwrap();
         tap(&mut s, f);
         App::text(&mut s, "arrow-up");
-        assert_eq!(s.icon_query.as_str(), "arrow-up");
-        assert_eq!(s.x.icon_page, 1);
-        let mut say = Buf::new();
-        s.page_message(pages::PageMsg::IconPage(2), &mut say);
-        assert_eq!(s.x.icon_page, 2);
-        s.page_message(pages::PageMsg::IconPick(fusuma::Icon::Zap as u16), &mut say);
-        assert_eq!(say.text(), "zap");
+        assert_eq!(s.model().icon_query.as_str(), "arrow-up");
+        assert_eq!(s.model().x.icon_page, 1);
+        s.send(pages::PageMsg::IconPage(2));
+        assert_eq!(s.model().x.icon_page, 2);
+        s.send(pages::PageMsg::IconPick(fusuma::Icon::Zap as u16));
+        assert_eq!(s.model().status.text(), "zap");
         App::text(&mut s, "-right");
-        assert_eq!(s.x.icon_page, 1, "a new search starts at the first page");
+        assert_eq!(
+            s.model().x.icon_page,
+            1,
+            "a new search starts at the first page"
+        );
         s.frame(&mut r).unwrap();
         // The search is by name, whatever the case.
         assert!(pages::has("arrow-up-right", "ARROW-UP"));
         assert!(!pages::has("house", "arrow"));
         assert!(s.tree().len() < NODES);
         // Filled in, the same icons: the grid's buttons and the pick draw them filled.
-        s.page_message(pages::PageMsg::IconFill(1), &mut say);
-        assert!(s.x.icon_filled);
+        s.send(pages::PageMsg::IconFill(1));
+        assert!(s.model().x.icon_filled);
         App::edit(&mut s, fusuma::Edit::SelectAll);
         App::text(&mut s, "circle-");
         s.frame(&mut r).unwrap();
@@ -2572,10 +2568,9 @@ mod tests {
     fn the_elevation_is_drawn_as_the_theme_says_and_differs_between_the_styles() {
         let (mut s, mut r) = app();
         go(&mut s, Page::AgentGrid);
-        let mut say = Buf::new();
         let mut seen = std::vec::Vec::new();
         for (i, name) in ["design", "sheets", "blur", "off"].into_iter().enumerate() {
-            s.page_message(pages::PageMsg::Shadows(i as u8), &mut say);
+            s.send(pages::PageMsg::Shadows(i as u8));
             s.frame(&mut r).unwrap();
             assert!(s.tree().len() < NODES);
             let png = fusuma::renderers::vello_cpu::png(&r).unwrap();
@@ -2592,11 +2587,11 @@ mod tests {
         // The card that shows them all, scrolled into view.
         if let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") {
             go(&mut s, Page::Elevation);
-            s.page_message(pages::PageMsg::Shadows(2), &mut say);
-            s.page_message(pages::PageMsg::Blur(500), &mut say);
+            s.send(pages::PageMsg::Shadows(2));
+            s.send(pages::PageMsg::Blur(500));
             s.frame(&mut r).unwrap();
             let mut shot = |s: &mut Showcase, v: u16| {
-                s.page_message(pages::PageMsg::Blur(v), &mut say);
+                s.send(pages::PageMsg::Blur(v));
                 s.frame(&mut r).unwrap();
                 App::tick(s, 1000);
                 s.redraw_all();
@@ -2622,7 +2617,7 @@ mod tests {
         assert!(App::wants_text(&s), "the field has the focus");
         App::text(&mut s, ", world");
         assert_eq!(
-            s.tree().text(s.tree.find(pages::wid::ECHO).unwrap()),
+            s.tree().text(s.tree().find(pages::wid::ECHO).unwrap()),
             Some("You typed: Hello, world")
         );
         App::edit(&mut s, fusuma::Edit::Backspace);
@@ -2636,7 +2631,7 @@ mod tests {
         );
         s.key(Key::Activate);
         assert_eq!(
-            s.tree().text(s.status.unwrap()),
+            s.tree().text(s.find(wid::STATUS).unwrap()),
             Some("Submitted: Hello, worl")
         );
         go(&mut s, Page::Buttons);
@@ -2651,7 +2646,7 @@ mod tests {
 
     fn phone() -> (Showcase, fusuma::renderers::vello_cpu::VelloCpu) {
         let mut s = Showcase::new(600, 800);
-        s.slide = false;
+        s.send(Msg::Sliding(false));
         s.set_page(Page::Buttons);
         let mut r = fusuma::renderers::vello_cpu::new(600, 800).unwrap();
         s.frame(&mut r).unwrap();
@@ -2694,7 +2689,10 @@ mod tests {
             "and before the first the last"
         );
         let want = std::format!("Page: {}", Page::ALL.last().unwrap().name());
-        assert_eq!(s.tree().text(s.status.unwrap()), Some(want.as_str()));
+        assert_eq!(
+            s.tree().text(s.find(wid::STATUS).unwrap()),
+            Some(want.as_str())
+        );
     }
 
     #[test]
@@ -2885,7 +2883,7 @@ mod tests {
 
     fn watch() -> (Showcase, fusuma::renderers::vello_cpu::VelloCpu) {
         let mut s = Showcase::new(410, 502);
-        s.slide = false;
+        s.send(Msg::Sliding(false));
         let mut r = fusuma::renderers::vello_cpu::new(410, 502).unwrap();
         s.frame(&mut r).unwrap();
         (s, r)
@@ -2895,7 +2893,7 @@ mod tests {
     fn a_tiny_panel_is_a_list_with_no_palette_and_its_pages_stack_what_sat_side_by_side() {
         let micro = |w, h| {
             let mut s = Showcase::new(w, h);
-            s.slide = false;
+            s.send(Msg::Sliding(false));
             let mut r = fusuma::renderers::vello_cpu::new(w, h).unwrap();
             s.frame(&mut r).unwrap();
             (s, r)
@@ -2907,7 +2905,7 @@ mod tests {
             None,
             "no palette switcher on a panel with no colours"
         );
-        assert!(s.palette_button.is_none() && s.theme_menu.is_none());
+        assert!(s.palette_button().is_none() && s.find(wid::THEME_MENU).is_none());
         // One tile to a row, all the same width, one under the other.
         let rects: std::vec::Vec<_> = Page::ALL
             .iter()
@@ -2923,7 +2921,7 @@ mod tests {
         assert!(rects[0].right() <= 128, "inside the 128 px: {:?}", rects[0]);
         // A page: the two buttons are one under the other, both inside the screen.
         let id = s.tile(Page::Buttons).unwrap();
-        s.tree.focus(id);
+        s.app.tree_mut().focus(id);
         tap(&mut s, id);
         s.frame(&mut r).unwrap();
         let (a, b) = (
@@ -2940,7 +2938,7 @@ mod tests {
             &mut p,
             fusuma::Screen::new(128, 296).with_form_factor(fusuma::FormFactor::Panel),
         );
-        assert!(!p.micro() && p.class == Class::Watch);
+        assert!(!p.micro() && p.class() == Class::Watch);
         // And the watch and the phone are not.
         assert!(!Showcase::new(410, 502).micro() && !Showcase::new(800, 480).micro());
     }
@@ -2948,7 +2946,7 @@ mod tests {
     fn open(s: &mut Showcase, p: Page) {
         let id = s.tile(p).unwrap();
         // A tile below the window is scrolled to first, as a keyboard user would by tabbing to it.
-        s.tree.focus(id);
+        s.app.tree_mut().focus(id);
         tap(s, id);
     }
 
@@ -2961,7 +2959,7 @@ mod tests {
     fn toggle_theme(s: &mut Showcase) {
         let id = s.theme_button().unwrap();
         tap(s, id);
-        let row = s.theme_rows[usize::from(s.is_dark())].unwrap();
+        let row = s.theme_row(usize::from(s.is_dark())).unwrap();
         tap(s, row);
     }
 
@@ -2978,7 +2976,7 @@ mod tests {
             .iter()
             .position(|p| p.name == next.name)
             .unwrap();
-        let row = s.palette_rows[at].unwrap();
+        let row = s.find(nth(wid::PALETTE_ROW0, at)).unwrap();
         tap(s, row);
     }
 
@@ -2987,7 +2985,7 @@ mod tests {
         let id = s.theme_button().unwrap();
         tap(s, id);
         let at = Design::ALL.iter().position(|x| *x == d).unwrap();
-        let row = s.design_rows[at].unwrap();
+        let row = s.find(nth(wid::DESIGN_ROW0, at)).unwrap();
         tap(s, row);
     }
 
@@ -3065,7 +3063,7 @@ mod tests {
         assert_eq!(s.clicks(), 2);
         assert!(
             s.tree()
-                .text(s.tree.find(pages::wid::COUNTER).unwrap())
+                .text(s.tree().find(pages::wid::COUNTER).unwrap())
                 .unwrap()
                 .contains('2')
         );
@@ -3173,7 +3171,7 @@ mod tests {
             s.frame(&mut screen).unwrap();
             let mut ids = std::vec![s.theme_button().unwrap()];
             ids.extend(Page::ALL.iter().filter_map(|p| s.tile(*p)));
-            let window = s.rect_of(s.content.unwrap()).unwrap();
+            let window = s.rect_of(s.find(wid::CONTENT).unwrap()).unwrap();
             for id in ids {
                 // What is scrolled out of its window is clipped there; judge the part that shows.
                 let rc = s.rect_of(id).unwrap();
@@ -3203,7 +3201,7 @@ mod tests {
     #[test]
     fn a_reflective_glass_stops_the_motion_and_a_micro_board_gets_the_small_layout() {
         let mut s = Showcase::new(296, 128);
-        let before = s.theme.motion;
+        let before = s.theme().motion;
         assert!(before.normal_ms > 0, "an ordinary screen moves");
         App::screen(
             &mut s,
@@ -3211,13 +3209,13 @@ mod tests {
                 .with_form_factor(fusuma::FormFactor::Micro)
                 .with_glass(fusuma::DisplayKind::Reflective, 1, 300),
         );
-        assert_eq!(s.theme.motion.normal_ms, 0, "e-ink does not animate");
-        assert_eq!(s.theme.motion.fast_ms, 0);
-        assert_eq!(s.class, Class::Watch);
+        assert_eq!(s.theme().motion.normal_ms, 0, "e-ink does not animate");
+        assert_eq!(s.theme().motion.fast_ms, 0);
+        assert_eq!(s.class(), Class::Watch);
         // A resize afterwards keeps what the device is.
         App::resized(&mut s, 296, 128, 100);
         assert!(s.device().is_reflective());
-        assert_eq!(s.theme.motion.normal_ms, 0);
+        assert_eq!(s.theme().motion.normal_ms, 0);
         // A phone told its glass is 68 mm wide gets the phone layout though 360 logical px is under the watch limit.
         let mut p = Showcase::new(1080, 2400);
         App::screen(
@@ -3225,7 +3223,7 @@ mod tests {
             fusuma::Screen::new(1080, 2400).with_size_mm(68, 150),
         );
         App::resized(&mut p, 1080, 2400, 300);
-        assert_eq!(p.class, Class::Phone);
+        assert_eq!(p.class(), Class::Phone);
     }
 
     #[test]
@@ -3314,19 +3312,25 @@ mod tests {
             !s.tree().is_dialog_open(d),
             "a press outside asked to close it, and the app did"
         );
-        assert_eq!(s.tree().text(s.status.unwrap()), Some("Cancelled"));
+        assert_eq!(
+            s.tree().text(s.find(wid::STATUS).unwrap()),
+            Some("Cancelled")
+        );
         // Reopen, then Cancel.
         tap_id(&mut s, del);
         s.frame(&mut r).unwrap();
         tap_id(&mut s, cancel);
         assert!(!s.tree().is_dialog_open(d));
-        assert_eq!(s.tree().text(s.status.unwrap()), Some("Cancelled"));
+        assert_eq!(
+            s.tree().text(s.find(wid::STATUS).unwrap()),
+            Some("Cancelled")
+        );
         // Reopen, then Delete.
         tap_id(&mut s, del);
         s.frame(&mut r).unwrap();
         tap_id(&mut s, ok);
         assert!(!s.tree().is_dialog_open(d));
-        assert_eq!(s.tree().text(s.status.unwrap()), Some("Deleted"));
+        assert_eq!(s.tree().text(s.find(wid::STATUS).unwrap()), Some("Deleted"));
         // Reopen, then Escape.
         tap_id(&mut s, del);
         s.frame(&mut r).unwrap();
@@ -3412,12 +3416,143 @@ mod tests {
     }
 
     #[test]
+    fn the_parts_made_only_when_what_they_show_changes_follow_everything_they_show() {
+        // The sidebar, the dropdown and a watch's tiles are skipped on a pass where their key is as it was, so the key has
+        // to name all they show: the page, the mode, the palette, the design.
+        let (mut s, _) = app();
+        let checked = |s: &Showcase, id: Id| s.tree().is_checked(s.find(id).unwrap());
+        let at = |p: &Palette| Palette::ALL.iter().position(|x| x.name == p.name).unwrap();
+        s.send(Msg::ThemeMenu(true));
+        assert!(checked(&s, nth(wid::THEME_ROW0, 0)) && !checked(&s, nth(wid::THEME_ROW0, 1)));
+        s.send(Msg::UseDark(false));
+        assert!(
+            !checked(&s, nth(wid::THEME_ROW0, 0)) && checked(&s, nth(wid::THEME_ROW0, 1)),
+            "the dropdown follows the mode"
+        );
+        let (washi, ocean) = (at(&Palette::WASHI), at(&Palette::OCEAN));
+        assert!(checked(&s, nth(wid::PALETTE_ROW0, washi)));
+        s.send(Msg::UsePalette(ocean as u8, 255));
+        assert!(
+            checked(&s, nth(wid::PALETTE_ROW0, ocean))
+                && !checked(&s, nth(wid::PALETTE_ROW0, washi)),
+            "and the palette"
+        );
+        // The sidebar: the page that is on, and the pages the design has.
+        assert!(s.tree().is_checked(s.sidebar_item(Page::Buttons).unwrap()));
+        s.send(Msg::Show(Page::List));
+        assert!(s.tree().is_checked(s.sidebar_item(Page::List).unwrap()));
+        assert!(!s.tree().is_checked(s.sidebar_item(Page::Buttons).unwrap()));
+        assert!(s.sidebar_item(Page::Elevation).is_some());
+        s.send(Msg::UsePalette(at(&Design::Cyberdeck.palette()) as u8, 255));
+        assert_eq!(
+            s.sidebar_item(Page::Elevation),
+            None,
+            "Cyberdeck has no such page"
+        );
+        s.send(Msg::UsePalette(washi as u8, 255));
+        assert!(s.sidebar_item(Page::Elevation).is_some());
+
+        // A watch's tiles: the palette tile names the palette, and the design decides the tiles.
+        let (mut w, _) = watch();
+        let label = |w: &Showcase| {
+            let mut b = Buf::new();
+            let _ = b.write_str(w.tree().text(w.palette_button().unwrap()).unwrap());
+            b
+        };
+        let before = label(&w);
+        w.send(Msg::UsePalette(ocean as u8, 255));
+        assert_ne!(
+            label(&w).text(),
+            before.text(),
+            "the tile follows the palette"
+        );
+        assert!(w.tile(Page::Elevation).is_some());
+        w.send(Msg::UsePalette(at(&Design::Cyberdeck.palette()) as u8, 255));
+        assert_eq!(w.tile(Page::Elevation), None);
+    }
+
+    #[test]
+    fn a_message_is_no_bigger_than_the_text_it_can_carry() {
+        // Every widget that answers has a place in the table of handlers, and a place is as big as a message: with a
+        // palette in one (144 bytes) the table of 256 was 40 KB of a chip's memory.
+        assert!(
+            core::mem::size_of::<Msg>() <= core::mem::size_of::<fusuma::InputText>() + 8,
+            "{} bytes",
+            core::mem::size_of::<Msg>()
+        );
+    }
+
+    #[test]
+    fn the_messages_of_a_session_played_again_lead_to_the_same_state() {
+        // What a person did is a list of messages, and the state is those messages applied in order: a host can record a
+        // session and a test can play it back with no screen at all.
+        let mut app: Runner<Demo, NODES, HANDLERS, 128> = Runner::new(1024, 600);
+        let mut r = fusuma::renderers::vello_cpu::new(1024, 600).unwrap();
+        let press = |app: &mut Runner<Demo, NODES, HANDLERS, 128>, r: &mut _, id: Id| {
+            app.frame(r).unwrap();
+            let node = app.tree().find(id).unwrap_or_else(|| panic!("no {id:?}"));
+            let at = app.tree().rect(node).unwrap();
+            let p = Point::new(at.x + (at.w / 2) as i32, at.y + (at.h / 2) as i32);
+            for e in [Pointer::Down(p), Pointer::Up(p), Pointer::Leave] {
+                app.pointer(e);
+            }
+            app.tick(300);
+        };
+        // The sidebar scrolls, so a page far down it is asked for as its row would.
+        app.send(Msg::Go(Page::Buttons));
+        press(&mut app, &mut r, wid::CLICK_ME);
+        press(&mut app, &mut r, wid::CLICK_ME);
+        press(&mut app, &mut r, wid::DELETE);
+        press(&mut app, &mut r, wid::DIALOG_OK);
+        app.send(Msg::Go(Page::Selection));
+        press(&mut app, &mut r, wid::CHECK1);
+        press(&mut app, &mut r, nth(wid::RADIO0, 2));
+        app.send(Msg::Go(Page::Text));
+        press(&mut app, &mut r, wid::FIELD);
+        App::text(&mut app, " there");
+        app.key(Key::Activate);
+        app.send(Msg::Go(Page::Progress));
+        press(&mut app, &mut r, wid::START);
+        for _ in 0..20 {
+            app.tick(100);
+            app.frame(&mut r).unwrap();
+        }
+        press(&mut app, &mut r, wid::THEME_BUTTON);
+        press(&mut app, &mut r, nth(wid::THEME_ROW0, 1));
+        press(&mut app, &mut r, wid::THEME_BUTTON);
+        press(&mut app, &mut r, nth(wid::DESIGN_ROW0, 1));
+        App::resized(&mut app, 600, 800, 100);
+        press(&mut app, &mut r, wid::NEXT);
+
+        let now = app.state().clone();
+        assert_eq!(
+            (now.clicks, now.dark, now.palette.design(), now.page),
+            (2, false, Design::Cyberdeck, Page::Reading),
+            "the session did what it was meant to: {}",
+            now.status.text()
+        );
+        assert_eq!(now.typed.as_str(), "Hello there");
+        assert!(
+            now.fill_ms > 0 && now.location && now.size == 2,
+            "{} {} {}",
+            now.fill_ms,
+            now.location,
+            now.size
+        );
+        assert_eq!(app.lost(), fusuma::Lost::default(), "nothing was dropped");
+        let log: std::vec::Vec<Msg> = app.log().map(|(_, m)| m).collect();
+        assert!(log.len() > 30 && log.len() < 128, "{} messages", log.len());
+        let again = Runner::<Demo, NODES, HANDLERS, 128>::replay(Model::new(), log);
+        assert_eq!(again, now);
+    }
+
+    #[test]
     fn the_new_page_slides_in_from_the_right_and_settles_in_its_place() {
         let (mut s, mut r) = app();
-        s.slide = true;
+        s.send(Msg::Sliding(true));
         go(&mut s, Page::Navigation);
         s.frame(&mut r).unwrap();
-        let c = s.content.unwrap();
+        let c = s.find(wid::CONTENT).unwrap();
         let (dx, _) = s.tree().slide_offset(c).unwrap();
         assert!(dx > 0, "it starts to the right: {dx}");
         let mut last = dx;
@@ -3440,7 +3575,7 @@ mod tests {
         tap(&mut s, tabs[2]);
         assert!(s.tree().is_checked(tabs[2]) && !s.tree().is_checked(tabs[0]));
         assert_eq!(
-            s.tree().text(s.tree.find(pages::wid::TAB_LABEL).unwrap()),
+            s.tree().text(s.tree().find(pages::wid::TAB_LABEL).unwrap()),
             Some("Settings tab")
         );
         // The choice is kept when the page is left and come back to.
@@ -3470,16 +3605,19 @@ mod tests {
             s.tree().is_toast_shown(toast),
             "and a toast says what was chosen"
         );
-        assert_eq!(s.tree().text(s.status.unwrap()), Some("Edit"));
+        assert_eq!(s.tree().text(s.find(wid::STATUS).unwrap()), Some("Edit"));
         // Dismissing the menu is not a dismissal of the confirmation dialog.
         tap(&mut s, button);
-        let outside = s.tab_outside_point();
+        let outside = Point::new(s.device().width as i32 - 3, s.device().height as i32 - 3);
         for e in [Pointer::Down(outside), Pointer::Up(outside), Pointer::Leave] {
             s.pointer(e);
         }
         assert!(!s.tree().is_menu_open(menu));
-        assert_ne!(s.tree().text(s.status.unwrap()), Some("Cancelled"));
-        assert!(!s.tree().is_dialog_open(s.dialog[0].unwrap()));
+        assert_ne!(
+            s.tree().text(s.find(wid::STATUS).unwrap()),
+            Some("Cancelled")
+        );
+        assert!(!s.tree().is_dialog_open(s.dialog_nodes()[0].unwrap()));
     }
 
     #[test]
@@ -3495,7 +3633,8 @@ mod tests {
         s.pointer(Pointer::Up(Point::new(p.x + 60, p.y)));
         s.pointer(Pointer::Leave);
         assert_eq!(
-            s.tree().text(s.tree.find(pages::wid::CARD_LABEL).unwrap()),
+            s.tree()
+                .text(s.tree().find(pages::wid::CARD_LABEL).unwrap()),
             Some("Swiped Right (1)")
         );
         s.pointer(Pointer::Down(p));
@@ -3520,45 +3659,45 @@ mod tests {
         };
         // The page scrolls: a part below the window is focused (which scrolls to it) before it is pressed.
         let press = |s: &mut Showcase, r: &mut _, id| {
-            s.tree.focus(id);
+            s.app.tree_mut().focus(id);
             s.frame(r).unwrap();
             tap(s, id);
         };
         let status = |s: &Showcase| {
-            s.status
+            s.find(wid::STATUS)
                 .and_then(|id| s.tree().text(id))
                 .map(std::string::ToString::to_string)
         };
         // The segmented control.
         let week = by(&s, "Week");
         press(&mut s, &mut r, week);
-        assert_eq!(s.segment, 1);
+        assert_eq!(s.model().segment, 1);
         assert_eq!(status(&s).as_deref(), Some("Week"));
         // A chip toggles, and several can be on.
         let bt = by(&s, "Bluetooth");
         press(&mut s, &mut r, bt);
-        assert_eq!(s.chips, [true, true, false]);
+        assert_eq!(s.model().chips, [true, true, false]);
         assert_eq!(status(&s).as_deref(), Some("Bluetooth on"));
         let wifi = by(&s, "Wi-Fi");
         press(&mut s, &mut r, wifi);
-        assert_eq!(s.chips, [false, true, false]);
+        assert_eq!(s.model().chips, [false, true, false]);
         // Pagination: page 3 is current, the next arrow goes to 4, a number goes there.
-        assert_eq!(s.page_no, 3);
+        assert_eq!(s.model().page_no, 3);
         let next = by(&s, ">");
         press(&mut s, &mut r, next);
-        assert_eq!(s.page_no, 4);
+        assert_eq!(s.model().page_no, 4);
         assert_eq!(status(&s).as_deref(), Some("Page 4"));
         let last = by(&s, "24");
         press(&mut s, &mut r, last);
-        assert_eq!(s.page_no, 24);
+        assert_eq!(s.model().page_no, 24);
         s.frame(&mut r).unwrap();
         assert!(s.tree().is_disabled(by(&s, ">")), "no page after the last");
         // The steps move on, and come round to the first again.
         let more = by(&s, "Next step");
         press(&mut s, &mut r, more);
-        assert_eq!((s.step, status(&s).as_deref()), (2, Some("Step 3")));
+        assert_eq!((s.model().step, status(&s).as_deref()), (2, Some("Step 3")));
         press(&mut s, &mut r, more);
-        assert_eq!(s.step, 0);
+        assert_eq!(s.model().step, 0);
         // The snackbar and a breadcrumb.
         let undo = by(&s, "Undo");
         press(&mut s, &mut r, undo);
@@ -3581,12 +3720,12 @@ mod tests {
         };
         let press = |s: &mut Showcase, r: &mut _, name: &str| {
             let id = by(s, name);
-            s.tree.focus(id);
+            s.app.tree_mut().focus(id);
             s.frame(r).unwrap();
             tap(s, id);
         };
         let status = |s: &Showcase| {
-            s.status
+            s.find(wid::STATUS)
                 .and_then(|id| s.tree().text(id))
                 .map(std::string::ToString::to_string)
         };
@@ -3601,63 +3740,66 @@ mod tests {
             .map(|n| n.id)
             .collect();
         assert_eq!(stars.len(), 5);
-        s.tree.focus(stars[4]);
+        s.app.tree_mut().focus(stars[4]);
         s.frame(&mut r).unwrap();
         tap(&mut s, stars[4]);
-        assert_eq!(s.x.rating, 5);
+        assert_eq!(s.model().x.rating, 5);
         assert_eq!(status(&s).as_deref(), Some("5 of 5"));
         press(&mut s, &mut r, ">");
-        assert_eq!(s.x.slide, 1);
+        assert_eq!(s.model().x.slide, 1);
         assert!(s.tree().semantics().any(|n| n.name == "Pick a theme"));
         // Pickers: the calendar, the time, the select, the tree, the fold.
         go(&mut s, Page::Pickers);
         settle(&mut s);
         s.frame(&mut r).unwrap();
         press(&mut s, &mut r, "20");
-        assert_eq!(s.x.day, 20);
+        assert_eq!(s.model().x.day, 20);
         assert_eq!(status(&s).as_deref(), Some("20 November 2026"));
         press(&mut s, &mut r, ">");
-        assert_eq!((s.x.year, s.x.month), (2026, 12));
+        assert_eq!((s.model().x.year, s.model().x.month), (2026, 12));
         press(&mut s, &mut r, ">");
         press(&mut s, &mut r, "<");
-        assert_eq!((s.x.year, s.x.month), (2026, 12));
+        assert_eq!((s.model().x.year, s.model().x.month), (2026, 12));
         for _ in 0..12 {
             press(&mut s, &mut r, ">");
         }
-        assert_eq!((s.x.year, s.x.month), (2027, 12), "a year on");
+        assert_eq!(
+            (s.model().x.year, s.model().x.month),
+            (2027, 12),
+            "a year on"
+        );
         // 31 December selected is held to the month's length when the month changes.
-        s.x.day = 31;
-        s.sync_pages();
+        s.send(Msg::Day(31));
         press(&mut s, &mut r, "<");
-        assert_eq!((s.x.month, s.x.day), (11, 30));
+        assert_eq!((s.model().x.month, s.model().x.day), (11, 30));
         let plus = s
             .tree()
             .semantics()
             .filter(|n| n.name == "+")
             .map(|n| n.id)
             .collect::<std::vec::Vec<_>>();
-        s.tree.focus(plus[0]);
+        s.app.tree_mut().focus(plus[0]);
         s.frame(&mut r).unwrap();
         tap(&mut s, plus[0]);
-        assert_eq!((s.x.hour, s.x.minute), (10, 30));
+        assert_eq!((s.model().x.hour, s.model().x.minute), (10, 30));
         assert_eq!(status(&s).as_deref(), Some("10:30"));
         // The select opens, and picking closes it and shows the choice.
         press(&mut s, &mut r, "Medium");
-        assert!(s.x.size_open);
+        assert!(s.model().x.size_open);
         press(&mut s, &mut r, "Large");
-        assert_eq!((s.x.size, s.x.size_open), (Some(2), false));
+        assert_eq!((s.model().x.size, s.model().x.size_open), (Some(2), false));
         // The tree: folding hides the children and selects the folder.
         let before = s.tree().semantics().filter(|n| n.name == "lib.rs").count();
         assert_eq!(before, 1);
         press(&mut s, &mut r, "v");
-        assert!(!s.x.tree_open);
+        assert!(!s.model().x.tree_open);
         assert_eq!(
             s.tree().semantics().filter(|n| n.name == "lib.rs").count(),
             0
         );
         // The fold opens.
         press(&mut s, &mut r, "More");
-        assert!(s.x.fold);
+        assert!(s.model().x.fold);
         assert!(
             s.tree()
                 .semantics()
@@ -3672,14 +3814,14 @@ mod tests {
         settle(&mut s);
         s.frame(&mut r).unwrap();
         let before = s
-            .rect_of(s.tree.find(pages::wid::CLICK_ME).unwrap())
+            .rect_of(s.tree().find(pages::wid::CLICK_ME).unwrap())
             .unwrap();
         s.set_text_scale(150);
         s.frame(&mut r).unwrap();
         assert_eq!(s.text_scale(), 150);
         assert_eq!(s.page(), Page::Buttons, "the page is kept");
         let after = s
-            .rect_of(s.tree.find(pages::wid::CLICK_ME).unwrap())
+            .rect_of(s.tree().find(pages::wid::CLICK_ME).unwrap())
             .unwrap();
         assert!(
             after.h > before.h && after.w > before.w,
@@ -3687,15 +3829,15 @@ mod tests {
         );
         assert!(s.theme().text.body > Theme::DARK.text.body, "bigger text");
         // The same value again changes nothing, and it is held to 50 to 400.
-        let nodes = s.tree.len();
+        let nodes = s.tree().len();
         s.set_text_scale(150);
-        assert_eq!(s.tree.len(), nodes);
+        assert_eq!(s.tree().len(), nodes);
         s.set_text_scale(9000);
         assert_eq!(s.text_scale(), 400);
         s.set_text_scale(100);
         s.frame(&mut r).unwrap();
         assert_eq!(
-            s.rect_of(s.tree.find(pages::wid::CLICK_ME).unwrap()),
+            s.rect_of(s.tree().find(pages::wid::CLICK_ME).unwrap()),
             Some(before)
         );
     }
@@ -3706,8 +3848,8 @@ mod tests {
         go(&mut s, Page::Buttons);
         settle(&mut s);
         s.frame(&mut r).unwrap();
-        let click = s.tree.find(pages::wid::CLICK_ME).unwrap();
-        let del = s.tree.find(pages::wid::DELETE).unwrap();
+        let click = s.tree().find(pages::wid::CLICK_ME).unwrap();
+        let del = s.tree().find(pages::wid::DELETE).unwrap();
         let (a, b) = (s.rect_of(click).unwrap(), s.rect_of(del).unwrap());
         assert!(a.x < b.x, "left to right: Click me is first, on the left");
         s.set_rtl(true);
@@ -3721,13 +3863,13 @@ mod tests {
         tap(&mut s, click);
         assert!(
             s.tree()
-                .text(s.tree.find(pages::wid::COUNTER).unwrap())
+                .text(s.tree().find(pages::wid::COUNTER).unwrap())
                 .is_some_and(|t| t.contains('1'))
         );
         // The sidebar and the page are inside the screen.
         for n in s.tree().semantics() {
             assert!(
-                n.rect.x >= 0 && n.rect.right() <= i32::try_from(s.bounds.w).unwrap() + 1,
+                n.rect.x >= 0 && n.rect.right() <= i32::try_from(s.device().width).unwrap() + 1,
                 "{n:?}"
             );
         }
@@ -3805,11 +3947,10 @@ mod tests {
             for p in Page::ALL {
                 if want_class == Class::Watch {
                     // The tile grid: open the page by its tile.
-                    s.open = false;
-                    s.rebuild();
+                    s.send(Msg::Back);
                     s.layout(&fusuma::CellMeasure);
                     if let Some(t) = s.tile(p) {
-                        let _ = s.tree.focus(t);
+                        let _ = s.app.tree_mut().focus(t);
                         tap_cells(&mut s, t);
                     }
                 } else {

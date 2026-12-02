@@ -1696,7 +1696,7 @@ pub struct Tree<const N: usize> {
     /// The virtual lists (see `virtual_list`).
     pub(crate) virts: [Option<crate::virtual_list::Virt>; crate::virtual_list::MAX_LISTS],
     /// The names the app gave to nodes (see `ids`).
-    pub(crate) names: crate::ids::Names,
+    pub(crate) names: crate::ids::Names<N>,
     pub(crate) hovered: Option<NodeId>,
     /// The widget the keyboard acts on.
     pub(crate) focus: Option<NodeId>,

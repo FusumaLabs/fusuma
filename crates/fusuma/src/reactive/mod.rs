@@ -41,8 +41,8 @@ pub use components::{
     steps, table, tag, tile, timeline, tree_item,
 };
 pub use container::{
-    Animated, Classed, Column, Container, Named, Row, Show, animate, card, class, column, elevated,
-    grid, grid_tracks, named, row, show, wrap,
+    Animated, Classed, Column, Container, Named, Row, Show, Styled, animate, card, class, column,
+    elevated, grid, grid_tracks, named, row, show, styled, wrap,
 };
 #[cfg(feature = "box-model")]
 pub use container::{area, grid_areas};
@@ -328,6 +328,50 @@ impl<M: Clone, V: Part<M>> Children<M> for &[V] {
         let parts = core::mem::take(&mut cx.parts);
         let mut at = cx.tree.first_child(parent);
         for v in *self {
+            if at.is_some() {
+                v.rebuild_part(cx, parent, &mut at);
+            } else {
+                // More than there were: the tree being full leaves the page smaller, as for any view that does not fit.
+                let _ = v.build_part(cx, parent);
+            }
+        }
+        // Fewer than there were: the rest goes.
+        while let Some(extra) = at {
+            at = cx.tree.next_sibling(extra);
+            cx.tree.remove(extra);
+        }
+        cx.branch_shift = shift;
+        cx.parts = parts;
+    }
+}
+
+/// A fixed number of parts of one kind, where there is no allocator to hold a `Vec`: the rows of a menu, the tiles of a
+/// grid (`core::array::from_fn`), each of them a view or an `Option` of one.
+impl<M: Clone, V: Part<M>, const LEN: usize> Children<M> for [V; LEN] {
+    fn build_all<const N: usize, const K: usize>(
+        &self,
+        cx: &mut Cx<'_, M, N, K>,
+        parent: NodeId,
+    ) -> Result<(), BuildError> {
+        let shift = core::mem::take(&mut cx.branch_shift);
+        let parts = core::mem::take(&mut cx.parts);
+        for v in self {
+            v.build_part(cx, parent)?;
+        }
+        cx.branch_shift = shift;
+        cx.parts = parts;
+        Ok(())
+    }
+
+    fn rebuild_all<const N: usize, const K: usize>(
+        &self,
+        cx: &mut Cx<'_, M, N, K>,
+        parent: NodeId,
+    ) {
+        let shift = core::mem::take(&mut cx.branch_shift);
+        let parts = core::mem::take(&mut cx.parts);
+        let mut at = cx.tree.first_child(parent);
+        for v in self {
             if at.is_some() {
                 v.rebuild_part(cx, parent, &mut at);
             } else {

@@ -55,6 +55,36 @@ pub mod wid {
     pub const ICON_FIELD: Id = Id::new(36);
     /// The first of the twelve rows of the list.
     pub const ITEM0: Id = Id::new(40);
+
+    // The parts of the screen around the page.
+    /// The page on show (on a watch's home screen, the grid of tiles).
+    pub const CONTENT: Id = Id::new(101);
+    /// The line that says what happened.
+    pub const STATUS: Id = Id::new(102);
+    /// A watch's back button.
+    pub const BACK: Id = Id::new(103);
+    /// A phone's Previous button, the name of the page and the Next button.
+    pub const PREV: Id = Id::new(104);
+    pub const NAV_LABEL: Id = Id::new(105);
+    pub const NEXT: Id = Id::new(106);
+    /// The button of the theme dropdown, the dropdown, and its Dark and Light rows.
+    pub const THEME_BUTTON: Id = Id::new(107);
+    pub const THEME_MENU: Id = Id::new(108);
+    pub const THEME_ROW0: Id = Id::new(109);
+    /// The dropdown's Fusuma and Cyberdeck rows.
+    pub const DESIGN_ROW0: Id = Id::new(111);
+    /// A watch's palette tile.
+    pub const PALETTE_BUTTON: Id = Id::new(113);
+    /// The confirmation dialog, its Cancel button and its Delete button.
+    pub const DIALOG: Id = Id::new(114);
+    pub const DIALOG_CANCEL: Id = Id::new(115);
+    pub const DIALOG_OK: Id = Id::new(116);
+    /// The sidebar's entry of the first page; the others follow in `Page::ALL`'s order.
+    pub const SIDEBAR0: Id = Id::new(130);
+    /// A watch's tile of the first page.
+    pub const TILE0: Id = Id::new(160);
+    /// The dropdown's row of the first palette, in `Palette::ALL`'s order.
+    pub const PALETTE_ROW0: Id = Id::new(200);
 }
 
 /// What the pages send.
@@ -80,8 +110,8 @@ pub enum PageMsg {
     StartStop,
     /// Reset the progress bar.
     Reset,
-    /// The text field changed (the app reads the text from the field).
-    Typed,
+    /// The text field changed to this.
+    Typed(fusuma::InputText),
     /// Enter was pressed in the text field.
     Submit,
     /// A tab was chosen.
@@ -104,8 +134,10 @@ pub enum PageMsg {
     Segment(u8),
     /// A page of the pagination.
     PageTo(u32),
-    /// The search field of the Icons page changed (the app reads the text from the field).
-    IconQuery,
+    /// The search field of the Icons page changed to this.
+    IconQuery(fusuma::InputText),
+    /// Enter in the search field: back to the first page of what was found.
+    IconSubmit,
     /// A page of the Icons page.
     IconPage(u32),
     /// Outline (0) or filled (1) on the Icons page.
@@ -166,6 +198,52 @@ pub enum PageMsg {
     TreeToggle,
     /// A row of the tree.
     TreeSelect(u8),
+
+    // What the screen around the page sends.
+    /// An entry of the sidebar: show the page and say so.
+    Go(crate::Page),
+    /// Show the page, from the host (an address, a script): nothing is said.
+    Show(crate::Page),
+    /// A tile of a watch's home screen: open the page.
+    Open(crate::Page),
+    /// A watch's back button.
+    Back,
+    /// A phone's Previous and Next buttons.
+    Prev,
+    /// A phone's Next button.
+    Next,
+    /// Open or close the theme dropdown.
+    ThemeMenu(bool),
+    /// The dropdown's Dark (`true`) or Light row.
+    Dark(bool),
+    /// A palette of the dropdown, by its place in `Palette::ALL`.
+    Palette(u8),
+    /// A design of the dropdown, by its place in `Design::ALL`: it starts with its own palette.
+    Design(u8),
+    /// A watch's palette tile: the next palette of the design that is on.
+    NextPalette,
+    /// The colours the host's settings ask for: a palette by its place in `Palette::ALL`, and the main action put on it
+    /// by its place in `Accent::ALL` (255 for the palette's own). Two numbers and not the colours themselves, which
+    /// would make every message, and every widget's place in the table of handlers, 150 bytes.
+    UsePalette(u8, u8),
+    /// The dialog's Cancel button, its Delete button, and a press outside it.
+    DialogCancel,
+    /// The dialog's Delete button.
+    DialogDelete,
+    /// A press outside the dialog.
+    DialogDismiss,
+    /// A frame went by, so many milliseconds long (only while the progress bar runs).
+    Tick(u32),
+    /// The device or its window changed in a way a layout cares about.
+    Device(fusuma::Screen),
+    /// Dark or light, as a host's settings say it (nothing is said in the status line).
+    UseDark(bool),
+    /// Whether a page that is chosen slides in (not for a host that takes pictures).
+    Sliding(bool),
+    /// Nothing: the view is made again (a benchmark).
+    Idle,
+    /// A value the page shows changes (a benchmark).
+    Bench,
 }
 
 /// What the Data and Pickers pages keep: the split, the date and time, the select, the rating, the carousel, the accordion and
@@ -1230,7 +1308,7 @@ pub fn text_page<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         named(
             wid::FIELD,
             text_field(s.typed)
-                .on_input(|_| PageMsg::Typed)
+                .on_input(|t| PageMsg::Typed(fusuma::InputText::new(t)))
                 .on_submit(PageMsg::Submit),
         ),
         named(wid::ECHO, text_fmt(format_args!("You typed: {}", s.typed))),
@@ -1285,8 +1363,8 @@ pub fn icons_page<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                 wid::ICON_FIELD,
                 text_field(s.icon_query)
                     .placeholder("Search")
-                    .on_input(|_| PageMsg::IconQuery)
-                    .on_submit(PageMsg::IconQuery),
+                    .on_input(|t| PageMsg::IconQuery(fusuma::InputText::new(t)))
+                    .on_submit(PageMsg::IconSubmit),
             ),
         ))
         .gap(look.sm)

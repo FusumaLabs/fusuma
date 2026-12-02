@@ -547,14 +547,48 @@ impl<M: Clone, V: View<M>> View<M> for Named<V> {
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
         let now = cx.rebuild(&self.view, node);
-        if now != node {
-            // A node that replaced the one called this is called this now.
-            cx.tree.set_id(now, self.id);
-        }
+        // A node that replaced the one called this is called this now, and so is a node the view before called
+        // something else (a row of a list that shows another thing).
+        cx.tree.set_id(now, self.id);
         cx.publish(node, now);
     }
 }
 
+/// A view whose node has a style the app chose (see [`styled`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Styled<V> {
+    style: Style,
+    view: V,
+}
+
+/// `view` with `style` on its node: a size, a margin or a place in a grid for a widget that has no setters of its own
+/// (a button as wide as its row, a spring of a fixed size, a row of a list that fills). Not for a container, a scrolling
+/// view, a dialog or a menu: those set their own style on every pass, and the two would undo each other.
+#[must_use]
+pub const fn styled<V>(style: Style, view: V) -> Styled<V> {
+    Styled { style, view }
+}
+
+impl<M: Clone, V: View<M>> View<M> for Styled<V> {
+    fn build<const N: usize, const K: usize>(
+        &self,
+        cx: &mut Cx<'_, M, N, K>,
+        parent: Option<NodeId>,
+    ) -> Result<NodeId, BuildError> {
+        let node = self.view.build(cx, parent)?;
+        cx.tree.set_style(node, self.style);
+        Ok(node)
+    }
+
+    fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        let now = cx.rebuild(&self.view, node);
+        // Nothing happens when it is the style the node has.
+        cx.tree.set_style(now, self.style);
+        cx.publish(node, now);
+    }
+}
+
+impl<V> ViewMarker for Styled<V> {}
 impl<C> ViewMarker for Container<C> {}
 impl<V> ViewMarker for Show<V> {}
 impl<V> ViewMarker for Named<V> {}

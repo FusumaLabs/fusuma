@@ -4,9 +4,6 @@
 
 use crate::tree::{NodeId, Tree};
 
-/// How many named nodes one tree keeps track of.
-pub const MAX_IDS: usize = 64;
-
 /// A name for a node, chosen by the app: usually the variant of an enum cast to a number
 /// (`Id::new(Field::Search as u16)`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -22,48 +19,33 @@ impl Id {
 
 /// The names that are in use and the nodes they point at.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Names {
-    list: [Option<(Id, NodeId)>; MAX_IDS],
+pub(crate) struct Names<const N: usize> {
+    /// The name of each node, at the node's place in the tree and with the node it was given to (the place is used
+    /// again when a node goes). So every node can have a name, and a node's name is found without a search.
+    list: [Option<(Id, NodeId)>; N],
 }
 
-impl Names {
+impl<const N: usize> Names<N> {
     pub(crate) const fn new() -> Self {
-        Self {
-            list: [None; MAX_IDS],
-        }
+        Self { list: [None; N] }
     }
 }
 
 impl<const N: usize> Tree<N> {
     /// Gives node `node` the name `id`. A name belongs to one node: giving it to another takes it from the first, and a
-    /// node has one name: naming it again changes it. Returns false when the node is gone or all [`MAX_IDS`] names are
-    /// in use by nodes that are still there.
+    /// node has one name: naming it again changes it. There is room for a name for every node of the tree. Returns false
+    /// when the node is gone.
     pub fn set_id(&mut self, node: NodeId, id: Id) -> bool {
-        if self.slot(node).is_none() {
+        let Some(at) = self.slot(node) else {
             return false;
+        };
+        // What a view does on every pass: the name it has. Nothing to look for.
+        if self.names.list[at] == Some((id, node)) {
+            return true;
         }
-        // The same name, or the same node, or a name whose node has gone, in that order of preference.
-        let at = self
-            .names
-            .list
-            .iter()
-            .position(|e| e.is_some_and(|(i, _)| i == id))
-            .or_else(|| {
-                self.names
-                    .list
-                    .iter()
-                    .position(|e| e.is_some_and(|(_, n)| n == node))
-            })
-            .or_else(|| {
-                self.names
-                    .list
-                    .iter()
-                    .position(|e| e.is_none_or(|(_, n)| self.slot(n).is_none()))
-            });
-        let Some(at) = at else { return false };
-        // The node's old name, if it had another slot, is dropped.
-        for (k, e) in self.names.list.iter_mut().enumerate() {
-            if k != at && e.is_some_and(|(_, n)| n == node) {
+        // The name is taken from the node that had it.
+        for e in &mut self.names.list {
+            if e.is_some_and(|(i, _)| i == id) {
                 *e = None;
             }
         }
@@ -78,21 +60,17 @@ impl<const N: usize> Tree<N> {
             .list
             .iter()
             .flatten()
-            .find(|(i, _)| *i == id)
+            .find(|(i, n)| *i == id && self.slot(*n).is_some())
             .map(|&(_, n)| n)
-            .filter(|&n| self.slot(n).is_some())
     }
 
     /// The name of node `node`, if it has one.
     #[must_use]
     pub fn id_of_node(&self, node: NodeId) -> Option<Id> {
-        self.slot(node)?;
-        self.names
-            .list
-            .iter()
-            .flatten()
-            .find(|(_, n)| *n == node)
-            .map(|&(i, _)| i)
+        // A name is kept at its node's place, with the node: one of a node that was there before is not this one's.
+        self.names.list[self.slot(node)?]
+            .filter(|(_, n)| *n == node)
+            .map(|(i, _)| i)
     }
 
     /// Gives the focus to the node called `id`; false when there is none or it cannot take it.
@@ -176,21 +154,39 @@ mod tests {
     }
 
     #[test]
-    fn the_table_is_full_only_of_nodes_that_are_still_there() {
+    fn every_node_of_a_tree_can_have_a_name_and_a_node_that_goes_leaves_its_place() {
+        // Found by the showcase as an Elm program: the table held 64 names whatever the tree, and its sidebar, palettes and
+        // page together have more, so the last ones silently had none.
         let mut t = Tree::<100>::new();
         let root = t.column(None, Style::new()).unwrap();
-        let nodes: Vec<NodeId> = (0..MAX_IDS)
+        assert!(t.set_id(root, Id::new(999)));
+        let nodes: Vec<NodeId> = (0..99)
             .map(|_| t.button(Some(root), "x", ButtonVariant::Primary).unwrap())
             .collect();
         for (k, n) in nodes.iter().enumerate() {
-            assert!(t.set_id(*n, Id::new(k as u16)));
+            assert!(t.set_id(*n, Id::new(k as u16)), "node {k} of a full tree");
         }
-        let extra = t.button(Some(root), "y", ButtonVariant::Primary).unwrap();
-        assert!(!t.set_id(extra, Id::new(500)), "full of live nodes");
-        // One goes: its slot is free.
+        for (k, n) in nodes.iter().enumerate() {
+            assert_eq!(t.find(Id::new(k as u16)), Some(*n));
+        }
+        // One goes and another comes in its place: its name's place is free for it.
         t.remove(nodes[3]);
+        let extra = t.button(Some(root), "y", ButtonVariant::Primary).unwrap();
         assert!(t.set_id(extra, Id::new(500)));
         assert_eq!(t.find(Id::new(500)), Some(extra));
+        assert_eq!(t.find(Id::new(3)), None);
+        assert_eq!(t.id_of_node(extra), Some(Id::new(500)));
+        // A name belongs to one node, whichever of the two comes first in the tree.
+        for (from, to) in [(nodes[10], nodes[20]), (nodes[20], nodes[10])] {
+            assert!(t.set_id(from, Id::new(700)) && t.set_id(to, Id::new(700)));
+            assert_eq!(t.find(Id::new(700)), Some(to));
+            assert_eq!(t.id_of_node(from), None, "it was taken from the first");
+        }
+        // It has the place of the one that went, and not its name.
+        t.remove(extra);
+        let unnamed = t.button(Some(root), "z", ButtonVariant::Primary).unwrap();
+        assert_eq!(t.id_of_node(unnamed), None);
+        assert_eq!(t.find(Id::new(500)), None);
         assert_eq!(
             t.find(Id::new(4)),
             Some(nodes[4]),

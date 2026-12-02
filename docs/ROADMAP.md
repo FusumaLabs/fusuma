@@ -566,7 +566,7 @@ the same pixels as the hand-built page, a message log that replays to the same s
   base theme (a chosen theme wins, else the palette's colours for dark or light, else `Theme::DARK` / `LIGHT`) and repaint; the text size
   and display scale are put on top again. `env.dark` is read-only for views that pick a picture. The host hook is `App::appearance` /
   `Input::Appearance`: desktop sends the window's theme and `ThemeChanged`, web sends `prefers-color-scheme` and its changes (0
-  allocations, tests in `reactive_env.rs`). Not done: the showcase is not a `Program` yet, so it ignores the hook; mobile does not send it
+  allocations, tests in `reactive_env.rs`). Not done: the big showcase keeps dark and light in its own state, so it ignores the hook; mobile does not send it
 - [x] **Nodes on springs** (`animate_to`, `set_offset`, the `animate` view modifier): the node owns the spring, so the
   view runs once for a new target, not once a frame; a new target in flight keeps its momentum; every frame equals a
   full redraw
@@ -591,8 +591,34 @@ the same pixels as the hand-built page, a message log that replays to the same s
   view replaced its node, slices, a part after a keyed list. `show` is still the one that keeps the node and hides it.
 - [ ] The ESP loop still sleeps a fixed 8 ms: touch is polled, so `Wake` saves nothing until the panel's interrupt line
   wakes the loop (the GT911 and FT3168 have one)
-- [ ] The showcase itself is not a `Program` (its header, tiles and dialog are imperative around the page views); a
-  `Program`-based showcase would use `Runner` and the simulator end to end
+- [x] **The big showcase is a `Program`** (`examples/showcase-manual`: `Model`, `Msg`, `Model::update`, a `screen` view, run by
+  `Runner`; `Showcase` is a thin wrapper the four hosts and the tests keep using). The header, the sidebar, a phone's Previous and
+  Next, a watch's tiles, the theme dropdown, the dialog and the status line are views; the state changes in one place; a recorded
+  session replays to the same state (`the_messages_of_a_session_played_again_lead_to_the_same_state`). Same pixels as the hand-built
+  one: 384 pictures on the integer renderer (four sizes, dark and light, both designs; home, every page before and after a click and a
+  scroll, the open menu, the dialog) compared hash for hash with the commit before. Still 0 allocations in a session.
+  What it needed from the layer: `Program::theme` (a theme that is part of the state: asked again after every message, a change
+  redraws everything), `styled(style, view)` (a size on a widget with no setters), an array as children (`[V; N]`, for
+  `core::array::from_fn` where there is no `Vec`), `.background` / `.round` on a scrolling view, and a runner a host can look into:
+  `settle`, `layout`, `paint`, `paint_cells`, `tree_mut`, `theme` (`reactive_shell.rs`).
+  What it found: the table of names held 64 whatever the tree, so the 65th named widget silently had none (now a name is kept at
+  its node's place, 8 bytes a node, so every node can have one and a node's name is found without a search); `named` on a node
+  whose view called it something else before kept the old name, so a tile that came to show another page was still found by the
+  page that had gone; a menu and a tab bar from a view did not stretch their rows (the view put its own style over the one the
+  tree builds them with); `Runner::resized` with the size it has redrew everything.
+  What it costs, measured: a pass over the whole screen with nothing changed is 1.0 to 3.2 us on a watch layout and 1.1 to 4.3 us on
+  the tablet one (this machine; `lazy` on the sidebar, the dropdown and the tiles halves it and keeps the screen's view at 2.7 KB of
+  stack, where it was 22.6 KB; the dropdown's view is 12.5 KB while it is made). The S3 firmware's code is 73 KB bigger (1 267 to
+  1 340 KB), the web build 100 KB (7 068 to 7 168 KB). A message is 72 bytes, because it can carry the text that was typed
+  (`InputText`, 65), and every place in the table of 256 handlers is as big as a message; a palette in a message (144 bytes) is why
+  the host's colours travel as two numbers. Two things kept the code from doubling: the page's box is made by hand, so a page is
+  not compiled once for a scrolling box and once for a column, and the wrapper calls `settle` in a function that is not generic,
+  then `Runner::paint`, so the views are not compiled again in the host's crate for each renderer (the terminal host's code went
+  from 1 511 to 1 006 KB with these two).
+  Not caught by a test: the design in the sidebar's key (the spacing, which is in it too, changes with the design) and putting a
+  new page's box where the old one was (it is always the last child).
+  Not done: the showcase keeps dark and light in its state and still ignores the platform's appearance hook; the view pass was not
+  timed on the S3 after this (the `demo` build logs it); the crate is still called `showcase-manual`.
 - [ ] Node at 128 bytes: needs the text out of the node (a shared arena with compaction); about 7 KB on a 112-node tree (the showcase has room for 256 nodes now: roughly double, not measured)
 - [ ] A flash-per-added-page report, and a `riscv32imc` size report (no C3 board here: Tier 0 is proven by the allocation
   test and the `no_std` builds until there is one)

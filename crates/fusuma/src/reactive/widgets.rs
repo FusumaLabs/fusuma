@@ -615,6 +615,20 @@ impl<C, M> Special<C, M> {
         self
     }
 
+    /// The surface it is painted on.
+    #[must_use]
+    pub fn background(mut self, surface: fusuma_ui::Surface) -> Self {
+        self.style = self.style.background(surface);
+        self
+    }
+
+    /// How round its corners are.
+    #[must_use]
+    pub fn round(mut self, round: fusuma_ui::Round) -> Self {
+        self.style = self.style.round(round);
+        self
+    }
+
     /// Which side of its anchor a hover card sits on, and how it lines up with it.
     #[must_use]
     pub const fn side(mut self, side: fusuma_ui::Side, align: fusuma_ui::Align) -> Self {
@@ -640,7 +654,12 @@ impl<C, M> Special<C, M> {
 
 impl<M: Clone, C: Children<M>> Special<C, M> {
     fn sync<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
-        cx.tree.set_style(node, self.style);
+        // A menu's rows and a tab bar's tabs stretch across it, as the tree builds them.
+        let style = match self.kind {
+            Kind::Menu | Kind::TabBar => self.style.align(CrossAlign::Stretch),
+            _ => self.style,
+        };
+        cx.tree.set_style(node, style);
         match self.kind {
             Kind::Dialog | Kind::Sheet => {
                 if self.open != cx.tree.is_dialog_open(node) {

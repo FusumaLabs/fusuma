@@ -63,6 +63,16 @@ pub trait Program {
         &[]
     }
 
+    /// The program's own theme for this state, or `None` (the default) for the runner's: the palette and the appearance the
+    /// platform set, at the person's text size and the display's scale. A program that keeps its colours, its sizes or its
+    /// design in its state (a theme switcher, a setting) returns the whole theme here, and it is used as it is: the text
+    /// size, the scale and the motion are the program's to apply (`env.text_scale`, `env.scale()`, `env.motion()`). It is
+    /// asked again whenever the state or the environment changes.
+    fn theme(state: &Self::State, env: &Env) -> Option<Theme> {
+        let _ = (state, env);
+        None
+    }
+
     /// A message for a change of the screen, or `None` (the default). It is asked when the device or its window changes in a way a
     /// layout cares about: the form factor, the layout class, the size class or the orientation (a rotation, a window dragged
     /// narrow, a monitor with another scale). Not for every pixel of a resize. The first screen the platform sends counts as a
@@ -191,7 +201,61 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
             lost: Lost::default(),
         };
         r.refresh_subscriptions();
+        r.theme_of_state();
         r
+    }
+
+    /// The tree, to drive by hand what the program does not: a test that moves the focus or scrolls, a host that sets the
+    /// reading direction. What the view describes is put back at the next pass.
+    pub const fn tree_mut(&mut self) -> &mut Tree<N> {
+        &mut self.tree
+    }
+
+    /// The theme in use.
+    #[must_use]
+    pub const fn theme(&self) -> &Theme {
+        &self.theme
+    }
+
+    /// Makes the tree match the state now, when anything changed, and not at the next frame: for a host or a test that
+    /// looks at the tree right after an input.
+    pub fn settle(&mut self) {
+        self.refresh_virtual();
+        self.sync();
+    }
+
+    /// Lays the widgets of the tree as it is out without drawing (call [`settle`](Self::settle) first after a change), so
+    /// a pointer event finds them where they will be drawn. [`App::frame`] does both.
+    pub fn layout<Me: fusuma_render::Measure>(&mut self, measure: &Me) {
+        let bounds = self.screen.bounds();
+        self.tree.update(measure, &self.theme, bounds);
+    }
+
+    /// Lays out and draws what changed in the tree as it is: [`App::frame`] without [`settle`](Self::settle) before it.
+    ///
+    /// For an app that wraps its runner in a type of its own, in a crate of its own: what is generic over the renderer is
+    /// compiled in the crate of the host, for each renderer, and with [`App::frame`] the code of every view would be
+    /// compiled there a second time. The wrapper calls `settle` in a function that is not generic, then this.
+    ///
+    /// # Errors
+    /// The renderer's error.
+    pub fn paint<R: Renderer>(&mut self, renderer: &mut R) -> Result<Option<Rect>, R::Error> {
+        let bounds = self.screen.bounds();
+        self.tree.update(renderer, &self.theme, bounds);
+        self.tree.paint_frame(renderer, &self.theme, bounds)
+    }
+
+    /// For a text UI, where the screen is counted in character cells: lays the tree as it is out in cells and draws the
+    /// page, the dialogs and the toasts into `sink`. Call [`App::tick`] and [`settle`](Self::settle) first.
+    pub fn paint_cells<S: fusuma_ui::CellSink>(
+        &mut self,
+        sink: &mut S,
+        cells: &fusuma_ui::CellTheme,
+    ) {
+        let bounds = self.screen.bounds();
+        self.tree
+            .update(&fusuma_ui::CellMeasure, &self.theme, bounds);
+        self.tree.paint_cells(sink, &self.theme, cells);
     }
 
     /// The program's state.
@@ -318,8 +382,19 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
     /// The theme for the base theme, the text size and the display.
     fn retheme(&mut self) {
         let themed = self.base.with_text_scale(u32::from(self.text_scale));
-        self.theme = self.screen.theme(&themed);
+        self.theme =
+            P::theme(&self.state, &self.env()).unwrap_or_else(|| self.screen.theme(&themed));
         self.tree.invalidate();
+    }
+
+    /// After the state changed: the program's own theme may be another one now.
+    fn theme_of_state(&mut self) {
+        if let Some(theme) = P::theme(&self.state, &self.env())
+            && theme != self.theme
+        {
+            self.theme = theme;
+            self.tree.invalidate();
+        }
     }
 
     /// The last messages handled, oldest first, with the time each was handled at (at most `L`: older ones are
@@ -369,6 +444,7 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
             self.dirty = true;
             self.run(task);
             self.refresh_subscriptions();
+            self.theme_of_state();
         }
     }
 
@@ -605,6 +681,7 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> App for Runner<
 
     fn shape(&mut self, shape: Shape) {
         self.screen = self.screen.with_shape(shape);
+        self.theme_of_state();
         self.dirty = true;
     }
 
@@ -630,6 +707,10 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> App for Runner<
             ..self.screen
         }
         .with_scale(scale_percent);
+        // The same size again is nothing to do: a host may say it at every frame.
+        if self.screen == before {
+            return;
+        }
         self.retheme();
         // The view can choose its layout by the screen.
         self.dirty = true;
@@ -718,11 +799,8 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> App for Runner<
     }
 
     fn frame<R: Renderer>(&mut self, renderer: &mut R) -> Result<Option<Rect>, R::Error> {
-        self.refresh_virtual();
-        self.sync();
-        let bounds = self.screen.bounds();
-        self.tree.update(renderer, &self.theme, bounds);
-        self.tree.paint_frame(renderer, &self.theme, bounds)
+        self.settle();
+        self.paint(renderer)
     }
 
     fn frame_rects(&self) -> &[Rect] {
