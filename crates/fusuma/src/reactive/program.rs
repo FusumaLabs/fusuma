@@ -27,13 +27,15 @@ pub struct Lost {
     pub handlers: u32,
     /// Nodes the tree had no room for (`N`): widgets missing from the page.
     pub nodes: u32,
+    /// Work that found every place busy ([`JOBS`](super::JOBS), with the `async` feature): it was not started.
+    pub jobs: u32,
 }
 
 impl Lost {
     /// Whether anything was lost.
     #[must_use]
     pub const fn any(&self) -> bool {
-        self.messages | self.timers | self.recipes | self.handlers | self.nodes != 0
+        self.messages | self.timers | self.recipes | self.handlers | self.nodes | self.jobs != 0
     }
 }
 
@@ -80,6 +82,32 @@ pub trait Program {
     fn on_screen(env: &Env) -> Option<Self::Msg> {
         let _ = env;
         None
+    }
+
+    /// The work called `id`, asked for by [`Task::perform`]: a future that ends with a message, made from what the state
+    /// says now (the address to ask, the page to load). It may not borrow the state, so it takes a copy of what it needs.
+    /// A program that returns `Task::perform` has to write this.
+    ///
+    /// ```
+    /// # use fusuma::{work, Inbox, Work};
+    /// # #[derive(Clone, Copy)] enum Msg { Loaded }
+    /// # struct State { page: u32, answer: Inbox<String> }
+    /// # async fn fetch(page: u32) -> String { format!("page {page}") }
+    /// fn perform(state: &State, _id: u16) -> Work<Msg> {
+    ///     let (page, answer) = (state.page, state.answer.clone());
+    ///     work(async move {
+    ///         answer.put(fetch(page).await);
+    ///         Msg::Loaded
+    ///     })
+    /// }
+    /// ```
+    ///
+    /// # Panics
+    /// The default does: work was asked for and none is written.
+    #[cfg(feature = "async")]
+    fn perform(state: &Self::State, id: u16) -> super::Work<Self::Msg> {
+        let _ = state;
+        panic!("Task::perform({id}) was returned, and the program has no `perform`")
     }
 
     /// What the program wants to hear while its state is this. Nothing by default: the program sleeps until an input
@@ -146,6 +174,9 @@ pub struct Runner<P: Program, const N: usize, const K: usize, const L: usize = 0
     logged: usize,
     /// What did not fit, so far.
     lost: Lost,
+    /// The work going on.
+    #[cfg(feature = "async")]
+    jobs: super::work::Jobs<P::Msg>,
 }
 
 impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K, L> {
@@ -199,6 +230,8 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
             log: [None; L],
             logged: 0,
             lost: Lost::default(),
+            #[cfg(feature = "async")]
+            jobs: super::work::Jobs::new(),
         };
         r.refresh_subscriptions();
         r.theme_of_state();
@@ -281,6 +314,13 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
     #[must_use]
     pub const fn lost(&self) -> Lost {
         self.lost
+    }
+
+    /// How many pieces of work are going on (started by [`Task::perform`] and not yet ended).
+    #[cfg(feature = "async")]
+    #[must_use]
+    pub fn working(&self) -> usize {
+        self.jobs.len()
     }
 
     /// The program's clock, in milliseconds since it started.
@@ -503,6 +543,17 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
                 Effect::HideToast(id) => {
                     if let Some(n) = self.tree.find(id) {
                         self.tree.hide_toast(n);
+                    }
+                }
+                #[cfg(feature = "async")]
+                Effect::Perform(id) => {
+                    if !self.jobs.start(P::perform(&self.state, id)) {
+                        self.lost.jobs = self.lost.jobs.saturating_add(1);
+                        debug_assert!(
+                            false,
+                            "work was not started: all {} places are busy",
+                            super::JOBS
+                        );
                     }
                 }
             }
@@ -744,6 +795,19 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> App for Runner<
                 }
             }
         }
+        // Work that has ended says so with its message. Two fields, so the queue is filled while the work is held.
+        #[cfg(feature = "async")]
+        {
+            let mut ended = [None; super::JOBS];
+            let mut n = 0;
+            self.jobs.poll(|m| {
+                ended[n] = Some(m);
+                n += 1;
+            });
+            for m in ended.into_iter().flatten() {
+                self.push(m);
+            }
+        }
         // Subscriptions.
         for i in 0..self.active.len() {
             let Some(a) = self.active[i] else { continue };
@@ -795,6 +859,9 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> App for Runner<
             Recipe::Once(..) if !a.spent => Some(a.left),
             Recipe::Once(..) | Recipe::Frames(..) | Recipe::Key(..) | Recipe::Resize(..) => None,
         });
+        // Work going on is looked at on the clock: its waker cannot reach the host's loop.
+        #[cfg(feature = "async")]
+        let timers = timers.chain((self.jobs.len() > 0).then_some(super::JOB_POLL_MS));
         timers.chain(every).chain(self.tree.deadline()).min()
     }
 

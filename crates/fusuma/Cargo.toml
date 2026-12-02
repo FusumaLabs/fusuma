@@ -19,6 +19,9 @@ std = ["alloc", "box-model", "fusuma-render-vello-cpu?/std"]
 # An allocator, for what is only known at run time: `Ui`, a screen described as data (a form from a file, a layout the server
 # sends), and views over a `Vec`. A chip leaves it off; the rest of the crate never allocates.
 alloc = ["fusuma-ui/alloc"]
+# Work that takes time (`Task::perform`, `Program::perform`, `Inbox`, `blocking`): a request, a file. The runner keeps the
+# futures and looks at them on the app's clock; no async runtime is linked. Off by default: a chip has nothing to wait for.
+async = ["std"]
 # The box model of a container: `min_size`, `max_size`, `margin`, `justify`, `align_self`. A node grows 16 bytes; a chip leaves it off.
 box-model = ["fusuma-ui/box-model"]
 # `Ui::from_toml`: a screen read from a TOML text (a file the app ships, a layout from a server).

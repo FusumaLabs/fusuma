@@ -14,14 +14,18 @@ export def steps [] {
     [
         { name: "clippy workspace", args: [clippy --release --workspace --all-targets] }
         { name: "clippy fusuma ui-data", args: [clippy --release -p fusuma --features ui-data --all-targets] }
+        { name: "clippy fusuma async", args: [clippy --release -p fusuma --features async --all-targets] }
         { name: "clippy ui box-model", args: [clippy --release ...$ui --features box-model] }
         { name: "clippy ui box-model,alloc", args: [clippy --release ...$ui --features "box-model,alloc"] }
         { name: "build no features", args: [build -p fusuma --no-default-features] }
         { name: "build alloc", args: [build -p fusuma --no-default-features --features alloc] }
         { name: "build layout", args: [build -p tsubo] }
+        { name: "build async for the web", args: [check -p fusuma --features async --target wasm32-unknown-unknown] }
         { name: "build web", args: [check -p fusuma-showcase-web --target wasm32-unknown-unknown] }
         { name: "test release workspace", args: [test --release --workspace --no-fail-fast] }
         { name: "test release ui-data", args: [test --release -p fusuma --features ui-data --no-fail-fast] }
+        { name: "test release async", args: [test --release -p fusuma --features async --test reactive_async] }
+        { name: "test debug async", args: [test -p fusuma --features async --test reactive_async] }
         { name: "test release ui for a chip", args: [test --release -p fusuma-ui --no-default-features --no-fail-fast] }
         { name: "test release ui box-model", args: [test --release -p fusuma-ui --features box-model --no-fail-fast] }
         { name: "test release ui box-model,alloc", args: [test --release -p fusuma-ui --features "box-model,alloc" --no-fail-fast] }

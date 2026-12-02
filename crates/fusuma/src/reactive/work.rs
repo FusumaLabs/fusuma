@@ -1,0 +1,202 @@
+//! Work that takes time: a request to a server, a file read, a long sum. `update` cannot wait for it (the screen would
+//! stand still), so it returns [`Task::perform`](super::Task::perform) with a number, the program's
+//! [`perform`](super::Program::perform) makes the future for that number, and the runner keeps it and sends the message
+//! it ends with. No async runtime is linked: the runner looks at a future again when the future's waker says so, on the
+//! app's own clock, so a future from the browser (a `JsFuture`), one over a thread ([`blocking`]) or one a runtime of
+//! the app's own fills all work.
+//!
+//! A message is small and `Copy`, so an answer that is neither (the text of a page, a list of rows) does not ride in
+//! it: the future puts it in an [`Inbox`] the state holds and ends with a message that says "it is there".
+
+use alloc::boxed::Box;
+use alloc::sync::Arc;
+use core::future::Future;
+use core::pin::Pin;
+use core::sync::atomic::{AtomicBool, Ordering};
+use core::task::{Context, Poll, Waker};
+use std::sync::Mutex;
+
+/// How many pieces of work can be going on at once.
+pub const JOBS: usize = 4;
+
+/// How often, in milliseconds, a runner with work going on asks to be woken to look whether any of it is done.
+pub const JOB_POLL_MS: u32 = 16;
+
+/// A piece of work: a future that ends with a message.
+pub type Work<M> = Pin<Box<dyn Future<Output = M>>>;
+
+/// `future` as a piece of work (see [`Program::perform`](super::Program::perform)).
+pub fn work<M>(future: impl Future<Output = M> + 'static) -> Work<M> {
+    Box::pin(future)
+}
+
+/// A place for one answer that is too big for a message. The state holds it, the future gets a clone
+/// ([`Clone`] is the same place, not a copy), puts the answer in and ends with a small message; `update` takes it out.
+#[derive(Debug)]
+pub struct Inbox<T>(Arc<Mutex<Option<T>>>);
+
+impl<T> Inbox<T> {
+    /// An empty place.
+    #[must_use]
+    pub fn new() -> Self {
+        Self(Arc::new(Mutex::new(None)))
+    }
+
+    /// Puts `value` in, over what was there.
+    pub fn put(&self, value: T) {
+        *self.lock() = Some(value);
+    }
+
+    /// Takes out what is there, if anything.
+    #[must_use]
+    pub fn take(&self) -> Option<T> {
+        self.lock().take()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<T>> {
+        // Whoever panicked with the lock held left a whole value or none: both are fine to read.
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl<T> Clone for Inbox<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<T> Default for Inbox<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// What a thread and the future that waits for it share.
+#[cfg(not(target_arch = "wasm32"))]
+struct Shared<T> {
+    value: Option<T>,
+    waker: Option<Waker>,
+}
+
+/// The future of [`blocking`].
+#[cfg(not(target_arch = "wasm32"))]
+struct Blocking<T>(Arc<Mutex<Shared<T>>>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<T> Future for Blocking<T> {
+    type Output = T;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<T> {
+        let mut shared = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match shared.value.take() {
+            Some(v) => Poll::Ready(v),
+            None => {
+                shared.waker = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        }
+    }
+}
+
+/// Runs `f` on a thread of its own and is done when `f` is: for work that blocks (a request with a blocking client, a
+/// file) in an app with no async runtime. If `f` panics the future never ends. Not in a browser, which has no threads
+/// to give.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> impl Future<Output = T> + 'static {
+    let shared = Arc::new(Mutex::new(Shared {
+        value: None,
+        waker: None,
+    }));
+    let theirs = Arc::clone(&shared);
+    std::thread::spawn(move || {
+        let value = f();
+        let waker = {
+            let mut shared = theirs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            shared.value = Some(value);
+            shared.waker.take()
+        };
+        if let Some(w) = waker {
+            w.wake();
+        }
+    });
+    Blocking(shared)
+}
+
+/// Says "look at me again": set by the future's waker, from any thread.
+struct Flag(AtomicBool);
+
+impl alloc::task::Wake for Flag {
+    fn wake(self: Arc<Self>) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+struct Job<M> {
+    work: Work<M>,
+    woken: Arc<Flag>,
+}
+
+/// The work a runner has going on.
+pub(crate) struct Jobs<M> {
+    list: [Option<Job<M>>; JOBS],
+}
+
+impl<M> core::fmt::Debug for Jobs<M> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "Jobs({} going on)", self.len())
+    }
+}
+
+impl<M> Jobs<M> {
+    pub(crate) const fn new() -> Self {
+        Self {
+            list: [const { None }; JOBS],
+        }
+    }
+
+    /// How many are going on.
+    pub(crate) fn len(&self) -> usize {
+        self.list.iter().flatten().count()
+    }
+
+    /// Takes `work` on; false when there is no room, and the work is dropped.
+    pub(crate) fn start(&mut self, work: Work<M>) -> bool {
+        let Some(slot) = self.list.iter_mut().find(|j| j.is_none()) else {
+            return false;
+        };
+        *slot = Some(Job {
+            work,
+            // Looked at once to start it.
+            woken: Arc::new(Flag(AtomicBool::new(true))),
+        });
+        true
+    }
+
+    /// Looks at each piece of work that asked for it, and gives `done` the message of each that ended.
+    pub(crate) fn poll(&mut self, mut done: impl FnMut(M)) {
+        for slot in &mut self.list {
+            let Some(job) = slot else { continue };
+            if !job.woken.0.swap(false, Ordering::AcqRel) {
+                continue;
+            }
+            let waker = Waker::from(Arc::clone(&job.woken));
+            if let Poll::Ready(m) = job.work.as_mut().poll(&mut Context::from_waker(&waker)) {
+                *slot = None;
+                done(m);
+            }
+        }
+    }
+}

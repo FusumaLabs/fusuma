@@ -22,6 +22,8 @@ mod tiling;
 #[cfg(feature = "ui-data")]
 mod ui_data;
 mod widgets;
+#[cfg(feature = "async")]
+mod work;
 
 pub use blocks::{
     Avatar, Badge, Divider, Section, Stepper, avatar, badge, divider, section, stepper,
@@ -76,6 +78,10 @@ pub use widgets::{
     bottom_sheet, dialog, draggable, drop_target, gestures, hover_card, icon, item, menu,
     paragraph, radio, scroll, slider, switch, tab, tab_bar, text_field, variant,
 };
+#[cfg(all(feature = "async", not(target_arch = "wasm32")))]
+pub use work::blocking;
+#[cfg(feature = "async")]
+pub use work::{Inbox, JOB_POLL_MS, JOBS, Work, work};
 
 use fusuma_ui::{BuildError, NodeId, Tree};
 

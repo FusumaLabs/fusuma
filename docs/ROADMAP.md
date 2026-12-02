@@ -626,7 +626,20 @@ the same pixels as the hand-built page, a message log that replays to the same s
   (an auto-dismiss: fires once after its time, silent while it stays wanted, a new start when it comes back, a deadline so the loop
   can sleep), `Sub::keys` (a shortcut: a `Some` is consumed, a `None` goes to the widgets) and `Sub::resizes`. `on_screen` covers the
   changes a layout cares about
-- [ ] `Task::perform` with futures as an optional adapter for desktop and web
+- [x] **Work that takes time** (`async` feature of `fusuma`, off by default, needs `std`): `update` returns `Task::perform(id)`,
+  `Program::perform(state, id)` makes the future (`Work<Msg>`, a boxed future that ends with a message), and the runner keeps
+  it (`JOBS` = 4 at once) and sends the message it ends with. Only the number rides in the task, so a task and a message stay
+  `Copy` and the chip build is as it was (nothing of this is compiled with the feature off). No async runtime is linked: the
+  runner polls a future in `tick`, and only when its waker asked, so a future from the browser (a `JsFuture`), one over a
+  thread (`blocking(f)`, in the crate) or one a runtime of the app's own fills all work. An answer too big for a message goes
+  through an `Inbox<T>` the state holds: the future puts it in and ends with a small message, `update` takes it out. The
+  answer is a message like any other, so the log has it and a replay needs no work done (what was in an inbox is not in the
+  log). Work past the four places is counted in `Lost::jobs` and stops a debug build. Tests in `reactive_async.rs`,
+  mutation-checked (13 of 13); the gate lints it, checks it for wasm and tests it in both profiles.
+  Not done: a host is not woken by the waker. While work goes on the runner asks to be woken every 16 ms (`JOB_POLL_MS`, by
+  `App::deadline`), which costs a poll of a flag, not a frame; a wake through the host's loop (winit's proxy, a JS callback)
+  would let it sleep. No cancelling: work that is no longer wanted ends and its message is ignored by `update`. Not run in a
+  browser or on a board (ESP-IDF has `std`, so it should build there); no example app fetches anything yet.
 - [ ] The simulator on the web build (the same scripts in the browser)
 
 ## Animation

@@ -22,6 +22,9 @@ pub enum Effect<M> {
     Toast(Id, &'static str, u32),
     /// Hide the toast called this now.
     HideToast(Id),
+    /// Start the work the program calls this number (see [`Program::perform`](super::Program::perform)).
+    #[cfg(feature = "async")]
+    Perform(u16),
 }
 
 /// What `update` asks the runtime to do: nothing, or up to [`TASK_CAP`] effects in order.
@@ -80,6 +83,15 @@ impl<M: Copy> Task<M> {
         Self::of(Effect::Toast(id, text, hold_ms))
     }
 
+    /// Start the work the program calls `id`: the runner asks [`Program::perform`](super::Program::perform) for its
+    /// future, keeps it, and sends the message it ends with. Only the number is in the task, so a task stays small and
+    /// `Copy`; what the work needs to know, `perform` reads from the state.
+    #[cfg(feature = "async")]
+    #[must_use]
+    pub const fn perform(id: u16) -> Self {
+        Self::of(Effect::Perform(id))
+    }
+
     /// This task, then `other`. Past [`TASK_CAP`] effects a debug build panics (an effect that is asked for and never
     /// happens is a bug, not a choice), and a release build drops the rest; [`Task::is_full`] says when it is at the cap, so
     /// a program that has more to ask sends a message that continues.
@@ -110,6 +122,8 @@ impl<M: Copy> Task<M> {
                 Effect::ScrollTo(id, y) => Effect::ScrollTo(id, y),
                 Effect::Toast(id, text, hold) => Effect::Toast(id, text, hold),
                 Effect::HideToast(id) => Effect::HideToast(id),
+                #[cfg(feature = "async")]
+                Effect::Perform(id) => Effect::Perform(id),
             });
             out.len += 1;
         }

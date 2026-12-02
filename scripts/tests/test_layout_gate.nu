@@ -21,14 +21,24 @@ def "test layout gate: a failing step names what failed" [] {
 
 def "test layout gate: the debug profile is tested" [] {
     let debug = steps | where { |s| $s.name =~ 'debug' }
-    assert equal ($debug | length) 1
-    assert (not ($debug.0.args | any { |a| $a == "--release" }))
+    assert equal ($debug | length) 2
+    assert ($debug | all { |s| not ($s.args | any { |a| $a == "--release" }) })
+    assert ($debug | any { |s| $s.args | any { |a| $a == "fusuma-ui" } })
 }
 
 def "test layout gate: the toolkit is tested as a chip builds it, where a node has its smaller budget" [] {
     let chip = steps | where { |s| ($s.args | first) == "test" and ($s.args | any { |a| $a == "--no-default-features" }) }
     assert equal ($chip | length) 1
     assert ($chip.0.args | any { |a| $a == "fusuma-ui" })
+}
+
+def "test layout gate: work that takes time is linted, built for the web and tested in both profiles" [] {
+    let wanted = steps | where { |s| $s.args | any { |a| $a == "async" } }
+    assert equal ($wanted | each { |s| $s.args | first } | sort) [check clippy test test]
+    let tests = $wanted | where { |s| ($s.args | first) == "test" }
+    # A debug build stops at work that found no place; a release build counts it: each has its own test.
+    assert equal ($tests | where { |s| $s.args | any { |a| $a == "--release" } } | length) 1
+    assert ($wanted | any { |s| $s.args | any { |a| $a == "wasm32-unknown-unknown" } })
 }
 
 def main [] { run-tests }
