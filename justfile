@@ -230,6 +230,10 @@ release-all version: (bump version) push-all
 release-gitea-starscream version: (bump version)
     git push --follow-tags gitea-starscream (git branch --show-current)
 
+# Bump, tag and push to Gitea only
+release-gitea-microlab version: (bump version)
+    git push --follow-tags gitea-microlab (git branch --show-current)
+
 release-codeberg version: (bump version)
     git push --follow-tags codeberg (git branch --show-current)
 
@@ -261,6 +265,10 @@ push:
 push-gitea-starscream:
     git push gitea-starscream (git branch --show-current)
 
+# Push the current branch to Gitea Microlab
+push-gitea-microlab:
+    git push gitea-microlab (git branch --show-current)
+
 # Push the current branch to Codeberg
 push-codeberg:
     git push codeberg (git branch --show-current)
@@ -288,6 +296,10 @@ pull:
 pull-gitea-starscream:
     git pull gitea-starscream (git branch --show-current)
 
+# Pull the current branch from Gitea Microlab
+pull-gitea-microlab:
+    git pull gitea-microlab (git branch --show-current)
+
 # Pull the current branch from Codeberg
 pull-codeberg:
     git pull codeberg (git branch --show-current)
@@ -300,6 +312,11 @@ pull-all:
 sync-gitea-starscream:
     git push gitea-starscream (git branch --show-current) --force
     git push gitea-starscream --tags --force
+
+# Force-sync Gitea Microlab with this checkout (branch + tags) — the nightlies diverge
+sync-gitea-microlab:
+    git push gitea-microlab (git branch --show-current) --force
+    git push gitea-microlab --tags --force
 
 # Regenerate .forgejo/workflows (Codeberg) from .gitea/workflows
 forgejo-sync:
