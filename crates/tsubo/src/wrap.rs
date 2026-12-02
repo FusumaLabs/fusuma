@@ -9,7 +9,7 @@
 //! cell, or a share of what is left), children over several columns and rows, rows that are fixed, equal, or as tall as their
 //! tallest cell, and a first row of its own. `fusuma-ui` checks it against Taffy (`grid_oracle.rs`).
 
-use crate::{Justify, SelfAlign, Size, Track, TrackSize};
+use crate::{CrossAlign, Justify, SelfAlign, Size, Track, TrackSize};
 
 /// What a flow or a grid needs to know of one child.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -820,9 +820,44 @@ pub fn in_cell(place: SelfAlign, sized: bool, own: u32, area: u32, margins: u32)
     (width, dx)
 }
 
+/// How tall a child is in its line and how far from the top of the line it begins. A child with a height of its own (`fixed`)
+/// keeps it, a stretched one is as tall as the line, any other as tall as it asks for (`own`); `Center` and `End` move it down.
+/// `line` is the height of the line and `margins` both margins of the child.
+#[must_use]
+pub fn in_line(
+    align: CrossAlign,
+    fixed: Option<u32>,
+    own: u32,
+    line: u32,
+    margins: u32,
+) -> (u32, u32) {
+    let height = match (fixed, align) {
+        (Some(f), _) => f,
+        (None, CrossAlign::Stretch) => line.saturating_sub(margins),
+        _ => own,
+    };
+    let spare = line.saturating_sub(height.saturating_add(margins));
+    let dy = match align {
+        CrossAlign::Start | CrossAlign::Stretch | CrossAlign::Baseline => 0,
+        CrossAlign::Center => spare / 2,
+        CrossAlign::End => spare,
+    };
+    (height, dy)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_child_is_as_tall_as_it_asks_or_as_its_line_and_sits_where_the_line_says() {
+        assert_eq!(in_line(CrossAlign::Start, None, 10, 40, 4), (10, 0));
+        assert_eq!(in_line(CrossAlign::Stretch, None, 10, 40, 4), (36, 0));
+        assert_eq!(in_line(CrossAlign::Stretch, Some(12), 10, 40, 4), (12, 0));
+        assert_eq!(in_line(CrossAlign::Center, None, 10, 40, 4), (10, 13));
+        assert_eq!(in_line(CrossAlign::End, Some(50), 10, 40, 4), (50, 0));
+        assert_eq!(in_line(CrossAlign::End, None, 10, 40, 4), (10, 26));
+    }
 
     /// Children in an array, named by their index.
     struct Kids<'a>(&'a [Cell]);

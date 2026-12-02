@@ -3,9 +3,12 @@
 //! wrong parents, removing, changing text and style, disabling, pointer events in any order,
 //! layout in absurd bounds, animation and painting.
 
-use fusuma_ui::{Align, BuildError, ButtonVariant, ChartStyle, CrossAlign, Intrinsic, Justify, Key, Length, NodeId, Pin, Pointer, SelfAlign, Side, Style, TextRole, Theme, Track, Tree};
 use fusuma_render::{Point, Rect, Renderer};
 use fusuma_render_integer::{Embedded, Frame};
+use fusuma_ui::{
+    Align, BuildError, ButtonVariant, ChartStyle, CrossAlign, Intrinsic, Justify, Key, Length,
+    NodeId, Pin, Pointer, SelfAlign, Side, Style, TextRole, Theme, Track, Tree,
+};
 use libfuzzer_sys::fuzz_target;
 
 const N: usize = 12;
@@ -24,7 +27,14 @@ fn length(a: u8, b: u8) -> Length {
 }
 
 fn place(a: u8) -> SelfAlign {
-    [SelfAlign::Auto, SelfAlign::Start, SelfAlign::Center, SelfAlign::End, SelfAlign::Stretch, SelfAlign::Baseline][usize::from(a) % 6]
+    [
+        SelfAlign::Auto,
+        SelfAlign::Start,
+        SelfAlign::Center,
+        SelfAlign::End,
+        SelfAlign::Stretch,
+        SelfAlign::Baseline,
+    ][usize::from(a) % 6]
 }
 
 /// The parts of a style that the box model adds: least and most size, margins (and auto ones), spreading, shrinking, a ratio, a
@@ -51,17 +61,50 @@ fn boxed(s: Style, a: u8, b: u8) -> Style {
             4 => Justify::SpaceEvenly,
             _ => Justify::Start,
         }),
-        0 => s.min_size(u16::from(b), u16::from(a)).max_size(u16::from(a) << 2, u16::from(b) << 2),
-        5 => s.min_percent(a % 101, b % 101).max_percent(b % 101, a % 101).min_content(b % 2 == 0).safe(a % 2 == 0),
+        0 => s
+            .min_size(u16::from(b), u16::from(a))
+            .max_size(u16::from(a) << 2, u16::from(b) << 2),
+        5 => s
+            .min_percent(a % 101, b % 101)
+            .max_percent(b % 101, a % 101)
+            .min_content(b % 2 == 0)
+            .safe(a % 2 == 0),
         6 => s.min_size(u16::MAX, u16::from(a)).max_percent(a, b),
-        1 => s.margin(a % 12).margin_auto(b % 2 == 0, b % 3 == 0, b % 5 == 0, b % 7 == 0),
-        2 => s.justify([Justify::Start, Justify::Center, Justify::End, Justify::SpaceBetween, Justify::SpaceAround, Justify::SpaceEvenly][usize::from(b) % 6]).shrink(b),
-        3 => s.aspect(u16::from(a), u16::from(b)).basis(u16::from(b) << (a % 9)),
-        _ => s.pin([Pin::Flow, Pin::TopLeft, Pin::TopRight, Pin::BottomLeft, Pin::BottomRight][usize::from(b) % 5], i16::from(a) - 100, i16::from(b) - 100),
+        1 => s
+            .margin(a % 12)
+            .margin_auto(b % 2 == 0, b % 3 == 0, b % 5 == 0, b % 7 == 0),
+        2 => s
+            .justify(
+                [
+                    Justify::Start,
+                    Justify::Center,
+                    Justify::End,
+                    Justify::SpaceBetween,
+                    Justify::SpaceAround,
+                    Justify::SpaceEvenly,
+                ][usize::from(b) % 6],
+            )
+            .shrink(b),
+        3 => s
+            .aspect(u16::from(a), u16::from(b))
+            .basis(u16::from(b) << (a % 9)),
+        _ => s.pin(
+            [
+                Pin::Flow,
+                Pin::TopLeft,
+                Pin::TopRight,
+                Pin::BottomLeft,
+                Pin::BottomRight,
+            ][usize::from(b) % 5],
+            i16::from(a) - 100,
+            i16::from(b) - 100,
+        ),
     };
     match b % 6 {
         0 => s.span(a % 5).row_span(b % 4),
-        1 => s.rows(Track::fixed(u16::from(a))).first_row(Track::fixed(u16::from(b))),
+        1 => s
+            .rows(Track::fixed(u16::from(a)))
+            .first_row(Track::fixed(u16::from(b))),
         2 => s.rows(Track::fill(u16::from(a))).row_gap(u32::from(b)),
         3 => s.justify_self(place(a)).justify_items(place(b)),
         4 => s.align_self(place(b)),
@@ -79,7 +122,14 @@ fn plain(a: u8, b: u8) -> Style {
         .height(length(b, a))
         .padding(u32::from(a) << (b % 26))
         .gap(u32::from(b) << (a % 26))
-        .align([CrossAlign::Start, CrossAlign::Center, CrossAlign::End, CrossAlign::Stretch][usize::from(a >> 4) % 4])
+        .align(
+            [
+                CrossAlign::Start,
+                CrossAlign::Center,
+                CrossAlign::End,
+                CrossAlign::Stretch,
+            ][usize::from(a >> 4) % 4],
+        )
 }
 
 fn check<const M: usize>(t: &Tree<M>, ids: &[NodeId]) {
@@ -98,7 +148,11 @@ fuzz_target!(|data: &[u8]| {
     let mut screen = Embedded::new(Frame::new(48, 40, vec![0u16; 48 * 40]).unwrap());
     // The renderer that can move pixels, which a platform frame uses.
     let mut frame_screen = fusuma_render_vello_cpu::new(48, 40).unwrap();
-    let theme = if data.first().is_some_and(|b| b & 1 == 1) { Theme::LIGHT } else { Theme::DARK };
+    let theme = if data.first().is_some_and(|b| b & 1 == 1) {
+        Theme::LIGHT
+    } else {
+        Theme::DARK
+    };
     let mut it = data.iter().copied();
     while let (Some(op), Some(a), Some(b)) = (it.next(), it.next(), it.next()) {
         let pick = |ids: &[NodeId], k: u8| ids.get(usize::from(k) % ids.len().max(1)).copied();
@@ -110,8 +164,16 @@ fuzz_target!(|data: &[u8]| {
                 let added: Result<NodeId, BuildError> = match op % 22 {
                     0 => tree.column(parent, style(a, b)),
                     1 => tree.row(parent, style(b, a)),
-                    2 => tree.label(parent, &"éa".repeat(usize::from(b % 30)), [TextRole::Title, TextRole::Body, TextRole::Caption][usize::from(a) % 3]),
-                    3 => tree.button(parent, "ok", [ButtonVariant::Primary, ButtonVariant::Secondary][usize::from(a) % 2]),
+                    2 => tree.label(
+                        parent,
+                        &"éa".repeat(usize::from(b % 30)),
+                        [TextRole::Title, TextRole::Body, TextRole::Caption][usize::from(a) % 3],
+                    ),
+                    3 => tree.button(
+                        parent,
+                        "ok",
+                        [ButtonVariant::Primary, ButtonVariant::Secondary][usize::from(a) % 2],
+                    ),
                     _ => tree.spacer(parent, style(a, b)),
                 };
                 if let Ok(id) = added {
@@ -140,11 +202,23 @@ fuzz_target!(|data: &[u8]| {
                     tree.set_variant(id, ButtonVariant::Secondary);
                 }
             }
-            9 => tree.pointer([Pointer::Down(point), Pointer::Move(point), Pointer::Up(point), Pointer::Leave][usize::from(b) % 4]),
+            9 => tree.pointer(
+                [
+                    Pointer::Down(point),
+                    Pointer::Move(point),
+                    Pointer::Up(point),
+                    Pointer::Leave,
+                ][usize::from(b) % 4],
+            ),
             10 => {
                 let bounds = match b % 4 {
                     0 => Rect::new(0, 0, 48, 40),
-                    1 => Rect::new(i32::from(a) - 100, i32::from(b), u32::from(a) * 40, u32::from(b) * 40),
+                    1 => Rect::new(
+                        i32::from(a) - 100,
+                        i32::from(b),
+                        u32::from(a) * 40,
+                        u32::from(b) * 40,
+                    ),
                     2 => Rect::new(i32::MIN, i32::MAX, u32::MAX, u32::MAX),
                     _ => Rect::new(0, 0, 0, 0),
                 };
@@ -157,7 +231,10 @@ fuzz_target!(|data: &[u8]| {
                 let bounds = Rect::new(0, 0, 48, 40);
                 tree.update(&frame_screen, &theme, bounds);
                 if let Ok(Some(shown)) = tree.paint_frame(&mut frame_screen, &theme, bounds) {
-                    assert!(shown.x >= 0 && shown.y >= 0 && shown.right() <= 48 && shown.bottom() <= 40, "{shown:?}");
+                    assert!(
+                        shown.x >= 0 && shown.y >= 0 && shown.right() <= 48 && shown.bottom() <= 40,
+                        "{shown:?}"
+                    );
                     let _ = fusuma_render::Probe::pixel(&frame_screen, 0, 0);
                 }
             }
@@ -170,7 +247,10 @@ fuzz_target!(|data: &[u8]| {
                 // Damage: limited to the screen it always fits, and redrawing it never fails.
                 let screen = Rect::new(0, 0, 48, 40);
                 if let Some(d) = tree.take_damage_in(screen) {
-                    assert!(d.x >= 0 && d.y >= 0 && d.right() <= 48 && d.bottom() <= 40, "{d:?} leaves the screen");
+                    assert!(
+                        d.x >= 0 && d.y >= 0 && d.right() <= 48 && d.bottom() <= 40,
+                        "{d:?} leaves the screen"
+                    );
                     let _ = tree.paint_region(&mut screen_renderer(), &theme, d);
                 }
                 let _ = tree.take_damage();
@@ -211,18 +291,42 @@ fuzz_target!(|data: &[u8]| {
                             _ => tree.set_popover_side(id, Side::Left, Align::End),
                         }
                     }
-                    let _ = (tree.scroll_offset(id), tree.scroll_max(id), tree.slider_value(id), tree.is_checked(id));
+                    let _ = (
+                        tree.scroll_offset(id),
+                        tree.scroll_max(id),
+                        tree.slider_value(id),
+                        tree.is_checked(id),
+                    );
                 }
             }
             17 => {
                 if let Some(id) = pick(&ids, b) {
                     let _ = tree.focus(id);
                 }
-                tree.key([Key::Next, Key::Prev, Key::Up, Key::Down, Key::Activate, Key::Left, Key::Right, Key::Cancel][usize::from(a) % 8]);
+                tree.key(
+                    [
+                        Key::Next,
+                        Key::Prev,
+                        Key::Up,
+                        Key::Down,
+                        Key::Activate,
+                        Key::Left,
+                        Key::Right,
+                        Key::Cancel,
+                    ][usize::from(a) % 8],
+                );
             }
             18 => {
                 // Typing, edit commands, an input method and a clipboard read, on whatever has the focus.
-                let words = ["", "a", "é", "日本語", "x\ny\tz", " ", "héllo wörld, a longer piece of text to fill the field up"];
+                let words = [
+                    "",
+                    "a",
+                    "é",
+                    "日本語",
+                    "x\ny\tz",
+                    " ",
+                    "héllo wörld, a longer piece of text to fill the field up",
+                ];
                 if let Some(id) = pick(&ids, b) {
                     let _ = tree.focus(id);
                     tree.set_input_cursor(id, usize::from(a));
@@ -232,12 +336,29 @@ fuzz_target!(|data: &[u8]| {
                     0 => tree.type_text(words[usize::from(b) % words.len()]),
                     1 => tree.set_preedit(words[usize::from(b) % words.len()]),
                     2 => {
-                        use fusuma_ui::Edit::{Backspace, Delete, End, Home, Left, Right, SelectAll};
-                        let all = [Backspace, Delete, Left(true), Left(false), Right(true), Right(false), Home(true), End(false), SelectAll];
+                        use fusuma_ui::Edit::{
+                            Backspace, Delete, End, Home, Left, Right, SelectAll,
+                        };
+                        let all = [
+                            Backspace,
+                            Delete,
+                            Left(true),
+                            Left(false),
+                            Right(true),
+                            Right(false),
+                            Home(true),
+                            End(false),
+                            SelectAll,
+                        ];
                         tree.edit(all[usize::from(b) % all.len()]);
                     }
                     3 => {
-                        let _ = (tree.selected_text(), tree.text_cursor(), tree.wants_text(), tree.preedit().len());
+                        let _ = (
+                            tree.selected_text(),
+                            tree.text_cursor(),
+                            tree.wants_text(),
+                            tree.preedit().len(),
+                        );
                     }
                     _ => {
                         if let Some(id) = pick(&ids, a) {
@@ -248,13 +369,20 @@ fuzz_target!(|data: &[u8]| {
             }
             19 => {
                 // The newer nodes: wrapping rows and grids, charts, gauges, spinners, splitters, images, text areas, sheets.
-                static PIXELS: [u8; 16] = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 9, 9, 9, 9];
+                static PIXELS: [u8; 16] =
+                    [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 9, 9, 9, 9];
                 let parent = if a % 5 == 0 { None } else { pick(&ids, a) };
-                let samples: Vec<u8> = (0..usize::from(b % 40)).map(|i| (i as u8).wrapping_mul(a)).collect();
+                let samples: Vec<u8> = (0..usize::from(b % 40))
+                    .map(|i| (i as u8).wrapping_mul(a))
+                    .collect();
                 let added = match b % 13 {
                     0 => tree.flow(parent, style(a, b)),
                     1 => tree.grid(parent, a % 9, style(b, a)),
-                    2 => tree.chart(parent, [ChartStyle::Line, ChartStyle::Area, ChartStyle::Bars][usize::from(a) % 3], &samples),
+                    2 => tree.chart(
+                        parent,
+                        [ChartStyle::Line, ChartStyle::Area, ChartStyle::Bars][usize::from(a) % 3],
+                        &samples,
+                    ),
                     3 => tree.gauge(parent, u16::from(a) * 9, &"7".repeat(usize::from(b % 6))),
                     4 => tree.spinner(parent),
                     5 => tree.splitter(parent, u16::from(a) * 9),
@@ -262,7 +390,12 @@ fuzz_target!(|data: &[u8]| {
                     7 => tree.text_area(parent, "one\ntwo\nthree", a % 6),
                     8 => tree.bottom_sheet(parent, style(a, b)),
                     9 => tree.menu(parent, style(a, b)),
-                    10 => tree.popover(parent, [Side::Below, Side::Above, Side::Right, Side::Left][usize::from(a) % 4], [Align::Start, Align::Center, Align::End][usize::from(b) % 3], style(a, b)),
+                    10 => tree.popover(
+                        parent,
+                        [Side::Below, Side::Above, Side::Right, Side::Left][usize::from(a) % 4],
+                        [Align::Start, Align::Center, Align::End][usize::from(b) % 3],
+                        style(a, b),
+                    ),
                     11 => match pick(&ids, a) {
                         Some(anchor) => tree.tooltip(parent, anchor, "tip", Side::Above),
                         None => tree.spinner(parent),
@@ -280,12 +413,21 @@ fuzz_target!(|data: &[u8]| {
                     tree.set_drop_target(id, b % 3 == 0);
                     tree.set_gauge(id, u16::from(b) * 11);
                     tree.set_chart(id, ChartStyle::Bars, &[b, a, b]);
-                    let _ = (tree.chart_samples(id), tree.gauge_value(id), tree.spinner_phase(id));
+                    let _ = (
+                        tree.chart_samples(id),
+                        tree.gauge_value(id),
+                        tree.spinner_phase(id),
+                    );
                 }
                 tree.set_rtl(a % 2 == 0);
                 let _ = (tree.dragging(), tree.drag_over(), tree.drag_ghost());
                 // A drag in any order: down, far moves, up, leave, escape.
-                for e in [Pointer::Down(point), Pointer::Move(Point::new(point.x + 40, point.y + 30)), Pointer::Move(point), Pointer::Up(point)] {
+                for e in [
+                    Pointer::Down(point),
+                    Pointer::Move(Point::new(point.x + 40, point.y + 30)),
+                    Pointer::Move(point),
+                    Pointer::Up(point),
+                ] {
                     tree.pointer(e);
                 }
                 if b % 4 == 0 {
@@ -299,14 +441,30 @@ fuzz_target!(|data: &[u8]| {
                     tree.set_input_cursor(id, usize::from(a));
                 }
                 use fusuma_ui::Edit::{Down, End, Home, Newline, SelectAll, Up};
-                let all = [Newline, Up(false), Down(false), Up(true), Down(true), Home(false), End(true), SelectAll];
+                let all = [
+                    Newline,
+                    Up(false),
+                    Down(false),
+                    Up(true),
+                    Down(true),
+                    Home(false),
+                    End(true),
+                    SelectAll,
+                ];
                 tree.edit(all[usize::from(a) % all.len()]);
                 tree.key([Key::Activate, Key::Up, Key::Down][usize::from(b) % 3]);
                 tree.type_text(["a\nb", "\n\n", "é"][usize::from(a) % 3]);
             }
             _ => {
                 if let Some(id) = pick(&ids, a) {
-                    let _ = (tree.rect(id), tree.text(id), tree.is_hovered(id), tree.is_active(id), tree.is_disabled(id), tree.button_blend(id));
+                    let _ = (
+                        tree.rect(id),
+                        tree.text(id),
+                        tree.is_hovered(id),
+                        tree.is_active(id),
+                        tree.is_disabled(id),
+                        tree.button_blend(id),
+                    );
                 }
                 let _ = tree.needs_frame();
             }

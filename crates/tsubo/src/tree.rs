@@ -19,14 +19,18 @@
 //!
 //! # Only what changed
 //!
-//! A tree that keeps a flag per node ([`Nodes::changed`], [`Nodes::set_changed`]) is laid out again at the cost of what
-//! changed: set the flag on a node whose style, content or children changed **and on every node above it**, and [`layout`]
-//! measures only those, places only what moved or changed, and clears the flags. A subtree whose flag is clear and whose
-//! rectangle came out the same is not looked at. Without the two methods everything is laid out each time.
+//! A tree that keeps a [`Dirty`] per node ([`Nodes::dirty`], [`Nodes::set_dirty`]) is laid out again at the cost of what
+//! changed. Call [`mark`] for a node whose style, content or children changed (a new child too), and [`layout`] measures only
+//! those nodes and the ones above them, places only the children of a box that changed or whose child came out another size,
+//! moves what is inside a box that only moved without looking at it, and clears the marks. A tree nothing was marked in, at the
+//! bounds it had, is not looked at. Without the two methods everything is laid out each time.
+//!
+//! The result is the one a layout from scratch gives. For that, every wrapping row that takes its width from its parent is
+//! measured again whenever anything is ([`Dirty::SOFT`] stays on it and on what is above it to find it).
 
 use crate::dense::Packer;
-use crate::flex::{Child, Cross, Item, Line, Stick, Sums, by_ratio};
-use crate::wrap::{Cell, Cells, Cursor, Wrap, in_cell};
+use crate::flex::{Child, Cross, Extent, Item, Line, Stick, Sums, by_ratio};
+use crate::wrap::{Cell, Cells, Cursor, Wrap, in_cell, in_line};
 use crate::{Axis, CrossAlign, Justify, Length, Pin, Rect, SelfAlign, Size, Track};
 
 /// How one box is sized, and how it lays its children out if it has any.
@@ -202,6 +206,63 @@ impl Default for Style {
     }
 }
 
+/// What a layout still has to do for a node: the marks [`mark`] sets and [`layout`] clears. A tree keeps one per node (a byte:
+/// [`Dirty::bits`], [`Dirty::from_bits`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Dirty(u8);
+
+impl Dirty {
+    /// Nothing to do.
+    pub const CLEAN: Self = Self(0);
+    /// Its style, its content or its children changed.
+    pub const OWN: Self = Self(1);
+    /// Something under it has a mark.
+    pub const BELOW: Self = Self(2);
+    /// Its children are to be placed (again).
+    pub const PLACE: Self = Self(4);
+    /// It is a wrapping row that takes its width from its parent, or one is under it. A layout leaves this one set.
+    pub const SOFT: Self = Self(8);
+    /// A wrapping row met under it by the measuring that is going on.
+    const SOFT_NOW: Self = Self(16);
+    /// Everything: what a tree that keeps no marks says of every node.
+    pub const ALL: Self = Self(15);
+
+    /// The marks as a byte, to keep.
+    #[must_use]
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
+    /// The marks a byte holds.
+    #[must_use]
+    pub const fn from_bits(bits: u8) -> Self {
+        Self(bits & 31)
+    }
+
+    /// Whether any mark of `other` is set.
+    #[must_use]
+    pub const fn any(self, other: Self) -> bool {
+        self.0 & other.0 != 0
+    }
+
+    /// With the marks of `other`.
+    #[must_use]
+    pub const fn with(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// Without the marks of `other`.
+    #[must_use]
+    pub const fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
+    /// What a layout has to do: every mark but [`SOFT`](Self::SOFT), which only says where the wrapping rows are.
+    const WORK: Self = Self(1 | 2 | 4);
+    /// What sends the measuring walk into a node.
+    const MEASURE: Self = Self(1 | 2 | 8);
+}
+
 /// A tree that [`layout`] can lay out.
 pub trait Nodes {
     /// What names a node.
@@ -233,16 +294,14 @@ pub trait Nodes {
     fn rect(&self, id: Self::Id) -> Rect;
     /// Puts `id` at `rect`.
     fn set_rect(&mut self, id: Self::Id, rect: Rect);
-    /// Whether `id` or something under it changed since it was laid out (see the module's *Only what changed*). Always, for a
-    /// tree that keeps no flag.
-    fn changed(&self, id: Self::Id) -> bool {
+    /// What is left to do for `id` (see the module's *Only what changed*). Everything, for a tree that keeps no marks.
+    fn dirty(&self, id: Self::Id) -> Dirty {
         let _ = id;
-        true
+        Dirty::ALL
     }
-    /// Keeps the flag [`changed`](Self::changed) reads. A layout clears it on what it has laid out and sets it on a box it moved
-    /// until that is placed; a wrapping row that takes its width from its parent keeps it, with every node above it.
-    fn set_changed(&mut self, id: Self::Id, changed: bool) {
-        let _ = (id, changed);
+    /// Keeps the marks [`dirty`](Self::dirty) reads.
+    fn set_dirty(&mut self, id: Self::Id, dirty: Dirty) {
+        let _ = (id, dirty);
     }
     /// The row and the column [`set_cell`](Self::set_cell) kept for `id`, a child of a dense grid.
     fn cell(&self, id: Self::Id) -> Option<(u32, u32)> {
@@ -409,6 +468,31 @@ fn pack<T: Nodes>(tree: &mut T, id: T::Id, cols: u8) {
     }
 }
 
+/// Says that the style, the content or the children of `id` changed, for the next [`layout`]: [`Dirty::OWN`] on it and
+/// [`Dirty::BELOW`] on every node above it. **Every new node is marked** (a tree that starts with [`Dirty::CLEAN`] everywhere is
+/// taken as laid out); when one is taken out, its parent is.
+pub fn mark<T: Nodes>(tree: &mut T, id: T::Id) {
+    let was = tree.dirty(id);
+    tree.set_dirty(id, was.with(Dirty::OWN));
+    let mut up = tree.parent(id);
+    while let Some(u) = up {
+        let d = tree.dirty(u);
+        // Marked already: so is everything above it.
+        if d.any(Dirty::BELOW) {
+            break;
+        }
+        tree.set_dirty(u, d.with(Dirty::BELOW));
+        up = tree.parent(u);
+    }
+}
+
+fn add<T: Nodes>(tree: &mut T, id: T::Id, marks: Dirty) {
+    let d = tree.dirty(id);
+    if d.with(marks) != d {
+        tree.set_dirty(id, d.with(marks));
+    }
+}
+
 /// What a walk that measures met.
 #[derive(Clone, Copy, Default)]
 struct Met {
@@ -418,12 +502,31 @@ struct Met {
     resized: bool,
 }
 
+/// The rectangle of the root in `bounds`: all of them where it fills or asks for a percent, its own size otherwise.
+fn root_rect<T: Nodes>(tree: &T, root: T::Id, bounds: Rect) -> Rect {
+    let (st, size) = (tree.style(root), tree.measured(root));
+    let side = |len: Length, own: u32, room: u32| match len {
+        Length::Fixed(_) | Length::Content => own,
+        Length::Fill(_) => room,
+        Length::Percent(p) => percent(room, p),
+    };
+    let held = st.clamp(Size::new(
+        side(st.width, size.w, bounds.w),
+        side(st.height, size.h, bounds.h),
+    ));
+    Rect::new(bounds.x, bounds.y, held.w, held.h)
+}
+
 /// Measures the tree under `root` and places it: `root` gets `bounds` where it fills or asks for a percent, its own size
-/// otherwise, at the corner of `bounds`. Only what changed is looked at, in a tree that says what did ([`Nodes::changed`]).
+/// otherwise, at the corner of `bounds`. Only what changed is looked at, in a tree that says what did ([`mark`]).
 pub fn layout<T: Nodes>(tree: &mut T, root: T::Id, bounds: Rect) {
+    // Nothing marked and the same bounds: everything is where it was put.
+    if !tree.dirty(root).any(Dirty::WORK) && root_rect(tree, root, bounds) == tree.rect(root) {
+        return;
+    }
     let met = measure_walk(tree, root, false);
-    place_root(tree, root, bounds);
-    // With no wrapping row waiting for its width, this is the last walk: it clears the flags as it goes.
+    put(tree, root, root_rect(tree, root, bounds));
+    // With no wrapping row waiting for its width, this is the last walk: it clears the marks as it goes.
     place_walk(tree, root, !met.soft);
     if !met.soft {
         return;
@@ -435,56 +538,103 @@ pub fn layout<T: Nodes>(tree: &mut T, root: T::Id, bounds: Rect) {
         if !measure_walk(tree, root, true).resized {
             break;
         }
-        place_root(tree, root, bounds);
+        put(tree, root, root_rect(tree, root, bounds));
         place_walk(tree, root, false);
     }
     clear(tree, root);
 }
 
-/// Puts `id` at `rect`; a box that moved or changed size has what is in it placed again.
-fn put<T: Nodes>(tree: &mut T, id: T::Id, rect: Rect) {
-    if tree.rect(id) != rect {
-        tree.set_rect(id, rect);
-        tree.set_changed(id, true);
-    }
+/// `r` moved by `(dx, dy)`, or `None` when that is not surely where a placing puts it: positions are held to what an `i32`
+/// holds, so a box with an edge at that limit, before or after, has lost how far out it really was.
+fn moved(r: Rect, dx: i32, dy: i32) -> Option<Rect> {
+    let limit = i64::from(i32::MAX);
+    let within = |at: i32, len: u32| at > i32::MIN && i64::from(at) + i64::from(len) < limit;
+    let (x, y) = (r.x.checked_add(dx)?, r.y.checked_add(dy)?);
+    (within(r.x, r.w) && within(r.y, r.h) && within(x, r.w) && within(y, r.h))
+        .then_some(Rect::new(x, y, r.w, r.h))
 }
 
-fn place_root<T: Nodes>(tree: &mut T, root: T::Id, bounds: Rect) {
-    let (st, size) = (tree.style(root), tree.measured(root));
-    let side = |len: Length, own: u32, room: u32| match len {
-        Length::Fixed(_) | Length::Content => own,
-        Length::Fill(_) => room,
-        Length::Percent(p) => percent(room, p),
+/// Whether the inside of box `id`, which is at `at`, moves by `(dx, dy)` when the box does: not when its padding carries an
+/// edge of it to the limit of an `i32`, where it is held.
+fn inside_moves<T: Nodes>(tree: &T, id: T::Id, at: Rect, dx: i32, dy: i32) -> bool {
+    let st = tree.style(id);
+    let Some(to) = moved(at, dx, dy) else {
+        return false;
     };
-    let held = st.clamp(Size::new(
-        side(st.width, size.w, bounds.w),
-        side(st.height, size.h, bounds.h),
-    ));
-    put(tree, root, Rect::new(bounds.x, bounds.y, held.w, held.h));
+    let was = st.inner(at);
+    moved(was, dx, dy) == Some(st.inner(to))
 }
 
-/// Clears the flags of what was laid out. A wrapping row that takes its width from its parent keeps its flag, and so does
-/// every node above it: what it comes to depends on where it is put, so it is measured each time.
+/// Moves everything under `id` (which was at `old`) by `(dx, dy)`, if all of it can be ([`moved`]); else nothing is touched.
+fn carry<T: Nodes>(tree: &mut T, id: T::Id, old: Rect, dx: i32, dy: i32) -> bool {
+    let first = tree.first_child(id);
+    if first.is_some() && !inside_moves(tree, id, old, dx, dy) {
+        return false;
+    }
+    let mut cur = first;
+    while let Some(c) = cur {
+        let at = tree.rect(c);
+        if moved(at, dx, dy).is_none() {
+            return false;
+        }
+        cur = match tree.first_child(c) {
+            Some(k) => {
+                if !inside_moves(tree, c, at, dx, dy) {
+                    return false;
+                }
+                Some(k)
+            }
+            None => after_subtree(tree, c, id),
+        };
+    }
+    let mut cur = first;
+    while let Some(c) = cur {
+        if let Some(to) = moved(tree.rect(c), dx, dy) {
+            tree.set_rect(c, to);
+        }
+        cur = match tree.first_child(c) {
+            Some(k) => Some(k),
+            None => after_subtree(tree, c, id),
+        };
+    }
+    true
+}
+
+/// Puts `id` at `rect`. A box that only moved, with nothing marked in it, takes what is in it along; any other box that is
+/// not where or what it was has its children placed again.
+fn put<T: Nodes>(tree: &mut T, id: T::Id, rect: Rect) {
+    let old = tree.rect(id);
+    if old == rect {
+        return;
+    }
+    tree.set_rect(id, rect);
+    let d = tree.dirty(id);
+    if d.any(Dirty::PLACE) {
+        return;
+    }
+    if !d.any(Dirty::WORK)
+        && (old.w, old.h) == (rect.w, rect.h)
+        && let (Some(dx), Some(dy)) = (rect.x.checked_sub(old.x), rect.y.checked_sub(old.y))
+        && moved(old, dx, dy).is_some()
+        && carry(tree, id, old, dx, dy)
+    {
+        return;
+    }
+    tree.set_dirty(id, d.with(Dirty::PLACE));
+}
+
+/// Clears the marks of what was laid out; where the wrapping rows are stays.
 fn clear<T: Nodes>(tree: &mut T, root: T::Id) {
     let mut cur = Some(root);
     while let Some(id) = cur {
-        if !tree.changed(id) {
+        let d = tree.dirty(id);
+        if d == Dirty::CLEAN {
             cur = after_subtree(tree, id, root);
             continue;
         }
-        tree.set_changed(id, false);
-        if tree.style(id).soft() && first_in(tree, id).is_some() {
-            // Everything above was cleared before this node was reached, so a set flag on the way up is one set here already.
-            let mut up = Some(id);
-            while let Some(u) = up {
-                if tree.changed(u) {
-                    break;
-                }
-                tree.set_changed(u, true);
-                up = if u == root { None } else { tree.parent(u) };
-            }
+        if d.any(Dirty::WORK) {
+            tree.set_dirty(id, d.without(Dirty::WORK));
         }
-        // What is under it has its flags to clear too.
         cur = match tree.first_child(id) {
             Some(c) => Some(c),
             None => after_subtree(tree, id, root),
@@ -500,9 +650,9 @@ pub fn measure<T: Nodes>(tree: &mut T, id: T::Id) -> Size {
     tree.measured(id)
 }
 
-/// The first node to measure under `id`: down through first children, as far as something changed.
+/// The first node to measure under `id`: down through first children, as far as something is marked.
 fn first_leaf<T: Nodes>(tree: &T, mut id: T::Id) -> T::Id {
-    while tree.changed(id)
+    while tree.dirty(id).any(Dirty::MEASURE)
         && let Some(c) = tree.first_child(id)
     {
         id = c;
@@ -510,16 +660,43 @@ fn first_leaf<T: Nodes>(tree: &T, mut id: T::Id) -> T::Id {
     id
 }
 
-/// Measures what changed under `top`, children before parents. `placed` says the nodes have rectangles from a placing of this
-/// same layout, so a wrapping row can be measured at the width it was given.
+/// Measures what is marked under `top`, children before parents, and marks what its new sizes ask to be placed. `placed`
+/// says the nodes have rectangles from a placing of this same layout, so a wrapping row can be measured at the width it was
+/// given.
 fn measure_walk<T: Nodes>(tree: &mut T, top: T::Id, placed: bool) -> Met {
     let mut met = Met::default();
     let mut id = first_leaf(tree, top);
     loop {
-        if tree.changed(id) {
+        let d = tree.dirty(id);
+        if d.any(Dirty::MEASURE) {
             let one = measure_one(tree, id, placed);
             met.soft |= one.soft;
             met.resized |= one.resized;
+            let parent = if id == top { None } else { tree.parent(id) };
+            // Where the wrapping rows are is found again each time: the mark is kept by a row and by what has one under it.
+            let soft = one.soft || d.any(Dirty::SOFT_NOW);
+            let mut now = d.without(Dirty::SOFT).without(Dirty::SOFT_NOW);
+            if soft {
+                now = now.with(Dirty::SOFT);
+            }
+            // A node that changed has its children placed. So has its parent: the length of a child is the parent's to share
+            // out, and a child of another size moves the ones next to it.
+            if d.any(Dirty::OWN) {
+                now = now.with(Dirty::PLACE);
+            }
+            if now != d {
+                tree.set_dirty(id, now);
+            }
+            if let Some(p) = parent {
+                let mut marks = Dirty::CLEAN;
+                if soft {
+                    marks = marks.with(Dirty::SOFT_NOW);
+                }
+                if one.resized || d.any(Dirty::OWN) {
+                    marks = marks.with(Dirty::PLACE);
+                }
+                add(tree, p, marks);
+            }
         }
         if id == top {
             return met;
@@ -556,9 +733,7 @@ fn measure_one<T: Nodes>(tree: &mut T, id: T::Id, placed: bool) -> Met {
         let kids = Kids::new(&*tree, id, &st);
         st.wrapping(kids.dense).size(&kids, avail, natural)
     } else {
-        let (mut main, mut cross, mut count) = (0u32, 0u32, 0u32);
-        // Children lined up by baseline take what is above it and what is below it, not the tallest of them.
-        let (mut above, mut below) = (0u32, 0u32);
+        let mut all = Extent::default();
         let mut c = first;
         while let Some(ci) = c {
             c = tree.next_sibling(ci);
@@ -566,27 +741,11 @@ fn measure_one<T: Nodes>(tree: &mut T, id: T::Id, placed: bool) -> Met {
             if cs.pin != Pin::Flow {
                 continue;
             }
-            let size = tree.measured(ci);
-            let m2 = cs.margin.saturating_mul(2);
-            main = main.saturating_add(main_of(st.axis, size).saturating_add(m2));
-            match tree.baseline(ci) {
-                Some(base)
-                    if st.axis == Axis::Row && align_of(&cs, st.align) == CrossAlign::Baseline =>
-                {
-                    let up = cs.margin.saturating_add(base);
-                    above = above.max(up);
-                    below = below.max(size.h.saturating_add(m2).saturating_sub(up));
-                }
-                _ => cross = cross.max(cross_of(st.axis, size).saturating_add(m2)),
-            }
-            count += 1;
+            let lined = st.axis == Axis::Row && align_of(&cs, st.align) == CrossAlign::Baseline;
+            let base = if lined { tree.baseline(ci) } else { None };
+            all.add(st.axis, tree.measured(ci), cs.margin, base);
         }
-        cross = cross.max(above.saturating_add(below));
-        main = main.saturating_add(st.gap.saturating_mul(count.saturating_sub(1)));
-        match st.axis {
-            Axis::Row => Size::new(main, cross),
-            Axis::Column => Size::new(cross, main),
-        }
+        all.size(st.axis, st.gap)
     };
     let [l, t, r, b] = st.padding;
     let mut w = match st.width {
@@ -611,25 +770,28 @@ fn measure_one<T: Nodes>(tree: &mut T, id: T::Id, placed: bool) -> Met {
 }
 
 /// Puts `id` at `rect` and what is under it inside it, every node before its children. The tree must have been measured
-/// ([`measure`]). The flags of what is placed are cleared.
+/// ([`measure`]). The marks of what is placed are cleared.
 pub fn place<T: Nodes>(tree: &mut T, id: T::Id, rect: Rect) {
     put(tree, id, rect);
     place_walk(tree, id, true);
 }
 
-/// Places what changed or moved under `top` (which has its rectangle), parents before children. `last` clears the flags on
-/// the way.
+/// Places the children of every box under `top` (which has its rectangle) that is marked for it, parents before children.
+/// `last` clears the marks on the way.
 fn place_walk<T: Nodes>(tree: &mut T, top: T::Id, last: bool) {
     let mut cur = Some(top);
     while let Some(id) = cur {
-        if !tree.changed(id) {
-            // Nothing changed in it and it is where it was: so is everything under it.
+        let d = tree.dirty(id);
+        if d == Dirty::CLEAN {
+            // Nothing is marked in it and it is where it was: so is everything under it.
             cur = after_subtree(tree, id, top);
             continue;
         }
-        place_children(tree, id);
-        if last {
-            tree.set_changed(id, false);
+        if d.any(Dirty::PLACE) {
+            place_children(tree, id);
+        }
+        if last && d.any(Dirty::WORK) {
+            tree.set_dirty(id, d.without(Dirty::WORK));
         }
         cur = match tree.first_child(id) {
             Some(c) => Some(c),
@@ -764,11 +926,11 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
         } else {
             (size.w, 0)
         };
-        let mut h = match (cs.height, st.align) {
-            (Length::Fixed(f), _) => f,
-            (_, CrossAlign::Stretch) => slot.line_h.saturating_sub(m2),
-            _ => size.h,
+        let fixed = match cs.height {
+            Length::Fixed(f) => Some(f),
+            _ => None,
         };
+        let (mut h, dy) = in_line(st.align, fixed, size.h, slot.line_h, m2);
         // A stretched child over several rows reaches down to the bottom of its last one: a copy of the walk goes on until
         // that row is known.
         if cs.row_span > 1 && st.align == CrossAlign::Stretch && cs.height == Length::Content {
@@ -786,12 +948,6 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
                 }
             }
         }
-        let free = slot.line_h.saturating_sub(h.saturating_add(m2));
-        let dy = match st.align {
-            CrossAlign::Start | CrossAlign::Stretch | CrossAlign::Baseline => 0,
-            CrossAlign::Center => free / 2,
-            CrossAlign::End => free,
-        };
         let y = slot
             .y
             .saturating_add(lines.shift(cur.lines().saturating_sub(1)));

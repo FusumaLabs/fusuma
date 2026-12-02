@@ -5,7 +5,7 @@ use fusuma_render::{Rect, Size};
 use crate::theme::Theme;
 use crate::tree::{Axis, CrossAlign, Flags, Kind, Length, Node, Style, Tree};
 use tsubo::wrap::{Cell, Cells, Cursor, Slot, Wrap};
-use tsubo::{Child, Cross, Item, Line, Stick, Sums, Track};
+use tsubo::{Child, Cross, Extent, Item, Line, Stick, Sums, Track};
 use tsubo::{Intrinsic, SelfAlign};
 
 fn main_of(axis: Axis, s: Size) -> u32 {
@@ -33,13 +33,6 @@ fn cross_len(axis: Axis, st: &Style) -> Length {
     match axis {
         Axis::Column => st.width,
         Axis::Row => st.height,
-    }
-}
-
-fn size_of(axis: Axis, main: u32, cross: u32) -> Size {
-    match axis {
-        Axis::Column => Size::new(cross, main),
-        Axis::Row => Size::new(main, cross),
     }
 }
 
@@ -588,35 +581,26 @@ impl<const N: usize> Tree<N> {
                     Kind::Stack(axis) => axis,
                     _ => Axis::Column,
                 };
-                let (mut main, mut cross, mut count) = (0u32, 0u32, 0u32);
-                // Children lined up by baseline take what is above it and what is below it, not the tallest of them.
-                let (mut above, mut below) = (0u32, 0u32);
+                let mut all = Extent::default();
                 let mut c = n.first;
                 while let Some(ci) = c {
                     let child = &self.nodes[usize::from(ci)];
+                    c = child.next;
                     // A dialog under this container is out of its flow: it takes no room here.
                     if child.skipped() {
-                        c = child.next;
                         continue;
                     }
-                    let m = child.style.margin_px().saturating_mul(2);
-                    main = main.saturating_add(main_of(axis, child.size).saturating_add(m));
-                    if axis == Axis::Row
-                        && child.style.align_in(n.style.align) == CrossAlign::Baseline
-                    {
-                        let up = child.style.margin_px().saturating_add(child.base());
-                        above = above.max(up);
-                        below = below.max(child.size.h.saturating_add(m).saturating_sub(up));
-                    } else {
-                        cross = cross.max(cross_of(axis, child.size).saturating_add(m));
-                    }
-                    count += 1;
-                    c = child.next;
+                    // Children lined up by baseline take what is above it and what is below it, not the tallest of them.
+                    let lined = axis == Axis::Row
+                        && child.style.align_in(n.style.align) == CrossAlign::Baseline;
+                    all.add(
+                        axis,
+                        child.size,
+                        child.style.margin_px(),
+                        lined.then(|| child.base()),
+                    );
                 }
-                cross = cross.max(above.saturating_add(below));
-                main = main
-                    .saturating_add(u32::from(n.style.gap).saturating_mul(count.saturating_sub(1)));
-                size_of(axis, main, cross)
+                all.size(axis, u32::from(n.style.gap))
             }
         };
         let mut w = match n.style.width {
@@ -741,16 +725,11 @@ impl<const N: usize> Tree<N> {
             } else {
                 (s.w, 0)
             };
-            let h = match (style.height, st.align) {
-                (Length::Fixed(f), _) => f,
-                (_, CrossAlign::Stretch) => line_h.saturating_sub(m2),
-                _ => s.h,
+            let fixed = match style.height {
+                Length::Fixed(f) => Some(f),
+                _ => None,
             };
-            let dy = match st.align {
-                CrossAlign::Start | CrossAlign::Stretch | CrossAlign::Baseline => 0,
-                CrossAlign::Center => line_h.saturating_sub(h.saturating_add(m2)) / 2,
-                CrossAlign::End => line_h.saturating_sub(h.saturating_add(m2)),
-            };
+            let (h, dy) = tsubo::wrap::in_line(st.align, fixed, s.h, line_h, m2);
             let (sx, sy) = self.nodes[ci].shift;
             let x = i64::from(x) + i64::from(m) + i64::from(dx);
             let left = if self.rtl {

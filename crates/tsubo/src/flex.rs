@@ -3,7 +3,7 @@
 //! The container hands over its children as [`Item`]s (what each one asks for along the axis) and gets a [`Plan`] back, which
 //! says what each child takes. Nothing here knows what a child is, so the same solver serves any tree.
 
-use crate::{Axis, CrossAlign, Justify, Rect};
+use crate::{Axis, CrossAlign, Justify, Rect, Size};
 
 /// Calls its argument once for every child of the container.
 pub type Each<'a> = dyn Fn(&mut dyn FnMut(&Item)) + 'a;
@@ -342,6 +342,54 @@ pub struct Line {
     pub safe: bool,
     /// Whether the line scrolls: the children keep their natural size and there is no room to share.
     pub scrolls: bool,
+}
+
+/// What the children of a row or a column come to before any room is shared out: the size a container asks for by its
+/// content. Add every child, then ask for the [`size`](Self::size).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Extent {
+    main: u32,
+    cross: u32,
+    above: u32,
+    below: u32,
+    count: u32,
+}
+
+impl Extent {
+    /// Counts a child of `size` in, with `margin` around it. `baseline` is how far under its top its first line of text
+    /// stands, for a child of a row that is lined up by it: such children take what is above the line and what is below it,
+    /// not the tallest of them.
+    #[inline]
+    pub fn add(&mut self, axis: Axis, size: Size, margin: u32, baseline: Option<u32>) {
+        let m2 = margin.saturating_mul(2);
+        let (main, cross) = match axis {
+            Axis::Row => (size.w, size.h),
+            Axis::Column => (size.h, size.w),
+        };
+        self.main = self.main.saturating_add(main.saturating_add(m2));
+        match baseline {
+            Some(base) => {
+                let up = margin.saturating_add(base);
+                self.above = self.above.max(up);
+                self.below = self.below.max(size.h.saturating_add(m2).saturating_sub(up));
+            }
+            None => self.cross = self.cross.max(cross.saturating_add(m2)),
+        }
+        self.count += 1;
+    }
+
+    /// What the children take together, with `gap` between them.
+    #[must_use]
+    pub fn size(&self, axis: Axis, gap: u32) -> Size {
+        let cross = self.cross.max(self.above.saturating_add(self.below));
+        let main = self
+            .main
+            .saturating_add(gap.saturating_mul(self.count.saturating_sub(1)));
+        match axis {
+            Axis::Row => Size::new(main, cross),
+            Axis::Column => Size::new(cross, main),
+        }
+    }
 }
 
 /// What a first look at the children of a [`Line`] adds up: feed it every child, then ask the line for a [`Run`].
@@ -782,6 +830,24 @@ mod tests {
             p.rect(inner, Axis::Column, true),
             Rect::new(105, 560, 20, 30)
         );
+    }
+
+    #[test]
+    fn a_container_asks_for_what_its_children_take() {
+        let mut e = Extent::default();
+        e.add(Axis::Row, Size::new(30, 10), 2, None);
+        e.add(Axis::Row, Size::new(20, 40), 0, None);
+        assert_eq!(e.size(Axis::Row, 5), Size::new(34 + 20 + 5, 40));
+        let mut e = Extent::default();
+        e.add(Axis::Column, Size::new(30, 10), 2, None);
+        e.add(Axis::Column, Size::new(20, 40), 0, None);
+        assert_eq!(e.size(Axis::Column, 5), Size::new(34, 14 + 40 + 5));
+        // By baseline: one stands 30 above the line and 10 below, the other 8 above and 22 below.
+        let mut e = Extent::default();
+        e.add(Axis::Row, Size::new(10, 40), 0, Some(30));
+        e.add(Axis::Row, Size::new(10, 30), 0, Some(8));
+        assert_eq!(e.size(Axis::Row, 0), Size::new(20, 30 + 22));
+        assert_eq!(Extent::default().size(Axis::Row, 9), Size::new(0, 0));
     }
 
     #[test]

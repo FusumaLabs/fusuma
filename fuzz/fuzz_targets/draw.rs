@@ -2,11 +2,10 @@
 //! Random drawing calls never panic on either backend, whatever the coordinates, and the save
 //! stack, clip and translation stay consistent.
 
-use libfuzzer_sys::fuzz_target;
 use fusuma_render::effects::{Gradient, Shadow};
 use fusuma_render::{Align, Color, Image, PathCmd, Point, Probe, Rect, Renderer, TextStyle};
 use fusuma_render_integer::{Dither, Embedded, Frame, MonoFrame};
-
+use libfuzzer_sys::fuzz_target;
 
 struct Bytes<'a>(&'a [u8]);
 
@@ -106,7 +105,12 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
                 drop(r.fill_gradient(b.rect(), b.u32(), g));
             }
             14 => {
-                let shadow = Shadow { offset: (b.i32(), b.i32()), blur: b.u32(), spread: b.i32(), color: b.color() };
+                let shadow = Shadow {
+                    offset: (b.i32(), b.i32()),
+                    blur: b.u32(),
+                    spread: b.i32(),
+                    color: b.color(),
+                };
                 drop(r.draw_shadow(b.rect(), b.u32(), shadow));
             }
             15 => {
@@ -141,7 +145,10 @@ fuzz_target!(|data: &[u8]| {
     run(&mut e, data);
     // With room for layers (not for the whole screen, so some fit and some do not): what a faded group leaves outside its
     // area is what the same calls leave without it.
-    let mut l = Embedded::with_layers(Frame::new(48, 40, vec![0u16; 48 * 40]).unwrap(), vec![0u16; 600]);
+    let mut l = Embedded::with_layers(
+        Frame::new(48, 40, vec![0u16; 48 * 40]).unwrap(),
+        vec![0u16; 600],
+    );
     run(&mut l, data);
     let mut s = fusuma_render_vello_cpu::new(48, 40).unwrap();
     run(&mut s, data);
@@ -151,7 +158,11 @@ fuzz_target!(|data: &[u8]| {
         let mut m = Embedded::new(MonoFrame::new(45, 40, vec![0xFFu8; 6 * 40], dither).unwrap());
         run(&mut m, data);
         for y in 0..40 {
-            assert_eq!(m.target().bytes()[y * 6 + 5] & 0b0000_0111, 0b0000_0111, "padding row {y}");
+            assert_eq!(
+                m.target().bytes()[y * 6 + 5] & 0b0000_0111,
+                0b0000_0111,
+                "padding row {y}"
+            );
         }
     }
 });

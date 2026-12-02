@@ -4,8 +4,8 @@
 //! easing is 0 at 0 and 1 at 1.
 
 use fusuma_anim::{
-    Animator, Bezier, Decay, Easing, Fx, Keyframe, Keyframes, Spring, SpringConfig, Tween, rubber_band,
-    snap_page,
+    Animator, Bezier, Decay, Easing, Fx, Keyframe, Keyframes, Spring, SpringConfig, Tween,
+    rubber_band, snap_page,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -21,7 +21,12 @@ fn easing(sel: u8, b: &[u8]) -> Easing {
         3 => Easing::BackInOut,
         4 => Easing::BounceInOut,
         5 => Easing::Smoother,
-        _ => Easing::Bezier(Bezier::new(fx(&b[..4]), fx(&b[4..8]), fx(&b[8..12]), fx(&b[12..16]))),
+        _ => Easing::Bezier(Bezier::new(
+            fx(&b[..4]),
+            fx(&b[4..8]),
+            fx(&b[8..12]),
+            fx(&b[12..16]),
+        )),
     }
 }
 
@@ -43,7 +48,13 @@ fuzz_target!(|data: &[u8]| {
     let start = u32::from_le_bytes([data[29], data[30], data[31], data[32]]);
     let dur = u32::from_le_bytes([data[33], data[34], data[35], data[36]]);
     let tw = Tween::new(from, to, start, dur, e).delayed(u32::from(data[37]));
-    for now in [0, start, start.wrapping_add(dur / 2), start.wrapping_add(dur), u32::MAX] {
+    for now in [
+        0,
+        start,
+        start.wrapping_add(dur / 2),
+        start.wrapping_add(dur),
+        u32::MAX,
+    ] {
         let _ = tw.value(now);
         let _ = tw.is_done(now);
         let _ = tw.retarget(now, to).value(now);
@@ -112,7 +123,10 @@ fuzz_target!(|data: &[u8]| {
     let r = rubber_band(from, to.min(from), to.max(from), size);
     if size > Fx::ZERO && size < Fx::from_int(30_000) && from.abs() < Fx::from_int(30_000) {
         let (lo, hi) = (to.min(from), to.max(from));
-        assert!(r >= lo - size && r <= hi + size, "{r:?} outside {lo:?}..{hi:?} by more than {size:?}");
+        assert!(
+            r >= lo - size && r <= hi + size,
+            "{r:?} outside {lo:?}..{hi:?} by more than {size:?}"
+        );
     }
     let pages = u32::from(data[0]) % 9;
     let page = snap_page(from, to, fx(&data[13..]), size, pages, u32::from(data[1]));

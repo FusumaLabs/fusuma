@@ -31,7 +31,7 @@ mod style;
 pub mod tree;
 pub mod wrap;
 
-pub use flex::{Child, Cross, Each, Item, Line, Placed, Plan, Run, Stick, Sums};
+pub use flex::{Child, Cross, Each, Extent, Item, Line, Placed, Plan, Run, Stick, Sums};
 pub use geometry::{Point, Rect, Size};
 pub use style::{Axis, CrossAlign, Intrinsic, Justify, Length, Pin, SelfAlign, Track, TrackSize};
 

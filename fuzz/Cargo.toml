@@ -16,6 +16,7 @@ fusuma-render-integer = { path = "../crates/fusuma-render-integer" }
 fusuma-render-vello-cpu = { path = "../crates/fusuma-render-vello-cpu" }
 fusuma-platform-embedded = { path = "../crates/fusuma-platform-embedded" }
 fusuma = { path = "../crates/fusuma" }
+tsubo = { path = "../crates/tsubo" }
 
 # Not part of the main workspace (needs nightly).
 [workspace]
@@ -58,6 +59,13 @@ bench = false
 [[bin]]
 name = "dates"
 path = "fuzz_targets/dates.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tree"
+path = "fuzz_targets/tree.rs"
 test = false
 doc = false
 bench = false

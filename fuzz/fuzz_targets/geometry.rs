@@ -1,12 +1,17 @@
 #![no_main]
 //! Rectangle maths never panics and keeps its promises on any input.
 
-use libfuzzer_sys::fuzz_target;
 use fusuma_render::{Point, Rect};
+use libfuzzer_sys::fuzz_target;
 
 fn rect(c: &[u8]) -> Rect {
     let n = |i: usize| i32::from_le_bytes([c[i], c[i + 1], c[i + 2], c[i + 3]]);
-    Rect::new(n(0), n(4), u32::from_le_bytes([c[8], c[9], c[10], c[11]]), u32::from_le_bytes([c[12], c[13], c[14], c[15]]))
+    Rect::new(
+        n(0),
+        n(4),
+        u32::from_le_bytes([c[8], c[9], c[10], c[11]]),
+        u32::from_le_bytes([c[12], c[13], c[14], c[15]]),
+    )
 }
 
 fuzz_target!(|data: &[u8]| {
@@ -25,7 +30,10 @@ fuzz_target!(|data: &[u8]| {
         for r in [a, b] {
             // A rectangle whose edge saturates at i32::MAX can have no pixel inside it.
             if r.right() > r.x && r.bottom() > r.y {
-                assert!(u.contains(Point::new(r.x, r.y)), "{u:?} misses a corner of {r:?}");
+                assert!(
+                    u.contains(Point::new(r.x, r.y)),
+                    "{u:?} misses a corner of {r:?}"
+                );
             }
         }
         let _ = a.translate(c[0] as i32 * 1_000_000, -(c[1] as i32) * 1_000_000);

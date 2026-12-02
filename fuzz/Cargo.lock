@@ -557,6 +557,7 @@ dependencies = [
  "fusuma-render-vello-cpu",
  "fusuma-ui",
  "libfuzzer-sys",
+ "tsubo",
 ]
 
 [[package]]

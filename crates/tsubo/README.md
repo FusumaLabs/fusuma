@@ -26,6 +26,7 @@ Integer, `no_std`, allocation-free box layout for user interfaces. It is the lay
 | `Rect`, `Size`, `Point` (`geometry`) | whole-pixel geometry |
 | `Axis`, `Length`, `CrossAlign`, `Justify`, `SelfAlign`, `Intrinsic`, `Pin`, `Track` (`style`) | the words a layout is described in: fixed, fill (with a weight), percent, min-content and so on; alignment and justification as in CSS |
 | `flex::Item`, `flex::Plan` | the flex solver: given what each child asks for along the axis, it says what each one takes |
+| `flex::Extent` | what the children of a row or a column come to: the size a container asks for by its content |
 | `flex::Line`, `flex::Child`, `flex::Run` | a whole row or column over plain values: every child gets its place along and across the line (margins and auto margins, `justify`, `align` and `align_self`, baselines, ratio, least and most, sticky children of a scrolling line) |
 | `wrap::Wrap`, `wrap::Cells`, `wrap::Cursor` | rows that wrap and grids over any list of children: up to eight column tracks (fixed, as wide as the widest cell, a share), children over several columns and rows, rows that are fixed, equal or as tall as their cells, `align-content`; each child is handed out with its place and nothing is allocated |
 | `tree::Nodes`, `tree::Style`, `tree::layout` | nested rows, columns, wrapping rows and grids over **your** tree: implement the trait (parent, children, a size and a rectangle per node), call `layout`. No recursion, so any depth of tree on the same stack; with a flag per node, only what changed is laid out |
@@ -46,10 +47,12 @@ for, at one size) and overlays live in `fusuma-ui`'s own tree walk, which is bui
 
 ## Only what changed
 
-Keep a flag per node and give it to `Nodes::changed` and `Nodes::set_changed`. When a node's style, content or children
-change, set its flag and the flag of every node above it; `layout` then measures only those, places only the boxes that changed
-or moved, and clears the flags. A subtree with clear flags whose rectangle comes out the same is not looked at. Without the two
-methods every layout is from scratch.
+Keep a `tree::Dirty` (a byte) per node and give it to `Nodes::dirty` and `Nodes::set_dirty`. Call `tree::mark(&mut tree, id)`
+when a node's style, content or children change, **and for every new node**. `layout` then measures only the marked nodes and
+the ones above them, places the children only of a box that changed or whose child came out another size, moves what is in a
+box that only moved without looking at it, and clears the marks. A tree with no marks, at the bounds it had, is not looked at.
+The places are the ones a layout from scratch gives (`tests/walk.rs`, and the `tree` fuzz target). Without the two methods every
+layout is from scratch.
 
 ## Example
 

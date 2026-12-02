@@ -12,7 +12,7 @@
 
 use taffy::prelude as t;
 use taffy::prelude::{FromLength as _, TaffyAuto as _, TaffyMaxContent as _};
-use tsubo::tree::{Nodes, Style, layout};
+use tsubo::tree::{Dirty, Nodes, Style, layout, mark};
 use tsubo::{Axis, CrossAlign, Justify, Length, Pin, Rect, Size, Track};
 
 fn plan() -> (u64, u32) {
@@ -45,7 +45,7 @@ struct Node {
     next: Option<usize>,
     measured: Size,
     rect: Rect,
-    changed: bool,
+    dirty: Dirty,
     cell: Option<(u32, u32)>,
 }
 
@@ -92,11 +92,11 @@ impl Nodes for Tree {
         self.placed += 1;
         self.nodes[id].rect = rect;
     }
-    fn changed(&self, id: usize) -> bool {
-        self.nodes[id].changed
+    fn dirty(&self, id: usize) -> Dirty {
+        self.nodes[id].dirty
     }
-    fn set_changed(&mut self, id: usize, changed: bool) {
-        self.nodes[id].changed = changed;
+    fn set_dirty(&mut self, id: usize, dirty: Dirty) {
+        self.nodes[id].dirty = dirty;
     }
     fn cell(&self, id: usize) -> Option<(u32, u32)> {
         self.nodes[id].cell
@@ -122,7 +122,6 @@ impl Tree {
         self.nodes.push(Node {
             style,
             parent,
-            changed: true,
             ..Node::default()
         });
         if let Some(p) = parent {
@@ -132,24 +131,24 @@ impl Tree {
             }
             self.nodes[p].last = Some(id);
         }
+        mark(self, id);
         id
     }
 
-    /// Says that `id` changed: the flag on it and on every node above it.
+    /// Says that `id` changed.
     fn touch(&mut self, id: usize) {
-        let mut up = Some(id);
-        while let Some(u) = up {
-            self.nodes[u].changed = true;
-            up = self.nodes[u].parent;
-        }
+        mark(self, id);
     }
 
     /// The same tree as if nothing had ever been laid out.
     fn fresh(&self) -> Self {
         let mut t = self.clone();
         for n in &mut t.nodes {
-            (n.measured, n.rect, n.changed, n.cell) =
-                (Size::default(), Rect::default(), true, None);
+            (n.measured, n.rect, n.dirty, n.cell) =
+                (Size::default(), Rect::default(), Dirty::CLEAN, None);
+        }
+        for id in 0..t.nodes.len() {
+            mark(&mut t, id);
         }
         t
     }
@@ -292,18 +291,20 @@ fn a_changed_tree_is_laid_out_like_one_from_scratch() {
             );
             saved += scratch.placed - tree.placed.min(scratch.placed);
             all += scratch.placed;
-            // The flags that are left are the ones of the wrapping rows that wait for their width, and of what is above them.
-            let flags: Vec<bool> = tree.nodes.iter().map(|n| n.changed).collect();
-            let kept: Vec<bool> = scratch.nodes.iter().map(|n| n.changed).collect();
-            assert_eq!(flags, kept, "tree {n}, step {step} (seed {seed}): flags");
+            // The marks that are left only say where the wrapping rows that wait for their width are: on them and above.
+            let marks: Vec<Dirty> = tree.nodes.iter().map(|n| n.dirty).collect();
+            let kept: Vec<Dirty> = scratch.nodes.iter().map(|n| n.dirty).collect();
+            assert_eq!(marks, kept, "tree {n}, step {step} (seed {seed}): marks");
             for (i, node) in tree.nodes.iter().enumerate() {
-                if node.changed
+                assert!(
+                    node.dirty == Dirty::CLEAN || node.dirty == Dirty::SOFT,
+                    "node {i} is left with {:?}",
+                    node.dirty
+                );
+                if node.dirty == Dirty::SOFT
                     && let Some(p) = node.parent
                 {
-                    assert!(
-                        tree.nodes[p].changed,
-                        "node {i} is flagged under a clean one"
-                    );
+                    assert_eq!(tree.nodes[p].dirty, Dirty::SOFT, "above node {i}");
                 }
             }
             // Back at the usual screen for the next step.
@@ -353,7 +354,7 @@ fn a_change_costs_what_changed_not_the_tree() {
     layout(&mut tree, 0, BOUNDS);
     assert_eq!(tree.measured, 801, "the first layout measures every node");
     assert!(
-        tree.nodes.iter().all(|n| !n.changed),
+        tree.nodes.iter().all(|n| n.dirty == Dirty::CLEAN),
         "and clears the flags"
     );
 
@@ -387,10 +388,17 @@ fn a_change_costs_what_changed_not_the_tree() {
     tree.nodes[first].content = Size::new(100, 25);
     tree.touch(first);
     (tree.measured, tree.placed) = (0, 0);
+    tree.looked.set(0);
     layout(&mut tree, 0, BOUNDS);
     assert_eq!(tree.measured, 3);
-    // The page, the card, its three lines, and the 199 cards under it with theirs.
+    // The page, the card, its three lines, and the 199 cards under it with theirs: those are moved as they are, so the
+    // styles of their lines are not read.
     assert_eq!(tree.placed, 1 + 1 + 3 + 199 * 4);
+    assert!(
+        tree.looked.get() < 2000,
+        "{} styles read",
+        tree.looked.get()
+    );
     let mut scratch = tree.fresh();
     layout(&mut scratch, 0, BOUNDS);
     assert_eq!(tree.rects(), scratch.rects());
@@ -475,9 +483,13 @@ fn a_wrapping_row_breaks_at_the_width_its_parent_gives_it() {
     assert_eq!(tree.nodes[chips[4]].rect, Rect::new(0, 20, 40, 10));
     assert_eq!(tree.nodes[under].rect, Rect::new(0, 30, 100, 7));
     assert_eq!(tree.nodes[page].rect.h, 37);
-    // It waits for its width every time, so it and the page keep their flags; the chips do not.
-    assert!(tree.nodes[row].changed && tree.nodes[page].changed);
-    assert!(!tree.nodes[chips[0]].changed && !tree.nodes[under].changed);
+    // Where the wrapping row is stays marked, on it and above; nothing is left to do, so the next layout looks at nothing.
+    assert_eq!(tree.nodes[row].dirty, Dirty::SOFT);
+    assert_eq!(tree.nodes[page].dirty, Dirty::SOFT);
+    assert_eq!(tree.nodes[chips[0]].dirty, Dirty::CLEAN);
+    (tree.measured, tree.placed) = (0, 0);
+    layout(&mut tree, 0, BOUNDS);
+    assert_eq!((tree.measured, tree.placed), (0, 0));
 
     // The page gets wider: four to a line now.
     tree.nodes[page].style.width = Length::Fixed(170);
@@ -758,6 +770,57 @@ fn a_dense_grid_fills_its_holes_when_the_tree_lends_the_bytes() {
     assert_eq!(build(true, 0), build(false, 64));
 }
 
+#[test]
+fn regression_a_box_whose_padding_reaches_the_limit_is_not_moved_with_what_is_in_it() {
+    // Found by the `tree` fuzz target. The padding puts the inside of the page at the far limit of an `i32`, where it is held:
+    // when the page moves by 12, what is in it does not, so it cannot be carried along.
+    let mut tree = Tree::new();
+    let outer = tree.add(
+        None,
+        Style {
+            axis: Axis::Row,
+            width: Length::Fixed(39),
+            height: Length::Fixed(39),
+            padding: [i32::MAX as u32, 0, 0, 0],
+            max: Size::new(39, 39),
+            reverse: true,
+            ..Style::DEFAULT
+        },
+    );
+    let kid = tree.add(
+        Some(outer),
+        Style {
+            width: Length::Fixed(150),
+            height: Length::Fixed(10),
+            // Its own edges are short of the limit, so only the page says that it is held.
+            margin: 72,
+            ..Style::DEFAULT
+        },
+    );
+    let inside = tree.add(Some(kid), Style::DEFAULT);
+    layout(&mut tree, 0, Rect::new(0, 0, 39, 39));
+    let before = tree.nodes[kid].rect;
+    let moved = Rect::new(12, 12, 39, 39);
+    layout(&mut tree, 0, moved);
+    let mut scratch = tree.fresh();
+    layout(&mut scratch, 0, moved);
+    assert_eq!(tree.rects(), scratch.rects());
+    assert_eq!(tree.nodes[kid].rect.x, before.x, "held at the limit");
+    assert_eq!(tree.nodes[inside].rect.y, 12 + 72);
+
+    // The usual case: a page that only moves takes everything along, and no style under it is read.
+    let (mut tree, _) = page(50);
+    layout(&mut tree, 0, BOUNDS);
+    (tree.measured, tree.placed) = (0, 0);
+    tree.looked.set(0);
+    layout(&mut tree, 0, Rect::new(5, 7, 800, 600));
+    assert_eq!((tree.measured, tree.placed), (0, 201));
+    assert!(tree.looked.get() < 60, "{} styles read", tree.looked.get());
+    let mut scratch = tree.fresh();
+    layout(&mut scratch, 0, Rect::new(5, 7, 800, 600));
+    assert_eq!(tree.rects(), scratch.rects());
+}
+
 /// What a change costs next to a layout from scratch, on a page of 400 cards. Run by hand:
 /// `cargo test --release -p tsubo --test walk -- --ignored --nocapture`.
 #[test]
@@ -770,9 +833,9 @@ fn speed_of_a_change() {
         for k in 0..rounds {
             let leaf = leaves[if grows { 0 } else { leaves.len() - 1 }];
             tree.nodes[leaf].content =
-                Size::new(100 + k % 2 * 20, 10 + u32::from(grows) * (k % 2) * 6);
+                Size::new(60 + k % 2 * 20, 10 + u32::from(grows) * (k % 2) * 6);
             if all {
-                tree.nodes.iter_mut().for_each(|n| n.changed = true);
+                (0..tree.nodes.len()).for_each(|id| mark(tree, id));
             } else {
                 tree.touch(leaf);
             }
@@ -785,11 +848,11 @@ fn speed_of_a_change() {
     let wider = time(&mut tree, false, false);
     let taller = time(&mut tree, false, true);
     eprintln!(
-        "{} boxes: from scratch {scratch:.1} us; a text that got wider {wider:.2} us ({:.0}x); one that got taller, moving \
+        "{} boxes: from scratch {scratch:.1} us; a text that changed in its card {wider:.2} us ({:.0}x); one that got taller, moving \
          every card under it {taller:.1} us ({:.1}x)",
         tree.nodes.len(),
         scratch / wider,
         scratch / taller
     );
-    assert!(wider * 4.0 < scratch);
+    assert!(wider * 20.0 < scratch);
 }
