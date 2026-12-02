@@ -3,7 +3,7 @@
 //! stack, clip and translation stay consistent.
 
 use fusuma_render::effects::{Gradient, Shadow};
-use fusuma_render::{Align, Color, Image, PathCmd, Point, Probe, Rect, Renderer, TextStyle};
+use fusuma_render::{Align, Color, Dash, Image, PathCmd, Point, Probe, Rect, Renderer, TextStyle};
 use fusuma_render_integer::{Dither, Embedded, Frame, MonoFrame};
 use libfuzzer_sys::fuzz_target;
 
@@ -75,10 +75,17 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
                     });
                 }
                 let (w, c) = (b.u32(), b.color());
-                if b.u8() % 2 == 0 {
-                    drop(r.fill_path(&path, c));
-                } else {
-                    drop(r.stroke_path(&path, w, c));
+                match b.u8() % 3 {
+                    0 => drop(r.fill_path(&path, c)),
+                    1 => drop(r.stroke_path(&path, w, c)),
+                    _ => {
+                        let dash = Dash {
+                            on: b.u32(),
+                            off: b.u32(),
+                            phase: b.u32(),
+                        };
+                        drop(r.stroke_path_dashed(&path, w, dash, c));
+                    }
                 }
             }
             10 | 11 => {

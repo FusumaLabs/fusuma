@@ -202,6 +202,22 @@ pub trait Renderer {
         color: Color,
     ) -> Result<(), Self::Error>;
 
+    /// Strokes a path as dashes: [`Dash::on`](crate::dash::Dash) pixels drawn, `off` left, along each sub-path. Every backend
+    /// draws it the same way (each dash through [`stroke_path`](Self::stroke_path); see [`dash`](crate::dash)), so none
+    /// needs to override it.
+    ///
+    /// # Errors
+    /// Returns the backend's error.
+    fn stroke_path_dashed(
+        &mut self,
+        path: &[PathCmd],
+        width: u32,
+        dash: crate::dash::Dash,
+        color: Color,
+    ) -> Result<(), Self::Error> {
+        crate::dash::stroke_dashed(self, path, width, dash, color)
+    }
+
     /// Draws a single line of text. `at` is the top of the line and, depending on the alignment of
     /// `style`, its left edge, center or right edge.
     ///

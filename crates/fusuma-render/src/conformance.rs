@@ -12,6 +12,7 @@
 //! are only checked when [`Capabilities`] say the backend has them.
 
 use crate::color::Color;
+use crate::dash::Dash;
 use crate::geometry::{Point, Rect};
 use crate::image::Image;
 use crate::path::{PathCmd, triangle};
@@ -67,6 +68,7 @@ pub fn run_all<R: Renderer + Probe>(make: impl Fn() -> R) {
     stroked_rect_lies_inside(&make);
     filled_path(&make);
     stroked_path(&make);
+    dashed_path(&make);
     clip_limits_drawing(&make);
     clip_limits_clear(&make);
     translate_moves_the_origin(&make);
@@ -198,6 +200,64 @@ fn stroked_path<R: Renderer + Probe>(make: &impl Fn() -> R) {
     r.stroke_path(&vertical, 5, BLUE).expect("vertical");
     is(&r, 20, 30, BLUE, "vertical line");
     is(&r, 30, 30, BLACK, "away from the vertical line");
+}
+
+fn dashed_path<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    let line = [
+        PathCmd::MoveTo(Point::new(4, 10)),
+        PathCmd::LineTo(Point::new(60, 10)),
+    ];
+    // Dashes of 8 and gaps of 6 along the centre, width 2: the round ends add one pixel each side.
+    let mut r = fresh(make);
+    r.stroke_path_dashed(&line, 2, Dash::new(8, 6), RED)
+        .expect("dashed");
+    for x in [8, 22, 36, 50] {
+        is(&r, x, 10, RED, "in a dash");
+    }
+    for x in [15, 29, 43, 57] {
+        is(&r, x, 10, BLACK, "in a gap");
+    }
+    is(&r, 8, 14, BLACK, "away from the dashes");
+    // Starting inside the pattern: 8 in is the start of the first gap.
+    let mut r = fresh(make);
+    r.stroke_path_dashed(&line, 2, Dash::new(8, 6).from(8), RED)
+        .expect("phase");
+    is(&r, 6, 10, BLACK, "the gap the phase starts in");
+    is(&r, 14, 10, RED, "the dash after it");
+    // A pattern with no gap is a plain stroke, one with no dash draws nothing.
+    let mut r = fresh(make);
+    r.stroke_path_dashed(&line, 2, Dash::new(8, 0), RED)
+        .expect("solid");
+    is(&r, 15, 10, RED, "no gap");
+    let mut r = fresh(make);
+    r.stroke_path_dashed(&line, 2, Dash::new(0, 6), RED)
+        .expect("nothing");
+    is(&r, 8, 10, BLACK, "no dash");
+    // The pattern goes round corners and starts again with each sub-path.
+    let mut r = fresh(make);
+    let two = [
+        PathCmd::MoveTo(Point::new(10, 10)),
+        PathCmd::LineTo(Point::new(10, 50)),
+        PathCmd::MoveTo(Point::new(30, 10)),
+        PathCmd::LineTo(Point::new(30, 50)),
+    ];
+    r.stroke_path_dashed(&two, 2, Dash::new(8, 6), BLUE)
+        .expect("sub-paths");
+    for x in [10, 30] {
+        is(&r, x, 14, BLUE, "first dash of each sub-path");
+        is(&r, x, 21, BLACK, "first gap of each sub-path");
+    }
+    let mut r = fresh(make);
+    let bend = [
+        PathCmd::MoveTo(Point::new(10, 10)),
+        PathCmd::LineTo(Point::new(30, 10)),
+        PathCmd::LineTo(Point::new(30, 40)),
+    ];
+    r.stroke_path_dashed(&bend, 2, Dash::new(8, 6), GREEN)
+        .expect("corner");
+    // 20 along the first side is a dash (14..22) cut at 20 and going on for two down the second.
+    is(&r, 29, 10, GREEN, "the dash round the corner");
+    is(&r, 30, 11, GREEN, "the dash round the corner");
 }
 
 fn clip_limits_drawing<R: Renderer + Probe>(make: &impl Fn() -> R) {

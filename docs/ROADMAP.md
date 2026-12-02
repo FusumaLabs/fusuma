@@ -260,7 +260,16 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
   showed through the box (a test holds every pixel of the box to the page and the whole toast mixed by the one alpha).
 - [ ] **Known gaps in the layer:** no blur of what is under a box and no shaders (see *Effects and shaders*); nothing but a toast fades a group yet (a dialog slides, and its
   scrim is one box); the phone hosts cannot pick the integer renderer (the desktop window can, with its `integer` feature: `just showcase-integer`); the integer
-  renderer has no dashes and no clip other than a rectangle; the GPU backend is not fuzzed (no GPU in CI)
+  integer renderer has no clip other than a rectangle; the GPU backend is not fuzzed (no GPU in CI)
+- [x] **Dashed strokes** (`Renderer::stroke_path_dashed(path, width, Dash::new(on, off).from(phase), color)`): one default method for every
+  backend, in `fusuma_render::dash`. The path is walked (curves cut into 8 or 12 pieces, points rounded to pixels), the pattern starts
+  again with each sub-path, and each dash is stroked through `stroke_path` (so Vello and the integer renderer draw the same dashes and none
+  carries code of its own; no allocation, at most 16 points to a stroke because the integer renderer holds 160 edges, a longer dash goes on
+  as a second stroke from where the first ended). Lengths are along the centre; the ends are the stroke's round caps, so keep the gap wider
+  than the width. A path is cut off after 2048 dashes (the same on every backend), so a path across the `i32` range with a pattern of one
+  pixel ends. In the shared suite (dashes and gaps, phase, no gap, no dash, sub-paths, a corner), two tests on the integer renderer (a dash
+  over the stroke limit has no seam; the huge path ends in time), the `draw` fuzzer, and a case in the speed test; the checksums of the old
+  cases did not change. All mutation-checked.
 - [x] **An image at any size** (`Renderer::draw_image_in(image, rect)`): each pixel of the rectangle shows the pixel of the image under
   its middle (`fusuma_render::source_of`, and `shown_at` the other way round; nearest neighbour, nothing smoothed), so every backend
   shows the same picture. The trait draws a rectangle for each pixel of the image, which any backend can do and costs what the

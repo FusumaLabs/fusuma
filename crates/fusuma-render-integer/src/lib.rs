@@ -1344,6 +1344,65 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_dash_longer_than_one_stroke_holds_is_not_broken() {
+        // 60 corners: more than a stroke of this renderer holds at once (plain, it is too complex), so the dash is stroked
+        // in pieces that must join up unseen.
+        let zig: Vec<(i32, i32)> = (0..60)
+            .map(|i| (3 + i * 3, if i % 2 == 0 { 10 } else { 30 }))
+            .collect();
+        let path = poly(&zig, false);
+        let mut b = backend(200, 50);
+        assert!(b.stroke_path(&path, 3, Color::WHITE).is_err());
+        b.stroke_path_dashed(
+            &path,
+            3,
+            fusuma_render::Dash::new(1_000_000, 5),
+            Color::WHITE,
+        )
+        .unwrap();
+        for w in zig.windows(2) {
+            let (x, y) = ((w[0].0 + w[1].0) / 2, (w[0].1 + w[1].1) / 2);
+            assert!(
+                b.pixel(x, y).is_some_and(|c| c.g > 128),
+                "gap at ({x}, {y})"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pattern_over_a_huge_path_stops_and_a_curve_is_dashed() {
+        let mut b = backend(200, 50);
+        let far = [
+            PathCmd::MoveTo(Point::new(0, 10)),
+            PathCmd::LineTo(Point::new(i32::MAX, 10)),
+        ];
+        // Left to itself this would be a billion dashes.
+        let began = std::time::Instant::now();
+        b.stroke_path_dashed(&far, 1, fusuma_render::Dash::new(1, 1), Color::WHITE)
+            .unwrap();
+        assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
+        assert!(b.pixel(0, 10).is_some_and(|c| c.g > 0), "the first dash");
+        let mut b = backend(100, 60);
+        let arch = [
+            PathCmd::MoveTo(Point::new(5, 50)),
+            PathCmd::CubicTo(Point::new(5, -10), Point::new(95, -10), Point::new(95, 50)),
+        ];
+        b.stroke_path_dashed(&arch, 2, fusuma_render::Dash::new(6, 8), Color::WHITE)
+            .unwrap();
+        let mut plain = backend(100, 60);
+        plain.stroke_path(&arch, 2, Color::WHITE).unwrap();
+        let ink = |r: &Backend| {
+            (0..60)
+                .flat_map(|y| (0..100).map(move |x| (x, y)))
+                .filter(|&(x, y)| r.pixel(x, y).is_some_and(|c| c.g > 128))
+                .count()
+        };
+        let (d, p) = (ink(&b), ink(&plain));
+        // Dashes of 6 and gaps of 8, the ends round: a bit under half to two thirds of the line.
+        assert!(d * 10 > p * 3 && d * 10 < p * 8, "{d} of {p} pixels");
+    }
+
     /// A translucent stroke is one layer: the pieces it is built from (segments, joins, caps) must not add up
     /// where they overlap.
     #[test]

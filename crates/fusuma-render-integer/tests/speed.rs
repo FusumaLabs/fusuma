@@ -70,6 +70,10 @@ fn speed() {
     time("stroke 12 px, a tick", 200, |s| {
         s.stroke_path(&tick, 12, Color::WHITE).unwrap();
     });
+    time("dashed stroke 6 px, the blob (12 on, 8 off)", 100, |s| {
+        s.stroke_path_dashed(&blob, 6, fusuma_render::Dash::new(12, 8), Color::WHITE)
+            .unwrap();
+    });
     time("gradient 400x400, round", 100, |s| {
         s.fill_gradient(
             Rect::new(40, 40, 400, 400),

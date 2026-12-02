@@ -13,6 +13,7 @@
 #[cfg(feature = "bitmap")]
 pub mod bitmap;
 pub mod color;
+pub mod dash;
 pub mod effects;
 pub use tsubo::geometry;
 pub mod image;
@@ -25,6 +26,7 @@ pub mod text;
 pub mod conformance;
 
 pub use color::Color;
+pub use dash::Dash;
 pub use effects::{Direction, Gradient, Shadow};
 pub use geometry::{Point, Rect, Size};
 pub use image::{Fit, Image, shown_at, source_of};
