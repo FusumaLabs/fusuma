@@ -871,18 +871,21 @@ impl<const N: usize> Tree<N> {
                 }
                 Ok(())
             }
-            Kind::Image { rgba, w, h } => {
+            Kind::Image { rgba, w, h, fit } => {
                 if !sane(rect) {
                     return Ok(());
                 }
                 let Some(img) = fusuma_render::Image::new(u32::from(w), u32::from(h), rgba) else {
                     return Ok(());
                 };
-                let at = Point::new(
-                    rect.x + (rect.w as i32 - i32::from(w)) / 2,
-                    rect.y + (rect.h as i32 - i32::from(h)) / 2,
-                );
-                Self::in_clip(r, rect, |r| r.draw_image(&img, at))
+                let to = fit.place(u32::from(w), u32::from(h), rect);
+                Self::in_clip(r, rect, |r| {
+                    if (to.w, to.h) == (u32::from(w), u32::from(h)) {
+                        r.draw_image(&img, Point::new(to.x, to.y))
+                    } else {
+                        r.draw_image_in(&img, to)
+                    }
+                })
             }
             Kind::Splitter { .. } => {
                 if !sane(rect) {
@@ -1826,6 +1829,93 @@ mod tests {
         }
         p
     };
+
+    #[test]
+    fn an_image_fills_its_box_as_its_fit_says_and_is_cut_to_it() {
+        use fusuma_render::{Color, Fit, Renderer};
+        let (red, blue) = (Color::rgb(255, 0, 0), Color::rgb(0, 0, 255));
+        let mut t = Tree::<8>::new();
+        let root = t.column(None, Style::new().padding(10)).unwrap();
+        let img = t.image(Some(root), 4, 4, &RED_BLUE).unwrap();
+        t.set_style(
+            img,
+            Style::new()
+                .width(crate::tree::Length::Fixed(20))
+                .height(crate::tree::Length::Fixed(10)),
+        );
+        let mut r = screen();
+        let bounds = Rect::new(0, 0, 100, 100);
+        t.update(&r, &THEME, bounds);
+        let b = t.rect(img).unwrap();
+        assert_eq!((b.w, b.h), (20, 10), "the fit does not change the box");
+        assert_eq!(t.image_fit(img), Some(Fit::Own));
+        let mut shown = |t: &mut Tree<8>, fit, places: &[(i32, i32, Color)]| {
+            t.set_image_fit(img, fit);
+            assert_eq!(t.image_fit(img), Some(fit));
+            t.update(&r, &THEME, bounds);
+            r.clear(Color::WHITE).unwrap();
+            t.paint(&mut r, &THEME).unwrap();
+            for &(x, y, want) in places {
+                assert_eq!(r.pixel(b.x + x, b.y + y), Some(want), "{fit:?} at {x}, {y}");
+            }
+        };
+        // Stretched: half red, half blue, over all the box; the clear pixel is a clear corner 5 by 2.
+        shown(
+            &mut t,
+            Fit::Fill,
+            &[
+                (1, 1, Color::WHITE),
+                (5, 1, red),
+                (1, 3, red),
+                (9, 5, red),
+                (10, 5, blue),
+                (19, 9, blue),
+                (20, 5, Color::WHITE),
+                (5, 10, Color::WHITE),
+            ],
+        );
+        // As big as goes in: 10 by 10 in the middle, bars at the sides.
+        shown(
+            &mut t,
+            Fit::Contain,
+            &[
+                (4, 5, Color::WHITE),
+                (5, 5, red),
+                (9, 5, red),
+                (10, 5, blue),
+                (14, 5, blue),
+                (15, 5, Color::WHITE),
+            ],
+        );
+        // Covering: 20 by 20, the top and bottom 5 rows cut, so the clear corner is not seen.
+        shown(
+            &mut t,
+            Fit::Cover,
+            &[
+                (1, 1, red),
+                (0, 0, red),
+                (10, 9, blue),
+                (1, -1, Color::WHITE),
+                (1, 10, Color::WHITE),
+            ],
+        );
+        // And back to its own size, in the middle.
+        shown(
+            &mut t,
+            Fit::Own,
+            &[
+                (7, 5, Color::WHITE),
+                (9, 5, red),
+                (10, 5, blue),
+                (12, 5, Color::WHITE),
+            ],
+        );
+        // Asking for the fit it has draws nothing again.
+        t.set_image_fit(img, Fit::Own);
+        assert!(!t.needs_frame());
+        t.set_image_fit(img, Fit::Cover);
+        assert!(t.needs_frame());
+    }
 
     #[test]
     fn an_image_is_its_own_size_drawn_centred_in_its_box_and_cut_to_it() {

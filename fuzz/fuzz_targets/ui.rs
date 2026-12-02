@@ -3,7 +3,7 @@
 //! wrong parents, removing, changing text and style, disabling, pointer events in any order,
 //! layout in absurd bounds, animation and painting.
 
-use fusuma_render::{Point, Rect, Renderer};
+use fusuma_render::{Fit, Point, Rect, Renderer};
 use fusuma_render_integer::{Embedded, Frame};
 use fusuma_ui::{
     Align, BuildError, ButtonVariant, ChartStyle, CrossAlign, Intrinsic, Justify, Key, Length,
@@ -447,7 +447,15 @@ fuzz_target!(|data: &[u8]| {
                     3 => tree.gauge(parent, u16::from(a) * 9, &"7".repeat(usize::from(b % 6))),
                     4 => tree.spinner(parent),
                     5 => tree.splitter(parent, u16::from(a) * 9),
-                    6 => tree.image(parent, u32::from(a % 3) + 1, u32::from(b % 3) + 1, &PIXELS),
+                    6 => tree
+                        .image(parent, u32::from(a % 3) + 1, u32::from(b % 3) + 1, &PIXELS)
+                        .map(|image| {
+                            // In a box of any size, filled every way.
+                            tree.set_style(image, style(b, a));
+                            let fit = [Fit::Own, Fit::Fill, Fit::Contain, Fit::Cover];
+                            tree.set_image_fit(image, fit[usize::from(a / 3) % 4]);
+                            image
+                        }),
                     7 => tree.text_area(parent, "one\ntwo\nthree", a % 6),
                     8 => tree.bottom_sheet(parent, style(a, b)),
                     9 => tree.menu(parent, style(a, b)),

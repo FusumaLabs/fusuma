@@ -956,18 +956,40 @@ impl<const N: usize> Tree<N> {
                     }
                 }
             }
-            Kind::Image { rgba, w, h } => {
+            Kind::Image { rgba, w, h, fit } => {
                 // A coarse picture: each cell takes the colour of the pixel at its middle (a background colour), or, with no
                 // colours, a shade by how bright that pixel is.
                 let Some(img) = fusuma_render::Image::new(u32::from(w), u32::from(h), rgba) else {
                     return;
                 };
+                // Where the picture lies in the box, counted in the pixels a cell stands for (8 across, 16 down).
+                let to = (fit != fusuma_render::Fit::Own).then(|| {
+                    let room = Rect::new(0, 0, rect.w.saturating_mul(8), rect.h.saturating_mul(16));
+                    fit.place(u32::from(w), u32::from(h), room)
+                });
                 for cy in 0..rect.h as i32 {
                     for cx in 0..rect.w as i32 {
                         let (px, py) = (cx as u32 * 8 + 4, cy as u32 * 16 + 8);
-                        let Some([r, g, b, a]) =
-                            img.pixel(px.min(u32::from(w) - 1), py.min(u32::from(h) - 1))
-                        else {
+                        let at = match to {
+                            None => Some((px.min(u32::from(w) - 1), py.min(u32::from(h) - 1))),
+                            Some(to) => {
+                                let (dx, dy) = (
+                                    i64::from(px) - i64::from(to.x),
+                                    i64::from(py) - i64::from(to.y),
+                                );
+                                let inside = dx >= 0
+                                    && dy >= 0
+                                    && dx < i64::from(to.w)
+                                    && dy < i64::from(to.h);
+                                inside.then(|| {
+                                    (
+                                        fusuma_render::source_of(dx as u32, u32::from(w), to.w),
+                                        fusuma_render::source_of(dy as u32, u32::from(h), to.h),
+                                    )
+                                })
+                            }
+                        };
+                        let Some([r, g, b, a]) = at.and_then(|(x, y)| img.pixel(x, y)) else {
                             continue;
                         };
                         if a < 128 {
@@ -1560,5 +1582,38 @@ mod tests {
         let bg = |x| g.get(x, 1).unwrap().style.bg;
         assert_eq!(bg(0), CColor::Rgb(0, 0, 0));
         assert_eq!(bg(1), CColor::Rgb(255, 255, 255));
+    }
+
+    #[test]
+    fn a_picture_in_cells_fills_its_box_as_its_fit_says() {
+        use fusuma_render::Fit;
+        let mut t = Tree::<4>::new();
+        let root = t.column(None, LayoutStyle::new()).unwrap();
+        let img = t.image(Some(root), 16, 32, &HALVES).unwrap();
+        // 8 cells by 2: 64 by 32 in the pixels the cells stand for, a picture 16 by 32.
+        t.set_style(
+            img,
+            LayoutStyle::new()
+                .width(crate::Length::Fixed(8))
+                .height(crate::Length::Fixed(2)),
+        );
+        let theme = Theme::CELLS;
+        let row = |t: &mut Tree<4>, fit| {
+            t.set_image_fit(img, fit);
+            t.update(&CellMeasure, &theme, Rect::new(0, 0, 10, 6));
+            let mut g = grid(10, 6);
+            t.paint_cells(&mut g, &theme, &CellTheme::UNICODE);
+            let cell = |x| match g.get(x, 1).unwrap().style.bg {
+                CColor::Rgb(0, 0, 0) => 'k',
+                CColor::Rgb(255, 255, 255) => 'w',
+                _ => '.',
+            };
+            (0..8).map(cell).collect::<std::string::String>()
+        };
+        assert_eq!(row(&mut t, Fit::Fill), "kkkkwwww");
+        assert_eq!(row(&mut t, Fit::Contain), "...kw...");
+        assert_eq!(row(&mut t, Fit::Cover), "kkkkwwww");
+        // At its own size it starts at the box's corner, as it did, and the last pixel goes on.
+        assert_eq!(row(&mut t, Fit::Own), "kwwwwwww");
     }
 }

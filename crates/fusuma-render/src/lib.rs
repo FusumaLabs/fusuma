@@ -27,7 +27,7 @@ pub mod conformance;
 pub use color::Color;
 pub use effects::{Direction, Gradient, Shadow};
 pub use geometry::{Point, Rect, Size};
-pub use image::{Image, shown_at, source_of};
+pub use image::{Fit, Image, shown_at, source_of};
 pub use measure::Measure;
 pub use path::{PathCmd, triangle};
 pub use renderer::{Capabilities, Error, MIN_STATE_DEPTH, Probe, Renderer};

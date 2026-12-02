@@ -78,9 +78,93 @@ pub const fn shown_at(s: u32, src: u32, dst: u32) -> (u32, u32) {
     (first(s as u128, src, dst), first(s as u128 + 1, src, dst))
 }
 
+/// How a picture fills a box that is not its own size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Fit {
+    /// At its own size, in the middle of the box; what does not go in is cut.
+    #[default]
+    Own,
+    /// Stretched to the box, whatever its shape.
+    Fill,
+    /// As big as goes in the box with its shape kept: bars are left at two sides.
+    Contain,
+    /// As small as covers the box with its shape kept: two sides are cut.
+    Cover,
+}
+
+impl Fit {
+    /// Where a picture of `w` x `h` pixels is drawn for the box `r`: in the middle of it, and with [`Fit::Cover`] or
+    /// [`Fit::Own`] it may reach outside (the caller cuts to the box). A side is never rounded to nothing, so a thin
+    /// picture stays a line. Empty when the picture or the box is.
+    #[must_use]
+    pub fn place(self, w: u32, h: u32, r: crate::Rect) -> crate::Rect {
+        if w == 0 || h == 0 || r.w == 0 || r.h == 0 {
+            return crate::Rect::new(r.x, r.y, 0, 0);
+        }
+        let (pw, ph, bw, bh) = (u64::from(w), u64::from(h), u64::from(r.w), u64::from(r.h));
+        // The other side at the picture's shape, to the nearest pixel.
+        let scaled = |side: u64, by: u64, of: u64| ((side * by + of / 2) / of).max(1);
+        // The box is narrower than the picture's shape: its width is what `Contain` fills.
+        let narrow = bw * ph <= bh * pw;
+        let (dw, dh) = match self {
+            Self::Own => (pw, ph),
+            Self::Fill => (bw, bh),
+            Self::Contain if narrow => (bw, scaled(ph, bw, pw)),
+            Self::Cover if !narrow => (bw, scaled(ph, bw, pw)),
+            Self::Contain | Self::Cover => (scaled(pw, bh, ph), bh),
+        };
+        let middle = |at: i32, room: u64, side: u64| {
+            let moved = i128::from(at) + (i128::from(room) - i128::from(side)) / 2;
+            moved.clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32
+        };
+        crate::Rect::new(
+            middle(r.x, bw, dw),
+            middle(r.y, bh, dh),
+            u32::try_from(dw).unwrap_or(u32::MAX),
+            u32::try_from(dh).unwrap_or(u32::MAX),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_is_placed_in_its_box_by_its_fit() {
+        use crate::Rect;
+        let b = Rect::new(10, 20, 100, 50);
+        // Own size: in the middle, outside the box when bigger.
+        assert_eq!(Fit::Own.place(40, 10, b), Rect::new(40, 40, 40, 10));
+        assert_eq!(Fit::Own.place(200, 60, b), Rect::new(-40, 15, 200, 60));
+        assert_eq!(Fit::default(), Fit::Own);
+        // Fill: the box.
+        assert_eq!(Fit::Fill.place(3, 7, b), b);
+        // Contain: the side that is short of room fills, the other keeps the shape and is in the middle.
+        assert_eq!(Fit::Contain.place(40, 10, b), Rect::new(10, 32, 100, 25));
+        assert_eq!(Fit::Contain.place(10, 40, b), Rect::new(53, 20, 13, 50));
+        // Cover: the other way round, and the picture reaches outside.
+        assert_eq!(Fit::Cover.place(40, 10, b), Rect::new(-40, 20, 200, 50));
+        assert_eq!(Fit::Cover.place(10, 40, b), Rect::new(10, -155, 100, 400));
+        // The box's own shape: all three are the box.
+        for fit in [Fit::Fill, Fit::Contain, Fit::Cover] {
+            assert_eq!(fit.place(20, 10, b), b);
+        }
+        // A thin picture stays a line; nothing is nothing; the limits do no harm.
+        assert_eq!(Fit::Contain.place(1000, 1, b), Rect::new(10, 44, 100, 1));
+        assert_eq!(Fit::Contain.place(0, 4, b), Rect::new(10, 20, 0, 0));
+        assert_eq!(
+            Fit::Cover.place(4, 4, Rect::new(1, 2, 0, 9)),
+            Rect::new(1, 2, 0, 0)
+        );
+        let far = Fit::Cover.place(u32::MAX, 1, Rect::new(i32::MIN, i32::MAX, 1, u32::MAX));
+        assert_eq!((far.x, far.w, far.h), (i32::MIN, u32::MAX, u32::MAX));
+        let _ = Fit::Own.place(
+            u32::MAX,
+            u32::MAX,
+            Rect::new(i32::MAX, i32::MIN, u32::MAX, 1),
+        );
+    }
 
     #[test]
     fn a_scaled_side_shows_every_pixel_once_and_both_rules_agree() {

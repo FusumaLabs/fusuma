@@ -1304,6 +1304,15 @@ fn an_image_view_draws_its_picture_and_a_bad_one_fails_the_build_with_a_name() {
         c.to_rgb565(),
         fusuma_render::Color::rgb(255, 0, 0).to_rgb565()
     );
+    // A fit is kept on the node, and follows the view.
+    let node = img.id;
+    assert_eq!(a.tree.image_fit(node), Some(fusuma::Fit::Own));
+    a.show(
+        &fusuma::image(2, 2, &PIXEL)
+            .boxed(20, 20)
+            .fit(fusuma::Fit::Cover),
+    );
+    assert_eq!(a.tree.image_fit(node), Some(fusuma::Fit::Cover));
     // Wrong byte count: the build fails.
     let mut tree = Tree::<8>::new();
     let mut host = Host::<M3, 8>::new();

@@ -68,6 +68,7 @@ pub use decor::Decor;
 pub use elevation::{Elevation, ElevationStyle, paint_elevation};
 pub use event::Pointer;
 pub use focus::Key;
+pub use fusuma_render::Fit;
 pub use gesture::{LONG_PRESS_MS, SWIPE_PX, Swipe, SwipeDir};
 pub use ids::Id;
 pub use layers::{Layer, LayerKind, LayerPlan, MAX_SURFACES};

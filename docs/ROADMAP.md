@@ -267,8 +267,19 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
   image has, not what the rectangle has; the integer renderer goes row by row inside the clip with no sum at an image's own size,
   and Vello stretches the paint. In the shared suite (three times as big, wide, tall, smaller, clipped and moved, off the surface)
   on the three backends, and a test holds the trait's rectangles to the renderer's own picture pixel for pixel. The `draw` fuzzer
-  scales to any rectangle. A custom widget has it (`Canvas::draw_image_in`); the `image` widget still shows its picture at its own
-  size (a fit mode is next).
+  scales to any rectangle. A custom widget has it (`Canvas::draw_image_in`); the `image` widget has a fit
+  (next item).
+- [x] **An image fills its box as its fit says** (`Fit::Own`, `Fill`, `Contain`, `Cover`; `Tree::set_image_fit`, `image(..).fit(..)`
+  in a view). `Fit::place(w, h, box)` in `fusuma-render` says where the picture is drawn: in the middle, with its shape kept
+  for `Contain` and `Cover` (the other side to the nearest pixel, never nothing), and the widget cuts it to the box. At its own
+  size it is drawn as before (no scaling), so pictures that had no fit are the same pixels. In cells each cell shows the pixel
+  the same rule gives it. The fit is one byte in `Kind::Image` (a node and `Kind` are as big as they were) and changing it
+  asks for a paint, not a layout: the box is what the style says. Tests: the placing (shapes, a thin picture, sizes at the
+  limit, where a first version went wrong: the middle of a side over `i64` was on the wrong side), pixels on the integer
+  renderer for the four fits, cells, the view; mutation-checked 17 of 17. The `ui` fuzzer gives images any box and every fit
+  (79 626 runs in 60 s).
+  Not done: a place other than the middle (`object-position`), smoothing (nearest neighbour only), a box that takes the
+  picture's shape from one given side (`aspect-ratio`).
 - [x] **A gradient across is copied where nothing is mixed.** 76 us for 400 x 400 was 2.5 times one going down, because every
   pixel went through the mix. Columns that hide what is under them, on rows with a straight edge, are copied (`Blend::put_colors`;
   a target without it mixes at full strength, which is the same pixels): 46 us, the same checksum.

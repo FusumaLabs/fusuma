@@ -1103,6 +1103,7 @@ pub struct Image {
     height: u32,
     rgba: &'static [u8],
     size: Option<(u32, u32)>,
+    fit: fusuma_ui::Fit,
 }
 
 /// An image of `width` x `height` pixels. A picture whose bytes are not `width * height * 4` is left out (the build fails
@@ -1114,6 +1115,7 @@ pub const fn image(width: u32, height: u32, rgba: &'static [u8]) -> Image {
         height,
         rgba,
         size: None,
+        fit: fusuma_ui::Fit::Own,
     }
 }
 
@@ -1122,6 +1124,14 @@ impl Image {
     #[must_use]
     pub const fn boxed(mut self, width: u32, height: u32) -> Self {
         self.size = Some((width, height));
+        self
+    }
+
+    /// How the picture fills its box: stretched (`Fit::Fill`), as big as goes in (`Fit::Contain`), covering it
+    /// (`Fit::Cover`), or at its own size (`Fit::Own`, what it is without this).
+    #[must_use]
+    pub const fn fit(mut self, fit: fusuma_ui::Fit) -> Self {
+        self.fit = fit;
         self
     }
 
@@ -1143,11 +1153,13 @@ impl<M: Clone> View<M> for Image {
     ) -> Result<NodeId, BuildError> {
         let node = cx.tree.image(parent, self.width, self.height, self.rgba)?;
         cx.tree.set_style(node, self.style());
+        cx.tree.set_image_fit(node, self.fit);
         Ok(node)
     }
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
         cx.tree.set_style(node, self.style());
+        cx.tree.set_image_fit(node, self.fit);
     }
 }
 

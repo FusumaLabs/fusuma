@@ -1243,11 +1243,12 @@ pub(crate) enum Kind {
         style: ChartStyle,
     },
     /// A picture of `w` x `h` pixels, RGBA, row by row, that lives for the whole program (flash on a chip, `include_bytes!` on a
-    /// computer). It is drawn at its own size, centred in its box and cut to it.
+    /// computer). `fit` says how it fills a box that is not its own size; it is always cut to the box.
     Image {
         rgba: &'static [u8],
         w: u16,
         h: u16,
+        fit: fusuma_render::Fit,
     },
     /// A divider between two panes that the user drags: `permille` is where it is along its parent (a row: from the left; a
     /// column: from the top), and a drag or the arrow keys change it and send [`ActionKind::Changed`]. It does not move the panes
@@ -2531,7 +2532,8 @@ impl<const N: usize> Tree<N> {
     }
 
     /// Adds an image: `width` x `height` pixels of straight RGBA, row by row. It is as big as the picture unless the style gives
-    /// it a size, in which case the picture sits in the middle of that box and is cut to it.
+    /// it a size, in which case the picture sits in the middle of that box and is cut to it, or fills it as
+    /// [`Tree::set_image_fit`] says.
     ///
     /// # Errors
     /// [`BuildError::BadImage`] when `rgba` is not exactly `width * height * 4` bytes or a side is over 65 535;
@@ -2548,7 +2550,29 @@ impl<const N: usize> Tree<N> {
             u16::try_from(width).map_err(|_| BuildError::BadImage)?,
             u16::try_from(height).map_err(|_| BuildError::BadImage)?,
         );
-        self.add(parent, Kind::Image { rgba, w, h }, Style::DEFAULT)
+        let fit = fusuma_render::Fit::Own;
+        self.add(parent, Kind::Image { rgba, w, h, fit }, Style::DEFAULT)
+    }
+
+    /// How an image fills a box that is not its own size: stretched, as big as goes in, or covering it (see
+    /// [`fusuma_render::Fit`]). The box is what the style says; the fit does not change it.
+    pub fn set_image_fit(&mut self, id: NodeId, fit: fusuma_render::Fit) {
+        let Some(i) = self.slot(id) else { return };
+        if let Kind::Image { fit: f, .. } = &mut self.nodes[i].kind
+            && *f != fit
+        {
+            *f = fit;
+            self.request(i, Flags::PAINT);
+        }
+    }
+
+    /// How an image fills its box.
+    #[must_use]
+    pub fn image_fit(&self, id: NodeId) -> Option<fusuma_render::Fit> {
+        match self.nodes[self.slot(id)?].kind {
+            Kind::Image { fit, .. } => Some(fit),
+            _ => None,
+        }
     }
 
     /// Adds a splitter: the thin bar between two panes in a row (or a column), dragged to share the room between them.
