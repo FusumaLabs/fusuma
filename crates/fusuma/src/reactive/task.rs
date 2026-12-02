@@ -25,6 +25,9 @@ pub enum Effect<M> {
     /// Start the work the program calls this number (see [`Program::perform`](super::Program::perform)).
     #[cfg(feature = "async")]
     Perform(u16),
+    /// Drop the work called this number where it stands.
+    #[cfg(feature = "async")]
+    Cancel(u16),
 }
 
 /// What `update` asks the runtime to do: nothing, or up to [`TASK_CAP`] effects in order.
@@ -92,6 +95,15 @@ impl<M: Copy> Task<M> {
         Self::of(Effect::Perform(id))
     }
 
+    /// Drop the work called `id` where it stands (its future is dropped, and its message never comes): the person left
+    /// the page, or asked for something else. Nothing happens when no such work is going on. To start it again with what
+    /// the state says now: `Task::cancel(id).and(Task::perform(id))`.
+    #[cfg(feature = "async")]
+    #[must_use]
+    pub const fn cancel(id: u16) -> Self {
+        Self::of(Effect::Cancel(id))
+    }
+
     /// This task, then `other`. Past [`TASK_CAP`] effects a debug build panics (an effect that is asked for and never
     /// happens is a bug, not a choice), and a release build drops the rest; [`Task::is_full`] says when it is at the cap, so
     /// a program that has more to ask sends a message that continues.
@@ -124,6 +136,8 @@ impl<M: Copy> Task<M> {
                 Effect::HideToast(id) => Effect::HideToast(id),
                 #[cfg(feature = "async")]
                 Effect::Perform(id) => Effect::Perform(id),
+                #[cfg(feature = "async")]
+                Effect::Cancel(id) => Effect::Cancel(id),
             });
             out.len += 1;
         }

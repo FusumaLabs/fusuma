@@ -113,3 +113,63 @@ fn the_list_fills_the_window_width_and_the_buttons_line_up_at_its_edge() {
     );
     assert!(xs[0] > 800, "{xs:?}");
 }
+
+/// Ticks until the work that is going on has ended.
+fn wait(run: &mut Run, r: &mut Target) {
+    let mut waited = 0;
+    while run.state().loading {
+        assert!(waited < 10_000, "the answer never came");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        run.tick(1);
+        waited += 1;
+    }
+    run.frame(r).unwrap();
+}
+
+#[test]
+fn the_load_page_reads_on_another_thread_and_shows_what_it_read() {
+    let (mut run, mut r) = start();
+    tap(&mut run, &mut r, "Load");
+    assert_eq!(run.state().page(), 3);
+    let shown = |run: &Run, what: &str| run.tree().semantics().any(|s| s.name.contains(what));
+    assert!(shown(&run, "Nothing loaded yet") && !shown(&run, "Cancel"));
+    // The tab is the first thing called Load; the button is the one that is pressed here.
+    run.send(Msg::Load);
+    run.frame(&mut r).unwrap();
+    assert!(run.state().loading && run.working() == 1);
+    assert!(shown(&run, "Loading") && shown(&run, "Cancel"));
+    // The page is alive while it waits: another page and back.
+    tap(&mut run, &mut r, "About");
+    tap(&mut run, &mut r, "Load");
+    wait(&mut run, &mut r);
+    assert_eq!(run.working(), 0);
+    let answer = run.state().loaded.clone().unwrap();
+    assert!(
+        answer.starts_with("Read ") && answer.ends_with("on another thread"),
+        "{answer}"
+    );
+    assert!(shown(&run, &answer) && !shown(&run, "Cancel"));
+}
+
+#[test]
+fn cancel_drops_the_work_and_load_again_asks_once() {
+    let (mut run, mut r) = start();
+    run.send(Msg::Page(3));
+    run.send(Msg::Load);
+    run.frame(&mut r).unwrap();
+    tap(&mut run, &mut r, "Cancel");
+    assert!(!run.state().loading);
+    assert_eq!(run.working(), 0);
+    // Nothing comes of it, however long it is waited for.
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    run.tick(900);
+    assert_eq!(run.state().loaded, None);
+
+    // Twice in a row is one piece of work.
+    run.send(Msg::Load);
+    run.send(Msg::Load);
+    assert_eq!(run.working(), 1);
+    wait(&mut run, &mut r);
+    assert!(run.state().loaded.is_some());
+    assert!(!run.lost().any());
+}

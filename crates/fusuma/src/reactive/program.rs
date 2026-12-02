@@ -546,8 +546,10 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
                     }
                 }
                 #[cfg(feature = "async")]
+                Effect::Cancel(id) => self.jobs.cancel(id),
+                #[cfg(feature = "async")]
                 Effect::Perform(id) => {
-                    if !self.jobs.start(P::perform(&self.state, id)) {
+                    if !self.jobs.start(id, P::perform(&self.state, id)) {
                         self.lost.jobs = self.lost.jobs.saturating_add(1);
                         debug_assert!(
                             false,
@@ -644,6 +646,22 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
                 "a widget's handler was lost: the table of {K} is full, so a widget on the page answers nothing"
             );
         }
+    }
+
+    /// Looks at the work that asked for it and queues the message of each piece that ended. Whether any did.
+    #[cfg(feature = "async")]
+    fn finish_work(&mut self) -> bool {
+        // Two steps, so the queue is not filled while the work is held.
+        let mut ended = [None; super::JOBS];
+        let mut n = 0;
+        self.jobs.poll(|m| {
+            ended[n] = Some(m);
+            n += 1;
+        });
+        for m in ended.into_iter().flatten() {
+            self.push(m);
+        }
+        n > 0
     }
 
     /// Whether anything keeps frames running: a frame subscription, or a change not yet shown.
@@ -795,19 +813,6 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> App for Runner<
                 }
             }
         }
-        // Work that has ended says so with its message. Two fields, so the queue is filled while the work is held.
-        #[cfg(feature = "async")]
-        {
-            let mut ended = [None; super::JOBS];
-            let mut n = 0;
-            self.jobs.poll(|m| {
-                ended[n] = Some(m);
-                n += 1;
-            });
-            for m in ended.into_iter().flatten() {
-                self.push(m);
-            }
-        }
         // Subscriptions.
         for i in 0..self.active.len() {
             let Some(a) = self.active[i] else { continue };
@@ -849,7 +854,23 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> App for Runner<
         }
         self.collect_actions();
         self.drain();
+        // Work that has ended says so with its message, after everything else of this tick, so work a message of this tick
+        // started is looked at too. A message may start more: a few rounds, then the next tick.
+        #[cfg(feature = "async")]
+        for _ in 0..=super::JOBS {
+            if !self.finish_work() {
+                break;
+            }
+            self.drain();
+        }
+        #[cfg(feature = "async")]
+        let moving = moving || self.jobs.any_woken();
         moving || self.tree.needs_frame() || self.frames_wanted()
+    }
+
+    #[cfg(feature = "async")]
+    fn waker(&mut self, waker: core::task::Waker) {
+        self.jobs.set_host(waker);
     }
 
     fn deadline(&self) -> Option<u32> {
@@ -859,9 +880,9 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> App for Runner<
             Recipe::Once(..) if !a.spent => Some(a.left),
             Recipe::Once(..) | Recipe::Frames(..) | Recipe::Key(..) | Recipe::Resize(..) => None,
         });
-        // Work going on is looked at on the clock: its waker cannot reach the host's loop.
+        // Work going on is looked at on the clock where its waker cannot reach the host's loop.
         #[cfg(feature = "async")]
-        let timers = timers.chain((self.jobs.len() > 0).then_some(super::JOB_POLL_MS));
+        let timers = timers.chain(self.jobs.needs_clock().then_some(super::JOB_POLL_MS));
         timers.chain(every).chain(self.tree.deadline()).min()
     }
 

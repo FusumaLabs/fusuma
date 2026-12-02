@@ -42,6 +42,14 @@ pub trait App {
         None
     }
 
+    /// A way to wake the platform's loop from outside it: an app that waits for something the loop does not see (work on
+    /// another thread, an answer from a server) calls it when that is there, and the platform then runs a frame. A
+    /// platform that can be woken gives it once, before the first frame; an app with nothing to wait for drops it, which
+    /// the default does.
+    fn waker(&mut self, waker: core::task::Waker) {
+        let _ = waker;
+    }
+
     /// Where the next character will appear, so the platform can place an input method's candidate window.
     fn text_cursor(&self) -> Option<Rect> {
         None

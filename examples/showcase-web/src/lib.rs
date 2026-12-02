@@ -110,6 +110,28 @@ fn wanted_size(dpr: f64) -> (u32, u32) {
     )
 }
 
+thread_local! {
+    /// The page, for the app's waker: a waker may cross threads, and what it wakes here may not.
+    static PAGE: RefCell<Option<Shared>> = const { RefCell::new(None) };
+}
+
+/// The app's way to ask for a frame when what it waits for arrives (an answer from the server): see `App::waker`.
+struct PageWaker;
+
+impl std::task::Wake for PageWaker {
+    fn wake(self: std::sync::Arc<Self>) {
+        PAGE.with(|page| {
+            // Called from inside a frame or an input, the page is in use, and a frame follows that anyway.
+            if let Ok(page) = page.try_borrow()
+                && let Some(state) = page.as_ref()
+                && state.try_borrow_mut().is_ok()
+            {
+                schedule(state);
+            }
+        });
+    }
+}
+
 /// Asks the page for a frame, once.
 fn schedule(state: &Shared) {
     if state.borrow().scheduled {
@@ -759,6 +781,12 @@ async fn run() -> Result<(), JsValue> {
         typing: false,
         drawn: asked("stats").map(|_| (0, 0.0)),
     }));
+    PAGE.with(|page| *page.borrow_mut() = Some(state.clone()));
+    state
+        .borrow_mut()
+        .shell
+        .app
+        .waker(std::task::Waker::from(std::sync::Arc::new(PageWaker)));
     install(&state);
     schedule(&state);
     let _ = state.borrow().canvas.focus();

@@ -19,7 +19,8 @@ use std::sync::Mutex;
 /// How many pieces of work can be going on at once.
 pub const JOBS: usize = 4;
 
-/// How often, in milliseconds, a runner with work going on asks to be woken to look whether any of it is done.
+/// How often, in milliseconds, a runner with work going on asks to be woken to look whether any of it is done, on a host
+/// that gave it no way to wake its loop (`App::waker`).
 pub const JOB_POLL_MS: u32 = 16;
 
 /// A piece of work: a future that ends with a message.
@@ -132,19 +133,28 @@ pub fn blocking<T: Send + 'static>(
 }
 
 /// Says "look at me again": set by the future's waker, from any thread.
-struct Flag(AtomicBool);
+struct Flag {
+    woken: AtomicBool,
+    /// Wakes the host's loop, where the host gave a way to (see `App::waker`).
+    host: Option<Waker>,
+}
 
 impl alloc::task::Wake for Flag {
     fn wake(self: Arc<Self>) {
-        self.0.store(true, Ordering::Release);
+        self.wake_by_ref();
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        self.0.store(true, Ordering::Release);
+        self.woken.store(true, Ordering::Release);
+        if let Some(host) = &self.host {
+            host.wake_by_ref();
+        }
     }
 }
 
 struct Job<M> {
+    /// The number the program calls it.
+    id: u16,
     work: Work<M>,
     woken: Arc<Flag>,
 }
@@ -152,6 +162,7 @@ struct Job<M> {
 /// The work a runner has going on.
 pub(crate) struct Jobs<M> {
     list: [Option<Job<M>>; JOBS],
+    host: Option<Waker>,
 }
 
 impl<M> core::fmt::Debug for Jobs<M> {
@@ -164,6 +175,7 @@ impl<M> Jobs<M> {
     pub(crate) const fn new() -> Self {
         Self {
             list: [const { None }; JOBS],
+            host: None,
         }
     }
 
@@ -172,24 +184,59 @@ impl<M> Jobs<M> {
         self.list.iter().flatten().count()
     }
 
-    /// Takes `work` on; false when there is no room, and the work is dropped.
-    pub(crate) fn start(&mut self, work: Work<M>) -> bool {
+    /// The host can be woken by `waker`: work started from now on wakes it, so nothing has to look on the clock.
+    pub(crate) fn set_host(&mut self, waker: Waker) {
+        self.host = Some(waker);
+    }
+
+    /// Whether the clock has to be asked to come back: there is work whose waker cannot reach the host.
+    pub(crate) fn needs_clock(&self) -> bool {
+        self.list.iter().flatten().any(|j| j.woken.host.is_none())
+    }
+
+    /// Whether any work asked to be looked at and was not yet.
+    pub(crate) fn any_woken(&self) -> bool {
+        self.list
+            .iter()
+            .flatten()
+            .any(|j| j.woken.woken.load(Ordering::Acquire))
+    }
+
+    /// Takes `work` on under the number `id`; false when there is no room, and the work is dropped.
+    pub(crate) fn start(&mut self, id: u16, work: Work<M>) -> bool {
         let Some(slot) = self.list.iter_mut().find(|j| j.is_none()) else {
             return false;
         };
         *slot = Some(Job {
+            id,
             work,
             // Looked at once to start it.
-            woken: Arc::new(Flag(AtomicBool::new(true))),
+            woken: Arc::new(Flag {
+                woken: AtomicBool::new(true),
+                host: self.host.clone(),
+            }),
         });
+        // Whoever started it may not be in a frame (a message sent from outside): the host comes to look.
+        if let Some(host) = &self.host {
+            host.wake_by_ref();
+        }
         true
+    }
+
+    /// Drops the work called `id` where it stands: its message never comes.
+    pub(crate) fn cancel(&mut self, id: u16) {
+        for slot in &mut self.list {
+            if slot.as_ref().is_some_and(|j| j.id == id) {
+                *slot = None;
+            }
+        }
     }
 
     /// Looks at each piece of work that asked for it, and gives `done` the message of each that ended.
     pub(crate) fn poll(&mut self, mut done: impl FnMut(M)) {
         for slot in &mut self.list {
             let Some(job) = slot else { continue };
-            if !job.woken.0.swap(false, Ordering::AcqRel) {
+            if !job.woken.woken.swap(false, Ordering::AcqRel) {
                 continue;
             }
             let waker = Waker::from(Arc::clone(&job.woken));

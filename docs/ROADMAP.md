@@ -636,10 +636,25 @@ the same pixels as the hand-built page, a message log that replays to the same s
   answer is a message like any other, so the log has it and a replay needs no work done (what was in an inbox is not in the
   log). Work past the four places is counted in `Lost::jobs` and stops a debug build. Tests in `reactive_async.rs`,
   mutation-checked (13 of 13); the gate lints it, checks it for wasm and tests it in both profiles.
-  Not done: a host is not woken by the waker. While work goes on the runner asks to be woken every 16 ms (`JOB_POLL_MS`, by
-  `App::deadline`), which costs a poll of a flag, not a frame; a wake through the host's loop (winit's proxy, a JS callback)
-  would let it sleep. No cancelling: work that is no longer wanted ends and its message is ignored by `update`. Not run in a
-  browser or on a board (ESP-IDF has `std`, so it should build there); no example app fetches anything yet.
+  **Cancelling:** `Task::cancel(id)` drops the work called `id` where it stands (the future is dropped, its message never
+  comes); `Task::cancel(id).and(Task::perform(id))` starts it again with what the state says now.
+  **A host that can be woken:** `App::waker(waker)` (new, default does nothing) gives the app a way to wake the platform's
+  loop; the runner hands it to the work it starts, so an answer wakes the host and the runner asks nothing of the clock. The
+  desktop host gives one (winit's proxy; its user event is now an enum, `Wake` or the screen reader's), the web page gives
+  one (it asks for a frame). A host that gives none (terminal, boards) is asked back every 16 ms (`JOB_POLL_MS`) while work
+  goes on, which costs a look at a flag, not a frame. Work a message of a tick started is looked at in that tick, and work
+  that woke itself while it was looked at keeps the next tick coming, so nothing waits for a tick that a sleeping host
+  would not run.
+  **An example:** the Load page of `fusuma-showcase` (`cargo run -p fusuma-showcase`): in a window it reads its own
+  program file on a thread (`blocking`), in a browser it fetches its own page (`JsFuture`), with a spinner, a Cancel button
+  and the answer through an `Inbox`. Seen in Chrome (the web build with `--features program`): "Fetched 644 bytes of this page
+  from its server", on a page with no other reason for a frame, so the waker is what drew it.
+  Tests: `reactive_async.rs` (11, mutation-checked 24 of 24), the example's `tests/app.rs`; the gate lints the feature, checks
+  it for wasm and tests it in both profiles.
+  Not done: the desktop wake was not seen in a window by a test (the loop needs a display; the path is the proxy's event,
+  `Shell::woken`, then the frame `about_to_wait` runs). Not built for a board. What was in an inbox is not in the log. In the
+  browser at a scale of 2 the market's rows of the example overlap (their height is 44 pixels whatever the scale); that was so
+  before.
 - [ ] The simulator on the web build (the same scripts in the browser)
 
 ## Animation

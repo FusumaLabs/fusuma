@@ -1,18 +1,24 @@
 //! The Fusuma way of writing an app, in one small program: state, messages, `update`, and a `view` that is a function of both.
 //!
-//! Three pages, each using what the toolkit offers for it:
+//! Four pages, each using what the toolkit offers for it:
 //! - **Market**: 2 000 symbols in a [`virtual_rows`] list (a tree of a few dozen nodes), a price tick every 100 ms that changes a
 //!   handful of them, a buy button on every row that sends its own row's number.
 //! - **Form**: a screen described as data ([`Ui`]), the way a file or a server would send it.
 //! - **About**: what the view is told about its surroundings ([`Env`]): dark or light, the text size.
+//! - **Load**: work that takes time ([`Task::perform`]): a file read on another thread in a window, a request to the server in
+//!   a browser. The page goes on drawing while it waits; the answer comes through an [`Inbox`], and the work can be dropped.
 //!
 //! The page the user chose is an [`Either3`], so changing page swaps the nodes; the header is a [`lazy`] view, built again only
 //! when the page or the environment changes.
 
 use fusuma::{
-    Children, CrossAlign, Either3, Env, Length, Program, Sub, Task, Ui, View, button, card, column,
-    lazy, row, scroll, show, spacer, tab, tab_bar, text, text_fmt, virtual_rows,
+    Children, CrossAlign, Either4, Env, Inbox, Length, Program, Sub, Task, Ui, View, Work, button,
+    card, column, lazy, row, scroll, show, spacer, spinner, tab, tab_bar, text, text_fmt,
+    virtual_rows, work,
 };
+
+/// The number the program calls its one piece of work.
+const LOADING: u16 = 1;
 
 /// Symbols in the market.
 pub const SYMBOLS: usize = 2000;
@@ -50,6 +56,12 @@ pub enum Msg {
     Typed(u16, usize),
     /// The form was sent.
     Send,
+    /// Start loading (again, if it is going on).
+    Load,
+    /// The answer is in the inbox.
+    Loaded,
+    /// Stop waiting for it.
+    Stop,
 }
 
 /// The app as a host runs it: a tree of 320 nodes and 64 message slots, which hold the market's 14 pooled rows with room over.
@@ -71,6 +83,12 @@ pub struct State {
     typed: [usize; 4],
     /// How many times the form was sent.
     pub sent: u32,
+    /// Work is going on.
+    pub loading: bool,
+    /// Where the work leaves its answer: a text is too big for a message.
+    answer: Inbox<String>,
+    /// The last answer.
+    pub loaded: Option<String>,
 }
 
 impl State {
@@ -84,7 +102,7 @@ impl State {
         x
     }
 
-    /// The page shown: 0 market, 1 form, 2 about.
+    /// The page shown: 0 market, 1 form, 2 about, 3 load.
     #[must_use]
     pub const fn page(&self) -> u8 {
         self.page
@@ -110,6 +128,9 @@ impl Program for Showcase {
             permille: [400; 4],
             typed: [0; 4],
             sent: 0,
+            loading: false,
+            answer: Inbox::new(),
+            loaded: None,
         }
     }
 
@@ -135,8 +156,29 @@ impl Program for Showcase {
             Msg::Moved(f, v) => s.permille[usize::from(f) % 4] = v,
             Msg::Typed(f, n) => s.typed[usize::from(f) % 4] = n,
             Msg::Send => s.sent += 1,
+            Msg::Load => {
+                s.loading = true;
+                // What was going on is dropped: one answer, to the last question.
+                return Task::cancel(LOADING).and(Task::perform(LOADING));
+            }
+            Msg::Loaded => {
+                s.loading = false;
+                s.loaded = s.answer.take();
+            }
+            Msg::Stop => {
+                s.loading = false;
+                return Task::cancel(LOADING);
+            }
         }
         Task::none()
+    }
+
+    fn perform(s: &State, _: u16) -> Work<Msg> {
+        let answer = s.answer.clone();
+        work(async move {
+            answer.put(load().await);
+            Msg::Loaded
+        })
     }
 
     fn subscription(s: &State) -> Sub<Msg> {
@@ -155,19 +197,21 @@ impl Program for Showcase {
         (column((
             lazy(&key, move || {
                 column((
-                    text(["Market", "Form", "About"][usize::from(page)]).title(),
+                    text(["Market", "Form", "About", "Load"][usize::from(page.min(3))]).title(),
                     tab_bar((
                         tab("Market", page == 0).on_select(Msg::Page(0)),
                         tab("Form", page == 1).on_select(Msg::Page(1)),
                         tab("About", page == 2).on_select(Msg::Page(2)),
+                        tab("Load", page == 3).on_select(Msg::Page(3)),
                     )),
                 ))
                 .gap(8)
             }),
             match page {
-                0 => Either3::First(market(s)),
-                1 => Either3::Second(form(s)),
-                _ => Either3::Third(about(env)),
+                0 => Either4::First(market(s)),
+                1 => Either4::Second(form(s)),
+                2 => Either4::Third(about(env)),
+                _ => Either4::Fourth(loader(s)),
             },
         ))
         .padding(16)
@@ -257,4 +301,67 @@ fn about(env: Env) -> impl View<Msg> {
         text_fmt(format_args!("text at {} %", env.text_scale)),
     ))
     .gap(8)
+}
+
+fn loader(s: &State) -> impl View<Msg> + '_ {
+    column((
+        text("The page goes on while the work is done").caption(),
+        row((
+            button("Load").primary().on_press(Msg::Load),
+            show(s.loading, button("Cancel").on_press(Msg::Stop)),
+            show(s.loading, spinner()),
+        ))
+        .gap(12)
+        .align(CrossAlign::Center),
+        text_fmt(format_args!(
+            "{}",
+            match (&s.loaded, s.loading) {
+                (_, true) => "Loading",
+                (Some(answer), false) => answer.as_str(),
+                (None, false) => "Nothing loaded yet",
+            }
+        )),
+    ))
+    .gap(12)
+}
+
+/// The work, in a window: a file is read on a thread of its own (this program's own file, which is always there), slowly
+/// enough to be seen.
+#[cfg(not(target_arch = "wasm32"))]
+async fn load() -> String {
+    fusuma::blocking(|| {
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        let read = std::env::current_exe().and_then(std::fs::read);
+        read.map_or_else(
+            |e| format!("Could not read this program: {e}"),
+            |bytes| {
+                format!(
+                    "Read {} bytes of this program on another thread",
+                    bytes.len()
+                )
+            },
+        )
+    })
+    .await
+}
+
+/// The work, in a browser: the page asks its server for itself.
+#[cfg(target_arch = "wasm32")]
+async fn load() -> String {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen_futures::JsFuture;
+
+    async fn fetch() -> Result<usize, wasm_bindgen::JsValue> {
+        let window = web_sys::window().ok_or("no window")?;
+        let address = window.location().href()?;
+        let response: web_sys::Response = JsFuture::from(window.fetch_with_str(&address))
+            .await?
+            .dyn_into()?;
+        let body = JsFuture::from(response.text()?).await?;
+        Ok(body.as_string().map_or(0, |t| t.len()))
+    }
+    match fetch().await {
+        Ok(n) => format!("Fetched {n} bytes of this page from its server"),
+        Err(_) => String::from("Could not fetch this page"),
+    }
 }

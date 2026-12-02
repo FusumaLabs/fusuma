@@ -1495,6 +1495,9 @@ dependencies = [
  "fusuma-platform-desktop",
  "fusuma-render-integer",
  "fusuma-ui",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

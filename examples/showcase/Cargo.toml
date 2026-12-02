@@ -20,10 +20,16 @@ path = "src/main.rs"
 required-features = ["desktop"]
 
 [dependencies]
-fusuma = { workspace = true, features = ["std"] }
+fusuma = { workspace = true, features = ["std", "async"] }
 fusuma-platform-desktop = { path = "../../crates/fusuma-platform-desktop", optional = true }
 anyhow = { version = "1", optional = true }
 env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"], optional = true }
+
+# The Load page asks the page's server (`fetch`).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Window", "Location", "Response"] }
 
 [dev-dependencies]
 fusuma = { workspace = true, features = ["std", "renderer-integer"] }

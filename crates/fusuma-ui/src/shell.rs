@@ -203,6 +203,12 @@ impl<A: App> Shell<A> {
         }
     }
 
+    /// Something the app waits for arrived from outside the loop (its [`waker`](App::waker) was called): the next frame
+    /// is worth running.
+    pub const fn woken(&mut self) {
+        self.pending = true;
+    }
+
     /// Hands an input to the app.
     pub fn input(&mut self, input: Input) {
         self.pending = true;
@@ -587,6 +593,26 @@ mod tests {
             !shell.wants_frame(),
             "and it ends, so the shell sleeps again"
         );
+    }
+
+    #[test]
+    fn a_shell_that_was_woken_from_outside_wants_one_frame() {
+        let mut shell = Shell::new(Anim {
+            left: 0,
+            drawn: 0,
+            dts: Vec::new(),
+        });
+        let mut r = fusuma_render_vello_cpu::new(8, 8).unwrap();
+        shell.frame(0, &mut r).unwrap();
+        assert_eq!(shell.wake(10), crate::Wake::Never);
+        shell.woken();
+        assert_eq!(
+            shell.wake(10),
+            crate::Wake::Now,
+            "what the app waited for is there"
+        );
+        shell.frame(16, &mut r).unwrap();
+        assert_eq!(shell.wake(20), crate::Wake::Never, "and it sleeps again");
     }
 
     #[test]

@@ -7,7 +7,9 @@ use std::cell::RefCell;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
-use std::task::{Context, Poll, Waker};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::task::{Context, Poll, Wake, Waker};
 
 use fusuma::{
     App, Children, Env, Inbox, JOB_POLL_MS, JOBS, Program, Runner, Task, Work, blocking, text, work,
@@ -59,6 +61,11 @@ enum Msg {
     Got(u32),
     /// Work on a thread put its answer in the inbox.
     Read,
+    /// Start the work called this in so many milliseconds.
+    Later(u32, u16),
+    Drop(u16),
+    /// Drop it and start it again.
+    Again(u16),
 }
 
 #[derive(Default)]
@@ -86,6 +93,9 @@ impl Program for Loader {
     fn update(s: &mut State, m: Msg) -> Task<Msg> {
         match m {
             Msg::Load(id) => return Task::perform(id),
+            Msg::Later(ms, id) => return Task::after(ms, Msg::Load(id)),
+            Msg::Drop(id) => return Task::cancel(id),
+            Msg::Again(id) => return Task::cancel(id).and(Task::perform(id)),
             Msg::Got(n) => s.got.push(n),
             Msg::Read => s.read = s.inbox.take(),
         }
@@ -97,6 +107,17 @@ impl Program for Loader {
     }
 
     fn perform(s: &State, id: u16) -> Work<Msg> {
+        if id == 101 {
+            // Asks to be looked at again while it is looked at, then ends.
+            let mut first = true;
+            return work(std::future::poll_fn(move |cx| {
+                if std::mem::take(&mut first) {
+                    cx.waker().wake_by_ref();
+                    return Poll::Pending;
+                }
+                Poll::Ready(Msg::Got(101))
+            }));
+        }
         if id == 100 {
             let inbox = s.inbox.clone();
             return work(async move {
@@ -247,6 +268,147 @@ fn a_component_s_work_is_asked_of_the_program_that_holds_it() {
             Msg::Read
         }
     }
-    let lifted: Task<Msg> = Task::<u8>::perform(7).lift::<Up, Msg>();
-    assert_eq!(lifted, Task::perform(7));
+    let lifted: Task<Msg> = Task::<u8>::perform(7)
+        .and(Task::cancel(8))
+        .lift::<Up, Msg>();
+    assert_eq!(lifted, Task::perform(7).and(Task::cancel(8)));
+}
+
+/// A host that counts how often it was woken.
+#[derive(Default)]
+struct Bell(AtomicU32);
+
+impl Wake for Bell {
+    fn wake(self: Arc<Self>) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+impl Bell {
+    fn rung(&self) -> u32 {
+        self.0.swap(0, Ordering::SeqCst)
+    }
+}
+
+#[test]
+fn a_host_that_can_be_woken_is_and_is_not_asked_back_on_the_clock() {
+    let mut app = App1::new(100, 100);
+    let bell = Arc::new(Bell::default());
+    app.waker(Waker::from(Arc::clone(&bell)));
+    assert_eq!(bell.rung(), 0);
+    app.send(Msg::Load(0));
+    assert_eq!(
+        bell.rung(),
+        1,
+        "work was started outside a frame: the host comes to look"
+    );
+    assert_eq!(
+        app.deadline(),
+        None,
+        "the waker reaches the host, so the clock is not needed"
+    );
+    app.tick(1);
+    let remote = Rc::clone(&app.state().remotes[0]);
+    assert_eq!(remote.borrow().polls, 1);
+    assert_eq!(bell.rung(), 0);
+    answer(&remote, 5);
+    assert_eq!(bell.rung(), 1, "the answer wakes the host");
+    app.tick(1);
+    assert_eq!(app.state().got, [5]);
+
+    // From a thread too.
+    app.send(Msg::Load(100));
+    bell.rung();
+    app.tick(1);
+    let mut waited = 0;
+    while bell.rung() == 0 {
+        assert!(waited < 5000, "the thread never woke the host");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        waited += 1;
+    }
+    app.tick(1);
+    assert_eq!(app.state().read.as_deref(), Some("a page"));
+}
+
+#[test]
+fn work_started_before_the_host_gave_its_waker_is_still_looked_at_on_the_clock() {
+    let mut app = App1::new(100, 100);
+    app.send(Msg::Load(0));
+    app.waker(Waker::from(Arc::new(Bell::default())));
+    assert_eq!(app.deadline(), Some(JOB_POLL_MS));
+    app.send(Msg::Load(1));
+    assert_eq!(
+        app.deadline(),
+        Some(JOB_POLL_MS),
+        "the first still cannot reach the host"
+    );
+    app.tick(1);
+    answer(&Rc::clone(&app.state().remotes[0]), 1);
+    app.tick(1);
+    assert_eq!(app.deadline(), None);
+}
+
+#[test]
+fn work_a_message_of_this_tick_started_is_looked_at_in_this_tick() {
+    // With a host that sleeps until it is woken there may be no next tick.
+    let mut app = App1::new(100, 100);
+    app.waker(Waker::from(Arc::new(Bell::default())));
+    app.send(Msg::Later(10, 0));
+    app.tick(10);
+    assert_eq!(app.working(), 1);
+    assert_eq!(app.state().remotes[0].borrow().polls, 1);
+}
+
+#[test]
+fn work_that_asks_to_be_looked_at_again_while_it_is_looked_at_keeps_frames_coming() {
+    // Settled: the view was made, so only the work can ask for a frame.
+    let mut app = App1::new(100, 100);
+    let mut r = fusuma_render_integer::Embedded::new(
+        fusuma_render_integer::Frame::new(100, 100, vec![0u16; 10_000]).unwrap(),
+    );
+    app.tick(1);
+    app.frame(&mut r).unwrap();
+    assert!(!app.tick(1));
+    app.send(Msg::Load(101));
+    app.frame(&mut r).unwrap();
+    assert!(app.tick(1), "it woke itself: the next tick has to come");
+    assert!(app.state().got.is_empty());
+    app.tick(1);
+    assert_eq!(app.state().got, [101]);
+}
+
+#[test]
+fn work_that_is_cancelled_is_dropped_and_its_message_never_comes() {
+    let mut app = App1::new(100, 100);
+    app.send(Msg::Load(0));
+    app.send(Msg::Load(1));
+    app.tick(1);
+    let remotes = app.state().remotes.clone();
+    assert_eq!(
+        Rc::strong_count(&remotes[0]),
+        3,
+        "the state, the future and this test hold it"
+    );
+    app.send(Msg::Drop(0));
+    assert_eq!(app.working(), 1, "only the one called 0 went");
+    assert_eq!(Rc::strong_count(&remotes[0]), 2, "the future was dropped");
+    // Its waker is still good to call, and does nothing.
+    answer(&remotes[0], 7);
+    answer(&remotes[1], 8);
+    app.tick(1);
+    assert_eq!(app.state().got, [8]);
+    // Nothing called that: nothing happens.
+    app.send(Msg::Drop(3));
+    assert!(!app.lost().any());
+
+    // Dropped and started again: one piece of work, looked at from the start.
+    app.send(Msg::Load(2));
+    app.tick(1);
+    app.send(Msg::Again(2));
+    assert_eq!(app.working(), 1);
+    app.tick(1);
+    assert_eq!(remotes[2].borrow().polls, 2);
+    answer(&remotes[2], 9);
+    app.tick(1);
+    assert_eq!(app.state().got, [8, 9]);
 }

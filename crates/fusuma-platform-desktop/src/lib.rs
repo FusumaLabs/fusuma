@@ -209,14 +209,38 @@ struct State<A> {
     idle: bool,
 }
 
-/// What the event loop is sent from elsewhere: a request from the screen reader (with the `accessibility` feature), else nothing.
+/// What the event loop is sent from elsewhere.
+#[derive(Debug)]
+enum UserEvent {
+    /// The app's waker was called: what it waited for is there (see [`App::waker`]).
+    Wake,
+    /// A request from the screen reader.
+    #[cfg(feature = "accessibility")]
+    Access(accesskit_winit::Event),
+}
+
 #[cfg(feature = "accessibility")]
-type UserEvent = accesskit_winit::Event;
-#[cfg(not(feature = "accessibility"))]
-type UserEvent = ();
+impl From<accesskit_winit::Event> for UserEvent {
+    fn from(event: accesskit_winit::Event) -> Self {
+        Self::Access(event)
+    }
+}
+
+/// Wakes the event loop from any thread.
+struct LoopWaker(winit::event_loop::EventLoopProxy<UserEvent>);
+
+impl std::task::Wake for LoopWaker {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        // A loop that has closed has nobody left to wake.
+        let _ = self.0.send_event(UserEvent::Wake);
+    }
+}
 
 struct Handler<A> {
-    #[cfg_attr(not(feature = "accessibility"), allow(dead_code))]
     proxy: winit::event_loop::EventLoopProxy<UserEvent>,
     make: Option<Box<dyn FnOnce(u32, u32) -> A>>,
     options: Options,
@@ -356,6 +380,9 @@ impl<A: App> Handler<A> {
             .ok_or_else(|| anyhow::anyhow!("the app was already made"))?;
         let (app_w, app_h) = canvas.app_size();
         let mut shell = Shell::new(make(app_w, app_h));
+        shell.app.waker(std::task::Waker::from(Arc::new(LoopWaker(
+            self.proxy.clone(),
+        ))));
         shell.input(Input::Palette(self.palette));
         // The system's appearance, when the platform tells (some do not).
         if let Some(theme) = window.theme() {
@@ -556,31 +583,37 @@ impl<A: App> State<A> {
 }
 
 impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
-    #[cfg(feature = "accessibility")]
     fn user_event(&mut self, el: &ActiveEventLoop, event: UserEvent) {
         let Some(st) = self.state.as_mut() else {
             return;
         };
-        match event.window_event {
-            accesskit_winit::WindowEvent::InitialTreeRequested => {
-                let title = st.window.title();
-                let app = &st.shell.app;
-                st.access
-                    .update_if_active(|| fusuma_access::app_update(app, &title));
+        match event {
+            // The frame is run before the loop sleeps again (`about_to_wait`).
+            UserEvent::Wake => {
+                let _ = el;
+                st.shell.woken();
             }
-            accesskit_winit::WindowEvent::ActionRequested(request) => {
-                fusuma_access::perform_on_app(&mut st.shell.app, &request);
-                // What was asked may have changed the screen: draw it and tell the reader.
-                if let Err(e) = st.step(true) {
-                    self.fail(el, e);
+            #[cfg(feature = "accessibility")]
+            UserEvent::Access(event) => {
+                match event.window_event {
+                    accesskit_winit::WindowEvent::InitialTreeRequested => {
+                        let title = st.window.title();
+                        let app = &st.shell.app;
+                        st.access
+                            .update_if_active(|| fusuma_access::app_update(app, &title));
+                    }
+                    accesskit_winit::WindowEvent::ActionRequested(request) => {
+                        fusuma_access::perform_on_app(&mut st.shell.app, &request);
+                        // What was asked may have changed the screen: draw it and tell the reader.
+                        if let Err(e) = st.step(true) {
+                            self.fail(el, e);
+                        }
+                    }
+                    accesskit_winit::WindowEvent::AccessibilityDeactivated => {}
                 }
             }
-            accesskit_winit::WindowEvent::AccessibilityDeactivated => {}
         }
     }
-
-    #[cfg(not(feature = "accessibility"))]
-    fn user_event(&mut self, _: &ActiveEventLoop, (): UserEvent) {}
 
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.state.is_some() {
