@@ -973,6 +973,20 @@ From scratch the dashboard of 838 boxes went from 28 to 30 us (Taffy 90): the fl
 What a container asks for by its content (`flex::Extent`) and where a child sits in the line of a wrapping row (`wrap::in_line`)
 were written twice, in `tree.rs` and in `fusuma-ui`; both call the one in `tsubo` now.
 
-Not done: `fusuma-ui` still has its own walk and is not a thin caller of `tree::layout`: it measures widgets and text whose
-height follows its width, scrolls, sticks, hides nodes, hangs children from widgets, places overlays and records damage as it
-places. Publishing `tsubo` on its own (version, CI) is the step after.
+**Two walks, and that is the design.** `fusuma-ui` walks its own tree and asks `tsubo` to work out each container (`flex::Line`,
+`wrap::Wrap`, `flex::Extent`, `dense::Packer`, `areas::Areas`, `pin`, `anchor`); `tree::layout` is the walk for a caller without a
+toolkit. The toolkit's walk does what belongs to a toolkit: it measures widgets and text whose height follows its width, scrolls,
+sticks, hides nodes, hangs menus from widgets, places overlays and records damage as it places. Taffy is used the same way (its
+algorithms lay out one container and call back into the caller's tree for each child; `TaffyTree` is one such tree), and in
+Masonry every widget lays out its own children. Making `fusuma-ui` a caller of `tree::layout` would move scroll, sticky, hidden
+nodes, right-to-left and overlays into `tsubo`, or behind hooks, and turn each 64-byte style into `tsubo`'s on every visit: more
+in the engine, slower, nothing gained.
+
+**Considered and not done: positions relative to the parent, with a compose pass** (Taffy, Masonry). A box that moves would change
+one rectangle and `carry`, `KEPT` and the held positions at the limit of an `i32` would go. But Taffy and Masonry draw whole
+scenes on a GPU; here the damage of each node, in screen positions, is what keeps a redraw small on a chip, and a compose pass
+would walk the moved subtree for it anyway. `Node::rect` is read as a screen position in some 340 places, a second rectangle is
+16 bytes more per node, and a change costs 3 us of a 16 ms frame as it is. To look at again only for `tree::layout` alone, if a
+user of `tsubo` asks for it.
+
+Step 1 is done. Next: publishing `tsubo` on its own (version, licence, CI), then the view layer.
