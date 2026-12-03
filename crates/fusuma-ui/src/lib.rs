@@ -41,6 +41,7 @@ mod scrollbar;
 mod scrollphys;
 mod scrollshift;
 mod semantic;
+mod shader_box;
 mod shape;
 mod shell;
 mod springs;
@@ -78,6 +79,7 @@ pub use screen::{
     Screen, SizeClass, TABLET_BELOW, WATCH_BELOW, WATCH_SHORT_SIDE_MM,
 };
 pub use semantic::{Assist, Assisted, Role, Semantic};
+pub use shader_box::{ShaderBox, ShaderProps};
 pub use shape::{Insets, Shape};
 pub use shell::{Clock, Input, Shell, Stats, TouchTracker, deliver, text_inputs, wheel_pixels};
 pub use springs::MAX_SPRINGS;

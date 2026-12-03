@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used)]
 
 use fusuma_render::effects::{Gradient, Shadow};
-use fusuma_render::{Color, PathCmd, Point, Rect, Renderer};
+use fusuma_render::{Color, PathCmd, Point, Rect, Renderer, Uniforms};
 use fusuma_render_integer::{Embedded, Frame};
 
 type Screen = Embedded<Frame<Vec<u16>>, Vec<u16>>;
@@ -141,6 +141,21 @@ fn speed() {
             s.blur_backdrop(Rect::new(120, 180, 240, 120), 16, 8)
                 .unwrap()
         );
+    });
+    time("shader 240x120, plasma-ish integer maths", 100, |s| {
+        let shade = |x: u32, y: u32, f: &fusuma_render::ShaderCx| {
+            let v = (x * 3 + y * 5 + f.time_ms / 8) as u8;
+            Color::rgb(v, v ^ 0x55, 255 - v)
+        };
+        s.draw_shader(Rect::new(120, 180, 240, 120), 0, &shade, Uniforms::at(40))
+            .unwrap();
+    });
+    time("shader 240x120, round, with alpha", 100, |s| {
+        let shade = |x: u32, y: u32, _: &fusuma_render::ShaderCx| {
+            Color::rgba(x as u8, y as u8, 200, 128 + (x & 63) as u8)
+        };
+        s.draw_shader(Rect::new(120, 180, 240, 120), 16, &shade, Uniforms::at(0))
+            .unwrap();
     });
     time("a faded group, 240x120", 200, |s| {
         s.push_layer(Rect::new(120, 180, 240, 120), 128).unwrap();

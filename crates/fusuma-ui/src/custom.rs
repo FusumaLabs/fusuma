@@ -459,6 +459,14 @@ pub trait Canvas {
     fn stroke_path(&mut self, path: &[PathCmd], width: u32, color: Color);
     /// A rectangle with a gradient.
     fn fill_gradient(&mut self, rect: Rect, radius: u32, gradient: Gradient);
+    /// A rectangle filled by a shader (a colour for every pixel, see `fusuma_render::shader`).
+    fn draw_shader(
+        &mut self,
+        rect: Rect,
+        radius: u32,
+        shader: &dyn fusuma_render::Shader,
+        uniforms: fusuma_render::Uniforms,
+    );
     /// Text with its top left at `at`.
     fn draw_text(&mut self, text: &str, at: Point, style: &TextStyle);
     /// The size `text` takes.
@@ -520,6 +528,15 @@ impl<R: Renderer> Canvas for Brush<'_, R> {
     }
     fn fill_gradient(&mut self, rect: Rect, radius: u32, gradient: Gradient) {
         self.run(|r| r.fill_gradient(rect, radius, gradient));
+    }
+    fn draw_shader(
+        &mut self,
+        rect: Rect,
+        radius: u32,
+        shader: &dyn fusuma_render::Shader,
+        uniforms: fusuma_render::Uniforms,
+    ) {
+        self.run(|r| r.draw_shader(rect, radius, shader, uniforms));
     }
     fn draw_text(&mut self, text: &str, at: Point, style: &TextStyle) {
         self.run(|r| r.draw_text(text, at, style));

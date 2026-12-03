@@ -17,6 +17,7 @@ use crate::geometry::{Point, Rect};
 use crate::image::Image;
 use crate::path::{PathCmd, triangle};
 use crate::renderer::{Capabilities, MIN_STATE_DEPTH, Probe, Renderer};
+use crate::shader::{ShaderCx, Uniforms};
 use crate::text::{Align, TextStyle};
 
 const BLACK: Color = Color::BLACK;
@@ -85,6 +86,7 @@ pub fn run_all<R: Renderer + Probe>(make: impl Fn() -> R) {
     optional_antialiasing(&make);
     gradients(&make);
     backdrop_blur(&make);
+    shaders(&make);
     shadows(&make);
     layers(&make);
     accented_text(&make);
@@ -801,6 +803,124 @@ fn optional_antialiasing<R: Renderer + Probe>(make: &impl Fn() -> R) {
 /// Within `tol` of `want` on every colour channel.
 fn within(c: Color, want: Color, tol: u8) -> bool {
     c.r.abs_diff(want.r) <= tol && c.g.abs_diff(want.g) <= tol && c.b.abs_diff(want.b) <= tol
+}
+
+/// A shader gives every pixel of the box its colour, counted from the box's own corner, wherever the box is; it sees the box's
+/// size, the time and the numbers it was given; the corners, the clip and what is outside the box are the renderer's.
+fn shaders<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    // The colour is the place in the box: red the column, green the row (steps of 8, so a 565 display tells them apart).
+    let place = |x: u32, y: u32, _: &ShaderCx| {
+        Color::rgb((x * 8).min(255) as u8, (y * 8).min(255) as u8, 0)
+    };
+    let mut r = fresh(make);
+    r.draw_shader(Rect::new(10, 20, 20, 12), 0, &place, Uniforms::default())
+        .expect("shader");
+    is(
+        &r,
+        10,
+        20,
+        Color::rgb(0, 0, 0),
+        "the corner of the box is 0, 0",
+    );
+    is(&r, 13, 20, Color::rgb(24, 0, 0), "three columns in");
+    is(&r, 10, 24, Color::rgb(0, 32, 0), "four rows down");
+    is(
+        &r,
+        29,
+        31,
+        Color::rgb(152, 88, 0),
+        "the last pixel is 19, 11",
+    );
+    is(&r, 9, 25, BLACK, "left of the box");
+    is(&r, 30, 25, BLACK, "right of the box");
+    is(&r, 15, 19, BLACK, "above the box");
+    is(&r, 15, 32, BLACK, "below the box");
+    // A translation moves the box, not what the shader sees.
+    let mut r = fresh(make);
+    r.save().expect("save");
+    r.translate(7, 5).expect("translate");
+    r.draw_shader(Rect::new(10, 20, 20, 12), 0, &place, Uniforms::default())
+        .expect("shader");
+    r.restore().expect("restore");
+    is(
+        &r,
+        20,
+        27,
+        Color::rgb(24, 16, 0),
+        "(3, 2) of the box at 17, 25",
+    );
+    is(
+        &r,
+        10,
+        20,
+        BLACK,
+        "not where it would be without the translation",
+    );
+    // The size, the time and the numbers get there.
+    let info = |x: u32, y: u32, f: &ShaderCx| {
+        if x == 0 && y == 0 {
+            Color::rgb(f.w as u8, f.h as u8, 0)
+        } else if x == 1 && y == 0 {
+            Color::rgb(f.time_ms as u8, f.params[1] as u8, f.params[3] as u8)
+        } else {
+            Color::BLACK
+        }
+    };
+    let mut r = fresh(make);
+    let u = Uniforms::at(200).param(1, 90).param(3, 40).param(9, 255);
+    r.draw_shader(Rect::new(8, 8, 24, 16), 0, &info, u)
+        .expect("shader");
+    is(&r, 8, 8, Color::rgb(24, 16, 0), "width and height");
+    is(
+        &r,
+        9,
+        8,
+        Color::rgb(200, 90, 40),
+        "time and parameters (a ninth is ignored)",
+    );
+    // Corners, clip.
+    let solid = |_: u32, _: u32, _: &ShaderCx| GREEN;
+    let mut r = fresh(make);
+    r.draw_shader(Rect::new(10, 10, 40, 40), 16, &solid, Uniforms::default())
+        .expect("shader");
+    is(&r, 30, 30, GREEN, "the middle");
+    is(&r, 10, 10, BLACK, "a round corner is not drawn");
+    is(&r, 49, 49, BLACK, "a round corner is not drawn");
+    is(&r, 30, 10, GREEN, "the straight edge");
+    let mut r = fresh(make);
+    r.save().expect("save");
+    r.clip(Rect::new(0, 0, 30, 64)).expect("clip");
+    r.draw_shader(Rect::new(10, 10, 40, 40), 0, &solid, Uniforms::default())
+        .expect("shader");
+    r.restore().expect("restore");
+    is(&r, 29, 30, GREEN, "inside the clip");
+    is(&r, 30, 30, BLACK, "outside the clip");
+    // A box outside the picture, or with no area, is nothing.
+    let mut r = fresh(make);
+    for rect in [
+        Rect::new(-500, -500, 30, 30),
+        Rect::new(10, 10, 0, 5),
+        Rect::new(10, 10, 5, 0),
+        Rect::new(1000, 1000, 9, 9),
+    ] {
+        r.draw_shader(rect, 4, &solid, Uniforms::default())
+            .expect("nothing");
+    }
+    is(&r, 5, 5, BLACK, "nothing drawn");
+    // Colours with alpha are mixed in where the backend can, else drawn as they are.
+    if r.capabilities().alpha {
+        let half = |_: u32, _: u32, _: &ShaderCx| Color::rgba(255, 0, 0, 128);
+        let mut r = fresh(make);
+        r.fill_rect(Rect::new(0, 0, 64, 64), 0, BLUE).expect("blue");
+        r.draw_shader(Rect::new(10, 10, 20, 20), 0, &half, Uniforms::default())
+            .expect("shader");
+        let c = r.pixel(20, 20).expect("pixel");
+        assert!(
+            within(c, Color::rgb(128, 0, 127), 12),
+            "half red over blue: {c:?}"
+        );
+        is(&r, 40, 40, BLUE, "outside it is blue");
+    }
 }
 
 /// Blurring what is behind: only for a backend that says it can (`true`), and then the hard edge goes soft inside the box and

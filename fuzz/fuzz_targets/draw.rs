@@ -139,6 +139,15 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
                     layers += 1;
                 }
             }
+            16 if b.u8() % 4 == 0 => {
+                let (seed, time) = (b.u32(), b.u32());
+                let shader = move |x: u32, y: u32, f: &fusuma_render::ShaderCx| {
+                    let h = x.wrapping_mul(2_654_435_761) ^ y.wrapping_mul(40_503) ^ seed ^ f.w;
+                    Color::rgba(h as u8, (h >> 8) as u8, (h >> 16) as u8, (h >> 24) as u8)
+                };
+                let u = fusuma_render::Uniforms::at(time).param(b.u8() as usize, b.i32());
+                drop(r.draw_shader(b.rect(), b.u32(), &shader, u));
+            }
             16 if b.u8() % 2 == 0 => {
                 drop(r.blur_backdrop(b.rect(), b.u32(), u32::from(b.u8())));
             }

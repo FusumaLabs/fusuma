@@ -26,8 +26,8 @@ use embedded_graphics::{
 };
 use fusuma_render::effects::{self, Direction, Gradient, Shadow};
 use fusuma_render::{
-    Capabilities, Color, Error, Image, PathCmd, Point, Probe, Rect, Renderer, Size, TextStyle,
-    left_edge, source_of,
+    Capabilities, Color, Error, Image, PathCmd, Point, Probe, Rect, Renderer, Shader, ShaderCx,
+    Size, TextStyle, Uniforms, left_edge, source_of,
 };
 
 /// Coordinates farther than this from the origin (after the translation) are not drawn, except
@@ -673,6 +673,61 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
         Ok(())
     }
 
+    /// A shader in one pass: a row of colours at a time (up to 128 pixels) from the shader, which are blended like a gradient's.
+    fn shaded(
+        &mut self,
+        shape: &cover::Shape,
+        (y0, y1): (i64, i64),
+        (vx0, vx1): (i64, i64),
+        shader: &dyn Shader,
+        uniforms: &Uniforms,
+    ) -> Result<(), Error<T::Error>> {
+        let o = shape.outer;
+        let frame = ShaderCx::new((o.x1 - o.x0) as u32, (o.y1 - o.y0) as u32, uniforms);
+        let (mut shades, mut colors, mut alpha) = ([Color::BLACK; 128], [0u16; 128], [0u8; 128]);
+        for y in y0..y1 {
+            let row = shape.row(y);
+            if matches!(row, cover::Row::Empty) {
+                continue;
+            }
+            let mut x = vx0;
+            while x < vx1 {
+                let n = (vx1 - x).min(128) as usize;
+                shader.shade_row(
+                    (x - o.x0) as u32,
+                    (y - o.y0) as u32,
+                    &frame,
+                    &mut shades[..n],
+                );
+                let mut solid = true;
+                for i in 0..n {
+                    colors[i] = rgb565(shades[i]).into_storage();
+                    alpha[i] = shades[i].a;
+                    solid &= alpha[i] == 255;
+                }
+                match row {
+                    cover::Row::Span(a, b) if solid && a <= x && b >= x + n as i64 => {
+                        if self.state.round[0].is_none() {
+                            self.target.put_colors(x as i32, y as i32, &colors[..n]);
+                            x += n as i64;
+                            continue;
+                        }
+                    }
+                    cover::Row::Curved(..) => {
+                        for (i, a) in alpha[..n].iter_mut().enumerate() {
+                            let cov = u32::from(shape.coverage(x + i as i64, y));
+                            *a = (cov * u32::from(*a) / 255) as u8;
+                        }
+                    }
+                    _ => {}
+                }
+                self.blend_colors_in(x, y, &alpha[..n], &colors[..n]);
+                x += n as i64;
+            }
+        }
+        Ok(())
+    }
+
     /// A soft shadow in one pass: every pixel gets the alpha its distance from the edge of `s` (the shadow's box, device
     /// pixels) comes to. The rows are a span where the alpha does not change (under the box, and above and below it) and
     /// pixel by pixel at the sides.
@@ -1013,6 +1068,26 @@ where
             Direction::Horizontal => self.gradient_across(&shape, rows, cols, (&gradient, rect.w)),
             Direction::Radial => self.gradient_radial(&shape, rows, cols, &gradient),
         }
+    }
+
+    fn draw_shader(
+        &mut self,
+        rect: Rect,
+        radius: u32,
+        shader: &dyn Shader,
+        uniforms: Uniforms,
+    ) -> Result<(), Self::Error> {
+        if rect.is_empty() {
+            return Ok(());
+        }
+        let shape = cover::Shape {
+            outer: round_rect(rect, i64::from(radius) * 256),
+            inner: None,
+        };
+        let Some((shape, rows, cols)) = self.placed(shape) else {
+            return Ok(());
+        };
+        self.shaded(&shape, rows, cols, shader, &uniforms)
     }
 
     fn draw_shadow(&mut self, rect: Rect, radius: u32, shadow: Shadow) -> Result<(), Self::Error> {
@@ -1983,6 +2058,97 @@ mod tests {
     /// The one-pass radial gradient and the discs a backend without blending draws look alike, with a translucent end and a
     /// rounded corner (the discs are drawn on a fresh picture each, and only the opaque one is compared exactly at the ends).
     #[test]
+    fn a_shader_is_one_pass_and_like_its_runs() {
+        use fusuma_render::shader::paint_runs;
+        // Noisy, with alpha in places, and 300 wide: more than two chunks of 128 pixels.
+        let noise = |x: u32, y: u32, f: &ShaderCx| {
+            let h = x.wrapping_mul(2_654_435_761) ^ y.wrapping_mul(40_503) ^ f.time_ms;
+            Color::rgba(
+                (h >> 3) as u8,
+                (h >> 11) as u8,
+                (h >> 19) as u8,
+                if h & 7 == 0 { 100 } else { 255 },
+            )
+        };
+        let u = Uniforms::at(77);
+        for (rect, radius) in [
+            (Rect::new(3, 2, 300, 20), 0),
+            (Rect::new(-20, -5, 330, 40), 12),
+            (Rect::new(1, 1, 1, 1), 0),
+            (Rect::new(0, 0, 127, 30), 5),
+            (Rect::new(0, 0, 129, 30), 5),
+        ] {
+            let mut one = backend(320, 40);
+            one.fill_rect(Rect::new(0, 0, 320, 40), 0, Color::rgb(10, 80, 160))
+                .unwrap();
+            let mut runs = backend(320, 40);
+            runs.fill_rect(Rect::new(0, 0, 320, 40), 0, Color::rgb(10, 80, 160))
+                .unwrap();
+            one.draw_shader(rect, radius, &noise, u).unwrap();
+            runs.save().unwrap();
+            runs.clip_rounded(rect, radius).unwrap();
+            paint_runs(rect, &noise, &u, |s, c| runs.fill_rect(s, 0, c)).unwrap();
+            runs.restore().unwrap();
+            let mut off = 0u64;
+            for y in 0..40 {
+                for x in 0..320 {
+                    let (a, b) = (one.pixel(x, y).unwrap(), runs.pixel(x, y).unwrap());
+                    off += u64::from(a.r.abs_diff(b.r))
+                        + u64::from(a.g.abs_diff(b.g))
+                        + u64::from(a.b.abs_diff(b.b));
+                }
+            }
+            assert!(
+                off < 320 * 40 * 3 * 2,
+                "{rect:?} r{radius}: differ by {off}"
+            );
+        }
+        // No allocation and no limit: a box of two million pixels each way still draws what the screen shows, and quickly.
+        let green = |_: u32, _: u32, _: &ShaderCx| Color::rgb(0, 255, 0);
+        let mut huge = backend(80, 60);
+        huge.draw_shader(
+            Rect::new(-(1 << 20), -(1 << 20), 1 << 21, 1 << 21),
+            0,
+            &green,
+            Uniforms::default(),
+        )
+        .unwrap();
+        assert_eq!(huge.pixel(40, 30).unwrap(), Color::rgb(0, 255, 0));
+        // The shader sees the place counted from the box's corner, even where the box begins off the screen.
+        let place = |x: u32, y: u32, _: &ShaderCx| Color::rgb((x % 256) as u8, (y % 256) as u8, 0);
+        let mut off = backend(80, 60);
+        off.draw_shader(
+            Rect::new(-10, -20, 200, 200),
+            0,
+            &place,
+            Uniforms::default(),
+        )
+        .unwrap();
+        let c = off.pixel(0, 0).unwrap();
+        assert!(c.r.abs_diff(10) < 9 && c.g.abs_diff(20) < 9, "{c:?}");
+        // A box with no room on the screen.
+        let mut none = backend(80, 60);
+        none.draw_shader(Rect::new(100, 100, 30, 30), 3, &green, Uniforms::default())
+            .unwrap();
+        none.draw_shader(Rect::new(10, 10, 0, 30), 3, &green, Uniforms::default())
+            .unwrap();
+        assert_eq!(none.pixel(10, 10).unwrap(), Color::BLACK);
+        // The default stops at a limit: a box over the area is not walked pixel by pixel.
+        let mut walked = 0u64;
+        paint_runs(
+            Rect::new(0, 0, 2500, 2500),
+            &|_: u32, _: u32, _: &ShaderCx| Color::WHITE,
+            &u,
+            |_, _| {
+                walked += 1;
+                Ok::<(), ()>(())
+            },
+        )
+        .unwrap();
+        assert_eq!(walked, 0);
+    }
+
+    #[test]
     fn a_radial_gradient_is_one_pass_and_like_its_discs() {
         let g = Gradient::radial(Color::rgb(250, 120, 20), Color::rgb(10, 30, 200));
         let rect = Rect::new(4, 4, 70, 50);
@@ -2111,6 +2277,45 @@ mod tests {
         let lit = |x, y| r.pixel(x, y).is_some_and(|c| c.g > 128);
         assert_ne!(lit(0, 0), lit(20, 20), "the corner differs from the middle");
         assert!(lit(20, 0) == lit(20, 20) && lit(0, 20) == lit(20, 20));
+    }
+
+    /// A target that cannot blend gets the same bits from the one pass as from the runs drawn by hand.
+    #[test]
+    fn a_shader_on_a_one_bit_target_is_its_runs() {
+        let mono = || {
+            Embedded::new(
+                MonoFrame::new(
+                    40,
+                    40,
+                    vec![0u8; MonoFrame::<Vec<u8>>::stride_of(40) * 40],
+                    Dither::default(),
+                )
+                .unwrap(),
+            )
+        };
+        let ramp = |x: u32, y: u32, _: &ShaderCx| {
+            Color::rgba(
+                (x * 7) as u8,
+                (y * 7) as u8,
+                255,
+                if x > 30 { 90 } else { 255 },
+            )
+        };
+        let (rect, u) = (Rect::new(2, 3, 34, 30), Uniforms::default());
+        let (mut one, mut runs) = (mono(), mono());
+        one.draw_shader(rect, 9, &ramp, u).unwrap();
+        runs.save().unwrap();
+        runs.clip_rounded(rect, 9).unwrap();
+        fusuma_render::shader::paint_runs(rect, &ramp, &u, |s, c| runs.fill_rect(s, 0, c)).unwrap();
+        runs.restore().unwrap();
+        let mut lit = 0;
+        for y in 0..40 {
+            for x in 0..40 {
+                assert_eq!(one.pixel(x, y), runs.pixel(x, y), "{x}, {y}");
+                lit += i32::from(one.pixel(x, y).is_some_and(|c| c.g > 128));
+            }
+        }
+        assert!(lit > 50, "something was drawn: {lit}");
     }
 
     /// The bitmap font draws solid pixels through the clip's mask.

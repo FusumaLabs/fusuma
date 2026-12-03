@@ -5,6 +5,7 @@ use crate::effects::{self, Gradient, Shadow};
 use crate::geometry::{Point, Rect, Size};
 use crate::image::Image;
 use crate::path::PathCmd;
+use crate::shader::{self, Shader, Uniforms};
 use crate::text::TextStyle;
 
 /// The smallest depth of the `save` stack every backend supports.
@@ -110,6 +111,30 @@ pub trait Renderer {
     fn clip_rounded(&mut self, rect: Rect, radius: u32) -> Result<(), Self::Error> {
         let _ = radius;
         self.clip(rect)
+    }
+
+    /// Fills `rect` (corners of `radius`) with what `shader` makes of each pixel: see [`crate::shader`]. Colours with alpha are blended
+    /// where the backend blends and drawn as they are where it does not. The default asks the shader for a row at a time and fills runs
+    /// of one colour (up to [`shader::MAX_AREA`] pixels; a backend that knows its clip does better); the integer renderer does it in
+    /// one pass.
+    ///
+    /// # Errors
+    /// Returns the backend's error.
+    fn draw_shader(
+        &mut self,
+        rect: Rect,
+        radius: u32,
+        shader: &dyn Shader,
+        uniforms: Uniforms,
+    ) -> Result<(), Self::Error> {
+        self.save()?;
+        let drawn = self.clip_rounded(rect, radius).and_then(|()| {
+            shader::paint_runs(rect, shader, &uniforms, |strip, color| {
+                self.fill_rect(strip, 0, color)
+            })
+        });
+        let restored = self.restore();
+        drawn.and(restored)
     }
 
     /// Replaces every pixel inside the current clip with `color` (alpha is ignored).

@@ -744,6 +744,19 @@ the same pixels as the hand-built page, a message log that replays to the same s
   no room / no store / shared room / clip and translate, both directions, bigger reaches further, rounded corner kept), `draw` fuzz op;
   mutation-checked. Not done: widgets that use it (a frosted dialog: needs a translucent fill and care at the edge of the damage, where the blur would
   clamp), a Gaussian, a blur on Vello (needs a filter layer).
+- [x] **Shaders are part of Fusuma** (`fusuma_render::shader`; no other crate, no `wgpu`, no new Rust version). A shader is a
+  `Shader` (`shade(x, y, &ShaderCx) -> Color`, and `shade_row` for one that is cheaper by the row); a closure is one. `ShaderCx` is the
+  box's size, the time in ms and four `i32` parameters (`Uniforms`). `Renderer::draw_shader(rect, radius, &shader, uniforms)` has a default
+  every backend gets (rows of up to 64 pixels, runs of one colour are one fill, clear pixels are skipped, under `clip_rounded`; at most
+  `MAX_AREA` = 2^22 pixels, and nothing for a box whose far edge is past `i32`). The integer renderer does it in one pass (no allocation,
+  128 pixels at a time, blended through `blend_colors_in`, smooth round corners, only what the clip shows is asked of the shader even for a box of
+  2^21 pixels each way): 8.5 us for 240 x 120 opaque, 22.5 us round with alpha. A one-bit target gets the same bits as the runs.
+  In the toolkit: `ShaderBox<S>` (a custom widget; `ShaderProps::new().radius(8).animated().param(0, v)`) keeps a clock in its node
+  and asks for frames while `animated`; it works in a view with `widget(&STATIC, props)`. `dodai-shaders` is a library of shaders that
+  implement `Shader`: a plug-in, not a dependency. Conformance (place from the box's corner, translation, size/time/params, round corner, clip,
+  empty/off-screen box, alpha), 5 + 4 unit tests and 3 on the integer renderer, a `draw` fuzz op (it found an `i32` overflow at the
+  end of the numbers), 2 speed cases; 17 mutants killed. Not done: a GPU path (a shader written in WGSL for the Vello GPU
+  backend, a texture from the host's `wgpu` device), a text form, shaders for a one-bit panel by dithering a better ramp.
 - [ ] Opacity and blend **layers** (a group faded as one), masks, and
   a gradient surface in the theme (`Surface::Gradient`); these need a backend with real layers (Vello has them, the integer renderer
   does not)
