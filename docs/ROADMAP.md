@@ -310,8 +310,7 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
 - [x] **A gradient across is copied where nothing is mixed.** 76 us for 400 x 400 was 2.5 times one going down, because every
   pixel went through the mix. Columns that hide what is under them, on rows with a straight edge, are copied (`Blend::put_colors`;
   a target without it mixes at full strength, which is the same pixels): 46 us, the same checksum.
-- [ ] Vello multithreading on the desktop (`vello_cpu`'s `multithreading` feature; unknown whether the partial
-  render path uses the threads)
+- [x] **Vello CPU multithreading** (`fusuma-render-vello-cpu/multithreading`, facade `multithreading`; `CpuScene::with_threads(w, h, n)`, default one fewer than the cores, at most 8). The partial render path uses the threads too. A complex 1 024 x 768 scene (400 boxes, 200 circles, gradient, shadows, 60 paths) renders whole in 1 842 us on one thread and 685 us on four; a 120 x 80 change 98 us against 72 us (`complex_scene_with_and_without_worker_threads`, run by hand with `--ignored`). Found on the way: the multithreaded context panics unless it is flushed after the last command, and ending open groups before a render is one: `render_frame` now flushes after `close_open` (the whole lib suite passes with the feature, `cargo test -p fusuma-render-vello-cpu --features multithreading`). Not in CI yet. The GPU renderer reads nothing back for this benchmark and is not measured.
 - [ ] Benchmarks of a complex scene (many paths, blurs) and of the GPU without read-back
 
 ## Text and fonts

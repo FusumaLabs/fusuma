@@ -51,12 +51,33 @@ impl CpuScene {
     /// `u16::MAX`.
     #[must_use]
     pub fn new(width: u32, height: u32) -> Option<Self> {
+        Self::build(width, height, None)
+    }
+
+    /// Like [`new`](Self::new), with `threads` worker threads for the rasterizer (0: the thread that renders does all of it).
+    /// Only has an effect with the `multithreading` feature; without it the answer is the same single-threaded scene.
+    #[must_use]
+    pub fn with_threads(width: u32, height: u32, threads: u16) -> Option<Self> {
+        Self::build(width, height, Some(threads))
+    }
+
+    fn build(width: u32, height: u32, threads: Option<u16>) -> Option<Self> {
         if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
             return None;
         }
         let (w, h) = (u16::try_from(width).ok()?, u16::try_from(height).ok()?);
         Some(Self {
-            ctx: RenderContext::new(w, h),
+            ctx: match threads {
+                Some(num_threads) => RenderContext::new_with(
+                    w,
+                    h,
+                    vello_cpu::RenderSettings {
+                        num_threads,
+                        ..vello_cpu::RenderSettings::default()
+                    },
+                ),
+                None => RenderContext::new(w, h),
+            },
             resources: Resources::new(),
             target: Pixmap::new(w, h),
             size: (w, h),
@@ -81,6 +102,8 @@ impl CpuScene {
     /// old commands drew.
     fn render_frame(&mut self) {
         self.close_open();
+        // With worker threads the scene has to be flushed after its last command (ending the groups is one), or rendering panics.
+        self.ctx.flush();
         let damage = core::mem::take(&mut self.damage);
         let shifts = core::mem::take(&mut self.shifts);
         let whole = (0, 0, self.size.0, self.size.1);
@@ -1461,5 +1484,86 @@ mod tests {
             .unwrap();
         assert_eq!(r.pixel(32, 62), Some(Color::BLACK));
         assert!(r.restore().is_err(), "the stack is empty");
+    }
+
+    /// A complex scene (1 024 x 768: 400 rounded boxes, 200 circles, a gradient, shadows, 60 paths), drawn and rendered whole, and a
+    /// small part of it drawn again and rendered: how long each takes with no worker threads and with four. Run by hand:
+    /// `cargo test --release -p fusuma-render-vello-cpu --features multithreading --lib -- --ignored --nocapture complex_scene`.
+    #[test]
+    #[ignore = "a benchmark"]
+    fn complex_scene_with_and_without_worker_threads() {
+        use fusuma_render::{Color, Gradient, PathCmd, Point, Probe, Rect, Shadow};
+        use std::time::Instant;
+        let scene = |r: &mut VelloCpu| {
+            r.fill_gradient(
+                Rect::new(0, 0, 1024, 768),
+                0,
+                Gradient::vertical(Color::rgb(20, 30, 60), Color::rgb(200, 120, 80)),
+            )
+            .unwrap();
+            for i in 0..400i32 {
+                let (x, y) = (i % 25 * 40, i / 25 * 46);
+                let c = Color::rgb(
+                    (i * 37 % 256) as u8,
+                    (i * 91 % 256) as u8,
+                    (i * 53 % 256) as u8,
+                );
+                r.fill_rect(Rect::new(x + 2, y + 2, 36, 40), 8, c).unwrap();
+            }
+            for i in 0..200i32 {
+                r.fill_circle(
+                    Point::new(i * 53 % 1024, i * 29 % 768),
+                    (10 + i % 30) as u32,
+                    Color::rgba(255, 255, 255, 90),
+                )
+                .unwrap();
+            }
+            for i in 0..8i32 {
+                r.draw_shadow(
+                    Rect::new(60 + i * 110, 300, 90, 90),
+                    12,
+                    Shadow::drop(24, 8, 120),
+                )
+                .unwrap();
+            }
+            for i in 0..60i32 {
+                let (x, y) = (i * 17 % 900, i * 13 % 700);
+                let path = [
+                    PathCmd::MoveTo(Point::new(x, y)),
+                    PathCmd::CubicTo(
+                        Point::new(x + 60, y - 30),
+                        Point::new(x + 90, y + 60),
+                        Point::new(x + 120, y),
+                    ),
+                    PathCmd::LineTo(Point::new(x + 60, y + 90)),
+                    PathCmd::Close,
+                ];
+                r.fill_path(&path, Color::rgba(30, 220, 160, 140)).unwrap();
+            }
+        };
+        let mut report = std::string::String::new();
+        for threads in [0u16, 4] {
+            let mut r = Backend::new(CpuScene::with_threads(1024, 768, threads).unwrap());
+            // One warm-up, then the best of five.
+            let (mut full, mut part) = (u128::MAX, u128::MAX);
+            for round in 0..6 {
+                let t = Instant::now();
+                scene(&mut r);
+                let _ = r.pixel(0, 0);
+                let d = t.elapsed().as_micros();
+                let t = Instant::now();
+                r.fill_rect(Rect::new(400, 300, 120, 80), 6, Color::rgb(255, 0, 0))
+                    .unwrap();
+                let _ = r.pixel(0, 0);
+                let p = t.elapsed().as_micros();
+                if round > 0 {
+                    full = full.min(d);
+                    part = part.min(p);
+                }
+            }
+            report +=
+                &std::format!("threads {threads}: whole scene {full} us, small change {part} us\n");
+        }
+        std::println!("{report}");
     }
 }

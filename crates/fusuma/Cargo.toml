@@ -28,6 +28,8 @@ box-model = ["fusuma-ui/box-model"]
 ui-data = ["alloc", "dep:serde", "dep:toml"]
 # Software floating point (the `libm` crate) for the Vello renderers without `std`, on a chip with no FPU or no libm.
 libm = ["fusuma-render-vello-cpu?/libm"]
+# Worker threads for the Vello CPU renderer (desktop; a window with a big picture renders 2 to 3 times faster).
+multithreading = ["renderer-vello-cpu", "std", "fusuma-render-vello-cpu/multithreading"]
 # Reading renderer settings from TOML (`fusuma.toml`).
 toml = ["fusuma-platform/toml"]
 # Renderer backends, each linked only when asked for. The platform picks among those linked.

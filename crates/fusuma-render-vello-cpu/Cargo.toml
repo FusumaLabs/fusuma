@@ -17,6 +17,8 @@ default = ["std", "png"]
 # The standard library. Without it the crate is `no_std` with `alloc`, and needs `libm`.
 std = ["fusuma-render-vello-common/std", "vello_cpu/std"]
 libm = ["fusuma-render-vello-common/libm", "vello_cpu/libm"]
+# Worker threads for the rasterizer (`CpuScene::with_threads`; by default one fewer than the cores, at most 8). Desktop only.
+multithreading = ["std", "vello_cpu/multithreading"]
 # `png()`: the surface as a PNG file.
 png = ["std", "vello_cpu/png"]
 # Vector fonts for `draw_text` and `measure_text`, from the families `fusuma-fonts` links (an app turns them on
