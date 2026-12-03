@@ -1,7 +1,7 @@
 //! The [`Renderer`] trait: what a backend must draw.
 
 use crate::color::Color;
-use crate::effects::{self, Gradient, Shadow};
+use crate::effects::{self, BlendMode, Gradient, Shadow};
 use crate::geometry::{Point, Rect, Size};
 use crate::image::Image;
 use crate::path::PathCmd;
@@ -208,6 +208,30 @@ pub trait Renderer {
     /// [`Error::StackFull`] when layers are nested deeper than the backend allows.
     fn push_layer(&mut self, rect: Rect, alpha: u8) -> Result<bool, Self::Error> {
         let _ = (rect, alpha);
+        Ok(false)
+    }
+
+    /// Like [`push_layer`](Self::push_layer), and the group is mixed with the picture under it the way `mode` says
+    /// ([`BlendMode`]) before it is faded by `alpha`: a multiplied shadow, a screened glow. Where the group draws opaque pixels
+    /// the result is the same on every backend; where it draws translucent ones the integer renderer, which keeps the picture
+    /// and not the group, takes each pixel it changed as the group's own. The default can do [`BlendMode::Normal`] (that is
+    /// `push_layer`) and nothing else.
+    ///
+    /// Returns false when this backend cannot (or has no room): the group is drawn as it is. Call `pop_layer` either way.
+    ///
+    /// # Errors
+    /// [`Error::StackFull`] when layers are nested deeper than the backend allows.
+    fn push_layer_blend(
+        &mut self,
+        rect: Rect,
+        alpha: u8,
+        mode: BlendMode,
+    ) -> Result<bool, Self::Error> {
+        if mode == BlendMode::Normal {
+            return self.push_layer(rect, alpha);
+        }
+        // A group this backend cannot mix is still a group to end.
+        let _ = self.push_layer(rect, 255)?;
         Ok(false)
     }
 

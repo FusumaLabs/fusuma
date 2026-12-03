@@ -3,7 +3,7 @@
 
 extern crate alloc;
 
-use fusuma_render::Renderer;
+use fusuma_render::{BlendMode, Renderer};
 pub use fusuma_render_vello_common::Scene;
 use fusuma_render_vello_common::{
     Backend, MAX_SIDE, PaintType,
@@ -40,7 +40,7 @@ pub struct CpuScene {
     /// The clips pushed and not yet popped, each with the transform it was pushed under: emptying the scene after a render
     /// (`forget_drawn`) drops the context's own clip stack, and a clip still open (the picture was read between a `clip` and
     /// its `restore`) has to be pushed again or the `restore` pops what is not there.
-    open_clips: alloc::vec::Vec<(KRect, Affine, Option<f32>, f64)>,
+    open_clips: alloc::vec::Vec<fusuma_render_vello_common::OpenClip>,
     /// Draw commands in the scene not yet in the picture; for the tests, which check the scene does not grow.
     #[cfg(test)]
     queued: u32,
@@ -159,11 +159,11 @@ impl CpuScene {
                 }
                 None => self.ctx.push_clip_rect(rect),
                 // A group that was open when the picture was read goes on as a new one.
-                Some(o) => self.ctx.push_layer(
+                Some((o, mode)) => self.ctx.push_layer(
                     Some(&fusuma_render_vello_common::kurbo::Shape::to_path(
                         rect, 0.1,
                     )),
-                    None,
+                    Some(fusuma_render_vello_common::peniko_blend(*mode)),
                     Some(*o),
                     None,
                     None,
@@ -396,14 +396,14 @@ impl Scene for CpuScene {
         true
     }
 
-    fn push_group(&mut self, rect: &KRect, opacity: f32) -> bool {
+    fn push_group(&mut self, rect: &KRect, opacity: f32, mode: BlendMode) -> bool {
         self.open_clips
-            .push((*rect, *self.ctx.transform(), Some(opacity), 0.0));
+            .push((*rect, *self.ctx.transform(), Some((opacity, mode)), 0.0));
         self.ctx.push_layer(
             Some(&fusuma_render_vello_common::kurbo::Shape::to_path(
                 rect, 0.1,
             )),
-            None,
+            Some(fusuma_render_vello_common::peniko_blend(mode)),
             Some(opacity),
             None,
             None,

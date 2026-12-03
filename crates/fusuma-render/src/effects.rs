@@ -384,6 +384,60 @@ pub const fn blur_passes(blur: u32) -> (u32, u32) {
     )
 }
 
+/// How a group ([`Renderer::push_layer_blend`](crate::Renderer::push_layer_blend)) mixes with the picture under it: the
+/// separable modes of CSS and Vello, worked out one channel at a time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BlendMode {
+    /// What the group draws replaces what is under it.
+    #[default]
+    Normal,
+    /// Darker: a channel is the product of the two (white leaves the picture as it is).
+    Multiply,
+    /// Lighter: the complement of the product of the complements (black leaves the picture as it is).
+    Screen,
+    /// Multiply where the picture is dark, screen where it is light.
+    Overlay,
+    /// The darker of the two channels.
+    Darken,
+    /// The lighter of the two channels.
+    Lighten,
+}
+
+impl BlendMode {
+    /// One channel (0 to 255) of an opaque source `src` over the backdrop `back`.
+    #[must_use]
+    pub const fn mix(self, back: u8, src: u8) -> u8 {
+        let (b, s) = (back as u32, src as u32);
+        let r = match self {
+            Self::Normal => s,
+            Self::Multiply => (b * s + 127) / 255,
+            Self::Screen => b + s - (b * s + 127) / 255,
+            Self::Overlay => {
+                if b < 128 {
+                    (2 * b * s + 127) / 255
+                } else {
+                    255 - (2 * (255 - b) * (255 - s) + 127) / 255
+                }
+            }
+            Self::Darken => {
+                if b < s {
+                    b
+                } else {
+                    s
+                }
+            }
+            Self::Lighten => {
+                if b > s {
+                    b
+                } else {
+                    s
+                }
+            }
+        };
+        if r > 255 { 255 } else { r as u8 }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     extern crate std;
@@ -678,5 +732,28 @@ mod tests {
             |_, _, _| Ok(()),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn blend_modes_keep_their_identities_and_stay_in_range() {
+        for v in [0u8, 1, 77, 127, 128, 200, 254, 255] {
+            assert_eq!(BlendMode::Multiply.mix(v, 255), v, "white");
+            assert_eq!(BlendMode::Multiply.mix(v, 0), 0, "black");
+            assert_eq!(BlendMode::Screen.mix(v, 0), v, "black");
+            assert_eq!(BlendMode::Screen.mix(v, 255), 255, "white");
+            assert_eq!(BlendMode::Normal.mix(v, 9), 9);
+            assert_eq!(BlendMode::Darken.mix(v, 100), v.min(100));
+            assert_eq!(BlendMode::Lighten.mix(v, 100), v.max(100));
+            for s in [0u8, 50, 128, 255] {
+                let (m, sc) = (BlendMode::Multiply.mix(v, s), BlendMode::Screen.mix(v, s));
+                assert!(m <= v.min(s) && sc >= v.max(s), "{v} {s}");
+                let _ = BlendMode::Overlay.mix(v, s);
+            }
+        }
+        // Overlay: dark backdrop multiplies twice, light screens.
+        assert_eq!(BlendMode::Overlay.mix(64, 128), 64);
+        assert_eq!(BlendMode::Overlay.mix(192, 128), 192);
+        assert_eq!(BlendMode::Overlay.mix(0, 255), 0);
+        assert_eq!(BlendMode::Overlay.mix(255, 0), 255);
     }
 }

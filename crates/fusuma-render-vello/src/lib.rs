@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 pub use fusuma_render_vello_common::Scene;
 use fusuma_render_vello_common::{
-    Backend, ImageSource, MAX_SIDE,
+    Backend, BlendMode, ImageSource, MAX_SIDE,
     kurbo::{Affine, BezPath, Rect as KRect},
     peniko::Fill,
     stroke,
@@ -128,7 +128,7 @@ pub struct GpuScene {
     translation: (f64, f64),
     paint_transform: Affine,
     /// Clips pushed and not yet popped, with the transform each had: emptying the scene drops them, and they come back.
-    open_clips: Vec<(KRect, Affine, Option<f32>, f64)>,
+    open_clips: Vec<fusuma_render_vello_common::OpenClip>,
     dirty: bool,
     /// Renders in a row that failed. The frame's commands are kept and drawn again with the next one, so a failure
     /// loses no part of the picture (see [`MAX_FAILED`]).
@@ -590,11 +590,11 @@ impl GpuScene {
                 }
                 None => self.scene.push_clip_rect(rect),
                 // A group that was open when the picture was read goes on as a new one.
-                Some(o) => self.scene.push_layer(
+                Some((o, mode)) => self.scene.push_layer(
                     Some(&fusuma_render_vello_common::kurbo::Shape::to_path(
                         rect, 0.1,
                     )),
-                    None,
+                    Some(fusuma_render_vello_common::peniko_blend(*mode)),
                     Some(*o),
                     None,
                     None,
@@ -822,18 +822,18 @@ impl Scene for GpuScene {
         true
     }
 
-    fn push_group(&mut self, rect: &KRect, opacity: f32) -> bool {
+    fn push_group(&mut self, rect: &KRect, opacity: f32, mode: BlendMode) -> bool {
         self.open_clips.push((
             *rect,
             Affine::translate(self.translation),
-            Some(opacity),
+            Some((opacity, mode)),
             0.0,
         ));
         self.scene.push_layer(
             Some(&fusuma_render_vello_common::kurbo::Shape::to_path(
                 rect, 0.1,
             )),
-            None,
+            Some(fusuma_render_vello_common::peniko_blend(mode)),
             Some(opacity),
             None,
             None,

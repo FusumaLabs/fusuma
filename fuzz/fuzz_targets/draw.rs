@@ -135,7 +135,9 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
                 drop(r.draw_shadow(b.rect(), b.u32(), shadow));
             }
             15 => {
-                if r.push_layer(b.rect(), b.u8()).is_ok() {
+                use fusuma_render::BlendMode::{Darken, Lighten, Multiply, Normal, Overlay, Screen};
+                let mode = [Normal, Multiply, Screen, Overlay, Darken, Lighten][usize::from(b.u8() % 6)];
+                if r.push_layer_blend(b.rect(), b.u8(), mode).is_ok() {
                     layers += 1;
                 }
             }

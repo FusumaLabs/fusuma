@@ -24,7 +24,7 @@ use embedded_graphics::{
     primitives::Rectangle,
     text::{Baseline, Text},
 };
-use fusuma_render::effects::{self, Direction, Gradient, Shadow};
+use fusuma_render::effects::{self, BlendMode, Direction, Gradient, Shadow};
 use fusuma_render::{
     Capabilities, Color, Error, Image, PathCmd, Point, Probe, Rect, Renderer, Shader, ShaderCx,
     Size, TextStyle, Uniforms, left_edge, source_of,
@@ -207,6 +207,8 @@ pub const LAYER_DEPTH: usize = 4;
 struct Layer {
     area: Rect,
     alpha: u8,
+    /// How the group mixes with the picture under it.
+    mode: BlendMode,
     /// Where its pixels start in the store; `None` for a layer there was no room for (drawn as it is).
     kept: Option<usize>,
 }
@@ -314,6 +316,44 @@ impl<T: DrawTarget<Color = Rgb565>, L> Embedded<T, L> {
         }
         let area = eg_rect(self.state.clip);
         f(&mut self.target.clipped(&area)).map_err(Error::Target)
+    }
+}
+
+impl<T: DrawTarget<Color = Rgb565> + Blend, L: AsRef<[u16]> + AsMut<[u16]>> Embedded<T, L> {
+    /// Ends a blended layer: each pixel the group changed in `area` is mixed with the picture that was under it (kept in the store
+    /// from `start`) the way `mode` says, then faded by `alpha` back toward that picture. Pixels it left alone are not touched.
+    fn mix_back(&mut self, area: Rect, alpha: u8, mode: BlendMode, start: usize) {
+        let w = area.w as usize;
+        let expand = |v: u32, bits: u32| {
+            let top = (1u32 << bits) - 1;
+            (v * 255 + top / 2) / top
+        };
+        let mut drawn = [0u16; 128];
+        let mut out = [0u16; 128];
+        let mut cover = [0u8; 128];
+        for k in 0..area.h as usize {
+            for i in (0..w).step_by(128) {
+                let n = (w - i).min(128);
+                let (x, y) = (area.x + i as i32, area.y + k as i32);
+                if !self.target.read_row(x, y, &mut drawn[..n]) {
+                    return;
+                }
+                let from = start + k * w + i;
+                for j in 0..n {
+                    let back = self.store.as_ref()[from + j];
+                    cover[j] = if drawn[j] == back { 0 } else { 255 };
+                    let channel = |shift: u32, bits: u32| {
+                        let mask = (1u16 << bits) - 1;
+                        let b = expand(u32::from((back >> shift) & mask), bits) as u8;
+                        let s = expand(u32::from((drawn[j] >> shift) & mask), bits) as u8;
+                        u16::from(mode.mix(b, s) >> (8 - bits))
+                    };
+                    let mixed = (channel(11, 5) << 11) | (channel(5, 6) << 5) | channel(0, 5);
+                    out[j] = frame::mix565(back, mixed, alpha);
+                }
+                self.target.blend_colors(x, y, &cover[..n], &out[..n]);
+            }
+        }
     }
 }
 
@@ -1106,6 +1146,15 @@ where
     }
 
     fn push_layer(&mut self, rect: Rect, alpha: u8) -> Result<bool, Self::Error> {
+        self.push_layer_blend(rect, alpha, BlendMode::Normal)
+    }
+
+    fn push_layer_blend(
+        &mut self,
+        rect: Rect,
+        alpha: u8,
+        mode: BlendMode,
+    ) -> Result<bool, Self::Error> {
         let slot = self.layer_depth;
         if slot >= LAYER_DEPTH {
             return Err(Error::StackFull);
@@ -1117,12 +1166,16 @@ where
         self.layers[slot] = Layer {
             area,
             alpha,
+            mode,
             kept: None,
         };
         // Nothing to fade, or nowhere to keep the picture under it: the group is drawn as it is.
         let need = area.w as usize * area.h as usize;
         let store = self.store.as_mut();
-        if alpha == 255 || area.is_empty() || need > store.len().saturating_sub(self.stored) {
+        if (alpha == 255 && mode == BlendMode::Normal)
+            || area.is_empty()
+            || need > store.len().saturating_sub(self.stored)
+        {
             return Ok(false);
         }
         let start = self.stored;
@@ -1195,10 +1248,20 @@ where
 
     fn pop_layer(&mut self) -> Result<(), Self::Error> {
         self.layer_depth = self.layer_depth.checked_sub(1).ok_or(Error::StackEmpty)?;
-        let Layer { area, alpha, kept } = self.layers[self.layer_depth];
+        let Layer {
+            area,
+            alpha,
+            mode,
+            kept,
+        } = self.layers[self.layer_depth];
         let Some(start) = kept else {
             return Ok(());
         };
+        if mode != BlendMode::Normal {
+            self.mix_back(area, alpha, mode, start);
+            self.stored = start;
+            return Ok(());
+        }
         // What was under the group, mixed back over what the group left: at `alpha` 0 the picture is as it was.
         let back = [255 - alpha; 128];
         let w = area.w as usize;

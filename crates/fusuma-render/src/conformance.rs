@@ -89,6 +89,7 @@ pub fn run_all<R: Renderer + Probe>(make: impl Fn() -> R) {
     shaders(&make);
     shadows(&make);
     layers(&make);
+    blend_layers(&make);
     accented_text(&make);
 }
 
@@ -1186,6 +1187,81 @@ fn layers<R: Renderer + Probe>(make: &impl Fn() -> R) {
     );
     assert!((180..200).contains(&twice), "faded twice: {twice}");
     assert!((120..136).contains(&once), "faded once: {once}");
+}
+
+/// A group mixed with the picture under it: opaque shapes multiply, screen, darken and lighten it, at full strength and faded.
+fn blend_layers<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    use crate::effects::BlendMode;
+    let (back, src) = (Color::rgb(200, 100, 48), Color::rgb(100, 200, 255));
+    let draw = |r: &mut R, mode: BlendMode, alpha: u8| {
+        r.clear(back).expect("clear");
+        let mixed = r
+            .push_layer_blend(Rect::new(8, 8, 24, 24), alpha, mode)
+            .expect("push_layer_blend");
+        r.fill_rect(Rect::new(10, 10, 12, 12), 0, src)
+            .expect("fill");
+        r.pop_layer().expect("pop_layer");
+        mixed
+    };
+    let want = |mode: BlendMode| {
+        Color::rgb(
+            mode.mix(back.r, src.r),
+            mode.mix(back.g, src.g),
+            mode.mix(back.b, src.b),
+        )
+    };
+    for mode in [
+        BlendMode::Multiply,
+        BlendMode::Screen,
+        BlendMode::Overlay,
+        BlendMode::Darken,
+        BlendMode::Lighten,
+    ] {
+        let mut r = fresh(make);
+        let mixed = draw(&mut r, mode, 255);
+        assert!(
+            mixed || !r.capabilities().layers,
+            "a backend with layers mixes a group this small"
+        );
+        if !mixed {
+            // Drawn as it is; the picture is whole.
+            is(&r, 15, 15, src, "a group that cannot blend is as drawn");
+            is(&r, 40, 40, back, "outside the group");
+            continue;
+        }
+        let got = r.pixel(15, 15).expect("in");
+        assert!(
+            within(got, want(mode), 12),
+            "{mode:?}: {got:?}, want {:?}",
+            want(mode)
+        );
+        is(
+            &r,
+            28,
+            28,
+            back,
+            "inside the group but where it drew nothing",
+        );
+        is(&r, 40, 40, back, "outside the group");
+        // Half strength: half way from the picture to the blend.
+        let mut r = fresh(make);
+        draw(&mut r, mode, 128);
+        let (got, full) = (r.pixel(15, 15).expect("in"), want(mode));
+        let half = |a: u8, b: u8| ((u16::from(a) + u16::from(b)) / 2) as u8;
+        let half = Color::rgb(
+            half(back.r, full.r),
+            half(back.g, full.g),
+            half(back.b, full.b),
+        );
+        assert!(
+            within(got, half, 12),
+            "{mode:?} faded: {got:?}, want {half:?}"
+        );
+    }
+    // Normal is an ordinary group.
+    let mut r = fresh(make);
+    draw(&mut r, BlendMode::Normal, 255);
+    is(&r, 15, 15, src, "normal draws the group as it is");
 }
 
 fn shadows<R: Renderer + Probe>(make: &impl Fn() -> R) {

@@ -757,9 +757,15 @@ the same pixels as the hand-built page, a message log that replays to the same s
   empty/off-screen box, alpha), 5 + 4 unit tests and 3 on the integer renderer, a `draw` fuzz op (it found an `i32` overflow at the
   end of the numbers), 2 speed cases; 17 mutants killed. Not done: a GPU path (a shader written in WGSL for the Vello GPU
   backend, a texture from the host's `wgpu` device), a text form, shaders for a one-bit panel by dithering a better ramp.
-- [ ] Opacity and blend **layers** (a group faded as one), masks, and
-  a gradient surface in the theme (`Surface::Gradient`); these need a backend with real layers (Vello has them, the integer renderer
-  does not)
+- [x] **Blend layers** (`Renderer::push_layer_blend(rect, alpha, BlendMode)`, `BlendMode` = Normal, Multiply, Screen, Overlay, Darken,
+  Lighten; the default method does Normal and returns false for the rest). Vello: the mode on the layer (`peniko_blend`; a group
+  re-begun after a picture was read keeps its mode). Integer renderer: the layer keeps the picture under the group, and `pop_layer`
+  mixes each pixel the group changed with it, per channel (`BlendMode::mix`), then fades by alpha (a pixel the group left alone is not
+  touched, so a translucent group's pixel counts as the group's own: exact for opaque shapes). Conformance (`blend_layers`, all five
+  modes, full and half strength), a `draw` fuzz op, a speed case (a multiplied 240x120 group 143 us), 9 mutants killed.
+  `Surface::Gradient` is done (see above). **Not done:** masks (a group cut by an alpha picture) and a path clip (`clip_path`);
+  both need the open-clip list of the Vello adapters to hold a shape, and the integer renderer has no cover for any shape but a
+  rounded rectangle.
 - [ ] A shader contract (`ShaderSource`, uniforms, `draw_shader`) and `fusuma-shaders` (the engine of
   `dodai-shaders`, rendering to a texture on the host's `wgpu` device); a `ShaderView`, backdrop blur, transitions.
   `dodai-shaders` needs Rust 1.97, Fusuma is at 1.90: a feature or a raised MSRV

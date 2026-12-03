@@ -19,6 +19,10 @@ use embedded_graphics::{
     text::{Baseline, Text},
 };
 pub use font::{MAX_SCALE, font_for, font_for_char, runs, scaled_text_size, text_scale, text_size};
+pub use fusuma_render::BlendMode;
+
+/// A clip or group still open: its rect, the transform it began under, its fade and blend mode if it is a group, and its corner radius.
+pub type OpenClip = (kurbo::Rect, kurbo::Affine, Option<(f32, BlendMode)>, f64);
 use fusuma_render::{
     Capabilities, Color, Error, Image, PathCmd, Point, Probe, Rect, Renderer, Size, TextStyle,
     left_edge,
@@ -129,8 +133,13 @@ pub trait Scene {
     /// Begins a group that is cut to `rect` (in the current translated space) and shows at `opacity` (0 to 1) as one,
     /// until the matching [`pop_group`](Self::pop_group). Clips and groups end in the order they began, last first.
     /// Returns false when this scene cannot (the default), and then nothing was begun.
-    fn push_group(&mut self, rect: &kurbo::Rect, opacity: f32) -> bool {
-        let _ = (rect, opacity);
+    fn push_group(
+        &mut self,
+        rect: &kurbo::Rect,
+        opacity: f32,
+        mode: fusuma_render::BlendMode,
+    ) -> bool {
+        let _ = (rect, opacity, mode);
         false
     }
 
@@ -745,6 +754,15 @@ impl<S: Scene> Renderer for Backend<S> {
     }
 
     fn push_layer(&mut self, rect: Rect, alpha: u8) -> Result<bool, Self::Error> {
+        self.push_layer_blend(rect, alpha, BlendMode::Normal)
+    }
+
+    fn push_layer_blend(
+        &mut self,
+        rect: Rect,
+        alpha: u8,
+        mode: BlendMode,
+    ) -> Result<bool, Self::Error> {
         let i = self.inner.get_mut();
         if i.groups.len() >= LAYER_DEPTH {
             return Err(Error::StackFull);
@@ -755,10 +773,13 @@ impl<S: Scene> Renderer for Backend<S> {
             depth: i.stack.len(),
         };
         // At full strength a group is what it draws; out of sight there is nothing to fade.
-        if alpha < 255 && !i.visible(rect).is_empty() && i.rect_ok(rect) {
+        if (alpha < 255 || mode != BlendMode::Normal)
+            && !i.visible(rect).is_empty()
+            && i.rect_ok(rect)
+        {
             group.open = i
                 .scene
-                .push_group(&kurbo_rect(rect), f32::from(alpha) / 255.0);
+                .push_group(&kurbo_rect(rect), f32::from(alpha) / 255.0, mode);
         }
         i.groups.push(group);
         Ok(group.open)
@@ -1118,6 +1139,21 @@ impl DrawTarget for Runs {
 #[must_use]
 pub fn stroke(width: f64) -> Stroke {
     Stroke::new(width).with_join(Join::Miter)
+}
+
+/// Vello's name for a blend mode: the mode, composed over what is under it.
+#[must_use]
+pub fn peniko_blend(mode: BlendMode) -> peniko::BlendMode {
+    use peniko::{Compose, Mix};
+    let mix = match mode {
+        BlendMode::Normal => Mix::Normal,
+        BlendMode::Multiply => Mix::Multiply,
+        BlendMode::Screen => Mix::Screen,
+        BlendMode::Overlay => Mix::Overlay,
+        BlendMode::Darken => Mix::Darken,
+        BlendMode::Lighten => Mix::Lighten,
+    };
+    peniko::BlendMode::new(mix, Compose::SrcOver)
 }
 
 #[cfg(test)]

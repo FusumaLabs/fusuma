@@ -165,4 +165,15 @@ fn speed() {
             .unwrap();
         s.pop_layer().unwrap();
     });
+    time("a multiplied group, 240x120", 200, |s| {
+        s.push_layer_blend(
+            Rect::new(120, 180, 240, 120),
+            200,
+            fusuma_render::BlendMode::Multiply,
+        )
+        .unwrap();
+        s.fill_rect(Rect::new(140, 200, 80, 80), 8, Color::rgb(220, 60, 60))
+            .unwrap();
+        s.pop_layer().unwrap();
+    });
 }
