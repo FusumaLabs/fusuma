@@ -239,6 +239,8 @@ pub enum Page {
     Effects,
     /// A picture filled and placed in a box.
     Images,
+    /// 2 000 rows from a pool, and a request answered later.
+    LongList,
     /// A small control panel for a room: tabs, a reading, a list and tags.
     Climate,
     /// A grid of tiles with pixel art and page dots.
@@ -251,7 +253,7 @@ pub enum Page {
 
 impl Page {
     /// Every page, in sidebar order.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Foundations,
         Self::Elevation,
         Self::Typography,
@@ -267,6 +269,7 @@ impl Page {
         Self::Reading,
         Self::Effects,
         Self::Images,
+        Self::LongList,
         Self::Navigation,
         Self::Bars,
         Self::Components,
@@ -290,7 +293,8 @@ impl Page {
             | Self::Progress
             | Self::Reading
             | Self::Effects
-            | Self::Images => "Display",
+            | Self::Images
+            | Self::LongList => "Display",
             Self::Navigation | Self::Bars | Self::Components => "Structure",
             Self::Overview
             | Self::Climate
@@ -325,6 +329,7 @@ impl Page {
             Self::Data => "Data",
             Self::Effects => "Effects",
             Self::Images => "Images",
+            Self::LongList => "Long list",
             Self::Pickers => "Pickers",
             Self::Bars => "Bars",
         }
@@ -504,8 +509,8 @@ impl Model {
     }
 
     /// The pages in the order they are shown, and how many.
-    fn shown(&self) -> ([Page; 23], usize) {
-        let mut out = [Page::Foundations; 23];
+    fn shown(&self) -> ([Page; 24], usize) {
+        let mut out = [Page::Foundations; 24];
         let mut n = 0;
         for p in Page::ALL {
             if !self.hidden(p) {
@@ -671,6 +676,15 @@ impl Model {
             P::IconPage(p) => self.x.icon_page = p.max(1),
             P::IconFill(f) => self.x.icon_filled = f == 1,
             P::Shadows(i) => self.x.shadows = i.min(3),
+            P::LongPick(i) => self.x.long_pick = i,
+            P::Load => {
+                self.x.load = 1;
+                return Task::after(1200, P::Loaded);
+            }
+            P::Loaded => {
+                self.x.load = 2;
+                self.x.loaded = self.x.loaded.saturating_add(1);
+            }
             P::Blur(v) => self.x.blur = v.min(1000),
             P::IconPick(i) => {
                 self.x.icon_pick = i;
@@ -1060,6 +1074,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                             | Page::Data
                             | Page::Effects
                             | Page::Images
+                            | Page::LongList
                             | Page::Pickers
                             | Page::Bars
                             | Page::Icons
@@ -1101,7 +1116,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                     lazy(&key, move || {
                         if micro {
                             // A tiny panel: one tile to a row, a list the keys walk through.
-                            let tiles: [_; 23] = core::array::from_fn(|i| {
+                            let tiles: [_; 24] = core::array::from_fn(|i| {
                                 let p = Page::ALL[i];
                                 (!m.hidden(p)).then(|| {
                                     tile(
@@ -1161,7 +1176,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
         let key = (m.page.name(), design.title(), sp.sm, sp.xs, wide(240));
         let sidebar = lazy(&key, move || {
             // A caption over the first page of each section, then the pages.
-            let entries: [_; 46] = core::array::from_fn(|k| {
+            let entries: [_; 48] = core::array::from_fn(|k| {
                 let p = Page::ALL[k / 2];
                 if m.hidden(p) {
                     None
@@ -1388,6 +1403,7 @@ fn page_look(m: &Model, theme: &Theme, class: Class, micro: bool, scale: u32) ->
         list_h: tall(if lite { 150 } else { 260 }),
         avatar: if cells { 3 } else { scaled(44, scale) },
         reading_h: tall(if lite { 150 } else { 120 }),
+        row_h: theme.control_height + sp.sm,
     }
 }
 
@@ -1508,6 +1524,7 @@ impl PageView<'_> {
             Page::Data => self.put(cx, at, pages::data(look, s)),
             Page::Effects => self.put(cx, at, pages::effects(look, s)),
             Page::Images => self.put(cx, at, pages::images(look, s)),
+            Page::LongList => self.put(cx, at, pages::long_list(look, s)),
             Page::Pickers => self.put(cx, at, pages::pickers(look, s)),
             Page::Bars => self.put(cx, at, pages::bars(look, s)),
         }
@@ -3832,6 +3849,111 @@ mod tests {
             rect(Fit::Contain).w,
             "the boxes are alike"
         );
+    }
+
+    #[test]
+    fn the_long_list_shows_a_few_rows_of_two_thousand_and_a_row_sends_its_own_number() {
+        let (mut s, mut r) = app();
+        go(&mut s, Page::LongList);
+        settle(&mut s);
+        s.frame(&mut r).unwrap();
+        let list = s.find(wid::LONG).unwrap();
+        let before = s.tree().len();
+        let names = |s: &Showcase| -> std::vec::Vec<usize> {
+            s.tree()
+                .semantics()
+                .filter_map(|n| n.name.split(' ').nth(1)?.parse().ok())
+                .collect()
+        };
+        let first = names(&s);
+        assert_eq!(first.first(), Some(&0));
+        assert!(first.len() < 12, "a pool, not 2000: {first:?}");
+        // Wheel far down: other rows, the same tree.
+        let lr = s.rect_of(list).unwrap();
+        s.pointer(Pointer::Wheel(Point::new(lr.x + 10, lr.y + 10), 90_000));
+        settle(&mut s);
+        s.frame(&mut r).unwrap();
+        let now = names(&s);
+        assert!(now[0] > 1000, "{now:?}");
+        assert!(now.windows(2).all(|w| w[1] == w[0] + 1), "{now:?}");
+        assert_eq!(s.tree().len(), before, "the tree did not grow");
+        // The button of a row sends that row's number.
+        let lr = s.rect_of(list).unwrap();
+        let (k, pick) = s
+            .tree()
+            .semantics()
+            .filter(|n| n.name == "Pick")
+            .map(|n| n.id)
+            .enumerate()
+            .find(|(_, id)| {
+                let r = s.rect_of(*id).unwrap();
+                r.y >= lr.y && r.y + r.h as i32 <= lr.y + lr.h as i32
+            })
+            .unwrap();
+        tap(&mut s, pick);
+        let row = |k: usize| {
+            now[k + (now.len() - s.tree().semantics().filter(|n| n.name == "Pick").count())]
+        };
+        assert_eq!(usize::from(s.model().x.long_pick), row(k));
+    }
+
+    #[test]
+    fn the_long_list_rows_follow_the_text_size_and_the_loading_request_is_answered_later() {
+        let (mut s, mut r) = app();
+        go(&mut s, Page::LongList);
+        settle(&mut s);
+        s.frame(&mut r).unwrap();
+        let row_h = |s: &Showcase| {
+            let ids: std::vec::Vec<_> = s
+                .tree()
+                .semantics()
+                .filter(|n| n.name == "Pick")
+                .map(|n| s.rect_of(n.id).unwrap())
+                .collect();
+            ids[1].y - ids[0].y
+        };
+        let small = row_h(&s);
+        s.set_text_scale(200);
+        settle(&mut s);
+        s.frame(&mut r).unwrap();
+        assert!(row_h(&s) > small, "{} then {small}", row_h(&s));
+        s.set_text_scale(100);
+        settle(&mut s);
+        s.frame(&mut r).unwrap();
+        // The request: on its way at once, answered 1.2 s later, and again the next time.
+        assert_eq!(s.model().x.load, 0);
+        let load = s.find(wid::LOAD).unwrap();
+        tap(&mut s, load);
+        assert_eq!(s.model().x.load, 1, "on its way");
+        s.frame(&mut r).unwrap();
+        let named = |s: &Showcase, name: &str| s.tree().semantics().any(|n| n.name == name);
+        assert!(named(&s, "Loading..."), "the button says so");
+        assert!(
+            s.tree()
+                .semantics()
+                .any(|n| n.role == fusuma::Role::Progress),
+            "a spinner turns"
+        );
+        App::tick(&mut s, 1000);
+        assert_eq!(s.model().x.load, 1, "not yet");
+        App::tick(&mut s, 400);
+        assert_eq!((s.model().x.load, s.model().x.loaded), (2, 1), "answered");
+        s.frame(&mut r).unwrap();
+        assert!(named(&s, "Load") && !named(&s, "Loading..."));
+        assert!(
+            !s.tree()
+                .semantics()
+                .any(|n| n.role == fusuma::Role::Progress),
+            "the spinner stops"
+        );
+        assert!(
+            s.tree().semantics().any(|n| n.name == "Answered 1 time(s)"),
+            "and the answer shows"
+        );
+        let load = s.find(wid::LOAD).unwrap();
+        tap(&mut s, load);
+        App::tick(&mut s, 1300);
+        assert_eq!(s.model().x.loaded, 2);
     }
 
     #[test]

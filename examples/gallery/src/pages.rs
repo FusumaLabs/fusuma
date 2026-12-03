@@ -5,7 +5,8 @@ use fusuma::{
     Children, accordion, alert, area_chart, avatar, badge, banner, breadcrumbs, button, card,
     checkbox, chip, column, divider, each, elevated, gauge, gestures, icon, item, menu, named,
     pagination, paragraph, progress, radio, row, scroll, section, segmented, slider, snackbar,
-    stat_card, stepper, steps, switch, tab, tab_bar, tag, text, text_field, text_fmt, toast, wrap,
+    spacer, stat_card, stepper, steps, switch, tab, tab_bar, tag, text, text_field, text_fmt,
+    toast, wrap,
 };
 use fusuma::{CrossAlign, Elevation, Icon, Id, Length, Round, Surface, Swipe, SwipeDir};
 use fusuma::{Fade, Tone};
@@ -15,7 +16,7 @@ use fusuma::{
 };
 use fusuma::{
     bar_chart, calendar, carousel, kbd, line_chart, rating, segments, select, show, spinner,
-    split_view, sprite, table, tile, time_picker, timeline, tree_item, widget,
+    split_view, sprite, table, tile, time_picker, timeline, tree_item, virtual_rows, widget,
 };
 
 /// The names the app gives the widgets the tests and the rest of the app look for.
@@ -86,6 +87,9 @@ pub mod wid {
     pub const PALETTE_ROW0: Id = Id::new(200);
     /// The pictures of the Images page (eight).
     pub const IMAGE0: Id = Id::new(240);
+    /// The long list and its button.
+    pub const LONG: Id = Id::new(250);
+    pub const LOAD: Id = Id::new(251);
 }
 
 /// What the pages send.
@@ -103,6 +107,12 @@ pub enum PageMsg {
     Size(u8),
     /// A row of the list.
     Pick(u8),
+    /// A row of the long list, by its number.
+    LongPick(u16),
+    /// The long list asks for more, which comes later.
+    Load,
+    /// What the long list asked for has come.
+    Loaded,
     /// The Wi-Fi switch.
     Wifi(bool),
     /// The volume slider, in thousandths.
@@ -276,6 +286,11 @@ pub struct Extra {
     pub shadows: u8,
     /// How soft the blurred elevation is, in thousandths.
     pub blur: u16,
+    /// The row of the long list that was picked.
+    pub long_pick: u16,
+    /// The long list's request: 0 none, 1 on its way, 2 answered, and how many times it was answered.
+    pub load: u8,
+    pub loaded: u8,
 }
 
 impl Extra {
@@ -302,6 +317,9 @@ impl Extra {
         icon_filled: false,
         shadows: 0,
         blur: 1000,
+        long_pick: 0,
+        load: 0,
+        loaded: 0,
     };
 }
 
@@ -352,6 +370,8 @@ pub struct Look {
     pub avatar: u32,
     /// The height of the reading view.
     pub reading_h: u32,
+    /// How high a row of the long list is: as high as its button, so it follows the screen's scale and the text size.
+    pub row_h: u32,
 }
 
 /// The segments, the chips, the breadcrumbs and the steps of the Components page, and how many pages it pretends to have.
@@ -1176,6 +1196,56 @@ fn frost_demo<'a>(look: Look) -> impl fusuma::View<PageMsg> + 'a {
         .background(Surface::Frost)
         .pin(fusuma::Pin::TopLeft, 130, 16),
     ))
+}
+
+/// The rows of the long list.
+pub const LONG: usize = 2000;
+
+const SYMS: [&str; 8] = [
+    "ACME", "BOLT", "CRUX", "DYNO", "EXPO", "FLUX", "GRID", "HALO",
+];
+
+/// The Long list page: 2 000 rows from a pool of a few (the tree holds what shows, however long the list is), each row a
+/// name, a number and a button that sends its own number; and a request that is answered later while the page goes on.
+pub fn long_list<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
+    let pool = ((look.list_h / look.row_h.max(1)) as usize + 2).min(24);
+    (
+        (!look.lite).then(|| text("Long list").title()),
+        (!look.micro).then(|| {
+            text_fmt(format_args!(
+                "{LONG} rows, {pool} in the tree. Picked: {}",
+                s.x.long_pick
+            ))
+            .caption()
+        }),
+        named(
+            wid::LONG,
+            virtual_rows(LONG, look.row_h, pool, move |i| {
+                row((
+                    text_fmt(format_args!("{} {i}", SYMS[i % SYMS.len()])),
+                    spacer(),
+                    button("Pick").on_press(PageMsg::LongPick(i as u16)),
+                ))
+                .gap(look.sm)
+                .width(Length::Fill(1))
+                .align(CrossAlign::Center)
+            })
+            .height(Length::Fixed(look.list_h)),
+        ),
+        row((
+            named(
+                wid::LOAD,
+                button(if s.x.load == 1 { "Loading..." } else { "Load" }).on_press(PageMsg::Load),
+            ),
+            show(s.x.load == 1, spinner().size(24)),
+            show(
+                s.x.load == 2,
+                text_fmt(format_args!("Answered {} time(s)", s.x.loaded)).caption(),
+            ),
+        ))
+        .gap(look.sm)
+        .align(CrossAlign::Center),
+    )
 }
 
 /// The Pickers page: a date, a time, a choice, a tree, a fold and a split view.

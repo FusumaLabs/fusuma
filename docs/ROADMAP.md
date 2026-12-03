@@ -1169,3 +1169,5 @@ and Taffy oracles passing, and a build for a Cortex-M0+. It is first in the publ
 - [x] **`Surface::Frost`**: a container whose background is the page behind it blurred (`blur_backdrop`, radius 6) with the card colour laid over at 140/255; where nothing can blur it is 245/255 (nearly solid). `paint_frame` grows every drawn part to take in the whole frosted box it touches (`Tree::grown_for_frost`, up to 4 rounds), so the blur never reads its own earlier picture. Tests: seam blurred/solid, change behind the glass equals the full picture, growth (chain, order); 7 mutants killed. On the Effects page (a pinned card; the gallery has a default `box-model` feature, a chip build leaves it off).
 - [x] **Gallery: Images page** (`Fit` and `Anchor`, eight boxes with one 32x20 picture made in a `const fn`); test `the_images_page_shows_one_picture_filled_and_placed_eight_ways` (mutation checked).
 
+
+- Gallery: a Long list page (2 000 rows from a pool, rows follow the text size, a request answered 1.2 s later with a spinner). Page count is now 24.
