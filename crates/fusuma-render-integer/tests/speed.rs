@@ -100,6 +100,14 @@ fn speed() {
         )
         .unwrap();
     });
+    time("gradient 400x400, radial, round", 20, |s| {
+        s.fill_gradient(
+            Rect::new(40, 40, 400, 400),
+            32,
+            Gradient::radial(Color::rgb(220, 120, 40), Color::rgb(20, 30, 90)),
+        )
+        .unwrap();
+    });
     time("gradient 400x400, across, 3 stops", 100, |s| {
         s.fill_gradient(
             Rect::new(40, 40, 400, 400),

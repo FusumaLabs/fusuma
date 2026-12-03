@@ -22,6 +22,8 @@ pub enum Direction {
     Vertical,
     /// From the left edge (`from`) to the right edge (`to`).
     Horizontal,
+    /// From the middle of the box (`from`) in a circle out to its corners (`to`).
+    Radial,
 }
 
 /// A colour that changes in a straight line from one edge of a box to the opposite one.
@@ -63,6 +65,18 @@ impl Gradient {
             from,
             to,
             direction: Direction::Horizontal,
+            middle: [(0, Color::BLACK); MAX_STOPS],
+            stops: 0,
+        }
+    }
+
+    /// A gradient from the middle of the box (`from`) to its corners (`to`), in circles.
+    #[must_use]
+    pub const fn radial(from: Color, to: Color) -> Self {
+        Self {
+            from,
+            to,
+            direction: Direction::Radial,
             middle: [(0, Color::BLACK); MAX_STOPS],
             stops: 0,
         }
@@ -210,6 +224,51 @@ pub const fn corner_inset(radius: u32, dy: u32) -> u32 {
     }
 }
 
+/// A radial gradient drawn as discs, the biggest first, each one colour: for a backend without a real one. The box is clipped (with its
+/// round corners) and the discs reach its corners, so the middle is `from` and the corners are `to`. At most [`MAX_BANDS`] discs.
+/// Where a colour has alpha the discs pile up (a disc shows through to the one under it), so this is for colours that hide.
+///
+/// # Errors
+/// Returns the backend's error.
+pub fn rings<R: crate::Renderer + ?Sized>(
+    r: &mut R,
+    rect: Rect,
+    radius: u32,
+    g: &Gradient,
+) -> Result<(), R::Error> {
+    if rect.is_empty() {
+        return Ok(());
+    }
+    // The distance from the middle to a corner, rounded up.
+    let (w, h) = (u128::from(rect.w), u128::from(rect.h));
+    let (mut lo, mut hi) = (0u128, 1u128 << 33);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if mid * mid * 4 < w * w + h * h {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    let reach = lo;
+    let count = u32::try_from(reach).unwrap_or(u32::MAX).clamp(1, MAX_BANDS);
+    let middle = crate::Point::new(
+        rect.x.saturating_add((rect.w / 2) as i32),
+        rect.y.saturating_add((rect.h / 2) as i32),
+    );
+    r.save()?;
+    r.clip_rounded(rect, radius.min(rect.w / 2).min(rect.h / 2))?;
+    for k in (0..count).rev() {
+        let disc = (reach * u128::from(k + 1)).div_ceil(u128::from(count));
+        r.fill_circle(
+            middle,
+            u32::try_from(disc).unwrap_or(u32::MAX),
+            g.at(k, count),
+        )?;
+    }
+    r.restore()
+}
+
 /// The strips a default gradient is drawn in, as `(strip, colour)` where the strip is a rectangle inside `rect` with the corners of
 /// `radius` cut out of it. Calls `fill` for each.
 pub fn bands<E>(
@@ -223,7 +282,7 @@ pub fn bands<E>(
     }
     let r = radius.min(rect.w / 2).min(rect.h / 2);
     let (len, cross) = match g.direction {
-        Direction::Vertical => (rect.h, rect.w),
+        Direction::Vertical | Direction::Radial => (rect.h, rect.w),
         Direction::Horizontal => (rect.w, rect.h),
     };
     let strips = len.min(MAX_BANDS);
@@ -243,7 +302,7 @@ pub fn bands<E>(
             .unwrap_or(0)
             .min(cross / 2);
         let strip = match g.direction {
-            Direction::Vertical => Rect::new(
+            Direction::Vertical | Direction::Radial => Rect::new(
                 rect.x.saturating_add(inset as i32),
                 rect.y.saturating_add(a as i32),
                 cross - 2 * inset,
@@ -469,18 +528,18 @@ mod tests {
             assert!(!strips.is_empty());
             // In order along the gradient, edge to edge, no gap and no overlap.
             let mut next = match dir {
-                Direction::Vertical => rect.y,
+                Direction::Vertical | Direction::Radial => rect.y,
                 Direction::Horizontal => rect.x,
             };
             for (s, _) in &strips {
                 let start = match dir {
-                    Direction::Vertical => s.y,
+                    Direction::Vertical | Direction::Radial => s.y,
                     Direction::Horizontal => s.x,
                 };
                 assert_eq!(start, next, "{w}x{h} r{radius} {dir:?}");
                 next = start
                     + match dir {
-                        Direction::Vertical => s.h,
+                        Direction::Vertical | Direction::Radial => s.h,
                         Direction::Horizontal => s.w,
                     } as i32;
                 // Inside the box.
@@ -494,7 +553,7 @@ mod tests {
             assert_eq!(
                 next,
                 match dir {
-                    Direction::Vertical => rect.bottom(),
+                    Direction::Vertical | Direction::Radial => rect.bottom(),
                     Direction::Horizontal => rect.right(),
                 },
                 "reaches the far edge"
@@ -513,7 +572,7 @@ mod tests {
             if radius >= 2 && w.min(h) >= 6 {
                 let first = strips[0].0;
                 let across = match dir {
-                    Direction::Vertical => (first.w, w),
+                    Direction::Vertical | Direction::Radial => (first.w, w),
                     Direction::Horizontal => (first.h, h),
                 };
                 assert!(

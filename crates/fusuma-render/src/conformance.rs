@@ -901,6 +901,41 @@ fn gradients<R: Renderer + Probe>(make: &impl Fn() -> R) {
         h.r < 30 && h.g > 90 && h.b > 90,
         "between the stop and the end: {h:?}"
     );
+    // Radial: red in the middle, blue at the corners, the same all round, nothing outside.
+    let mut r = fresh(make);
+    r.fill_gradient(Rect::new(10, 10, 41, 41), 0, Gradient::radial(RED, BLUE))
+        .expect("radial");
+    assert!(
+        within(r.pixel(30, 30).expect("c"), RED, 24),
+        "the middle is the start colour: {:?}",
+        r.pixel(30, 30)
+    );
+    assert!(
+        within(r.pixel(10, 10).expect("k"), BLUE, 40),
+        "the corner is the end colour"
+    );
+    let (a, b, c) = (
+        r.pixel(40, 30).expect("p"),
+        r.pixel(20, 30).expect("p"),
+        r.pixel(30, 40).expect("p"),
+    );
+    assert!(
+        a.b.abs_diff(b.b) <= 24 && a.b.abs_diff(c.b) <= 24,
+        "the same all round: {a:?} {b:?} {c:?}"
+    );
+    assert!(
+        a.b > r.pixel(33, 30).expect("p").b && a.b < r.pixel(48, 30).expect("p").b.max(a.b + 1),
+        "bluer going out"
+    );
+    for (x, y) in [(9, 30), (51, 30), (30, 9), (30, 51)] {
+        is(&r, x, y, BLACK, "outside the radial");
+    }
+    // Round corners of a radial are cut too.
+    let mut r = fresh(make);
+    r.fill_gradient(Rect::new(8, 8, 40, 40), 12, Gradient::radial(RED, RED))
+        .expect("radial rounded");
+    is(&r, 8, 8, BLACK, "rounded corner of a radial");
+    is(&r, 28, 28, RED, "radial centre");
     // Round corners are cut, the middle of the edges is not.
     let mut r = fresh(make);
     r.fill_gradient(Rect::new(8, 8, 40, 40), 12, Gradient::vertical(RED, RED))

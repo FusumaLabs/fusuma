@@ -148,6 +148,9 @@ pub trait Renderer {
         radius: u32,
         gradient: Gradient,
     ) -> Result<(), Self::Error> {
+        if gradient.direction == effects::Direction::Radial {
+            return effects::rings(self, rect, radius, &gradient);
+        }
         effects::bands(rect, radius, &gradient, |strip, color| {
             self.fill_rect(strip, 0, color)
         })

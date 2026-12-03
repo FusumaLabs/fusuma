@@ -113,10 +113,10 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
                 }
             }
             13 => {
-                let g = if b.u8() % 2 == 0 {
-                    Gradient::vertical(b.color(), b.color())
-                } else {
-                    Gradient::horizontal(b.color(), b.color())
+                let g = match b.u8() % 3 {
+                    0 => Gradient::vertical(b.color(), b.color()),
+                    1 => Gradient::horizontal(b.color(), b.color()),
+                    _ => Gradient::radial(b.color(), b.color()),
                 };
                 // With up to three stops between the ends, at any place (even out of order or past the end).
                 let mut g = g;

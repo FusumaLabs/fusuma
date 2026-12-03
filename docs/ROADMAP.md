@@ -729,7 +729,14 @@ the same pixels as the hand-built page, a message log that replays to the same s
   backend that draws strips or columns has it, and Vello gets real stops. Without stops the colours are the same as before (speed
   checksums unchanged, 45 us across for 400 x 400 with or without). Conformance (across and down), unit tests, `draw` fuzz op; mutation-checked
   (7 of 7 after one dead branch was removed and a test added for a stop past the end).
-- [ ] Opacity and blend **layers** (a group faded as one), blur of what is behind (backdrop), masks, **radial** gradients, and
+- [x] **Radial gradients** (`Gradient::radial(from, to)`, with stops too; the middle of the box to its corners). Default (any backend):
+  `effects::rings`, up to 256 discs under a rounded clip, biggest first (colours with alpha pile up there); the integer renderer draws
+  one pass (`gradient_radial`: a table of 256 colours, nine-bit square root, 3.4 ns a pixel: 553 us for 400 x 400 round, against 117 ms
+  in discs), the discs only where it cannot blend or the box is over 2^20 wide; Vello has a real radial. Conformance, integer
+  tests (square root exhaustive, one pass like discs, fade, clip, symmetry), `draw` fuzz op; mutation-checked (the 2^20 guard is
+  not told apart by a test: the result is the same where nothing overflows). Not done: an off-centre middle, an ellipse, a
+  conic gradient.
+- [ ] Opacity and blend **layers** (a group faded as one), blur of what is behind (backdrop), masks, and
   a gradient surface in the theme (`Surface::Gradient`); these need a backend with real layers (Vello has them, the integer renderer
   does not)
 - [ ] A shader contract (`ShaderSource`, uniforms, `draw_shader`) and `fusuma-shaders` (the engine of

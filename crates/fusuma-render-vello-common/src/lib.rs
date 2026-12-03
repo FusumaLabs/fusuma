@@ -687,7 +687,9 @@ impl<S: Scene> Renderer for Backend<S> {
         let (x0, y0) = (f64::from(rect.x), f64::from(rect.y));
         let (x1, y1) = (x0 + f64::from(rect.w), y0 + f64::from(rect.h));
         let (start, end) = match g.direction {
-            fusuma_render::Direction::Vertical => ((x0, y0), (x0, y1)),
+            fusuma_render::Direction::Vertical | fusuma_render::Direction::Radial => {
+                ((x0, y0), (x0, y1))
+            }
             fusuma_render::Direction::Horizontal => ((x0, y0), (x1, y0)),
         };
         let stop = |c: Color| color::AlphaColor::from_rgba8(c.r, c.g, c.b, c.a);
@@ -698,7 +700,14 @@ impl<S: Scene> Renderer for Backend<S> {
             stops[i + 1] = (f32::from(*at) / 1000.0, stop(*c));
         }
         stops[used + 1] = (1.0, stop(g.to));
-        let gradient = peniko::Gradient::new_linear(start, end).with_stops(&stops[..used + 2]);
+        let gradient = if g.direction == fusuma_render::Direction::Radial {
+            let (mx, my) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+            let reach = ((x1 - x0).hypot(y1 - y0) / 2.0) as f32;
+            peniko::Gradient::new_radial((mx, my), reach)
+        } else {
+            peniko::Gradient::new_linear(start, end)
+        }
+        .with_stops(&stops[..used + 2]);
         i.scene.set_paint(PaintType::Gradient(gradient));
         let r = radius.min(rect.w / 2).min(rect.h / 2);
         if r == 0 {

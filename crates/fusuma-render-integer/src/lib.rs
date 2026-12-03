@@ -123,6 +123,22 @@ fn bitmap_text<D: DrawTarget<Color = Rgb565>>(
 
 pub use fusuma_render::bitmap::{font_for, font_for_char, runs, text_size};
 
+/// The square root of `n` (at most 65025), rounded down: bit by bit, nine times.
+fn isqrt9(n: u32) -> u8 {
+    let (mut root, mut rest) = (0u32, n);
+    let mut bit = 1u32 << 16;
+    while bit > 0 {
+        if rest >= root + bit {
+            rest -= root + bit;
+            root = (root >> 1) + bit;
+        } else {
+            root >>= 1;
+        }
+        bit >>= 2;
+    }
+    root.min(255) as u8
+}
+
 fn rgb565(c: Color) -> Rgb565 {
     Rgb565::new(c.r >> 3, c.g >> 2, c.b >> 3)
 }
@@ -539,6 +555,72 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
         Ok(())
     }
 
+    /// A radial gradient in one pass: every pixel takes the colour of its distance from the middle of the box (the corners
+    /// are the far end), looked up in a table of 256 colours, so a pixel costs a multiply and a square root of nine bits.
+    fn gradient_radial(
+        &mut self,
+        shape: &cover::Shape,
+        (y0, y1): (i64, i64),
+        (vx0, vx1): (i64, i64),
+        g: &Gradient,
+    ) -> Result<(), Error<T::Error>> {
+        const STEPS: u32 = 256;
+        let (mut table, mut opacity) = ([0u16; STEPS as usize], [0u8; STEPS as usize]);
+        for k in 0..STEPS {
+            let c = g.at(k, STEPS);
+            table[k as usize] = rgb565(c).into_storage();
+            opacity[k as usize] = c.a;
+        }
+        let o = shape.outer;
+        let (w, h) = ((o.x1 - o.x0) as u64, (o.y1 - o.y0) as u64);
+        // Distances are doubled so that the middle of a pixel and of the box are whole numbers; a corner is at
+        // `w * w + h * h` and is the last colour.
+        let inv = (u64::from((STEPS - 1) * (STEPS - 1)) << 32) / (w * w + h * h).max(1);
+        let (mx, my) = (o.x0 * 2 + w as i64, o.y0 * 2 + h as i64);
+        let (mut colors, mut alpha) = ([0u16; 128], [0u8; 128]);
+        let mut x = vx0;
+        for y in y0..y1 {
+            let dy = (y * 2 + 1 - my).unsigned_abs();
+            let row = shape.row(y);
+            if matches!(row, cover::Row::Empty) {
+                continue;
+            }
+            x = vx0;
+            while x < vx1 {
+                let n = (vx1 - x).min(128) as usize;
+                let mut solid = true;
+                for i in 0..n {
+                    let dx = ((x + i as i64) * 2 + 1 - mx).unsigned_abs();
+                    let q = ((dx * dx + dy * dy) * inv) >> 32;
+                    let k = usize::from(isqrt9(q.min(u64::from((STEPS - 1) * (STEPS - 1))) as u32));
+                    colors[i] = table[k];
+                    alpha[i] = opacity[k];
+                    solid &= opacity[k] == 255;
+                }
+                match row {
+                    cover::Row::Span(a, b) if solid && a <= x && b >= x + n as i64 => {
+                        if self.state.round[0].is_none() {
+                            self.target.put_colors(x as i32, y as i32, &colors[..n]);
+                            x += n as i64;
+                            continue;
+                        }
+                    }
+                    cover::Row::Curved(..) => {
+                        for (i, a) in alpha[..n].iter_mut().enumerate() {
+                            let cov = u32::from(shape.coverage(x + i as i64, y));
+                            *a = (cov * u32::from(*a) / 255) as u8;
+                        }
+                    }
+                    _ => {}
+                }
+                self.blend_colors_in(x, y, &alpha[..n], &colors[..n]);
+                x += n as i64;
+            }
+        }
+        let _ = x;
+        Ok(())
+    }
+
     /// A soft shadow in one pass: every pixel gets the alpha its distance from the edge of `s` (the shadow's box, device
     /// pixels) comes to. The rows are a span where the alpha does not change (under the box, and above and below it) and
     /// pixel by pixel at the sides.
@@ -850,6 +932,12 @@ where
             return Ok(());
         }
         // Without blending there are no smooth corners to be had: the strips every backend can draw.
+        // Radial: in one pass where there is blending, and in discs where there is not (or the box is huge).
+        if gradient.direction == Direction::Radial
+            && (!self.target.can_blend() || rect.w.max(rect.h) > 1 << 20)
+        {
+            return effects::rings(self, rect, radius, &gradient);
+        }
         if !self.target.can_blend() {
             return effects::bands(rect, radius, &gradient, |strip, color| {
                 self.fill_rect(strip, 0, color)
@@ -871,6 +959,7 @@ where
                 Ok(())
             }
             Direction::Horizontal => self.gradient_across(&shape, rows, cols, (&gradient, rect.w)),
+            Direction::Radial => self.gradient_radial(&shape, rows, cols, &gradient),
         }
     }
 
@@ -1591,6 +1680,69 @@ mod tests {
         assert!((ia - iv).abs() * 100 < iv * 3, "ink {ia} vs {iv}");
         assert!(diff * 100 < iv * 4, "pixels differ by {diff} of {iv}");
         assert!(soft > 15, "{soft} soft pixels on the corners");
+    }
+
+    #[test]
+    fn the_nine_bit_square_root_is_the_floor_of_the_root() {
+        for n in 0..=65025u32 {
+            let want = (0..=255u32).rev().find(|r| r * r <= n).unwrap();
+            assert_eq!(u32::from(isqrt9(n)), want, "{n}");
+        }
+    }
+
+    /// The one-pass radial gradient and the discs a backend without blending draws look alike, with a translucent end and a
+    /// rounded corner (the discs are drawn on a fresh picture each, and only the opaque one is compared exactly at the ends).
+    #[test]
+    fn a_radial_gradient_is_one_pass_and_like_its_discs() {
+        let g = Gradient::radial(Color::rgb(250, 120, 20), Color::rgb(10, 30, 200));
+        let rect = Rect::new(4, 4, 70, 50);
+        let mut one = backend(80, 60);
+        one.fill_gradient(rect, 10, g).unwrap();
+        let mut discs = backend(80, 60);
+        effects::rings(&mut discs, rect, 10, &g).unwrap();
+        let mut off = 0i64;
+        for y in 0..60 {
+            for x in 0..80 {
+                let (a, b) = (one.pixel(x, y).unwrap(), discs.pixel(x, y).unwrap());
+                off += i64::from(a.r.abs_diff(b.r))
+                    + i64::from(a.g.abs_diff(b.g))
+                    + i64::from(a.b.abs_diff(b.b));
+            }
+        }
+        assert!(
+            off < 80 * 60 * 3 * 3,
+            "the two differ by {off} over the picture"
+        );
+        // Fading to nothing at the corners: the corner shows what is under it, the middle does not.
+        let mut fade = backend(80, 60);
+        fade.clear(Color::WHITE).unwrap();
+        fade.fill_gradient(
+            rect,
+            0,
+            Gradient::radial(Color::BLACK, Color::rgba(0, 0, 0, 0)),
+        )
+        .unwrap();
+        let (mid, edge) = (fade.pixel(39, 29).unwrap(), fade.pixel(5, 5).unwrap());
+        assert!(mid.r < 40, "dark in the middle: {mid:?}");
+        assert!(edge.r > 230, "the corner shows the page: {edge:?}");
+        // Round about the middle: an even box has the same colours either side of it.
+        let mut sym = backend(80, 60);
+        sym.fill_gradient(Rect::new(10, 10, 40, 30), 0, g).unwrap();
+        for (x, y) in [(12, 12), (20, 15), (35, 30), (10, 25)] {
+            assert_eq!(sym.pixel(x, y), sym.pixel(59 - x, 49 - y), "{x}, {y}");
+        }
+        // A box too big for the one pass is drawn in discs, and still has its colours where the screen is.
+        let mut huge = backend(80, 60);
+        huge.fill_gradient(Rect::new(-(1 << 20), -(1 << 20), 1 << 21, 1 << 21), 0, g)
+            .unwrap();
+        assert_ne!(huge.pixel(40, 30).unwrap(), Color::BLACK);
+        // Behind a rounded clip nothing leaks out of it.
+        let mut clipped = backend(80, 60);
+        clipped.clip_rounded(Rect::new(10, 10, 20, 20), 10).unwrap();
+        clipped.fill_gradient(rect, 0, g).unwrap();
+        assert_eq!(clipped.pixel(10, 10).unwrap(), Color::BLACK);
+        assert_eq!(clipped.pixel(40, 40).unwrap(), Color::BLACK);
+        assert_ne!(clipped.pixel(20, 20).unwrap(), Color::BLACK);
     }
 
     trait DynRound {
