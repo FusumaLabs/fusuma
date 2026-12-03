@@ -300,8 +300,13 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
   limit, where a first version went wrong: the middle of a side over `i64` was on the wrong side), pixels on the integer
   renderer for the four fits, cells, the view; mutation-checked 17 of 17. The `ui` fuzzer gives images any box and every fit
   (79 626 runs in 60 s).
-  Not done: a place other than the middle (`object-position`), smoothing (nearest neighbour only), a box that takes the
-  picture's shape from one given side (`aspect-ratio`).
+  **A place other than the middle** (`Anchor { x, y }` of `Along::{Start, Middle, End}`, `Fit::place_at`, `Tree::set_image_anchor`,
+  `image(..).anchor(..)`; `Anchor::CENTER` is the default and `Fit::place` is `place_at` with it, so old pictures are the same
+  pixels): room left over is at the other side, and a picture that reaches outside shows its start, middle or end. Cells follow it.
+  Tests: the placing, pixels on the integer renderer, cells, the view (built and rebuilt); mutation-checked 7 of 7 (one no-op
+  mutant dropped); the `ui` fuzzer gives images every place.
+  Not done: smoothing (nearest neighbour only), a box that takes the picture's shape from one given side (`aspect-ratio`),
+  a place in lengths or percents rather than start/middle/end.
 - [x] **A gradient across is copied where nothing is mixed.** 76 us for 400 x 400 was 2.5 times one going down, because every
   pixel went through the mix. Columns that hide what is under them, on rows with a straight edge, are copied (`Blend::put_colors`;
   a target without it mixes at full strength, which is the same pixels): 46 us, the same checksum.

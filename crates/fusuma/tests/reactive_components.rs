@@ -1313,6 +1313,31 @@ fn an_image_view_draws_its_picture_and_a_bad_one_fails_the_build_with_a_name() {
             .fit(fusuma::Fit::Cover),
     );
     assert_eq!(a.tree.image_fit(node), Some(fusuma::Fit::Cover));
+    // So is where it sits.
+    assert_eq!(a.tree.image_anchor(node), Some(fusuma::Anchor::CENTER));
+    a.show(
+        &fusuma::image(2, 2, &PIXEL)
+            .boxed(20, 20)
+            .anchor(fusuma::Anchor::BOTTOM_RIGHT),
+    );
+    assert_eq!(
+        a.tree.image_anchor(node),
+        Some(fusuma::Anchor::BOTTOM_RIGHT)
+    );
+    // A view that is built at a place has it from the start.
+    let mut b = Mini3::new(
+        &fusuma::image(2, 2, &PIXEL)
+            .boxed(20, 20)
+            .anchor(fusuma::Anchor::TOP_LEFT),
+    );
+    b.frame();
+    let at = b
+        .tree
+        .semantics()
+        .find(|s| s.role == fusuma_ui::Role::Image)
+        .unwrap()
+        .id;
+    assert_eq!(b.tree.image_anchor(at), Some(fusuma::Anchor::TOP_LEFT));
     // Wrong byte count: the build fails.
     let mut tree = Tree::<8>::new();
     let mut host = Host::<M3, 8>::new();

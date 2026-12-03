@@ -1249,6 +1249,8 @@ pub(crate) enum Kind {
         w: u16,
         h: u16,
         fit: fusuma_render::Fit,
+        /// Where it sits in the box (the middle by default).
+        at: fusuma_render::Anchor,
     },
     /// A divider between two panes that the user drags: `permille` is where it is along its parent (a row: from the left; a
     /// column: from the top), and a drag or the arrow keys change it and send [`ActionKind::Changed`]. It does not move the panes
@@ -2551,7 +2553,17 @@ impl<const N: usize> Tree<N> {
             u16::try_from(height).map_err(|_| BuildError::BadImage)?,
         );
         let fit = fusuma_render::Fit::Own;
-        self.add(parent, Kind::Image { rgba, w, h, fit }, Style::DEFAULT)
+        self.add(
+            parent,
+            Kind::Image {
+                rgba,
+                w,
+                h,
+                fit,
+                at: fusuma_render::Anchor::CENTER,
+            },
+            Style::DEFAULT,
+        )
     }
 
     /// How an image fills a box that is not its own size: stretched, as big as goes in, or covering it (see
@@ -2563,6 +2575,27 @@ impl<const N: usize> Tree<N> {
         {
             *f = fit;
             self.request(i, Flags::PAINT);
+        }
+    }
+
+    /// Where an image sits in its box when it does not fill it, or which part shows when it reaches outside (the middle
+    /// by default). Asks for a paint, not a layout.
+    pub fn set_image_anchor(&mut self, id: NodeId, at: fusuma_render::Anchor) {
+        let Some(i) = self.slot(id) else { return };
+        if let Kind::Image { at: a, .. } = &mut self.nodes[i].kind
+            && *a != at
+        {
+            *a = at;
+            self.request(i, Flags::PAINT);
+        }
+    }
+
+    /// Where an image sits in its box.
+    #[must_use]
+    pub fn image_anchor(&self, id: NodeId) -> Option<fusuma_render::Anchor> {
+        match self.nodes[self.slot(id)?].kind {
+            Kind::Image { at, .. } => Some(at),
+            _ => None,
         }
     }
 

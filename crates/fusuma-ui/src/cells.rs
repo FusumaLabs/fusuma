@@ -956,17 +956,26 @@ impl<const N: usize> Tree<N> {
                     }
                 }
             }
-            Kind::Image { rgba, w, h, fit } => {
+            Kind::Image {
+                rgba,
+                w,
+                h,
+                fit,
+                at: anchor,
+            } => {
                 // A coarse picture: each cell takes the colour of the pixel at its middle (a background colour), or, with no
                 // colours, a shade by how bright that pixel is.
                 let Some(img) = fusuma_render::Image::new(u32::from(w), u32::from(h), rgba) else {
                     return;
                 };
                 // Where the picture lies in the box, counted in the pixels a cell stands for (8 across, 16 down).
-                let to = (fit != fusuma_render::Fit::Own).then(|| {
-                    let room = Rect::new(0, 0, rect.w.saturating_mul(8), rect.h.saturating_mul(16));
-                    fit.place(u32::from(w), u32::from(h), room)
-                });
+                let to = (fit != fusuma_render::Fit::Own
+                    || anchor != fusuma_render::Anchor::CENTER)
+                    .then(|| {
+                        let room =
+                            Rect::new(0, 0, rect.w.saturating_mul(8), rect.h.saturating_mul(16));
+                        fit.place_at(u32::from(w), u32::from(h), room, anchor)
+                    });
                 for cy in 0..rect.h as i32 {
                     for cx in 0..rect.w as i32 {
                         let (px, py) = (cx as u32 * 8 + 4, cy as u32 * 16 + 8);
@@ -1615,5 +1624,10 @@ mod tests {
         assert_eq!(row(&mut t, Fit::Cover), "kkkkwwww");
         // At its own size it starts at the box's corner, as it did, and the last pixel goes on.
         assert_eq!(row(&mut t, Fit::Own), "kwwwwwww");
+        // At a side: the bars are all at the other side.
+        t.set_image_anchor(img, fusuma_render::Anchor::TOP_LEFT);
+        assert_eq!(row(&mut t, Fit::Contain), "kw......");
+        t.set_image_anchor(img, fusuma_render::Anchor::BOTTOM_RIGHT);
+        assert_eq!(row(&mut t, Fit::Contain), "......kw");
     }
 }

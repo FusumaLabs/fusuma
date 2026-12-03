@@ -1104,6 +1104,7 @@ pub struct Image {
     rgba: &'static [u8],
     size: Option<(u32, u32)>,
     fit: fusuma_ui::Fit,
+    at: fusuma_ui::Anchor,
 }
 
 /// An image of `width` x `height` pixels. A picture whose bytes are not `width * height * 4` is left out (the build fails
@@ -1116,6 +1117,7 @@ pub const fn image(width: u32, height: u32, rgba: &'static [u8]) -> Image {
         rgba,
         size: None,
         fit: fusuma_ui::Fit::Own,
+        at: fusuma_ui::Anchor::CENTER,
     }
 }
 
@@ -1132,6 +1134,13 @@ impl Image {
     #[must_use]
     pub const fn fit(mut self, fit: fusuma_ui::Fit) -> Self {
         self.fit = fit;
+        self
+    }
+
+    /// Where the picture sits in its box, along each side (`object-position`): the middle by default.
+    #[must_use]
+    pub const fn anchor(mut self, at: fusuma_ui::Anchor) -> Self {
+        self.at = at;
         self
     }
 
@@ -1154,12 +1163,14 @@ impl<M: Clone> View<M> for Image {
         let node = cx.tree.image(parent, self.width, self.height, self.rgba)?;
         cx.tree.set_style(node, self.style());
         cx.tree.set_image_fit(node, self.fit);
+        cx.tree.set_image_anchor(node, self.at);
         Ok(node)
     }
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
         cx.tree.set_style(node, self.style());
         cx.tree.set_image_fit(node, self.fit);
+        cx.tree.set_image_anchor(node, self.at);
     }
 }
 

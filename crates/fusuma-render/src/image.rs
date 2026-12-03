@@ -92,12 +92,55 @@ pub enum Fit {
     Cover,
 }
 
+/// Where along one side of a box a picture that does not fill it sits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Along {
+    /// At the left or the top.
+    Start,
+    /// In the middle.
+    #[default]
+    Middle,
+    /// At the right or the bottom.
+    End,
+}
+
+/// Where a picture sits in its box (`object-position`): along each side. The middle of both is the default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Anchor {
+    /// Along the width.
+    pub x: Along,
+    /// Along the height.
+    pub y: Along,
+}
+
+impl Anchor {
+    /// In the middle of the box.
+    pub const CENTER: Self = Self::new(Along::Middle, Along::Middle);
+    /// In the top left corner.
+    pub const TOP_LEFT: Self = Self::new(Along::Start, Along::Start);
+    /// In the bottom right corner.
+    pub const BOTTOM_RIGHT: Self = Self::new(Along::End, Along::End);
+
+    /// Along `x` and along `y`.
+    #[must_use]
+    pub const fn new(x: Along, y: Along) -> Self {
+        Self { x, y }
+    }
+}
+
 impl Fit {
     /// Where a picture of `w` x `h` pixels is drawn for the box `r`: in the middle of it, and with [`Fit::Cover`] or
     /// [`Fit::Own`] it may reach outside (the caller cuts to the box). A side is never rounded to nothing, so a thin
     /// picture stays a line. Empty when the picture or the box is.
     #[must_use]
     pub fn place(self, w: u32, h: u32, r: crate::Rect) -> crate::Rect {
+        self.place_at(w, h, r, Anchor::CENTER)
+    }
+
+    /// Like [`place`](Self::place), with the picture at `at` in the box instead of in the middle: the room that is left
+    /// (or, for a picture that reaches outside, the part that is cut) is at the other side.
+    #[must_use]
+    pub fn place_at(self, w: u32, h: u32, r: crate::Rect, at: Anchor) -> crate::Rect {
         if w == 0 || h == 0 || r.w == 0 || r.h == 0 {
             return crate::Rect::new(r.x, r.y, 0, 0);
         }
@@ -113,13 +156,19 @@ impl Fit {
             Self::Cover if !narrow => (bw, scaled(ph, bw, pw)),
             Self::Contain | Self::Cover => (scaled(pw, bh, ph), bh),
         };
-        let middle = |at: i32, room: u64, side: u64| {
-            let moved = i128::from(at) + (i128::from(room) - i128::from(side)) / 2;
+        let middle = |at: i32, room: u64, side: u64, along: Along| {
+            let left = i128::from(room) - i128::from(side);
+            let moved = i128::from(at)
+                + match along {
+                    Along::Start => 0,
+                    Along::Middle => left / 2,
+                    Along::End => left,
+                };
             moved.clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32
         };
         crate::Rect::new(
-            middle(r.x, bw, dw),
-            middle(r.y, bh, dh),
+            middle(r.x, bw, dw, at.x),
+            middle(r.y, bh, dh, at.y),
             u32::try_from(dw).unwrap_or(u32::MAX),
             u32::try_from(dh).unwrap_or(u32::MAX),
         )
@@ -163,6 +212,57 @@ mod tests {
             u32::MAX,
             u32::MAX,
             Rect::new(i32::MAX, i32::MIN, u32::MAX, 1),
+        );
+    }
+
+    #[test]
+    fn a_picture_can_sit_at_a_side_or_a_corner_of_its_box() {
+        use crate::Rect;
+        let b = Rect::new(10, 20, 100, 50);
+        let (s, m, e) = (Along::Start, Along::Middle, Along::End);
+        // Room left over: the picture is at the start, in the middle or at the end of each side.
+        assert_eq!(
+            Fit::Own.place_at(40, 10, b, Anchor::new(s, s)),
+            Rect::new(10, 20, 40, 10)
+        );
+        assert_eq!(
+            Fit::Own.place_at(40, 10, b, Anchor::new(e, e)),
+            Rect::new(70, 60, 40, 10)
+        );
+        assert_eq!(
+            Fit::Own.place_at(40, 10, b, Anchor::new(e, m)),
+            Rect::new(70, 40, 40, 10)
+        );
+        assert_eq!(
+            Fit::Contain.place_at(40, 10, b, Anchor::BOTTOM_RIGHT),
+            Rect::new(10, 45, 100, 25)
+        );
+        // Reaching outside: the part that is cut is at the other side.
+        assert_eq!(
+            Fit::Cover.place_at(40, 10, b, Anchor::TOP_LEFT),
+            Rect::new(10, 20, 200, 50)
+        );
+        assert_eq!(
+            Fit::Cover.place_at(40, 10, b, Anchor::BOTTOM_RIGHT),
+            Rect::new(-90, 20, 200, 50)
+        );
+        assert_eq!(
+            Fit::Own.place_at(200, 60, b, Anchor::BOTTOM_RIGHT),
+            Rect::new(-90, 10, 200, 60)
+        );
+        // Fill has no room; the middle is what `place` says.
+        assert_eq!(Fit::Fill.place_at(3, 7, b, Anchor::BOTTOM_RIGHT), b);
+        assert_eq!(Anchor::default(), Anchor::CENTER);
+        assert_eq!(
+            Fit::Contain.place(40, 10, b),
+            Fit::Contain.place_at(40, 10, b, Anchor::CENTER)
+        );
+        // The limits do no harm.
+        let _ = Fit::Own.place_at(
+            u32::MAX,
+            1,
+            Rect::new(i32::MIN, i32::MAX, 1, 1),
+            Anchor::BOTTOM_RIGHT,
         );
     }
 

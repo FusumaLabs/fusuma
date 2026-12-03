@@ -871,14 +871,20 @@ impl<const N: usize> Tree<N> {
                 }
                 Ok(())
             }
-            Kind::Image { rgba, w, h, fit } => {
+            Kind::Image {
+                rgba,
+                w,
+                h,
+                fit,
+                at,
+            } => {
                 if !sane(rect) {
                     return Ok(());
                 }
                 let Some(img) = fusuma_render::Image::new(u32::from(w), u32::from(h), rgba) else {
                     return Ok(());
                 };
-                let to = fit.place(u32::from(w), u32::from(h), rect);
+                let to = fit.place_at(u32::from(w), u32::from(h), rect, at);
                 Self::in_clip(r, rect, |r| {
                     if (to.w, to.h) == (u32::from(w), u32::from(h)) {
                         r.draw_image(&img, Point::new(to.x, to.y))
@@ -1832,7 +1838,7 @@ mod tests {
 
     #[test]
     fn an_image_fills_its_box_as_its_fit_says_and_is_cut_to_it() {
-        use fusuma_render::{Color, Fit, Renderer};
+        use fusuma_render::{Anchor, Color, Fit, Renderer};
         let (red, blue) = (Color::rgb(255, 0, 0), Color::rgb(0, 0, 255));
         let mut t = Tree::<8>::new();
         let root = t.column(None, Style::new().padding(10)).unwrap();
@@ -1910,6 +1916,52 @@ mod tests {
                 (12, 5, Color::WHITE),
             ],
         );
+        // Placed at a side: the 10 by 10 picture of `Contain` is at the left, then at the right, of the 20 by 10 box.
+        let mut at = |t: &mut Tree<8>, anchor, places: &[(i32, i32, Color)]| {
+            t.set_image_fit(img, Fit::Contain);
+            t.set_image_anchor(img, anchor);
+            assert_eq!(t.image_anchor(img), Some(anchor));
+            t.update(&r, &THEME, bounds);
+            r.clear(Color::WHITE).unwrap();
+            t.paint(&mut r, &THEME).unwrap();
+            for &(x, y, want) in places {
+                assert_eq!(
+                    r.pixel(b.x + x, b.y + y),
+                    Some(want),
+                    "{anchor:?} at {x}, {y}"
+                );
+            }
+        };
+        at(
+            &mut t,
+            Anchor::TOP_LEFT,
+            &[
+                (0, 5, red),
+                (4, 5, red),
+                (5, 5, blue),
+                (9, 5, blue),
+                (10, 5, Color::WHITE),
+            ],
+        );
+        at(
+            &mut t,
+            Anchor::BOTTOM_RIGHT,
+            &[
+                (9, 5, Color::WHITE),
+                (10, 5, red),
+                (14, 5, red),
+                (15, 5, blue),
+                (19, 5, blue),
+            ],
+        );
+        t.set_image_anchor(img, Anchor::BOTTOM_RIGHT);
+        assert!(!t.needs_frame(), "the same place again draws nothing");
+        t.set_image_anchor(img, Anchor::CENTER);
+        assert!(t.needs_frame());
+        t.set_image_fit(img, Fit::Own);
+        t.update(&r, &THEME, bounds);
+        r.clear(Color::WHITE).unwrap();
+        t.paint(&mut r, &THEME).unwrap();
         // Asking for the fit it has draws nothing again.
         t.set_image_fit(img, Fit::Own);
         assert!(!t.needs_frame());
