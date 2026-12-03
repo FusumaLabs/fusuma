@@ -299,7 +299,10 @@ impl<const N: usize> Tree<N> {
                             &theme.colors,
                         )?;
                     }
-                    r.fill_rect(rect, theme.radius(n.style.round), color)?;
+                    match theme.gradient(n.style.background) {
+                        Some(g) => r.fill_gradient(rect, theme.radius(n.style.round), g)?,
+                        None => r.fill_rect(rect, theme.radius(n.style.round), color)?,
+                    }
                     // A card gets an outline and ticks in the corners.
                     if (theme.decor.ticks != 0
                         || theme.decor.lattice != 0
@@ -464,6 +467,64 @@ mod tests {
     fn edge_of(t: &Tree<8>, id: NodeId) -> (i32, i32) {
         let r = t.rect(id).unwrap();
         (r.x + 8, r.y + (r.h / 2) as i32)
+    }
+
+    #[test]
+    fn a_gradient_surface_fades_from_its_first_colour_to_its_second_down_the_box() {
+        use crate::theme::Fade;
+        for fade in [Fade::Sheen, Fade::Primary, Fade::Tone(crate::Tone::Danger)] {
+            let mut t: Tree<8> = Tree::new();
+            let root = t
+                .column(
+                    None,
+                    Style::new()
+                        .width(Length::Fixed(60))
+                        .height(Length::Fixed(100))
+                        .background(Surface::Gradient(fade)),
+                )
+                .unwrap();
+            let mut s = screen();
+            frame(&mut t, &mut s);
+            let r = t.rect(root).unwrap();
+            let (top, bottom) = THEME.fade_ends(fade);
+            let near = |a: Color, b: Color| {
+                [(a.r, b.r), (a.g, b.g), (a.b, b.b)]
+                    .iter()
+                    .all(|&(x, y)| x.abs_diff(y) <= 8)
+            };
+            let at = |dy: i32| s.pixel(r.x + 30, r.y + dy).unwrap();
+            assert!(near(at(1), top), "{fade:?} starts at its first colour");
+            assert!(
+                near(at(r.h as i32 - 1), bottom),
+                "{fade:?} ends at its second colour: {:?} vs {bottom:?}",
+                at(r.h as i32 - 1)
+            );
+            let mid = at(r.h as i32 / 2);
+            assert!(
+                mid != top && mid != bottom,
+                "{fade:?} is between at the middle: {mid:?}"
+            );
+        }
+        // A plain surface is one colour.
+        assert_eq!(THEME.gradient(Surface::Surface), None);
+    }
+
+    #[test]
+    fn text_on_a_fade_is_the_text_of_its_first_colour() {
+        use crate::theme::Fade;
+        assert_eq!(
+            THEME.text_on(Surface::Gradient(Fade::Primary)),
+            THEME.text_on(Surface::Primary)
+        );
+        assert_eq!(
+            THEME.text_on(Surface::Gradient(Fade::Tone(crate::Tone::Danger))),
+            THEME.text_on(Surface::Tone(crate::Tone::Danger))
+        );
+        assert_eq!(THEME.text_on(Surface::Gradient(Fade::Sheen)), None);
+        assert_eq!(
+            THEME.surface(Surface::Gradient(Fade::Sheen)),
+            Some(THEME.colors.surface_raised)
+        );
     }
 
     #[test]

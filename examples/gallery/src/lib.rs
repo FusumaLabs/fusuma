@@ -127,13 +127,18 @@ fn palette_button_text(palette: &Palette) -> &'static str {
     }
 }
 
-/// The text of the theme dropdown's button: the palette and the mode that are on (a watch has the mode only: its
-/// palette is a tile of the home screen).
+/// The text of the theme dropdown's button: the palette and the mode that are on (a watch has the palette's short
+/// name, as in the dropdown, because its header has less room).
 fn theme_button_text(palette: &Palette, dark: bool, watch: bool) -> Buf {
     let mut b = Buf::new();
     let mode = if dark { "Dark" } else { "Light" };
     if watch {
-        let _ = write!(b, "{mode}");
+        let at = Palette::ALL.iter().position(|p| p.name == palette.name);
+        let _ = write!(
+            b,
+            "{} \u{b7} {mode}",
+            at.map_or("Colours", |i| PALETTE_NAMES[i])
+        );
     } else {
         let _ = write!(b, "{} \u{b7} {mode}", palette_button_text(palette));
     }
@@ -142,6 +147,9 @@ fn theme_button_text(palette: &Palette, dark: bool, watch: bool) -> Buf {
 
 /// The name of a palette's row in the palette dropdown, in [`Palette::ALL`]'s order: short, because the design is
 /// named by the group the row is in.
+/// The most palettes one design has (the rows a watch's dropdown makes room for after the two designs).
+const MAX_PALETTES: usize = 20;
+
 const PALETTE_NAMES: [&str; 27] = [
     "Blue",
     "Forest",
@@ -386,6 +394,8 @@ pub struct Model {
     status: Buf,
     /// What the theme dropdown's button says.
     theme_label: Buf,
+    /// The same for a watch's header.
+    theme_short: Buf,
     /// The theme dropdown and the confirmation dialog are open.
     theme_open: bool,
     dialog_open: bool,
@@ -437,6 +447,7 @@ impl Model {
             class: None,
             status: Buf::of("Tap something"),
             theme_label: theme_button_text(&Palette::WASHI, true, false),
+            theme_short: theme_button_text(&Palette::WASHI, true, true),
             theme_open: false,
             dialog_open: false,
             clicks: 0,
@@ -543,11 +554,13 @@ impl Model {
             self.page = Page::Foundations;
         }
         self.theme_label = theme_button_text(&self.palette, self.dark, false);
+        self.theme_short = theme_button_text(&self.palette, self.dark, true);
     }
 
     fn set_dark(&mut self, dark: bool) {
         self.dark = dark;
         self.theme_label = theme_button_text(&self.palette, self.dark, false);
+        self.theme_short = theme_button_text(&self.palette, self.dark, true);
     }
 
     /// The one place the state changes. Returns what should happen next (the Navigation page's toast).
@@ -835,11 +848,6 @@ impl Model {
                 self.set_palette(design.palette());
                 self.status = Buf::fmt(format_args!("Design: {}", design.title()));
             }
-            P::NextPalette => {
-                // The watch's tile steps through the palettes of the design that is on.
-                self.set_palette(*self.palette.next_in_design());
-                self.status = Buf::fmt(format_args!("Colours: {}", self.palette.name));
-            }
             P::UsePalette(base, accent) => {
                 let base = Palette::ALL[usize::from(base).min(Palette::ALL.len() - 1)];
                 self.set_palette(match fusuma::Accent::ALL.get(usize::from(accent)) {
@@ -990,16 +998,16 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
             text("Fusuma components").title()
         },
         styled(Style::new().width(Length::Fill(1)), spacer()),
-        // On a watch the header has no room for the palette: it is a tile of the home screen instead.
         (!micro).then(|| {
             named(
                 wid::THEME_BUTTON,
-                button(if !watch {
-                    m.theme_label.text()
-                } else if m.dark {
-                    "Dark"
+                button(if watch && m.open {
+                    // On a page the header also holds the back button and the page's name: the mode only.
+                    if m.dark { "Dark" } else { "Light" }
+                } else if watch {
+                    m.theme_short.text()
                 } else {
-                    "Light"
+                    m.theme_label.text()
                 })
                 .icon(fusuma::Icon::ChevronDown)
                 .on_press(Msg::ThemeMenu(true)),
@@ -1015,10 +1023,18 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
     // The big parts of the screen (this, the sidebar, a watch's tiles) are made only when what they show changes: on any
     // other pass they are skipped, and the views of all three are never on the stack at once.
     let theme_menu = (!micro).then(|| {
-        let key = (m.theme_open, m.dark, m.palette.name, watch, sp.xs);
+        let menu_height = theme.control_height.saturating_mul(5);
+        let key = (
+            m.theme_open,
+            m.dark,
+            m.palette.name,
+            watch,
+            sp.xs,
+            menu_height,
+        );
         named(
             wid::THEME_MENU,
-            lazy(&key, move || theme_menu(m, watch, sp.xs)),
+            lazy(&key, move || theme_menu(m, watch, sp.xs, menu_height)),
         )
     });
 
@@ -1062,22 +1078,19 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                     tile(nth(wid::TILE0, i), p.name(), false, tile_h, Msg::Open(p))
                 };
                 let gap = sp.md;
-                let palette_tile = move || {
-                    tile(
-                        wid::PALETTE_BUTTON,
-                        palette_button_text(&m.palette),
-                        true,
-                        tile_h,
-                        Msg::NextPalette,
-                    )
-                };
-                let key = (micro, m.palette.name, tile_h, theme.control_height, gap);
+                let key = (
+                    micro,
+                    tile_h,
+                    theme.control_height,
+                    gap,
+                    count,
+                    m.palette.design().title(),
+                );
                 Either::Second(named(
                     wid::CONTENT,
                     lazy(&key, move || {
                         if micro {
-                            // A tiny panel: one tile to a row, a list the keys walk through, and no palette (the glass
-                            // has none).
+                            // A tiny panel: one tile to a row, a list the keys walk through.
                             let tiles: [_; 22] = core::array::from_fn(|i| {
                                 let p = Page::ALL[i];
                                 (!m.hidden(p)).then(|| {
@@ -1092,25 +1105,15 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                             });
                             Either::First(grid(scroll(tiles), gap))
                         } else {
-                            let rows: [_; 12] = core::array::from_fn(|r| {
+                            let rows: [_; 11] = core::array::from_fn(|r| {
                                 let k = 2 * r;
-                                // The last row has room for one more when the pages are an odd number: the palette
-                                // switcher. An even number leaves it a row of its own, half as wide, like the tiles.
-                                (k <= count && (k < count || count.is_multiple_of(2))).then(|| {
+                                // An odd number of pages leaves the last row half empty: a spacer keeps the tile as
+                                // wide as the others.
+                                (k < count).then(|| {
                                     row((
-                                        if k < count {
-                                            Either::First(tile_of(shown[k]))
-                                        } else {
-                                            Either::Second(palette_tile())
-                                        },
-                                        (k < count).then(|| {
-                                            if k + 1 < count {
-                                                Either::First(tile_of(shown[k + 1]))
-                                            } else {
-                                                Either::Second(palette_tile())
-                                            }
-                                        }),
-                                        (k == count).then(|| {
+                                        tile_of(shown[k]),
+                                        (k + 1 < count).then(|| tile_of(shown[k + 1])),
+                                        (k + 1 == count).then(|| {
                                             styled(Style::new().width(Length::Fill(1)), spacer())
                                         }),
                                     ))
@@ -1262,7 +1265,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
 
 /// The dropdown for the whole look: Dark and Light side by side and, except on a watch whose menu would not fit, the
 /// designs and every palette of the one that is on.
-fn theme_menu<'a>(m: &'a Model, watch: bool, xs: u32) -> impl View<Msg> + 'a {
+fn theme_menu<'a>(m: &'a Model, watch: bool, xs: u32, menu_height: u32) -> impl View<Msg> + 'a {
     let design = m.palette.design();
     let palettes = move |d: Design| {
         let columns: [_; 3] = core::array::from_fn(|chunk| {
@@ -1283,6 +1286,36 @@ fn theme_menu<'a>(m: &'a Model, watch: bool, xs: u32) -> impl View<Msg> + 'a {
         // Only the group of the design that is on shows.
         show(d == design, row(columns).gap(xs))
     };
+    // A watch has no room for the groups side by side: one column that scrolls, the designs first and then the palettes
+    // of the design that is on.
+    let list = move |height: u32| {
+        // Each kind of row is a column of its own: the rows of one parent are one choice.
+        let designs: [_; 2] = core::array::from_fn(|k| {
+            wide_item(
+                nth(wid::DESIGN_ROW0, k),
+                Design::ALL[k].title(),
+                design == Design::ALL[k],
+                Msg::Design(k as u8),
+            )
+        });
+        let palettes: [_; MAX_PALETTES] = core::array::from_fn(|k| {
+            palette_order(design).nth(k).map(|i| {
+                wide_item(
+                    nth(wid::PALETTE_ROW0, i),
+                    PALETTE_NAMES[i],
+                    Palette::ALL[i].name == m.palette.name,
+                    Msg::Palette(i as u8),
+                )
+            })
+        });
+        scroll((
+            column(designs).gap(xs).align(CrossAlign::Stretch),
+            column(palettes).gap(xs).align(CrossAlign::Stretch),
+        ))
+        .height(Length::Fixed(height))
+        .gap(xs)
+        .align(CrossAlign::Stretch)
+    };
     menu(
         m.theme_open,
         wid::THEME_BUTTON,
@@ -1292,6 +1325,7 @@ fn theme_menu<'a>(m: &'a Model, watch: bool, xs: u32) -> impl View<Msg> + 'a {
                 wide_item(nth(wid::THEME_ROW0, 1), "Light", !m.dark, Msg::Dark(false)),
             ))
             .gap(xs),
+            (watch && m.theme_open).then(|| list(menu_height)),
             (!watch).then(|| {
                 row((
                     wide_item(
@@ -1685,12 +1719,6 @@ impl Showcase {
     #[must_use]
     pub fn theme_row(&self, i: usize) -> Option<NodeId> {
         (i < 2).then(|| self.find(nth(wid::THEME_ROW0, i)))?
-    }
-
-    /// The button that steps through the palettes (a watch's tile; the other screens have the dropdown).
-    #[must_use]
-    pub fn palette_button(&self) -> Option<NodeId> {
-        self.find(wid::PALETTE_BUTTON)
     }
 
     /// The colours in use.
@@ -2314,35 +2342,63 @@ mod tests {
     }
 
     #[test]
-    fn on_a_watch_the_palette_switcher_is_a_tile_of_the_home_screen() {
+    fn on_a_watch_the_designs_and_palettes_are_rows_of_the_dropdown_not_a_tile() {
         let (mut s, mut r) = watch();
-        // Eleven tiles are more than the grid shows at once: scroll to the last row.
-        let grid = s.find(wid::CONTENT).unwrap();
-        s.app.tree_mut().scroll_to(grid, 10_000);
-        s.frame(&mut r).unwrap();
-        let tile = s.palette_button().unwrap();
-        let last = s.tile(*Page::ALL.last().unwrap()).unwrap();
-        let (a, b) = (s.rect_of(tile).unwrap(), s.rect_of(last).unwrap());
-        assert_eq!((a.h, a.w), (b.h, b.w), "as big as a page tile");
-        // An odd number of pages leaves the last row half empty: the palette tile fills it, beside the last page. An even
-        // number fills the rows, so the tile starts a row of its own below them.
-        if Page::ALL.len() % 2 == 1 {
-            assert_eq!(a.y, b.y, "{a:?} {b:?}");
-            assert!(a.x > b.x);
-        } else {
-            assert!(a.y > b.y, "{a:?} {b:?}");
-        }
-        tap(&mut s, tile);
-        assert_eq!(s.palette().name, "washi-indigo");
+        // The home screen is the pages only: every tile is a page.
+        let tiles = Page::ALL.iter().filter(|p| s.tile(**p).is_some()).count();
+        assert!(tiles > 0);
         assert_eq!(
-            s.tree().text(s.palette_button().unwrap()),
-            Some("Washi Indigo")
+            s.tree().text(s.theme_button().unwrap()),
+            Some("Washi \u{b7} Dark")
+        );
+        // The dropdown has the two designs and the palettes of the one that is on, in a list that scrolls.
+        let button = s.theme_button().unwrap();
+        tap(&mut s, button);
+        s.frame(&mut r).unwrap();
+        for i in 0..2 {
+            assert!(s.find(nth(wid::DESIGN_ROW0, i)).is_some(), "design {i}");
+        }
+        assert!(
+            s.tree()
+                .is_checked(s.find(nth(wid::DESIGN_ROW0, 0)).unwrap()),
+            "the design that is on is marked, apart from the palette that is on"
+        );
+        let rows = |s: &Showcase| {
+            (0..Palette::ALL.len())
+                .filter(|i| s.find(nth(wid::PALETTE_ROW0, *i)).is_some())
+                .count()
+        };
+        assert_eq!(rows(&s), palette_order(Design::Fusuma).count());
+        // A palette row switches the palette and closes the menu; the button names it.
+        if let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") {
+            let png = fusuma::renderers::vello_cpu::png(&r).unwrap();
+            std::fs::write(std::format!("{dir}/watch-theme-menu.png"), png).unwrap();
+        }
+        let ocean = Palette::ALL.iter().position(|p| p.name == "ocean").unwrap();
+        let row = s.find(nth(wid::PALETTE_ROW0, ocean)).unwrap();
+        s.app.tree_mut().scroll_to(row, 0);
+        s.send(Msg::Palette(ocean as u8));
+        assert_eq!(s.palette().name, "ocean");
+        assert_eq!(
+            s.tree().text(s.theme_button().unwrap()),
+            Some("Ocean \u{b7} Dark")
         );
         assert!(!s.is_open(), "it switches colours, it opens no page");
-        open(&mut s, Page::Buttons);
-        assert_eq!(s.palette_button(), None, "not on a page");
-        close(&mut s);
-        assert_eq!(s.palette().name, "washi-indigo", "kept across pages");
+        // Cyberdeck is a row too, and brings its own palettes.
+        let button = s.theme_button().unwrap();
+        tap(&mut s, button);
+        s.frame(&mut r).unwrap();
+        let cyber = s.find(nth(wid::DESIGN_ROW0, 1)).unwrap();
+        s.app.tree_mut().focus(cyber);
+        s.send(Msg::Design(1));
+        assert_eq!(s.palette().design(), Design::Cyberdeck);
+        assert_eq!(s.tile(Page::Elevation), None, "Cyberdeck has no such page");
+        let button = s.theme_button().unwrap();
+        tap(&mut s, button);
+        s.frame(&mut r).unwrap();
+        assert_eq!(rows(&s), palette_order(Design::Cyberdeck).count());
+        assert!(rows(&s) <= MAX_PALETTES);
+        assert!(palette_order(Design::Fusuma).count() <= MAX_PALETTES);
     }
 
     #[test]
@@ -2918,7 +2974,7 @@ mod tests {
             None,
             "no palette switcher on a panel with no colours"
         );
-        assert!(s.palette_button().is_none() && s.find(wid::THEME_MENU).is_none());
+        assert!(s.find(wid::THEME_MENU).is_none());
         // One tile to a row, all the same width, one under the other.
         let rects: std::vec::Vec<_> = Page::ALL
             .iter()
@@ -2976,12 +3032,8 @@ mod tests {
         tap(s, row);
     }
 
-    /// Picks the palette after the current one: from the theme dropdown, or by the watch's tile.
+    /// Picks the palette after the current one from the theme dropdown.
     fn next_palette(s: &mut Showcase) {
-        if let Some(tile) = s.palette_button() {
-            tap(s, tile);
-            return;
-        }
         let id = s.theme_button().unwrap();
         tap(s, id);
         let next = Showcase::palette(s).next_in_design();
@@ -2993,7 +3045,7 @@ mod tests {
         tap(s, row);
     }
 
-    /// Picks a design from the theme dropdown (a watch has no such row: it steps with its tile).
+    /// Picks a design from the theme dropdown.
     fn choose_design(s: &mut Showcase, d: Design) {
         let id = s.theme_button().unwrap();
         tap(s, id);
@@ -3465,11 +3517,11 @@ mod tests {
         s.send(Msg::UsePalette(washi as u8, 255));
         assert!(s.sidebar_item(Page::Elevation).is_some());
 
-        // A watch's tiles: the palette tile names the palette, and the design decides the tiles.
+        // A watch's header button names the palette, and the design decides the tiles.
         let (mut w, _) = watch();
         let label = |w: &Showcase| {
             let mut b = Buf::new();
-            let _ = b.write_str(w.tree().text(w.palette_button().unwrap()).unwrap());
+            let _ = b.write_str(w.tree().text(w.theme_button().unwrap()).unwrap());
             b
         };
         let before = label(&w);
@@ -3477,7 +3529,7 @@ mod tests {
         assert_ne!(
             label(&w).text(),
             before.text(),
-            "the tile follows the palette"
+            "the button follows the palette"
         );
         assert!(w.tile(Page::Elevation).is_some());
         w.send(Msg::UsePalette(at(&Design::Cyberdeck.palette()) as u8, 255));

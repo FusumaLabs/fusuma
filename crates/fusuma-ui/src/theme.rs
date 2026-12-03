@@ -1493,6 +1493,20 @@ pub enum Surface {
     Tone(Tone),
     /// A tone's colour thinned out into a card: a tinted background for a message, with ordinary text on it.
     ToneSoft(Tone),
+    /// A colour that fades down the box (see [`Fade`]); the surface colour of it is where it starts.
+    Gradient(Fade),
+}
+
+/// A fade from the top to the bottom of a box, made of the theme's colours: [`Surface::Gradient`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Fade {
+    /// From a lifted card's colour to a card's: a sheen.
+    #[default]
+    Sheen,
+    /// From the main action's colour to the page colour, as a hero or a header.
+    Primary,
+    /// From a tone's colour to the page colour.
+    Tone(Tone),
 }
 
 /// How round a container's corners are.
@@ -1718,6 +1732,29 @@ impl Theme {
             Surface::Primary => Some(self.colors.primary),
             Surface::Tone(t) => Some(self.colors.tone(t)),
             Surface::ToneSoft(t) => Some(mix(self.colors.surface, self.colors.tone(t), 160)),
+            Surface::Gradient(f) => Some(self.fade_ends(f).0),
+        }
+    }
+
+    /// The two colours of a [`Fade`], top and bottom.
+    #[must_use]
+    pub const fn fade_ends(&self, fade: Fade) -> (Color, Color) {
+        match fade {
+            Fade::Sheen => (self.colors.surface_raised, self.colors.surface),
+            Fade::Primary => (self.colors.primary, self.colors.background),
+            Fade::Tone(t) => (self.colors.tone(t), self.colors.background),
+        }
+    }
+
+    /// The gradient a [`Surface::Gradient`] paints, `None` for any other surface (which is one colour).
+    #[must_use]
+    pub const fn gradient(&self, surface: Surface) -> Option<fusuma_render::effects::Gradient> {
+        match surface {
+            Surface::Gradient(f) => {
+                let (a, b) = self.fade_ends(f);
+                Some(fusuma_render::effects::Gradient::vertical(a, b))
+            }
+            _ => None,
         }
     }
 
@@ -1728,6 +1765,8 @@ impl Theme {
         match surface {
             Surface::Primary => Some(self.colors.on_primary),
             Surface::Tone(t) => Some(Colors::on(self.colors.tone(t))),
+            Surface::Gradient(Fade::Primary) => Some(self.colors.on_primary),
+            Surface::Gradient(Fade::Tone(t)) => Some(Colors::on(self.colors.tone(t))),
             _ => None,
         }
     }

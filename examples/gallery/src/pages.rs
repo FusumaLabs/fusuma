@@ -1,7 +1,6 @@
 //! The showcase's pages as views: each is a function of the app's state, built from the same widgets as before, and the
 //! messages they send are the one place the app's state changes (`Showcase::page_message`).
 
-use fusuma::Tone;
 use fusuma::{
     Children, accordion, alert, area_chart, avatar, badge, banner, breadcrumbs, button, card,
     checkbox, chip, column, divider, each, elevated, gauge, gestures, icon, item, menu, named,
@@ -9,6 +8,7 @@ use fusuma::{
     stat_card, stepper, steps, switch, tab, tab_bar, tag, text, text_field, text_fmt, toast, wrap,
 };
 use fusuma::{CrossAlign, Elevation, Icon, Id, Length, Round, Surface, Swipe, SwipeDir};
+use fusuma::{Fade, Tone};
 use fusuma::{
     avatar_group, button_group, chip_group, fab, form_field, icon_badge, key_value, marks,
     navigation_bar, search_bar, split_button, toggle_group, toolbar, top_bar,
@@ -74,7 +74,6 @@ pub mod wid {
     /// The dropdown's Fusuma and Cyberdeck rows.
     pub const DESIGN_ROW0: Id = Id::new(111);
     /// A watch's palette tile.
-    pub const PALETTE_BUTTON: Id = Id::new(113);
     /// The confirmation dialog, its Cancel button and its Delete button.
     pub const DIALOG: Id = Id::new(114);
     pub const DIALOG_CANCEL: Id = Id::new(115);
@@ -220,8 +219,6 @@ pub enum PageMsg {
     Palette(u8),
     /// A design of the dropdown, by its place in `Design::ALL`: it starts with its own palette.
     Design(u8),
-    /// A watch's palette tile: the next palette of the design that is on.
-    NextPalette,
     /// The colours the host's settings ask for: a palette by its place in `Palette::ALL`, and the main action put on it
     /// by its place in `Accent::ALL` (255 for the palette's own). Two numbers and not the colours themselves, which
     /// would make every message, and every widget's place in the table of handlers, 150 bytes.
@@ -1051,24 +1048,45 @@ pub fn effects<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
     };
     (
         (!look.lite).then(|| text("Effects").title()),
-        column((
-            widget(
-                &BANDS,
-                fusuma::ui::ShaderProps::new()
-                    .radius(12)
-                    .animated()
-                    .param(0, 40),
-            )
-            .width(Length::Fixed(120))
-            .height(Length::Fixed(64)),
-            text("Shader, animated").caption(),
+        wrap((
+            column((
+                widget(
+                    &BANDS,
+                    fusuma::ui::ShaderProps::new()
+                        .radius(12)
+                        .animated()
+                        .param(0, 40),
+                )
+                .width(Length::Fixed(120))
+                .height(Length::Fixed(64)),
+                text("Shader, animated").caption(),
+            ))
+            .gap(look.sm),
+            swatch(Effect::Linear, 0),
+            swatch(Effect::Stops, 1),
+            swatch(Effect::Radial, 2),
+            swatch(Effect::Dashes, 3),
+        ))
+        .width(Length::Fill(1))
+        .gap(look.md),
+        (!look.micro).then(|| section("Fades: a surface from the theme's colours")),
+        row((
+            fade_card(look, "Sheen", Fade::Sheen),
+            fade_card(look, "Primary", Fade::Primary),
+            fade_card(look, "Danger", Fade::Tone(Tone::Danger)),
         ))
         .gap(look.sm),
-        swatch(Effect::Linear, 0),
-        swatch(Effect::Stops, 1),
-        swatch(Effect::Radial, 2),
-        swatch(Effect::Dashes, 3),
     )
+}
+
+/// A card whose background fades from the top to the bottom: a [`Surface::Gradient`] of the theme's colours.
+fn fade_card<'a>(look: Look, name: &'a str, fade: Fade) -> impl fusuma::View<PageMsg> + 'a {
+    column((text(name),))
+        .width(Length::Fill(1))
+        .height(Length::Fixed(64))
+        .padding(look.sm)
+        .round(Round::Medium)
+        .background(Surface::Gradient(fade))
 }
 
 /// The Pickers page: a date, a time, a choice, a tree, a fold and a split view.
