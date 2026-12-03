@@ -1130,10 +1130,7 @@ mod tests {
             Rect::new(0, 0, 1024, 600),
             "the first picture is whole"
         );
-        let b = gs
-            .app
-            .sidebar_item(fusuma_gallery::Page::ALL[2])
-            .unwrap();
+        let b = gs.app.sidebar_item(fusuma_gallery::Page::ALL[2]).unwrap();
         let r = gs.app.rect_of(b).unwrap();
         let at = Point::new(r.x + 4, r.y + 4);
         gs.input(fusuma::Input::Pointer(Pointer::Move(at)));

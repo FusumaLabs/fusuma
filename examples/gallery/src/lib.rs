@@ -7,6 +7,7 @@
 //! what changed drawn on any [`Renderer`]. `no_std`, no allocator.
 #![no_std]
 
+mod effects;
 mod pages;
 
 use core::fmt::{self, Write};
@@ -226,6 +227,8 @@ pub enum Page {
     Bars,
     /// Cards, badges, an avatar, a stepper and progress put together: what a screen made from the widgets looks like.
     Overview,
+    /// Gradients, a dashed stroke and a shader that moves.
+    Effects,
     /// A small control panel for a room: tabs, a reading, a list and tags.
     Climate,
     /// A grid of tiles with pixel art and page dots.
@@ -238,7 +241,7 @@ pub enum Page {
 
 impl Page {
     /// Every page, in sidebar order.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Foundations,
         Self::Elevation,
         Self::Typography,
@@ -252,6 +255,7 @@ impl Page {
         Self::Data,
         Self::Progress,
         Self::Reading,
+        Self::Effects,
         Self::Navigation,
         Self::Bars,
         Self::Components,
@@ -270,7 +274,7 @@ impl Page {
             Self::Buttons | Self::Selection | Self::Controls | Self::Text | Self::Pickers => {
                 "Input"
             }
-            Self::List | Self::Data | Self::Progress | Self::Reading => "Display",
+            Self::List | Self::Data | Self::Progress | Self::Reading | Self::Effects => "Display",
             Self::Navigation | Self::Bars | Self::Components => "Structure",
             Self::Overview
             | Self::Climate
@@ -303,6 +307,7 @@ impl Page {
             Self::Reading => "Reading",
             Self::Components => "Components",
             Self::Data => "Data",
+            Self::Effects => "Effects",
             Self::Pickers => "Pickers",
             Self::Bars => "Bars",
         }
@@ -479,8 +484,8 @@ impl Model {
     }
 
     /// The pages in the order they are shown, and how many.
-    fn shown(&self) -> ([Page; 21], usize) {
-        let mut out = [Page::Foundations; 21];
+    fn shown(&self) -> ([Page; 22], usize) {
+        let mut out = [Page::Foundations; 22];
         let mut n = 0;
         for p in Page::ALL {
             if !self.hidden(p) {
@@ -1028,6 +1033,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                         m.page,
                         Page::Components
                             | Page::Data
+                            | Page::Effects
                             | Page::Pickers
                             | Page::Bars
                             | Page::Icons
@@ -1072,7 +1078,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                         if micro {
                             // A tiny panel: one tile to a row, a list the keys walk through, and no palette (the glass
                             // has none).
-                            let tiles: [_; 21] = core::array::from_fn(|i| {
+                            let tiles: [_; 22] = core::array::from_fn(|i| {
                                 let p = Page::ALL[i];
                                 (!m.hidden(p)).then(|| {
                                     tile(
@@ -1086,7 +1092,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                             });
                             Either::First(grid(scroll(tiles), gap))
                         } else {
-                            let rows: [_; 11] = core::array::from_fn(|r| {
+                            let rows: [_; 12] = core::array::from_fn(|r| {
                                 let k = 2 * r;
                                 // The last row has room for one more when the pages are an odd number: the palette
                                 // switcher. An even number leaves it a row of its own, half as wide, like the tiles.
@@ -1142,7 +1148,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
         let key = (m.page.name(), design.title(), sp.sm, sp.xs, wide(240));
         let sidebar = lazy(&key, move || {
             // A caption over the first page of each section, then the pages.
-            let entries: [_; 42] = core::array::from_fn(|k| {
+            let entries: [_; 44] = core::array::from_fn(|k| {
                 let p = Page::ALL[k / 2];
                 if m.hidden(p) {
                     None
@@ -1456,6 +1462,7 @@ impl PageView<'_> {
             Page::Reading => self.put(cx, at, pages::reading(look, s)),
             Page::Components => self.put(cx, at, pages::components(look, s)),
             Page::Data => self.put(cx, at, pages::data(look, s)),
+            Page::Effects => self.put(cx, at, pages::effects(look, s)),
             Page::Pickers => self.put(cx, at, pages::pickers(look, s)),
             Page::Bars => self.put(cx, at, pages::bars(look, s)),
         }
@@ -3705,6 +3712,34 @@ mod tests {
         let home = by(&s, "Home");
         press(&mut s, &mut r, home);
         assert_eq!(status(&s).as_deref(), Some("Back to Home"));
+    }
+
+    #[test]
+    fn the_effects_page_draws_its_swatches_and_its_shader_moves() {
+        let (mut s, mut r) = app();
+        go(&mut s, Page::Effects);
+        settle(&mut s);
+        s.frame(&mut r).unwrap();
+        use fusuma::render::Probe;
+        let grab = |r: &fusuma::renderers::vello_cpu::VelloCpu| {
+            let mut v = std::vec::Vec::new();
+            for y in (0..600).step_by(3) {
+                for x in (0..1024).step_by(3) {
+                    v.push(r.pixel(x, y));
+                }
+            }
+            v
+        };
+        let first = grab(&r);
+        assert!(
+            first
+                .iter()
+                .any(|c| c.is_some_and(|c| c.r > 200 && c.b < 100)),
+            "the sun colour is drawn"
+        );
+        App::tick(&mut s, 600);
+        s.frame(&mut r).unwrap();
+        assert_ne!(first, grab(&r), "the shader moved the picture");
     }
 
     #[test]

@@ -457,6 +457,14 @@ pub trait Canvas {
     fn fill_path(&mut self, path: &[PathCmd], color: Color);
     /// A stroked path.
     fn stroke_path(&mut self, path: &[PathCmd], width: u32, color: Color);
+    /// A stroked path in dashes (see `fusuma_render::Dash`).
+    fn stroke_path_dashed(
+        &mut self,
+        path: &[PathCmd],
+        width: u32,
+        dash: fusuma_render::Dash,
+        color: Color,
+    );
     /// A rectangle with a gradient.
     fn fill_gradient(&mut self, rect: Rect, radius: u32, gradient: Gradient);
     /// A rectangle filled by a shader (a colour for every pixel, see `fusuma_render::shader`).
@@ -525,6 +533,15 @@ impl<R: Renderer> Canvas for Brush<'_, R> {
     }
     fn stroke_path(&mut self, path: &[PathCmd], width: u32, color: Color) {
         self.run(|r| r.stroke_path(path, width, color));
+    }
+    fn stroke_path_dashed(
+        &mut self,
+        path: &[PathCmd],
+        width: u32,
+        dash: fusuma_render::Dash,
+        color: Color,
+    ) {
+        self.run(|r| r.stroke_path_dashed(path, width, dash, color));
     }
     fn fill_gradient(&mut self, rect: Rect, radius: u32, gradient: Gradient) {
         self.run(|r| r.fill_gradient(rect, radius, gradient));

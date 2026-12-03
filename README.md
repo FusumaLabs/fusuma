@@ -48,7 +48,7 @@ Two designs ship, each with its own palettes: **Fusuma** (named for the sliding 
 vermilion accent, small corners, a lattice line inside cards, a seal bar on the chosen row) and **Cyberdeck** (near-black,
 mono text, outlines, ticks and hatch). The showcase switches both at run time. Design tokens, a spec and an OpenPencil/Figma file are generated from the theme: see [docs/DESIGN.md](docs/DESIGN.md).
 
-`examples/gallery` is a complete app: seven pages, a dialog, a text field, icons, a palette switcher.
+`examples/gallery` is the catalogue and the app every host runs: 22 pages in five sections (foundations, input, display, structure, example screens), including effects (gradients, a dashed stroke, a moving shader), a dialog, a text field, every icon and a palette and design switcher.
 
 ```
 just showcase-desktop          # in a window

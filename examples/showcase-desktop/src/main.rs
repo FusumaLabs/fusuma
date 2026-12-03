@@ -8,8 +8,8 @@
 //! renderer draws: a chip's screen in a window, each of its pixels a square of whole screen pixels. `--size 480x480`
 //! makes it the screen of a board, and `--round` a round one: `just showcase-integer --size 466x466 --round`.
 
-use fusuma_platform_desktop::{Backend, BackendSetting, Options, RenderLayer, run};
 use fusuma_gallery::Showcase;
+use fusuma_platform_desktop::{Backend, BackendSetting, Options, RenderLayer, run};
 
 /// The size of the window with no `--size`.
 const SIZE: (u32, u32) = (1180, 760);

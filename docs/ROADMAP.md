@@ -1161,3 +1161,5 @@ giving the group back at full strength, or under the transform of the moment, fa
 the name is free on crates.io. `scripts/ci/tsubo_alone.nu`, run by the quality gate on both hosts, packs it as crates.io would get
 it, unpacks that outside the workspace and there requires: no dependency at all, the fields and files crates.io shows, its tests
 and Taffy oracles passing, and a build for a Cortex-M0+. It is first in the publish list, so the next release tag puts it there.
+- [x] **Gallery: Effects page** (`examples/gallery`, 22 pages now): a linear, a three-stop rounded and a radial gradient, a dashed curve (`Canvas` gained `stroke_path_dashed` and `draw_shader`) and an animated `ShaderBox`; test `the_effects_page_draws_its_swatches_and_its_shader_moves`. Not on a page yet: images and anchors, backdrop blur.
+

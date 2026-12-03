@@ -15,7 +15,7 @@ use fusuma::{
 };
 use fusuma::{
     bar_chart, calendar, carousel, kbd, line_chart, rating, segments, select, show, spinner,
-    split_view, sprite, table, tile, time_picker, timeline, tree_item,
+    split_view, sprite, table, tile, time_picker, timeline, tree_item, widget,
 };
 
 /// The names the app gives the widgets the tests and the rest of the app look for.
@@ -1040,6 +1040,34 @@ pub fn data<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         row((text("Press").caption(), kbd("Ctrl"), kbd("K")))
             .gap(look.sm)
             .align(CrossAlign::Center),
+    )
+}
+
+/// The Effects page: what the renderer draws beyond boxes and text. The shader moves.
+pub fn effects<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
+    use crate::effects::{BANDS, Effect, SWATCH};
+    let swatch = move |e: Effect, n: u32| {
+        column((widget(&SWATCH, n), text(e.name()).caption())).gap(look.sm)
+    };
+    (
+        (!look.lite).then(|| text("Effects").title()),
+        column((
+            widget(
+                &BANDS,
+                fusuma::ui::ShaderProps::new()
+                    .radius(12)
+                    .animated()
+                    .param(0, 40),
+            )
+            .width(Length::Fixed(120))
+            .height(Length::Fixed(64)),
+            text("Shader, animated").caption(),
+        ))
+        .gap(look.sm),
+        swatch(Effect::Linear, 0),
+        swatch(Effect::Stops, 1),
+        swatch(Effect::Radial, 2),
+        swatch(Effect::Dashes, 3),
     )
 }
 

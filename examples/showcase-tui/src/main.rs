@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use crossterm::event::{self, Event, KeyCode, KeyModifiers};
 use fusuma::cells::{Cell, Depth, Grid};
 use fusuma::{App, CellTheme, Input};
-use fusuma_platform_tui::{Terminal, map_event};
 use fusuma_gallery::{Page, Showcase};
+use fusuma_platform_tui::{Terminal, map_event};
 
 fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
