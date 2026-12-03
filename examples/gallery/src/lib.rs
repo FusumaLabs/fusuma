@@ -1897,6 +1897,12 @@ impl Showcase {
 }
 
 impl App for Showcase {
+    fn appearance(&mut self, dark: bool) {
+        if dark != self.is_dark() {
+            self.send(Msg::UseDark(dark));
+        }
+    }
+
     fn deadline(&self) -> Option<u32> {
         Showcase::deadline(self)
     }
@@ -3712,6 +3718,19 @@ mod tests {
         let home = by(&s, "Home");
         press(&mut s, &mut r, home);
         assert_eq!(status(&s).as_deref(), Some("Back to Home"));
+    }
+
+    #[test]
+    fn the_platform_appearance_switches_dark_and_light_and_a_repeat_changes_nothing() {
+        let (mut s, mut r) = app();
+        let was = s.is_dark();
+        App::appearance(&mut s, !was);
+        assert_eq!(s.is_dark(), !was);
+        s.frame(&mut r).unwrap();
+        App::appearance(&mut s, !was);
+        assert_eq!(s.is_dark(), !was, "the same again keeps it");
+        App::appearance(&mut s, was);
+        assert_eq!(s.is_dark(), was);
     }
 
     #[test]

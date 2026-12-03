@@ -604,7 +604,7 @@ the same pixels as the hand-built page, a message log that replays to the same s
   base theme (a chosen theme wins, else the palette's colours for dark or light, else `Theme::DARK` / `LIGHT`) and repaint; the text size
   and display scale are put on top again. `env.dark` is read-only for views that pick a picture. The host hook is `App::appearance` /
   `Input::Appearance`: desktop sends the window's theme and `ThemeChanged`, web sends `prefers-color-scheme` and its changes (0
-  allocations, tests in `reactive_env.rs`). Not done: the big showcase keeps dark and light in its own state, so it ignores the hook; mobile does not send it
+  allocations, tests in `reactive_env.rs`). The gallery follows the hook too (`App::appearance` sends `UseDark`). Not done: mobile does not send it
 - [x] **Nodes on springs** (`animate_to`, `set_offset`, the `animate` view modifier): the node owns the spring, so the
   view runs once for a new target, not once a frame; a new target in flight keeps its momentum; every frame equals a
   full redraw
@@ -655,7 +655,7 @@ the same pixels as the hand-built page, a message log that replays to the same s
   from 1 511 to 1 006 KB with these two).
   Not caught by a test: the design in the sidebar's key (the spacing, which is in it too, changes with the design) and putting a
   new page's box where the old one was (it is always the last child).
-  Not done: the showcase keeps dark and light in its state and still ignores the platform's appearance hook; the view pass was not
+  Not done: the view pass was not
   timed on the S3 after this (the `demo` build logs it); the crate was renamed from `showcase-manual` to `gallery` (it is the big all-pages app the hosts run).
 - [ ] Node at 128 bytes: needs the text out of the node (a shared arena with compaction); about 7 KB on a 112-node tree (the showcase has room for 256 nodes now: roughly double, not measured)
 - [ ] A flash-per-added-page report, and a `riscv32imc` size report (no C3 board here: Tier 0 is proven by the allocation
