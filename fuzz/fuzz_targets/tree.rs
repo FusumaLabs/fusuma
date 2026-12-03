@@ -46,7 +46,7 @@ impl Nodes for Tree {
     fn baseline(&self, id: usize) -> Option<u32> {
         // Some nodes have a line of text, a little above the bottom of their content.
         let n = &self.nodes[id];
-        (n.content.w % 3 == 0).then_some(n.content.h / 5 * 4)
+        n.content.w.is_multiple_of(3).then_some(n.content.h / 5 * 4)
     }
     fn measured(&self, id: usize) -> Size {
         self.nodes[id].measured
@@ -163,11 +163,11 @@ impl Bytes<'_> {
         }
         if more & 2 != 0 {
             st.gap = self.px();
-            st.row_gap = (self.byte() % 2 == 0).then(|| self.px());
+            st.row_gap = self.byte().is_multiple_of(2).then(|| self.px());
         }
         if more & 4 != 0 {
             st.margin = self.px();
-            st.auto_margin = [more & 64 != 0, false, more & 128 != 0, self.byte() % 2 == 0];
+            st.auto_margin = [more & 64 != 0, false, more & 128 != 0, self.byte().is_multiple_of(2)];
         }
         if more & 8 != 0 {
             st.min = Size::new(self.px(), self.px());
@@ -203,7 +203,7 @@ impl Bytes<'_> {
             st.justify_items = st.justify_self;
         }
         let kind = self.byte();
-        if kind % 5 == 0 {
+        if kind.is_multiple_of(5) {
             st.cols = kind / 5 % 10;
             st.span = self.byte() % 5;
             st.row_span = self.byte() % 5;
@@ -220,7 +220,7 @@ impl Bytes<'_> {
                 1 => Track::fill(1),
                 _ => Track::fixed(u16::from(self.byte())),
             };
-            st.first_row = if self.byte() % 3 == 0 {
+            st.first_row = if self.byte().is_multiple_of(3) {
                 Track::fixed(u16::from(self.byte()))
             } else {
                 Track::EQUAL
@@ -229,7 +229,7 @@ impl Bytes<'_> {
             st.span = kind / 5 % 9;
             st.row_span = self.byte() % 9;
         }
-        if kind % 7 == 0 {
+        if kind.is_multiple_of(7) {
             st.pin = [
                 Pin::TopLeft,
                 Pin::TopRight,

@@ -32,7 +32,7 @@ fuzz_target!(|data: &[u8]| {
         MonoFrame::new(122, 250, vec![0xFFu8; 16 * 250], Dither::Threshold(170)).unwrap(),
     );
     let mut now = 0u64;
-    for c in data.get(4..).unwrap_or(&[]).chunks_exact(12) {
+    for c in data.get(4..).unwrap_or(&[]).as_chunks::<12>().0 {
         now += u64::from(c[8]) * 50;
         let r = Rect::new(n(c, 0), n(c, 2), u32::from(c[4]) * 9, u32::from(c[5]) * 9);
         match c[9] % 4 {

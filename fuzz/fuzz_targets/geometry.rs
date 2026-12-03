@@ -15,7 +15,7 @@ fn rect(c: &[u8]) -> Rect {
 }
 
 fuzz_target!(|data: &[u8]| {
-    for c in data.chunks_exact(32) {
+    for c in data.as_chunks::<32>().0 {
         let (a, b) = (rect(&c[..16]), rect(&c[16..]));
         let i = a.intersect(&b);
         // The overlap lies in both rectangles.

@@ -9,7 +9,7 @@ use fusuma::{
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    for c in data.chunks_exact(12) {
+    for c in data.as_chunks::<12>().0 {
         let year = i32::from_le_bytes([c[0], c[1], c[2], c[3]]) / 4096;
         let (month, day, delta) = (c[4], c[5], i32::from(i16::from_le_bytes([c[6], c[7]])));
         let (hour, minute) = (c[8], c[9]);

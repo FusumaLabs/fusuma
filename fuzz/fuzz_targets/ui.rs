@@ -48,11 +48,11 @@ fn boxed(s: Style, a: u8, b: u8) -> Style {
             _ => Intrinsic::Auto,
         }),
         8 => s.fit_content(u16::from(b)),
-        10 => s.reverse(b % 2 == 0),
-        11 => s.sticky(b % 2 == 0),
-        12 => s.snap(b % 2 == 0),
-        13 => s.dense(b % 2 == 0),
-        14 => s.sticky_bottom(b % 2 == 0),
+        10 => s.reverse(b.is_multiple_of(2)),
+        11 => s.sticky(b.is_multiple_of(2)),
+        12 => s.snap(b.is_multiple_of(2)),
+        13 => s.dense(b.is_multiple_of(2)),
+        14 => s.sticky_bottom(b.is_multiple_of(2)),
         9 => s.align_content(match b % 6 {
             0 => Justify::Center,
             1 => Justify::End,
@@ -67,12 +67,12 @@ fn boxed(s: Style, a: u8, b: u8) -> Style {
         5 => s
             .min_percent(a % 101, b % 101)
             .max_percent(b % 101, a % 101)
-            .min_content(b % 2 == 0)
-            .safe(a % 2 == 0),
+            .min_content(b.is_multiple_of(2))
+            .safe(a.is_multiple_of(2)),
         6 => s.min_size(u16::MAX, u16::from(a)).max_percent(a, b),
         1 => s
             .margin(a % 12)
-            .margin_auto(b % 2 == 0, b % 3 == 0, b % 5 == 0, b % 7 == 0),
+            .margin_auto(b.is_multiple_of(2), b.is_multiple_of(3), b.is_multiple_of(5), b.is_multiple_of(7)),
         2 => s
             .justify(
                 [
@@ -136,7 +136,7 @@ fn plain(a: u8, b: u8) -> Style {
 /// length or most it was given, and each begins no sooner than where the one before it ends.
 fn padded(a: u8, b: u8, op: u8) {
     let mut t = Tree::<8>::new();
-    let row = a % 2 == 0;
+    let row = a.is_multiple_of(2);
     let (w, h) = (u32::from(a) * 2, u32::from(b) * 2);
     let size = Style::new()
         .width(Length::Fixed(w))
@@ -449,7 +449,7 @@ fuzz_target!(|data: &[u8]| {
                     5 => tree.splitter(parent, u16::from(a) * 9),
                     6 => tree
                         .image(parent, u32::from(a % 3) + 1, u32::from(b % 3) + 1, &PIXELS)
-                        .map(|image| {
+                        .inspect(|&image| {
                             // In a box of any size, filled every way.
                             tree.set_style(image, style(b, a));
                             let fit = [Fit::Own, Fit::Fill, Fit::Contain, Fit::Cover];
@@ -462,7 +462,6 @@ fuzz_target!(|data: &[u8]| {
                                     along[usize::from(a / 12) % 3],
                                 ),
                             );
-                            image
                         }),
                     7 => tree.text_area(parent, "one\ntwo\nthree", a % 6),
                     8 => tree.bottom_sheet(parent, style(a, b)),
