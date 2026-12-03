@@ -28,7 +28,7 @@ pub mod conformance;
 
 pub use color::Color;
 pub use dash::Dash;
-pub use effects::{Direction, Gradient, MAX_STOPS, Shadow};
+pub use effects::{BLUR_REACH, Direction, Gradient, MAX_STOPS, Shadow, blur_passes};
 pub use geometry::{Point, Rect, Size};
 pub use image::{Along, Anchor, Fit, Image, shown_at, source_of};
 pub use measure::Measure;

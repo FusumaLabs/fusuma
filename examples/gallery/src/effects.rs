@@ -87,3 +87,46 @@ pub fn bands(x: u32, y: u32, f: &ShaderCx) -> Color {
 
 /// The shader the page shows.
 pub static BANDS: ShaderBox<fn(u32, u32, &ShaderCx) -> Color> = ShaderBox::new(bands);
+
+/// Width of [`PICTURE`].
+pub const PICTURE_W: u32 = 32;
+/// Height of [`PICTURE`].
+pub const PICTURE_H: u32 = 20;
+
+/// A small picture made at build time (no file, so it is the same on a chip): a sky that fades into a sea, a sun in the
+/// top left corner and a red frame, so what a fit or an anchor cuts off can be seen.
+pub static PICTURE: [u8; (PICTURE_W * PICTURE_H * 4) as usize] = make_picture();
+
+const fn make_picture() -> [u8; (PICTURE_W * PICTURE_H * 4) as usize] {
+    let mut out = [0u8; (PICTURE_W * PICTURE_H * 4) as usize];
+    let mut y = 0;
+    while y < PICTURE_H {
+        let mut x = 0;
+        while x < PICTURE_W {
+            let i = ((y * PICTURE_W + x) * 4) as usize;
+            let t = (y * 255 / (PICTURE_H - 1)) as u8;
+            // Sky above the middle, sea below it.
+            let (mut r, mut g, mut b) = if y < PICTURE_H / 2 {
+                (60 + t / 2, 120 + t / 2, 230)
+            } else {
+                (20, 90 - t / 4, 140 + t / 4)
+            };
+            // The sun.
+            let (dx, dy) = (x as i32 - 6, y as i32 - 5);
+            if dx * dx + dy * dy <= 12 {
+                (r, g, b) = (255, 210, 70);
+            }
+            // The frame.
+            if x == 0 || y == 0 || x == PICTURE_W - 1 || y == PICTURE_H - 1 {
+                (r, g, b) = (230, 60, 70);
+            }
+            out[i] = r;
+            out[i + 1] = g;
+            out[i + 2] = b;
+            out[i + 3] = 255;
+            x += 1;
+        }
+        y += 1;
+    }
+    out
+}

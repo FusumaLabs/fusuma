@@ -232,6 +232,7 @@ impl<const N: usize> Tree<N> {
         }
         let mut result = Ok(());
         for part in draws.into_iter().flatten() {
+            let part = self.grown_for_frost(part).intersect(&screen);
             self.drawn.add(part);
             renderer.will_draw(part);
             result = result.and_then(|()| renderer.save());
@@ -244,7 +245,7 @@ impl<const N: usize> Tree<N> {
             result = result.and(restored);
         }
         result?;
-        Ok(Some(present))
+        Ok(Some(self.grown_for_frost(present).intersect(&screen)))
     }
 
     /// Whether a shift is waiting to be drawn, for the tests.

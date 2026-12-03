@@ -1312,6 +1312,115 @@ mod tests {
         );
     }
 
+    /// A red left and a blue right, split at x = 30, on a 64 x 64 surface.
+    fn halves<R: fusuma_render::Renderer>(r: &mut R) {
+        r.fill_rect(
+            fusuma_render::Rect::new(0, 0, 30, 64),
+            0,
+            fusuma_render::Color::rgb(255, 0, 0),
+        )
+        .unwrap();
+        r.fill_rect(
+            fusuma_render::Rect::new(30, 0, 34, 64),
+            0,
+            fusuma_render::Color::rgb(0, 0, 255),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn the_blur_of_what_is_behind_is_the_integer_renderers_to_within_rounding_in_a_clip_and_a_translation()
+     {
+        use fusuma_render::{Color, Probe, Rect, Renderer};
+        use fusuma_render_integer::{Embedded, Frame};
+        for (blur, radius) in [(3u32, 0u32), (6, 0), (6, 12), (11, 8)] {
+            let mut v = new(64, 64).unwrap();
+            let mut i = Embedded::with_layers(
+                Frame::new(64, 64, vec![0u16; 64 * 64]).unwrap(),
+                vec![0u16; 64 * 64],
+            );
+            halves(&mut v);
+            halves(&mut i);
+            for ok in [
+                v.blur_backdrop(Rect::new(6, 6, 40, 40), radius, blur)
+                    .unwrap(),
+                i.blur_backdrop(Rect::new(6, 6, 40, 40), radius, blur)
+                    .unwrap(),
+            ] {
+                assert!(ok);
+            }
+            let mut worst = 0;
+            for y in 0..64 {
+                for x in 0..64 {
+                    let (a, b) = (v.pixel(x, y).unwrap(), i.pixel(x, y).unwrap());
+                    worst = worst.max(a.r.abs_diff(b.r)).max(a.b.abs_diff(b.b));
+                }
+            }
+            // The integer renderer works in 565 colour, so it is off by a few steps of 8.
+            assert!(worst <= 24, "blur {blur} radius {radius}: {worst}");
+            assert_ne!(v.pixel(29, 30), Some(Color::rgb(255, 0, 0)), "it is soft");
+        }
+        // Inside a translation and a clip it lands where the box is, and no further.
+        let mut r = new(64, 64).unwrap();
+        halves(&mut r);
+        r.save().unwrap();
+        r.translate(4, 4).unwrap();
+        r.clip(Rect::new(0, 0, 30, 30)).unwrap();
+        assert!(r.blur_backdrop(Rect::new(-20, -20, 80, 80), 0, 6).unwrap());
+        r.restore().unwrap();
+        assert_ne!(
+            r.pixel(30, 20),
+            Some(Color::rgb(0, 0, 255)),
+            "inside the clip it is soft"
+        );
+        for x in [29, 30] {
+            let c = r.pixel(x, 20).unwrap();
+            assert!(
+                c.r > 60 && c.b > 60,
+                "the blurred edge lies on the edge, not shifted by the translation: {x} {c:?}"
+            );
+        }
+        assert_eq!(
+            r.pixel(40, 20),
+            Some(Color::rgb(0, 0, 255)),
+            "past the clip (x 34) it is as it was"
+        );
+        assert_eq!(
+            r.pixel(30, 40),
+            Some(Color::rgb(0, 0, 255)),
+            "below the clip (y 34) it is as it was"
+        );
+        assert_eq!(
+            r.pixel(2, 2),
+            Some(Color::rgb(255, 0, 0)),
+            "above and left of the clip (4) it is as it was"
+        );
+    }
+
+    #[test]
+    fn a_blur_over_a_see_through_picture_keeps_the_colour_straight() {
+        use fusuma_render::{Color, Probe, Rect, Renderer};
+        let mut r = new(64, 64).unwrap();
+        r.fill_rect(Rect::new(0, 0, 30, 64), 0, Color::rgba(255, 0, 0, 128))
+            .unwrap();
+        assert!(r.blur_backdrop(Rect::new(10, 10, 40, 20), 0, 6).unwrap());
+        let c = r.pixel(29, 20).unwrap();
+        assert!(c.a > 0 && c.a < 255, "half see-through: {c:?}");
+        assert!(c.r > 200 && c.b < 40, "still red, not darker: {c:?}");
+    }
+
+    #[test]
+    fn a_blur_of_nothing_or_of_a_box_off_the_surface_draws_nothing_and_says_it_could() {
+        use fusuma_render::{Color, Probe, Rect, Renderer};
+        let mut r = new(64, 64).unwrap();
+        halves(&mut r);
+        assert!(r.blur_backdrop(Rect::new(10, 10, 20, 20), 4, 0).unwrap());
+        assert!(r.blur_backdrop(Rect::new(10, 10, 0, 20), 4, 5).unwrap());
+        assert!(r.blur_backdrop(Rect::new(200, 200, 20, 20), 4, 5).unwrap());
+        assert_eq!(r.pixel(29, 30), Some(Color::rgb(255, 0, 0)));
+        assert_eq!(r.pixel(30, 30), Some(Color::rgb(0, 0, 255)));
+    }
+
     #[test]
     fn reading_the_picture_inside_a_clip_keeps_the_clip_and_its_restore_balanced() {
         // A render (a probe of a pixel) empties the scene; the clips still open must come back under the transform they had, or the

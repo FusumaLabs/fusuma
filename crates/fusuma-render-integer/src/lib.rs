@@ -124,7 +124,7 @@ fn bitmap_text<D: DrawTarget<Color = Rgb565>>(
 pub use fusuma_render::bitmap::{font_for, font_for_char, runs, text_size};
 
 /// The widest window half a blur uses (a bigger blur is the same window drawn again).
-const BLUR_MAX: u32 = 8;
+const BLUR_MAX: u32 = fusuma_render::BLUR_REACH;
 
 /// Blurs `n` pixels of `data` (565 colours) that start at `base` and are `stride` apart, in place: each becomes the average of
 /// the `2 * reach + 1` around it, with the first and last repeated past the ends.
@@ -1162,8 +1162,9 @@ where
                     return Ok(false);
                 }
             }
-            let reach = blur.min(BLUR_MAX) as usize;
-            for _ in 0..1 + blur.saturating_sub(1) / BLUR_MAX.max(1) {
+            let (passes, reach) = fusuma_render::blur_passes(blur);
+            let reach = reach as usize;
+            for _ in 0..passes {
                 for row in 0..h {
                     box_blur(pixels, row * w, 1, w, reach);
                 }

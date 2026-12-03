@@ -84,6 +84,8 @@ pub mod wid {
     pub const TILE0: Id = Id::new(160);
     /// The dropdown's row of the first palette, in `Palette::ALL`'s order.
     pub const PALETTE_ROW0: Id = Id::new(200);
+    /// The pictures of the Images page (eight).
+    pub const IMAGE0: Id = Id::new(240);
 }
 
 /// What the pages send.
@@ -1076,6 +1078,9 @@ pub fn effects<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
             fade_card(look, "Danger", Fade::Tone(Tone::Danger)),
         ))
         .gap(look.sm),
+        (!look.micro).then(|| section("Frost: the page behind it, blurred")),
+        #[cfg(feature = "box-model")]
+        frost_demo(look),
     )
 }
 
@@ -1087,6 +1092,90 @@ fn fade_card<'a>(look: Look, name: &'a str, fade: Fade) -> impl fusuma::View<Pag
         .padding(look.sm)
         .round(Round::Medium)
         .background(Surface::Gradient(fade))
+}
+
+/// A box of the Images page: the picture in a box of 56 x 56, filled as `fit` says and placed as `at` says, with its name.
+fn picture<'a>(
+    look: Look,
+    n: u16,
+    name: &'a str,
+    fit: fusuma::Fit,
+    at: fusuma::Anchor,
+) -> impl fusuma::View<PageMsg> + 'a {
+    use crate::effects::{PICTURE, PICTURE_H, PICTURE_W};
+    column((
+        named(
+            Id::new(wid::IMAGE0.0 + n),
+            fusuma::image(PICTURE_W, PICTURE_H, &PICTURE)
+                .boxed(56, 56)
+                .fit(fit)
+                .anchor(at),
+        ),
+        text(name).caption(),
+    ))
+    .gap(look.sm)
+}
+
+/// The Images page: one picture in a box of another shape, filled the four ways a box can fill, then placed three ways.
+pub fn images<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
+    use fusuma::{Along, Anchor, Fit};
+    (
+        (!look.lite).then(|| text("Images").title()),
+        (!look.micro).then(|| section("Fit")),
+        wrap((
+            picture(look, 0, "Own size", Fit::Own, Anchor::CENTER),
+            picture(look, 1, "Fill", Fit::Fill, Anchor::CENTER),
+            picture(look, 2, "Contain", Fit::Contain, Anchor::CENTER),
+            picture(look, 3, "Cover", Fit::Cover, Anchor::CENTER),
+        ))
+        .width(Length::Fill(1))
+        .gap(look.md),
+        (!look.micro).then(|| section("Anchor (the part that shows)")),
+        wrap((
+            picture(look, 4, "Top left", Fit::Cover, Anchor::TOP_LEFT),
+            picture(look, 5, "Middle", Fit::Cover, Anchor::CENTER),
+            picture(look, 6, "Bottom right", Fit::Cover, Anchor::BOTTOM_RIGHT),
+            picture(
+                look,
+                7,
+                "Left, middle",
+                Fit::Cover,
+                Anchor::new(Along::Start, Along::Middle),
+            ),
+        ))
+        .width(Length::Fill(1))
+        .gap(look.md),
+    )
+}
+
+/// A box of colours with a frosted card pinned over the seams: what is under the card is blurred, and where a renderer
+/// cannot blur (no room for a layer) the card is nearly solid instead.
+#[cfg(feature = "box-model")]
+fn frost_demo<'a>(look: Look) -> impl fusuma::View<PageMsg> + 'a {
+    row((
+        column(())
+            .width(Length::Fill(1))
+            .height(Length::Fixed(96))
+            .background(Surface::Primary),
+        column(())
+            .width(Length::Fill(1))
+            .height(Length::Fixed(96))
+            .background(Surface::Tone(Tone::Info)),
+        column(())
+            .width(Length::Fill(1))
+            .height(Length::Fixed(96))
+            .background(Surface::Tone(Tone::Success)),
+        column((
+            text("Frosted glass").title(),
+            text("blurred behind").caption(),
+        ))
+        .width(Length::Fixed(if look.micro { 120 } else { 220 }))
+        .height(Length::Fixed(64))
+        .padding(look.sm)
+        .round(Round::Medium)
+        .background(Surface::Frost)
+        .pin(fusuma::Pin::TopLeft, 130, 16),
+    ))
 }
 
 /// The Pickers page: a date, a time, a choice, a tree, a fold and a split view.

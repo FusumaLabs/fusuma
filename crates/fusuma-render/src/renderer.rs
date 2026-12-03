@@ -215,8 +215,10 @@ pub trait Renderer {
     /// `blur` is the radius in pixels (a backend may cap it; 0 does nothing). Colour is averaged over a square window, so the
     /// result is soft but not a true Gaussian.
     ///
-    /// Returns false, and changes nothing, when this backend cannot (the default; Vello has no way to read its picture
-    /// back), or has no room or no way to read the pixels back: the caller draws its panel a little more opaque instead.
+    /// Returns false, and changes nothing, when this backend cannot (the default), or has no room or no way to read the
+    /// pixels back (the integer renderer needs room for a layer, the Vello ones render the picture so far and read it back,
+    /// which costs a render of the whole scene, and refuse an area over 4 million pixels): the caller draws its panel a
+    /// little more opaque instead.
     ///
     /// # Errors
     /// Returns the backend's error.

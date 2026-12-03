@@ -237,6 +237,8 @@ pub enum Page {
     Overview,
     /// Gradients, a dashed stroke and a shader that moves.
     Effects,
+    /// A picture filled and placed in a box.
+    Images,
     /// A small control panel for a room: tabs, a reading, a list and tags.
     Climate,
     /// A grid of tiles with pixel art and page dots.
@@ -249,7 +251,7 @@ pub enum Page {
 
 impl Page {
     /// Every page, in sidebar order.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Foundations,
         Self::Elevation,
         Self::Typography,
@@ -264,6 +266,7 @@ impl Page {
         Self::Progress,
         Self::Reading,
         Self::Effects,
+        Self::Images,
         Self::Navigation,
         Self::Bars,
         Self::Components,
@@ -282,7 +285,12 @@ impl Page {
             Self::Buttons | Self::Selection | Self::Controls | Self::Text | Self::Pickers => {
                 "Input"
             }
-            Self::List | Self::Data | Self::Progress | Self::Reading | Self::Effects => "Display",
+            Self::List
+            | Self::Data
+            | Self::Progress
+            | Self::Reading
+            | Self::Effects
+            | Self::Images => "Display",
             Self::Navigation | Self::Bars | Self::Components => "Structure",
             Self::Overview
             | Self::Climate
@@ -316,6 +324,7 @@ impl Page {
             Self::Components => "Components",
             Self::Data => "Data",
             Self::Effects => "Effects",
+            Self::Images => "Images",
             Self::Pickers => "Pickers",
             Self::Bars => "Bars",
         }
@@ -495,8 +504,8 @@ impl Model {
     }
 
     /// The pages in the order they are shown, and how many.
-    fn shown(&self) -> ([Page; 22], usize) {
-        let mut out = [Page::Foundations; 22];
+    fn shown(&self) -> ([Page; 23], usize) {
+        let mut out = [Page::Foundations; 23];
         let mut n = 0;
         for p in Page::ALL {
             if !self.hidden(p) {
@@ -1050,6 +1059,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                         Page::Components
                             | Page::Data
                             | Page::Effects
+                            | Page::Images
                             | Page::Pickers
                             | Page::Bars
                             | Page::Icons
@@ -1091,7 +1101,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                     lazy(&key, move || {
                         if micro {
                             // A tiny panel: one tile to a row, a list the keys walk through.
-                            let tiles: [_; 22] = core::array::from_fn(|i| {
+                            let tiles: [_; 23] = core::array::from_fn(|i| {
                                 let p = Page::ALL[i];
                                 (!m.hidden(p)).then(|| {
                                     tile(
@@ -1105,7 +1115,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                             });
                             Either::First(grid(scroll(tiles), gap))
                         } else {
-                            let rows: [_; 11] = core::array::from_fn(|r| {
+                            let rows: [_; 12] = core::array::from_fn(|r| {
                                 let k = 2 * r;
                                 // An odd number of pages leaves the last row half empty: a spacer keeps the tile as
                                 // wide as the others.
@@ -1151,7 +1161,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
         let key = (m.page.name(), design.title(), sp.sm, sp.xs, wide(240));
         let sidebar = lazy(&key, move || {
             // A caption over the first page of each section, then the pages.
-            let entries: [_; 44] = core::array::from_fn(|k| {
+            let entries: [_; 46] = core::array::from_fn(|k| {
                 let p = Page::ALL[k / 2];
                 if m.hidden(p) {
                     None
@@ -1497,6 +1507,7 @@ impl PageView<'_> {
             Page::Components => self.put(cx, at, pages::components(look, s)),
             Page::Data => self.put(cx, at, pages::data(look, s)),
             Page::Effects => self.put(cx, at, pages::effects(look, s)),
+            Page::Images => self.put(cx, at, pages::images(look, s)),
             Page::Pickers => self.put(cx, at, pages::pickers(look, s)),
             Page::Bars => self.put(cx, at, pages::bars(look, s)),
         }
@@ -3783,6 +3794,44 @@ mod tests {
         assert_eq!(s.is_dark(), !was, "the same again keeps it");
         App::appearance(&mut s, was);
         assert_eq!(s.is_dark(), was);
+    }
+
+    #[test]
+    fn the_images_page_shows_one_picture_filled_and_placed_eight_ways() {
+        use fusuma::{Anchor, Fit};
+        let (mut s, mut r) = app();
+        go(&mut s, Page::Images);
+        settle(&mut s);
+        s.frame(&mut r).unwrap();
+        let ids: std::vec::Vec<_> = (0..8)
+            .map(|k| s.find(nth(wid::IMAGE0, k)).unwrap())
+            .collect();
+        assert_eq!(ids.len(), 8);
+        let fits: std::vec::Vec<_> = ids
+            .iter()
+            .map(|i| s.tree().image_fit(*i).unwrap())
+            .collect();
+        for fit in [Fit::Own, Fit::Fill, Fit::Contain, Fit::Cover] {
+            assert!(fits.contains(&fit), "{fit:?}");
+        }
+        let anchors: std::vec::Vec<_> = ids
+            .iter()
+            .map(|i| s.tree().image_anchor(*i).unwrap())
+            .collect();
+        assert!(anchors.contains(&Anchor::TOP_LEFT) && anchors.contains(&Anchor::BOTTOM_RIGHT));
+        // Cover and Contain differ in what they draw in the same box.
+        let rect = |fit| {
+            let id = *ids
+                .iter()
+                .find(|i| s.tree().image_fit(**i) == Some(fit))
+                .unwrap();
+            s.rect_of(id).unwrap()
+        };
+        assert_eq!(
+            rect(Fit::Cover).w,
+            rect(Fit::Contain).w,
+            "the boxes are alike"
+        );
     }
 
     #[test]

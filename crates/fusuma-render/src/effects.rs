@@ -371,6 +371,19 @@ fn grown(r: Rect, by: i64) -> Rect {
     )
 }
 
+/// The widest window half of a backdrop blur uses, in pixels: a bigger blur is the same window drawn again
+/// ([`Renderer::blur_backdrop`](crate::Renderer::blur_backdrop)), so every backend gives the same picture.
+pub const BLUR_REACH: u32 = 8;
+
+/// How many times a backdrop blur of radius `blur` draws its window (`BLUR_REACH` wide at most) and how wide the window is.
+#[must_use]
+pub const fn blur_passes(blur: u32) -> (u32, u32) {
+    (
+        1 + blur.saturating_sub(1) / BLUR_REACH,
+        if blur < BLUR_REACH { blur } else { BLUR_REACH },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     extern crate std;

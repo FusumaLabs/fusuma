@@ -6,6 +6,20 @@ use fusuma_render::{Color, Point, Rect, Renderer, Size};
 use crate::theme::{ButtonState, ButtonStyle, Theme};
 use crate::tree::{Flags, Kind, Tree};
 
+fn contains(outer: &Rect, inner: &Rect) -> bool {
+    inner.x >= outer.x
+        && inner.y >= outer.y
+        && inner.right() <= outer.right()
+        && inner.bottom() <= outer.bottom()
+}
+
+/// The blur radius of [`Surface::Frost`](crate::theme::Surface::Frost), in pixels.
+const FROST_BLUR: u32 = 6;
+/// How much of the card colour shows over the blur (255 is solid).
+const FROST_TINT: u8 = 140;
+/// The same where nothing can be blurred: nearly solid, so the text on it is as easy to read.
+const FROST_SOLID: u8 = 245;
+
 /// A colour part-way between two, in whole channel steps.
 fn mix(a: Color, b: Color, t: Fx) -> Color {
     let ch = |x: u8, y: u8| {
@@ -275,6 +289,30 @@ impl<const N: usize> Tree<N> {
         })
     }
 
+    /// `part` grown to take in every frosted box it touches, whole: the blur of such a box reads the picture under it, which
+    /// has to be the page and not the box's own earlier picture, so the page under all of it is drawn again. A box that
+    /// the growth then reaches is taken in too.
+    pub(crate) fn grown_for_frost(&self, part: Rect) -> Rect {
+        let mut part = part;
+        // Each round can only add boxes, and there are fewer boxes than nodes; a few rounds settle any real screen.
+        for _ in 0..4 {
+            let mut grew = false;
+            for n in &self.nodes[..self.len()] {
+                if n.style.background == crate::theme::Surface::Frost {
+                    let o = n.rect.intersect(&part);
+                    if o.w > 0 && o.h > 0 && !contains(&part, &n.rect) {
+                        part = part.union(&n.rect);
+                        grew = true;
+                    }
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+        part
+    }
+
     fn paint_node<R: Renderer>(&self, i: usize, r: &mut R, theme: &Theme) -> Result<(), R::Error> {
         let n = &self.nodes[i];
         let rect = n.rect;
@@ -299,9 +337,15 @@ impl<const N: usize> Tree<N> {
                             &theme.colors,
                         )?;
                     }
+                    let radius = theme.radius(n.style.round);
                     match theme.gradient(n.style.background) {
-                        Some(g) => r.fill_gradient(rect, theme.radius(n.style.round), g)?,
-                        None => r.fill_rect(rect, theme.radius(n.style.round), color)?,
+                        Some(g) => r.fill_gradient(rect, radius, g)?,
+                        None if n.style.background == crate::theme::Surface::Frost => {
+                            let blurred = r.blur_backdrop(rect, radius, FROST_BLUR)?;
+                            let a = if blurred { FROST_TINT } else { FROST_SOLID };
+                            r.fill_rect(rect, radius, color.with_alpha(a))?;
+                        }
+                        None => r.fill_rect(rect, radius, color)?,
                     }
                     // A card gets an outline and ticks in the corners.
                     if (theme.decor.ticks != 0
@@ -753,5 +797,198 @@ mod tests {
         assert!(t.needs_frame());
         assert_eq!(t.take_damage(), t.rect(t.root().unwrap()));
         Tree::<2>::new().invalidate();
+    }
+
+    /// A page of two colour halves with a frosted box over the seam, and the text node under its left corner.
+    #[cfg(feature = "box-model")]
+    fn frosted_page(frost: Surface) -> (Tree<16>, NodeId) {
+        use crate::tree::Pin;
+        let mut t: Tree<16> = Tree::new();
+        let root = t
+            .row(
+                None,
+                Style::new()
+                    .width(Length::Fixed(100))
+                    .height(Length::Fixed(60)),
+            )
+            .unwrap();
+        t.column(
+            Some(root),
+            Style::new()
+                .width(Length::Fill(1))
+                .height(Length::Fill(1))
+                .background(Surface::Tone(crate::Tone::Danger)),
+        )
+        .unwrap();
+        let label = t
+            .column(
+                Some(root),
+                Style::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Fill(1))
+                    .background(Surface::Tone(crate::Tone::Success)),
+            )
+            .unwrap();
+        let note = t.label(Some(label), "ab", TextRole::Body).unwrap();
+        t.column(
+            Some(root),
+            Style::new()
+                .width(Length::Fixed(50))
+                .height(Length::Fixed(36))
+                .background(frost)
+                .pin(Pin::TopLeft, 25, 12),
+        )
+        .unwrap();
+        (t, note)
+    }
+
+    #[cfg(feature = "box-model")]
+    type Layered = fusuma_render_integer::Embedded<
+        fusuma_render_integer::Frame<std::vec::Vec<u16>>,
+        std::vec::Vec<u16>,
+    >;
+
+    #[cfg(feature = "box-model")]
+    fn layered(w: u32, h: u32, room: usize) -> Layered {
+        fusuma_render_integer::Embedded::with_layers(
+            fusuma_render_integer::Frame::new(
+                w as u16,
+                h as u16,
+                std::vec![0u16; (w * h) as usize],
+            )
+            .unwrap(),
+            std::vec![0u16; room],
+        )
+    }
+
+    #[cfg(feature = "box-model")]
+    fn apart(a: Color, b: Color) -> u32 {
+        u32::from(a.r.abs_diff(b.r)) + u32::from(a.g.abs_diff(b.g)) + u32::from(a.b.abs_diff(b.b))
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_frosted_box_blurs_the_seam_under_it_and_is_nearly_solid_where_nothing_can_blur() {
+        let seam = |frost: Surface, room: usize| {
+            let (mut t, _) = frosted_page(frost);
+            let mut s = layered(100, 60, room);
+            t.update(&s, &THEME, Rect::new(0, 0, 100, 60));
+            s.clear(THEME.colors.background).unwrap();
+            t.paint(&mut s, &THEME).unwrap();
+            (s.pixel(46, 30).unwrap(), s.pixel(54, 30).unwrap())
+        };
+        // A plain card over the seam: the two sides are both the card colour, so no seam shows.
+        let (a, b) = seam(Surface::Surface, 4000);
+        assert!(apart(a, b) <= 6, "a card hides the seam");
+        // Frost with room to blur: the seam shows through, soft (the two sides are not the same colour, and they lie
+        // between what is under them).
+        let (fa, fb) = seam(Surface::Frost, 4000);
+        assert!(
+            apart(fa, fb) > apart(a, b) + 6,
+            "the glass lets the colours through: {fa:?} {fb:?}"
+        );
+        // Without room the glass is nearly solid: it shows less of what is under it than with the blur.
+        let (na, nb) = seam(Surface::Frost, 0);
+        assert!(
+            apart(na, nb) < apart(fa, fb),
+            "no room, no blur: {na:?} {nb:?}"
+        );
+        assert!(
+            apart(na, nb) <= 20,
+            "and the card colour is nearly all there is"
+        );
+        // The blur is soft: the pixels one step either side of the seam differ less than the colours below them do.
+        let (mut t, _) = frosted_page(Surface::Frost);
+        let mut s = layered(100, 60, 4000);
+        t.update(&s, &THEME, Rect::new(0, 0, 100, 60));
+        s.clear(THEME.colors.background).unwrap();
+        t.paint(&mut s, &THEME).unwrap();
+        let (l, r) = (s.pixel(49, 30).unwrap(), s.pixel(50, 30).unwrap());
+        let (ul, ur) = (s.pixel(10, 30).unwrap(), s.pixel(90, 30).unwrap());
+        assert!(
+            apart(l, r) * 4 < apart(ul, ur),
+            "the seam is soft: {l:?} {r:?}"
+        );
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_change_behind_a_frosted_box_draws_the_whole_box_again_and_the_picture_is_the_full_picture()
+    {
+        let screen = Rect::new(0, 0, 100, 60);
+        let (mut t, note) = frosted_page(Surface::Frost);
+        let mut s = layered(100, 60, 4000);
+        t.update(&s, &THEME, screen);
+        t.paint_frame(&mut s, &THEME, screen).unwrap();
+        // The text under the box's right edge changes: a small damage that touches the glass.
+        t.set_text(note, "a much longer note");
+        t.update(&s, &THEME, screen);
+        let shown = t.paint_frame(&mut s, &THEME, screen).unwrap().unwrap();
+        let glass = Rect::new(25, 12, 50, 36);
+        assert!(
+            shown.intersect(&glass) == glass,
+            "the glass is in what is shown: {shown:?}"
+        );
+        // The same state drawn from nothing.
+        let mut whole = layered(100, 60, 4000);
+        t.update(&whole, &THEME, screen);
+        whole.clear(THEME.colors.background).unwrap();
+        t.paint(&mut whole, &THEME).unwrap();
+        for y in 0..60 {
+            for x in 0..100 {
+                assert_eq!(s.pixel(x, y), whole.pixel(x, y), "at {x},{y}");
+            }
+        }
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn frost_grows_a_part_to_take_in_every_box_it_touches_and_leaves_a_part_that_misses_alone() {
+        let screen = Rect::new(0, 0, 100, 60);
+        let (mut t, _) = frosted_page(Surface::Frost);
+        let s = layered(100, 60, 4000);
+        t.update(&s, &THEME, screen);
+        let glass = Rect::new(25, 12, 50, 36);
+        let hit = Rect::new(60, 20, 10, 10);
+        assert_eq!(t.grown_for_frost(hit), hit.union(&glass));
+        assert_eq!(
+            t.grown_for_frost(glass),
+            glass,
+            "a part that holds it already"
+        );
+        let miss = Rect::new(80, 50, 5, 5);
+        assert_eq!(t.grown_for_frost(miss), miss);
+        // A second pane that only the first one's growth reaches is taken in too.
+        let mut two: Tree<16> = Tree::new();
+        let root = two
+            .row(
+                None,
+                Style::new()
+                    .width(Length::Fixed(100))
+                    .height(Length::Fixed(60)),
+            )
+            .unwrap();
+        // The farthest pane first, so one pass over the nodes is not enough.
+        for (w, x) in [(30, 50), (30, 25), (30, 0)] {
+            two.column(
+                Some(root),
+                Style::new()
+                    .width(Length::Fixed(w))
+                    .height(Length::Fixed(20))
+                    .background(Surface::Frost)
+                    .pin(crate::tree::Pin::TopLeft, x, 10),
+            )
+            .unwrap();
+        }
+        two.update(&s, &THEME, screen);
+        let poke = Rect::new(2, 12, 4, 4);
+        assert_eq!(
+            two.grown_for_frost(poke),
+            Rect::new(0, 10, 80, 20),
+            "the pane the poke touches, and the ones that touch it, and theirs"
+        );
+        let (mut plain, _) = frosted_page(Surface::Surface);
+        plain.update(&s, &THEME, screen);
+        assert_eq!(plain.grown_for_frost(hit), hit, "a card is no glass");
     }
 }

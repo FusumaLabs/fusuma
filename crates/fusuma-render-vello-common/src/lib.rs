@@ -871,6 +871,16 @@ impl<S: Scene> Renderer for Backend<S> {
         scaled_text_size(style.size, text)
     }
 
+    fn blur_backdrop(&mut self, rect: Rect, radius: u32, blur: u32) -> Result<bool, Self::Error> {
+        if blur == 0 || rect.is_empty() {
+            return Ok(true);
+        }
+        self.save()?;
+        let done = self.blur_saved(rect, radius, blur);
+        self.restore()?;
+        done
+    }
+
     fn draw_image(&mut self, image: &Image<'_>, at: Point) -> Res {
         self.draw_image_in(image, Rect::new(at.x, at.y, image.width(), image.height()))
     }
@@ -921,6 +931,120 @@ impl<S: Scene> Renderer for Backend<S> {
         ));
         i.scene.set_paint_transform(Affine::IDENTITY);
         Ok(())
+    }
+}
+
+impl<S: Scene> Backend<S> {
+    /// The body of `blur_backdrop`, inside a save and a restore: the picture so far is rendered and read back, the part
+    /// inside `rect` is blurred, and drawn again over it through the corners of `radius`. The picture is read as
+    /// premultiplied colour; a target that is see-through gets its blur drawn over what it had, so the box should lie over an
+    /// opaque page (the toolkit clears to the page colour).
+    fn blur_saved(
+        &mut self,
+        rect: Rect,
+        radius: u32,
+        blur: u32,
+    ) -> Result<bool, Error<Infallible>> {
+        self.clip_rounded(rect, radius)?;
+        let i = self.inner.get_mut();
+        let surface = Rect::new(0, 0, i.size.w, i.size.h);
+        let area = i.state.clip.intersect(&surface);
+        if area.is_empty() {
+            return Ok(true);
+        }
+        let (w, h) = (area.w as usize, area.h as usize);
+        if w * h > BLUR_MAX_AREA {
+            return Ok(false);
+        }
+        let stride = i.size.w as usize * 4;
+        let all = i.scene.pixels();
+        let mut px = Vec::with_capacity(w * h * 4);
+        for y in 0..h {
+            let at = (area.y as usize + y) * stride + area.x as usize * 4;
+            let Some(row) = all.get(at..at + w * 4) else {
+                return Ok(false);
+            };
+            px.extend_from_slice(row);
+        }
+        blur_premultiplied(&mut px, w, h, blur);
+        // Back to straight colour for the image.
+        for c in px.as_chunks_mut::<4>().0 {
+            let a = u32::from(c[3]);
+            if a != 0 && a != 255 {
+                for v in &mut c[..3] {
+                    *v = ((u32::from(*v) * 255 + a / 2) / a).min(255) as u8;
+                }
+            }
+        }
+        let Some(image) = Image::new(area.w, area.h, &px) else {
+            return Ok(false);
+        };
+        let (tx, ty) = (i.state.tx, i.state.ty);
+        self.draw_image_in(&image, area.translate(-tx, -ty))?;
+        Ok(true)
+    }
+}
+
+/// The largest area (in pixels) a backdrop blur reads back and draws again.
+const BLUR_MAX_AREA: usize = 1 << 22;
+
+/// Blurs `rgba` (premultiplied, `w` x `h`, 4 bytes a pixel) the way every backend does: the window of `2 * reach + 1` pixels
+/// along the rows, then down the columns, with the first and last pixel of a line repeated past its ends, drawn again for a
+/// bigger blur.
+fn blur_premultiplied(rgba: &mut [u8], w: usize, h: usize, blur: u32) {
+    let (passes, reach) = fusuma_render::blur_passes(blur);
+    let reach = reach as usize;
+    if reach == 0 {
+        return;
+    }
+    let mut line: Vec<[u8; 4]> = Vec::with_capacity(w.max(h));
+    for _ in 0..passes {
+        for y in 0..h {
+            blur_line(rgba, y * w * 4, 4, w, reach, &mut line);
+        }
+        for x in 0..w {
+            blur_line(rgba, x * 4, w * 4, h, reach, &mut line);
+        }
+    }
+}
+
+/// One line of `n` pixels that start at byte `base` and are `step` bytes apart, averaged over `2 * reach + 1` around each.
+fn blur_line(
+    data: &mut [u8],
+    base: usize,
+    step: usize,
+    n: usize,
+    reach: usize,
+    line: &mut Vec<[u8; 4]>,
+) {
+    if n < 2 {
+        return;
+    }
+    line.clear();
+    for k in 0..n {
+        let at = base + k * step;
+        line.push([data[at], data[at + 1], data[at + 2], data[at + 3]]);
+    }
+    let get = |i: isize| line[i.clamp(0, n as isize - 1) as usize];
+    let window = 2 * reach as u32 + 1;
+    let mut sum = [0u32; 4];
+    for j in -(reach as isize)..=reach as isize {
+        for (s, v) in sum.iter_mut().zip(get(j)) {
+            *s += u32::from(v);
+        }
+    }
+    for i in 0..n {
+        let at = base + i * step;
+        for c in 0..4 {
+            data[at + c] = ((sum[c] + window / 2) / window) as u8;
+        }
+        let (gone, came) = (
+            get(i as isize - reach as isize),
+            get(i as isize + reach as isize + 1),
+        );
+        for c in 0..4 {
+            sum[c] = sum[c] + u32::from(came[c]) - u32::from(gone[c]);
+        }
     }
 }
 
@@ -999,6 +1123,111 @@ pub fn stroke(width: f64) -> Stroke {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn line(px: &[[u8; 4]]) -> Vec<u8> {
+        px.iter().flatten().copied().collect()
+    }
+
+    #[test]
+    fn a_blur_keeps_flat_colour_softens_an_edge_and_keeps_the_sum_across_it() {
+        // Flat stays flat, at any blur.
+        let mut flat = line(&[[90, 40, 10, 255]; 12]);
+        let before = flat.clone();
+        blur_premultiplied(&mut flat, 12, 1, 20);
+        assert_eq!(flat, before);
+        // An edge: black then white, 20 wide. Soft in the middle, whole at the ends, and monotone.
+        let mut edge = Vec::new();
+        for x in 0..20 {
+            edge.extend_from_slice(&[if x < 10 { 0 } else { 255 }; 3]);
+            edge.push(255);
+        }
+        blur_premultiplied(&mut edge, 20, 1, 2);
+        let r = |x: usize| edge[x * 4];
+        assert_eq!((r(0), r(19)), (0, 255), "far from the edge it is as it was");
+        assert!(
+            r(9) > 20 && r(9) < 235 && r(10) > 20 && r(10) < 235,
+            "soft: {} {}",
+            r(9),
+            r(10)
+        );
+        assert!((0..19).all(|x| r(x) <= r(x + 1)), "still black to white");
+        assert!((0..20).all(|x| edge[x * 4 + 3] == 255), "alpha is kept");
+        assert_eq!(
+            u32::from(r(9)) + u32::from(r(10)),
+            255,
+            "the two sides of a centred edge are mirrors"
+        );
+    }
+
+    #[test]
+    fn a_blur_goes_down_the_columns_too_and_more_than_the_widest_window_is_drawn_again() {
+        // A bright pixel in a dark 21 x 21 square spreads to the rows and columns around it.
+        let mut px = vec![0u8; 21 * 21 * 4];
+        let at = |x: usize, y: usize| (y * 21 + x) * 4;
+        px[at(10, 10)] = 255;
+        px[at(10, 10) + 3] = 255;
+        let mut one = px.clone();
+        blur_premultiplied(&mut one, 21, 21, 2);
+        assert!(
+            one[at(10, 12)] > 0 && one[at(12, 10)] > 0,
+            "along both axes"
+        );
+        assert_eq!(one[at(10, 13)], 0, "no further than the window");
+        assert_eq!(
+            one[at(10, 10)],
+            one[at(12, 12)],
+            "a square window: the corner is as bright as the middle"
+        );
+        // A blur of 16 is two windows of 8: a lit block of 9 x 9 in 41 x 41 reaches further than with one window.
+        let at = |x: usize, y: usize| (y * 41 + x) * 4;
+        let mut block = vec![0u8; 41 * 41 * 4];
+        for y in 16..25 {
+            for x in 16..25 {
+                block[at(x, y)] = 255;
+                block[at(x, y) + 3] = 255;
+            }
+        }
+        let (mut wide, mut narrow) = (block.clone(), block);
+        blur_premultiplied(&mut wide, 41, 41, 16);
+        blur_premultiplied(&mut narrow, 41, 41, 8);
+        assert!(
+            wide[at(20, 20)] < narrow[at(20, 20)],
+            "the same light, spread wider"
+        );
+        assert_eq!(
+            narrow[at(38, 20)],
+            0,
+            "one window stops at 8 from the block"
+        );
+        assert!(wide[at(38, 20)] > 0, "two windows reach further");
+    }
+
+    #[test]
+    fn a_blur_rounds_to_the_nearest_and_repeats_the_last_pixel_past_each_end() {
+        let mut row = line(&[[0; 4], [0; 4], [2, 2, 2, 2], [0; 4], [0; 4]]);
+        blur_premultiplied(&mut row, 5, 1, 1);
+        let reds: Vec<u8> = row.chunks(4).map(|p| p[0]).collect();
+        assert_eq!(reds, [0, 1, 1, 1, 0], "two thirds rounds up");
+        let mut left = line(&[[255; 4], [0; 4], [0; 4], [0; 4], [0; 4], [0; 4]]);
+        blur_premultiplied(&mut left, 6, 1, 1);
+        assert_eq!(left[0], 170, "the first pixel is repeated before the start");
+        let mut right = line(&[[0; 4], [0; 4], [0; 4], [0; 4], [255; 4]]);
+        blur_premultiplied(&mut right, 5, 1, 1);
+        assert_eq!(right[16], 170, "and the last one after the end");
+        assert_eq!(right[12], 85);
+    }
+
+    #[test]
+    fn a_blur_of_nothing_a_single_pixel_or_a_one_pixel_line_is_left_alone() {
+        let mut one = vec![5u8, 6, 7, 255];
+        blur_premultiplied(&mut one, 1, 1, 6);
+        assert_eq!(one, [5, 6, 7, 255]);
+        let mut row = line(&[[0, 0, 0, 255], [255, 255, 255, 255], [0, 0, 0, 255]]);
+        let before = row.clone();
+        blur_premultiplied(&mut row, 3, 1, 0);
+        assert_eq!(row, before, "a radius of 0 does nothing");
+        blur_premultiplied(&mut [], 0, 0, 3);
+    }
 
     /// A scene that only records what it was told, to test the mapping without a rasterizer.
     #[derive(Default, Debug)]

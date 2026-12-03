@@ -1493,6 +1493,10 @@ pub enum Surface {
     Tone(Tone),
     /// A tone's colour thinned out into a card: a tinted background for a message, with ordinary text on it.
     ToneSoft(Tone),
+    /// Frosted glass: what is behind the box is blurred and the card colour laid over it, a little see-through. On a
+    /// renderer that cannot blur (no room for a layer, or a GPU) the card colour is nearly solid instead. The box is
+    /// always drawn whole when anything under it changes, so the blur never reads its own earlier picture.
+    Frost,
     /// A colour that fades down the box (see [`Fade`]); the surface colour of it is where it starts.
     Gradient(Fade),
 }
@@ -1733,6 +1737,7 @@ impl Theme {
             Surface::Tone(t) => Some(self.colors.tone(t)),
             Surface::ToneSoft(t) => Some(mix(self.colors.surface, self.colors.tone(t), 160)),
             Surface::Gradient(f) => Some(self.fade_ends(f).0),
+            Surface::Frost => Some(self.colors.surface),
         }
     }
 

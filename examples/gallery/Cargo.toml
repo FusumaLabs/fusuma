@@ -10,7 +10,9 @@ repository.workspace = true
 publish = false
 
 [features]
-default = ["fonts"]
+default = ["fonts", "box-model"]
+# Pinned boxes (the frosted card of the Effects page). Every node grows by 16 bytes with it, so a chip leaves it off.
+box-model = ["fusuma/box-model"]
 # Smooth text (Inter, Inter Bold, JetBrains Mono) and icons (Lucide). Without them text is the built-in
 # bitmap font and the icons row is left out.
 fonts = ["fusuma/fonts-fusuma", "fusuma/icons-all"]
