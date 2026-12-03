@@ -130,6 +130,18 @@ fn speed() {
         s.draw_shadow(Rect::new(90, 140, 300, 200), 16, Shadow::drop(24, 8, 120))
             .unwrap();
     });
+    time("backdrop blur 240x120, 8", 100, |s| {
+        assert!(
+            s.blur_backdrop(Rect::new(120, 180, 240, 120), 0, 8)
+                .unwrap()
+        );
+    });
+    time("backdrop blur 240x120, round, 8", 100, |s| {
+        assert!(
+            s.blur_backdrop(Rect::new(120, 180, 240, 120), 16, 8)
+                .unwrap()
+        );
+    });
     time("a faded group, 240x120", 200, |s| {
         s.push_layer(Rect::new(120, 180, 240, 120), 128).unwrap();
         s.fill_rect(Rect::new(120, 180, 240, 120), 12, Color::rgb(30, 30, 40))

@@ -123,6 +123,58 @@ fn bitmap_text<D: DrawTarget<Color = Rgb565>>(
 
 pub use fusuma_render::bitmap::{font_for, font_for_char, runs, text_size};
 
+/// The widest window half a blur uses (a bigger blur is the same window drawn again).
+const BLUR_MAX: u32 = 8;
+
+/// Blurs `n` pixels of `data` (565 colours) that start at `base` and are `stride` apart, in place: each becomes the average of
+/// the `2 * reach + 1` around it, with the first and last repeated past the ends.
+fn box_blur(data: &mut [u16], base: usize, stride: usize, n: usize, reach: usize) {
+    if n < 2 || reach == 0 {
+        return;
+    }
+    let at = |k: usize| base + k * stride;
+    let parts = |c: u16| {
+        (
+            u32::from(c >> 11),
+            u32::from((c >> 5) & 63),
+            u32::from(c & 31),
+        )
+    };
+    let (first, last) = (data[at(0)], data[at(n - 1)]);
+    let get = |data: &[u16], i: isize| match usize::try_from(i) {
+        Err(_) => first,
+        Ok(i) if i >= n => last,
+        Ok(i) => data[at(i)],
+    };
+    let reach_i = reach as isize;
+    let window = 2 * reach as u32 + 1;
+    let (mut r, mut g, mut b) = (0u32, 0u32, 0u32);
+    for j in -reach_i..=reach_i {
+        let (pr, pg, pb) = parts(get(data, j));
+        (r, g, b) = (r + pr, g + pg, b + pb);
+    }
+    // The originals of the last `reach + 1` pixels (the ones this pass has already overwritten).
+    let mut ring = [0u16; BLUR_MAX as usize + 1];
+    let slots = reach + 1;
+    for i in 0..n {
+        ring[i % slots] = data[at(i)];
+        let half = window / 2;
+        data[at(i)] = ((((r + half) / window) << 11)
+            | (((g + half) / window) << 5)
+            | ((b + half) / window)) as u16;
+        // Out goes the pixel `reach` behind, in comes the one `reach + 1` ahead.
+        let out = i as isize - reach_i;
+        let gone = if out < 0 {
+            first
+        } else {
+            ring[out as usize % slots]
+        };
+        let came = get(data, i as isize + reach_i + 1);
+        let ((a, c, d), (e, f, k)) = (parts(gone), parts(came));
+        (r, g, b) = (r + e - a, g + f - c, b + k - d);
+    }
+}
+
 /// The square root of `n` (at most 65025), rounded down: bit by bit, nine times.
 fn isqrt9(n: u32) -> u8 {
     let (mut root, mut rest) = (0u32, n);
@@ -1012,6 +1064,59 @@ where
         Ok(true)
     }
 
+    fn blur_backdrop(&mut self, rect: Rect, radius: u32, blur: u32) -> Result<bool, Self::Error> {
+        if blur == 0 || rect.is_empty() {
+            return Ok(true);
+        }
+        self.save()?;
+        let done = (|| -> Result<bool, Self::Error> {
+            self.clip_rounded(rect, radius)?;
+            let area = self.state.clip;
+            if area.is_empty() {
+                return Ok(true);
+            }
+            let (w, h) = (area.w as usize, area.h as usize);
+            let start = self.stored;
+            let store = self.store.as_mut();
+            if w * h > store.len().saturating_sub(start) {
+                return Ok(false);
+            }
+            let pixels = &mut store[start..start + w * h];
+            for (k, row) in pixels.chunks_exact_mut(w).enumerate() {
+                if !self.target.read_row(area.x, area.y + k as i32, row) {
+                    return Ok(false);
+                }
+            }
+            let reach = blur.min(BLUR_MAX) as usize;
+            for _ in 0..1 + blur.saturating_sub(1) / BLUR_MAX.max(1) {
+                for row in 0..h {
+                    box_blur(pixels, row * w, 1, w, reach);
+                }
+                for col in 0..w {
+                    box_blur(pixels, col, w, h, reach);
+                }
+            }
+            let opaque = [255u8; 128];
+            let mut part = [0u16; 128];
+            for k in 0..h {
+                for i in (0..w).step_by(128) {
+                    let n = (w - i).min(128);
+                    let from = start + k * w + i;
+                    part[..n].copy_from_slice(&self.store.as_ref()[from..from + n]);
+                    self.blend_colors_in(
+                        i64::from(area.x) + i as i64,
+                        i64::from(area.y) + k as i64,
+                        &opaque[..n],
+                        &part[..n],
+                    );
+                }
+            }
+            Ok(true)
+        })();
+        self.restore()?;
+        done
+    }
+
     fn pop_layer(&mut self) -> Result<(), Self::Error> {
         self.layer_depth = self.layer_depth.checked_sub(1).ok_or(Error::StackEmpty)?;
         let Layer { area, alpha, kept } = self.layers[self.layer_depth];
@@ -1330,6 +1435,191 @@ mod tests {
     fn layered(w: u16, h: u16, room: usize) -> Layered {
         let frame = Frame::new(w, h, vec![0u16; usize::from(w) * usize::from(h)]).unwrap();
         Embedded::with_layers(frame, vec![0u16; room])
+    }
+
+    /// The same line blurred the slow way: every pixel the average of its window, the ends repeated.
+    fn slow_blur(line: &[u16], reach: usize) -> Vec<u16> {
+        let n = line.len() as isize;
+        let at = |i: isize| line[i.clamp(0, n - 1) as usize];
+        let window = 2 * reach as u32 + 1;
+        (0..n)
+            .map(|i| {
+                let (mut r, mut g, mut b) = (0u32, 0u32, 0u32);
+                for j in i - reach as isize..=i + reach as isize {
+                    let c = at(j);
+                    (r, g, b) = (
+                        r + u32::from(c >> 11),
+                        g + u32::from((c >> 5) & 63),
+                        b + u32::from(c & 31),
+                    );
+                }
+                let h = window / 2;
+                ((((r + h) / window) << 11) | (((g + h) / window) << 5) | ((b + h) / window)) as u16
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_running_blur_is_the_slow_blur_along_rows_and_down_columns() {
+        let mut seed = 12345u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as u16
+        };
+        for n in [2usize, 3, 5, 9, 17, 40] {
+            for reach in 1..=BLUR_MAX as usize {
+                let line: Vec<u16> = (0..n).map(|_| next()).collect();
+                let mut a = line.clone();
+                box_blur(&mut a, 0, 1, n, reach);
+                assert_eq!(a, slow_blur(&line, reach), "row of {n}, reach {reach}");
+                // The same line as a column of a picture three wide, the others left alone.
+                let mut grid: Vec<u16> = (0..n * 3)
+                    .map(|i| if i % 3 == 1 { line[i / 3] } else { 7 })
+                    .collect();
+                box_blur(&mut grid, 1, 3, n, reach);
+                let column: Vec<u16> = grid.iter().skip(1).step_by(3).copied().collect();
+                assert_eq!(
+                    column,
+                    slow_blur(&line, reach),
+                    "column of {n}, reach {reach}"
+                );
+                assert!(grid.iter().enumerate().all(|(i, &c)| i % 3 == 1 || c == 7));
+            }
+        }
+        // A line of one, and no reach, are as they were.
+        let mut one = [1234u16];
+        box_blur(&mut one, 0, 1, 1, 4);
+        assert_eq!(one, [1234]);
+        let mut two = [1u16, 9999];
+        box_blur(&mut two, 0, 1, 2, 0);
+        assert_eq!(two, [1, 9999]);
+    }
+
+    #[test]
+    fn a_blur_without_room_or_a_way_to_read_is_refused_and_changes_nothing() {
+        let paint = |r: &mut dyn DynBlur| r.paint();
+        let picture = |b: &Backend| -> Vec<Option<Color>> {
+            (0..30)
+                .flat_map(|y| (0..30).map(move |x| (x, y)))
+                .map(|(x, y)| b.pixel(x, y))
+                .collect()
+        };
+        // No store at all.
+        let mut plain = backend(40, 40);
+        paint(&mut plain);
+        let before = picture(&plain);
+        assert!(!plain.blur_backdrop(Rect::new(2, 2, 20, 20), 0, 4).unwrap());
+        assert_eq!(picture(&plain), before);
+        // A store a pixel too small for the area, and one that is just enough.
+        let mut small = layered(40, 40, 20 * 20 - 1);
+        paint(&mut small);
+        let before: Vec<_> = (0..900).map(|i| small.pixel(i % 30, i / 30)).collect();
+        assert!(!small.blur_backdrop(Rect::new(2, 2, 20, 20), 0, 4).unwrap());
+        assert_eq!(
+            (0..900)
+                .map(|i| small.pixel(i % 30, i / 30))
+                .collect::<Vec<_>>(),
+            before
+        );
+        let mut enough = layered(40, 40, 20 * 20);
+        paint(&mut enough);
+        assert!(enough.blur_backdrop(Rect::new(2, 2, 20, 20), 0, 4).unwrap());
+        assert_ne!(
+            (0..900)
+                .map(|i| enough.pixel(i % 30, i / 30))
+                .collect::<Vec<_>>(),
+            before
+        );
+        // Nothing to blur is done at once; the room that was used is free again (two in a row fit).
+        assert!(enough.blur_backdrop(Rect::new(2, 2, 20, 20), 0, 0).unwrap());
+        assert!(enough.blur_backdrop(Rect::new(2, 2, 20, 20), 0, 4).unwrap());
+        assert!(enough.blur_backdrop(Rect::new(2, 2, 0, 20), 0, 4).unwrap());
+        // Outside the clip nothing is touched; moved and clipped, the blur follows.
+        let mut clipped = layered(40, 40, 20 * 20);
+        paint(&mut clipped);
+        let before: Vec<_> = (0..900).map(|i| clipped.pixel(i % 30, i / 30)).collect();
+        clipped.save().unwrap();
+        clipped.clip(Rect::new(0, 0, 20, 20)).unwrap();
+        clipped.translate(5, 5).unwrap();
+        assert!(
+            clipped
+                .blur_backdrop(Rect::new(0, 0, 20, 20), 0, 4)
+                .unwrap()
+        );
+        clipped.restore().unwrap();
+        let after: Vec<_> = (0..900).map(|i| clipped.pixel(i % 30, i / 30)).collect();
+        for i in 0..900 {
+            let (x, y) = (i % 30, i / 30);
+            if x >= 20 || y >= 20 || x < 5 || y < 5 {
+                assert_eq!(after[i as usize], before[i as usize], "outside at {x}, {y}");
+            }
+        }
+        assert_ne!(after, before);
+    }
+
+    #[test]
+    fn a_blur_goes_both_ways_as_far_as_asked_keeps_to_the_corners_and_shares_the_room() {
+        let (red, blue) = (Color::rgb(255, 0, 0), Color::rgb(0, 0, 255));
+        // A horizontal edge is softened too (the pass down the columns).
+        let mut r = layered(40, 40, 40 * 40);
+        r.fill_rect(Rect::new(0, 0, 40, 20), 0, red).unwrap();
+        r.fill_rect(Rect::new(0, 20, 40, 20), 0, blue).unwrap();
+        assert!(r.blur_backdrop(Rect::new(0, 0, 40, 40), 0, 4).unwrap());
+        let (up, down) = (r.pixel(20, 18).unwrap(), r.pixel(20, 21).unwrap());
+        assert!(
+            up.r > 60 && up.b > 60 && down.r > 60 && down.b > 60,
+            "{up:?} {down:?}"
+        );
+        // A bigger blur reaches further: how many pixels of a column are neither of the two colours.
+        let soft = |blur: u32| {
+            let mut r = layered(40, 40, 40 * 40);
+            r.fill_rect(Rect::new(0, 0, 40, 20), 0, red).unwrap();
+            r.fill_rect(Rect::new(0, 20, 40, 20), 0, blue).unwrap();
+            assert!(r.blur_backdrop(Rect::new(0, 0, 40, 40), 0, blur).unwrap());
+            (0..40)
+                .filter(|&y| r.pixel(20, y).unwrap().r.min(r.pixel(20, y).unwrap().b) > 8)
+                .count()
+        };
+        assert!(soft(8) > soft(2), "{} {}", soft(8), soft(2));
+        assert!(
+            soft(30) > soft(8),
+            "a bigger blur is the same window again: {} {}",
+            soft(30),
+            soft(8)
+        );
+        // The corner of a rounded box stays what it was, where a square one would have blurred it.
+        let stripe = |radius: u32| {
+            let mut r = layered(60, 60, 40 * 40);
+            r.fill_rect(Rect::new(0, 0, 60, 60), 0, blue).unwrap();
+            r.fill_rect(Rect::new(8, 0, 6, 60), 0, red).unwrap();
+            assert!(
+                r.blur_backdrop(Rect::new(10, 10, 40, 40), radius, 5)
+                    .unwrap()
+            );
+            r.pixel(10, 10).unwrap()
+        };
+        assert_eq!(stripe(16), red);
+        assert_ne!(stripe(0), red);
+        // Layers that are open keep their room: the blur has the rest, no more.
+        let mut shared = layered(40, 40, 20 * 20 + 10 * 10 - 1);
+        assert!(shared.push_layer(Rect::new(0, 0, 10, 10), 128).unwrap());
+        assert!(!shared.blur_backdrop(Rect::new(2, 2, 20, 20), 0, 4).unwrap());
+        let mut shared = layered(40, 40, 20 * 20 + 10 * 10);
+        assert!(shared.push_layer(Rect::new(0, 0, 10, 10), 128).unwrap());
+        assert!(shared.blur_backdrop(Rect::new(2, 2, 20, 20), 0, 4).unwrap());
+        shared.pop_layer().unwrap();
+    }
+
+    trait DynBlur {
+        fn paint(&mut self);
+    }
+    impl<R: Renderer> DynBlur for R {
+        fn paint(&mut self) {
+            self.fill_rect(Rect::new(0, 0, 15, 40), 0, Color::rgb(255, 0, 0))
+                .unwrap();
+            self.fill_rect(Rect::new(15, 0, 25, 40), 0, Color::rgb(0, 0, 255))
+                .unwrap();
+        }
     }
 
     #[test]

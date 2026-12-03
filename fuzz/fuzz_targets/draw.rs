@@ -139,6 +139,9 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
                     layers += 1;
                 }
             }
+            16 if b.u8() % 2 == 0 => {
+                drop(r.blur_backdrop(b.rect(), b.u32(), u32::from(b.u8())));
+            }
             16 => {
                 if layers > 0 {
                     assert!(r.pop_layer().is_ok());

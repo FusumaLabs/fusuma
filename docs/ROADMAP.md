@@ -736,7 +736,15 @@ the same pixels as the hand-built page, a message log that replays to the same s
   tests (square root exhaustive, one pass like discs, fade, clip, symmetry), `draw` fuzz op; mutation-checked (the 2^20 guard is
   not told apart by a test: the result is the same where nothing overflows). Not done: an off-centre middle, an ellipse, a
   conic gradient.
-- [ ] Opacity and blend **layers** (a group faded as one), blur of what is behind (backdrop), masks, and
+- [x] **Blur of what is behind** (`Renderer::blur_backdrop(rect, radius, blur) -> bool`; false = this backend cannot, nothing changed). The
+  integer renderer does it when it has layer room (it reads the area back into the layer store, runs a running-sum box blur along the
+  rows and down the columns in place with a ring of 9, draws it back through the clips, so round corners and rounded clips are soft):
+  radius up to 8 px a pass, a bigger blur repeats the pass (3 at most is sensible); 104 us for 240 x 120 (115 us round). Vello says false (no
+  readback in its scene). Conformance (skipped where false), unit tests (the running blur equals the slow blur on rows and columns,
+  no room / no store / shared room / clip and translate, both directions, bigger reaches further, rounded corner kept), `draw` fuzz op;
+  mutation-checked. Not done: widgets that use it (a frosted dialog: needs a translucent fill and care at the edge of the damage, where the blur would
+  clamp), a Gaussian, a blur on Vello (needs a filter layer).
+- [ ] Opacity and blend **layers** (a group faded as one), masks, and
   a gradient surface in the theme (`Surface::Gradient`); these need a backend with real layers (Vello has them, the integer renderer
   does not)
 - [ ] A shader contract (`ShaderSource`, uniforms, `draw_shader`) and `fusuma-shaders` (the engine of

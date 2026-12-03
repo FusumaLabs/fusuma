@@ -84,6 +84,7 @@ pub fn run_all<R: Renderer + Probe>(make: impl Fn() -> R) {
     optional_alpha(&make);
     optional_antialiasing(&make);
     gradients(&make);
+    backdrop_blur(&make);
     shadows(&make);
     layers(&make);
     accented_text(&make);
@@ -800,6 +801,43 @@ fn optional_antialiasing<R: Renderer + Probe>(make: &impl Fn() -> R) {
 /// Within `tol` of `want` on every colour channel.
 fn within(c: Color, want: Color, tol: u8) -> bool {
     c.r.abs_diff(want.r) <= tol && c.g.abs_diff(want.g) <= tol && c.b.abs_diff(want.b) <= tol
+}
+
+/// Blurring what is behind: only for a backend that says it can (`true`), and then the hard edge goes soft inside the box and
+/// nothing outside it is touched. A backend that says `false` must have changed nothing.
+fn backdrop_blur<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    let mut r = fresh(make);
+    r.fill_rect(Rect::new(0, 0, 30, 64), 0, RED).expect("left");
+    r.fill_rect(Rect::new(30, 0, 34, 64), 0, BLUE)
+        .expect("right");
+    let did = r
+        .blur_backdrop(Rect::new(10, 10, 40, 20), 0, 6)
+        .expect("blur");
+    if !did {
+        is(&r, 29, 20, RED, "not blurred, not changed");
+        is(&r, 30, 20, BLUE, "not blurred, not changed");
+        return;
+    }
+    let (a, b) = (r.pixel(28, 20).expect("a"), r.pixel(31, 20).expect("b"));
+    assert!(a.r > 60 && a.b > 60, "the edge is soft: {a:?}");
+    assert!(b.r > 60 && b.b > 60, "the edge is soft: {b:?}");
+    assert!(a.b < b.b, "going from red to blue: {a:?} {b:?}");
+    is(&r, 12, 20, RED, "far from the edge it is as it was");
+    is(&r, 47, 20, BLUE, "far from the edge it is as it was");
+    for (x, y) in [(9, 20), (50, 20), (29, 9), (31, 30), (30, 40)] {
+        let want = if x < 30 { RED } else { BLUE };
+        is(&r, x, y, want, "outside the box");
+    }
+    // Rounded corners leave the corner of the box alone.
+    let mut r = fresh(make);
+    r.fill_rect(Rect::new(0, 0, 30, 64), 0, RED).expect("left");
+    r.fill_rect(Rect::new(30, 0, 34, 64), 0, BLUE)
+        .expect("right");
+    r.blur_backdrop(Rect::new(10, 10, 40, 40), 16, 6)
+        .expect("blur");
+    is(&r, 10, 10, RED, "a rounded corner is not blurred");
+    let mid = r.pixel(30, 30).expect("mid");
+    assert!(mid.r > 60 && mid.b > 60, "the middle is: {mid:?}");
 }
 
 fn gradients<R: Renderer + Probe>(make: &impl Fn() -> R) {

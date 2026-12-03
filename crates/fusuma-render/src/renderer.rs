@@ -186,6 +186,24 @@ pub trait Renderer {
         Ok(false)
     }
 
+    /// Blurs what is already drawn inside `rect` (with corners of `radius`): frosted glass behind a panel drawn after it.
+    /// `blur` is the radius in pixels (a backend may cap it; 0 does nothing). Colour is averaged over a square window, so the
+    /// result is soft but not a true Gaussian.
+    ///
+    /// Returns false, and changes nothing, when this backend cannot (the default; Vello has no way to read its picture
+    /// back), or has no room or no way to read the pixels back: the caller draws its panel a little more opaque instead.
+    ///
+    /// # Errors
+    /// Returns the backend's error.
+    fn blur_backdrop(
+        &mut self,
+        _rect: Rect,
+        _radius: u32,
+        _blur: u32,
+    ) -> Result<bool, Self::Error> {
+        Ok(false)
+    }
+
     /// Ends the group of the matching [`push_layer`](Self::push_layer) and fades it.
     ///
     /// # Errors
