@@ -132,7 +132,10 @@ impl<const N: usize> Tree<N> {
                 result = self.paint_node(i, r, theme);
             }
             if result.is_ok() && depth < OPEN && matches!(self.nodes[i].kind, Kind::Scroll { .. }) {
-                result = r.save().and_then(|()| r.clip(self.nodes[i].rect));
+                let n = &self.nodes[i];
+                result = r
+                    .save()
+                    .and_then(|()| r.clip_rounded(n.rect, theme.radius(n.style.round)));
                 open[depth] = i;
                 depth += 1;
             }
@@ -597,6 +600,48 @@ mod tests {
             mix_border(Some(a), Some(b), Fx::HALF),
             Some(Color::rgb(100, 100, 155))
         );
+    }
+
+    #[test]
+    fn a_rounded_scroll_box_cuts_its_rows_at_its_round_corners() {
+        let bg = THEME.colors.background;
+        let corner = |round: Round| {
+            let mut t = Tree::<8>::new();
+            let root = t
+                .column(None, Style::new().align(CrossAlign::Stretch))
+                .unwrap();
+            let sc = t
+                .scroll(
+                    Some(root),
+                    Style::new()
+                        .height(Length::Fixed(60))
+                        .align(CrossAlign::Stretch)
+                        .round(round),
+                )
+                .unwrap();
+            t.column(
+                Some(sc),
+                Style::new()
+                    .height(Length::Fixed(200))
+                    .background(Surface::Surface),
+            )
+            .unwrap();
+            let mut s = screen();
+            t.update(&s, &THEME, Rect::new(0, 0, W, H));
+            s.clear(bg).unwrap();
+            t.paint(&mut s, &THEME).unwrap();
+            let at = t.rect(sc).unwrap();
+            (
+                s.pixel(at.x, at.y).unwrap(),
+                s.pixel(at.x + 30, at.y + 30).unwrap(),
+            )
+        };
+        let (square, inside) = corner(Round::None);
+        assert_ne!(square, bg, "the row reaches the corner of a square box");
+        assert_ne!(inside, bg);
+        let (cut, inside) = corner(Round::Large);
+        assert_eq!(cut, bg, "a round corner shows what is behind it");
+        assert_ne!(inside, bg, "the middle still shows the row");
     }
 
     #[test]

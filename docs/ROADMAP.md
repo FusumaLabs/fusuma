@@ -272,8 +272,8 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
   `is_none` per row (checksums of the old speed cases unchanged). In the shared suite (fills, circle, clear, path, stroke, image,
   both gradients, narrowed by a rectangle either way, two deep, square corner, restore, translation, radius past half), six tests on the
   integer renderer (like Vello's ink, translucent, two deep, one bit a pixel, no blend, a layer, text and picture), the `draw` fuzzer and
-  a speed case. All mutation-checked. Not done: other shapes (a path clip), a third rounded clip, widgets that use it
-  (`overflow` of a rounded box still clips to the box).
+  a speed case. All mutation-checked. Not done: other shapes (a path clip), a third rounded clip. **Scroll boxes now clip
+  to their round corners** (`paint.rs`; test `a_rounded_scroll_box_cuts_its_rows_at_its_round_corners`, mutation-checked).
 - [x] **Dashed strokes** (`Renderer::stroke_path_dashed(path, width, Dash::new(on, off).from(phase), color)`): one default method for every
   backend, in `fusuma_render::dash`. The path is walked (curves cut into 8 or 12 pieces, points rounded to pixels), the pattern starts
   again with each sub-path, and each dash is stroked through `stroke_path` (so Vello and the integer renderer draw the same dashes and none
