@@ -1054,10 +1054,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fusuma-layout"
-version = "0.2.0"
-
-[[package]]
 name = "fusuma-platform"
 version = "0.2.0"
 dependencies = [
@@ -1089,7 +1085,7 @@ name = "fusuma-render"
 version = "0.2.0"
 dependencies = [
  "embedded-graphics",
- "fusuma-layout",
+ "tsubo",
 ]
 
 [[package]]
@@ -1119,6 +1115,7 @@ name = "fusuma-render-vello-common"
 version = "0.2.0"
 dependencies = [
  "embedded-graphics",
+ "fusuma-icons",
  "fusuma-render",
  "fusuma-text",
  "vello_common",
@@ -1135,13 +1132,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fusuma-showcase-manual"
-version = "0.2.0"
-dependencies = [
- "fusuma",
-]
-
-[[package]]
 name = "fusuma-showcase-esp"
 version = "0.1.0"
 dependencies = [
@@ -1151,6 +1141,13 @@ dependencies = [
  "fusuma-platform-esp",
  "fusuma-showcase-manual",
  "log",
+]
+
+[[package]]
+name = "fusuma-showcase-manual"
+version = "0.2.0"
+dependencies = [
+ "fusuma",
 ]
 
 [[package]]
@@ -1170,8 +1167,8 @@ dependencies = [
  "fusuma-anim",
  "fusuma-cells",
  "fusuma-icons",
- "fusuma-layout",
  "fusuma-render",
+ "tsubo",
 ]
 
 [[package]]
@@ -3008,6 +3005,10 @@ name = "toml_writer"
 version = "1.2.0+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
+
+[[package]]
+name = "tsubo"
+version = "0.2.0"
 
 [[package]]
 name = "ttf-parser"

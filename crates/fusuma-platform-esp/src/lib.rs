@@ -195,6 +195,14 @@ fn run_here<A: App>(make: impl FnOnce(u32, u32) -> A, options: Options) -> anyho
         .ok_or_else(|| anyhow::anyhow!("cannot make a {} surface", plan.uses.name()))?;
     #[cfg(feature = "fonts")]
     driver.set_fonts(font_set(&settings.fonts)?);
+    // An app that waits for something off the loop (work on a thread, an answer from the network) wakes it when that is
+    // there, so the answer is shown at once and not up to a poll later.
+    driver
+        .shell_mut()
+        .app
+        .waker(std::task::Waker::from(std::sync::Arc::new(LoopWaker(
+            std::thread::current(),
+        ))));
     let palette = fusuma::Palette::choose(
         settings.theme.palette.as_deref(),
         settings.theme.accent.as_deref(),
@@ -301,6 +309,23 @@ fn run_here<A: App>(make: impl FnOnce(u32, u32) -> A, options: Options) -> anyho
                 log::info!("{line}");
             }
         }
-        std::thread::sleep(Duration::from_millis(8));
+        // The touch panel is polled, so the loop sleeps no longer than a poll; a wake from the app ends it at once.
+        std::thread::park_timeout(Duration::from_millis(POLL_MS));
+    }
+}
+
+/// How long the frame loop sleeps between looks at the touch panel.
+const POLL_MS: u64 = 8;
+
+/// Wakes the frame loop's thread (see `App::waker`).
+struct LoopWaker(std::thread::Thread);
+
+impl std::task::Wake for LoopWaker {
+    fn wake(self: std::sync::Arc<Self>) {
+        self.0.unpark();
+    }
+
+    fn wake_by_ref(self: &std::sync::Arc<Self>) {
+        self.0.unpark();
     }
 }

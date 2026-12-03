@@ -9,7 +9,9 @@
 //! it: the future puts it in an [`Inbox`] the state holds and ends with a message that says "it is there".
 
 use alloc::boxed::Box;
+use alloc::collections::VecDeque;
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::future::Future;
 use core::pin::Pin;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -33,28 +35,95 @@ pub fn work<M>(future: impl Future<Output = M> + 'static) -> Work<M> {
 
 /// A place for one answer that is too big for a message. The state holds it, the future gets a clone
 /// ([`Clone`] is the same place, not a copy), puts the answer in and ends with a small message; `update` takes it out.
+///
+/// The log holds messages, not what was in an inbox when one of them was handled, so a session that loaded things does
+/// not replay from its log alone. An inbox made with [`recording`](Self::recording) keeps every take
+/// ([`takes`](Self::takes)), and one made with [`replaying`](Self::replaying) from those gives them back in order, whatever
+/// is put in it: the same messages through `update` then lead to the same state, with no work done.
 #[derive(Debug)]
-pub struct Inbox<T>(Arc<Mutex<Option<T>>>);
+pub struct Inbox<T>(Arc<Mutex<Place<T>>>);
+
+#[derive(Debug)]
+struct Place<T> {
+    value: Option<T>,
+    mode: Mode<T>,
+}
+
+#[derive(Debug)]
+enum Mode<T> {
+    Live,
+    /// Keeps what each take gave (a take that found nothing too: `update` may take whenever it likes), copied by `copy`.
+    Record {
+        takes: Vec<Option<T>>,
+        copy: fn(&T) -> T,
+    },
+    /// Gives these back, one for each take.
+    Replay(VecDeque<Option<T>>),
+}
 
 impl<T> Inbox<T> {
     /// An empty place.
     #[must_use]
     pub fn new() -> Self {
-        Self(Arc::new(Mutex::new(None)))
+        Self::of(Mode::Live)
+    }
+
+    fn of(mode: Mode<T>) -> Self {
+        Self(Arc::new(Mutex::new(Place { value: None, mode })))
+    }
+
+    /// An empty place that keeps every take, for a session that is to be replayed (see [`takes`](Self::takes)). The
+    /// answers are kept as long as the inbox lives: for a test, a bug report or a short session, not for ever.
+    #[must_use]
+    pub fn recording() -> Self
+    where
+        T: Clone,
+    {
+        Self::of(Mode::Record {
+            takes: Vec::new(),
+            copy: T::clone,
+        })
+    }
+
+    /// A place that gives back `takes` (what [`takes`](Self::takes) returned), one for each [`take`](Self::take), and
+    /// leaves out what is put in it.
+    #[must_use]
+    pub fn replaying(takes: impl IntoIterator<Item = Option<T>>) -> Self {
+        Self::of(Mode::Replay(takes.into_iter().collect()))
+    }
+
+    /// Every take so far, in order, with what it gave (`None` for a take that found nothing); empty unless the inbox
+    /// was made by [`recording`](Self::recording).
+    #[must_use]
+    pub fn takes(&self) -> Vec<Option<T>> {
+        match &self.lock().mode {
+            Mode::Record { takes, copy } => takes.iter().map(|t| t.as_ref().map(copy)).collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// Puts `value` in, over what was there.
     pub fn put(&self, value: T) {
-        *self.lock() = Some(value);
+        self.lock().value = Some(value);
     }
 
     /// Takes out what is there, if anything.
     #[must_use]
     pub fn take(&self) -> Option<T> {
-        self.lock().take()
+        let mut place = self.lock();
+        let place = &mut *place;
+        match &mut place.mode {
+            Mode::Live => place.value.take(),
+            Mode::Record { takes, copy } => {
+                let got = place.value.take();
+                takes.push(got.as_ref().map(&*copy));
+                got
+            }
+            Mode::Replay(left) => left.pop_front().flatten(),
+        }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<T>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Place<T>> {
         // Whoever panicked with the lock held left a whole value or none: both are fine to read.
         self.0
             .lock()

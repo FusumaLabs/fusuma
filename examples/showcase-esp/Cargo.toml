@@ -39,6 +39,8 @@ render-integer = []
 render-vello-cpu = ["fusuma-platform-esp/vello-cpu"]
 # A scripted run of scrolls and taps, to measure a board with nobody touching it.
 demo = ["fusuma-platform-esp/demo"]
+# Work that takes time in the app (`Task::perform`): links the `async` part of `fusuma`, to see it builds for the chip.
+async = ["fusuma-platform-esp/async"]
 # Every font family (about 600 KB of glyph atlases), so `[fonts]` in fusuma.toml can pick any preset.
 all-fonts = ["fusuma-platform-esp/all-fonts"]
 

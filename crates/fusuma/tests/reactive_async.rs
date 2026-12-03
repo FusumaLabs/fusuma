@@ -412,3 +412,76 @@ fn work_that_is_cancelled_is_dropped_and_its_message_never_comes() {
     app.tick(1);
     assert_eq!(app.state().got, [8, 9]);
 }
+
+/// The session of a log, to the end: the same messages through `update`, the answers the inbox gave back.
+#[test]
+fn a_session_with_loads_replays_from_its_log_and_its_takes() {
+    let mut app = Runner::<Loader, 8, 4, 16>::with_state(
+        State {
+            inbox: Inbox::recording(),
+            ..Loader::init()
+        },
+        100,
+        100,
+    );
+    app.send(Msg::Load(100));
+    let mut ticks = 0;
+    while app.state().read.is_none() {
+        assert!(ticks < 5000, "the thread's answer never came");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        app.tick(1);
+        ticks += 1;
+    }
+    // A take that finds nothing is part of the session too.
+    app.send(Msg::Read);
+    assert_eq!(app.state().read, None);
+    app.send(Msg::Got(7));
+    let log: Vec<Msg> = app.log().map(|(_, m)| m).collect();
+    assert_eq!(log, [Msg::Load(100), Msg::Read, Msg::Read, Msg::Got(7)]);
+    let takes = app.state().inbox.takes();
+    assert_eq!(takes, [Some(String::from("a page")), None]);
+
+    // No work is done on the way: a fresh state, an inbox that gives the takes back, and nothing is put in it.
+    let fresh = State {
+        inbox: Inbox::replaying(takes),
+        ..Loader::init()
+    };
+    fresh.inbox.put(String::from("not this"));
+    let replayed = Runner::<Loader, 8, 4, 16>::replay(fresh, log.clone());
+    assert_eq!(replayed.got, [7]);
+    assert_eq!(
+        replayed.read, None,
+        "the last Read found nothing, as it did"
+    );
+    let mid = Runner::<Loader, 8, 4, 16>::replay(
+        State {
+            inbox: Inbox::replaying([Some(String::from("a page"))]),
+            ..Loader::init()
+        },
+        log[..2].iter().copied(),
+    );
+    assert_eq!(mid.read.as_deref(), Some("a page"));
+    // Without the takes, the replay is not the session.
+    let bare = Runner::<Loader, 8, 4, 16>::replay(Loader::init(), log);
+    assert_eq!(bare.read, None);
+}
+
+#[test]
+fn an_inbox_is_live_unless_it_records_or_replays() {
+    let live = Inbox::new();
+    live.put(1);
+    assert_eq!(live.take(), Some(1));
+    assert!(live.takes().is_empty(), "a live inbox keeps nothing");
+    let rec = Inbox::recording();
+    rec.put(1);
+    rec.put(2);
+    assert_eq!((rec.take(), rec.take()), (Some(2), None));
+    assert_eq!(rec.takes(), [Some(2), None]);
+    let rep = Inbox::replaying([Some(5), None, Some(6)]);
+    rep.put(9);
+    assert_eq!(
+        (rep.take(), rep.take(), rep.take(), rep.take()),
+        (Some(5), None, Some(6), None)
+    );
+    assert!(rep.takes().is_empty());
+}

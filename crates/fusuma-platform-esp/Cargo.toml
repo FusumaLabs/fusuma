@@ -26,6 +26,9 @@ vello-cpu = ["fusuma/renderer-vello-cpu", "fusuma-platform-embedded/vello-cpu"]
 fonts = ["fusuma/fonts-fusuma", "fusuma/icons", "fusuma-platform-embedded/fonts"]
 # A scripted run of wheel scrolls and taps, so a board can be measured with nobody touching it (`demo.rs`).
 demo = []
+# Work that takes time (`Task::perform`, `fusuma::blocking`) in the app: threads and futures need `std`, which ESP-IDF has.
+# The frame loop gives the app a waker, so an answer is shown at once.
+async = ["fusuma/async"]
 # Every font family of the catalog (about 600 KB of atlases), so `[fonts]` can pick any preset.
 all-fonts = ["fonts", "fusuma/fonts-all"]
 

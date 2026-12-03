@@ -684,9 +684,18 @@ the same pixels as the hand-built page, a message log that replays to the same s
   from its server", on a page with no other reason for a frame, so the waker is what drew it.
   Tests: `reactive_async.rs` (11, mutation-checked 24 of 24), the example's `tests/app.rs`; the gate lints the feature, checks
   it for wasm and tests it in both profiles.
-  Not done: the desktop wake was not seen in a window by a test (the loop needs a display; the path is the proxy's event,
-  `Shell::woken`, then the frame `about_to_wait` runs). Not built for a board. What was in an inbox is not in the log. In the
-  browser at a scale of 2 the market's rows of the example overlap (their height is 44 pixels whatever the scale); that was so
+  **Follow-ups (done):** an inbox can record what `update` took out of it and give it back (`Inbox::recording()`, `takes()`,
+  `Inbox::replaying(takes)`; a take that found nothing is kept too, because `update` may take whenever it likes), so a session
+  with loads replays exactly: `Runner::replay(state_with_a_replaying_inbox, log)` leads to the state the session ended in, with no
+  work done (test `a_session_with_loads_replays_from_its_log_and_its_takes`, mutation-checked 6 of 6). Built for boards: feature
+  `async` of `fusuma-platform-esp` and `fusuma-showcase-esp` (`nu scripts/showcase.nu build --board c6-lcd-147 --features async`
+  and `s3-amoled-164`, both link); ESP-IDF has `std`, threads and `blocking` are there. The ESP host now gives the app a waker
+  (its frame loop parks for at most 8 ms, `POLL_MS`, and a wake from the app ends the park): an answer is shown at once. The
+  sleep is still a touch poll, because the panels have no interrupt line used here, so the loop does not sleep longer.
+  The desktop wake was seen in a window: the Load page with its spinner taken out (so no frame subscription kept the loop
+  running) went from "Loading" to the answer with nobody touching the window.
+  Not done: not flashed, so the ESP park/wake is built, not run on a chip; the e-paper loop (`eink.rs`) still sleeps a fixed 20 ms.
+  In the browser at a scale of 2 the market's rows of the example overlap (their height is 44 pixels whatever the scale); that was so
   before.
 - [ ] The simulator on the web build (the same scripts in the browser)
 
