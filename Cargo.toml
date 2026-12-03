@@ -25,7 +25,7 @@ members = [
     "crates/fusuma-render-vello-common",
     "crates/fusuma-render-vello-cpu",
     "crates/fusuma-render-vello",
-    "examples/showcase-manual",
+    "examples/gallery",
     "examples/showcase-desktop",
     "examples/showcase",
     "examples/showcase-tui",

@@ -1,6 +1,6 @@
 //! The Fusuma components showcase in a web page.
 //!
-//! One `<canvas id="fusuma">` and nothing else on the page: the app is `fusuma-showcase-manual`, the same code the window,
+//! One `<canvas id="fusuma">` and nothing else on the page: the app is `fusuma-gallery`, the same code the window,
 //! the terminal and the watch run. Where the browser has WebGPU, Vello draws on the GPU and shows each frame on the
 //! canvas without reading it back; otherwise (or with `?renderer=cpu` in the address) Vello draws on the CPU into
 //! WebAssembly memory and the changed rectangle is copied to the canvas. Pointer, touch, wheel and keys come from the
@@ -19,14 +19,14 @@ use fusuma::renderers::vello_cpu::{self, Scene as _, VelloCpu};
 use fusuma::renderers::vello_gpu::{self, VelloGpu};
 use fusuma::{App, Edit, Input, InputText, Key, Pointer, Shell};
 #[cfg(not(feature = "program"))]
-use fusuma_showcase_manual::Showcase;
+use fusuma_gallery::Showcase;
 
 /// The app the page runs: the hand-driven showcase, or with `--features program` the `Program` example.
 #[cfg(not(feature = "program"))]
 type Demo = Showcase;
 // With `program` the hand-driven showcase is not run, but stays a dependency so the page builds either way.
 #[cfg(feature = "program")]
-use fusuma_showcase_manual as _;
+use fusuma_gallery as _;
 #[cfg(feature = "program")]
 type Demo = fusuma_showcase::App;
 use wasm_bindgen::prelude::*;

@@ -505,7 +505,7 @@ use fusuma::platform::Backend;
 use fusuma_platform_embedded::eink::epd4g::{self, Config as Cfg4g, Epd4g};
 use fusuma_platform_embedded::eink::epd13e6::{self, Chip, Config as Cfg13, Epd13e6, Link};
 use fusuma_platform_embedded::eink::{EinkDriver, Palette, RefreshPolicy};
-use fusuma_showcase_manual::Showcase;
+use fusuma_gallery::Showcase;
 
 /// The two controllers of the 13.3 inch panel as a link: each keeps the plane it was given (command 0x10) and the refresh (0x12) puts the
 /// master's columns to the left and the slave's to the right of the glass.

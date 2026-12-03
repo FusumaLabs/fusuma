@@ -1,4 +1,4 @@
-//! The Fusuma components showcase in a window. The app is `fusuma-showcase-manual`, the same code the tests draw and
+//! The Fusuma components showcase in a window. The app is `fusuma-gallery`, the same code the tests draw and
 //! the ESP32-P4 firmware runs; the window and the choice of renderer are `fusuma-platform-desktop`.
 //!
 //! `cargo run -p fusuma-showcase-desktop` picks the renderer from the hardware;
@@ -9,7 +9,7 @@
 //! makes it the screen of a board, and `--round` a round one: `just showcase-integer --size 466x466 --round`.
 
 use fusuma_platform_desktop::{Backend, BackendSetting, Options, RenderLayer, run};
-use fusuma_showcase_manual::Showcase;
+use fusuma_gallery::Showcase;
 
 /// The size of the window with no `--size`.
 const SIZE: (u32, u32) = (1180, 760);

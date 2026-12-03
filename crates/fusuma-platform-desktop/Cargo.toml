@@ -35,7 +35,7 @@ accessibility = ["dep:fusuma-access", "dep:accesskit_winit"]
 integer = ["fusuma/renderer-integer", "fusuma/icons"]
 
 [dev-dependencies]
-fusuma-showcase-manual = { path = "../../examples/showcase-manual" }
+fusuma-gallery = { path = "../../examples/gallery" }
 
 [lints]
 workspace = true

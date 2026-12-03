@@ -24,7 +24,7 @@ debug = true
 opt-level = "s"
 
 [dependencies]
-fusuma-showcase-manual = { path = "../showcase-manual", default-features = false }
+fusuma-gallery = { path = "../gallery", default-features = false }
 fusuma-platform-esp = { path = "../../crates/fusuma-platform-esp" }
 anyhow = "1"
 log = "0.4"

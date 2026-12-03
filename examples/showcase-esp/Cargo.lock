@@ -1139,12 +1139,12 @@ dependencies = [
  "embuild",
  "esp-idf-svc",
  "fusuma-platform-esp",
- "fusuma-showcase-manual",
+ "fusuma-gallery",
  "log",
 ]
 
 [[package]]
-name = "fusuma-showcase-manual"
+name = "fusuma-gallery"
 version = "0.2.0"
 dependencies = [
  "fusuma",

@@ -17,7 +17,7 @@ program = ["dep:fusuma-showcase"]
 crate-type = ["cdylib", "rlib"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-fusuma-showcase-manual = { path = "../showcase-manual" }
+fusuma-gallery = { path = "../gallery" }
 fusuma-showcase = { path = "../showcase", default-features = false, optional = true }
 fusuma = { path = "../../crates/fusuma", features = ["std", "toml", "renderer-vello-cpu", "renderer-vello-gpu", "fonts-fusuma", "icons"] }
 # Vello on WebGPU (the browser's), with the CPU as the fallback.

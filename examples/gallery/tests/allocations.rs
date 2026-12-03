@@ -10,7 +10,7 @@ use allocation_counter::measure;
 use fusuma::render::Point;
 use fusuma::renderers::embedded::{Embedded, Frame};
 use fusuma::{App, Pointer};
-use fusuma_showcase_manual::{Page, Showcase};
+use fusuma_gallery::{Page, Showcase};
 
 type Screen = Embedded<Frame<Vec<u16>>>;
 

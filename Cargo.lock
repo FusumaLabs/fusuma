@@ -1352,6 +1352,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fusuma-gallery"
+version = "0.2.0"
+dependencies = [
+ "allocation-counter",
+ "fusuma",
+]
+
+[[package]]
 name = "fusuma-icons"
 version = "0.2.0"
 dependencies = [
@@ -1380,8 +1388,8 @@ name = "fusuma-platform-console"
 version = "0.2.0"
 dependencies = [
  "fusuma-cells",
+ "fusuma-gallery",
  "fusuma-render",
- "fusuma-showcase-manual",
  "fusuma-ui",
 ]
 
@@ -1394,7 +1402,7 @@ dependencies = [
  "arboard",
  "fusuma",
  "fusuma-access",
- "fusuma-showcase-manual",
+ "fusuma-gallery",
  "log",
  "softbuffer",
  "winit",
@@ -1405,7 +1413,7 @@ name = "fusuma-platform-embedded"
 version = "0.2.0"
 dependencies = [
  "fusuma",
- "fusuma-showcase-manual",
+ "fusuma-gallery",
 ]
 
 [[package]]
@@ -1506,16 +1514,8 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "env_logger",
+ "fusuma-gallery",
  "fusuma-platform-desktop",
- "fusuma-showcase-manual",
-]
-
-[[package]]
-name = "fusuma-showcase-manual"
-version = "0.2.0"
-dependencies = [
- "allocation-counter",
- "fusuma",
 ]
 
 [[package]]
@@ -1524,8 +1524,8 @@ version = "0.2.0"
 dependencies = [
  "crossterm",
  "fusuma",
+ "fusuma-gallery",
  "fusuma-platform-tui",
- "fusuma-showcase-manual",
 ]
 
 [[package]]
@@ -1534,8 +1534,8 @@ version = "0.2.0"
 dependencies = [
  "console_error_panic_hook",
  "fusuma",
+ "fusuma-gallery",
  "fusuma-showcase",
- "fusuma-showcase-manual",
  "js-sys",
  "wasm-bindgen",
  "wasm-bindgen-futures",

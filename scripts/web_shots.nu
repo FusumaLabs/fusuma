@@ -4,7 +4,7 @@
 # ──────────────────────────────────────────────────────────────────────────────
 # Builds the web showcase, loads each page in a headless Chromium (`?renderer=cpu&still=1&page=..&dark=..`) and
 # compares the screenshot with the picture the native Vello CPU renderer draws for the same start
-# (`FUSUMA_WEB_REFERENCE`, see `examples/showcase-manual`). Both run the same code, so the pictures are expected to be the
+# (`FUSUMA_WEB_REFERENCE`, see `examples/gallery`). Both run the same code, so the pictures are expected to be the
 # same pixel for pixel; `--tolerance` is how many pixels (as a fraction of the screen) may differ (default 0.1 %).
 #
 #   nu scripts/web_shots.nu                    # build, shoot, compare; exit 1 on a difference
@@ -86,7 +86,7 @@ def main [
     mkdir $refs
     print -e "reference pictures (native Vello CPU)"
     with-env { FUSUMA_WEB_REFERENCE: ($refs | path expand) } {
-        ^cargo test -p fusuma-showcase-manual web_reference
+        ^cargo test -p fusuma-gallery web_reference
     }
 
     let pages = ["Buttons" "Selection" "List" "Progress" "Controls" "Text" "Typography" "Navigation" "Reading"]

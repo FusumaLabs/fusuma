@@ -137,7 +137,7 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
 | planned: `fusuma-shaders` | shader engine | no |
 | `fusuma-platform-mobile` | what every phone host shares: the surface lifecycle (a surface is made only with a window and the app in front, dropped the moment the system takes it), safe areas with the soft keyboard as an inset, the keyboard's show and hide once per change, back as cancel | yes |
 | `fusuma-platform-mobile` | **scaffold** (not published): the shared phone lifecycle, insets and back, and per OS, behind the features `android`, `ios` and `linux`, touch and key translation, the shell and output rotation of Linux phones, and the `display(..)` conversions; no activity, view or window runs an app yet | yes |
-| `examples/showcase-manual`, `-desktop`, `-tui`, `-web`, `-esp` | the one app and its hosts: window, terminal, browser (wasm), boards | `showcase` yes |
+| `examples/gallery`, `-desktop`, `-tui`, `-web`, `-esp` | the one app and its hosts: window, terminal, browser (wasm), boards | `showcase` yes |
 
 ## Renderers
 
@@ -509,7 +509,7 @@ the same pixels as the hand-built page, a message log that replays to the same s
   that sends them (no closures, no id paths). Views for every widget: text, buttons, checkbox, radio, switch, slider,
   text field (controlled), list rows, tabs, paragraph, scroll, dialog, menu, toast, gestures, card, badge, avatar,
   stepper, divider. Builds `no_std` for RISC-V and Cortex-M0
-- [x] **Every showcase page is a view** (`examples/showcase-manual/src/pages.rs`): ten pages, one `PageMsg`, one `Host` (ten pages then, thirteen now); the
+- [x] **Every showcase page is a view** (`examples/gallery/src/pages.rs`): ten pages, one `PageMsg`, one `Host` (ten pages then, thirteen now); the
   45 screenshots (desktop dark and light, phone, watch, dialogs) are **pixel-identical** to the hand-built pages, the 46
   showcase tests pass, a running showcase makes **0 allocations** on every page. On the S3 watch a pass of a page's view
   takes **129 to 312 us** (22 nodes 135 us, 32 nodes 205 to 278 us, 40 nodes about 190 us; about 6 to 9 us a node, nothing
@@ -545,7 +545,7 @@ the same pixels as the hand-built page, a message log that replays to the same s
   that the example's root column and list had to fill the window (the list grew to 88 000 px otherwise), now a test.
   Not verified: the web dark/light hook (headless Brave ignores `--force-prefers-color-scheme`), the desktop window, WebGPU.
 - [x] **Renames and overflow report.** The Elm architecture is the default, so it is no longer named for itself: `examples/showcase` is the
-  `Program` example (`fusuma-showcase`), the hand-driven one is `examples/showcase-manual`, the web crate's feature is `program`, and
+  `Program` example (`fusuma-showcase`), the big all-pages app is `examples/gallery` (once `showcase-manual`), the web crate's feature is `program`, and
   `crates/fusuma/src/elm/` is `src/reactive/` (Xilem's name for the layer; tests `reactive_*.rs`). A page that does not fit the tree was
   silently smaller; now `Tree::refused()` counts it, `Lost::nodes` reports it and a debug build asserts (`reactive_overflow.rs`).
 - [x] **Free slots and handlers that grow** (`alloc`): the search for a free node slot starts after the last one taken (1 600 rows: first
@@ -629,7 +629,7 @@ the same pixels as the hand-built page, a message log that replays to the same s
   view replaced its node, slices, a part after a keyed list. `show` is still the one that keeps the node and hides it.
 - [ ] The ESP loop still sleeps a fixed 8 ms: touch is polled, so `Wake` saves nothing until the panel's interrupt line
   wakes the loop (the GT911 and FT3168 have one)
-- [x] **The big showcase is a `Program`** (`examples/showcase-manual`: `Model`, `Msg`, `Model::update`, a `screen` view, run by
+- [x] **The big showcase is a `Program`** (`examples/gallery`: `Model`, `Msg`, `Model::update`, a `screen` view, run by
   `Runner`; `Showcase` is a thin wrapper the four hosts and the tests keep using). The header, the sidebar, a phone's Previous and
   Next, a watch's tiles, the theme dropdown, the dialog and the status line are views; the state changes in one place; a recorded
   session replays to the same state (`the_messages_of_a_session_played_again_lead_to_the_same_state`). Same pixels as the hand-built
@@ -656,7 +656,7 @@ the same pixels as the hand-built page, a message log that replays to the same s
   Not caught by a test: the design in the sidebar's key (the spacing, which is in it too, changes with the design) and putting a
   new page's box where the old one was (it is always the last child).
   Not done: the showcase keeps dark and light in its state and still ignores the platform's appearance hook; the view pass was not
-  timed on the S3 after this (the `demo` build logs it); the crate is still called `showcase-manual`.
+  timed on the S3 after this (the `demo` build logs it); the crate was renamed from `showcase-manual` to `gallery` (it is the big all-pages app the hosts run).
 - [ ] Node at 128 bytes: needs the text out of the node (a shared arena with compaction); about 7 KB on a 112-node tree (the showcase has room for 256 nodes now: roughly double, not measured)
 - [ ] A flash-per-added-page report, and a `riscv32imc` size report (no C3 board here: Tier 0 is proven by the allocation
   test and the `no_std` builds until there is one)

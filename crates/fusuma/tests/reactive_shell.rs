@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! What a whole app as a program needs around its pages: a theme that is part of its state, a style on a widget that has
 //! no setters, a fixed array of children, a menu whose rows stretch, and a runner a host can look into between frames.
-//! Found by writing the big showcase (`examples/showcase-manual`) as a program.
+//! Found by writing the big showcase (`examples/gallery`) as a program.
 
 use fusuma::Env;
 use fusuma::{

@@ -206,7 +206,7 @@ mod tests {
     use super::*;
     use crate::board::{Pixels, rgb565};
     use fusuma::render::Point;
-    use fusuma_showcase_manual::Showcase;
+    use fusuma_gallery::Showcase;
 
     /// A screen in memory and a script of touch samples.
     struct Fake {

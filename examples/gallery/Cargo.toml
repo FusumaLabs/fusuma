@@ -1,5 +1,5 @@
 [package]
-name = "fusuma-showcase-manual"
+name = "fusuma-gallery"
 description = "A Fusuma components showcase: one app, drawn on a host window-less renderer or flashed on a board"
 version.workspace = true
 edition.workspace = true

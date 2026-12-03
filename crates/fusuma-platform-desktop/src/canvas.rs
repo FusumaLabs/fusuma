@@ -605,7 +605,7 @@ mod tests {
     use super::*;
     use fusuma::Pointer;
     use fusuma::render::Point;
-    use fusuma_showcase_manual::Showcase;
+    use fusuma_gallery::Showcase;
 
     fn rgba(w: usize, h: usize, f: impl Fn(usize, usize) -> [u8; 4]) -> Vec<u8> {
         let mut v = Vec::with_capacity(w * h * 4);
@@ -966,7 +966,7 @@ mod tests {
         cpu.frame(&mut cs, 0).unwrap();
         let mut now = 0;
         for k in [1usize, 3, 2, 5] {
-            let page = fusuma_showcase_manual::Page::ALL[k];
+            let page = fusuma_gallery::Page::ALL[k];
             for (canvas, shell) in [(&mut gpu, &mut gs), (&mut cpu, &mut cs)] {
                 let row = shell.app.sidebar_item(page).unwrap();
                 let r = shell.app.rect_of(row).unwrap();
@@ -1076,7 +1076,7 @@ mod tests {
         cpu.frame(&mut cs, 0).unwrap();
         let mut now = 0;
         for k in [0usize, 3, 5, 8] {
-            let page = fusuma_showcase_manual::Page::ALL[k];
+            let page = fusuma_gallery::Page::ALL[k];
             for (canvas, shell) in [(&mut gpu, &mut gs), (&mut cpu, &mut cs)] {
                 let row = shell.app.sidebar_item(page).unwrap();
                 let r = shell.app.rect_of(row).unwrap();
@@ -1132,7 +1132,7 @@ mod tests {
         );
         let b = gs
             .app
-            .sidebar_item(fusuma_showcase_manual::Page::ALL[2])
+            .sidebar_item(fusuma_gallery::Page::ALL[2])
             .unwrap();
         let r = gs.app.rect_of(b).unwrap();
         let at = Point::new(r.x + 4, r.y + 4);
