@@ -90,6 +90,7 @@ pub fn run_all<R: Renderer + Probe>(make: impl Fn() -> R) {
     shadows(&make);
     layers(&make);
     blend_layers(&make);
+    smooth_images(&make);
     accented_text(&make);
 }
 
@@ -1262,6 +1263,49 @@ fn blend_layers<R: Renderer + Probe>(make: &impl Fn() -> R) {
     let mut r = fresh(make);
     draw(&mut r, BlendMode::Normal, 255);
     is(&r, 15, 15, src, "normal draws the group as it is");
+}
+
+/// A picture drawn smoothed: the ends keep their colours, the middle goes from one to the other in steps that only grow, and
+/// a backend that cannot smooth still draws the picture.
+fn smooth_images<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    // Two pixels, black then white, a row of four of each; stretched to 16 wide.
+    let rgba = [0, 0, 0, 255, 255, 255, 255, 255];
+    let img = Image::new(2, 1, &rgba).expect("2x1 image").smooth(true);
+    let mut r = fresh(make);
+    r.clear(Color::rgb(255, 0, 0)).expect("clear");
+    r.draw_image_in(&img, Rect::new(4, 4, 16, 4)).expect("draw");
+    let lum = |x: i32| u16::from(r.pixel(x, 5).expect("in").g);
+    if lum(4) == 0 && lum(19) == 255 && lum(11) != 0 && lum(11) != 255 {
+        let mut last = 0;
+        for x in 4..20 {
+            assert!(
+                lum(x) + 6 >= last,
+                "a smooth ramp only grows: {last} then {} at {x}",
+                lum(x)
+            );
+            last = lum(x);
+        }
+        // Over the first quarter it is still black, over the last it is white (the edge goes on).
+        assert!(lum(5) < 20 && lum(18) > 235, "{} {}", lum(5), lum(18));
+        assert!(
+            (100..=155).contains(&lum(11)),
+            "the middle is gray: {}",
+            lum(11)
+        );
+    } else {
+        // A backend that cannot smooth shows the nearest pixel, half and half.
+        assert!(lum(5) == 0 && lum(18) == 255, "{} {}", lum(5), lum(18));
+    }
+    is(&r, 2, 5, Color::rgb(255, 0, 0), "outside the picture");
+    // Smoothing off: no gray at all.
+    let plain = Image::new(2, 1, &rgba).expect("2x1 image");
+    let mut r = fresh(make);
+    r.draw_image_in(&plain, Rect::new(4, 4, 16, 4))
+        .expect("draw");
+    for x in 4..20 {
+        let g = r.pixel(x, 5).expect("in").g;
+        assert!(g == 0 || g == 255, "nearest has no gray: {g} at {x}");
+    }
 }
 
 fn shadows<R: Renderer + Probe>(make: &impl Fn() -> R) {

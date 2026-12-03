@@ -182,4 +182,17 @@ fn speed() {
         s.draw_shader(Rect::new(120, 180, 240, 120), 0, &text, Uniforms::at(40))
             .unwrap();
     });
+    let photo: Vec<u8> = (0..32 * 20 * 4).map(|i| (i * 7 % 251) as u8).collect();
+    for (name, smooth) in [
+        ("a picture stretched 240x120", false),
+        ("a picture smoothed 240x120", true),
+    ] {
+        time(name, 100, |s| {
+            let img = fusuma_render::Image::new(32, 20, &photo)
+                .unwrap()
+                .smooth(smooth);
+            s.draw_image_in(&img, Rect::new(120, 180, 240, 120))
+                .unwrap();
+        });
+    }
 }

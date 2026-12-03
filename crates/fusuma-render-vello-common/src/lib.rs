@@ -929,9 +929,13 @@ impl<S: Scene> Renderer for Backend<S> {
         );
         let paint = PaintImage {
             image: i.scene.image_source(Arc::new(pixmap)),
-            // Nearest neighbor: an image is drawn pixel for pixel.
+            // Nearest neighbor (an image is drawn pixel for pixel), or bilinear when it asks for smoothing.
             sampler: ImageSampler {
-                quality: ImageQuality::Low,
+                quality: if image.is_smooth() {
+                    ImageQuality::Medium
+                } else {
+                    ImageQuality::Low
+                },
                 ..ImageSampler::default()
             },
         };

@@ -6,6 +6,7 @@ pub struct Image<'a> {
     width: u32,
     height: u32,
     rgba: &'a [u8],
+    smooth: bool,
 }
 
 impl<'a> Image<'a> {
@@ -19,7 +20,58 @@ impl<'a> Image<'a> {
             width,
             height,
             rgba,
+            smooth: false,
         })
+    }
+
+    /// Drawn smoothed (bilinear) when it is scaled, instead of pixel for pixel (nearest neighbour, the default). At its own
+    /// size it makes no difference. A backend that cannot smooth draws it as it is.
+    #[must_use]
+    pub const fn smooth(mut self, on: bool) -> Self {
+        self.smooth = on;
+        self
+    }
+
+    /// Whether the picture is to be smoothed when it is scaled.
+    #[must_use]
+    pub const fn is_smooth(&self) -> bool {
+        self.smooth
+    }
+
+    /// The colour of pixel `(dx, dy)` of the picture drawn `dw` by `dh`, smoothed: the four pixels around the middle of it,
+    /// weighted by how near they are (in 256ths), colours by their alpha. At the edge the outer pixel goes on. Where `dw` is the
+    /// picture's width and `dh` its height this is the pixel itself.
+    #[must_use]
+    pub fn smoothed(&self, dx: u32, dy: u32, dw: u32, dh: u32) -> [u8; 4] {
+        if self.width == 0 || self.height == 0 || dw == 0 || dh == 0 {
+            return [0; 4];
+        }
+        let axis = |d: u32, src: u32, dst: u32| {
+            let u = ((2 * u64::from(d) + 1) * u64::from(src) * 256 / (2 * u64::from(dst)))
+                .saturating_sub(128);
+            let i = (u >> 8) as u32;
+            (i, (i + 1).min(src - 1), (u & 255) as u32)
+        };
+        let (x0, x1, fx) = axis(dx, self.width, dw);
+        let (y0, y1, fy) = axis(dy, self.height, dh);
+        let mut sum = [0u64; 4];
+        let mut weight = 0u64;
+        for (y, wy) in [(y0, 256 - fy), (y1, fy)] {
+            for (x, wx) in [(x0, 256 - fx), (x1, fx)] {
+                let Some(p) = self.pixel(x, y) else { continue };
+                let w = u64::from(wx * wy) * u64::from(p[3]);
+                for c in 0..3 {
+                    sum[c] += w * u64::from(p[c]);
+                }
+                sum[3] += u64::from(wx * wy) * u64::from(p[3]);
+                weight += w;
+            }
+        }
+        if weight == 0 {
+            return [0; 4];
+        }
+        let rgb = |c: usize| ((sum[c] + weight / 2) / weight) as u8;
+        [rgb(0), rgb(1), rgb(2), ((sum[3] + 32_768) >> 16) as u8]
     }
 
     /// Width in pixels.
@@ -331,5 +383,43 @@ mod tests {
         assert_eq!(img.pixel(0, 1), Some([9, 10, 11, 12]));
         assert_eq!(img.pixel(2, 0), None);
         assert_eq!(img.pixel(0, 2), None);
+    }
+
+    #[test]
+    fn a_smoothed_pixel_is_the_weighted_mean_of_its_neighbours() {
+        // Black, white; four wide: 0, 64, 191, 255 (the ends go on).
+        let rgba = [0, 0, 0, 255, 255, 255, 255, 255];
+        let img = Image::new(2, 1, &rgba).unwrap().smooth(true);
+        assert!(img.is_smooth() && !Image::new(2, 1, &rgba).unwrap().is_smooth());
+        let row: [u8; 4] = core::array::from_fn(|x| img.smoothed(x as u32, 0, 4, 1)[0]);
+        assert_eq!(row, [0, 64, 191, 255]);
+        // At its own size a pixel is itself.
+        assert_eq!(img.smoothed(1, 0, 2, 1), [255, 255, 255, 255]);
+        assert_eq!(img.smoothed(0, 0, 2, 1), [0, 0, 0, 255]);
+        // Down the other way.
+        let tall = Image::new(1, 2, &rgba).unwrap();
+        assert_eq!(tall.smoothed(0, 1, 1, 4)[0], 64);
+        assert_eq!(tall.smoothed(0, 2, 1, 4)[0], 191);
+        // A clear pixel does not tint its neighbour: the colour is the opaque one, the alpha is the mean.
+        let clear = [255, 0, 0, 255, 0, 255, 0, 0];
+        let img = Image::new(2, 1, &clear).unwrap();
+        let mid = img.smoothed(1, 0, 4, 1);
+        assert_eq!(&mid[..3], &[255, 0, 0], "{mid:?}");
+        assert!((190..=192).contains(&mid[3]), "{mid:?}");
+        assert_eq!(img.smoothed(2, 0, 4, 1)[3], 64, "rounded, not cut");
+        assert_eq!(img.smoothed(0, 0, 4, 1)[3], 255);
+        // The far edge goes on: still opaque.
+        let ramp = Image::new(2, 1, &rgba).unwrap();
+        assert_eq!(ramp.smoothed(3, 0, 4, 1)[3], 255);
+        // A picture with nothing in it is nothing, and does not divide by zero.
+        let none = [9, 9, 9, 0, 9, 9, 9, 0];
+        assert_eq!(
+            Image::new(2, 1, &none).unwrap().smoothed(1, 0, 4, 1),
+            [0; 4]
+        );
+        // Nothing to draw, nothing to answer.
+        assert_eq!(img.smoothed(0, 0, 0, 1), [0; 4]);
+        let empty = Image::new(0, 0, &[]).unwrap();
+        assert_eq!(empty.smoothed(0, 0, 4, 4), [0; 4]);
     }
 }

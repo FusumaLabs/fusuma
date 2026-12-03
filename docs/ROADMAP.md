@@ -305,8 +305,8 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
   pixels): room left over is at the other side, and a picture that reaches outside shows its start, middle or end. Cells follow it.
   Tests: the placing, pixels on the integer renderer, cells, the view (built and rebuilt); mutation-checked 7 of 7 (one no-op
   mutant dropped); the `ui` fuzzer gives images every place.
-  Not done: smoothing (nearest neighbour only), a box that takes the picture's shape from one given side (`aspect-ratio`),
-  a place in lengths or percents rather than start/middle/end.
+  **A box from one side** done: `image(..).wide(w)` / `.high(h)` give one side and the other follows the picture's shape (the style's `aspect`; box model; test, 4 mutants killed). **Smoothing** done: `Image::smooth(true)` (bilinear when scaled; `Image::smoothed` is the shared rule, alpha-weighted, edges go on): the integer renderer uses it (205 us against 27 us for a 240x120 box), Vello asks for `ImageQuality::Medium`, the trait default stays nearest; conformance case on all three, 8 + 2 mutants killed, fuzzed. Not done: the `image` widget has no smooth flag (the node would grow; use a `Canvas`).
+  A place in lengths or percents rather than start/middle/end.
 - [x] **A gradient across is copied where nothing is mixed.** 76 us for 400 x 400 was 2.5 times one going down, because every
   pixel went through the mix. Columns that hide what is under them, on rows with a straight edge, are copied (`Blend::put_colors`;
   a target without it mixes at full strength, which is the same pixels): 46 us, the same checksum.

@@ -1103,6 +1103,9 @@ pub struct Image {
     height: u32,
     rgba: &'static [u8],
     size: Option<(u32, u32)>,
+    /// One side given, the other from the picture's shape: (is it the width, the length).
+    #[cfg(feature = "box-model")]
+    side: Option<(bool, u32)>,
     fit: fusuma_ui::Fit,
     at: fusuma_ui::Anchor,
 }
@@ -1116,6 +1119,8 @@ pub const fn image(width: u32, height: u32, rgba: &'static [u8]) -> Image {
         height,
         rgba,
         size: None,
+        #[cfg(feature = "box-model")]
+        side: None,
         fit: fusuma_ui::Fit::Own,
         at: fusuma_ui::Anchor::CENTER,
     }
@@ -1126,6 +1131,23 @@ impl Image {
     #[must_use]
     pub const fn boxed(mut self, width: u32, height: u32) -> Self {
         self.size = Some((width, height));
+        self
+    }
+
+    /// A box `width` pixels wide and as high as the picture's shape makes it (`aspect-ratio`): a 32 x 20 picture `wide(64)` is 64 x
+    /// 40. Needs the box model; without it the picture keeps its own size.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn wide(mut self, width: u32) -> Self {
+        self.side = Some((true, width));
+        self
+    }
+
+    /// A box `height` pixels high and as wide as the picture's shape makes it. Needs the box model.
+    #[cfg(feature = "box-model")]
+    #[must_use]
+    pub const fn high(mut self, height: u32) -> Self {
+        self.side = Some((false, height));
         self
     }
 
@@ -1145,6 +1167,18 @@ impl Image {
     }
 
     fn style(&self) -> Style {
+        #[cfg(feature = "box-model")]
+        if let Some((wide, len)) = self.side {
+            let shape = Style::new().aspect(
+                self.width.min(65_535) as u16,
+                self.height.min(65_535) as u16,
+            );
+            return if wide {
+                shape.width(Length::Fixed(len))
+            } else {
+                shape.height(Length::Fixed(len))
+            };
+        }
         match self.size {
             Some((w, h)) => Style::new()
                 .width(Length::Fixed(w))

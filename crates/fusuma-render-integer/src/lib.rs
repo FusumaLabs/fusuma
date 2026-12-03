@@ -1459,6 +1459,7 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
         let (dw, dh) = (i64::from(shown.0), i64::from(shown.1));
         // At its own size a pixel is itself: no sum for each.
         let same = (dw, dh) == (w, h);
+        let smooth = image.is_smooth() && !same;
         let (x0, x1) = (ox.max(cx0), (ox + dw).min(cx1));
         if w == 0 || h == 0 {
             return Ok(());
@@ -1487,7 +1488,13 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
                     } else {
                         source_of(at as u32, image.width(), shown.0) as usize
                     };
-                    let px = &rgba[row + sx * 4..row + sx * 4 + 4];
+                    let px: [u8; 4] = if smooth {
+                        image.smoothed(at as u32, (y - oy) as u32, shown.0, shown.1)
+                    } else {
+                        rgba[row + sx * 4..row + sx * 4 + 4]
+                            .try_into()
+                            .unwrap_or([0; 4])
+                    };
                     alpha[i] = px[3];
                     colors[i] = embedded_graphics::pixelcolor::IntoStorage::into_storage(rgb565(
                         Color::rgb(px[0], px[1], px[2]),
@@ -2341,6 +2348,30 @@ mod tests {
         let lit = |x, y| r.pixel(x, y).is_some_and(|c| c.g > 128);
         assert_ne!(lit(0, 0), lit(20, 20), "the corner differs from the middle");
         assert!(lit(20, 0) == lit(20, 20) && lit(0, 20) == lit(20, 20));
+    }
+
+    #[test]
+    fn a_smoothed_picture_is_a_ramp_where_a_plain_one_is_two_blocks() {
+        let rgba = [0, 0, 0, 255, 255, 255, 255, 255];
+        let at = |smooth: bool, x: i32| {
+            let mut r = backend(32, 8);
+            let img = Image::new(2, 1, &rgba).unwrap().smooth(smooth);
+            r.draw_image_in(&img, Rect::new(4, 2, 16, 4)).unwrap();
+            r.pixel(x, 3).unwrap().g
+        };
+        let grays = |smooth| {
+            (4..20)
+                .filter(|&x| !matches!(at(smooth, x), 0 | 255))
+                .count()
+        };
+        assert_eq!(grays(false), 0);
+        assert!(grays(true) >= 6, "{}", grays(true));
+        // Drawn at its own size it is the same either way.
+        let mut r = backend(32, 8);
+        let img = Image::new(2, 1, &rgba).unwrap().smooth(true);
+        r.draw_image(&img, Point::new(4, 2)).unwrap();
+        assert_eq!(r.pixel(4, 2).unwrap().g, 0);
+        assert_eq!(r.pixel(5, 2).unwrap().g, 255);
     }
 
     /// A shader that is a gray ramp becomes a ramp of dots on an ordered-dither panel: the lit share of a column follows the gray.

@@ -1289,6 +1289,32 @@ static PIXEL: [u8; 16] = [
     255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
 ];
 
+#[cfg(feature = "box-model")]
+#[test]
+fn an_image_given_one_side_takes_the_other_from_its_shape() {
+    static WIDE: [u8; 32 * 20 * 4] = [255; 32 * 20 * 4];
+    let mut a = Mini3::new(&fusuma::image(32, 20, &WIDE).wide(64).fit(fusuma::Fit::Fill));
+    a.frame();
+    let find = |a: &Mini3| {
+        a.tree
+            .semantics()
+            .find(|s| s.role == fusuma_ui::Role::Image)
+            .unwrap()
+            .rect
+    };
+    let r = find(&a);
+    assert_eq!((r.w, r.h), (64, 40));
+    a.show(&fusuma::image(32, 20, &WIDE).high(10));
+    a.frame();
+    let r = find(&a);
+    assert_eq!((r.w, r.h), (16, 10));
+    // A picture that is square stays square at any side.
+    a.show(&fusuma::image(2, 2, &PIXEL).wide(30));
+    a.frame();
+    let r = find(&a);
+    assert_eq!((r.w, r.h), (30, 30));
+}
+
 #[test]
 fn an_image_view_draws_its_picture_and_a_bad_one_fails_the_build_with_a_name() {
     let mut a = Mini3::new(&fusuma::image(2, 2, &PIXEL).boxed(20, 20));
