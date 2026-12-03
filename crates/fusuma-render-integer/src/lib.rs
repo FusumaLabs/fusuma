@@ -2343,6 +2343,48 @@ mod tests {
         assert!(lit(20, 0) == lit(20, 20) && lit(0, 20) == lit(20, 20));
     }
 
+    /// A shader that is a gray ramp becomes a ramp of dots on an ordered-dither panel: the lit share of a column follows the gray.
+    #[test]
+    fn a_gray_ramp_shader_on_an_ordered_dither_panel_is_a_ramp_of_dots() {
+        let mut r = Embedded::new(
+            MonoFrame::new(
+                64,
+                16,
+                vec![0u8; MonoFrame::<Vec<u8>>::stride_of(64) * 16],
+                Dither::Ordered,
+            )
+            .unwrap(),
+        );
+        let ramp = |x: u32, _: u32, _: &ShaderCx| {
+            let g = (x * 4).min(255) as u8;
+            Color::rgb(g, g, g)
+        };
+        r.draw_shader(Rect::new(0, 0, 64, 16), 0, &ramp, Uniforms::default())
+            .unwrap();
+        let share = |x0: i32| {
+            (0..16)
+                .flat_map(|y| (x0..x0 + 4).map(move |x| (x, y)))
+                .filter(|&(x, y)| r.target().white_at(x, y) == Some(true))
+                .count()
+        };
+        let (dark, mid, light) = (share(0), share(28), share(60));
+        assert!(dark <= 8, "near black is nearly all off: {dark} of 64");
+        assert!(
+            (24..=40).contains(&mid),
+            "a middle gray is half lit: {mid} of 64"
+        );
+        assert!(light >= 56, "near white is nearly all on: {light} of 64");
+        let mut last = 0;
+        for x in (0..64).step_by(4) {
+            let n = share(x);
+            assert!(
+                n + 2 >= last,
+                "the share only grows: {last} then {n} at {x}"
+            );
+            last = n;
+        }
+    }
+
     /// A target that cannot blend gets the same bits from the one pass as from the runs drawn by hand.
     #[test]
     fn a_shader_on_a_one_bit_target_is_its_runs() {

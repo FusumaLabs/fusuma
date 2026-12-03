@@ -159,6 +159,21 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
                     layers -= 1;
                 }
             }
+            17 if b.u8() % 2 == 0 => {
+                // A text made of the pieces of the language, so many of them parse.
+                const PIECES: [&str; 24] = [
+                    "x", "y", "w", "h", "t", "p1", "0", "7", "255", "99999999999", "+", "-", "*", "/", "%", "(", ")", ",",
+                    ",", " ", "abs", "min", "sin", "clamp",
+                ];
+                let mut text = String::new();
+                for _ in 0..(b.u8() % 40) {
+                    text.push_str(PIECES[usize::from(b.u8()) % PIECES.len()]);
+                }
+                if let Ok(shader) = fusuma_render::TextShader::parse(&text) {
+                    let u = fusuma_render::Uniforms::at(b.u32()).param(1, b.i32());
+                    drop(r.draw_shader(b.rect(), b.u32(), &shader, u));
+                }
+            }
             _ => {
                 let _ = r.pixel(b.i32(), b.i32());
             }

@@ -176,4 +176,10 @@ fn speed() {
             .unwrap();
         s.pop_layer().unwrap();
     });
+    time("a text shader 240x120", 100, |s| {
+        let text =
+            fusuma_render::TextShader::parse("x*255/w, y*255/h, 128 + sin(x*2 + t/8) / 2").unwrap();
+        s.draw_shader(Rect::new(120, 180, 240, 120), 0, &text, Uniforms::at(40))
+            .unwrap();
+    });
 }

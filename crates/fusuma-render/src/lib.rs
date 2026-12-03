@@ -21,6 +21,7 @@ pub mod measure;
 pub mod path;
 pub mod renderer;
 pub mod shader;
+pub mod shader_text;
 pub mod text;
 
 #[cfg(feature = "conformance")]
@@ -35,4 +36,5 @@ pub use measure::Measure;
 pub use path::{PathCmd, triangle};
 pub use renderer::{Capabilities, Error, MIN_STATE_DEPTH, Probe, Renderer};
 pub use shader::{PARAMS, Shader, ShaderCx, Uniforms};
+pub use shader_text::{ParseError, TextShader};
 pub use text::{Align, Font, TextStyle, left_edge};

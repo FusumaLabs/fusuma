@@ -755,8 +755,8 @@ the same pixels as the hand-built page, a message log that replays to the same s
   and asks for frames while `animated`; it works in a view with `widget(&STATIC, props)`. `dodai-shaders` is a library of shaders that
   implement `Shader`: a plug-in, not a dependency. Conformance (place from the box's corner, translation, size/time/params, round corner, clip,
   empty/off-screen box, alpha), 5 + 4 unit tests and 3 on the integer renderer, a `draw` fuzz op (it found an `i32` overflow at the
-  end of the numbers), 2 speed cases; 17 mutants killed. Not done: a GPU path (a shader written in WGSL for the Vello GPU
-  backend, a texture from the host's `wgpu` device), a text form, shaders for a one-bit panel by dithering a better ramp.
+  end of the numbers), 2 speed cases; 17 mutants killed. **Text form** done: `TextShader::parse("x*255/w, y*255/h, 128")` (`shader_text.rs`: integer expressions, `x y w h t p0..p3`, `abs min max clamp sin`, no allocation, no panic; errors carry the byte; 5 tests, 14 mutants killed, fuzzed in `draw`, 1.6 ms for a 240x120 box). **One-bit panels** done by the ordered dither of the mono frame: a gray-ramp shader becomes a ramp of dots (test, 3 mutants killed). Not done: a GPU path (a shader written in WGSL for the Vello GPU
+  backend, a texture from the host's `wgpu` device).
 - [x] **Blend layers** (`Renderer::push_layer_blend(rect, alpha, BlendMode)`, `BlendMode` = Normal, Multiply, Screen, Overlay, Darken,
   Lighten; the default method does Normal and returns false for the rest). Vello: the mode on the layer (`peniko_blend`; a group
   re-begun after a picture was read keeps its mode). Integer renderer: the layer keeps the picture under the group, and `pop_layer`
