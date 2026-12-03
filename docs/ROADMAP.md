@@ -710,7 +710,7 @@ the same pixels as the hand-built page, a message log that replays to the same s
 - [x] `fusuma-anim`: `Fx` (Q16.16), easing (incl. CSS Bezier), `Tween` with delay, stagger and retarget, `Keyframes`,
   `Spring` (stiffness and damping, or response and damping ratio), `Decay`, `Animator<N>`, `rubber_band`,
   `snap_page`, six spring tokens and a composable `Clip` with presets; builds for RISC-V, ARM and Xtensa; Hibari uses it
-- [ ] More physics: gravity and bounce, a spring chain, velocity from touch history
+- [x] **Gravity and bounce** (`fusuma_anim::Bounce`: position, speed, gravity, a floor that can move, restitution cut at 0.98, rest rule; fixed 4.167 ms steps, so the frame length hardly matters) and **velocity from touch history** (`fusuma_anim::Touch`: least-squares slope of the last 100 ms, 8 samples, 0 when the finger was still 60 ms). 12 tests; 17 of 19 mutants killed, 2 more (`vel > 0`, the stop margin) make the test run never finish, which is a kill by timeout. Found: a test with one `Bounce` whose inputs are all constants makes rustc hang with LTO (inputs go through `black_box`). **Not done:** a spring chain, and neither is wired to a widget (no gallery page yet).
 - [ ] Shared and layout animations: a card growing into a page, list reorder and insert
 - [ ] Vector animation: a state machine over timelines, playing Lottie (`velato`) and SVG (`vello_svg`)
 
