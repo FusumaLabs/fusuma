@@ -33,7 +33,15 @@ pub struct Gradient {
     pub to: Color,
     /// The way it runs.
     pub direction: Direction,
+    /// Colours between `from` and `to`, each at a place along the way in thousandths (see [`stop`](Self::stop)); only the
+    /// first `stops` are in use.
+    pub middle: [(u16, Color); MAX_STOPS],
+    /// How many of `middle` are in use.
+    pub stops: u8,
 }
+
+/// How many colours a gradient can have between its two ends.
+pub const MAX_STOPS: usize = 3;
 
 impl Gradient {
     /// A gradient from the top (`from`) to the bottom (`to`).
@@ -43,6 +51,8 @@ impl Gradient {
             from,
             to,
             direction: Direction::Vertical,
+            middle: [(0, Color::BLACK); MAX_STOPS],
+            stops: 0,
         }
     }
 
@@ -53,7 +63,26 @@ impl Gradient {
             from,
             to,
             direction: Direction::Horizontal,
+            middle: [(0, Color::BLACK); MAX_STOPS],
+            stops: 0,
         }
+    }
+
+    /// The same gradient with `color` at `permille` thousandths of the way (500 is halfway). Stops are given in order: one
+    /// that is before the one given last is put at it, past 1000 is put at 1000, and one past the third is left out.
+    #[must_use]
+    pub const fn stop(mut self, permille: u16, color: Color) -> Self {
+        let n = self.stops as usize;
+        if n >= MAX_STOPS {
+            return self;
+        }
+        let mut at = if permille > 1000 { 1000 } else { permille };
+        if n > 0 && at < self.middle[n - 1].0 {
+            at = self.middle[n - 1].0;
+        }
+        self.middle[n] = (at, color);
+        self.stops += 1;
+        self
     }
 
     /// The colour `k` steps along of `steps` (0 is `from`, `steps - 1` is `to`; one step is `from`), each channel mixed in
@@ -72,6 +101,9 @@ impl Gradient {
             ((a * (d - k as i64) + b * k as i64 + d / 2) / d) as u8
         }
         let n = steps - 1;
+        if self.stops > 0 {
+            return self.at_stops(k, n);
+        }
         Color::rgba(
             ch(self.from.r, self.to.r, k, n),
             ch(self.from.g, self.to.g, k, n),
@@ -79,6 +111,40 @@ impl Gradient {
             ch(self.from.a, self.to.a, k, n),
         )
     }
+}
+
+impl Gradient {
+    /// The colour `k` of `n` steps along (0 < k < n) when there are stops between the ends: the segment `k / n` falls in is
+    /// mixed like the whole of a plain gradient is.
+    const fn at_stops(&self, k: u32, n: u32) -> Color {
+        // Positions are compared in thousandths of `n`, so nothing is rounded before the mix.
+        let at = k as i64 * 1000;
+        let (mut a, mut pa) = (self.from, 0i64);
+        let mut i = 0;
+        while i < self.stops as usize {
+            let (p, c) = self.middle[i];
+            if at < p as i64 * n as i64 {
+                return mix(a, c, at - pa * n as i64, (p as i64 - pa) * n as i64);
+            }
+            (a, pa) = (c, p as i64);
+            i += 1;
+        }
+        // `k < n`, so a last stop at 1000 returned above and `pa < 1000` here.
+        mix(a, self.to, at - pa * n as i64, (1000 - pa) * n as i64)
+    }
+}
+
+/// `a` mixed with `b`, `num` parts of `den`, each channel in integers and rounded.
+const fn mix(a: Color, b: Color, num: i64, den: i64) -> Color {
+    const fn ch(a: u8, b: u8, num: i64, den: i64) -> u8 {
+        ((a as i64 * (den - num) + b as i64 * num + den / 2) / den) as u8
+    }
+    Color::rgba(
+        ch(a.r, b.r, num, den),
+        ch(a.g, b.g, num, den),
+        ch(a.b, b.b, num, den),
+        ch(a.a, b.a, num, den),
+    )
 }
 
 /// A soft shadow of a box.
@@ -282,6 +348,75 @@ mod tests {
     }
 
     #[test]
+    fn stops_bend_a_gradient_through_a_colour_and_without_them_it_is_what_it_was() {
+        let (r, g, b) = (
+            Color::rgb(255, 0, 0),
+            Color::rgb(0, 255, 0),
+            Color::rgb(0, 0, 255),
+        );
+        let three = Gradient::horizontal(r, b).stop(500, g);
+        assert_eq!(three.at(0, 101), r);
+        assert_eq!(three.at(50, 101), g);
+        assert_eq!(three.at(100, 101), b);
+        assert_eq!(
+            three.at(25, 101),
+            Color::rgb(128, 128, 0),
+            "halfway to the stop"
+        );
+        assert_eq!(three.at(75, 101), Color::rgb(0, 128, 128));
+        // An uneven place, and a stop at an end.
+        let early = Gradient::vertical(r, b).stop(200, g);
+        assert_eq!(early.at(20, 101), g);
+        assert_eq!(early.at(60, 101), Color::rgb(0, 128, 128));
+        let at_end = Gradient::vertical(r, b).stop(1000, g);
+        assert_eq!(at_end.at(100, 101), b, "the end is the end");
+        assert_eq!(at_end.at(50, 101), Color::rgb(128, 128, 0));
+        let past = Gradient::vertical(r, b).stop(5000, g);
+        assert_eq!(past.middle[0].0, 1000, "past the end is put at the end");
+        assert_eq!(past.at(50, 101), Color::rgb(128, 128, 0));
+        let at_start = Gradient::vertical(r, b).stop(0, g);
+        assert_eq!(at_start.at(0, 101), r);
+        assert_eq!(at_start.at(50, 101), Color::rgb(0, 128, 128));
+        // Three stops in order, one out of order is put at the one before, one too many is left out.
+        let many = Gradient::vertical(r, b)
+            .stop(300, g)
+            .stop(100, r)
+            .stop(900, g)
+            .stop(950, b);
+        assert_eq!(many.stops, 3);
+        assert_eq!(many.middle[1].0, 300);
+        assert_eq!(
+            many.at(30, 101),
+            r,
+            "the later of two at one place wins from there on"
+        );
+        // Without stops the old result, step for step.
+        let plain = Gradient::horizontal(r, b);
+        for steps in [2u32, 3, 7, 100, 255] {
+            for k in 0..steps {
+                let n = steps - 1;
+                let want = |a: u8, b: u8| {
+                    ((i64::from(a) * i64::from(n - k.min(n))
+                        + i64::from(b) * i64::from(k.min(n))
+                        + i64::from(n / 2))
+                        / i64::from(n)) as u8
+                };
+                if k > 0 && k < n {
+                    assert_eq!(plain.at(k, steps).r, want(255, 0));
+                }
+            }
+        }
+        // The in-between colours of a stop never leave the two they are between.
+        for k in 0..101 {
+            let c = three.at(k, 101);
+            assert!(
+                u16::from(c.r) + u16::from(c.g) + u16::from(c.b) <= 256,
+                "{k}: {c:?}"
+            );
+        }
+    }
+
+    #[test]
     fn the_corner_inset_is_zero_past_the_corner_and_the_radius_at_the_very_top() {
         assert_eq!(corner_inset(0, 0), 0);
         assert_eq!(corner_inset(8, 8), 0);
@@ -320,6 +455,8 @@ mod tests {
                 from: Color::BLACK,
                 to: Color::WHITE,
                 direction: dir,
+                middle: [(0, Color::BLACK); MAX_STOPS],
+                stops: 0,
             };
             let rect = Rect::new(5, 7, w, h);
             let mut strips: Vec<(Rect, Color)> = Vec::new();

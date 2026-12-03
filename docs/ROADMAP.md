@@ -725,7 +725,11 @@ the same pixels as the hand-built page, a message log that replays to the same s
   colours, it only gets lighter, nothing outside the box, corners cut, clipped, the shadow fades out and is shifted by its offset).
   The toolkit uses the shadow: `Theme::elevation` (8 px; 0 on a watch's showcase and on a reflective glass) and `PanelStyle::shadow` give
   dialogs, menus and toasts a soft lift, and a toast's damage covers it (the page is exactly back after it goes)
-- [ ] Opacity and blend **layers** (a group faded as one), blur of what is behind (backdrop), masks, radial and multi-stop gradients, and
+- [x] **Stops in a gradient** (`Gradient::stop(permille, color)`, up to `MAX_STOPS` = 3 between the ends): `Gradient::at` does it, so every
+  backend that draws strips or columns has it, and Vello gets real stops. Without stops the colours are the same as before (speed
+  checksums unchanged, 45 us across for 400 x 400 with or without). Conformance (across and down), unit tests, `draw` fuzz op; mutation-checked
+  (7 of 7 after one dead branch was removed and a test added for a stop past the end).
+- [ ] Opacity and blend **layers** (a group faded as one), blur of what is behind (backdrop), masks, **radial** gradients, and
   a gradient surface in the theme (`Surface::Gradient`); these need a backend with real layers (Vello has them, the integer renderer
   does not)
 - [ ] A shader contract (`ShaderSource`, uniforms, `draw_shader`) and `fusuma-shaders` (the engine of

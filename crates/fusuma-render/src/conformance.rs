@@ -863,6 +863,44 @@ fn gradients<R: Renderer + Probe>(make: &impl Fn() -> R) {
         r.pixel(20, 5).expect("m").r < r.pixel(5, 5).expect("l").r,
         "less red going right"
     );
+    // A stop between the ends: red, green in the middle, blue, across a 60 wide box, and down a 60 high one.
+    let green = Color::rgb(0, 255, 0);
+    let mut r = fresh(make);
+    r.fill_gradient(
+        Rect::new(0, 0, 61, 10),
+        0,
+        Gradient::horizontal(RED, BLUE).stop(500, green),
+    )
+    .expect("stops across");
+    assert!(within(r.pixel(0, 5).expect("l"), RED, 14), "start");
+    assert!(
+        within(r.pixel(30, 5).expect("m"), green, 14),
+        "the stop is its colour"
+    );
+    assert!(within(r.pixel(60, 5).expect("r"), BLUE, 14), "end");
+    let q = r.pixel(15, 5).expect("q");
+    assert!(
+        q.r > 90 && q.g > 90 && q.b < 30,
+        "halfway to the stop: {q:?}"
+    );
+    let mut r = fresh(make);
+    r.fill_gradient(
+        Rect::new(0, 0, 10, 61),
+        0,
+        Gradient::vertical(RED, BLUE).stop(250, green),
+    )
+    .expect("stops down");
+    assert!(
+        within(r.pixel(5, 15).expect("s"), green, 16),
+        "a stop a quarter down"
+    );
+    assert!(within(r.pixel(5, 0).expect("t"), RED, 14), "top");
+    assert!(within(r.pixel(5, 60).expect("b"), BLUE, 14), "bottom");
+    let h = r.pixel(5, 38).expect("h");
+    assert!(
+        h.r < 30 && h.g > 90 && h.b > 90,
+        "between the stop and the end: {h:?}"
+    );
     // Round corners are cut, the middle of the edges is not.
     let mut r = fresh(make);
     r.fill_gradient(Rect::new(8, 8, 40, 40), 12, Gradient::vertical(RED, RED))

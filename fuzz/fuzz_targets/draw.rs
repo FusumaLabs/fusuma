@@ -118,6 +118,11 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
                 } else {
                     Gradient::horizontal(b.color(), b.color())
                 };
+                // With up to three stops between the ends, at any place (even out of order or past the end).
+                let mut g = g;
+                for _ in 0..b.u8() % 5 {
+                    g = g.stop(u16::from(b.u8()) * 5, b.color());
+                }
                 drop(r.fill_gradient(b.rect(), b.u32(), g));
             }
             14 => {

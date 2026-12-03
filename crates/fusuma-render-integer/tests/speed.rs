@@ -100,6 +100,16 @@ fn speed() {
         )
         .unwrap();
     });
+    time("gradient 400x400, across, 3 stops", 100, |s| {
+        s.fill_gradient(
+            Rect::new(40, 40, 400, 400),
+            32,
+            Gradient::horizontal(Color::rgb(20, 30, 90), Color::rgb(220, 120, 40))
+                .stop(300, Color::rgb(200, 30, 90))
+                .stop(600, Color::rgb(30, 200, 90)),
+        )
+        .unwrap();
+    });
     time("gradient 400x400, across, fading", 100, |s| {
         s.fill_gradient(
             Rect::new(40, 40, 400, 400),

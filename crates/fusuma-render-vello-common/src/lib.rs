@@ -691,8 +691,14 @@ impl<S: Scene> Renderer for Backend<S> {
             fusuma_render::Direction::Horizontal => ((x0, y0), (x1, y0)),
         };
         let stop = |c: Color| color::AlphaColor::from_rgba8(c.r, c.g, c.b, c.a);
-        let gradient =
-            peniko::Gradient::new_linear(start, end).with_stops([stop(g.from), stop(g.to)]);
+        let mut stops: [(f32, color::AlphaColor<color::Srgb>); fusuma_render::MAX_STOPS + 2] =
+            [(0.0, stop(g.from)); fusuma_render::MAX_STOPS + 2];
+        let used = usize::from(g.stops).min(fusuma_render::MAX_STOPS);
+        for (i, (at, c)) in g.middle[..used].iter().enumerate() {
+            stops[i + 1] = (f32::from(*at) / 1000.0, stop(*c));
+        }
+        stops[used + 1] = (1.0, stop(g.to));
+        let gradient = peniko::Gradient::new_linear(start, end).with_stops(&stops[..used + 2]);
         i.scene.set_paint(PaintType::Gradient(gradient));
         let r = radius.min(rect.w / 2).min(rect.h / 2);
         if r == 0 {
