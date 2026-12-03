@@ -5,7 +5,7 @@
 
 use std/assert
 use runner.nu *
-use ../showcase.nu [sdkconfig crc32 le_bytes otadata_entry slot_seq pick_slot parse_ptable partition check_fits port_args feature_args BOARDS_DIR CHIPS board_from load_boards board_named parse_board_info pick_board check_bootable espup_env build_args backup_path backup_args restore_args]
+use ../showcase.nu [sdkconfig crc32 le_bytes otadata_entry slot_seq pick_slot parse_ptable partition check_fits port_args feature_args BOARDS_DIR CHIPS board_from load_boards board_named parse_board_info pick_board candidates board_in_image check_bootable espup_env build_args backup_path backup_args restore_args]
 
 def "test showcase: the partition path is filled in everywhere" [] {
     let out = sdkconfig "A=1\nP=\"@PARTITIONS@\"\nQ=\"@PARTITIONS@\"\n" "/x/p.csv"
@@ -182,4 +182,13 @@ def "test showcase: a backup reads the whole flash of the board into a named fil
     assert equal (backup_args $b "/dev/ttyACM0" "f.bin") ["read-flash" "--port" "/dev/ttyACM0" "0" "33554432" "f.bin"]
     assert equal (restore_args "" "f.bin") ["write-bin" "0" "f.bin"]
     assert equal (restore_args "/dev/ttyACM0" "f.bin") ["write-bin" "--port" "/dev/ttyACM0" "0" "f.bin"]
+}
+
+def "test showcase: a board is told apart by the name its firmware holds, the longest name winning" [] {
+    let boards = [{ name: "s3-amoled-164" } { name: "s3-amoled-164-v1" } { name: "s3-sticky" }]
+    assert equal (board_in_image ("xxs3-sticky\u{0}yy" | into binary) $boards).name "s3-sticky"
+    assert equal (board_in_image ("board: s3-amoled-164 (" | into binary) $boards).name "s3-amoled-164"
+    assert equal (board_in_image ("board: s3-amoled-164-v1 (" | into binary) $boards).name "s3-amoled-164-v1"
+    assert equal (board_in_image ("nothing here" | into binary) $boards) null
+    assert equal (candidates { chip: "esp32s3", flash_mb: 32 }).name ["s3-amoled-175c" "s3-amoled-206" "s3-sticky"]
 }

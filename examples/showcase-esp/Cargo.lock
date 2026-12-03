@@ -1046,6 +1046,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "fusuma-gallery"
+version = "0.2.0"
+dependencies = [
+ "fusuma",
+]
+
+[[package]]
 name = "fusuma-icons"
 version = "0.2.0"
 dependencies = [
@@ -1138,16 +1145,9 @@ dependencies = [
  "anyhow",
  "embuild",
  "esp-idf-svc",
- "fusuma-platform-esp",
  "fusuma-gallery",
+ "fusuma-platform-esp",
  "log",
-]
-
-[[package]]
-name = "fusuma-gallery"
-version = "0.2.0"
-dependencies = [
- "fusuma",
 ]
 
 [[package]]

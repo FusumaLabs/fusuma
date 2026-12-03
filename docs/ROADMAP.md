@@ -1162,4 +1162,5 @@ the name is free on crates.io. `scripts/ci/tsubo_alone.nu`, run by the quality g
 it, unpacks that outside the workspace and there requires: no dependency at all, the fields and files crates.io shows, its tests
 and Taffy oracles passing, and a build for a Cortex-M0+. It is first in the publish list, so the next release tag puts it there.
 - [x] **Gallery: Effects page** (`examples/gallery`, 22 pages now): a linear, a three-stop rounded and a radial gradient, a dashed curve (`Canvas` gained `stroke_path_dashed` and `draw_shader`) and an animated `ShaderBox`; test `the_effects_page_draws_its_swatches_and_its_shader_moves`. Not on a page yet: images and anchors, backdrop blur.
+- [x] **Board detection reads the firmware**: when chip and flash size fit several boards, `showcase.nu detect` looks for a board name in the apps on the board (`board_in_image`, longest name wins) and asks for `--board` only when none is there. Flashed and timed on the Waveshare S3 2.06 watch (gallery, ota_0). Note: a first-time board with only its factory app still needs `--board`.
 

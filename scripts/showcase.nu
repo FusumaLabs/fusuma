@@ -77,19 +77,32 @@ export def parse_board_info [text: string]: nothing -> record {
     { chip: $chip, flash_mb: $flash }
 }
 
-# The board for a connected chip: the only one with its chip (and, when several share it, its flash size). Error when
-# none or several fit, naming them, so `--board` can settle it.
-export def pick_board [info: record, boards?: list]: nothing -> record {
+# The boards that fit a connected chip: those with its chip and, when several share it, its flash size.
+export def candidates [info: record, boards?: list]: nothing -> list<record> {
     let boards = $boards | default (load_boards)
     let same_chip = $boards | where chip == $info.chip
     if ($same_chip | is-empty) {
         error make { msg: $"no showcase board has an ($info.chip); known: ($boards | each { |b| $'($b.name) [($b.chip)]' } | str join ', ')" }
     }
-    let fit = if ($same_chip | length) == 1 { $same_chip } else { $same_chip | where flash_mb == $info.flash_mb }
+    if ($same_chip | length) == 1 { $same_chip } else { $same_chip | where flash_mb == $info.flash_mb }
+}
+
+# The board for a connected chip: the only one with its chip (and, when several share it, its flash size). Error when
+# none or several fit, naming them, so `--board` can settle it.
+export def pick_board [info: record, boards?: list]: nothing -> record {
+    let fit = candidates $info $boards
     if ($fit | length) != 1 {
-        error make { msg: $"several boards have an ($info.chip): ($same_chip.name | str join ', '); choose one with --board" }
+        let same = $boards | default (load_boards) | where chip == $info.chip
+        error make { msg: $"several boards have an ($info.chip): ($same.name | str join ', '); choose one with --board" }
     }
     $fit | first
+}
+
+# Which of the `boards` an app image was built for: the image holds its board's name (the firmware logs it), so the
+# longest name found in `image` wins (`s3-amoled-164-v1` holds `s3-amoled-164`). Null when none is in it.
+export def board_in_image [image: binary, boards: list]: nothing -> any {
+    let found = $boards | where { |b| ($image | bytes index-of ($b.name | into binary)) >= 0 }
+    if ($found | is-empty) { null } else { $found | sort-by { |b| $b.name | str length } | last }
 }
 
 # Error unless the slot lies where the board's bootloader boots an app from.
@@ -246,10 +259,25 @@ def "main gen-sdkconfig" [--board: string = "p4-7in"] {
 }
 
 # What is connected on `port`: the chip and the board the showcase would build for it.
-def detect [port: string]: nothing -> record {
+def detect [port: string]: nothing -> any {
     let out = ^espflash board-info ...(port_args $port) | complete
     if $out.exit_code != 0 { error make { msg: $"espflash board-info failed: ($out.stderr | str trim)" } }
-    pick_board (parse_board_info $out.stdout)
+    let info = parse_board_info $out.stdout
+    let fit = candidates $info
+    if ($fit | length) == 1 { return ($fit | first) }
+    # Several boards share the chip and the flash size: look for the board's name in the apps on the board (any
+    # Fusuma build holds it), and ask for --board when there is none.
+    print -e $"Several boards fit \(($fit.name | str join ', ')); looking for the name in the firmware on the board"
+    let table_file = mktemp --suffix .bin
+    ^espflash read-flash ...(port_args $port) 0x8000 0xc00 $table_file
+    let apps = parse_ptable (open --raw $table_file | into binary) | where { |p| $p.name == "factory" or ($p.name | str starts-with "ota_") }
+    for app in $apps {
+        let image = mktemp --suffix .bin
+        ^espflash read-flash ...(port_args $port) $app.offset ([$app.size 0x300000] | math min) $image
+        let hit = board_in_image (open --raw $image | into binary) $fit
+        if $hit != null { return $hit }
+    }
+    error make { msg: $"several boards have an ($info.chip) with ($info.flash_mb) MB: ($fit.name | str join ', '), and no firmware on the board names one; choose one with --board" }
 }
 
 def "main detect" [--port: string = ""] {
