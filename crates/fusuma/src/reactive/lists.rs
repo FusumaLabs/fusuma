@@ -76,6 +76,7 @@ impl<'a, M: Clone, F: Fn(usize) -> &'a str> VirtualList<'a, M, F> {
     /// Fills the pool for the window the list is scrolled to.
     fn fill<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, list: NodeId) {
         cx.tree.set_virtual_count(list, self.count);
+        cx.tree.set_virtual_row_height(list, self.row_h);
         let Some(window) = cx.tree.virtual_window(list) else {
             return;
         };
@@ -170,6 +171,7 @@ impl<M: Clone, V: View<M>, F: Fn(usize) -> V> VirtualRows<M, F> {
     /// Makes each row of the pool the view of the row of the list it stands for.
     fn fill<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, list: NodeId) {
         cx.tree.set_virtual_count(list, self.count);
+        cx.tree.set_virtual_row_height(list, self.row_h);
         let Some(window) = cx.tree.virtual_window(list) else {
             return;
         };

@@ -173,3 +173,36 @@ fn cancel_drops_the_work_and_load_again_asks_once() {
     assert!(run.state().loaded.is_some());
     assert!(!run.lost().any());
 }
+
+/// The Buy buttons of the rows on show, top to bottom.
+fn buy_rects(run: &Run) -> Vec<fusuma::render::Rect> {
+    let mut v: Vec<_> = run
+        .tree()
+        .semantics()
+        .filter(|s| s.name == "Buy")
+        .map(|s| s.rect)
+        .collect();
+    v.sort_by_key(|r| r.y);
+    v
+}
+
+#[test]
+fn the_rows_follow_the_screens_scale_and_the_text_size_and_never_overlap() {
+    for (scale, text) in [(100, 100), (200, 100), (100, 200), (200, 150), (300, 100)] {
+        let mut run = Run::new(1200, 900);
+        let mut r = Embedded::new(Frame::new(1200, 900, vec![0u16; 1200 * 900]).unwrap());
+        run.frame(&mut r).unwrap();
+        run.resized(1200, 900, scale);
+        run.set_text_scale(text);
+        run.frame(&mut r).unwrap();
+        let rects = buy_rects(&run);
+        assert!(rects.len() >= 3, "{scale}/{text}: {rects:?}");
+        for w in rects.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            assert!(
+                b.y >= a.bottom(),
+                "scale {scale}, text {text}: a row overlaps the next: {a:?} and {b:?}"
+            );
+        }
+    }
+}

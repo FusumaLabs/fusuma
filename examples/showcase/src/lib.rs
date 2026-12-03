@@ -208,7 +208,7 @@ impl Program for Showcase {
                 .gap(8)
             }),
             match page {
-                0 => Either4::First(market(s)),
+                0 => Either4::First(market(s, row_height(&env))),
                 1 => Either4::Second(form(s)),
                 2 => Either4::Third(about(env)),
                 _ => Either4::Fourth(loader(s)),
@@ -221,7 +221,16 @@ impl Program for Showcase {
     }
 }
 
-fn market(s: &State) -> impl View<Msg> + '_ {
+/// A row of the market at 100 % scale and text, in pixels: the title, a price and a button.
+const ROW_H: u32 = 44;
+
+/// How high a row of the market is on this screen: as high as its button and its text are, so it follows the screen's
+/// scale and the person's text size.
+fn row_height(env: &Env) -> u32 {
+    ROW_H * env.screen.scale() / 100 * u32::from(env.text_scale.max(100)) / 100
+}
+
+fn market(s: &State, row_h: u32) -> impl View<Msg> + '_ {
     column((
         text_fmt(format_args!(
             "{SYMBOLS} symbols{}",
@@ -229,7 +238,7 @@ fn market(s: &State) -> impl View<Msg> + '_ {
                 .map_or(String::new(), |i| format!(", bought SYM{i}"))
         ))
         .caption(),
-        virtual_rows(SYMBOLS, 44, 14, |i| {
+        virtual_rows(SYMBOLS, row_h, 14, |i| {
             row((
                 column((text(SYMS[i % SYMS.len()]).title(),)).width(Length::Fixed(96)),
                 column((text_fmt(format_args!(

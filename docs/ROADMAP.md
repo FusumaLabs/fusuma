@@ -695,8 +695,10 @@ the same pixels as the hand-built page, a message log that replays to the same s
   The desktop wake was seen in a window: the Load page with its spinner taken out (so no frame subscription kept the loop
   running) went from "Loading" to the answer with nobody touching the window.
   Not done: not flashed, so the ESP park/wake is built, not run on a chip; the e-paper loop (`eink.rs`) still sleeps a fixed 20 ms.
-  In the browser at a scale of 2 the market's rows of the example overlap (their height is 44 pixels whatever the scale); that was so
-  before.
+  The market's rows of the example overlapped at a display scale of 2 (their height was 44 pixels whatever the scale): the
+  row height now follows the screen's scale and the text size (`row_height(env)`; a virtual list's rows can be made higher or lower, `Tree::set_virtual_row_height`, which
+  `virtual_rows` and `virtual_list` views call on every build). Test `the_rows_follow_the_screens_scale_and_the_text_size_and_never_overlap` (five
+  combinations) and a unit test of the setter; both mutation-checked.
 - [ ] The simulator on the web build (the same scripts in the browser)
 
 ## Animation

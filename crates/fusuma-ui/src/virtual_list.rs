@@ -211,6 +211,22 @@ impl<const N: usize> Tree<N> {
         self.apply_virtual(s);
     }
 
+    /// Changes how high each row of virtual list `list` is (a screen of another scale, a person's larger text). The
+    /// rows keep their place in the list, so the one at the top of the window stays the first shown.
+    pub fn set_virtual_row_height(&mut self, list: NodeId, row_h: u32) {
+        let row_h = row_h.max(1);
+        let Some(s) = self.virt_slot(list) else {
+            return;
+        };
+        if let Some(v) = &mut self.virts[s] {
+            if v.row_h == row_h {
+                return;
+            }
+            v.row_h = row_h;
+        }
+        self.apply_virtual(s);
+    }
+
     /// Sizes the spacers and the rows of virtual list `s` for its window.
     fn apply_virtual(&mut self, s: usize) {
         let Some(v) = self.virts[s] else { return };
@@ -362,6 +378,40 @@ mod tests {
         u.t.paint(&mut s, &THEME).unwrap();
         let view = u.t.rect(u.list).unwrap();
         (pixels_of(&s, view), view)
+    }
+
+    #[test]
+    fn rows_can_be_made_higher_and_lower_and_the_list_follows() {
+        let mut u = Ui::new();
+        let rows = |u: &Ui| -> Vec<Rect> {
+            u.t.virtual_rows(u.list)
+                .map(|r| u.t.rect(r).unwrap())
+                .collect()
+        };
+        assert!(rows(&u).iter().all(|r| r.h == row_h()));
+        u.t.set_virtual_row_height(u.list, row_h() * 2);
+        u.frame();
+        let tall = rows(&u);
+        assert!(tall.iter().all(|r| r.h == row_h() * 2), "{tall:?}");
+        assert!(
+            tall.windows(2).all(|w| w[1].y == w[0].bottom()),
+            "no gap, no overlap"
+        );
+        // The whole list is as long as its rows make it: scrolled to the end, the last row ends at the list's edge.
+        let list = u.t.rect(u.list).unwrap();
+        u.t.scroll_to(u.list, i32::MAX / 2);
+        u.frame();
+        let last = rows(&u).last().copied().unwrap();
+        assert!(
+            last.bottom() <= list.bottom() + 1 && last.bottom() >= list.bottom() - 1,
+            "{last:?} in {list:?}"
+        );
+        u.t.set_virtual_row_height(u.list, 0);
+        u.frame();
+        assert!(
+            rows(&u).iter().all(|r| r.h == 1),
+            "a row is a pixel high at least"
+        );
     }
 
     #[test]
