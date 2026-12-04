@@ -5,13 +5,14 @@
 # Codeberg runs Forgejo Actions, which reads .forgejo/workflows/ first. Those files
 # are the .gitea/workflows/ ones with Forgejo names; .gitea/ stays the source.
 # `mirror.yml` (Gitea fast-forwards from GitHub) is skipped: Codeberg is pushed to.
+# `demo.yml` is skipped too: it needs the self-hosted runner next to the web container.
 # Re-run after editing .gitea/workflows/. The runner labels (`runs-on`) are kept:
 # change them if Codeberg's runners use another label.
 #
 # Usage: nu scripts/forgejo_sync.nu
 # ──────────────────────────────────────────────────────────────────────────────
 
-export const SKIP = ["mirror.yml"]
+export const SKIP = ["mirror.yml" "demo.yml"]
 
 # One workflow's text with Forgejo names, secret and bot identity.
 export def convert [text: string] {

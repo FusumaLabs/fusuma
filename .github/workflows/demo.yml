@@ -1,0 +1,36 @@
+name: Demo
+
+# Builds the web showcase (WebAssembly) and publishes it to https://fusuma.org/demo. Runs on the self-hosted runner
+# `proxmox-ci`, which sits next to the web container: the page is copied with rsync as the restricted `deploy` user
+# (secret DEPLOY_SSH_KEY). The site around it is published by the fusuma-website repository; `flock` keeps the two
+# and the other CI hosts from copying at the same time.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "examples/showcase-web/**"
+      - "scripts/web.nu"
+      - "Cargo.lock"
+      - ".github/workflows/demo.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: demo
+  cancel-in-progress: true
+
+jobs:
+  demo:
+    name: publish the web showcase
+    runs-on: proxmox
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install wasm-bindgen
+        run: nu scripts/web.nu install
+      - name: Build the web showcase
+        run: nu scripts/web.nu build
+      - name: Publish to fusuma.org/demo
+        run: flock /var/lib/ci-locks/fusuma-deploy.lock nu scripts/web.nu publish
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}

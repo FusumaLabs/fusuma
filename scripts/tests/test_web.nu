@@ -39,3 +39,16 @@ def "test web: the bindgen version is the one the crate pins" [] {
     let manifest = open examples/showcase-web/Cargo.toml
     assert ($manifest.dependencies.wasm-bindgen | str contains $BINDGEN)
 }
+
+def "test web: publishing mirrors a staged copy into the demo folder only" [] {
+    use ../web.nu [publish_args PUBLISH_TARGET PUBLISH_DIR page_files has_key]
+    let a = (publish_args /tmp/k /tmp/stage false)
+    assert ("--delete" in $a)
+    assert equal ($a | last 2) ["/tmp/stage/" $"($PUBLISH_TARGET):($PUBLISH_DIR)/"]
+    assert equal $PUBLISH_DIR "demo" "the website's own deploy leaves demo/ alone, nothing else"
+    assert (not ("--dry-run" in $a))
+    assert ("--dry-run" in (publish_args /tmp/k /tmp/stage true))
+    assert ("pkg/fusuma_showcase_web_bg.wasm" in (page_files))
+    assert (has_key "-----BEGIN OPENSSH PRIVATE KEY-----\nx")
+    assert (not (has_key "  "))
+}

@@ -13,6 +13,7 @@
 #   nu scripts/web.nu build [--debug] [--no-simd]
 #   nu scripts/web.nu serve [--port 8080]
 #   nu scripts/web.nu size                 # the .wasm and the pkg, in bytes
+#   nu scripts/web.nu publish [--dry-run]  # copy the built page to fusuma.org/demo (CI; needs DEPLOY_SSH_KEY)
 # ──────────────────────────────────────────────────────────────────────────────
 
 const ROOT = path self ..
@@ -71,6 +72,55 @@ def "main build" [--debug, --no-simd] {
     print -e $"built ($DIR)/pkg"
 }
 
+# Where the built page is published: the web container behind fusuma.org. Its `deploy` user may only run rsync inside
+# the web root (rrsync), so the destination is relative to it. The site itself is published by the fusuma-website
+# repository, which leaves `demo/` alone.
+export const PUBLISH_TARGET = "deploy@192.168.1.206"
+export const PUBLISH_DIR = "demo"
+
+# True when a private key looks like one (a secret that is not set arrives empty).
+export def has_key [key: string]: nothing -> bool {
+    ($key | str trim | str starts-with "-----BEGIN")
+}
+
+# The rsync arguments that mirror a staged copy of the page into the published folder.
+export def publish_args [key_file: string, stage: string, dry_run: bool]: nothing -> list<string> {
+    let ssh = $"ssh -i ($key_file) -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+    [-a --delete] | append (if $dry_run { [--dry-run --itemize-changes] } else { [] }) | append [-e $ssh $"($stage)/" $"($PUBLISH_TARGET):($PUBLISH_DIR)/"]
+}
+
+# The files of the page, relative to the showcase directory, that must exist before publishing.
+export def page_files []: nothing -> list<string> {
+    ["index.html" "pkg/fusuma_showcase_web.js" "pkg/fusuma_showcase_web_bg.wasm"]
+}
+
+def "main publish" [--dry-run] {
+    cd $ROOT
+    let key = ($env | get -o DEPLOY_SSH_KEY | default "")
+    if not (has_key $key) { error make --unspanned { msg: "DEPLOY_SSH_KEY is not set (a repository secret: the private key of the deploy user)" } }
+    let gone = (page_files | where {|f| not ($"($DIR)/($f)" | path exists) })
+    if ($gone | is-not-empty) { error make --unspanned { msg: $"not built: ($gone | str join ', ') \(nu scripts/web.nu build)" } }
+    let stage = (mktemp --directory -t fusuma-demo.XXXXXX)
+    let key_file = (mktemp -t deploy-key.XXXXXX)
+    let result = (try {
+        cp $"($DIR)/index.html" $stage
+        cp --recursive $"($DIR)/pkg" $stage
+        $"($key | str trim)\n" | save --force $key_file
+        chmod 600 $key_file
+        ^rsync ...(publish_args $key_file $stage $dry_run)
+        ""
+    } catch {|e| $e.msg })
+    rm --force $key_file
+    rm --recursive --force $stage
+    if $result != "" { error make --unspanned { msg: $"publishing failed: ($result)" } }
+    if not $dry_run {
+        let host = ($PUBLISH_TARGET | split row "@" | last)
+        let status = (http get --full --allow-errors $"http://($host)/($PUBLISH_DIR)/" | get status)
+        if $status != 200 { error make --unspanned { msg: $"published, but the page answers ($status)" } }
+        print -e $"published to ($PUBLISH_TARGET):($PUBLISH_DIR), the page answers 200"
+    }
+}
+
 def "main serve" [--port: int = 8080] {
     cd $"($ROOT)/($DIR)"
     print -e $"http://localhost:($port)/index.html"
@@ -83,5 +133,5 @@ def "main size" [] {
 }
 
 def main [] {
-    print "nu scripts/web.nu build | serve | size"
+    print "nu scripts/web.nu build | serve | size | publish"
 }
