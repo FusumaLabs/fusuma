@@ -584,15 +584,12 @@ impl GpuScene {
                     None => self.scene.push_clip_rect(rect),
                 },
                 // A group that was open when the picture was read goes on as a new one.
-                Some((o, mode)) => self.scene.push_layer(
-                    Some(&fusuma_render_vello_common::kurbo::Shape::to_path(
-                        rect, 0.1,
-                    )),
-                    Some(fusuma_render_vello_common::peniko_blend(*mode)),
-                    Some(*o),
-                    None,
-                    None,
-                ),
+                Some(layer) => {
+                    let (path, blend, opacity, mask, filter) =
+                        fusuma_render_vello_common::layer_args(rect, layer);
+                    self.scene
+                        .push_layer(Some(&path), blend, opacity, mask, filter);
+                }
             }
         }
     }
@@ -842,7 +839,7 @@ impl Scene for GpuScene {
         self.open_clips.push((
             *rect,
             Affine::translate(self.translation),
-            Some((opacity, mode)),
+            Some(fusuma_render_vello_common::Layer::Fade(opacity, mode)),
             fusuma_render_vello_common::Edge::Square,
         ));
         self.scene.push_layer(
@@ -854,6 +851,25 @@ impl Scene for GpuScene {
             None,
             None,
         );
+        self.dirty = true;
+        true
+    }
+
+    fn push_special(&mut self, rect: &KRect, layer: &fusuma_render_vello_common::Layer) -> bool {
+        // The GPU scene does not do masks yet (it panics): the group is drawn without it.
+        if matches!(layer, fusuma_render_vello_common::Layer::Mask(_)) {
+            return false;
+        }
+        self.open_clips.push((
+            *rect,
+            Affine::translate(self.translation),
+            Some(layer.clone()),
+            fusuma_render_vello_common::Edge::Square,
+        ));
+        let (path, blend, opacity, mask, filter) =
+            fusuma_render_vello_common::layer_args(rect, layer);
+        self.scene
+            .push_layer(Some(&path), blend, opacity, mask, filter);
         self.dirty = true;
         true
     }
@@ -1223,6 +1239,56 @@ mod tests {
             assert_eq!((s.texture().width(), s.texture().height()), (32, 16));
             assert_eq!(s.texture().format(), wgpu::TextureFormat::Rgba8Unorm);
         });
+    }
+
+    /// Run by hand: `cargo test --release -p fusuma-render-vello complex_scene -- --ignored --nocapture`. The same scene as the CPU
+    /// benchmark, a whole frame each time: drawn and handed to the host's texture (`present`, nothing read back), against drawn and
+    /// read back to the CPU (`pixel`).
+    #[test]
+    #[ignore = "a benchmark"]
+    fn complex_scene_on_the_gpu_with_and_without_reading_back() {
+        use std::time::Instant;
+        let Some(mut r) = gpu(1024, 768) else { return };
+        let target = r.with_scene(|s| {
+            s.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("bench target"),
+                size: wgpu::Extent3d {
+                    width: 1024,
+                    height: 768,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+        });
+        let (mut shown, mut waited, mut read) = (u128::MAX, u128::MAX, u128::MAX);
+        for round in 0..8 {
+            let t = Instant::now();
+            fusuma_render::conformance::complex_scene(&mut r);
+            r.with_scene(|s| s.present(&target));
+            let a = t.elapsed().as_micros();
+            // Until the GPU has finished it too: what a frame really costs.
+            r.with_scene(|s| {
+                let _ = s.device.poll(wgpu::PollType::wait_indefinitely());
+            });
+            let w = t.elapsed().as_micros();
+            let t = Instant::now();
+            fusuma_render::conformance::complex_scene(&mut r);
+            let _ = r.pixel(0, 0);
+            let b = t.elapsed().as_micros();
+            if round > 1 {
+                shown = shown.min(a);
+                waited = waited.min(w);
+                read = read.min(b);
+            }
+        }
+        std::println!(
+            "gpu, whole scene: {shown} us to hand it to a texture (no read-back), {waited} us until the GPU is done, {read} us read back to the CPU"
+        );
     }
 
     #[test]

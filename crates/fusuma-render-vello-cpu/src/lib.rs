@@ -176,15 +176,12 @@ impl CpuScene {
                     None => self.ctx.push_clip_rect(rect),
                 },
                 // A group that was open when the picture was read goes on as a new one.
-                Some((o, mode)) => self.ctx.push_layer(
-                    Some(&fusuma_render_vello_common::kurbo::Shape::to_path(
-                        rect, 0.1,
-                    )),
-                    Some(fusuma_render_vello_common::peniko_blend(*mode)),
-                    Some(*o),
-                    None,
-                    None,
-                ),
+                Some(layer) => {
+                    let (path, blend, opacity, mask, filter) =
+                        fusuma_render_vello_common::layer_args(rect, layer);
+                    self.ctx
+                        .push_layer(Some(&path), blend, opacity, mask, filter);
+                }
             }
         }
         self.ctx.set_transform(transform);
@@ -439,7 +436,7 @@ impl Scene for CpuScene {
         self.open_clips.push((
             *rect,
             *self.ctx.transform(),
-            Some((opacity, mode)),
+            Some(fusuma_render_vello_common::Layer::Fade(opacity, mode)),
             fusuma_render_vello_common::Edge::Square,
         ));
         self.ctx.push_layer(
@@ -451,6 +448,21 @@ impl Scene for CpuScene {
             None,
             None,
         );
+        self.dirty = true;
+        true
+    }
+
+    fn push_special(&mut self, rect: &KRect, layer: &fusuma_render_vello_common::Layer) -> bool {
+        self.open_clips.push((
+            *rect,
+            *self.ctx.transform(),
+            Some(layer.clone()),
+            fusuma_render_vello_common::Edge::Square,
+        ));
+        let (path, blend, opacity, mask, filter) =
+            fusuma_render_vello_common::layer_args(rect, layer);
+        self.ctx
+            .push_layer(Some(&path), blend, opacity, mask, filter);
         self.dirty = true;
         true
     }
@@ -1501,6 +1513,43 @@ mod tests {
             r.pixel(45, 45).unwrap(),
             Color::rgba(0, 0, 0, 0),
             "outside (nothing drawn), after the read"
+        );
+    }
+
+    #[test]
+    fn a_mask_layer_and_a_blur_layer_survive_the_picture_being_read_in_the_middle_of_them() {
+        use fusuma_render::{Color, Probe, Rect, Renderer};
+        let mut r = new(64, 64).unwrap();
+        let mut mask = [0u8; 400];
+        mask.iter_mut().take(200).for_each(|a| *a = 255);
+        assert!(r.push_mask_layer(Rect::new(10, 10, 20, 20), &mask).unwrap());
+        r.fill_rect(Rect::new(0, 0, 64, 64), 0, Color::rgb(255, 0, 0))
+            .unwrap();
+        // The read ends the open layers and begins them again.
+        assert!(r.blur_backdrop(Rect::new(50, 50, 10, 10), 0, 2).unwrap());
+        r.fill_rect(Rect::new(0, 0, 64, 64), 0, Color::rgb(0, 0, 255))
+            .unwrap();
+        r.pop_layer().unwrap();
+        assert_eq!(
+            r.pixel(20, 15).unwrap(),
+            Color::rgb(0, 0, 255),
+            "top half: shown"
+        );
+        assert_eq!(
+            r.pixel(20, 25).unwrap(),
+            Color::rgba(0, 0, 0, 0),
+            "bottom half: hidden, after the read"
+        );
+        let mut r = new(64, 64).unwrap();
+        assert!(r.push_blur_layer(Rect::new(0, 0, 64, 64), 3).unwrap());
+        r.fill_rect(Rect::new(30, 0, 4, 64), 0, Color::rgb(255, 255, 255))
+            .unwrap();
+        assert!(r.blur_backdrop(Rect::new(0, 0, 4, 4), 0, 2).unwrap());
+        r.pop_layer().unwrap();
+        let edge = r.pixel(29, 30).unwrap();
+        assert!(
+            edge.a > 0,
+            "the blur spread past the bar, after the read: {edge:?}"
         );
     }
 

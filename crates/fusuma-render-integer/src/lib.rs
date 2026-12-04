@@ -1008,6 +1008,14 @@ where
         Ok(())
     }
 
+    // A path that is a rectangle is a clip this renderer holds; any other shape needs a mask it does not keep.
+    fn clip_path(&mut self, path: &[PathCmd]) -> Result<bool, Self::Error> {
+        match fusuma_render::as_rect(path) {
+            Some(rect) => self.clip(rect).map(|()| true),
+            None => Ok(false),
+        }
+    }
+
     fn shift_area(&mut self, rect: Rect, dy: i32) -> bool {
         let device = rect.translate(self.state.tx, self.state.ty);
         let surface = Rect::new(0, 0, self.size.w, self.size.h);
@@ -1147,6 +1155,15 @@ where
 
     fn push_layer(&mut self, rect: Rect, alpha: u8) -> Result<bool, Self::Error> {
         self.push_layer_blend(rect, alpha, BlendMode::Normal)
+    }
+
+    // The integer renderer holds no mask and no blur: the group is drawn as it is, and still ends with `pop_layer`.
+    fn push_blur_layer(&mut self, rect: Rect, _sigma: u32) -> Result<bool, Self::Error> {
+        self.push_layer(rect, 255)
+    }
+
+    fn push_mask_layer(&mut self, rect: Rect, _alpha: &[u8]) -> Result<bool, Self::Error> {
+        self.push_layer(rect, 255)
     }
 
     fn push_layer_blend(

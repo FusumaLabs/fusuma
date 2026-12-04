@@ -58,6 +58,62 @@ fn fresh<R: Renderer + Probe>(make: &impl Fn() -> R) -> R {
     r
 }
 
+/// A busy 1 024 x 768 picture for timing a backend: a gradient, 400 rounded boxes, 200 see-through discs, 8 shadows and 60
+/// curved paths. The same scene on every backend, so the times compare.
+///
+/// # Panics
+/// When the renderer returns an error.
+pub fn complex_scene<R: Renderer>(r: &mut R) {
+    use crate::{Gradient, Shadow};
+    r.fill_gradient(
+        Rect::new(0, 0, 1024, 768),
+        0,
+        Gradient::vertical(Color::rgb(20, 30, 60), Color::rgb(200, 120, 80)),
+    )
+    .expect("gradient");
+    for i in 0..400i32 {
+        let (x, y) = (i % 25 * 40, i / 25 * 46);
+        let c = Color::rgb(
+            (i * 37 % 256) as u8,
+            (i * 91 % 256) as u8,
+            (i * 53 % 256) as u8,
+        );
+        r.fill_rect(Rect::new(x + 2, y + 2, 36, 40), 8, c)
+            .expect("box");
+    }
+    for i in 0..200i32 {
+        r.fill_circle(
+            Point::new(i * 53 % 1024, i * 29 % 768),
+            (10 + i % 30) as u32,
+            Color::rgba(255, 255, 255, 90),
+        )
+        .expect("disc");
+    }
+    for i in 0..8i32 {
+        r.draw_shadow(
+            Rect::new(60 + i * 110, 300, 90, 90),
+            12,
+            Shadow::drop(24, 8, 120),
+        )
+        .expect("shadow");
+    }
+    for i in 0..60i32 {
+        let (x, y) = (i * 17 % 900, i * 13 % 700);
+        let path = [
+            PathCmd::MoveTo(Point::new(x, y)),
+            PathCmd::CubicTo(
+                Point::new(x + 60, y - 30),
+                Point::new(x + 90, y + 60),
+                Point::new(x + 120, y),
+            ),
+            PathCmd::LineTo(Point::new(x + 60, y + 90)),
+            PathCmd::Close,
+        ];
+        r.fill_path(&path, Color::rgba(30, 220, 160, 140))
+            .expect("path");
+    }
+}
+
 /// Runs every check on fresh renderers from `make`; panics on the first difference.
 ///
 /// # Panics
@@ -72,6 +128,8 @@ pub fn run_all<R: Renderer + Probe>(make: impl Fn() -> R) {
     dashed_path(&make);
     rounded_clip(&make);
     path_clip(&make);
+    mask_layer(&make);
+    blur_layer(&make);
     clip_limits_drawing(&make);
     clip_limits_clear(&make);
     translate_moves_the_origin(&make);
@@ -267,11 +325,170 @@ fn dashed_path<R: Renderer + Probe>(make: &impl Fn() -> R) {
     is(&r, 30, 11, GREEN, "the dash round the corner");
 }
 
+/// A mask layer shows the group where the mask is 255, hides it where it is 0, and in between shows part of it; a backend that
+/// cannot says so and draws the group in full.
+fn mask_layer<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    let area = Rect::new(10, 10, 20, 20);
+    // Left half shown, right half hidden, a soft column between.
+    let mut mask = [0u8; 400];
+    for y in 0..20 {
+        for x in 0..20 {
+            mask[y * 20 + x] = if x < 8 {
+                255
+            } else if x == 9 {
+                128
+            } else {
+                0
+            };
+        }
+    }
+    // A mask that is not the size of the area, or an empty one, is refused, and the group is drawn in full.
+    for wrong in [&mask[..10], &mask[..0], &[0u8; 401][..]] {
+        let mut r = fresh(make);
+        assert!(
+            !r.push_mask_layer(area, wrong).expect("mask layer"),
+            "wrong size"
+        );
+        r.fill_rect(Rect::new(0, 0, 64, 64), 0, RED).expect("fill");
+        r.pop_layer().expect("pop");
+        is(&r, 28, 20, RED, "a refused mask: drawn in full");
+    }
+    let mut r = fresh(make);
+    let masked = r.push_mask_layer(area, &mask).expect("mask layer");
+    r.fill_rect(Rect::new(0, 0, 64, 64), 0, RED).expect("fill");
+    r.pop_layer().expect("pop");
+    if !masked {
+        is(&r, 12, 20, RED, "no mask: the group is drawn");
+        is(&r, 28, 20, RED, "no mask: all of it");
+        // A mask that is not the size of the area is refused the same way.
+        let mut r = fresh(make);
+        assert!(!r.push_mask_layer(area, &mask[..10]).expect("mask layer"));
+        r.pop_layer().expect("pop");
+        return;
+    }
+    is(&r, 12, 20, RED, "inside the mask");
+    is(&r, 17, 20, RED, "inside the mask, its last shown column");
+    is(&r, 22, 20, BLACK, "hidden by the mask");
+    is(&r, 28, 20, BLACK, "hidden by the mask, at the far side");
+    is(&r, 5, 20, BLACK, "outside the area nothing is shown");
+    is(&r, 12, 5, BLACK, "above the area nothing is shown");
+    let soft = r.pixel(19, 20).expect("pixel");
+    assert!(soft.r > 90 && soft.r < 170, "half shown: {soft:?}");
+    // It is placed in the translated space.
+    let mut r = fresh(make);
+    r.save().expect("save");
+    r.translate(10, 0).expect("translate");
+    assert!(r.push_mask_layer(area, &mask).expect("mask layer"));
+    r.fill_rect(Rect::new(-20, 0, 80, 64), 0, GREEN)
+        .expect("fill");
+    r.pop_layer().expect("pop");
+    r.restore().expect("restore");
+    is(&r, 22, 20, GREEN, "the moved mask's shown part");
+    is(&r, 12, 20, BLACK, "where the mask was before it moved");
+    is(&r, 33, 20, BLACK, "and its hidden part");
+    // A mask that reaches past the surface on every side, moved down: only what is on the surface is shown, and nothing panics.
+    let big = Rect::new(-10, -10, 100, 100);
+    let all = [255u8; 10_000];
+    let mut r = fresh(make);
+    r.save().expect("save");
+    r.translate(0, 5).expect("translate");
+    assert!(r.push_mask_layer(big, &all).expect("mask layer"));
+    r.fill_rect(Rect::new(0, 0, 64, 4), 0, RED).expect("fill");
+    r.fill_rect(Rect::new(0, 4, 64, 4), 0, GREEN).expect("fill");
+    r.pop_layer().expect("pop");
+    r.restore().expect("restore");
+    is(&r, 30, 6, RED, "shown, moved down");
+    is(&r, 63, 10, GREEN, "and at the right edge");
+    is(&r, 0, 14, BLACK, "below what was drawn");
+    // It moves down with the translation.
+    let strip = [255u8; 640];
+    let mut r = fresh(make);
+    r.save().expect("save");
+    r.translate(0, 20).expect("translate");
+    assert!(
+        r.push_mask_layer(Rect::new(0, 0, 64, 10), &strip)
+            .expect("mask layer")
+    );
+    r.fill_rect(Rect::new(0, -20, 64, 64), 0, RED)
+        .expect("fill");
+    r.pop_layer().expect("pop");
+    r.restore().expect("restore");
+    is(&r, 10, 25, RED, "the strip, moved down");
+    is(&r, 10, 5, BLACK, "where it would be unmoved");
+    // What the mask hides leaves what was under it.
+    let mut r = fresh(make);
+    r.fill_rect(Rect::new(0, 0, 64, 64), 0, BLUE).expect("fill");
+    assert!(r.push_mask_layer(area, &mask).expect("mask layer"));
+    r.fill_rect(Rect::new(0, 0, 64, 64), 0, RED).expect("fill");
+    r.pop_layer().expect("pop");
+    is(&r, 12, 20, RED, "shown over the picture");
+    is(&r, 28, 20, BLUE, "hidden: the picture is as it was");
+    is(
+        &r,
+        22,
+        20,
+        BLUE,
+        "hidden: the picture is as it was, next to it",
+    );
+}
+
+/// A blur layer spreads what it holds, so the edge of a bar is soft and the middle is as it was; a backend that cannot says so and
+/// draws it sharp.
+fn blur_layer<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    let mut r = fresh(make);
+    let blurred = r
+        .push_blur_layer(Rect::new(0, 0, 64, 64), 4)
+        .expect("blur layer");
+    r.fill_rect(Rect::new(20, 0, 24, 64), 0, WHITE)
+        .expect("fill");
+    r.pop_layer().expect("pop");
+    if !blurred {
+        is(&r, 19, 30, BLACK, "sharp: just outside the bar");
+        is(&r, 20, 30, WHITE, "sharp: the bar's first column");
+        return;
+    }
+    is(&r, 32, 30, WHITE, "the middle of the bar is as it was");
+    let edge = r.pixel(20, 30).expect("pixel");
+    assert!(edge.r > 40 && edge.r < 220, "the edge is soft: {edge:?}");
+    let outside = r.pixel(14, 30).expect("pixel");
+    assert!(outside.r > 0, "it spread outside the bar: {outside:?}");
+    is(&r, 2, 30, BLACK, "and not far");
+    // A blur of nothing, and one at no strength, leave what is drawn alone.
+    let mut r = fresh(make);
+    assert!(
+        !r.push_blur_layer(Rect::new(0, 0, 64, 64), 0)
+            .expect("blur layer")
+    );
+    r.fill_rect(Rect::new(20, 0, 24, 64), 0, WHITE)
+        .expect("fill");
+    r.pop_layer().expect("pop");
+    is(&r, 19, 30, BLACK, "no blur: sharp");
+}
+
 /// A backend that clips to a path draws inside it and nowhere else, the clip ends with `restore`, it follows `translate`, and a
 /// backend that cannot says so and leaves the drawing as it was.
 fn path_clip<R: Renderer + Probe>(make: &impl Fn() -> R) {
     let all = Rect::new(0, 0, 64, 64);
     let tri = triangle(Point::new(10, 10), Point::new(50, 10), Point::new(10, 50));
+    // A rectangle is a clip every backend has.
+    let rect_path = [
+        PathCmd::MoveTo(Point::new(10, 10)),
+        PathCmd::LineTo(Point::new(40, 10)),
+        PathCmd::LineTo(Point::new(40, 30)),
+        PathCmd::LineTo(Point::new(10, 30)),
+        PathCmd::Close,
+    ];
+    let mut r = fresh(make);
+    r.save().expect("save");
+    assert!(
+        r.clip_path(&rect_path).expect("clip path"),
+        "a rectangle path"
+    );
+    r.fill_rect(all, 0, RED).expect("fill");
+    r.restore().expect("restore");
+    is(&r, 20, 20, RED, "inside the rectangle path");
+    is(&r, 45, 20, BLACK, "right of it");
+    is(&r, 20, 35, BLACK, "below it");
     let mut r = fresh(make);
     r.save().expect("save");
     if !r.clip_path(&tri).expect("clip path") {

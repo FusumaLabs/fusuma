@@ -22,7 +22,47 @@ pub use font::{MAX_SCALE, font_for, font_for_char, runs, scaled_text_size, text_
 pub use fusuma_render::BlendMode;
 
 /// A clip or group still open: its rect, the transform it began under, its fade and blend mode if it is a group, and its corner radius.
-pub type OpenClip = (kurbo::Rect, kurbo::Affine, Option<(f32, BlendMode)>, Edge);
+pub type OpenClip = (kurbo::Rect, kurbo::Affine, Option<Layer>, Edge);
+
+/// A group of drawing that is composed as one when it ends.
+#[derive(Clone, Debug)]
+pub enum Layer {
+    /// Shown at this opacity (0 to 1) with this blend mode.
+    Fade(f32, BlendMode),
+    /// Blurred, with this standard deviation in pixels.
+    Blur(f32),
+    /// Shown through a mask the size of the surface, in device pixels.
+    Mask(vello_common::mask::Mask),
+}
+
+/// The arguments of a context's `push_layer` for `layer` cut to `rect`: the clip path, the blend mode, the opacity, the mask
+/// and the filter.
+#[must_use]
+pub fn layer_args(
+    rect: &kurbo::Rect,
+    layer: &Layer,
+) -> (
+    BezPath,
+    Option<peniko::BlendMode>,
+    Option<f32>,
+    Option<vello_common::mask::Mask>,
+    Option<vello_common::filter_effects::Filter>,
+) {
+    let path = kurbo::Shape::to_path(rect, 0.1);
+    match layer {
+        Layer::Fade(o, mode) => (path, Some(peniko_blend(*mode)), Some(*o), None, None),
+        Layer::Blur(sigma) => (
+            path,
+            None,
+            None,
+            None,
+            Some(vello_common::filter_effects::Filter::from_function(
+                vello_common::filter_effects::FilterFunction::Blur { radius: *sigma },
+            )),
+        ),
+        Layer::Mask(m) => (path, None, None, Some(m.clone()), None),
+    }
+}
 
 /// The edge of a clip: straight, with rounded corners, or following a path.
 #[derive(Clone, Debug, PartialEq)]
@@ -168,6 +208,13 @@ pub trait Scene {
         mode: fusuma_render::BlendMode,
     ) -> bool {
         let _ = (rect, opacity, mode);
+        false
+    }
+
+    /// Begins a group like [`push_group`](Self::push_group) that is blurred or shown through a mask instead of faded. Returns
+    /// false when this scene cannot (the default).
+    fn push_special(&mut self, rect: &kurbo::Rect, layer: &Layer) -> bool {
+        let _ = (rect, layer);
         false
     }
 
@@ -564,6 +611,61 @@ impl<S: Scene> Inner<S> {
     }
 
     /// The part of `rect` (local space) that is visible, in local space.
+    /// A mask the size of the surface, of `alpha` (`rect.w * rect.h` coverage values, row by row) placed where `rect` is on the
+    /// device, and nothing anywhere else; `None` when `alpha` is not that size or the surface has none.
+    fn mask_of(&self, rect: Rect, alpha: &[u8]) -> Option<vello_common::mask::Mask> {
+        let (w, h) = self.scene.size();
+        let (rw, rh) = (rect.w as usize, rect.h as usize);
+        if rw == 0 || rh == 0 || alpha.len() != rw * rh || w == 0 || h == 0 {
+            return None;
+        }
+        let mut data = alloc::vec![0u8; usize::from(w) * usize::from(h)];
+        let (ox, oy) = (
+            i64::from(rect.x) + i64::from(self.state.tx),
+            i64::from(rect.y) + i64::from(self.state.ty),
+        );
+        for (row, line) in alpha.chunks_exact(rw).enumerate() {
+            let y = oy + row as i64;
+            if !(0..i64::from(h)).contains(&y) {
+                continue;
+            }
+            for (col, a) in line.iter().enumerate() {
+                let x = ox + col as i64;
+                if (0..i64::from(w)).contains(&x) {
+                    data[y as usize * usize::from(w) + x as usize] = *a;
+                }
+            }
+        }
+        Some(vello_common::mask::Mask::from_parts(data, w, h))
+    }
+
+    /// Begins a group of `layer` (none: one that is what it draws) over `rect`, and records it so `pop_layer` ends it.
+    fn begin_layer(
+        &mut self,
+        rect: Rect,
+        layer: Option<Layer>,
+    ) -> Result<bool, fusuma_render::Error<core::convert::Infallible>> {
+        if self.groups.len() >= LAYER_DEPTH {
+            return Err(Error::StackFull);
+        }
+        let mut group = Group {
+            open: false,
+            pushed: self.state.pushed,
+            depth: self.stack.len(),
+        };
+        if let Some(layer) = layer
+            && !self.visible(rect).is_empty()
+            && self.rect_ok(rect)
+        {
+            group.open = match layer {
+                Layer::Fade(o, mode) => self.scene.push_group(&kurbo_rect(rect), o, mode),
+                other => self.scene.push_special(&kurbo_rect(rect), &other),
+            };
+        }
+        self.groups.push(group);
+        Ok(group.open)
+    }
+
     fn visible(&self, rect: Rect) -> Rect {
         let local = self.state.clip.translate(
             self.state.tx.saturating_neg(),
@@ -828,26 +930,21 @@ impl<S: Scene> Renderer for Backend<S> {
         alpha: u8,
         mode: BlendMode,
     ) -> Result<bool, Self::Error> {
+        // At full strength a group is what it draws.
+        let layer = (alpha < 255 || mode != BlendMode::Normal)
+            .then(|| Layer::Fade(f32::from(alpha) / 255.0, mode));
+        self.inner.get_mut().begin_layer(rect, layer)
+    }
+
+    fn push_blur_layer(&mut self, rect: Rect, sigma: u32) -> Result<bool, Self::Error> {
+        let layer = (sigma > 0).then_some(Layer::Blur(sigma as f32));
+        self.inner.get_mut().begin_layer(rect, layer)
+    }
+
+    fn push_mask_layer(&mut self, rect: Rect, alpha: &[u8]) -> Result<bool, Self::Error> {
         let i = self.inner.get_mut();
-        if i.groups.len() >= LAYER_DEPTH {
-            return Err(Error::StackFull);
-        }
-        let mut group = Group {
-            open: false,
-            pushed: i.state.pushed,
-            depth: i.stack.len(),
-        };
-        // At full strength a group is what it draws; out of sight there is nothing to fade.
-        if (alpha < 255 || mode != BlendMode::Normal)
-            && !i.visible(rect).is_empty()
-            && i.rect_ok(rect)
-        {
-            group.open = i
-                .scene
-                .push_group(&kurbo_rect(rect), f32::from(alpha) / 255.0, mode);
-        }
-        i.groups.push(group);
-        Ok(group.open)
+        let layer = i.mask_of(rect, alpha).map(Layer::Mask);
+        i.begin_layer(rect, layer)
     }
 
     fn pop_layer(&mut self) -> Res {

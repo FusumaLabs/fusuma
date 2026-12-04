@@ -269,6 +269,29 @@ pub trait Renderer {
         Ok(false)
     }
 
+    /// Begins a group that is blurred as one (a Gaussian of standard deviation `sigma` pixels) when it ends: a glow, a frosted
+    /// icon, a focus pull. Ended by [`pop_layer`](Self::pop_layer), called either way. Returns false when this backend cannot (the
+    /// default, and the integer renderer): the group is then drawn sharp, in place.
+    ///
+    /// # Errors
+    /// [`Error::StackFull`] when layers are nested deeper than the backend allows.
+    fn push_blur_layer(&mut self, rect: Rect, sigma: u32) -> Result<bool, Self::Error> {
+        let _ = (rect, sigma);
+        Ok(false)
+    }
+
+    /// Begins a group that shows through a mask: `alpha` is `rect.w * rect.h` coverage values, row by row, 255 for fully shown and
+    /// 0 for not at all (a soft edge is the values between). What is outside `rect` is not shown. Ended by
+    /// [`pop_layer`](Self::pop_layer), called either way. Returns false when this backend cannot, or `alpha` is not the size of
+    /// `rect` (the default, and the integer renderer, which would have to keep the mask): the group is then drawn without it.
+    ///
+    /// # Errors
+    /// [`Error::StackFull`] when layers are nested deeper than the backend allows.
+    fn push_mask_layer(&mut self, rect: Rect, alpha: &[u8]) -> Result<bool, Self::Error> {
+        let _ = (rect, alpha);
+        Ok(false)
+    }
+
     /// Ends the group of the matching [`push_layer`](Self::push_layer) and fades it.
     ///
     /// # Errors

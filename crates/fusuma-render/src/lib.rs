@@ -33,7 +33,7 @@ pub use effects::{BLUR_REACH, BlendMode, Direction, Gradient, MAX_STOPS, Shadow,
 pub use geometry::{Point, Rect, Size};
 pub use image::{Along, Anchor, Fit, Image, shown_at, source_of};
 pub use measure::Measure;
-pub use path::{PathCmd, triangle};
+pub use path::{PathCmd, as_rect, triangle};
 pub use renderer::{Capabilities, Error, MIN_STATE_DEPTH, Probe, Renderer};
 pub use shader::{PARAMS, Shader, ShaderCx, Uniforms};
 pub use shader_text::{ParseError, TextShader};

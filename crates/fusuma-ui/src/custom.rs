@@ -445,6 +445,12 @@ pub trait Canvas {
     fn restore(&mut self);
     /// Cuts drawing to `rect` (inside what is already cut).
     fn clip(&mut self, rect: Rect);
+    /// Cuts drawing to the inside of `path` where the renderer can; returns false, and cuts to nothing, where it cannot (the
+    /// caller can then cut to the path's bounding box with [`clip`](Self::clip)). Ends with the matching [`restore`](Self::restore).
+    fn clip_path(&mut self, path: &[PathCmd]) -> bool {
+        let _ = path;
+        false
+    }
     /// Moves the origin.
     fn translate(&mut self, dx: i32, dy: i32);
     /// A filled rectangle with rounded corners.
@@ -515,6 +521,18 @@ impl<R: Renderer> Canvas for Brush<'_, R> {
     }
     fn clip(&mut self, rect: Rect) {
         self.run(|r| r.clip(rect));
+    }
+    fn clip_path(&mut self, path: &[PathCmd]) -> bool {
+        if self.error.is_some() {
+            return false;
+        }
+        match self.r.clip_path(path) {
+            Ok(done) => done,
+            Err(e) => {
+                self.error = Some(e);
+                false
+            }
+        }
     }
     fn translate(&mut self, dx: i32, dy: i32) {
         self.run(|r| r.translate(dx, dy));
