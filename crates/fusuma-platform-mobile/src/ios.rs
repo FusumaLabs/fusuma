@@ -2,7 +2,7 @@
 
 use crate::{HostInfo, Status};
 use fusuma_render::Point;
-use fusuma_ui::{Edit, Key, Pointer};
+use fusuma_ui::{Edit, Input, Key, Pointer};
 
 /// What this host is, and how far it has got.
 pub const HOST: HostInfo = HostInfo {
@@ -98,6 +98,17 @@ pub fn edit(input: &str, shift: bool) -> Option<Edit> {
     })
 }
 
+/// The appearance for `UIUserInterfaceStyle` (`traitCollection.userInterfaceStyle`, read at start and in
+/// `traitCollectionDidChange`): 2 is dark, 1 is light, 0 (unspecified) and anything else leave the app's own.
+#[must_use]
+pub const fn appearance(style: i64) -> Option<Input> {
+    match style {
+        2 => Some(Input::Appearance(true)),
+        1 => Some(Input::Appearance(false)),
+        _ => None,
+    }
+}
+
 /// Whether a touch that began at `x` (pixels) on a screen `width` pixels wide starts the system's back swipe: within the
 /// leftmost `edge` pixels. A host that sees one sends [`crate::back`] and does not send the touch on.
 #[must_use]
@@ -170,6 +181,15 @@ mod tests {
         // Nonsense from the system is a 1x screen of nothing, not a panic.
         let d = display(f32::NAN, -5.0, f32::NAN, 0, 0);
         assert_eq!((d.width, d.height, d.scale_percent), (0, 0, 100));
+    }
+
+    #[test]
+    fn the_user_interface_style_picks_the_appearance() {
+        assert_eq!(appearance(2), Some(Input::Appearance(true)));
+        assert_eq!(appearance(1), Some(Input::Appearance(false)));
+        for other in [0, 3, -1, i64::MAX] {
+            assert_eq!(appearance(other), None, "{other}");
+        }
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use crate::{HostInfo, Status};
 use fusuma_render::Point;
-use fusuma_ui::{Edit, Key, Pointer};
+use fusuma_ui::{Edit, Input, Key, Pointer};
 
 /// What this host is, and how far it has got.
 pub const HOST: HostInfo = HostInfo {
@@ -64,6 +64,18 @@ pub fn display(width: u32, height: u32, density: f32, xdpi: f32, ydpi: f32) -> c
         width_mm: millimetres(width, xdpi),
         height_mm: millimetres(height, ydpi),
         ..crate::Display::default()
+    }
+}
+
+/// The appearance for `Configuration.uiMode` (read it at start and in `onConfigurationChanged`): `UI_MODE_NIGHT_YES` (0x20)
+/// asks for the dark one, `UI_MODE_NIGHT_NO` (0x10) for the light one. The night bits are masked (0x30), so the other
+/// bits of `uiMode` (the type: car, television, watch) do not matter; with neither set (undefined) the app keeps its own.
+#[must_use]
+pub const fn appearance(ui_mode: i32) -> Option<Input> {
+    match ui_mode & 0x30 {
+        0x20 => Some(Input::Appearance(true)),
+        0x10 => Some(Input::Appearance(false)),
+        _ => None,
     }
 }
 
@@ -215,6 +227,17 @@ mod tests {
             );
         }
         assert_eq!(millimetres(u32::MAX, 1.0), u32::MAX);
+    }
+
+    #[test]
+    fn the_night_bits_of_ui_mode_pick_the_appearance() {
+        // UI_MODE_TYPE_NORMAL 1 | NIGHT_YES 0x20, and a television (4) with night off.
+        assert_eq!(appearance(0x21), Some(Input::Appearance(true)));
+        assert_eq!(appearance(0x11), Some(Input::Appearance(false)));
+        assert_eq!(appearance(0x14), Some(Input::Appearance(false)));
+        assert_eq!(appearance(0x01), None, "undefined: the app keeps its own");
+        assert_eq!(appearance(0x30), None, "both bits is not a value");
+        assert_eq!(appearance(0), None);
     }
 
     #[test]

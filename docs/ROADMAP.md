@@ -845,6 +845,7 @@ the same pixels as the hand-built page, a message log that replays to the same s
   `android-app-framework`), an emulator in CI
 - [ ] **iOS:** a `UIView` with a `CAMetalLayer`, `UIKeyInput`/`UITextInput`, safe-area insets, display-link pacing; needs a Mac
   runner for CI (none)
+- [x] **The dark/light hook on mobile:** `android::appearance(uiMode)` (night bits 0x30) and `ios::appearance(userInterfaceStyle)` give the `Input::Appearance` a host sends at start and on `onConfigurationChanged` / `traitCollectionDidChange`; undefined leaves the app's own. 2 tests, 5 mutants killed. The activity and view that call them are still to do.
 - [ ] **Linux phones:** run the desktop host on postmarketOS (it should already work on Wayland), then the shell's keyboard
   and output rotation from this crate
 - [x] **A phone is a phone, not a watch:** `Display` carries the glass size and `Display::screen()` gives the `Screen` (see
