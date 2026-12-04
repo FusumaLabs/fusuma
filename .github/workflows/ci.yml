@@ -25,7 +25,7 @@ jobs:
   # the same script `just check-all` runs.
   gate:
     name: quality gate
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -62,7 +62,7 @@ jobs:
   # The design files (OpenPencil / Figma): the .fig is built from the tracked tokens and must carry them, by name and value.
   design:
     name: design files
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -87,7 +87,7 @@ jobs:
   # The showcase compiles to WebAssembly and gets its JavaScript glue: one canvas, Vello on the CPU.
   web:
     name: web build (wasm)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -104,7 +104,7 @@ jobs:
 
   msrv:
     name: MSRV (1.90)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       # @master + toolchain, not @1.90: Dependabot would bump a version ref.

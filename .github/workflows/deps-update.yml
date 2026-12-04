@@ -30,7 +30,7 @@ jobs:
   # the ones auto-merge.yml did not merge, e.g. CI ran before it existed.
   dependabot:
     name: Merge green Dependabot PRs
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: hustcer/setup-nu@v3
@@ -45,7 +45,7 @@ jobs:
   update:
     needs: dependabot
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
         with:
