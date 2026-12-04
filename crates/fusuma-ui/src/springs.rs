@@ -152,6 +152,40 @@ impl<const N: usize> Tree<N> {
         self.update(renderer, theme, bounds);
     }
 
+    /// Notes where these nodes are (the first [`MAX_SPRINGS`] of them), wherever they are in the tree: the start of a move that
+    /// changes their parent, as [`flip_begin`](Self::flip_begin) is for one that changes their order.
+    #[must_use]
+    pub fn flip_begin_nodes(&self, ids: &[NodeId]) -> Flip {
+        let mut f = Flip {
+            at: [None; MAX_SPRINGS],
+        };
+        for (slot, id) in f.at.iter_mut().zip(ids) {
+            if let Some(r) = self.rect(*id) {
+                *slot = Some((*id, r.x, r.y));
+            }
+        }
+        f
+    }
+
+    /// A shared element: moves node `id` into `parent` before `before` (see [`reparent`](Self::reparent)) and has it **travel**
+    /// there from where it was on a spring made from `config`, instead of appearing in its new place. The next
+    /// [`update`](Self::update) starts it. Returns false, and changes nothing, when it cannot be moved. While it travels it is
+    /// drawn inside its new parent (and clipped by it).
+    pub fn move_shared(
+        &mut self,
+        id: NodeId,
+        parent: NodeId,
+        before: Option<NodeId>,
+        config: SpringConfig,
+    ) -> bool {
+        let flip = self.flip_begin_nodes(&[id]);
+        if !self.reparent(id, parent, before) {
+            return false;
+        }
+        self.flip_pending = Some((flip, config));
+        true
+    }
+
     /// Like [`flip_begin`](Self::flip_begin) and [`flip_end`](Self::flip_end) in one step for a tree that is rebuilt from a
     /// description (a reactive view): notes the children of `parent` now, and the next [`update`](Self::update), after the
     /// tree has been changed, slides the ones that moved. One parent at a time can wait; a second call replaces the first.
@@ -689,5 +723,130 @@ mod tests {
         assert_eq!(t.fade_of(i), Some(0), "it starts from nothing");
         while t.advance(&THEME, 16) {}
         assert_eq!(t.fade_of(i), None, "and ends as it is");
+    }
+
+    fn two_columns() -> (Tree<16>, NodeId, [NodeId; 2], NodeId, NodeId) {
+        let mut t = Tree::<16>::new();
+        let root = t.row(None, Style::new().padding(4).gap(40)).unwrap();
+        let left = t.column(Some(root), Style::new().gap(4)).unwrap();
+        let right = t.column(Some(root), Style::new().gap(4)).unwrap();
+        let a = t.button(Some(left), "A", ButtonVariant::Primary).unwrap();
+        let b = t.button(Some(left), "B", ButtonVariant::Primary).unwrap();
+        let c = t.button(Some(right), "C", ButtonVariant::Primary).unwrap();
+        t.update(&screen(), &THEME, BOUNDS);
+        (t, root, [a, b], c, left)
+    }
+
+    #[test]
+    fn a_node_moves_to_another_parent_in_the_right_place_and_both_parents_are_laid_out_again() {
+        let (mut t, _, [a, b], c, left) = two_columns();
+        let right = t.parent(c).unwrap();
+        let before = (t.rect(a).unwrap(), t.rect(c).unwrap());
+        assert!(t.reparent(a, right, Some(c)), "before the first");
+        t.update(&screen(), &THEME, BOUNDS);
+        assert_eq!(t.children(right).collect::<Vec<_>>(), vec![a, c]);
+        assert_eq!(t.children(left).collect::<Vec<_>>(), vec![b]);
+        assert_eq!(t.parent(a), Some(right));
+        assert!(
+            t.rect(a).unwrap().x > before.0.x + 20,
+            "it is in the right column now"
+        );
+        assert_eq!(t.rect(a).unwrap().y, before.1.y, "at the top where C was");
+        assert!(t.rect(c).unwrap().y > before.1.y, "and C made room");
+        assert_eq!(
+            t.rect(b).unwrap().y,
+            before.0.y,
+            "B moved up into A's place"
+        );
+        // To the end.
+        assert!(t.reparent(a, left, None));
+        t.update(&screen(), &THEME, BOUNDS);
+        assert_eq!(t.children(left).collect::<Vec<_>>(), vec![b, a]);
+        assert_eq!(t.children(right).collect::<Vec<_>>(), vec![c]);
+        // Into the middle.
+        assert!(t.reparent(c, left, Some(a)));
+        assert_eq!(t.children(left).collect::<Vec<_>>(), vec![b, c, a]);
+        assert_eq!(t.children(right).count(), 0);
+        // Reaching the ends and the middle through both links.
+        assert_eq!(t.parent(b), Some(left));
+    }
+
+    #[test]
+    fn a_move_that_cannot_be_made_changes_nothing() {
+        let (mut t, root, [a, b], c, left) = two_columns();
+        let right = t.parent(c).unwrap();
+        assert!(
+            !t.reparent(root, left, None),
+            "the root has no parent to leave"
+        );
+        assert!(!t.reparent(left, left, None), "into itself");
+        assert!(!t.reparent(a, b, None), "a button is not a container");
+        assert!(!t.reparent(left, a, None));
+        assert!(
+            !t.reparent(a, right, Some(b)),
+            "before something that is not in that parent"
+        );
+        assert!(!t.reparent(a, right, Some(a)), "before itself");
+        assert_eq!(t.children(left).collect::<Vec<_>>(), vec![a, b]);
+        assert_eq!(t.children(right).collect::<Vec<_>>(), vec![c]);
+        // A parent inside what moves is refused.
+        let mut t = Tree::<8>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let outer = t.column(Some(root), Style::new()).unwrap();
+        let inner = t.column(Some(outer), Style::new()).unwrap();
+        assert!(!t.reparent(outer, inner, None));
+        assert_eq!(t.children(root).collect::<Vec<_>>(), vec![outer]);
+        // A node that is gone is nothing to move, or to move into.
+        let leaf = t.button(Some(root), "x", ButtonVariant::Primary).unwrap();
+        t.remove(leaf);
+        assert!(!t.reparent(leaf, inner, None));
+        assert!(!t.reparent(inner, leaf, None));
+    }
+
+    #[test]
+    fn what_is_disabled_follows_a_node_into_its_new_parent() {
+        let (mut t, _, [a, _], c, _) = two_columns();
+        let right = t.parent(c).unwrap();
+        t.set_enabled(right, false);
+        t.update(&screen(), &THEME, BOUNDS);
+        assert!(!t.is_disabled(a));
+        assert!(t.reparent(a, right, None));
+        t.update(&screen(), &THEME, BOUNDS);
+        assert!(t.is_disabled(a), "inside a disabled parent it is disabled");
+        assert!(t.reparent(a, t.parent(right).unwrap(), None));
+        t.update(&screen(), &THEME, BOUNDS);
+        assert!(!t.is_disabled(a), "and not when it is out of it again");
+    }
+
+    #[test]
+    fn a_shared_element_travels_from_where_it_was_to_where_it_lands_and_ends_there() {
+        let (mut t, _, [a, _], c, left) = two_columns();
+        let right = t.parent(c).unwrap();
+        let from = t.rect(a).unwrap();
+        assert!(t.move_shared(a, right, Some(c), SpringConfig::STIFF));
+        t.update(&screen(), &THEME, BOUNDS);
+        let start = t.rect(a).unwrap();
+        assert_eq!(
+            (start.x, start.y),
+            (from.x, from.y),
+            "the first frame has it where it was"
+        );
+        let mut seen_between = false;
+        while t.advance(&THEME, 16) {
+            t.update(&screen(), &THEME, BOUNDS);
+            let x = t.rect(a).unwrap().x;
+            seen_between |= x > from.x + 5 && x < t.rect(c).unwrap().x - 5;
+        }
+        t.update(&screen(), &THEME, BOUNDS);
+        assert!(seen_between, "it was seen on the way");
+        let end = t.rect(a).unwrap();
+        assert_eq!(end.x, t.rect(c).unwrap().x, "and ends in the right column");
+        assert_eq!(end.y, from.y.min(t.rect(c).unwrap().y), "at the top");
+        assert_eq!(t.parent(a), Some(right));
+        assert_eq!(t.children(left).count(), 1);
+        // One that cannot move does not start anything.
+        let before = t.needs_frame();
+        assert!(!t.move_shared(a, a, None, SpringConfig::STIFF));
+        assert_eq!(t.needs_frame(), before);
     }
 }

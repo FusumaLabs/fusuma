@@ -1333,6 +1333,7 @@ dependencies = [
  "fusuma-render-vello-cpu",
  "fusuma-text",
  "fusuma-ui",
+ "fusuma-vector",
  "serde",
  "toml",
 ]
@@ -1614,6 +1615,14 @@ dependencies = [
  "fusuma-render-vello-cpu",
  "taffy",
  "tsubo",
+]
+
+[[package]]
+name = "fusuma-vector"
+version = "0.2.0"
+dependencies = [
+ "fusuma-render",
+ "fusuma-render-vello-cpu",
 ]
 
 [[package]]

@@ -48,6 +48,10 @@ pub use fusuma_icons::Icon;
 #[cfg(feature = "avatars")]
 pub use fusuma_avatars as avatars;
 
+/// SVG and Lottie pictures (the `vector` feature; also the crate `fusuma-vector`).
+#[cfg(feature = "vector")]
+pub use fusuma_vector as vector;
+
 /// The renderer backends linked by the `renderer-*` features.
 pub mod renderers {
     /// The integer, `no_std` renderer for microcontroller displays (`renderer-integer`).

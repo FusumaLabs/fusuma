@@ -19,6 +19,7 @@ text = ["fusuma-render-vello-common/text", "vello_gpu/text", "dep:fusuma-text", 
 icons = ["text", "fusuma-text/icons", "fusuma-render-vello-common/icons"]
 
 [dependencies]
+fusuma-render.workspace = true
 fusuma-render-vello-common = { workspace = true, features = ["std"] }
 vello_gpu.workspace = true
 fusuma-text = { workspace = true, optional = true }

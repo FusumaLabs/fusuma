@@ -1,0 +1,22 @@
+[package]
+name = "fusuma-vector"
+description = "Vector pictures for Fusuma: a subset of SVG and of Lottie animations, parsed and drawn through the Renderer trait (std, no dependencies)"
+readme = "README.md"
+documentation = "https://docs.rs/fusuma-vector"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords = ["svg", "lottie", "vector", "animation", "2d"]
+categories = ["graphics", "rendering"]
+
+[dependencies]
+fusuma-render.workspace = true
+
+[dev-dependencies]
+fusuma-render-vello-cpu = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

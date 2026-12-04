@@ -73,6 +73,8 @@ icons-all = ["icons", "fusuma-render-integer?/icons-all"]
 # Avatars (`fusuma::avatars`): pixel robots, creatures, identicons, glyphs and orbits from any seed, at 8, 16 or 32 cells; `Avatar::image`
 # gives an image for the renderers. Also a crate of its own: `fusuma-avatars`.
 avatars = ["dep:fusuma-avatars", "fusuma-avatars/render", "fusuma-avatars/alloc"]
+# Vector pictures (`fusuma::vector`): a subset of SVG and of Lottie, drawn through any renderer. Also a crate of its own: `fusuma-vector`.
+vector = ["std", "dep:fusuma-vector"]
 # `png()` for the CPU Vello renderer: the surface as a PNG file.
 png = ["renderer-vello-cpu", "fusuma-render-vello-cpu/png"]
 
@@ -86,6 +88,7 @@ fusuma-text = { workspace = true, optional = true }
 fusuma-fonts = { workspace = true, optional = true, default-features = false }
 fusuma-icons.workspace = true
 fusuma-avatars = { workspace = true, optional = true }
+fusuma-vector = { workspace = true, optional = true }
 fusuma-render-integer = { workspace = true, optional = true }
 fusuma-render-vello-cpu = { workspace = true, optional = true }
 fusuma-render-vello = { workspace = true, optional = true }

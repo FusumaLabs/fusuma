@@ -155,6 +155,78 @@ impl<const N: usize> Tree<N> {
         }
     }
 
+    /// Moves node `id` (with what it holds) into `parent`, just before its child `before` (to the end when `before` is `None`):
+    /// a card into another list, a thumbnail into a detail page. Returns false, and changes nothing, when `id` is the root, `parent`
+    /// is not a container, `parent` is `id` or inside it, or `before` is not a child of `parent`.
+    ///
+    /// To have it **travel** from where it was to where it lands, use [`move_shared`](Self::move_shared).
+    pub fn reparent(&mut self, id: NodeId, parent: NodeId, before: Option<NodeId>) -> bool {
+        let (Some(i), Some(to)) = (self.slot(id), self.slot(parent)) else {
+            return false;
+        };
+        let Some(from) = self.nodes[i].parent.map(usize::from) else {
+            return false;
+        };
+        if to == i
+            || self.is_inside(to, i)
+            || !matches!(
+                self.nodes[to].kind,
+                Kind::Stack(_)
+                    | Kind::Flow { .. }
+                    | Kind::Scroll { .. }
+                    | Kind::Dialog { .. }
+                    | Kind::Surface { .. }
+            )
+        {
+            return false;
+        }
+        let before = match before {
+            Some(b) => match self.slot(b) {
+                Some(bi) if bi != i && self.nodes[bi].parent.map(usize::from) == Some(to) => {
+                    Some(bi)
+                }
+                _ => return false,
+            },
+            None => None,
+        };
+        // Out of the old parent.
+        let (prev, next) = (self.nodes[i].prev, self.nodes[i].next);
+        match prev {
+            Some(p) => self.nodes[usize::from(p)].next = next,
+            None => self.nodes[from].first = next,
+        }
+        match next {
+            Some(n) => self.nodes[usize::from(n)].prev = prev,
+            None => self.nodes[from].last = prev,
+        }
+        // Into the new one.
+        let (new_prev, new_next) = match before {
+            Some(b) => (self.nodes[b].prev, Some(b as u16)),
+            None => (self.nodes[to].last, None),
+        };
+        self.nodes[i].parent = Some(to as u16);
+        self.nodes[i].prev = new_prev;
+        self.nodes[i].next = new_next;
+        match new_prev {
+            Some(p) => self.nodes[usize::from(p)].next = Some(i as u16),
+            None => self.nodes[to].first = Some(i as u16),
+        }
+        match new_next {
+            Some(n) => self.nodes[usize::from(n)].prev = Some(i as u16),
+            None => self.nodes[to].last = Some(i as u16),
+        }
+        // What is disabled is passed down again, and both pages are laid out and drawn again.
+        self.disabled_dirty = true;
+        for p in [from, to] {
+            let rect = self.nodes[p].rect;
+            self.add_damage(rect);
+            self.request(p, Flags::LAYOUT | Flags::PAINT);
+        }
+        let rect = self.nodes[i].rect;
+        self.add_damage(rect);
+        true
+    }
+
     /// Moves `id` to just before its sibling `before` (to the end when `before` is `None`), in the same parent. Does
     /// nothing if they do not share a parent, or `id` is already there.
     pub fn move_before(&mut self, id: NodeId, before: Option<NodeId>) {
