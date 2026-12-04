@@ -7,8 +7,13 @@
 [![no_std](https://img.shields.io/badge/no__std-yes-success.svg)](crates/fusuma-ui)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A native Rust UI toolkit for everything from a microcontroller to a desktop, with no webview, no HTML and no CSS. A
-fusuma (襖) is the sliding door of a Japanese room.
+A native Rust UI toolkit for everything from a microcontroller to a desktop, with no webview, no HTML and no CSS.
+
+A fusuma (襖) is the sliding door of a Japanese room: a paper-covered panel, often painted with ink, that glides in its
+track so one room can become two, or three become one. The toolkit works the same way. Panels of a layout slide, stack,
+grow and re-flow to fit the room they are in, whether that is a 1.6-inch watch or a wide desktop window, and the same
+screen can be arranged in many ways without being rebuilt. The default design carries the ink too: sumi ink on washi
+paper.
 
 One app runs in a window and on an ESP32 board: the same widgets, layout, focus, scrolling, dialogs and animation,
 laid out by screen size. The renderer is picked for the device: Vello (GPU, else CPU) where it has SIMD, and on a
