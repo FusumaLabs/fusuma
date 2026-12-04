@@ -9,10 +9,17 @@
 //! makes it the screen of a board, and `--round` a round one: `just showcase-integer --size 466x466 --round`.
 
 use fusuma_gallery::Showcase;
-use fusuma_platform_desktop::{Backend, BackendSetting, Options, RenderLayer, run};
+use fusuma_platform_desktop::{Backend, BackendSetting, Icon, Options, RenderLayer, run};
 
 /// The size of the window with no `--size`.
 const SIZE: (u32, u32) = (1180, 760);
+
+/// The window's icon: `assets/icon/icon-128.rgba`, made from the master by `nu scripts/icon.nu build`.
+const ICON: Icon = Icon {
+    rgba: include_bytes!("../../../assets/icon/icon-128.rgba"),
+    width: 128,
+    height: 128,
+};
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
@@ -78,6 +85,7 @@ fn main() -> anyhow::Result<()> {
         Showcase::new,
         Options {
             title: "Fusuma components",
+            icon: Some(ICON),
             size: flags.size,
             settings: Some(include_str!("../fusuma.toml")),
             build: flags.build,
@@ -92,6 +100,15 @@ mod tests {
 
     fn args(s: &str) -> Vec<String> {
         s.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn the_icon_is_as_big_as_it_says() {
+        assert!(ICON.is_valid());
+        assert!(
+            ICON.rgba.iter().skip(3).step_by(4).any(|&a| a == 255),
+            "opaque pixels"
+        );
     }
 
     #[test]

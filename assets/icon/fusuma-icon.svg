@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Fusuma">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#211d18"/><stop offset="1" stop-color="#0e0c0a"/></linearGradient>
+    <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22303d"/><stop offset="1" stop-color="#17212b"/></linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fbf6ea"/><stop offset="1" stop-color="#e9dfc9"/></linearGradient>
+    <radialGradient id="ball" cx=".35" cy=".3" r=".85"><stop offset="0" stop-color="#ff936f"/><stop offset=".5" stop-color="#e5583a"/><stop offset="1" stop-color="#a62d17"/></radialGradient>
+    <filter id="sh" x="-30%" y="-10%" width="160%" height="120%"><feDropShadow dx="-24" dy="10" stdDeviation="22" flood-color="#000" flood-opacity=".6"/></filter>
+    <filter id="bs" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="18" stdDeviation="16" flood-color="#5a1c0e" flood-opacity=".45"/></filter>
+    <clipPath id="door"><rect x="484" y="148" width="420" height="728" rx="28"/></clipPath>
+    <clipPath id="back"><rect x="120" y="148" width="420" height="728" rx="28"/></clipPath>
+  </defs>
+  <rect width="1024" height="1024" rx="224" fill="url(#bg)"/>
+  <!-- sumi door: blueprint of the ball -->
+  <rect x="120" y="148" width="420" height="728" rx="28" fill="url(#blue)"/>
+  <g clip-path="url(#back)" fill="none" stroke="#7fa7cc" stroke-linecap="round">
+    <path d="M120 342H540M120 512H540M120 682H540M184 148V876M314 148V876M444 148V876" stroke-width="2.5" opacity=".28"/>
+    <circle cx="484" cy="512" r="170" stroke-width="7" stroke="#a9cbe8" stroke-dasharray="2 17"/>
+    <path d="M484 292V732M264 512H484" stroke-width="3.5" opacity=".65"/>
+        <path d="M314 782h170M314 768v28M484 768v28" stroke-width="3.5" opacity=".65"/>
+  </g>
+  <!-- washi door: kumiko lattice, the ball rendered -->
+  <g filter="url(#sh)"><rect x="484" y="148" width="420" height="728" rx="28" fill="url(#paper)"/></g>
+  <g clip-path="url(#door)" stroke="#d8ccb0" stroke-width="6" opacity=".8">
+    <path d="M624 148V876M764 148V876M484 342H904M484 682H904"/>
+  </g>
+  <rect x="484" y="148" width="420" height="728" rx="28" fill="none" stroke="#c6b894" stroke-width="5"/>
+  <g clip-path="url(#door)"><g filter="url(#bs)"><circle cx="484" cy="512" r="170" fill="url(#ball)"/></g>
+    <ellipse cx="548" cy="440" rx="46" ry="28" fill="#fff" opacity=".4" transform="rotate(-30 548 440)"/></g>
+</svg>

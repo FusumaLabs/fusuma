@@ -69,11 +69,34 @@ pub use clip::{Clipboard, SystemClipboard, run_shortcut};
 pub use plan::{LINKED, hardware, plan_for};
 pub use present::{Change, History};
 
+/// The window's icon: raw RGBA, 8 bits a channel, rows from the top (`width * height * 4` bytes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Icon {
+    /// The pixels.
+    pub rgba: &'static [u8],
+    /// The width in pixels.
+    pub width: u32,
+    /// The height in pixels.
+    pub height: u32,
+}
+
+impl Icon {
+    /// Whether the pixels are as many as the size says.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        self.width > 0
+            && self.height > 0
+            && u64::from(self.width) * u64::from(self.height) * 4 == self.rgba.len() as u64
+    }
+}
+
 /// What the application chooses about the window and the renderer. The default is the best choice.
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
     /// The window title.
     pub title: &'static str,
+    /// The window's icon (the title bar and task bar on Windows and Linux; macOS takes the app bundle's `.icns`). `None`: the system's.
+    pub icon: Option<Icon>,
     /// The first size of the drawing area, in logical pixels (the display's scale is applied; it is kept inside the screen).
     pub size: (u32, u32),
     /// The text of the project's settings file (`fusuma.toml`), usually `Some(include_str!("../fusuma.toml"))`:
@@ -90,6 +113,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             title: "Fusuma",
+            icon: None,
             size: (1024, 640),
             settings: None,
             build: RenderLayer::EMPTY,
@@ -334,8 +358,13 @@ impl<A: App> Handler<A> {
                 .min(1.0);
             (w, h) = ((w * fit).round(), (h * fit).round());
         }
+        let icon =
+            self.options.icon.filter(Icon::is_valid).and_then(|i| {
+                winit::window::Icon::from_rgba(i.rgba.to_vec(), i.width, i.height).ok()
+            });
         let attrs = Window::default_attributes()
             .with_title(self.options.title)
+            .with_window_icon(icon)
             .with_inner_size(LogicalSize::new(w, h));
         // With an assistive technology to talk to, the adapter must exist before the window is first shown.
         #[cfg(feature = "accessibility")]
@@ -745,6 +774,26 @@ mod wake_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_icon_must_have_the_pixels_its_size_says() {
+        static ONE: [u8; 4] = [0, 0, 0, 255];
+        let ok = Icon {
+            rgba: &ONE,
+            width: 1,
+            height: 1,
+        };
+        assert!(ok.is_valid());
+        assert!(!Icon { width: 2, ..ok }.is_valid());
+        assert!(
+            !Icon {
+                width: 0,
+                height: 0,
+                rgba: &[]
+            }
+            .is_valid()
+        );
+    }
+
     use super::*;
 
     #[cfg(feature = "integer")]
