@@ -3,15 +3,22 @@
 //! jumps. The node owns the spring: the app's `view` runs once for the new target, not once a frame.
 
 use fusuma_anim::{Fx, Spring, SpringConfig};
+use fusuma_render::{Measure, Rect};
 
 use crate::theme::Theme;
 use crate::tree::{NodeId, Tree};
 
 /// How many nodes can be on a spring at once.
-pub const MAX_SPRINGS: usize = 4;
+pub const MAX_SPRINGS: usize = 8;
 
 /// The longest a spring is stepped in one go, in milliseconds (the spring itself takes at most this much per call).
 const STEP_MS: u32 = 50;
+
+/// Where some children were: see [`Tree::flip_begin`].
+#[derive(Clone, Copy, Debug)]
+pub struct Flip {
+    at: [Option<(NodeId, i32, i32)>; MAX_SPRINGS],
+}
 
 /// A node on a spring.
 #[derive(Clone, Copy, Debug)]
@@ -61,6 +68,46 @@ impl<const N: usize> Tree<N> {
             y,
             to: target,
         });
+    }
+
+    /// Notes where the children of `parent` are (the first [`MAX_SPRINGS`] of them), before something changes their order or
+    /// size. Then change the tree and call [`flip_end`](Self::flip_end).
+    #[must_use]
+    pub fn flip_begin(&self, parent: NodeId) -> Flip {
+        let mut f = Flip {
+            at: [None; MAX_SPRINGS],
+        };
+        for (slot, c) in f.at.iter_mut().zip(self.children(parent)) {
+            if let Some(r) = self.rect(c) {
+                *slot = Some((c, r.x, r.y));
+            }
+        }
+        f
+    }
+
+    /// Lays the tree out again and slides every noted node that has moved from where it was to where it is now, on a spring
+    /// made from `config` (a layout animation, "FLIP": first, last, invert, play).
+    pub fn flip_end<M: Measure>(
+        &mut self,
+        flip: &Flip,
+        renderer: &M,
+        theme: &Theme,
+        bounds: Rect,
+        config: SpringConfig,
+    ) {
+        self.update(renderer, theme, bounds);
+        for &(id, x, y) in flip.at.iter().flatten() {
+            let Some(r) = self.rect(id) else { continue };
+            // Its place without the shift it has now, and how far from there it was.
+            let (sx, sy) = self.slide_offset(id).unwrap_or((0, 0));
+            let from = (x - (r.x - sx), y - (r.y - sy));
+            if from == (sx, sy) {
+                continue;
+            }
+            self.set_offset(id, from);
+            self.animate_to(id, (0, 0), config);
+        }
+        self.update(renderer, theme, bounds);
     }
 
     /// Puts node `id` at `offset` at once, and stops any spring it was on.
@@ -334,5 +381,154 @@ mod tests {
         for (k, n) in nodes.iter().enumerate() {
             assert_eq!(t.slide_offset(*n), Some((10 + k as i32, 0)));
         }
+    }
+
+    fn row() -> (Tree<8>, NodeId, [NodeId; 3]) {
+        let mut t = Tree::<8>::new();
+        let root = t.row(None, Style::new().padding(4).gap(6)).unwrap();
+        let ids = ["A", "B", "C"].map(|l| t.button(Some(root), l, ButtonVariant::Primary).unwrap());
+        t.update(&screen(), &THEME, BOUNDS);
+        (t, root, ids)
+    }
+
+    #[test]
+    fn a_reordered_row_slides_from_the_old_places_and_ends_in_the_new_ones() {
+        let (mut t, root, [a, b, c]) = row();
+        let old = [a, b, c].map(|n| t.rect(n).unwrap().x);
+        let flip = t.flip_begin(root);
+        t.move_before(c, Some(a));
+        t.flip_end(&flip, &screen(), &THEME, BOUNDS, SpringConfig::SPATIAL);
+        // Nothing has moved on screen yet.
+        assert_eq!([a, b, c].map(|n| t.rect(n).unwrap().x), old);
+        assert!(t.needs_frame());
+        let mut mid = false;
+        for _ in 0..600 {
+            if !t.advance(&THEME, 16) {
+                break;
+            }
+            t.update(&screen(), &THEME, BOUNDS);
+            mid |= t.rect(c).unwrap().x < old[2] && t.rect(c).unwrap().x > old[0];
+        }
+        assert!(mid, "c travelled through the places between");
+        t.update(&screen(), &THEME, BOUNDS);
+        let (xa, xb, xc) = (
+            t.rect(a).unwrap().x,
+            t.rect(b).unwrap().x,
+            t.rect(c).unwrap().x,
+        );
+        assert!(xc < xa && xa < xb, "c, a, b: {xc} {xa} {xb}");
+        assert_eq!(xc, old[0], "c is first now");
+        assert_eq!(t.slide_offset(c), Some((0, 0)));
+        assert!(!t.advance(&THEME, 16));
+    }
+
+    #[test]
+    fn nodes_that_did_not_move_do_not_start_and_a_change_of_size_slides_the_ones_after() {
+        let (mut t, root, [a, b, c]) = row();
+        let flip = t.flip_begin(root);
+        t.flip_end(&flip, &screen(), &THEME, BOUNDS, SpringConfig::SPATIAL);
+        assert!(!t.advance(&THEME, 16), "nothing changed");
+        let flip = t.flip_begin(root);
+        t.set_text(a, "A much longer label");
+        t.flip_end(&flip, &screen(), &THEME, BOUNDS, SpringConfig::SPATIAL);
+        assert_eq!(t.slide_offset(a), Some((0, 0)));
+        let (ob, oc) = (t.slide_offset(b).unwrap().0, t.slide_offset(c).unwrap().0);
+        assert!(
+            ob < 0 && oc < 0 && oc == ob,
+            "b and c start where they were: {ob} {oc}"
+        );
+        while t.advance(&THEME, 16) {}
+        assert_eq!(t.slide_offset(b), Some((0, 0)));
+    }
+
+    #[test]
+    fn more_children_than_springs_are_only_noted_up_to_the_limit() {
+        let mut t = Tree::<16>::new();
+        let root = t.row(None, Style::new()).unwrap();
+        let ids: Vec<NodeId> = (0..MAX_SPRINGS + 3)
+            .map(|_| t.button(Some(root), "x", ButtonVariant::Primary).unwrap())
+            .collect();
+        t.update(&screen(), &THEME, BOUNDS);
+        let flip = t.flip_begin(root);
+        t.move_before(ids[ids.len() - 1], Some(ids[0]));
+        t.flip_end(&flip, &screen(), &THEME, BOUNDS, SpringConfig::STIFF);
+        assert!(t.slide_offset(ids[1]).unwrap().0 != 0);
+        assert!(
+            t.slide_offset(ids[7]).unwrap().0 != 0,
+            "the eighth is noted"
+        );
+        assert_eq!(
+            t.slide_offset(*ids.last().unwrap()),
+            Some((0, 0)),
+            "the ninth and after are not noted"
+        );
+    }
+
+    #[test]
+    fn a_second_flip_in_mid_flight_starts_from_where_the_nodes_are_and_a_no_op_flip_changes_nothing()
+     {
+        let run = |noop: bool| {
+            let (mut t, root, [a, b, c]) = row();
+            let flip = t.flip_begin(root);
+            t.move_before(c, Some(a));
+            t.flip_end(&flip, &screen(), &THEME, BOUNDS, SpringConfig::SPATIAL);
+            for _ in 0..5 {
+                t.advance(&THEME, 16);
+                t.update(&screen(), &THEME, BOUNDS);
+            }
+            let before = [a, b, c].map(|n| t.rect(n).unwrap().x);
+            if noop {
+                let flip = t.flip_begin(root);
+                t.flip_end(&flip, &screen(), &THEME, BOUNDS, SpringConfig::SPATIAL);
+                assert_eq!([a, b, c].map(|n| t.rect(n).unwrap().x), before, "no jump");
+            }
+            let mut xs = vec![];
+            for _ in 0..8 {
+                t.advance(&THEME, 16);
+                t.update(&screen(), &THEME, BOUNDS);
+                xs.push([a, b, c].map(|n| t.rect(n).unwrap().x));
+            }
+            // And a real second change, in mid-flight, does not jump either.
+            let flip = t.flip_begin(root);
+            t.move_before(b, Some(c));
+            t.flip_end(&flip, &screen(), &THEME, BOUNDS, SpringConfig::SPATIAL);
+            let after = [a, b, c].map(|n| t.rect(n).unwrap().x);
+            assert_eq!(after, *xs.last().unwrap(), "no jump at the second change");
+            xs
+        };
+        assert_eq!(
+            run(true),
+            run(false),
+            "the same path with or without a no-op flip"
+        );
+    }
+
+    #[test]
+    fn a_column_slides_up_and_down() {
+        let mut t = Tree::<8>::new();
+        let root = t.column(None, Style::new().padding(4)).unwrap();
+        let [a, b] = ["A", "B"].map(|l| t.button(Some(root), l, ButtonVariant::Primary).unwrap());
+        t.update(&screen(), &THEME, BOUNDS);
+        let (ya, yb) = (t.rect(a).unwrap().y, t.rect(b).unwrap().y);
+        let flip = t.flip_begin(root);
+        t.move_before(b, Some(a));
+        t.flip_end(&flip, &screen(), &THEME, BOUNDS, SpringConfig::SPATIAL);
+        assert_eq!((t.rect(a).unwrap().y, t.rect(b).unwrap().y), (ya, yb));
+        assert_eq!(t.slide_offset(a).unwrap().0, 0);
+        assert!(t.slide_offset(a).unwrap().1 < 0 && t.slide_offset(b).unwrap().1 > 0);
+        for _ in 0..4 {
+            t.advance(&THEME, 16);
+            t.update(&screen(), &THEME, BOUNDS);
+        }
+        let mid = (t.rect(a).unwrap().y, t.rect(b).unwrap().y);
+        let flip = t.flip_begin(root);
+        t.move_before(a, Some(b));
+        t.flip_end(&flip, &screen(), &THEME, BOUNDS, SpringConfig::SPATIAL);
+        assert_eq!((t.rect(a).unwrap().y, t.rect(b).unwrap().y), mid, "no jump");
+        t.move_before(b, Some(a));
+        t.update(&screen(), &THEME, BOUNDS);
+        while t.advance(&THEME, 16) {}
+        t.update(&screen(), &THEME, BOUNDS);
+        assert_eq!((t.rect(b).unwrap().y, t.rect(a).unwrap().y), (ya, yb));
     }
 }

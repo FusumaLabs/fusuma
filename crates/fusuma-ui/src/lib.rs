@@ -82,7 +82,7 @@ pub use semantic::{Assist, Assisted, Role, Semantic};
 pub use shader_box::{ShaderBox, ShaderProps};
 pub use shape::{Insets, Shape};
 pub use shell::{Clock, Input, Shell, Stats, TouchTracker, deliver, text_inputs, wheel_pixels};
-pub use springs::MAX_SPRINGS;
+pub use springs::{Flip, MAX_SPRINGS};
 pub use textinput::{Edit, INPUT_CAP, InputText};
 pub use theme::{
     Accent, AccentColors, ButtonState, ButtonStyle, ButtonVariant, Class as StyleClass, Colors,
