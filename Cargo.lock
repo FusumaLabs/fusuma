@@ -1322,6 +1322,7 @@ dependencies = [
  "allocation-counter",
  "fusuma-access",
  "fusuma-anim",
+ "fusuma-avatars",
  "fusuma-cells",
  "fusuma-fonts",
  "fusuma-icons",
@@ -1353,6 +1354,13 @@ version = "0.2.0"
 [[package]]
 name = "fusuma-atlas"
 version = "0.2.0"
+
+[[package]]
+name = "fusuma-avatars"
+version = "0.2.0"
+dependencies = [
+ "fusuma-render",
+]
 
 [[package]]
 name = "fusuma-cells"

@@ -1,0 +1,30 @@
+[package]
+name = "fusuma-avatars"
+description = "Deterministic avatars from any seed: pixel robots, creatures, identicons, circuit glyphs and orbits, configurable in style, palette, mood and family (no_std, no dependencies)"
+readme = "README.md"
+documentation = "https://docs.rs/fusuma-avatars"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords = ["avatar", "identicon", "pixel-art", "no-std", "generative"]
+categories = ["graphics", "no-std"]
+
+[features]
+default = []
+# `to_rgba` and `to_svg`.
+alloc = []
+# `Avatar::image`, an image for the Fusuma renderers.
+render = ["dep:fusuma-render"]
+
+[dependencies]
+fusuma-render = { workspace = true, optional = true }
+
+[lints]
+workspace = true
+
+[[example]]
+name = "sheet"
+required-features = ["alloc"]

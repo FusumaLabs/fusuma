@@ -44,6 +44,10 @@ pub use fusuma_fonts as fonts;
 pub use fusuma_icons as icons;
 pub use fusuma_icons::Icon;
 
+/// Avatars from any seed (the `avatars` feature; also the crate `fusuma-avatars`, which needs nothing else).
+#[cfg(feature = "avatars")]
+pub use fusuma_avatars as avatars;
+
 /// The renderer backends linked by the `renderer-*` features.
 pub mod renderers {
     /// The integer, `no_std` renderer for microcontroller displays (`renderer-integer`).
