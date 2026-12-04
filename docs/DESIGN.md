@@ -2,8 +2,10 @@
 
 The design is data, and the data is the source. **The palettes** (`design/palettes/<name>/*.tokens.json`, 27 of them, 16 colour roles in
 dark and light) are written by hand; `nu scripts/design.nu generate` makes `crates/fusuma-ui/src/generated.rs` (the `Palette`
-constants) from them, and the toolkit paints with that. The tokens of the two systems and the written spec are still made from
-the `Theme` constants (see below for what moves to the source next), so the design file cannot drift from the code either way.
+constants) from them, and the toolkit paints with that. **The numbers of each system** (spacing, radii, text sizes, fonts, control sizes, elevation, motion, decoration) are in
+`design/systems/<system>.toml`, also hand-written and also generated into `generated.rs` (a `Theme` without hooks). The tokens of
+the two systems (`design/tokens`) and the written spec are made from the compiled constants, so they cannot drift from the source.
+Only the **hooks** (what a button, a list row, a tab and a panel look like in each state) are code, in `fusuma.rs` and `cyberdeck.rs`.
 
 Change a colour: edit the palette's token file, `nu scripts/design.nu generate`, then `nu scripts/design.nu tokens` (the system tokens
 and the spec that quote it) and commit. A test (`design`) fails when the compiled constants differ from the files, and `design.nu
@@ -15,7 +17,8 @@ check` (CI) fails when `generated.rs` is stale. Two systems are described: **cyb
 | `design/tokens/<system>/<system>.tokens.json` | tokens of the dark mode (the default mode), W3C design-token format | yes |
 | `design/tokens/<system>/<system>-light.tokens.json` | the same tokens with the light colours | yes |
 | `design/palettes/<palette>/<palette>[-light].tokens.json` | **the source**: the 16 colour roles of each of the 27 palettes, dark and light; one collection `palette-<name>` each, drawn on the Palettes page | yes |
-| `crates/fusuma-ui/src/generated.rs` | the `Palette` constants, made from the palette tokens by `design.nu generate` (do not edit) | yes |
+| `design/systems/<system>.toml` | **the source** of a system's numbers: spacing, radii, text sizes, fonts, sizes, elevation, motion, decoration | yes |
+| `crates/fusuma-ui/src/generated.rs` | the `Palette` constants and each system's `Theme` (without hooks), made from the two sources above by `design.nu generate` (do not edit) | yes |
 | `design/spec/<system>.md` | written spec: colour roles with contrast, typography, spacing and shape, motion, decoration and its fallbacks, widgets | yes |
 | `design/build.js` | the drawing of the `.fig` (Figma Plugin API, run by `openpencil eval`) | yes |
 | `dist/design/fusuma.fig` | design file for [OpenPencil](https://github.com/open-pencil/open-pencil), opens in Figma-compatible tools | no, build it |

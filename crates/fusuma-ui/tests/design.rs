@@ -8,8 +8,8 @@
 //! paints with, so the design file cannot drift from the code.
 //!
 //! The test compares the checked-in files in `design/` with what the constants say and fails when they differ. Run it with
-//! `FUSUMA_DESIGN_WRITE=1` (or `nu scripts/design.nu tokens`) to write them again. The palettes (`design/palettes`) go the other
-//! way: they are the source, `src/generated.rs` is made from them (`nu scripts/design.nu generate`), and this test fails when
+//! `FUSUMA_DESIGN_WRITE=1` (or `nu scripts/design.nu tokens`) to write them again. The palettes (`design/palettes`) and the numbers of each system
+//! (`design/systems/*.toml`) go the other way: they are the source, `src/generated.rs` is made from them (`nu scripts/design.nu generate`), and this test fails when
 //! the compiled constants differ from the files.
 
 use std::fmt::Write as _;
@@ -606,7 +606,7 @@ fn the_design_files_are_what_the_theme_says() {
     }
     assert!(
         stale.is_empty(),
-        "stale design files. A palette file (design/palettes) is the source: run `nu scripts/design.nu generate` for the Rust. The \
+        "stale design files. A palette file (design/palettes) or design/systems/*.toml is the source: run `nu scripts/design.nu generate` for the Rust. The \
          others are made from the theme: run `nu scripts/design.nu tokens`: {stale:?}"
     );
 }

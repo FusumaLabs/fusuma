@@ -1,16 +1,15 @@
 //! The `fusuma` design, named for the sliding paper door of a Japanese house: sumi ink (a warm near-black) and washi paper
 //! (a warm off-white), one vermilion accent, small corners, thin outlines. Things that float sit on stacked sheets of
-//! paper, hard one-pixel edges and no blur ([`ElevationStyle::Sheets`]; the theme can ask for a blurred shadow instead).
-//! A bar on the left edge of the chosen list item is its seal mark ([`Decor::bar`]). Tabs are underlined in the accent.
+//! paper, hard one-pixel edges and no blur ([`ElevationStyle::Sheets`](crate::ElevationStyle::Sheets); the theme can ask for a blurred shadow instead).
+//! A bar on the left edge of the chosen list item is its seal mark ([`Decor::bar`](crate::Decor::bar)). Tabs are underlined in the accent.
 //!
-//! The same four places as [`cyberdeck`](crate::cyberdeck): [`PALETTE`], [`THEME`] (shapes and sizes), [`DECOR`] and the
-//! [`HOOKS`].
+//! Made like [`cyberdeck`](crate::cyberdeck): the colours (`design/palettes/washi*`) and the numbers
+//! (`design/systems/fusuma.toml`) are the source, `generated.rs` holds them as constants, and [`PALETTE`] and [`THEME`] here are
+//! those plus the [`HOOKS`].
 
-use crate::decor::Decor;
-use crate::elevation::ElevationStyle;
 use crate::theme::{
-    ButtonState, ButtonStyle, ButtonVariant, Class, Fonts, Hooks, ItemStyle, MotionTimes, Palette,
-    PanelKind, PanelStyle, Radii, Spacing, TabStyle, TextSizes, Theme,
+    ButtonState, ButtonStyle, ButtonVariant, Class, Hooks, ItemStyle, Palette, PanelKind,
+    PanelStyle, TabStyle, Theme,
 };
 
 /// Sumi (dark) and washi (light), with vermilion (urushi red) as the main action.
@@ -25,17 +24,6 @@ pub(crate) const KINCHA: Palette = crate::generated::WASHI_KINCHA;
 /// Sakura, cherry blossom.
 pub(crate) const SAKURA: Palette = crate::generated::WASHI_SAKURA;
 
-/// The decoration: a thin outline on cards, a 4 pixel bar on the chosen item.
-pub(crate) const DECOR: Decor = Decor {
-    ticks: 0,
-    hatch: 0,
-    dots: 0,
-    frame: false,
-    lattice: 0,
-    bar: 4,
-    outline: true,
-};
-
 /// The hooks that put the palette on the widgets.
 pub(crate) const HOOKS: Hooks = Hooks {
     button: Some(button),
@@ -45,44 +33,10 @@ pub(crate) const HOOKS: Hooks = Hooks {
     ..Hooks::NONE
 };
 
-/// The theme: [`Theme::DARK`]'s sizes with small corners, thin outlines, no shadow and this design's hooks.
+/// The theme: the numbers and choices of `design/systems/fusuma.toml` (generated) with this design's hooks.
 pub(crate) const THEME: Theme = Theme {
-    colors: PALETTE.dark,
-    radii: Radii {
-        sm: 2,
-        md: 3,
-        lg: 4,
-    },
-    spacing: Spacing {
-        xs: 2,
-        sm: 6,
-        md: 12,
-        lg: 20,
-    },
-    text: TextSizes {
-        caption: 11,
-        body: 15,
-        title: 21,
-        icon: 20,
-    },
-    fonts: Fonts::DEFAULT,
-    control_height: 44,
-    elevation: 0,
-    elevation_style: ElevationStyle::Sheets,
-    elevation_blur: 1000,
-    border_width: 1,
-    indicator: 20,
-    track_height: 6,
-    motion: MotionTimes {
-        fast_ms: 100,
-        normal_ms: 240,
-        slow_ms: 420,
-        bar_hold_ms: 300,
-        bar_fade_ms: 250,
-    },
     hooks: HOOKS,
-    decor: DECOR,
-    ..Theme::DARK
+    ..crate::generated::FUSUMA_THEME
 };
 
 fn button(t: &Theme, _: Class, variant: ButtonVariant, state: ButtonState) -> ButtonStyle {
@@ -187,6 +141,7 @@ fn panel(t: &Theme, _: Class, kind: PanelKind) -> PanelStyle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::elevation::ElevationStyle;
     use fusuma_render::Color;
 
     fn lum(c: Color) -> f64 {

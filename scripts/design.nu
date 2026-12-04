@@ -3,8 +3,8 @@
 #
 #   nu scripts/design.nu tokens   write design/tokens/<system>/*.tokens.json and design/spec/<system>.md (W3C design tokens
 #                                 and the written spec), from `Theme` and `Palette` (crates/fusuma-ui/tests/design.rs)
-#   nu scripts/design.nu generate write crates/fusuma-ui/src/generated.rs, the `Palette` constants, from design/palettes (the tokens
-#                                 are the source, the Rust follows)
+#   nu scripts/design.nu generate write crates/fusuma-ui/src/generated.rs (the `Palette` constants and each system's `Theme` without hooks)
+#                                 from design/palettes and design/systems/*.toml: the spec is the source, the Rust follows
 #   nu scripts/design.nu build    write dist/design/fusuma.fig: the tokens as variables, drawn by design/build.js
 #   nu scripts/design.nu verify   fail when the built .fig does not carry exactly the token variables (names and values)
 #                                 the Foundations and Controls frames, and what the Controls page draws (tick arm, hatch step, dot step)
@@ -40,7 +40,7 @@ export def rgb [hex: string]: nothing -> string {
 
 # The Rust source of every palette in design/palettes: one `Palette` constant each, from the dark and the light token file.
 export def palettes_rs [dir: string]: nothing -> string {
-    mut out = "//! The palettes, made from `design/palettes/<name>/*.tokens.json` by `nu scripts/design.nu generate`. Do not edit: change the\n//! tokens and generate again.\n\nuse fusuma_render::Color;\n\nuse crate::theme::{Colors, Palette};\n"
+    mut out = "//! The palettes, made from `design/palettes/<name>/*.tokens.json` by `nu scripts/design.nu generate`. Do not edit: change the\n//! tokens and generate again.\n\nuse fusuma_render::{Color, Font};\n\nuse crate::decor::Decor;\nuse crate::elevation::ElevationStyle;\nuse crate::theme::{Colors, Fonts, Hooks, MotionTimes, Palette, Radii, Spacing, TextSizes, Theme};\n"
     let roles = [background surface surface-raised border border-strong text text-muted text-disabled primary primary-hover primary-active on-primary danger success warning info]
     for entry in (ls $dir | where type == dir | sort-by name) {
         let name = ($entry.name | path basename)
@@ -59,14 +59,48 @@ export def palettes_rs [dir: string]: nothing -> string {
     $out
 }
 
+const FONTS = {sans: "Sans", sans-bold: "SansBold", mono: "Mono", bitmap: "Bitmap", icons: "Icons"}
+const ELEVATIONS = {off: "Off", sheets: "Sheets", blur: "Blur"}
+
+# The Rust of each design system's `Theme` without its hooks, from design/systems/<id>.toml: `pub(crate) const <ID>_THEME`.
+export def themes_rs [dir: string]: nothing -> string {
+    mut out = ""
+    for f in (ls $dir | where name =~ '\.toml$' | sort-by name) {
+        let id = ($f.name | path parse | get stem)
+        let t = (open $f.name)
+        let c = ($id | str replace --all '-' '_' | str uppercase)
+        let pal = ($t.palette | str replace --all '-' '_' | str uppercase)
+        let font = { |k| $FONTS | get ($t.font | get $k) }
+        $out += $"\n/// The `($id)` design without its hooks, from design/systems/($id).toml.\npub\(crate\) const ($c)_THEME: Theme = Theme {\n"
+        $out += $"    colors: ($pal).dark,\n"
+        $out += $"    spacing: Spacing { xs: ($t.space.xs), sm: ($t.space.sm), md: ($t.space.md), lg: ($t.space.lg) },\n"
+        $out += $"    radii: Radii { sm: ($t.radius.sm), md: ($t.radius.md), lg: ($t.radius.lg) },\n"
+        $out += $"    text: TextSizes { caption: ($t.text.caption), body: ($t.text.body), title: ($t.text.title), icon: ($t.text.icon) },\n"
+        $out += $"    fonts: Fonts { body: Font::(do $font body), title: Font::(do $font title), mono: Font::(do $font mono), icons: Font::(do $font icons) },\n"
+        $out += $"    control_height: ($t.size.control_height),\n    elevation: ($t.size.elevation),\n"
+        $out += $"    elevation_style: ElevationStyle::($ELEVATIONS | get $t.elevation_style),\n    elevation_blur: ($t.elevation_blur),\n"
+        $out += $"    border_width: ($t.size.border),\n    indicator: ($t.size.indicator),\n    track_height: ($t.size.track_height),\n"
+        $out += $"    motion: MotionTimes { fast_ms: ($t.motion.fast), normal_ms: ($t.motion.normal), slow_ms: ($t.motion.slow), bar_hold_ms: ($t.motion.bar_hold), bar_fade_ms: ($t.motion.bar_fade) },\n"
+        $out += $"    hooks: Hooks::NONE,\n    cells: ($t.cells),\n"
+        $out += $"    decor: Decor { ticks: ($t.decor.ticks), hatch: ($t.decor.hatch), dots: ($t.decor.dots), frame: ($t.decor.frame), lattice: ($t.decor.lattice), bar: ($t.decor.bar), outline: ($t.decor.outline) },\n"
+        $out += "};\n"
+    }
+    $out
+}
+
+# The whole generated file: the palettes, then the themes.
+export def generated_rs []: nothing -> string {
+    (palettes_rs design/palettes) + (themes_rs design/systems)
+}
+
 def "main generate" [] {
-    palettes_rs design/palettes | save --force crates/fusuma-ui/src/generated.rs
+    generated_rs | save --force crates/fusuma-ui/src/generated.rs
     ^cargo fmt -p fusuma-ui
     print "wrote crates/fusuma-ui/src/generated.rs"
 }
 
 def "main generated" [] {
-    let want = (palettes_rs design/palettes)
+    let want = (generated_rs)
     let tmp = (mktemp --suffix .rs)
     $want | save --force $tmp
     ^rustfmt --edition 2024 $tmp

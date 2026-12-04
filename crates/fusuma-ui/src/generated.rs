@@ -1,9 +1,11 @@
 //! The palettes, made from `design/palettes/<name>/*.tokens.json` by `nu scripts/design.nu generate`. Do not edit: change the
 //! tokens and generate again.
 
-use fusuma_render::Color;
+use fusuma_render::{Color, Font};
 
-use crate::theme::{Colors, Palette};
+use crate::decor::Decor;
+use crate::elevation::ElevationStyle;
+use crate::theme::{Colors, Fonts, Hooks, MotionTimes, Palette, Radii, Spacing, TextSizes, Theme};
 
 /// The `amber` palette, from design/palettes/amber.
 pub(crate) const AMBER: Palette = Palette {
@@ -1109,5 +1111,111 @@ pub(crate) const WASHI_SAKURA: Palette = Palette {
         success: Color::rgb(58, 108, 44),
         warning: Color::rgb(132, 92, 8),
         info: Color::rgb(52, 70, 150),
+    },
+};
+
+/// The `cyberdeck` design without its hooks, from design/systems/cyberdeck.toml.
+pub(crate) const CYBERDECK_THEME: Theme = Theme {
+    colors: CYBERDECK.dark,
+    spacing: Spacing {
+        xs: 2,
+        sm: 4,
+        md: 8,
+        lg: 14,
+    },
+    radii: Radii {
+        sm: 0,
+        md: 2,
+        lg: 3,
+    },
+    text: TextSizes {
+        caption: 10,
+        body: 14,
+        title: 18,
+        icon: 18,
+    },
+    fonts: Fonts {
+        body: Font::Mono,
+        title: Font::Mono,
+        mono: Font::Mono,
+        icons: Font::Icons,
+    },
+    control_height: 44,
+    elevation: 0,
+    elevation_style: ElevationStyle::Off,
+    elevation_blur: 1000,
+    border_width: 1,
+    indicator: 18,
+    track_height: 4,
+    motion: MotionTimes {
+        fast_ms: 80,
+        normal_ms: 160,
+        slow_ms: 300,
+        bar_hold_ms: 300,
+        bar_fade_ms: 250,
+    },
+    hooks: Hooks::NONE,
+    cells: false,
+    decor: Decor {
+        ticks: 8,
+        hatch: 5,
+        dots: 3,
+        frame: true,
+        lattice: 0,
+        bar: 0,
+        outline: false,
+    },
+};
+
+/// The `fusuma` design without its hooks, from design/systems/fusuma.toml.
+pub(crate) const FUSUMA_THEME: Theme = Theme {
+    colors: WASHI.dark,
+    spacing: Spacing {
+        xs: 2,
+        sm: 6,
+        md: 12,
+        lg: 20,
+    },
+    radii: Radii {
+        sm: 2,
+        md: 3,
+        lg: 4,
+    },
+    text: TextSizes {
+        caption: 11,
+        body: 15,
+        title: 21,
+        icon: 20,
+    },
+    fonts: Fonts {
+        body: Font::Sans,
+        title: Font::SansBold,
+        mono: Font::Mono,
+        icons: Font::Icons,
+    },
+    control_height: 44,
+    elevation: 0,
+    elevation_style: ElevationStyle::Sheets,
+    elevation_blur: 1000,
+    border_width: 1,
+    indicator: 20,
+    track_height: 6,
+    motion: MotionTimes {
+        fast_ms: 100,
+        normal_ms: 240,
+        slow_ms: 420,
+        bar_hold_ms: 300,
+        bar_fade_ms: 250,
+    },
+    hooks: Hooks::NONE,
+    cells: false,
+    decor: Decor {
+        ticks: 0,
+        hatch: 0,
+        dots: 0,
+        frame: false,
+        lattice: 0,
+        bar: 4,
+        outline: true,
     },
 };

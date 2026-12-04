@@ -2,16 +2,15 @@
 //! and four decorations drawn from straight lines (corner ticks, a hatch on the chosen row, a dotted track, a progress bar
 //! round the frame).
 //!
-//! Everything the design says is in this file in four places, so a generator can write it from a definition kept elsewhere
-//! (`id = "cyberdeck"`): [`PALETTE`] (the colours), [`FONTS`] and the tokens in [`THEME`] (shapes and sizes), [`DECOR`] (the
-//! decoration), and last the [`hooks`](HOOKS) that map those to widgets.
+//! The colours (`design/palettes/cyberdeck*`) and the numbers (`design/systems/cyberdeck.toml`: shapes, sizes, fonts, motion,
+//! decoration) are the design's source; `nu scripts/design.nu generate` writes them to `generated.rs`, and [`PALETTE`] and
+//! [`THEME`] here are those plus the [`hooks`](HOOKS), which map them to widgets and are the only code of the design.
 
-use fusuma_render::{Color, Font};
+use fusuma_render::Color;
 
-use crate::decor::Decor;
 use crate::theme::{
-    ButtonState, ButtonStyle, ButtonVariant, Class, Fonts, Hooks, ItemStyle, MotionTimes, Palette,
-    PanelKind, PanelStyle, Radii, Spacing, TabStyle, TextSizes, Theme, mix,
+    ButtonState, ButtonStyle, ButtonVariant, Class, Hooks, ItemStyle, Palette, PanelKind,
+    PanelStyle, TabStyle, Theme, mix,
 };
 
 /// The colours, dark and light.
@@ -25,25 +24,6 @@ pub(crate) const MAGENTA: Palette = crate::generated::CYBERDECK_MAGENTA;
 pub(crate) const AMBER: Palette = crate::generated::CYBERDECK_AMBER;
 pub(crate) const VIOLET: Palette = crate::generated::CYBERDECK_VIOLET;
 
-/// Mono for every kind of text. One place to change it for a proportional body.
-pub(crate) const FONTS: Fonts = Fonts {
-    body: Font::Mono,
-    title: Font::Mono,
-    mono: Font::Mono,
-    icons: Font::Icons,
-};
-
-/// The decoration: ticks of 6 pixels, a hatch line every 5, a dot every 3.
-pub(crate) const DECOR: Decor = Decor {
-    ticks: 8,
-    hatch: 5,
-    dots: 3,
-    frame: true,
-    lattice: 0,
-    bar: 0,
-    outline: false,
-};
-
 /// The hooks that put the palette on the widgets.
 pub(crate) const HOOKS: Hooks = Hooks {
     button: Some(button),
@@ -53,42 +33,10 @@ pub(crate) const HOOKS: Hooks = Hooks {
     ..Hooks::NONE
 };
 
-/// The theme: [`Theme::DARK`] with this design's shapes, sizes and hooks (the colours come from [`PALETTE`]).
+/// The theme: the numbers and choices of `design/systems/cyberdeck.toml` (generated) with this design's hooks.
 pub(crate) const THEME: Theme = Theme {
-    colors: PALETTE.dark,
-    spacing: Spacing {
-        xs: 2,
-        sm: 4,
-        md: 8,
-        lg: 14,
-    },
-    radii: Radii {
-        sm: 0,
-        md: 2,
-        lg: 3,
-    },
-    text: TextSizes {
-        caption: 10,
-        body: 14,
-        title: 18,
-        icon: 18,
-    },
-    fonts: FONTS,
-    control_height: 44,
-    elevation: 0,
-    border_width: 1,
-    indicator: 18,
-    track_height: 4,
-    motion: MotionTimes {
-        fast_ms: 80,
-        normal_ms: 160,
-        slow_ms: 300,
-        bar_hold_ms: 300,
-        bar_fade_ms: 250,
-    },
     hooks: HOOKS,
-    decor: DECOR,
-    ..Theme::DARK
+    ..crate::generated::CYBERDECK_THEME
 };
 
 fn button(t: &Theme, _: Class, variant: ButtonVariant, state: ButtonState) -> ButtonStyle {
@@ -201,7 +149,10 @@ pub(crate) fn hatch_color(t: &Theme) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::decor::Decor;
+    use crate::theme::Fonts;
     use crate::tree::{Style, Tree};
+    use fusuma_render::Font;
     use fusuma_render::{Probe, Rect, Renderer};
     use fusuma_render_vello_cpu::VelloCpu;
 

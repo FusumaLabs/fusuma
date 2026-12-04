@@ -1,0 +1,54 @@
+# The cyberdeck design: the numbers and choices that are not colours. SOURCE: `nu scripts/design.nu generate` makes
+# crates/fusuma-ui/src/generated.rs from this file and the palette tokens; the toolkit paints with that.
+# What a button, a list row, a tab and a panel look like in each state is code (the hooks in crates/fusuma-ui/src/cyberdeck.rs),
+# written down in design/spec/cyberdeck.md.
+palette = "cyberdeck"
+elevation_style = "off"
+elevation_blur = 1000
+cells = false
+
+[space]
+xs = 2
+sm = 4
+md = 8
+lg = 14
+
+[radius]
+sm = 0
+md = 2
+lg = 3
+
+[text]
+caption = 10
+body = 14
+title = 18
+icon = 18
+
+[font]
+body = "mono"
+title = "mono"
+mono = "mono"
+icons = "icons"
+
+[size]
+control_height = 44
+elevation = 0
+border = 1
+indicator = 18
+track_height = 4
+
+[motion]
+fast = 80
+normal = 160
+slow = 300
+bar_hold = 300
+bar_fade = 250
+
+[decor]
+ticks = 8
+hatch = 5
+dots = 3
+frame = true
+lattice = 0
+bar = 0
+outline = false
