@@ -2,7 +2,7 @@
 # ──────────────────────────────────────────────────────────────────────────────
 # Fusuma — One git operation on every remote
 # ──────────────────────────────────────────────────────────────────────────────
-# GitHub (origin), Gitea (gitea-starscream) and Codeberg (codeberg) are independent hosts, no mirroring.
+# GitHub (origin), Gitea (gitea-starscream, gitea-microlab) and Codeberg (codeberg) are independent hosts, no mirroring.
 # Unconfigured remotes are skipped; a failing remote doesn't stop the others, but
 # the run fails at the end.
 #
@@ -16,6 +16,7 @@
 export const REMOTES = {
     origin: "git@github.com:Dodai-Tech/fusuma.git"
     gitea-starscream: "gitea@192.168.1.44:Dodai/fusuma.git"
+    gitea-microlab: "ssh://git@192.168.1.204:30009/Dodai/fusuma.git"
     codeberg: "ssh://git@codeberg.org/Dodai-Tech/fusuma.git"
 }
 
