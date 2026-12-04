@@ -86,7 +86,9 @@ export def has_key [key: string]: nothing -> bool {
 # The rsync arguments that mirror a staged copy of the page into the published folder.
 export def publish_args [key_file: string, stage: string, dry_run: bool]: nothing -> list<string> {
     let ssh = $"ssh -i ($key_file) -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
-    [-a --delete] | append (if $dry_run { [--dry-run --itemize-changes] } else { [] }) | append [-e $ssh $"($stage)/" $"($PUBLISH_TARGET):($PUBLISH_DIR)/"]
+    # --chmod: the staging folder made by mktemp is 0700, and rsync -a would copy that onto the published folder,
+    # which the web server (another user) can then no longer read: 403/404 for the whole page.
+    [-a --delete --chmod=D755,F644] | append (if $dry_run { [--dry-run --itemize-changes] } else { [] }) | append [-e $ssh $"($stage)/" $"($PUBLISH_TARGET):($PUBLISH_DIR)/"]
 }
 
 # The files of the page, relative to the showcase directory, that must exist before publishing.
