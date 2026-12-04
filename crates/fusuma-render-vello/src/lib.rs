@@ -17,6 +17,9 @@ use vello_gpu::{TextureId, TextureRegion};
 /// The GPU library the scene draws with, so a host makes its textures with the same version.
 pub use wgpu;
 
+pub mod wgsl;
+pub use wgsl::draw_wgsl;
+
 /// A place in a texture, for a copy.
 fn at(texture: &wgpu::Texture, x: u32, y: u32) -> wgpu::TexelCopyTextureInfo<'_> {
     wgpu::TexelCopyTextureInfo {
@@ -138,6 +141,8 @@ pub struct GpuScene {
     /// Test hook: the next renders fail.
     #[cfg(test)]
     fail_renders: u8,
+    /// WGSL shaders compiled so far, by their source (see [`wgsl`]).
+    pipelines: std::collections::HashMap<String, wgsl::Pipeline>,
     /// The textures of the surfaces the host fills, by the surface's id.
     hosted: std::collections::HashMap<u32, (wgpu::Texture, u64)>,
     /// Counts the frames, to tell which hosted texture was used last.
@@ -231,6 +236,7 @@ impl GpuScene {
             dirty: true,
             failed: 0,
             lost: false,
+            pipelines: std::collections::HashMap::new(),
             hosted: std::collections::HashMap::new(),
             tick: 0,
             #[cfg(test)]
