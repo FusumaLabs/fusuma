@@ -168,19 +168,13 @@ impl CpuScene {
             self.queued = 0;
         }
         // The clips still open come back, each under the transform it had.
-        for (rect, at, opacity, radius) in &self.open_clips {
+        for (rect, at, opacity, edge) in &self.open_clips {
             self.ctx.set_transform(*at);
             match opacity {
-                None if *radius > 0.0 => {
-                    self.ctx
-                        .push_clip_path(&fusuma_render_vello_common::kurbo::Shape::to_path(
-                            &fusuma_render_vello_common::kurbo::RoundedRect::from_rect(
-                                *rect, *radius,
-                            ),
-                            0.1,
-                        ))
-                }
-                None => self.ctx.push_clip_rect(rect),
+                None => match fusuma_render_vello_common::clip_path_of(rect, edge) {
+                    Some(path) => self.ctx.push_clip_path(&path),
+                    None => self.ctx.push_clip_rect(rect),
+                },
                 // A group that was open when the picture was read goes on as a new one.
                 Some((o, mode)) => self.ctx.push_layer(
                     Some(&fusuma_render_vello_common::kurbo::Shape::to_path(
@@ -395,19 +389,41 @@ impl Scene for CpuScene {
     }
 
     fn push_clip(&mut self, rect: &KRect) {
-        self.open_clips
-            .push((*rect, *self.ctx.transform(), None, 0.0));
+        self.open_clips.push((
+            *rect,
+            *self.ctx.transform(),
+            None,
+            fusuma_render_vello_common::Edge::Square,
+        ));
         self.ctx.push_clip_rect(rect);
     }
 
     fn push_rounded_clip(&mut self, rect: &KRect, radius: f64) {
-        self.open_clips
-            .push((*rect, *self.ctx.transform(), None, radius));
+        self.open_clips.push((
+            *rect,
+            *self.ctx.transform(),
+            None,
+            fusuma_render_vello_common::Edge::Round(radius),
+        ));
         self.ctx
             .push_clip_path(&fusuma_render_vello_common::kurbo::Shape::to_path(
                 &fusuma_render_vello_common::kurbo::RoundedRect::from_rect(*rect, radius),
                 0.1,
             ));
+    }
+
+    fn push_path_clip(
+        &mut self,
+        path: &alloc::sync::Arc<fusuma_render_vello_common::kurbo::BezPath>,
+    ) {
+        let rect = fusuma_render_vello_common::kurbo::Shape::bounding_box(&**path);
+        self.open_clips.push((
+            rect,
+            *self.ctx.transform(),
+            None,
+            fusuma_render_vello_common::Edge::Path(path.clone()),
+        ));
+        self.ctx.push_clip_path(path);
     }
 
     fn pop_clip(&mut self) {
@@ -420,8 +436,12 @@ impl Scene for CpuScene {
     }
 
     fn push_group(&mut self, rect: &KRect, opacity: f32, mode: BlendMode) -> bool {
-        self.open_clips
-            .push((*rect, *self.ctx.transform(), Some((opacity, mode)), 0.0));
+        self.open_clips.push((
+            *rect,
+            *self.ctx.transform(),
+            Some((opacity, mode)),
+            fusuma_render_vello_common::Edge::Square,
+        ));
         self.ctx.push_layer(
             Some(&fusuma_render_vello_common::kurbo::Shape::to_path(
                 rect, 0.1,
@@ -1454,6 +1474,33 @@ mod tests {
             r.pixel(2, 2),
             Some(Color::rgb(255, 0, 0)),
             "above and left of the clip (4) it is as it was"
+        );
+    }
+
+    #[test]
+    fn a_path_clip_survives_the_picture_being_read_in_the_middle_of_it() {
+        use fusuma_render::{Color, PathCmd, Point, Probe, Rect, Renderer};
+        let tri = [
+            PathCmd::MoveTo(Point::new(10, 10)),
+            PathCmd::LineTo(Point::new(50, 10)),
+            PathCmd::LineTo(Point::new(10, 50)),
+            PathCmd::Close,
+        ];
+        let mut r = new(64, 64).unwrap();
+        r.save().unwrap();
+        assert!(r.clip_path(&tri).unwrap());
+        r.fill_rect(Rect::new(0, 0, 64, 64), 0, Color::rgb(255, 0, 0))
+            .unwrap();
+        // A blur reads the picture back, which ends the open clips and begins them again.
+        assert!(r.blur_backdrop(Rect::new(14, 14, 10, 10), 0, 2).unwrap());
+        r.fill_rect(Rect::new(0, 0, 64, 64), 0, Color::rgb(0, 0, 255))
+            .unwrap();
+        r.restore().unwrap();
+        assert_eq!(r.pixel(15, 15).unwrap(), Color::rgb(0, 0, 255), "inside");
+        assert_eq!(
+            r.pixel(45, 45).unwrap(),
+            Color::rgba(0, 0, 0, 0),
+            "outside (nothing drawn), after the read"
         );
     }
 

@@ -576,19 +576,13 @@ impl GpuScene {
 
     /// The clips and groups still open come back, each under the transform it had. The transform is left at the last one.
     fn reopen(&mut self) {
-        for (rect, at, opacity, radius) in &self.open_clips {
+        for (rect, at, opacity, edge) in &self.open_clips {
             self.scene.set_transform(*at);
             match opacity {
-                None if *radius > 0.0 => {
-                    self.scene
-                        .push_clip_path(&fusuma_render_vello_common::kurbo::Shape::to_path(
-                            &fusuma_render_vello_common::kurbo::RoundedRect::from_rect(
-                                *rect, *radius,
-                            ),
-                            0.1,
-                        ))
-                }
-                None => self.scene.push_clip_rect(rect),
+                None => match fusuma_render_vello_common::clip_path_of(rect, edge) {
+                    Some(path) => self.scene.push_clip_path(&path),
+                    None => self.scene.push_clip_rect(rect),
+                },
                 // A group that was open when the picture was read goes on as a new one.
                 Some((o, mode)) => self.scene.push_layer(
                     Some(&fusuma_render_vello_common::kurbo::Shape::to_path(
@@ -798,19 +792,41 @@ impl Scene for GpuScene {
     }
 
     fn push_clip(&mut self, rect: &KRect) {
-        self.open_clips
-            .push((*rect, Affine::translate(self.translation), None, 0.0));
+        self.open_clips.push((
+            *rect,
+            Affine::translate(self.translation),
+            None,
+            fusuma_render_vello_common::Edge::Square,
+        ));
         self.scene.push_clip_rect(rect);
     }
 
     fn push_rounded_clip(&mut self, rect: &KRect, radius: f64) {
-        self.open_clips
-            .push((*rect, Affine::translate(self.translation), None, radius));
+        self.open_clips.push((
+            *rect,
+            Affine::translate(self.translation),
+            None,
+            fusuma_render_vello_common::Edge::Round(radius),
+        ));
         self.scene
             .push_clip_path(&fusuma_render_vello_common::kurbo::Shape::to_path(
                 &fusuma_render_vello_common::kurbo::RoundedRect::from_rect(*rect, radius),
                 0.1,
             ));
+    }
+
+    fn push_path_clip(
+        &mut self,
+        path: &std::sync::Arc<fusuma_render_vello_common::kurbo::BezPath>,
+    ) {
+        let rect = fusuma_render_vello_common::kurbo::Shape::bounding_box(&**path);
+        self.open_clips.push((
+            rect,
+            Affine::translate(self.translation),
+            None,
+            fusuma_render_vello_common::Edge::Path(path.clone()),
+        ));
+        self.scene.push_clip_path(path);
     }
 
     fn pop_clip(&mut self) {
@@ -827,7 +843,7 @@ impl Scene for GpuScene {
             *rect,
             Affine::translate(self.translation),
             Some((opacity, mode)),
-            0.0,
+            fusuma_render_vello_common::Edge::Square,
         ));
         self.scene.push_layer(
             Some(&fusuma_render_vello_common::kurbo::Shape::to_path(

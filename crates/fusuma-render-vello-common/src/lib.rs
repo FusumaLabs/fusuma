@@ -22,7 +22,29 @@ pub use font::{MAX_SCALE, font_for, font_for_char, runs, scaled_text_size, text_
 pub use fusuma_render::BlendMode;
 
 /// A clip or group still open: its rect, the transform it began under, its fade and blend mode if it is a group, and its corner radius.
-pub type OpenClip = (kurbo::Rect, kurbo::Affine, Option<(f32, BlendMode)>, f64);
+pub type OpenClip = (kurbo::Rect, kurbo::Affine, Option<(f32, BlendMode)>, Edge);
+
+/// The edge of a clip: straight, with rounded corners, or following a path.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Edge {
+    /// The rectangle itself.
+    Square,
+    /// The rectangle with its corners rounded by this radius.
+    Round(f64),
+    /// A path (the rectangle is its bounding box).
+    Path(alloc::sync::Arc<BezPath>),
+}
+
+/// The path a clip of this rectangle and edge cuts to, or `None` for a plain rectangle.
+#[must_use]
+pub fn clip_path_of(rect: &kurbo::Rect, edge: &Edge) -> Option<BezPath> {
+    match edge {
+        Edge::Square => None,
+        Edge::Round(r) if *r > 0.0 => Some(kurbo::RoundedRect::from_rect(*rect, *r).to_path(0.1)),
+        Edge::Round(_) => None,
+        Edge::Path(p) => Some((**p).clone()),
+    }
+}
 use fusuma_render::{
     Capabilities, Color, Error, Image, PathCmd, Point, Probe, Rect, Renderer, Size, TextStyle,
     left_edge,
@@ -123,6 +145,12 @@ pub trait Scene {
     fn push_rounded_clip(&mut self, rect: &kurbo::Rect, radius: f64) {
         let _ = radius;
         self.push_clip(rect);
+    }
+
+    /// Like [`push_clip`](Self::push_clip), cut to the inside of `path`; ended by [`pop_clip`](Self::pop_clip). The default clips
+    /// to the path's bounding box.
+    fn push_path_clip(&mut self, path: &alloc::sync::Arc<BezPath>) {
+        self.push_clip(&kurbo::Shape::bounding_box(&**path));
     }
 
     /// Whether [`push_group`](Self::push_group) works. The default cannot.
@@ -625,6 +653,31 @@ impl<S: Scene> Renderer for Backend<S> {
             i.state.clip = Rect::new(i.state.clip.x, i.state.clip.y, 0, 0);
         }
         Ok(())
+    }
+
+    fn clip_path(&mut self, path: &[PathCmd]) -> Result<bool, Self::Error> {
+        let i = self.inner.get_mut();
+        let bounds = to_path(path, 0.0);
+        let bb = kurbo::Shape::bounding_box(&bounds);
+        // The box in whole pixels, widened so the edge's smoothing is inside it.
+        let (x0, y0) = (bb.x0.floor() as i32, bb.y0.floor() as i32);
+        let (x1, y1) = (bb.x1.ceil() as i32, bb.y1.ceil() as i32);
+        let hull = Rect::new(
+            x0,
+            y0,
+            u32::try_from(x1.saturating_sub(x0)).unwrap_or(0),
+            u32::try_from(y1.saturating_sub(y0)).unwrap_or(0),
+        );
+        let device = hull.translate(i.state.tx, i.state.ty);
+        i.state.clip = i.state.clip.intersect(&device);
+        // A path with no area, or too far away to be exact, hides everything and needs no clip on the scene.
+        if !hull.is_empty() && i.path_ok(path) {
+            i.scene.push_path_clip(&alloc::sync::Arc::new(bounds));
+            i.state.pushed += 1;
+        } else {
+            i.state.clip = Rect::new(i.state.clip.x, i.state.clip.y, 0, 0);
+        }
+        Ok(true)
     }
 
     fn clip(&mut self, rect: Rect) -> Res {

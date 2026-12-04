@@ -71,6 +71,7 @@ pub fn run_all<R: Renderer + Probe>(make: impl Fn() -> R) {
     stroked_path(&make);
     dashed_path(&make);
     rounded_clip(&make);
+    path_clip(&make);
     clip_limits_drawing(&make);
     clip_limits_clear(&make);
     translate_moves_the_origin(&make);
@@ -264,6 +265,52 @@ fn dashed_path<R: Renderer + Probe>(make: &impl Fn() -> R) {
     // 20 along the first side is a dash (14..22) cut at 20 and going on for two down the second.
     is(&r, 29, 10, GREEN, "the dash round the corner");
     is(&r, 30, 11, GREEN, "the dash round the corner");
+}
+
+/// A backend that clips to a path draws inside it and nowhere else, the clip ends with `restore`, it follows `translate`, and a
+/// backend that cannot says so and leaves the drawing as it was.
+fn path_clip<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    let all = Rect::new(0, 0, 64, 64);
+    let tri = triangle(Point::new(10, 10), Point::new(50, 10), Point::new(10, 50));
+    let mut r = fresh(make);
+    r.save().expect("save");
+    if !r.clip_path(&tri).expect("clip path") {
+        // Nothing was clipped: the fill covers everything.
+        r.fill_rect(all, 0, RED).expect("fill");
+        r.restore().expect("restore");
+        is(
+            &r,
+            45,
+            45,
+            RED,
+            "a backend that cannot clip to a path leaves it",
+        );
+        return;
+    }
+    r.fill_rect(all, 0, RED).expect("fill");
+    r.restore().expect("restore");
+    for (x, y) in [(15, 15), (12, 30), (30, 12), (20, 20)] {
+        is(&r, x, y, RED, "inside the path clip");
+    }
+    for (x, y) in [(45, 45), (40, 40), (5, 5), (55, 12), (12, 55), (35, 35)] {
+        is(&r, x, y, BLACK, "outside the path clip");
+    }
+    // The clip ended with the restore.
+    r.fill_rect(Rect::new(40, 40, 10, 10), 0, GREEN)
+        .expect("fill");
+    is(&r, 45, 45, GREEN, "after the restore");
+    // It is in the translated space, and nests with another clip.
+    let mut r = fresh(make);
+    r.save().expect("save");
+    r.translate(4, 0).expect("translate");
+    assert!(r.clip_path(&tri).expect("clip path"));
+    r.clip(Rect::new(0, 0, 30, 64)).expect("clip");
+    r.fill_rect(all, 0, BLUE).expect("fill");
+    r.restore().expect("restore");
+    is(&r, 18, 15, BLUE, "the moved triangle, inside the rectangle");
+    is(&r, 16, 30, BLUE, "the moved triangle's left side");
+    is(&r, 12, 30, BLACK, "left of the moved triangle");
+    is(&r, 40, 12, BLACK, "the rectangle cuts the triangle's tip");
 }
 
 /// Draws `paint` inside a clip of `(10, 10, 40, 30)` with corners of 10 and returns the renderer.

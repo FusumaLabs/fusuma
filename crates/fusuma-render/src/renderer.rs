@@ -113,6 +113,20 @@ pub trait Renderer {
         self.clip(rect)
     }
 
+    /// Limits drawing to the inside of `path` (even-odd rule, open sub-paths closed), intersected with the current clip: a
+    /// circle, a leaf, a speech bubble, a ticket stub. The edge is smoothed where the backend can.
+    ///
+    /// Returns false, and changes nothing, when this backend cannot clip to a path (the default, and the integer renderer, which
+    /// holds no mask): the caller then clips to the path's bounding box with [`clip`](Self::clip), or draws without. Where it
+    /// returns true the clip ends with the matching [`restore`](Self::restore), like any other.
+    ///
+    /// # Errors
+    /// Returns the backend's error.
+    fn clip_path(&mut self, path: &[PathCmd]) -> Result<bool, Self::Error> {
+        let _ = path;
+        Ok(false)
+    }
+
     /// Fills `rect` (corners of `radius`) with what `shader` makes of each pixel: see [`crate::shader`]. Colours with alpha are blended
     /// where the backend blends and drawn as they are where it does not. The default asks the shader for a row at a time and fills runs
     /// of one colour (up to [`shader::MAX_AREA`] pixels; a backend that knows its clip does better); the integer renderer does it in
