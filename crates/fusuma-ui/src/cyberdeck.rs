@@ -10,168 +10,20 @@ use fusuma_render::{Color, Font};
 
 use crate::decor::Decor;
 use crate::theme::{
-    ButtonState, ButtonStyle, ButtonVariant, Class, Colors, Fonts, Hooks, ItemStyle, MotionTimes,
-    Palette, PanelKind, PanelStyle, Radii, Spacing, TabStyle, TextSizes, Theme, mix,
+    ButtonState, ButtonStyle, ButtonVariant, Class, Fonts, Hooks, ItemStyle, MotionTimes, Palette,
+    PanelKind, PanelStyle, Radii, Spacing, TabStyle, TextSizes, Theme, mix,
 };
 
 /// The colours, dark and light.
-pub(crate) const PALETTE: Palette = Palette {
-    name: "cyberdeck",
-    dark: Colors {
-        background: Color::rgb(10, 10, 11),
-        surface: Color::rgb(17, 17, 19),
-        surface_raised: Color::rgb(30, 30, 33),
-        border: Color::rgb(60, 60, 66),
-        border_strong: Color::rgb(150, 150, 158),
-        text: Color::rgb(246, 246, 246),
-        text_muted: Color::rgb(166, 166, 172),
-        text_disabled: Color::rgb(104, 104, 110),
-        // The one accent: vermilion.
-        primary: Color::rgb(240, 78, 58),
-        primary_hover: Color::rgb(248, 110, 92),
-        primary_active: Color::rgb(226, 70, 50),
-        on_primary: Color::rgb(10, 10, 11),
-        danger: Color::rgb(255, 84, 112),
-        success: Color::rgb(76, 214, 122),
-        warning: Color::rgb(255, 196, 0),
-        // The small blue tick.
-        info: Color::rgb(70, 140, 255),
-    },
-    light: Colors {
-        background: Color::rgb(244, 243, 239),
-        surface: Color::rgb(255, 255, 255),
-        surface_raised: Color::rgb(234, 232, 227),
-        border: Color::rgb(206, 204, 198),
-        border_strong: Color::rgb(100, 98, 94),
-        text: Color::rgb(16, 16, 18),
-        text_muted: Color::rgb(84, 82, 80),
-        text_disabled: Color::rgb(150, 148, 144),
-        // Darker than the dark theme's red: white text has to read on it, and a hover goes darker, not lighter.
-        primary: Color::rgb(200, 55, 45),
-        primary_hover: Color::rgb(176, 44, 36),
-        primary_active: Color::rgb(148, 34, 28),
-        on_primary: Color::rgb(255, 255, 255),
-        danger: Color::rgb(186, 22, 58),
-        success: Color::rgb(0, 118, 54),
-        warning: Color::rgb(134, 92, 0),
-        info: Color::rgb(0, 92, 196),
-    },
-};
-
-/// This design with another accent: the main action's four colours for the dark and the light mode.
-const fn with_accent(name: &'static str, dark: [Color; 4], light: [Color; 4]) -> Palette {
-    Palette {
-        name,
-        dark: Colors {
-            primary: dark[0],
-            primary_hover: dark[1],
-            primary_active: dark[2],
-            on_primary: dark[3],
-            ..PALETTE.dark
-        },
-        light: Colors {
-            primary: light[0],
-            primary_hover: light[1],
-            primary_active: light[2],
-            on_primary: light[3],
-            ..PALETTE.light
-        },
-    }
-}
-
-const WHITE: Color = Color::rgb(255, 255, 255);
+pub(crate) const PALETTE: Palette = crate::generated::CYBERDECK;
 
 /// The orange the design started with.
-pub(crate) const ORANGE: Palette = with_accent(
-    "cyberdeck-orange",
-    [
-        Color::rgb(255, 90, 31),
-        Color::rgb(255, 122, 72),
-        Color::rgb(226, 76, 20),
-        Color::rgb(10, 10, 11),
-    ],
-    [
-        Color::rgb(196, 60, 6),
-        Color::rgb(170, 50, 4),
-        Color::rgb(142, 40, 2),
-        WHITE,
-    ],
-);
-pub(crate) const CYAN: Palette = with_accent(
-    "cyberdeck-cyan",
-    [
-        Color::rgb(0, 229, 255),
-        Color::rgb(92, 238, 255),
-        Color::rgb(0, 196, 222),
-        Color::rgb(4, 12, 14),
-    ],
-    [
-        Color::rgb(0, 100, 124),
-        Color::rgb(0, 84, 104),
-        Color::rgb(0, 68, 86),
-        WHITE,
-    ],
-);
-pub(crate) const LIME: Palette = with_accent(
-    "cyberdeck-lime",
-    [
-        Color::rgb(182, 255, 0),
-        Color::rgb(206, 255, 72),
-        Color::rgb(150, 222, 0),
-        Color::rgb(10, 14, 0),
-    ],
-    [
-        Color::rgb(62, 104, 0),
-        Color::rgb(52, 88, 0),
-        Color::rgb(42, 72, 0),
-        WHITE,
-    ],
-);
-pub(crate) const MAGENTA: Palette = with_accent(
-    "cyberdeck-magenta",
-    [
-        Color::rgb(255, 42, 157),
-        Color::rgb(255, 96, 186),
-        Color::rgb(240, 36, 146),
-        Color::rgb(10, 10, 11),
-    ],
-    [
-        Color::rgb(172, 0, 94),
-        Color::rgb(146, 0, 80),
-        Color::rgb(120, 0, 66),
-        WHITE,
-    ],
-);
-pub(crate) const AMBER: Palette = with_accent(
-    "cyberdeck-amber",
-    [
-        Color::rgb(255, 176, 0),
-        Color::rgb(255, 200, 70),
-        Color::rgb(238, 158, 0),
-        Color::rgb(20, 12, 0),
-    ],
-    [
-        Color::rgb(140, 80, 0),
-        Color::rgb(118, 66, 0),
-        Color::rgb(96, 54, 0),
-        WHITE,
-    ],
-);
-pub(crate) const VIOLET: Palette = with_accent(
-    "cyberdeck-violet",
-    [
-        Color::rgb(160, 112, 255),
-        Color::rgb(186, 148, 255),
-        Color::rgb(148, 98, 250),
-        Color::rgb(10, 8, 20),
-    ],
-    [
-        Color::rgb(88, 36, 196),
-        Color::rgb(74, 28, 170),
-        Color::rgb(60, 20, 146),
-        WHITE,
-    ],
-);
+pub(crate) const ORANGE: Palette = crate::generated::CYBERDECK_ORANGE;
+pub(crate) const CYAN: Palette = crate::generated::CYBERDECK_CYAN;
+pub(crate) const LIME: Palette = crate::generated::CYBERDECK_LIME;
+pub(crate) const MAGENTA: Palette = crate::generated::CYBERDECK_MAGENTA;
+pub(crate) const AMBER: Palette = crate::generated::CYBERDECK_AMBER;
+pub(crate) const VIOLET: Palette = crate::generated::CYBERDECK_VIOLET;
 
 /// Mono for every kind of text. One place to change it for a proportional body.
 pub(crate) const FONTS: Fonts = Fonts {

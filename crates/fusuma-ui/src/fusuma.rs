@@ -6,146 +6,24 @@
 //! The same four places as [`cyberdeck`](crate::cyberdeck): [`PALETTE`], [`THEME`] (shapes and sizes), [`DECOR`] and the
 //! [`HOOKS`].
 
-use fusuma_render::Color;
-
 use crate::decor::Decor;
 use crate::elevation::ElevationStyle;
 use crate::theme::{
-    ButtonState, ButtonStyle, ButtonVariant, Class, Colors, Fonts, Hooks, ItemStyle, MotionTimes,
-    Palette, PanelKind, PanelStyle, Radii, Spacing, TabStyle, TextSizes, Theme,
+    ButtonState, ButtonStyle, ButtonVariant, Class, Fonts, Hooks, ItemStyle, MotionTimes, Palette,
+    PanelKind, PanelStyle, Radii, Spacing, TabStyle, TextSizes, Theme,
 };
 
 /// Sumi (dark) and washi (light), with vermilion (urushi red) as the main action.
-pub(crate) const PALETTE: Palette = Palette {
-    name: "washi",
-    dark: Colors {
-        background: Color::rgb(20, 17, 15),
-        surface: Color::rgb(28, 24, 21),
-        surface_raised: Color::rgb(40, 34, 30),
-        border: Color::rgb(66, 58, 51),
-        border_strong: Color::rgb(130, 118, 106),
-        text: Color::rgb(239, 232, 221),
-        text_muted: Color::rgb(168, 156, 143),
-        text_disabled: Color::rgb(112, 103, 94),
-        // Lifted a little from the light mode's red so it glows on ink.
-        primary: Color::rgb(236, 84, 68),
-        primary_hover: Color::rgb(244, 112, 96),
-        primary_active: Color::rgb(224, 76, 60),
-        on_primary: Color::rgb(16, 12, 10),
-        // A deeper, pinker red than the accent, so an error is not mistaken for the main action.
-        danger: Color::rgb(255, 104, 136),
-        success: Color::rgb(138, 190, 104),
-        warning: Color::rgb(226, 178, 72),
-        info: Color::rgb(130, 150, 218),
-    },
-    light: Colors {
-        background: Color::rgb(244, 238, 226),
-        surface: Color::rgb(251, 247, 238),
-        surface_raised: Color::rgb(238, 230, 215),
-        border: Color::rgb(216, 205, 184),
-        border_strong: Color::rgb(136, 122, 100),
-        text: Color::rgb(42, 36, 32),
-        text_muted: Color::rgb(104, 94, 84),
-        text_disabled: Color::rgb(160, 150, 136),
-        primary: Color::rgb(200, 55, 45),
-        primary_hover: Color::rgb(176, 44, 36),
-        primary_active: Color::rgb(148, 34, 28),
-        on_primary: Color::rgb(255, 255, 255),
-        danger: Color::rgb(168, 20, 64),
-        success: Color::rgb(58, 108, 44),
-        warning: Color::rgb(132, 92, 8),
-        info: Color::rgb(52, 70, 150),
-    },
-};
-
-/// This design with another accent: the main action's four colours for the dark and the light mode.
-const fn with_accent(name: &'static str, dark: [Color; 4], light: [Color; 4]) -> Palette {
-    Palette {
-        name,
-        dark: Colors {
-            primary: dark[0],
-            primary_hover: dark[1],
-            primary_active: dark[2],
-            on_primary: dark[3],
-            ..PALETTE.dark
-        },
-        light: Colors {
-            primary: light[0],
-            primary_hover: light[1],
-            primary_active: light[2],
-            on_primary: light[3],
-            ..PALETTE.light
-        },
-    }
-}
-
-const WHITE: Color = Color::rgb(255, 255, 255);
-const INK: Color = Color::rgb(16, 12, 10);
+pub(crate) const PALETTE: Palette = crate::generated::WASHI;
 
 /// Ai-iro, indigo.
-pub(crate) const INDIGO: Palette = with_accent(
-    "washi-indigo",
-    [
-        Color::rgb(132, 152, 238),
-        Color::rgb(160, 176, 246),
-        Color::rgb(118, 138, 228),
-        INK,
-    ],
-    [
-        Color::rgb(48, 66, 156),
-        Color::rgb(40, 56, 134),
-        Color::rgb(32, 46, 112),
-        WHITE,
-    ],
-);
+pub(crate) const INDIGO: Palette = crate::generated::WASHI_INDIGO;
 /// Matcha, powdered green tea.
-pub(crate) const MATCHA: Palette = with_accent(
-    "washi-matcha",
-    [
-        Color::rgb(144, 196, 108),
-        Color::rgb(166, 210, 134),
-        Color::rgb(128, 182, 94),
-        INK,
-    ],
-    [
-        Color::rgb(58, 108, 44),
-        Color::rgb(48, 92, 36),
-        Color::rgb(38, 76, 28),
-        WHITE,
-    ],
-);
+pub(crate) const MATCHA: Palette = crate::generated::WASHI_MATCHA;
 /// Kincha, gold.
-pub(crate) const KINCHA: Palette = with_accent(
-    "washi-kincha",
-    [
-        Color::rgb(230, 184, 76),
-        Color::rgb(240, 202, 110),
-        Color::rgb(216, 168, 58),
-        INK,
-    ],
-    [
-        Color::rgb(126, 88, 6),
-        Color::rgb(106, 74, 4),
-        Color::rgb(88, 60, 2),
-        WHITE,
-    ],
-);
+pub(crate) const KINCHA: Palette = crate::generated::WASHI_KINCHA;
 /// Sakura, cherry blossom.
-pub(crate) const SAKURA: Palette = with_accent(
-    "washi-sakura",
-    [
-        Color::rgb(244, 150, 176),
-        Color::rgb(248, 176, 196),
-        Color::rgb(236, 130, 160),
-        INK,
-    ],
-    [
-        Color::rgb(168, 40, 92),
-        Color::rgb(144, 32, 78),
-        Color::rgb(120, 26, 64),
-        WHITE,
-    ],
-);
+pub(crate) const SAKURA: Palette = crate::generated::WASHI_SAKURA;
 
 /// The decoration: a thin outline on cards, a 4 pixel bar on the chosen item.
 pub(crate) const DECOR: Decor = Decor {
@@ -309,6 +187,7 @@ fn panel(t: &Theme, _: Class, kind: PanelKind) -> PanelStyle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fusuma_render::Color;
 
     fn lum(c: Color) -> f64 {
         let f = |v: u8| {

@@ -3,6 +3,8 @@
 #
 #   nu scripts/design.nu tokens   write design/tokens/<system>/*.tokens.json and design/spec/<system>.md (W3C design tokens
 #                                 and the written spec), from `Theme` and `Palette` (crates/fusuma-ui/tests/design.rs)
+#   nu scripts/design.nu generate write crates/fusuma-ui/src/generated.rs, the `Palette` constants, from design/palettes (the tokens
+#                                 are the source, the Rust follows)
 #   nu scripts/design.nu build    write dist/design/fusuma.fig: the tokens as variables, drawn by design/build.js
 #   nu scripts/design.nu verify   fail when the built .fig does not carry exactly the token variables (names and values)
 #                                 the Foundations and Controls frames, and what the Controls page draws (tick arm, hatch step, dot step)
@@ -27,12 +29,62 @@ export def system_files [system: string, all: list<string>]: nothing -> list<str
     $own | append $rest
 }
 
+# `Color::rgb(r, g, b)` of a `#rrggbb` token value.
+export def rgb [hex: string]: nothing -> string {
+    let h = ($hex | str replace '#' '')
+    let r = ($h | str substring 0..<2 | $"0x($in)" | into int)
+    let g = ($h | str substring 2..<4 | $"0x($in)" | into int)
+    let b = ($h | str substring 4..<6 | $"0x($in)" | into int)
+    $"Color::rgb\(($r), ($g), ($b)\)"
+}
+
+# The Rust source of every palette in design/palettes: one `Palette` constant each, from the dark and the light token file.
+export def palettes_rs [dir: string]: nothing -> string {
+    mut out = "//! The palettes, made from `design/palettes/<name>/*.tokens.json` by `nu scripts/design.nu generate`. Do not edit: change the\n//! tokens and generate again.\n\nuse fusuma_render::Color;\n\nuse crate::theme::{Colors, Palette};\n"
+    let roles = [background surface surface-raised border border-strong text text-muted text-disabled primary primary-hover primary-active on-primary danger success warning info]
+    for entry in (ls $dir | where type == dir | sort-by name) {
+        let name = ($entry.name | path basename)
+        let const_name = ($name | str replace --all '-' '_' | str uppercase)
+        $out += $"\n/// The `($name)` palette, from design/palettes/($name).\npub\(crate\) const ($const_name): Palette = Palette {\n    name: \"($name)\",\n"
+        for mode in [[field file]; [dark $"($name).tokens.json"] [light $"($name)-light.tokens.json"]] {
+            let colors = (open $"($entry.name)/($mode.file)" | get color)
+            $out += $"    ($mode.field): Colors {\n"
+            for r in $roles {
+                $out += $"        ($r | str replace --all '-' '_'): (rgb ($colors | get $r | get '$value')),\n"
+            }
+            $out += "    },\n"
+        }
+        $out += "};\n"
+    }
+    $out
+}
+
+def "main generate" [] {
+    palettes_rs design/palettes | save --force crates/fusuma-ui/src/generated.rs
+    ^cargo fmt -p fusuma-ui
+    print "wrote crates/fusuma-ui/src/generated.rs"
+}
+
+def "main generated" [] {
+    let want = (palettes_rs design/palettes)
+    let tmp = (mktemp --suffix .rs)
+    $want | save --force $tmp
+    ^rustfmt --edition 2024 $tmp
+    if (open --raw $tmp) != (open --raw crates/fusuma-ui/src/generated.rs) {
+        rm $tmp
+        error make { msg: "crates/fusuma-ui/src/generated.rs is stale: run `nu scripts/design.nu generate`" }
+    }
+    rm $tmp
+    print "generated Rust: up to date"
+}
+
 def "main tokens" [] {
     with-env { FUSUMA_DESIGN_WRITE: "1" } { ^cargo test -q -p fusuma-ui --test design }
     print "wrote design/tokens and design/spec"
 }
 
 def "main check" [] {
+    main generated
     ^cargo test -q -p fusuma-ui --test design
     print "design tokens and spec: up to date"
 }

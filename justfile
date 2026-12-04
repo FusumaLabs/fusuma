@@ -326,8 +326,10 @@ icons-fetch:
 
 # ── Design files (design/, OpenPencil and Figma) ─────────────────────────────
 
-# Write the design tokens and spec from the theme constants, then build the .fig (needs bun) and check it
+# The palette tokens (design/palettes) are the source: make the Rust from them, then the other tokens and the spec from the theme,
+# then build the .fig (needs bun) and check it
 design:
+    nu scripts/design.nu generate
     nu scripts/design.nu tokens
     nu scripts/design.nu build
     nu scripts/design.nu verify

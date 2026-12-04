@@ -8,7 +8,9 @@
 //! paints with, so the design file cannot drift from the code.
 //!
 //! The test compares the checked-in files in `design/` with what the constants say and fails when they differ. Run it with
-//! `FUSUMA_DESIGN_WRITE=1` (or `nu scripts/design.nu tokens`) to write them again.
+//! `FUSUMA_DESIGN_WRITE=1` (or `nu scripts/design.nu tokens`) to write them again. The palettes (`design/palettes`) go the other
+//! way: they are the source, `src/generated.rs` is made from them (`nu scripts/design.nu generate`), and this test fails when
+//! the compiled constants differ from the files.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -593,7 +595,9 @@ fn the_design_files_are_what_the_theme_says() {
     let mut stale = Vec::new();
     for (path, text) in files() {
         let full = root().join(&path);
-        if write {
+        // The palettes are the source: the Rust is made from them (`nu scripts/design.nu generate`), never the other way.
+        let source = path.starts_with("design/palettes/");
+        if write && !source {
             std::fs::create_dir_all(full.parent().unwrap()).unwrap();
             std::fs::write(&full, &text).unwrap();
         } else if std::fs::read_to_string(&full).ok().as_deref() != Some(text.as_str()) {
@@ -602,7 +606,8 @@ fn the_design_files_are_what_the_theme_says() {
     }
     assert!(
         stale.is_empty(),
-        "stale design files, run `nu scripts/design.nu tokens`: {stale:?}"
+        "stale design files. A palette file (design/palettes) is the source: run `nu scripts/design.nu generate` for the Rust. The \
+         others are made from the theme: run `nu scripts/design.nu tokens`: {stale:?}"
     );
 }
 

@@ -23,6 +23,7 @@ mod event;
 mod focus;
 mod fusuma;
 mod gauge;
+mod generated;
 mod gesture;
 mod hidden;
 mod iconed;

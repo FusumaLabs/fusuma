@@ -1,14 +1,21 @@
 # Design files (OpenPencil and Figma)
 
-The design is data, not a hand-drawn file: the tokens and the written spec are generated from the same `Theme` and `Palette`
-constants the toolkit paints with, so the design file cannot drift from the code. Two systems are described: **cyberdeck**
+The design is data, and the data is the source. **The palettes** (`design/palettes/<name>/*.tokens.json`, 27 of them, 16 colour roles in
+dark and light) are written by hand; `nu scripts/design.nu generate` makes `crates/fusuma-ui/src/generated.rs` (the `Palette`
+constants) from them, and the toolkit paints with that. The tokens of the two systems and the written spec are still made from
+the `Theme` constants (see below for what moves to the source next), so the design file cannot drift from the code either way.
+
+Change a colour: edit the palette's token file, `nu scripts/design.nu generate`, then `nu scripts/design.nu tokens` (the system tokens
+and the spec that quote it) and commit. A test (`design`) fails when the compiled constants differ from the files, and `design.nu
+check` (CI) fails when `generated.rs` is stale. Two systems are described: **cyberdeck**
 (`Theme::CYBERDECK`) and **fusuma** (`Theme::FUSUMA`, sumi and washi with a vermilion accent).
 
 | path | what | tracked |
 | --- | --- | --- |
 | `design/tokens/<system>/<system>.tokens.json` | tokens of the dark mode (the default mode), W3C design-token format | yes |
 | `design/tokens/<system>/<system>-light.tokens.json` | the same tokens with the light colours | yes |
-| `design/palettes/<palette>/<palette>[-light].tokens.json` | the 16 colour roles of each of the 27 palettes, dark and light; one collection `palette-<name>` each, drawn on the Palettes page | yes |
+| `design/palettes/<palette>/<palette>[-light].tokens.json` | **the source**: the 16 colour roles of each of the 27 palettes, dark and light; one collection `palette-<name>` each, drawn on the Palettes page | yes |
+| `crates/fusuma-ui/src/generated.rs` | the `Palette` constants, made from the palette tokens by `design.nu generate` (do not edit) | yes |
 | `design/spec/<system>.md` | written spec: colour roles with contrast, typography, spacing and shape, motion, decoration and its fallbacks, widgets | yes |
 | `design/build.js` | the drawing of the `.fig` (Figma Plugin API, run by `openpencil eval`) | yes |
 | `dist/design/fusuma.fig` | design file for [OpenPencil](https://github.com/open-pencil/open-pencil), opens in Figma-compatible tools | no, build it |
