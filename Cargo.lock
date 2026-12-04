@@ -1342,6 +1342,7 @@ name = "fusuma-access"
 version = "0.2.0"
 dependencies = [
  "accesskit",
+ "fusuma-icons",
  "fusuma-render",
  "fusuma-render-vello-cpu",
  "fusuma-ui",
@@ -1570,6 +1571,7 @@ version = "0.2.0"
 dependencies = [
  "console_error_panic_hook",
  "fusuma",
+ "fusuma-access",
  "fusuma-gallery",
  "fusuma-showcase",
  "js-sys",

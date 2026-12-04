@@ -7,6 +7,8 @@ use accesskit::{
 use fusuma_render::Rect;
 use fusuma_ui::{App, Assist, Assisted, NodeId, Role, Semantic, Tree};
 
+pub mod web;
+
 /// The accessibility id of the window node that holds the whole tree.
 pub const WINDOW: AkId = AkId(0);
 

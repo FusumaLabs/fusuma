@@ -83,6 +83,11 @@ struct State {
     /// With `?stats` in the address: the frames drawn and the milliseconds the drawing took, kept on the canvas
     /// (`data-frames`, `data-draw-ms`).
     drawn: Option<(u32, f64)>,
+    /// The hidden copy of the widgets for a screen reader, the live region that announces a message, and what the copy
+    /// shows now (see [`sync_a11y`]).
+    a11y: web_sys::Element,
+    live: web_sys::Element,
+    page: fusuma_access::web::Page,
 }
 
 type Shared = Rc<RefCell<State>>;
@@ -194,6 +199,7 @@ fn frame(state: &Shared) {
             let _ = s.canvas.set_attribute("data-draw-ms", &format!("{ms:.1}"));
         }
         sync_text_area(s);
+        sync_a11y(s);
         (s.shell.wants_frame(), s.shell.wake(now))
     };
     match again {
@@ -247,18 +253,232 @@ fn sync_text_area(s: &mut State) {
         }
         let active = document().active_element();
         let ours: &web_sys::Element = s.textarea.as_ref();
-        if active.as_ref() != Some(ours) {
+        // A person typing in the page's own copy of the field (a screen reader's) keeps the focus there.
+        let in_copy = active.as_ref().is_some_and(|a| s.a11y.contains(Some(a)));
+        if active.as_ref() != Some(ours) && !in_copy {
             let _ = s.textarea.focus();
         }
     } else if s.typing {
+        let in_copy = document()
+            .active_element()
+            .is_some_and(|a| s.a11y.contains(Some(&a)));
         let _ = s.textarea.blur();
-        let _ = s.canvas.focus();
+        if !in_copy {
+            let _ = s.canvas.focus();
+        }
         s.composing = false;
     }
     s.typing = wants;
 }
 
 /// Hands an input to the app and asks for a frame.
+/// Keeps the hidden copy of the widgets (for a screen reader) like the screen: the elements, which one has the focus, and a
+/// message to announce. The elements are patched, not replaced, so the one with the focus (a field being typed into) stays
+/// the same element and the reader keeps its place.
+fn sync_a11y(s: &mut State) {
+    use fusuma_access::web::page_of;
+    let page = page_of(|visit| s.shell.app.semantics(visit));
+    // The copy covers the canvas, in the canvas's own pixels, scaled to the page.
+    let (w, h) = s.size;
+    let style = s.a11y.unchecked_ref::<web_sys::HtmlElement>().style();
+    let _ = style.set_property("width", &format!("{w}px"));
+    let _ = style.set_property("height", &format!("{h}px"));
+    let _ = style.set_property("transform", &format!("scale({})", 1.0 / s.dpr));
+    if page == s.page {
+        return;
+    }
+    if page.html != s.page.html
+        && let Ok(scratch) = document().create_element("div")
+    {
+        scratch.set_inner_html(&page.html);
+        patch_children(&s.a11y, &scratch);
+    }
+    // The keyboard moved inside the app (Tab on the canvas, a dialog opening): the reader follows.
+    let find = |fid: u32| {
+        s.a11y
+            .query_selector(&format!("[data-fid=\"{fid}\"]"))
+            .ok()
+            .flatten()
+    };
+    if page.focus != s.page.focus
+        && let Some(id) = page.focus
+        && let Some(el) = find(id.to_raw()).and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
+    {
+        let already = document()
+            .active_element()
+            .is_some_and(|a| a.get_attribute("data-fid") == el.get_attribute("data-fid"));
+        if !already {
+            let _ = el.focus();
+        }
+    }
+    if page.announce != s.page.announce {
+        s.live.set_text_content(Some(&page.announce));
+    }
+    s.page = page;
+}
+
+/// Makes `old` (the live element) like `new` (the same element freshly made), keeping every element that is still the same
+/// widget so the focus, the caret and the reader's place stay.
+fn patch(old: &web_sys::Element, new: &web_sys::Element) {
+    // A field's text is a property (its attribute is only the first value); the caret goes to the end, where the app's is.
+    if let (Ok(o), Ok(n)) = (
+        old.clone().dyn_into::<web_sys::HtmlInputElement>(),
+        new.clone().dyn_into::<web_sys::HtmlInputElement>(),
+    ) && o.value() != n.value()
+    {
+        o.set_value(&n.value());
+        let end = u32::try_from(n.value().encode_utf16().count()).unwrap_or(0);
+        let _ = o.set_selection_range(end, end);
+    }
+    // Attributes: set what differs, drop what is gone.
+    let attrs = new.attributes();
+    let mut keep = Vec::new();
+    for i in 0..attrs.length() {
+        if let Some(a) = attrs.item(i) {
+            if old.get_attribute(&a.name()).as_deref() != Some(&a.value()) {
+                let _ = old.set_attribute(&a.name(), &a.value());
+            }
+            keep.push(a.name());
+        }
+    }
+    let have = old.attributes();
+    let stale: Vec<String> = (0..have.length())
+        .filter_map(|i| have.item(i))
+        .map(|a| a.name())
+        .filter(|n| !keep.contains(n))
+        .collect();
+    for name in stale {
+        let _ = old.remove_attribute(&name);
+    }
+    patch_children(old, new);
+}
+
+/// The children of `old` made like those of `new`, by position: the same widget is patched, another one replaces it.
+fn patch_children(old: &web_sys::Element, new: &web_sys::Element) {
+    let (oc, nc) = (old.child_nodes(), new.child_nodes());
+    for i in 0..nc.length() {
+        let Some(n) = nc.item(i) else { continue };
+        match oc.item(i) {
+            None => {
+                if let Ok(c) = n.clone_node_with_deep(true) {
+                    let _ = old.append_child(&c);
+                }
+            }
+            Some(o) => match (
+                o.clone().dyn_into::<web_sys::Element>(),
+                n.clone().dyn_into::<web_sys::Element>(),
+            ) {
+                (Ok(oe), Ok(ne))
+                    if oe.tag_name() == ne.tag_name()
+                        && oe.get_attribute("data-fid") == ne.get_attribute("data-fid") =>
+                {
+                    patch(&oe, &ne);
+                }
+                (Err(_), Err(_)) => {
+                    if o.node_value() != n.node_value() {
+                        o.set_node_value(n.node_value().as_deref());
+                    }
+                }
+                _ => {
+                    if let Ok(c) = n.clone_node_with_deep(true) {
+                        let _ = old.replace_child(&c, &o);
+                    }
+                }
+            },
+        }
+    }
+    while old.child_nodes().length() > nc.length() {
+        if let Some(last) = old.last_child() {
+            let _ = old.remove_child(&last);
+        }
+    }
+}
+
+/// What a person asks of a widget through the hidden copy (a screen reader's click, a focus, a character typed).
+fn assist(state: &Shared, request: fusuma::Assist<'_>) {
+    state.borrow_mut().shell.app.assist(request);
+    schedule(state);
+}
+
+/// The widget the hidden element `target` stands for.
+fn widget_at(target: Option<web_sys::EventTarget>) -> Option<(fusuma::NodeId, web_sys::Element)> {
+    let el = target?.dyn_into::<web_sys::Element>().ok()?;
+    let found = el.closest("[data-fid]").ok().flatten()?;
+    let fid = found.get_attribute("data-fid")?.parse::<u32>().ok()?;
+    Some((fusuma_access::web::widget_of_fid(fid), found))
+}
+
+/// Listens to the hidden copy.
+fn install_a11y(state: &Shared) {
+    let target: web_sys::EventTarget = state.borrow().a11y.clone().into();
+    // A screen reader's "activate", a tap on a touch-exploring phone, Enter on a button.
+    let st = state.clone();
+    listen(&target, "click", move |e: web_sys::Event| {
+        if let Some((id, _)) = widget_at(e.target()) {
+            assist(&st, fusuma::Assist::Click(id));
+        }
+    });
+    // The reader or Tab moved the focus.
+    let st = state.clone();
+    listen(&target, "focusin", move |e: web_sys::FocusEvent| {
+        if let Some((id, _)) = widget_at(e.target()) {
+            assist(&st, fusuma::Assist::Focus(id));
+        }
+    });
+    // Enter and Space press what is not a button (a checkbox, a tab, a row).
+    let st = state.clone();
+    listen(&target, "keydown", move |e: KeyboardEvent| {
+        let key = e.key();
+        // A slider moves a step with the arrow keys; the page does it itself, so the canvas's own keys do not move it twice.
+        let by = match key.as_str() {
+            "ArrowRight" | "ArrowUp" => 1,
+            "ArrowLeft" | "ArrowDown" => -1,
+            _ => 0,
+        };
+        if by != 0 {
+            if let Some((id, el)) = widget_at(e.target())
+                && el.get_attribute("role").as_deref() == Some("slider")
+            {
+                e.prevent_default();
+                e.stop_propagation();
+                assist(&st, fusuma::Assist::Step(id, by));
+            }
+            return;
+        }
+        if key != "Enter" && key != " " {
+            return;
+        }
+        if let Some((id, el)) = widget_at(e.target())
+            && !matches!(el.tag_name().as_str(), "BUTTON" | "INPUT")
+        {
+            e.prevent_default();
+            assist(&st, fusuma::Assist::Click(id));
+        }
+    });
+    // Typing into a field's copy goes to the field itself, which owns the text and the caret.
+    let st = state.clone();
+    listen(&target, "beforeinput", move |e: web_sys::InputEvent| {
+        let Some((id, _)) = widget_at(e.target()) else {
+            return;
+        };
+        e.prevent_default();
+        // The field gets the keyboard first, whether or not the browser said the focus had moved.
+        assist(&st, fusuma::Assist::Focus(id));
+        match e.input_type().as_str() {
+            "insertText" => {
+                if let Some(text) = e.data().filter(|t| !t.is_empty()) {
+                    for piece in fusuma::text_inputs(&text) {
+                        send(&st, piece);
+                    }
+                }
+            }
+            "deleteContentBackward" => send(&st, Input::Edit(Edit::Backspace)),
+            "deleteContentForward" => send(&st, Input::Edit(Edit::Delete)),
+            _ => {}
+        }
+    });
+}
+
 fn send(state: &Shared, input: Input) {
     state.borrow_mut().shell.input(input);
     schedule(state);
@@ -390,6 +610,22 @@ fn install(state: &Shared) {
     listen(&doc, "keydown", move |e: KeyboardEvent| {
         if e.is_composing() {
             return;
+        }
+        // In the hidden copy the page itself moves between elements and presses buttons (Tab, Enter, Space); the rest is
+        // the app's keys as ever.
+        let in_copy = e
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .is_some_and(|el| st.borrow().a11y.contains(Some(&el)));
+        if in_copy {
+            let key = e.key();
+            let field = e
+                .target()
+                .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+                .is_some_and(|el| el.tag_name() == "INPUT");
+            if key == "Tab" || (!field && (key == "Enter" || key == " ")) {
+                return;
+            }
         }
         let wants = st.borrow().shell.app.wants_text();
         if let Some(input) = key_input(&e, wants) {
@@ -727,6 +963,29 @@ async fn run() -> Result<(), JsValue> {
     }
     doc.body().ok_or("no body")?.append_child(&textarea)?;
 
+    // The hidden copy of the widgets for a screen reader: invisible, over the canvas, in the canvas's pixels (the page scales
+    // it), and a live region for messages.
+    let a11y = doc.create_element("div")?;
+    a11y.set_id("fusuma-a11y");
+    a11y.set_attribute("role", "region")?;
+    a11y.set_attribute("aria-label", "Fusuma")?;
+    let live = doc.create_element("div")?;
+    live.set_id("fusuma-live");
+    live.set_attribute("role", "status")?;
+    live.set_attribute("aria-live", "polite")?;
+    live.set_attribute("aria-atomic", "true")?;
+    let css = doc.create_element("style")?;
+    css.set_text_content(Some(
+        "#fusuma-a11y{position:fixed;left:0;top:0;transform-origin:0 0;opacity:0;overflow:hidden;pointer-events:none}\
+         #fusuma-a11y *{position:fixed;margin:0;padding:0;border:0;box-sizing:border-box;overflow:hidden;font:inherit;\
+         background:transparent;pointer-events:none}\
+         #fusuma-live{position:fixed;left:0;top:0;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}",
+    ));
+    let body = doc.body().ok_or("no body")?;
+    body.append_child(&css)?;
+    body.append_child(&a11y)?;
+    body.append_child(&live)?;
+
     #[cfg(not(feature = "program"))]
     let app = Showcase::new(size.0, size.1);
     #[cfg(feature = "program")]
@@ -780,6 +1039,9 @@ async fn run() -> Result<(), JsValue> {
         scheduled: false,
         typing: false,
         drawn: asked("stats").map(|_| (0, 0.0)),
+        a11y,
+        live,
+        page: fusuma_access::web::Page::default(),
     }));
     PAGE.with(|page| *page.borrow_mut() = Some(state.clone()));
     state
@@ -788,6 +1050,7 @@ async fn run() -> Result<(), JsValue> {
         .app
         .waker(std::task::Waker::from(std::sync::Arc::new(PageWaker)));
     install(&state);
+    install_a11y(&state);
     schedule(&state);
     let _ = state.borrow().canvas.focus();
     Ok(())

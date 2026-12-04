@@ -17,3 +17,12 @@ and is refused, never the wrong widget.
 Platform adapters (`accesskit_winit` and the Android, iOS and Unix ones) call these two functions; `fusuma-platform-desktop` has
 the winit one behind its `accessibility` feature. **Not tried with a real screen reader yet**: the tests check the tree and the
 requests, not what Orca, NVDA, VoiceOver or TalkBack say.
+
+## On the web
+
+A canvas means nothing to a screen reader, so `fusuma_access::web::page_of(|visit| app.semantics(visit))` gives the page what to
+keep next to it: HTML with ARIA for every widget (`<button>`, `<input>`, `role="checkbox"`, `role="slider"` with its value,
+`listbox`/`option` for list rows, `tablist`/`tab`, `dialog` with `aria-modal`), nested like the tree, each at the widget's own
+rectangle (so touch exploration finds it), with every name escaped. It also says which widget has the focus, what a toast
+says (for a live region that always exists). It is plain strings and is tested on every host; the glue that sets the HTML,
+listens to the clicks and moves the focus is in `examples/showcase-web`, which patches the elements instead of replacing them, so the focus and the reader's place stay.

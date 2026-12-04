@@ -18,6 +18,7 @@ crate-type = ["cdylib", "rlib"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 fusuma-gallery = { path = "../gallery" }
+fusuma-access = { path = "../../crates/fusuma-access" }
 fusuma-showcase = { path = "../showcase", default-features = false, optional = true }
 fusuma = { path = "../../crates/fusuma", features = ["std", "toml", "renderer-vello-cpu", "renderer-vello-gpu", "fonts-fusuma", "icons"] }
 # Vello on WebGPU (the browser's), with the CPU as the fallback.
@@ -30,7 +31,7 @@ console_error_panic_hook = "0.1"
 [target.'cfg(target_arch = "wasm32")'.dependencies.web-sys]
 version = "0.3"
 features = [
-    "Window", "Document", "MediaQueryList", "MediaQueryListEvent", "Element", "HtmlElement", "HtmlCanvasElement", "HtmlTextAreaElement",
+    "Window", "Document", "HtmlInputElement", "NamedNodeMap", "Attr", "NodeList", "MediaQueryList", "MediaQueryListEvent", "Element", "HtmlElement", "HtmlCanvasElement", "HtmlTextAreaElement",
     "CanvasRenderingContext2d", "ImageData", "CssStyleDeclaration", "DomRect",
     "MouseEvent", "WheelEvent", "KeyboardEvent", "TouchEvent", "TouchList", "Touch", "InputEvent",
     "CompositionEvent", "ClipboardEvent", "DataTransfer", "Event", "EventTarget", "FocusEvent",

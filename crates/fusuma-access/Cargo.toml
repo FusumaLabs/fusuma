@@ -20,6 +20,7 @@ fusuma-ui.workspace = true
 fusuma-render.workspace = true
 
 [dev-dependencies]
+fusuma-icons.workspace = true
 fusuma-render-vello-cpu = { workspace = true, features = ["std"] }
 
 [lints]
