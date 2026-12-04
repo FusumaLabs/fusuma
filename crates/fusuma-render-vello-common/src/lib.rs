@@ -420,6 +420,18 @@ impl<S: Scene> Inner<S> {
         self.engine().measure(text, style.font, style.size)
     }
 
+    /// The shaped answers for the caret and selection: `None` when the text is drawn with the bitmap font.
+    #[cfg(feature = "text")]
+    fn shaped<T>(
+        &mut self,
+        ask: impl FnOnce(&mut fusuma_text::TextEngine) -> Option<T>,
+    ) -> Option<T> {
+        if !self.scene.can_draw_glyphs() {
+            return None;
+        }
+        ask(self.engine())
+    }
+
     /// Draws `text` with a vector font when the style asks for one that is bundled and the scene can draw
     /// glyphs; false means the caller draws the bitmap font.
     #[cfg(feature = "text")]
@@ -890,6 +902,64 @@ impl<S: Scene> Renderer for Backend<S> {
             return s;
         }
         scaled_text_size(style.size, text)
+    }
+
+    fn caret_x(&self, text: &str, style: &TextStyle, at: usize) -> u32 {
+        #[cfg(feature = "text")]
+        if let Some(x) = self
+            .inner
+            .borrow_mut()
+            .shaped(|e| e.caret_x(text, style.font, style.size, at))
+        {
+            return x.max(0.0).round() as u32;
+        }
+        fusuma_render::measure::prefix_caret_x(&|s| scaled_text_size(style.size, s).w, text, at)
+    }
+
+    fn index_at(&self, text: &str, style: &TextStyle, x: i32) -> usize {
+        #[cfg(feature = "text")]
+        if let Some(i) = self
+            .inner
+            .borrow_mut()
+            .shaped(|e| e.index_at(text, style.font, style.size, x as f32))
+        {
+            return i;
+        }
+        fusuma_render::measure::prefix_index_at(&|s| scaled_text_size(style.size, s).w, text, x)
+    }
+
+    fn selection_spans(
+        &self,
+        text: &str,
+        style: &TextStyle,
+        lo: usize,
+        hi: usize,
+        out: &mut dyn FnMut(i32, i32),
+    ) {
+        #[cfg(feature = "text")]
+        if let Some(spans) = self
+            .inner
+            .borrow_mut()
+            .shaped(|e| e.selection_spans(text, style.font, style.size, lo, hi))
+        {
+            for (a, b) in spans {
+                out(a.round() as i32, b.round() as i32);
+            }
+            return;
+        }
+        let (a, b) = (
+            fusuma_render::measure::prefix_caret_x(
+                &|s| scaled_text_size(style.size, s).w,
+                text,
+                lo,
+            ),
+            fusuma_render::measure::prefix_caret_x(
+                &|s| scaled_text_size(style.size, s).w,
+                text,
+                hi,
+            ),
+        );
+        out(a as i32, b as i32);
     }
 
     fn blur_backdrop(&mut self, rect: Rect, radius: u32, blur: u32) -> Result<bool, Self::Error> {

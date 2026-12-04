@@ -312,6 +312,34 @@ pub trait Renderer {
     /// The size [`draw_text`](Self::draw_text) would cover.
     fn measure_text(&self, text: &str, style: &TextStyle) -> Size;
 
+    /// Where a caret before byte `at` of `text` stands, in pixels from the left of the text. The default measures the text
+    /// before it; a renderer that shapes text answers by its clusters (right-to-left text, ligatures).
+    fn caret_x(&self, text: &str, style: &TextStyle, at: usize) -> u32 {
+        crate::measure::prefix_caret_x(&|s| self.measure_text(s, style).w, text, at)
+    }
+
+    /// The byte of `text` whose caret stands nearest to `x` pixels from the left of the text.
+    fn index_at(&self, text: &str, style: &TextStyle, x: i32) -> usize {
+        crate::measure::prefix_index_at(&|s| self.measure_text(s, style).w, text, x)
+    }
+
+    /// Calls `out(left, right)` for each stretch bytes `lo..hi` cover (pixels from the left of the text): one by
+    /// default, several where a shaped text changes direction.
+    fn selection_spans(
+        &self,
+        text: &str,
+        style: &TextStyle,
+        lo: usize,
+        hi: usize,
+        out: &mut dyn FnMut(i32, i32),
+    ) {
+        let (a, b) = (self.caret_x(text, style, lo), self.caret_x(text, style, hi));
+        out(
+            i32::try_from(a).unwrap_or(i32::MAX),
+            i32::try_from(b).unwrap_or(i32::MAX),
+        );
+    }
+
     /// Draws `image` with its top-left corner at `at`; transparent pixels leave the target alone.
     ///
     /// # Errors

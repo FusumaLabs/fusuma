@@ -559,8 +559,12 @@ impl<const N: usize> Tree<N> {
         let at = usize::from(*cursor).min(s.len());
         let focused = self.focus == Some(self.id_of(i));
         // A text area measures the caret along its own line, and does not scroll sideways.
-        let from = if *rows > 0 { line_bounds(s, at).0 } else { 0 };
-        let mut caret = r.measure_text(&s[from..at], &style).w;
+        let (from, to) = if *rows > 0 {
+            line_bounds(s, at)
+        } else {
+            (0, s.len())
+        };
+        let mut caret = r.caret_x(&s[from..to], &style, at - from);
         if focused {
             caret = caret.saturating_add(r.measure_text(self.preedit.as_str(), &style).w);
         }
@@ -617,20 +621,10 @@ impl<const N: usize> Tree<N> {
             } else {
                 (0, s.len())
             };
-            // The character boundary whose left edge is nearest to the press.
-            let (mut best, mut best_d) = (lo, i64::MAX);
-            let mut at = lo;
-            loop {
-                let w = i64::from(r.measure_text(&s[lo..at], &style).w);
-                let d = (w - want).abs();
-                if d < best_d {
-                    (best, best_d) = (at, d);
-                }
-                if at >= hi {
-                    break;
-                }
-                at = next_boundary(s, at);
-            }
+            // The character boundary whose caret stands nearest to the press (by the shaped clusters where the renderer has
+            // them, so it is right in right-to-left text too).
+            let want = want.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+            let best = (lo + r.index_at(&s[lo..hi], &style, want)).min(hi);
             match click {
                 crate::textedit::Click::Place => (*cursor, *anchor) = (best as u8, best as u8),
                 crate::textedit::Click::Extend => *cursor = best as u8,
@@ -724,13 +718,29 @@ impl<const N: usize> Tree<N> {
                     // The selection's part of this line.
                     if focused && lo != hi && lo <= end && hi >= start {
                         let (a, b) = (lo.max(start), hi.min(end));
-                        let x0 = inner.x + r.measure_text(&s[start..a], &style).w as i32;
-                        let mut w = r.measure_text(&s[a..b], &style).w;
-                        if hi > end {
-                            // The break itself is selected: a little extra so an empty line shows it.
-                            w = w.saturating_add(theme.spacing.xs.max(2));
+                        let mut spans = [(0, 0); 4];
+                        let mut count = 0;
+                        r.selection_spans(
+                            &s[start..end],
+                            &style,
+                            a - start,
+                            b - start,
+                            &mut |l, rt| {
+                                if count < spans.len() {
+                                    spans[count] = (l, rt);
+                                    count += 1;
+                                }
+                            },
+                        );
+                        for (k, &(l, rt)) in spans[..count].iter().enumerate() {
+                            let mut w =
+                                u32::try_from((i64::from(rt) - i64::from(l)).max(0)).unwrap_or(0);
+                            if hi > end && k + 1 == count {
+                                // The break itself is selected: a little extra so an empty line shows it.
+                                w = w.saturating_add(theme.spacing.xs.max(2));
+                            }
+                            r.fill_rect(Rect::new(inner.x + l, y, w, pitch), 0, c.primary)?;
                         }
-                        r.fill_rect(Rect::new(x0, y, w, pitch), 0, c.primary)?;
                     }
                     r.draw_text(&s[start..end], Point::new(inner.x, y), &style)?;
                 }
@@ -816,9 +826,21 @@ impl<const N: usize> Tree<N> {
         let clip = Rect::new(inner.x, rect.y, inner.w, rect.h);
         Self::in_clip(r, clip, |r| {
             if focused && lo != hi {
-                let (x0, x1) = (at(lo, r), at(hi, r));
-                let w = u32::try_from((i64::from(x1) - i64::from(x0)).max(0)).unwrap_or(0);
-                r.fill_rect(Rect::new(x0, top, w, line_h), 0, c.primary)?;
+                // One stretch, or several where right-to-left text meets left-to-right.
+                let mut spans = [(0, 0); 4];
+                let mut n = 0;
+                r.selection_spans(s, &style, lo, hi, &mut |a, b| {
+                    if n < spans.len() {
+                        spans[n] = (a, b);
+                        n += 1;
+                    }
+                });
+                for &(a, b) in &spans[..n] {
+                    let x0 = (origin + i64::from(a)).clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+                        as i32;
+                    let w = u32::try_from((i64::from(b) - i64::from(a)).max(0)).unwrap_or(0);
+                    r.fill_rect(Rect::new(x0, top, w, line_h), 0, c.primary)?;
+                }
             }
             // The text, with the composition (if any) inserted at the cursor.
             let cur = usize::from(cursor).min(s.len());
@@ -1100,6 +1122,52 @@ mod tests {
             u.t.pointer(Pointer::Down(Point::new(x, y)));
             u.t.pointer(Pointer::Up(Point::new(x, y)));
             relayout(&mut u);
+            assert_eq!(state(&u).1, want, "press at x = {x}");
+        }
+    }
+
+    /// A renderer that reads right to left: the caret of byte `at` is that many characters in from the right.
+    struct Mirror(VelloCpu);
+
+    impl fusuma_render::Measure for Mirror {
+        fn measure_text(&self, text: &str, style: &TextStyle) -> fusuma_render::Size {
+            fusuma_render::Renderer::measure_text(&self.0, text, style)
+        }
+
+        fn caret_x(&self, text: &str, style: &TextStyle, at: usize) -> u32 {
+            let w = |s: &str| fusuma_render::Renderer::measure_text(&self.0, s, style).w;
+            w(text) - w(&text[..at.min(text.len())])
+        }
+
+        fn index_at(&self, text: &str, style: &TextStyle, x: i32) -> usize {
+            (0..=text.len())
+                .filter(|&i| text.is_char_boundary(i))
+                .min_by_key(|&i| (i64::from(self.caret_x(text, style, i)) - i64::from(x)).abs())
+                .unwrap_or(0)
+        }
+    }
+
+    #[test]
+    fn the_caret_and_a_press_follow_what_the_renderer_says_of_the_text_not_the_width_of_a_prefix() {
+        let mut u = ui("abcdef");
+        let m = Mirror(screen());
+        u.t.update(&m, &THEME, Rect::new(0, 0, 300, 120));
+        let end = u.t.text_cursor().unwrap();
+        u.t.edit(Edit::Home(false));
+        u.t.update(&m, &THEME, Rect::new(0, 0, 300, 120));
+        let start = u.t.text_cursor().unwrap();
+        assert!(
+            start.x > end.x + 20,
+            "the start is at the right: {start:?} {end:?}"
+        );
+        // A press at the right edge of the text lands at byte 0, at the left of it at the end.
+        let r = u.t.rect(u.field).unwrap();
+        let y = r.y + (r.h / 2) as i32;
+        for (x, want) in [(start.x + 1, 0), (end.x, 6)] {
+            u.t.advance(&THEME, 1000);
+            u.t.pointer(Pointer::Down(Point::new(x, y)));
+            u.t.pointer(Pointer::Up(Point::new(x, y)));
+            u.t.update(&m, &THEME, Rect::new(0, 0, 300, 120));
             assert_eq!(state(&u).1, want, "press at x = {x}");
         }
     }

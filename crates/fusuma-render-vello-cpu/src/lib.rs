@@ -885,6 +885,43 @@ mod tests {
         }
 
         #[test]
+        fn the_caret_and_the_selection_follow_the_shaped_text_and_the_bitmap_font_falls_back_to_prefixes()
+         {
+            let r = new(8, 8).unwrap();
+            let sans = TextStyle::new(24, Color::WHITE);
+            let text = "abc \u{5d0}\u{5d1}\u{5d2}";
+            let whole = r.measure_text(text, &sans).w;
+            // The Hebrew starts at the right edge and ends where it began.
+            assert!(r.caret_x(text, &sans, 4).abs_diff(whole) <= 1);
+            assert!(r.caret_x(text, &sans, text.len()) + 5 < whole);
+            assert_eq!(r.index_at(text, &sans, 0), 0);
+            let ab = r.caret_x(text, &sans, 2) as i32;
+            assert_eq!(r.index_at(text, &sans, ab), 2);
+            assert_eq!(r.index_at(text, &sans, ab + 1), 2);
+            let mut spans = std::vec::Vec::new();
+            r.selection_spans(text, &sans, 1, 6, &mut |a, b| spans.push((a, b)));
+            assert_eq!(spans.len(), 2, "{spans:?}");
+            let mut one = std::vec::Vec::new();
+            r.selection_spans("Hello", &sans, 1, 3, &mut |a, b| one.push((a, b)));
+            assert_eq!(one.len(), 1);
+            // The bitmap font is one width a character: prefixes are right, so they are what is used.
+            let bm = sans.font(Font::Bitmap);
+            let w = r.measure_text("ab", &bm).w;
+            assert_eq!(r.caret_x("abcd", &bm, 2), w);
+            assert_eq!(r.caret_x("abcd", &bm, 99), r.measure_text("abcd", &bm).w);
+            assert_eq!(r.index_at("abcd", &bm, w as i32 + 1), 2);
+            let mut b = std::vec::Vec::new();
+            r.selection_spans("abcd", &bm, 1, 3, &mut |x, y| b.push((x, y)));
+            assert_eq!(
+                b,
+                [(
+                    r.measure_text("a", &bm).w as i32,
+                    r.measure_text("abc", &bm).w as i32
+                )]
+            );
+        }
+
+        #[test]
         fn vector_text_draws_anti_aliased_pixels_in_the_text_colour() {
             let r = paint("Hello", TextStyle::new(24, Color::WHITE));
             assert!(lit(&r, 260, 60) > 80, "something was drawn");

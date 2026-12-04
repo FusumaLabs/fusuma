@@ -9,7 +9,9 @@ use alloc::vec::Vec;
 
 pub use fusuma_fonts::{Face, FontSet};
 use fusuma_render::{Font, Size};
+use parley::editing::{Cursor, Selection};
 use parley::fontique::Blob;
+use parley::layout::Affinity;
 use parley::{
     FontContext, FontFamily, FontWeight, LayoutContext, PositionedLayoutItem, StyleProperty,
 };
@@ -196,6 +198,75 @@ impl TextEngine {
         self.layout(text, font, size).map(|l| l.size)
     }
 
+    /// Shapes `text` on one line: bidirectional text is put in visual order and clusters are shaped by the font.
+    fn shape(
+        &mut self,
+        text: &str,
+        family: &'static str,
+        weight: f32,
+        size: u32,
+        icons: bool,
+    ) -> parley::Layout<()> {
+        let em = if icons { size as f32 } else { Self::em(size) };
+        let mut b = self
+            .layouts
+            .ranged_builder(&mut self.fonts, text, 1.0, true);
+        b.push_default(StyleProperty::FontSize(em));
+        b.push_default(StyleProperty::FontFamily(FontFamily::named(family)));
+        b.push_default(StyleProperty::FontWeight(FontWeight::new(weight)));
+        let mut layout = b.build(text);
+        layout.break_all_lines(None);
+        layout
+    }
+
+    /// The layout the caret and selection are asked of: `None` for an icon font, a bitmap font or an empty size.
+    fn shaped(&mut self, text: &str, font: Font, size: u32) -> Option<parley::Layout<()>> {
+        if font == Font::Icons || size == 0 {
+            return None;
+        }
+        let (family, weight) = self.spec(font)?;
+        Some(self.shape(text, family, weight, size, false))
+    }
+
+    /// Where a caret at byte `at` of `text` stands, in pixels from the left of the text. It follows the clusters the text was
+    /// shaped into: inside a right-to-left stretch the caret sits at the right edge of the letter that comes after it, and
+    /// a ligature is one stop. `at` is moved down to the start of its cluster. `None` as for [`layout`](Self::layout).
+    pub fn caret_x(&mut self, text: &str, font: Font, size: u32, at: usize) -> Option<f32> {
+        let layout = self.shaped(text, font, size)?;
+        let cursor = Cursor::from_byte_index(&layout, at, Affinity::Downstream);
+        Some(cursor.geometry(&layout, 1.0).x0 as f32)
+    }
+
+    /// The byte of `text` whose caret stands nearest to `x` pixels from the left of the text (a press on the field).
+    pub fn index_at(&mut self, text: &str, font: Font, size: u32, x: f32) -> Option<usize> {
+        let layout = self.shaped(text, font, size)?;
+        Some(Cursor::from_point(&layout, x, 0.0).index())
+    }
+
+    /// The stretches (left, right, in pixels from the left of the text) that bytes `lo..hi` cover: one for a plain
+    /// selection, several where the selection crosses between left-to-right and right-to-left text.
+    pub fn selection_spans(
+        &mut self,
+        text: &str,
+        font: Font,
+        size: u32,
+        lo: usize,
+        hi: usize,
+    ) -> Option<Vec<(f32, f32)>> {
+        let layout = self.shaped(text, font, size)?;
+        let (lo, hi) = (lo.min(text.len()), hi.min(text.len()));
+        let sel = Selection::new(
+            Cursor::from_byte_index(&layout, lo, Affinity::Downstream),
+            Cursor::from_byte_index(&layout, hi, Affinity::Downstream),
+        );
+        let spans: Vec<(f32, f32)> = sel
+            .geometry(&layout)
+            .into_iter()
+            .map(|(b, _)| (b.x0 as f32, b.x1 as f32))
+            .collect();
+        Some(spans)
+    }
+
     /// Lays `text` out. Icons (`icons`) fill a square as high as the line: their em is the line and their baseline
     /// its bottom, as their font draws them (Lucide stands on the baseline, one em high).
     fn build(
@@ -217,15 +288,7 @@ impl TextEngine {
         };
         #[cfg(feature = "icons")]
         let text = plain.as_str();
-        let em = if icons { size as f32 } else { Self::em(size) };
-        let mut b = self
-            .layouts
-            .ranged_builder(&mut self.fonts, text, 1.0, true);
-        b.push_default(StyleProperty::FontSize(em));
-        b.push_default(StyleProperty::FontFamily(FontFamily::named(family)));
-        b.push_default(StyleProperty::FontWeight(FontWeight::new(weight)));
-        let mut layout = b.build(text);
-        layout.break_all_lines(None);
+        let layout = self.shape(text, family, weight, size, icons);
         let mut runs = Vec::new();
         for line in layout.lines() {
             for item in line.items() {
@@ -446,5 +509,104 @@ mod tests {
         let long = "w".repeat(2000);
         let size = e.measure(&long, Font::Sans, 20).unwrap();
         assert!(size.w > 10_000);
+    }
+
+    const HEB: &str = "\u{5d0}\u{5d1}\u{5d2}";
+
+    #[test]
+    fn a_caret_in_left_to_right_text_stands_where_the_letters_before_it_end() {
+        let mut e = engine();
+        let text = "Hello world";
+        let at = |e: &mut TextEngine, i| e.caret_x(text, Font::Sans, 20, i).unwrap();
+        assert_eq!(at(&mut e, 0), 0.0);
+        let whole = e.measure(text, Font::Sans, 20).unwrap().w as f32;
+        assert!(
+            (at(&mut e, text.len()) - whole).abs() < 1.0,
+            "{} {whole}",
+            at(&mut e, text.len())
+        );
+        let mut last = -1.0;
+        for i in 0..=text.len() {
+            let x = at(&mut e, i);
+            assert!(x > last, "grows: {i} {x} {last}");
+            last = x;
+        }
+        let w5 = e.measure("Hello", Font::Sans, 20).unwrap().w as f32;
+        assert!((at(&mut e, 5) - w5).abs() < 1.5, "{} {w5}", at(&mut e, 5));
+        // Past the end is the end, and a missing font is no answer.
+        assert_eq!(at(&mut e, 999), at(&mut e, text.len()));
+        assert_eq!(e.caret_x(text, Font::Bitmap, 20, 1), None);
+        assert_eq!(e.caret_x(text, Font::Sans, 0, 1), None);
+    }
+
+    #[test]
+    fn the_caret_goes_the_other_way_through_right_to_left_text() {
+        let mut e = engine();
+        let text = alloc::format!("abc {HEB}");
+        let split = 4;
+        let whole = e.measure(&text, Font::Sans, 20).unwrap().w as f32;
+        let x = |e: &mut TextEngine, i| e.caret_x(&text, Font::Sans, 20, i).unwrap();
+        let start_of_hebrew = x(&mut e, split);
+        let end = x(&mut e, text.len());
+        // The Hebrew starts at its right edge, which is the right edge of the text; its end is where it begins.
+        assert!(
+            (start_of_hebrew - whole).abs() < 1.5,
+            "{start_of_hebrew} {whole}"
+        );
+        assert!(end < start_of_hebrew - 5.0, "{end} {start_of_hebrew}");
+        let lead = e.measure("abc ", Font::Sans, 20).unwrap().w as f32;
+        assert!((end - lead).abs() < 1.5, "{end} {lead}");
+        // Through the three letters the caret walks left.
+        let xs: Vec<f32> = (0..=3).map(|k| x(&mut e, split + 2 * k)).collect();
+        assert!(xs.windows(2).all(|w| w[1] < w[0]), "{xs:?}");
+    }
+
+    #[test]
+    fn a_press_finds_the_byte_it_is_nearest_to_also_in_right_to_left_text() {
+        let mut e = engine();
+        let text = alloc::format!("abc {HEB}");
+        for i in [0, 2, 4, 6, 8, text.len()] {
+            let x = e.caret_x(&text, Font::Sans, 20, i).unwrap();
+            let back = e.index_at(&text, Font::Sans, 20, x).unwrap();
+            // At a change of direction two bytes share one spot (the end of the text and the start of the Hebrew's
+            // far side); the press may say either, and both stand where it was pressed.
+            if i == text.len() {
+                assert!([4, text.len()].contains(&back), "{back}");
+                continue;
+            }
+            assert_eq!(back, i, "caret at {i} is at {x}");
+        }
+        assert_eq!(e.index_at("abc", Font::Sans, 20, -50.0), Some(0));
+        assert_eq!(e.index_at("abc", Font::Sans, 20, 5000.0), Some(3));
+        assert_eq!(e.index_at("", Font::Sans, 20, 3.0), Some(0));
+        assert_eq!(e.index_at("abc", Font::Bitmap, 20, 3.0), None);
+    }
+
+    #[test]
+    fn a_selection_is_one_stretch_in_plain_text_and_two_across_a_change_of_direction() {
+        let mut e = engine();
+        let one = e
+            .selection_spans("Hello world", Font::Sans, 20, 2, 7)
+            .unwrap();
+        assert_eq!(one.len(), 1);
+        let (a, b) = (
+            e.caret_x("Hello world", Font::Sans, 20, 2).unwrap(),
+            e.caret_x("Hello world", Font::Sans, 20, 7).unwrap(),
+        );
+        assert!(
+            (one[0].0 - a).abs() < 1.0 && (one[0].1 - b).abs() < 1.0,
+            "{one:?} {a} {b}"
+        );
+        let text = alloc::format!("abc {HEB} def");
+        // From the middle of "abc" to the middle of the Hebrew: the bytes are one run, the pixels are not.
+        let two = e.selection_spans(&text, Font::Sans, 20, 1, 6).unwrap();
+        assert_eq!(two.len(), 2, "{two:?}");
+        assert!(two[0].1 <= two[1].0 + 0.01, "ordered, apart: {two:?}");
+        assert!(
+            e.selection_spans("abc", Font::Sans, 20, 2, 2)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(e.selection_spans("abc", Font::Icons, 20, 0, 2), None);
     }
 }
