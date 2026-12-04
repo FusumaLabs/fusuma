@@ -1,4 +1,4 @@
-# Fusuma examples
+# Fusuma UI Toolkit examples
 
 **`showcase/`** is a small app that uses every Fusuma widget: buttons, checkboxes, radio buttons, a switch, a slider, a list,
 a progress bar, keyboard focus and a dark/light theme switch. It is `no_std` and draws on any renderer, so

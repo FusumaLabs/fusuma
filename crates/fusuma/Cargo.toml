@@ -1,6 +1,6 @@
 [package]
 name = "fusuma"
-description = "Fusuma, a native Rust UI toolkit for screens from a microcontroller to a desktop: the one crate to add (toolkit, renderers and platform behind features)"
+description = "Fusuma UI Toolkit, a native Rust toolkit for screens from a microcontroller to a desktop: the one crate to add (toolkit, renderers and platform behind features)"
 readme = "README.md"
 documentation = "https://docs.rs/fusuma"
 version.workspace = true

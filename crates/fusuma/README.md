@@ -1,4 +1,4 @@
-# fusuma
+# Fusuma UI Toolkit
 
 A native Rust UI toolkit for screens from a microcontroller to a desktop. This is the one crate to add; the
 rest is behind features.

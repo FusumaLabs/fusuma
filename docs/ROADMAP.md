@@ -1,4 +1,4 @@
-# Fusuma roadmap
+# Fusuma UI Toolkit roadmap
 
 Fusuma is a native Rust UI toolkit from microcontrollers to desktops and phones: no webview, no HTML, no CSS.
 `[x]` is done (with the evidence), `[ ]` is not. Numbers are measured unless they say otherwise; the S3 watch is the
