@@ -585,7 +585,7 @@ the same pixels as the hand-built page, a message log that replays to the same s
   widgets). The pool is `pool` empty boxes, each `row_h` high and as wide as the list, and the view of row `i` is built into
   the box that stands for it, so a widget's message is made with its own row's `i` (no list-level pick). 5 000 rows of
   name, price and a button: a tree of a few dozen nodes, a tap on a scrolled row's button sends that row's index, scrolling
-  and updating on the integer renderer allocate nothing (`tests/reactive_virtual_rows.rs`). Not done: rows of different heights; a
+  and updating on the integer renderer allocate nothing (`tests/reactive_virtual_rows.rs`). Rows of different heights: `.heights(fn(usize) -> u32)` (`Tree::set_virtual_heights`; the spacers are the sums of the rows above and below, the pool is found by walking from where it was, so a scroll costs a few rows; setting it costs one pass over the list and giving the same function again nothing). 3 plus 2 tests, 12 mutants killed (the start-of-walk one is equivalent). Not done: heights measured from the content (the app gives them), and a `heights` for the list-item `virtual_list`. A
   row that is a `lazy` view is the way to skip a row whose data did not change
 - [x] **`lazy(&key, || view)`** (Elm's `lazy`): a subtree made from any `Hash` key, hashed to 32 bits (FNV-1a, `no_std`); while the key is
   the same the closure is not called, the subtree is not visited and its messages are kept (`Env::stamp()` goes in the key when the

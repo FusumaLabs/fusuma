@@ -17,6 +17,11 @@ pub(crate) struct Virt {
     pool: u32,
     /// The index of the first row in the pool.
     first: u32,
+    /// Rows of different heights: the height of row `i`; `None` is `row_h` for all.
+    heights: Option<fn(usize) -> u32>,
+    /// With `heights`: the pixels above row `first`, and the height of the whole list.
+    above: u64,
+    total: u64,
     /// The `first` the pool's rows were last filled for ([`Tree::virtual_shown`]); `u32::MAX` before the first time.
     shown: u32,
 }
@@ -35,10 +40,40 @@ impl Virt {
         self.pool.min(self.count)
     }
 
-    /// The first index of the pool for a list scrolled `offset` pixels.
-    fn first_for(&self, offset: i32) -> u32 {
-        let at = u32::try_from(offset.max(0)).unwrap_or(0) / self.row_h.max(1);
-        at.min(self.count.saturating_sub(self.rows()))
+    /// The height of row `i`.
+    fn height_of(&self, i: u32) -> u32 {
+        self.heights.map_or(self.row_h, |f| f(i as usize).max(1))
+    }
+
+    /// The last index the pool may start at.
+    fn last_first(&self) -> u32 {
+        self.count.saturating_sub(self.rows())
+    }
+
+    /// The first index of the pool for a list scrolled `offset` pixels, and the pixels above it. With heights it walks
+    /// from where the pool is now, so a small scroll costs a few rows, not the whole list.
+    fn first_for(&self, offset: i32) -> (u32, u64) {
+        let offset = u64::try_from(offset.max(0)).unwrap_or(0);
+        if self.heights.is_none() {
+            let at =
+                (offset / u64::from(self.row_h.max(1))).min(u64::from(self.last_first())) as u32;
+            return (at, u64::from(at) * u64::from(self.row_h));
+        }
+        let (mut first, mut above) = (self.first.min(self.last_first()), self.above);
+        while first > 0 && above > offset {
+            first -= 1;
+            above -= u64::from(self.height_of(first));
+        }
+        while first < self.last_first() && above + u64::from(self.height_of(first)) <= offset {
+            above += u64::from(self.height_of(first));
+            first += 1;
+        }
+        (first, above)
+    }
+
+    /// The height of all the rows, for rows of different heights.
+    fn sum(&self) -> u64 {
+        (0..self.count).map(|i| u64::from(self.height_of(i))).sum()
     }
 }
 
@@ -99,6 +134,9 @@ impl<const N: usize> Tree<N> {
             row_h: row_h.max(1),
             pool: u32::try_from(pool.max(1)).unwrap_or(u32::MAX),
             first: 0,
+            heights: None,
+            above: 0,
+            total: 0,
             shown: u32::MAX,
         };
         self.spacer(Some(list), Style::new().height(Length::Fixed(0)))?;
@@ -136,10 +174,11 @@ impl<const N: usize> Tree<N> {
             _ => 0,
         };
         let v = self.virts[s]?;
-        let first = v.first_for(offset);
+        let (first, above) = v.first_for(offset);
         if first != v.first {
             if let Some(v) = &mut self.virts[s] {
                 v.first = first;
+                v.above = above;
             }
             self.apply_virtual(s);
         }
@@ -207,6 +246,10 @@ impl<const N: usize> Tree<N> {
             }
             v.count = count;
             v.first = v.first.min(count.saturating_sub(v.rows()));
+            if v.heights.is_some() {
+                v.above = (0..v.first).map(|i| u64::from(v.height_of(i))).sum();
+                v.total = v.sum();
+            }
         }
         self.apply_virtual(s);
     }
@@ -227,6 +270,43 @@ impl<const N: usize> Tree<N> {
         self.apply_virtual(s);
     }
 
+    /// Gives the rows of virtual list `list` heights of their own: `height(i)` is the height of row `i` (at least 1),
+    /// for rows with one line next to rows with three, headers among items. `None` goes back to one `row_h`. The
+    /// function must answer the same for the same `i`; giving the same function again does nothing, so to say the answers changed give another one. The pool should be
+    /// sized for the shortest rows. Costs one pass over the list, and then a few rows for each scroll.
+    pub fn set_virtual_heights(&mut self, list: NodeId, height: Option<fn(usize) -> u32>) {
+        let Some(s) = self.virt_slot(list) else {
+            return;
+        };
+        if let Some(v) = &self.virts[s]
+            && match (v.heights, height) {
+                (None, None) => true,
+                (Some(a), Some(b)) => core::ptr::fn_addr_eq(a, b),
+                _ => false,
+            }
+        {
+            return;
+        }
+        if let Some(v) = &mut self.virts[s] {
+            v.heights = height;
+            v.first = 0;
+            v.above = 0;
+            v.total = if height.is_some() { v.sum() } else { 0 };
+        }
+        // Back where the scroll is.
+        if let Some(i) = self.slot(list)
+            && let Kind::Scroll { offset, .. } = self.nodes[i].kind
+            && let Some(v) = self.virts[s]
+        {
+            let (first, above) = v.first_for(offset);
+            if let Some(v) = &mut self.virts[s] {
+                v.first = first;
+                v.above = above;
+            }
+        }
+        self.apply_virtual(s);
+    }
+
     /// Sizes the spacers and the rows of virtual list `s` for its window.
     fn apply_virtual(&mut self, s: usize) {
         let Some(v) = self.virts[s] else { return };
@@ -234,10 +314,19 @@ impl<const N: usize> Tree<N> {
             return;
         };
         let rows = u64::from(v.rows());
-        let above = u64::from(v.first) * u64::from(v.row_h);
-        let below = (u64::from(v.count) - u64::from(v.first).min(u64::from(v.count)))
-            .saturating_sub(rows)
-            * u64::from(v.row_h);
+        let window = (v.first..v.first + v.rows())
+            .map(|i| u64::from(v.height_of(i)))
+            .sum::<u64>();
+        let (above, below) = if v.heights.is_some() {
+            (v.above, v.total.saturating_sub(v.above + window))
+        } else {
+            (
+                u64::from(v.first) * u64::from(v.row_h),
+                (u64::from(v.count) - u64::from(v.first).min(u64::from(v.count)))
+                    .saturating_sub(rows)
+                    * u64::from(v.row_h),
+            )
+        };
         let px = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
         let mut child = self.nodes[list].first.map(usize::from);
         let mut at = 0u64;
@@ -246,7 +335,7 @@ impl<const N: usize> Tree<N> {
             let h = if at == 0 {
                 px(above)
             } else if at <= rows {
-                v.row_h
+                v.height_of(v.first + u32::try_from(at - 1).unwrap_or(0))
             } else {
                 px(below)
             };
@@ -412,6 +501,166 @@ mod tests {
             rows(&u).iter().all(|r| r.h == 1),
             "a row is a pixel high at least"
         );
+    }
+
+    /// One line, two or three: a header every seventh row.
+    fn varied(i: usize) -> u32 {
+        let h = THEME.control_height;
+        if i.is_multiple_of(7) {
+            h * 3
+        } else {
+            h + (i as u32 % 3) * 5
+        }
+    }
+
+    fn whole() -> u32 {
+        (0..COUNT).map(varied).sum()
+    }
+
+    fn varied_ui() -> Ui {
+        let mut u = Ui::new();
+        u.t.set_virtual_heights(u.list, Some(varied));
+        u.frame();
+        u
+    }
+
+    #[test]
+    fn rows_of_their_own_heights_sit_edge_to_edge_and_the_list_is_as_long_as_their_sum() {
+        let mut u = varied_ui();
+        assert_eq!(u.t.scroll_max(u.list), Some((whole() - VIEW) as i32));
+        let list = u.t.rect(u.list).unwrap();
+        for off in [
+            varied(0) as i32,
+            varied(0) as i32 + varied(1) as i32,
+            0,
+            1,
+            40,
+            333,
+            1000,
+            2500,
+            whole() as i32 - VIEW as i32,
+        ] {
+            u.t.scroll_to(u.list, off);
+            u.frame();
+            let w = u.t.virtual_window(u.list).unwrap();
+            let rects: Vec<Rect> =
+                u.t.virtual_rows(u.list)
+                    .map(|r| u.t.rect(r).unwrap())
+                    .collect();
+            for (k, r) in rects.iter().enumerate() {
+                assert_eq!(r.h, varied(w.first + k), "row {} at {off}", w.first + k);
+            }
+            assert!(
+                rects.windows(2).all(|p| p[1].y == p[0].bottom()),
+                "edge to edge at {off}"
+            );
+            // The row that holds the top edge of the view is in the window, and the first row is at or above it.
+            let above: u32 = (0..w.first).map(varied).sum();
+            let top = off as u32;
+            assert!(
+                above <= top,
+                "first {} starts at {above}, view at {top}",
+                w.first
+            );
+            assert!(
+                top < above + rects.iter().map(|r| r.h).sum::<u32>()
+                    || off == whole() as i32 - VIEW as i32,
+                "the view starts inside the pool at {off}"
+            );
+            // The first row is the one that holds the top edge, unless the pool is at its end.
+            if w.first + w.rows < COUNT {
+                assert!(
+                    above + u64::from(varied(w.first)) as u32 > top,
+                    "first {} ends before the view at {off}",
+                    w.first
+                );
+            }
+            // Where the first row is on screen is where it is in the list, less the scroll.
+            assert_eq!(rects[0].y, list.y - off + above as i32, "at {off}");
+        }
+        let last =
+            u.t.virtual_rows(u.list)
+                .last()
+                .map(|r| u.t.rect(r).unwrap())
+                .unwrap();
+        assert_eq!(last.bottom(), list.bottom(), "the end is the end");
+    }
+
+    #[test]
+    fn heights_given_to_a_list_already_scrolled_keep_the_view_and_a_zero_is_a_pixel() {
+        let mut u = Ui::new();
+        u.t.scroll_to(u.list, 2000);
+        u.frame();
+        u.t.set_virtual_heights(u.list, Some(varied));
+        u.frame();
+        let w = u.t.virtual_window(u.list).unwrap();
+        let above: u32 = (0..w.first).map(varied).sum();
+        let r0 = u.t.rect(u.t.virtual_rows(u.list).next().unwrap()).unwrap();
+        assert_eq!(r0.y, u.t.rect(u.list).unwrap().y - 2000 + above as i32);
+        assert!(above <= 2000 && above + varied(w.first) > 2000);
+        u.t.set_virtual_heights(u.list, Some(|_| 0));
+        u.frame();
+        assert!(
+            u.t.virtual_rows(u.list)
+                .all(|r| u.t.rect(r).unwrap().h == 1)
+        );
+        assert_eq!(u.t.scroll_max(u.list), Some(COUNT as i32 - VIEW as i32));
+    }
+
+    #[test]
+    fn fewer_rows_at_the_end_of_the_list_leave_the_end_at_the_end() {
+        let mut u = varied_ui();
+        u.t.scroll_to(u.list, i32::MAX / 2);
+        u.frame();
+        u.t.set_virtual_count(u.list, COUNT - 5);
+        u.frame();
+        u.frame();
+        let list = u.t.rect(u.list).unwrap();
+        let last =
+            u.t.virtual_rows(u.list)
+                .last()
+                .map(|r| u.t.rect(r).unwrap())
+                .unwrap();
+        assert_eq!(last.bottom(), list.bottom());
+        let total: u32 = (0..COUNT - 5).map(varied).sum();
+        assert_eq!(u.t.scroll_max(u.list), Some((total - VIEW) as i32));
+    }
+
+    #[test]
+    fn scrolling_back_and_forth_ends_where_a_fresh_list_does_and_heights_can_be_removed() {
+        let mut a = varied_ui();
+        for off in [900, 3000, 20, 1700, 1699, 1701, 5, 0, 2000] {
+            a.t.scroll_to(a.list, off);
+            a.frame();
+        }
+        let mut b = varied_ui();
+        b.t.scroll_to(b.list, 2000);
+        b.frame();
+        let first = |u: &mut Ui| u.t.virtual_window(u.list).unwrap().first;
+        assert_eq!(first(&mut a), first(&mut b));
+        assert!(first(&mut a) > 20);
+        // Fewer rows: still consistent. Heights removed: all rows are one height again.
+        a.t.set_virtual_count(a.list, 40);
+        a.frame();
+        let w = a.t.virtual_window(a.list).unwrap();
+        let r0 = a.t.rect(a.t.virtual_rows(a.list).next().unwrap()).unwrap();
+        let above: u32 = (0..w.first).map(varied).sum();
+        let at = a.t.scroll_offset(a.list).unwrap_or(0);
+        assert_eq!(r0.y, a.t.rect(a.list).unwrap().y - at + above as i32);
+        assert!(
+            above as i32 <= at && (above + varied(w.first)) as i32 > at - 1,
+            "{} {at} {above}",
+            w.first
+        );
+        let total: u32 = (0..40).map(varied).sum();
+        assert_eq!(a.t.scroll_max(a.list), Some((total - VIEW) as i32));
+        a.t.set_virtual_heights(a.list, None);
+        a.frame();
+        assert!(
+            a.t.virtual_rows(a.list)
+                .all(|r| a.t.rect(r).unwrap().h == row_h())
+        );
+        assert_eq!(a.t.scroll_max(a.list), Some((40 * row_h() - VIEW) as i32));
     }
 
     #[test]

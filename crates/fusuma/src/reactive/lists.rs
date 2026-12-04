@@ -126,6 +126,7 @@ pub struct VirtualRows<M, F> {
     row_h: u32,
     pool: usize,
     height: Length,
+    heights: Option<fn(usize) -> u32>,
     row: F,
     _msg: core::marker::PhantomData<fn() -> M>,
 }
@@ -154,12 +155,20 @@ pub const fn virtual_rows<M, V, F: Fn(usize) -> V>(
         row_h,
         pool,
         height: Length::Fill(1),
+        heights: None,
         row,
         _msg: core::marker::PhantomData,
     }
 }
 
 impl<M, F> VirtualRows<M, F> {
+    /// Rows of different heights: `height(i)` is the height of row `i` in pixels (`row_h` is then only the guess the pool is
+    /// sized for, so size the pool for the shortest row). `height` must be a plain function, the same on every frame.
+    pub const fn heights(mut self, height: fn(usize) -> u32) -> Self {
+        self.heights = Some(height);
+        self
+    }
+
     /// The list's height, which has to be fixed or filling (see [`VirtualList::height`]).
     pub const fn height(mut self, height: Length) -> Self {
         self.height = height;
@@ -172,6 +181,7 @@ impl<M: Clone, V: View<M>, F: Fn(usize) -> V> VirtualRows<M, F> {
     fn fill<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, list: NodeId) {
         cx.tree.set_virtual_count(list, self.count);
         cx.tree.set_virtual_row_height(list, self.row_h);
+        cx.tree.set_virtual_heights(list, self.heights);
         let Some(window) = cx.tree.virtual_window(list) else {
             return;
         };
