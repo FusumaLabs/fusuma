@@ -27,6 +27,8 @@ pub(crate) struct NodeSpring {
     x: Spring,
     y: Spring,
     to: (i32, i32),
+    /// Hide the node when it has arrived (it is leaving).
+    hide_after: bool,
 }
 
 impl<const N: usize> Tree<N> {
@@ -38,6 +40,8 @@ impl<const N: usize> Tree<N> {
             s.x.set_target(Fx::from_int(target.0));
             s.y.set_target(Fx::from_int(target.1));
             s.to = target;
+            // Called again, it is going somewhere to stay.
+            s.hide_after = false;
             return;
         }
         let now = {
@@ -54,7 +58,7 @@ impl<const N: usize> Tree<N> {
             .unwrap_or_else(|| {
                 // All busy: the oldest is put where it was going, and its place taken.
                 if let Some(old) = self.springs[0].take() {
-                    self.set_offset(old.node, old.to);
+                    self.arrive(old.node, old.to, old.hide_after);
                 }
                 0
             });
@@ -67,7 +71,38 @@ impl<const N: usize> Tree<N> {
             x,
             y,
             to: target,
+            hide_after: false,
         });
+    }
+
+    /// Shows node `id` and brings it in: from `from` (pixels from where its parent puts it) to its place, on a spring made from
+    /// `config`. A node that is already shown starts from where it is, as [`animate_to`](Self::animate_to) does not jump.
+    pub fn animate_in(&mut self, id: NodeId, from: (i32, i32), config: SpringConfig) {
+        self.set_hidden(id, false);
+        self.set_offset(id, from);
+        self.animate_to(id, (0, 0), config);
+    }
+
+    /// Takes node `id` away: to `to` on a spring made from `config`, and hidden when it has got there (it keeps what it holds,
+    /// and [`animate_in`](Self::animate_in) brings it back). Moving it again with [`animate_to`](Self::animate_to) before it has
+    /// got there keeps it.
+    pub fn animate_out(&mut self, id: NodeId, to: (i32, i32), config: SpringConfig) {
+        self.animate_to(id, to, config);
+        match self.springs.iter_mut().flatten().find(|s| s.node == id) {
+            Some(s) => s.hide_after = true,
+            // It is there already: nothing to wait for.
+            None => self.arrive(id, to, true),
+        }
+    }
+
+    /// Puts node `id` where it was going; hidden, and back in its place, when it was leaving.
+    fn arrive(&mut self, id: NodeId, at: (i32, i32), hide: bool) {
+        if hide {
+            self.set_offset(id, (0, 0));
+            self.set_hidden(id, true);
+        } else {
+            self.set_offset(id, at);
+        }
     }
 
     /// Notes where the children of `parent` are (the first [`MAX_SPRINGS`] of them), before something changes their order or
@@ -150,7 +185,7 @@ impl<const N: usize> Tree<N> {
             } else {
                 // At rest: exactly on the target, and done.
                 self.springs[k] = None;
-                self.set_shift(i, s.to);
+                self.arrive(s.node, s.to, s.hide_after);
             }
         }
         self.springs.iter().any(Option::is_some)
@@ -530,5 +565,76 @@ mod tests {
         while t.advance(&THEME, 16) {}
         t.update(&screen(), &THEME, BOUNDS);
         assert_eq!((t.rect(b).unwrap().y, t.rect(a).unwrap().y), (ya, yb));
+    }
+
+    #[test]
+    fn a_node_that_leaves_slides_off_and_is_hidden_when_it_has_gone_and_comes_back_in() {
+        let (mut t, root, [a, b, c]) = row();
+        let home = t.rect(c).unwrap().x;
+        t.animate_out(c, (120, 0), SpringConfig::STIFF);
+        assert!(!t.is_hidden(c), "it is on its way, not gone");
+        t.advance(&THEME, 16);
+        t.update(&screen(), &THEME, BOUNDS);
+        assert!(t.rect(c).unwrap().x > home, "it slides");
+        while t.advance(&THEME, 16) {}
+        assert!(t.is_hidden(c), "gone");
+        assert!(!t.is_hidden(a) && !t.is_hidden(b) && !t.is_hidden(root));
+        assert_eq!(
+            t.slide_offset(c),
+            Some((0, 0)),
+            "and back in its place for later"
+        );
+        // It comes in from the side and ends where it was.
+        t.animate_in(c, (-100, 0), SpringConfig::STIFF);
+        assert!(!t.is_hidden(c));
+        t.update(&screen(), &THEME, BOUNDS);
+        assert!(
+            t.rect(c).unwrap().x < home,
+            "it starts at the left: {}",
+            t.rect(c).unwrap().x
+        );
+        while t.advance(&THEME, 16) {}
+        t.update(&screen(), &THEME, BOUNDS);
+        assert_eq!(t.rect(c).unwrap().x, home);
+    }
+
+    #[test]
+    fn a_leaving_node_that_is_called_back_stays_and_one_that_is_already_there_goes_at_once() {
+        let (mut t, _, [a, b, _]) = row();
+        t.animate_out(a, (200, 0), SpringConfig::GENTLE);
+        for _ in 0..5 {
+            t.advance(&THEME, 16);
+        }
+        t.animate_to(a, (0, 0), SpringConfig::GENTLE);
+        while t.advance(&THEME, 16) {}
+        assert!(!t.is_hidden(a), "called back, it did not go");
+        t.animate_out(b, (0, 0), SpringConfig::GENTLE);
+        assert!(t.is_hidden(b), "nowhere to slide to: gone at once");
+    }
+
+    #[test]
+    fn a_leaving_node_whose_spring_is_taken_for_another_still_goes() {
+        let mut t = Tree::<16>::new();
+        let root = t.row(None, Style::new()).unwrap();
+        let ids: Vec<NodeId> = (0..MAX_SPRINGS + 1)
+            .map(|_| t.button(Some(root), "x", ButtonVariant::Primary).unwrap())
+            .collect();
+        t.animate_out(ids[0], (50, 0), SpringConfig::STIFF);
+        for n in &ids[1..MAX_SPRINGS] {
+            t.animate_to(*n, (5, 0), SpringConfig::STIFF);
+        }
+        // The ninth takes the first one's spring.
+        t.animate_to(ids[MAX_SPRINGS], (5, 0), SpringConfig::STIFF);
+        assert!(t.is_hidden(ids[0]), "put where it was going: gone");
+    }
+
+    #[test]
+    fn with_no_motion_a_leaving_node_is_gone_at_the_next_frame() {
+        let (mut t, _, [a, ..]) = row();
+        let mut calm = THEME;
+        calm.motion.normal_ms = 0;
+        t.animate_out(a, (90, 0), SpringConfig::STIFF);
+        t.advance(&calm, 16);
+        assert!(t.is_hidden(a));
     }
 }

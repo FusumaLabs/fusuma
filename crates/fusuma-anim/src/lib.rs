@@ -3,6 +3,7 @@
 
 mod animator;
 mod bounce;
+mod chain;
 mod clip;
 mod decay;
 mod drag;
@@ -18,6 +19,7 @@ mod wander;
 
 pub use animator::{Animator, Full, Id};
 pub use bounce::Bounce;
+pub use chain::Chain;
 pub use clip::{Clip, MAX_SEGMENTS};
 pub use decay::Decay;
 pub use drag::{rubber_band, snap_page};
