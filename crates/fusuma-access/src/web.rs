@@ -25,6 +25,10 @@ struct Row {
     depth: usize,
     disabled: bool,
     focused: bool,
+    /// A heading's level, 1 to 6 (worked out from where the headings are).
+    level: u8,
+    /// Behind a modal dialog: the keyboard and the reader leave it alone.
+    inert: bool,
 }
 
 impl Row {
@@ -42,6 +46,8 @@ impl Row {
             depth: s.depth,
             disabled: s.disabled,
             focused: s.focused,
+            level: 2,
+            inert: false,
         }
     }
 }
@@ -69,6 +75,7 @@ pub fn widget_of_fid(fid: u32) -> NodeId {
 pub fn page_of(each: impl FnOnce(&mut dyn FnMut(&Semantic<'_>))) -> Page {
     let mut all: Vec<Row> = Vec::new();
     each(&mut |s| all.push(Row::of(s)));
+    name_and_level(&mut all);
     let mut page = Page::default();
     let mut i = 0;
     while i < all.len() {
@@ -81,6 +88,56 @@ pub fn page_of(each: impl FnOnce(&mut dyn FnMut(&Semantic<'_>))) -> Page {
         .map(|s| s.name.clone())
         .unwrap_or_default();
     page
+}
+
+/// What the tree does not say: a heading's level is one more than the number of other depths that hold a heading above it (the
+/// shallowest headings are level 1), and a slider or a progress bar with no name of its own is named by the label just before
+/// it in the same container, as a person reading would.
+fn name_and_level(all: &mut [Row]) {
+    let mut depths: Vec<usize> = all
+        .iter()
+        .filter(|r| r.role == Role::Heading)
+        .map(|r| r.depth)
+        .collect();
+    // While a dialog is open nothing outside it can be reached: not an ancestor of it (it is inside those), not it or what it holds.
+    if let Some(m) = all.iter().position(|r| r.role == Role::Dialog) {
+        let end = all[m + 1..]
+            .iter()
+            .position(|c| c.depth <= all[m].depth)
+            .map_or(all.len(), |n| m + 1 + n);
+        let mut ancestors = Vec::new();
+        let mut need = all[m].depth;
+        for k in (0..m).rev() {
+            if all[k].depth < need {
+                ancestors.push(k);
+                need = all[k].depth;
+            }
+        }
+        for (k, r) in all.iter_mut().enumerate() {
+            r.inert = !(k >= m && k < end) && !ancestors.contains(&k);
+        }
+    }
+    depths.sort_unstable();
+    depths.dedup();
+    for i in 0..all.len() {
+        if all[i].role == Role::Heading {
+            let rank = depths.iter().position(|d| *d == all[i].depth).unwrap_or(0);
+            all[i].level = u8::try_from((rank + 1).min(6)).unwrap_or(6);
+        }
+        if matches!(all[i].role, Role::Slider | Role::Progress) && all[i].name.is_empty() {
+            let depth = all[i].depth;
+            let before = all[..i]
+                .iter()
+                .rev()
+                .take_while(|r| r.depth >= depth)
+                .find(|r| r.depth == depth && !matches!(r.role, Role::Spacer));
+            if let Some(b) = before
+                && matches!(b.role, Role::Label | Role::Heading)
+            {
+                all[i].name = b.name.clone();
+            }
+        }
+    }
 }
 
 /// The text with `& < > "` made safe for HTML content and attribute values.
@@ -128,7 +185,10 @@ fn element(out: &mut Page, all: &[Row], i: usize, parent: Role) -> usize {
     } else {
         container_role(all, i, end)
     };
-    let (tag, attrs, text) = describe(s, parent, inside);
+    let (tag, mut attrs, text) = describe(s, parent, inside);
+    if s.inert {
+        attrs.push_str(" inert");
+    }
     let r = s.rect;
     out.html.push_str(&format!(
         "<{tag} data-fid=\"{}\" style=\"left:{}px;top:{}px;width:{}px;height:{}px\"{attrs}>{}",
@@ -206,7 +266,7 @@ fn describe(s: &Row, parent: Role, inside: Role) -> (&'static str, String, Strin
         }
         Role::Heading => {
             attr("role", "heading");
-            attr("aria-level", "2");
+            attr("aria-level", &s.level.to_string());
             text = name;
             "div"
         }
@@ -407,7 +467,7 @@ mod tests {
         assert!(h.contains("aria-valuetext=\"30 percent\""), "{h}");
         assert!(
             h.contains("role=\"heading\"")
-                && h.contains("aria-level=\"2\"")
+                && h.contains("aria-level=\"1\"")
                 && h.contains(">Settings</div>"),
             "{h}"
         );
@@ -578,6 +638,70 @@ mod tests {
         assert!(
             h.contains("role=\"dialog\"") && h.contains("aria-modal=\"true\""),
             "{h}"
+        );
+    }
+
+    #[test]
+    fn heading_levels_follow_how_deep_the_headings_are_and_a_bar_is_named_by_the_label_before_it() {
+        let mut t = Tree::<32>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        t.label(Some(root), "Page", TextRole::Title).unwrap();
+        let card = t.column(Some(root), Style::new()).unwrap();
+        t.label(Some(card), "Section", TextRole::Title).unwrap();
+        t.label(Some(card), "Downloading", TextRole::Body).unwrap();
+        t.progress_bar(Some(card), 300).unwrap();
+        t.label(Some(root), "Volume", TextRole::Body).unwrap();
+        t.progress_bar(Some(root), 500).unwrap();
+        t.label(Some(root), "Other", TextRole::Body).unwrap();
+        t.spinner(Some(root)).unwrap();
+        t.update(&screen(), &THEME, R::new(0, 0, 300, 400));
+        let h = page_of(|v| t.semantics().for_each(|s| v(&s))).html;
+        let level = |name: &str| {
+            let at = h.find(&format!(">{name}<")).unwrap();
+            let open = &h[..at];
+            open[open.rfind("aria-level=\"").unwrap() + 12..]
+                .chars()
+                .next()
+                .unwrap()
+        };
+        assert_eq!(level("Page"), '1', "{h}");
+        assert_eq!(level("Section"), '2', "{h}");
+        assert!(
+            h.contains("aria-label=\"Downloading\"") && h.contains("aria-label=\"Volume\""),
+            "{h}"
+        );
+        assert!(
+            h.contains("aria-label=\"Loading\"") && !h.contains("aria-label=\"Other\""),
+            "its own name wins: {h}"
+        );
+    }
+
+    #[test]
+    fn behind_an_open_dialog_everything_is_inert_but_the_dialog_and_what_holds_it() {
+        let mut t = Tree::<32>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        t.button(Some(root), "Behind", ButtonVariant::Primary)
+            .unwrap();
+        let dialog = t.dialog(Some(root), Style::new()).unwrap();
+        t.button(Some(dialog), "Yes", ButtonVariant::Primary)
+            .unwrap();
+        t.update(&screen(), &THEME, R::new(0, 0, 300, 300));
+        let none = page_of(|v| t.semantics().for_each(|s| v(&s))).html;
+        assert!(!none.contains("inert"), "{none}");
+        t.open_dialog(dialog);
+        t.update(&screen(), &THEME, R::new(0, 0, 300, 300));
+        let h = page_of(|v| t.semantics().for_each(|s| v(&s))).html;
+        let tag = |name: &str| {
+            let at = h.find(&format!(">{name}</")).unwrap();
+            let start = h[..at].rfind('<').unwrap();
+            h[start..at].to_owned()
+        };
+        assert!(tag("Behind").contains(" inert"), "{h}");
+        assert!(!tag("Yes").contains("inert"), "{h}");
+        assert_eq!(
+            h.matches(" inert").count(),
+            1,
+            "the root and the dialog stay reachable: {h}"
         );
     }
 }

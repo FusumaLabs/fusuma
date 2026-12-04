@@ -325,6 +325,7 @@ fn patch(old: &web_sys::Element, new: &web_sys::Element) {
         old.clone().dyn_into::<web_sys::HtmlInputElement>(),
         new.clone().dyn_into::<web_sys::HtmlInputElement>(),
     ) && o.value() != n.value()
+        && !COMPOSING.with(std::cell::Cell::get)
     {
         o.set_value(&n.value());
         let end = u32::try_from(n.value().encode_utf16().count()).unwrap_or(0);
@@ -472,11 +473,59 @@ fn install_a11y(state: &Shared) {
                     }
                 }
             }
+            // A paste carries its text on the event, not in `data`.
+            "insertFromPaste" | "insertFromDrop" => {
+                let text = e
+                    .data_transfer()
+                    .and_then(|d| d.get_data("text/plain").ok())
+                    .filter(|t| !t.is_empty())
+                    .or_else(|| e.data());
+                if let Some(text) = text {
+                    for piece in fusuma::text_inputs(&text) {
+                        send(&st, piece);
+                    }
+                }
+            }
             "deleteContentBackward" => send(&st, Input::Edit(Edit::Backspace)),
             "deleteContentForward" => send(&st, Input::Edit(Edit::Delete)),
             _ => {}
         }
     });
+    // An input method composes in the field's copy: what is being composed shows in the app as preedit, and what is chosen is
+    // typed. The copy's own text is left alone until the composition ends, or the method would lose its place.
+    let st = state.clone();
+    listen(&target, "compositionstart", move |e: CompositionEvent| {
+        if let Some((id, _)) = widget_at(e.target()) {
+            assist(&st, fusuma::Assist::Focus(id));
+            COMPOSING.with(|c| c.set(true));
+        }
+    });
+    let st = state.clone();
+    listen(&target, "compositionupdate", move |e: CompositionEvent| {
+        if COMPOSING.with(std::cell::Cell::get) {
+            send(
+                &st,
+                Input::Preedit(InputText::new(&e.data().unwrap_or_default())),
+            );
+        }
+    });
+    let st = state.clone();
+    listen(&target, "compositionend", move |e: CompositionEvent| {
+        if !COMPOSING.with(|c| c.replace(false)) {
+            return;
+        }
+        send(&st, Input::Preedit(InputText::new("")));
+        if let Some(text) = e.data().filter(|t| !t.is_empty()) {
+            for piece in fusuma::text_inputs(&text) {
+                send(&st, piece);
+            }
+        }
+    });
+}
+
+thread_local! {
+    /// An input method is composing in a field's copy.
+    static COMPOSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn send(state: &Shared, input: Input) {
