@@ -15,6 +15,9 @@ no dependencies.
 | `Spring` | a damped spring (physics): stiffness, damping and mass, or a response time and damping ratio, with presets |
 | `Decay` | a fling: velocity that fades with friction, for scrolling and swipes |
 | `Animator` | up to N running tweens, springs and flings on one frame clock; `step` says whether another frame is needed, so a still screen costs nothing |
+| `damp`, `Shake` | smoothing toward a target at any frame rate, and a decaying wobble (an error shake) |
+| `wander`, `wander_between`, `drift` | smooth endless pseudo-random motion for idle screens, and a live series that keeps its shape |
+| `Stretch` | a span (tab indicator) whose leading edge runs ahead on a faster spring |
 | `rubber_band`, `snap_page` | dragging: overscroll that resists, and the page a flick settles on |
 
 All of them are driven by a clock you pass in, in milliseconds, so there is no hidden time source

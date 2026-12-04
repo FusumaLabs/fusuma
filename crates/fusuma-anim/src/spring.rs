@@ -210,6 +210,11 @@ impl Spring {
         self.rest = false;
     }
 
+    /// Changes the stiffness, damping and mass. The position and the speed are kept.
+    pub fn set_config(&mut self, cfg: SpringConfig) {
+        self.cfg = cfg;
+    }
+
     /// Jumps to `value` and stops there.
     pub fn snap_to(&mut self, value: Fx) {
         self.pos = i64::from(value.raw());
