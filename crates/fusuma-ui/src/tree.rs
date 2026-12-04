@@ -1696,6 +1696,10 @@ pub struct Tree<const N: usize> {
     pub(crate) moves: [Option<crate::transition::Slide>; crate::transition::MAX_SLIDES],
     /// The nodes on a spring (see `springs`).
     pub(crate) springs: [Option<crate::springs::NodeSpring>; crate::springs::MAX_SPRINGS],
+    /// A layout animation waiting for the next layout (see `Tree::flip_arm`).
+    pub(crate) flip_pending: Option<(crate::springs::Flip, fusuma_anim::SpringConfig)>,
+    /// The nodes that fade (see `fade`).
+    pub(crate) fades: [Option<crate::fade::NodeFade>; crate::fade::MAX_FADES],
     /// The virtual lists (see `virtual_list`).
     pub(crate) virts: [Option<crate::virtual_list::Virt>; crate::virtual_list::MAX_LISTS],
     /// The names the app gave to nodes (see `ids`).
@@ -1825,6 +1829,8 @@ impl<const N: usize> Tree<N> {
             track: None,
             moves: [None; crate::transition::MAX_SLIDES],
             springs: [None; crate::springs::MAX_SPRINGS],
+            fades: [None; crate::fade::MAX_FADES],
+            flip_pending: None,
             virts: [None; crate::virtual_list::MAX_LISTS],
             names: crate::ids::Names::new(),
             hovered: None,
@@ -3049,6 +3055,11 @@ impl<const N: usize> Tree<N> {
         }) || self.disabled_dirty
             || self.moves.iter().any(Option::is_some)
             || self.springs.iter().any(Option::is_some)
+            || self
+                .fades
+                .iter()
+                .flatten()
+                .any(crate::fade::NodeFade::moving)
     }
 
     /// Milliseconds until time has to pass for something that is not moving: a toast that is holding hides, a press

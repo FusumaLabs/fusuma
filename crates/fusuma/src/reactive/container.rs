@@ -634,6 +634,97 @@ impl<M: Clone, V: View<M>> View<M> for Animated<V> {
 
 impl<V> ViewMarker for Animated<V> {}
 
+/// A container whose children slide to their new places when a change moves them (a row that is reordered, a list that gains
+/// or loses an item, a size that grows): see [`fusuma_ui::Tree::flip_arm`]. At most the first
+/// [`MAX_SPRINGS`](fusuma_ui::MAX_SPRINGS) children are carried.
+#[derive(Clone, Copy, Debug)]
+pub struct Flipping<V> {
+    view: V,
+    spring: fusuma_anim::SpringConfig,
+}
+
+/// `view` (a container), with its children carried to their new places on a spring when they move.
+#[must_use]
+pub const fn flipping<V>(spring: fusuma_anim::SpringConfig, view: V) -> Flipping<V> {
+    Flipping { view, spring }
+}
+
+impl<M: Clone, V: View<M>> View<M> for Flipping<V> {
+    fn build<const N: usize, const K: usize>(
+        &self,
+        cx: &mut Cx<'_, M, N, K>,
+        parent: Option<NodeId>,
+    ) -> Result<NodeId, BuildError> {
+        self.view.build(cx, parent)
+    }
+
+    fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        // Where the children are now; the next layout, which comes after the rebuild, slides the ones that moved.
+        cx.tree.flip_arm(node, self.spring);
+        let now = cx.rebuild(&self.view, node);
+        cx.publish(node, now);
+    }
+}
+
+impl<V> ViewMarker for Flipping<V> {}
+
+/// A view that comes and goes with a slide and a fade, instead of at once: [`show`] with an animation. The node always exists
+/// (it keeps what it holds); when `when` changes it slides in from, or out to, `offset` pixels away, and is hidden once it has gone.
+#[derive(Clone, Copy, Debug)]
+pub struct Presence<V> {
+    when: bool,
+    offset: (i32, i32),
+    spring: fusuma_anim::SpringConfig,
+    view: V,
+}
+
+/// `view` while `when` is true; coming in from `offset`, and leaving to it, on a spring. Built the way it is at the start,
+/// shown or hidden, without a move.
+#[must_use]
+pub const fn present<V>(
+    when: bool,
+    offset: (i32, i32),
+    spring: fusuma_anim::SpringConfig,
+    view: V,
+) -> Presence<V> {
+    Presence {
+        when,
+        offset,
+        spring,
+        view,
+    }
+}
+
+impl<M: Clone, V: View<M>> View<M> for Presence<V> {
+    fn build<const N: usize, const K: usize>(
+        &self,
+        cx: &mut Cx<'_, M, N, K>,
+        parent: Option<NodeId>,
+    ) -> Result<NodeId, BuildError> {
+        let node = self.view.build(cx, parent)?;
+        cx.tree.set_hidden(node, !self.when);
+        Ok(node)
+    }
+
+    fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        let now = cx.rebuild(&self.view, node);
+        if now != node {
+            cx.tree.set_hidden(now, !self.when);
+        } else {
+            // It is leaving when it is on its way out, so a node that is still sliding out is not "shown".
+            let shown = !cx.tree.is_hidden(now) && !cx.tree.is_leaving(now);
+            if self.when && !shown {
+                cx.tree.animate_in(now, self.offset, self.spring);
+            } else if !self.when && shown {
+                cx.tree.animate_out(now, self.offset, self.spring);
+            }
+        }
+        cx.publish(node, now);
+    }
+}
+
+impl<V> ViewMarker for Presence<V> {}
+
 /// A view whose node has a style class: a number the theme's hooks map to a look, so a design system restyles a widget by
 /// name (`class(button("Delete"), DANGER)`) and the widget itself does not change.
 #[derive(Clone, Copy, Debug)]

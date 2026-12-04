@@ -43,8 +43,9 @@ pub use components::{
     steps, table, tag, tile, timeline, tree_item,
 };
 pub use container::{
-    Animated, Classed, Column, Container, Named, Row, Show, Styled, animate, card, class, column,
-    elevated, grid, grid_tracks, named, row, show, styled, wrap,
+    Animated, Classed, Column, Container, Flipping, Named, Presence, Row, Show, Styled, animate,
+    card, class, column, elevated, flipping, grid, grid_tracks, named, present, row, show, styled,
+    wrap,
 };
 #[cfg(feature = "box-model")]
 pub use container::{area, grid_areas};

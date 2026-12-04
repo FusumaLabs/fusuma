@@ -113,14 +113,19 @@ impl<const N: usize> Tree<N> {
         // Scroll containers whose children are being drawn, outermost first. Deeper nesting than this is
         // drawn without its own clip (the outer ones still clip).
         const OPEN: usize = 8;
-        let mut open = [0usize; OPEN];
+        // (node, true for a fade and false for a scroll clip)
+        let mut open = [(0usize, false); OPEN];
         let mut depth = 0;
         let mut result = Ok(());
         let mut cur = Some(root);
         while let Some(i) = cur {
-            while depth > 0 && !self.is_inside(i, open[depth - 1]) {
+            while depth > 0 && !self.is_inside(i, open[depth - 1].0) {
                 depth -= 1;
-                let done = self.end_scroll(open[depth], r, theme);
+                let done = if open[depth].1 {
+                    r.pop_layer()
+                } else {
+                    self.end_scroll(open[depth].0, r, theme)
+                };
                 result = result.and(done);
             }
             // A hidden node, and all it holds, is not drawn.
@@ -142,6 +147,39 @@ impl<const N: usize> Tree<N> {
                 let o = self.nodes[i].rect.intersect(&g);
                 o.w > 0 && o.h > 0
             });
+            // A fading node is drawn as one at its opacity (a renderer with no layers shows it or not, at the half).
+            if result.is_ok()
+                && seen
+                && let Some(alpha) = self.fade_of(i).filter(|a| *a < 255)
+            {
+                // `pop_layer` is called whether or not the renderer could fade the group.
+                let mut skip = depth >= OPEN && alpha < 128;
+                if depth < OPEN && alpha > 0 {
+                    match r.push_layer(self.nodes[i].rect, alpha) {
+                        Ok(faded) => {
+                            open[depth] = (i, true);
+                            depth += 1;
+                            // Where it cannot be faded it is there or not, at the half.
+                            skip = !faded && alpha < 128;
+                        }
+                        Err(e) => {
+                            result = Err(e);
+                            skip = true;
+                        }
+                    }
+                } else if alpha == 0 {
+                    skip = true;
+                }
+                if skip {
+                    // Ends the layer it began, and leaves what it holds undrawn.
+                    cur = self.after_subtree(i, root);
+                    if depth > 0 && open[depth - 1] == (i, true) {
+                        depth -= 1;
+                        result = result.and(r.pop_layer());
+                    }
+                    continue;
+                }
+            }
             if result.is_ok() && seen {
                 result = self.paint_node(i, r, theme);
             }
@@ -150,7 +188,7 @@ impl<const N: usize> Tree<N> {
                 result = r
                     .save()
                     .and_then(|()| r.clip_rounded(n.rect, theme.radius(n.style.round)));
-                open[depth] = i;
+                open[depth] = (i, false);
                 depth += 1;
             }
             // What lies over a surface is drawn after the host has filled it (see `paint_over`).
@@ -163,7 +201,11 @@ impl<const N: usize> Tree<N> {
         }
         while depth > 0 {
             depth -= 1;
-            let done = self.end_scroll(open[depth], r, theme);
+            let done = if open[depth].1 {
+                r.pop_layer()
+            } else {
+                self.end_scroll(open[depth].0, r, theme)
+            };
             result = result.and(done);
         }
         result
@@ -909,6 +951,60 @@ mod tests {
             apart(l, r) * 4 < apart(ul, ur),
             "the seam is soft: {l:?} {r:?}"
         );
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_fading_node_on_a_renderer_with_no_room_for_layers_is_there_or_not_and_never_fills_the_layer_stack()
+     {
+        let mut t = Tree::<8>::new();
+        let root = t.column(None, Style::new().padding(10)).unwrap();
+        let b = t
+            .button(Some(root), "Go", crate::ButtonVariant::Primary)
+            .unwrap();
+        let bounds = Rect::new(0, 0, 100, 60);
+        let mut s = layered(100, 60, 0);
+        t.update(&s, &THEME, bounds);
+        let at = {
+            let r = t.rect(b).unwrap();
+            (r.x + 3, r.y + 3)
+        };
+        // What is there with nothing of the button: the page under it.
+        let page = {
+            t.fade_to(b, 0, 1);
+            t.advance(&THEME, 5);
+            s.clear(THEME.colors.background).unwrap();
+            t.paint(&mut s, &THEME).unwrap();
+            t.fade_to(b, 255, 1);
+            t.advance(&THEME, 5);
+            s.pixel(at.0, at.1).unwrap()
+        };
+        let shown = |t: &mut Tree<8>, s: &mut Layered| {
+            s.clear(THEME.colors.background).unwrap();
+            t.paint(s, &THEME).unwrap();
+            s.pixel(at.0, at.1).unwrap() != page
+        };
+        // Far more frames than the layer stack is deep: each one begins and ends its layer.
+        t.fade_to(b, 200, 50);
+        t.advance(&THEME, 50);
+        for _ in 0..40 {
+            assert!(shown(&mut t, &mut s), "more than half there: drawn");
+            t.add_damage(bounds);
+        }
+        t.fade_to(b, 60, 1);
+        t.advance(&THEME, 5);
+        for _ in 0..40 {
+            t.add_damage(bounds);
+            assert!(!shown(&mut t, &mut s), "less than half there: left out");
+        }
+        // With room to keep the picture under it, the same node is drawn faded, not left out.
+        let mut roomy = layered(100, 60, 4000);
+        t.add_damage(bounds);
+        assert!(shown(&mut t, &mut roomy), "faded, as one");
+        for _ in 0..20 {
+            t.add_damage(bounds);
+            assert!(shown(&mut t, &mut roomy));
+        }
     }
 
     #[cfg(feature = "box-model")]

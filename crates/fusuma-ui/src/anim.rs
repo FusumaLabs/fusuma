@@ -25,7 +25,8 @@ impl<const N: usize> Tree<N> {
         let hovering = self.advance_hovers(dt_ms);
         let held = self.advance_gesture(dt_ms)
             | self.advance_slides(theme, dt_ms)
-            | self.advance_springs(theme, dt_ms);
+            | self.advance_springs(theme, dt_ms)
+            | self.advance_fades(theme, dt_ms);
         scrolling || bars || fading || toasts || held || spinning || hovering
     }
 

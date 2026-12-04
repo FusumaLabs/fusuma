@@ -20,6 +20,7 @@ mod dialog;
 mod dnd;
 mod elevation;
 mod event;
+mod fade;
 mod focus;
 mod fusuma;
 mod gauge;
@@ -69,6 +70,7 @@ pub use custom::{
 pub use decor::Decor;
 pub use elevation::{Elevation, ElevationStyle, paint_elevation};
 pub use event::Pointer;
+pub use fade::MAX_FADES;
 pub use focus::Key;
 pub use fusuma_render::{Along, Anchor, Fit};
 pub use gesture::{LONG_PRESS_MS, SWIPE_PX, Swipe, SwipeDir};

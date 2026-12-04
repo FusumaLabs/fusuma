@@ -253,10 +253,12 @@ impl<const N: usize> Tree<N> {
             let rect = Rect::new(n.rect.x, n.rect.y.saturating_add(slide), n.rect.w, n.rect.h);
             // Faded as one where the renderer can (the shadow does not show through the box, the border is not darker
             // over the fill); each colour faded where it cannot.
-            let grouped = alpha < 255 && r.push_layer(travel, alpha)?;
+            let pushed = alpha < 255;
+            let grouped = pushed && r.push_layer(travel, alpha)?;
             let alpha = if grouped { 255 } else { alpha };
             let drawn = self.paint_toast(i, r, theme, rect, alpha);
-            if grouped {
+            // Ended whether or not the renderer could fade the group.
+            if pushed {
                 r.pop_layer()?;
             }
             drawn?;

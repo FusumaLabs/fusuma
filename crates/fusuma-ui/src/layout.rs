@@ -118,6 +118,10 @@ impl<const N: usize> Tree<N> {
             },
         );
         self.layout(renderer, theme, bounds);
+        // A flip armed before this change slides what moved; the shifts it sets are laid out in a second pass.
+        if self.flip_apply() {
+            self.layout(renderer, theme, bounds);
+        }
     }
 
     /// Passes "disabled" down: a node is disabled if it or any ancestor is.

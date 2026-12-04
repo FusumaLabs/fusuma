@@ -679,3 +679,155 @@ fn a_shortcut_takes_the_keys_it_wants_and_leaves_the_others_to_the_widgets_and_a
     App::resized(&mut r, 640, 480, 200);
     assert_eq!(r.state().size, (640, 480));
 }
+
+mod layout_animation {
+    use super::*;
+    use fusuma::{flipping, present};
+    use fusuma_anim::SpringConfig;
+
+    #[derive(Clone, Copy, Debug)]
+    enum M3 {
+        Flip,
+        Hide,
+    }
+
+    #[derive(Clone, Copy, Default)]
+    struct S3 {
+        reversed: bool,
+        shown: bool,
+    }
+
+    struct Prog;
+
+    impl Program for Prog {
+        type State = S3;
+        type Msg = M3;
+        fn init() -> S3 {
+            S3 {
+                reversed: false,
+                shown: true,
+            }
+        }
+        fn update(s: &mut S3, m: M3) -> Task<M3> {
+            match m {
+                M3::Flip => s.reversed = !s.reversed,
+                M3::Hide => s.shown = !s.shown,
+            }
+            Task::none()
+        }
+        fn view<'a>(s: &'a S3, _: &Env) -> impl Children<M3> + 'a {
+            (
+                button("flip").on_press(M3::Flip),
+                button("hide").on_press(M3::Hide),
+                flipping(
+                    SpringConfig::STIFF,
+                    column((
+                        show(s.reversed, text_fmt(format_args!("X"))),
+                        text_fmt(format_args!("A")),
+                        text_fmt(format_args!("B")),
+                    )),
+                ),
+                present(
+                    s.shown,
+                    (80, 0),
+                    SpringConfig::STIFF,
+                    card((text_fmt(format_args!("panel")),)).padding(6),
+                ),
+            )
+        }
+    }
+
+    fn press(run: &mut Runner<Prog, 32, 8>, r: &mut Screen2, name: &str) {
+        let id = run.tree().semantics().find(|s| s.name == name).unwrap().id;
+        let rect = run.tree().rect(id).unwrap();
+        let p = Point::new(rect.x + 3, rect.y + 3);
+        for e in [Pointer::Down(p), Pointer::Up(p), Pointer::Leave] {
+            run.pointer(e);
+        }
+        run.frame(r).unwrap();
+    }
+
+    fn y_of(run: &Runner<Prog, 32, 8>, name: &str) -> i32 {
+        let id = run.tree().semantics().find(|s| s.name == name).unwrap().id;
+        run.tree().rect(id).unwrap().y
+    }
+
+    #[test]
+    fn children_of_a_flipping_container_slide_to_their_new_places_and_a_presence_slides_out_and_in()
+    {
+        let mut run = Runner::<Prog, 32, 8>::new(240, 240);
+        let mut r = screen();
+        run.frame(&mut r).unwrap();
+        let a0 = y_of(&run, "A");
+        press(&mut run, &mut r, "flip");
+        // The first frame after the change shows A still near where it was; it then travels down.
+        let a1 = y_of(&run, "A");
+        let mut frames = 0;
+        while run.tick(16) {
+            run.frame(&mut r).unwrap();
+            frames += 1;
+            assert!(frames < 300);
+        }
+        run.frame(&mut r).unwrap();
+        let end = y_of(&run, "A");
+        assert!(
+            end > a0 + 5,
+            "A ended lower, under the new row: {end} (was {a0})"
+        );
+        assert!(a1 < end - 3, "and began near its old place: {a1}");
+        assert!(frames > 3, "it took frames");
+        // A presence leaves with a slide, is hidden at the end, and comes back.
+        press(&mut run, &mut r, "hide");
+        assert!(
+            run.tree().semantics().any(|s| s.name == "panel"),
+            "still there, on its way out"
+        );
+        while run.tick(16) {
+            run.frame(&mut r).unwrap();
+        }
+        run.frame(&mut r).unwrap();
+        assert!(
+            !run.tree().semantics().any(|s| s.name == "panel"),
+            "hidden when gone"
+        );
+        press(&mut run, &mut r, "hide");
+        while run.tick(16) {
+            run.frame(&mut r).unwrap();
+        }
+        run.frame(&mut r).unwrap();
+        assert!(
+            run.tree().semantics().any(|s| s.name == "panel"),
+            "and back"
+        );
+        // Called back while it is still leaving, it turns round and stays.
+        press(&mut run, &mut r, "hide");
+        run.tick(16);
+        run.frame(&mut r).unwrap();
+        press(&mut run, &mut r, "hide");
+        while run.tick(16) {
+            run.frame(&mut r).unwrap();
+        }
+        run.frame(&mut r).unwrap();
+        assert!(
+            run.tree().semantics().any(|s| s.name == "panel"),
+            "it did not go"
+        );
+        // Sent away while it is still coming in, it turns round and goes.
+        press(&mut run, &mut r, "hide");
+        while run.tick(16) {
+            run.frame(&mut r).unwrap();
+        }
+        press(&mut run, &mut r, "hide");
+        run.tick(16);
+        run.frame(&mut r).unwrap();
+        press(&mut run, &mut r, "hide");
+        while run.tick(16) {
+            run.frame(&mut r).unwrap();
+        }
+        run.frame(&mut r).unwrap();
+        assert!(
+            !run.tree().semantics().any(|s| s.name == "panel"),
+            "it went"
+        );
+    }
+}

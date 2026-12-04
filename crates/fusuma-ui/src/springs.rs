@@ -11,6 +11,9 @@ use crate::tree::{NodeId, Tree};
 /// How many nodes can be on a spring at once.
 pub const MAX_SPRINGS: usize = 8;
 
+/// How long a node takes to fade as it arrives or leaves, in milliseconds.
+const FADE_MS: u32 = 200;
+
 /// The longest a spring is stepped in one go, in milliseconds (the spring itself takes at most this much per call).
 const STEP_MS: u32 = 50;
 
@@ -79,6 +82,7 @@ impl<const N: usize> Tree<N> {
     /// `config`. A node that is already shown starts from where it is, as [`animate_to`](Self::animate_to) does not jump.
     pub fn animate_in(&mut self, id: NodeId, from: (i32, i32), config: SpringConfig) {
         self.set_hidden(id, false);
+        self.fade_from_to(id, 0, 255, FADE_MS);
         self.set_offset(id, from);
         self.animate_to(id, (0, 0), config);
     }
@@ -88,6 +92,7 @@ impl<const N: usize> Tree<N> {
     /// got there keeps it.
     pub fn animate_out(&mut self, id: NodeId, to: (i32, i32), config: SpringConfig) {
         self.animate_to(id, to, config);
+        self.fade_to(id, 0, FADE_MS);
         match self.springs.iter_mut().flatten().find(|s| s.node == id) {
             Some(s) => s.hide_after = true,
             // It is there already: nothing to wait for.
@@ -95,11 +100,22 @@ impl<const N: usize> Tree<N> {
         }
     }
 
+    /// Whether node `id` is on its way out ([`animate_out`](Self::animate_out)) and not yet hidden.
+    #[must_use]
+    pub fn is_leaving(&self, id: NodeId) -> bool {
+        self.springs
+            .iter()
+            .flatten()
+            .any(|s| s.node == id && s.hide_after)
+    }
+
     /// Puts node `id` where it was going; hidden, and back in its place, when it was leaving.
     fn arrive(&mut self, id: NodeId, at: (i32, i32), hide: bool) {
         if hide {
             self.set_offset(id, (0, 0));
             self.set_hidden(id, true);
+            // Back to full for when it is shown again.
+            self.drop_fade(id);
         } else {
             self.set_offset(id, at);
         }
@@ -131,9 +147,25 @@ impl<const N: usize> Tree<N> {
         config: SpringConfig,
     ) {
         self.update(renderer, theme, bounds);
+        self.flip_pending = Some((*flip, config));
+        self.flip_apply();
+        self.update(renderer, theme, bounds);
+    }
+
+    /// Like [`flip_begin`](Self::flip_begin) and [`flip_end`](Self::flip_end) in one step for a tree that is rebuilt from a
+    /// description (a reactive view): notes the children of `parent` now, and the next [`update`](Self::update), after the
+    /// tree has been changed, slides the ones that moved. One parent at a time can wait; a second call replaces the first.
+    pub fn flip_arm(&mut self, parent: NodeId, config: SpringConfig) {
+        self.flip_pending = Some((self.flip_begin(parent), config));
+    }
+
+    /// Slides the nodes of an armed flip from where they were to where the layout has put them. True when there was one.
+    pub(crate) fn flip_apply(&mut self) -> bool {
+        let Some((flip, config)) = self.flip_pending.take() else {
+            return false;
+        };
         for &(id, x, y) in flip.at.iter().flatten() {
             let Some(r) = self.rect(id) else { continue };
-            // Its place without the shift it has now, and how far from there it was.
             let (sx, sy) = self.slide_offset(id).unwrap_or((0, 0));
             let from = (x - (r.x - sx), y - (r.y - sy));
             if from == (sx, sy) {
@@ -142,7 +174,7 @@ impl<const N: usize> Tree<N> {
             self.set_offset(id, from);
             self.animate_to(id, (0, 0), config);
         }
-        self.update(renderer, theme, bounds);
+        true
     }
 
     /// Puts node `id` at `offset` at once, and stops any spring it was on.
@@ -636,5 +668,26 @@ mod tests {
         t.animate_out(a, (90, 0), SpringConfig::STIFF);
         t.advance(&calm, 16);
         assert!(t.is_hidden(a));
+    }
+
+    #[test]
+    fn a_node_that_leaves_dissolves_as_it_slides_and_one_that_arrives_comes_up_from_nothing() {
+        let (mut t, _, [a, ..]) = row();
+        let i = t.slot(a).unwrap();
+        t.animate_out(a, (200, 0), SpringConfig::GENTLE);
+        t.advance(&THEME, 100);
+        let mid = t.fade_of(i).unwrap();
+        assert!(mid < 255 && mid > 0, "half way: {mid}");
+        while t.advance(&THEME, 16) {}
+        assert!(t.is_hidden(a));
+        assert_eq!(
+            t.fade_of(i),
+            None,
+            "full again for the next time it is shown"
+        );
+        t.animate_in(a, (-50, 0), SpringConfig::GENTLE);
+        assert_eq!(t.fade_of(i), Some(0), "it starts from nothing");
+        while t.advance(&THEME, 16) {}
+        assert_eq!(t.fade_of(i), None, "and ends as it is");
     }
 }
