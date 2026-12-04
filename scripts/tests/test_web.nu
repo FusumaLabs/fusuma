@@ -45,6 +45,7 @@ def "test web: publishing mirrors a staged copy into the demo folder only" [] {
     let a = (publish_args /tmp/k /tmp/stage false)
     assert ("--delete" in $a)
     assert ("--chmod=D755,F644" in $a) "a 0700 staging folder must not become the published folder's mode"
+    assert (not ("F644" in $a)) "the comma of the mode list is quoted, or nu splits it into a second argument"
     assert equal ($a | last 2) ["/tmp/stage/" $"($PUBLISH_TARGET):($PUBLISH_DIR)/"]
     assert equal $PUBLISH_DIR "demo" "the website's own deploy leaves demo/ alone, nothing else"
     assert (not ("--dry-run" in $a))
