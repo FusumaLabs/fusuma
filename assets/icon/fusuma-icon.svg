@@ -23,7 +23,7 @@
     <path d="M262 512A250 250 0 0 1 512 262" stroke-width="3" opacity=".5" stroke-dasharray="14 12"/>
     <path d="M512 512L391.8 391.8" stroke-width="4" opacity=".85"/>
     <path d="M422 512A90 90 0 0 1 448.4 448.4" stroke-width="4" opacity=".95" stroke="#cfe4f5"/>
-    <path d="M411.8 391.8h40M391.8 371.8v40" stroke-width="3.5" opacity=".6"/>
+    <path d="M371.8 391.8h40M391.8 371.8v40" stroke-width="3.5" opacity=".6"/>
     <circle cx="391.8" cy="391.8" r="9" fill="#cfe4f5" stroke="none"/>
   </g>
   <!-- washi door: kumiko lattice, the ball rendered -->
