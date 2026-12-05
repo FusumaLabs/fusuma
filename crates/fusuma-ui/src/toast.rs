@@ -312,9 +312,10 @@ impl<const N: usize> Tree<N> {
                     },
                 )?;
             }
-            r.fill_rect(rect, look.radius, with(look.fill))?;
+            let corners = theme.corners(look.radius);
+            corners.fill(r, rect, with(look.fill))?;
             if let Some(border) = look.border {
-                r.stroke_rect(rect, look.radius, theme.border_width, with(border))?;
+                corners.stroke(r, rect, theme.border_width, with(border))?;
             }
             let style = TextStyle::new(theme.text.body, with(look.text)).font(theme.fonts.body);
             let size = r.measure_text(text.as_str(), &style);

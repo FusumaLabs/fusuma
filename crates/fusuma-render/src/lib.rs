@@ -13,6 +13,7 @@
 #[cfg(feature = "bitmap")]
 pub mod bitmap;
 pub mod color;
+pub mod corners;
 pub mod dash;
 pub mod effects;
 pub use tsubo::geometry;
@@ -28,6 +29,7 @@ pub mod text;
 pub mod conformance;
 
 pub use color::Color;
+pub use corners::{CornerKind, CornerSet, CornerStyle, Corners, Outline};
 pub use dash::Dash;
 pub use effects::{BLUR_REACH, BlendMode, Direction, Gradient, MAX_STOPS, Shadow, blur_passes};
 pub use geometry::{Point, Rect, Size};

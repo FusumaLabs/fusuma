@@ -422,9 +422,10 @@ impl<const N: usize> Tree<N> {
         } else if let Some(shadow) = look.shadow {
             r.draw_shadow(rect, radius, shadow)?;
         }
-        r.fill_rect(rect, radius, look.fill)?;
+        let corners = theme.corners(radius);
+        corners.fill(r, rect, look.fill)?;
         if let Some(border) = look.border {
-            r.stroke_rect(rect, radius, theme.border_width, border)?;
+            corners.stroke(r, rect, theme.border_width, border)?;
         }
         crate::decor::ticks(
             r,
@@ -432,6 +433,7 @@ impl<const N: usize> Tree<N> {
             theme.decor.ticks,
             theme.border_width,
             theme.colors.primary,
+            theme.shaped_corners(),
         )?;
         crate::decor::lattice(
             r,

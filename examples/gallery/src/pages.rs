@@ -160,6 +160,12 @@ pub enum PageMsg {
     Shadows(u8),
     /// The softness of the blurred elevation, in thousandths.
     Blur(u16),
+    /// The shape of the corners: 0 as the design says, 1 round, 2 cut, 3 scooped, 4 square.
+    CornerShape(u8),
+    /// The corners that are shaped: 0 all, 1 top right and bottom left, 2 the two on top, 3 the top left one.
+    CornerSet(u8),
+    /// How round, a quarter of a percent (250 is the design's own).
+    Roundness(u16),
     /// An icon of the Icons page, by its index.
     IconPick(u16),
     /// A chip.
@@ -289,6 +295,12 @@ pub struct Extra {
     pub shadows: u8,
     /// How soft the blurred elevation is, in thousandths.
     pub blur: u16,
+    /// The corner shape (see [`PageMsg::CornerShape`]).
+    pub corner_shape: u8,
+    /// Which corners are shaped (see [`PageMsg::CornerSet`]).
+    pub corner_set: u8,
+    /// The size of the radii: 0 to 1000, 250 as the design says (see [`PageMsg::Roundness`]).
+    pub roundness: u16,
     /// The row of the long list that was picked.
     pub long_pick: u16,
     /// The long list's request: 0 none, 1 on its way, 2 answered, and how many times it was answered.
@@ -320,6 +332,9 @@ impl Extra {
         icon_filled: false,
         shadows: 0,
         blur: 1000,
+        corner_shape: 0,
+        corner_set: 0,
+        roundness: 250,
         long_pick: 0,
         load: 0,
         loaded: 0,
@@ -597,6 +612,76 @@ pub fn foundations<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a 
                 (!look.lite).then_some(type_scale),
                 (!look.lite).then_some(icon_card),
             ),
+        )
+        .width(Length::Fill(1))
+        .gap(look.gutter),
+    )
+}
+
+/// The Shape page: the corners of every box, chosen here and seen on the swatches and on real widgets.
+pub fn shape_page<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
+    let controls = card((
+        section("Corners"),
+        segmented(
+            &["Design", "Round", "Cut", "Scoop", "Square"],
+            usize::from(s.x.corner_shape),
+            |i| PageMsg::CornerShape(i as u8),
+        ),
+        segmented(
+            &["All", "Diagonal", "Top", "One"],
+            usize::from(s.x.corner_set),
+            |i| PageMsg::CornerSet(i as u8),
+        ),
+        row((
+            text("Size").caption(),
+            slider(s.x.roundness).on_change(PageMsg::Roundness),
+        ))
+        .width(Length::Fill(1))
+        .gap(look.sm)
+        .align(CrossAlign::Center),
+        paragraph("Every box takes its corners from the design. Cyberdeck cuts two of them, Fusuma rounds all four; here you choose.")
+            .caption(),
+    ))
+    .padding(look.md)
+    .gap(look.sm)
+    .width(Length::Fill(1));
+    let sizes = card((
+        section("Sizes"),
+        wrap((
+            swatch(look, "None", Surface::Border, Round::None),
+            swatch(look, "Small", Surface::Border, Round::Small),
+            swatch(look, "Medium", Surface::Border, Round::Medium),
+            swatch(look, "Large", Surface::Border, Round::Large),
+            swatch(look, "Full", Surface::Border, Round::Full),
+        ))
+        .width(Length::Fill(1))
+        .gap(look.md),
+    ))
+    .padding(look.md)
+    .gap(look.sm)
+    .width(Length::Fill(1));
+    let widgets = card((
+        section("On widgets"),
+        side_by_side(
+            look,
+            (
+                button("Primary").primary().on_press(PageMsg::Click),
+                button("Secondary").on_press(PageMsg::Click),
+                (!look.lite).then(|| button("Disabled").primary().enabled(false)),
+            ),
+        ),
+        (!look.lite).then(|| checkbox("A checkbox", s.notify).on_toggle(PageMsg::Notify)),
+        (!look.lite).then(|| slider(s.volume).on_change(PageMsg::Volume)),
+    ))
+    .padding(look.md)
+    .gap(look.sm)
+    .width(Length::Fill(1));
+    (
+        (!look.lite).then(|| text("Shape").title()),
+        (!look.lite).then(|| text("Round, cut or scooped: the corners of every box.").caption()),
+        grid(
+            look.columns,
+            (controls, sizes, (!look.lite).then_some(widgets)),
         )
         .width(Length::Fill(1))
         .gap(look.gutter),

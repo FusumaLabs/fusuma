@@ -1,7 +1,7 @@
 //! The palettes, made from `design/palettes/<name>/*.tokens.json` by `nu scripts/design.nu generate`. Do not edit: change the
 //! tokens and generate again.
 
-use fusuma_render::{Color, Font};
+use fusuma_render::{Color, CornerKind, CornerSet, CornerStyle, Font};
 
 use crate::decor::Decor;
 use crate::elevation::ElevationStyle;
@@ -1124,9 +1124,9 @@ pub(crate) const CYBERDECK_THEME: Theme = Theme {
         lg: 14,
     },
     radii: Radii {
-        sm: 0,
-        md: 2,
-        lg: 3,
+        sm: 4,
+        md: 8,
+        lg: 12,
     },
     text: TextSizes {
         caption: 10,
@@ -1164,6 +1164,10 @@ pub(crate) const CYBERDECK_THEME: Theme = Theme {
         lattice: 0,
         bar: 0,
         outline: false,
+    },
+    corner_style: CornerStyle {
+        kind: CornerKind::Chamfer,
+        set: CornerSet::from_bits(10),
     },
 };
 
@@ -1217,5 +1221,9 @@ pub(crate) const FUSUMA_THEME: Theme = Theme {
         lattice: 0,
         bar: 4,
         outline: true,
+    },
+    corner_style: CornerStyle {
+        kind: CornerKind::Round,
+        set: CornerSet::from_bits(15),
     },
 };

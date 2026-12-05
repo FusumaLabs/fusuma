@@ -3,7 +3,7 @@
 //! stack, clip and translation stay consistent.
 
 use fusuma_render::effects::{Gradient, Shadow};
-use fusuma_render::{Align, Color, Dash, Image, PathCmd, Point, Probe, Rect, Renderer, TextStyle};
+use fusuma_render::{Align, Color, CornerKind, CornerSet, CornerStyle, Dash, Image, PathCmd, Point, Probe, Rect, Renderer, TextStyle};
 use fusuma_render_integer::{Dither, Embedded, Frame, MonoFrame};
 use libfuzzer_sys::fuzz_target;
 
@@ -46,7 +46,7 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
     let mut depth = 0usize;
     let mut layers = 0usize;
     for _ in 0..64 {
-        match b.u8() % 18 {
+        match b.u8() % 19 {
             0 => {
                 if r.save().is_ok() {
                     depth += 1;
@@ -173,6 +173,24 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
                 if let Ok(shader) = fusuma_render::TextShader::parse(&text) {
                     let u = fusuma_render::Uniforms::at(b.u32()).param(1, b.i32());
                     drop(r.draw_shader(b.rect(), b.u32(), &shader, u));
+                }
+            }
+            18 => {
+                // A box with its corners cut, scooped or rounded, filled, bordered or clipped to.
+                let style = CornerStyle {
+                    kind: match b.u8() % 3 {
+                        0 => CornerKind::Round,
+                        1 => CornerKind::Chamfer,
+                        _ => CornerKind::Scoop,
+                    },
+                    set: CornerSet::from_bits(b.u8()),
+                };
+                let corners = style.of(b.u32());
+                let rect = b.rect();
+                match b.u8() % 3 {
+                    0 => drop(corners.fill(r, rect, b.color())),
+                    1 => drop(corners.stroke(r, rect, b.u32(), b.color())),
+                    _ => drop(corners.within(r, rect, |r, radius| r.fill_rect(rect, radius, Color::WHITE))),
                 }
             }
             _ => {

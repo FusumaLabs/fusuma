@@ -187,7 +187,7 @@ impl<const N: usize> Tree<N> {
                 let n = &self.nodes[i];
                 result = r
                     .save()
-                    .and_then(|()| r.clip_rounded(n.rect, theme.radius(n.style.round)));
+                    .and_then(|()| theme.corners_of(n.style.round).clip(r, n.rect));
                 open[depth] = (i, false);
                 depth += 1;
             }
@@ -380,14 +380,19 @@ impl<const N: usize> Tree<N> {
                         )?;
                     }
                     let radius = theme.radius(n.style.round);
+                    let corners = theme.corners(radius);
                     match theme.gradient(n.style.background) {
-                        Some(g) => r.fill_gradient(rect, radius, g)?,
-                        None if n.style.background == crate::theme::Surface::Frost => {
-                            let blurred = r.blur_backdrop(rect, radius, FROST_BLUR)?;
-                            let a = if blurred { FROST_TINT } else { FROST_SOLID };
-                            r.fill_rect(rect, radius, color.with_alpha(a))?;
+                        Some(g) => {
+                            corners.within(r, rect, |r, radius| r.fill_gradient(rect, radius, g))?
                         }
-                        None => r.fill_rect(rect, radius, color)?,
+                        None if n.style.background == crate::theme::Surface::Frost => {
+                            let blurred = corners.within(r, rect, |r, radius| {
+                                r.blur_backdrop(rect, radius, FROST_BLUR)
+                            })?;
+                            let a = if blurred { FROST_TINT } else { FROST_SOLID };
+                            corners.fill(r, rect, color.with_alpha(a))?;
+                        }
+                        None => corners.fill(r, rect, color)?,
                     }
                     // A card gets an outline and ticks in the corners.
                     if (theme.decor.ticks != 0
@@ -399,18 +404,14 @@ impl<const N: usize> Tree<N> {
                             crate::theme::Surface::Surface | crate::theme::Surface::Raised
                         )
                     {
-                        r.stroke_rect(
-                            rect,
-                            theme.radius(n.style.round),
-                            theme.border_width,
-                            theme.colors.border,
-                        )?;
+                        corners.stroke(r, rect, theme.border_width, theme.colors.border)?;
                         crate::decor::ticks(
                             r,
                             rect,
                             theme.decor.ticks,
                             theme.border_width,
                             theme.colors.border_strong,
+                            theme.shaped_corners(),
                         )?;
                         crate::decor::lattice(
                             r,
@@ -470,9 +471,10 @@ impl<const N: usize> Tree<N> {
                 let Some(look) = self.button_look(i, theme) else {
                     return Ok(());
                 };
-                r.fill_rect(rect, look.radius, look.background)?;
+                let corners = theme.corners(look.radius);
+                corners.fill(r, rect, look.background)?;
                 if let Some(border) = look.border {
-                    r.stroke_rect(rect, look.radius, theme.border_width, border)?;
+                    corners.stroke(r, rect, theme.border_width, border)?;
                 }
                 let m = Self::measure_icon_text(r, theme, icon, filled, text.as_str());
                 let x = centred(rect, m.size()).x;

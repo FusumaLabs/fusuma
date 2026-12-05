@@ -73,7 +73,7 @@ pub use elevation::{Elevation, ElevationStyle, paint_elevation};
 pub use event::Pointer;
 pub use fade::MAX_FADES;
 pub use focus::Key;
-pub use fusuma_render::{Along, Anchor, Fit};
+pub use fusuma_render::{Along, Anchor, CornerKind, CornerSet, CornerStyle, Corners, Fit};
 pub use gesture::{LONG_PRESS_MS, SWIPE_PX, Swipe, SwipeDir};
 pub use ids::Id;
 pub use layers::{Layer, LayerKind, LayerPlan, MAX_SURFACES};

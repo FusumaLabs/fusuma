@@ -138,6 +138,8 @@ fn numbers(t: &Theme) -> Vec<(String, u32)> {
         ("decor/dots", t.decor.dots),
         ("decor/lattice", t.decor.lattice),
         ("decor/bar", t.decor.bar),
+        ("corner/kind", t.corner_style.kind as u32),
+        ("corner/set", u32::from(t.corner_style.set.bits())),
         ("motion/fast", t.motion.fast_ms),
         ("motion/normal", t.motion.normal_ms),
         ("motion/slow", t.motion.slow_ms),

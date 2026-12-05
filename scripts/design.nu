@@ -40,7 +40,7 @@ export def rgb [hex: string]: nothing -> string {
 
 # The Rust source of every palette in design/palettes: one `Palette` constant each, from the dark and the light token file.
 export def palettes_rs [dir: string]: nothing -> string {
-    mut out = "//! The palettes, made from `design/palettes/<name>/*.tokens.json` by `nu scripts/design.nu generate`. Do not edit: change the\n//! tokens and generate again.\n\nuse fusuma_render::{Color, Font};\n\nuse crate::decor::Decor;\nuse crate::elevation::ElevationStyle;\nuse crate::theme::{Colors, Fonts, Hooks, MotionTimes, Palette, Radii, Spacing, TextSizes, Theme};\n"
+    mut out = "//! The palettes, made from `design/palettes/<name>/*.tokens.json` by `nu scripts/design.nu generate`. Do not edit: change the\n//! tokens and generate again.\n\nuse fusuma_render::{Color, CornerKind, CornerSet, CornerStyle, Font};\n\nuse crate::decor::Decor;\nuse crate::elevation::ElevationStyle;\nuse crate::theme::{Colors, Fonts, Hooks, MotionTimes, Palette, Radii, Spacing, TextSizes, Theme};\n"
     let roles = [background surface surface-raised border border-strong text text-muted text-disabled primary primary-hover primary-active on-primary danger success warning info]
     for entry in (ls $dir | where type == dir | sort-by name) {
         let name = ($entry.name | path basename)
@@ -60,6 +60,8 @@ export def palettes_rs [dir: string]: nothing -> string {
 }
 
 const FONTS = {sans: "Sans", sans-bold: "SansBold", mono: "Mono", bitmap: "Bitmap", icons: "Icons"}
+const CORNER_KINDS = {round: "Round", chamfer: "Chamfer", scoop: "Scoop"}
+const CORNER_BITS = {top-left: 1, top-right: 2, bottom-right: 4, bottom-left: 8}
 const ELEVATIONS = {off: "Off", sheets: "Sheets", blur: "Blur"}
 
 # The Rust of each design system's `Theme` without its hooks, from design/systems/<id>.toml: `pub(crate) const <ID>_THEME`.
@@ -83,6 +85,11 @@ export def themes_rs [dir: string]: nothing -> string {
         $out += $"    motion: MotionTimes { fast_ms: ($t.motion.fast), normal_ms: ($t.motion.normal), slow_ms: ($t.motion.slow), bar_hold_ms: ($t.motion.bar_hold), bar_fade_ms: ($t.motion.bar_fade) },\n"
         $out += $"    hooks: Hooks::NONE,\n    cells: ($t.cells),\n"
         $out += $"    decor: Decor { ticks: ($t.decor.ticks), hatch: ($t.decor.hatch), dots: ($t.decor.dots), frame: ($t.decor.frame), lattice: ($t.decor.lattice), bar: ($t.decor.bar), outline: ($t.decor.outline) },\n"
+        # The corners: a kind and the list of corners it is applied to (all of them when the list is left out).
+        let kind = ($t | get -o corner.kind | default "round")
+        let set = ($t | get -o corner.set | default [top-left top-right bottom-right bottom-left])
+        let bits = ($set | each { |c| $CORNER_BITS | get $c } | math sum)
+        $out += $"    corner_style: CornerStyle { kind: CornerKind::($CORNER_KINDS | get $kind), set: CornerSet::from_bits\(($bits)\) },\n"
         $out += "};\n"
     }
     $out

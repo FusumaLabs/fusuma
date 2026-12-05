@@ -14,9 +14,14 @@ md = 8
 lg = 14
 
 [radius]
-sm = 0
-md = 2
-lg = 3
+sm = 4
+md = 8
+lg = 12
+
+# Cut corners, top right and bottom left, as on a cyberpunk panel; the radius is the leg of the cut.
+[corner]
+kind = "chamfer"
+set = ["top-right", "bottom-left"]
 
 [text]
 caption = 10

@@ -726,9 +726,10 @@ impl<const N: usize> Tree<N> {
                     look.text = theme.colors.text;
                 }
                 if let Some(fill) = look.fill {
-                    r.fill_rect(rect, look.radius, fill)?;
+                    let corners = theme.corners(look.radius);
+                    corners.fill(r, rect, fill)?;
                     if segment && selected {
-                        r.stroke_rect(rect, look.radius, theme.border_width, theme.colors.border)?;
+                        corners.stroke(r, rect, theme.border_width, theme.colors.border)?;
                     }
                 }
                 if selected && !segment {
@@ -1149,7 +1150,9 @@ impl<const N: usize> Tree<N> {
         radius: u32,
     ) -> Result<(), R::Error> {
         if self.focus_ring_shown(i) {
-            r.stroke_rect(self.nodes[i].rect, radius, 2, theme.colors.text)?;
+            theme
+                .corners(radius)
+                .stroke(r, self.nodes[i].rect, 2, theme.colors.text)?;
         }
         Ok(())
     }

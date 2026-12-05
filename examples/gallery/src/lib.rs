@@ -214,6 +214,8 @@ pub enum Page {
     Controls,
     /// A text field.
     Text,
+    /// The corners of every box: round, cut or scooped, which of them, how big.
+    Shape,
     /// How high a box sits and how the theme draws it.
     Elevation,
     /// The bundled fonts.
@@ -253,8 +255,9 @@ pub enum Page {
 
 impl Page {
     /// Every page, in sidebar order.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Foundations,
+        Self::Shape,
         Self::Elevation,
         Self::Typography,
         Self::Icons,
@@ -284,7 +287,9 @@ impl Page {
     #[must_use]
     pub const fn section(self) -> &'static str {
         match self {
-            Self::Foundations | Self::Elevation | Self::Typography | Self::Icons => "Foundations",
+            Self::Foundations | Self::Shape | Self::Elevation | Self::Typography | Self::Icons => {
+                "Foundations"
+            }
             Self::Buttons | Self::Selection | Self::Controls | Self::Text | Self::Pickers => {
                 "Input"
             }
@@ -320,6 +325,7 @@ impl Page {
             Self::Progress => "Progress",
             Self::Controls => "Controls",
             Self::Text => "Text",
+            Self::Shape => "Shape",
             Self::Elevation => "Elevation",
             Self::Typography => "Typography",
             Self::Icons => "Icons",
@@ -512,8 +518,8 @@ impl Model {
     }
 
     /// The pages in the order they are shown, and how many.
-    fn shown(&self) -> ([Page; 24], usize) {
-        let mut out = [Page::Foundations; 24];
+    fn shown(&self) -> ([Page; 25], usize) {
+        let mut out = [Page::Foundations; 25];
         let mut n = 0;
         for p in Page::ALL {
             if !self.hidden(p) {
@@ -554,9 +560,32 @@ impl Model {
             _ => t.elevation_style,
         };
         t.elevation_blur = self.x.blur;
+        t = t.with_roundness(u32::from(self.x.roundness) * 4);
+        if let Some(style) = self.corner_style() {
+            t = t.with_corner_style(style);
+        }
         t.with_text_scale(u32::from(env.text_scale))
             .scaled(env.scale())
             .with_motion(budget)
+    }
+
+    /// The corners the Foundations page chose, or None to keep the design's own.
+    fn corner_style(&self) -> Option<fusuma::CornerStyle> {
+        use fusuma::{CornerKind, CornerSet, CornerStyle};
+        let kind = match self.x.corner_shape {
+            1 => CornerKind::Round,
+            2 => CornerKind::Chamfer,
+            3 => CornerKind::Scoop,
+            4 => return Some(CornerStyle::SQUARE),
+            _ => return None,
+        };
+        let set = match self.x.corner_set {
+            1 => CornerSet::DIAGONAL,
+            2 => CornerSet::TOP,
+            3 => CornerSet::TOP_LEFT,
+            _ => CornerSet::ALL,
+        };
+        Some(CornerStyle { kind, set })
     }
 
     /// Shows `page`.
@@ -696,6 +725,9 @@ impl Model {
                 self.x.loaded = self.x.loaded.saturating_add(1);
             }
             P::Blur(v) => self.x.blur = v.min(1000),
+            P::CornerShape(i) => self.x.corner_shape = i.min(4),
+            P::CornerSet(i) => self.x.corner_set = i.min(3),
+            P::Roundness(v) => self.x.roundness = v.min(1000),
             P::IconPick(i) => {
                 self.x.icon_pick = i;
                 self.status = Buf::fmt(format_args!(
@@ -1103,6 +1135,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                             | Page::Bars
                             | Page::Icons
                             | Page::Foundations
+                            | Page::Shape
                             | Page::Elevation
                             | Page::Typography
                             | Page::AgentDetail
@@ -1140,7 +1173,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                     lazy(&key, move || {
                         if micro {
                             // A tiny panel: one tile to a row, a list the keys walk through.
-                            let tiles: [_; 24] = core::array::from_fn(|i| {
+                            let tiles: [_; 25] = core::array::from_fn(|i| {
                                 let p = Page::ALL[i];
                                 (!m.hidden(p)).then(|| {
                                     tile(
@@ -1154,7 +1187,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                             });
                             Either::First(grid(scroll(tiles), gap))
                         } else {
-                            let rows: [_; 12] = core::array::from_fn(|r| {
+                            let rows: [_; 13] = core::array::from_fn(|r| {
                                 let k = 2 * r;
                                 // An odd number of pages leaves the last row half empty: a spacer keeps the tile as
                                 // wide as the others.
@@ -1203,7 +1236,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
         let key = (m.page.name(), design.title(), sp.sm, sp.xs, side);
         let sidebar = lazy(&key, move || {
             // A caption over the first page of each section, then the pages.
-            let entries: [_; 48] = core::array::from_fn(|k| {
+            let entries: [_; 50] = core::array::from_fn(|k| {
                 let p = Page::ALL[k / 2];
                 if m.hidden(p) {
                     None
@@ -1574,6 +1607,7 @@ impl PageView<'_> {
             Page::Progress => self.put(cx, at, pages::progress_page(look, s)),
             Page::Controls => self.put(cx, at, pages::controls(look, s)),
             Page::Text => self.put(cx, at, pages::text_page(look, s)),
+            Page::Shape => self.put(cx, at, pages::shape_page(look, s)),
             Page::Elevation => self.put(cx, at, pages::elevation(look, s)),
             Page::Typography => self.put(cx, at, pages::typography(look, s)),
             Page::Icons => self.put(cx, at, pages::icons_page(look, s)),
@@ -2513,7 +2547,7 @@ mod tests {
         );
         s.key(Key::Next);
         assert_eq!(s.tree().focused(), s.sidebar_item(Page::Foundations));
-        for _ in 0..5 {
+        for _ in 0..6 {
             s.key(Key::Down);
         }
         s.key(Key::Activate);
@@ -2717,6 +2751,94 @@ mod tests {
         if let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") {
             let png = fusuma::renderers::vello_cpu::png(&r).unwrap();
             std::fs::write(std::format!("{dir}/icons-filled.png"), png).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_corners_choice_changes_the_shape_and_the_size_of_every_box() {
+        use fusuma::{CornerKind, CornerSet, CornerStyle};
+        let (mut s, mut r) = app();
+        go(&mut s, Page::Shape);
+        let design = *s.theme();
+        let radii = design.radii;
+        // As the design says: nothing changes.
+        assert_eq!(s.model().x.roundness, 250);
+        // A cut on the diagonal.
+        s.send(pages::PageMsg::CornerShape(2));
+        s.send(pages::PageMsg::CornerSet(1));
+        assert_eq!(
+            s.theme().corner_style,
+            CornerStyle {
+                kind: CornerKind::Chamfer,
+                set: CornerSet::DIAGONAL
+            }
+        );
+        // Each shape and each set, alone.
+        for (shape, kind) in [(1, CornerKind::Round), (3, CornerKind::Scoop)] {
+            s.send(pages::PageMsg::CornerShape(shape));
+            assert_eq!(s.theme().corner_style.kind, kind, "shape {shape}");
+        }
+        s.send(pages::PageMsg::CornerShape(4));
+        assert_eq!(s.theme().corner_style, CornerStyle::SQUARE);
+        s.send(pages::PageMsg::CornerShape(2));
+        for (set, want) in [
+            (0, CornerSet::ALL),
+            (1, CornerSet::DIAGONAL),
+            (2, CornerSet::TOP),
+            (3, CornerSet::TOP_LEFT),
+        ] {
+            s.send(pages::PageMsg::CornerSet(set));
+            assert_eq!(s.theme().corner_style.set, want, "set {set}");
+        }
+        // Back to the design.
+        s.send(pages::PageMsg::CornerShape(0));
+        assert_eq!(s.theme().corner_style, design.corner_style);
+        // The size: twice, none.
+        s.send(pages::PageMsg::Roundness(500));
+        let twice = s.theme().radii;
+        assert_eq!(
+            (twice.sm, twice.md, twice.lg),
+            (radii.sm * 2, radii.md * 2, radii.lg * 2)
+        );
+        s.send(pages::PageMsg::Roundness(0));
+        assert_eq!(s.theme().radii.lg, 0);
+        s.send(pages::PageMsg::Roundness(5000));
+        assert_eq!(
+            s.model().x.roundness,
+            1000,
+            "the slider stops at four times"
+        );
+        // And the pictures differ.
+        let mut seen = std::vec::Vec::new();
+        for (shape, size) in [(0, 250), (1, 1000), (2, 1000), (3, 1000), (4, 1000)] {
+            s.send(pages::PageMsg::CornerShape(shape));
+            s.send(pages::PageMsg::Roundness(size));
+            s.frame(&mut r).unwrap();
+            seen.push(fusuma::renderers::vello_cpu::png(&r).unwrap());
+            if let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") {
+                std::fs::write(
+                    std::format!("{dir}/corners-{shape}.png"),
+                    &seen[seen.len() - 1],
+                )
+                .unwrap();
+            }
+        }
+        for i in 1..seen.len() {
+            assert_ne!(seen[0], seen[i], "shape {i} shows");
+        }
+        // The cyberdeck design comes with cut corners on the diagonal; fusuma's is round.
+        s.send(pages::PageMsg::CornerShape(0));
+        s.send(pages::PageMsg::Roundness(250));
+        assert_eq!(s.theme().corner_style, CornerStyle::ROUND);
+        s.send(Msg::Design(1));
+        assert_eq!(s.theme().corner_style, CornerStyle::CYBER);
+        s.frame(&mut r).unwrap();
+        if let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") {
+            std::fs::write(
+                std::format!("{dir}/corners-cyberdeck.png"),
+                fusuma::renderers::vello_cpu::png(&r).unwrap(),
+            )
+            .unwrap();
         }
     }
 
@@ -2995,7 +3117,7 @@ mod tests {
                 let t = s.theme();
                 assert_eq!(
                     (t.radii.sm, t.elevation, t.fonts.body),
-                    (0, 0, fusuma::render::Font::Mono)
+                    (4, 0, fusuma::render::Font::Mono)
                 );
                 assert_ne!(t.decor, fusuma::Decor::NONE);
                 assert_eq!(

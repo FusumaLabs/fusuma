@@ -41,14 +41,16 @@ Contrast is the WCAG ratio of the colour against the surface it is read on (`on-
 
 | token | px |
 | --- | --- |
+| `corner/kind` | 1 |
+| `corner/set` | 10 |
 | `decor/bar` | 0 |
 | `decor/dots` | 3 |
 | `decor/hatch` | 5 |
 | `decor/lattice` | 0 |
 | `decor/ticks` | 8 |
-| `radius/lg` | 3 |
-| `radius/md` | 2 |
-| `radius/sm` | 0 |
+| `radius/lg` | 12 |
+| `radius/md` | 8 |
+| `radius/sm` | 4 |
 | `size/border` | 1 |
 | `size/control-height` | 44 |
 | `size/elevation` | 0 |
@@ -78,18 +80,18 @@ fast 80 ms, normal 160 ms, slow 300 ms.
 
 | widget | look |
 | --- | --- |
-| primary button, idle | `primary` fill, no outline, `on-primary` text, radius 0 |
-| primary button, hover | `primary-hover` fill, no outline, `on-primary` text, radius 0 |
-| primary button, pressed | `primary-active` fill, no outline, `on-primary` text, radius 0 |
-| primary button, disabled | `surface` fill, `border` outline, `text-disabled` text, radius 0 |
-| secondary button, idle | `surface` fill, `border-strong` outline, `text` text, radius 0 |
-| secondary button, hover | `surface-raised` fill, `border-strong` outline, `text` text, radius 0 |
-| secondary button, pressed | `border` fill, `border-strong` outline, `text` text, radius 0 |
-| secondary button, disabled | `surface` fill, `border` outline, `text-disabled` text, radius 0 |
-| ghost button, idle | #1e1e21 fill, no outline, `text` text, radius 0 |
-| ghost button, hover | `surface-raised` fill, no outline, `text` text, radius 0 |
-| ghost button, pressed | `border` fill, no outline, `text` text, radius 0 |
-| ghost button, disabled | `surface` fill, `border` outline, `text-disabled` text, radius 0 |
+| primary button, idle | `primary` fill, no outline, `on-primary` text, radius 4 |
+| primary button, hover | `primary-hover` fill, no outline, `on-primary` text, radius 4 |
+| primary button, pressed | `primary-active` fill, no outline, `on-primary` text, radius 4 |
+| primary button, disabled | `surface` fill, `border` outline, `text-disabled` text, radius 4 |
+| secondary button, idle | `surface` fill, `border-strong` outline, `text` text, radius 4 |
+| secondary button, hover | `surface-raised` fill, `border-strong` outline, `text` text, radius 4 |
+| secondary button, pressed | `border` fill, `border-strong` outline, `text` text, radius 4 |
+| secondary button, disabled | `surface` fill, `border` outline, `text-disabled` text, radius 4 |
+| ghost button, idle | #1e1e21 fill, no outline, `text` text, radius 4 |
+| ghost button, hover | `surface-raised` fill, no outline, `text` text, radius 4 |
+| ghost button, pressed | `border` fill, no outline, `text` text, radius 4 |
+| ghost button, disabled | `surface` fill, `border` outline, `text-disabled` text, radius 4 |
 | list item, chosen | `surface` fill, hatched, `text` text |
 | list item, idle | no fill, `text` text |
 | list item, hover | `surface-raised` fill, `text` text |
@@ -97,8 +99,8 @@ fast 80 ms, normal 160 ms, slow 300 ms.
 | tab, chosen | `surface` fill, hatched, `text` text, `primary` bar under it |
 | tab, idle | no fill, `text-muted` text |
 | tab, hover | `surface-raised` fill, `text` text |
-| dialog | `surface` fill, `border-strong` outline, radius 2, no shadow, corner ticks |
-| menu | `surface` fill, `border-strong` outline, radius 2, no shadow, corner ticks |
-| toast | `surface-raised` fill, `primary` outline, radius 2, no shadow |
+| dialog | `surface` fill, `border-strong` outline, radius 8, no shadow, corner ticks |
+| menu | `surface` fill, `border-strong` outline, radius 8, no shadow, corner ticks |
+| toast | `surface-raised` fill, `primary` outline, radius 8, no shadow |
 
 Source of the look: `crates/fusuma-ui/src/cyberdeck.rs`.

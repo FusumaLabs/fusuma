@@ -232,7 +232,7 @@ impl<const N: usize> Tree<N> {
         let look = theme.tab_in(n.class, self.widget_state(i), selected);
         let (fill, color) = (look.fill, look.text);
         if let Some(fill) = fill {
-            r.fill_rect(rect, look.radius, fill)?;
+            theme.corners(look.radius).fill(r, rect, fill)?;
         }
         if selected && theme.decor.hatch != 0 {
             crate::decor::hatch(

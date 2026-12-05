@@ -781,9 +781,10 @@ impl<const N: usize> Tree<N> {
         let rect = n.rect;
         let focused = self.focus == Some(self.id_of(i));
         let radius = theme.radii.md;
-        r.fill_rect(
+        let corners = theme.corners(radius);
+        corners.fill(
+            r,
             rect,
-            radius,
             if n.disabled_eff {
                 c.surface
             } else {
@@ -799,7 +800,7 @@ impl<const N: usize> Tree<N> {
         } else {
             (c.border_strong, theme.border_width)
         };
-        r.stroke_rect(rect, radius, width, border)?;
+        corners.stroke(r, rect, width, border)?;
         if rows > 0 {
             return self.paint_text_area(i, r, theme);
         }

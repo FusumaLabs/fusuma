@@ -189,6 +189,8 @@ pub struct Theme {
     pub cells: bool,
     /// Corner ticks, hatch, dotted tracks and a frame progress bar ([`Decor::NONE`](crate::decor::Decor::NONE) in the defaults).
     pub decor: crate::decor::Decor,
+    /// How the corners of boxes are shaped: rounded, cut off or scooped, and which of the four (see [`Theme::corners`]).
+    pub corner_style: fusuma_render::CornerStyle,
 }
 
 /// A style class: a number a view gives a widget (`.class(..)` in `fusuma`) that the hooks of a design system map to a
@@ -325,7 +327,57 @@ impl Fonts {
     };
 }
 
+const fn scaled(radius: u32, permille: u32) -> u32 {
+    (radius as u64 * permille as u64 / 1000) as u32
+}
+
 impl Theme {
+    /// The corners of a box whose radius is `radius` pixels, shaped as this design says: what a widget draws its box with
+    /// ([`Corners::fill`](fusuma_render::Corners::fill) and the like).
+    #[must_use]
+    pub const fn corners(&self, radius: u32) -> fusuma_render::Corners {
+        self.corner_style.of(radius)
+    }
+
+    /// The corners of a box of the [`Round`] `round`.
+    #[must_use]
+    pub const fn corners_of(&self, round: Round) -> fusuma_render::Corners {
+        self.corner_style.of(self.radius(round))
+    }
+
+    /// This theme with its corners shaped as `style`: [`CornerStyle::CYBER`](fusuma_render::CornerStyle::CYBER) cuts the top
+    /// right and bottom left corners, [`CornerStyle::TICKET`](fusuma_render::CornerStyle::TICKET) scoops all four.
+    #[must_use]
+    pub const fn with_corner_style(self, style: fusuma_render::CornerStyle) -> Self {
+        Self {
+            corner_style: style,
+            ..self
+        }
+    }
+
+    /// This theme with every radius `permille` thousandths of what it was: 0 for square boxes, 2000 for twice as round.
+    /// Apply it to the design's own theme; applied twice it multiplies twice.
+    #[must_use]
+    pub const fn with_roundness(self, permille: u32) -> Self {
+        Self {
+            radii: Radii {
+                sm: scaled(self.radii.sm, permille),
+                md: scaled(self.radii.md, permille),
+                lg: scaled(self.radii.lg, permille),
+            },
+            ..self
+        }
+    }
+
+    /// The corners of this design that are cut off or scooped, where the plain ticks of a card would stick out into the cut.
+    #[must_use]
+    pub const fn shaped_corners(&self) -> fusuma_render::CornerSet {
+        match self.corner_style.kind {
+            fusuma_render::CornerKind::Round => fusuma_render::CornerSet::NONE,
+            _ => self.corner_style.set,
+        }
+    }
+
     /// This theme with a blurred elevation `permille` thousandths as soft as the full blur.
     #[must_use]
     pub const fn with_elevation_blur(self, permille: u16) -> Self {
@@ -1076,9 +1128,10 @@ impl Theme {
         hooks: Hooks::NONE,
         cells: false,
         decor: crate::decor::Decor::NONE,
+        corner_style: fusuma_render::CornerStyle::ROUND,
     };
 
-    /// The cyberdeck design: near-black, mono text, one orange accent, outlines and decoration, square corners. Colours are
+    /// The cyberdeck design: near-black, mono text, one orange accent, outlines and decoration, cut corners. Colours are
     /// [`Palette::CYBERDECK`]'s dark ones; use [`with_colors`](Self::with_colors) for the light.
     pub const CYBERDECK: Self = crate::cyberdeck::THEME;
 
@@ -1432,6 +1485,46 @@ impl Default for Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roundness_scales_the_radii_and_the_corner_style_decides_their_shape() {
+        use fusuma_render::{CornerKind, CornerSet, CornerStyle};
+        let t = Theme::DARK;
+        let r = t.radii;
+        let twice = t.with_roundness(2000).radii;
+        assert_eq!(
+            (twice.sm, twice.md, twice.lg),
+            (r.sm * 2, r.md * 2, r.lg * 2)
+        );
+        let half = Theme {
+            radii: Radii {
+                sm: 3,
+                md: 5,
+                lg: 9,
+            },
+            ..t
+        }
+        .with_roundness(500)
+        .radii;
+        assert_eq!((half.sm, half.md, half.lg), (1, 2, 4), "rounded down");
+        let flat = t.with_roundness(0).radii;
+        assert_eq!((flat.sm, flat.md, flat.lg), (0, 0, 0));
+        // The default shape is a round corner on all four.
+        assert_eq!(t.corner_style, CornerStyle::ROUND);
+        assert_eq!(
+            t.shaped_corners(),
+            CornerSet::NONE,
+            "a round corner leaves the ticks alone"
+        );
+        let c = t.corners(7);
+        assert_eq!((c.size, c.style), (7, CornerStyle::ROUND));
+        assert_eq!(t.corners_of(Round::Medium).size, t.radii.md);
+        assert_eq!(t.corners_of(Round::None).size, 0);
+        let cut = t.with_corner_style(CornerStyle::CYBER);
+        assert_eq!(cut.corners(5).style.kind, CornerKind::Chamfer);
+        assert_eq!(cut.shaped_corners(), CornerSet::DIAGONAL);
+        assert_eq!(cut.radii, t.radii, "the shape leaves the size alone");
+    }
 
     /// WCAG relative luminance of an sRGB colour.
     fn luminance(c: Color) -> f64 {

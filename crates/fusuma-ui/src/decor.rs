@@ -50,14 +50,16 @@ impl Decor {
     }
 }
 
-/// The two arms of a tick at each corner of `r`, `arm` long and `w` thick, inside the rectangle.
+/// The two arms of a tick at each corner of `r`, `arm` long and `w` thick, inside the rectangle; none at the corners in `cut`.
 pub(crate) fn ticks<R: Renderer>(
     r: &mut R,
     rect: Rect,
     arm: u32,
     w: u32,
     color: Color,
+    cut: fusuma_render::CornerSet,
 ) -> Result<(), R::Error> {
+    use fusuma_render::CornerSet as C;
     if arm == 0 || rect.w < arm.saturating_mul(2) || rect.h < arm.saturating_mul(2) {
         return Ok(());
     }
@@ -68,12 +70,15 @@ pub(crate) fn ticks<R: Renderer>(
     let xe = rect.x + (rect.w - w) as i32;
     let ye = rect.y + (rect.h - w) as i32;
     // Horizontal arm then vertical arm at each of the four corners.
-    for ((hx, hy), (vx, vy)) in [
-        ((x0, y0), (x0, y0)),
-        ((x1, y0), (xe, y0)),
-        ((x0, ye), (x0, y1)),
-        ((x1, ye), (xe, y1)),
+    for (corner, ((hx, hy), (vx, vy))) in [
+        (C::TOP_LEFT, ((x0, y0), (x0, y0))),
+        (C::TOP_RIGHT, ((x1, y0), (xe, y0))),
+        (C::BOTTOM_LEFT, ((x0, ye), (x0, y1))),
+        (C::BOTTOM_RIGHT, ((x1, ye), (xe, y1))),
     ] {
+        if cut.has(corner) {
+            continue;
+        }
         r.fill_rect(Rect::new(hx, hy, arm, w), 0, color)?;
         r.fill_rect(Rect::new(vx, vy, w, arm), 0, color)?;
     }

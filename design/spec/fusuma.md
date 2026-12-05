@@ -41,6 +41,8 @@ Contrast is the WCAG ratio of the colour against the surface it is read on (`on-
 
 | token | px |
 | --- | --- |
+| `corner/kind` | 0 |
+| `corner/set` | 15 |
 | `decor/bar` | 4 |
 | `decor/dots` | 0 |
 | `decor/hatch` | 0 |

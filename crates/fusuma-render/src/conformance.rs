@@ -121,6 +121,7 @@ pub fn complex_scene<R: Renderer>(r: &mut R) {
 pub fn run_all<R: Renderer + Probe>(make: impl Fn() -> R) {
     rect_fills_inside_only(&make);
     rounded_corners_are_cut(&make);
+    corner_styles(&make);
     circle_covers_its_disc(&make);
     stroked_rect_lies_inside(&make);
     filled_path(&make);
@@ -181,6 +182,157 @@ fn rounded_corners_are_cut<R: Renderer + Probe>(make: &impl Fn() -> R) {
     r.fill_rect(Rect::new(0, 50, 10, 10), 1000, GREEN)
         .expect("clamped radius");
     is(&r, 5, 55, GREEN, "clamped radius center");
+}
+
+/// Whether the backend clips to a path (see [`Renderer::clip_path`]).
+fn clips_to_paths<R: Renderer>(r: &mut R) -> bool {
+    let square = [
+        PathCmd::MoveTo(Point::new(0, 0)),
+        PathCmd::LineTo(Point::new(4, 0)),
+        PathCmd::LineTo(Point::new(4, 4)),
+        PathCmd::Close,
+    ];
+    r.save().expect("save");
+    let yes = r.clip_path(&square).expect("clip path");
+    r.restore().expect("restore");
+    yes
+}
+
+fn corner_styles<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    use crate::corners::{CornerSet, CornerStyle};
+    let b = Rect::new(8, 8, 40, 40);
+    // Cut corners, top right and bottom left only.
+    let mut r = fresh(make);
+    CornerStyle::CYBER.of(12).fill(&mut r, b, RED).expect("cut");
+    is(&r, 8, 8, RED, "the square corner stays");
+    is(&r, 47, 47, RED, "the square corner stays");
+    is(&r, 47, 8, BLACK, "top right is cut");
+    is(&r, 8, 47, BLACK, "bottom left is cut");
+    is(&r, 42, 12, BLACK, "inside the cut");
+    is(&r, 38, 14, RED, "past the cut");
+    is(&r, 28, 28, RED, "the middle");
+    // A scoop bites a quarter disc out of every corner.
+    let mut r = fresh(make);
+    CornerStyle::TICKET
+        .of(10)
+        .fill(&mut r, b, RED)
+        .expect("scoop");
+    is(&r, 8, 8, BLACK, "scooped");
+    is(&r, 10, 10, BLACK, "inside the scoop");
+    is(&r, 47, 47, BLACK, "scooped");
+    is(&r, 19, 19, RED, "past the scoop");
+    is(&r, 28, 8, RED, "the edge between");
+    // A border follows the cut and leaves the middle alone.
+    let mut r = fresh(make);
+    CornerStyle::CYBER
+        .of(12)
+        .stroke(&mut r, b, 2, GREEN)
+        .expect("border");
+    is(&r, 28, 8, GREEN, "top edge");
+    is(&r, 8, 8, GREEN, "square corner border");
+    is(&r, 47, 8, BLACK, "the cut is empty");
+    is(&r, 28, 28, BLACK, "the middle is empty");
+    is(&r, 41, 14, GREEN, "the border runs along the cut");
+    // The inside of a border has the shape of the box a border smaller: a round corner (12,12), a cut (17,17) are inside it.
+    let mut r = fresh(make);
+    CornerStyle {
+        set: CornerSet::TOP,
+        ..CornerStyle::ROUND
+    }
+    .of(24)
+    .stroke(&mut r, Rect::new(4, 4, 56, 56), 6, GREEN)
+    .expect("round border");
+    is(&r, 16, 16, BLACK, "round border: inside");
+    let mut r = fresh(make);
+    CornerStyle::CUT
+        .of(12)
+        .stroke(&mut r, b, 4, GREEN)
+        .expect("cut border");
+    is(&r, 17, 17, BLACK, "cut border: inside");
+    let mut r = fresh(make);
+    CornerStyle::TICKET
+        .of(10)
+        .stroke(&mut r, b, 2, GREEN)
+        .expect("scoop border");
+    is(&r, 17, 17, GREEN, "scoop border: the inside bites deeper");
+    // A cut is limited to half the shorter side.
+    let mut r = fresh(make);
+    CornerStyle::CYBER
+        .of(100)
+        .fill(&mut r, Rect::new(8, 8, 48, 10), RED)
+        .expect("long");
+    is(
+        &r,
+        50,
+        9,
+        RED,
+        "a long box cuts no further than half its height",
+    );
+    is(&r, 30, 13, RED, "long: the middle");
+    // One rounded corner only.
+    let mut r = fresh(make);
+    let one = CornerStyle {
+        set: CornerSet::TOP_LEFT,
+        ..CornerStyle::ROUND
+    };
+    one.of(14).fill(&mut r, b, RED).expect("one corner");
+    is(&r, 8, 8, BLACK, "rounded");
+    is(&r, 13, 13, RED, "a round corner is rounder than a cut one");
+    is(&r, 47, 8, RED, "square");
+    is(&r, 47, 47, RED, "square");
+    // A scooped border follows the bite.
+    let mut r = fresh(make);
+    CornerStyle::TICKET
+        .of(10)
+        .stroke(&mut r, b, 2, GREEN)
+        .expect("scoop border");
+    is(&r, 28, 8, GREEN, "scoop: top edge");
+    is(&r, 28, 28, BLACK, "scoop: the middle is empty");
+    is(&r, 8, 8, BLACK, "scoop: the bite is empty");
+    is(&r, 16, 16, GREEN, "scoop: the border runs round the bite");
+    // What takes no path gets the radius of a plain box, and none inside a clip of the shape.
+    let mut r = fresh(make);
+    let radius = CornerStyle::ROUND
+        .of(8)
+        .within(&mut r, b, |_, radius| Ok(radius));
+    assert_eq!(radius.ok(), Some(8), "a plain box keeps its radius");
+    let radius = CornerStyle::CYBER
+        .of(8)
+        .within(&mut r, b, |_, radius| Ok(radius));
+    assert_eq!(
+        radius.ok(),
+        Some(0),
+        "a shaped one is square inside its clip"
+    );
+    let mut r = fresh(make);
+    CornerStyle::CYBER
+        .of(12)
+        .within(&mut r, b, |r, radius| r.fill_rect(b, radius, RED))
+        .expect("within");
+    is(&r, 8, 8, RED, "within: square");
+    // The cut needs a backend that clips to a path; the others clip to the box.
+    if clips_to_paths(&mut r) {
+        is(&r, 47, 8, BLACK, "within: cut");
+    }
+    // A clip to a plain round box.
+    let mut r = fresh(make);
+    r.save().expect("save");
+    CornerStyle::ROUND.of(12).clip(&mut r, b).expect("clip");
+    r.fill_rect(Rect::new(0, 0, 64, 64), 0, RED).expect("fill");
+    r.restore().expect("restore");
+    is(&r, 8, 8, BLACK, "round clip: the corner is out");
+    is(&r, 28, 28, RED, "round clip: inside");
+    // A clip to the shape.
+    let mut r = fresh(make);
+    r.save().expect("save");
+    CornerStyle::CYBER.of(12).clip(&mut r, b).expect("clip");
+    r.fill_rect(Rect::new(0, 0, 64, 64), 0, RED).expect("fill");
+    r.restore().expect("restore");
+    is(&r, 28, 28, RED, "clip: inside");
+    is(&r, 52, 28, BLACK, "clip: outside");
+    if clips_to_paths(&mut r) {
+        is(&r, 47, 8, BLACK, "clip: the cut");
+    }
 }
 
 fn circle_covers_its_disc<R: Renderer + Probe>(make: &impl Fn() -> R) {

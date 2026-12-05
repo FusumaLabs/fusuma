@@ -596,6 +596,7 @@ dependencies = [
 name = "fusuma-render-vello"
 version = "0.2.0"
 dependencies = [
+ "fusuma-render",
  "fusuma-render-vello-common",
  "fusuma-text",
  "glifo",

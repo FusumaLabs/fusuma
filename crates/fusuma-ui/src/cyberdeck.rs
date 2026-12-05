@@ -232,8 +232,8 @@ mod tests {
     }
 
     #[test]
-    fn the_shapes_are_flat_square_and_big_enough_to_touch() {
-        assert_eq!((T.radii.sm, T.radii.md, T.radii.lg), (0, 2, 3));
+    fn the_shapes_are_flat_cut_and_big_enough_to_touch() {
+        assert_eq!((T.radii.sm, T.radii.md, T.radii.lg), (4, 8, 12));
         assert_eq!((T.elevation, T.border_width), (0, 1));
         const { assert!(THEME.control_height >= 44) };
         assert_eq!(
@@ -383,6 +383,55 @@ mod tests {
         tree.update(s, theme, Rect::new(0, 0, w, h));
         s.clear(theme.colors.background).unwrap();
         tree.paint(s, theme).unwrap();
+    }
+
+    /// A card of `round` on a 90x60 glass: the pixel at each corner, clockwise from the top left.
+    fn card_corners(theme: &Theme, round: crate::theme::Round) -> [Color; 4] {
+        let mut s = fusuma_render_vello_cpu::new(90, 60).unwrap();
+        let mut tree = Tree::<8>::new();
+        tree.column(
+            None,
+            Style::new()
+                .background(crate::theme::Surface::Surface)
+                .round(round),
+        )
+        .unwrap();
+        tree.update(&s, theme, Rect::new(0, 0, 90, 60));
+        s.clear(theme.colors.background).unwrap();
+        tree.paint(&mut s, theme).unwrap();
+        [(0, 0), (89, 0), (89, 59), (0, 59)].map(|(x, y)| s.pixel(x, y).unwrap())
+    }
+
+    #[test]
+    fn a_card_is_cut_at_the_top_right_and_bottom_left_and_square_elsewhere() {
+        use crate::theme::Round;
+        let [tl, tr, br, bl] = card_corners(&T, Round::Large);
+        let page = T.colors.background;
+        // The cut corners show the page, and carry no tick; the square ones are drawn to their last pixel.
+        assert_eq!((tr, bl), (page, page));
+        assert_ne!(tl, page);
+        assert_ne!(br, page);
+        // No radius, no cut.
+        assert!(card_corners(&T, Round::None).iter().all(|&c| c != page));
+        // The same design with round corners all round, and with the cuts turned off.
+        let plain = Theme {
+            decor: Decor::NONE,
+            ..T
+        };
+        let round = plain.with_corner_style(fusuma_render::CornerStyle::ROUND);
+        assert_eq!(card_corners(&round, Round::Large), [page; 4]);
+        let square = plain.with_corner_style(fusuma_render::CornerStyle::SQUARE);
+        assert!(
+            card_corners(&square, Round::Large)
+                .iter()
+                .all(|&c| c != page)
+        );
+        let cut = plain.with_corner_style(fusuma_render::CornerStyle::CUT);
+        assert_eq!(
+            card_corners(&cut, Round::Large),
+            [page; 4],
+            "cut on all four"
+        );
     }
 
     #[test]
