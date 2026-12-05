@@ -14,10 +14,12 @@
   <!-- sumi door: blueprint of the ball -->
   <rect x="0" y="0" width="540" height="1024" fill="url(#blue)"/>
   <g clip-path="url(#back)" fill="none" stroke="#7fa7cc" stroke-linecap="round">
-    <path d="M0 342H540M0 512H540M0 682H540M64 0V1024M194 0V1024M324 0V1024M444 0V1024" stroke-width="2.5" opacity=".28"/>
-    <circle cx="512" cy="512" r="170" stroke-width="7" stroke="#a9cbe8" stroke-dasharray="2 17"/>
-    <path d="M512 292V732M292 512H512" stroke-width="3.5" opacity=".65"/>
-        <path d="M342 782h170M342 768v28M512 768v28" stroke-width="3.5" opacity=".65"/>
+    <path d="M0 342H540M0 512H540M0 682H540M64 0V1024M194 0V1024M324 0V1024M444 0V1024" stroke-width="2.5" opacity=".34"/>
+    <circle cx="512" cy="512" r="170" stroke-width="9" stroke="#b7d6ef" stroke-dasharray="1 19"/>
+    <path d="M512 292V780M292 512H512" stroke-width="4" opacity=".8"/>
+    <path d="M342 512V780" stroke-width="3.5" opacity=".6"/>
+    <path d="M326 512h32M342 496v32M512 326v32M496 342h32M512 666v32M496 682h32" stroke-width="4" opacity=".9" stroke="#cfe4f5"/>
+    <path d="M342 746H512M358 738l-16 8 16 8M496 738l16 8-16 8" stroke-width="4" opacity=".95" stroke="#cfe4f5"/>
   </g>
   <!-- washi door: kumiko lattice, the ball rendered -->
   <g filter="url(#sh)"><rect x="512" y="0" width="512" height="1024" fill="url(#paper)"/></g>
