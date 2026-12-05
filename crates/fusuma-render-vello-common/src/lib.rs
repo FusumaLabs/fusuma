@@ -762,8 +762,17 @@ impl<S: Scene> Renderer for Backend<S> {
         let bounds = to_path(path, 0.0);
         let bb = kurbo::Shape::bounding_box(&bounds);
         // The box in whole pixels, widened so the edge's smoothing is inside it.
-        let (x0, y0) = (bb.x0.floor() as i32, bb.y0.floor() as i32);
-        let (x1, y1) = (bb.x1.ceil() as i32, bb.y1.ceil() as i32);
+        // (`f64::floor` is `std`; a cast truncates towards zero, so a negative one is stepped down.)
+        let floor = |v: f64| {
+            let t = v as i32;
+            if f64::from(t) > v { t - 1 } else { t }
+        };
+        let ceil = |v: f64| {
+            let t = v as i32;
+            if f64::from(t) < v { t + 1 } else { t }
+        };
+        let (x0, y0) = (floor(bb.x0), floor(bb.y0));
+        let (x1, y1) = (ceil(bb.x1), ceil(bb.y1));
         let hull = Rect::new(
             x0,
             y0,
@@ -878,7 +887,7 @@ impl<S: Scene> Renderer for Backend<S> {
         stops[used + 1] = (1.0, stop(g.to));
         let gradient = if g.direction == fusuma_render::Direction::Radial {
             let (mx, my) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
-            let reach = ((x1 - x0).hypot(y1 - y0) / 2.0) as f32;
+            let reach = (kurbo::Vec2::new(x1 - x0, y1 - y0).hypot() / 2.0) as f32;
             peniko::Gradient::new_radial((mx, my), reach)
         } else {
             peniko::Gradient::new_linear(start, end)

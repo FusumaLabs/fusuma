@@ -65,5 +65,5 @@ fn main() {
     }
     let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
     out.extend(img);
-    std::fs::write(path, out).unwrap();
+    std::fs::write(path, out).expect("write the sheet");
 }
