@@ -425,3 +425,57 @@ fn a_hairline_stroke_still_shows_as_a_pixel() {
     let on = (48..=51).filter_map(|y| r.pixel(50, y)).any(|c| c.r > 100);
     assert!(on, "a line of 0.01 is drawn at least one pixel wide");
 }
+
+/// What a target of your own sees: every fill and stroke, in order.
+#[derive(Default)]
+struct Log(Vec<String>);
+
+impl fusuma_vector::Paths for Log {
+    type Error = &'static str;
+
+    fn fill_path(
+        &mut self,
+        path: &[fusuma_render::PathCmd],
+        color: Color,
+    ) -> Result<(), &'static str> {
+        self.0.push(format!("fill {} {}", path.len(), color.r));
+        Ok(())
+    }
+
+    fn stroke_path(
+        &mut self,
+        _: &[fusuma_render::PathCmd],
+        width: u32,
+        color: Color,
+    ) -> Result<(), &'static str> {
+        self.0.push(format!("stroke {width} {}", color.g));
+        if width > 100 { Err("too wide") } else { Ok(()) }
+    }
+}
+
+#[test]
+fn a_picture_can_be_drawn_onto_a_target_that_is_not_a_renderer() {
+    let svg = Svg::parse(r##"<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="#f00" stroke="#0f0" stroke-width="2"/></svg>"##).unwrap();
+    let mut log = Log::default();
+    svg.draw_paths(&mut log, Rect::new(0, 0, 100, 100), Color::WHITE)
+        .unwrap();
+    assert_eq!(log.0.len(), 2);
+    assert!(
+        log.0[0].starts_with("fill ") && log.0[0].ends_with(" 255"),
+        "{:?}",
+        log.0
+    );
+    assert_eq!(log.0[1], "stroke 20 255", "scaled by the fit");
+    let l = Lottie::parse(&layer("", &square("[0,1,0,1]", 100))).unwrap();
+    let mut log = Log::default();
+    l.draw_paths(&mut log, Rect::new(0, 0, 100, 100), 0.0)
+        .unwrap();
+    assert_eq!(log.0.len(), 1);
+    assert!(log.0[0].starts_with("fill "));
+    // The target's error comes back as it is.
+    let wide = Svg::parse(r##"<svg viewBox="0 0 10 10"><rect width="10" height="10" stroke="#0f0" stroke-width="20"/></svg>"##).unwrap();
+    assert_eq!(
+        wide.draw_paths(&mut Log::default(), Rect::new(0, 0, 100, 100), Color::WHITE),
+        Err("too wide")
+    );
+}

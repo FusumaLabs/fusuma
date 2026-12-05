@@ -5,6 +5,8 @@
 
 use fusuma_render::{Color, Rect, Renderer};
 
+use crate::paths::{OnRenderer, Paths};
+
 use crate::geom::{self, Affine, Seg};
 use crate::json::{self, Value};
 
@@ -329,6 +331,14 @@ impl Lottie {
     /// # Errors
     /// The renderer's error.
     pub fn draw<R: Renderer>(&self, r: &mut R, rect: Rect, frame: f32) -> Result<(), R::Error> {
+        self.draw_paths(&mut OnRenderer(r), rect, frame)
+    }
+
+    /// Like [`draw`](Self::draw), onto anything that takes paths (see [`Paths`]).
+    ///
+    /// # Errors
+    /// The target's error.
+    pub fn draw_paths<P: Paths>(&self, r: &mut P, rect: Rect, frame: f32) -> Result<(), P::Error> {
         if rect.is_empty() {
             return Ok(());
         }
@@ -364,14 +374,14 @@ impl Lottie {
     }
 }
 
-fn draw_items<R: Renderer>(
-    r: &mut R,
+fn draw_items<P: Paths>(
+    r: &mut P,
     items: &[Item],
     frame: f32,
     at: &Affine,
     alpha: f32,
     depth: usize,
-) -> Result<(), R::Error> {
+) -> Result<(), P::Error> {
     if depth > MAX_DEPTH {
         return Ok(());
     }

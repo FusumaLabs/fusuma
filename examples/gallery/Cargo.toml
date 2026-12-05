@@ -10,12 +10,14 @@ repository.workspace = true
 publish = false
 
 [features]
-default = ["fonts", "box-model"]
+default = ["fonts", "box-model", "vector"]
 # Pinned boxes (the frosted card of the Effects page). Every node grows by 16 bytes with it, so a chip leaves it off.
 box-model = ["fusuma/box-model"]
 # Smooth text (Inter, Inter Bold, JetBrains Mono) and icons (Lucide). Without them text is the built-in
 # bitmap font and the icons row is left out.
 fonts = ["fusuma/fonts-fusuma", "fusuma/icons-all"]
+# The Vector page: a Lottie animation and SVG pictures (they need std, so a chip leaves it off).
+vector = ["fusuma/vector"]
 # The layout check allocates, so the allocation test stands aside.
 check-layout = ["fusuma/check-layout"]
 

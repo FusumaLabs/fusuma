@@ -9,6 +9,8 @@
 
 mod effects;
 mod pages;
+#[cfg(feature = "vector")]
+mod vector;
 
 use core::fmt::{self, Write};
 
@@ -241,6 +243,8 @@ pub enum Page {
     Effects,
     /// A picture filled and placed in a box.
     Images,
+    /// A Lottie animation that plays with the clock and SVG pictures (the `vector` feature).
+    Vector,
     /// 2 000 rows from a pool, and a request answered later.
     LongList,
     /// A small control panel for a room: tabs, a reading, a list and tags.
@@ -254,34 +258,51 @@ pub enum Page {
 }
 
 impl Page {
+    /// How many pages there are: the Vector page needs the `vector` feature.
+    pub const COUNT: usize = if cfg!(feature = "vector") { 26 } else { 25 };
+
     /// Every page, in sidebar order.
-    pub const ALL: [Self; 25] = [
-        Self::Foundations,
-        Self::Shape,
-        Self::Elevation,
-        Self::Typography,
-        Self::Icons,
-        Self::Buttons,
-        Self::Selection,
-        Self::Controls,
-        Self::Text,
-        Self::Pickers,
-        Self::List,
-        Self::Data,
-        Self::Progress,
-        Self::Reading,
-        Self::Effects,
-        Self::Images,
-        Self::LongList,
-        Self::Navigation,
-        Self::Bars,
-        Self::Components,
-        Self::Overview,
-        Self::Climate,
-        Self::AgentGrid,
-        Self::AgentDetail,
-        Self::AgentWatch,
-    ];
+    pub const ALL: [Self; Self::COUNT] = {
+        let base = [
+            Self::Foundations,
+            Self::Shape,
+            Self::Elevation,
+            Self::Typography,
+            Self::Icons,
+            Self::Buttons,
+            Self::Selection,
+            Self::Controls,
+            Self::Text,
+            Self::Pickers,
+            Self::List,
+            Self::Data,
+            Self::Progress,
+            Self::Reading,
+            Self::Effects,
+            Self::Images,
+            Self::LongList,
+            Self::Navigation,
+            Self::Bars,
+            Self::Components,
+            Self::Overview,
+            Self::Climate,
+            Self::AgentGrid,
+            Self::AgentDetail,
+            Self::AgentWatch,
+        ];
+        let mut all = [Self::Foundations; Self::COUNT];
+        let (mut i, mut j) = (0, 0);
+        while i < base.len() {
+            all[j] = base[i];
+            j += 1;
+            if cfg!(feature = "vector") && matches!(base[i], Self::Images) {
+                all[j] = Self::Vector;
+                j += 1;
+            }
+            i += 1;
+        }
+        all
+    };
 
     /// The section of the sidebar the page is under: what a developer reaches for it to do.
     #[must_use]
@@ -299,6 +320,7 @@ impl Page {
             | Self::Reading
             | Self::Effects
             | Self::Images
+            | Self::Vector
             | Self::LongList => "Display",
             Self::Navigation | Self::Bars | Self::Components => "Structure",
             Self::Overview
@@ -335,6 +357,7 @@ impl Page {
             Self::Data => "Data",
             Self::Effects => "Effects",
             Self::Images => "Images",
+            Self::Vector => "Vector",
             Self::LongList => "Long list",
             Self::Pickers => "Pickers",
             Self::Bars => "Bars",
@@ -518,8 +541,8 @@ impl Model {
     }
 
     /// The pages in the order they are shown, and how many.
-    fn shown(&self) -> ([Page; 25], usize) {
-        let mut out = [Page::Foundations; 25];
+    fn shown(&self) -> ([Page; Page::COUNT], usize) {
+        let mut out = [Page::Foundations; Page::COUNT];
         let mut n = 0;
         for p in Page::ALL {
             if !self.hidden(p) {
@@ -1130,6 +1153,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                             | Page::Data
                             | Page::Effects
                             | Page::Images
+                            | Page::Vector
                             | Page::LongList
                             | Page::Pickers
                             | Page::Bars
@@ -1173,7 +1197,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                     lazy(&key, move || {
                         if micro {
                             // A tiny panel: one tile to a row, a list the keys walk through.
-                            let tiles: [_; 25] = core::array::from_fn(|i| {
+                            let tiles: [_; Page::COUNT] = core::array::from_fn(|i| {
                                 let p = Page::ALL[i];
                                 (!m.hidden(p)).then(|| {
                                     tile(
@@ -1236,7 +1260,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
         let key = (m.page.name(), design.title(), sp.sm, sp.xs, side);
         let sidebar = lazy(&key, move || {
             // A caption over the first page of each section, then the pages.
-            let entries: [_; 50] = core::array::from_fn(|k| {
+            let entries: [_; 2 * Page::COUNT] = core::array::from_fn(|k| {
                 let p = Page::ALL[k / 2];
                 if m.hidden(p) {
                     None
@@ -1624,6 +1648,7 @@ impl PageView<'_> {
             Page::Data => self.put(cx, at, pages::data(look, s)),
             Page::Effects => self.put(cx, at, pages::effects(look, s)),
             Page::Images => self.put(cx, at, pages::images(look, s)),
+            Page::Vector => self.put(cx, at, pages::vector(look, s)),
             Page::LongList => self.put(cx, at, pages::long_list(look, s)),
             Page::Pickers => self.put(cx, at, pages::pickers(look, s)),
             Page::Bars => self.put(cx, at, pages::bars(look, s)),
@@ -4319,6 +4344,44 @@ mod tests {
         App::tick(&mut s, 600);
         s.frame(&mut r).unwrap();
         assert_ne!(first, grab(&r), "the shader moved the picture");
+    }
+
+    #[cfg(feature = "vector")]
+    #[test]
+    fn the_vector_page_plays_its_animations_and_holds_the_paused_one() {
+        use fusuma::render::Probe;
+        let (mut s, mut r) = app();
+        go(&mut s, Page::Vector);
+        settle(&mut s);
+        s.frame(&mut r).unwrap();
+        let grab = |r: &fusuma::renderers::vello_cpu::VelloCpu| {
+            let mut v = std::vec::Vec::new();
+            for y in (0..600).step_by(2) {
+                for x in (0..1024).step_by(2) {
+                    v.push(r.pixel(x, y));
+                }
+            }
+            v
+        };
+        let first = grab(&r);
+        assert!(
+            first
+                .iter()
+                .any(|c| c.is_some_and(|c| c.r > 200 && c.g < 120 && c.b < 100)),
+            "the turning square is drawn in its red"
+        );
+        App::tick(&mut s, 400);
+        s.frame(&mut r).unwrap();
+        let later = grab(&r);
+        assert_ne!(first, later, "the animations moved the picture");
+        assert!(
+            s.tree()
+                .semantics()
+                .filter(|n| n.role == fusuma::ui::Role::Image)
+                .count()
+                >= 8,
+            "four animations and four pictures are told to a screen reader"
+        );
     }
 
     #[test]

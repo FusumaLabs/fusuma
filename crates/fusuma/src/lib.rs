@@ -56,6 +56,11 @@ pub use fusuma_avatars as avatars;
 #[cfg(feature = "vector")]
 pub use fusuma_vector as vector;
 
+#[cfg(feature = "vector")]
+mod vector_box;
+#[cfg(feature = "vector")]
+pub use vector_box::{LottieBox, Play, SvgBox};
+
 /// The renderer backends linked by the `renderer-*` features.
 pub mod renderers {
     /// The integer, `no_std` renderer for microcontroller displays (`renderer-integer`).

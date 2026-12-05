@@ -5,6 +5,8 @@
 
 use fusuma_render::{Color, Rect, Renderer};
 
+use crate::paths::{OnRenderer, Paths};
+
 use crate::geom::{self, Affine, ArcTo, Seg};
 
 /// What fills or strokes a shape.
@@ -139,6 +141,19 @@ impl Svg {
     /// # Errors
     /// The renderer's error.
     pub fn draw<R: Renderer>(&self, r: &mut R, rect: Rect, current: Color) -> Result<(), R::Error> {
+        self.draw_paths(&mut OnRenderer(r), rect, current)
+    }
+
+    /// Like [`draw`](Self::draw), onto anything that takes paths (see [`Paths`]).
+    ///
+    /// # Errors
+    /// The target's error.
+    pub fn draw_paths<P: Paths>(
+        &self,
+        r: &mut P,
+        rect: Rect,
+        current: Color,
+    ) -> Result<(), P::Error> {
         if rect.is_empty() || self.width <= 0.0 || self.height <= 0.0 {
             return Ok(());
         }

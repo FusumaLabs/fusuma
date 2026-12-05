@@ -1326,6 +1326,72 @@ pub fn images<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
     )
 }
 
+/// The Vector page: Lottie animations that play with the frame clock, and SVG pictures.
+#[cfg(feature = "vector")]
+pub fn vector<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
+    use crate::vector::{BADGE, BOUNCE, SPINNER, STAR};
+    use fusuma::Play;
+    let big = |w: fusuma::Hosted<fusuma::LottieBox, PageMsg>| {
+        w.width(Length::Fixed(96)).height(Length::Fixed(96))
+    };
+    let small = |w: fusuma::Hosted<fusuma::SvgBox, PageMsg>, px: u32| {
+        w.width(Length::Fixed(px)).height(Length::Fixed(px))
+    };
+    (
+        (!look.lite).then(|| text("Vector").title()),
+        boxed(
+            look,
+            "Lottie: it plays with the frame clock",
+            wrap((
+                column((
+                    big(widget(&SPINNER, Play::looping())),
+                    text("Loops").caption(),
+                ))
+                .gap(look.sm),
+                column((
+                    big(widget(&BOUNCE, Play::looping())),
+                    text("Another movement").caption(),
+                ))
+                .gap(look.sm),
+                column((
+                    big(widget(&SPINNER, Play::looping().paused(true))),
+                    text("Held").caption(),
+                ))
+                .gap(look.sm),
+                column((
+                    big(widget(&BOUNCE, Play::once())),
+                    text("Once, then it rests").caption(),
+                ))
+                .gap(look.sm),
+            ))
+            .width(Length::Fill(1))
+            .gap(look.md),
+        ),
+        boxed(
+            look,
+            "SVG: any size, in the colour of the text",
+            wrap((
+                small(widget(&STAR, ()), 16),
+                small(widget(&STAR, ()), 32),
+                small(widget(&STAR, ()), 64),
+                small(widget(&BADGE, ()), 64),
+            ))
+            .width(Length::Fill(1))
+            .gap(look.md)
+            .align(CrossAlign::Center),
+        ),
+    )
+}
+
+/// Without the `vector` feature the page says so.
+#[cfg(not(feature = "vector"))]
+pub fn vector<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
+    (
+        (!look.lite).then(|| text("Vector").title()),
+        text("This build has no vector pictures (the `vector` feature)."),
+    )
+}
+
 /// A box of colours with a frosted card pinned over the seams: what is under the card is blurred, and where a renderer
 /// cannot blur (no room for a layer) the card is nearly solid instead.
 #[cfg(feature = "box-model")]
