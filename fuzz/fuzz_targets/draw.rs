@@ -3,7 +3,10 @@
 //! stack, clip and translation stay consistent.
 
 use fusuma_render::effects::{Gradient, Shadow};
-use fusuma_render::{Align, Color, CornerKind, CornerSet, CornerStyle, Dash, Image, PathCmd, Point, Probe, Rect, Renderer, TextStyle};
+use fusuma_render::{
+    Align, Color, CornerKind, CornerSet, CornerStyle, Dash, Image, PathCmd, Point, Probe, Rect,
+    Renderer, TextStyle,
+};
 use fusuma_render_integer::{Dither, Embedded, Frame, MonoFrame};
 use libfuzzer_sys::fuzz_target;
 
@@ -136,8 +139,11 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
                 drop(r.draw_shadow(b.rect(), b.u32(), shadow));
             }
             15 => {
-                use fusuma_render::BlendMode::{Darken, Lighten, Multiply, Normal, Overlay, Screen};
-                let mode = [Normal, Multiply, Screen, Overlay, Darken, Lighten][usize::from(b.u8() % 6)];
+                use fusuma_render::BlendMode::{
+                    Darken, Lighten, Multiply, Normal, Overlay, Screen,
+                };
+                let mode =
+                    [Normal, Multiply, Screen, Overlay, Darken, Lighten][usize::from(b.u8() % 6)];
                 if r.push_layer_blend(b.rect(), b.u8(), mode).is_ok() {
                     layers += 1;
                 }
@@ -163,8 +169,30 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
             17 if b.u8() % 2 == 0 => {
                 // A text made of the pieces of the language, so many of them parse.
                 const PIECES: [&str; 24] = [
-                    "x", "y", "w", "h", "t", "p1", "0", "7", "255", "99999999999", "+", "-", "*", "/", "%", "(", ")", ",",
-                    ",", " ", "abs", "min", "sin", "clamp",
+                    "x",
+                    "y",
+                    "w",
+                    "h",
+                    "t",
+                    "p1",
+                    "0",
+                    "7",
+                    "255",
+                    "99999999999",
+                    "+",
+                    "-",
+                    "*",
+                    "/",
+                    "%",
+                    "(",
+                    ")",
+                    ",",
+                    ",",
+                    " ",
+                    "abs",
+                    "min",
+                    "sin",
+                    "clamp",
                 ];
                 let mut text = String::new();
                 for _ in 0..(b.u8() % 40) {
@@ -190,7 +218,10 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
                 match b.u8() % 3 {
                     0 => drop(corners.fill(r, rect, b.color())),
                     1 => drop(corners.stroke(r, rect, b.u32(), b.color())),
-                    _ => drop(corners.within(r, rect, |r, radius| r.fill_rect(rect, radius, Color::WHITE))),
+                    _ => drop(
+                        corners
+                            .within(r, rect, |r, radius| r.fill_rect(rect, radius, Color::WHITE)),
+                    ),
                 }
             }
             _ => {
