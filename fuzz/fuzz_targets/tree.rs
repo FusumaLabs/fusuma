@@ -167,7 +167,12 @@ impl Bytes<'_> {
         }
         if more & 4 != 0 {
             st.margin = self.px();
-            st.auto_margin = [more & 64 != 0, false, more & 128 != 0, self.byte().is_multiple_of(2)];
+            st.auto_margin = [
+                more & 64 != 0,
+                false,
+                more & 128 != 0,
+                self.byte().is_multiple_of(2),
+            ];
         }
         if more & 8 != 0 {
             st.min = Size::new(self.px(), self.px());
@@ -235,7 +240,12 @@ impl Bytes<'_> {
                 Pin::TopRight,
                 Pin::BottomLeft,
                 Pin::BottomRight,
-            ][usize::from(kind / 7 % 4)];
+                Pin::Center,
+                Pin::Top,
+                Pin::Bottom,
+                Pin::Left,
+                Pin::Right,
+            ][usize::from(kind / 7 % 9)];
             let far = |b: u8| match b {
                 255 => i32::MAX,
                 254 => i32::MIN,

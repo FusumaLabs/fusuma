@@ -223,7 +223,12 @@ fn style(r: &mut Rng) -> Style {
             Pin::TopRight,
             Pin::BottomLeft,
             Pin::BottomRight,
-        ][r.next(4) as usize];
+            Pin::Center,
+            Pin::Top,
+            Pin::Bottom,
+            Pin::Left,
+            Pin::Right,
+        ][r.next(9) as usize];
         st.at = (r.next(30) as i32 - 5, r.next(30) as i32 - 5);
     }
     st

@@ -921,6 +921,8 @@ impl Style {
     }
 
     /// Takes this child out of the flow and pins it `x` across and `y` down from `corner` of its container's padding box.
+    /// `corner` may also be an edge or the middle ([`Pin::Center`], [`Pin::Top`], ...): the child is centred that way, and
+    /// where it fills it keeps `x` or `y` free on both sides (CSS `inset`).
     #[cfg(feature = "box-model")]
     #[must_use]
     pub const fn pin(self, corner: Pin, x: i16, y: i16) -> Self {

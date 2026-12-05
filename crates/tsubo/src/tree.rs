@@ -819,6 +819,7 @@ fn place_children<T: Nodes>(tree: &mut T, id: T::Id) {
         let cs = tree.style(ci);
         if cs.pin != Pin::Flow {
             let size = crate::pin::size(
+                cs.pin,
                 cs.width,
                 cs.height,
                 tree.measured(ci),

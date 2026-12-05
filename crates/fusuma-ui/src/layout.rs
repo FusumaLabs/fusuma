@@ -929,6 +929,7 @@ impl<const N: usize> Tree<N> {
             let st = st.with_bounds_in((Some(area.w), Some(area.h)));
             let at = (i32::from(st.at.0), i32::from(st.at.1));
             let held = st.clamp(tsubo::pin::size(
+                st.pin,
                 st.width,
                 st.height,
                 size,
@@ -2655,6 +2656,47 @@ mod tests {
         assert_eq!(rect(&t, foot), Rect::new(4, 80 - 4 - 6, 10, 6));
         // A fill takes what is left of the padding box after its offset.
         assert_eq!(rect(&t, wide), Rect::new(14, 24, 82, 5));
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_child_pinned_to_the_middle_or_an_edge_is_centred_in_the_padding_box() {
+        use crate::tree::Pin;
+        let mut t = Tree::<8>::new();
+        let root = t
+            .column(
+                None,
+                Style::new()
+                    .width(Length::Fixed(100))
+                    .height(Length::Fixed(80))
+                    .padding(4),
+            )
+            .unwrap();
+        let mid = t
+            .spacer(Some(root), fixed(20, 10).pin(Pin::Center, 0, 0))
+            .unwrap();
+        let top = t
+            .spacer(Some(root), fixed(20, 10).pin(Pin::Top, 3, 5))
+            .unwrap();
+        let right = t
+            .spacer(Some(root), fixed(20, 10).pin(Pin::Right, 6, 0))
+            .unwrap();
+        // CSS `inset: 8px`: a fill in the middle keeps its offset free on both sides.
+        let inset = t
+            .spacer(
+                Some(root),
+                Style::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Fill(1))
+                    .pin(Pin::Center, 8, 8),
+            )
+            .unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 80));
+        // The padding box is 92 by 72 at (4, 4).
+        assert_eq!(rect(&t, mid), Rect::new(4 + 36, 4 + 31, 20, 10));
+        assert_eq!(rect(&t, top), Rect::new(4 + 36, 4 + 5, 20, 10));
+        assert_eq!(rect(&t, right), Rect::new(100 - 4 - 6 - 20, 4 + 31, 20, 10));
+        assert_eq!(rect(&t, inset), Rect::new(12, 12, 76, 56));
     }
 
     #[cfg(feature = "box-model")]

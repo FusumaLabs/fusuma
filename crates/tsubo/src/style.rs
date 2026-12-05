@@ -92,8 +92,8 @@ pub enum SelfAlign {
     Baseline,
 }
 
-/// Where a child that is out of the flow is pinned in its container, and from which corner its offset is counted (CSS
-/// `position: absolute` with `top`/`left`/`right`/`bottom`).
+/// Where a child that is out of the flow is pinned in its container, and from which corner, edge or middle its offset is
+/// counted (CSS `position: absolute` with `top`/`left`/`right`/`bottom`, or `inset` with `margin: auto`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Pin {
     /// Not pinned: the child is in the flow.
@@ -107,6 +107,32 @@ pub enum Pin {
     BottomLeft,
     /// From the bottom right corner.
     BottomRight,
+    /// In the middle of the container, across and down (CSS `inset: 0; margin: auto`, `place-self: center`). Its offset is
+    /// not a way to go: a child that fills keeps it free on both sides (CSS `inset`).
+    Center,
+    /// In the middle across, from the top edge.
+    Top,
+    /// In the middle across, from the bottom edge.
+    Bottom,
+    /// In the middle down, from the left edge.
+    Left,
+    /// In the middle down, from the right edge.
+    Right,
+}
+
+impl Pin {
+    /// Whether the child sits in the middle across (`.0`) and in the middle down (`.1`).
+    #[must_use]
+    pub const fn centred(self) -> (bool, bool) {
+        match self {
+            Self::Center => (true, true),
+            Self::Top | Self::Bottom => (true, false),
+            Self::Left | Self::Right => (false, true),
+            Self::Flow | Self::TopLeft | Self::TopRight | Self::BottomLeft | Self::BottomRight => {
+                (false, false)
+            }
+        }
+    }
 }
 
 /// How wide one column of a grid is.
