@@ -1,6 +1,6 @@
 # fusuma-render-vello
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Dodai-Tech/fusuma/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/FusumaLabs/fusuma/blob/main/LICENSE)
 
 The Fusuma renderer backend for machines with a GPU: anti-aliased drawing on
 [`vello_gpu`](https://crates.io/crates/vello_gpu) and [`wgpu`](https://crates.io/crates/wgpu)

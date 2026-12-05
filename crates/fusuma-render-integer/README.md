@@ -1,6 +1,6 @@
 # fusuma-render-integer
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Dodai-Tech/fusuma/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/FusumaLabs/fusuma/blob/main/LICENSE)
 
 The Fusuma renderer backend for small displays. It draws with integers only, in `no_std` and without an
 allocator, on any [`embedded-graphics`](https://crates.io/crates/embedded-graphics) `DrawTarget`

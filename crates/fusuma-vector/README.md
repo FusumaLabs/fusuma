@@ -1,6 +1,6 @@
 # fusuma-vector
 
-Vector pictures for [Fusuma](https://github.com/Dodai-Tech/fusuma): a subset of **SVG** and of **Lottie**, parsed here and
+Vector pictures for [Fusuma](https://github.com/FusumaLabs/fusuma): a subset of **SVG** and of **Lottie**, parsed here and
 drawn through the `Renderer` trait, so any backend that fills and strokes paths shows them (the integer renderer on a chip
 included, where the picture is small enough to afford).
 

@@ -14,7 +14,7 @@
 # ──────────────────────────────────────────────────────────────────────────────
 
 export const REMOTES = {
-    origin: "git@github.com:Dodai-Tech/fusuma.git"
+    origin: "git@github.com:FusumaLabs/fusuma.git"
     gitea-starscream: "gitea@192.168.1.44:Dodai/fusuma.git"
     gitea-microlab: "ssh://git@192.168.1.204:30009/sorin/fusuma.git"
     codeberg: "ssh://git@codeberg.org/Dodai-Tech/fusuma.git"

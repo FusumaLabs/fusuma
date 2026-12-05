@@ -1,6 +1,6 @@
 # fusuma-render-vello-common
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Dodai-Tech/fusuma/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/FusumaLabs/fusuma/blob/main/LICENSE)
 
 The shared half of the Fusuma Vello backends. `vello_cpu` and `vello_gpu` have the same drawing
 methods and the same types, so the mapping from Fusuma's `Renderer` trait to Vello is written once,

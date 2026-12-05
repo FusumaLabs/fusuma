@@ -1,8 +1,8 @@
 # fusuma-anim
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Dodai-Tech/fusuma/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/FusumaLabs/fusuma/blob/main/LICENSE)
 
-Animation for [Fusuma](https://github.com/Dodai-Tech/fusuma), in fixed-point maths so that it runs
+Animation for [Fusuma](https://github.com/FusumaLabs/fusuma), in fixed-point maths so that it runs
 the same on a microcontroller without an FPU as on a desktop. `no_std`, no allocator, no `unsafe`,
 no dependencies.
 

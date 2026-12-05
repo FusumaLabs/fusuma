@@ -1,8 +1,8 @@
 # fusuma-ui
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Dodai-Tech/fusuma/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/FusumaLabs/fusuma/blob/main/LICENSE)
 
-The core of the [Fusuma](https://github.com/Dodai-Tech/fusuma) toolkit, designed for the smallest
+The core of the [Fusuma](https://github.com/FusumaLabs/fusuma) toolkit, designed for the smallest
 target first: `no_std`, no allocator, no floating point. If it runs on an ESP32 it runs everywhere.
 
 **A retained tree.** `Tree<N>` is a fixed-size arena of at most `N` nodes (rows, columns, labels,

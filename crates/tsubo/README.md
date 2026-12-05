@@ -1,7 +1,7 @@
 # tsubo
 
 Integer, `no_std`, allocation-free box layout for user interfaces. It is the layout engine of
-[Fusuma](https://github.com/Dodai-Tech/fusuma) and can be used on its own, the way Taffy is.
+[Fusuma](https://github.com/FusumaLabs/fusuma) and can be used on its own, the way Taffy is.
 
 ## The name
 

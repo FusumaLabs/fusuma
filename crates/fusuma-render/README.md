@@ -1,6 +1,6 @@
 # fusuma-render
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Dodai-Tech/fusuma/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/FusumaLabs/fusuma/blob/main/LICENSE)
 
 A small renderer abstraction for 2D user interfaces. A toolkit draws through one trait,
 `Renderer`; backends implement it for the target.
@@ -13,7 +13,7 @@ A small renderer abstraction for 2D user interfaces. A toolkit draws through one
 | `fusuma-render-vello` | GPU drawing on `vello_gpu` and `wgpu` (reads back, or presents to a surface) | desktop, phone and web with a GPU |
 | `fusuma-render-vello-common` | the one mapping from `Renderer` to Vello that the two above share | (not used directly) |
 
-The renderer layer of [Fusuma](https://github.com/Dodai-Tech/fusuma). It knows nothing about any
+The renderer layer of [Fusuma](https://github.com/FusumaLabs/fusuma). It knows nothing about any
 operating system and nothing about the toolkit above it.
 
 ## Use

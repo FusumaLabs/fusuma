@@ -1,6 +1,6 @@
 # fusuma-render-vello-cpu
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Dodai-Tech/fusuma/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/FusumaLabs/fusuma/blob/main/LICENSE)
 
 The Fusuma renderer backend for machines without a usable GPU, and for screenshots and tests:
 anti-aliased CPU drawing on [`vello_cpu`](https://crates.io/crates/vello_cpu), which uses SIMD (its `multithreading`

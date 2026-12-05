@@ -1,8 +1,8 @@
 # Fusuma UI Toolkit
 
-[![CI](https://github.com/Dodai-Tech/fusuma/actions/workflows/ci.yml/badge.svg)](https://github.com/Dodai-Tech/fusuma/actions/workflows/ci.yml)
-[![Security](https://github.com/Dodai-Tech/fusuma/actions/workflows/security.yml/badge.svg)](https://github.com/Dodai-Tech/fusuma/actions/workflows/security.yml)
-[![Fuzz](https://github.com/Dodai-Tech/fusuma/actions/workflows/fuzz.yml/badge.svg)](https://github.com/Dodai-Tech/fusuma/actions/workflows/fuzz.yml)
+[![CI](https://github.com/FusumaLabs/fusuma/actions/workflows/ci.yml/badge.svg)](https://github.com/FusumaLabs/fusuma/actions/workflows/ci.yml)
+[![Security](https://github.com/FusumaLabs/fusuma/actions/workflows/security.yml/badge.svg)](https://github.com/FusumaLabs/fusuma/actions/workflows/security.yml)
+[![Fuzz](https://github.com/FusumaLabs/fusuma/actions/workflows/fuzz.yml/badge.svg)](https://github.com/FusumaLabs/fusuma/actions/workflows/fuzz.yml)
 [![MSRV](https://img.shields.io/badge/MSRV-1.90-blue.svg)](Cargo.toml)
 [![no_std](https://img.shields.io/badge/no__std-yes-success.svg)](crates/fusuma-ui)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
