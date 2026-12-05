@@ -353,6 +353,11 @@ showcase-integer *args:
 showcase-shots:
     FUSUMA_SHOWCASE_PNG=docs/screenshots cargo test -p fusuma-gallery
 
+# Draw every component of the reference (the examples in the docs of `fusuma`) to PNG, dark and light (docs/components)
+component-shots:
+    mkdir docs/components
+    FUSUMA_DOC_PNG="{{ justfile_directory() }}/docs/components" cargo test --release -p fusuma --all-features --doc
+
 # Which showcase board is connected (asks the chip); e.g. just showcase-esp-detect /dev/ttyACM0
 showcase-esp-detect port="":
     nu scripts/showcase.nu detect --port "{{ port }}"

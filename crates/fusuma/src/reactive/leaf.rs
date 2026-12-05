@@ -22,6 +22,7 @@ pub struct Text<'a> {
 /// ```
 /// use fusuma::{column, text};
 /// let view = column((text("Temperature"), text("21.5").title()));
+/// # fusuma::doc::picture::<(), _>("text", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Temperature", "21.5"]);
 /// ```
@@ -92,6 +93,7 @@ pub struct FmtText {
 /// use fusuma::{column, text_fmt};
 /// let steps = 8412;
 /// let view = column((text_fmt(format_args!("{steps} steps")),));
+/// # fusuma::doc::picture::<(), _>("text_fmt", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["8412 steps"]);
 /// ```
@@ -165,6 +167,7 @@ pub struct Button<'a, M> {
 ///     button("Cancel").on_press(Msg::Cancel),
 ///     button("Save").primary().on_press(Msg::Save),
 /// ));
+/// # fusuma::doc::picture::<Msg, _>("button", &view);
 /// let built = fusuma::doc::built::<Msg, _>(&view);
 /// assert_eq!(built.texts(), ["Cancel", "Save"]);
 /// ```
@@ -289,6 +292,7 @@ pub struct Checkbox<'a, M> {
 /// ```
 /// use fusuma::{checkbox, column};
 /// let view = column((checkbox("Remember me", true).on_toggle(|on| on), checkbox("Subscribe", false).on_toggle(|on| on)));
+/// # fusuma::doc::picture::<bool, _>("checkbox", &view);
 /// let built = fusuma::doc::built::<bool, _>(&view);
 /// assert_eq!(built.texts(), ["Remember me", "Subscribe"]);
 /// ```
@@ -366,6 +370,7 @@ pub struct Progress {
 /// ```
 /// use fusuma::{column, progress};
 /// let view = column((progress(250), progress(1000).tall(12)));
+/// # fusuma::doc::picture::<(), _>("progress", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.nodes(), 3);
 /// ```
@@ -429,6 +434,7 @@ pub struct Spacer;
 /// ```
 /// use fusuma::{button, row, spacer};
 /// let view = row((button("Back"), spacer(), button("Next")));
+/// # fusuma::doc::picture::<(), _>("spacer", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Back", "Next"]);
 /// ```
@@ -474,6 +480,7 @@ pub struct Toast;
 /// ```
 /// use fusuma::{column, text, toast};
 /// let view = column((text("Inbox"), toast()));
+/// # fusuma::doc::picture::<(), _>("toast", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Inbox"]);
 /// ```
@@ -514,7 +521,8 @@ pub struct HostSurface<C = ()> {
 ///
 /// ```
 /// use fusuma::{Length, column, host_surface};
-/// let view = column((host_surface(1).size(Length::Fixed(40), Length::Fixed(10)),));
+/// let view = column((host_surface(1).size(Length::Fixed(240), Length::Fixed(60)),));
+/// # fusuma::doc::picture::<(), _>("host_surface", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.nodes(), 2);
 /// ```

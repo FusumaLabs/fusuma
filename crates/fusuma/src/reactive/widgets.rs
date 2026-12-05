@@ -29,6 +29,7 @@ pub struct Radio<'a, M> {
 ///     radio("Medium", chosen == 1).on_select(1),
 ///     radio("Large", chosen == 2).on_select(2),
 /// ));
+/// # fusuma::doc::picture::<i32, _>("radio", &view);
 /// let built = fusuma::doc::built::<i32, _>(&view);
 /// assert_eq!(built.texts(), ["Small", "Medium", "Large"]);
 /// ```
@@ -95,6 +96,7 @@ pub struct Switch<'a, M> {
 /// ```
 /// use fusuma::{column, switch};
 /// let view = column((switch("Wi-Fi", true).on_toggle(|on| on),));
+/// # fusuma::doc::picture::<bool, _>("switch", &view);
 /// let built = fusuma::doc::built::<bool, _>(&view);
 /// assert_eq!(built.texts(), ["Wi-Fi"]);
 /// ```
@@ -160,6 +162,7 @@ pub struct Slider<M> {
 /// ```
 /// use fusuma::{column, slider};
 /// let view = column((slider(300).on_change(|permille| permille),));
+/// # fusuma::doc::picture::<u16, _>("slider", &view);
 /// let built = fusuma::doc::built::<u16, _>(&view);
 /// assert_eq!(built.nodes(), 2);
 /// ```
@@ -232,6 +235,7 @@ pub struct TextField<'a, M> {
 /// use fusuma::{column, text_field};
 /// let name = "Ada";
 /// let view = column((text_field(name).placeholder("Your name").on_input(|_| ()),));
+/// # fusuma::doc::picture::<(), _>("text_field", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.nodes(), 2);
 /// ```
@@ -333,6 +337,7 @@ pub struct Item<'a, M> {
 /// ```
 /// use fusuma::{column, item};
 /// let view = column((item("Inbox", true).on_select(0), item("Sent", false).on_select(1)));
+/// # fusuma::doc::picture::<i32, _>("item", &view);
 /// let built = fusuma::doc::built::<i32, _>(&view);
 /// assert_eq!(built.texts(), ["Inbox", "Sent"]);
 /// ```
@@ -409,6 +414,7 @@ pub struct Tab<'a, M> {
 /// ```
 /// use fusuma::{tab, tab_bar};
 /// let view = tab_bar((tab("Day", true).on_select(0), tab("Week", false).on_select(1)));
+/// # fusuma::doc::picture::<i32, _>("tab", &view);
 /// let built = fusuma::doc::built::<i32, _>(&view);
 /// assert_eq!(built.texts(), ["Day", "Week"]);
 /// ```
@@ -483,6 +489,7 @@ pub struct Paragraph {
 /// ```
 /// use fusuma::{column, paragraph};
 /// let view = column((paragraph("A paragraph wraps at the width it is given, and grows as tall as it needs.").caption(),));
+/// # fusuma::doc::picture::<(), _>("paragraph", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.nodes(), 2);
 /// ```
@@ -532,6 +539,7 @@ pub struct IconView(fusuma_icons::Icon, bool);
 /// ```
 /// use fusuma::{Icon, icon, row};
 /// let view = row((icon(Icon::Home), icon(Icon::Settings).filled(true)));
+/// # fusuma::doc::picture::<(), _>("icon", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.nodes(), 3);
 /// ```
@@ -607,7 +615,8 @@ pub struct Special<C, M> {
 ///
 /// ```
 /// use fusuma::{Length, button, column, scroll};
-/// let view = column((scroll((button("One"), button("Two"), button("Three"))).height(Length::Fixed(6)),));
+/// let view = column((scroll((button("One"), button("Two"), button("Three"))).height(Length::Fixed(96)),));
+/// # fusuma::doc::picture::<(), _>("scroll", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["One", "Two", "Three"]);
 /// ```
@@ -631,7 +640,8 @@ pub const fn scroll<C, M>(children: C) -> Special<C, M> {
 ///
 /// ```
 /// use fusuma::{Length, button, column, scroll_x};
-/// let view = column((scroll_x((button("One"), button("Two"), button("Three"))).width(Length::Fixed(20)),));
+/// let view = column((scroll_x((button("One"), button("Two"), button("Three"))).width(Length::Fixed(200)),));
+/// # fusuma::doc::picture::<(), _>("scroll_x", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["One", "Two", "Three"]);
 /// ```
@@ -655,6 +665,7 @@ pub const fn scroll_x<C, M>(children: C) -> Special<C, M> {
 /// ```
 /// use fusuma::{tab, tab_bar};
 /// let view = tab_bar((tab("A", true).on_select(()), tab("B", false).on_select(())));
+/// # fusuma::doc::picture::<(), _>("tab_bar", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["A", "B"]);
 /// ```
@@ -681,6 +692,7 @@ pub const fn tab_bar<C, M>(children: C) -> Special<C, M> {
 /// use fusuma::{button, dialog, text};
 /// let open = true;
 /// let view = dialog(open, (text("Delete this file?"), button("Delete").danger())).on_dismiss(());
+/// # fusuma::doc::picture::<(), _>("dialog", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Delete this file?", "Delete"]);
 /// ```
@@ -704,6 +716,7 @@ pub const fn dialog<C, M>(open: bool, children: C) -> Special<C, M> {
 /// ```
 /// use fusuma::{bottom_sheet, button, text};
 /// let view = bottom_sheet(false, (text("Share"), button("Copy link"))).on_dismiss(());
+/// # fusuma::doc::picture::<(), _>("bottom_sheet", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Share", "Copy link"]);
 /// ```
@@ -737,6 +750,7 @@ const HOVER: (fusuma_ui::Side, fusuma_ui::Align, u16) =
 ///     named(AVATAR, button("Ada")),
 ///     hover_card(AVATAR, (text("Ada Lovelace"),)),
 /// ));
+/// # fusuma::doc::picture::<(), _>("hover_card", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert!(built.texts().contains(&"Ada Lovelace"));
 /// ```
@@ -766,6 +780,7 @@ pub const fn hover_card<C, M>(anchor: fusuma_ui::Id, children: C) -> Special<C, 
 ///     fusuma::named(MORE, button("More")),
 ///     menu(true, MORE, (button("Rename").on_press(()), button("Delete").on_press(()))).on_dismiss(()),
 /// ));
+/// # fusuma::doc::picture::<(), _>("menu", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert!(built.texts().contains(&"Rename"));
 /// ```
@@ -946,6 +961,7 @@ pub struct Gestures<V, M> {
 /// ```
 /// use fusuma::{button, gestures};
 /// let view = gestures(button("Photo").on_press(())).on_long_press(());
+/// # fusuma::doc::picture::<(), _>("gestures", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Photo"]);
 /// ```
@@ -1046,6 +1062,7 @@ pub struct Dnd<V, M> {
 /// ```
 /// use fusuma::{button, draggable};
 /// let view = draggable(button("Card"), ());
+/// # fusuma::doc::picture::<(), _>("draggable", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Card"]);
 /// ```
@@ -1067,6 +1084,7 @@ pub const fn draggable<V, M>(view: V, on_start: M) -> Dnd<V, M> {
 /// ```
 /// use fusuma::{drop_target, text};
 /// let view = drop_target(text("Drop here"), ());
+/// # fusuma::doc::picture::<(), _>("drop_target", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Drop here"]);
 /// ```

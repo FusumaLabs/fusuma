@@ -40,7 +40,8 @@ impl<M, F> core::fmt::Debug for VirtualList<'_, M, F> {
 /// ```
 /// use fusuma::{Length, virtual_list};
 /// let names = ["Ada", "Grace", "Linus"];
-/// let view = virtual_list(names.len(), 2, 8, |i| names[i]).height(Length::Fixed(10)).on_pick(|i| i);
+/// let view = virtual_list(names.len(), 32, 6, |i| names[i]).height(Length::Fixed(96)).on_pick(|i| i);
+/// # fusuma::doc::picture::<usize, _>("virtual_list", &view);
 /// let built = fusuma::doc::built::<usize, _>(&view);
 /// assert!(built.texts().contains(&"Ada"));
 /// ```
@@ -162,7 +163,8 @@ impl<M, F> core::fmt::Debug for VirtualRows<M, F> {
 ///
 /// ```
 /// use fusuma::{Length, text, virtual_rows};
-/// let view = virtual_rows(1000, 2, 8, |i| text(if i % 2 == 0 { "even" } else { "odd" })).height(Length::Fixed(10));
+/// let view = virtual_rows(1000, 32, 6, |i| text(if i % 2 == 0 { "even" } else { "odd" })).height(Length::Fixed(96));
+/// # fusuma::doc::picture::<(), _>("virtual_rows", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert!(built.nodes() < 40, "a thousand rows, a few nodes");
 /// ```

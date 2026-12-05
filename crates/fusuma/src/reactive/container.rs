@@ -38,6 +38,7 @@ pub type Row<C> = Container<C>;
 /// ```
 /// use fusuma::{Length, column, text};
 /// let view = column((text("One"), text("Two"))).gap(2).width(Length::Fill(1));
+/// # fusuma::doc::picture::<(), _>("column", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["One", "Two"]);
 /// ```
@@ -59,6 +60,7 @@ pub const fn column<C>(children: C) -> Column<C> {
 /// ```
 /// use fusuma::{button, row};
 /// let view = row((button("No"), button("Yes").primary())).gap(1);
+/// # fusuma::doc::picture::<(), _>("row", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["No", "Yes"]);
 /// ```
@@ -80,7 +82,8 @@ pub const fn row<C>(children: C) -> Row<C> {
 ///
 /// ```
 /// use fusuma::{Length, chip, wrap};
-/// let view = wrap((chip("Rust", true), chip("Embedded", false), chip("UI", false))).width(Length::Fixed(24)).gap(1);
+/// let view = wrap((chip("Rust", true), chip("Embedded", false), chip("UI", false))).width(Length::Fixed(240)).gap(8);
+/// # fusuma::doc::picture::<(), _>("wrap", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Rust", "Embedded", "UI"]);
 /// ```
@@ -102,7 +105,8 @@ pub const fn wrap<C>(children: C) -> Row<C> {
 ///
 /// ```
 /// use fusuma::{Length, grid, text};
-/// let view = grid(2, (text("a"), text("b"), text("c"), text("d"))).width(Length::Fixed(20)).gap(1);
+/// let view = grid(2, (text("a"), text("b"), text("c"), text("d"))).width(Length::Fixed(200)).gap(8);
+/// # fusuma::doc::picture::<(), _>("grid", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["a", "b", "c", "d"]);
 /// ```
@@ -123,10 +127,11 @@ pub const fn grid<C>(cols: u8, children: C) -> Row<C> {
 /// ```
 /// use fusuma::{Length, Track, grid_tracks, text};
 /// let view = grid_tracks(
-///     &[Track::fixed(8), Track::fill(1)],
+///     &[Track::fixed(80), Track::fill(1)],
 ///     (text("Name"), text("Ada"), text("Role"), text("Engineer")),
 /// )
-/// .width(Length::Fixed(30));
+/// .width(Length::Fixed(300));
+/// # fusuma::doc::picture::<(), _>("grid_tracks", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Name", "Ada", "Role", "Engineer"]);
 /// ```
@@ -162,7 +167,8 @@ pub const fn grid_tracks<C>(tracks: &[Track], children: C) -> Row<C> {
 ///         area(PAGE, "main", (text("Content"),)),
 ///     ),
 /// )
-/// .width(Length::Fixed(40));
+/// .width(Length::Fixed(300));
+/// # fusuma::doc::picture::<(), _>("grid_areas", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Title", "Menu", "Content"]);
 /// ```
@@ -181,6 +187,7 @@ pub fn grid_areas<C>(template: &'static str, children: C) -> Row<C> {
 /// ```
 /// use fusuma::{area, text};
 /// let view = area("a b", "b", (text("Right half"),));
+/// # fusuma::doc::picture::<(), _>("area", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Right half"]);
 /// ```
@@ -207,6 +214,7 @@ pub fn area<C>(template: &'static str, name: &str, children: C) -> Column<C> {
 /// ```
 /// use fusuma::{card, text};
 /// let view = card((text("Steps"), text("8412").title())).padding(1);
+/// # fusuma::doc::picture::<(), _>("card", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Steps", "8412"]);
 /// ```
@@ -228,6 +236,7 @@ pub const fn card<C>(children: C) -> Container<C> {
 /// ```
 /// use fusuma::{Elevation, elevated, text};
 /// let view = elevated(Elevation::Lifted, (text("Floating"),));
+/// # fusuma::doc::picture::<(), _>("elevated", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Floating"]);
 /// ```
@@ -610,6 +619,7 @@ pub struct Show<V> {
 /// use fusuma::{column, show, text};
 /// let signed_in = false;
 /// let view = column((text("Welcome"), show(signed_in, text("Log out"))));
+/// # fusuma::doc::picture::<(), _>("show", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Welcome", "Log out"]);
 /// let page = built.tree().children(built.tree().root().unwrap()).next().unwrap();
@@ -656,6 +666,7 @@ pub struct Named<V> {
 /// use fusuma::{Id, button, named};
 /// const SAVE: Id = Id::new(1);
 /// let view = named(SAVE, button("Save"));
+/// # fusuma::doc::picture::<(), _>("named", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Save"]);
 /// ```
@@ -701,7 +712,8 @@ pub struct Styled<V> {
 ///
 /// ```
 /// use fusuma::{Length, Style, styled, text};
-/// let view = styled(Style::new().width(Length::Fixed(10)), text("Narrow"));
+/// let view = styled(Style::new().width(Length::Fixed(100)), text("Narrow"));
+/// # fusuma::doc::picture::<(), _>("styled", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Narrow"]);
 /// ```
@@ -754,6 +766,7 @@ pub struct Animated<V> {
 /// use fusuma::anim::SpringConfig;
 /// use fusuma::{animate, text};
 /// let view = animate(text("Slide"), (0, 4), SpringConfig::SPATIAL);
+/// # fusuma::doc::picture::<(), _>("animate", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Slide"]);
 /// ```
@@ -806,6 +819,7 @@ pub struct Flipping<V> {
 /// use fusuma::anim::SpringConfig;
 /// use fusuma::{column, flipping, text};
 /// let view = flipping(SpringConfig::SPATIAL, column((text("a"), text("b"))));
+/// # fusuma::doc::picture::<(), _>("flipping", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["a", "b"]);
 /// ```
@@ -853,6 +867,7 @@ pub struct Presence<V> {
 /// use fusuma::{present, text};
 /// let open = true;
 /// let view = present(open, (0, 6), SpringConfig::SPATIAL, text("Sliding panel"));
+/// # fusuma::doc::picture::<(), _>("present", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Sliding panel"]);
 /// ```
@@ -918,6 +933,7 @@ pub struct Classed<V> {
 /// ```
 /// use fusuma::{button, class};
 /// let view = class(2, button("Delete"));
+/// # fusuma::doc::picture::<(), _>("class", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Delete"]);
 /// ```

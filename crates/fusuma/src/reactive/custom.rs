@@ -68,6 +68,7 @@ impl<W: Widget, M: Copy> Copy for Hosted<W, M> {}
 /// }
 ///
 /// let view = column((widget::<Meter, ()>(&METER, 7),));
+/// # fusuma::doc::picture::<(), _>("widget", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.nodes(), 2);
 /// ```

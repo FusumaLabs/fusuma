@@ -157,6 +157,7 @@ pub struct Calendar<M> {
 /// use fusuma::{calendar, shift_month};
 /// let (year, month) = shift_month(2024, 2, 0);
 /// let view = calendar(year, month, Some(14), |day| i32::from(day), |step| 100 + step);
+/// # fusuma::doc::picture::<i32, _>("calendar", &view);
 /// let built = fusuma::doc::built::<i32, _>(&view);
 /// assert!(built.texts().contains(&"29"));
 /// ```
@@ -360,6 +361,7 @@ pub struct TimePicker<M> {
 /// ```
 /// use fusuma::{TimePart, time_picker};
 /// let view = time_picker(9, 30, |part, dir| (part == TimePart::Hour, dir));
+/// # fusuma::doc::picture::<(bool, i32), _>("time_picker", &view);
 /// let built = fusuma::doc::built::<(bool, i32), _>(&view);
 /// assert!(built.texts().contains(&"09"));
 /// ```

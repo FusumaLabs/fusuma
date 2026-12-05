@@ -157,6 +157,7 @@ impl<const T: usize> Tiles<T> {
 /// let mut tiles = Tiles::<4>::new(1);
 /// tiles.split(1, false, 2);
 /// let view = tiling(&tiles, |split, permille| (split, permille), |pane| text(if pane == 1 { "Left" } else { "Right" }));
+/// # fusuma::doc::picture::<(u16, u16), _>("tiling", &view);
 /// let built = fusuma::doc::built::<(u16, u16), _>(&view);
 /// assert_eq!(built.texts(), ["Left", "Right"]);
 /// ```

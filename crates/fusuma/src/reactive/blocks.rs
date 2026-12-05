@@ -15,6 +15,7 @@ pub struct Divider;
 /// ```
 /// use fusuma::{column, divider, text};
 /// let view = column((text("Above"), divider(), text("Below")));
+/// # fusuma::doc::picture::<(), _>("divider", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Above", "Below"]);
 /// ```
@@ -48,6 +49,7 @@ pub struct Section<'a>(&'a str);
 /// ```
 /// use fusuma::{column, item, section};
 /// let view = column((section("Folders"), item("Inbox", true).on_select(0)));
+/// # fusuma::doc::picture::<i32, _>("section", &view);
 /// let built = fusuma::doc::built::<i32, _>(&view);
 /// assert_eq!(built.texts(), ["Folders", "Inbox"]);
 /// ```
@@ -84,6 +86,7 @@ pub struct Badge<'a> {
 /// ```
 /// use fusuma::{badge, row, text};
 /// let view = row((text("Messages"), badge("3", true)));
+/// # fusuma::doc::picture::<(), _>("badge", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Messages", "3"]);
 /// ```
@@ -124,6 +127,7 @@ pub struct Avatar<'a> {
 /// ```
 /// use fusuma::{avatar, row};
 /// let view = row((avatar("AL", 32), avatar("GH", 32)));
+/// # fusuma::doc::picture::<(), _>("avatar", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert!(built.texts().contains(&"AL"));
 /// ```
@@ -171,6 +175,7 @@ pub struct Stepper<M> {
 /// use fusuma::stepper;
 /// let quantity = 3;
 /// let view = stepper("3").on_dec(quantity - 1).on_inc(quantity + 1);
+/// # fusuma::doc::picture::<i32, _>("stepper", &view);
 /// let built = fusuma::doc::built::<i32, _>(&view);
 /// assert!(built.texts().contains(&"3"));
 /// ```

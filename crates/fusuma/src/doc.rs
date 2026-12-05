@@ -62,3 +62,55 @@ impl Built {
         }
     }
 }
+
+/// With `FUSUMA_DOC_PNG=<dir>` set (and the `png` feature), draws `view` as `<dir>/<name>-dark.png` and `<name>-light.png`:
+/// the picture of a component beside its page on the website. Without the variable, or the feature, it does nothing, so an
+/// example that calls it costs a test nothing.
+#[cfg(all(feature = "png", feature = "std"))]
+pub fn picture<M: Clone, V: View<M>>(name: &str, view: &V) {
+    let Some(dir) = std::env::var_os("FUSUMA_DOC_PNG") else {
+        return;
+    };
+    for (look, theme) in [("dark", Theme::DARK), ("light", Theme::LIGHT)] {
+        let mut tree = Tree::<128>::new();
+        let mut host = Host::<M, 32>::new();
+        let root = tree
+            .column(None, Style::new().padding(12))
+            .expect("a tree with room for a root");
+        host.sync(&mut tree, Some(root), view)
+            .expect("the view builds");
+        // Laid out tall, to see how tall it wants to be; then drawn on a surface of that height.
+        let probe = fusuma_render_vello_cpu::new(PICTURE_W, 900).expect("a surface");
+        tree.update(&probe, &theme, Rect::new(0, 0, PICTURE_W, 900));
+        let height = tree
+            .children(root)
+            .filter_map(|c| tree.rect(c))
+            .map(|r| u32::try_from(r.bottom()).unwrap_or(0))
+            .max()
+            .unwrap_or(40)
+            + 12;
+        let mut surface =
+            fusuma_render_vello_cpu::new(PICTURE_W, height.clamp(120, 900)).expect("a surface");
+        tree.update(
+            &surface,
+            &theme,
+            Rect::new(0, 0, PICTURE_W, height.clamp(120, 900)),
+        );
+        fusuma_render::Renderer::clear(&mut surface, theme.colors.background).expect("clear");
+        tree.paint(&mut surface, &theme).expect("paint");
+        let png = fusuma_render_vello_cpu::png(&surface).expect("a PNG");
+        std::fs::write(
+            std::path::Path::new(&dir).join(format!("{name}-{look}.png")),
+            png,
+        )
+        .expect("write the picture");
+    }
+}
+
+/// Without the `png` feature there is no picture to draw.
+#[cfg(not(all(feature = "png", feature = "std")))]
+pub fn picture<M: Clone, V: View<M>>(_name: &str, _view: &V) {}
+
+/// How wide a component's picture is, in pixels.
+#[cfg(all(feature = "png", feature = "std"))]
+const PICTURE_W: u32 = 360;

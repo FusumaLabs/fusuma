@@ -30,6 +30,7 @@ pub struct Each<'a, T, F> {
 /// struct Mail { id: u32, subject: &'static str }
 /// let mails = [Mail { id: 7, subject: "Lunch" }, Mail { id: 9, subject: "Invoice" }];
 /// let view = column((each(&mails, |m| m.id, |m| item(m.subject, false).on_select(m.id)),));
+/// # fusuma::doc::picture::<u32, _>("each", &view);
 /// let built = fusuma::doc::built::<u32, _>(&view);
 /// assert_eq!(built.texts(), ["Lunch", "Invoice"]);
 /// ```
@@ -145,6 +146,7 @@ pub struct Memo<V> {
 /// use fusuma::{memo, text};
 /// let version = 3;
 /// let view = memo(version, text("An expensive part"));
+/// # fusuma::doc::picture::<(), _>("memo", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["An expensive part"]);
 /// ```
@@ -243,6 +245,7 @@ pub struct Lazy<F> {
 /// use fusuma::{lazy, text};
 /// let user = "Ada";
 /// let view = lazy(&user, || text("Hello, Ada"));
+/// # fusuma::doc::picture::<(), _>("lazy", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Hello, Ada"]);
 /// ```
@@ -324,6 +327,7 @@ pub struct Custom<T>(T);
 /// }
 ///
 /// let view = column((text("Above"), imperative(Gap), text("Below")));
+/// # fusuma::doc::picture::<(), _>("imperative", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Above", "Below"]);
 /// ```

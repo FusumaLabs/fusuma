@@ -26,6 +26,7 @@ use super::{
 /// ```
 /// use fusuma::{Icon, button, top_bar};
 /// let view = top_bar("Inbox", (button("Edit").icon(Icon::Settings),));
+/// # fusuma::doc::picture::<(), _>("top_bar", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Inbox", "Edit"]);
 /// ```
@@ -49,6 +50,7 @@ pub fn top_bar<'a, M: Clone + 'a, C: Children<M> + 'a>(
 /// ```
 /// use fusuma::{button, divider, toolbar};
 /// let view = toolbar((button("Cut"), button("Copy"), divider(), button("Paste")));
+/// # fusuma::doc::picture::<(), _>("toolbar", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Cut", "Copy", "Paste"]);
 /// ```
@@ -72,6 +74,7 @@ pub fn toolbar<'a, M: Clone + 'a, C: Children<M> + 'a>(tools: C) -> impl View<M>
 /// let email = "ada@";
 /// let error = if email.contains('.') { "" } else { "Not an email address" };
 /// let view = form_field("Email", text_field(email).on_input(|_| ()), "We never share it", error);
+/// # fusuma::doc::picture::<(), _>("form_field", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert!(built.texts().contains(&"Email"));
 /// ```
@@ -107,6 +110,7 @@ pub fn form_field<'a, M: Clone + 'a, V: View<M> + 'a>(
 /// ```
 /// use fusuma::{column, key_value};
 /// let view = column((key_value("Version", "2.1"), key_value("Licence", "MIT")));
+/// # fusuma::doc::picture::<(), _>("key_value", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Version", "2.1", "Licence", "MIT"]);
 /// ```
@@ -134,6 +138,7 @@ pub struct IconBadge {
 /// ```
 /// use fusuma::{Icon, icon_badge};
 /// let view = icon_badge(Icon::Bell, 3);
+/// # fusuma::doc::picture::<(), _>("icon_badge", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert!(built.nodes() >= 1);
 /// ```
@@ -208,6 +213,7 @@ impl ViewMarker for IconBadge {}
 /// ```
 /// use fusuma::{Icon, fab};
 /// let view = fab(Icon::Plus, "New").on_press(());
+/// # fusuma::doc::picture::<(), _>("fab", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["New"]);
 /// ```
@@ -225,6 +231,7 @@ pub fn fab<M>(icon: Icon, label: &str) -> Button<'_, M> {
 /// ```
 /// use fusuma::split_button;
 /// let view = split_button("Save", 0, 1);
+/// # fusuma::doc::picture::<i32, _>("split_button", &view);
 /// let built = fusuma::doc::built::<i32, _>(&view);
 /// assert!(built.texts().contains(&"Save"));
 /// ```
@@ -251,6 +258,7 @@ pub fn split_button<'a, M: Clone + 'a>(
 /// use fusuma::{Icon, search_bar};
 /// let query = "jazz";
 /// let view = search_bar(Icon::Search, query, |_| 0, 1);
+/// # fusuma::doc::picture::<i32, _>("search_bar", &view);
 /// let built = fusuma::doc::built::<i32, _>(&view);
 /// assert!(built.nodes() >= 2);
 /// ```
@@ -421,6 +429,7 @@ pub fn marks(flags: &[bool]) -> u32 {
 /// let labels = ["Home", "Search", "Library"];
 /// let flags = [place == 0, place == 1, place == 2];
 /// let view = navigation_bar(&labels, marks(&flags), |i| i);
+/// # fusuma::doc::picture::<usize, _>("navigation_bar", &view);
 /// let built = fusuma::doc::built::<usize, _>(&view);
 /// assert_eq!(built.texts(), ["Home", "Search", "Library"]);
 /// ```
@@ -445,6 +454,7 @@ pub const fn navigation_bar<'a, M>(
 /// ```
 /// use fusuma::navigation_rail;
 /// let view = navigation_rail(&["Home", "Search"], 0b01, |i| i);
+/// # fusuma::doc::picture::<usize, _>("navigation_rail", &view);
 /// let built = fusuma::doc::built::<usize, _>(&view);
 /// assert_eq!(built.texts(), ["Home", "Search"]);
 /// ```
@@ -471,6 +481,7 @@ pub const fn navigation_rail<'a, M>(
 /// use fusuma::{marks, toggle_group};
 /// let (bold, italic) = (true, false);
 /// let view = toggle_group(&["Bold", "Italic"], marks(&[bold, italic]), |i| i);
+/// # fusuma::doc::picture::<usize, _>("toggle_group", &view);
 /// let built = fusuma::doc::built::<usize, _>(&view);
 /// assert_eq!(built.texts(), ["Bold", "Italic"]);
 /// ```
@@ -497,6 +508,7 @@ pub const fn toggle_group<'a, M>(
 /// ```
 /// use fusuma::chip_group;
 /// let view = chip_group(&["Rust", "Embedded", "UI"], 0b011, |i| i);
+/// # fusuma::doc::picture::<usize, _>("chip_group", &view);
 /// let built = fusuma::doc::built::<usize, _>(&view);
 /// assert_eq!(built.texts(), ["Rust", "Embedded", "UI"]);
 /// ```
@@ -521,6 +533,7 @@ pub const fn chip_group<'a, M>(
 /// ```
 /// use fusuma::button_group;
 /// let view = button_group(&["Cut", "Copy", "Paste"], |i| i);
+/// # fusuma::doc::picture::<usize, _>("button_group", &view);
 /// let built = fusuma::doc::built::<usize, _>(&view);
 /// assert_eq!(built.texts(), ["Cut", "Copy", "Paste"]);
 /// ```
@@ -556,6 +569,7 @@ pub struct AvatarGroup<'a> {
 /// ```
 /// use fusuma::avatar_group;
 /// let view = avatar_group(&["Ada Lovelace", "Grace Hopper", "Linus Torvalds", "Margaret Hamilton"], 24, 3);
+/// # fusuma::doc::picture::<(), _>("avatar_group", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert!(built.texts().contains(&"AL"));
 /// ```

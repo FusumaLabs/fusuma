@@ -23,6 +23,7 @@ use super::{
 /// ```
 /// use fusuma::{Tone, alert};
 /// let view = alert(Tone::Info, "Update available", "Version 2 is ready to install.");
+/// # fusuma::doc::picture::<(), _>("alert", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Update available", "Version 2 is ready to install."]);
 /// ```
@@ -49,6 +50,7 @@ pub fn alert<'a, M: Clone + 'a>(tone: Tone, title: &'a str, body: &'a str) -> im
 /// ```
 /// use fusuma::{Tone, banner};
 /// let view = banner(Tone::Danger, "You are offline");
+/// # fusuma::doc::picture::<(), _>("banner", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["You are offline"]);
 /// ```
@@ -68,6 +70,7 @@ pub fn banner<'a, M: Clone + 'a>(tone: Tone, message: &'a str) -> impl View<M> +
 /// ```
 /// use fusuma::{Tone, row, tag, text};
 /// let view = row((text("Build"), tag(Tone::Success, "passing")));
+/// # fusuma::doc::picture::<(), _>("tag", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Build", "passing"]);
 /// ```
@@ -87,6 +90,7 @@ pub fn tag<'a, M: Clone + 'a>(tone: Tone, label: &'a str) -> impl View<M> + 'a {
 /// ```
 /// use fusuma::{Tone, stat_card};
 /// let view = stat_card("Steps today", "8,412", "+12%", Tone::Success);
+/// # fusuma::doc::picture::<(), _>("stat_card", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Steps today", "8,412", "+12%"]);
 /// ```
@@ -113,6 +117,7 @@ pub fn stat_card<'a, M: Clone + 'a>(
 /// ```
 /// use fusuma::{button, column, empty_state};
 /// let view = column((empty_state("No messages", "New ones will show up here."), button("Refresh")));
+/// # fusuma::doc::picture::<(), _>("empty_state", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["No messages", "New ones will show up here.", "Refresh"]);
 /// ```
@@ -131,7 +136,8 @@ pub fn empty_state<'a, M: Clone + 'a>(title: &'a str, hint: &'a str) -> impl Vie
 ///
 /// ```
 /// use fusuma::{Length, column, skeleton};
-/// let view = column((skeleton(Length::Fixed(30), 2), skeleton(Length::Fixed(20), 2)));
+/// let view = column((skeleton(Length::Fixed(240), 14), skeleton(Length::Fixed(160), 14)));
+/// # fusuma::doc::picture::<(), _>("skeleton", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.nodes(), 3);
 /// ```
@@ -153,6 +159,7 @@ pub fn skeleton<'a, M: Clone + 'a>(width: Length, height: u32) -> impl View<M> +
 /// ```
 /// use fusuma::snackbar;
 /// let view = snackbar("Message deleted", "Undo", ());
+/// # fusuma::doc::picture::<(), _>("snackbar", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Message deleted", "Undo"]);
 /// ```
@@ -179,6 +186,7 @@ pub fn snackbar<'a, M: Clone + 'a>(
 /// ```
 /// use fusuma::{chip, wrap};
 /// let view = wrap((chip("Rust", true).on_press(0), chip("C++", false).on_press(1)));
+/// # fusuma::doc::picture::<i32, _>("chip", &view);
 /// let built = fusuma::doc::built::<i32, _>(&view);
 /// assert_eq!(built.texts(), ["Rust", "C++"]);
 /// ```
@@ -196,6 +204,7 @@ pub fn chip<M>(label: &str, selected: bool) -> Button<'_, M> {
 /// ```
 /// use fusuma::{accordion, text};
 /// let view = accordion("Details", false, (), (text("Hidden until opened"),));
+/// # fusuma::doc::picture::<(), _>("accordion", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Details", "Hidden until opened"]);
 /// ```
@@ -233,6 +242,7 @@ pub struct Segmented<'a, M> {
 /// ```
 /// use fusuma::segmented;
 /// let view = segmented(&["Day", "Week", "Month"], 1, |i| i);
+/// # fusuma::doc::picture::<usize, _>("segmented", &view);
 /// let built = fusuma::doc::built::<usize, _>(&view);
 /// assert_eq!(built.texts(), ["Day", "Week", "Month"]);
 /// ```
@@ -310,6 +320,7 @@ pub struct Breadcrumbs<'a, M> {
 /// ```
 /// use fusuma::breadcrumbs;
 /// let view = breadcrumbs(&["Home", "Library", "Jazz"], |i| i);
+/// # fusuma::doc::picture::<usize, _>("breadcrumbs", &view);
 /// let built = fusuma::doc::built::<usize, _>(&view);
 /// assert!(built.texts().contains(&"Library"));
 /// ```
@@ -457,6 +468,7 @@ pub struct Pagination<M> {
 /// ```
 /// use fusuma::pagination;
 /// let view = pagination(3, 20, |page| page);
+/// # fusuma::doc::picture::<u32, _>("pagination", &view);
 /// let built = fusuma::doc::built::<u32, _>(&view);
 /// assert!(built.texts().contains(&"3"));
 /// ```
@@ -597,6 +609,7 @@ pub struct Steps<'a> {
 /// ```
 /// use fusuma::steps;
 /// let view = steps(&["Account", "Address", "Payment"], 1);
+/// # fusuma::doc::picture::<(), _>("steps", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert!(built.texts().contains(&"Address"));
 /// ```
@@ -703,6 +716,7 @@ pub struct Gauge {
 /// ```
 /// use fusuma::gauge;
 /// let view = gauge(640, "64%").size(96);
+/// # fusuma::doc::picture::<(), _>("gauge", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.nodes(), 1);
 /// ```
@@ -774,6 +788,7 @@ pub struct Spinner {
 /// ```
 /// use fusuma::{row, spinner, text};
 /// let view = row((spinner().size(16), text("Loading")));
+/// # fusuma::doc::picture::<(), _>("spinner", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Loading"]);
 /// ```
@@ -829,6 +844,7 @@ pub struct Kbd<'a>(&'a str);
 /// ```
 /// use fusuma::{kbd, row, text};
 /// let view = row((kbd("Ctrl"), kbd("K"), text("to search")));
+/// # fusuma::doc::picture::<(), _>("kbd", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Ctrl", "K", "to search"]);
 /// ```
@@ -876,6 +892,7 @@ impl ViewMarker for Kbd<'_> {}
 /// ```
 /// use fusuma::{Tone, dismissible_alert};
 /// let view = dismissible_alert(Tone::Warning, "Low battery", "Plug in soon.", ());
+/// # fusuma::doc::picture::<(), _>("dismissible_alert", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert!(built.texts().contains(&"Low battery"));
 /// ```
@@ -912,6 +929,7 @@ pub const STARS: u8 = 5;
 /// use fusuma::rating;
 /// let stars = 3;
 /// let view = rating(stars, |n| n);
+/// # fusuma::doc::picture::<u8, _>("rating", &view);
 /// let built = fusuma::doc::built::<u8, _>(&view);
 /// assert_eq!(built.texts(), ["*", "*", "*", "*", "*"]);
 /// ```
@@ -939,6 +957,7 @@ pub struct PageDots {
 /// ```
 /// use fusuma::page_dots;
 /// let view = page_dots(5, 2);
+/// # fusuma::doc::picture::<(), _>("page_dots", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.nodes(), 6, "a row and its five dots");
 /// ```
@@ -1006,6 +1025,7 @@ impl ViewMarker for PageDots {}
 /// use fusuma::{carousel, text};
 /// let page = 1;
 /// let view = carousel(page, 3, |to| to, text("Page two"));
+/// # fusuma::doc::picture::<usize, _>("carousel", &view);
 /// let built = fusuma::doc::built::<usize, _>(&view);
 /// assert!(built.texts().contains(&"Page two"));
 /// ```
@@ -1052,6 +1072,7 @@ pub struct Timeline<'a> {
 /// ```
 /// use fusuma::timeline;
 /// let view = timeline(&[("Ordered", "Mon"), ("Shipped", "Tue"), ("Delivered", "Thu")], 1);
+/// # fusuma::doc::picture::<(), _>("timeline", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert!(built.texts().contains(&"Shipped"));
 /// ```
@@ -1161,6 +1182,7 @@ pub struct Table<'a> {
 /// ```
 /// use fusuma::table;
 /// let view = table(&["Item", "Qty"], &[&["Bolt", "10"], &["Nut", "25"]]);
+/// # fusuma::doc::picture::<(), _>("table", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert!(built.texts().contains(&"Bolt"));
 /// ```
@@ -1263,6 +1285,7 @@ pub struct Splitter<M> {
 /// ```
 /// use fusuma::splitter;
 /// let view = splitter(500, |permille| permille);
+/// # fusuma::doc::picture::<u16, _>("splitter", &view);
 /// let built = fusuma::doc::built::<u16, _>(&view);
 /// assert_eq!(built.nodes(), 1);
 /// ```
@@ -1304,6 +1327,7 @@ impl<M> ViewMarker for Splitter<M> {}
 /// ```
 /// use fusuma::{split_view, text};
 /// let view = split_view(300, |permille| permille, (text("List"),), (text("Detail"),));
+/// # fusuma::doc::picture::<u16, _>("split_view", &view);
 /// let built = fusuma::doc::built::<u16, _>(&view);
 /// assert_eq!(built.texts(), ["List", "Detail"]);
 /// ```
@@ -1331,6 +1355,7 @@ pub fn split_view<'a, M: Clone + 'a, L: Children<M> + 'a, R: Children<M> + 'a>(
 /// ```
 /// use fusuma::{split_view_vertical, text};
 /// let view = split_view_vertical(600, |permille| permille, (text("Editor"),), (text("Console"),));
+/// # fusuma::doc::picture::<u16, _>("split_view_vertical", &view);
 /// let built = fusuma::doc::built::<u16, _>(&view);
 /// assert_eq!(built.texts(), ["Editor", "Console"]);
 /// ```
@@ -1378,7 +1403,8 @@ pub struct Image {
 /// use fusuma::image;
 /// // A 2 by 1 picture: a red pixel and a blue one.
 /// static PIXELS: [u8; 8] = [255, 0, 0, 255, 0, 0, 255, 255];
-/// let view = image(2, 1, &PIXELS).boxed(8, 4);
+/// let view = image(2, 1, &PIXELS).boxed(64, 32);
+/// # fusuma::doc::picture::<(), _>("image", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.nodes(), 1);
 /// ```
@@ -1498,6 +1524,7 @@ pub struct Segments {
 /// ```
 /// use fusuma::segments;
 /// let view = segments(700).count(10);
+/// # fusuma::doc::picture::<(), _>("segments", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.nodes(), 1);
 /// ```
@@ -1548,7 +1575,8 @@ pub struct Sprite {
 /// ```
 /// use fusuma::sprite;
 /// static HEART: [&str; 3] = [".d.d.", "ddddd", "..d.."];
-/// let view = sprite(&HEART).boxed(10, 3);
+/// let view = sprite(&HEART).boxed(50, 30);
+/// # fusuma::doc::picture::<(), _>("sprite", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.nodes(), 1);
 /// ```
@@ -1605,7 +1633,8 @@ impl ViewMarker for Sprite {}
 /// ```
 /// use fusuma::{Length, tile};
 /// static LAMP: [&str; 2] = ["www", ".w."];
-/// let view = tile(&LAMP, "Lamp", "On", true, Length::Fixed(14));
+/// let view = tile(&LAMP, "Lamp", "On", true, Length::Fixed(120));
+/// # fusuma::doc::picture::<(), _>("tile", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert!(built.texts().contains(&"Lamp"));
 /// ```
@@ -1658,6 +1687,7 @@ pub struct Select<'a, M> {
 /// ```
 /// use fusuma::select;
 /// let view = select(&["Small", "Medium", "Large"], Some(1), false, 0, |i| i + 10, 0).placeholder("Size");
+/// # fusuma::doc::picture::<usize, _>("select", &view);
 /// let built = fusuma::doc::built::<usize, _>(&view);
 /// assert!(built.nodes() > 1);
 /// ```
@@ -1760,6 +1790,7 @@ pub const SUGGESTIONS: usize = 5;
 /// ```
 /// use fusuma::combobox;
 /// let view = combobox("ru", "City", |_| 0, &["Rust City"], |_| 1);
+/// # fusuma::doc::picture::<i32, _>("combobox", &view);
 /// let built = fusuma::doc::built::<i32, _>(&view);
 /// assert!(built.texts().contains(&"Rust City"));
 /// ```
@@ -1804,6 +1835,7 @@ pub fn combobox<'a, M: Clone + 'a>(
 ///     tree_item("src", 0, Some(true), false, (), ()),
 ///     tree_item("main.rs", 1, None, true, (), ()),
 /// ));
+/// # fusuma::doc::picture::<(), _>("tree_item", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert!(built.texts().contains(&"main.rs"));
 /// ```
@@ -1891,7 +1923,8 @@ fn chart_of(style: ChartStyle, values: &[i32]) -> Chart {
 ///
 /// ```
 /// use fusuma::line_chart;
-/// let view = line_chart(&[3, 5, 4, 8, 6]).size(30, 8);
+/// let view = line_chart(&[3, 5, 4, 8, 6]).size(300, 80);
+/// # fusuma::doc::picture::<(), _>("line_chart", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.nodes(), 1);
 /// ```
@@ -1906,7 +1939,8 @@ pub fn line_chart(values: &[i32]) -> Chart {
 ///
 /// ```
 /// use fusuma::area_chart;
-/// let view = area_chart(&[3, 5, 4, 8, 6]).size(30, 8);
+/// let view = area_chart(&[3, 5, 4, 8, 6]).size(300, 80);
+/// # fusuma::doc::picture::<(), _>("area_chart", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.nodes(), 1);
 /// ```
@@ -1924,6 +1958,7 @@ pub fn area_chart(values: &[i32]) -> Chart {
 /// use fusuma::bar_chart;
 /// let values = [3, 5, 4, 8, 6];
 /// let view = bar_chart(&values).range(&values, 0, 10);
+/// # fusuma::doc::picture::<(), _>("bar_chart", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.nodes(), 1);
 /// ```
