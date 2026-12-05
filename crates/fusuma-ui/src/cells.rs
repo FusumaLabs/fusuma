@@ -621,7 +621,10 @@ impl<const N: usize> Tree<N> {
                 self.cells_children(i, pen, look);
             }
             Kind::Scroll {
-                offset, content, ..
+                offset,
+                content,
+                x: sideways,
+                ..
             } => {
                 if let Some(bg) = look.theme.surface_in(n.class, n.style.background) {
                     pen.fill(rect, ' ', look.style(c.text, Some(bg), Attrs::NONE));
@@ -630,8 +633,33 @@ impl<const N: usize> Tree<N> {
                 pen.clip = outer.intersect(&rect);
                 self.cells_children(i, pen, look);
                 // The scrollbar: always there when there is more than fits (nothing fades in a text UI).
-                let view = rect.inset(n.style.pad()).h;
-                if content > view && rect.w > 0 && view > 0 {
+                let inner = rect.inset(n.style.pad());
+                let view = if sideways { inner.w } else { inner.h };
+                if sideways {
+                    if content > view && rect.h > 0 && view > 0 {
+                        let y = rect.bottom() - 1;
+                        let track = look.style(c.border, None, Attrs::DIM);
+                        let thumb = look.style(c.primary, None, Attrs::NONE);
+                        let len = ((u64::from(view) * u64::from(view)) / u64::from(content))
+                            .max(1)
+                            .min(u64::from(view)) as u32;
+                        let span = u64::from(content - view).max(1);
+                        let left = (u64::from(view - len) * offset.max(0) as u64 / span) as i32;
+                        for k in 0..rect.w as i32 {
+                            let in_thumb = k >= left && k < left + len as i32;
+                            pen.put(
+                                rect.x + k,
+                                y,
+                                if in_thumb {
+                                    g.scroll_thumb
+                                } else {
+                                    g.scroll_track
+                                },
+                                if in_thumb { thumb } else { track },
+                            );
+                        }
+                    }
+                } else if content > view && rect.w > 0 && view > 0 {
                     let x = rect.right() - 1;
                     let track = look.style(c.border, None, Attrs::DIM);
                     let thumb = look.style(c.primary, None, Attrs::NONE);
@@ -1644,6 +1672,49 @@ mod tests {
         assert_eq!(
             line(&t, &CellTheme::UNICODE, 1).trim_end(),
             " Tempe\u{2026}"
+        );
+    }
+
+    #[test]
+    fn a_row_that_scrolls_shows_its_cards_from_the_offset_and_a_bar_along_its_bottom() {
+        let mut t = Tree::<8>::new();
+        let root = t.column(None, LayoutStyle::new()).unwrap();
+        let row = t
+            .scroll_x(
+                Some(root),
+                LayoutStyle::new()
+                    .width(crate::Length::Fixed(10))
+                    .height(crate::Length::Fixed(3)),
+            )
+            .unwrap();
+        for text in ["aaaaaa", "bbbbbb", "cccccc"] {
+            t.label(Some(row), text, crate::TextRole::Body).unwrap();
+        }
+        let theme = Theme::CELLS;
+        t.update(&CellMeasure, &theme, Rect::new(0, 0, 14, 5));
+        let cells = &CellTheme::UNICODE;
+        let text_row = |t: &Tree<8>, y| {
+            let mut g = grid(14, 5);
+            t.paint_cells(&mut g, &theme, cells);
+            (0..14)
+                .map(|x| g.get(x, y).unwrap().ch)
+                .collect::<std::string::String>()
+        };
+        let before = text_row(&t, 0);
+        assert!(before.starts_with("aaaaaabbbb"), "{before:?}");
+        let bar = text_row(&t, 2);
+        assert!(
+            bar.starts_with(cells.glyphs.scroll_thumb) && bar.contains(cells.glyphs.scroll_track),
+            "a thumb at the left, then the track: {bar:?}"
+        );
+        t.scroll_to(row, 8);
+        t.update(&CellMeasure, &theme, Rect::new(0, 0, 14, 5));
+        let after = text_row(&t, 0);
+        assert!(after.starts_with("bbbbcccccc"), "{after:?}");
+        let bar = text_row(&t, 2);
+        assert!(
+            bar.trim_end().chars().nth(9) == Some(cells.glyphs.scroll_thumb),
+            "the thumb at the right now: {bar:?}"
         );
     }
 

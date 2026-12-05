@@ -590,6 +590,7 @@ impl<const N: usize> Tree<N> {
             Kind::Stack(_) | Kind::Scroll { .. } | Kind::Dialog { .. } | Kind::Surface { .. } => {
                 let axis = match n.kind {
                     Kind::Stack(axis) => axis,
+                    Kind::Scroll { x: true, .. } => Axis::Row,
                     _ => Axis::Column,
                 };
                 let mut all = Extent::default();
@@ -945,7 +946,7 @@ impl<const N: usize> Tree<N> {
     fn place_in_flow(&mut self, i: usize) {
         let (axis, scrolls) = match self.nodes[i].kind {
             Kind::Stack(axis) => (axis, false),
-            Kind::Scroll { .. } => (Axis::Column, true),
+            Kind::Scroll { x, .. } => (if x { Axis::Row } else { Axis::Column }, true),
             Kind::Dialog { .. } | Kind::Surface { .. } => (Axis::Column, false),
             _ => return,
         };
@@ -960,7 +961,12 @@ impl<const N: usize> Tree<N> {
         // The flow runs from the right (a row, right to left) or from the bottom (a column, reversed): its positions are mirrored.
         // Reversed and right to left together are the usual way again.
         let reversed = st.is_reverse() && !scrolls;
-        let flip = if row { self.rtl != reversed } else { reversed };
+        // (A row that scrolls is left to right.)
+        let flip = if row {
+            (self.rtl && !scrolls) != reversed
+        } else {
+            reversed
+        };
         let line = Line {
             axis,
             main: main_total,
@@ -989,7 +995,7 @@ impl<const N: usize> Tree<N> {
         let mut start: i64 = 0;
         if scrolls {
             let content = sums.content(&line);
-            let max = content.saturating_sub(inner.h);
+            let max = content.saturating_sub(main_total);
             if let Kind::Scroll {
                 offset,
                 content: c,
@@ -999,7 +1005,7 @@ impl<const N: usize> Tree<N> {
             {
                 *offset = (*offset).clamp(0, i32::try_from(max).unwrap_or(i32::MAX));
                 *c = content;
-                let reach = i32::try_from(inner.h).unwrap_or(i32::MAX);
+                let reach = i32::try_from(main_total).unwrap_or(i32::MAX);
                 *over = (*over).clamp(-reach, reach);
                 start = -(i64::from(*offset) + i64::from(*over));
             }

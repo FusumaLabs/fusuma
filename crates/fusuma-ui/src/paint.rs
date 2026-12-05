@@ -230,7 +230,9 @@ impl<const N: usize> Tree<N> {
             ..
         } = n.kind
         {
-            let view = n.style.inner(n.rect).h;
+            let sideways = n.kind.scrolls_x();
+            let inner = n.style.inner(n.rect);
+            let view = if sideways { inner.w } else { inner.h };
             let alpha = crate::scrollbar::bar_alpha(shown, theme);
             let color = crate::scrollbar::bar_color(theme, alpha, r.capabilities().alpha);
             if let Some(color) = color.filter(|_| content > view && view > 0) {
@@ -241,13 +243,20 @@ impl<const N: usize> Tree<N> {
                 let max = u64::from(content - view);
                 let at = (range * offset.max(0) as u64 / max).min(range) as u32;
                 let bar = theme.track_height.clamp(2, 4);
-                let x = track
-                    .right()
-                    .saturating_sub(i32::try_from(bar).unwrap_or(0) + 2);
-                let y = track.y.saturating_add(
-                    i32::try_from(n.style.pads()[1].saturating_add(at)).unwrap_or(i32::MAX),
-                );
-                result = r.fill_rect(Rect::new(x, y, bar, thumb), bar / 2, color);
+                let gap = i32::try_from(bar).unwrap_or(0) + 2;
+                result = if sideways {
+                    let y = track.bottom().saturating_sub(gap);
+                    let x = track.x.saturating_add(
+                        i32::try_from(n.style.pads()[0].saturating_add(at)).unwrap_or(i32::MAX),
+                    );
+                    r.fill_rect(Rect::new(x, y, thumb, bar), bar / 2, color)
+                } else {
+                    let x = track.right().saturating_sub(gap);
+                    let y = track.y.saturating_add(
+                        i32::try_from(n.style.pads()[1].saturating_add(at)).unwrap_or(i32::MAX),
+                    );
+                    r.fill_rect(Rect::new(x, y, bar, thumb), bar / 2, color)
+                };
             }
         }
         let restored = r.restore();

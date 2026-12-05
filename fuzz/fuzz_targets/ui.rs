@@ -327,8 +327,9 @@ fuzz_target!(|data: &[u8]| {
             15 => {
                 // The widgets with state, and the scroll container that holds them.
                 let parent = if a % 5 == 0 { None } else { pick(&ids, a) };
-                let added = match b % 7 {
+                let added = match b % 8 {
                     0 => tree.scroll(parent, style(a, b)),
+                    7 => tree.scroll_x(parent, style(a, b)),
                     1 => tree.checkbox(parent, "c", a % 2 == 0),
                     2 => tree.switch(parent, "s", a % 2 == 0),
                     3 => tree.slider(parent, u16::from(a) * 7),

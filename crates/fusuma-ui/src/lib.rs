@@ -44,6 +44,8 @@ mod scroll;
 mod scrollbar;
 mod scrollphys;
 mod scrollshift;
+#[cfg(test)]
+mod scrollx;
 mod semantic;
 mod shader_box;
 mod shape;

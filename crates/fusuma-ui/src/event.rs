@@ -84,6 +84,21 @@ impl<const N: usize> Tree<N> {
         true
     }
 
+    /// The container to scroll when the finger or wheel means a column (`x` false) or a row (`x` true), starting from `inner`
+    /// and going outwards: the nearest of that kind, or `inner` itself when there is none.
+    pub(crate) fn scroll_for(&self, inner: usize, x: bool) -> usize {
+        let mut cur = Some(inner);
+        while let Some(s) = cur {
+            if matches!(self.nodes[s].kind, Kind::Scroll { .. })
+                && self.nodes[s].kind.scrolls_x() == x
+            {
+                return s;
+            }
+            cur = self.nodes[s].parent.map(usize::from);
+        }
+        inner
+    }
+
     /// The innermost scroll container under `p`, if any.
     pub(crate) fn scroll_at(&self, p: Point) -> Option<usize> {
         let root = usize::from(self.root?);
@@ -247,7 +262,7 @@ impl<const N: usize> Tree<N> {
                     let at = self.scroll_offset_at(s);
                     Drag {
                         scroll: self.id_of(s),
-                        start_y: p.y,
+                        start: p,
                         offset0: at,
                         moving: false,
                         raw: at,
@@ -288,7 +303,10 @@ impl<const N: usize> Tree<N> {
                 }
             }
             Pointer::Wheel(p, dy) => {
-                if let Some(s) = self.scroll_at(p) {
+                // The wheel turns a column; a row takes it where no column is under the pointer.
+                // (`scroll_for` gives back the one under the pointer when there is no column.)
+                let found = self.scroll_at(p).map(|s| self.scroll_for(s, false));
+                if let Some(s) = found {
                     self.cancel_motion(s);
                     let to = self.scroll_offset_at(s).saturating_add(dy);
                     self.set_scroll(s, to);

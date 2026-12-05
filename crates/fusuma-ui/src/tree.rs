@@ -1317,6 +1317,8 @@ pub(crate) enum Kind {
     /// A column that shows a window onto content taller than itself: `offset` pixels scrolled, of
     /// `content` pixels of children.
     Scroll {
+        /// Whether it runs along a row, scrolled sideways ([`Tree::scroll_x`]), and not along a column.
+        x: bool,
         offset: i32,
         content: u32,
         /// How far the content is pulled past an end (negative above the top), by a drag or a bounce. 0 at rest.
@@ -1357,7 +1359,8 @@ pub(crate) const BAR_HIDDEN: u16 = u16::MAX;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Drag {
     pub scroll: NodeId,
-    pub start_y: i32,
+    /// Where the press began.
+    pub start: Point,
     pub offset0: i32,
     pub moving: bool,
     /// Where the finger would have the content, unclamped, in pixels.
@@ -1368,6 +1371,11 @@ pub(crate) struct Drag {
 }
 
 impl Kind {
+    /// Whether the node is a scroll container that runs along a row.
+    pub(crate) const fn scrolls_x(&self) -> bool {
+        matches!(self, Self::Scroll { x: true, .. })
+    }
+
     /// Whether the node sits outside the flow of its parent (a dialog, a menu, a toast): it takes no room there and is
     /// drawn on top of everything after the rest.
     pub(crate) const fn out_of_flow(&self) -> bool {
@@ -2394,6 +2402,7 @@ impl<const N: usize> Tree<N> {
         self.add(
             parent,
             Kind::Scroll {
+                x: false,
                 offset: 0,
                 content: 0,
                 over: 0,
@@ -2401,6 +2410,25 @@ impl<const N: usize> Tree<N> {
             },
             style,
         )
+    }
+
+    /// Adds a scroll container that runs along a row: it clips its children to itself and scrolls them sideways when they are
+    /// wider than it (CSS `overflow-x: auto`). Give it a width (`Length::Fixed` or `Length::Fill`); with `Length::Content` it
+    /// grows to its content and never scrolls. Dragging sideways, the wheel (when no column under the pointer takes it), the
+    /// keyboard and moving the focus to a hidden widget scroll it; a drag that is mostly up or down goes to the column that holds
+    /// it, if there is one. It is left to right: a right-to-left tree does not mirror it. Its pixels are redrawn whole as it
+    /// moves, not shifted. A sticky child is not held.
+    ///
+    /// # Errors
+    /// [`BuildError`] when the node cannot be added there.
+    pub fn scroll_x(&mut self, parent: Option<NodeId>, style: Style) -> Result<NodeId, BuildError> {
+        let id = self.scroll(parent, style)?;
+        if let Some(i) = self.slot(id)
+            && let Kind::Scroll { x, .. } = &mut self.nodes[i].kind
+        {
+            *x = true;
+        }
+        Ok(id)
     }
 
     /// Adds a text field holding `text` (cut to [`crate::INPUT_CAP`] bytes), with the cursor at the end. It is

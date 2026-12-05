@@ -80,9 +80,9 @@ Legend: **yes**, **partly** (what is missing is said), **no, by choice**, **no, 
 | CSS | Fusuma | Where |
 |---|---|---|
 | `overflow-y: auto / scroll` | yes: `Tree::scroll` (a column), wheel, drag, fling, bars | `fusuma-ui/src/scrollphys.rs`, `scrollbar.rs` |
-| `overflow-x` | **no, worth having**: a scroll only goes along a column. The largest gap | roadmap |
+| `overflow-x: auto / scroll` | yes: `Tree::scroll_x`, `fusuma::scroll_x` (left to right; drag, fling, snap, bar along the bottom) | `fusuma-ui/src/scrollx.rs` (tests), `layout.rs` |
 | `scroll-snap-type: y mandatory` | yes: `Style::snap` | `fusuma-ui/src/tree.rs` |
-| `scroll-snap-type: x` | no (same gap) | |
+| `scroll-snap-type: x mandatory` | yes: `Style::snap` on a row of cards | `fusuma-ui/src/scrollphys.rs` |
 | `overscroll-behavior`, rubber band | yes: `fusuma_anim::rubber_band` | |
 | `overflow: hidden` | yes: clip to the box (rounded too) | |
 
@@ -108,5 +108,5 @@ Legend: **yes**, **partly** (what is missing is said), **no, by choice**, **no, 
 
 ## What to build next
 
-In this order: a horizontal scroll container; ellipsis on buttons, items and tabs and a line clamp for paragraphs; per-side
+In this order: ellipsis on buttons, items and tabs and a line clamp for paragraphs; per-side
 margins; `align-content` in a grid. The rest above is left out on purpose.

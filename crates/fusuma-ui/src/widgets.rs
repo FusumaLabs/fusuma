@@ -302,7 +302,12 @@ impl<const N: usize> Tree<N> {
     pub(crate) fn scroll_max_at(&self, i: usize) -> i32 {
         match self.nodes[i].kind {
             Kind::Scroll { content, .. } => {
-                let view = self.nodes[i].style.inner(self.nodes[i].rect).h;
+                let inner = self.nodes[i].style.inner(self.nodes[i].rect);
+                let view = if self.nodes[i].kind.scrolls_x() {
+                    inner.w
+                } else {
+                    inner.h
+                };
                 i32::try_from(content.saturating_sub(view)).unwrap_or(i32::MAX)
             }
             _ => 0,
@@ -342,8 +347,32 @@ impl<const N: usize> Tree<N> {
             self.drag = None;
             return;
         }
+        let mut s = s;
+        if !d.moving {
+            // Which container the finger means: a drag that is mostly sideways goes to a row that scrolls, one that is mostly up
+            // or down to a column, the nearest of that kind round the press (else the one that was pressed).
+            let (dx, dy) = (
+                i64::from(p.x) - i64::from(d.start.x),
+                i64::from(p.y) - i64::from(d.start.y),
+            );
+            if let Some(pressed) = self.scroll_at(d.start) {
+                let to = self.scroll_for(pressed, dx.abs() > dy.abs());
+                if to != s {
+                    s = to;
+                    d.scroll = self.id_of(s);
+                    d.offset0 = self.scroll_offset_at(s);
+                    d.raw = d.offset0;
+                    d.last_raw = d.offset0;
+                }
+            }
+        }
+        let (cur, start) = if self.nodes[s].kind.scrolls_x() {
+            (p.x, d.start.x)
+        } else {
+            (p.y, d.start.y)
+        };
         if !d.moving
-            && (i64::from(p.y) - i64::from(d.start_y)).abs() >= i64::from(crate::event::SCROLL_SLOP)
+            && (i64::from(cur) - i64::from(start)).abs() >= i64::from(crate::event::SCROLL_SLOP)
         {
             d.moving = true;
             // Take the press away from the widget under the finger.
@@ -352,7 +381,7 @@ impl<const N: usize> Tree<N> {
             }
         }
         if d.moving {
-            let raw = i64::from(d.offset0) - (i64::from(p.y) - i64::from(d.start_y));
+            let raw = i64::from(d.offset0) - (i64::from(cur) - i64::from(start));
             d.raw = raw.clamp(-30_000, 30_000) as i32;
             // Past an end the content resists, like a rubber band, instead of stopping dead.
             let (offset, over) = self.rubber(s, d.raw);
@@ -370,10 +399,15 @@ impl<const N: usize> Tree<N> {
                 let r = self.nodes[i].rect;
                 let off = self.scroll_offset_at(s);
                 // 64-bit: the rectangles can be anywhere in the coordinate range.
-                let to = if r.y < view.y {
-                    i64::from(off) - (i64::from(view.y) - i64::from(r.y))
-                } else if r.bottom() > view.bottom() {
-                    i64::from(off) + (i64::from(r.bottom()) - i64::from(view.bottom()))
+                let (lo, hi, view_lo, view_hi) = if self.nodes[s].kind.scrolls_x() {
+                    (r.x, r.right(), view.x, view.right())
+                } else {
+                    (r.y, r.bottom(), view.y, view.bottom())
+                };
+                let to = if lo < view_lo {
+                    i64::from(off) - (i64::from(view_lo) - i64::from(lo))
+                } else if hi > view_hi {
+                    i64::from(off) + (i64::from(hi) - i64::from(view_hi))
                 } else {
                     i64::from(off)
                 };

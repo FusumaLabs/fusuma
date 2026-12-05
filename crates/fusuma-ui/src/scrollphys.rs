@@ -40,9 +40,15 @@ fn px(v: i32) -> Fx {
 }
 
 impl<const N: usize> Tree<N> {
-    /// The visible height of container `s`, in pixels.
+    /// The visible extent of container `s` along its scroll (its height, or its width for a row), in pixels.
     fn view_h(&self, s: usize) -> i32 {
-        i32::try_from(self.nodes[s].rect.inset(self.nodes[s].style.pad()).h).unwrap_or(i32::MAX)
+        let inner = self.nodes[s].rect.inset(self.nodes[s].style.pad());
+        i32::try_from(if self.nodes[s].kind.scrolls_x() {
+            inner.w
+        } else {
+            inner.h
+        })
+        .unwrap_or(i32::MAX)
     }
 
     /// Where container `s` shows the content when the finger would have it at `raw` pixels (unclamped): the offset
@@ -124,7 +130,11 @@ impl<const N: usize> Tree<N> {
                         best = Some(at);
                     }
                 }
-                pos += i64::from(n.rect.h) + gap;
+                pos += i64::from(if self.nodes[s].kind.scrolls_x() {
+                    n.rect.w
+                } else {
+                    n.rect.h
+                }) + gap;
             }
             child = n.next;
         }

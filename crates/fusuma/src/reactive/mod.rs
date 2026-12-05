@@ -77,7 +77,7 @@ pub use ui_data::{Events, UiError};
 pub use widgets::{
     Dnd, Gestures, IconView, Item, Paragraph, Radio, Slider, Special, Switch, Tab, TextField,
     bottom_sheet, dialog, draggable, drop_target, gestures, hover_card, icon, item, menu,
-    paragraph, radio, scroll, slider, switch, tab, tab_bar, text_field, variant,
+    paragraph, radio, scroll, scroll_x, slider, switch, tab, tab_bar, text_field, variant,
 };
 #[cfg(all(feature = "async", not(target_arch = "wasm32")))]
 pub use work::blocking;

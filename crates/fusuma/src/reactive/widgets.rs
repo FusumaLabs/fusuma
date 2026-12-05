@@ -484,6 +484,7 @@ impl ViewMarker for IconView {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Scroll,
+    ScrollX,
     TabBar,
     Dialog,
     Sheet,
@@ -509,6 +510,21 @@ pub struct Special<C, M> {
 pub const fn scroll<C, M>(children: C) -> Special<C, M> {
     Special {
         kind: Kind::Scroll,
+        style: Style::DEFAULT,
+        children,
+        open: true,
+        anchor: None,
+        on_dismiss: None,
+        hover: HOVER,
+    }
+}
+
+/// A row that scrolls sideways when its content is wider than it is (give it a width): a strip of cards, a wide table. It is
+/// left to right; a drag that is mostly up or down goes to the column that holds it.
+#[must_use]
+pub const fn scroll_x<C, M>(children: C) -> Special<C, M> {
+    Special {
+        kind: Kind::ScrollX,
         style: Style::DEFAULT,
         children,
         open: true,
@@ -700,7 +716,7 @@ impl<M: Clone, C: Children<M>> Special<C, M> {
                     cx.tree.open_on_hover(node, anchor, self.hover.2);
                 }
             }
-            Kind::Scroll | Kind::TabBar => {}
+            Kind::Scroll | Kind::ScrollX | Kind::TabBar => {}
         }
         if let Some(m) = &self.on_dismiss {
             cx.msgs.on(node, Handler::Dismiss(m.clone()));
@@ -716,6 +732,7 @@ impl<M: Clone, C: Children<M>> View<M> for Special<C, M> {
     ) -> Result<NodeId, BuildError> {
         let node = match self.kind {
             Kind::Scroll => cx.tree.scroll(parent, self.style)?,
+            Kind::ScrollX => cx.tree.scroll_x(parent, self.style)?,
             Kind::TabBar => cx.tree.tab_bar(parent, self.style)?,
             Kind::Dialog => cx.tree.dialog(parent, self.style)?,
             Kind::Sheet => cx.tree.bottom_sheet(parent, self.style)?,

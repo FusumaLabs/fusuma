@@ -15,6 +15,12 @@ pub(crate) fn bar_column(r: Rect, theme: &Theme) -> Rect {
     Rect::new(r.right() - w as i32, r.y, w, r.h)
 }
 
+/// The row the scrollbar of a container that scrolls sideways is drawn in (along its bottom edge).
+pub(crate) fn bar_row(r: Rect, theme: &Theme) -> Rect {
+    let h = (theme.track_height.clamp(2, 6) + 2).min(r.h);
+    Rect::new(r.x, r.bottom() - h as i32, r.w, h)
+}
+
 /// How strongly a bar `ms` milliseconds after the last move shows, 0 (gone) to 255.
 pub(crate) fn bar_alpha(ms: u16, theme: &Theme) -> u8 {
     if ms == BAR_HIDDEN {
@@ -97,7 +103,12 @@ impl<const N: usize> Tree<N> {
                 changed = true;
                 // A container whose pixels are being moved redraws its bar column anyway (see `shift_plan`).
                 if shifting != Some(i) {
-                    self.add_damage(bar_column(self.nodes[i].rect, theme));
+                    let rect = self.nodes[i].rect;
+                    self.add_damage(if self.nodes[i].kind.scrolls_x() {
+                        bar_row(rect, theme)
+                    } else {
+                        bar_column(rect, theme)
+                    });
                 }
             }
             awake |= next != BAR_HIDDEN;

@@ -89,6 +89,10 @@ impl<const N: usize> Tree<N> {
         let root_layout = self
             .root
             .is_some_and(|r| self.nodes[usize::from(r)].sub.has(Flags::LAYOUT));
+        // A row is drawn whole: the moved pixels are only worked out for a column.
+        if self.nodes[i].kind.scrolls_x() {
+            return false;
+        }
         // A sticky child does not move with the pixels.
         let mut child = self.nodes[i].first;
         while let Some(c) = child {
@@ -810,6 +814,38 @@ mod tests {
         assert!(changed.intersect(&u.t.rect(last).unwrap()).w > 0);
     }
 
+    /// A row that scrolls sideways is drawn whole, never moved as pixels, and the picture is exact.
+    fn a_row_that_scrolls_sideways_is_never_moved_as_pixels<B: Back>() {
+        let mut t = Tree::<48>::new();
+        let root = t
+            .column(None, Style::new().gap(6).align(CrossAlign::Start))
+            .unwrap();
+        let sc = t
+            .scroll_x(Some(root), Style::new().width(Length::Fixed(120)).gap(4))
+            .unwrap();
+        for k in 0..8 {
+            t.list_item(
+                Some(sc),
+                ["alpha", "bravo", "charlie", "delta"][k % 4],
+                k == 2,
+            )
+            .unwrap();
+        }
+        let mut u = Ui { t, sc };
+        u.t.update(&Spy::<B>::new(true), &THEME, Rect::new(0, 0, W, H));
+        let mut r = Spy::<B>::new(true);
+        frame(&mut u, &mut r).unwrap();
+        let first = u.t.rect(u.sc).unwrap();
+        u.t.pointer(Pointer::Wheel(Point::new(first.x + 20, first.y + 10), 25));
+        assert!(frame(&mut u, &mut r).is_some());
+        assert!(
+            r.shifts.is_empty(),
+            "a row is redrawn, not moved: {:?}",
+            r.shifts
+        );
+        same(&r, &full(&mut u), "after the wheel");
+    }
+
     fn a_tree_with_nothing_to_do_draws_nothing<B: Back>() {
         let mut u = ui::<B>(10, plain());
         let mut r = Spy::<B>::new(true);
@@ -834,6 +870,7 @@ mod tests {
         a_touch_drag_and_a_fling_are_moves_too_and_stay_exact,
         a_pull_past_the_end_and_the_bounce_back_stay_exact,
         the_old_paint_calls_still_work_after_a_scroll,
+        a_row_that_scrolls_sideways_is_never_moved_as_pixels,
         a_tree_with_nothing_to_do_draws_nothing,
     );
 }
