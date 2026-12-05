@@ -260,9 +260,11 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
   again (tests for each, mutation-checked; the `draw` fuzzer mixes them at random on both backends). A toast coming in or going
   out is the first to use it: box, border, text and shadow fade as one picture, where each colour was faded and the shadow
   showed through the box (a test holds every pixel of the box to the page and the whole toast mixed by the one alpha).
-- [ ] **Known gaps in the layer:** no blur of what is under a box and no shaders (see *Effects and shaders*); nothing but a toast fades a group yet (a dialog slides, and its
-  scrim is one box); the phone hosts cannot pick the integer renderer (the desktop window can, with its `integer` feature: `just showcase-integer`); the integer
-  integer renderer cannot clip to any shape but a rounded rectangle; the GPU backend is not fuzzed (no GPU in CI)
+- [ ] **Known gaps in the layer** (checked against the code on 2026-12-05; blur of what is under a box, shaders, node fades and path clips
+  on Vello came since and are ticked under *Effects and shaders* and below): the integer renderer clips to a rectangle or a rounded
+  rectangle only (`clip_path` answers `false` there, so a cut or scooped box is clipped to its bounds) and holds no mask or blur
+  layer; Vello GPU has no mask layer; the phone hosts cannot pick the integer renderer (the desktop window can, with its `integer`
+  feature: `just showcase-integer`); the GPU backend is not fuzzed (no GPU in CI)
 - [x] **Rounded clips** (`Renderer::clip_rounded(rect, radius)`; the default method is `clip`, so a backend that cannot still
   works). Vello (CPU and GPU): a clip path on the scene (`Scene::push_rounded_clip`; clips still open when the picture is read are
   pushed again with their radius). Integer renderer: the state holds up to two rounded rectangles beside the bounding clip (a third is
@@ -492,9 +494,11 @@ the tree. On a chip the tree is a fixed arena with the widgets as a closed enum.
   `draggable` and `drop_target` views)
 - [ ] **Still to do:** bidirectional text and shaping of right-to-left scripts (the renderer draws left to right), soft wrapping in a
   text area and a longer text for it, a combobox that filters by itself, dragging with the keyboard, a floating (popover) combobox
-  menu that does not take the focus, image scaling, line charts with more than 32 points or a time axis, a date range picker,
+  menu that does not take the focus, line charts with more than 32 points or a time axis, a date range picker,
   spinner and gauge animation on the text UI beyond one cell
-- [ ] A `Widget` trait for custom widgets behind an `alloc` feature
+- [x] A `Widget` trait for custom widgets (`fusuma-ui/src/custom.rs`: `Widget` with `Props`, `State`, `measure`, `paint`, `paint_cells`,
+  `pointer`, `key`, `describe`; `Tree::custom`, in a view `widget(..)`; `ShaderBox` is one). It needs no `alloc`: props and state are
+  packed into the node
 - [ ] Port the Hibari OS launcher to Fusuma widgets
 
 ## View layer
@@ -717,8 +721,10 @@ the same pixels as the hand-built page, a message log that replays to the same s
 - [x] **`fusuma-anim` gaps vs `dodai-core::motion`:** `damp`, `Shake` (stateless, `at(t_ms)`), `wander`/`wander_between`/`drift` (no allocation: `drift` writes into a slice), `Stretch` (two springs; `Spring::set_config` is new), all Q16.16 and tested against `f64` (exp 0.0006, sin 0.003); 11 tests, 29 mutants, equivalent ones removed. **Not done on purpose:** `Glide` (a `Tween` or `Spring` that can be retargeted already is that: `Animator` does it) and dodai's closed-form spring (the fixed step is kept for MCUs).
 - [x] **Web accessibility (the page's hidden DOM):** `fusuma_access::web::page_of` turns the semantic tree into HTML with ARIA (`<button>`, `<input>`, `role=checkbox|radio|switch|slider|progressbar|tab|tablist|option|listbox|menu|menuitem|dialog` with `aria-modal`, `aria-checked`/`selected`/`valuenow`/`valuetext`, an icon-only button named by its icon, icons hidden, every name escaped), each element at the widget's own rectangle. `examples/showcase-web` keeps it next to the canvas (invisible, `pointer-events:none`, scaled to the page) and **patches** it, so the focused element stays the same node; a click, a focus, Enter/Space on a role element, the arrow keys on a slider and typing into a field (`beforeinput` → the field's own text and caret) become `Assist` calls; the keyboard focus of the app moves the DOM focus; a toast is announced through a live region that always exists. Checked in a real browser (Chromium, by script over the DevTools protocol): 132 elements on the Forms page, a row click switches the page, typing keeps the node, the caret and the focus, checkbox toggles once on Enter and on Space, a slider steps, a menu gets `menuitem`s and the focus. 10 unit tests, 13 mutants killed. Since: heading levels (by depth), bars and sliders named by the label before them, `inert` on everything behind an open dialog (so Tab stays in it), paste and input-method composition in a field's copy (checked in Chromium by `Input.imeSetComposition` and a paste event). **Not done:** tried with a real screen reader (VoiceOver, NVDA, Orca: needs a person and a machine with one); the cost per frame of building the page on a big screen is not measured; the same bridge for Android/iOS hosts.
 - [x] **The palettes are the source (spec → code), step 1:** the 27 palettes' tokens (`design/palettes`) are hand-edited; `nu scripts/design.nu generate` writes `crates/fusuma-ui/src/generated.rs` (the `Palette` constants), which `theme.rs`, `fusuma.rs` and `cyberdeck.rs` use (the 15 hand-written palettes, `with_accent` and the two `Theme::DARK`/`LIGHT` colour blocks are gone). No-diff migration: the design test, which compares the compiled colours with the token files, passed unchanged. `design.nu check` fails on a stale `generated.rs`. **Step 2 (done):** the numbers of both systems (spacing, radii, text sizes, fonts, control sizes, elevation, motion, decor) are in `design/systems/<id>.toml`; `generate` writes `FUSUMA_THEME` and `CYBERDECK_THEME` (a `Theme` without hooks) and `THEME` in `fusuma.rs`/`cyberdeck.rs` is that plus the hooks. Mutation-checked: a changed number fails `generated` (stale Rust) and, once generated, the design test (stale tokens) and the shape tests. **Not done:** the hooks (button, item, tab, panel looks) stay code, written down in the spec and checked by the pixel test; a third design's hooks would be new code; `Theme::DARK`/`LIGHT` shapes (the blue default) are still Rust; the written spec's prose is still in the test.\n- [x] **Layout animations (FLIP):** `Tree::flip_begin(parent)` notes the children's places, the app changes the tree (reorder with `move_before`, a text or size change), `Tree::flip_end(&flip, renderer, theme, bounds, config)` lays out again and slides each child that moved from its old place on a spring. A second flip in mid-flight starts from where the nodes are (no jump). `MAX_SPRINGS` is 8 now, and a flip notes the first 8 children. 4 tests, 6 mutants killed. **Not done:** shared-element animation between parents (needs the old rect across a reparent), nodes added or removed (no enter/exit), more than 8 children, a gallery page, a `reactive` hook (the app calls the pair itself).
-- [ ] Shared and layout animations: a card growing into a page, list reorder and insert
-- [ ] Vector animation: a state machine over timelines, playing Lottie (`velato`) and SVG (`vello_svg`)
+- [x] Shared and layout animations: `Tree::flip_begin`/`flip_end` (reorder, insert and resize on springs), `Tree::move_shared` (a node
+  travelling into another container), `animate_in`/`animate_out`; described under *Mobile* below, where they were written down
+- [ ] Vector animation: a state machine over timelines. Playing is done: `fusuma-vector` reads an SVG and a Lottie subset itself
+  (no `velato`, no `vello_svg`) and draws them through any `Renderer`
 
 ## Effects and shaders
 
@@ -771,8 +777,9 @@ the same pixels as the hand-built page, a message log that replays to the same s
   `Surface::Gradient` is done (see above). **Not done:** masks (a group cut by an alpha picture) and a path clip (`clip_path`);
   both need the open-clip list of the Vello adapters to hold a shape, and the integer renderer has no cover for any shape but a
   rounded rectangle.
-- [ ] A shader contract (`ShaderSource`, uniforms, `draw_shader`) and `fusuma-shaders` (the engine of
-  `dodai-shaders`, rendering to a texture on the host's `wgpu` device); a `ShaderView`, backdrop blur, transitions.
+- [ ] `fusuma-shaders` (the engine of `dodai-shaders`, rendering to a texture on the host's `wgpu` device) and shader transitions
+  between two pages. The contract is done another way and ticked above: `fusuma_render::shader` (`Shader`, `Uniforms`,
+  `Renderer::draw_shader`), `TextShader`, `ShaderBox` in the toolkit, `draw_wgsl` on the GPU, backdrop blur (`blur_backdrop`, `Surface::Frost`).
   `dodai-shaders` needs Rust 1.97, Fusuma is at 1.90: a feature or a raised MSRV
 
 ## Boards and platforms
@@ -807,7 +814,8 @@ the same pixels as the hand-built page, a message log that replays to the same s
 - [ ] A CH32V003 "EXIO" driver and CST3530 touch (the C6 Touch LCD 2.8), 1.64 V1/V2 `cs` list
 - [ ] The C6 (a board file; `esp-hal` as well as ESP-IDF), a Cortex-M board (RP2040, STM32, nRF), a Linux
   framebuffer or DRM board for kiosks
-- [ ] Android and iOS (`fusuma-platform-mobile`), the platform picked by target
+- [ ] The platform picked by target (one `fusuma::run` on every system). Android and iOS run through the desktop host
+  (`examples/showcase-mobile`, see *Mobile*); `fusuma-platform-mobile` holds the values a phone gives
 - [x] **Web on Vello** (`examples/showcase-web`, `just showcase-web`, a `web` job in CI): the showcase in one
   `<canvas>`, from WebAssembly (3.6 MB, unoptimised, with Inter, JetBrains Mono and the icons). Checked in a headless
   browser: every page, clicks, the sidebar's wheel, tabs, the menu, a toast, a swipe, typing and composition.
