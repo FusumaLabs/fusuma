@@ -291,6 +291,7 @@ fn a_rebuild_keeps_the_structure_and_the_names_and_a_late_message_finds_nothing(
 }
 
 #[test]
+#[cfg_attr(feature = "check-layout", ignore = "the layout check allocates")]
 fn a_running_program_asks_the_allocator_for_nothing() {
     let mut a = App::new();
     let mut r = screen();

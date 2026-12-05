@@ -394,6 +394,8 @@ pub struct Look {
     pub columns: u8,
     /// The room between two cards.
     pub gutter: u32,
+    /// How wide what is inside one card can be (0 where cards do not apply).
+    pub card_w: u32,
 }
 
 /// The segments, the chips, the breadcrumbs and the steps of the Components page, and how many pages it pretends to have.
@@ -1152,33 +1154,70 @@ pub fn data<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         (96, 48)
     } else if look.lite {
         (180, 70)
+    } else if look.card_w > 0 {
+        let w = look.card_w.clamp(120, 420);
+        (w, w * 3 / 8)
     } else {
         (260, 90)
     };
-    (
-        (!look.lite).then(|| text("Data").title()),
-        stat_card("Steps today", "8,412", "+12%", Tone::Success),
+    let stat = || stat_card("Steps today", "8,412", "+12%", Tone::Success);
+    let charts = || {
         column((
             line_chart(&READINGS).size(w, h),
             area_chart(&READINGS).size(w, h),
             bar_chart(&READINGS).range(&READINGS, 0, 16).size(w, h),
         ))
-        .gap(look.sm),
-        table(&TABLE_HEAD, &TABLE_ROWS),
-        timeline(&TIMELINE, 1),
+        .gap(look.sm)
+    };
+    let carousel_ = || {
         carousel(
             s.x.slide,
             SLIDES.len(),
             PageMsg::Slide,
             text(SLIDES[s.x.slide.min(SLIDES.len() - 1)]),
-        ),
+        )
+    };
+    let rating_ = || {
         row((rating(s.x.rating, PageMsg::Rate), spinner().size(24)))
             .gap(look.md)
-            .align(CrossAlign::Center),
+            .align(CrossAlign::Center)
+    };
+    let keys = || {
         row((text("Press").caption(), kbd("Ctrl"), kbd("K")))
             .gap(look.sm)
-            .align(CrossAlign::Center),
-    )
+            .align(CrossAlign::Center)
+    };
+    // A tiny panel has no room for cards: everything one under the other, as it was.
+    let plain = look.lite.then(|| {
+        column((
+            stat(),
+            charts(),
+            table(&TABLE_HEAD, &TABLE_ROWS),
+            timeline(&TIMELINE, 1),
+            carousel_(),
+            rating_(),
+            keys(),
+        ))
+        .gap(look.sm)
+    });
+    let cards = (!look.lite).then(|| {
+        grid(
+            look.columns.min(2),
+            (
+                boxed(look, "Charts", column((stat(), charts())).gap(look.sm)),
+                boxed(look, "Table", table(&TABLE_HEAD, &TABLE_ROWS)),
+                boxed(look, "Timeline", timeline(&TIMELINE, 1)),
+                boxed(
+                    look,
+                    "More",
+                    column((carousel_(), rating_(), keys())).gap(look.sm),
+                ),
+            ),
+        )
+        .width(Length::Fill(1))
+        .gap(look.gutter)
+    });
+    ((!look.lite).then(|| text("Data").title()), plain, cards)
 }
 
 /// The Effects page: what the renderer draws beyond boxes and text. The shader moves.
@@ -1465,22 +1504,7 @@ pub fn bars<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
 
 /// The Buttons page.
 pub fn buttons<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
-    (
-        (!look.lite).then(|| text("Buttons").title()),
-        side_by_side(
-            look,
-            (
-                named(
-                    wid::CLICK_ME,
-                    button("Click me").primary().on_press(PageMsg::Click),
-                ),
-                named(
-                    wid::DELETE,
-                    button("Delete...").on_press(PageMsg::AskDelete),
-                ),
-                (!look.lite).then(|| button("Disabled").primary().enabled(false)),
-            ),
-        ),
+    let counter = || {
         named(
             wid::COUNTER,
             if look.micro {
@@ -1488,64 +1512,204 @@ pub fn buttons<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             } else {
                 text_fmt(format_args!("Clicked {} times", s.clicks))
             },
-        ),
+        )
+    };
+    let click_me = || {
+        named(
+            wid::CLICK_ME,
+            button("Click me").primary().on_press(PageMsg::Click),
+        )
+    };
+    let delete = || {
+        named(
+            wid::DELETE,
+            button("Delete...").on_press(PageMsg::AskDelete),
+        )
+    };
+    // A tiny panel has no room for cards: the two buttons and the counter, as they were.
+    let plain = look
+        .lite
+        .then(|| side_by_side(look, (click_me(), delete())));
+    let plain_counter = look.lite.then(counter);
+    let variants = (!look.lite).then(|| {
+        card((
+            section("Variants"),
+            side_by_side(
+                look,
+                (
+                    click_me(),
+                    delete(),
+                    button("Tonal").tonal().on_press(PageMsg::Click),
+                    button("Ghost").ghost().on_press(PageMsg::Click),
+                    button("Remove").danger().on_press(PageMsg::Click),
+                    button("Disabled").primary().enabled(false),
+                ),
+            ),
+            counter(),
+            paragraph("Primary is the one action of a page; tonal and secondary are the others. Hover or press to see the fade. Tab and Enter work too.").caption(),
+        ))
+        .padding(look.md)
+        .gap(look.sm)
+        .width(Length::Fill(1))
+    });
+    let icons = (!look.lite).then(|| {
+        card((
+            section("With an icon"),
+            side_by_side(
+                look,
+                (
+                    button("Save")
+                        .primary()
+                        .icon(Icon::Save)
+                        .on_press(PageMsg::Click),
+                    button("Download")
+                        .icon(Icon::Download)
+                        .on_press(PageMsg::Click),
+                    button("Share")
+                        .tonal()
+                        .icon(Icon::Share)
+                        .on_press(PageMsg::Click),
+                    button("Delete")
+                        .danger()
+                        .icon(Icon::Trash)
+                        .on_press(PageMsg::Click),
+                    button("")
+                        .ghost()
+                        .icon(Icon::Settings)
+                        .on_press(PageMsg::Click),
+                    button("")
+                        .ghost()
+                        .icon(Icon::Heart)
+                        .icon_filled(true)
+                        .on_press(PageMsg::Click),
+                ),
+            ),
+            paragraph("An icon goes before the label; with no label it is an icon button.")
+                .caption(),
+        ))
+        .padding(look.md)
+        .gap(look.sm)
+        .width(Length::Fill(1))
+    });
+    let groups = (!look.lite).then(|| {
+        card((
+            section("Groups"),
+            split_button("Send", PageMsg::Click, PageMsg::Click),
+            side_by_side(
+                look,
+                (
+                    chip("Design", true).on_press(PageMsg::Click),
+                    chip("Code", false).on_press(PageMsg::Click),
+                    chip("Review", false).on_press(PageMsg::Click),
+                ),
+            ),
+            side_by_side(
+                look,
+                (
+                    button("Cancel").on_press(PageMsg::Click),
+                    button("Apply").primary().on_press(PageMsg::Click),
+                ),
+            ),
+        ))
+        .padding(look.md)
+        .gap(look.sm)
+        .width(Length::Fill(1))
+    });
+    (
+        (!look.lite).then(|| text("Buttons").title()),
+        plain,
+        plain_counter,
         (!look.lite).then(|| {
-            paragraph("Hover or press to see the fade. Tab and Enter work too.").caption()
+            grid(look.columns.min(2), (variants, icons, groups))
+                .width(Length::Fill(1))
+                .gap(look.gutter)
         }),
     )
 }
 
 /// The Selection page.
 pub fn selection<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
-    let checks = column((
-        named(
-            wid::CHECK0,
-            checkbox("Notifications", s.notify).on_toggle(PageMsg::Notify),
-        ),
-        named(
-            wid::CHECK1,
-            checkbox("Location", s.location).on_toggle(PageMsg::Location),
-        ),
-        (!look.lite).then(|| named(wid::CHECK2, checkbox("Analytics", false).enabled(false))),
-    ))
-    .gap(look.xs);
-    let radios = column((
-        named(
-            wid::RADIO0,
-            radio(RADIO_NAMES[0], s.size == 0).on_select(PageMsg::Size(0)),
-        ),
-        named(
-            name_of(wid::RADIO0, 1),
-            radio(RADIO_NAMES[1], s.size == 1).on_select(PageMsg::Size(1)),
-        ),
-        named(
-            name_of(wid::RADIO0, 2),
-            radio(RADIO_NAMES[2], s.size == 2).on_select(PageMsg::Size(2)),
-        ),
-    ))
-    .gap(look.xs);
-    let cols = if look.compact {
-        column((checks, radios)).gap(look.md)
-    } else {
-        row((checks, radios)).gap(look.lg)
+    let checks = || {
+        column((
+            named(
+                wid::CHECK0,
+                checkbox("Notifications", s.notify).on_toggle(PageMsg::Notify),
+            ),
+            named(
+                wid::CHECK1,
+                checkbox("Location", s.location).on_toggle(PageMsg::Location),
+            ),
+            (!look.lite).then(|| named(wid::CHECK2, checkbox("Analytics", false).enabled(false))),
+        ))
+        .gap(look.xs)
     };
-    (
-        (!look.lite).then(|| text("Selection").title()),
-        cols,
+    let radios = || {
+        column((
+            named(
+                wid::RADIO0,
+                radio(RADIO_NAMES[0], s.size == 0).on_select(PageMsg::Size(0)),
+            ),
+            named(
+                name_of(wid::RADIO0, 1),
+                radio(RADIO_NAMES[1], s.size == 1).on_select(PageMsg::Size(1)),
+            ),
+            named(
+                name_of(wid::RADIO0, 2),
+                radio(RADIO_NAMES[2], s.size == 2).on_select(PageMsg::Size(2)),
+            ),
+        ))
+        .gap(look.xs)
+    };
+    let label = || {
         named(
             wid::RADIO_LABEL,
             text_fmt(format_args!(
                 "Size: {}",
                 RADIO_NAMES[usize::from(s.size).min(2)]
             )),
-        ),
+        )
+    };
+    // A tiny panel has no room for cards: the boxes one under the other, as they were.
+    let plain = look
+        .lite
+        .then(|| column((checks(), radios(), label())).gap(look.md));
+    let cards = (!look.lite).then(|| {
+        grid(
+            look.columns.min(2),
+            (
+                boxed(look, "Checkboxes", checks()),
+                boxed(
+                    look,
+                    "Radio buttons",
+                    column((radios(), label())).gap(look.sm),
+                ),
+            ),
+        )
+        .width(Length::Fill(1))
+        .gap(look.gutter)
+    });
+    (
+        (!look.lite).then(|| text("Selection").title()),
+        plain,
+        cards,
     )
+}
+
+/// A card with a heading over what is in it: the way a page groups its parts.
+fn boxed<'a, V: fusuma::View<PageMsg> + 'a>(
+    look: Look,
+    title: &'a str,
+    content: V,
+) -> impl fusuma::View<PageMsg> + 'a {
+    card((section(title), content))
+        .padding(look.md)
+        .gap(look.sm)
+        .width(Length::Fill(1))
 }
 
 /// The List page.
 pub fn list<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
-    (
-        (!look.lite).then(|| text("List").title()),
+    let list = || {
         named(
             wid::LIST,
             scroll((each(
@@ -1559,7 +1723,7 @@ pub fn list<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                     )
                 },
             ),))
-            .width(if look.compact {
+            .width(if look.compact || !look.lite {
                 Length::Fill(1)
             } else {
                 Length::Fixed(look.list_w)
@@ -1567,81 +1731,184 @@ pub fn list<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             .height(Length::Fixed(look.list_h))
             .gap(look.xs)
             .align(CrossAlign::Stretch),
-        ),
+        )
+    };
+    let label = || {
         named(
             wid::LIST_LABEL,
             text_fmt(format_args!(
                 "Chosen: {}",
                 ITEM_NAMES[usize::from(s.chosen).min(11)]
             )),
-        ),
-    )
+        )
+    };
+    let plain = look.lite.then(|| column((list(), label())).gap(look.sm));
+    let cards = (!look.lite).then(|| {
+        boxed(
+            look,
+            "Items",
+            column((
+                list(),
+                label(),
+                paragraph("Press a row, or move with the arrow keys and press Enter.").caption(),
+            ))
+            .gap(look.sm),
+        )
+    });
+    ((!look.lite).then(|| text("List").title()), plain, cards)
 }
 
 /// The Controls page.
 pub fn controls<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
-    (
-        (!look.lite).then(|| text("Controls").title()),
+    let switch_ = || {
         named(
             wid::SWITCH,
             switch("Wi-Fi", s.wifi).on_toggle(PageMsg::Wifi),
-        ),
+        )
+    };
+    let label = || {
         named(
             wid::SLIDER_LABEL,
             text_fmt(format_args!("Volume: {}%", s.volume / 10)),
-        ),
-        named(wid::SLIDER, slider(s.volume).on_change(PageMsg::Volume)),
-        (!look.lite)
-            .then(|| paragraph("Drag the slider, or focus it and use Left and Right.").caption()),
-    )
+        )
+    };
+    let slider_ = || named(wid::SLIDER, slider(s.volume).on_change(PageMsg::Volume));
+    let plain = look
+        .lite
+        .then(|| column((switch_(), label(), slider_())).gap(look.sm));
+    let cards = (!look.lite).then(|| {
+        grid(
+            look.columns.min(2),
+            (
+                boxed(
+                    look,
+                    "Switch",
+                    column((
+                        switch_(),
+                        switch("Notifications", s.notify).on_toggle(PageMsg::Notify),
+                        paragraph("A switch acts at once, with no Save after it; a checkbox waits for one.")
+                            .caption(),
+                    ))
+                    .gap(look.sm),
+                ),
+                boxed(
+                    look,
+                    "Slider",
+                    column((
+                        label(),
+                        slider_(),
+                        paragraph("Drag the slider, or focus it and use Left and Right.").caption(),
+                    ))
+                    .gap(look.sm),
+                ),
+            ),
+        )
+        .width(Length::Fill(1))
+        .gap(look.gutter)
+    });
+    ((!look.lite).then(|| text("Controls").title()), plain, cards)
 }
 
 /// The Progress page.
 pub fn progress_page<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
-    (
-        (!look.lite).then(|| text("Progress").title()),
-        (!look.lite).then(|| section("Linear")),
-        named(wid::BAR, progress(s.permille)),
+    let bar = || named(wid::BAR, progress(s.permille));
+    let label = || {
         named(
             wid::BAR_LABEL,
             text_fmt(format_args!("{}%", s.permille / 10)),
-        ),
-        (!look.lite).then(|| section("Tall, the same value")),
-        (!look.lite).then(|| progress(s.permille).tall(80)),
-        (!look.lite).then(|| section("Segmented")),
-        segments(s.permille),
-        (!look.lite).then(|| segments(s.permille).count(10)),
-        side_by_side(
-            look,
+        )
+    };
+    let start = || {
+        named(
+            wid::START,
+            button(if s.running { "Pause" } else { "Start" })
+                .primary()
+                .on_press(PageMsg::StartStop),
+        )
+    };
+    let reset = || named(wid::RESET, button("Reset").on_press(PageMsg::Reset));
+    // A tiny panel has no room for cards: the bar, its value, a row of segments and the two buttons.
+    let plain = look.lite.then(|| {
+        column((
+            bar(),
+            label(),
+            segments(s.permille),
+            side_by_side(look, (start(), reset())),
+        ))
+        .gap(look.sm)
+    });
+    let cards = (!look.lite).then(|| {
+        grid(
+            look.columns.min(2),
             (
-                named(
-                    wid::START,
-                    button(if s.running { "Pause" } else { "Start" })
-                        .primary()
-                        .on_press(PageMsg::StartStop),
+                boxed(
+                    look,
+                    "Linear",
+                    column((bar(), label(), progress(s.permille).tall(40))).gap(look.sm),
                 ),
-                named(wid::RESET, button("Reset").on_press(PageMsg::Reset)),
+                boxed(
+                    look,
+                    "Segmented",
+                    column((
+                        segments(s.permille).count(10),
+                        segments(s.permille).count(20),
+                        side_by_side(look, (start(), reset())),
+                    ))
+                    .gap(look.sm),
+                ),
             ),
-        ),
-    )
+        )
+        .width(Length::Fill(1))
+        .gap(look.gutter)
+    });
+    ((!look.lite).then(|| text("Progress").title()), plain, cards)
 }
 
 /// The Text page.
 pub fn text_page<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
-    (
-        (!look.lite).then(|| text("Text").title()),
+    let field = || {
         named(
             wid::FIELD,
             text_field(s.typed)
                 .on_input(|t| PageMsg::Typed(fusuma::InputText::new(t)))
                 .on_submit(PageMsg::Submit),
-        ),
-        named(wid::ECHO, text_fmt(format_args!("You typed: {}", s.typed))),
-        (!look.lite).then(|| {
-            text("Type, select with Shift+arrows, copy and paste, or use an input method. Enter submits.")
-                .caption()
-        }),
-    )
+        )
+    };
+    let echo = || named(wid::ECHO, text_fmt(format_args!("You typed: {}", s.typed)));
+    let plain = look.lite.then(|| column((field(), echo())).gap(look.sm));
+    let cards = (!look.lite).then(|| {
+        grid(
+            look.columns.min(2),
+            (
+                boxed(
+                    look,
+                    "Text field",
+                    column((
+                        field(),
+                        echo(),
+                        paragraph("Type, select with Shift+arrows, copy and paste, or use an input method. Enter submits.")
+                            .caption(),
+                    ))
+                    .gap(look.sm),
+                ),
+                boxed(
+                    look,
+                    "With a label and a hint",
+                    form_field(
+                        "Display name",
+                        text_field(s.typed)
+                            .placeholder("Your name")
+                            .on_input(|t| PageMsg::Typed(fusuma::InputText::new(t))),
+                        "Shown on your profile.",
+                        if s.typed.is_empty() { "A name is required." } else { "" },
+                    ),
+                ),
+            ),
+        )
+        .width(Length::Fill(1))
+        .gap(look.gutter)
+    });
+    ((!look.lite).then(|| text("Text").title()), plain, cards)
 }
 
 /// Most icons the Icons page shows at once.

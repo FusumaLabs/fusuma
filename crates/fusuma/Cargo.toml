@@ -75,6 +75,8 @@ icons-all = ["icons", "fusuma-render-integer?/icons-all"]
 avatars = ["dep:fusuma-avatars", "fusuma-avatars/render", "fusuma-avatars/alloc"]
 # Vector pictures (`fusuma::vector`): a subset of SVG and of Lottie, drawn through any renderer. Also a crate of its own: `fusuma-vector`.
 vector = ["std", "dep:fusuma-vector"]
+# Lays the tree out twice and compares (a debug aid, it allocates): the tests that count allocations stand aside.
+check-layout = ["fusuma-ui/check-layout"]
 # `png()` for the CPU Vello renderer: the surface as a PNG file.
 png = ["renderer-vello-cpu", "fusuma-render-vello-cpu/png"]
 

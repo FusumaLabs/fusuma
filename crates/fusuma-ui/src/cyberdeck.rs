@@ -79,6 +79,7 @@ fn button(t: &Theme, _: Class, variant: ButtonVariant, state: ButtonState) -> Bu
             text: c.text,
             radius: r,
         },
+        (s, v) => t.tinted_button(v, s, r),
     }
 }
 

@@ -129,6 +129,7 @@ fn first_text(run: &Run) -> fusuma_ui::NodeId {
 }
 
 #[test]
+#[cfg_attr(feature = "check-layout", ignore = "the layout check allocates")]
 fn changing_the_language_and_the_text_size_asks_the_allocator_for_nothing() {
     let (mut run, mut r) = started();
     // Both languages and both sizes once, so the first time of anything is not counted.

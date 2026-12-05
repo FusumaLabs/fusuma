@@ -152,6 +152,7 @@ fn a_change_in_the_state_shows_in_the_row_without_moving_the_window() {
 }
 
 #[test]
+#[cfg_attr(feature = "check-layout", ignore = "the layout check allocates")]
 fn scrolling_and_updating_ask_the_allocator_for_nothing() {
     // The integer renderer, as on a board: the allocator's count is the toolkit's alone.
     let mut run = Run::new(320, 320);

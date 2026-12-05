@@ -453,6 +453,13 @@ impl Scene for CpuScene {
     }
 
     fn push_special(&mut self, rect: &KRect, layer: &fusuma_render_vello_common::Layer) -> bool {
+        // Vello's worker threads cannot run a filter yet (it panics), so a blur layer goes undrawn there, as on a renderer
+        // with no blur: the caller draws the group as it is.
+        if matches!(layer, fusuma_render_vello_common::Layer::Blur(_))
+            && self.ctx.render_settings().num_threads > 0
+        {
+            return false;
+        }
         self.open_clips.push((
             *rect,
             *self.ctx.transform(),
@@ -1540,7 +1547,8 @@ mod tests {
             Color::rgba(0, 0, 0, 0),
             "bottom half: hidden, after the read"
         );
-        let mut r = new(64, 64).unwrap();
+        // (A blur layer needs the thread that renders to do all of it: Vello's worker threads have no filters.)
+        let mut r = CpuScene::with_threads(64, 64, 0).map(Backend::new).unwrap();
         assert!(r.push_blur_layer(Rect::new(0, 0, 64, 64), 3).unwrap());
         r.fill_rect(Rect::new(30, 0, 4, 64), 0, Color::rgb(255, 255, 255))
             .unwrap();

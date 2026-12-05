@@ -970,7 +970,7 @@ impl<const N: usize> Tree<N> {
                 // How far along the track the thumb is, in pixels.
                 let along = (u64::from(span) * u64::from(permille) / 1000) as u32;
                 let cx = px(track.x, along);
-                r.fill_rect(track, th / 2, c.surface_raised)?;
+                r.fill_rect(track, th / 2, c.border)?;
                 let filled = along;
                 let accent = if n.disabled_eff {
                     c.border
@@ -1016,7 +1016,7 @@ impl<const N: usize> Tree<N> {
                     }
                     return crate::decor::dotted(r, track, px(track.x, w), d.dots, c.border_strong);
                 }
-                r.fill_rect(track, h / 2, c.surface_raised)?;
+                r.fill_rect(track, h / 2, c.border)?;
                 if w > 0 {
                     r.fill_rect(Rect::new(track.x, track.y, w, h), (h / 2).min(w / 2), color)?;
                 }
@@ -1403,13 +1403,13 @@ mod tests {
         let at = |frac: u32| r.x + (r.w * frac / 100) as i32;
         frame(&mut f.t, &mut s);
         assert_eq!(s.pixel(at(10), y).unwrap(), THEME.colors.primary);
-        assert_eq!(s.pixel(at(60), y).unwrap(), THEME.colors.surface_raised);
+        assert_eq!(s.pixel(at(60), y).unwrap(), THEME.colors.border);
         f.t.set_progress(f.bar, 1000);
         frame(&mut f.t, &mut s);
         assert_eq!(s.pixel(at(95), y).unwrap(), THEME.colors.primary);
         f.t.set_progress(f.bar, 0);
         frame(&mut f.t, &mut s);
-        assert_eq!(s.pixel(at(5), y).unwrap(), THEME.colors.surface_raised);
+        assert_eq!(s.pixel(at(5), y).unwrap(), THEME.colors.border);
     }
 
     #[test]
@@ -1635,7 +1635,7 @@ mod tests {
         let filled = s.pixel(x_at(&c.t, c.sl, 250), y).unwrap();
         let empty = s.pixel(x_at(&c.t, c.sl, 750), y).unwrap();
         assert_eq!(filled, THEME.colors.primary);
-        assert_eq!(empty, THEME.colors.surface_raised);
+        assert_eq!(empty, THEME.colors.border);
         assert_eq!(
             s.pixel(x_at(&c.t, c.sl, 500), y).unwrap(),
             THEME.colors.primary,

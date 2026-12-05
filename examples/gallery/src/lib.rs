@@ -1495,6 +1495,13 @@ fn page_look(
         row_h: theme.control_height + sp.sm,
         columns: if cells { 1 } else { rsp.columns },
         gutter: if cells { sp.sm } else { rsp.gutter },
+        card_w: if cells {
+            0
+        } else {
+            let cols = u32::from(rsp.columns.min(2));
+            let one = (rsp.content.saturating_sub(rsp.gutter * (cols - 1))) / cols;
+            one.saturating_sub(3 * sp.md + 4)
+        },
     }
 }
 
@@ -3627,7 +3634,20 @@ mod tests {
         s.frame(&mut r).unwrap();
         // The page behind does not answer while it is open.
         let click = s.widgets().click_me.unwrap();
-        tap_id(&mut s, click);
+        // A point of the button that the dialog does not cover (the dialog is centred, the button is on the page).
+        let (c, dr) = (s.rect_of(click).unwrap(), s.rect_of(d).unwrap());
+        let p = [
+            Point::new(c.x + 2, c.y + (c.h / 2) as i32),
+            Point::new(c.right() - 2, c.y + (c.h / 2) as i32),
+            Point::new(c.x + (c.w / 2) as i32, c.y + 2),
+            Point::new(c.x + (c.w / 2) as i32, c.bottom() - 2),
+        ]
+        .into_iter()
+        .find(|p| !dr.contains(*p))
+        .expect("a point of the button is outside the dialog");
+        for e in [Pointer::Down(p), Pointer::Up(p), Pointer::Leave] {
+            s.pointer(e);
+        }
         assert_eq!(s.clicks(), 0, "the press behind the dialog did not count");
         assert!(
             !s.tree().is_dialog_open(d),

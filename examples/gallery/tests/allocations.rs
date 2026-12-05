@@ -59,6 +59,7 @@ fn session(w: u16, h: u16, page: Page) -> (usize, &'static str) {
 }
 
 #[test]
+#[cfg_attr(feature = "check-layout", ignore = "the layout check allocates")]
 fn a_running_showcase_asks_the_allocator_for_nothing() {
     let mut report = Vec::new();
     for (w, h) in [(410u16, 502u16), (1024, 600)] {

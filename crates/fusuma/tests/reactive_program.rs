@@ -268,6 +268,7 @@ fn the_log_replays_to_the_same_state_with_the_tasks_dropped() {
 }
 
 #[test]
+#[cfg_attr(feature = "check-layout", ignore = "the layout check allocates")]
 fn a_running_program_asks_the_allocator_for_nothing() {
     let (mut run, mut r) = started();
     for _ in 0..3 {

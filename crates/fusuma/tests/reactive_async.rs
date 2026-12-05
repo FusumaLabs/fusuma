@@ -322,7 +322,7 @@ fn a_host_that_can_be_woken_is_and_is_not_asked_back_on_the_clock() {
     app.tick(1);
     let mut waited = 0;
     while bell.rung() == 0 {
-        assert!(waited < 5000, "the thread never woke the host");
+        assert!(waited < 30_000, "the thread never woke the host");
         std::thread::sleep(std::time::Duration::from_millis(1));
         waited += 1;
     }

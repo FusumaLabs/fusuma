@@ -16,6 +16,8 @@ box-model = ["fusuma/box-model"]
 # Smooth text (Inter, Inter Bold, JetBrains Mono) and icons (Lucide). Without them text is the built-in
 # bitmap font and the icons row is left out.
 fonts = ["fusuma/fonts-fusuma", "fusuma/icons-all"]
+# The layout check allocates, so the allocation test stands aside.
+check-layout = ["fusuma/check-layout"]
 
 [dependencies]
 fusuma.workspace = true

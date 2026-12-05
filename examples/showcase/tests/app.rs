@@ -78,6 +78,7 @@ fn pages_swap_and_the_form_answers() {
 }
 
 #[test]
+#[cfg_attr(feature = "check-layout", ignore = "the layout check allocates")]
 fn ticking_the_market_asks_the_allocator_for_nothing() {
     let (mut run, mut r) = start();
     for _ in 0..10 {

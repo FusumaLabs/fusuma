@@ -1055,6 +1055,10 @@ pub enum ButtonVariant {
     Secondary,
     /// A quiet action in a grid or a toolbar: no fill and no outline until it is under the pointer.
     Ghost,
+    /// An action that cannot be taken back (delete, leave): filled with the danger colour.
+    Danger,
+    /// A main action that is not the one of the page: the brand colour thinned out, with the brand colour for its text.
+    Tonal,
 }
 
 /// The state of a button.
@@ -1469,6 +1473,52 @@ impl Theme {
                     _ => c.surface_raised.with_alpha(0),
                 },
                 border: None,
+                text: c.text,
+                radius,
+            },
+            ButtonVariant::Danger | ButtonVariant::Tonal => {
+                self.tinted_button(variant, state, radius)
+            }
+        }
+    }
+
+    /// The two buttons that every design draws the same way, from its colours: [`ButtonVariant::Danger`] and
+    /// [`ButtonVariant::Tonal`] (any other variant gives the secondary look).
+    #[must_use]
+    pub const fn tinted_button(
+        &self,
+        variant: ButtonVariant,
+        state: ButtonState,
+        radius: u32,
+    ) -> ButtonStyle {
+        let c = &self.colors;
+        match variant {
+            ButtonVariant::Danger => ButtonStyle {
+                background: match state {
+                    ButtonState::Hovered => mix(c.danger, c.text, 120),
+                    ButtonState::Pressed => mix(c.danger, c.background, 250),
+                    _ => c.danger,
+                },
+                border: None,
+                text: match self.text_on(Surface::Tone(Tone::Danger)) {
+                    Some(t) => t,
+                    None => c.on_primary,
+                },
+                radius,
+            },
+            ButtonVariant::Tonal => ButtonStyle {
+                background: match state {
+                    ButtonState::Hovered => mix(c.surface, c.primary, 300),
+                    ButtonState::Pressed => mix(c.surface, c.primary, 400),
+                    _ => mix(c.surface, c.primary, 200),
+                },
+                border: None,
+                text: c.primary,
+                radius,
+            },
+            _ => ButtonStyle {
+                background: c.surface_raised,
+                border: Some(c.border),
                 text: c.text,
                 radius,
             },

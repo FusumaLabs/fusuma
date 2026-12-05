@@ -700,6 +700,8 @@ impl<const N: usize> Tree<N> {
                     (ButtonVariant::Primary, _) => (c.on_primary, c.primary),
                     (ButtonVariant::Secondary, _) => (c.text, c.surface_raised),
                     (ButtonVariant::Ghost, _) => (c.text, c.surface),
+                    (ButtonVariant::Danger, _) => (c.on_primary, c.danger),
+                    (ButtonVariant::Tonal, _) => (c.primary, c.surface_raised),
                 };
                 let st = look.style(
                     fg,

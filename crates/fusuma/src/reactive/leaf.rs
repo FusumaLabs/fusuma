@@ -149,6 +149,27 @@ impl<'a, M> Button<'a, M> {
         self
     }
 
+    /// A quiet look: no fill and no outline until the pointer is over it.
+    #[must_use]
+    pub fn ghost(mut self) -> Self {
+        self.variant = ButtonVariant::Ghost;
+        self
+    }
+
+    /// For what cannot be taken back: filled with the danger colour.
+    #[must_use]
+    pub fn danger(mut self) -> Self {
+        self.variant = ButtonVariant::Danger;
+        self
+    }
+
+    /// A softer main action: the brand colour thinned out, with the brand colour for the label.
+    #[must_use]
+    pub fn tonal(mut self) -> Self {
+        self.variant = ButtonVariant::Tonal;
+        self
+    }
+
     /// Sends `message` when pressed.
     #[must_use]
     pub fn on_press(mut self, message: M) -> Self {
