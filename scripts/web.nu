@@ -52,23 +52,36 @@ export def missing [targets: list<string>, has_bindgen: bool]: nothing -> string
     ""
 }
 
-# Installs wasm-bindgen's command line tool when it is not there (CI; a developer has it or follows `missing`).
+# The PATH with cargo's directory first: a runner's shell for a job does not read the profile that puts it there.
+export def cargo_path [home: string, path: list<string>]: nothing -> list<string> {
+    $path | where {|p| $p != ($home | path join .cargo bin) } | prepend ($home | path join .cargo bin)
+}
+
+# Installs Rust (rustup, the minimal profile) when the machine has none, then wasm-bindgen's command line tool when it is
+# not there (CI; a developer has them or follows `missing`).
 def "main install" [] {
-    if (which wasm-bindgen | is-empty) {
-        ^cargo install wasm-bindgen-cli --locked --version $BINDGEN
+    with-env { PATH: (cargo_path $env.HOME $env.PATH) } {
+        if (which cargo | is-empty) {
+            ^sh -c "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal"
+        }
+        if (which wasm-bindgen | is-empty) {
+            ^cargo install wasm-bindgen-cli --locked --version $BINDGEN
+        }
+        ^rustup target add $TARGET
     }
-    ^rustup target add $TARGET
 }
 
 def "main build" [--debug, --no-simd] {
     cd $ROOT
-    let installed = rustup target list --installed | lines | str trim
-    let problem = missing $installed (which wasm-bindgen | is-not-empty)
-    if $problem != "" { error make { msg: $problem } }
-    with-env { CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS: (rustflags (not $no_simd)) } {
-        ^cargo ...(cargo_args $debug)
+    with-env { PATH: (cargo_path $env.HOME $env.PATH) } {
+        let installed = rustup target list --installed | lines | str trim
+        let problem = missing $installed (which wasm-bindgen | is-not-empty)
+        if $problem != "" { error make { msg: $problem } }
+        with-env { CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS: (rustflags (not $no_simd)) } {
+            ^cargo ...(cargo_args $debug)
+        }
+        ^wasm-bindgen ...(bindgen_args (wasm_path $debug))
     }
-    ^wasm-bindgen ...(bindgen_args (wasm_path $debug))
     print -e $"built ($DIR)/pkg"
 }
 

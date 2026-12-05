@@ -351,7 +351,7 @@ showcase-integer *args:
 
 # Render every showcase page to PNG on the host (docs/screenshots)
 showcase-shots:
-    FUSUMA_SHOWCASE_PNG=docs/screenshots cargo test -p fusuma-gallery
+    FUSUMA_SHOWCASE_PNG="{{ justfile_directory() }}/docs/screenshots" cargo test --release -p fusuma-gallery
 
 # Draw every component of the reference (the examples in the docs of `fusuma`) to PNG, dark and light (docs/components)
 component-shots:

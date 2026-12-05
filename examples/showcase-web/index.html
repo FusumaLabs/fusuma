@@ -14,7 +14,10 @@
 <canvas id="fusuma" tabindex="0"></canvas>
 <script type="module">
   import init from "./pkg/fusuma_showcase_web.js";
-  init().catch((e) => { document.body.textContent = String(e); });
+  init()
+    // A page that shows this one in a frame (the home page of fusuma.org) is told when it is running.
+    .then(() => { if (window.parent !== window) window.parent.postMessage("fusuma-ready", "*"); })
+    .catch((e) => { document.body.textContent = String(e); });
 </script>
 </body>
 </html>

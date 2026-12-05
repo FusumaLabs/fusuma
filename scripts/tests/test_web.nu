@@ -4,11 +4,16 @@
 
 use std/assert
 use runner.nu *
-use ../web.nu [cargo_args wasm_path bindgen_args missing rustflags]
+use ../web.nu [cargo_args wasm_path bindgen_args missing rustflags cargo_path]
 
 def "test web: the release build targets wasm and the crate" [] {
     assert equal (cargo_args false) ["build" "--target" "wasm32-unknown-unknown" "-p" "fusuma-showcase-web" "--release"]
     assert equal (cargo_args true) ["build" "--target" "wasm32-unknown-unknown" "-p" "fusuma-showcase-web"]
+}
+
+def "test web: cargo's directory comes first on the PATH, once" [] {
+    assert equal (cargo_path "/home/ci" ["/usr/bin" "/bin"]) ["/home/ci/.cargo/bin" "/usr/bin" "/bin"]
+    assert equal (cargo_path "/home/ci" ["/usr/bin" "/home/ci/.cargo/bin"]) ["/home/ci/.cargo/bin" "/usr/bin"]
 }
 
 def "test web: the build turns SIMD on unless told not to" [] {
