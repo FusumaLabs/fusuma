@@ -1,6 +1,6 @@
 [package]
 name = "fusuma-gallery"
-description = "A Fusuma components showcase: one app, drawn on a host window-less renderer or flashed on a board"
+description = "The Fusuma components gallery: every widget, running the same on a desktop, a phone, a browser and a board"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

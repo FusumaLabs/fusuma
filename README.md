@@ -15,7 +15,7 @@ grow and re-flow to fit the room they are in, whether that is a 1.6-inch watch o
 screen can be arranged in many ways without being rebuilt. The default design carries the ink too: sumi ink on washi
 paper.
 
-One app runs in a window and on an ESP32 board: the same widgets, layout, focus, scrolling, dialogs and animation,
+A UI toolkit that runs smoothly on many platforms, from an ESP32 board to a desktop window, a phone and a browser: the same widgets, layout, focus, scrolling, dialogs and animation,
 laid out by screen size. The renderer is picked for the device: Vello (GPU, else CPU) where it has SIMD, and on a
 microcontroller an integer renderer with smooth text and shapes of its own. Fonts, icons, colours and boards are
 data (`fusuma.toml`, a font catalog, `board.toml`), not code.
