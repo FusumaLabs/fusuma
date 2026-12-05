@@ -33,7 +33,7 @@ Integer, `no_std`, allocation-free box layout for user interfaces. It is the lay
 | `tree::Nodes`, `tree::Style`, `tree::layout` | nested rows, columns, wrapping rows and grids over **your** tree: implement the trait (parent, children, a size and a rectangle per node), call `layout`. No recursion, so any depth of tree on the same stack; with a flag per node, only what changed is laid out |
 | `dense::Packer` | dense grid placement (`grid-auto-flow: row dense`): where each child goes, over bytes the caller lends |
 | `areas::Areas` | named grid areas (`grid-template-areas`): a template of up to 8 by 8 cells, and for each name the columns and rows it covers and the empty cells to fill before it |
-| `pin` | children out of the flow, at a corner of their container (`position: absolute`) |
+| `pin` | children out of the flow, at a corner, an edge or the middle of their container (`position: absolute`; `Pin::{TopLeft, TopRight, BottomLeft, BottomRight, Top, Bottom, Left, Right, Center}`) |
 | `anchor::place` | a panel on a side of another box, flipped to the other side when it does not fit and kept inside the screen (CSS anchor positioning) |
 
 `Plan::solve` shares the room among `Fill` children, holds each between its least and most size, and takes room back from
