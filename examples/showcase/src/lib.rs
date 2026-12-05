@@ -8,7 +8,7 @@
 //! - **Load**: work that takes time ([`Task::perform`]): a file read on another thread in a window, a request to the server in
 //!   a browser. The page goes on drawing while it waits; the answer comes through an [`Inbox`], and the work can be dropped.
 //!
-//! The page the user chose is an [`Either3`], so changing page swaps the nodes; the header is a [`lazy`] view, built again only
+//! The page the user chose is an `Either3`, so changing page swaps the nodes; the header is a [`lazy`] view, built again only
 //! when the page or the environment changes.
 
 use fusuma::{

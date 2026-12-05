@@ -15,3 +15,7 @@ fusuma-render = { path = "../../crates/fusuma-render" }
 fusuma-render-vello-cpu = { path = "../../crates/fusuma-render-vello-cpu" }
 # iced_widget pulls the renderer crate in, which wants a backend chosen even though layout never draws.
 iced_renderer = { version = "0.14", default-features = false, features = ["tiny-skia"] }
+
+# Only here to choose its backend.
+[package.metadata.cargo-machete]
+ignored = ["iced_renderer"]

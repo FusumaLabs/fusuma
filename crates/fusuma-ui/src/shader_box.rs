@@ -22,7 +22,7 @@ use crate::custom::{Canvas, Description, EventCx, MeasureCx, PaintCx, Widget};
 use crate::semantic::Role;
 
 /// What the view says about a [`ShaderBox`]: the corner radius, whether the clock runs, and three numbers the shader reads
-/// as [`ShaderCx::params`] (0 to 2; the fourth is 0).
+/// as `ShaderCx::params` (0 to 2; the fourth is 0).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ShaderProps {
     look: u32,

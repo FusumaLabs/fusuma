@@ -134,7 +134,7 @@ impl CornerStyle {
 /// The longest path of a box: a start, a line and a curve for each corner, and the close; twice that for an outline.
 const MAX: usize = 22;
 
-/// A path of at most [`MAX`] commands, on the stack.
+/// A path of at most 22 commands, on the stack.
 #[derive(Clone, Copy, Debug)]
 pub struct Outline {
     cmds: [PathCmd; MAX],

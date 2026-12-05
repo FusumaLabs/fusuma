@@ -65,7 +65,7 @@ impl<const N: usize> Tree<N> {
     }
 
     /// Adds a tooltip: a small panel with `text` on `side` of `anchor`, centred on it, that opens when the pointer rests on `anchor`
-    /// for [`TOOLTIP_DELAY_MS`] and closes when it leaves. The anchor has to be a widget that answers the pointer, or the app has to
+    /// for `TOOLTIP_DELAY_MS` and closes when it leaves. The anchor has to be a widget that answers the pointer, or the app has to
     /// open the tooltip itself.
     ///
     /// # Errors

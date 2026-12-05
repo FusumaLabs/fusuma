@@ -412,7 +412,7 @@ pub const fn paragraph(text: &'static str) -> Paragraph {
 }
 
 impl Paragraph {
-    /// In the small, quiet type of a caption or a hint, which wraps where [`text`](crate::text)`(..).caption()` is cut off.
+    /// In the small, quiet type of a caption or a hint, which wraps where `text(..).caption()` is cut off.
     #[must_use]
     pub const fn caption(mut self) -> Self {
         self.role = TextRole::Caption;
