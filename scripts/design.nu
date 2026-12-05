@@ -166,8 +166,21 @@ export def flat [node: record, prefix: string = ""]: nothing -> list<record> {
     } | flatten
 }
 
+# The #rrggbb of a token value, without its alpha byte (`open-pencil variables` prints no alpha).
+def opaque [value: any]: nothing -> string {
+    let s = ($value | into string)
+    if ($s | str starts-with "#") and (($s | str length) == 9) { $s | str substring 0..<7 } else { $s }
+}
+
+# The alpha byte of a #rrggbbaa token value, 255 for a #rrggbb one, null for what is not a colour.
+def alpha_of [value: any]: nothing -> any {
+    let s = ($value | into string)
+    if not ($s | str starts-with "#") { null } else if ($s | str length) == 9 { ("0x" + ($s | str substring 7..9)) | into int } else { 255 }
+}
+
 def "main verify" [--fig: string = "dist/design/fusuma.fig"] {
     let doc = (^bunx @open-pencil/cli variables $fig --json | from json)
+    let alphas = (open --raw design/alpha.js | ^bunx @open-pencil/cli eval $fig --stdin | from json | from json)
     mut errors = []
     mut count = 0
     for entry in (ls design/tokens | where type == dir | sort-by name) {
@@ -183,8 +196,14 @@ def "main verify" [--fig: string = "dist/design/fusuma.fig"] {
         # Every token is a variable of the same name and the same (default mode) value.
         for w in $want {
             let h = ($have | where name == $w.name)
-            if ($h | is-empty) { $errors = ($errors | append $"($system): ($w.name) is missing") } else if (($h | first | get value | into string) != ($w.value | into string)) {
+            if ($h | is-empty) { $errors = ($errors | append $"($system): ($w.name) is missing") } else if (($h | first | get value | into string) != (opaque $w.value)) {
                 $errors = ($errors | append $"($system): ($w.name) is ($h | first | get value), the tokens say ($w.value)")
+            } else {
+                let want_a = (alpha_of $w.value)
+                let have_a = ($alphas | get -o $system | default {} | get -o $w.name)
+                if $want_a != null and $have_a != null and ($want_a - $have_a | math abs) > 1 {
+                    $errors = ($errors | append $"($system): ($w.name) has alpha ($have_a), the tokens say ($want_a)")
+                }
             }
         }
     }

@@ -1008,8 +1008,15 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
     let class = m.class(&env);
     let micro = m.micro(&env);
     let watch = class == Class::Watch;
-    let compact = class.is_compact();
     let (cells, scale) = (m.cells, env.scale());
+    // How the app navigates comes from the toolkit's responsive rules (the size by width and by height); a grid of text cells
+    // is counted in cells, so it keeps the class of its width.
+    let rsp = env.responsive();
+    let compact = if cells {
+        class.is_compact()
+    } else {
+        rsp.nav != fusuma::Nav::Sidebar
+    };
     let wide = move |px: u32| {
         if cells {
             px / CELL_PX
@@ -1020,17 +1027,24 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
     let (shown, count) = m.shown();
     let design = m.palette.design();
 
+    // A phone held sideways has the width and not the height: the way between the pages shares the row of the title.
+    let short = !cells && !watch && compact && matches!(rsp.height, fusuma::HeightClass::Short);
     let header = row((
         (watch && m.open).then(|| named(wid::BACK, button("<").on_press(Msg::Back))),
-        if watch && m.open {
-            let name = text(m.page.name());
-            if micro { name } else { name.title() }
-        } else if compact {
-            text("Fusuma").title()
-        } else {
-            text("Fusuma components").title()
-        },
+        short.then(|| named(wid::PREV, button("<").on_press(Msg::Prev))),
+        short.then(|| named(wid::NAV_LABEL, text(m.page.name()).title())),
+        (!short).then(|| {
+            if watch && m.open {
+                let name = text(m.page.name());
+                if micro { name } else { name.title() }
+            } else if compact {
+                text("Fusuma").title()
+            } else {
+                text("Fusuma components").title()
+            }
+        }),
         styled(Style::new().width(Length::Fill(1)), spacer()),
+        short.then(|| named(wid::NEXT, button(">").on_press(Msg::Next))),
         (!micro).then(|| {
             named(
                 wid::THEME_BUTTON,
@@ -1076,7 +1090,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
             wid::CONTENT,
             PageView {
                 m,
-                look: page_look(m, &theme, class, micro, scale),
+                look: page_look(m, &theme, class, compact, micro, scale, rsp),
                 scrolls: compact
                     || matches!(
                         m.page,
@@ -1168,14 +1182,16 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
     } else if compact {
         Either3::Second(
             column((
-                row((
-                    named(wid::PREV, button("<").on_press(Msg::Prev)),
-                    named(wid::NAV_LABEL, text(m.page.name())),
-                    styled(Style::new().width(Length::Fill(1)), spacer()),
-                    named(wid::NEXT, button(">").on_press(Msg::Next)),
-                ))
-                .gap(sp.sm)
-                .align(CrossAlign::Center),
+                (!short).then(|| {
+                    row((
+                        named(wid::PREV, button("<").on_press(Msg::Prev)),
+                        named(wid::NAV_LABEL, text(m.page.name())),
+                        styled(Style::new().width(Length::Fill(1)), spacer()),
+                        named(wid::NEXT, button(">").on_press(Msg::Next)),
+                    ))
+                    .gap(sp.sm)
+                    .align(CrossAlign::Center)
+                }),
                 page(),
             ))
             .height(Length::Fill(1))
@@ -1183,7 +1199,8 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
             .align(CrossAlign::Stretch),
         )
     } else {
-        let key = (m.page.name(), design.title(), sp.sm, sp.xs, wide(240));
+        let side = if cells { wide(240) } else { rsp.sidebar };
+        let key = (m.page.name(), design.title(), sp.sm, sp.xs, side);
         let sidebar = lazy(&key, move || {
             // A caption over the first page of each section, then the pages.
             let entries: [_; 48] = core::array::from_fn(|k| {
@@ -1206,7 +1223,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                 }
             });
             scroll(entries)
-                .width(Length::Fixed(wide(240)))
+                .width(Length::Fixed(side))
                 .height(Length::Fill(1))
                 .padding(sp.sm)
                 .gap(sp.xs)
@@ -1229,10 +1246,27 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
         (!watch).then(|| named(wid::STATUS, text(m.status.text()).caption())),
     ))
     // A tiny panel has no pixels to spend on margins.
-    .padding(if micro { sp.xs } else { sp.md })
+    .padding(if micro {
+        sp.xs
+    } else if watch || cells {
+        sp.md
+    } else {
+        rsp.margin
+    })
     .gap(sp.md)
     .align(CrossAlign::Stretch)
     .background(Surface::Background);
+    // On a wide window the content stops growing and sits in the middle.
+    let widest = if cells {
+        0
+    } else {
+        u16::try_from(rsp.max_content).unwrap_or(0)
+    };
+    let page_column = page_column
+        .width(Length::Fill(1))
+        .height(Length::Fill(1))
+        .max_size(widest, 0)
+        .margin_auto(true, false, true, false);
 
     // On a screen with rounded corners the page sits inside a frame of the screen's own background, so nothing lands
     // where the corners cut it off. On a rectangle there is no frame.
@@ -1392,7 +1426,15 @@ fn theme_menu<'a>(m: &'a Model, watch: bool, xs: u32, menu_height: u32) -> impl 
 }
 
 /// How a page is laid out on this screen.
-fn page_look(m: &Model, theme: &Theme, class: Class, micro: bool, scale: u32) -> pages::Look {
+fn page_look(
+    m: &Model,
+    theme: &Theme,
+    class: Class,
+    compact: bool,
+    micro: bool,
+    scale: u32,
+    rsp: fusuma::Responsive,
+) -> pages::Look {
     let sp = theme.spacing;
     let cells = m.cells;
     let wide = |px: u32| {
@@ -1406,7 +1448,7 @@ fn page_look(m: &Model, theme: &Theme, class: Class, micro: bool, scale: u32) ->
     // A watch shows a few things at a time: the header names the page, and the extras are left out.
     let lite = class == Class::Watch;
     pages::Look {
-        compact: class.is_compact(),
+        compact,
         lite,
         micro,
         xs: sp.xs,
@@ -1418,6 +1460,8 @@ fn page_look(m: &Model, theme: &Theme, class: Class, micro: bool, scale: u32) ->
         avatar: if cells { 3 } else { scaled(44, scale) },
         reading_h: tall(if lite { 150 } else { 120 }),
         row_h: theme.control_height + sp.sm,
+        columns: if cells { 1 } else { rsp.columns },
+        gutter: if cells { sp.sm } else { rsp.gutter },
     }
 }
 
@@ -3529,6 +3573,95 @@ mod tests {
                     visible(rc.x, rc.y, w as i32, h as i32, (w / 2) as i32),
                     "{rc:?} corner on a circle"
                 );
+            }
+        }
+    }
+
+    /// The gallery as a desktop host shows it, `w` x `h` pixels: never a watch, whatever the width.
+    fn window(w: u32, h: u32) -> (Showcase, fusuma::renderers::vello_cpu::VelloCpu) {
+        let mut s = Showcase::new(w, h);
+        s.send(Msg::Sliding(false));
+        App::screen(
+            &mut s,
+            fusuma::Screen::new(w, h).with_form_factor(fusuma::FormFactor::Desktop),
+        );
+        let mut r = fusuma::renderers::vello_cpu::new(w, h).unwrap();
+        s.frame(&mut r).unwrap();
+        (s, r)
+    }
+
+    #[test]
+    fn the_layout_follows_the_responsive_rules_of_the_screen() {
+        // Navigation: a phone upright and sideways have the buttons, a tablet and a desktop the sidebar.
+        for (w, h, side) in [
+            (390, 844, false),
+            (844, 390, false),
+            (820, 1180, true),
+            (1280, 800, true),
+            (1920, 1080, true),
+        ] {
+            let (s, _) = window(w, h);
+            assert_eq!(s.sidebar_item(Page::Buttons).is_some(), side, "{w}x{h}");
+            assert_eq!(s.nav_buttons().is_some(), !side, "{w}x{h}");
+        }
+        // A phone sideways keeps the way between the pages on the row of the title: the page starts higher up.
+        let (up, _) = window(390, 844);
+        let (side, _) = window(844, 390);
+        let top = |s: &Showcase| s.rect_of(s.nav_buttons().unwrap().0).unwrap().y;
+        assert!(top(&side) < top(&up), "{} {}", top(&side), top(&up));
+        // A wide window stops growing at the widest content and sits in the middle.
+        let (wide, _) = window(1920, 1080);
+        let bar = wide.rect_of(wide.theme_button().unwrap()).unwrap();
+        let widest = 1440;
+        assert!(
+            (1920 + widest) / 2 - 64 < bar.right() && bar.right() <= (1920 + widest) / 2,
+            "in the middle: {bar:?}"
+        );
+        let (mid, _) = window(1280, 800);
+        assert!(
+            mid.rect_of(mid.theme_button().unwrap()).unwrap().right() > 1280 - 40,
+            "a window of the widest content fills"
+        );
+    }
+
+    #[test]
+    fn the_responsive_pictures_are_written_when_asked() {
+        let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") else {
+            return;
+        };
+        let only = std::env::var("FUSUMA_SHOWCASE_PAGES").unwrap_or_default();
+        for (name, w, h) in [
+            ("watch", 410, 502),
+            ("small-phone", 360, 640),
+            ("phone", 390, 844),
+            ("phone-land", 844, 390),
+            ("tablet", 820, 1180),
+            ("desktop", 1280, 800),
+            ("wide", 1920, 1080),
+        ] {
+            for page in Page::ALL {
+                if !only.is_empty() && !only.split(',').any(|p| p == page.name()) {
+                    continue;
+                }
+                let mut s = Showcase::new(w, h);
+                s.send(Msg::Sliding(false));
+                // As a desktop host (and so a phone's) declares itself: never a watch, whatever the width.
+                let form = if name == "watch" {
+                    fusuma::FormFactor::Watch
+                } else {
+                    fusuma::FormFactor::Desktop
+                };
+                App::screen(&mut s, fusuma::Screen::new(w, h).with_form_factor(form));
+                let mut r = fusuma::renderers::vello_cpu::new(w, h).unwrap();
+                s.frame(&mut r).unwrap();
+                s.set_page(page);
+                settle(&mut s);
+                s.frame(&mut r).unwrap();
+                std::fs::write(
+                    std::format!("{dir}/r-{name}-{}.png", page.name()),
+                    fusuma::renderers::vello_cpu::png(&r).unwrap(),
+                )
+                .unwrap();
             }
         }
     }

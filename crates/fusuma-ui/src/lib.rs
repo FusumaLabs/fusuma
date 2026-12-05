@@ -36,6 +36,7 @@ mod order;
 mod paint;
 mod paragraph;
 mod pieces;
+mod responsive;
 mod screen;
 #[cfg(test)]
 mod scroll;
@@ -77,6 +78,7 @@ pub use gesture::{LONG_PRESS_MS, SWIPE_PX, Swipe, SwipeDir};
 pub use ids::Id;
 pub use layers::{Layer, LayerKind, LayerPlan, MAX_SURFACES};
 pub use pieces::{MAX_PIECES, Pieces};
+pub use responsive::{HeightClass, Nav, Responsive};
 pub use screen::{
     Class, DisplayKind, FormFactor, Inputs, MICRO_BELOW, Metrics, PHONE_BELOW, PHONE_SHORT_SIDE_MM,
     Screen, SizeClass, TABLET_BELOW, WATCH_BELOW, WATCH_SHORT_SIDE_MM,

@@ -1,6 +1,7 @@
 //! The showcase's pages as views: each is a function of the app's state, built from the same widgets as before, and the
 //! messages they send are the one place the app's state changes (`Showcase::page_message`).
 
+use fusuma::grid;
 use fusuma::{
     Children, accordion, alert, area_chart, avatar, badge, banner, breadcrumbs, button, card,
     checkbox, chip, column, divider, each, elevated, gauge, gestures, icon, item, menu, named,
@@ -374,6 +375,10 @@ pub struct Look {
     pub reading_h: u32,
     /// How high a row of the long list is: as high as its button, so it follows the screen's scale and the text size.
     pub row_h: u32,
+    /// How many columns of cards the page holds (1 on a phone).
+    pub columns: u8,
+    /// The room between two cards.
+    pub gutter: u32,
 }
 
 /// The segments, the chips, the breadcrumbs and the steps of the Components page, and how many pages it pretends to have.
@@ -563,7 +568,7 @@ pub fn foundations<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a 
         radio(EDGE_NAMES[0], s.edges == 0).on_select(PageMsg::Edges(0)),
         radio(EDGE_NAMES[1], s.edges == 1).on_select(PageMsg::Edges(1)),
         radio(EDGE_NAMES[2], s.edges == 2).on_select(PageMsg::Edges(2)),
-        text("What to keep clear of: the status and gesture bars, a notch, rounded corners.")
+        paragraph("What to keep clear of: the status and gesture bars, a notch, rounded corners.")
             .caption(),
     ))
     .padding(look.md)
@@ -573,7 +578,7 @@ pub fn foundations<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a 
         section("Icons"),
         IconRow(ICON_ROW, look.md, false),
         IconRow(ICON_ROW, look.md, true),
-        text("Lucide: one colour, any size. Outline above, filled below.").caption(),
+        paragraph("Lucide: one colour, any size. Outline above, filled below.").caption(),
     ))
     .padding(look.md)
     .gap(look.sm)
@@ -581,12 +586,20 @@ pub fn foundations<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a 
     (
         (!look.lite).then(|| text("Foundations").title()),
         (!look.lite).then(|| text("What every widget is made from.").caption()),
-        colours,
-        (!look.lite).then_some(shape),
-        (!look.lite).then_some(space),
-        (!look.lite).then_some(edges),
-        (!look.lite).then_some(type_scale),
-        (!look.lite).then_some(icon_card),
+        // The cards in as many columns as the page holds.
+        grid(
+            look.columns,
+            (
+                colours,
+                (!look.lite).then_some(shape),
+                (!look.lite).then_some(space),
+                (!look.lite).then_some(edges),
+                (!look.lite).then_some(type_scale),
+                (!look.lite).then_some(icon_card),
+            ),
+        )
+        .width(Length::Fill(1))
+        .gap(look.gutter),
     )
 }
 
@@ -624,7 +637,7 @@ pub fn elevation<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         ))
         .gap(look.sm)
         .align(CrossAlign::Center),
-        text("How high a box sits is the app's; how that looks is the theme's.").caption(),
+        paragraph("How high a box sits is the app's; how that looks is the theme's.").caption(),
     ))
     .padding(look.md)
     .gap(look.sm)
@@ -660,7 +673,8 @@ pub fn elevation<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     .width(Length::Fill(1));
     (
         (!look.lite).then(|| text("Elevation").title()),
-        (!look.lite).then(|| text("How high a box sits, and how the theme draws it.").caption()),
+        (!look.lite)
+            .then(|| paragraph("How high a box sits, and how the theme draws it.").caption()),
         lift,
         (!look.lite).then_some(stack),
     )
@@ -757,8 +771,9 @@ pub fn overview<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     };
     (
         (!look.lite).then(|| text("Account").title()),
-        (!look.lite)
-            .then(|| text("An account screen made from the widgets on the other pages.").caption()),
+        (!look.lite).then(|| {
+            paragraph("An account screen made from the widgets on the other pages.").caption()
+        }),
         cards,
         (!look.lite).then(|| stat_card("Steps today", "8,412", "+12%", Tone::Success)),
     )
@@ -844,7 +859,7 @@ pub fn agent_grid<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     (
         (!look.lite).then(|| text("Agent grid").title()),
         (!look.lite).then(|| {
-            text("Pixel art, tiles and page dots: a dashboard of things that run.").caption()
+            paragraph("Pixel art, tiles and page dots: a dashboard of things that run.").caption()
         }),
         wrap((each(
             &SESSIONS[..shown],
@@ -1389,8 +1404,9 @@ pub fn buttons<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                 text_fmt(format_args!("Clicked {} times", s.clicks))
             },
         ),
-        (!look.lite)
-            .then(|| text("Hover or press to see the fade. Tab and Enter work too.").caption()),
+        (!look.lite).then(|| {
+            paragraph("Hover or press to see the fade. Tab and Enter work too.").caption()
+        }),
     )
 }
 
@@ -1491,7 +1507,7 @@ pub fn controls<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         ),
         named(wid::SLIDER, slider(s.volume).on_change(PageMsg::Volume)),
         (!look.lite)
-            .then(|| text("Drag the slider, or focus it and use Left and Right.").caption()),
+            .then(|| paragraph("Drag the slider, or focus it and use Left and Right.").caption()),
     )
 }
 
@@ -1670,7 +1686,7 @@ pub fn typography<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a 
         text("Inter Regular: the quick brown fox jumps over the lazy dog."),
         text("Romanian: ăâîșț ĂÂÎȘȚ, and more: éüñß €"),
         text("let x = 42; // JetBrains Mono, fixed width").code(),
-        (!look.lite).then(|| text("With no font bundled, text is the bitmap font.").caption()),
+        (!look.lite).then(|| paragraph("With no font bundled, text is the bitmap font.").caption()),
     )
 }
 

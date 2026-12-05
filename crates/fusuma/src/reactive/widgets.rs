@@ -399,12 +399,25 @@ impl<M> ViewMarker for Tab<'_, M> {}
 #[derive(Clone, Copy, Debug)]
 pub struct Paragraph {
     text: &'static str,
+    role: TextRole,
 }
 
 /// A paragraph.
 #[must_use]
 pub const fn paragraph(text: &'static str) -> Paragraph {
-    Paragraph { text }
+    Paragraph {
+        text,
+        role: TextRole::Body,
+    }
+}
+
+impl Paragraph {
+    /// In the small, quiet type of a caption or a hint, which wraps where [`text`](crate::text)`(..).caption()` is cut off.
+    #[must_use]
+    pub const fn caption(mut self) -> Self {
+        self.role = TextRole::Caption;
+        self
+    }
 }
 
 impl<M: Clone> View<M> for Paragraph {
@@ -413,7 +426,7 @@ impl<M: Clone> View<M> for Paragraph {
         cx: &mut Cx<'_, M, N, K>,
         parent: Option<NodeId>,
     ) -> Result<NodeId, BuildError> {
-        cx.tree.paragraph_static(parent, self.text, TextRole::Body)
+        cx.tree.paragraph_static(parent, self.text, self.role)
     }
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
