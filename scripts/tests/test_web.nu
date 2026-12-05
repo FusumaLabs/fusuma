@@ -4,7 +4,7 @@
 
 use std/assert
 use runner.nu *
-use ../web.nu [cargo_args wasm_path bindgen_args missing rustflags cargo_path]
+use ../web.nu [cargo_args wasm_path bindgen_args missing rustflags cargo_path worker_config has_cloudflare]
 
 def "test web: the release build targets wasm and the crate" [] {
     assert equal (cargo_args false) ["build" "--target" "wasm32-unknown-unknown" "-p" "fusuma-showcase-web" "--release"]
@@ -58,4 +58,18 @@ def "test web: publishing mirrors a staged copy into the demo folder only" [] {
     assert ("pkg/fusuma_showcase_web_bg.wasm" in (page_files))
     assert (has_key "-----BEGIN OPENSSH PRIVATE KEY-----\nx")
     assert (not (has_key "  "))
+}
+
+def "test web: the Worker serves the staged folder on the demo route of fusuma.org" [] {
+    let c = (worker_config "/tmp/stage")
+    assert equal $c.name "fusuma-demo"
+    assert equal $c.assets.directory "/tmp/stage"
+    assert equal $c.routes [{ pattern: "fusuma.org/demo*", zone_name: "fusuma.org" }]
+}
+
+def "test web: the Cloudflare copy needs both variables, trimmed" [] {
+    assert equal (has_cloudflare {}) false
+    assert equal (has_cloudflare { CLOUDFLARE_API_TOKEN: "t" }) false
+    assert equal (has_cloudflare { CLOUDFLARE_API_TOKEN: "t", CLOUDFLARE_ACCOUNT_ID: " \n" }) false
+    assert equal (has_cloudflare { CLOUDFLARE_API_TOKEN: "t", CLOUDFLARE_ACCOUNT_ID: "a\n" }) true
 }

@@ -13,7 +13,8 @@
 #   nu scripts/web.nu build [--debug] [--no-simd]
 #   nu scripts/web.nu serve [--port 8080]
 #   nu scripts/web.nu size                 # the .wasm and the pkg, in bytes
-#   nu scripts/web.nu publish [--dry-run]  # copy the built page to fusuma.org/demo (CI; needs DEPLOY_SSH_KEY)
+#   nu scripts/web.nu publish [--dry-run]  # copy the built page to the web container, the backup host (needs DEPLOY_SSH_KEY)
+#   nu scripts/web.nu cloudflare [--dry-run]  # publish the page as the Worker fusuma-demo on fusuma.org/demo (needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID)
 # ──────────────────────────────────────────────────────────────────────────────
 
 const ROOT = path self ..
@@ -136,6 +137,43 @@ def "main publish" [--dry-run] {
     }
 }
 
+# The Worker that serves the page: static assets from the staged folder (which holds `demo/`), on the route
+# fusuma.org/demo*. The site around it is another Worker (fusuma-website) on the custom domain; a route is more
+# specific than that, so the page keeps its own deploy.
+export def worker_config [assets: string]: nothing -> record {
+    {
+        name: "fusuma-demo"
+        compatibility_date: "2026-01-01"
+        assets: { directory: $assets }
+        routes: [{ pattern: "fusuma.org/demo*", zone_name: "fusuma.org" }]
+    }
+}
+
+# True when both Cloudflare variables are set after trimming.
+export def has_cloudflare [env_vars: record]: nothing -> bool {
+    ["CLOUDFLARE_API_TOKEN" "CLOUDFLARE_ACCOUNT_ID"] | all {|k| ($env_vars | get -o $k | default "" | into string | str trim | is-not-empty) }
+}
+
+def "main cloudflare" [--dry-run] {
+    cd $ROOT
+    if not (has_cloudflare $env) { print -e "Cloudflare secrets are not set: skipping the Cloudflare copy"; return }
+    let gone = (page_files | where {|f| not ($"($DIR)/($f)" | path exists) })
+    if ($gone | is-not-empty) { error make --unspanned { msg: $"not built: ($gone | str join ', ') \(nu scripts/web.nu build)" } }
+    let stage = (mktemp --directory -t fusuma-worker.XXXXXX)
+    let result = (try {
+        mkdir $"($stage)/($PUBLISH_DIR)"
+        cp $"($DIR)/index.html" $"($stage)/($PUBLISH_DIR)"
+        cp --recursive $"($DIR)/pkg" $"($stage)/($PUBLISH_DIR)"
+        let config = $"($stage)/wrangler.json"
+        worker_config $"($stage)" | to json | save --force $config
+        let cf = ($env | select CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID | items {|k, v| [$k ($v | into string | str trim)] } | into record)
+        with-env $cf { ^npx -y wrangler@latest deploy --config $config ...(if $dry_run { [--dry-run] } else { [] }) }
+        ""
+    } catch {|e| $e.msg })
+    rm --recursive --force $stage
+    if $result != "" { error make --unspanned { msg: $"publishing to Cloudflare failed: ($result)" } }
+}
+
 def "main serve" [--port: int = 8080] {
     cd $"($ROOT)/($DIR)"
     print -e $"http://localhost:($port)/index.html"
@@ -148,5 +186,5 @@ def "main size" [] {
 }
 
 def main [] {
-    print "nu scripts/web.nu build | serve | size | publish"
+    print "nu scripts/web.nu build | serve | size | publish | cloudflare"
 }
