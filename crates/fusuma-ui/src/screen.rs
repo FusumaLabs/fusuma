@@ -6,7 +6,7 @@
 
 use fusuma_render::Rect;
 
-use crate::shape::{Insets, Shape};
+use crate::shape::{Insets, InsetsMode, Shape};
 use crate::theme::{MotionBudget, Palette, Theme};
 
 /// Screens narrower than this, in logical pixels, are a watch: a grid of big tiles, one small page at a time.
@@ -279,6 +279,8 @@ pub struct Screen {
     pub shape: Shape,
     /// What the system covers: a phone's status bar, notch and gesture bar, in pixels. Zero where the host has none.
     pub system_insets: Insets,
+    /// What the app does about them: keep clear (the default), use the whole screen, or a choice per side.
+    pub insets_mode: InsetsMode,
     /// Physical width and height of the glass in millimetres, or 0 where the host does not know.
     pub size_mm: (u32, u32),
     /// The form factor the host declares (a board file, an app), which beats everything measured.
@@ -303,6 +305,7 @@ impl Screen {
             scale_percent: 100,
             shape: Shape::Rect,
             system_insets: Insets::all(0),
+            insets_mode: InsetsMode::Respect,
             size_mm: (0, 0),
             form: None,
             kind: DisplayKind::Emissive,
@@ -487,9 +490,17 @@ impl Screen {
         Rect::new(0, 0, self.width, self.height)
     }
 
-    /// How far each edge is cut off by the shape or covered by the system (in pixels), so content placed inside stays visible.
+    /// How far each edge is cut off by the shape or covered by the system (in pixels), so content placed inside stays visible, as
+    /// far as the [`insets_mode`](Self::insets_mode) says to keep clear: none in `EdgeToEdge`.
     #[must_use]
     pub const fn insets(&self) -> Insets {
+        self.insets_mode.apply(self.raw_insets())
+    }
+
+    /// What the shape cuts off and the system covers, the larger on each edge, whatever the mode: where a full-bleed screen
+    /// would still keep its text clear.
+    #[must_use]
+    pub const fn raw_insets(&self) -> Insets {
         let (a, b) = (
             self.shape.safe_insets(self.width, self.height),
             self.system_insets,
@@ -512,6 +523,15 @@ impl Screen {
     pub const fn with_system_insets(self, system_insets: Insets) -> Self {
         Self {
             system_insets,
+            ..self
+        }
+    }
+
+    /// With this [`InsetsMode`].
+    #[must_use]
+    pub const fn with_insets_mode(self, insets_mode: InsetsMode) -> Self {
+        Self {
+            insets_mode,
             ..self
         }
     }
@@ -840,6 +860,7 @@ mod tests {
 
     #[test]
     fn what_the_system_covers_and_what_the_shape_cuts_off_count_by_the_larger_on_each_edge() {
+        use crate::shape::Edges;
         let bars = Insets {
             top: 40,
             right: 0,
@@ -856,6 +877,22 @@ mod tests {
         assert_eq!(both.insets().right, shape.right);
         assert_eq!(both.insets().bottom, shape.bottom.max(20));
         assert_eq!(both.insets().left, shape.left.max(5));
+        let full = both.with_insets_mode(InsetsMode::EdgeToEdge);
+        assert_eq!(full.insets(), Insets::all(0), "the whole screen");
+        assert_eq!(
+            full.raw_insets(),
+            both.insets(),
+            "what is covered stays readable"
+        );
+        assert_eq!(full.safe_bounds(), full.bounds());
+        let top = both.with_insets_mode(InsetsMode::Only(Edges::VERTICAL));
+        assert_eq!(top.insets().right, 0);
+        assert_eq!(top.insets().top, both.insets().top);
+        assert_eq!(
+            both.with_insets_mode(InsetsMode::Custom(Insets::all(3)))
+                .safe_bounds(),
+            Rect::new(3, 3, 394, 794)
+        );
         assert_eq!(
             Screen::new(4, 4).insets(),
             Insets::all(0),

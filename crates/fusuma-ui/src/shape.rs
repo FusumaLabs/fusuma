@@ -27,6 +27,78 @@ pub struct Insets {
     pub left: u32,
 }
 
+/// Which sides of the screen something applies to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Edges {
+    /// The top edge.
+    pub top: bool,
+    /// The right edge.
+    pub right: bool,
+    /// The bottom edge.
+    pub bottom: bool,
+    /// The left edge.
+    pub left: bool,
+}
+
+impl Edges {
+    /// No side.
+    pub const NONE: Self = Self::all(false);
+    /// Every side.
+    pub const ALL: Self = Self::all(true);
+    /// Only the top and the bottom (a phone held upright: the status and gesture bars).
+    pub const VERTICAL: Self = Self {
+        top: true,
+        right: false,
+        bottom: true,
+        left: false,
+    };
+
+    /// The same on every side.
+    #[must_use]
+    pub const fn all(v: bool) -> Self {
+        Self {
+            top: v,
+            right: v,
+            bottom: v,
+            left: v,
+        }
+    }
+}
+
+/// What an app does about the parts of the screen the system covers or the shape cuts off: keep clear of them, use the whole
+/// screen, or say what to keep clear of. The reported values stay readable ([`Screen::raw_insets`](crate::Screen::raw_insets)),
+/// so a full-bleed background can still keep its text clear of a bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InsetsMode {
+    /// What the system and the shape report (the default).
+    #[default]
+    Respect,
+    /// The whole screen: no insets, so content may lie under the bars and the corners.
+    EdgeToEdge,
+    /// These insets, whatever the system reports (a notch tried on a desktop, a fixed margin).
+    Custom(Insets),
+    /// What is reported on these sides only, none on the others.
+    Only(Edges),
+}
+
+impl InsetsMode {
+    /// The insets this mode leaves of the `reported` ones.
+    #[must_use]
+    pub const fn apply(self, reported: Insets) -> Insets {
+        match self {
+            Self::Respect => reported,
+            Self::EdgeToEdge => Insets::all(0),
+            Self::Custom(i) => i,
+            Self::Only(e) => Insets {
+                top: if e.top { reported.top } else { 0 },
+                right: if e.right { reported.right } else { 0 },
+                bottom: if e.bottom { reported.bottom } else { 0 },
+                left: if e.left { reported.left } else { 0 },
+            },
+        }
+    }
+}
+
 impl Insets {
     /// The same on every side.
     #[must_use]
@@ -250,6 +322,53 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_mode_decides_what_is_left_of_the_reported_insets() {
+        let r = Insets {
+            top: 10,
+            right: 4,
+            bottom: 6,
+            left: 2,
+        };
+        assert_eq!(InsetsMode::default(), InsetsMode::Respect);
+        assert_eq!(InsetsMode::Respect.apply(r), r);
+        assert_eq!(InsetsMode::EdgeToEdge.apply(r), Insets::all(0));
+        assert_eq!(InsetsMode::Custom(Insets::all(9)).apply(r), Insets::all(9));
+        let v = InsetsMode::Only(Edges::VERTICAL).apply(r);
+        assert_eq!((v.top, v.right, v.bottom, v.left), (10, 0, 6, 0));
+        let one = InsetsMode::Only(Edges {
+            top: false,
+            right: true,
+            bottom: false,
+            left: true,
+        })
+        .apply(r);
+        assert_eq!((one.top, one.right, one.bottom, one.left), (0, 4, 0, 2));
+        let each = |e: Edges| {
+            let o = InsetsMode::Only(e).apply(r);
+            (o.top, o.right, o.bottom, o.left)
+        };
+        let none = Edges::NONE;
+        assert_eq!(each(Edges { top: true, ..none }), (10, 0, 0, 0));
+        assert_eq!(
+            each(Edges {
+                right: true,
+                ..none
+            }),
+            (0, 4, 0, 0)
+        );
+        assert_eq!(
+            each(Edges {
+                bottom: true,
+                ..none
+            }),
+            (0, 0, 6, 0)
+        );
+        assert_eq!(each(Edges { left: true, ..none }), (0, 0, 0, 2));
+        assert_eq!(InsetsMode::Only(Edges::ALL).apply(r), r);
+        assert_eq!(InsetsMode::Only(Edges::NONE).apply(r), Insets::all(0));
     }
 
     #[test]

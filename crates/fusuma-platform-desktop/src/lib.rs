@@ -107,6 +107,9 @@ pub struct Options {
     /// Show the picture as a round screen does, black outside its circle. Only with the integer renderer, to look at what
     /// a round panel of [`size`](Self::size) shows.
     pub round: bool,
+    /// What the app does about what the system covers (a phone's status and gesture bars, a notch): keep clear of it (the
+    /// default), use the whole screen, or only on some sides. A `Custom` value tries a notch on a desktop.
+    pub insets: fusuma::InsetsMode,
 }
 
 impl Default for Options {
@@ -118,6 +121,7 @@ impl Default for Options {
             settings: None,
             build: RenderLayer::EMPTY,
             round: false,
+            insets: fusuma::InsetsMode::Respect,
         }
     }
 }
@@ -495,7 +499,9 @@ impl<A: App> Handler<A> {
         if let Some(theme) = window.theme() {
             shell.input(Input::Appearance(theme == winit::window::Theme::Dark));
         }
-        shell.input(Input::Screen(input::device(false)));
+        shell.input(Input::Screen(
+            input::device(false).with_insets_mode(self.options.insets),
+        ));
         shell.input(resized(&canvas, window.scale_factor()));
         Ok(State {
             fonts: self.fonts,
@@ -708,7 +714,9 @@ impl<A: App> Handler<A> {
         if ins != st.insets {
             st.insets = ins;
             st.shell.input(Input::Screen(
-                input::device(st.touch_seen).with_system_insets(ins),
+                input::device(st.touch_seen)
+                    .with_system_insets(ins)
+                    .with_insets_mode(self.options.insets),
             ));
             st.shell
                 .input(resized(&st.canvas, st.window.scale_factor()));
@@ -832,7 +840,11 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
                 if !st.touch_seen {
                     // The first finger tells us there is a touch screen: say so once.
                     st.touch_seen = true;
-                    st.shell.input(Input::Screen(input::device(true)));
+                    st.shell.input(Input::Screen(
+                        input::device(true)
+                            .with_system_insets(st.insets)
+                            .with_insets_mode(self.options.insets),
+                    ));
                 }
                 let at = st.canvas.to_app(input::point(t.location));
                 for e in input::touch(t.phase, at).into_iter().flatten() {

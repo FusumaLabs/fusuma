@@ -83,7 +83,7 @@ pub use screen::{
 };
 pub use semantic::{Assist, Assisted, Role, Semantic};
 pub use shader_box::{ShaderBox, ShaderProps};
-pub use shape::{Insets, Shape};
+pub use shape::{Edges, Insets, InsetsMode, Shape};
 pub use shell::{Clock, Input, Shell, Stats, TouchTracker, deliver, text_inputs, wheel_pixels};
 pub use springs::{Flip, MAX_SPRINGS};
 pub use textinput::{Edit, INPUT_CAP, InputText};

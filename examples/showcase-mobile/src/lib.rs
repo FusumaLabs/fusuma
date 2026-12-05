@@ -17,6 +17,8 @@ fn options() -> Options {
         settings: Some(include_str!("../fusuma.toml")),
         build: fusuma_platform_desktop::RenderLayer::EMPTY,
         round: false,
+        // The gallery decides what to keep clear of itself (Foundations page, Screen edges).
+        ..Options::default()
     }
 }
 

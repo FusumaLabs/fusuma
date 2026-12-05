@@ -90,6 +90,7 @@ fn main() -> anyhow::Result<()> {
             settings: Some(include_str!("../fusuma.toml")),
             build: flags.build,
             round: flags.round,
+            ..Options::default()
         },
     )
 }

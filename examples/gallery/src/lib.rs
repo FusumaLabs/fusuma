@@ -438,6 +438,8 @@ pub struct Model {
     notify: bool,
     location: bool,
     size: u8,
+    /// What the Foundations page does about the screen's edges (an index of `pages::EDGE_NAMES`).
+    edges: u8,
     chosen: u8,
     wifi: bool,
     menu_open: bool,
@@ -481,6 +483,7 @@ impl Model {
             notify: true,
             location: false,
             size: 1,
+            edges: 0,
             chosen: 0,
             wifi: true,
             menu_open: false,
@@ -601,6 +604,13 @@ impl Model {
                 self.status = Buf::fmt(format_args!(
                     "Size: {}",
                     pages::RADIO_NAMES[usize::from(i).min(2)]
+                ));
+            }
+            P::Edges(i) => {
+                self.edges = i.min(2);
+                self.status = Buf::fmt(format_args!(
+                    "Edges: {}",
+                    pages::EDGE_NAMES[usize::from(self.edges)]
                 ));
             }
             P::Pick(i) => {
@@ -1226,7 +1236,11 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
 
     // On a screen with rounded corners the page sits inside a frame of the screen's own background, so nothing lands
     // where the corners cut it off. On a rectangle there is no frame.
-    let ins = env.insets();
+    let ins = match m.edges {
+        1 => fusuma::InsetsMode::EdgeToEdge.apply(env.raw_insets()),
+        2 => fusuma::InsetsMode::Only(fusuma::Edges::VERTICAL).apply(env.raw_insets()),
+        _ => env.insets(),
+    };
     let fixed_h = |px: u32| styled(Style::new().height(Length::Fixed(px)), spacer());
     let fixed_w = |px: u32| styled(Style::new().width(Length::Fixed(px)), spacer());
     let framed = if ins.max() == 0 {
@@ -1484,6 +1498,7 @@ impl PageView<'_> {
             notify: m.notify,
             location: m.location,
             size: m.size,
+            edges: m.edges,
             chosen: m.chosen,
             wifi: m.wifi,
             volume: m.volume,
@@ -3337,6 +3352,53 @@ mod tests {
         assert!(
             moved.right() < before.right(),
             "the button moved in from the right edge"
+        );
+    }
+
+    #[test]
+    fn the_screen_edges_choice_gives_the_page_the_bars_the_whole_screen_or_one_axis() {
+        let bars = fusuma::Insets {
+            top: 40,
+            right: 12,
+            bottom: 30,
+            left: 12,
+        };
+        let place = |msg: Option<pages::PageMsg>, host: fusuma::InsetsMode| {
+            let mut s = Showcase::new(400, 800);
+            s.send(Msg::Sliding(false));
+            App::screen(
+                &mut s,
+                fusuma::Screen::new(400, 800)
+                    .with_system_insets(bars)
+                    .with_insets_mode(host),
+            );
+            if let Some(m) = msg {
+                s.send(m);
+            }
+            let mut r = fusuma::renderers::vello_cpu::new(400, 800).unwrap();
+            s.frame(&mut r).unwrap();
+            s.rect_of(s.theme_button().unwrap()).unwrap()
+        };
+        let respect = place(None, fusuma::InsetsMode::Respect);
+        let whole = place(Some(pages::PageMsg::Edges(1)), fusuma::InsetsMode::Respect);
+        let vertical = place(Some(pages::PageMsg::Edges(2)), fusuma::InsetsMode::Respect);
+        assert!(
+            whole.y + 40 <= respect.y + 1 && whole.y < respect.y,
+            "{whole:?} {respect:?}"
+        );
+        assert!(
+            whole.right() > respect.right(),
+            "the page reaches the right edge"
+        );
+        assert_eq!(vertical.y, respect.y, "the top bar is kept clear");
+        assert!(vertical.right() > respect.right(), "the sides are used");
+        assert_eq!(
+            place(
+                Some(pages::PageMsg::Edges(0)),
+                fusuma::InsetsMode::EdgeToEdge
+            ),
+            whole,
+            "as the host says: the host's whole screen"
         );
     }
 

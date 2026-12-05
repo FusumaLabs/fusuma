@@ -105,6 +105,8 @@ pub enum PageMsg {
     Location(bool),
     /// A radio button of the size group.
     Size(u8),
+    /// A radio button of the screen edges group on the Foundations page.
+    Edges(u8),
     /// A row of the list.
     Pick(u8),
     /// A row of the long list, by its number.
@@ -388,6 +390,8 @@ pub struct State<'a> {
     pub notify: bool,
     pub location: bool,
     pub size: u8,
+    /// Which of [`EDGE_NAMES`] the Foundations page has chosen.
+    pub edges: u8,
     pub chosen: u8,
     pub wifi: bool,
     pub volume: u16,
@@ -421,6 +425,9 @@ pub const ICON_ROW: [Icon; 8] = [
 ];
 
 pub const RADIO_NAMES: [&str; 3] = ["Small", "Medium", "Large"];
+
+/// What the Foundations page can do about the parts of the screen the system covers.
+pub const EDGE_NAMES: [&str; 3] = ["As the host says", "Whole screen", "Top and bottom only"];
 pub const TAB_NAMES: [&str; 3] = ["Home", "Search", "Settings"];
 pub const MENU_NAMES: [&str; 3] = ["Share", "Edit", "Delete"];
 pub const ITEM_NAMES: [&str; 12] = [
@@ -485,7 +492,7 @@ fn gap_bar<'a>(look: Look, name: &'a str, px: u32) -> impl fusuma::View<PageMsg>
 
 /// The Foundations page: what every widget is made from, drawn from the theme in force (the colours, the corners and the
 /// type), so it changes with the design and the palette.
-pub fn foundations<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
+pub fn foundations<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     let colours = card((
         section("Colour"),
         wrap((
@@ -551,6 +558,17 @@ pub fn foundations<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a
     .padding(look.md)
     .gap(look.sm)
     .width(Length::Fill(1));
+    let edges = card((
+        section("Screen edges"),
+        radio(EDGE_NAMES[0], s.edges == 0).on_select(PageMsg::Edges(0)),
+        radio(EDGE_NAMES[1], s.edges == 1).on_select(PageMsg::Edges(1)),
+        radio(EDGE_NAMES[2], s.edges == 2).on_select(PageMsg::Edges(2)),
+        text("What to keep clear of: the status and gesture bars, a notch, rounded corners.")
+            .caption(),
+    ))
+    .padding(look.md)
+    .gap(look.sm)
+    .width(Length::Fill(1));
     let icon_card = card((
         section("Icons"),
         IconRow(ICON_ROW, look.md, false),
@@ -566,6 +584,7 @@ pub fn foundations<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a
         colours,
         (!look.lite).then_some(shape),
         (!look.lite).then_some(space),
+        (!look.lite).then_some(edges),
         (!look.lite).then_some(type_scale),
         (!look.lite).then_some(icon_card),
     )
