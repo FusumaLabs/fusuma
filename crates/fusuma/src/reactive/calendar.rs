@@ -29,12 +29,30 @@ pub const MONTHS: [&str; 12] = [
 pub const WEEKDAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
 /// Whether `year` has a 29th of February.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::is_leap;
+/// assert!(is_leap(2024));
+/// assert!(!is_leap(2100), "a century is not, unless it divides by 400");
+/// assert!(is_leap(2000));
+/// ```
 #[must_use]
 pub const fn is_leap(year: i32) -> bool {
     (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
 }
 
 /// How many days `month` (1 to 12; others are held to the ends) of `year` has.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::days_in_month;
+/// assert_eq!(days_in_month(2024, 2), 29);
+/// assert_eq!(days_in_month(2025, 2), 28);
+/// assert_eq!(days_in_month(2025, 12), 31);
+/// ```
 #[must_use]
 pub const fn days_in_month(year: i32, month: u8) -> u8 {
     match month {
@@ -53,6 +71,15 @@ pub const fn days_in_month(year: i32, month: u8) -> u8 {
 }
 
 /// The day of the week of a date, 0 for Monday to 6 for Sunday (Sakamoto's method, for the Gregorian calendar).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::weekday;
+/// // 1 January 2000 was a Saturday.
+/// assert_eq!(weekday(2000, 1, 1), 5);
+/// assert_eq!(weekday(2024, 2, 29), 3);
+/// ```
 #[must_use]
 pub const fn weekday(year: i32, month: u8, day: u8) -> u8 {
     const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
@@ -74,6 +101,15 @@ pub const fn weekday(year: i32, month: u8, day: u8) -> u8 {
 }
 
 /// The month `delta` months from `month` of `year`.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::shift_month;
+/// assert_eq!(shift_month(2024, 12, 1), (2025, 1));
+/// assert_eq!(shift_month(2024, 1, -1), (2023, 12));
+/// assert_eq!(shift_month(2024, 5, 14), (2025, 7));
+/// ```
 #[must_use]
 pub const fn shift_month(year: i32, month: u8, delta: i32) -> (i32, u8) {
     let index = year * 12 + (month as i32 - 1) + delta;
@@ -84,6 +120,15 @@ pub const fn shift_month(year: i32, month: u8, delta: i32) -> (i32, u8) {
 pub const CALENDAR_CELLS: usize = 42;
 
 /// Which cell of a grid that starts its weeks on Monday (`monday_first`) or Sunday holds the first of the month.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::first_cell;
+/// // 1 February 2024 was a Thursday: the fourth cell of a week that starts on Monday, the fifth on Sunday.
+/// assert_eq!(first_cell(2024, 2, true), 3);
+/// assert_eq!(first_cell(2024, 2, false), 4);
+/// ```
 #[must_use]
 pub const fn first_cell(year: i32, month: u8, monday_first: bool) -> u8 {
     let w = weekday(year, month, 1);
@@ -103,6 +148,18 @@ pub struct Calendar<M> {
 
 /// A calendar of `month` (1 to 12) of `year` with `selected` (a day of the month) marked. `on_pick` makes a message of the day
 /// that was pressed, `on_month` of -1 or +1 for the arrows (the app moves the month with [`shift_month`]).
+///
+/// `.sunday_first()` starts the weeks on Sunday. The grid is always six weeks tall, so the page does not jump between months.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{calendar, shift_month};
+/// let (year, month) = shift_month(2024, 2, 0);
+/// let view = calendar(year, month, Some(14), |day| i32::from(day), |step| 100 + step);
+/// let built = fusuma::doc::built::<i32, _>(&view);
+/// assert!(built.texts().contains(&"29"));
+/// ```
 #[must_use]
 pub const fn calendar<M>(
     year: i32,
@@ -268,6 +325,15 @@ pub const MINUTE_STEP: i32 = 5;
 
 /// The time after a step: `part` moved by `delta` (hours by one, minutes by [`MINUTE_STEP`]), wrapping round (23 to 0, and
 /// 55 to 0 without moving the hour).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{TimePart, step_time};
+/// assert_eq!(step_time(9, 30, TimePart::Hour, 1), (10, 30));
+/// assert_eq!(step_time(23, 30, TimePart::Hour, 1), (0, 30));
+/// assert_eq!(step_time(9, 55, TimePart::Minute, 1), (9, 0));
+/// ```
 #[must_use]
 pub const fn step_time(hour: u8, minute: u8, part: TimePart, delta: i32) -> (u8, u8) {
     let h = hour as i32;
@@ -288,6 +354,15 @@ pub struct TimePicker<M> {
 
 /// A time picker showing `hour` (0 to 23) and `minute` (0 to 59). `on_step` makes a message of the part and the direction
 /// (-1 or +1); the app moves the time with [`step_time`].
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{TimePart, time_picker};
+/// let view = time_picker(9, 30, |part, dir| (part == TimePart::Hour, dir));
+/// let built = fusuma::doc::built::<(bool, i32), _>(&view);
+/// assert!(built.texts().contains(&"09"));
+/// ```
 #[must_use]
 pub const fn time_picker<M>(
     hour: u8,

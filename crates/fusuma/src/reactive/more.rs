@@ -20,6 +20,15 @@ use super::{
 };
 
 /// The bar across the top of a screen: a title on the left and, on the right, the actions (icon buttons, a menu).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Icon, button, top_bar};
+/// let view = top_bar("Inbox", (button("Edit").icon(Icon::Settings),));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Inbox", "Edit"]);
+/// ```
 #[must_use]
 pub fn top_bar<'a, M: Clone + 'a, C: Children<M> + 'a>(
     title: &'a str,
@@ -34,6 +43,15 @@ pub fn top_bar<'a, M: Clone + 'a, C: Children<M> + 'a>(
 }
 
 /// A row of tools in a raised strip: buttons, a divider, a switch.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{button, divider, toolbar};
+/// let view = toolbar((button("Cut"), button("Copy"), divider(), button("Paste")));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Cut", "Copy", "Paste"]);
+/// ```
 #[must_use]
 pub fn toolbar<'a, M: Clone + 'a, C: Children<M> + 'a>(tools: C) -> impl View<M> + 'a {
     row(tools)
@@ -46,6 +64,17 @@ pub fn toolbar<'a, M: Clone + 'a, C: Children<M> + 'a>(tools: C) -> impl View<M>
 
 /// A label, the control it names, and under it a hint (a rule, an example) or, when `error` is not empty, the error in the
 /// colour of a danger. The hint and the error are one line of text that is kept: it changes, it is never removed.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{form_field, text_field};
+/// let email = "ada@";
+/// let error = if email.contains('.') { "" } else { "Not an email address" };
+/// let view = form_field("Email", text_field(email).on_input(|_| ()), "We never share it", error);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert!(built.texts().contains(&"Email"));
+/// ```
 #[must_use]
 pub fn form_field<'a, M: Clone + 'a, V: View<M> + 'a>(
     label: &'a str,
@@ -72,6 +101,15 @@ pub fn form_field<'a, M: Clone + 'a, V: View<M> + 'a>(
 }
 
 /// `name` on the left and `value` on the right, one line of a description list (a setting and what it is set to).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{column, key_value};
+/// let view = column((key_value("Version", "2.1"), key_value("Licence", "MIT")));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Version", "2.1", "Licence", "MIT"]);
+/// ```
 #[must_use]
 pub fn key_value<'a, M: Clone + 'a>(name: &'a str, value: &'a str) -> impl View<M> + 'a {
     row((text(name).caption(), spacer(), text(value)))
@@ -90,6 +128,15 @@ pub struct IconBadge {
 }
 
 /// The icon with `count` on it.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Icon, icon_badge};
+/// let view = icon_badge(Icon::Bell, 3);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert!(built.nodes() >= 1);
+/// ```
 #[must_use]
 pub const fn icon_badge(icon: Icon, count: u16) -> IconBadge {
     IconBadge { icon, count }
@@ -155,12 +202,32 @@ impl ViewMarker for IconBadge {}
 
 /// A round button with an icon, in the main action's colour: the one thing a screen is for (compose, add). With a `label` it
 /// is an extended one.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Icon, fab};
+/// let view = fab(Icon::Plus, "New").on_press(());
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["New"]);
+/// ```
 #[must_use]
 pub fn fab<M>(icon: Icon, label: &str) -> Button<'_, M> {
     button(label).icon(icon).primary()
 }
 
 /// A button and, beside it, a second one that opens the other choices (a menu): the main action and its alternatives.
+///
+/// `on_press` is the main action, `on_more` opens the others (a menu hung from the second button).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::split_button;
+/// let view = split_button("Save", 0, 1);
+/// let built = fusuma::doc::built::<i32, _>(&view);
+/// assert!(built.texts().contains(&"Save"));
+/// ```
 #[must_use]
 pub fn split_button<'a, M: Clone + 'a>(
     label: &'a str,
@@ -175,6 +242,18 @@ pub fn split_button<'a, M: Clone + 'a>(
 }
 
 /// A search field in a pill with the icon before it (usually [`Icon::Search`]) and `on_submit` for Enter.
+///
+/// The app keeps the text: `on_input` is sent with the whole new text on every edit, `on_submit` on Enter.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Icon, search_bar};
+/// let query = "jazz";
+/// let view = search_bar(Icon::Search, query, |_| 0, 1);
+/// let built = fusuma::doc::built::<i32, _>(&view);
+/// assert!(built.nodes() >= 2);
+/// ```
 #[must_use]
 pub fn search_bar<'a, M: Clone + 'a>(
     icon: Icon,
@@ -309,6 +388,16 @@ impl<M: Clone> View<M> for Choices<'_, M> {
 impl<M> ViewMarker for Choices<'_, M> {}
 
 /// The marks of a list of flags as the bits the groups take (bit `i` is `flags[i]`; at most 32).
+///
+/// The groups below take the state of all their parts as one number: bit `i` is part `i`.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::marks;
+/// assert_eq!(marks(&[true, false, true]), 0b101);
+/// assert_eq!(marks(&[]), 0);
+/// ```
 #[must_use]
 pub fn marks(flags: &[bool]) -> u32 {
     flags
@@ -321,6 +410,20 @@ pub fn marks(flags: &[bool]) -> u32 {
 /// A bar along the bottom of a screen with one part for each top-level place; `current` is the place you are in and
 /// `on_select` makes the message from the index that was pressed. `current` has the bit of the place you are in set
 /// (see [`marks`]).
+///
+/// Three to five places fit a phone; on a wide screen turn the same labels into a [`navigation_rail`].
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{marks, navigation_bar};
+/// let place = 1;
+/// let labels = ["Home", "Search", "Library"];
+/// let flags = [place == 0, place == 1, place == 2];
+/// let view = navigation_bar(&labels, marks(&flags), |i| i);
+/// let built = fusuma::doc::built::<usize, _>(&view);
+/// assert_eq!(built.texts(), ["Home", "Search", "Library"]);
+/// ```
 #[must_use]
 pub const fn navigation_bar<'a, M>(
     labels: &'a [&'a str],
@@ -336,6 +439,15 @@ pub const fn navigation_bar<'a, M>(
 }
 
 /// The same as a [`navigation_bar`], as a column down the side of a wide screen.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::navigation_rail;
+/// let view = navigation_rail(&["Home", "Search"], 0b01, |i| i);
+/// let built = fusuma::doc::built::<usize, _>(&view);
+/// assert_eq!(built.texts(), ["Home", "Search"]);
+/// ```
 #[must_use]
 pub const fn navigation_rail<'a, M>(
     labels: &'a [&'a str],
@@ -352,6 +464,16 @@ pub const fn navigation_rail<'a, M>(
 
 /// Joined buttons of which any number is on (bold, italic, underline); pressing one sends `on_toggle(index)` and the app
 /// flips it in `on`.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{marks, toggle_group};
+/// let (bold, italic) = (true, false);
+/// let view = toggle_group(&["Bold", "Italic"], marks(&[bold, italic]), |i| i);
+/// let built = fusuma::doc::built::<usize, _>(&view);
+/// assert_eq!(built.texts(), ["Bold", "Italic"]);
+/// ```
 #[must_use]
 pub const fn toggle_group<'a, M>(
     labels: &'a [&'a str],
@@ -367,6 +489,17 @@ pub const fn toggle_group<'a, M>(
 }
 
 /// Chips that wrap onto more lines, any number on (filters, tags to pick).
+///
+/// Give it a width: the chips wrap onto another line when they do not fit.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::chip_group;
+/// let view = chip_group(&["Rust", "Embedded", "UI"], 0b011, |i| i);
+/// let built = fusuma::doc::built::<usize, _>(&view);
+/// assert_eq!(built.texts(), ["Rust", "Embedded", "UI"]);
+/// ```
 #[must_use]
 pub const fn chip_group<'a, M>(
     labels: &'a [&'a str],
@@ -382,6 +515,15 @@ pub const fn chip_group<'a, M>(
 }
 
 /// Joined buttons that are each an action, none of them chosen (Cut, Copy, Paste).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::button_group;
+/// let view = button_group(&["Cut", "Copy", "Paste"], |i| i);
+/// let built = fusuma::doc::built::<usize, _>(&view);
+/// assert_eq!(built.texts(), ["Cut", "Copy", "Paste"]);
+/// ```
 #[must_use]
 pub const fn button_group<'a, M>(
     labels: &'a [&'a str],
@@ -406,6 +548,17 @@ pub struct AvatarGroup<'a> {
 }
 
 /// Avatars for `names` (initials are taken from each), `size` pixels across, at most `max` of them and a `+n` for the rest.
+///
+/// When there are more names than `max`, the last avatar says how many more ("+3").
+///
+/// # Example
+///
+/// ```
+/// use fusuma::avatar_group;
+/// let view = avatar_group(&["Ada Lovelace", "Grace Hopper", "Linus Torvalds", "Margaret Hamilton"], 24, 3);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert!(built.texts().contains(&"AL"));
+/// ```
 #[must_use]
 pub const fn avatar_group<'a>(names: &'a [&'a str], size: u32, max: usize) -> AvatarGroup<'a> {
     AvatarGroup { names, size, max }

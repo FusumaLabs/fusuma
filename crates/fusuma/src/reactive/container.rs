@@ -30,6 +30,17 @@ pub type Column<C> = Container<C>;
 pub type Row<C> = Container<C>;
 
 /// Children top to bottom.
+///
+/// Its children are laid out by the container's style: `.gap(px)`, `.padding(px)`, `.align(..)` across, `.width(..)` and `.height(..)` (`Length::Fill(n)` shares what is left in proportion to `n`). A column of children is one value, so the whole page is `column((a, b, c))`.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Length, column, text};
+/// let view = column((text("One"), text("Two"))).gap(2).width(Length::Fill(1));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["One", "Two"]);
+/// ```
 #[must_use]
 pub const fn column<C>(children: C) -> Column<C> {
     Container {
@@ -40,6 +51,17 @@ pub const fn column<C>(children: C) -> Column<C> {
 }
 
 /// Children side by side.
+///
+/// The same words as a [`column()`], along the other direction; a [`spacer`](crate::spacer) between children pushes them apart.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{button, row};
+/// let view = row((button("No"), button("Yes").primary())).gap(1);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["No", "Yes"]);
+/// ```
 #[must_use]
 pub const fn row<C>(children: C) -> Row<C> {
     Container {
@@ -51,6 +73,17 @@ pub const fn row<C>(children: C) -> Row<C> {
 
 /// Children side by side that wrap onto the next line when they do not fit the width (give it `.width(Length::Fill(1))` or
 /// a fixed width; the gap is between children and between lines): a row of chips, tags or buttons on any size of screen.
+///
+/// Give it a width: with none it never has a reason to wrap.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Length, chip, wrap};
+/// let view = wrap((chip("Rust", true), chip("Embedded", false), chip("UI", false))).width(Length::Fixed(24)).gap(1);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Rust", "Embedded", "UI"]);
+/// ```
 #[must_use]
 pub const fn wrap<C>(children: C) -> Row<C> {
     Container {
@@ -64,6 +97,15 @@ pub const fn wrap<C>(children: C) -> Row<C> {
 /// gap is between cells and between rows): a launcher, a settings grid, a keypad. A cell with no width of its own fills its
 /// column; one with a width keeps it, at the start of the column unless `.justify_self(..)` (or the grid's `.justify_items(..)`)
 /// says otherwise.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Length, grid, text};
+/// let view = grid(2, (text("a"), text("b"), text("c"), text("d"))).width(Length::Fixed(20)).gap(1);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["a", "b", "c", "d"]);
+/// ```
 #[must_use]
 pub const fn grid<C>(cols: u8, children: C) -> Row<C> {
     Container {
@@ -75,6 +117,19 @@ pub const fn grid<C>(cols: u8, children: C) -> Row<C> {
 
 /// A grid whose columns have the widths given (at most eight): [`Track::fixed`], [`Track::AUTO`] (as wide as the widest cell) or
 /// [`Track::fill`] (a share of what is left). A child with `.span(n)` covers `n` columns; give the grid a width.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Length, Track, grid_tracks, text};
+/// let view = grid_tracks(
+///     &[Track::fixed(8), Track::fill(1)],
+///     (text("Name"), text("Ada"), text("Role"), text("Engineer")),
+/// )
+/// .width(Length::Fixed(30));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Name", "Ada", "Role", "Engineer"]);
+/// ```
 #[must_use]
 pub const fn grid_tracks<C>(tracks: &[Track], children: C) -> Row<C> {
     let mut t = [Track::AUTO; 8];
@@ -93,6 +148,24 @@ pub const fn grid_tracks<C>(tracks: &[Track], children: C) -> Row<C> {
 /// A grid laid out by a template of named areas, `"header header / nav main"`: rows are separated by `/`, cells by spaces. Its children
 /// are [`area`]s, one for each name, in reading order of the names (first cell, row by row) and the template has no `.` holes (for
 /// holes build the grid by hand with `fusuma_ui::Areas`). Give it a width. A template that does not parse gives a grid of one column.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Length, area, grid_areas, text};
+/// const PAGE: &str = "head head / nav main";
+/// let view = grid_areas(
+///     PAGE,
+///     (
+///         area(PAGE, "head", (text("Title"),)),
+///         area(PAGE, "nav", (text("Menu"),)),
+///         area(PAGE, "main", (text("Content"),)),
+///     ),
+/// )
+/// .width(Length::Fixed(40));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Title", "Menu", "Content"]);
+/// ```
 #[cfg(feature = "box-model")]
 #[must_use]
 pub fn grid_areas<C>(template: &'static str, children: C) -> Row<C> {
@@ -102,6 +175,15 @@ pub fn grid_areas<C>(template: &'static str, children: C) -> Row<C> {
 
 /// A column that fills the area `name` of the template `template` (the same string as the [`grid_areas`] it is in): it spans as many
 /// columns and rows as the area covers. A name that the template does not have gives a cell of one.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{area, text};
+/// let view = area("a b", "b", (text("Right half"),));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Right half"]);
+/// ```
 #[cfg(feature = "box-model")]
 #[must_use]
 pub fn area<C>(template: &'static str, name: &str, children: C) -> Column<C> {
@@ -117,6 +199,17 @@ pub fn area<C>(template: &'static str, name: &str, children: C) -> Column<C> {
 }
 
 /// A column on the raised, rounded card surface.
+///
+/// The card is the theme's raised surface: its colour, radius and shadow come from the design, so a card looks right in every one.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{card, text};
+/// let view = card((text("Steps"), text("8412").title())).padding(1);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Steps", "8412"]);
+/// ```
 #[must_use]
 pub const fn card<C>(children: C) -> Container<C> {
     Container {
@@ -129,6 +222,15 @@ pub const fn card<C>(children: C) -> Container<C> {
 /// Children on a sheet that sits `level` above the page: a column on the card surface, rounded, with room inside and room
 /// around it for what the theme draws under it (stacked sheets of paper or a blurred shadow, by the theme's
 /// [`ElevationStyle`](fusuma_ui::ElevationStyle)).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Elevation, elevated, text};
+/// let view = elevated(Elevation::Lifted, (text("Floating"),));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Floating"]);
+/// ```
 #[must_use]
 pub fn elevated<C>(level: fusuma_ui::Elevation, children: C) -> Container<C> {
     Container {
@@ -498,6 +600,22 @@ pub struct Show<V> {
 }
 
 /// `view` while `when` is true, nothing (and no room) while it is false.
+///
+/// While `when` is false the view is still in the tree but hidden: it takes no room and is not drawn, and what is in it keeps its
+/// state (its text, its scroll, its focus) for when it comes back.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{column, show, text};
+/// let signed_in = false;
+/// let view = column((text("Welcome"), show(signed_in, text("Log out"))));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Welcome", "Log out"]);
+/// let page = built.tree().children(built.tree().root().unwrap()).next().unwrap();
+/// let last = built.tree().children(page).last().unwrap();
+/// assert!(built.tree().is_hidden(last));
+/// ```
 #[must_use]
 pub const fn show<V>(when: bool, view: V) -> Show<V> {
     Show { when, view }
@@ -529,6 +647,18 @@ pub struct Named<V> {
 }
 
 /// `view`, called `id`.
+///
+/// A name (an [`Id`](fusuma_ui::Id)) is how a menu finds its button, a hover card its anchor, a task the field to focus, and a test the node it wants.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Id, button, named};
+/// const SAVE: Id = Id::new(1);
+/// let view = named(SAVE, button("Save"));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Save"]);
+/// ```
 #[must_use]
 pub const fn named<V>(id: Id, view: V) -> Named<V> {
     Named { id, view }
@@ -564,6 +694,17 @@ pub struct Styled<V> {
 /// `view` with `style` on its node: a size, a margin or a place in a grid for a widget that has no setters of its own
 /// (a button as wide as its row, a spring of a fixed size, a row of a list that fills). Not for a container, a scrolling
 /// view, a dialog or a menu: those set their own style on every pass, and the two would undo each other.
+///
+/// The layout style of the node, in one value, for what the container's own words do not cover.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Length, Style, styled, text};
+/// let view = styled(Style::new().width(Length::Fixed(10)), text("Narrow"));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Narrow"]);
+/// ```
 #[must_use]
 pub const fn styled<V>(style: Style, view: V) -> Styled<V> {
     Styled { style, view }
@@ -604,6 +745,18 @@ pub struct Animated<V> {
 }
 
 /// `view`, moved by `to` on a spring (see [`fusuma_anim::SpringConfig`] for the presets).
+///
+/// The move is drawn by the tree on every frame and costs the view nothing: when `to` changes, the node glides to its new place instead of jumping.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::anim::SpringConfig;
+/// use fusuma::{animate, text};
+/// let view = animate(text("Slide"), (0, 4), SpringConfig::SPATIAL);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Slide"]);
+/// ```
 #[must_use]
 pub const fn animate<V>(view: V, to: (i32, i32), spring: fusuma_anim::SpringConfig) -> Animated<V> {
     Animated { view, to, spring }
@@ -644,6 +797,18 @@ pub struct Flipping<V> {
 }
 
 /// `view` (a container), with its children carried to their new places on a spring when they move.
+///
+/// Children that are added, removed or reordered between two views move to their new places on the spring, instead of jumping (the FLIP technique).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::anim::SpringConfig;
+/// use fusuma::{column, flipping, text};
+/// let view = flipping(SpringConfig::SPATIAL, column((text("a"), text("b"))));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["a", "b"]);
+/// ```
 #[must_use]
 pub const fn flipping<V>(spring: fusuma_anim::SpringConfig, view: V) -> Flipping<V> {
     Flipping { view, spring }
@@ -680,6 +845,17 @@ pub struct Presence<V> {
 
 /// `view` while `when` is true; coming in from `offset`, and leaving to it, on a spring. Built the way it is at the start,
 /// shown or hidden, without a move.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::anim::SpringConfig;
+/// use fusuma::{present, text};
+/// let open = true;
+/// let view = present(open, (0, 6), SpringConfig::SPATIAL, text("Sliding panel"));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Sliding panel"]);
+/// ```
 #[must_use]
 pub const fn present<V>(
     when: bool,
@@ -734,6 +910,17 @@ pub struct Classed<V> {
 }
 
 /// `view`, in style class `class` (0 is the default look).
+///
+/// A design system maps a class number to a look (a card variant, a danger button), so a widget is restyled by name without changing the widget.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{button, class};
+/// let view = class(2, button("Delete"));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Delete"]);
+/// ```
 #[must_use]
 pub const fn class<V>(class: u8, view: V) -> Classed<V> {
     Classed { class, view }

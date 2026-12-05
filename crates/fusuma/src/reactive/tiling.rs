@@ -147,6 +147,19 @@ impl<const T: usize> Tiles<T> {
 
 /// The panes of `tiles`, each made by `pane` from its number, with a bar over every cut. `on_resize` makes the message of a drag
 /// from the split's number and its new position in thousandths; the app answers it with [`Tiles::resize`].
+///
+/// The app keeps the [`Tiles`] (which panes there are and where the cuts are); a drag on a bar sends `on_resize`, and the app answers with `tiles.resize(split, permille)`.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Tiles, text, tiling};
+/// let mut tiles = Tiles::<4>::new(1);
+/// tiles.split(1, false, 2);
+/// let view = tiling(&tiles, |split, permille| (split, permille), |pane| text(if pane == 1 { "Left" } else { "Right" }));
+/// let built = fusuma::doc::built::<(u16, u16), _>(&view);
+/// assert_eq!(built.texts(), ["Left", "Right"]);
+/// ```
 #[must_use]
 pub fn tiling<'a, M: Clone + 'a, V: View<M> + 'a, const T: usize>(
     tiles: &'a Tiles<T>,

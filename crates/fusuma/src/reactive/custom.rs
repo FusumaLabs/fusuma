@@ -39,6 +39,38 @@ impl<W: Widget, M: Clone> Clone for Hosted<W, M> {
 impl<W: Widget, M: Copy> Copy for Hosted<W, M> {}
 
 /// A widget of your own with `props`: `widget(&METER, 10)`.
+///
+/// The widget is a type that implements [`Widget`](fusuma_ui::Widget), kept in a `static`. Its props are read again on every view (nothing happens when they are what it has), its own state stays in the tree, and what it reports becomes the message of `.on_press(..)`, `.on_change(..)` or `.on_toggle(..)`.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::ui::{Canvas, MeasureCx, PaintCx, Widget};
+/// use fusuma::render::{Rect, Size};
+/// use fusuma::{column, widget};
+///
+/// /// A bar that is filled to a number of tenths.
+/// struct Meter;
+/// static METER: Meter = Meter;
+///
+/// impl Widget for Meter {
+///     type Props = u16;
+///     type State = ();
+///
+///     fn measure(&self, _: &MeasureCx<'_>, _: &u16, (): &()) -> Size {
+///         Size::new(10, 1)
+///     }
+///
+///     fn paint(&self, cx: &PaintCx<'_, u16, ()>, canvas: &mut dyn Canvas) {
+///         let size = canvas.size();
+///         canvas.fill_rect(Rect::new(0, 0, size.w * u32::from(*cx.props) / 10, size.h), 0, cx.theme.colors.primary);
+///     }
+/// }
+///
+/// let view = column((widget::<Meter, ()>(&METER, 7),));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.nodes(), 2);
+/// ```
 #[must_use]
 pub const fn widget<W: Widget, M>(widget: &'static W, props: W::Props) -> Hosted<W, M> {
     Hosted {

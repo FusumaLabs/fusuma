@@ -17,6 +17,15 @@ use super::{
 };
 
 /// A message in a card with a bar of its tone down the side: a title and a line under it.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Tone, alert};
+/// let view = alert(Tone::Info, "Update available", "Version 2 is ready to install.");
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Update available", "Version 2 is ready to install."]);
+/// ```
 #[must_use]
 pub fn alert<'a, M: Clone + 'a>(tone: Tone, title: &'a str, body: &'a str) -> impl View<M> + 'a {
     row((
@@ -34,6 +43,15 @@ pub fn alert<'a, M: Clone + 'a>(tone: Tone, title: &'a str, body: &'a str) -> im
 }
 
 /// A solid strip of a tone with one line on it (text in black or white, whichever reads).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Tone, banner};
+/// let view = banner(Tone::Danger, "You are offline");
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["You are offline"]);
+/// ```
 #[must_use]
 pub fn banner<'a, M: Clone + 'a>(tone: Tone, message: &'a str) -> impl View<M> + 'a {
     row((text(message),))
@@ -44,6 +62,15 @@ pub fn banner<'a, M: Clone + 'a>(tone: Tone, message: &'a str) -> impl View<M> +
 }
 
 /// A short word in a pill of a tone: a status, a count, a label.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Tone, row, tag, text};
+/// let view = row((text("Build"), tag(Tone::Success, "passing")));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Build", "passing"]);
+/// ```
 #[must_use]
 pub fn tag<'a, M: Clone + 'a>(tone: Tone, label: &'a str) -> impl View<M> + 'a {
     row((text(label).caption(),))
@@ -54,6 +81,15 @@ pub fn tag<'a, M: Clone + 'a>(tone: Tone, label: &'a str) -> impl View<M> + 'a {
 }
 
 /// A number with its name and, under it, how it changed (a tag in the tone of the change).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Tone, stat_card};
+/// let view = stat_card("Steps today", "8,412", "+12%", Tone::Success);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Steps today", "8,412", "+12%"]);
+/// ```
 #[must_use]
 pub fn stat_card<'a, M: Clone + 'a>(
     label: &'a str,
@@ -71,6 +107,15 @@ pub fn stat_card<'a, M: Clone + 'a>(
 }
 
 /// What to show when there is nothing to show: a title and a sentence, centred; put an action under it in the same column.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{button, column, empty_state};
+/// let view = column((empty_state("No messages", "New ones will show up here."), button("Refresh")));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["No messages", "New ones will show up here.", "Refresh"]);
+/// ```
 #[must_use]
 pub fn empty_state<'a, M: Clone + 'a>(title: &'a str, hint: &'a str) -> impl View<M> + 'a {
     column((text(title).title(), text(hint).caption()))
@@ -81,6 +126,15 @@ pub fn empty_state<'a, M: Clone + 'a>(title: &'a str, hint: &'a str) -> impl Vie
 }
 
 /// A grey bar where something will load (a line of text is about `height` 12). Still, so it costs an e-paper panel nothing.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Length, column, skeleton};
+/// let view = column((skeleton(Length::Fixed(30), 2), skeleton(Length::Fixed(20), 2)));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.nodes(), 3);
+/// ```
 #[must_use]
 pub fn skeleton<'a, M: Clone + 'a>(width: Length, height: u32) -> impl View<M> + 'a {
     row(())
@@ -91,6 +145,17 @@ pub fn skeleton<'a, M: Clone + 'a>(width: Length, height: u32) -> impl View<M> +
 }
 
 /// A line of text and the action it offers (undo, retry) in one strip.
+///
+/// For a short message with one thing to do about it: "Message deleted" and Undo. Show it for as long as the app keeps it in the view.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::snackbar;
+/// let view = snackbar("Message deleted", "Undo", ());
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Message deleted", "Undo"]);
+/// ```
 #[must_use]
 pub fn snackbar<'a, M: Clone + 'a>(
     message: &'a str,
@@ -108,6 +173,15 @@ pub fn snackbar<'a, M: Clone + 'a>(
 /// A choice that can be switched on and off: a filter, a tag to pick. It is a button that is filled with the main
 /// action's colour while `selected` and plain otherwise, and sends what `.on_press` says; the app flips its state (a row
 /// of them can have any number chosen, which the list rows and tabs, one-of-a-group, cannot).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{chip, wrap};
+/// let view = wrap((chip("Rust", true).on_press(0), chip("C++", false).on_press(1)));
+/// let built = fusuma::doc::built::<i32, _>(&view);
+/// assert_eq!(built.texts(), ["Rust", "C++"]);
+/// ```
 #[must_use]
 pub fn chip<M>(label: &str, selected: bool) -> Button<'_, M> {
     let b = button(label);
@@ -116,6 +190,15 @@ pub fn chip<M>(label: &str, selected: bool) -> Button<'_, M> {
 
 /// A heading that opens and closes what is under it: the heading is a button (filled while open), the body is kept and hidden
 /// when closed, so what is in it keeps its state. `on_toggle` is what pressing the heading sends; the app flips `open`.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{accordion, text};
+/// let view = accordion("Details", false, (), (text("Hidden until opened"),));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Details", "Hidden until opened"]);
+/// ```
 #[must_use]
 pub fn accordion<'a, M: Clone + 'a, C: Children<M> + 'a>(
     title: &'a str,
@@ -144,6 +227,15 @@ pub struct Segmented<'a, M> {
 
 /// A segmented control: `labels`, the chosen index, and the message made from the index that was pressed. The number of
 /// labels is part of the shape of the page: it stays the same for as long as the control is shown.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::segmented;
+/// let view = segmented(&["Day", "Week", "Month"], 1, |i| i);
+/// let built = fusuma::doc::built::<usize, _>(&view);
+/// assert_eq!(built.texts(), ["Day", "Week", "Month"]);
+/// ```
 #[must_use]
 pub const fn segmented<'a, M>(
     labels: &'a [&'a str],
@@ -212,6 +304,15 @@ pub struct Breadcrumbs<'a, M> {
 }
 
 /// Breadcrumbs for `parts`, sending the index of the part that was pressed. The last part is where you are: plain text.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::breadcrumbs;
+/// let view = breadcrumbs(&["Home", "Library", "Jazz"], |i| i);
+/// let built = fusuma::doc::built::<usize, _>(&view);
+/// assert!(built.texts().contains(&"Library"));
+/// ```
 #[must_use]
 pub const fn breadcrumbs<'a, M>(
     parts: &'a [&'a str],
@@ -287,6 +388,19 @@ pub enum PageSlot {
 /// The [`PAGE_SLOTS`] buttons for page `current` of `total` (both counted from 1; out-of-range values are held in range):
 /// every page when they fit, else the first, the last, the neighbours of the current one and a gap where pages are left
 /// out, the current one never at the edge of a gap.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{PageSlot, page_window};
+/// // Five pages all fit; fifty do not: the first, the neighbours of page 25, the last, and gaps between.
+/// assert_eq!(page_window(2, 3)[..3], [PageSlot::Page(1), PageSlot::Page(2), PageSlot::Page(3)]);
+/// let slots = page_window(25, 50);
+/// assert_eq!(slots[0], PageSlot::Page(1));
+/// assert!(slots.contains(&PageSlot::Gap));
+/// assert!(slots.contains(&PageSlot::Page(25)));
+/// assert_eq!(slots[slots.len() - 1], PageSlot::Page(50));
+/// ```
 #[must_use]
 pub fn page_window(current: u32, total: u32) -> [PageSlot; PAGE_SLOTS] {
     use PageSlot::{Empty, Gap, Page};
@@ -337,6 +451,15 @@ pub struct Pagination<M> {
 
 /// Pagination for page `current` of `total` (from 1), sending the page that was pressed (the arrows send the one before
 /// and after, and cannot be pressed at the ends).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::pagination;
+/// let view = pagination(3, 20, |page| page);
+/// let built = fusuma::doc::built::<u32, _>(&view);
+/// assert!(built.texts().contains(&"3"));
+/// ```
 #[must_use]
 pub const fn pagination<M>(current: u32, total: u32, on_page: fn(u32) -> M) -> Pagination<M> {
     Pagination {
@@ -440,6 +563,15 @@ pub enum StepState {
 }
 
 /// The state of step `index` when the current one is `current` (counted from 0).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{StepState, step_state};
+/// assert_eq!(step_state(0, 1), StepState::Done);
+/// assert_eq!(step_state(1, 1), StepState::Current);
+/// assert_eq!(step_state(2, 1), StepState::Todo);
+/// ```
 #[must_use]
 pub const fn step_state(index: usize, current: usize) -> StepState {
     if index < current {
@@ -459,6 +591,15 @@ pub struct Steps<'a> {
 }
 
 /// Steps named `labels`, the current one marked (earlier ones are done).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::steps;
+/// let view = steps(&["Account", "Address", "Payment"], 1);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert!(built.texts().contains(&"Address"));
+/// ```
 #[must_use]
 pub const fn steps<'a>(labels: &'a [&'a str], current: usize) -> Steps<'a> {
     Steps { labels, current }
@@ -554,6 +695,17 @@ pub struct Gauge {
 }
 
 /// A gauge filled to `permille` thousandths, `text` in the middle.
+///
+/// `.size(px)` sets the diameter.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::gauge;
+/// let view = gauge(640, "64%").size(96);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.nodes(), 1);
+/// ```
 #[must_use]
 pub fn gauge(permille: u16, text: &str) -> Gauge {
     Gauge {
@@ -616,6 +768,15 @@ pub struct Spinner {
 }
 
 /// A spinner of the theme's size.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{row, spinner, text};
+/// let view = row((spinner().size(16), text("Loading")));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Loading"]);
+/// ```
 #[must_use]
 pub const fn spinner() -> Spinner {
     Spinner { size: None }
@@ -662,6 +823,15 @@ impl ViewMarker for Spinner {}
 pub struct Kbd<'a>(&'a str);
 
 /// A key cap labelled `label`.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{kbd, row, text};
+/// let view = row((kbd("Ctrl"), kbd("K"), text("to search")));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Ctrl", "K", "to search"]);
+/// ```
 #[must_use]
 pub const fn kbd(label: &str) -> Kbd<'_> {
     Kbd(label)
@@ -700,6 +870,15 @@ impl ViewMarker for Kbd<'_> {}
 
 /// An [`alert`] with a close button: pressing it sends `on_dismiss`, and the app stops showing the alert (the view for it
 /// is left out, or wrapped in [`show`]).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Tone, dismissible_alert};
+/// let view = dismissible_alert(Tone::Warning, "Low battery", "Plug in soon.", ());
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert!(built.texts().contains(&"Low battery"));
+/// ```
 #[must_use]
 pub fn dismissible_alert<'a, M: Clone + 'a>(
     tone: Tone,
@@ -726,6 +905,16 @@ pub const STARS: u8 = 5;
 
 /// Five stars, the first `value` of them filled; pressing the n-th sends `on_rate(n)` (pressing the one that is already the
 /// value is the app's to treat as clearing it).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::rating;
+/// let stars = 3;
+/// let view = rating(stars, |n| n);
+/// let built = fusuma::doc::built::<u8, _>(&view);
+/// assert_eq!(built.texts(), ["*", "*", "*", "*", "*"]);
+/// ```
 #[must_use]
 pub fn rating<'a, M: Clone + 'a>(value: u8, on_rate: fn(u8) -> M) -> impl View<M> + 'a {
     let star = move |n: u8| chip("*", value >= n).on_press(on_rate(n));
@@ -742,6 +931,17 @@ pub struct PageDots {
 }
 
 /// Dots for `count` pages with `current` marked.
+///
+/// The dots of a pager or a carousel: one for each page, the current one filled.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::page_dots;
+/// let view = page_dots(5, 2);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.nodes(), 6, "a row and its five dots");
+/// ```
 #[must_use]
 pub const fn page_dots(count: usize, current: usize) -> PageDots {
     PageDots { count, current }
@@ -799,6 +999,16 @@ impl ViewMarker for PageDots {}
 
 /// One page of `total` at a time, with arrows and dots under it: `content` is the current page's view, `on_page` what an
 /// arrow sends (the page it goes to, held to the ends).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{carousel, text};
+/// let page = 1;
+/// let view = carousel(page, 3, |to| to, text("Page two"));
+/// let built = fusuma::doc::built::<usize, _>(&view);
+/// assert!(built.texts().contains(&"Page two"));
+/// ```
 #[must_use]
 pub fn carousel<'a, M: Clone + 'a, V: View<M> + 'a>(
     index: usize,
@@ -836,6 +1046,15 @@ pub struct Timeline<'a> {
 }
 
 /// A timeline of `(title, caption)` items, the first `current + 1` marked as reached.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::timeline;
+/// let view = timeline(&[("Ordered", "Mon"), ("Shipped", "Tue"), ("Delivered", "Thu")], 1);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert!(built.texts().contains(&"Shipped"));
+/// ```
 #[must_use]
 pub const fn timeline<'a>(items: &'a [(&'a str, &'a str)], current: usize) -> Timeline<'a> {
     Timeline { items, current }
@@ -934,6 +1153,17 @@ pub struct Table<'a> {
 
 /// A table with `headers` for the columns and `rows` of cells (a row with fewer cells than headers leaves the rest empty; a
 /// longer one is cut). The shape (the number of columns and rows) stays the same for as long as the table is shown.
+///
+/// The table is read-only and sized to its cells: for rows that are chosen, edited or too many for the screen use a list or [`virtual_rows`](crate::virtual_rows).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::table;
+/// let view = table(&["Item", "Qty"], &[&["Bolt", "10"], &["Nut", "25"]]);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert!(built.texts().contains(&"Bolt"));
+/// ```
 #[must_use]
 pub const fn table<'a>(headers: &'a [&'a str], rows: &'a [&'a [&'a str]]) -> Table<'a> {
     Table { headers, rows }
@@ -1027,6 +1257,15 @@ pub struct Splitter<M> {
 }
 
 /// A splitter at `permille` thousandths, sending what `on_change` makes of the new position.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::splitter;
+/// let view = splitter(500, |permille| permille);
+/// let built = fusuma::doc::built::<u16, _>(&view);
+/// assert_eq!(built.nodes(), 1);
+/// ```
 #[must_use]
 pub const fn splitter<M>(permille: u16, on_change: fn(u16) -> M) -> Splitter<M> {
     Splitter {
@@ -1059,6 +1298,15 @@ impl<M> ViewMarker for Splitter<M> {}
 
 /// Two panes side by side with a draggable bar between them: `permille` of the width goes to `left` (held between 50 and 950, so
 /// neither pane can be dragged shut). The app keeps the position and gives it back.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{split_view, text};
+/// let view = split_view(300, |permille| permille, (text("List"),), (text("Detail"),));
+/// let built = fusuma::doc::built::<u16, _>(&view);
+/// assert_eq!(built.texts(), ["List", "Detail"]);
+/// ```
 #[must_use]
 pub fn split_view<'a, M: Clone + 'a, L: Children<M> + 'a, R: Children<M> + 'a>(
     permille: u16,
@@ -1077,6 +1325,15 @@ pub fn split_view<'a, M: Clone + 'a, L: Children<M> + 'a, R: Children<M> + 'a>(
 }
 
 /// Two panes one above the other, the same way (`permille` of the height goes to `top`).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{split_view_vertical, text};
+/// let view = split_view_vertical(600, |permille| permille, (text("Editor"),), (text("Console"),));
+/// let built = fusuma::doc::built::<u16, _>(&view);
+/// assert_eq!(built.texts(), ["Editor", "Console"]);
+/// ```
 #[must_use]
 pub fn split_view_vertical<'a, M: Clone + 'a, T: Children<M> + 'a, B: Children<M> + 'a>(
     permille: u16,
@@ -1112,6 +1369,19 @@ pub struct Image {
 
 /// An image of `width` x `height` pixels. A picture whose bytes are not `width * height * 4` is left out (the build fails
 /// with [`BuildError::BadImage`], which a view reports like any other).
+///
+/// `rgba` is straight RGBA, 4 bytes a pixel, `width * height * 4` of them. `.fit(..)` and `.anchor(..)` say how it fills a box of another shape; `.boxed(w, h)`, `.wide(w)` and `.high(h)` size the box.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::image;
+/// // A 2 by 1 picture: a red pixel and a blue one.
+/// static PIXELS: [u8; 8] = [255, 0, 0, 255, 0, 0, 255, 255];
+/// let view = image(2, 1, &PIXELS).boxed(8, 4);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.nodes(), 1);
+/// ```
 #[must_use]
 pub const fn image(width: u32, height: u32, rgba: &'static [u8]) -> Image {
     Image {
@@ -1220,6 +1490,17 @@ pub struct Segments {
 }
 
 /// A segmented bar lit to `permille` thousandths, as many ticks as fit.
+///
+/// A bar of ticks, as many as fit; `.count(n)` fixes how many.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::segments;
+/// let view = segments(700).count(10);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.nodes(), 1);
+/// ```
 #[must_use]
 pub const fn segments(permille: u16) -> Segments {
     Segments { permille, count: 0 }
@@ -1259,6 +1540,18 @@ pub struct Sprite {
 }
 
 /// Pixel art, one string per row.
+///
+/// Each string is a row of the picture and each character a pixel, in a colour of the theme: `#` the text colour, `o` primary, `i` info, `s` success, `w` warning, `d` danger, `b` the strong border; any other character is clear.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::sprite;
+/// static HEART: [&str; 3] = [".d.d.", "ddddd", "..d.."];
+/// let view = sprite(&HEART).boxed(10, 3);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.nodes(), 1);
+/// ```
 #[must_use]
 pub const fn sprite(art: &'static [&'static str]) -> Sprite {
     Sprite { art, size: None }
@@ -1304,6 +1597,18 @@ impl ViewMarker for Sprite {}
 /// A square card for one thing among many (a session, a device, a room): its picture, its name and a line of state under
 /// it, centred, `width` wide (the room the theme keeps for its elevation is in it). `active` fills it a step so the one that needs a look
 /// stands out.
+///
+/// A pixel-art picture with a title and a state under it; the `active` one stands out. A touch target for a home or a settings grid.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Length, tile};
+/// static LAMP: [&str; 2] = ["www", ".w."];
+/// let view = tile(&LAMP, "Lamp", "On", true, Length::Fixed(14));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert!(built.texts().contains(&"Lamp"));
+/// ```
 #[must_use]
 pub fn tile<'a, M: Clone + 'a>(
     art: &'static [&'static str],
@@ -1347,6 +1652,15 @@ pub struct Select<'a, M> {
 /// A select over `options` with `selected` chosen, the menu `open` or not. `on_toggle` is what pressing the button sends (the app
 /// flips `open`), `on_pick` what choosing an option sends (the app stores it and closes), `on_dismiss` a press outside or
 /// Escape (the app closes). The number of options stays the same for as long as it is shown.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::select;
+/// let view = select(&["Small", "Medium", "Large"], Some(1), false, 0, |i| i + 10, 0).placeholder("Size");
+/// let built = fusuma::doc::built::<usize, _>(&view);
+/// assert!(built.nodes() > 1);
+/// ```
 #[must_use]
 pub const fn select<'a, M>(
     options: &'a [&'a str],
@@ -1440,6 +1754,15 @@ pub const SUGGESTIONS: usize = 5;
 /// A text field with a list of suggestions under it: the app filters its options by what was typed and gives the first
 /// [`SUGGESTIONS`] of them; pressing one sends `on_pick(index)` (the app puts it in the field and clears the list). The list is
 /// part of the page, not a floating menu, so the field keeps the focus while the person types.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::combobox;
+/// let view = combobox("ru", "City", |_| 0, &["Rust City"], |_| 1);
+/// let built = fusuma::doc::built::<i32, _>(&view);
+/// assert!(built.texts().contains(&"Rust City"));
+/// ```
 #[must_use]
 pub fn combobox<'a, M: Clone + 'a>(
     value: &'a str,
@@ -1470,6 +1793,20 @@ pub fn combobox<'a, M: Clone + 'a>(
 /// One row of a tree: indented by `depth`, a triangle that opens and closes it when it has children (`expanded` is `Some`), and
 /// the label as a choice. Build a tree by putting a row and then, under `show(expanded, column(..))`, its children's rows one
 /// level deeper.
+///
+/// One row of a tree, `depth` levels in. `expanded` is `None` for a leaf, `Some(open)` for a branch; `on_toggle` opens and closes it, `on_select` chooses it.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{column, tree_item};
+/// let view = column((
+///     tree_item("src", 0, Some(true), false, (), ()),
+///     tree_item("main.rs", 1, None, true, (), ()),
+/// ));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert!(built.texts().contains(&"main.rs"));
+/// ```
 #[must_use]
 pub fn tree_item<'a, M: Clone + 'a>(
     label: &'a str,
@@ -1507,6 +1844,17 @@ pub struct Chart {
 
 /// `values` scaled to 0 to 255 between `lo` and `hi` (a value outside is held to the ends; `hi <= lo` is all zero), the first
 /// [`CHART_MAX`] of them.
+///
+/// For a chart of your own: the samples a [`line_chart`] draws.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::scale_samples;
+/// let (scaled, n) = scale_samples(&[10, 20, 30], 10, 30);
+/// assert_eq!(n, 3);
+/// assert_eq!(scaled[..3], [0, 128, 255]);
+/// ```
 #[must_use]
 pub fn scale_samples(values: &[i32], lo: i32, hi: i32) -> ([u8; CHART_MAX], usize) {
     let mut data = [0u8; CHART_MAX];
@@ -1536,12 +1884,32 @@ fn chart_of(style: ChartStyle, values: &[i32]) -> Chart {
 }
 
 /// A line through `values`, scaled between their smallest and largest (change that with [`Chart::range`]).
+///
+/// The chart is scaled between the smallest and the largest value, or between the two `.range(values, lo, hi)` gives. At most [`CHART_MAX`](fusuma_ui::CHART_MAX) values are drawn.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::line_chart;
+/// let view = line_chart(&[3, 5, 4, 8, 6]).size(30, 8);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.nodes(), 1);
+/// ```
 #[must_use]
 pub fn line_chart(values: &[i32]) -> Chart {
     chart_of(ChartStyle::Line, values)
 }
 
 /// The same with the area under the line filled.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::area_chart;
+/// let view = area_chart(&[3, 5, 4, 8, 6]).size(30, 8);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.nodes(), 1);
+/// ```
 #[must_use]
 pub fn area_chart(values: &[i32]) -> Chart {
     chart_of(ChartStyle::Area, values)
@@ -1549,6 +1917,16 @@ pub fn area_chart(values: &[i32]) -> Chart {
 
 /// One bar for each value. Bars start at the bottom, so the smallest value is a short bar and not none: give a range from 0
 /// with [`Chart::range`] when the bars should show proportions.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::bar_chart;
+/// let values = [3, 5, 4, 8, 6];
+/// let view = bar_chart(&values).range(&values, 0, 10);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.nodes(), 1);
+/// ```
 #[must_use]
 pub fn bar_chart(values: &[i32]) -> Chart {
     chart_of(ChartStyle::Bars, values)

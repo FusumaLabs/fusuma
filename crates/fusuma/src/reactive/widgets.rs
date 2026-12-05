@@ -16,6 +16,22 @@ pub struct Radio<'a, M> {
 }
 
 /// A radio button.
+///
+/// Radios that belong together are one choice: the app keeps which is chosen and gives `checked` to each.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{column, radio};
+/// let chosen = 1;
+/// let view = column((
+///     radio("Small", chosen == 0).on_select(0),
+///     radio("Medium", chosen == 1).on_select(1),
+///     radio("Large", chosen == 2).on_select(2),
+/// ));
+/// let built = fusuma::doc::built::<i32, _>(&view);
+/// assert_eq!(built.texts(), ["Small", "Medium", "Large"]);
+/// ```
 #[must_use]
 pub const fn radio<M>(text: &str, checked: bool) -> Radio<'_, M> {
     Radio {
@@ -71,6 +87,17 @@ pub struct Switch<'a, M> {
 }
 
 /// A switch with `text`, on or off.
+///
+/// `.on_toggle(f)` sends what `f` makes of the new state.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{column, switch};
+/// let view = column((switch("Wi-Fi", true).on_toggle(|on| on),));
+/// let built = fusuma::doc::built::<bool, _>(&view);
+/// assert_eq!(built.texts(), ["Wi-Fi"]);
+/// ```
 #[must_use]
 pub const fn switch<M>(text: &str, on: bool) -> Switch<'_, M> {
     Switch {
@@ -125,6 +152,17 @@ pub struct Slider<M> {
 }
 
 /// A slider.
+///
+/// `permille` is thousandths, 0 to 1000. A drag, the wheel and the arrow keys change it; `.on_change(f)` sends what `f` makes of the new value.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{column, slider};
+/// let view = column((slider(300).on_change(|permille| permille),));
+/// let built = fusuma::doc::built::<u16, _>(&view);
+/// assert_eq!(built.nodes(), 2);
+/// ```
 #[must_use]
 pub const fn slider<M>(permille: u16) -> Slider<M> {
     Slider {
@@ -185,6 +223,18 @@ pub struct TextField<'a, M> {
 }
 
 /// A text field holding `value`.
+///
+/// One line of text (`.rows(n)` makes it an area of `n` lines). `.on_input(f)` sends the whole new text on every edit, `.on_submit(message)` the Enter key; `.placeholder(..)` shows while it is empty. The app keeps the text and gives it back, so it can refuse or change what was typed.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{column, text_field};
+/// let name = "Ada";
+/// let view = column((text_field(name).placeholder("Your name").on_input(|_| ()),));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.nodes(), 2);
+/// ```
 #[must_use]
 pub const fn text_field<M>(value: &str) -> TextField<'_, M> {
     TextField {
@@ -275,6 +325,17 @@ pub struct Item<'a, M> {
 }
 
 /// A list row.
+///
+/// A row of a list: chosen or not, pressed to choose it. `.icon(..)` puts an icon before the text.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{column, item};
+/// let view = column((item("Inbox", true).on_select(0), item("Sent", false).on_select(1)));
+/// let built = fusuma::doc::built::<i32, _>(&view);
+/// assert_eq!(built.texts(), ["Inbox", "Sent"]);
+/// ```
 #[must_use]
 pub const fn item<M>(text: &str, selected: bool) -> Item<'_, M> {
     Item {
@@ -340,6 +401,17 @@ pub struct Tab<'a, M> {
 }
 
 /// A tab of a tab bar.
+///
+/// Put tabs in a [`tab_bar`]; the chosen one has the bar under it.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{tab, tab_bar};
+/// let view = tab_bar((tab("Day", true).on_select(0), tab("Week", false).on_select(1)));
+/// let built = fusuma::doc::built::<i32, _>(&view);
+/// assert_eq!(built.texts(), ["Day", "Week"]);
+/// ```
 #[must_use]
 pub const fn tab<M>(text: &str, selected: bool) -> Tab<'_, M> {
     Tab {
@@ -403,6 +475,17 @@ pub struct Paragraph {
 }
 
 /// A paragraph.
+///
+/// It wraps at the width its parent gives it, breaks a word that is too long, and follows the text direction. The text is `'static`: for text that changes use [`text_fmt`](crate::text_fmt) or a field.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{column, paragraph};
+/// let view = column((paragraph("A paragraph wraps at the width it is given, and grows as tall as it needs.").caption(),));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.nodes(), 2);
+/// ```
 #[must_use]
 pub const fn paragraph(text: &'static str) -> Paragraph {
     Paragraph {
@@ -441,6 +524,17 @@ impl ViewMarker for Paragraph {}
 pub struct IconView(fusuma_icons::Icon, bool);
 
 /// An icon, as an outline (see [`IconView::filled`]).
+///
+/// The icons are Lucide's, linked only when asked for (`icons` feature), so an icon is a small cost on a chip.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Icon, icon, row};
+/// let view = row((icon(Icon::Home), icon(Icon::Settings).filled(true)));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.nodes(), 3);
+/// ```
 #[must_use]
 pub const fn icon(icon: fusuma_icons::Icon) -> IconView {
     IconView(icon, false)
@@ -506,6 +600,17 @@ pub struct Special<C, M> {
 }
 
 /// A column that scrolls when its content is taller than it is (give it a height).
+///
+/// Give it a height. It scrolls with a drag, the wheel and the focus (a focused widget out of sight is brought in). Its scrollbar shows while it moves and fades after. For a row that scrolls sideways see [`scroll_x`]; for a very long list see [`virtual_list`](crate::virtual_list).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Length, button, column, scroll};
+/// let view = column((scroll((button("One"), button("Two"), button("Three"))).height(Length::Fixed(6)),));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["One", "Two", "Three"]);
+/// ```
 #[must_use]
 pub const fn scroll<C, M>(children: C) -> Special<C, M> {
     Special {
@@ -521,6 +626,15 @@ pub const fn scroll<C, M>(children: C) -> Special<C, M> {
 
 /// A row that scrolls sideways when its content is wider than it is (give it a width): a strip of cards, a wide table. It is
 /// left to right; a drag that is mostly up or down goes to the column that holds it.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Length, button, column, scroll_x};
+/// let view = column((scroll_x((button("One"), button("Two"), button("Three"))).width(Length::Fixed(20)),));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["One", "Two", "Three"]);
+/// ```
 #[must_use]
 pub const fn scroll_x<C, M>(children: C) -> Special<C, M> {
     Special {
@@ -535,6 +649,15 @@ pub const fn scroll_x<C, M>(children: C) -> Special<C, M> {
 }
 
 /// A row that gives each of its tabs an equal share.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{tab, tab_bar};
+/// let view = tab_bar((tab("A", true).on_select(()), tab("B", false).on_select(())));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["A", "B"]);
+/// ```
 #[must_use]
 pub const fn tab_bar<C, M>(children: C) -> Special<C, M> {
     Special {
@@ -549,6 +672,18 @@ pub const fn tab_bar<C, M>(children: C) -> Special<C, M> {
 }
 
 /// A modal dialog, open or not.
+///
+/// While `open` it lies over the page, dims it, takes the focus and gives it back when it closes; Escape and a press outside send what `.on_dismiss(..)` says. Closed it takes no room, but it keeps its place in the tree, so what is in it keeps its state.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{button, dialog, text};
+/// let open = true;
+/// let view = dialog(open, (text("Delete this file?"), button("Delete").danger())).on_dismiss(());
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Delete this file?", "Delete"]);
+/// ```
 #[must_use]
 pub const fn dialog<C, M>(open: bool, children: C) -> Special<C, M> {
     Special {
@@ -563,6 +698,15 @@ pub const fn dialog<C, M>(open: bool, children: C) -> Special<C, M> {
 }
 
 /// A bottom sheet, open or not: a modal panel on the bottom edge, as wide as the screen and as tall as its content.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{bottom_sheet, button, text};
+/// let view = bottom_sheet(false, (text("Share"), button("Copy link"))).on_dismiss(());
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Share", "Copy link"]);
+/// ```
 #[must_use]
 pub const fn bottom_sheet<C, M>(open: bool, children: C) -> Special<C, M> {
     Special {
@@ -581,6 +725,21 @@ const HOVER: (fusuma_ui::Side, fusuma_ui::Align, u16) =
 
 /// A hover card: a panel that opens by itself under the node called `anchor` when the pointer has rested on it for half a second,
 /// and closes when it leaves the anchor and the card. It is not modal. Move it with `.side(..)` and `.after_ms(..)`.
+///
+/// `anchor` is a name given with [`named`](crate::named).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Id, button, column, hover_card, named, text};
+/// const AVATAR: Id = Id::new(7);
+/// let view = column((
+///     named(AVATAR, button("Ada")),
+///     hover_card(AVATAR, (text("Ada Lovelace"),)),
+/// ));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert!(built.texts().contains(&"Ada Lovelace"));
+/// ```
 #[must_use]
 pub const fn hover_card<C, M>(anchor: fusuma_ui::Id, children: C) -> Special<C, M> {
     Special {
@@ -595,6 +754,21 @@ pub const fn hover_card<C, M>(anchor: fusuma_ui::Id, children: C) -> Special<C, 
 }
 
 /// A menu that hangs from the node called `anchor` while it is open.
+///
+/// A press on a row closes it; Escape and a press outside send `.on_dismiss(..)`.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Id, button, column, menu};
+/// const MORE: Id = Id::new(1);
+/// let view = column((
+///     fusuma::named(MORE, button("More")),
+///     menu(true, MORE, (button("Rename").on_press(()), button("Delete").on_press(()))).on_dismiss(()),
+/// ));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert!(built.texts().contains(&"Rename"));
+/// ```
 #[must_use]
 pub const fn menu<C, M>(open: bool, anchor: fusuma_ui::Id, children: C) -> Special<C, M> {
     Special {
@@ -766,6 +940,15 @@ pub struct Gestures<V, M> {
 }
 
 /// `view`, listening for gestures: add `.on_long_press(..)` and `.on_swipe(..)`.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{button, gestures};
+/// let view = gestures(button("Photo").on_press(())).on_long_press(());
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Photo"]);
+/// ```
 #[must_use]
 pub const fn gestures<V, M>(view: V) -> Gestures<V, M> {
     Gestures {
@@ -826,6 +1009,16 @@ impl<M: Clone, V: View<M>> View<M> for Gestures<V, M> {
 impl<V, M> ViewMarker for Gestures<V, M> {}
 
 /// A button that is primary or not, by a condition (a small convenience for a toggle that looks different when on).
+///
+/// Shorthand for choosing between `ButtonVariant::Primary` and `Secondary` from a condition.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{ButtonVariant, variant};
+/// assert_eq!(variant(true), ButtonVariant::Primary);
+/// assert_eq!(variant(false), ButtonVariant::Secondary);
+/// ```
 #[must_use]
 pub const fn variant(primary: bool) -> ButtonVariant {
     if primary {
@@ -847,6 +1040,15 @@ pub struct Dnd<V, M> {
 /// `view`, which can be picked up when a press on it travels: `on_start` is what picking it up sends (the app remembers
 /// what is being carried), and [`Dnd::on_cancel`] what ending the drag over nothing sends. A press that does not travel is
 /// still a click.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{button, draggable};
+/// let view = draggable(button("Card"), ());
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Card"]);
+/// ```
 #[must_use]
 pub const fn draggable<V, M>(view: V, on_start: M) -> Dnd<V, M> {
     Dnd {
@@ -859,6 +1061,15 @@ pub const fn draggable<V, M>(view: V, on_start: M) -> Dnd<V, M> {
 
 /// `view`, which takes what is dropped on it: `on_drop` is what a drop sends (the app moves what it was carrying, which it
 /// remembered when the drag started). It is outlined while a drag is over it.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{drop_target, text};
+/// let view = drop_target(text("Drop here"), ());
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Drop here"]);
+/// ```
 #[must_use]
 pub const fn drop_target<V, M>(view: V, on_drop: M) -> Dnd<V, M> {
     Dnd {

@@ -32,6 +32,18 @@ impl<M, F> core::fmt::Debug for VirtualList<'_, M, F> {
 /// A list of `count` rows, each `row_h` pixels high, with `pool` row nodes (the rows that show, plus two:
 /// `height / row_h + 2`) and the text of row `i` from `label(i)`. It takes the room it is given (`Length::Fill`) until
 /// [`height`](VirtualList::height) says otherwise.
+///
+/// Only the rows that show have nodes (`pool` of them), however long the list is: a million rows cost the same as ten. `.selected(..)` marks one, `.on_pick(f)` sends the index of the one pressed.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Length, virtual_list};
+/// let names = ["Ada", "Grace", "Linus"];
+/// let view = virtual_list(names.len(), 2, 8, |i| names[i]).height(Length::Fixed(10)).on_pick(|i| i);
+/// let built = fusuma::doc::built::<usize, _>(&view);
+/// assert!(built.texts().contains(&"Ada"));
+/// ```
 #[must_use]
 pub const fn virtual_list<'a, M, F: Fn(usize) -> &'a str>(
     count: usize,
@@ -143,6 +155,17 @@ impl<M, F> core::fmt::Debug for VirtualRows<M, F> {
 
 /// A list of `count` rows, each `row_h` pixels high, with `pool` row boxes (the rows that show, plus two:
 /// `height / row_h + 2`), and the view of row `i` from `row(i)`.
+///
+/// Rows of your own views instead of a line of text. `.heights(f)` gives rows of different heights.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Length, text, virtual_rows};
+/// let view = virtual_rows(1000, 2, 8, |i| text(if i % 2 == 0 { "even" } else { "odd" })).height(Length::Fixed(10));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert!(built.nodes() < 40, "a thousand rows, a few nodes");
+/// ```
 #[must_use]
 pub const fn virtual_rows<M, V, F: Fn(usize) -> V>(
     count: usize,

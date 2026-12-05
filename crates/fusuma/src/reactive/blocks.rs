@@ -9,6 +9,15 @@ use super::{Cx, Handler, View, ViewMarker};
 pub struct Divider;
 
 /// A thin line across the parent.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{column, divider, text};
+/// let view = column((text("Above"), divider(), text("Below")));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Above", "Below"]);
+/// ```
 #[must_use]
 pub const fn divider() -> Divider {
     Divider
@@ -31,6 +40,17 @@ impl<M: Clone> View<M> for Divider {
 pub struct Section<'a>(&'a str);
 
 /// A small heading.
+///
+/// A group of rows under it belongs to it: use it as the heading of a list or a form.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{column, item, section};
+/// let view = column((section("Folders"), item("Inbox", true).on_select(0)));
+/// let built = fusuma::doc::built::<i32, _>(&view);
+/// assert_eq!(built.texts(), ["Folders", "Inbox"]);
+/// ```
 #[must_use]
 pub const fn section(title: &str) -> Section<'_> {
     Section(title)
@@ -58,6 +78,15 @@ pub struct Badge<'a> {
 }
 
 /// A badge: on the main colour when `primary`, else on the page colour.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{badge, row, text};
+/// let view = row((text("Messages"), badge("3", true)));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Messages", "3"]);
+/// ```
 #[must_use]
 pub const fn badge(text: &str, primary: bool) -> Badge<'_> {
     Badge { text, primary }
@@ -87,6 +116,17 @@ pub struct Avatar<'a> {
 }
 
 /// An avatar `size` pixels across.
+///
+/// The initials sit in a circle in a colour the theme gives them. For a picture made from a seed see the `avatars` crate.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{avatar, row};
+/// let view = row((avatar("AL", 32), avatar("GH", 32)));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert!(built.texts().contains(&"AL"));
+/// ```
 #[must_use]
 pub const fn avatar(initials: &str, size: u32) -> Avatar<'_> {
     Avatar { initials, size }
@@ -122,6 +162,18 @@ pub struct Stepper<M> {
 }
 
 /// A stepper showing `value`.
+///
+/// Two buttons and the value between them; the app owns the number and shows it as text. `.on_dec(m)` and `.on_inc(m)` say what the buttons send.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::stepper;
+/// let quantity = 3;
+/// let view = stepper("3").on_dec(quantity - 1).on_inc(quantity + 1);
+/// let built = fusuma::doc::built::<i32, _>(&view);
+/// assert!(built.texts().contains(&"3"));
+/// ```
 #[must_use]
 pub fn stepper<M>(value: &str) -> Stepper<M> {
     Stepper {

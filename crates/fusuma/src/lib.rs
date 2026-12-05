@@ -16,6 +16,10 @@ pub use fusuma_cells as cells;
 
 mod reactive;
 
+#[cfg(feature = "alloc")]
+#[doc(hidden)]
+pub mod doc;
+
 // The Elm architecture at the top level: `fusuma::Program`, `fusuma::button`, `fusuma::column`. An explicit export wins over
 // the glob of the toolkit below it, so a name both have (`Stepper`) is the Elm view here and the widget under `fusuma::ui`.
 pub use reactive::*;

@@ -14,6 +14,17 @@ pub struct Text<'a> {
 }
 
 /// Text in the body size.
+///
+/// The text is one line in the theme's body size; `.title()`, `.caption()` and `.code()` change its role.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{column, text};
+/// let view = column((text("Temperature"), text("21.5").title()));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Temperature", "21.5"]);
+/// ```
 #[must_use]
 pub const fn text(text: &str) -> Text<'_> {
     Text {
@@ -72,6 +83,18 @@ pub struct FmtText {
 }
 
 /// Text from `format_args!`, in the body size.
+///
+/// It formats into the node's own buffer: no allocation, and the node keeps the last 64 bytes (250 with `long-text`).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{column, text_fmt};
+/// let steps = 8412;
+/// let view = column((text_fmt(format_args!("{steps} steps")),));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["8412 steps"]);
+/// ```
 #[must_use]
 pub fn text_fmt(args: fmt::Arguments<'_>) -> FmtText {
     let mut buf = SmallText::EMPTY;
@@ -129,6 +152,22 @@ pub struct Button<'a, M> {
 }
 
 /// A button with `text`, secondary until [`Button::primary`].
+///
+/// Press it with a pointer, a finger, or Enter and Space on the focused button; `.on_press(message)` says what is sent. `.primary()`, `.ghost()`, `.danger()` and `.tonal()` change its variant, `.icon(..)` puts an icon before the text, `.enabled(false)` greys it out.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{button, row};
+/// #[derive(Clone)]
+/// enum Msg { Save, Cancel }
+/// let view = row((
+///     button("Cancel").on_press(Msg::Cancel),
+///     button("Save").primary().on_press(Msg::Save),
+/// ));
+/// let built = fusuma::doc::built::<Msg, _>(&view);
+/// assert_eq!(built.texts(), ["Cancel", "Save"]);
+/// ```
 #[must_use]
 pub const fn button<M>(text: &str) -> Button<'_, M> {
     Button {
@@ -242,6 +281,17 @@ pub struct Checkbox<'a, M> {
 }
 
 /// A checkbox with `text`, ticked or not.
+///
+/// `.on_toggle(f)` sends what `f` makes of the new state; the app keeps the state and gives it back on the next view.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{checkbox, column};
+/// let view = column((checkbox("Remember me", true).on_toggle(|on| on), checkbox("Subscribe", false).on_toggle(|on| on)));
+/// let built = fusuma::doc::built::<bool, _>(&view);
+/// assert_eq!(built.texts(), ["Remember me", "Subscribe"]);
+/// ```
 #[must_use]
 pub const fn checkbox<M>(text: &str, checked: bool) -> Checkbox<'_, M> {
     Checkbox {
@@ -308,6 +358,17 @@ pub struct Progress {
 }
 
 /// A progress bar.
+///
+/// `permille` is thousandths: 0 is empty and 1000 is full. `.tall(px)` makes the bar thicker.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{column, progress};
+/// let view = column((progress(250), progress(1000).tall(12)));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.nodes(), 3);
+/// ```
 #[must_use]
 pub const fn progress(permille: u16) -> Progress {
     Progress {
@@ -360,6 +421,17 @@ impl<M: Clone> View<M> for Progress {
 pub struct Spacer;
 
 /// A spring.
+///
+/// It takes the room that is left in a row or a column: put it between two children to push them apart.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{button, row, spacer};
+/// let view = row((button("Back"), spacer(), button("Next")));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Back", "Next"]);
+/// ```
 #[must_use]
 pub const fn spacer() -> Spacer {
     Spacer
@@ -394,6 +466,17 @@ impl<C> ViewMarker for HostSurface<C> {}
 pub struct Toast;
 
 /// A toast, hidden until a task shows one.
+///
+/// A task shows it (`Task::toast`); it fades out by itself.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{column, text, toast};
+/// let view = column((text("Inbox"), toast()));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Inbox"]);
+/// ```
 #[must_use]
 pub const fn toast() -> Toast {
     Toast
@@ -424,6 +507,17 @@ pub struct HostSurface<C = ()> {
 }
 
 /// A surface the host knows as `id`, filling its parent until `size` says otherwise.
+///
+/// The host draws into it (a video, a map, a 3D view) and the rest of the interface lies over it where `over` says.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Length, column, host_surface};
+/// let view = column((host_surface(1).size(Length::Fixed(40), Length::Fixed(10)),));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.nodes(), 2);
+/// ```
 #[must_use]
 pub const fn host_surface(id: u32) -> HostSurface {
     HostSurface {

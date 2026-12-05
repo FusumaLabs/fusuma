@@ -29,6 +29,16 @@ pub const JOB_POLL_MS: u32 = 16;
 pub type Work<M> = Pin<Box<dyn Future<Output = M>>>;
 
 /// `future` as a piece of work (see [`Program::perform`](super::Program::perform)).
+///
+/// A [`Program`](crate::Program) hands it to `Program::perform`; the runner polls it on the app's clock and sends its answer to `update`.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::work;
+/// // Work is any future that ends with a message.
+/// let _job = work(async { "done" });
+/// ```
 pub fn work<M>(future: impl Future<Output = M> + 'static) -> Work<M> {
     Box::pin(future)
 }
@@ -176,6 +186,34 @@ impl<T> Future for Blocking<T> {
 /// Runs `f` on a thread of its own and is done when `f` is: for work that blocks (a request with a blocking client, a
 /// file) in an app with no async runtime. If `f` panics the future never ends. Not in a browser, which has no threads
 /// to give.
+///
+/// The thread starts at once; the future is ready when it is done, and wakes the app's runner from the thread.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::blocking;
+/// use std::future::Future;
+/// use std::pin::pin;
+/// use std::sync::Arc;
+/// use std::task::{Context, Poll, Wake, Waker};
+///
+/// struct Nobody;
+/// impl Wake for Nobody {
+///     fn wake(self: Arc<Self>) {}
+/// }
+///
+/// let waker = Waker::from(Arc::new(Nobody));
+/// let mut cx = Context::from_waker(&waker);
+/// let mut future = pin!(blocking(|| 6 * 7));
+/// let answer = loop {
+///     if let Poll::Ready(value) = future.as_mut().poll(&mut cx) {
+///         break value;
+///     }
+///     std::thread::yield_now();
+/// };
+/// assert_eq!(answer, 42);
+/// ```
 #[cfg(not(target_arch = "wasm32"))]
 pub fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> T + Send + 'static,

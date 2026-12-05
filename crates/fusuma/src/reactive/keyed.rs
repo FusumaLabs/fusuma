@@ -20,6 +20,19 @@ pub struct Each<'a, T, F> {
 }
 
 /// A keyed list of `items`, each shown by `row(item)`, identified by `key(item)`.
+///
+/// Rows keep their node (their text, focus, scroll) while their key stays, even if the list is reordered; a row that has no key in the new list is removed.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{column, each, item};
+/// struct Mail { id: u32, subject: &'static str }
+/// let mails = [Mail { id: 7, subject: "Lunch" }, Mail { id: 9, subject: "Invoice" }];
+/// let view = column((each(&mails, |m| m.id, |m| item(m.subject, false).on_select(m.id)),));
+/// let built = fusuma::doc::built::<u32, _>(&view);
+/// assert_eq!(built.texts(), ["Lunch", "Invoice"]);
+/// ```
 #[must_use]
 pub const fn each<T, V, F: Fn(&T) -> V>(items: &[T], key: fn(&T) -> u32, row: F) -> Each<'_, T, F> {
     Each { items, key, row }
@@ -123,6 +136,18 @@ pub struct Memo<V> {
 }
 
 /// `view`, skipped while `value` stays the same.
+///
+/// `value` stands for what the view is made from: when it is the same as last time the whole subtree is left alone. Pick a value that changes whenever the view would (a counter you bump, a hash with [`stamp`]).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{memo, text};
+/// let version = 3;
+/// let view = memo(version, text("An expensive part"));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["An expensive part"]);
+/// ```
 #[must_use]
 pub const fn memo<V>(value: u16, view: V) -> Memo<V> {
     Memo {
@@ -172,6 +197,17 @@ impl core::hash::Hasher for Fnv {
 }
 
 /// The 32-bit hash [`lazy`] compares.
+///
+/// The same key gives the same stamp in every run of the program.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::stamp;
+/// assert_eq!(stamp("Ada"), stamp("Ada"));
+/// assert_ne!(stamp("Ada"), stamp("Grace"));
+/// assert_eq!(stamp(&(1, 2)), stamp(&(1, 2)));
+/// ```
 #[must_use]
 pub fn stamp<K: core::hash::Hash + ?Sized>(key: &K) -> u32 {
     let mut h = Fnv(0x811c_9dc5);
@@ -200,6 +236,16 @@ pub struct Lazy<F> {
 }
 
 /// `build()`, called only when `key` is not what it was.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{lazy, text};
+/// let user = "Ada";
+/// let view = lazy(&user, || text("Hello, Ada"));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Hello, Ada"]);
+/// ```
 #[must_use]
 pub fn lazy<K: core::hash::Hash + ?Sized, F>(key: &K, build: F) -> Lazy<F> {
     Lazy {
@@ -254,6 +300,33 @@ pub trait Imperative<M: Clone> {
 pub struct Custom<T>(T);
 
 /// `code` as a view.
+///
+/// For the rare part of a screen that is easier to build by hand than to describe: `code` implements [`Imperative`](crate::Imperative), which makes the node on a build and brings it up to date on the next.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{BuildError, Cx, Imperative, NodeId, Style, column, imperative, text};
+///
+/// /// A gap of a fixed height, built by hand.
+/// struct Gap;
+///
+/// impl Imperative<()> for Gap {
+///     fn build<const N: usize, const K: usize>(
+///         &self,
+///         cx: &mut Cx<'_, (), N, K>,
+///         parent: Option<NodeId>,
+///     ) -> Result<NodeId, BuildError> {
+///         cx.tree.spacer(parent, Style::new())
+///     }
+///
+///     fn update<const N: usize, const K: usize>(&self, _: &mut Cx<'_, (), N, K>, _: NodeId) {}
+/// }
+///
+/// let view = column((text("Above"), imperative(Gap), text("Below")));
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Above", "Below"]);
+/// ```
 #[must_use]
 pub const fn imperative<T>(code: T) -> Custom<T> {
     Custom(code)
