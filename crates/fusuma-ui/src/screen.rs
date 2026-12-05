@@ -277,6 +277,8 @@ pub struct Screen {
     pub scale_percent: u32,
     /// The outline of the visible part.
     pub shape: Shape,
+    /// What the system covers: a phone's status bar, notch and gesture bar, in pixels. Zero where the host has none.
+    pub system_insets: Insets,
     /// Physical width and height of the glass in millimetres, or 0 where the host does not know.
     pub size_mm: (u32, u32),
     /// The form factor the host declares (a board file, an app), which beats everything measured.
@@ -300,6 +302,7 @@ impl Screen {
             height,
             scale_percent: 100,
             shape: Shape::Rect,
+            system_insets: Insets::all(0),
             size_mm: (0, 0),
             form: None,
             kind: DisplayKind::Emissive,
@@ -484,10 +487,33 @@ impl Screen {
         Rect::new(0, 0, self.width, self.height)
     }
 
-    /// How far each edge is cut off by the shape (in pixels), so content placed inside stays visible.
+    /// How far each edge is cut off by the shape or covered by the system (in pixels), so content placed inside stays visible.
     #[must_use]
     pub const fn insets(&self) -> Insets {
-        self.shape.safe_insets(self.width, self.height)
+        let (a, b) = (
+            self.shape.safe_insets(self.width, self.height),
+            self.system_insets,
+        );
+        Insets {
+            top: if a.top > b.top { a.top } else { b.top },
+            right: if a.right > b.right { a.right } else { b.right },
+            bottom: if a.bottom > b.bottom {
+                a.bottom
+            } else {
+                b.bottom
+            },
+            left: if a.left > b.left { a.left } else { b.left },
+        }
+    }
+
+    /// With what the system covers (see [`system_insets`](Self::system_insets)); the shape's own cut-off still counts, the larger
+    /// of the two on each edge wins.
+    #[must_use]
+    pub const fn with_system_insets(self, system_insets: Insets) -> Self {
+        Self {
+            system_insets,
+            ..self
+        }
     }
 
     /// The part of the screen a layout can use: the bounds less the insets (never smaller than nothing).
@@ -810,5 +836,30 @@ mod tests {
         assert_eq!(Screen::new(800, 600).theme(&base), base);
         let big = Screen::new(800, 600).with_scale(200).theme(&base);
         assert_eq!(big.control_height, base.control_height * 2);
+    }
+
+    #[test]
+    fn what_the_system_covers_and_what_the_shape_cuts_off_count_by_the_larger_on_each_edge() {
+        let bars = Insets {
+            top: 40,
+            right: 0,
+            bottom: 20,
+            left: 5,
+        };
+        let plain = Screen::new(400, 800).with_system_insets(bars);
+        assert_eq!(plain.insets(), bars, "a rectangle: the bars alone");
+        assert_eq!(plain.safe_bounds(), Rect::new(5, 40, 395, 740));
+        let round = Screen::new(400, 800).with_shape(Shape::Rounded(70));
+        let both = round.with_system_insets(bars);
+        let shape = round.insets();
+        assert_eq!(both.insets().top, shape.top.max(40));
+        assert_eq!(both.insets().right, shape.right);
+        assert_eq!(both.insets().bottom, shape.bottom.max(20));
+        assert_eq!(both.insets().left, shape.left.max(5));
+        assert_eq!(
+            Screen::new(4, 4).insets(),
+            Insets::all(0),
+            "none by default"
+        );
     }
 }

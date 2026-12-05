@@ -186,6 +186,62 @@ pub fn run_with_hosts<A: App + 'static>(
     let palette = palette_for(&settings.theme)?;
     let layers = [settings.render, options.build];
     let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
+    run_loop(
+        event_loop, None, make, options, surfaces, layers, fonts, palette,
+    )
+}
+
+/// Runs an Android app: the entry point (`android_main`) hands over the `AndroidApp` the activity gave it. The window
+/// is the activity's; it is destroyed when the app goes to the background and made again when it returns (the app lives
+/// through that).
+///
+/// ```ignore
+/// #[unsafe(no_mangle)]
+/// fn android_main(android: AndroidApp) {
+///     fusuma_platform_desktop::run_android(android, MyApp::new, options).ok();
+/// }
+/// ```
+#[cfg(target_os = "android")]
+pub fn run_android<A: App + 'static>(
+    android: winit::platform::android::activity::AndroidApp,
+    make: impl FnOnce(u32, u32) -> A + 'static,
+    options: Options,
+) -> anyhow::Result<()> {
+    use winit::platform::android::EventLoopBuilderExtAndroid;
+    let settings = match options.settings {
+        Some(text) => Settings::from_toml(text)
+            .map_err(|e| anyhow::anyhow!("fusuma.toml is not valid: {e}"))?,
+        None => Settings::default(),
+    };
+    let fonts = font_set(&settings.fonts)?;
+    let palette = palette_for(&settings.theme)?;
+    let layers = [settings.render, options.build];
+    let event_loop = EventLoop::<UserEvent>::with_user_event()
+        .with_android_app(android.clone())
+        .build()?;
+    run_loop(
+        event_loop,
+        Some(android),
+        make,
+        options,
+        Surfaces::default(),
+        layers,
+        fonts,
+        palette,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_loop<A: App + 'static>(
+    event_loop: EventLoop<UserEvent>,
+    android: Option<Activity>,
+    make: impl FnOnce(u32, u32) -> A + 'static,
+    options: Options,
+    surfaces: Surfaces,
+    layers: [RenderLayer; 2],
+    fonts: FontSet,
+    palette: fusuma::Palette,
+) -> anyhow::Result<()> {
     let mut handler = Handler {
         proxy: event_loop.create_proxy(),
         make: Some(Box::new(make)),
@@ -195,11 +251,19 @@ pub fn run_with_hosts<A: App + 'static>(
         palette,
         fill: surfaces,
         state: None,
+        parked: None,
+        android,
         error: None,
     };
     event_loop.run_app(&mut handler)?;
     handler.error.map_or(Ok(()), Err)
 }
+
+/// The Android activity; nothing elsewhere.
+#[cfg(target_os = "android")]
+type Activity = winit::platform::android::activity::AndroidApp;
+#[cfg(not(target_os = "android"))]
+type Activity = ();
 
 /// Everything that exists once the window does.
 struct State<A> {
@@ -229,6 +293,9 @@ struct State<A> {
     /// What tells the screen reader about the window.
     #[cfg(feature = "accessibility")]
     access: accesskit_winit::Adapter,
+    /// What the system covers, as last told to the app (in the app's pixels).
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    insets: fusuma::Insets,
     /// The loop was asleep: the time asleep is not time the app lived through.
     idle: bool,
 }
@@ -274,6 +341,12 @@ struct Handler<A> {
     palette: fusuma::Palette,
     fill: Surfaces,
     state: Option<State<A>>,
+    /// The app while its window is gone: a phone destroys the window when the app goes to the background and makes
+    /// another when it returns, and the app (its state, its tasks) must live through that.
+    parked: Option<(Shell<A>, Surfaces)>,
+    /// The activity, for what only it knows (the system bars).
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    android: Option<Activity>,
     error: Option<anyhow::Error>,
 }
 
@@ -403,15 +476,20 @@ impl<A: App> Handler<A> {
             .map_err(|e| anyhow::anyhow!("no display context: {e}"))?;
         let surface = softbuffer::Surface::new(&context, window.clone())
             .map_err(|e| anyhow::anyhow!("no window surface: {e}"))?;
-        let make = self
-            .make
-            .take()
-            .ok_or_else(|| anyhow::anyhow!("the app was already made"))?;
         let (app_w, app_h) = canvas.app_size();
-        let mut shell = Shell::new(make(app_w, app_h));
-        shell.app.waker(std::task::Waker::from(Arc::new(LoopWaker(
-            self.proxy.clone(),
-        ))));
+        let (mut shell, fill) = if let Some(parked) = self.parked.take() {
+            parked
+        } else {
+            let make = self
+                .make
+                .take()
+                .ok_or_else(|| anyhow::anyhow!("the app was already made"))?;
+            let mut shell = Shell::new(make(app_w, app_h));
+            shell.app.waker(std::task::Waker::from(Arc::new(LoopWaker(
+                self.proxy.clone(),
+            ))));
+            (shell, std::mem::take(&mut self.fill))
+        };
         shell.input(Input::Palette(self.palette));
         // The system's appearance, when the platform tells (some do not).
         if let Some(theme) = window.theme() {
@@ -435,9 +513,10 @@ impl<A: App> Handler<A> {
             ime_area: None,
             show: true,
             history: present::History::new(),
-            fill: std::mem::take(&mut self.fill),
+            fill,
             #[cfg(feature = "accessibility")]
             access,
+            insets: fusuma::Insets::all(0),
             idle: false,
         })
     }
@@ -611,6 +690,36 @@ impl<A: App> State<A> {
     }
 }
 
+impl<A: App> Handler<A> {
+    /// Tells the app what the system covers (the status bar, the gesture bar, the keyboard), when it changed.
+    #[cfg(target_os = "android")]
+    fn sync_insets(&mut self) {
+        let (Some(android), Some(st)) = (self.android.as_ref(), self.state.as_mut()) else {
+            return;
+        };
+        let r = android.content_rect();
+        let size = st.window.inner_size();
+        let ins = input::system_insets(
+            [r.left, r.top, r.right, r.bottom],
+            (size.width, size.height),
+            st.canvas.zoom(),
+        );
+        log::info!("content rect {r:?} in a {size:?} window: insets {ins:?}");
+        if ins != st.insets {
+            st.insets = ins;
+            st.shell.input(Input::Screen(
+                input::device(st.touch_seen).with_system_insets(ins),
+            ));
+            st.shell
+                .input(resized(&st.canvas, st.window.scale_factor()));
+            st.window.request_redraw();
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn sync_insets(&mut self) {}
+}
+
 impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
     fn user_event(&mut self, el: &ActiveEventLoop, event: UserEvent) {
         let Some(st) = self.state.as_mut() else {
@@ -649,8 +758,20 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
             return;
         }
         match self.start(el) {
-            Ok(s) => self.state = Some(s),
+            Ok(s) => {
+                self.state = Some(s);
+                self.sync_insets();
+            }
             Err(e) => self.fail(el, e),
+        }
+    }
+
+    /// A phone took the window away (the app went to the background): keep the app, drop the surface.
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        if cfg!(any(target_os = "android", target_os = "ios"))
+            && let Some(st) = self.state.take()
+        {
+            self.parked = Some((st.shell, st.fill));
         }
     }
 
@@ -663,7 +784,10 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
         st.access.process_event(&st.window, &event);
         match event {
             WindowEvent::CloseRequested => el.exit(),
-            WindowEvent::Resized(size) => st.resize(size, &layers),
+            WindowEvent::Resized(size) => {
+                st.resize(size, &layers);
+                self.sync_insets();
+            }
             WindowEvent::ThemeChanged(theme) => {
                 st.shell
                     .input(Input::Appearance(theme == winit::window::Theme::Dark));

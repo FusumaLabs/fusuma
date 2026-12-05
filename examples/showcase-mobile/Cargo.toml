@@ -1,0 +1,35 @@
+[package]
+name = "fusuma-showcase-mobile"
+description = "The Fusuma components showcase on a phone: an Android activity (and an iOS view, see the README)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+# `cdylib` is the Android activity's library; `staticlib` is what an iOS app links.
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+fusuma-gallery = { path = "../gallery" }
+fusuma-platform-desktop = { path = "../../crates/fusuma-platform-desktop" }
+anyhow = "1"
+log = "0.4"
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "android-native-activity"] }
+android_logger = "0.15"
+
+# Not `workspace = true`: an entry point the system looks up by name is `#[unsafe(no_mangle)]`, the only unsafe thing in the crate.
+[lints.rust]
+unsafe_code = "allow"
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"

@@ -16,11 +16,22 @@ categories = ["gui"]
 fusuma = { workspace = true, features = ["std", "toml", "renderer-vello-cpu", "renderer-vello-gpu", "fonts"] }
 # Without `wayland-csd-adwaita`: on a Wayland desktop that draws no decorations (GNOME) winit draws its plain
 # fallback frame instead of an Adwaita one, which would pull in a second rasteriser.
-winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 softbuffer = "0.4"
-arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 log = "0.4"
 anyhow = "1"
+
+# Linux and BSD desktops: both display servers.
+[target.'cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
+
+# Android: the activity without Java (`NativeActivity`); the same host runs a phone.
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "android-native-activity"] }
+
+# The system clipboard exists on the desktops only (a phone's is reached through the host; see `clip.rs`).
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 
 # Assistive technology (a screen reader): the window describes itself through AccessKit. Off by default: it adds AccessKit and, on
 # Linux, an AT-SPI connection (zbus). Not tried with a real screen reader yet.

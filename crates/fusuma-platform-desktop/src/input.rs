@@ -11,6 +11,23 @@ use winit::keyboard::{Key as WKey, NamedKey};
 /// a better number can change it.
 pub const WHEEL_LINE_PX: i32 = 40;
 
+/// What the system covers, in the app's pixels, from the content rectangle the system gives the window (`left`, `top`, `right`,
+/// `bottom` in window pixels) and the window's size: what lies between the window's edge and the rectangle, a whole `zoom`
+/// times fewer pixels. A rectangle that reaches past the window, or an edge the wrong way round, covers nothing.
+#[must_use]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn system_insets(content: [i32; 4], window: (u32, u32), zoom: u32) -> fusuma::Insets {
+    let zoom = i64::from(zoom.max(1));
+    let edge = |px: i64| u32::try_from(px / zoom).unwrap_or(0);
+    let [left, top, right, bottom] = content.map(i64::from);
+    fusuma::Insets {
+        top: edge(top),
+        left: edge(left),
+        right: edge(i64::from(window.0) - right),
+        bottom: edge(i64::from(window.1) - bottom),
+    }
+}
+
 /// What a desktop window is, for the toolkit: a desktop (so a window dragged narrow gets a phone's layout, never a watch's tiles),
 /// driven by a pointer and keys. winit reports no millimetres for a monitor, so the glass size stays unknown; a touch screen
 /// is added by the host once a finger is seen (`touch_seen`).
@@ -365,5 +382,32 @@ mod tests {
         assert_eq!(typed_text(Some("\u{8}"), false), None);
         assert_eq!(typed_text(Some(""), false), None);
         assert_eq!(typed_text(None, false), None);
+    }
+
+    #[test]
+    fn the_system_bars_are_what_lies_between_the_window_edge_and_the_content_rectangle() {
+        let i = system_insets([0, 128, 1080, 2337], (1080, 2400), 1);
+        assert_eq!(
+            (i.top, i.right, i.bottom, i.left),
+            (128, 0, 63, 0),
+            "a status bar and a gesture bar"
+        );
+        let i = system_insets([10, 20, 1070, 2380], (1080, 2400), 2);
+        assert_eq!(
+            (i.top, i.right, i.bottom, i.left),
+            (10, 5, 10, 5),
+            "halved at zoom 2"
+        );
+        let i = system_insets([-5, -5, 2000, 3000], (1080, 2400), 1);
+        assert_eq!(
+            i,
+            fusuma::Insets::all(0),
+            "a rectangle that reaches past the window covers nothing"
+        );
+        assert_eq!(
+            system_insets([0, 100, 1080, 2400], (1080, 2400), 0).top,
+            100,
+            "zoom 0 is 1"
+        );
     }
 }

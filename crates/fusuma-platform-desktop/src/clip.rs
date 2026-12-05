@@ -14,7 +14,13 @@ pub trait Clipboard {
 
 /// The system clipboard. If it cannot be opened (no display server, a locked-down session) it does nothing,
 /// so the shortcuts are harmless instead of an error.
-pub struct SystemClipboard(Option<arboard::Clipboard>);
+pub struct SystemClipboard(Option<Inner>);
+
+/// The desktops' clipboard; on a phone the text is kept inside the app (copy and paste work within it).
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+type Inner = arboard::Clipboard;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+type Inner = String;
 
 impl core::fmt::Debug for SystemClipboard {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -27,6 +33,7 @@ impl core::fmt::Debug for SystemClipboard {
 impl SystemClipboard {
     /// Opens the system clipboard.
     pub fn new() -> Self {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         match arboard::Clipboard::new() {
             Ok(c) => Self(Some(c)),
             Err(e) => {
@@ -34,6 +41,8 @@ impl SystemClipboard {
                 Self(None)
             }
         }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        Self(Some(String::new()))
     }
 }
 
@@ -44,16 +53,28 @@ impl Default for SystemClipboard {
 }
 
 impl Clipboard for SystemClipboard {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn get(&mut self) -> Option<String> {
         self.0.as_mut()?.get_text().ok().filter(|t| !t.is_empty())
     }
 
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn set(&mut self, text: &str) {
         if let Some(c) = self.0.as_mut()
             && let Err(e) = c.set_text(text)
         {
             log::warn!("cannot copy: {e}");
         }
+    }
+
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    fn get(&mut self) -> Option<String> {
+        self.0.clone().filter(|t| !t.is_empty())
+    }
+
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    fn set(&mut self, text: &str) {
+        self.0 = Some(text.to_owned());
     }
 }
 

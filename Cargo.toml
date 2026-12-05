@@ -32,6 +32,7 @@ members = [
     "examples/showcase",
     "examples/showcase-tui",
     "examples/showcase-web",
+    "examples/showcase-mobile",
 ]
 
 # The firmware needs the ESP toolchain, so it builds on its own (scripts/showcase.nu).
