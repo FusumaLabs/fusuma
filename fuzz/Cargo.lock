@@ -556,6 +556,7 @@ dependencies = [
  "fusuma-render-integer",
  "fusuma-render-vello-cpu",
  "fusuma-ui",
+ "fusuma-vector",
  "libfuzzer-sys",
  "tsubo",
 ]
@@ -643,6 +644,13 @@ dependencies = [
  "fusuma-icons",
  "fusuma-render",
  "tsubo",
+]
+
+[[package]]
+name = "fusuma-vector"
+version = "0.2.0"
+dependencies = [
+ "fusuma-render",
 ]
 
 [[package]]
