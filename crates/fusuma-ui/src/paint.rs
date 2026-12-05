@@ -459,9 +459,23 @@ impl<const N: usize> Tree<N> {
                 if role == crate::TextRole::Icon {
                     style.knockout = Some(self.behind(i, theme));
                 }
-                let size = r.measure_text(text.as_str(), &style);
-                let at = Point::new(n.style.inner(rect).x, centred(rect, size).y);
-                Self::in_clip(r, rect, |r| r.draw_text(text.as_str(), at, &style))
+                // A label is one line: what does not fit ends in an ellipsis (an icon is never shortened).
+                let inner = n.style.inner(rect);
+                let mut short = [0; crate::ellipsis::ROOM];
+                let shown = if role == crate::TextRole::Icon {
+                    text.as_str()
+                } else {
+                    crate::ellipsis::shortened(
+                        text.as_str(),
+                        inner.w,
+                        crate::ellipsis::DOTS,
+                        |s| r.measure_text(s, &style).w,
+                        &mut short,
+                    )
+                };
+                let size = r.measure_text(shown, &style);
+                let at = Point::new(inner.x, centred(rect, size).y);
+                Self::in_clip(r, rect, |r| r.draw_text(shown, at, &style))
             }
             Kind::Tab { .. } => self.paint_tab(i, r, theme),
             Kind::Paragraph { .. } => self.paint_paragraph(i, r, theme),

@@ -1,0 +1,236 @@
+//! A line of text too long for its box ends in an ellipsis (CSS `text-overflow: ellipsis`), instead of being cut through a
+//! letter by the clip.
+
+/// The mark put after the part of a text that fits.
+pub(crate) const DOTS: &str = "\u{2026}";
+/// Room for the longest text a node holds and the mark after it.
+pub(crate) const ROOM: usize = crate::tree::TEXT_CAP + 8;
+
+/// `text` where it is no wider than `room`; else its longest beginning that fits with `dots` after it, written into `buf`.
+/// Spaces before the mark are dropped. The text is given back whole (for the clip to cut, as before) where the mark has no
+/// width (a font without it) or does not fit either. `width` is asked about ten times at most.
+pub(crate) fn shortened<'a>(
+    text: &'a str,
+    room: u32,
+    dots: &str,
+    width: impl Fn(&str) -> u32,
+    buf: &'a mut [u8; ROOM],
+) -> &'a str {
+    if width(text) <= room {
+        return text;
+    }
+    let mark = width(dots);
+    if mark == 0 || mark > room || dots.len() >= ROOM {
+        return text;
+    }
+    // The ends of the characters a beginning may stop at, counted: `lo` of them fit with the mark, `hi` do not.
+    let most = text
+        .char_indices()
+        .take_while(|&(at, c)| at + c.len_utf8() + dots.len() <= ROOM)
+        .count();
+    let cut = |count: usize, buf: &mut [u8; ROOM]| -> usize {
+        let end = text
+            .char_indices()
+            .nth(count)
+            .map_or(text.len(), |(at, _)| at);
+        let kept = text[..end].trim_end();
+        buf[..kept.len()].copy_from_slice(kept.as_bytes());
+        buf[kept.len()..kept.len() + dots.len()].copy_from_slice(dots.as_bytes());
+        kept.len() + dots.len()
+    };
+    let fits = |count: usize, buf: &mut [u8; ROOM]| {
+        let len = cut(count, buf);
+        core::str::from_utf8(&buf[..len]).is_ok_and(|s| width(s) <= room)
+    };
+    let (mut lo, mut hi) = (0, most + 1);
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if fits(mid, buf) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let len = cut(lo, buf);
+    core::str::from_utf8(&buf[..len]).unwrap_or(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tree::{CrossAlign, Length, Style, Tree};
+    use crate::{TextRole, Theme};
+    use fusuma_render::{
+        Capabilities, Color, Image, PathCmd, Point, Rect, Renderer, Size, TextStyle,
+    };
+    use fusuma_render_vello_cpu::VelloCpu;
+
+    /// Every character 10 wide.
+    fn tens(s: &str) -> u32 {
+        s.chars().count() as u32 * 10
+    }
+
+    #[test]
+    fn a_text_that_fits_is_left_alone_and_a_longer_one_ends_in_the_mark() {
+        let mut buf = [0; ROOM];
+        assert_eq!(shortened("Hello", 50, DOTS, tens, &mut buf), "Hello");
+        // 49 wide: four characters, the last of them the mark.
+        assert_eq!(shortened("Hello", 49, DOTS, tens, &mut buf), "Hel\u{2026}");
+        assert_eq!(shortened("Hello", 40, DOTS, tens, &mut buf), "Hel\u{2026}");
+        assert_eq!(shortened("Hello", 39, DOTS, tens, &mut buf), "He\u{2026}");
+        // Room for the mark alone.
+        assert_eq!(shortened("Hello", 10, DOTS, tens, &mut buf), "\u{2026}");
+    }
+
+    #[test]
+    fn spaces_before_the_mark_are_dropped_and_characters_are_never_split() {
+        let mut buf = [0; ROOM];
+        // "Hi  " and the mark would fit; the spaces go.
+        assert_eq!(
+            shortened("Hi  there", 50, DOTS, tens, &mut buf),
+            "Hi\u{2026}"
+        );
+        assert_eq!(
+            shortened("\u{e9}\u{e9}\u{e9}\u{e9}", 30, DOTS, tens, &mut buf),
+            "\u{e9}\u{e9}\u{2026}"
+        );
+        assert_eq!(shortened("abcdef", 30, "..", tens, &mut buf), "a..");
+    }
+
+    #[test]
+    fn where_the_mark_cannot_be_shown_the_text_is_given_back_whole() {
+        let mut buf = [0; ROOM];
+        // No room for the mark.
+        assert_eq!(shortened("Hello", 9, DOTS, tens, &mut buf), "Hello");
+        // A font without the mark says it has no width.
+        let no_mark = |s: &str| if s == DOTS { 0 } else { tens(s) };
+        assert_eq!(shortened("Hello", 30, DOTS, no_mark, &mut buf), "Hello");
+        assert_eq!(shortened("", 0, DOTS, tens, &mut buf), "");
+    }
+
+    #[test]
+    fn a_mark_as_long_as_the_buffer_is_not_used() {
+        let mut buf = [0; ROOM];
+        let long_mark = "x".repeat(ROOM);
+        // It would fit the room, but it leaves no byte for the text: the text is given back whole.
+        let text = "y".repeat(ROOM + 5);
+        assert_eq!(
+            shortened(&text, ROOM as u32 * 10, &long_mark, tens, &mut buf),
+            text
+        );
+    }
+
+    /// A renderer that keeps every text it is asked to draw.
+    struct Said(VelloCpu, std::vec::Vec<std::string::String>);
+
+    impl Renderer for Said {
+        type Error = <VelloCpu as Renderer>::Error;
+        fn size(&self) -> Size {
+            self.0.size()
+        }
+        fn capabilities(&self) -> Capabilities {
+            self.0.capabilities()
+        }
+        fn save(&mut self) -> Result<(), Self::Error> {
+            self.0.save()
+        }
+        fn restore(&mut self) -> Result<(), Self::Error> {
+            self.0.restore()
+        }
+        fn clip(&mut self, r: Rect) -> Result<(), Self::Error> {
+            self.0.clip(r)
+        }
+        fn translate(&mut self, dx: i32, dy: i32) -> Result<(), Self::Error> {
+            self.0.translate(dx, dy)
+        }
+        fn clear(&mut self, c: Color) -> Result<(), Self::Error> {
+            self.0.clear(c)
+        }
+        fn fill_rect(&mut self, r: Rect, rad: u32, c: Color) -> Result<(), Self::Error> {
+            self.0.fill_rect(r, rad, c)
+        }
+        fn stroke_rect(&mut self, r: Rect, rad: u32, w: u32, c: Color) -> Result<(), Self::Error> {
+            self.0.stroke_rect(r, rad, w, c)
+        }
+        fn fill_circle(&mut self, p: Point, rad: u32, c: Color) -> Result<(), Self::Error> {
+            self.0.fill_circle(p, rad, c)
+        }
+        fn fill_path(&mut self, p: &[PathCmd], c: Color) -> Result<(), Self::Error> {
+            self.0.fill_path(p, c)
+        }
+        fn stroke_path(&mut self, p: &[PathCmd], w: u32, c: Color) -> Result<(), Self::Error> {
+            self.0.stroke_path(p, w, c)
+        }
+        fn draw_text(&mut self, t: &str, p: Point, s: &TextStyle) -> Result<(), Self::Error> {
+            self.1.push(t.into());
+            self.0.draw_text(t, p, s)
+        }
+        fn measure_text(&self, t: &str, s: &TextStyle) -> Size {
+            self.0.measure_text(t, s)
+        }
+        fn draw_image(&mut self, i: &Image<'_>, p: Point) -> Result<(), Self::Error> {
+            self.0.draw_image(i, p)
+        }
+    }
+
+    #[test]
+    fn a_label_narrower_than_its_text_is_drawn_with_an_ellipsis_that_fits_its_box() {
+        let theme = Theme::DARK;
+        let mut r = Said(
+            fusuma_render_vello_cpu::new(200, 80).unwrap(),
+            std::vec::Vec::new(),
+        );
+        let mut t = Tree::<8>::new();
+        let root = t
+            .column(None, Style::new().align(CrossAlign::Start))
+            .unwrap();
+        let long = t
+            .label(Some(root), "A label far too long for it", TextRole::Body)
+            .unwrap();
+        t.set_style(long, Style::new().width(Length::Fixed(70)).padding(4));
+        t.label(Some(root), "Fits", TextRole::Body).unwrap();
+        // An icon is one glyph of the icon font: it is never shortened, however narrow its box.
+        let icon = t
+            .label(Some(root), "\u{e900}\u{e901}", TextRole::Icon)
+            .unwrap();
+        t.set_style(icon, Style::new().width(Length::Fixed(3)));
+        t.update(&r, &theme, Rect::new(0, 0, 200, 80));
+        t.paint(&mut r, &theme).unwrap();
+        let style = theme.text_style(TextRole::Body);
+        let said = &r.1;
+        assert_eq!(said.len(), 3, "{said:?}");
+        assert!(
+            said[0].starts_with("A la") && said[0].ends_with(DOTS),
+            "{said:?}"
+        );
+        // It fits the box less its padding, and one more character would not.
+        let w = |s: &str| r.0.measure_text(s, &style).w;
+        assert!(w(&said[0]) <= 62, "{} wide", w(&said[0]));
+        let kept = said[0].trim_end_matches(DOTS).chars().count();
+        let more: std::string::String = "A label far too long for it"
+            .chars()
+            .take(kept + 1)
+            .chain(DOTS.chars())
+            .collect();
+        assert!(
+            w(&more) > 62 || more.contains(" \u{2026}"),
+            "{more:?} fits too"
+        );
+        assert_eq!(said[1], "Fits");
+        assert_eq!(said[2], "\u{e900}\u{e901}");
+    }
+
+    #[test]
+    fn a_text_longer_than_the_buffer_is_cut_to_what_the_buffer_holds() {
+        let mut buf = [0; ROOM];
+        let long = "x".repeat(500);
+        let got = shortened(&long, 4990, DOTS, tens, &mut buf);
+        assert_eq!(got.len(), ROOM);
+        assert!(got.ends_with(DOTS) && got.starts_with("xxx"));
+        // Wide characters at the end of the buffer: none is split.
+        let wide = "\u{20ac}".repeat(100);
+        let got = shortened(&wide, 990, DOTS, tens, &mut buf);
+        assert!(got.ends_with(DOTS) && got.len() <= ROOM);
+        assert!(got.trim_end_matches(DOTS).chars().all(|c| c == '\u{20ac}'));
+    }
+}

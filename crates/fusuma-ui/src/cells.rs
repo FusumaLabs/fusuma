@@ -99,6 +99,8 @@ pub struct Glyphs {
     pub button_focus: [char; 2],
     /// In place of an icon of the icon font, which a terminal does not have.
     pub icon: char,
+    /// After the part of a label that fits, where the label is too long for its box.
+    pub ellipsis: char,
 }
 
 /// What each state adds to a widget's look, as attributes: they show on an output with no colour.
@@ -155,6 +157,7 @@ impl CellTheme {
             button: ['[', ']'],
             button_focus: ['❮', '❯'],
             icon: '◆',
+            ellipsis: '\u{2026}',
         },
         emphasis: Self::EMPHASIS,
         colors: true,
@@ -183,6 +186,7 @@ impl CellTheme {
             button: ['[', ']'],
             button_focus: ['<', '>'],
             icon: '*',
+            ellipsis: '~',
         },
         emphasis: Self::EMPHASIS,
         colors: true,
@@ -288,6 +292,7 @@ impl CellTheme {
             "horizontal" => one(&mut g.horizontal),
             "vertical" => one(&mut g.vertical),
             "icon" => one(&mut g.icon),
+            "ellipsis" => one(&mut g.ellipsis),
             "button" => many(&mut g.button),
             "button_focus" => many(&mut g.button_focus),
             "corners" => many(&mut g.corners),
@@ -671,6 +676,17 @@ impl<const N: usize> Tree<N> {
                         pen.put(rect.x + k as i32, row, ch, st);
                     }
                 } else {
+                    // What does not fit ends in the ellipsis glyph.
+                    let room = rect.inset(n.style.pad()).w;
+                    let mut dots = [0; 4];
+                    let mut short = [0; crate::ellipsis::ROOM];
+                    let s = crate::ellipsis::shortened(
+                        s,
+                        room,
+                        g.ellipsis.encode_utf8(&mut dots),
+                        |s| u32::try_from(fusuma_cells::str_width(s)).unwrap_or(u32::MAX),
+                        &mut short,
+                    );
                     pen.text(rect.x.saturating_add(n.style.pad() as i32), row, s, st);
                 }
             }
@@ -1593,6 +1609,42 @@ mod tests {
         let bg = |x| g.get(x, 1).unwrap().style.bg;
         assert_eq!(bg(0), CColor::Rgb(0, 0, 0));
         assert_eq!(bg(1), CColor::Rgb(255, 255, 255));
+    }
+
+    #[test]
+    fn a_label_too_long_for_its_box_ends_in_the_ellipsis_glyph() {
+        let mut t = Tree::<4>::new();
+        let root = t
+            .column(None, LayoutStyle::new().align(crate::CrossAlign::Start))
+            .unwrap();
+        let long = t
+            .label(Some(root), "Temperature", crate::TextRole::Body)
+            .unwrap();
+        t.set_style(long, LayoutStyle::new().width(crate::Length::Fixed(6)));
+        t.label(Some(root), "Short", crate::TextRole::Body).unwrap();
+        let theme = Theme::CELLS;
+        t.update(&CellMeasure, &theme, Rect::new(0, 0, 14, 4));
+        let line = |t: &Tree<4>, cells: &CellTheme, y| {
+            let mut g = grid(14, 4);
+            t.paint_cells(&mut g, &theme, cells);
+            (0..14)
+                .map(|x| g.get(x, y).unwrap().ch)
+                .collect::<std::string::String>()
+        };
+        assert_eq!(line(&t, &CellTheme::UNICODE, 0).trim_end(), "Tempe\u{2026}");
+        assert_eq!(line(&t, &CellTheme::ASCII, 0).trim_end(), "Tempe~");
+        // One that fits is as it was.
+        assert_eq!(line(&t, &CellTheme::UNICODE, 1).trim_end(), "Short");
+        // Padding takes room from both sides (and a row above): 8 wide, one cell each side, leaves 6.
+        t.set_style(
+            long,
+            LayoutStyle::new().width(crate::Length::Fixed(8)).padding(1),
+        );
+        t.update(&CellMeasure, &theme, Rect::new(0, 0, 14, 4));
+        assert_eq!(
+            line(&t, &CellTheme::UNICODE, 1).trim_end(),
+            " Tempe\u{2026}"
+        );
     }
 
     #[test]

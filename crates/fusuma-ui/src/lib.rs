@@ -19,6 +19,7 @@ mod dense;
 mod dialog;
 mod dnd;
 mod elevation;
+mod ellipsis;
 mod event;
 mod fade;
 mod focus;

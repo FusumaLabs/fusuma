@@ -70,9 +70,12 @@ fn boxed(s: Style, a: u8, b: u8) -> Style {
             .min_content(b.is_multiple_of(2))
             .safe(a.is_multiple_of(2)),
         6 => s.min_size(u16::MAX, u16::from(a)).max_percent(a, b),
-        1 => s
-            .margin(a % 12)
-            .margin_auto(b.is_multiple_of(2), b.is_multiple_of(3), b.is_multiple_of(5), b.is_multiple_of(7)),
+        1 => s.margin(a % 12).margin_auto(
+            b.is_multiple_of(2),
+            b.is_multiple_of(3),
+            b.is_multiple_of(5),
+            b.is_multiple_of(7),
+        ),
         2 => s
             .justify(
                 [
@@ -95,7 +98,12 @@ fn boxed(s: Style, a: u8, b: u8) -> Style {
                 Pin::TopRight,
                 Pin::BottomLeft,
                 Pin::BottomRight,
-            ][usize::from(b) % 5],
+                Pin::Center,
+                Pin::Top,
+                Pin::Bottom,
+                Pin::Left,
+                Pin::Right,
+            ][usize::from(b) % 10],
             i16::from(a) - 100,
             i16::from(b) - 100,
         ),
@@ -218,7 +226,7 @@ fuzz_target!(|data: &[u8]| {
     while let (Some(op), Some(a), Some(b)) = (it.next(), it.next(), it.next()) {
         let pick = |ids: &[NodeId], k: u8| ids.get(usize::from(k) % ids.len().max(1)).copied();
         let point = Point::new(i32::from(a) * 3 - 30, i32::from(b) * 3 - 30);
-        match op % 23 {
+        match op % 24 {
             0..=4 => {
                 // The parent is sometimes none, sometimes stale, sometimes a leaf.
                 let parent = if a % 5 == 0 { None } else { pick(&ids, a) };
@@ -532,6 +540,29 @@ fuzz_target!(|data: &[u8]| {
                 tree.type_text(["a\nb", "\n\n", "é"][usize::from(a) % 3]);
             }
             22 => padded(a, b, op),
+            23 => {
+                // A label in a box narrower than its text (it ends in an ellipsis), with characters of every width.
+                let words = [
+                    "Temperature",
+                    "éàü ñ ç",
+                    "日本語のラベル",
+                    "a  b  c  d",
+                    "x\u{301}y\u{301}z",
+                    "🙂🙂🙂🙂",
+                ];
+                if let Some(id) = pick(&ids, a) {
+                    tree.set_text(id, words[usize::from(b) % words.len()]);
+                    tree.set_style(
+                        id,
+                        Style::new()
+                            .width(Length::Fixed(u32::from(a % 60)))
+                            .padding(u32::from(a % 7)),
+                    );
+                }
+                tree.update(&screen, &theme, Rect::new(0, 0, 48, 40));
+                let _ = screen_renderer().clear(theme.colors.background);
+                let _ = tree.paint(&mut screen_renderer(), &theme);
+            }
             _ => {
                 if let Some(id) = pick(&ids, a) {
                     let _ = (
