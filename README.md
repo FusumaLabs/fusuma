@@ -95,9 +95,6 @@ and a platform crate draws nothing itself; CI checks both.
 tests). `just fuzz-all` runs the fuzz targets (nightly). `just fonts-list` and `just fonts-fetch` manage the font
 catalog. Scripts are Nushell, in `scripts/`, with their tests.
 
-Part of the Dodai family: Hibari OS is a thin operating system for ESP32 boards, Fusuma draws the interface, and Dodai
-UI is the design system.
-
 ## License
 
 MIT. The bundled fonts are under the SIL Open Font License 1.1 (`crates/fusuma-fonts/fonts`), the Lucide icons under ISC
