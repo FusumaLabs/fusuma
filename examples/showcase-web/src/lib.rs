@@ -96,6 +96,13 @@ struct State {
     a11y: web_sys::Element,
     live: web_sys::Element,
     page: fusuma_access::web::Page,
+    /// Shown in a frame of another page (`?embed=1`): the page keeps the wheel, the finger and the keys until the visitor
+    /// presses inside.
+    embed: bool,
+    /// The visitor pressed inside the canvas, so the keys are the app's (always true when the app is not framed).
+    engaged: bool,
+    /// A framed app has the finger that is down (it landed on something that scrolls).
+    touching: bool,
 }
 
 type Shared = Rc<RefCell<State>>;
@@ -578,6 +585,20 @@ fn listen<E: JsCast + wasm_bindgen::convert::FromWasmAbi + 'static>(
     cb.forget();
 }
 
+/// Whether the app has something to scroll at `p` (device pixels): down a column (`x` false) or along a row, by `d` pixels. A
+/// framed app lets the page have the wheel and the finger when it has not.
+fn app_scrolls(state: &Shared, p: Point, x: bool, d: i32) -> bool {
+    #[cfg(not(feature = "program"))]
+    {
+        state.borrow().shell.app.tree().wheel_moves(p, x, d)
+    }
+    #[cfg(feature = "program")]
+    {
+        let _ = (state, p, x, d);
+        true
+    }
+}
+
 /// A key as input, or `None` for what the app does not use. `wants_text`: a text field has the focus, so typing
 /// arrives through the text area and the edit keys edit.
 fn key_input(ev: &KeyboardEvent, wants_text: bool) -> Option<Input> {
@@ -620,6 +641,7 @@ fn install(state: &Shared) {
     listen(target, "mousedown", move |e: MouseEvent| {
         if e.button() == 0 {
             let p = at(&st, f64::from(e.client_x()), f64::from(e.client_y()));
+            st.borrow_mut().engaged = true;
             send(&st, Input::Pointer(Pointer::Down(p)));
             e.prevent_default();
             focus_quietly(&st.borrow().canvas);
@@ -646,11 +668,23 @@ fn install(state: &Shared) {
         let p = at(&st, f64::from(e.client_x()), f64::from(e.client_y()));
         let unit = if e.delta_mode() == 1 { LINE_PX } else { 1.0 };
         let dpr = st.borrow().dpr;
-        let dy = (e.delta_y() * unit * dpr)
-            .round()
-            .clamp(-100_000.0, 100_000.0) as i32;
+        let turn = |d: f64| (d * unit * dpr).round().clamp(-100_000.0, 100_000.0) as i32;
+        let (dx, dy) = (turn(e.delta_x()), turn(e.delta_y()));
+        // A sideways swipe turns a row; the up and down wheel a column. A framed app that has nothing to scroll there leaves
+        // the turn to the page (a pinch, with the control key, is the page's too).
+        let sideways = dx.abs() > dy.abs();
+        let (x, d) = if sideways { (true, dx) } else { (false, dy) };
+        let framed = st.borrow().embed;
+        if framed && (e.ctrl_key() || !app_scrolls(&st, p, x, d)) {
+            return;
+        }
         e.prevent_default();
-        send(&st, Input::Pointer(Pointer::Wheel(p, dy)));
+        let turn = if sideways {
+            Pointer::WheelX(p, dx)
+        } else {
+            Pointer::Wheel(p, dy)
+        };
+        send(&st, Input::Pointer(turn));
     });
 
     // Touch: the first finger is the pointer.
@@ -662,10 +696,20 @@ fn install(state: &Shared) {
     ] {
         let st = state.clone();
         listen(target, name, move |e: TouchEvent| {
-            e.prevent_default();
             let touch = e.changed_touches().item(0).or_else(|| e.touches().item(0));
             let Some(t) = touch else { return };
             let p = at(&st, f64::from(t.client_x()), f64::from(t.client_y()));
+            // A framed app takes a finger that lands where it can scroll (or where it already has the gesture) and leaves the
+            // rest to the page, which then scrolls by itself.
+            if kind == 0 && st.borrow().embed {
+                let mine = app_scrolls(&st, p, false, 1) || app_scrolls(&st, p, false, -1);
+                st.borrow_mut().engaged = true;
+                st.borrow_mut().touching = mine;
+            }
+            if st.borrow().embed && !st.borrow().touching {
+                return;
+            }
+            e.prevent_default();
             match kind {
                 0 => send(&st, Input::Pointer(Pointer::Down(p))),
                 1 => send(&st, Input::Pointer(Pointer::Move(p))),
@@ -699,6 +743,10 @@ fn install(state: &Shared) {
             if key == "Tab" || (!field && (key == "Enter" || key == " ")) {
                 return;
             }
+        }
+        // A framed app takes no keys until the visitor has pressed in it: they belong to the page.
+        if !st.borrow().engaged {
+            return;
         }
         let wants = st.borrow().shell.app.wants_text();
         if let Some(input) = key_input(&e, wants) {
@@ -1082,8 +1130,9 @@ async fn run() -> Result<(), JsValue> {
         param("menu").is_some(),
     );
     // `embed=1`: only the page, for a web page that frames one part of the gallery.
+    let embed = param("embed").is_some_and(|v| v != "0");
     #[cfg(not(feature = "program"))]
-    if param("embed").is_some_and(|v| v != "0") {
+    if embed {
         shell.app.set_embed(true);
     }
     #[cfg(feature = "program")]
@@ -1093,18 +1142,31 @@ async fn run() -> Result<(), JsValue> {
     // millimetres (CSS says so itself, 96 to the inch, whatever the screen), so a phone is told from a watch by its width.
     let touch = window().navigator().max_touch_points() > 0;
     let inputs = fusuma::Inputs::POINTER.with(fusuma::Inputs::KEYS);
-    shell.input(Input::Screen(fusuma::Screen::new(0, 0).with_inputs(
-        if touch {
-            inputs.with(fusuma::Inputs::TOUCH)
-        } else {
-            inputs
-        },
-    )));
+    // The web page is never a watch, however narrow its window or frame: a phone has the phone layout and a window the
+    // responsive rules by width. (Left alone, a frame under 480 px would be taken for a watch and lose the embed layout.)
+    let form = if touch {
+        fusuma::FormFactor::Phone
+    } else {
+        fusuma::FormFactor::Desktop
+    };
+    shell.input(Input::Screen(
+        fusuma::Screen::new(0, 0)
+            .with_form_factor(form)
+            .with_inputs(if touch {
+                inputs.with(fusuma::Inputs::TOUCH)
+            } else {
+                inputs
+            }),
+    ));
     shell.input(Input::Resize {
         width: size.0,
         height: size.1,
         scale_percent: (dpr * 100.0).round() as u32,
     });
+    if embed && let Some(root) = document().document_element() {
+        // The page around this one scrolls over a frame: the canvas lets the finger and the wheel through.
+        let _ = root.class_list().add_1("embed");
+    }
     let state: Shared = Rc::new(RefCell::new(State {
         shell,
         gfx,
@@ -1120,6 +1182,9 @@ async fn run() -> Result<(), JsValue> {
         a11y,
         live,
         page: fusuma_access::web::Page::default(),
+        embed,
+        engaged: !embed,
+        touching: false,
     }));
     PAGE.with(|page| *page.borrow_mut() = Some(state.clone()));
     state
@@ -1130,6 +1195,9 @@ async fn run() -> Result<(), JsValue> {
     install(&state);
     install_a11y(&state);
     schedule(&state);
-    focus_quietly(&state.borrow().canvas);
+    // A framed app does not take the focus at start: the page around it keeps its keys until a press inside.
+    if !embed {
+        focus_quietly(&state.borrow().canvas);
+    }
     Ok(())
 }

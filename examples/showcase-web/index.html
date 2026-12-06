@@ -2,12 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fusuma components</title>
 <link rel="icon" href="https://fusuma.org/favicon.svg" type="image/svg+xml">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #101218; overscroll-behavior: none; }
   #fusuma { display: block; width: 100vw; height: 100vh; touch-action: none; outline: none; }
+  /* In a frame of the site the page around it keeps the wheel and the finger where the app has nothing to scroll. */
+  html.embed, html.embed body, html.embed #fusuma { overscroll-behavior: auto; touch-action: auto; }
   /* On its own (not in a frame of the site) the demo keeps a way back to the site on top. */
   #site { display: none; }
   body.top #site { display: flex; align-items: center; gap: 1.4rem; height: 44px; box-sizing: border-box; padding: 0 16px;

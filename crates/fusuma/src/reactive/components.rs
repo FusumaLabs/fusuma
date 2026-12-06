@@ -539,9 +539,10 @@ impl<M: Clone> View<M> for Pagination<M> {
         cx: &mut Cx<'_, M, N, K>,
         parent: Option<NodeId>,
     ) -> Result<NodeId, BuildError> {
+        // The buttons go onto a second line when the width is narrow (a phone), rather than off the screen.
         let bar = cx
             .tree
-            .row(parent, Style::new().gap(4).align(CrossAlign::Center))?;
+            .flow(parent, Style::new().gap(4).align(CrossAlign::Center))?;
         cx.tree
             .button(Some(bar), "<", fusuma_ui::ButtonVariant::Secondary)?;
         for _ in 0..PAGE_SLOTS {

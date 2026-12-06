@@ -17,6 +17,7 @@ use fusuma_icons::Icon;
 
 use super::{
     Button, Children, Cx, Handler, View, ViewMarker, button, column, row, spacer, text, text_field,
+    wrap,
 };
 
 /// The bar across the top of a screen: a title on the left and, on the right, the actions (icon buttons, a menu).
@@ -56,7 +57,8 @@ pub fn top_bar<'a, M: Clone + 'a, C: Children<M> + 'a>(
 /// ```
 #[must_use]
 pub fn toolbar<'a, M: Clone + 'a, C: Children<M> + 'a>(tools: C) -> impl View<M> + 'a {
-    row(tools)
+    // The tools go onto a second line when they do not fit the width (a phone), rather than off the screen.
+    wrap(tools)
         .padding(4)
         .gap(4)
         .align(CrossAlign::Center)

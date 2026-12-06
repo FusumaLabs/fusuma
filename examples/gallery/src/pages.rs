@@ -793,11 +793,12 @@ pub fn elevation<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         .width(Length::Fill(1))
         .gap(look.sm)
         .align(CrossAlign::Center),
-        row((
+        wrap((
             slot(Elevation::Flat, "Flat", "on the page"),
             slot(Elevation::Raised, "Raised", "a card"),
             slot(Elevation::Lifted, "Lifted", "a menu"),
         ))
+        .width(Length::Fill(1))
         .gap(look.sm)
         .align(CrossAlign::Center),
         paragraph("How high a box sits is the app's; how that looks is the theme's.").caption(),
@@ -1060,7 +1061,7 @@ pub fn agent_detail<'a>(look: Look, _: State<'a>) -> impl Children<PageMsg> + 'a
             (
             row((
                 sprite(CRAB),
-                column((text("Agents Deck 2").title(), text("personal · hungry · 2m").caption())),
+                column((text("Agents Deck 2").title(), text("personal · hungry · 2m").caption())).shrink(1),
                 fusuma::spacer(),
                 tag(Tone::Warning, "hungry"),
             ))
@@ -1142,7 +1143,10 @@ pub fn agent_watch<'a>(look: Look, _: State<'a>) -> impl Children<PageMsg> + 'a 
         .padding(look.sm)
         .gap(look.xs)
         .align(CrossAlign::Stretch)
-        .width(Length::Fixed(if look.lite { 200 } else { 280 })),
+        // At most a watch's width, centred in a wide page; a narrow page narrows it.
+        .width(Length::Fill(1))
+        .max_size(if look.lite { 200 } else { 280 }, 0)
+        .margin_auto(true, false, true, false),
     )
 }
 
@@ -1170,7 +1174,7 @@ pub fn components<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     (
         (!look.lite).then(|| text("Components").title()),
         (!look.lite).then(|| {
-            row((
+            wrap((
                 sprite(CRAB),
                 tile(
                     BOT_INFO,
@@ -1187,6 +1191,7 @@ pub fn components<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                     Length::Fixed(156),
                 ),
             ))
+            .width(Length::Fill(1))
             .gap(look.md)
             .align(CrossAlign::Center)
         }),
@@ -1593,7 +1598,6 @@ pub fn charts<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
             ),
         ))
         .gap(look.gutter)
-        .align(CrossAlign::Stretch)
     });
     ((!look.lite).then(|| text("Charts").title()), plain, full)
 }
@@ -1628,7 +1632,9 @@ fn frost_demo<'a>(look: Look) -> impl fusuma::View<PageMsg> + 'a {
             text("Frosted glass").title(),
             text("blurred behind").caption(),
         ))
-        .width(Length::Fixed(if look.micro { 120 } else { 220 }))
+        // What is left of the box after the offset, at most 220: it stays inside a narrow box.
+        .width(Length::Fill(1))
+        .max_size(if look.micro { 120 } else { 220 }, 0)
         .height(Length::Fixed(64))
         .padding(look.sm)
         .round(Round::Medium)
@@ -2633,6 +2639,7 @@ impl IconGrid {
                 if *i as u16 == pick { b.primary() } else { b }
             },
         ),))
+        .width(Length::Fill(1))
         .gap(self.gap)
     }
 }

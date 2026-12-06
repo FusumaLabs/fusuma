@@ -20,6 +20,9 @@ pub enum Pointer {
     /// The mouse wheel (or a trackpad) turned over `Point`: `dy` pixels, positive to scroll the content
     /// up (see later content). A platform converts lines to pixels.
     Wheel(Point, i32),
+    /// A sideways turn (a trackpad swipe, a tilt wheel) over `Point`: `dx` pixels, positive to scroll the content left (see
+    /// later content). Only a container that runs along a row takes it.
+    WheelX(Point, i32),
 }
 
 /// How far a press must travel before it is a scroll and not a click, in pixels.
@@ -316,6 +319,21 @@ impl<const N: usize> Tree<N> {
                     }
                 }
             }
+            Pointer::WheelX(p, dx) => {
+                let found = self
+                    .scroll_at(p)
+                    .map(|s| self.scroll_for(s, true))
+                    .filter(|&s| self.nodes[s].kind.scrolls_x());
+                if let Some(s) = found {
+                    self.cancel_motion(s);
+                    let to = self.scroll_offset_at(s).saturating_add(dx);
+                    self.set_scroll(s, to);
+                    if self.shift.is_none() {
+                        let h = self.hit(p);
+                        self.set_hover(h);
+                    }
+                }
+            }
             Pointer::Leave => {
                 self.pointer = None;
                 self.drag_cancel();
@@ -328,6 +346,31 @@ impl<const N: usize> Tree<N> {
                 self.set_hover(None);
             }
         }
+    }
+
+    /// Whether `id` is a scroll container that runs along a row ([`Tree::scroll_x`]); what it holds may lie past its edge.
+    #[must_use]
+    pub fn scrolls_along_row(&self, id: NodeId) -> bool {
+        self.slot(id).is_some_and(|i| {
+            matches!(self.nodes[i].kind, Kind::Scroll { .. }) && self.nodes[i].kind.scrolls_x()
+        })
+    }
+
+    /// Whether a wheel turn of `d` pixels over `p` would move something: down a column (`x` false) or along a row (`x` true). A
+    /// page that frames the app uses it to keep the turn for itself when the app has nothing to scroll there.
+    #[must_use]
+    pub fn wheel_moves(&self, p: Point, x: bool, d: i32) -> bool {
+        let Some(s) = self.scroll_at(p).map(|s| self.scroll_for(s, x)) else {
+            return false;
+        };
+        // The up and down wheel turns a row where there is no column (as `Pointer::Wheel` does); a sideways one only a row.
+        if !matches!(self.nodes[s].kind, Kind::Scroll { .. })
+            || (x && !self.nodes[s].kind.scrolls_x())
+        {
+            return false;
+        }
+        let now = self.scroll_offset_at(s);
+        now.saturating_add(d).clamp(0, self.scroll_max_at(s)) != now
     }
 
     /// The widget that holds the current press, if any.

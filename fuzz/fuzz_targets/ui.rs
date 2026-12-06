@@ -344,6 +344,9 @@ fuzz_target!(|data: &[u8]| {
             }
             16 => {
                 tree.pointer(Pointer::Wheel(point, i32::from(a) * 13 - 1500));
+                // A sideways turn, and the question a framing page asks (neither may panic, whatever is under the point).
+                tree.pointer(Pointer::WheelX(point, i32::from(b) * 11 - 1400));
+                let _ = tree.wheel_moves(point, a % 2 == 0, i32::from(a) - 128);
                 if let Some(id) = pick(&ids, b) {
                     tree.scroll_to(id, i32::from(a) * i32::from(b) - 5000);
                     tree.set_slider(id, u16::from(a) * 9);

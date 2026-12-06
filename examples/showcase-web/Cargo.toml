@@ -35,7 +35,7 @@ features = [
     "CanvasRenderingContext2d", "ImageData", "CssStyleDeclaration", "DomRect",
     "MouseEvent", "WheelEvent", "KeyboardEvent", "TouchEvent", "TouchList", "Touch", "InputEvent",
     "CompositionEvent", "ClipboardEvent", "DataTransfer", "Event", "EventTarget", "FocusEvent",
-    "AddEventListenerOptions", "FocusOptions", "Performance", "console", "Navigator", "Clipboard", "Location", "UrlSearchParams", "Node",
+    "AddEventListenerOptions", "FocusOptions", "Performance", "console", "Navigator", "Clipboard", "Location", "UrlSearchParams", "Node", "DomTokenList",
 ]
 
 [lints]

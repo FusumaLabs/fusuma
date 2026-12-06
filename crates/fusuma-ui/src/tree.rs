@@ -815,6 +815,19 @@ impl Style {
         }
     }
 
+    /// The style of a text field: it gives way when the children do not fit (with `box-model`; without it nothing shrinks).
+    #[must_use]
+    pub(crate) const fn field_shrink(self) -> Self {
+        #[cfg(feature = "box-model")]
+        {
+            self.shrink(1)
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            self
+        }
+    }
+
     /// With a share in what gives way when the children do not fit.
     #[cfg(feature = "box-model")]
     #[must_use]
@@ -2450,7 +2463,8 @@ impl<const N: usize> Tree<N> {
                 placeholder: "",
                 rows: 0,
             },
-            Style::DEFAULT,
+            // A field gives way when its row is too narrow (a phone), rather than push what follows off the screen.
+            Style::DEFAULT.field_shrink(),
         )
     }
 

@@ -506,3 +506,58 @@ fn a_fling_hits_the_end_and_bounces_back_inside_along_the_row() {
         "rested at the end, the last card at the right edge"
     );
 }
+
+#[test]
+fn a_sideways_wheel_moves_a_row_and_says_when_it_has_nothing_to_move() {
+    let mut u = ui();
+    let r = u.t.rect(u.row).unwrap();
+    let on = Point::new(r.x + 20, r.y + 20);
+    let off = Point::new(r.x + 20, r.y + 200);
+    // Along the row: moves it, and says so.
+    assert!(u.t.wheel_moves(on, true, 30));
+    u.t.pointer(Pointer::WheelX(on, 30));
+    assert_eq!(offset(&u), 30);
+    // The up and down wheel turns a row too where there is no column under the pointer.
+    assert!(u.t.wheel_moves(on, false, 30));
+    u.t.pointer(Pointer::Wheel(on, 30));
+    assert_eq!(offset(&u), 60);
+    // Over nothing that scrolls: nothing moves and the page may keep the turn.
+    assert!(!u.t.wheel_moves(off, true, 30));
+    u.t.pointer(Pointer::WheelX(off, 30));
+    assert_eq!(offset(&u), 60);
+    // At the end of the row there is nowhere to go further, but back is possible.
+    u.t.pointer(Pointer::WheelX(on, 10_000));
+    assert_eq!(offset(&u), MAX);
+    assert!(!u.t.wheel_moves(on, true, 30));
+    assert!(u.t.wheel_moves(on, true, -30));
+    u.t.pointer(Pointer::WheelX(on, -10_000));
+    assert_eq!(offset(&u), 0);
+}
+
+#[test]
+fn a_sideways_wheel_does_not_turn_a_column() {
+    // A column that scrolls, 60 px high with ten 40 px cards: the up and down wheel moves it, a sideways one does not.
+    let mut t = Tree::<64>::new();
+    let root = t.column(None, Style::new()).unwrap();
+    let col = t
+        .scroll(
+            Some(root),
+            Style::new()
+                .width(Length::Fixed(100))
+                .height(Length::Fixed(60))
+                .align(CrossAlign::Start),
+        )
+        .unwrap();
+    for _ in 0..10 {
+        t.spacer(Some(col), card()).unwrap();
+    }
+    t.update(&screen(), &THEME, Rect::new(0, 0, W, H));
+    let r = t.rect(col).unwrap();
+    let on = Point::new(r.x + 20, r.y + 20);
+    assert!(!t.wheel_moves(on, true, 30));
+    t.pointer(Pointer::WheelX(on, 30));
+    assert_eq!(t.scroll_offset(col), Some(0));
+    assert!(t.wheel_moves(on, false, 30));
+    t.pointer(Pointer::Wheel(on, 30));
+    assert_eq!(t.scroll_offset(col), Some(30));
+}
