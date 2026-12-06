@@ -18,6 +18,7 @@ fusuma-platform-embedded = { path = "../crates/fusuma-platform-embedded" }
 fusuma = { path = "../crates/fusuma" }
 tsubo = { path = "../crates/tsubo" }
 fusuma-vector = { path = "../crates/fusuma-vector" }
+fusuma-charts = { path = "../crates/fusuma-charts" }
 
 # Not part of the main workspace (needs nightly).
 [workspace]
@@ -74,6 +75,13 @@ bench = false
 [[bin]]
 name = "vector"
 path = "fuzz_targets/vector.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "charts"
+path = "fuzz_targets/charts.rs"
 test = false
 doc = false
 bench = false

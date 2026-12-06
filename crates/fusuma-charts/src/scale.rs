@@ -11,6 +11,13 @@ pub struct Axis {
     pub step: f32,
 }
 
+/// The most ticks an axis has.
+pub const MAX_TICKS: usize = 256;
+
+/// The largest number an axis is made for; data beyond it (either way) is held here, so the span of an axis is a number that
+/// can be divided.
+pub const LIMIT: f32 = 1e30;
+
 impl Axis {
     /// Where `v` lies on the axis: 0 at `lo`, 1 at `hi`.
     #[must_use]
@@ -23,11 +30,14 @@ impl Axis {
         }
     }
 
-    /// How many ticks there are.
+    /// How many ticks there are: never more than [`MAX_TICKS`], whatever the fields hold (they are public, so an axis made by
+    /// hand can have a span without end or a step next to nothing).
     #[must_use]
     pub fn ticks(&self) -> usize {
         if self.step > 0.0 {
-            ((self.hi - self.lo) / self.step).round() as usize + 1
+            // A float as `usize` is held at the ends of `usize` (and not a number is 0), so only the `+ 1` could overflow.
+            let intervals = ((self.hi - self.lo) / self.step).round() as usize;
+            intervals.min(MAX_TICKS - 1) + 1
         } else {
             1
         }
@@ -58,11 +68,17 @@ pub fn nice_step(range: f32, target: u32) -> f32 {
     } else {
         10.0
     };
-    m * mag
+    let step = m * mag;
+    // A range next to nothing cut into many parts is less than the smallest `f32`: one interval then, the range itself.
+    if step > 0.0 && step.is_finite() {
+        step
+    } else {
+        range
+    }
 }
 
 /// An axis that holds `lo..=hi` with round ticks, about `target` intervals. A range that is empty, or not a number, gets one
-/// that can be drawn.
+/// that can be drawn; one beyond [`LIMIT`] is held at it.
 ///
 /// ```
 /// let a = fusuma_charts::axis(3.0, 97.0, 4);
@@ -71,7 +87,7 @@ pub fn nice_step(range: f32, target: u32) -> f32 {
 #[must_use]
 pub fn axis(lo: f32, hi: f32, target: u32) -> Axis {
     let (mut lo, mut hi) = if lo.is_finite() && hi.is_finite() && lo <= hi {
-        (lo, hi)
+        (lo.clamp(-LIMIT, LIMIT), hi.clamp(-LIMIT, LIMIT))
     } else {
         (0.0, 1.0)
     };
@@ -86,10 +102,26 @@ pub fn axis(lo: f32, hi: f32, target: u32) -> Axis {
         }
     }
     let step = nice_step(hi - lo, target);
-    Axis {
+    let round = Axis {
         lo: (lo / step).floor() * step,
         hi: (hi / step).ceil() * step,
         step,
+    };
+    if round.lo.is_finite() && round.hi.is_finite() && round.lo < round.hi {
+        round
+    } else if lo < hi {
+        // Too close together, that far from zero, to be rounded: the range as it is, in one interval.
+        Axis {
+            lo,
+            hi,
+            step: hi - lo,
+        }
+    } else {
+        Axis {
+            lo: 0.0,
+            hi: 1.0,
+            step: 1.0,
+        }
     }
 }
 
@@ -181,6 +213,11 @@ mod tests {
         assert_eq!(nice_step(0.0, 4), 1.0);
         assert_eq!(nice_step(f32::NAN, 4), 1.0);
         assert_eq!(nice_step(10.0, 0), 1.0);
+        // The smallest `f32` cannot be cut: the step is the range itself.
+        let least = f32::from_bits(1);
+        assert_eq!(nice_step(least, 1000), least, "too small to cut");
+        let small = nice_step(2e-40, 1000);
+        assert!(small > 0.0 && small <= 2e-40, "{small:e}");
     }
 
     #[test]
@@ -204,6 +241,58 @@ mod tests {
         assert_eq!((n.lo, n.hi), (0.0, 1.0));
         let r = axis(9.0, 2.0, 4);
         assert_eq!((r.lo, r.hi), (0.0, 1.0));
+    }
+
+    /// Found by drawing every kind of chart with `f32::MAX` and `-f32::MAX` in its data: the span was infinite, the count of
+    /// ticks the largest `usize`, and `+ 1` overflowed.
+    #[test]
+    fn numbers_at_the_ends_of_f32_still_make_an_axis_with_a_few_ticks() {
+        for (lo, hi) in [
+            (-f32::MAX, f32::MAX),
+            (0.0, f32::MAX),
+            (-f32::MAX, 0.0),
+            (3e38, 3.2e38),
+            (1e30, 1.000_001e30),
+            (1e-40, 3e-40),
+            (f32::MIN_POSITIVE / 4.0, f32::MIN_POSITIVE / 4.0),
+            (1e30, 1.000_000_1e30),
+            (16_777_216.0, 16_777_218.0),
+        ] {
+            for target in [1, 4, 5, 1000] {
+                let a = axis(lo, hi, target);
+                assert!(
+                    a.lo.is_finite() && a.hi.is_finite() && a.step > 0.0,
+                    "{a:?}"
+                );
+                assert!(a.lo < a.hi, "{a:?}");
+                assert!((1..=MAX_TICKS).contains(&a.ticks()), "{a:?}");
+                assert!(a.tick(a.ticks() - 1).is_finite());
+                assert!(
+                    a.lo.abs() <= LIMIT * 4.0 && a.hi.abs() <= LIMIT * 4.0,
+                    "{a:?}"
+                );
+            }
+        }
+        assert_eq!(axis(-f32::MAX, f32::MAX, 4).ticks(), 5);
+        // Next to each other and far from zero: rounding to a step puts both on one number, so the range is kept as it is.
+        for (lo, hi, target) in [
+            (-1.010_438_3e3_f32, -1.010_438_23e3_f32, 1),
+            (-7.148_145e27, -7.148_144_6e27, 4),
+            (1.501_565_7e9, 1.501_565_8e9, 5),
+        ] {
+            assert!(lo < hi);
+            let a = axis(lo, hi, target);
+            assert_eq!((a.lo, a.hi, a.ticks()), (lo, hi, 2), "{a:?}");
+        }
+        // An axis made by hand.
+        let by_hand = |lo, hi, step| Axis { lo, hi, step }.ticks();
+        assert_eq!(by_hand(-f32::MAX, f32::MAX, 1.0), MAX_TICKS);
+        assert_eq!(by_hand(0.0, f32::INFINITY, 1.0), MAX_TICKS);
+        assert_eq!(by_hand(0.0, 1.0, f32::MIN_POSITIVE), MAX_TICKS);
+        assert_eq!(by_hand(0.0, 255.0, 1.0), MAX_TICKS);
+        assert_eq!(by_hand(0.0, 254.0, 1.0), 255);
+        assert_eq!(by_hand(0.0, f32::NAN, 1.0), 1);
+        assert_eq!(by_hand(0.0, 1.0, 0.0), 1);
     }
 
     #[test]

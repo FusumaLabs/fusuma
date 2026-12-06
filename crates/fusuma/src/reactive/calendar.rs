@@ -92,17 +92,19 @@ pub const fn weekday(year: i32, month: u8, day: u8) -> u8 {
     } else {
         month
     };
-    let y = if m < 3 { year - 1 } else { year };
+    // In 64 bits: a year at the ends of `i32` is still a year.
+    let y = if m < 3 { year as i64 - 1 } else { year as i64 };
     // 0 is Sunday here.
     let sunday_first = (y + y.div_euclid(4) - y.div_euclid(100)
         + y.div_euclid(400)
-        + T[(m - 1) as usize]
-        + day as i32)
+        + T[(m - 1) as usize] as i64
+        + day as i64)
         .rem_euclid(7);
     ((sunday_first + 6) % 7) as u8
 }
 
-/// The month `delta` months from `month` of `year`.
+/// The month `delta` months from `month` of `year`. Any year and any `delta` give an answer: a year past the ends of `i32` is
+/// held there.
 ///
 /// # Example
 ///
@@ -114,8 +116,17 @@ pub const fn weekday(year: i32, month: u8, day: u8) -> u8 {
 /// ```
 #[must_use]
 pub const fn shift_month(year: i32, month: u8, delta: i32) -> (i32, u8) {
-    let index = year * 12 + (month as i32 - 1) + delta;
-    (index.div_euclid(12), (index.rem_euclid(12) + 1) as u8)
+    // In 64 bits, and the year held at the ends of `i32`: any year and any number of months give an answer.
+    let index = year as i64 * 12 + (month as i64 - 1) + delta as i64;
+    let y = index.div_euclid(12);
+    let year = if y > i32::MAX as i64 {
+        i32::MAX
+    } else if y < i32::MIN as i64 {
+        i32::MIN
+    } else {
+        y as i32
+    };
+    (year, (index.rem_euclid(12) + 1) as u8)
 }
 
 /// How many cells a month grid has: six weeks of seven days, enough for any month.
@@ -366,11 +377,13 @@ pub const MINUTE_STEP: i32 = 5;
 /// ```
 #[must_use]
 pub const fn step_time(hour: u8, minute: u8, part: TimePart, delta: i32) -> (u8, u8) {
-    let h = hour as i32;
-    let m = minute as i32;
+    // In 64 bits: any number of steps wraps round, none overflows.
+    let h = hour as i64;
+    let m = minute as i64;
+    let delta = delta as i64;
     match part {
         TimePart::Hour => ((h + delta).rem_euclid(24) as u8, minute),
-        TimePart::Minute => (hour, (m + delta * MINUTE_STEP).rem_euclid(60) as u8),
+        TimePart::Minute => (hour, (m + delta * MINUTE_STEP as i64).rem_euclid(60) as u8),
     }
 }
 
@@ -479,6 +492,59 @@ impl<M> ViewMarker for TimePicker<M> {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Found by reading: these are public and take any `i32`, and the sums were made in 32 bits, so a year or a count of steps
+    /// near the ends of `i32` overflowed (a panic in a debug build).
+    #[test]
+    fn years_and_steps_at_the_ends_of_i32_give_an_answer() {
+        // The Gregorian calendar comes round every 400 years, so these are checked against years near our own.
+        let near_top = i32::MAX - (i32::MAX - 2000) % 400;
+        let near_bottom = i32::MIN + (400 - i32::MIN.rem_euclid(400));
+        for year in [near_top, near_bottom] {
+            assert_eq!(year.rem_euclid(400), 0);
+            for (month, day) in [(1, 1), (2, 29), (12, 31)] {
+                assert_eq!(
+                    weekday(year, month, day),
+                    weekday(2000, month, day),
+                    "{year}"
+                );
+            }
+        }
+        for year in [i32::MIN, i32::MAX] {
+            for month in [0, 1, 2, 3, 12, 255] {
+                assert!(weekday(year, month, 255) < 7);
+                assert!(first_cell(year, month, true) < 7);
+            }
+        }
+        assert_eq!(weekday(i32::MIN, 1, 1), weekday(i32::MIN + 400, 1, 1));
+        assert_eq!(
+            shift_month(i32::MAX, 12, 1),
+            (i32::MAX, 1),
+            "held at the last year"
+        );
+        assert_eq!(
+            shift_month(i32::MIN, 1, -1),
+            (i32::MIN, 12),
+            "and at the first"
+        );
+        assert_eq!(shift_month(i32::MAX, 6, i32::MAX), (i32::MAX, 1));
+        assert_eq!(
+            shift_month(i32::MAX, 1, i32::MIN),
+            (i32::MAX - 178_956_971, 5)
+        );
+        assert_eq!(shift_month(0, 1, i32::MAX), (178_956_970, 8));
+        assert_eq!(
+            shift_month(2024, 0, 0),
+            (2023, 12),
+            "month 0 is the one before January"
+        );
+        assert_eq!(step_time(23, 59, TimePart::Hour, i32::MAX), (6, 59));
+        assert_eq!(step_time(0, 0, TimePart::Hour, i32::MIN), (16, 0));
+        assert_eq!(step_time(9, 55, TimePart::Minute, i32::MAX), (9, 30));
+        assert_eq!(step_time(9, 0, TimePart::Minute, i32::MIN), (9, 20));
+        assert_eq!(step_time(255, 255, TimePart::Hour, 1), (16, 255));
+        assert_eq!(step_time(255, 255, TimePart::Minute, 1), (255, 20));
+    }
 
     #[test]
     fn leap_years_and_month_lengths_follow_the_gregorian_rules() {
