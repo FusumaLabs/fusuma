@@ -227,13 +227,14 @@ impl<const N: usize> Tree<N> {
             offset,
             content,
             bar: shown,
+            cue,
             ..
         } = n.kind
         {
             let sideways = n.kind.scrolls_x();
             let inner = n.style.inner(n.rect);
             let view = if sideways { inner.w } else { inner.h };
-            let alpha = crate::scrollbar::bar_alpha(shown, theme);
+            let alpha = crate::scrollbar::bar_alpha(shown, cue, theme);
             let color = crate::scrollbar::bar_color(theme, alpha, r.capabilities().alpha);
             if let Some(color) = color.filter(|_| content > view && view > 0) {
                 let track = n.rect;

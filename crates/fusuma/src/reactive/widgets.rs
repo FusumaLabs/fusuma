@@ -605,6 +605,8 @@ pub struct Special<C, M> {
     on_dismiss: Option<M>,
     /// A hover card: the side of its anchor, how it lines up, and the wait in milliseconds.
     hover: (fusuma_ui::Side, fusuma_ui::Align, u16),
+    /// A scroll container: keep a faint bar at rest.
+    cue: bool,
 }
 
 /// A column that scrolls when its content is taller than it is (give it a height).
@@ -630,6 +632,7 @@ pub const fn scroll<C, M>(children: C) -> Special<C, M> {
         anchor: None,
         on_dismiss: None,
         hover: HOVER,
+        cue: false,
     }
 }
 
@@ -655,6 +658,7 @@ pub const fn scroll_x<C, M>(children: C) -> Special<C, M> {
         anchor: None,
         on_dismiss: None,
         hover: HOVER,
+        cue: false,
     }
 }
 
@@ -679,6 +683,7 @@ pub const fn tab_bar<C, M>(children: C) -> Special<C, M> {
         anchor: None,
         on_dismiss: None,
         hover: HOVER,
+        cue: false,
     }
 }
 
@@ -706,6 +711,7 @@ pub const fn dialog<C, M>(open: bool, children: C) -> Special<C, M> {
         anchor: None,
         on_dismiss: None,
         hover: HOVER,
+        cue: false,
     }
 }
 
@@ -730,6 +736,7 @@ pub const fn bottom_sheet<C, M>(open: bool, children: C) -> Special<C, M> {
         anchor: None,
         on_dismiss: None,
         hover: HOVER,
+        cue: false,
     }
 }
 
@@ -764,6 +771,7 @@ pub const fn hover_card<C, M>(anchor: fusuma_ui::Id, children: C) -> Special<C, 
         anchor: Some(anchor),
         on_dismiss: None,
         hover: HOVER,
+        cue: false,
     }
 }
 
@@ -794,10 +802,28 @@ pub const fn menu<C, M>(open: bool, anchor: fusuma_ui::Id, children: C) -> Speci
         anchor: Some(anchor),
         on_dismiss: None,
         hover: HOVER,
+        cue: false,
     }
 }
 
 impl<C, M> Special<C, M> {
+    /// A scroll container keeps a faint bar at rest while there is more than shows, so it says that it scrolls (by default the bar
+    /// shows while the content moves and then fades). Does nothing for the other kinds.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fusuma::{Length, button, column, scroll};
+    /// let view = column((scroll((button("One"), button("Two"))).height(Length::Fixed(30)).cue(true),));
+    /// let built = fusuma::doc::built::<(), _>(&view);
+    /// assert_eq!(built.texts(), ["One", "Two"]);
+    /// ```
+    #[must_use]
+    pub const fn cue(mut self, on: bool) -> Self {
+        self.cue = on;
+        self
+    }
+
     /// Room around the children.
     #[must_use]
     pub fn padding(mut self, px: u32) -> Self {
@@ -905,7 +931,8 @@ impl<M: Clone, C: Children<M>> Special<C, M> {
                     cx.tree.open_on_hover(node, anchor, self.hover.2);
                 }
             }
-            Kind::Scroll | Kind::ScrollX | Kind::TabBar => {}
+            Kind::Scroll | Kind::ScrollX => cx.tree.set_scroll_cue(node, self.cue),
+            Kind::TabBar => {}
         }
         if let Some(m) = &self.on_dismiss {
             cx.msgs.on(node, Handler::Dismiss(m.clone()));

@@ -1429,6 +1429,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                 }
             });
             scroll(entries)
+                .cue(true)
                 .width(Length::Fixed(side))
                 .height(Length::Fill(1))
                 .padding(sp.sm)

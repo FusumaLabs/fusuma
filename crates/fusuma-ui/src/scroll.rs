@@ -629,3 +629,56 @@ fn a_finger_holding_a_drag_keeps_the_scrollbar_and_a_stale_handle_has_none() {
     u.t.remove(u.scroll);
     assert_eq!(u.t.scrollbar_alpha(u.scroll, &THEME), None, "stale handle");
 }
+
+#[test]
+fn a_container_with_a_cue_keeps_a_faint_bar_at_rest_and_one_without_loses_it() {
+    let mut u = ui();
+    let view = u.t.rect(u.scroll).unwrap();
+    let x = view.x + 20;
+    u.t.set_scroll_cue(u.scroll, true);
+    // Before any move the bar is already faint; after a move it shows whole, then settles on the faint one, not on none.
+    assert_eq!(
+        u.t.scrollbar_alpha(u.scroll, &THEME),
+        Some(crate::scrollbar::CUE_ALPHA)
+    );
+    u.t.pointer(Pointer::Down(Point::new(x, view.y + 80)));
+    u.t.pointer(Pointer::Move(Point::new(x, view.y + 40)));
+    u.t.pointer(Pointer::Up(Point::new(x, view.y + 40)));
+    u.t.pointer(Pointer::Leave);
+    u.t.advance(&THEME, 16);
+    assert_eq!(u.t.scrollbar_alpha(u.scroll, &THEME), Some(255));
+    for _ in 0..100 {
+        u.t.advance(&THEME, 16);
+    }
+    assert_eq!(
+        u.t.scrollbar_alpha(u.scroll, &THEME),
+        Some(crate::scrollbar::CUE_ALPHA)
+    );
+    assert!(!u.t.advance(&THEME, 16), "at rest: nothing to redraw");
+    u.t.set_scroll_cue(u.scroll, false);
+    assert_eq!(
+        u.t.scrollbar_alpha(u.scroll, &THEME),
+        Some(0),
+        "no cue, no bar"
+    );
+}
+
+#[test]
+fn a_cue_is_drawn_at_rest_without_any_move() {
+    let mut u = ui();
+    let mut s = screen();
+    let view = u.t.rect(u.scroll).unwrap();
+    let bar_x = view.right() - 5;
+    let marked = |s: &VelloCpu| {
+        (view.y..view.bottom()).any(|y| s.pixel(bar_x, y).unwrap() != THEME.colors.background)
+    };
+    paint(&mut u, &mut s);
+    let before = marked(&s);
+    u.t.set_scroll_cue(u.scroll, true);
+    paint(&mut u, &mut s);
+    assert!(marked(&s), "a faint bar, with no move at all");
+    assert!(!before || marked(&s));
+    u.t.set_scroll_cue(u.scroll, false);
+    paint(&mut u, &mut s);
+    assert_eq!(marked(&s), before, "no cue, no bar");
+}

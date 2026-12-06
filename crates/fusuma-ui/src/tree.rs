@@ -1339,6 +1339,8 @@ pub(crate) enum Kind {
         /// Milliseconds since the content last moved, for the scrollbar that shows while it moves and then fades;
         /// [`BAR_HIDDEN`] once it has faded (and before the first move).
         bar: u16,
+        /// Whether a faint bar stays at rest while there is more than shows ([`Tree::set_scroll_cue`]).
+        cue: bool,
     },
 }
 
@@ -2420,6 +2422,7 @@ impl<const N: usize> Tree<N> {
                 content: 0,
                 over: 0,
                 bar: BAR_HIDDEN,
+                cue: false,
             },
             style,
         )

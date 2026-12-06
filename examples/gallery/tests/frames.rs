@@ -142,3 +142,19 @@ fn cards_in_a_row_of_a_grid_are_as_tall_as_each_other() {
         }
     }
 }
+
+/// The sidebar scrolls, and says so at rest: a faint bar stays after the bar of a move has faded.
+#[test]
+fn the_sidebar_keeps_a_faint_scrollbar_at_rest() {
+    let mut s = shown(Page::Buttons, 1100, 500, false, false);
+    for _ in 0..200 {
+        App::tick(&mut s, 16);
+    }
+    let item = s.sidebar_item(Page::Foundations).unwrap();
+    let side = s.tree().parent_of(item).unwrap();
+    let alpha = s.tree().scrollbar_alpha(side, s.theme()).unwrap();
+    assert!(
+        (1..255).contains(&alpha),
+        "faint, not gone or whole: {alpha}"
+    );
+}

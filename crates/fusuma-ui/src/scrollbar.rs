@@ -21,20 +21,27 @@ pub(crate) fn bar_row(r: Rect, theme: &Theme) -> Rect {
     Rect::new(r.x, r.bottom() - h as i32, r.w, h)
 }
 
-/// How strongly a bar `ms` milliseconds after the last move shows, 0 (gone) to 255.
-pub(crate) fn bar_alpha(ms: u16, theme: &Theme) -> u8 {
+/// How strongly a bar of a container with a resting cue shows once it has faded: faint, but there, and past the half that a
+/// panel that cannot blend still draws whole.
+pub(crate) const CUE_ALPHA: u8 = 140;
+
+/// How strongly a bar `ms` milliseconds after the last move shows, 0 (gone) to 255. With a `cue` it never goes below
+/// [`CUE_ALPHA`]: that is what says at rest that there is more than shows.
+pub(crate) fn bar_alpha(ms: u16, cue: bool, theme: &Theme) -> u8 {
+    let floor = if cue { CUE_ALPHA } else { 0 };
     if ms == BAR_HIDDEN {
-        return 0;
+        return floor;
     }
     let (hold, fade) = (theme.motion.bar_hold_ms, theme.motion.bar_fade_ms);
     let ms = u32::from(ms);
-    if ms < hold {
+    let alpha = if ms < hold {
         255
     } else if ms >= hold.saturating_add(fade) {
         0
     } else {
         (255 - (ms - hold) * 255 / fade) as u8
-    }
+    };
+    alpha.max(floor)
 }
 
 /// The colour of a bar at full strength: between the hairline and the strong ink.
@@ -80,7 +87,7 @@ impl<const N: usize> Tree<N> {
             if !self.nodes[i].alive() {
                 continue;
             }
-            let Kind::Scroll { bar, .. } = self.nodes[i].kind else {
+            let Kind::Scroll { bar, cue, .. } = self.nodes[i].kind else {
                 continue;
             };
             if bar == BAR_HIDDEN {
@@ -99,7 +106,7 @@ impl<const N: usize> Tree<N> {
             if let Kind::Scroll { bar, .. } = &mut self.nodes[i].kind {
                 *bar = next;
             }
-            if bar_alpha(bar, theme) != bar_alpha(next, theme) {
+            if bar_alpha(bar, cue, theme) != bar_alpha(next, cue, theme) {
                 changed = true;
                 // A container whose pixels are being moved redraws its bar column anyway (see `shift_plan`).
                 if shifting != Some(i) {
@@ -117,13 +124,26 @@ impl<const N: usize> Tree<N> {
         awake || changed
     }
 
+    /// Whether scroll container `id` keeps a faint bar at rest while there is more than shows (the bar otherwise fades away
+    /// after a move, and nothing says the container scrolls). Does nothing for another kind of node.
+    pub fn set_scroll_cue(&mut self, id: crate::NodeId, on: bool) {
+        let Some(i) = self.slot(id) else { return };
+        let rect = self.nodes[i].rect;
+        if let Kind::Scroll { cue, .. } = &mut self.nodes[i].kind
+            && *cue != on
+        {
+            *cue = on;
+            self.add_damage(rect);
+        }
+    }
+
     /// How strongly container `id`'s scrollbar shows now, 0 (hidden) to 255; `None` for a stale handle or another
     /// kind of node.
     #[must_use]
     pub fn scrollbar_alpha(&self, id: crate::NodeId, theme: &Theme) -> Option<u8> {
         let i = self.slot(id)?;
         match self.nodes[i].kind {
-            Kind::Scroll { bar, .. } => Some(bar_alpha(bar, theme)),
+            Kind::Scroll { bar, cue, .. } => Some(bar_alpha(bar, cue, theme)),
             _ => None,
         }
     }
@@ -139,18 +159,28 @@ mod tests {
     #[test]
     fn a_bar_holds_then_fades_then_is_gone() {
         let (hold, fade) = (T.motion.bar_hold_ms as u16, T.motion.bar_fade_ms as u16);
-        assert_eq!(bar_alpha(BAR_HIDDEN, &T), 0);
-        assert_eq!(bar_alpha(0, &T), 255);
-        assert_eq!(bar_alpha(hold - 1, &T), 255);
-        assert!((100..160).contains(&bar_alpha(hold + fade / 2, &T)));
-        assert_eq!(bar_alpha(hold + fade, &T), 0);
+        assert_eq!(bar_alpha(BAR_HIDDEN, false, &T), 0);
+        assert_eq!(bar_alpha(0, false, &T), 255);
+        assert_eq!(bar_alpha(hold - 1, false, &T), 255);
+        assert!((100..160).contains(&bar_alpha(hold + fade / 2, false, &T)));
+        assert_eq!(bar_alpha(hold + fade, false, &T), 0);
         let mut instant = T;
         instant.motion.bar_fade_ms = 0;
         assert_eq!(
-            bar_alpha(hold, &instant),
+            bar_alpha(hold, false, &instant),
             0,
             "no fade: gone at once, no division by zero"
         );
+    }
+
+    #[test]
+    fn a_cue_keeps_a_faint_bar_at_rest_that_still_shows_without_blending() {
+        let (hold, fade) = (T.motion.bar_hold_ms as u16, T.motion.bar_fade_ms as u16);
+        assert_eq!(bar_alpha(BAR_HIDDEN, true, &T), CUE_ALPHA);
+        assert_eq!(bar_alpha(hold + fade, true, &T), CUE_ALPHA);
+        assert_eq!(bar_alpha(0, true, &T), 255, "a move still shows it whole");
+        assert!(bar_color(&T, CUE_ALPHA, true).is_some());
+        assert!(bar_color(&T, CUE_ALPHA, false).is_some());
     }
 
     #[test]
