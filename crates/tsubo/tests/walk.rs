@@ -13,7 +13,7 @@
 use taffy::prelude as t;
 use taffy::prelude::{FromLength as _, TaffyAuto as _, TaffyMaxContent as _};
 use tsubo::tree::{Dirty, Nodes, Style, layout, mark};
-use tsubo::{Axis, CrossAlign, Justify, Length, Pin, Rect, Size, Track};
+use tsubo::{Axis, CrossAlign, Justify, Length, Pin, Rect, SelfAlign, Size, Track};
 
 fn plan() -> (u64, u32) {
     let get = |k: &str| std::env::var(k).ok().and_then(|v| v.parse().ok());
@@ -773,6 +773,40 @@ fn a_dense_grid_fills_its_holes_when_the_tree_lends_the_bytes() {
     // With too few bytes for its rows it places in order, rather than half of each.
     assert_eq!(build(true, 1), build(false, 64));
     assert_eq!(build(true, 0), build(false, 64));
+}
+
+#[test]
+fn a_grid_cell_sits_in_its_row_by_its_own_align_self_and_not_only_the_grids() {
+    // A card with a fixed height 10 and one without: the row is 40 high (the tall neighbour). The grid starts its cells at the
+    // top; the second cell asks to stretch, the third to sit at the bottom.
+    let mut tree = Tree::new();
+    let grid = tree.add(
+        None,
+        Style {
+            cols: 3,
+            width: Length::Fixed(300),
+            ..Style::DEFAULT
+        },
+    );
+    let cell = |h: u32, align_self: SelfAlign| Style {
+        height: Length::Fixed(h),
+        align_self,
+        ..Style::DEFAULT
+    };
+    let a = tree.add(Some(grid), cell(40, SelfAlign::Auto));
+    let b = tree.add(
+        Some(grid),
+        Style {
+            height: Length::Content,
+            align_self: SelfAlign::Stretch,
+            ..Style::DEFAULT
+        },
+    );
+    let c = tree.add(Some(grid), cell(10, SelfAlign::End));
+    layout(&mut tree, 0, BOUNDS);
+    assert_eq!(tree.nodes[a].rect.h, 40);
+    assert_eq!(tree.nodes[b].rect.h, 40, "stretched to the row");
+    assert_eq!(tree.nodes[c].rect.y, 30, "at the bottom of the row");
 }
 
 #[test]

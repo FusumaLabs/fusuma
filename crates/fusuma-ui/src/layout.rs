@@ -84,6 +84,18 @@ fn weight(w: u16) -> u32 {
 }
 
 /// `n * num / den`, without overflowing.
+/// How `child` sits across its line: its own `align_self` (with `box-model`), else what the container says.
+#[cfg(feature = "box-model")]
+fn across(child: &Style, parent: CrossAlign) -> CrossAlign {
+    tsubo::tree::align_of(child.align_self, parent)
+}
+
+/// How `child` sits across its line: what the container says (no `align_self` without `box-model`).
+#[cfg(not(feature = "box-model"))]
+const fn across(_child: &Style, parent: CrossAlign) -> CrossAlign {
+    parent
+}
+
 #[cfg(feature = "box-model")]
 fn share(n: u32, num: u32, den: u32) -> u32 {
     (u64::from(n) * u64::from(num) / u64::from(den.max(1))) as u32
@@ -685,7 +697,9 @@ impl<const N: usize> Tree<N> {
         while let Some((kid, bottom)) = cur.take_ended() {
             let k = usize::from(kid);
             let (st, r) = (self.nodes[k].style, self.nodes[k].rect);
-            if self.nodes[i].style.align != CrossAlign::Stretch || st.height != Length::Content {
+            if across(&st, self.nodes[i].style.align) != CrossAlign::Stretch
+                || st.height != Length::Content
+            {
                 continue;
             }
             let bottom = offset(inner.y, i64::from(bottom) - i64::from(st.margin_px()));
@@ -744,7 +758,7 @@ impl<const N: usize> Tree<N> {
                 Length::Fixed(f) => Some(f),
                 _ => None,
             };
-            let (h, dy) = tsubo::wrap::in_line(st.align, fixed, s.h, line_h, m2);
+            let (h, dy) = tsubo::wrap::in_line(across(&style, st.align), fixed, s.h, line_h, m2);
             let (sx, sy) = self.nodes[ci].shift;
             let x = i64::from(x) + i64::from(m) + i64::from(dx);
             let left = if self.rtl {

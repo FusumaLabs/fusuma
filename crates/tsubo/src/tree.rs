@@ -741,7 +741,8 @@ fn measure_one<T: Nodes>(tree: &mut T, id: T::Id, placed: bool) -> Met {
             if cs.pin != Pin::Flow {
                 continue;
             }
-            let lined = st.axis == Axis::Row && align_of(&cs, st.align) == CrossAlign::Baseline;
+            let lined =
+                st.axis == Axis::Row && align_of(cs.align_self, st.align) == CrossAlign::Baseline;
             let base = if lined { tree.baseline(ci) } else { None };
             all.add(st.axis, tree.measured(ci), cs.margin, base);
         }
@@ -931,10 +932,11 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
             Length::Fixed(f) => Some(f),
             _ => None,
         };
-        let (mut h, dy) = in_line(st.align, fixed, size.h, slot.line_h, m2);
+        let align = align_of(cs.align_self, st.align);
+        let (mut h, dy) = in_line(align, fixed, size.h, slot.line_h, m2);
         // A stretched child over several rows reaches down to the bottom of its last one: a copy of the walk goes on until
         // that row is known.
-        if cs.row_span > 1 && st.align == CrossAlign::Stretch && cs.height == Length::Content {
+        if cs.row_span > 1 && align == CrossAlign::Stretch && cs.height == Length::Content {
             let mut ahead = cur;
             'ahead: loop {
                 let more = wrap.next(&kids, inner.w, &grid, &mut ahead).is_some();
@@ -965,8 +967,9 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
     }
 }
 
-const fn align_of(child: &Style, parent: CrossAlign) -> CrossAlign {
-    match child.align_self {
+/// How a child sits across its line: its own `align_self`, or what the parent says.
+pub const fn align_of(own: SelfAlign, parent: CrossAlign) -> CrossAlign {
+    match own {
         SelfAlign::Auto => parent,
         SelfAlign::Start => CrossAlign::Start,
         SelfAlign::Center => CrossAlign::Center,
@@ -1024,7 +1027,7 @@ fn child_of<T: Nodes>(tree: &T, id: T::Id, parent: &Style, line: &Line) -> Optio
         margin: st.margin,
         auto_main,
         auto_cross,
-        align: align_of(&st, parent.align),
+        align: align_of(st.align_self, parent.align),
         cross: match cross_len {
             Length::Fill(_) => Cross::Fill,
             Length::Fixed(f) => Cross::Fixed(f),
