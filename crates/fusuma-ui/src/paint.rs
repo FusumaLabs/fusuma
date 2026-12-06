@@ -499,17 +499,13 @@ impl<const N: usize> Tree<N> {
                 if let Some(border) = look.border {
                     corners.stroke(r, rect, theme.border_width, border)?;
                 }
-                let m = Self::measure_icon_text(r, theme, icon, filled, text.as_str());
+                // A button in a box narrower than its text ends in an ellipsis.
+                let mut short = [0; crate::ellipsis::ROOM];
+                let room = rect.w.saturating_sub(theme.spacing.md.saturating_mul(2));
+                let (m, shown) =
+                    Self::fit_icon_text(r, theme, icon, filled, text.as_str(), room, &mut short);
                 let x = centred(rect, m.size()).x;
-                Self::paint_icon_text(
-                    r,
-                    theme,
-                    rect,
-                    x,
-                    m,
-                    text.as_str(),
-                    (look.text, look.background),
-                )?;
+                Self::paint_icon_text(r, theme, rect, x, m, shown, (look.text, look.background))?;
                 self.ring(i, r, theme, look.radius)
             }
         }

@@ -182,6 +182,41 @@ impl<const N: usize> Tree<N> {
         }
     }
 
+    /// [`measure_icon_text`](Self::measure_icon_text), with the text shortened by an ellipsis where the icon and the text together are
+    /// wider than `room` (a button, a tab or a row in a box that is narrower than it wants to be). Gives the measure and the text to draw.
+    pub(crate) fn fit_icon_text<'a, M: fusuma_render::Measure>(
+        r: &M,
+        theme: &Theme,
+        icon: Option<Icon>,
+        filled: bool,
+        text: &'a str,
+        room: u32,
+        buf: &'a mut [u8; crate::ellipsis::ROOM],
+    ) -> (IconText, &'a str) {
+        let m = Self::measure_icon_text(r, theme, icon, filled, text);
+        if m.size().w <= room {
+            return (m, text);
+        }
+        // What the icon and the gap take is not for the text.
+        let for_text = room.saturating_sub(m.size().w.saturating_sub(m.text.w));
+        let body = TextStyle::new(theme.text.body, Color::BLACK).font(theme.fonts.body);
+        let shown = crate::ellipsis::shortened(
+            text,
+            for_text,
+            crate::ellipsis::DOTS,
+            |s| r.measure_text(s, &body).w,
+            buf,
+        );
+        let text_size = r.measure_text(shown, &body);
+        (
+            IconText {
+                text: text_size,
+                ..m
+            },
+            shown,
+        )
+    }
+
     /// Draws an icon and the text after it on one line, starting at `x` and centred up and down in `area`, in
     /// `color`, cut to `area`.
     pub(crate) fn paint_icon_text<R: Renderer>(
@@ -242,11 +277,15 @@ impl<const N: usize> Tree<N> {
                 crate::cyberdeck::hatch_color(theme),
             )?;
         }
-        let m = Self::measure_icon_text(r, theme, icon, selected, text.as_str());
+        // A tab in a box narrower than its text ends in an ellipsis.
+        let mut short = [0; crate::ellipsis::ROOM];
+        let room = rect.w.saturating_sub(theme.spacing.md.saturating_mul(2));
+        let (m, shown) =
+            Self::fit_icon_text(r, theme, icon, selected, text.as_str(), room, &mut short);
         let size = m.size();
         let x = centred(rect, size).x;
         let behind = fill.unwrap_or_else(|| self.behind(i, theme));
-        Self::paint_icon_text(r, theme, rect, x, m, text.as_str(), (color, behind))?;
+        Self::paint_icon_text(r, theme, rect, x, m, shown, (color, behind))?;
         if let Some(color) = look.indicator {
             // The indicator of the chosen tab: a bar along the bottom edge.
             let bar = theme.border_width.max(3);

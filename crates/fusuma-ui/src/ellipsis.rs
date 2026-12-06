@@ -121,7 +121,11 @@ mod tests {
     }
 
     /// A renderer that keeps every text it is asked to draw.
-    struct Said(VelloCpu, std::vec::Vec<std::string::String>);
+    struct Said(
+        VelloCpu,
+        std::vec::Vec<std::string::String>,
+        std::vec::Vec<i32>,
+    );
 
     impl Renderer for Said {
         type Error = <VelloCpu as Renderer>::Error;
@@ -163,6 +167,7 @@ mod tests {
         }
         fn draw_text(&mut self, t: &str, p: Point, s: &TextStyle) -> Result<(), Self::Error> {
             self.1.push(t.into());
+            self.2.push(p.x);
             self.0.draw_text(t, p, s)
         }
         fn measure_text(&self, t: &str, s: &TextStyle) -> Size {
@@ -178,6 +183,7 @@ mod tests {
         let theme = Theme::DARK;
         let mut r = Said(
             fusuma_render_vello_cpu::new(200, 80).unwrap(),
+            std::vec::Vec::new(),
             std::vec::Vec::new(),
         );
         let mut t = Tree::<8>::new();
@@ -218,6 +224,77 @@ mod tests {
         );
         assert_eq!(said[1], "Fits");
         assert_eq!(said[2], "\u{e900}\u{e901}");
+    }
+
+    #[test]
+    fn a_button_a_tab_and_a_row_narrower_than_their_text_end_in_an_ellipsis_that_fits() {
+        let theme = Theme::DARK;
+        let long = "Something far too long for it";
+        let mut r = Said(
+            fusuma_render_vello_cpu::new(240, 200).unwrap(),
+            std::vec::Vec::new(),
+            std::vec::Vec::new(),
+        );
+        let mut t = Tree::<16>::new();
+        let root = t
+            .column(None, Style::new().align(CrossAlign::Start))
+            .unwrap();
+        let narrow = Style::new().width(Length::Fixed(96));
+        let b = t
+            .button(Some(root), long, crate::theme::ButtonVariant::Secondary)
+            .unwrap();
+        t.set_style(b, narrow);
+        let tab = t.tab(Some(root), None, long, false).unwrap();
+        t.set_style(tab, narrow);
+        let row = t.list_item(Some(root), long, false).unwrap();
+        t.set_style(row, narrow);
+        // With an icon in front, the icon and its gap are not for the text: all of it still fits the room, and starts where the
+        // button's content starts.
+        let with_icon = t
+            .button_with_icon(
+                Some(root),
+                fusuma_icons::Icon::Search,
+                long,
+                crate::theme::ButtonVariant::Secondary,
+            )
+            .unwrap();
+        t.set_style(with_icon, narrow);
+        // A button that fits is left alone.
+        t.button(Some(root), "Fits", crate::theme::ButtonVariant::Secondary)
+            .unwrap();
+        t.update(&r, &theme, Rect::new(0, 0, 240, 200));
+        t.paint(&mut r, &theme).unwrap();
+        let said: std::vec::Vec<&std::string::String> = r.1.iter().collect();
+        // The icon is drawn too, so the button with one says two things.
+        assert_eq!(said.len(), 6, "{said:?}");
+        let style = TextStyle::new(theme.text.body, Color::BLACK).font(theme.fonts.body);
+        let room = 96 - theme.spacing.md * 2;
+        for text in &said[..3] {
+            assert!(text.starts_with("Some") && text.ends_with(DOTS), "{text:?}");
+            let w = r.0.measure_text(text, &style).w;
+            assert!(w <= room, "{text:?} is {w} wide, the room is {room}");
+            // One more character would not fit.
+            let kept = text.trim_end_matches(DOTS).chars().count();
+            let more: std::string::String =
+                long.chars().take(kept + 1).chain(DOTS.chars()).collect();
+            assert!(
+                r.0.measure_text(&more, &style).w > room || more.contains(" \u{2026}"),
+                "{more:?} fits too"
+            );
+        }
+        // The button with an icon: its text ends in the mark, and icon, gap and text lie inside the button.
+        let at = t.rect(with_icon).unwrap();
+        let (icon_at, text_at) = (r.2[3], r.2[4]);
+        let text_w = r.0.measure_text(said[4], &style).w;
+        assert!(said[4].ends_with(DOTS), "{:?}", said[4]);
+        assert!(icon_at >= at.x, "the icon starts left of its button");
+        assert!(
+            text_at as u32 + text_w <= (at.x as u32) + at.w - theme.spacing.md,
+            "the text ({text_at} + {text_w}) runs into the padding of the button ({} + {})",
+            at.x,
+            at.w
+        );
+        assert_eq!(said[5].as_str(), "Fits");
     }
 
     #[test]

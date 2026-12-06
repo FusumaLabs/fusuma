@@ -778,7 +778,12 @@ impl<const N: usize> Tree<N> {
                     )?;
                 }
                 let label = look.text;
-                let m = Self::measure_icon_text(r, theme, icon, selected, text.as_str());
+                // A row in a box narrower than its text ends in an ellipsis.
+                let mut short = [0; crate::ellipsis::ROOM];
+                let side = if segment { 0 } else { theme.spacing.md };
+                let room = rect.w.saturating_sub(side.saturating_mul(2));
+                let (m, shown) =
+                    Self::fit_icon_text(r, theme, icon, selected, text.as_str(), room, &mut short);
                 let x = if segment {
                     let w = i32::try_from(m.size().w).unwrap_or(0);
                     px(rect.x, 0).saturating_add((rect.w as i32 - w) / 2)
@@ -786,7 +791,7 @@ impl<const N: usize> Tree<N> {
                     px(rect.x, theme.spacing.md)
                 };
                 let behind = look.fill.unwrap_or_else(|| self.behind(i, theme));
-                Self::paint_icon_text(r, theme, rect, x, m, text.as_str(), (label, behind))?;
+                Self::paint_icon_text(r, theme, rect, x, m, shown, (label, behind))?;
                 self.ring(i, r, theme, look.radius)
             }
             Kind::Switch { text, on } => {

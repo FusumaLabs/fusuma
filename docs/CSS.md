@@ -90,7 +90,7 @@ Legend: **yes**, **partly** (what is missing is said), **no, by choice**, **no, 
 
 | CSS | Fusuma | Where |
 |---|---|---|
-| `text-overflow: ellipsis` | partly: a label ends in `…` (pixels) or `~`/`…` (cells); buttons, items, tabs and paragraphs still clip | `fusuma-ui/src/ellipsis.rs` |
+| `text-overflow: ellipsis` | partly: a label, a button, a tab and a list item end in `…` (pixels); a label ends in `~`/`…` in cells; paragraphs and cell buttons still clip | `fusuma-ui/src/ellipsis.rs` |
 | `-webkit-line-clamp` | no, worth having for paragraphs | |
 | `white-space`, wrapping, `overflow-wrap` | yes: paragraphs wrap at spaces and break long words | `fusuma-text` |
 | `direction: rtl`, bidi | yes: right-to-left rows, flows and grids; the bidi algorithm for text | `fusuma-ui/src/layout.rs`, `fusuma-text` |
@@ -108,5 +108,5 @@ Legend: **yes**, **partly** (what is missing is said), **no, by choice**, **no, 
 
 ## What to build next
 
-In this order: ellipsis on buttons, items and tabs and a line clamp for paragraphs; per-side
+In this order: a line clamp for paragraphs; per-side
 margins; `align-content` in a grid. The rest above is left out on purpose.
