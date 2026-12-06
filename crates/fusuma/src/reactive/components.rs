@@ -1391,6 +1391,7 @@ pub struct Image {
     side: Option<(bool, u32)>,
     fit: fusuma_ui::Fit,
     at: fusuma_ui::Anchor,
+    smooth: bool,
 }
 
 /// An image of `width` x `height` pixels. A picture whose bytes are not `width * height * 4` is left out (the build fails
@@ -1420,6 +1421,7 @@ pub const fn image(width: u32, height: u32, rgba: &'static [u8]) -> Image {
         side: None,
         fit: fusuma_ui::Fit::Own,
         at: fusuma_ui::Anchor::CENTER,
+        smooth: false,
     }
 }
 
@@ -1453,6 +1455,24 @@ impl Image {
     #[must_use]
     pub const fn fit(mut self, fit: fusuma_ui::Fit) -> Self {
         self.fit = fit;
+        self
+    }
+
+    /// Smooths the picture (bilinear) where it is scaled to a box that is not its own size, instead of drawing each pixel as a block
+    /// (the default, which pixel art wants). A backend that cannot smooth draws it as it is.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fusuma::{column, image};
+    /// static PIXELS: [u8; 16] = [255; 16];
+    /// let view = column((image(2, 2, &PIXELS).boxed(8, 8).fit(fusuma::Fit::Fill).smooth(true),));
+    /// let built = fusuma::doc::built::<(), _>(&view);
+    /// assert_eq!(built.nodes(), 2);
+    /// ```
+    #[must_use]
+    pub const fn smooth(mut self, on: bool) -> Self {
+        self.smooth = on;
         self
     }
 
@@ -1495,6 +1515,7 @@ impl<M: Clone> View<M> for Image {
         cx.tree.set_style(node, self.style());
         cx.tree.set_image_fit(node, self.fit);
         cx.tree.set_image_anchor(node, self.at);
+        cx.tree.set_image_smooth(node, self.smooth);
         Ok(node)
     }
 
@@ -1502,6 +1523,7 @@ impl<M: Clone> View<M> for Image {
         cx.tree.set_style(node, self.style());
         cx.tree.set_image_fit(node, self.fit);
         cx.tree.set_image_anchor(node, self.at);
+        cx.tree.set_image_smooth(node, self.smooth);
     }
 }
 

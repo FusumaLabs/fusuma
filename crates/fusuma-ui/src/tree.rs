@@ -1269,6 +1269,8 @@ pub(crate) enum Kind {
         fit: fusuma_render::Fit,
         /// Where it sits in the box (the middle by default).
         at: fusuma_render::Anchor,
+        /// Smoothed (bilinear) when it is scaled ([`Tree::set_image_smooth`]); pixel for pixel by default.
+        smooth: bool,
     },
     /// A divider between two panes that the user drags: `permille` is where it is along its parent (a row: from the left; a
     /// column: from the top), and a drag or the arrow keys change it and send [`ActionKind::Changed`]. It does not move the panes
@@ -2617,6 +2619,7 @@ impl<const N: usize> Tree<N> {
                 h,
                 fit,
                 at: fusuma_render::Anchor::CENTER,
+                smooth: false,
             },
             Style::DEFAULT,
         )
@@ -2643,6 +2646,27 @@ impl<const N: usize> Tree<N> {
         {
             *a = at;
             self.request(i, Flags::PAINT);
+        }
+    }
+
+    /// Draws image `id` smoothed (bilinear) where it is scaled, instead of pixel for pixel (the default; pixel art wants that). At
+    /// its own size it makes no difference; a backend that cannot smooth draws it as it is.
+    pub fn set_image_smooth(&mut self, id: NodeId, on: bool) {
+        let Some(i) = self.slot(id) else { return };
+        if let Kind::Image { smooth, .. } = &mut self.nodes[i].kind
+            && *smooth != on
+        {
+            *smooth = on;
+            self.request(i, Flags::PAINT);
+        }
+    }
+
+    /// Whether an image is drawn smoothed when scaled; `None` for another kind of node.
+    #[must_use]
+    pub fn image_smooth(&self, id: NodeId) -> Option<bool> {
+        match self.nodes[self.slot(id)?].kind {
+            Kind::Image { smooth, .. } => Some(smooth),
+            _ => None,
         }
     }
 

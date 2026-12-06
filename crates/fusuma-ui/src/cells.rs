@@ -1029,6 +1029,7 @@ impl<const N: usize> Tree<N> {
                 h,
                 fit,
                 at: anchor,
+                ..
             } => {
                 // A coarse picture: each cell takes the colour of the pixel at its middle (a background colour), or, with no
                 // colours, a shade by how bright that pixel is.

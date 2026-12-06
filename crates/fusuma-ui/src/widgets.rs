@@ -919,6 +919,7 @@ impl<const N: usize> Tree<N> {
                 h,
                 fit,
                 at,
+                smooth,
             } => {
                 if !sane(rect) {
                     return Ok(());
@@ -926,6 +927,7 @@ impl<const N: usize> Tree<N> {
                 let Some(img) = fusuma_render::Image::new(u32::from(w), u32::from(h), rgba) else {
                     return Ok(());
                 };
+                let img = img.smooth(smooth);
                 let to = fit.place_at(u32::from(w), u32::from(h), rect, at);
                 Self::in_clip(r, rect, |r| {
                     if (to.w, to.h) == (u32::from(w), u32::from(h)) {
@@ -2011,6 +2013,50 @@ mod tests {
         assert!(!t.needs_frame());
         t.set_image_fit(img, Fit::Cover);
         assert!(t.needs_frame());
+    }
+
+    #[test]
+    fn a_scaled_image_is_smoothed_only_when_asked() {
+        use fusuma_render::{Color, Renderer};
+        // Two pixels side by side, black and white, stretched to 16 wide: blocks by default, a ramp when smoothed.
+        static TWO: [u8; 8] = [0, 0, 0, 255, 255, 255, 255, 255];
+        let mut t = Tree::<8>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let img = t.image(Some(root), 2, 1, &TWO).unwrap();
+        t.set_style(
+            img,
+            Style::new()
+                .width(crate::tree::Length::Fixed(16))
+                .height(crate::tree::Length::Fixed(4)),
+        );
+        t.set_image_fit(img, fusuma_render::Fit::Fill);
+        let mut r = screen();
+        t.update(&r, &THEME, Rect::new(0, 0, 100, 100));
+        let row = |t: &mut Tree<8>, r: &mut VelloCpu| {
+            r.clear(Color::rgb(255, 0, 0)).unwrap();
+            t.paint(r, &THEME).unwrap();
+            let b = t.rect(img).unwrap();
+            (0..16)
+                .map(|x| r.pixel(b.x + x, b.y + 1).unwrap().r)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(t.image_smooth(img), Some(false));
+        let blocks = row(&mut t, &mut r);
+        assert!(blocks.iter().all(|&v| v == 0 || v == 255), "{blocks:?}");
+        t.set_image_smooth(img, true);
+        assert!(t.needs_frame());
+        let ramp = row(&mut t, &mut r);
+        assert!(ramp.iter().any(|&v| v != 0 && v != 255), "{ramp:?}");
+        assert!(
+            ramp.windows(2).all(|w| w[0] <= w[1]),
+            "rises left to right: {ramp:?}"
+        );
+        t.set_image_smooth(img, true);
+        t.update(&r, &THEME, Rect::new(0, 0, 100, 100));
+        assert!(!t.needs_frame(), "the same again draws nothing");
+        assert_eq!(t.image_smooth(root), None, "not an image");
+        t.set_image_smooth(img, false);
+        assert_eq!(row(&mut t, &mut r), blocks);
     }
 
     #[test]
