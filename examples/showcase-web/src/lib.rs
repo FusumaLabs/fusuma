@@ -669,7 +669,11 @@ fn install(state: &Shared) {
         let unit = if e.delta_mode() == 1 { LINE_PX } else { 1.0 };
         let dpr = st.borrow().dpr;
         let turn = |d: f64| (d * unit * dpr).round().clamp(-100_000.0, 100_000.0) as i32;
-        let (dx, dy) = (turn(e.delta_x()), turn(e.delta_y()));
+        let (mut dx, mut dy) = (turn(e.delta_x()), turn(e.delta_y()));
+        // Shift and the wheel turn a row (some browsers say so in `delta_x`, some leave it in `delta_y`).
+        if e.shift_key() && dx == 0 {
+            (dx, dy) = (dy, 0);
+        }
         // A sideways swipe turns a row; the up and down wheel a column. A framed app that has nothing to scroll there leaves
         // the turn to the page (a pinch, with the control key, is the page's too).
         let sideways = dx.abs() > dy.abs();
