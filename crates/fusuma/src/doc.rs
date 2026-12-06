@@ -75,7 +75,12 @@ pub fn picture<M: Clone, V: View<M>>(name: &str, view: &V) {
         let mut tree = Tree::<128>::new();
         let mut host = Host::<M, 32>::new();
         let root = tree
-            .column(None, Style::new().padding(12))
+            .column(
+                None,
+                Style::new()
+                    .padding(12)
+                    .width(fusuma_ui::Length::Fixed(PICTURE_W)),
+            )
             .expect("a tree with room for a root");
         host.sync(&mut tree, Some(root), view)
             .expect("the view builds");
@@ -89,6 +94,8 @@ pub fn picture<M: Clone, V: View<M>>(name: &str, view: &V) {
             .max()
             .unwrap_or(40)
             + 12;
+        // A dialog or a sheet fills the whole probe: show it on a small screen instead of a tall one.
+        let height = if height >= 900 { 300 } else { height };
         let mut surface =
             fusuma_render_vello_cpu::new(PICTURE_W, height.clamp(120, 900)).expect("a surface");
         tree.update(

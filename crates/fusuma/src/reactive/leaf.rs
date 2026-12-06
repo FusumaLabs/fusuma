@@ -368,8 +368,8 @@ pub struct Progress {
 /// # Example
 ///
 /// ```
-/// use fusuma::{column, progress};
-/// let view = column((progress(250), progress(1000).tall(12)));
+/// use fusuma::{column, progress, Length};
+/// let view = column((progress(250), progress(1000).tall(12))).gap(8).width(Length::Fill(1));
 /// # fusuma::doc::picture::<(), _>("progress", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.nodes(), 3);

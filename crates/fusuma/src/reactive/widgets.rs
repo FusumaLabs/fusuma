@@ -689,9 +689,9 @@ pub const fn tab_bar<C, M>(children: C) -> Special<C, M> {
 /// # Example
 ///
 /// ```
-/// use fusuma::{button, dialog, text};
+/// use fusuma::{button, column, dialog, text};
 /// let open = true;
-/// let view = dialog(open, (text("Delete this file?"), button("Delete").danger())).on_dismiss(());
+/// let view = dialog(open, (column((text("Delete this file?"), button("Delete").danger())).gap(8).padding(16),)).on_dismiss(());
 /// # fusuma::doc::picture::<(), _>("dialog", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Delete this file?", "Delete"]);
@@ -714,8 +714,8 @@ pub const fn dialog<C, M>(open: bool, children: C) -> Special<C, M> {
 /// # Example
 ///
 /// ```
-/// use fusuma::{bottom_sheet, button, text};
-/// let view = bottom_sheet(false, (text("Share"), button("Copy link"))).on_dismiss(());
+/// use fusuma::{bottom_sheet, button, column, text};
+/// let view = bottom_sheet(true, (column((text("Share"), button("Copy link"))).gap(8).padding(16),)).on_dismiss(());
 /// # fusuma::doc::picture::<(), _>("bottom_sheet", &view);
 /// let built = fusuma::doc::built::<(), _>(&view);
 /// assert_eq!(built.texts(), ["Share", "Copy link"]);
