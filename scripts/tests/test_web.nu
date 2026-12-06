@@ -4,7 +4,7 @@
 
 use std/assert
 use runner.nu *
-use ../web.nu [cargo_args wasm_path bindgen_args missing rustflags cargo_path worker_config has_cloudflare]
+use ../web.nu [cargo_args wasm_path bindgen_args missing rustflags cargo_path worker_config has_cloudflare worker_headers]
 
 def "test web: the release build targets wasm and the crate" [] {
     assert equal (cargo_args false) ["build" "--target" "wasm32-unknown-unknown" "-p" "fusuma-showcase-web" "--release"]
@@ -72,4 +72,11 @@ def "test web: the Cloudflare copy needs both variables, trimmed" [] {
     assert equal (has_cloudflare { CLOUDFLARE_API_TOKEN: "t" }) false
     assert equal (has_cloudflare { CLOUDFLARE_API_TOKEN: "t", CLOUDFLARE_ACCOUNT_ID: " \n" }) false
     assert equal (has_cloudflare { CLOUDFLARE_API_TOKEN: "t", CLOUDFLARE_ACCOUNT_ID: "a\n" }) true
+}
+
+def "test web: the glue and the wasm are cached for minutes, not for a year" [] {
+    let h = (worker_headers)
+    assert ($h | str starts-with "/demo/pkg/*\n")
+    assert ($h | str contains "max-age=600")
+    assert (not ($h | str contains "immutable")) "their names do not change with the build"
 }

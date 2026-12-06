@@ -4664,6 +4664,8 @@ mod tests {
                 s.frame(r).unwrap();
             };
         assert!(has(&s, "No messages") && has(&s, "Low battery"));
+        // `grid_tracks`: a label column of a fixed width and a value column that takes the rest.
+        assert!(has(&s, "Grace Hopper") && has(&s, "Analyst"));
         // The alert is dismissed, and asked for again.
         let close = s
             .tree()

@@ -149,6 +149,12 @@ export def worker_config [assets: string]: nothing -> record {
     }
 }
 
+# The `_headers` file of the Worker: the glue and the wasm keep their names from one build to the next, so they are kept ten minutes and
+# may be shown for a day while a fresh copy is fetched; a page that loads a stale wasm with new glue would not start.
+export def worker_headers []: nothing -> string {
+    "/demo/pkg/*\n  Cache-Control: public, max-age=600, stale-while-revalidate=86400\n  X-Content-Type-Options: nosniff\n"
+}
+
 # True when both Cloudflare variables are set after trimming.
 export def has_cloudflare [env_vars: record]: nothing -> bool {
     ["CLOUDFLARE_API_TOKEN" "CLOUDFLARE_ACCOUNT_ID"] | all {|k| ($env_vars | get -o $k | default "" | into string | str trim | is-not-empty) }
@@ -164,6 +170,7 @@ def "main cloudflare" [--dry-run] {
         mkdir $"($stage)/($PUBLISH_DIR)"
         cp $"($DIR)/index.html" $"($stage)/($PUBLISH_DIR)"
         cp --recursive $"($DIR)/pkg" $"($stage)/($PUBLISH_DIR)"
+        worker_headers | save --force $"($stage)/_headers"
         let config = $"($stage)/wrangler.json"
         worker_config $"($stage)" | to json | save --force $config
         let cf = ($env | select CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID | items {|k, v| [$k ($v | into string | str trim)] } | into record)

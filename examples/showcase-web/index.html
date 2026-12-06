@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Fusuma components</title>
-<link rel="icon" href="https://fusuma.org/favicon.svg" type="image/svg+xml">
+<title>Fusuma components, running live</title>
+<meta name="description" content="The Fusuma gallery running in your browser: every page of the toolkit, drawn on one canvas by Vello from WebAssembly.">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #101218; overscroll-behavior: none; }
   #fusuma { display: block; width: 100vw; height: 100vh; touch-action: none; outline: none; }
@@ -12,6 +13,7 @@
   html.embed, html.embed body, html.embed #fusuma { overscroll-behavior: auto; touch-action: auto; }
   /* On its own (not in a frame of the site) the demo keeps a way back to the site on top. */
   #site { display: none; }
+  .sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   body.top #site { display: flex; align-items: center; gap: 1.4rem; height: 44px; box-sizing: border-box; padding: 0 16px;
     background: #0b0d12; border-bottom: 1px solid #262b36; font: 14px/1 system-ui, -apple-system, "Segoe UI", sans-serif; }
   body.top #fusuma { height: calc(100vh - 44px); }
@@ -33,7 +35,8 @@
   <span class="sp"></span>
   <span class="live">Live demo</span>
 </nav>
-<canvas id="fusuma" tabindex="0"></canvas>
+<h1 class="sr">Fusuma components, running live</h1>
+<canvas id="fusuma" tabindex="0" aria-label="The Fusuma gallery"></canvas>
 <script>if (window.parent === window) document.body.classList.add("top");</script>
 <script type="module">
   import init from "./pkg/fusuma_showcase_web.js";

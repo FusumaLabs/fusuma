@@ -2083,6 +2083,18 @@ pub fn patterns<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                 (text("Console").caption(),),
             ),
         ),
+        // Columns by their widths: a fixed label column, the rest for the value.
+        fusuma::grid_tracks(
+            &[fusuma::Track::fixed(80), fusuma::Track::fill(1)],
+            (
+                text("Name").caption(),
+                text("Grace Hopper"),
+                text("Role").caption(),
+                text("Analyst"),
+            ),
+        )
+        .width(Length::Fill(1))
+        .gap(look.sm),
     )
 }
 
