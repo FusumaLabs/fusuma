@@ -8,6 +8,38 @@ use fusuma_render::{Color, Rect};
 use crate::theme::Theme;
 use crate::tree::{BAR_HIDDEN, Kind, Tree};
 
+/// How far a fade at a cut end reaches into the container, at most (it is also at most a third of the view).
+pub(crate) const FADE_LEN: u32 = 28;
+
+/// What a scroll container shows at rest to say that there is more than fits (`Tree::set_scroll_cue`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cue {
+    /// Nothing: the bar shows while the content moves and is gone after.
+    #[default]
+    None,
+    /// A faint bar stays.
+    Bar,
+    /// The content fades into the container's colour at each end that is cut off. Needs a renderer that blends; without
+    /// one nothing is drawn.
+    Fade,
+    /// Both: the fade and the faint bar.
+    Both,
+}
+
+impl Cue {
+    /// Whether a faint bar stays at rest.
+    #[must_use]
+    pub const fn bar(self) -> bool {
+        matches!(self, Self::Bar | Self::Both)
+    }
+
+    /// Whether the ends that are cut off fade.
+    #[must_use]
+    pub const fn fade(self) -> bool {
+        matches!(self, Self::Fade | Self::Both)
+    }
+}
+
 /// The column a scrollbar is drawn in, inside container rect `r`, with a pixel of room on each side: what has to be
 /// drawn anew when the bar moves or fades.
 pub(crate) fn bar_column(r: Rect, theme: &Theme) -> Rect {
@@ -27,8 +59,8 @@ pub(crate) const CUE_ALPHA: u8 = 140;
 
 /// How strongly a bar `ms` milliseconds after the last move shows, 0 (gone) to 255. With a `cue` it never goes below
 /// [`CUE_ALPHA`]: that is what says at rest that there is more than shows.
-pub(crate) fn bar_alpha(ms: u16, cue: bool, theme: &Theme) -> u8 {
-    let floor = if cue { CUE_ALPHA } else { 0 };
+pub(crate) fn bar_alpha(ms: u16, cue: Cue, theme: &Theme) -> u8 {
+    let floor = if cue.bar() { CUE_ALPHA } else { 0 };
     if ms == BAR_HIDDEN {
         return floor;
     }
@@ -124,9 +156,9 @@ impl<const N: usize> Tree<N> {
         awake || changed
     }
 
-    /// Whether scroll container `id` keeps a faint bar at rest while there is more than shows (the bar otherwise fades away
-    /// after a move, and nothing says the container scrolls). Does nothing for another kind of node.
-    pub fn set_scroll_cue(&mut self, id: crate::NodeId, on: bool) {
+    /// Sets what scroll container `id` shows at rest to say that there is more than fits ([`Cue`]); by default the bar fades away
+    /// after a move and nothing says the container scrolls. Does nothing for another kind of node.
+    pub fn set_scroll_cue(&mut self, id: crate::NodeId, on: Cue) {
         let Some(i) = self.slot(id) else { return };
         let rect = self.nodes[i].rect;
         if let Kind::Scroll { cue, .. } = &mut self.nodes[i].kind
@@ -159,15 +191,15 @@ mod tests {
     #[test]
     fn a_bar_holds_then_fades_then_is_gone() {
         let (hold, fade) = (T.motion.bar_hold_ms as u16, T.motion.bar_fade_ms as u16);
-        assert_eq!(bar_alpha(BAR_HIDDEN, false, &T), 0);
-        assert_eq!(bar_alpha(0, false, &T), 255);
-        assert_eq!(bar_alpha(hold - 1, false, &T), 255);
-        assert!((100..160).contains(&bar_alpha(hold + fade / 2, false, &T)));
-        assert_eq!(bar_alpha(hold + fade, false, &T), 0);
+        assert_eq!(bar_alpha(BAR_HIDDEN, Cue::None, &T), 0);
+        assert_eq!(bar_alpha(0, Cue::None, &T), 255);
+        assert_eq!(bar_alpha(hold - 1, Cue::None, &T), 255);
+        assert!((100..160).contains(&bar_alpha(hold + fade / 2, Cue::None, &T)));
+        assert_eq!(bar_alpha(hold + fade, Cue::None, &T), 0);
         let mut instant = T;
         instant.motion.bar_fade_ms = 0;
         assert_eq!(
-            bar_alpha(hold, false, &instant),
+            bar_alpha(hold, Cue::None, &instant),
             0,
             "no fade: gone at once, no division by zero"
         );
@@ -176,9 +208,13 @@ mod tests {
     #[test]
     fn a_cue_keeps_a_faint_bar_at_rest_that_still_shows_without_blending() {
         let (hold, fade) = (T.motion.bar_hold_ms as u16, T.motion.bar_fade_ms as u16);
-        assert_eq!(bar_alpha(BAR_HIDDEN, true, &T), CUE_ALPHA);
-        assert_eq!(bar_alpha(hold + fade, true, &T), CUE_ALPHA);
-        assert_eq!(bar_alpha(0, true, &T), 255, "a move still shows it whole");
+        assert_eq!(bar_alpha(BAR_HIDDEN, Cue::Bar, &T), CUE_ALPHA);
+        assert_eq!(bar_alpha(hold + fade, Cue::Bar, &T), CUE_ALPHA);
+        assert_eq!(
+            bar_alpha(0, Cue::Bar, &T),
+            255,
+            "a move still shows it whole"
+        );
         assert!(bar_color(&T, CUE_ALPHA, true).is_some());
         assert!(bar_color(&T, CUE_ALPHA, false).is_some());
     }

@@ -5,6 +5,7 @@ use fusuma_render_vello_cpu::VelloCpu;
 
 use crate::event::Pointer;
 use crate::focus::Key;
+use crate::scrollbar::Cue;
 use crate::theme::{ButtonVariant, Theme};
 use crate::tree::{ActionKind, CrossAlign, Length, NodeId, Style, Tree};
 
@@ -635,7 +636,7 @@ fn a_container_with_a_cue_keeps_a_faint_bar_at_rest_and_one_without_loses_it() {
     let mut u = ui();
     let view = u.t.rect(u.scroll).unwrap();
     let x = view.x + 20;
-    u.t.set_scroll_cue(u.scroll, true);
+    u.t.set_scroll_cue(u.scroll, Cue::Bar);
     // Before any move the bar is already faint; after a move it shows whole, then settles on the faint one, not on none.
     assert_eq!(
         u.t.scrollbar_alpha(u.scroll, &THEME),
@@ -655,7 +656,7 @@ fn a_container_with_a_cue_keeps_a_faint_bar_at_rest_and_one_without_loses_it() {
         Some(crate::scrollbar::CUE_ALPHA)
     );
     assert!(!u.t.advance(&THEME, 16), "at rest: nothing to redraw");
-    u.t.set_scroll_cue(u.scroll, false);
+    u.t.set_scroll_cue(u.scroll, Cue::None);
     assert_eq!(
         u.t.scrollbar_alpha(u.scroll, &THEME),
         Some(0),
@@ -674,11 +675,43 @@ fn a_cue_is_drawn_at_rest_without_any_move() {
     };
     paint(&mut u, &mut s);
     let before = marked(&s);
-    u.t.set_scroll_cue(u.scroll, true);
+    u.t.set_scroll_cue(u.scroll, Cue::Bar);
     paint(&mut u, &mut s);
     assert!(marked(&s), "a faint bar, with no move at all");
     assert!(!before || marked(&s));
-    u.t.set_scroll_cue(u.scroll, false);
+    u.t.set_scroll_cue(u.scroll, Cue::None);
     paint(&mut u, &mut s);
     assert_eq!(marked(&s), before, "no cue, no bar");
+}
+
+#[test]
+fn a_fade_marks_the_cut_ends_only_and_follows_the_scroll() {
+    let mut u = ui();
+    let mut s = screen();
+    let view = u.t.rect(u.scroll).unwrap();
+    let x = view.x + 4;
+    let (top, bottom) = (view.y + 1, view.bottom() - 2);
+    let bg = |s: &VelloCpu, y| s.pixel(x, y).unwrap();
+    paint(&mut u, &mut s);
+    let (top_before, bottom_before) = (bg(&s, top), bg(&s, bottom));
+    u.t.set_scroll_cue(u.scroll, Cue::Fade);
+    paint(&mut u, &mut s);
+    assert_eq!(bg(&s, top), top_before, "at the start nothing is cut above");
+    assert_ne!(bg(&s, bottom), bottom_before, "more below: the end fades");
+    // Scrolled to the end: the fade is above, not below.
+    u.t.set_scroll(u.t.slot(u.scroll).unwrap(), i32::MAX);
+    u.t.set_scroll_cue(u.scroll, Cue::None);
+    paint(&mut u, &mut s);
+    let (top_plain, bottom_plain) = (bg(&s, top), bg(&s, bottom));
+    u.t.set_scroll_cue(u.scroll, Cue::Fade);
+    paint(&mut u, &mut s);
+    assert_ne!(bg(&s, top), top_plain, "cut above: it fades");
+    assert_eq!(
+        bg(&s, bottom),
+        bottom_plain,
+        "at the end nothing is cut below"
+    );
+    u.t.set_scroll_cue(u.scroll, Cue::None);
+    paint(&mut u, &mut s);
+    assert_eq!(bg(&s, top), top_plain, "no cue, no fade");
 }

@@ -234,6 +234,40 @@ impl<const N: usize> Tree<N> {
             let sideways = n.kind.scrolls_x();
             let inner = n.style.inner(n.rect);
             let view = if sideways { inner.w } else { inner.h };
+            if cue.fade() && content > view && view > 0 && r.capabilities().alpha {
+                let back = theme
+                    .surface(n.style.background)
+                    .unwrap_or(theme.colors.background);
+                let len = crate::scrollbar::FADE_LEN.min(view / 3);
+                let (more_before, more_after) =
+                    (offset > 0, i64::from(offset) < i64::from(content - view));
+                let clear = back.with_alpha(0);
+                let (a, b) = (inner.x, inner.y);
+                let (at_start, at_end) = if sideways {
+                    (
+                        Rect::new(a, n.rect.y, len, n.rect.h),
+                        Rect::new(inner.right() - len as i32, n.rect.y, len, n.rect.h),
+                    )
+                } else {
+                    (
+                        Rect::new(n.rect.x, b, n.rect.w, len),
+                        Rect::new(n.rect.x, inner.bottom() - len as i32, n.rect.w, len),
+                    )
+                };
+                let fade = |from, to| {
+                    if sideways {
+                        fusuma_render::effects::Gradient::horizontal(from, to)
+                    } else {
+                        fusuma_render::effects::Gradient::vertical(from, to)
+                    }
+                };
+                if more_before {
+                    result = result.and(r.fill_gradient(at_start, 0, fade(back, clear)));
+                }
+                if more_after {
+                    result = result.and(r.fill_gradient(at_end, 0, fade(clear, back)));
+                }
+            }
             let alpha = crate::scrollbar::bar_alpha(shown, cue, theme);
             let color = crate::scrollbar::bar_color(theme, alpha, r.capabilities().alpha);
             if let Some(color) = color.filter(|_| content > view && view > 0) {
