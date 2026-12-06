@@ -11,6 +11,18 @@ use crate::tree::{BAR_HIDDEN, Kind, Tree};
 /// How far a fade at a cut end reaches into the container, at most (it is also at most a third of the view).
 pub(crate) const FADE_LEN: u32 = 28;
 
+/// Which part of a child a snapping scroll container brings to a rest place (CSS `scroll-snap-align`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SnapAlign {
+    /// The child's start at the start of the window.
+    #[default]
+    Start,
+    /// The child's middle at the window's middle.
+    Center,
+    /// The child's end at the window's end.
+    End,
+}
+
 /// What a scroll container shows at rest to say that there is more than fits (`Tree::set_scroll_cue`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Cue {
@@ -166,6 +178,15 @@ impl<const N: usize> Tree<N> {
         {
             *cue = on;
             self.add_damage(rect);
+        }
+    }
+
+    /// Sets which part of its children a snapping container `id` rests on ([`SnapAlign`]; start by default). Only a container made
+    /// with `Style::snap(true)` snaps; does nothing for another kind of node.
+    pub fn set_snap_align(&mut self, id: crate::NodeId, how: SnapAlign) {
+        let Some(i) = self.slot(id) else { return };
+        if let Kind::Scroll { snap, .. } = &mut self.nodes[i].kind {
+            *snap = how;
         }
     }
 

@@ -6,7 +6,7 @@
 use fusuma_render::{Along, Anchor, Fit, Point, Rect, Renderer};
 use fusuma_render_integer::{Embedded, Frame};
 use fusuma_ui::{
-    Align, BuildError, ButtonVariant, ChartStyle, CrossAlign, Cue, Intrinsic, Justify, Key, Length,
+    Align, BuildError, ButtonVariant, ChartStyle, CrossAlign, Cue, SnapAlign, Intrinsic, Justify, Key, Length,
     NodeId, Pin, Pointer, SelfAlign, Side, Style, TextRole, Theme, Track, Tree,
 };
 use libfuzzer_sys::fuzz_target;
@@ -356,6 +356,10 @@ fuzz_target!(|data: &[u8]| {
                         [Cue::None, Cue::Bar, Cue::Fade, Cue::Both][usize::from(a % 4)],
                     );
                     tree.set_max_lines(id, b % 5);
+                    tree.set_snap_align(
+                        id,
+                        [SnapAlign::Start, SnapAlign::Center, SnapAlign::End][usize::from(b % 3)],
+                    );
                     tree.pointer(Pointer::Down(point));
                     tree.pointer(Pointer::Up(point));
                     tree.pointer(Pointer::Leave);

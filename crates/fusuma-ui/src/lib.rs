@@ -42,7 +42,7 @@ mod screen;
 #[cfg(test)]
 mod scroll;
 mod scrollbar;
-pub use scrollbar::Cue;
+pub use scrollbar::{Cue, SnapAlign};
 mod scrollphys;
 mod scrollshift;
 #[cfg(test)]

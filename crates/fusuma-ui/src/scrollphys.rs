@@ -145,19 +145,32 @@ impl<const N: usize> Tree<N> {
         // The tops are counted down the column from the sizes, not read from the rects: a scroll that has not been laid out
         // yet has them where the last layout put them.
         let gap = i64::from(self.nodes[s].style.gap);
+        let along_x = self.nodes[s].kind.scrolls_x();
+        let view = i64::from(if along_x {
+            self.nodes[s].rect.w
+        } else {
+            self.nodes[s].rect.h
+        });
+        let how = match self.nodes[s].kind {
+            Kind::Scroll { snap, .. } => snap,
+            _ => crate::scrollbar::SnapAlign::Start,
+        };
         let mut pos = 0i64;
         let mut child = self.nodes[s].first;
         while let Some(c) = child {
             let n = &self.nodes[usize::from(c)];
             if !n.hidden() {
+                let size = i64::from(if along_x { n.rect.w } else { n.rect.h });
                 if !n.style.is_sticky() {
-                    f(i32::try_from(pos).unwrap_or(i32::MAX).clamp(0, max));
+                    use crate::scrollbar::SnapAlign;
+                    let at = match how {
+                        SnapAlign::Start => pos,
+                        SnapAlign::Center => pos + size / 2 - view / 2,
+                        SnapAlign::End => pos + size - view,
+                    };
+                    f(i32::try_from(at).unwrap_or(i32::MAX).clamp(0, max));
                 }
-                pos += i64::from(if self.nodes[s].kind.scrolls_x() {
-                    n.rect.w
-                } else {
-                    n.rect.h
-                }) + gap;
+                pos += size + gap;
             }
             child = n.next;
         }
@@ -449,6 +462,46 @@ mod tests {
         assert_eq!(offset(&u), 96);
         u.t.scroll_to(u.sc, 60);
         assert_eq!(offset(&u), 48);
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_snapping_container_rests_a_child_by_its_middle_or_its_end_when_asked() {
+        use crate::SnapAlign;
+        let mut u = ui(10);
+        let st = Style::new()
+            .height(Length::Fixed(100))
+            .gap(4)
+            .align(CrossAlign::Stretch)
+            .snap(true);
+        u.t.set_style(u.sc, st);
+        u.t.update(&screen(), &THEME, Rect::new(0, 0, 200, 300));
+        let row = 48i32; // a row of 44 and the gap
+        let wheel = |u: &mut Ui, d: i32| u.t.pointer(Pointer::Wheel(Point::new(50, 50), d));
+        // Start: the top of the row at the top of the window.
+        wheel(&mut u, 20);
+        assert_eq!(offset(&u), row);
+        // Centre: the middle of row k (k * 48 + 22) at the middle of the window (50): 48 k - 28; the first is cut at 0.
+        u.t.scroll_to(u.sc, 0);
+        u.t.set_snap_align(u.sc, SnapAlign::Center);
+        wheel(&mut u, 20);
+        assert_eq!(offset(&u), row - 28);
+        wheel(&mut u, 20);
+        assert_eq!(offset(&u), 2 * row - 28);
+        // End: the end of row k (k * 48 + 44) at the end of the window (100): 48 k - 56.
+        u.t.scroll_to(u.sc, 0);
+        u.t.set_snap_align(u.sc, SnapAlign::End);
+        wheel(&mut u, 20);
+        assert_eq!(offset(&u), 2 * row - 56);
+        // A flick comes to rest on one of those too.
+        flick(&mut u, -7, 10);
+        settle(&mut u, 16, 5000);
+        let max = u.t.scroll_max(u.sc).unwrap();
+        assert!(
+            (offset(&u) + 56) % row == 0 || offset(&u) == max,
+            "{}",
+            offset(&u)
+        );
     }
 
     #[cfg(feature = "box-model")]

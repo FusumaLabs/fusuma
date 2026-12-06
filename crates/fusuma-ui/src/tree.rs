@@ -1346,6 +1346,8 @@ pub(crate) enum Kind {
         bar: u16,
         /// What shows at rest to say there is more than fits ([`Tree::set_scroll_cue`]).
         cue: Cue,
+        /// Which part of a child it rests on when it snaps ([`Tree::set_snap_align`]).
+        snap: crate::scrollbar::SnapAlign,
     },
 }
 
@@ -2428,6 +2430,7 @@ impl<const N: usize> Tree<N> {
                 over: 0,
                 bar: BAR_HIDDEN,
                 cue: Cue::None,
+                snap: crate::scrollbar::SnapAlign::Start,
             },
             style,
         )
