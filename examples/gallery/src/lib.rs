@@ -18,7 +18,7 @@ use fusuma::render::{Rect, Renderer};
 use fusuma::{
     App, Children, CrossAlign, Design, Either, Either3, Env, Id, Key, Length, NodeId, Palette,
     Pointer, Program, Round, Runner, Style, Sub, Surface, Task, Theme, Tree, View, button, column,
-    dialog, item, lazy, menu, named, row, scroll, show, spacer, styled, text,
+    dialog, item, lazy, menu, named, row, scroll, section, spacer, styled, text, widget,
 };
 use pages::wid;
 
@@ -129,11 +129,36 @@ fn palette_button_text(palette: &Palette) -> &'static str {
     }
 }
 
+/// Which look the app has: what the platform says, or one the person chose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Mode {
+    /// Dark or light as the platform says (the one the app starts in).
+    System,
+    /// Always light.
+    Light,
+    /// Always dark.
+    Dark,
+}
+
+impl Mode {
+    /// The three, in the order of the dropdown.
+    pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+
+    /// The name in the dropdown.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+        }
+    }
+}
+
 /// The text of the theme dropdown's button: the palette and the mode that are on (a watch has the palette's short
 /// name, as in the dropdown, because its header has less room).
-fn theme_button_text(palette: &Palette, dark: bool, watch: bool) -> Buf {
+fn theme_button_text(palette: &Palette, mode: Mode, watch: bool) -> Buf {
     let mut b = Buf::new();
-    let mode = if dark { "Dark" } else { "Light" };
+    let mode = mode.name();
     if watch {
         let at = Palette::ALL.iter().position(|p| p.name == palette.name);
         let _ = write!(
@@ -423,8 +448,12 @@ pub struct Model {
     pub page: Page,
     /// Watch only: a page is open (otherwise the tile grid shows).
     pub open: bool,
-    /// Dark or light.
+    /// Dark or light, as the mode and the platform make it.
     pub dark: bool,
+    /// Whether the dark look comes from the platform, or from the person.
+    pub mode: Mode,
+    /// What the platform said last: dark (`true`) or light.
+    system_dark: bool,
     /// The colours: the settings' palette at start, then whatever the dropdown or the watch's tile chose.
     pub palette: Palette,
     /// A text UI: every length is in character cells (see [`Showcase::new_cells`]).
@@ -439,8 +468,9 @@ pub struct Model {
     theme_label: Buf,
     /// The same for a watch's header.
     theme_short: Buf,
-    /// The theme dropdown and the confirmation dialog are open.
+    /// The theme dropdown (and, on a wide screen, the design dropdown) and the confirmation dialog are open.
     theme_open: bool,
+    design_open: bool,
     dialog_open: bool,
     /// How many times the Buttons page's button was clicked.
     pub clicks: u32,
@@ -486,14 +516,17 @@ impl Model {
             page: Page::Foundations,
             open: false,
             dark: true,
+            mode: Mode::System,
+            system_dark: true,
             palette: Palette::WASHI,
             cells: false,
             slide: true,
             class: None,
             status: Buf::of("Tap something"),
-            theme_label: theme_button_text(&Palette::WASHI, true, false),
-            theme_short: theme_button_text(&Palette::WASHI, true, true),
+            theme_label: theme_button_text(&Palette::WASHI, Mode::System, false),
+            theme_short: theme_button_text(&Palette::WASHI, Mode::System, true),
             theme_open: false,
+            design_open: false,
             dialog_open: false,
             clicks: 0,
             running: false,
@@ -622,14 +655,23 @@ impl Model {
         if self.hidden(self.page) {
             self.page = Page::Foundations;
         }
-        self.theme_label = theme_button_text(&self.palette, self.dark, false);
-        self.theme_short = theme_button_text(&self.palette, self.dark, true);
+        self.refresh_labels();
     }
 
-    fn set_dark(&mut self, dark: bool) {
-        self.dark = dark;
-        self.theme_label = theme_button_text(&self.palette, self.dark, false);
-        self.theme_short = theme_button_text(&self.palette, self.dark, true);
+    fn refresh_labels(&mut self) {
+        self.theme_label = theme_button_text(&self.palette, self.mode, false);
+        self.theme_short = theme_button_text(&self.palette, self.mode, true);
+    }
+
+    /// Chooses the mode: `System` takes what the platform said last.
+    fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+        self.dark = match mode {
+            Mode::System => self.system_dark,
+            Mode::Light => false,
+            Mode::Dark => true,
+        };
+        self.refresh_labels();
     }
 
     /// The one place the state changes. Returns what should happen next (the Navigation page's toast).
@@ -915,14 +957,25 @@ impl Model {
                 self.show(shown[to]);
                 self.status = Buf::fmt(format_args!("Page: {}", shown[to].name()));
             }
-            P::ThemeMenu(open) => self.theme_open = open,
-            P::Dark(dark) => {
+            P::ThemeMenu(open) => {
+                self.theme_open = open;
+                self.design_open &= !open;
+            }
+            P::DesignMenu(open) => {
+                self.design_open = open;
+                self.theme_open &= !open;
+            }
+            P::Mode(i) => {
                 self.theme_open = false;
-                self.set_dark(dark);
-                self.status = Buf::fmt(format_args!(
-                    "Theme: {}",
-                    if dark { "Dark" } else { "Light" }
-                ));
+                let mode = Mode::ALL[usize::from(i).min(Mode::ALL.len() - 1)];
+                self.set_mode(mode);
+                self.status = Buf::fmt(format_args!("Theme: {}", mode.name()));
+            }
+            P::System(dark) => {
+                self.system_dark = dark;
+                if self.mode == Mode::System {
+                    self.set_mode(Mode::System);
+                }
             }
             P::Palette(i) => {
                 self.theme_open = false;
@@ -933,6 +986,7 @@ impl Model {
                 // A design starts with its own palette.
                 let design = Design::ALL[usize::from(i).min(Design::ALL.len() - 1)];
                 self.theme_open = false;
+                self.design_open = false;
                 self.set_palette(design.palette());
                 self.status = Buf::fmt(format_args!("Design: {}", design.title()));
             }
@@ -943,7 +997,7 @@ impl Model {
                     None => base,
                 });
             }
-            P::UseDark(dark) => self.set_dark(dark),
+            P::UseDark(dark) => self.set_mode(if dark { Mode::Dark } else { Mode::Light }),
             P::DialogCancel | P::DialogDismiss => {
                 self.dialog_open = false;
                 self.status = Buf::fmt(format_args!("Cancelled"));
@@ -957,7 +1011,7 @@ impl Model {
                 let palette = screen.palette(self.palette);
                 if palette != self.palette {
                     self.set_palette(palette);
-                    self.set_dark(false);
+                    self.set_mode(Mode::Light);
                 }
                 // A page that was open on a watch is not open on the watch the window becomes again later.
                 let class = screen.class();
@@ -1081,6 +1135,8 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
     };
     let (shown, count) = m.shown();
     let design = m.palette.design();
+    // A wide screen has a dropdown for the design and another for the theme; a phone and a watch have one for both.
+    let split = !watch && !compact;
 
     // A phone held sideways has the width and not the height: the way between the pages shares the row of the title.
     let short = !cells && !watch && compact && matches!(rsp.height, fusuma::HeightClass::Short);
@@ -1100,12 +1156,20 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
         }),
         styled(Style::new().width(Length::Fill(1)), spacer()),
         short.then(|| named(wid::NEXT, button(">").on_press(Msg::Next))),
+        (split && !micro).then(|| {
+            named(
+                wid::DESIGN_BUTTON,
+                button(design.title())
+                    .icon(fusuma::Icon::ChevronDown)
+                    .on_press(Msg::DesignMenu(true)),
+            )
+        }),
         (!micro).then(|| {
             named(
                 wid::THEME_BUTTON,
                 button(if watch && m.open {
                     // On a page the header also holds the back button and the page's name: the mode only.
-                    if m.dark { "Dark" } else { "Light" }
+                    m.mode.name()
                 } else if watch {
                     m.theme_short.text()
                 } else {
@@ -1119,25 +1183,41 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
     .gap(sp.md)
     .align(CrossAlign::Center);
 
-    // One dropdown for the whole look, a menu out of the flow that opens under its button: the mode (Dark and Light side
-    // by side) and, except on a watch whose menu would not fit, every palette.
+    // The dropdowns are menus out of the flow that open under their button. A wide screen has one for the design and one
+    // for the theme (the mode, then the colours of the design); a phone has one with both, and a watch a list that scrolls.
     //
-    // The big parts of the screen (this, the sidebar, a watch's tiles) are made only when what they show changes: on any
+    // The big parts of the screen (these, the sidebar, a watch's tiles) are made only when what they show changes: on any
     // other pass they are skipped, and the views of all three are never on the stack at once.
+    let menu_height = theme.control_height.saturating_mul(5);
     let theme_menu = (!micro).then(|| {
-        let menu_height = theme.control_height.saturating_mul(5);
         let key = (
             m.theme_open,
+            m.mode,
             m.dark,
             m.palette.name,
             watch,
+            split,
             sp.xs,
             menu_height,
         );
         named(
             wid::THEME_MENU,
-            lazy(&key, move || theme_menu(m, watch, sp.xs, menu_height)),
+            lazy(&key, move || {
+                theme_menu(
+                    m,
+                    Parts {
+                        watch,
+                        designs: !split,
+                    },
+                    sp.xs,
+                    menu_height,
+                )
+            }),
         )
+    });
+    let design_menu = (split && !micro).then(|| {
+        let key = (m.design_open, design.title(), sp.xs);
+        named(wid::DESIGN_MENU, lazy(&key, move || design_menu(m, sp.xs)))
     });
 
     let page = move || {
@@ -1298,6 +1378,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
 
     let page_column = column((
         header,
+        design_menu,
         theme_menu,
         body,
         (!watch).then(|| named(wid::STATUS, text(m.status.text()).caption())),
@@ -1393,41 +1474,87 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
     (framed, confirm)
 }
 
-/// The dropdown for the whole look: Dark and Light side by side and, except on a watch whose menu would not fit, the
-/// designs and every palette of the one that is on.
-fn theme_menu<'a>(m: &'a Model, watch: bool, xs: u32, menu_height: u32) -> impl View<Msg> + 'a {
+/// A colour as `0xRRGGBB`.
+fn rgb(c: fusuma::render::Color) -> u32 {
+    u32::from(c.r) << 16 | u32::from(c.g) << 8 | u32::from(c.b)
+}
+
+/// What the theme dropdown holds besides the mode.
+#[derive(Clone, Copy)]
+struct Parts {
+    /// A watch: one list that scrolls.
+    watch: bool,
+    /// The designs too (a screen with no dropdown of their own).
+    designs: bool,
+}
+
+/// The rows of the designs: the one that is on is marked, apart from the palette that is on.
+fn design_rows<'a>(design: Design, xs: u32) -> impl View<Msg> + 'a {
+    let rows: [_; 2] = core::array::from_fn(|k| {
+        wide_item(
+            nth(wid::DESIGN_ROW0, k),
+            Design::ALL[k].title(),
+            design == Design::ALL[k],
+            Msg::Design(k as u8),
+        )
+    });
+    column(rows).gap(xs).align(CrossAlign::Stretch)
+}
+
+/// The dropdown of the designs (a wide screen): each starts with a palette of its own.
+fn design_menu<'a>(m: &'a Model, xs: u32) -> impl View<Msg> + 'a {
+    menu(
+        m.design_open,
+        wid::DESIGN_BUTTON,
+        (section("Design"), design_rows(m.palette.design(), xs)),
+    )
+    .padding(xs)
+    .gap(xs)
+    .on_dismiss(Msg::DesignMenu(false))
+}
+
+/// The dropdown of the theme: System, Light and Dark, and the palettes of the design that is on, each with a dot in its
+/// colour; on a phone the designs come first, and on a watch everything is one list that scrolls.
+fn theme_menu<'a>(m: &'a Model, parts: Parts, xs: u32, menu_height: u32) -> impl View<Msg> + 'a {
     let design = m.palette.design();
+    let modes: [_; 3] = core::array::from_fn(|k| {
+        wide_item(
+            nth(wid::THEME_ROW0, k),
+            Mode::ALL[k].name(),
+            m.mode == Mode::ALL[k],
+            Msg::Mode(k as u8),
+        )
+    });
     let palettes = move |d: Design| {
         let columns: [_; 3] = core::array::from_fn(|chunk| {
             (chunk < palette_order(d).count().div_ceil(7)).then(|| {
                 let rows: [_; 7] = core::array::from_fn(|k| {
                     palette_order(d).nth(chunk * 7 + k).map(|i| {
-                        wide_item(
-                            nth(wid::PALETTE_ROW0, i),
-                            PALETTE_NAMES[i],
-                            Palette::ALL[i].name == m.palette.name,
-                            Msg::Palette(i as u8),
-                        )
+                        row((
+                            widget(&effects::DOT, rgb(Palette::ALL[i].colors(m.dark).primary))
+                                .width(Length::Fixed(16))
+                                .height(Length::Fixed(16)),
+                            wide_item(
+                                nth(wid::PALETTE_ROW0, i),
+                                PALETTE_NAMES[i],
+                                Palette::ALL[i].name == m.palette.name,
+                                Msg::Palette(i as u8),
+                            ),
+                        ))
+                        .gap(xs)
+                        .width(Length::Fill(1))
+                        .align(CrossAlign::Center)
                     })
                 });
                 column(rows).gap(xs).width(Length::Fill(1))
             })
         });
-        // Only the group of the design that is on shows.
-        show(d == design, row(columns).gap(xs))
+        row(columns).gap(xs)
     };
     // A watch has no room for the groups side by side: one column that scrolls, the designs first and then the palettes
     // of the design that is on.
     let list = move |height: u32| {
         // Each kind of row is a column of its own: the rows of one parent are one choice.
-        let designs: [_; 2] = core::array::from_fn(|k| {
-            wide_item(
-                nth(wid::DESIGN_ROW0, k),
-                Design::ALL[k].title(),
-                design == Design::ALL[k],
-                Msg::Design(k as u8),
-            )
-        });
         let palettes: [_; MAX_PALETTES] = core::array::from_fn(|k| {
             palette_order(design).nth(k).map(|i| {
                 wide_item(
@@ -1439,7 +1566,7 @@ fn theme_menu<'a>(m: &'a Model, watch: bool, xs: u32, menu_height: u32) -> impl 
             })
         });
         scroll((
-            column(designs).gap(xs).align(CrossAlign::Stretch),
+            design_rows(design, xs),
             column(palettes).gap(xs).align(CrossAlign::Stretch),
         ))
         .height(Length::Fixed(height))
@@ -1450,31 +1577,14 @@ fn theme_menu<'a>(m: &'a Model, watch: bool, xs: u32, menu_height: u32) -> impl 
         m.theme_open,
         wid::THEME_BUTTON,
         (
-            row((
-                wide_item(nth(wid::THEME_ROW0, 0), "Dark", m.dark, Msg::Dark(true)),
-                wide_item(nth(wid::THEME_ROW0, 1), "Light", !m.dark, Msg::Dark(false)),
-            ))
-            .gap(xs),
-            (watch && m.theme_open).then(|| list(menu_height)),
-            (!watch).then(|| {
-                row((
-                    wide_item(
-                        nth(wid::DESIGN_ROW0, 0),
-                        Design::ALL[0].title(),
-                        design == Design::ALL[0],
-                        Msg::Design(0),
-                    ),
-                    wide_item(
-                        nth(wid::DESIGN_ROW0, 1),
-                        Design::ALL[1].title(),
-                        design == Design::ALL[1],
-                        Msg::Design(1),
-                    ),
-                ))
-                .gap(xs)
-            }),
-            (!watch).then(|| palettes(Design::ALL[0])),
-            (!watch).then(|| palettes(Design::ALL[1])),
+            (!parts.watch).then(|| section("Mode")),
+            row(modes).gap(xs),
+            (parts.watch && m.theme_open).then(|| list(menu_height)),
+            (!parts.watch && parts.designs).then(|| section("Design")),
+            (!parts.watch && parts.designs).then(|| design_rows(design, xs)),
+            (!parts.watch).then(|| section("Colours")),
+            // Only the palettes of the design that is on, and only while the menu is open: a row is three nodes.
+            (!parts.watch && m.theme_open).then(|| palettes(design)),
         ),
     )
     .padding(xs)
@@ -1868,10 +1978,16 @@ impl Showcase {
         self.find(wid::THEME_BUTTON)
     }
 
-    /// A row of the theme dropdown: 0 is Dark, 1 is Light.
+    /// A row of the theme dropdown: 0 is System, 1 is Light, 2 is Dark.
     #[must_use]
     pub fn theme_row(&self, i: usize) -> Option<NodeId> {
-        (i < 2).then(|| self.find(nth(wid::THEME_ROW0, i)))?
+        (i < 3).then(|| self.find(nth(wid::THEME_ROW0, i)))?
+    }
+
+    /// The button that opens the design dropdown (a wide screen has one; the others have the theme button only).
+    #[must_use]
+    pub fn design_button(&self) -> Option<NodeId> {
+        self.find(wid::DESIGN_BUTTON)
     }
 
     /// The colours in use.
@@ -2079,8 +2195,8 @@ impl Showcase {
 
 impl App for Showcase {
     fn appearance(&mut self, dark: bool) {
-        if dark != self.is_dark() {
-            self.send(Msg::UseDark(dark));
+        if dark != self.model().system_dark {
+            self.send(Msg::System(dark));
         }
     }
 
@@ -2446,7 +2562,7 @@ mod tests {
         let (mut s, mut r) = app();
         assert_eq!(
             s.tree().text(s.theme_button().unwrap()),
-            Some("Washi \u{b7} Dark")
+            Some("Washi \u{b7} System")
         );
         // The button steps through the palettes of the design that is on; a design row switches the design.
         let mut want_all: std::vec::Vec<&str> = Palette::ALL
@@ -2502,7 +2618,7 @@ mod tests {
         assert!(tiles > 0);
         assert_eq!(
             s.tree().text(s.theme_button().unwrap()),
-            Some("Washi \u{b7} Dark")
+            Some("Washi \u{b7} System")
         );
         // The dropdown has the two designs and the palettes of the one that is on, in a list that scrolls.
         let button = s.theme_button().unwrap();
@@ -2534,7 +2650,7 @@ mod tests {
         assert_eq!(s.palette().name, "ocean");
         assert_eq!(
             s.tree().text(s.theme_button().unwrap()),
-            Some("Ocean \u{b7} Dark")
+            Some("Ocean \u{b7} System")
         );
         assert!(!s.is_open(), "it switches colours, it opens no page");
         // Cyberdeck is a row too, and brings its own palettes.
@@ -2564,7 +2680,7 @@ mod tests {
         assert_eq!(s.theme().colors.primary, Palette::FOREST.dark.primary);
         assert_eq!(
             s.tree().text(s.theme_button().unwrap()),
-            Some("Petrol \u{b7} Dark")
+            Some("Petrol \u{b7} System")
         );
     }
 
@@ -2574,9 +2690,11 @@ mod tests {
         s.key(Key::Next);
         assert_eq!(
             s.tree().focused(),
-            s.theme_button(),
-            "the header comes first"
+            s.design_button(),
+            "the header comes first, the design before the theme"
         );
+        s.key(Key::Next);
+        assert_eq!(s.tree().focused(), s.theme_button());
         s.key(Key::Next);
         assert_eq!(s.tree().focused(), s.sidebar_item(Page::Foundations));
         for _ in 0..6 {
@@ -3269,7 +3387,7 @@ mod tests {
     fn toggle_theme(s: &mut Showcase) {
         let id = s.theme_button().unwrap();
         tap(s, id);
-        let row = s.theme_row(usize::from(s.is_dark())).unwrap();
+        let row = s.theme_row(if s.is_dark() { 1 } else { 2 }).unwrap();
         tap(s, row);
     }
 
@@ -3286,9 +3404,10 @@ mod tests {
         tap(s, row);
     }
 
-    /// Picks a design from the theme dropdown.
+    /// Picks a design from its dropdown.
     fn choose_design(s: &mut Showcase, d: Design) {
-        let id = s.theme_button().unwrap();
+        // A wide screen has a dropdown for the designs; the others have it in the theme dropdown.
+        let id = s.design_button().or_else(|| s.theme_button()).unwrap();
         tap(s, id);
         let at = Design::ALL.iter().position(|x| *x == d).unwrap();
         let row = s.find(nth(wid::DESIGN_ROW0, at)).unwrap();
@@ -3350,7 +3469,7 @@ mod tests {
         let (mut s, _) = watch();
         open(&mut s, Page::Buttons);
         assert!(
-            s.tree().len() - 6 - 3 < 15, // the closed dialog's six and the theme menu's three are not the page
+            s.tree().len() - 6 - 4 < 15, // the closed dialog's six and the theme menu's four are not the page
             "the Buttons page is a button and a counter: {}",
             s.tree().len()
         );
@@ -3974,7 +4093,7 @@ mod tests {
         }
         press(&mut app, &mut r, wid::THEME_BUTTON);
         press(&mut app, &mut r, nth(wid::THEME_ROW0, 1));
-        press(&mut app, &mut r, wid::THEME_BUTTON);
+        press(&mut app, &mut r, wid::DESIGN_BUTTON);
         press(&mut app, &mut r, nth(wid::DESIGN_ROW0, 1));
         App::resized(&mut app, 600, 800, 100);
         press(&mut app, &mut r, wid::NEXT);
@@ -4173,6 +4292,83 @@ mod tests {
         assert_eq!(s.is_dark(), !was, "the same again keeps it");
         App::appearance(&mut s, was);
         assert_eq!(s.is_dark(), was);
+    }
+
+    #[test]
+    fn system_follows_the_platform_and_light_or_dark_do_not_until_system_is_chosen_again() {
+        let (mut s, mut r) = app();
+        assert_eq!(s.model().mode, Mode::System, "the app starts by following");
+        App::appearance(&mut s, false);
+        assert!(!s.is_dark(), "it follows");
+        assert_eq!(
+            s.tree().text(s.theme_button().unwrap()),
+            Some("Washi \u{b7} System")
+        );
+        s.send(Msg::Mode(2));
+        assert!(
+            s.is_dark() && s.model().mode == Mode::Dark,
+            "Dark is chosen"
+        );
+        App::appearance(&mut s, true);
+        App::appearance(&mut s, false);
+        assert!(s.is_dark(), "a chosen mode does not follow the platform");
+        s.send(Msg::Mode(1));
+        App::appearance(&mut s, true);
+        assert!(!s.is_dark(), "Light stays light");
+        // System again: it takes what the platform said last, at once.
+        s.send(Msg::Mode(0));
+        assert!(s.is_dark(), "the platform said dark last");
+        App::appearance(&mut s, false);
+        assert!(!s.is_dark());
+        s.frame(&mut r).unwrap();
+        assert_eq!(r.pixel(1023, 599).unwrap(), s.theme().colors.background);
+        assert_eq!(
+            s.tree().text(s.theme_button().unwrap()),
+            Some("Washi \u{b7} System")
+        );
+    }
+
+    #[test]
+    fn the_theme_dropdown_has_system_light_dark_and_the_palettes_and_the_design_has_its_own() {
+        let (mut s, mut r) = app();
+        // A wide screen: the design is in a dropdown of its own, the theme dropdown has no design rows.
+        let design = s.design_button().unwrap();
+        tap(&mut s, design);
+        s.frame(&mut r).unwrap();
+        assert!(s.find(nth(wid::DESIGN_ROW0, 1)).is_some());
+        assert!(s.tree().is_menu_open(s.find(wid::DESIGN_MENU).unwrap()));
+        assert!(!s.tree().is_menu_open(s.find(wid::THEME_MENU).unwrap()));
+        // A press outside closes it (and is not a press on what is under it).
+        let theme = s.theme_button().unwrap();
+        tap(&mut s, theme);
+        s.frame(&mut r).unwrap();
+        assert!(!s.tree().is_menu_open(s.find(wid::DESIGN_MENU).unwrap()));
+        tap(&mut s, theme);
+        s.frame(&mut r).unwrap();
+        assert!(
+            s.tree().is_menu_open(s.find(wid::THEME_MENU).unwrap())
+                && !s.tree().is_menu_open(s.find(wid::DESIGN_MENU).unwrap()),
+            "one dropdown at a time"
+        );
+        for (i, name) in ["System", "Light", "Dark"].into_iter().enumerate() {
+            assert_eq!(s.tree().text(s.theme_row(i).unwrap()), Some(name));
+        }
+        assert!(s.tree().is_checked(s.theme_row(0).unwrap()), "System is on");
+        assert_eq!(
+            (0..Palette::ALL.len())
+                .filter(|i| s.find(nth(wid::PALETTE_ROW0, *i)).is_some())
+                .count(),
+            palette_order(Design::Fusuma).count()
+        );
+        // A phone has one dropdown with the designs in it, and no button of the design.
+        let mut p = Showcase::new(500, 900);
+        assert!(p.design_button().is_none());
+        let theme = p.theme_button().unwrap();
+        tap(&mut p, theme);
+        let mut r = fusuma::renderers::vello_cpu::new(500, 900).unwrap();
+        p.frame(&mut r).unwrap();
+        assert!(p.find(nth(wid::DESIGN_ROW0, 1)).is_some());
+        assert!(p.theme_row(2).is_some());
     }
 
     #[test]
@@ -4679,6 +4875,28 @@ mod tests {
         s.frame(&mut r).unwrap();
         std::fs::write(
             std::format!("{dir}/dropdown.png"),
+            fusuma::renderers::vello_cpu::png(&r).unwrap(),
+        )
+        .unwrap();
+        // The design dropdown, and the theme dropdown on a phone (one dropdown for both).
+        let (mut s, mut r) = app();
+        let b = s.design_button().unwrap();
+        tap(&mut s, b);
+        App::tick(&mut s, 1000);
+        s.frame(&mut r).unwrap();
+        std::fs::write(
+            std::format!("{dir}/dropdown-design.png"),
+            fusuma::renderers::vello_cpu::png(&r).unwrap(),
+        )
+        .unwrap();
+        let mut s = Showcase::new(500, 900);
+        let mut r = fusuma::renderers::vello_cpu::new(500, 900).unwrap();
+        let b = s.theme_button().unwrap();
+        tap(&mut s, b);
+        App::tick(&mut s, 1000);
+        s.frame(&mut r).unwrap();
+        std::fs::write(
+            std::format!("{dir}/dropdown-phone.png"),
             fusuma::renderers::vello_cpu::png(&r).unwrap(),
         )
         .unwrap();

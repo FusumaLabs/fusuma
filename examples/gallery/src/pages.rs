@@ -69,12 +69,15 @@ pub mod wid {
     pub const PREV: Id = Id::new(104);
     pub const NAV_LABEL: Id = Id::new(105);
     pub const NEXT: Id = Id::new(106);
-    /// The button of the theme dropdown, the dropdown, and its Dark and Light rows.
+    /// The button of the theme dropdown, the dropdown, and its System, Light and Dark rows.
     pub const THEME_BUTTON: Id = Id::new(107);
     pub const THEME_MENU: Id = Id::new(108);
     pub const THEME_ROW0: Id = Id::new(109);
     /// The dropdown's Fusuma and Cyberdeck rows.
-    pub const DESIGN_ROW0: Id = Id::new(111);
+    pub const DESIGN_ROW0: Id = Id::new(117);
+    /// The button of the design dropdown and the dropdown (a wide screen).
+    pub const DESIGN_BUTTON: Id = Id::new(119);
+    pub const DESIGN_MENU: Id = Id::new(120);
     /// A watch's palette tile.
     /// The confirmation dialog, its Cancel button and its Delete button.
     pub const DIALOG: Id = Id::new(114);
@@ -234,8 +237,12 @@ pub enum PageMsg {
     Next,
     /// Open or close the theme dropdown.
     ThemeMenu(bool),
-    /// The dropdown's Dark (`true`) or Light row.
-    Dark(bool),
+    /// Open or close the design dropdown (a wide screen has one for the design and one for the theme).
+    DesignMenu(bool),
+    /// The dropdown's System (0), Light (1) or Dark (2) row.
+    Mode(u8),
+    /// What the platform says it is now, dark (`true`) or light: it shows when the mode is System.
+    System(bool),
     /// A palette of the dropdown, by its place in `Palette::ALL`.
     Palette(u8),
     /// A design of the dropdown, by its place in `Design::ALL`: it starts with its own palette.

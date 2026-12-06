@@ -130,3 +130,31 @@ const fn make_picture() -> [u8; (PICTURE_W * PICTURE_H * 4) as usize] {
     }
     out
 }
+
+/// A dot in one colour (its props are the colour as `0xRRGGBB`): what a palette looks like in the theme dropdown.
+pub struct Dot;
+
+/// The one [`Dot`] every row points at.
+pub static DOT: Dot = Dot;
+
+impl Widget for Dot {
+    type Props = u32;
+    type State = ();
+
+    fn measure(&self, _: &MeasureCx<'_>, _: &u32, (): &()) -> Size {
+        Size::new(16, 16)
+    }
+
+    fn paint(&self, cx: &PaintCx<'_, u32, ()>, canvas: &mut dyn Canvas) {
+        let r = cx.size.w.min(cx.size.h) / 2;
+        canvas.fill_circle(
+            Point::new(r as i32, r as i32),
+            r,
+            Color::rgb(
+                (*cx.props >> 16) as u8,
+                (*cx.props >> 8) as u8,
+                *cx.props as u8,
+            ),
+        );
+    }
+}
