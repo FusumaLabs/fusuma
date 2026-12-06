@@ -6,7 +6,7 @@
 use fusuma_render::{Along, Anchor, Fit, Point, Rect, Renderer};
 use fusuma_render_integer::{Embedded, Frame};
 use fusuma_ui::{
-    Align, BuildError, ButtonVariant, ChartStyle, CrossAlign, Intrinsic, Justify, Key, Length,
+    Align, BuildError, ButtonVariant, ChartStyle, CrossAlign, Cue, Intrinsic, Justify, Key, Length,
     NodeId, Pin, Pointer, SelfAlign, Side, Style, TextRole, Theme, Track, Tree,
 };
 use libfuzzer_sys::fuzz_target;
@@ -349,6 +349,15 @@ fuzz_target!(|data: &[u8]| {
                 let _ = tree.wheel_moves(point, a % 2 == 0, i32::from(a) - 128);
                 if let Some(id) = pick(&ids, b) {
                     tree.scroll_to(id, i32::from(a) * i32::from(b) - 5000);
+                    // What a scroll container shows at rest, and a press that is held, lifted and walks away (a long press that
+                    // opens a card and keeps it).
+                    tree.set_scroll_cue(
+                        id,
+                        [Cue::None, Cue::Bar, Cue::Fade, Cue::Both][usize::from(a % 4)],
+                    );
+                    tree.pointer(Pointer::Down(point));
+                    tree.pointer(Pointer::Up(point));
+                    tree.pointer(Pointer::Leave);
                     tree.set_slider(id, u16::from(a) * 9);
                     // Dialogs: opening and closing whatever is picked (most picks are not dialogs, which is a no-op).
                     if a % 2 == 0 {

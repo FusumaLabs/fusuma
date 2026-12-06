@@ -1749,6 +1749,39 @@ mod tests {
         assert!(t.is_sticky_child(t.slot(kids[1]).unwrap()));
     }
 
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_sticky_child_of_a_scrolling_row_holds_at_its_left_or_right_edge() {
+        let mut t = Tree::<32>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let area = t
+            .scroll_x(Some(root), Style::new().width(Length::Fixed(60)))
+            .unwrap();
+        let kids: Vec<_> = (0..6)
+            .map(|n| {
+                let st = match n {
+                    1 => fixed(20, 20).sticky(true),
+                    4 => fixed(20, 20).sticky_bottom(true),
+                    _ => fixed(20, 20),
+                };
+                t.spacer(Some(area), st).unwrap()
+            })
+            .collect();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 200, 200));
+        let left = rect(&t, area).x;
+        let at = |t: &Tree<32>, k: usize| rect(t, kids[k]).x - left;
+        assert_eq!((at(&t, 0), at(&t, 1), at(&t, 2)), (0, 20, 40), "in order");
+        t.scroll_to(area, 35);
+        t.update(&screen(), &THEME, Rect::new(0, 0, 200, 200));
+        assert_eq!(at(&t, 0), -35);
+        assert_eq!(at(&t, 1), 0, "held at the left edge (it would be at -15)");
+        assert_eq!(
+            at(&t, 4),
+            40,
+            "the one for the far edge is still in the window: in place (it would be at 45)"
+        );
+    }
+
     #[cfg(all(feature = "box-model", feature = "alloc"))]
     #[test]
     fn a_dense_grid_fills_the_holes_the_plain_one_leaves() {

@@ -105,30 +105,53 @@ impl<const N: usize> Tree<N> {
 
     /// Where a snapping container `s` should come to rest after a lift at `offset` with `vel` pixels a second: the top of the child
     /// nearest to where a fling would have ended (or the end of the content, if that is nearer). `None` if it does not snap.
-    fn snap_target(&self, s: usize, offset: i32, vel: i32) -> Option<i32> {
-        if !self.nodes[s].style.snaps() {
-            return None;
-        }
-        let max = self.scroll_max_at(s);
+    pub(crate) fn snap_target(&self, s: usize, offset: i32, vel: i32) -> Option<i32> {
         let end = if vel.abs() >= MIN_FLING {
             offset.saturating_add(vel / FRICTION)
         } else {
             offset
         };
+        let mut best: Option<i32> = None;
+        self.snap_points(s, |at| {
+            let far = |x: i32| (i64::from(x) - i64::from(end)).abs();
+            if best.is_none_or(|b| far(at) < far(b)) {
+                best = Some(at);
+            }
+        })?;
+        best
+    }
+
+    /// Where a snapping container `s` goes for one step of the wheel in the direction `dir` (positive is further on): the next rest
+    /// place past `offset`, or the end of the content; the one before it for a negative `dir`. `None` if it does not snap.
+    pub(crate) fn snap_step(&self, s: usize, offset: i32, dir: i32) -> Option<i32> {
+        let mut best: Option<i32> = None;
+        self.snap_points(s, |at| {
+            let ahead = if dir > 0 { at > offset } else { at < offset };
+            let nearer = best.is_none_or(|b| if dir > 0 { at < b } else { at > b });
+            if ahead && nearer {
+                best = Some(at);
+            }
+        })?;
+        Some(best.unwrap_or(if dir > 0 { self.scroll_max_at(s) } else { 0 }))
+    }
+
+    /// Calls `f` with the offset of every rest place of snapping container `s` (cut to what the content allows); `None` when it
+    /// does not snap.
+    fn snap_points(&self, s: usize, mut f: impl FnMut(i32)) -> Option<()> {
+        if !self.nodes[s].style.snaps() {
+            return None;
+        }
+        let max = self.scroll_max_at(s);
         // The tops are counted down the column from the sizes, not read from the rects: a scroll that has not been laid out
         // yet has them where the last layout put them.
         let gap = i64::from(self.nodes[s].style.gap);
         let mut pos = 0i64;
-        let mut best: Option<i32> = None;
         let mut child = self.nodes[s].first;
         while let Some(c) = child {
             let n = &self.nodes[usize::from(c)];
             if !n.hidden() {
                 if !n.style.is_sticky() {
-                    let at = i32::try_from(pos).unwrap_or(i32::MAX).clamp(0, max);
-                    if best.is_none_or(|b| (at - end).abs() < (b - end).abs()) {
-                        best = Some(at);
-                    }
+                    f(i32::try_from(pos).unwrap_or(i32::MAX).clamp(0, max));
                 }
                 pos += i64::from(if self.nodes[s].kind.scrolls_x() {
                     n.rect.w
@@ -138,7 +161,7 @@ impl<const N: usize> Tree<N> {
             }
             child = n.next;
         }
-        best
+        Some(())
     }
 
     /// The finger let go of a dragged container: a fling if it was moving, a bounce if it was pulled past an end.
@@ -392,6 +415,69 @@ mod tests {
         let max = u.t.scroll_max(u.sc).unwrap();
         assert!(offset(&u) % 48 == 0 || offset(&u) == max, "{}", offset(&u));
         assert!(offset(&u) >= 96);
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn the_wheel_and_scroll_to_move_a_snapping_container_from_rest_place_to_rest_place() {
+        let mut u = ui(10);
+        let st = Style::new()
+            .height(Length::Fixed(100))
+            .gap(4)
+            .align(CrossAlign::Stretch)
+            .snap(true);
+        u.t.set_style(u.sc, st);
+        u.t.update(&screen(), &THEME, Rect::new(0, 0, 200, 300));
+        let max = u.t.scroll_max(u.sc).unwrap();
+        // A notch of the wheel is 20 px, less than a row: it still goes to the next top, and back.
+        u.t.pointer(Pointer::Wheel(Point::new(50, 50), 20));
+        assert_eq!(offset(&u), 48);
+        u.t.pointer(Pointer::Wheel(Point::new(50, 50), 20));
+        assert_eq!(offset(&u), 96);
+        u.t.pointer(Pointer::Wheel(Point::new(50, 50), -20));
+        assert_eq!(offset(&u), 48);
+        u.t.pointer(Pointer::Wheel(Point::new(50, 50), -20));
+        u.t.pointer(Pointer::Wheel(Point::new(50, 50), -20));
+        assert_eq!(offset(&u), 0, "stops at the start");
+        // Past the last top it ends at the end of the content, and stays there.
+        for _ in 0..30 {
+            u.t.pointer(Pointer::Wheel(Point::new(50, 50), 20));
+        }
+        assert_eq!(offset(&u), max);
+        // scroll_to takes the nearest rest place.
+        u.t.scroll_to(u.sc, 100);
+        assert_eq!(offset(&u), 96);
+        u.t.scroll_to(u.sc, 60);
+        assert_eq!(offset(&u), 48);
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn regression_scroll_to_any_offset_on_a_snapping_container_does_not_overflow() {
+        // Found by the `ui` fuzz target in the dev profile: the distance to a rest place was an `i32` subtraction.
+        let mut u = ui(10);
+        let st = Style::new()
+            .height(Length::Fixed(100))
+            .gap(4)
+            .align(CrossAlign::Stretch)
+            .snap(true);
+        u.t.set_style(u.sc, st);
+        u.t.update(&screen(), &THEME, Rect::new(0, 0, 200, 300));
+        u.t.scroll_to(u.sc, i32::MIN);
+        assert_eq!(offset(&u), 0);
+        u.t.scroll_to(u.sc, i32::MAX);
+        assert_eq!(offset(&u), u.t.scroll_max(u.sc).unwrap());
+        u.t.pointer(Pointer::Wheel(Point::new(50, 50), i32::MIN));
+        u.t.pointer(Pointer::Wheel(Point::new(50, 50), i32::MAX));
+    }
+
+    #[test]
+    fn the_wheel_still_moves_a_container_that_does_not_snap_by_the_pixels() {
+        let mut u = ui(10);
+        u.t.pointer(Pointer::Wheel(Point::new(50, 50), 20));
+        assert_eq!(offset(&u), 20);
+        u.t.scroll_to(u.sc, 33);
+        assert_eq!(offset(&u), 33);
     }
 
     #[test]

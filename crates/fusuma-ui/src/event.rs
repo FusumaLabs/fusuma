@@ -258,6 +258,7 @@ impl<const N: usize> Tree<N> {
             }
             Pointer::Down(p) => {
                 self.pointer = Some(p);
+                self.hover_press(p);
                 self.gesture_down(p);
                 // A press on a container that is flinging or bouncing stops it, and the lift is not a click.
                 self.caught = self.catch_motion();
@@ -286,6 +287,7 @@ impl<const N: usize> Tree<N> {
                 self.pointer = Some(p);
                 self.drag_drop(p);
                 self.gesture_end();
+                self.hover_release();
                 let released = self.drag.take();
                 let h = self.hit(p);
                 let caught = core::mem::take(&mut self.caught);
@@ -311,8 +313,9 @@ impl<const N: usize> Tree<N> {
                 let found = self.scroll_at(p).map(|s| self.scroll_for(s, false));
                 if let Some(s) = found {
                     self.cancel_motion(s);
-                    let to = self.scroll_offset_at(s).saturating_add(dy);
-                    self.set_scroll(s, to);
+                    let at = self.scroll_offset_at(s);
+                    let to = self.snap_step(s, at, dy).unwrap_or(at.saturating_add(dy));
+                    self.set_scroll(s, if dy == 0 { at } else { to });
                     if self.shift.is_none() {
                         let h = self.hit(p);
                         self.set_hover(h);
@@ -326,8 +329,9 @@ impl<const N: usize> Tree<N> {
                     .filter(|&s| self.nodes[s].kind.scrolls_x());
                 if let Some(s) = found {
                     self.cancel_motion(s);
-                    let to = self.scroll_offset_at(s).saturating_add(dx);
-                    self.set_scroll(s, to);
+                    let at = self.scroll_offset_at(s);
+                    let to = self.snap_step(s, at, dx).unwrap_or(at.saturating_add(dx));
+                    self.set_scroll(s, if dx == 0 { at } else { to });
                     if self.shift.is_none() {
                         let h = self.hit(p);
                         self.set_hover(h);
@@ -336,6 +340,7 @@ impl<const N: usize> Tree<N> {
             }
             Pointer::Leave => {
                 self.pointer = None;
+                self.hover_release();
                 self.drag_cancel();
                 self.gesture_end();
                 self.drag = None;

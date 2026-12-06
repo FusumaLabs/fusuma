@@ -432,9 +432,11 @@ impl<const N: usize> Tree<N> {
         matches!(self.nodes[i].kind, Kind::Scroll { .. }).then(|| self.scroll_max_at(i))
     }
 
-    /// Scrolls container `id` to `offset` pixels, cut to what the content allows. Sends no action.
+    /// Scrolls container `id` to `offset` pixels, cut to what the content allows; a snapping container goes to the rest place
+    /// nearest to it. Sends no action.
     pub fn scroll_to(&mut self, id: NodeId, offset: i32) {
         if let Some(i) = self.slot(id) {
+            let offset = self.snap_target(i, offset, 0).unwrap_or(offset);
             self.set_scroll(i, offset);
         }
     }

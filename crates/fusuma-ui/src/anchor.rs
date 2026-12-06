@@ -30,6 +30,11 @@ pub(crate) struct HoverLink {
     delay: u16,
     /// Milliseconds the pointer has been over it (while it is closed).
     waited: u16,
+    /// A press is down on the anchor (a finger, or a mouse button held).
+    pressed: bool,
+    /// The panel opened while the press was held (a long press on a touch screen, where nothing hovers): it stays after the
+    /// lift, until a press lands outside the anchor and the panel.
+    pinned: bool,
 }
 
 impl<const N: usize> Tree<N> {
@@ -92,6 +97,8 @@ impl<const N: usize> Tree<N> {
             panel,
             delay: delay_ms,
             waited: 0,
+            pressed: false,
+            pinned: false,
         };
         let known = self
             .hovers
@@ -104,6 +111,8 @@ impl<const N: usize> Tree<N> {
             {
                 self.hovers[k] = Some(HoverLink {
                     waited: old.waited,
+                    pressed: old.pressed,
+                    pinned: old.pinned,
                     ..link
                 });
             } else {
@@ -156,6 +165,33 @@ impl<const N: usize> Tree<N> {
         }
     }
 
+    /// A press began at `p`: marks the hover links whose anchor it is on, and closes a panel held open by an earlier long press when
+    /// the press is outside both its anchor and the panel.
+    pub(crate) fn hover_press(&mut self, p: Point) {
+        for k in 0..MAX_HOVERS {
+            let Some(mut link) = self.hovers[k] else {
+                continue;
+            };
+            let (Some(a), Some(pa)) = (self.slot(link.anchor), self.slot(link.panel)) else {
+                continue;
+            };
+            let on = |i: usize| !self.nodes[i].rect.is_empty() && self.nodes[i].rect.contains(p);
+            link.pressed = on(a);
+            if link.pinned && !(on(a) || on(pa)) {
+                link.pinned = false;
+                self.close_dialog(link.panel);
+            }
+            self.hovers[k] = Some(link);
+        }
+    }
+
+    /// The press ended or the pointer left: the held press of every hover link is over (a panel it opened stays).
+    pub(crate) fn hover_release(&mut self) {
+        for link in self.hovers.iter_mut().flatten() {
+            link.pressed = false;
+        }
+    }
+
     /// Moves the hover timers on by `dt_ms`: opens the panels whose anchor the pointer has rested on, closes the ones it left. True
     /// while one is waiting to open.
     pub(crate) fn advance_hovers(&mut self, dt_ms: u32) -> bool {
@@ -175,8 +211,11 @@ impl<const N: usize> Tree<N> {
                 |r: Rect, at: Option<Point>| at.is_some_and(|at| !r.is_empty() && r.contains(at));
             let on_anchor = !self.nodes[a].hidden() && over(self.nodes[a].rect, self.pointer);
             let on_panel = open && over(self.nodes[p].rect, self.pointer);
-            if blocked || !(on_anchor || on_panel) {
+            if open && link.pinned && !blocked {
+                // Held open by a long press: only a press elsewhere closes it ([`Tree::hover_press`]).
+            } else if blocked || !(on_anchor || on_panel) {
                 link.waited = 0;
+                link.pinned = false;
                 if open {
                     self.close_dialog(link.panel);
                 }
@@ -185,6 +224,7 @@ impl<const N: usize> Tree<N> {
                     .waited
                     .saturating_add(u16::try_from(dt_ms).unwrap_or(u16::MAX));
                 if link.waited >= link.delay {
+                    link.pinned = link.pressed;
                     self.open_popover(link.panel, link.anchor);
                 } else {
                     waiting = true;
@@ -419,6 +459,82 @@ mod tests {
         u.t.pointer(Pointer::Move(Point::new(290, 290)));
         wait(&mut u, 50);
         assert!(!u.t.is_dialog_open(card));
+    }
+
+    #[test]
+    fn a_press_held_on_the_anchor_opens_a_card_that_stays_after_the_lift_until_a_press_elsewhere() {
+        let mut u = ui();
+        let root = u.t.root_id();
+        let card =
+            u.t.popover(root, Side::Below, Align::Start, Style::new().padding(6))
+                .unwrap();
+        u.t.label(Some(card), "Details", TextRole::Body).unwrap();
+        u.t.open_on_hover(card, u.button, 100);
+        wait(&mut u, 16);
+        let b = u.t.rect(u.button).unwrap();
+        let on = Point::new(b.x + 3, b.y + 3);
+        // A finger: down, held for the delay, up, away (a touch screen sends Leave after the lift).
+        u.t.pointer(Pointer::Down(on));
+        wait(&mut u, 120);
+        assert!(u.t.is_dialog_open(card), "held: it opens");
+        u.t.pointer(Pointer::Up(on));
+        u.t.pointer(Pointer::Leave);
+        wait(&mut u, 600);
+        assert!(u.t.is_dialog_open(card), "lifted: it stays");
+        // A press on the card does not close it; a press elsewhere does.
+        let c = u.t.rect(card).unwrap();
+        let inside = Point::new(c.x + 2, c.y + 2);
+        u.t.pointer(Pointer::Down(inside));
+        u.t.pointer(Pointer::Up(inside));
+        u.t.pointer(Pointer::Leave);
+        wait(&mut u, 50);
+        assert!(u.t.is_dialog_open(card), "a press on the card keeps it");
+        let away = Point::new(290, 290);
+        u.t.pointer(Pointer::Down(away));
+        u.t.pointer(Pointer::Up(away));
+        u.t.pointer(Pointer::Leave);
+        wait(&mut u, 50);
+        assert!(!u.t.is_dialog_open(card), "a press elsewhere closes it");
+    }
+
+    #[test]
+    fn a_tap_on_the_anchor_shorter_than_the_delay_opens_nothing_and_a_mouse_hover_still_closes() {
+        let mut u = ui();
+        let root = u.t.root_id();
+        let card =
+            u.t.popover(root, Side::Below, Align::Start, Style::new().padding(6))
+                .unwrap();
+        u.t.label(Some(card), "Details", TextRole::Body).unwrap();
+        u.t.open_on_hover(card, u.button, 100);
+        wait(&mut u, 16);
+        let b = u.t.rect(u.button).unwrap();
+        let on = Point::new(b.x + 3, b.y + 3);
+        u.t.pointer(Pointer::Down(on));
+        wait(&mut u, 40);
+        u.t.pointer(Pointer::Up(on));
+        u.t.pointer(Pointer::Leave);
+        wait(&mut u, 300);
+        assert!(!u.t.is_dialog_open(card), "a tap is not a long press");
+        // A mouse that only moves in is not pinned: it closes when it leaves.
+        u.t.pointer(Pointer::Move(on));
+        wait(&mut u, 150);
+        assert!(u.t.is_dialog_open(card));
+        u.t.pointer(Pointer::Leave);
+        wait(&mut u, 50);
+        assert!(!u.t.is_dialog_open(card), "hover, not a press: it goes");
+        // A press that began elsewhere and is dragged onto the anchor did not press it: the card is not held open.
+        let away = Point::new(290, 290);
+        u.t.pointer(Pointer::Down(away));
+        u.t.pointer(Pointer::Move(on));
+        wait(&mut u, 150);
+        assert!(u.t.is_dialog_open(card));
+        u.t.pointer(Pointer::Up(on));
+        u.t.pointer(Pointer::Leave);
+        wait(&mut u, 50);
+        assert!(
+            !u.t.is_dialog_open(card),
+            "not pressed on the anchor: not pinned"
+        );
     }
 
     #[test]
