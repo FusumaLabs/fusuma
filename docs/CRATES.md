@@ -14,6 +14,10 @@
 the same toolchain builds it and only the compiled code differs: a controller (`ssd1680`, `uc8179`, ...), `fonts`, `vello-cpu`,
 `bitmap-extended`, the mobile host of one OS.
 
+## Charts are a crate of their own
+
+`fusuma-charts` (the `charts` feature of `fusuma`) holds only charts: line, area, bars, stacked bars, sparkline, donut, gauge, scatter and heat map. It needs `std` (paths are built in vectors), so it is a crate that a chip leaves out, like `fusuma-vector`; the data is plain borrowed slices in a `static`, the drawing a plain function over a `Canvas`, the widget `ChartBox` for a view.
+
 ## Embedded is one crate
 
 `fusuma-platform-embedded` holds everything that is portable `no_std` and testable on a PC: the board and driver core, the surface,

@@ -1424,6 +1424,105 @@ pub fn vector<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
     )
 }
 
+/// The Charts page: one of each kind the toolkit draws, in the theme's colours. Tap or drag on a chart to read a value (or use
+/// the arrow keys once it has the focus).
+#[cfg(feature = "charts")]
+pub fn charts<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
+    use crate::charts::{self as c, BOX};
+    use fusuma::charts::{ChartBox, Show};
+    let chart = |id: u16, h: u32| {
+        widget::<ChartBox, PageMsg>(&BOX, Show::of(id))
+            .width(Length::Fill(1))
+            .height(Length::Fixed(h))
+    };
+    let gauge = |id: u16| {
+        widget::<ChartBox, PageMsg>(&BOX, Show::of(id))
+            .width(Length::Fixed(if look.micro { 96 } else { 150 }))
+            .height(Length::Fixed(if look.micro { 84 } else { 130 }))
+    };
+    let tall = if look.compact { 200 } else { 230 };
+    // A tiny panel has no room for cards: a trend and a gauge.
+    let plain = look.lite.then(|| {
+        column((
+            widget::<ChartBox, PageMsg>(&BOX, Show::of(c::SPARK))
+                .width(Length::Fill(1))
+                .height(Length::Fixed(32)),
+            gauge(c::GAUGE_LOAD),
+        ))
+        .gap(look.sm)
+    });
+    let full = (!look.lite).then(|| {
+        column((
+            boxed(
+                look,
+                "Area: solar generation against use, tap a month",
+                chart(c::ENERGY, tall + 20),
+            ),
+            grid(
+                look.columns.min(2),
+                (
+                    boxed(
+                        look,
+                        "Line: two series with a legend",
+                        chart(c::WEATHER, tall),
+                    ),
+                    boxed(look, "Bars: grouped", chart(c::REGIONS, tall)),
+                    boxed(
+                        look,
+                        "Stacked: the parts of each quarter",
+                        chart(c::STACKED, tall),
+                    ),
+                    boxed(look, "Donut: shares of a whole", chart(c::SHARES_ID, 190)),
+                    boxed(
+                        look,
+                        "Scatter: two numbers per point",
+                        chart(c::GROWTH, tall),
+                    ),
+                    boxed(
+                        look,
+                        "Heat map: a grid shaded by value",
+                        chart(c::ACTIVITY, 150),
+                    ),
+                ),
+            )
+            .width(Length::Fill(1))
+            .gap(look.gutter),
+            boxed(
+                look,
+                "Gauges and a sparkline",
+                wrap((
+                    gauge(c::GAUGE_LOAD),
+                    gauge(c::GAUGE_TEMP),
+                    gauge(c::GAUGE_CHARGE),
+                    column((
+                        text("Visits").caption(),
+                        text("13").title(),
+                        widget::<ChartBox, PageMsg>(&BOX, Show::of(c::SPARK))
+                            .width(Length::Fixed(140))
+                            .height(Length::Fixed(40)),
+                    ))
+                    .gap(look.sm),
+                ))
+                .width(Length::Fill(1))
+                .gap(look.md)
+                .align(CrossAlign::Center),
+            ),
+        ))
+        .gap(look.gutter)
+        .align(CrossAlign::Stretch)
+    });
+    ((!look.lite).then(|| text("Charts").title()), plain, full)
+}
+
+/// Without the `charts` feature the page says so.
+#[cfg(not(feature = "charts"))]
+pub fn charts<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
+    (
+        (!look.lite).then(|| text("Charts").title()),
+        text("This build has no charts (the `charts` feature)."),
+    )
+}
+
 /// A box of colours with a frosted card pinned over the seams: what is under the card is blurred, and where a renderer
 /// cannot blur (no room for a layer) the card is nearly solid instead.
 #[cfg(feature = "box-model")]
@@ -1509,8 +1608,6 @@ pub fn pickers<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     let x = s.x;
     (
         (!look.lite).then(|| text("Pickers").title()),
-        calendar(x.year, x.month, Some(x.day), PageMsg::Day, PageMsg::MonthBy),
-        time_picker(x.hour, x.minute, PageMsg::TimeStep),
         select(
             &SIZES,
             x.size,
@@ -1563,6 +1660,59 @@ pub fn pickers<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             (text("Left").caption(),),
             (text("Right").caption(),),
         ),
+    )
+}
+
+/// The names of the days, from Monday.
+const DAY_NAMES: [&str; 7] = [
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+];
+
+/// The Date and time page: a month to choose a day from and a time to set, with what they hold written out.
+pub fn date_time<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
+    let x = s.x;
+    let month = fusuma::MONTHS[usize::from(x.month.clamp(1, 12) - 1)];
+    let day_name = DAY_NAMES[usize::from(fusuma::weekday(x.year, x.month, x.day))];
+    // Today, in this demo, is the 14th of November 2026: it is outlined while that month is shown.
+    let mut cal = calendar(x.year, x.month, Some(x.day), PageMsg::Day, PageMsg::MonthBy);
+    if x.year == 2026 && x.month == 11 {
+        cal = cal.today(14);
+    }
+    let summary = || {
+        column((
+            text_fmt(format_args!("{day_name}")).caption(),
+            text_fmt(format_args!("{} {month} {}", x.day, x.year)).title(),
+            text_fmt(format_args!("at {:02}:{:02}", x.hour, x.minute)),
+        ))
+        .gap(2)
+    };
+    (
+        (!look.lite).then(|| text("Date and time").title()),
+        summary(),
+        grid(
+            look.columns.min(2),
+            (
+                boxed(look, "Date", cal),
+                boxed(
+                    look,
+                    "Time",
+                    column((
+                        time_picker(x.hour, x.minute, PageMsg::TimeStep),
+                        text("Hours step by one, minutes by five.").caption(),
+                    ))
+                    .gap(look.md)
+                    .align(CrossAlign::Center),
+                ),
+            ),
+        )
+        .width(Length::Fill(1))
+        .gap(look.gutter),
     )
 }
 

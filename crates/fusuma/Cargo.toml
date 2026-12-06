@@ -75,6 +75,8 @@ icons-all = ["icons", "fusuma-render-integer?/icons-all"]
 avatars = ["dep:fusuma-avatars", "fusuma-avatars/render", "fusuma-avatars/alloc"]
 # Vector pictures (`fusuma::vector`): a subset of SVG and of Lottie, drawn through any renderer. Also a crate of its own: `fusuma-vector`.
 vector = ["std", "dep:fusuma-vector"]
+# Charts (`fusuma::charts`): line, area, bars, stacked, sparkline, donut, gauge, scatter and heat map, as a widget that reads a value on a tap. Also a crate of its own: `fusuma-charts`.
+charts = ["std", "dep:fusuma-charts"]
 # Lays the tree out twice and compares (a debug aid, it allocates): the tests that count allocations stand aside.
 check-layout = ["fusuma-ui/check-layout"]
 # `png()` for the CPU Vello renderer: the surface as a PNG file.
@@ -91,6 +93,7 @@ fusuma-fonts = { workspace = true, optional = true, default-features = false }
 fusuma-icons.workspace = true
 fusuma-avatars = { workspace = true, optional = true }
 fusuma-vector = { workspace = true, optional = true }
+fusuma-charts = { workspace = true, optional = true }
 fusuma-render-integer = { workspace = true, optional = true }
 fusuma-render-vello-cpu = { workspace = true, optional = true }
 fusuma-render-vello = { workspace = true, optional = true }

@@ -33,12 +33,16 @@ impl<const N: usize> Names<N> {
 
 impl<const N: usize> Tree<N> {
     /// Gives node `node` the name `id`. A name belongs to one node: giving it to another takes it from the first, and a
-    /// node has one name: naming it again changes it. There is room for a name for every node of the tree. Returns false
-    /// when the node is gone.
+    /// node has one name: naming it again changes it. There is room for a name for every node of the tree's first size (`N`):
+    /// a node of a tree that has grown past it cannot be named. Returns false when the node is gone or cannot be named.
     pub fn set_id(&mut self, node: NodeId, id: Id) -> bool {
         let Some(at) = self.slot(node) else {
             return false;
         };
+        // A tree that has grown past its first size has nodes the list has no place for: they cannot be named.
+        if at >= self.names.list.len() {
+            return false;
+        }
         // What a view does on every pass: the name it has. Nothing to look for.
         if self.names.list[at] == Some((id, node)) {
             return true;
@@ -68,7 +72,9 @@ impl<const N: usize> Tree<N> {
     #[must_use]
     pub fn id_of_node(&self, node: NodeId) -> Option<Id> {
         // A name is kept at its node's place, with the node: one of a node that was there before is not this one's.
-        self.names.list[self.slot(node)?]
+        self.names
+            .list
+            .get(self.slot(node)?)?
             .filter(|(_, n)| *n == node)
             .map(|(i, _)| i)
     }

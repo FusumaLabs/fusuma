@@ -1,0 +1,23 @@
+[package]
+name = "fusuma-charts"
+description = "Charts for Fusuma: line, area, bars, stacked bars, sparkline, donut, gauge, scatter and heat map, drawn on the toolkit's canvas, with a tap or a key to read a value (std)"
+readme = "README.md"
+documentation = "https://docs.rs/fusuma-charts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords = ["chart", "plot", "dashboard", "gui", "embedded"]
+categories = ["graphics", "visualization", "gui"]
+
+[dependencies]
+fusuma-ui.workspace = true
+fusuma-render.workspace = true
+
+[dev-dependencies]
+fusuma-render-vello-cpu = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

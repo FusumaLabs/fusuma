@@ -3,8 +3,10 @@
 
 use core::fmt::Write;
 
+use fusuma_icons::Icon;
 use fusuma_ui::{
-    BuildError, ButtonVariant, CrossAlign, Length, NodeId, SmallText, Style, TextRole,
+    BuildError, ButtonVariant, CrossAlign, Length, NodeId, Round, SmallText, Style, Surface,
+    TextRole,
 };
 
 use super::{Cx, Handler, View, ViewMarker};
@@ -141,6 +143,7 @@ pub struct Calendar<M> {
     year: i32,
     month: u8,
     selected: Option<u8>,
+    today: Option<u8>,
     monday_first: bool,
     on_pick: fn(u8) -> M,
     on_month: fn(i32) -> M,
@@ -173,6 +176,7 @@ pub const fn calendar<M>(
         year,
         month,
         selected,
+        today: None,
         monday_first: true,
         on_pick,
         on_month,
@@ -180,6 +184,13 @@ pub const fn calendar<M>(
 }
 
 impl<M> Calendar<M> {
+    /// Marks `day` of the month as today: an outlined day, until it is the chosen one.
+    #[must_use]
+    pub const fn today(mut self, day: u8) -> Self {
+        self.today = Some(day);
+        self
+    }
+
     /// Weeks start on Sunday, as in the United States (Monday by default).
     #[must_use]
     pub const fn sunday_first(mut self) -> Self {
@@ -196,8 +207,9 @@ impl<M: Clone> Calendar<M> {
             return;
         };
         let prev = cx.tree.first_child(head);
-        let title = prev.and_then(|p| cx.tree.next_sibling(p));
-        let next = title.and_then(|t| cx.tree.next_sibling(t));
+        let title_box = prev.and_then(|p| cx.tree.next_sibling(p));
+        let title = title_box.and_then(|t| cx.tree.first_child(t));
+        let next = title_box.and_then(|t| cx.tree.next_sibling(t));
         if let (Some(p), Some(n)) = (prev, next) {
             cx.msgs.on(p, Handler::Press((self.on_month)(-1)));
             cx.msgs.on(n, Handler::Press((self.on_month)(1)));
@@ -245,6 +257,8 @@ impl<M: Clone> Calendar<M> {
                             button,
                             if self.selected == Some(d) {
                                 ButtonVariant::Primary
+                            } else if self.today == Some(d) {
+                                ButtonVariant::Secondary
                             } else {
                                 ButtonVariant::Ghost
                             },
@@ -265,17 +279,29 @@ impl<M: Clone> View<M> for Calendar<M> {
         cx: &mut Cx<'_, M, N, K>,
         parent: Option<NodeId>,
     ) -> Result<NodeId, BuildError> {
-        let root = cx
-            .tree
-            .column(parent, Style::new().gap(4).align(CrossAlign::Stretch))?;
+        // A month is at most as wide as a comfortable hand: seven days of about 44 pixels with their gaps.
+        let style = Style::new().gap(6).align(CrossAlign::Stretch);
+        #[cfg(feature = "box-model")]
+        let style = style.width(Length::Fill(1)).max_size(336, 0);
+        let root = cx.tree.column(parent, style)?;
         let head = cx
             .tree
             .row(Some(root), Style::new().gap(8).align(CrossAlign::Center))?;
-        cx.tree.button(Some(head), "<", ButtonVariant::Ghost)?;
-        let title = cx.tree.label(Some(head), "", TextRole::Body)?;
-        cx.tree
-            .set_style(title, Style::new().width(Length::Fill(1)));
-        cx.tree.button(Some(head), ">", ButtonVariant::Ghost)?;
+        let prev = cx.tree.button(Some(head), "", ButtonVariant::Ghost)?;
+        cx.tree.set_icon(prev, Some(Icon::ChevronLeft));
+        // The month's name sits in the middle between the arrows.
+        let title_box = cx
+            .tree
+            .column(Some(head), Style::new().align(CrossAlign::Center))?;
+        cx.tree.set_style(
+            title_box,
+            Style::new()
+                .width(Length::Fill(1))
+                .align(CrossAlign::Center),
+        );
+        cx.tree.label(Some(title_box), "", TextRole::Body)?;
+        let next = cx.tree.button(Some(head), "", ButtonVariant::Ghost)?;
+        cx.tree.set_icon(next, Some(Icon::ChevronRight));
         let names = cx
             .tree
             .grid(Some(root), 7, Style::new().width(Length::Fill(1)).gap(2))?;
@@ -299,7 +325,10 @@ impl<M: Clone> View<M> for Calendar<M> {
             let slot = cx
                 .tree
                 .column(Some(days), Style::new().align(CrossAlign::Stretch))?;
-            cx.tree.button(Some(slot), "", ButtonVariant::Ghost)?;
+            let day = cx.tree.button(Some(slot), "", ButtonVariant::Ghost)?;
+            // A day is about as tall as it is wide, not as tall as a button.
+            cx.tree
+                .set_style(day, Style::new().height(Length::Fixed(38)));
         }
         self.sync(cx, root);
         Ok(root)
@@ -345,7 +374,7 @@ pub const fn step_time(hour: u8, minute: u8, part: TimePart, delta: i32) -> (u8,
     }
 }
 
-/// An hour and a minute, each with a minus and a plus: `[-] 09 [+] : [-] 30 [+]`.
+/// An hour and a minute, each a small card with an arrow up, the number and an arrow down.
 #[derive(Clone, Copy, Debug)]
 pub struct TimePicker<M> {
     hour: u8,
@@ -380,25 +409,29 @@ pub const fn time_picker<M>(
 
 impl<M: Clone> TimePicker<M> {
     fn sync<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, root: NodeId) {
-        // Children: minus, hour, plus, colon, minus, minute, plus.
-        let mut at = cx.tree.first_child(root);
-        let mut next = |cx: &Cx<'_, M, N, K>| {
-            let n = at;
-            at = n.and_then(|n| cx.tree.next_sibling(n));
-            n
-        };
-        for (part, value) in [(TimePart::Hour, self.hour), (TimePart::Minute, self.minute)] {
-            let (Some(minus), Some(text), Some(plus)) = (next(cx), next(cx), next(cx)) else {
+        // Children: the hour's column, the colon, the minute's column. A column is more, the number, less.
+        let hour = cx.tree.first_child(root);
+        let minute = hour
+            .and_then(|h| cx.tree.next_sibling(h))
+            .and_then(|c| cx.tree.next_sibling(c));
+        for (part, value, column) in [
+            (TimePart::Hour, self.hour, hour),
+            (TimePart::Minute, self.minute, minute),
+        ] {
+            let Some(more) = column.and_then(|c| cx.tree.first_child(c)) else {
+                return;
+            };
+            let Some(text) = cx.tree.next_sibling(more) else {
+                return;
+            };
+            let Some(less) = cx.tree.next_sibling(text) else {
                 return;
             };
             let mut s = SmallText::EMPTY;
             let _ = write!(s, "{value:02}");
             cx.tree.set_text(text, s.as_str());
-            cx.msgs.on(minus, Handler::Press((self.on_step)(part, -1)));
-            cx.msgs.on(plus, Handler::Press((self.on_step)(part, 1)));
-            if part == TimePart::Hour {
-                let _ = next(cx);
-            }
+            cx.msgs.on(more, Handler::Press((self.on_step)(part, 1)));
+            cx.msgs.on(less, Handler::Press((self.on_step)(part, -1)));
         }
     }
 }
@@ -411,11 +444,23 @@ impl<M: Clone> View<M> for TimePicker<M> {
     ) -> Result<NodeId, BuildError> {
         let root = cx
             .tree
-            .row(parent, Style::new().gap(6).align(CrossAlign::Center))?;
+            .row(parent, Style::new().gap(8).align(CrossAlign::Center))?;
         for part in [TimePart::Hour, TimePart::Minute] {
-            cx.tree.button(Some(root), "-", ButtonVariant::Secondary)?;
-            cx.tree.label(Some(root), "00", TextRole::Title)?;
-            cx.tree.button(Some(root), "+", ButtonVariant::Secondary)?;
+            // Each part is a small card: an arrow up, the number, an arrow down.
+            let column = cx.tree.column(
+                Some(root),
+                Style::new()
+                    .gap(2)
+                    .padding(6)
+                    .align(CrossAlign::Center)
+                    .background(Surface::Surface)
+                    .round(Round::Medium),
+            )?;
+            let more = cx.tree.button(Some(column), "", ButtonVariant::Ghost)?;
+            cx.tree.set_icon(more, Some(Icon::ChevronUp));
+            cx.tree.label(Some(column), "00", TextRole::Title)?;
+            let less = cx.tree.button(Some(column), "", ButtonVariant::Ghost)?;
+            cx.tree.set_icon(less, Some(Icon::ChevronDown));
             if part == TimePart::Hour {
                 cx.tree.label(Some(root), ":", TextRole::Title)?;
             }

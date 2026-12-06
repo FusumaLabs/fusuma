@@ -8,10 +8,31 @@
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #101218; overscroll-behavior: none; }
   #fusuma { display: block; width: 100vw; height: 100vh; touch-action: none; outline: none; }
+  /* On its own (not in a frame of the site) the demo keeps a way back to the site on top. */
+  #site { display: none; }
+  body.top #site { display: flex; align-items: center; gap: 1.4rem; height: 44px; box-sizing: border-box; padding: 0 16px;
+    background: #0b0d12; border-bottom: 1px solid #262b36; font: 14px/1 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body.top #fusuma { height: calc(100vh - 44px); }
+  #site a { color: #a9b0bf; text-decoration: none; white-space: nowrap; }
+  #site a:hover, #site a:focus-visible { color: #fff; }
+  #site .home { color: #f3efe6; font-weight: 650; display: inline-flex; align-items: center; gap: .5rem; }
+  #site .sp { flex: 1; }
+  #site .live { color: #ee6a4b; font-weight: 600; }
+  @media (max-width: 560px) { #site .opt { display: none; } }
 </style>
 </head>
 <body>
+<nav id="site" aria-label="Fusuma site">
+  <a class="home" href="/"><span aria-hidden="true">←</span> Fusuma</a>
+  <a class="opt" href="/docs/">Docs</a>
+  <a class="opt" href="/components/">Components</a>
+  <a class="opt" href="/gallery/">Gallery</a>
+  <a class="opt" href="/platforms/">Platforms</a>
+  <span class="sp"></span>
+  <span class="live">Live demo</span>
+</nav>
 <canvas id="fusuma" tabindex="0"></canvas>
+<script>if (window.parent === window) document.body.classList.add("top");</script>
 <script type="module">
   import init from "./pkg/fusuma_showcase_web.js";
   init()

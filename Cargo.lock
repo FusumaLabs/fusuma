@@ -1351,6 +1351,7 @@ dependencies = [
  "fusuma-anim",
  "fusuma-avatars",
  "fusuma-cells",
+ "fusuma-charts",
  "fusuma-fonts",
  "fusuma-icons",
  "fusuma-platform",
@@ -1403,6 +1404,15 @@ dependencies = [
  "fusuma-render",
  "fusuma-render-integer",
  "fusuma-render-vello-cpu",
+]
+
+[[package]]
+name = "fusuma-charts"
+version = "0.2.0"
+dependencies = [
+ "fusuma-render",
+ "fusuma-render-vello-cpu",
+ "fusuma-ui",
 ]
 
 [[package]]

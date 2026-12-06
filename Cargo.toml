@@ -24,6 +24,7 @@ members = [
     "crates/fusuma-palette",
     "crates/fusuma-avatars",
     "crates/fusuma-vector",
+    "crates/fusuma-charts",
     "crates/fusuma-render-vello-common",
     "crates/fusuma-render-vello-cpu",
     "crates/fusuma-render-vello",
@@ -70,6 +71,7 @@ fusuma-fonts = { path = "crates/fusuma-fonts", version = "0.2.0", default-featur
 fusuma-icons = { path = "crates/fusuma-icons", version = "0.2.0" }
 fusuma-avatars = { path = "crates/fusuma-avatars", version = "0.2.0" }
 fusuma-vector = { path = "crates/fusuma-vector", version = "0.2.0" }
+fusuma-charts = { path = "crates/fusuma-charts", version = "0.2.0" }
 fusuma-text = { path = "crates/fusuma-text", version = "0.2.0", default-features = false }
 parley = { version = "0.13", default-features = false, features = ["libm"] }
 fusuma-anim = { path = "crates/fusuma-anim", version = "0.2.0" }

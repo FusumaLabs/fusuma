@@ -1,0 +1,44 @@
+//! Charts for Fusuma: a small set of useful ones, drawn on the toolkit's canvas with the theme's colours.
+//!
+//! | Kind | What it shows |
+//! |---|---|
+//! | [`Kind::Line`], [`Kind::Area`] | one or more series over time, straight or smooth |
+//! | [`Kind::Bars`], [`Kind::Stacked`] | groups of bars, or columns made of parts |
+//! | [`Kind::Sparkline`] | a trend in a table cell or a card |
+//! | [`Kind::Donut`] | shares of a whole |
+//! | [`Kind::Gauge`] | one value against its limit |
+//! | [`Kind::Scatter`] | two numbers per point |
+//! | [`Kind::Heat`] | a grid shaded by value |
+//!
+//! A [`Chart`] is plain data (a kind, [`Series`], labels) that lives in a `static`. [`ChartBox`] is the widget that draws it: it
+//! takes a tap or a drag to read the value under the finger, and the arrow keys to step along the points. The drawing is
+//! also a plain function, [`draw`], over a `Canvas`, for a host that has its own.
+//!
+//! The axes get round numbers ([`axis`]), the colours come from the [`Theme`](fusuma_ui::Theme) ([`Ink`]), so a chart looks like
+//! what is around it in every design and in light and dark.
+//!
+//! ```
+//! use fusuma_charts::{Chart, ChartBox, Fixed, Kind, Series};
+//!
+//! static TEMP: [f32; 5] = [18.0, 21.0, 24.0, 22.0, 19.0];
+//! static SERIES: [Series<'static>; 1] = [Series::new("Temperature", &TEMP)];
+//! static CHARTS: Fixed = Fixed(&[Chart::new(Kind::Area, &SERIES)
+//!     .labels(&["6", "9", "12", "15", "18"])
+//!     .unit(" °C")
+//!     .smooth(true)
+//!     .title("Temperature today")]);
+//! static CHART: ChartBox = ChartBox::new(&CHARTS);
+//! # assert!(CHART.has(0));
+//! ```
+
+mod draw;
+mod geom;
+mod model;
+mod scale;
+mod widget;
+
+pub use draw::{Ink, arc, curve, draw};
+pub use geom::{Plot, centered, plot, ring, select_at, slices};
+pub use model::{Chart, Kind, Series};
+pub use scale::{Axis, axis, format_exact, format_value, nice_step};
+pub use widget::{ChartBox, Fixed, Show, Source};

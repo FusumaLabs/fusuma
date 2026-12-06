@@ -7,6 +7,8 @@
 //! what changed drawn on any [`Renderer`]. `no_std`, no allocator.
 #![no_std]
 
+#[cfg(feature = "charts")]
+mod charts;
 mod effects;
 mod pages;
 #[cfg(feature = "vector")]
@@ -271,6 +273,10 @@ pub enum Page {
     Images,
     /// A Lottie animation that plays with the clock and SVG pictures (the `vector` feature).
     Vector,
+    /// Line, area, bars, stacked bars, donut, gauge, scatter, heat map and sparkline (the `charts` feature).
+    Charts,
+    /// A calendar and a time picker, with the date and time they hold.
+    DateTime,
     /// 2 000 rows from a pool, and a request answered later.
     LongList,
     /// A small control panel for a room: tabs, a reading, a list and tags.
@@ -286,8 +292,10 @@ pub enum Page {
 }
 
 impl Page {
-    /// How many pages there are: the Vector page needs the `vector` feature.
-    pub const COUNT: usize = if cfg!(feature = "vector") { 27 } else { 26 };
+    /// How many pages there are: the Vector page needs the `vector` feature and the Charts page the `charts` feature.
+    pub const COUNT: usize = 27
+        + if cfg!(feature = "vector") { 1 } else { 0 }
+        + if cfg!(feature = "charts") { 1 } else { 0 };
 
     /// Every page, in sidebar order.
     pub const ALL: [Self; Self::COUNT] = {
@@ -301,14 +309,15 @@ impl Page {
             Self::Selection,
             Self::Controls,
             Self::Text,
+            Self::DateTime,
             Self::Pickers,
-            Self::List,
             Self::Data,
             Self::Progress,
+            Self::LongList,
+            Self::List,
             Self::Reading,
             Self::Effects,
             Self::Images,
-            Self::LongList,
             Self::Navigation,
             Self::Bars,
             Self::Components,
@@ -328,6 +337,10 @@ impl Page {
                 all[j] = Self::Vector;
                 j += 1;
             }
+            if cfg!(feature = "charts") && matches!(base[i], Self::Pickers) {
+                all[j] = Self::Charts;
+                j += 1;
+            }
             i += 1;
         }
         all
@@ -340,17 +353,14 @@ impl Page {
             Self::Foundations | Self::Shape | Self::Elevation | Self::Typography | Self::Icons => {
                 "Foundations"
             }
-            Self::Buttons | Self::Selection | Self::Controls | Self::Text | Self::Pickers => {
-                "Input"
-            }
-            Self::List
-            | Self::Data
-            | Self::Progress
-            | Self::Reading
-            | Self::Effects
-            | Self::Images
-            | Self::Vector
-            | Self::LongList => "Display",
+            Self::Buttons
+            | Self::Selection
+            | Self::Controls
+            | Self::Text
+            | Self::DateTime
+            | Self::Pickers => "Input",
+            Self::Charts | Self::Data | Self::Progress | Self::LongList => "Data",
+            Self::List | Self::Reading | Self::Effects | Self::Images | Self::Vector => "Display",
             Self::Navigation | Self::Bars | Self::Components | Self::Patterns => "Structure",
             Self::Overview
             | Self::Climate
@@ -387,6 +397,8 @@ impl Page {
             Self::Effects => "Effects",
             Self::Images => "Images",
             Self::Vector => "Vector",
+            Self::Charts => "Charts",
+            Self::DateTime => "Date and time",
             Self::LongList => "Long list",
             Self::Pickers => "Pickers",
             Self::Bars => "Bars",
@@ -1251,6 +1263,8 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                             | Page::Effects
                             | Page::Images
                             | Page::Vector
+                            | Page::Charts
+                            | Page::DateTime
                             | Page::LongList
                             | Page::Pickers
                             | Page::Bars
@@ -1790,6 +1804,8 @@ impl PageView<'_> {
             Page::Effects => self.put(cx, at, pages::effects(look, s)),
             Page::Images => self.put(cx, at, pages::images(look, s)),
             Page::Vector => self.put(cx, at, pages::vector(look, s)),
+            Page::Charts => self.put(cx, at, pages::charts(look, s)),
+            Page::DateTime => self.put(cx, at, pages::date_time(look, s)),
             Page::LongList => self.put(cx, at, pages::long_list(look, s)),
             Page::Pickers => self.put(cx, at, pages::pickers(look, s)),
             Page::Bars => self.put(cx, at, pages::bars(look, s)),
@@ -2408,6 +2424,7 @@ extern crate std;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fusuma::Icon;
     use fusuma::render::{Point, Probe};
 
     fn app() -> (Showcase, fusuma::renderers::vello_cpu::VelloCpu) {
@@ -4138,7 +4155,7 @@ mod tests {
         let now = app.state().clone();
         assert_eq!(
             (now.clicks, now.dark, now.palette.design(), now.page),
-            (2, false, Design::Cyberdeck, Page::Reading),
+            (2, false, Design::Cyberdeck, Page::LongList),
             "the session did what it was meant to: {}",
             now.status.text()
         );
@@ -4677,6 +4694,88 @@ mod tests {
         assert!(s.theme_button().is_some(), "and back");
     }
 
+    #[test]
+    fn the_calendar_keeps_its_days_wide_enough_to_press_on_a_big_screen_and_a_small_one() {
+        let (mut s, mut r) = app();
+        go(&mut s, Page::DateTime);
+        for (w, h) in [(1024, 600), (2048, 1200), (500, 900)] {
+            App::resized(&mut s, w, h, 100);
+            settle(&mut s);
+            s.frame(&mut r).unwrap();
+            let rect = |name: &str| {
+                s.tree()
+                    .semantics()
+                    .filter(|n| n.name == name)
+                    .last()
+                    .map(|n| n.rect)
+                    .unwrap_or_else(|| panic!("{w}x{h}: no '{name}'"))
+            };
+            let (mo, su) = (rect("Mo"), rect("Su"));
+            let day = rect("20");
+            assert!(
+                day.w >= 28 && day.h >= 28,
+                "{w}x{h}: a day is {}x{}, big enough to press",
+                day.w,
+                day.h
+            );
+            assert!(
+                (su.x - mo.x) as u32 >= 6 * 28,
+                "{w}x{h}: the week is {} wide",
+                su.x - mo.x
+            );
+            assert!(
+                (su.x - mo.x) as u32 <= 6 * 56,
+                "{w}x{h}: and not wider than a month needs"
+            );
+        }
+    }
+
+    #[test]
+    fn the_date_and_time_page_writes_out_what_the_pickers_hold() {
+        let (mut s, mut r) = app();
+        go(&mut s, Page::DateTime);
+        settle(&mut s);
+        s.frame(&mut r).unwrap();
+        let has = |s: &Showcase, t: &str| s.tree().semantics().any(|n| n.name == t);
+        assert!(has(&s, "Thursday") && has(&s, "26 November 2026") && has(&s, "at 09:30"));
+        s.send(Msg::Day(27));
+        s.send(Msg::TimeStep(fusuma::TimePart::Minute, 1));
+        settle(&mut s);
+        s.frame(&mut r).unwrap();
+        assert!(has(&s, "Friday") && has(&s, "27 November 2026") && has(&s, "at 09:35"));
+    }
+
+    #[cfg(feature = "charts")]
+    #[test]
+    fn the_charts_page_has_every_kind_and_a_tap_reads_a_value() {
+        let (mut s, mut r) = app();
+        go(&mut s, Page::Charts);
+        settle(&mut s);
+        s.frame(&mut r).unwrap();
+        let charts: std::vec::Vec<_> = s
+            .tree()
+            .semantics()
+            .filter(|n| n.role == fusuma::ui::Role::Image)
+            .map(|n| (n.id, n.rect))
+            .collect();
+        assert!(charts.len() >= 10, "{} charts", charts.len());
+        // A tap on the first chart (the area chart) chooses a month, and the tree says which.
+        let (id, at) = charts[0];
+        let p = Point::new(at.x + (at.w / 2) as i32, at.y + (at.h / 2) as i32);
+        for e in [Pointer::Down(p), Pointer::Up(p), Pointer::Leave] {
+            s.app.tree_mut().pointer(e);
+        }
+        let value = s
+            .tree()
+            .semantics()
+            .find(|n| n.id == id)
+            .and_then(|n| n.value);
+        assert!(
+            value.is_some_and(|v| v >= 0),
+            "a point is chosen: {value:?}"
+        );
+    }
+
     #[cfg(feature = "vector")]
     #[test]
     fn the_vector_page_plays_its_animations_and_holds_the_paused_one() {
@@ -4756,20 +4855,32 @@ mod tests {
         press(&mut s, &mut r, ">");
         assert_eq!(s.model().x.slide, 1);
         assert!(s.tree().semantics().any(|n| n.name == "Pick a theme"));
-        // Pickers: the calendar, the time, the select, the tree, the fold.
-        go(&mut s, Page::Pickers);
+        // Date and time: the calendar and the time.
+        let press_icon = |s: &mut Showcase, r: &mut _, icon: Icon, nth: usize| {
+            let id = s
+                .tree()
+                .semantics()
+                .filter(|n| n.icon == Some(icon))
+                .nth(nth)
+                .map(|n| n.id)
+                .unwrap_or_else(|| panic!("no {icon:?} on the page"));
+            s.app.tree_mut().focus(id);
+            s.frame(r).unwrap();
+            tap(s, id);
+        };
+        go(&mut s, Page::DateTime);
         settle(&mut s);
         s.frame(&mut r).unwrap();
         press(&mut s, &mut r, "20");
         assert_eq!(s.model().x.day, 20);
         assert_eq!(status(&s).as_deref(), Some("20 November 2026"));
-        press(&mut s, &mut r, ">");
+        press_icon(&mut s, &mut r, Icon::ChevronRight, 0);
         assert_eq!((s.model().x.year, s.model().x.month), (2026, 12));
-        press(&mut s, &mut r, ">");
-        press(&mut s, &mut r, "<");
+        press_icon(&mut s, &mut r, Icon::ChevronRight, 0);
+        press_icon(&mut s, &mut r, Icon::ChevronLeft, 0);
         assert_eq!((s.model().x.year, s.model().x.month), (2026, 12));
         for _ in 0..12 {
-            press(&mut s, &mut r, ">");
+            press_icon(&mut s, &mut r, Icon::ChevronRight, 0);
         }
         assert_eq!(
             (s.model().x.year, s.model().x.month),
@@ -4778,19 +4889,28 @@ mod tests {
         );
         // 31 December selected is held to the month's length when the month changes.
         s.send(Msg::Day(31));
-        press(&mut s, &mut r, "<");
+        press_icon(&mut s, &mut r, Icon::ChevronLeft, 0);
         assert_eq!((s.model().x.month, s.model().x.day), (11, 30));
-        let plus = s
-            .tree()
-            .semantics()
-            .filter(|n| n.name == "+")
-            .map(|n| n.id)
-            .collect::<std::vec::Vec<_>>();
-        s.app.tree_mut().focus(plus[0]);
-        s.frame(&mut r).unwrap();
-        tap(&mut s, plus[0]);
+        // The hour's arrow up.
+        press_icon(&mut s, &mut r, Icon::ChevronUp, 0);
         assert_eq!((s.model().x.hour, s.model().x.minute), (10, 30));
         assert_eq!(status(&s).as_deref(), Some("10:30"));
+        // The minute's arrow down (the last on the page: the dropdowns above have arrows too) moves it back five.
+        let down = s
+            .tree()
+            .semantics()
+            .filter(|n| n.icon == Some(Icon::ChevronDown))
+            .last()
+            .map(|n| n.id)
+            .unwrap();
+        s.app.tree_mut().focus(down);
+        s.frame(&mut r).unwrap();
+        tap(&mut s, down);
+        assert_eq!((s.model().x.hour, s.model().x.minute), (10, 25));
+        // Pickers: the select, the tree, the fold.
+        go(&mut s, Page::Pickers);
+        settle(&mut s);
+        s.frame(&mut r).unwrap();
         // The select opens, and picking closes it and shows the choice.
         press(&mut s, &mut r, "Medium");
         assert!(s.model().x.size_open);

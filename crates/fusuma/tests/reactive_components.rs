@@ -1499,8 +1499,14 @@ fn a_calendar_puts_the_days_under_their_weekdays_and_sends_the_day_and_the_month
     );
     // Messages.
     assert_eq!(a.tap("20"), Some(Cal::Day(20)));
-    assert_eq!(a.tap(">"), Some(Cal::Month(1)));
-    assert_eq!(a.tap("<"), Some(Cal::Month(-1)));
+    assert_eq!(
+        a.tap_icon(fusuma::Icon::ChevronRight, 0),
+        Some(Cal::Month(1))
+    );
+    assert_eq!(
+        a.tap_icon(fusuma::Icon::ChevronLeft, 0),
+        Some(Cal::Month(-1))
+    );
     // Sunday first: the 1st is in the first column.
     a.show(&view(None, true));
     let (d1, su) = (rect(&a, "1"), rect(&a, "Su"));
@@ -1533,6 +1539,40 @@ fn a_calendar_puts_the_days_under_their_weekdays_and_sends_the_day_and_the_month
 }
 
 #[test]
+fn a_calendar_outlines_today_until_it_is_the_chosen_day() {
+    let colour_of = |a: &Mini4, n: &str| {
+        let r = a
+            .tree
+            .rect(
+                a.tree
+                    .semantics()
+                    .filter(|s| s.name == n)
+                    .last()
+                    .unwrap()
+                    .id,
+            )
+            .unwrap();
+        a.scr
+            .pixel(r.x + 3, r.y + r.h as i32 / 2)
+            .unwrap()
+            .to_rgb565()
+    };
+    let mut a = Mini4::new(&fusuma::calendar(2025, 6, Some(20), Cal::Day, Cal::Month));
+    a.frame();
+    let plain = colour_of(&a, "10");
+    a.show(&fusuma::calendar(2025, 6, Some(20), Cal::Day, Cal::Month).today(10));
+    assert_ne!(
+        colour_of(&a, "10"),
+        plain,
+        "today is not drawn like the other days"
+    );
+    assert_ne!(colour_of(&a, "10"), THEME.colors.primary.to_rgb565());
+    // When it is the chosen day it is the chosen day.
+    a.show(&fusuma::calendar(2025, 6, Some(10), Cal::Day, Cal::Month).today(10));
+    assert_eq!(colour_of(&a, "10"), THEME.colors.primary.to_rgb565());
+}
+
+#[test]
 fn a_time_picker_shows_two_digits_and_sends_the_part_and_the_direction() {
     let view = |h: u8, m: u8| fusuma::time_picker(h, m, Cal::Step);
     let mut a = Mini4::new(&view(9, 5));
@@ -1540,41 +1580,30 @@ fn a_time_picker_shows_two_digits_and_sends_the_part_and_the_direction() {
     for n in ["09", "05", ":"] {
         assert!(a.names().iter().any(|x| x == n), "{n}");
     }
-    let plus: Vec<_> = a
-        .tree
-        .semantics()
-        .filter(|s| s.name == "+")
-        .map(|s| s.id)
-        .collect();
-    let minus: Vec<_> = a
-        .tree
-        .semantics()
-        .filter(|s| s.name == "-")
-        .map(|s| s.id)
-        .collect();
-    assert_eq!((plus.len(), minus.len()), (2, 2));
-    let press = |a: &mut Mini4, id: NodeId| {
-        a.frame();
-        a.tree.focus(id);
-        a.frame();
-        let r = a.tree.rect(id).unwrap();
-        let p = Point::new(r.x + 3, r.y + 3);
-        for e in [Pointer::Down(p), Pointer::Up(p), Pointer::Leave] {
-            a.tree.pointer(e);
-        }
-        let mut got = None;
-        while let Some(act) = a.tree.pop_action() {
-            got = a.host.message(&a.tree, act).or(got);
-        }
-        got
-    };
+    // The arrows of the hour are the first up and down, the minute's the second.
+    let count = |icon| a.tree.semantics().filter(|s| s.icon == Some(icon)).count();
     assert_eq!(
-        press(&mut a, plus[0]),
+        (
+            count(fusuma::Icon::ChevronUp),
+            count(fusuma::Icon::ChevronDown)
+        ),
+        (2, 2)
+    );
+    assert_eq!(
+        a.tap_icon(fusuma::Icon::ChevronUp, 0),
         Some(Cal::Step(fusuma::TimePart::Hour, 1))
     );
     assert_eq!(
-        press(&mut a, minus[1]),
+        a.tap_icon(fusuma::Icon::ChevronDown, 1),
         Some(Cal::Step(fusuma::TimePart::Minute, -1))
+    );
+    assert_eq!(
+        a.tap_icon(fusuma::Icon::ChevronDown, 0),
+        Some(Cal::Step(fusuma::TimePart::Hour, -1))
+    );
+    assert_eq!(
+        a.tap_icon(fusuma::Icon::ChevronUp, 1),
+        Some(Cal::Step(fusuma::TimePart::Minute, 1))
     );
     // Through the app's arithmetic: 23:55 plus a step of each wraps to 00:00.
     let (h, m) = fusuma::step_time(23, 55, fusuma::TimePart::Hour, 1);
@@ -1624,6 +1653,23 @@ impl Mini4 {
             .last()
             .unwrap_or_else(|| panic!("no '{name}'"))
             .id;
+        self.press_node(id)
+    }
+
+    /// Presses the `nth` button that has `icon` (and no text).
+    fn tap_icon(&mut self, icon: fusuma::Icon, nth: usize) -> Option<Cal> {
+        self.frame();
+        let id = self
+            .tree
+            .semantics()
+            .filter(|s| s.icon == Some(icon))
+            .nth(nth)
+            .unwrap_or_else(|| panic!("no {icon:?} number {nth}"))
+            .id;
+        self.press_node(id)
+    }
+
+    fn press_node(&mut self, id: NodeId) -> Option<Cal> {
         self.tree.focus(id);
         self.frame();
         let r = self.tree.rect(id).unwrap();

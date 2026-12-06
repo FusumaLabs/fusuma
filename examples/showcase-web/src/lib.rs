@@ -104,11 +104,27 @@ fn now_ms() -> f64 {
     window().performance().map_or(0.0, |p| p.now())
 }
 
-/// The size the canvas should have: the window, in device pixels.
+/// The height of the bar with the way back to the site (0 in a frame, where the page has none).
+fn bar_height() -> f64 {
+    document()
+        .get_element_by_id("site")
+        .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
+        .map_or(0.0, |e| f64::from(e.offset_height()))
+}
+
+/// The CSS height of the canvas: the window less the bar.
+fn canvas_height() -> String {
+    format!("calc(100vh - {}px)", bar_height())
+}
+
+/// The size the canvas should have: the window less the bar, in device pixels.
 fn wanted_size(dpr: f64) -> (u32, u32) {
     let w = window();
     let css = |v: Result<JsValue, JsValue>| v.ok().and_then(|v| v.as_f64()).unwrap_or(800.0);
-    let (cw, ch) = (css(w.inner_width()), css(w.inner_height()));
+    let (cw, ch) = (
+        css(w.inner_width()),
+        (css(w.inner_height()) - bar_height()).max(64.0),
+    );
     (
         ((cw * dpr).round() as u32).clamp(64, 8192),
         ((ch * dpr).round() as u32).clamp(64, 8192),
@@ -788,7 +804,7 @@ fn resize(state: &Shared) {
         s.size = size;
         s.dpr = dpr;
         let _ = s.canvas.style().set_property("width", "100vw");
-        let _ = s.canvas.style().set_property("height", "100vh");
+        let _ = s.canvas.style().set_property("height", &canvas_height());
     }
     send(
         state,
@@ -942,7 +958,7 @@ async fn run() -> Result<(), JsValue> {
     canvas.set_width(size.0);
     canvas.set_height(size.1);
     let _ = canvas.style().set_property("width", "100vw");
-    let _ = canvas.style().set_property("height", "100vh");
+    let _ = canvas.style().set_property("height", &canvas_height());
 
     let wanted = wanted_renderer();
     let mut gfx = None;
@@ -956,7 +972,7 @@ async fn run() -> Result<(), JsValue> {
                 canvas.set_width(size.0);
                 canvas.set_height(size.1);
                 let _ = canvas.style().set_property("width", "100vw");
-                let _ = canvas.style().set_property("height", "100vh");
+                let _ = canvas.style().set_property("height", &canvas_height());
             }
         }
     }

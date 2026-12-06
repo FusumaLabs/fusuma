@@ -56,6 +56,11 @@ pub use fusuma_avatars as avatars;
 #[cfg(feature = "vector")]
 pub use fusuma_vector as vector;
 
+/// Charts (the `charts` feature; also the crate `fusuma-charts`): `fusuma::charts::ChartBox` is a widget, so a view has
+/// `widget(&CHART, Show::of(0))`.
+#[cfg(feature = "charts")]
+pub use fusuma_charts as charts;
+
 #[cfg(feature = "vector")]
 mod vector_box;
 #[cfg(feature = "vector")]
