@@ -1057,6 +1057,11 @@ async fn run() -> Result<(), JsValue> {
         param("still").is_some(),
         param("menu").is_some(),
     );
+    // `embed=1`: only the page, for a web page that frames one part of the gallery.
+    #[cfg(not(feature = "program"))]
+    if param("embed").is_some_and(|v| v != "0") {
+        shell.app.set_embed(true);
+    }
     #[cfg(feature = "program")]
     let _ = param;
 

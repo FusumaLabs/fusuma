@@ -17,8 +17,9 @@ use core::fmt::{self, Write};
 use fusuma::render::{Rect, Renderer};
 use fusuma::{
     App, Children, CrossAlign, Design, Either, Either3, Env, Id, Key, Length, NodeId, Palette,
-    Pointer, Program, Round, Runner, Style, Sub, Surface, Task, Theme, Tree, View, button, column,
-    dialog, item, lazy, menu, named, row, scroll, section, spacer, styled, text, widget,
+    Pointer, Program, Round, Runner, Style, Sub, Surface, Task, Theme, Tree, View, bottom_sheet,
+    button, column, dialog, item, lazy, menu, named, row, scroll, section, spacer, styled, text,
+    widget,
 };
 use pages::wid;
 
@@ -274,6 +275,8 @@ pub enum Page {
     LongList,
     /// A small control panel for a room: tabs, a reading, a list and tags.
     Climate,
+    /// Empty states, loading skeletons, a dismissible alert, a sheet, a hover card, a rail, a sideways scroll and a vertical split.
+    Patterns,
     /// A grid of tiles with pixel art and page dots.
     AgentGrid,
     /// One session in detail: a segmented level, numbers and buttons.
@@ -284,7 +287,7 @@ pub enum Page {
 
 impl Page {
     /// How many pages there are: the Vector page needs the `vector` feature.
-    pub const COUNT: usize = if cfg!(feature = "vector") { 26 } else { 25 };
+    pub const COUNT: usize = if cfg!(feature = "vector") { 27 } else { 26 };
 
     /// Every page, in sidebar order.
     pub const ALL: [Self; Self::COUNT] = {
@@ -309,6 +312,7 @@ impl Page {
             Self::Navigation,
             Self::Bars,
             Self::Components,
+            Self::Patterns,
             Self::Overview,
             Self::Climate,
             Self::AgentGrid,
@@ -347,7 +351,7 @@ impl Page {
             | Self::Images
             | Self::Vector
             | Self::LongList => "Display",
-            Self::Navigation | Self::Bars | Self::Components => "Structure",
+            Self::Navigation | Self::Bars | Self::Components | Self::Patterns => "Structure",
             Self::Overview
             | Self::Climate
             | Self::AgentGrid
@@ -386,6 +390,7 @@ impl Page {
             Self::LongList => "Long list",
             Self::Pickers => "Pickers",
             Self::Bars => "Bars",
+            Self::Patterns => "Patterns",
         }
     }
 }
@@ -456,6 +461,8 @@ pub struct Model {
     system_dark: bool,
     /// The colours: the settings' palette at start, then whatever the dropdown or the watch's tile chose.
     pub palette: Palette,
+    /// Only the page: no header, sidebar or status line, one scrolling column (a page that frames the gallery).
+    pub embed: bool,
     /// A text UI: every length is in character cells (see [`Showcase::new_cells`]).
     pub cells: bool,
     /// Whether a page that is chosen slides in (off for a host that takes pictures).
@@ -519,6 +526,7 @@ impl Model {
             mode: Mode::System,
             system_dark: true,
             palette: Palette::WASHI,
+            embed: false,
             cells: false,
             slide: true,
             class: None,
@@ -820,6 +828,10 @@ impl Model {
                 ));
             }
             P::Undo => self.status = Buf::fmt(format_args!("Undone")),
+            P::VSplit(p) => self.x.vsplit = p.clamp(100, 900),
+            P::AlertDismiss(on) => self.x.alert_open = !on,
+            P::Sheet(on) => self.x.sheet_open = on,
+            P::Rail(i) => self.x.rail = i,
             P::Split(p) => {
                 self.x.split = p.clamp(50, 950);
                 self.status = Buf::fmt(format_args!("Split {}%", self.x.split / 10));
@@ -1021,6 +1033,7 @@ impl Model {
                 }
             }
             P::Sliding(on) => self.slide = on,
+            P::Embed(on) => self.embed = on,
         }
         Task::none()
     }
@@ -1121,11 +1134,13 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
     // How the app navigates comes from the toolkit's responsive rules (the size by width and by height); a grid of text cells
     // is counted in cells, so it keeps the class of its width.
     let rsp = env.responsive();
-    let compact = if cells {
-        class.is_compact()
-    } else {
-        rsp.nav != fusuma::Nav::Sidebar
-    };
+    let embed = m.embed && !watch;
+    let compact = embed
+        || if cells {
+            class.is_compact()
+        } else {
+            rsp.nav != fusuma::Nav::Sidebar
+        };
     let wide = move |px: u32| {
         if cells {
             px / CELL_PX
@@ -1140,48 +1155,50 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
 
     // A phone held sideways has the width and not the height: the way between the pages shares the row of the title.
     let short = !cells && !watch && compact && matches!(rsp.height, fusuma::HeightClass::Short);
-    let header = row((
-        (watch && m.open).then(|| named(wid::BACK, button("<").on_press(Msg::Back))),
-        short.then(|| named(wid::PREV, button("<").on_press(Msg::Prev))),
-        short.then(|| named(wid::NAV_LABEL, text(m.page.name()).title())),
-        (!short).then(|| {
-            if watch && m.open {
-                let name = text(m.page.name());
-                if micro { name } else { name.title() }
-            } else if compact {
-                text("Fusuma").title()
-            } else {
-                text("Fusuma components").title()
-            }
-        }),
-        styled(Style::new().width(Length::Fill(1)), spacer()),
-        short.then(|| named(wid::NEXT, button(">").on_press(Msg::Next))),
-        (split && !micro).then(|| {
-            named(
-                wid::DESIGN_BUTTON,
-                button(design.title())
-                    .icon(fusuma::Icon::ChevronDown)
-                    .on_press(Msg::DesignMenu(true)),
-            )
-        }),
-        (!micro).then(|| {
-            named(
-                wid::THEME_BUTTON,
-                button(if watch && m.open {
-                    // On a page the header also holds the back button and the page's name: the mode only.
-                    m.mode.name()
-                } else if watch {
-                    m.theme_short.text()
+    let header = (!embed).then(|| {
+        row((
+            (watch && m.open).then(|| named(wid::BACK, button("<").on_press(Msg::Back))),
+            short.then(|| named(wid::PREV, button("<").on_press(Msg::Prev))),
+            short.then(|| named(wid::NAV_LABEL, text(m.page.name()).title())),
+            (!short).then(|| {
+                if watch && m.open {
+                    let name = text(m.page.name());
+                    if micro { name } else { name.title() }
+                } else if compact {
+                    text("Fusuma").title()
                 } else {
-                    m.theme_label.text()
-                })
-                .icon(fusuma::Icon::ChevronDown)
-                .on_press(Msg::ThemeMenu(true)),
-            )
-        }),
-    ))
-    .gap(sp.md)
-    .align(CrossAlign::Center);
+                    text("Fusuma components").title()
+                }
+            }),
+            styled(Style::new().width(Length::Fill(1)), spacer()),
+            short.then(|| named(wid::NEXT, button(">").on_press(Msg::Next))),
+            (split && !micro).then(|| {
+                named(
+                    wid::DESIGN_BUTTON,
+                    button(design.title())
+                        .icon(fusuma::Icon::ChevronDown)
+                        .on_press(Msg::DesignMenu(true)),
+                )
+            }),
+            (!micro).then(|| {
+                named(
+                    wid::THEME_BUTTON,
+                    button(if watch && m.open {
+                        // On a page the header also holds the back button and the page's name: the mode only.
+                        m.mode.name()
+                    } else if watch {
+                        m.theme_short.text()
+                    } else {
+                        m.theme_label.text()
+                    })
+                    .icon(fusuma::Icon::ChevronDown)
+                    .on_press(Msg::ThemeMenu(true)),
+                )
+            }),
+        ))
+        .gap(sp.md)
+        .align(CrossAlign::Center)
+    });
 
     // The dropdowns are menus out of the flow that open under their button. A wide screen has one for the design and one
     // for the theme (the mode, then the colours of the design); a phone has one with both, and a watch a list that scrolls.
@@ -1237,6 +1254,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                             | Page::LongList
                             | Page::Pickers
                             | Page::Bars
+                            | Page::Patterns
                             | Page::Icons
                             | Page::Foundations
                             | Page::Shape
@@ -1291,7 +1309,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                             });
                             Either::First(grid(scroll(tiles), gap))
                         } else {
-                            let rows: [_; 13] = core::array::from_fn(|r| {
+                            let rows: [_; Page::COUNT.div_ceil(2)] = core::array::from_fn(|r| {
                                 let k = 2 * r;
                                 // An odd number of pages leaves the last row half empty: a spacer keeps the tile as
                                 // wide as the others.
@@ -1319,7 +1337,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
     } else if compact {
         Either3::Second(
             column((
-                (!short).then(|| {
+                (!short && !embed).then(|| {
                     row((
                         named(wid::PREV, button("<").on_press(Msg::Prev)),
                         named(wid::NAV_LABEL, text(m.page.name())),
@@ -1381,11 +1399,13 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
         design_menu,
         theme_menu,
         body,
-        (!watch).then(|| named(wid::STATUS, text(m.status.text()).caption())),
+        (!watch && !embed).then(|| named(wid::STATUS, text(m.status.text()).caption())),
     ))
     // A tiny panel has no pixels to spend on margins.
     .padding(if micro {
         sp.xs
+    } else if embed {
+        sp.sm
     } else if watch || cells {
         sp.md
     } else {
@@ -1471,7 +1491,18 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
         .align(CrossAlign::Stretch)
         .on_dismiss(Msg::DialogDismiss),
     );
-    (framed, confirm)
+    // The sheet the Patterns page opens: out of the page, which scrolls and would cut it off, as the dialog is.
+    let sheet = bottom_sheet(
+        m.x.sheet_open,
+        (
+            text("Share").title(),
+            button("Copy link").on_press(Msg::Sheet(false)),
+        ),
+    )
+    .padding(sp.md)
+    .gap(sp.sm)
+    .on_dismiss(Msg::Sheet(false));
+    (framed, confirm, sheet)
 }
 
 /// A colour as `0xRRGGBB`.
@@ -1762,6 +1793,7 @@ impl PageView<'_> {
             Page::LongList => self.put(cx, at, pages::long_list(look, s)),
             Page::Pickers => self.put(cx, at, pages::pickers(look, s)),
             Page::Bars => self.put(cx, at, pages::bars(look, s)),
+            Page::Patterns => self.put(cx, at, pages::patterns(look, s)),
         }
     }
 }
@@ -2099,6 +2131,11 @@ impl Showcase {
         if open_menu {
             self.send(Msg::ThemeMenu(true));
         }
+    }
+
+    /// Shows only the page (no header, sidebar or status line): for a page that frames the gallery to show one part of it.
+    pub fn set_embed(&mut self, on: bool) {
+        self.send(Msg::Embed(on));
     }
 
     /// Everything is drawn again at the next frame (a new surface, a new theme).
@@ -3469,7 +3506,7 @@ mod tests {
         let (mut s, _) = watch();
         open(&mut s, Page::Buttons);
         assert!(
-            s.tree().len() - 6 - 4 < 15, // the closed dialog's six and the theme menu's four are not the page
+            s.tree().len() - 6 - 4 - 4 < 15, // the closed dialog's six, the theme menu's four and the closed sheet's four are not the page
             "the Buttons page is a button and a counter: {}",
             s.tree().len()
         );
@@ -4540,6 +4577,104 @@ mod tests {
         App::tick(&mut s, 600);
         s.frame(&mut r).unwrap();
         assert_ne!(first, grab(&r), "the shader moved the picture");
+    }
+
+    #[test]
+    fn the_patterns_page_dismisses_opens_selects_and_splits() {
+        let (mut s, mut r) = app();
+        go(&mut s, Page::Patterns);
+        settle(&mut s);
+        s.frame(&mut r).unwrap();
+        let has = |s: &Showcase, name: &str| s.tree().semantics().any(|n| n.name == name);
+        let press =
+            |s: &mut Showcase, r: &mut fusuma::renderers::vello_cpu::VelloCpu, name: &str| {
+                let id = s
+                    .tree()
+                    .semantics()
+                    .find(|n| n.name == name)
+                    .map(|n| n.id)
+                    .unwrap_or_else(|| panic!("no {name}"));
+                // A part of a page that scrolls is brought into view first, as a keyboard would.
+                let _ = s.app.tree_mut().focus(id);
+                s.frame(r).unwrap();
+                s.layout(&fusuma::renderers::vello_cpu::new(8, 8).unwrap());
+                let at = s.rect_of(id).expect("placed");
+                let p = Point::new(at.x + (at.w / 2) as i32, at.y + (at.h / 2) as i32);
+                for e in [Pointer::Down(p), Pointer::Up(p), Pointer::Leave] {
+                    s.pointer(e);
+                }
+                settle(s);
+                s.frame(r).unwrap();
+            };
+        assert!(has(&s, "No messages") && has(&s, "Low battery"));
+        // The alert is dismissed, and asked for again.
+        let close = s
+            .tree()
+            .semantics()
+            .find(|n| n.name.contains("ismiss") || n.name == "x" || n.name == "\u{d7}")
+            .map(|n| n.id)
+            .expect("the alert has a way to dismiss it");
+        tap(&mut s, close);
+        assert!(!s.model().x.alert_open);
+        assert!(!has(&s, "Low battery"));
+        press(&mut s, &mut r, "Show the alert again");
+        assert!(s.model().x.alert_open && has(&s, "Low battery"));
+        // The sheet opens from its button and closes from its own.
+        assert!(!has(&s, "Copy link"), "a closed sheet is not there");
+        press(&mut s, &mut r, "Open the sheet");
+        assert!(s.model().x.sheet_open);
+        assert!(has(&s, "Copy link"));
+        App::tick(&mut s, 600);
+        s.frame(&mut r).unwrap();
+        press(&mut s, &mut r, "Copy link");
+        assert!(!s.model().x.sheet_open);
+        // The rail chooses a place.
+        press(&mut s, &mut r, "Settings");
+        assert_eq!(s.model().x.rail, 2);
+        // The hover card shows when the pointer rests on its anchor.
+        assert!(!has(&s, "Ada Lovelace"));
+        let ada = s
+            .tree()
+            .semantics()
+            .find(|n| n.name == "Ada")
+            .map(|n| n.id)
+            .unwrap();
+        let _ = s.app.tree_mut().focus(ada);
+        s.frame(&mut r).unwrap();
+        s.layout(&fusuma::renderers::vello_cpu::new(8, 8).unwrap());
+        let at = s.rect_of(ada).unwrap();
+        s.pointer(Pointer::Move(Point::new(at.x + 5, at.y + 5)));
+        for _ in 0..6 {
+            App::tick(&mut s, 200);
+            s.frame(&mut r).unwrap();
+        }
+        assert!(has(&s, "Ada Lovelace"), "it shows after a rest");
+        s.pointer(Pointer::Leave);
+        for _ in 0..6 {
+            App::tick(&mut s, 200);
+            s.frame(&mut r).unwrap();
+        }
+        assert!(!has(&s, "Ada Lovelace"), "and goes when the pointer leaves");
+        // The stacked split keeps its bar between a tenth and nine tenths.
+        s.send(Msg::VSplit(300));
+        assert_eq!(s.model().x.vsplit, 300);
+        s.send(Msg::VSplit(5));
+        assert_eq!(s.model().x.vsplit, 100);
+    }
+
+    #[test]
+    fn an_embedded_gallery_is_only_the_page_in_one_column() {
+        let (mut s, _r) = app();
+        assert!(s.theme_button().is_some() && s.sidebar_item(Page::Buttons).is_some());
+        s.set_start(Some("Buttons"), None, None, true, false);
+        s.set_embed(true);
+        settle(&mut s);
+        assert!(s.theme_button().is_none(), "no header");
+        assert!(s.design_button().is_none());
+        assert!(s.sidebar_item(Page::Buttons).is_none(), "no sidebar");
+        s.set_embed(false);
+        settle(&mut s);
+        assert!(s.theme_button().is_some(), "and back");
     }
 
     #[cfg(feature = "vector")]

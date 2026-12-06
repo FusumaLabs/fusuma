@@ -11,6 +11,7 @@ use fusuma::{
 };
 use fusuma::{CrossAlign, Elevation, Icon, Id, Length, Round, Surface, Swipe, SwipeDir};
 use fusuma::{Fade, Tone};
+use fusuma::{Style, styled};
 use fusuma::{
     avatar_group, button_group, chip_group, fab, form_field, icon_badge, key_value, marks,
     navigation_bar, search_bar, split_button, toggle_group, toolbar, top_bar,
@@ -18,6 +19,10 @@ use fusuma::{
 use fusuma::{
     bar_chart, calendar, carousel, kbd, line_chart, rating, segments, select, show, spinner,
     split_view, sprite, table, tile, time_picker, timeline, tree_item, virtual_rows, widget,
+};
+use fusuma::{
+    dismissible_alert, empty_state, hover_card, navigation_rail, scroll_x, skeleton,
+    split_view_vertical,
 };
 
 /// The names the app gives the widgets the tests and the rest of the app look for.
@@ -94,6 +99,8 @@ pub mod wid {
     /// The long list and its button.
     pub const LONG: Id = Id::new(250);
     pub const LOAD: Id = Id::new(251);
+    /// The anchor of the hover card on the Patterns page.
+    pub const HOVER: Id = Id::new(252);
 }
 
 /// What the pages send.
@@ -181,6 +188,14 @@ pub enum PageMsg {
     Undo,
     /// The split view's bar moved to this many thousandths.
     Split(u16),
+    /// The vertical split's bar moved to this many thousandths.
+    VSplit(u16),
+    /// The alert was dismissed (`true`) or asked for again.
+    AlertDismiss(bool),
+    /// The bottom sheet opens or closes.
+    Sheet(bool),
+    /// A place of the navigation rail.
+    Rail(u8),
     /// A day of the calendar.
     Day(u8),
     /// The calendar's arrows: a month back or on.
@@ -265,6 +280,8 @@ pub enum PageMsg {
     UseDark(bool),
     /// Whether a page that is chosen slides in (not for a host that takes pictures).
     Sliding(bool),
+    /// Whether only the page is shown, with no header, sidebar or status line (for a page that frames the gallery).
+    Embed(bool),
     /// Nothing: the view is made again (a benchmark).
     Idle,
     /// A value the page shows changes (a benchmark).
@@ -276,6 +293,10 @@ pub enum PageMsg {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Extra {
     pub split: u16,
+    pub vsplit: u16,
+    pub alert_open: bool,
+    pub sheet_open: bool,
+    pub rail: u8,
     pub year: i32,
     pub month: u8,
     pub day: u8,
@@ -318,6 +339,10 @@ pub struct Extra {
 impl Extra {
     pub const START: Self = Self {
         split: 400,
+        vsplit: 600,
+        alert_open: true,
+        sheet_open: false,
+        rail: 0,
         year: 2026,
         month: 11,
         day: 26,
@@ -1540,6 +1565,68 @@ pub fn pickers<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         ),
     )
 }
+
+/// The Patterns page: the parts that are not a widget of a kind but a way to show something: nothing to show, something still
+/// loading, a message to dismiss, a sheet, a card on hover, a rail, a row that scrolls sideways and a split that is stacked.
+pub fn patterns<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
+    let x = s.x;
+    (
+        (!look.lite).then(|| text("Patterns").title()),
+        empty_state("No messages", "New ones will show up here."),
+        column((
+            skeleton(Length::Fixed(240), 14),
+            skeleton(Length::Fixed(160), 14),
+            skeleton(Length::Fixed(200), 14),
+        ))
+        .gap(8),
+        x.alert_open.then(|| {
+            dismissible_alert(
+                Tone::Warning,
+                "Low battery",
+                "Plug in soon.",
+                PageMsg::AlertDismiss(true),
+            )
+        }),
+        (!x.alert_open)
+            .then(|| button("Show the alert again").on_press(PageMsg::AlertDismiss(false))),
+        row((
+            named(wid::HOVER, button("Ada")),
+            hover_card(
+                wid::HOVER,
+                (
+                    text("Ada Lovelace"),
+                    text("Wrote the first program.").caption(),
+                ),
+            ),
+            button("Open the sheet").on_press(PageMsg::Sheet(true)),
+        ))
+        .gap(8)
+        .align(CrossAlign::Center),
+        navigation_rail(&RAIL, 1 << x.rail.min(2), |i| PageMsg::Rail(i as u8)),
+        scroll_x((
+            button("One"),
+            button("Two"),
+            button("Three"),
+            button("Four"),
+            button("Five"),
+            button("Six"),
+            button("Seven"),
+            button("Eight"),
+        ))
+        .width(Length::Fixed(260)),
+        styled(
+            Style::new().height(Length::Fixed(120)),
+            split_view_vertical(
+                x.vsplit,
+                PageMsg::VSplit,
+                (text("Editor").caption(),),
+                (text("Console").caption(),),
+            ),
+        ),
+    )
+}
+
+const RAIL: [&str; 3] = ["Home", "Search", "Settings"];
 
 /// The Bars page: the bars, groups and fields that frame a screen.
 pub fn bars<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {

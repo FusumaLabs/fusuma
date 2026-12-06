@@ -71,7 +71,7 @@ pub fn picture<M: Clone, V: View<M>>(name: &str, view: &V) {
     let Some(dir) = std::env::var_os("FUSUMA_DOC_PNG") else {
         return;
     };
-    for (look, theme) in [("dark", Theme::DARK), ("light", Theme::LIGHT)] {
+    for (look, theme) in [("dark", look(true)), ("light", look(false))] {
         let mut tree = Tree::<128>::new();
         let mut host = Host::<M, 32>::new();
         let root = tree
@@ -110,6 +110,12 @@ pub fn picture<M: Clone, V: View<M>>(name: &str, view: &V) {
 /// Without the `png` feature there is no picture to draw.
 #[cfg(not(all(feature = "png", feature = "std")))]
 pub fn picture<M: Clone, V: View<M>>(_name: &str, _view: &V) {}
+
+/// The Fusuma design in washi colours, dark or light: what the gallery shows by default.
+#[cfg(all(feature = "png", feature = "std"))]
+fn look(dark: bool) -> Theme {
+    Theme::FUSUMA.with_colors(fusuma_ui::Palette::WASHI.colors(dark))
+}
 
 /// How wide a component's picture is, in pixels.
 #[cfg(all(feature = "png", feature = "std"))]
