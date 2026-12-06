@@ -1212,3 +1212,7 @@ and Taffy oracles passing, and a build for a Cortex-M0+. It is first in the publ
 
 
 - Gallery: a Long list page (2 000 rows from a pool, rows follow the text size, a request answered 1.2 s later with a spinner). Page count is now 24.
+
+- [x] **Gallery: Interaction page** (combobox, draggable lanes with drop targets, tiling panes, grid areas, animate/present/flipping, a virtual list); test `the_interaction_page_suggests_cities_moves_tasks_and_cuts_panes`. The gallery has 30 pages.
+- [x] **Framed gallery no longer scrolls the host page**: the web host focuses with `FocusOptions::set_prevent_scroll(true)` (`focus_quietly` in `examples/showcase-web`).
+- [x] **`gpu_available`** also asks for a device, not only an adapter (a machine can list an adapter and still refuse a device); the test `the_availability_check_agrees_with_making_a_renderer` caught it.

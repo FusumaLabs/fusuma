@@ -960,15 +960,18 @@ pub fn from_device(
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn gpu_available() -> bool {
-    pollster::block_on(
-        wgpu::Instance::default().request_adapter(&wgpu::RequestAdapterOptions {
+    // An adapter is not enough: some machines list one but cannot make a device from it.
+    let Ok(adapter) = pollster::block_on(wgpu::Instance::default().request_adapter(
+        &wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: false,
             compatible_surface: None,
             ..Default::default()
-        }),
-    )
-    .is_ok()
+        },
+    )) else {
+        return false;
+    };
+    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).is_ok()
 }
 
 #[cfg(test)]

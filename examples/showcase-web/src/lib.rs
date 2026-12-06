@@ -39,6 +39,14 @@ use web_sys::{
 /// The settings of this build: fonts and palette, as for every other host.
 const SETTINGS: &str = include_str!("../fusuma.toml");
 
+/// Focuses `el` without scrolling to it. A plain `focus()` scrolls the page that holds this one (the site frames the demo) down
+/// to the frame, so a visitor who only came to look would find the page moving by itself.
+fn focus_quietly(el: &web_sys::HtmlElement) {
+    let options = web_sys::FocusOptions::new();
+    options.set_prevent_scroll(true);
+    let _ = el.focus_with_options(&options);
+}
+
 /// Rows of text a wheel notch in lines mode scrolls, in CSS pixels.
 const LINE_PX: f64 = 16.0;
 
@@ -272,7 +280,7 @@ fn sync_text_area(s: &mut State) {
         // A person typing in the page's own copy of the field (a screen reader's) keeps the focus there.
         let in_copy = active.as_ref().is_some_and(|a| s.a11y.contains(Some(a)));
         if active.as_ref() != Some(ours) && !in_copy {
-            let _ = s.textarea.focus();
+            focus_quietly(&s.textarea);
         }
     } else if s.typing {
         let in_copy = document()
@@ -280,7 +288,7 @@ fn sync_text_area(s: &mut State) {
             .is_some_and(|a| s.a11y.contains(Some(&a)));
         let _ = s.textarea.blur();
         if !in_copy {
-            let _ = s.canvas.focus();
+            focus_quietly(&s.canvas);
         }
         s.composing = false;
     }
@@ -324,7 +332,7 @@ fn sync_a11y(s: &mut State) {
             .active_element()
             .is_some_and(|a| a.get_attribute("data-fid") == el.get_attribute("data-fid"));
         if !already {
-            let _ = el.focus();
+            focus_quietly(&el);
         }
     }
     if page.announce != s.page.announce {
@@ -614,7 +622,7 @@ fn install(state: &Shared) {
             let p = at(&st, f64::from(e.client_x()), f64::from(e.client_y()));
             send(&st, Input::Pointer(Pointer::Down(p)));
             e.prevent_default();
-            let _ = st.borrow().canvas.focus();
+            focus_quietly(&st.borrow().canvas);
         }
     });
     let st = state.clone();
@@ -1122,6 +1130,6 @@ async fn run() -> Result<(), JsValue> {
     install(&state);
     install_a11y(&state);
     schedule(&state);
-    let _ = state.borrow().canvas.focus();
+    focus_quietly(&state.borrow().canvas);
     Ok(())
 }

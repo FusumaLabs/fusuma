@@ -24,6 +24,7 @@ use fusuma::{
     dismissible_alert, empty_state, hover_card, navigation_rail, scroll_x, skeleton,
     split_view_vertical,
 };
+use fusuma::{draggable, drop_target};
 
 /// The names the app gives the widgets the tests and the rest of the app look for.
 pub mod wid {
@@ -282,6 +283,22 @@ pub enum PageMsg {
     Sliding(bool),
     /// Whether only the page is shown, with no header, sidebar or status line (for a page that frames the gallery).
     Embed(bool),
+    /// The text of the city box on the Interaction page.
+    CityInput(fusuma::InputText),
+    /// A suggestion of the city box, by its place among those that match.
+    CityPick(u8),
+    /// A task is picked up (its number).
+    Carry(u8),
+    /// What is carried is dropped in a lane.
+    DropIn(u8),
+    /// The drag ended over nothing.
+    DropEnd,
+    /// The panel that moves, slides in and reorders.
+    Shift,
+    /// A bar between two panes was dragged: the cut and its place in thousandths.
+    TileResize(u16, u16),
+    /// Cut the biggest pane in two, or put the panes back as they were.
+    TileAdd,
     /// Nothing: the view is made again (a benchmark).
     Idle,
     /// A value the page shows changes (a benchmark).
@@ -334,9 +351,27 @@ pub struct Extra {
     /// The long list's request: 0 none, 1 on its way, 2 answered, and how many times it was answered.
     pub load: u8,
     pub loaded: u8,
+    /// What the city box on the Interaction page holds.
+    pub city: fusuma::InputText,
+    /// Where each of the three tasks is: lane 0 or lane 1.
+    pub lanes: [u8; 3],
+    /// The task being carried, from 1 (0 for none).
+    pub carrying: u8,
+    /// Whether the panel is at its second place (and the list reversed).
+    pub shifted: bool,
+    /// The panes of the tiling.
+    pub tiles: fusuma::Tiles<8>,
 }
 
 impl Extra {
+    /// The state a session starts in: [`Self::START`] with the tiling cut in two.
+    #[must_use]
+    pub fn start() -> Self {
+        let mut x = Self::START;
+        let _ = x.tiles.split(1, false, 2);
+        x
+    }
+
     pub const START: Self = Self {
         split: 400,
         vsplit: 600,
@@ -370,6 +405,11 @@ impl Extra {
         long_pick: 0,
         load: 0,
         loaded: 0,
+        city: fusuma::InputText::EMPTY,
+        lanes: [0, 0, 1],
+        carrying: 0,
+        shifted: false,
+        tiles: fusuma::Tiles::new(1),
     };
 }
 
@@ -454,6 +494,10 @@ pub struct State<'a> {
     pub typed: &'a str,
     /// What the Icons page's search field holds.
     pub icon_query: &'a str,
+    /// What the city box of the Interaction page holds.
+    pub city: &'a str,
+    /// The panes of the Interaction page's tiling.
+    pub tiles: &'a fusuma::Tiles<8>,
     pub tab: u8,
     pub menu_open: bool,
     pub swipes: u32,
@@ -1703,6 +1747,226 @@ pub fn pickers<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     )
 }
 
+/// The cities the combobox suggests, in order: what is typed matches a run of them.
+pub const CITIES: [&str; 8] = [
+    "Lagos", "Lima", "Lisbon", "London", "Oslo", "Osaka", "Paris", "Prague",
+];
+
+/// The cities that start with `typed`, whatever its case: a run of [`CITIES`], so it needs no room of its own.
+#[must_use]
+pub fn cities_for(typed: &str) -> &'static [&'static str] {
+    // Nothing typed, nothing suggested; and once a whole name is typed the one suggestion is the name itself.
+    if typed.is_empty() {
+        return &CITIES[..0];
+    }
+    let starts = |c: &str| {
+        c.len() >= typed.len() && c.as_bytes()[..typed.len()].eq_ignore_ascii_case(typed.as_bytes())
+    };
+    let first = CITIES.iter().position(|c| starts(c));
+    match first {
+        Some(i) => {
+            let n = CITIES[i..].iter().take_while(|c| starts(c)).count();
+            &CITIES[i..i + n]
+        }
+        None => &CITIES[..0],
+    }
+}
+
+/// The names of the three tasks the Interaction page moves between lanes.
+pub const TASKS: [&str; 3] = ["Write", "Review", "Ship"];
+/// The names of the lanes.
+pub const LANES: [&str; 2] = ["To do", "Done"];
+/// The names of the panes of the tiling.
+const PANES: [&str; 5] = ["", "One", "Two", "Three", "Four"];
+const NAMES: [&str; 40] = [
+    "Ada",
+    "Grace",
+    "Linus",
+    "Margaret",
+    "Dennis",
+    "Barbara",
+    "Ken",
+    "Frances",
+    "Tim",
+    "Radia",
+    "Guido",
+    "Hedy",
+    "Alan",
+    "Edsger",
+    "Donald",
+    "Leslie",
+    "Bjarne",
+    "Katherine",
+    "John",
+    "Annie",
+    "Niklaus",
+    "Shafi",
+    "Vint",
+    "Lynn",
+    "Yukihiro",
+    "Anders",
+    "James",
+    "Sophie",
+    "Brian",
+    "Rob",
+    "Joan",
+    "Whitfield",
+    "Fran",
+    "Judea",
+    "Manuel",
+    "Butler",
+    "Jean",
+    "Robin",
+    "Carol",
+    "Ivan",
+];
+
+/// The Interaction page: what is picked up, dropped, cut, moved or typed into: a box that suggests, tasks that move between lanes,
+/// panes with bars to drag, a layout named in areas, a panel that slides, and a long list.
+pub fn interaction<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
+    let x = s.x;
+    let moved = i32::from(x.shifted) * 56;
+    let lane = move |l: u8| {
+        drop_target(
+            column((
+                text(LANES[usize::from(l)]).caption(),
+                show(
+                    x.lanes[0] == l,
+                    draggable(button(TASKS[0]), PageMsg::Carry(0)).on_cancel(PageMsg::DropEnd),
+                ),
+                show(
+                    x.lanes[1] == l,
+                    draggable(button(TASKS[1]), PageMsg::Carry(1)).on_cancel(PageMsg::DropEnd),
+                ),
+                show(
+                    x.lanes[2] == l,
+                    draggable(button(TASKS[2]), PageMsg::Carry(2)).on_cancel(PageMsg::DropEnd),
+                ),
+            ))
+            .gap(look.sm)
+            .width(Length::Fill(1))
+            .height(Length::Fixed(look.row_h * 4 + 24))
+            .padding(look.sm)
+            .background(Surface::Raised),
+            PageMsg::DropIn(l),
+        )
+    };
+    let areas = || {
+        #[cfg(feature = "box-model")]
+        {
+            const PAGE: &str = "head head / nav main";
+            Some(
+                fusuma::grid_areas(
+                    PAGE,
+                    (
+                        fusuma::area(PAGE, "head", (text("Header").title(),)),
+                        fusuma::area(PAGE, "nav", (text("Menu"),)),
+                        fusuma::area(
+                            PAGE,
+                            "main",
+                            (text("The rest of the page goes here.").caption(),),
+                        ),
+                    ),
+                )
+                .width(Length::Fill(1))
+                .gap(look.sm),
+            )
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            None::<fusuma::Column<()>>
+        }
+    };
+    (
+        (!look.lite).then(|| text("Interaction").title()),
+        grid(
+            look.columns.min(2),
+            (
+                boxed_wide(
+                    look,
+                    "Combobox: a field that suggests",
+                    fusuma::combobox(
+                        s.city,
+                        "A city",
+                        |t| PageMsg::CityInput(fusuma::InputText::new(t)),
+                        cities_for(s.city),
+                        |i| PageMsg::CityPick(i as u8),
+                    ),
+                ),
+                boxed_wide(
+                    look,
+                    "Draggable and drop target: move a task",
+                    row((lane(0), lane(1)))
+                        .gap(look.sm)
+                        .align(CrossAlign::Stretch),
+                ),
+                boxed_wide(
+                    look,
+                    "Tiling: panes with bars to drag",
+                    column((
+                        column((fusuma::tiling(s.tiles, PageMsg::TileResize, |pane| {
+                            card((text(PANES[usize::from(pane).min(4)]),))
+                                .padding(8)
+                                .width(Length::Fill(1))
+                                .height(Length::Fill(1))
+                        }),))
+                        .width(Length::Fill(1))
+                        .height(Length::Fixed(look.row_h * 4))
+                        .align(CrossAlign::Stretch),
+                        button(if x.tiles.panes() < 4 {
+                            "Cut a pane"
+                        } else {
+                            "Start again"
+                        })
+                        .on_press(PageMsg::TileAdd),
+                    ))
+                    .gap(look.sm)
+                    .align(CrossAlign::Stretch),
+                ),
+                areas().map(|a| boxed_wide(look, "Grid areas: a layout by name", a)),
+                boxed_wide(
+                    look,
+                    "Animate, present and flipping",
+                    column((
+                        button(if x.shifted { "Move back" } else { "Move" })
+                            .on_press(PageMsg::Shift),
+                        fusuma::animate(
+                            tag(Tone::Info, "Glides on a spring"),
+                            (moved, 0),
+                            fusuma::anim::SpringConfig::SPATIAL,
+                        ),
+                        fusuma::present(
+                            x.shifted,
+                            (0, 12),
+                            fusuma::anim::SpringConfig::SPATIAL,
+                            alert(Tone::Success, "Slides in", "and out, on the same spring"),
+                        ),
+                        fusuma::flipping(
+                            fusuma::anim::SpringConfig::SPATIAL,
+                            column((
+                                show(!x.shifted, text("First")),
+                                text("Second"),
+                                show(x.shifted, text("First")),
+                            ))
+                            .gap(look.xs),
+                        ),
+                    ))
+                    .gap(look.md)
+                    .align(CrossAlign::Start),
+                ),
+                boxed_wide(
+                    look,
+                    "Virtual list: forty names, a few rows built",
+                    fusuma::virtual_list(NAMES.len(), look.row_h, 6, |i| NAMES[i])
+                        .height(Length::Fixed(look.row_h * 4)),
+                ),
+            ),
+        )
+        .width(Length::Fill(1))
+        .gap(look.gutter),
+    )
+}
+
 /// The names of the days, from Monday.
 const DAY_NAMES: [&str; 7] = [
     "Monday",
@@ -2055,6 +2319,19 @@ fn boxed<'a, V: fusuma::View<PageMsg> + 'a>(
         .padding(look.md)
         .gap(look.sm)
         .width(Length::Fill(1))
+}
+
+/// A card like [`boxed`] whose content is as wide as the card: what holds a tiling, lanes or a box with suggestions.
+fn boxed_wide<'a, V: fusuma::View<PageMsg> + 'a>(
+    look: Look,
+    title: &'a str,
+    content: V,
+) -> impl fusuma::View<PageMsg> + 'a {
+    card((section(title), content))
+        .padding(look.md)
+        .gap(look.sm)
+        .width(Length::Fill(1))
+        .align(CrossAlign::Stretch)
 }
 
 /// The List page.

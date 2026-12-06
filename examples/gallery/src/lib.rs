@@ -277,6 +277,8 @@ pub enum Page {
     Charts,
     /// A calendar and a time picker, with the date and time they hold.
     DateTime,
+    /// A box that suggests, tasks to drag between lanes, tiled panes, a layout by name, a panel that slides and a long list.
+    Interaction,
     /// 2 000 rows from a pool, and a request answered later.
     LongList,
     /// A small control panel for a room: tabs, a reading, a list and tags.
@@ -293,7 +295,7 @@ pub enum Page {
 
 impl Page {
     /// How many pages there are: the Vector page needs the `vector` feature and the Charts page the `charts` feature.
-    pub const COUNT: usize = 27
+    pub const COUNT: usize = 28
         + if cfg!(feature = "vector") { 1 } else { 0 }
         + if cfg!(feature = "charts") { 1 } else { 0 };
 
@@ -310,6 +312,7 @@ impl Page {
             Self::Controls,
             Self::Text,
             Self::DateTime,
+            Self::Interaction,
             Self::Pickers,
             Self::Data,
             Self::Progress,
@@ -358,6 +361,7 @@ impl Page {
             | Self::Controls
             | Self::Text
             | Self::DateTime
+            | Self::Interaction
             | Self::Pickers => "Input",
             Self::Charts | Self::Data | Self::Progress | Self::LongList => "Data",
             Self::List | Self::Reading | Self::Effects | Self::Images | Self::Vector => "Display",
@@ -399,6 +403,7 @@ impl Page {
             Self::Vector => "Vector",
             Self::Charts => "Charts",
             Self::DateTime => "Date and time",
+            Self::Interaction => "Interaction",
             Self::LongList => "Long list",
             Self::Pickers => "Pickers",
             Self::Bars => "Bars",
@@ -561,7 +566,7 @@ impl Model {
             page_no: 3,
             step: 1,
             chips: [true, false, false],
-            x: pages::Extra::START,
+            x: pages::Extra::start(),
             notify: true,
             location: false,
             size: 1,
@@ -843,6 +848,37 @@ impl Model {
             P::VSplit(p) => self.x.vsplit = p.clamp(100, 900),
             P::AlertDismiss(on) => self.x.alert_open = !on,
             P::Sheet(on) => self.x.sheet_open = on,
+            P::CityInput(t) => self.x.city = t,
+            P::CityPick(i) => {
+                if let Some(c) = pages::cities_for(self.x.city.as_str()).get(usize::from(i)) {
+                    self.x.city = fusuma::InputText::new(c);
+                }
+            }
+            P::Carry(i) => self.x.carrying = i.min(2) + 1,
+            P::DropIn(lane) => {
+                if let Some(task) = self.x.carrying.checked_sub(1) {
+                    self.x.lanes[usize::from(task.min(2))] = lane.min(1);
+                    self.status = Buf::fmt(format_args!(
+                        "{} moved to {}",
+                        pages::TASKS[usize::from(task.min(2))],
+                        pages::LANES[usize::from(lane.min(1))]
+                    ));
+                }
+                self.x.carrying = 0;
+            }
+            P::DropEnd => self.x.carrying = 0,
+            P::Shift => self.x.shifted = !self.x.shifted,
+            P::TileResize(split, permille) => {
+                self.x.tiles.resize(split, permille);
+            }
+            P::TileAdd => {
+                if self.x.tiles.panes() < 4 {
+                    let new = self.x.tiles.panes() as u16 + 1;
+                    let _ = self.x.tiles.split(1, new.is_multiple_of(2), new);
+                } else {
+                    self.x.tiles = pages::Extra::start().tiles;
+                }
+            }
             P::Rail(i) => self.x.rail = i,
             P::Split(p) => {
                 self.x.split = p.clamp(50, 950);
@@ -1265,6 +1301,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                             | Page::Vector
                             | Page::Charts
                             | Page::DateTime
+                            | Page::Interaction
                             | Page::LongList
                             | Page::Pickers
                             | Page::Bars
@@ -1769,6 +1806,8 @@ impl PageView<'_> {
             running: m.running,
             typed: m.typed.as_str(),
             icon_query: m.icon_query.as_str(),
+            city: m.x.city.as_str(),
+            tiles: &m.x.tiles,
             tab: m.tab,
             menu_open: m.menu_open,
             swipes: m.swipes,
@@ -1806,6 +1845,7 @@ impl PageView<'_> {
             Page::Vector => self.put(cx, at, pages::vector(look, s)),
             Page::Charts => self.put(cx, at, pages::charts(look, s)),
             Page::DateTime => self.put(cx, at, pages::date_time(look, s)),
+            Page::Interaction => self.put(cx, at, pages::interaction(look, s)),
             Page::LongList => self.put(cx, at, pages::long_list(look, s)),
             Page::Pickers => self.put(cx, at, pages::pickers(look, s)),
             Page::Bars => self.put(cx, at, pages::bars(look, s)),
@@ -4743,6 +4783,53 @@ mod tests {
         settle(&mut s);
         s.frame(&mut r).unwrap();
         assert!(has(&s, "Friday") && has(&s, "27 November 2026") && has(&s, "at 09:35"));
+    }
+
+    #[test]
+    fn the_interaction_page_suggests_cities_moves_tasks_and_cuts_panes() {
+        let (mut s, mut r) = app();
+        go(&mut s, Page::Interaction);
+        settle(&mut s);
+        s.frame(&mut r).unwrap();
+        let has = |s: &Showcase, t: &str| s.tree().semantics().any(|n| n.name == t);
+        assert!(!has(&s, "Lisbon"), "nothing typed, nothing suggested");
+        // Typing "li" suggests the two cities that start so; choosing the second writes it in the box.
+        s.send(Msg::CityInput(fusuma::InputText::new("li")));
+        settle(&mut s);
+        s.frame(&mut r).unwrap();
+        assert!(has(&s, "Lima") && has(&s, "Lisbon") && !has(&s, "London"));
+        s.send(Msg::CityPick(1));
+        assert_eq!(s.model().x.city.as_str(), "Lisbon");
+        assert_eq!(pages::cities_for("LISB"), ["Lisbon"], "any case");
+        assert!(pages::cities_for("x").is_empty());
+        // A task picked up and dropped in the other lane stays there; a drop with nothing carried moves nothing.
+        assert_eq!(s.model().x.lanes, [0, 0, 1]);
+        s.send(Msg::DropIn(1));
+        assert_eq!(s.model().x.lanes, [0, 0, 1]);
+        s.send(Msg::Carry(1));
+        s.send(Msg::DropIn(1));
+        assert_eq!(s.model().x.lanes, [0, 1, 1]);
+        assert_eq!(s.model().x.carrying, 0);
+        s.send(Msg::Carry(0));
+        s.send(Msg::DropEnd);
+        s.send(Msg::DropIn(1));
+        assert_eq!(
+            s.model().x.lanes,
+            [0, 1, 1],
+            "a cancelled drag drops nothing"
+        );
+        // The tiling starts with two panes, gains two, then starts again.
+        assert_eq!(s.model().x.tiles.panes(), 2);
+        s.send(Msg::TileAdd);
+        s.send(Msg::TileAdd);
+        assert_eq!(s.model().x.tiles.panes(), 4);
+        s.send(Msg::TileResize(0, 300));
+        s.send(Msg::TileAdd);
+        assert_eq!(s.model().x.tiles.panes(), 2);
+        s.send(Msg::Shift);
+        assert!(s.model().x.shifted);
+        settle(&mut s);
+        s.frame(&mut r).unwrap();
     }
 
     #[cfg(feature = "charts")]
