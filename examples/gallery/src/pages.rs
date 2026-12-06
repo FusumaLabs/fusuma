@@ -691,6 +691,7 @@ pub fn foundations<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a 
                 (!look.lite).then_some(icon_card),
             ),
         )
+        .align(CrossAlign::Stretch)
         .width(Length::Fill(1))
         .gap(look.gutter),
     )
@@ -761,6 +762,7 @@ pub fn shape_page<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             look.columns,
             (controls, sizes, (!look.lite).then_some(widgets)),
         )
+        .align(CrossAlign::Stretch)
         .width(Length::Fill(1))
         .gap(look.gutter),
     )
@@ -2337,6 +2339,7 @@ fn boxed<'a, V: fusuma::View<PageMsg> + 'a>(
         .padding(look.md)
         .gap(look.sm)
         .width(Length::Fill(1))
+        .align_self(fusuma::SelfAlign::Stretch)
 }
 
 /// A card like [`boxed`] whose content is as wide as the card: what holds a tiling, lanes or a box with suggestions.
@@ -2350,6 +2353,7 @@ fn boxed_wide<'a, V: fusuma::View<PageMsg> + 'a>(
         .gap(look.sm)
         .width(Length::Fill(1))
         .align(CrossAlign::Stretch)
+        .align_self(fusuma::SelfAlign::Stretch)
 }
 
 /// The List page.

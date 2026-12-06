@@ -113,3 +113,32 @@ fn a_frame_is_one_page_without_the_header_at_every_width() {
         assert_ne!(s.class(), fusuma::Class::Watch, "{name}: taken for a watch");
     }
 }
+
+/// Cards that stand side by side in a grid are as tall as each other (a short card used to leave a hole under it, because a
+/// grid cell ignored its own `align_self`).
+#[test]
+fn cards_in_a_row_of_a_grid_are_as_tall_as_each_other() {
+    for page in [
+        Page::Foundations,
+        Page::Shape,
+        Page::Interaction,
+        Page::Selection,
+        Page::Progress,
+    ] {
+        let s = shown(page, 1100, 4000, false, false);
+        let t = s.tree();
+        let mut stack: Vec<_> = t.root().into_iter().collect();
+        while let Some(id) = stack.pop() {
+            let kids: Vec<_> = t.children(id).filter_map(|k| t.rect(k)).collect();
+            for (i, a) in kids.iter().enumerate() {
+                for b in &kids[i + 1..] {
+                    // Side by side, the same top, both wide enough to be a card and about as wide as each other.
+                    let like =
+                        a.y == b.y && a.x != b.x && a.w > 200 && b.w > 200 && a.w.abs_diff(b.w) < 4;
+                    assert!(!like || a.h == b.h, "{}: {a:?} next to {b:?}", page.name());
+                }
+            }
+            stack.extend(t.children(id));
+        }
+    }
+}

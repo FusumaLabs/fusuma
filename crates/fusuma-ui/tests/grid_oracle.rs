@@ -66,6 +66,8 @@ struct Kid {
     look: Look,
     /// Its own `justify-self`.
     justify: Option<SelfAlign>,
+    /// Its own `align-self` (only for a child of one row: over rows the two share the height their own way).
+    align: Option<SelfAlign>,
 }
 
 impl Kid {
@@ -140,6 +142,7 @@ fn case(r: &mut Rng) -> Case {
             },
             look: [Look::Fixed, Look::Percent, Look::Fills][r.next(3) as usize],
             justify: (r.next(4) == 0).then(|| place(r)),
+            align: (r.next(3) == 0).then(|| place(r)),
         })
         .collect();
     let rows = match r.next(4) {
@@ -172,6 +175,10 @@ fn case(r: &mut Rng) -> Case {
     if c.rows.is_some() || !matches!(c.align, CrossAlign::Start | CrossAlign::Stretch) {
         c.kids.iter_mut().for_each(|k| k.rspan = 1);
     }
+    c.kids
+        .iter_mut()
+        .filter(|k| k.rspan > 1)
+        .for_each(|k| k.align = None);
     // To a child over rows the gaps between them are room it need not ask the rows for. Here its height is below the gap, so it never
     // makes its rows grow, which is the one thing the two do differently (see the unit tests for ours).
     if c.kids.iter().any(|k| k.rspan > 1) {
@@ -238,6 +245,9 @@ fn ours(c: &Case) -> Vec<Rect> {
             if let Some(j) = k.justify {
                 s = s.justify_self(j);
             }
+            if let Some(a) = k.align {
+                s = s.align_self(a);
+            }
             tree.spacer(Some(root), s).unwrap()
         })
         .collect();
@@ -280,6 +290,7 @@ fn taffy(c: &Case) -> Vec<Rect> {
                     height: t::LengthPercentageAuto::AUTO,
                 },
                 justify_self: k.justify.map(css),
+                align_self: k.align.map(css),
                 margin: t::Rect {
                     left: m,
                     right: m,
