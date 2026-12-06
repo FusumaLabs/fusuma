@@ -185,6 +185,23 @@ impl<const N: usize> Tree<N> {
         }
     }
 
+    /// Closes the cards held open by a long press; whether there was one.
+    pub(crate) fn hover_unpin(&mut self) -> bool {
+        let mut any = false;
+        for k in 0..MAX_HOVERS {
+            let Some(mut link) = self.hovers[k] else {
+                continue;
+            };
+            if link.pinned {
+                link.pinned = false;
+                any = true;
+                self.close_dialog(link.panel);
+                self.hovers[k] = Some(link);
+            }
+        }
+        any
+    }
+
     /// The press ended or the pointer left: the held press of every hover link is over (a panel it opened stays).
     pub(crate) fn hover_release(&mut self) {
         for link in self.hovers.iter_mut().flatten() {
@@ -495,6 +512,34 @@ mod tests {
         u.t.pointer(Pointer::Leave);
         wait(&mut u, 50);
         assert!(!u.t.is_dialog_open(card), "a press elsewhere closes it");
+    }
+
+    #[test]
+    fn escape_closes_a_pinned_card_and_only_that_one_first() {
+        let mut u = ui();
+        let root = u.t.root_id();
+        let card =
+            u.t.popover(root, Side::Below, Align::Start, Style::new().padding(6))
+                .unwrap();
+        u.t.label(Some(card), "Details", TextRole::Body).unwrap();
+        u.t.open_on_hover(card, u.button, 100);
+        wait(&mut u, 16);
+        let b = u.t.rect(u.button).unwrap();
+        let on = Point::new(b.x + 3, b.y + 3);
+        u.t.pointer(Pointer::Down(on));
+        wait(&mut u, 120);
+        u.t.pointer(Pointer::Up(on));
+        u.t.pointer(Pointer::Leave);
+        wait(&mut u, 50);
+        assert!(u.t.is_dialog_open(card));
+        u.t.key(crate::focus::Key::Cancel);
+        wait(&mut u, 16);
+        assert!(!u.t.is_dialog_open(card), "Escape closes it");
+        // Nothing pinned: Escape does nothing to the card (it is closed) and does not panic.
+        u.t.key(crate::focus::Key::Cancel);
+        // It does not come back by itself while nothing presses.
+        wait(&mut u, 600);
+        assert!(!u.t.is_dialog_open(card));
     }
 
     #[test]

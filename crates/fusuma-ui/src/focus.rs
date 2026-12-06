@@ -141,6 +141,8 @@ impl<const N: usize> Tree<N> {
             Key::Cancel => {
                 if self.dragging.is_some() {
                     self.drag_cancel();
+                } else if self.hover_unpin() {
+                    // A card held open by a long press closes first: it is the topmost thing there is.
                 } else {
                     self.dismiss_modal();
                 }

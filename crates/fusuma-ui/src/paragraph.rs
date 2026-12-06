@@ -139,6 +139,7 @@ impl<const N: usize> Tree<N> {
                 text: Para::Inline(SmallText::new(text)),
                 role,
                 wrap_w: 0,
+                max_lines: 0,
             },
             Style::DEFAULT,
         )
@@ -160,6 +161,7 @@ impl<const N: usize> Tree<N> {
                 text: Para::Static(text),
                 role,
                 wrap_w: 0,
+                max_lines: 0,
             },
             Style::DEFAULT,
         )
@@ -179,6 +181,18 @@ impl<const N: usize> Tree<N> {
         let view = self.scroll(parent, style.align(crate::tree::CrossAlign::Stretch))?;
         let para = self.paragraph_static(Some(view), text, TextRole::Body)?;
         Ok((view, para))
+    }
+
+    /// Limits paragraph `id` to `lines` lines (0: as many as it needs, the default): the last one ends in an ellipsis when
+    /// there is more text (`-webkit-line-clamp`). The layout is redone.
+    pub fn set_max_lines(&mut self, id: NodeId, lines: u8) {
+        let Some(i) = self.slot(id) else { return };
+        if let Kind::Paragraph { max_lines, .. } = &mut self.nodes[i].kind
+            && *max_lines != lines
+        {
+            *max_lines = lines;
+            self.request(i, Flags::LAYOUT | Flags::PAINT);
+        }
     }
 
     /// Replaces the text of a paragraph with a `'static` one; the layout is redone.
@@ -209,6 +223,7 @@ impl<const N: usize> Tree<N> {
         text: &str,
         role: TextRole,
         wrap: u32,
+        max_lines: u8,
     ) -> Size {
         let style = theme.text_style(role);
         let (h, gap) = Self::line_metrics(r, theme, role);
@@ -217,6 +232,9 @@ impl<const N: usize> Tree<N> {
         for (a, b) in Lines::new(text, wrap, measure) {
             lines = lines.saturating_add(1);
             widest = widest.max(measure(&text[a..b]));
+            if max_lines > 0 && lines >= u32::from(max_lines) {
+                break;
+            }
         }
         let lines = lines.max(1);
         Size::new(
@@ -235,7 +253,13 @@ impl<const N: usize> Tree<N> {
         theme: &Theme,
     ) -> Result<(), R::Error> {
         let n = &self.nodes[i];
-        let Kind::Paragraph { text, role, .. } = n.kind else {
+        let Kind::Paragraph {
+            text,
+            role,
+            max_lines,
+            ..
+        } = n.kind
+        else {
             return Ok(());
         };
         let inner = n.style.inner(n.rect);
@@ -244,6 +268,7 @@ impl<const N: usize> Tree<N> {
         let text = text.as_str();
         let mut y = i64::from(inner.y);
         let mut at = 0;
+        let mut shown = 0u32;
         let clip = n.rect;
         Self::in_clip(r, clip, |r| {
             loop {
@@ -256,11 +281,25 @@ impl<const N: usize> Tree<N> {
                     line
                 };
                 let Some((a, b)) = line else { return Ok(()) };
+                shown += 1;
+                // The last line that may be shown, with more text after it, ends in the mark.
+                let cut = max_lines > 0 && shown >= u32::from(max_lines) && at <= text.len();
                 let top = y.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
                 // Lines above or below the rectangle are not drawn (a long text in a scroll container).
                 let bottom = y + i64::from(h);
                 if bottom > i64::from(clip.y) && y < i64::from(clip.bottom()) && b > a {
-                    r.draw_text(&text[a..b], Point::new(inner.x, top), &style)?;
+                    if cut {
+                        let mut buf = [0u8; crate::ellipsis::ROOM];
+                        let width = |s: &str| r.measure_text(s, &style).w;
+                        let line =
+                            crate::ellipsis::marked(&text[a..b], inner.w, "…", width, &mut buf);
+                        r.draw_text(line, Point::new(inner.x, top), &style)?;
+                    } else {
+                        r.draw_text(&text[a..b], Point::new(inner.x, top), &style)?;
+                    }
+                }
+                if cut {
+                    return Ok(());
                 }
                 y += i64::from(h) + i64::from(gap);
                 if y >= i64::from(clip.bottom()) {

@@ -16,7 +16,30 @@ pub(crate) fn shortened<'a>(
     width: impl Fn(&str) -> u32,
     buf: &'a mut [u8; ROOM],
 ) -> &'a str {
-    if width(text) <= room {
+    mark(text, room, dots, width, buf, false)
+}
+
+/// Like [`shortened`], but the mark always follows: the last line of a paragraph that is cut after a number of lines says that
+/// there is more, whether or not its words fit. The longest beginning of `text` that fits with `dots` after it.
+pub(crate) fn marked<'a>(
+    text: &'a str,
+    room: u32,
+    dots: &str,
+    width: impl Fn(&str) -> u32,
+    buf: &'a mut [u8; ROOM],
+) -> &'a str {
+    mark(text, room, dots, width, buf, true)
+}
+
+fn mark<'a>(
+    text: &'a str,
+    room: u32,
+    dots: &str,
+    width: impl Fn(&str) -> u32,
+    buf: &'a mut [u8; ROOM],
+    always: bool,
+) -> &'a str {
+    if !always && width(text) <= room {
         return text;
     }
     let mark = width(dots);
@@ -224,6 +247,121 @@ mod tests {
         );
         assert_eq!(said[1], "Fits");
         assert_eq!(said[2], "\u{e900}\u{e901}");
+    }
+
+    fn said_paragraph(
+        text: &'static str,
+        lines: u8,
+        w: u32,
+    ) -> (std::vec::Vec<std::string::String>, u32, u32) {
+        let theme = Theme::DARK;
+        let mut r = Said(
+            fusuma_render_vello_cpu::new(300, 300).unwrap(),
+            std::vec::Vec::new(),
+            std::vec::Vec::new(),
+        );
+        let mut t = Tree::<8>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let p = t
+            .paragraph_static(Some(root), text, TextRole::Body)
+            .unwrap();
+        // Taller than the lines: a box that is too big for them must not show more.
+        t.set_style(
+            p,
+            Style::new()
+                .width(Length::Fixed(w))
+                .height(Length::Fixed(250)),
+        );
+        t.set_max_lines(p, lines);
+        t.update(&r, &theme, Rect::new(0, 0, 300, 300));
+        t.paint(&mut r, &theme).unwrap();
+        let line = r.0.measure_text("Ag", &theme.text_style(TextRole::Body)).h;
+        (r.1.clone(), t.rect(p).unwrap().h, line)
+    }
+
+    const LONG: &str =
+        "One two three four five six seven eight nine ten eleven twelve thirteen fourteen";
+
+    #[test]
+    fn a_paragraph_clamped_to_some_lines_is_that_tall_and_its_last_line_ends_in_the_mark() {
+        let (all, all_h, line) = said_paragraph(LONG, 0, 90);
+        assert!(all.len() > 3, "{all:?}");
+        assert!(all.iter().all(|l| !l.ends_with(DOTS)), "no clamp, no mark");
+        let (two, h, _) = said_paragraph(LONG, 2, 90);
+        assert_eq!(two.len(), 2, "{two:?}");
+        assert_eq!(two[0], all[0], "the first line is as it was");
+        assert!(two[1].ends_with(DOTS), "{two:?}");
+        assert_eq!(h, 250, "its own height");
+        let _ = (all_h, line);
+        // The marked line fits its width.
+        let theme = Theme::DARK;
+        let r = fusuma_render_vello_cpu::new(10, 10).unwrap();
+        assert!(r.measure_text(&two[1], &theme.text_style(TextRole::Body)).w <= 90);
+    }
+
+    #[test]
+    fn a_clamp_that_is_not_needed_shows_no_mark() {
+        // More lines allowed than there are, or exactly as many as there are: nothing is cut, so nothing is marked.
+        let (all, _, _) = said_paragraph(LONG, 0, 90);
+        for n in [all.len() as u8, all.len() as u8 + 3] {
+            let (got, _, _) = said_paragraph(LONG, n, 90);
+            assert_eq!(got, all, "{n} lines");
+        }
+        let (one, _, _) = said_paragraph("short", 1, 200);
+        assert_eq!(one, ["short"]);
+        // One line with more after it: the mark, on that one line.
+        let (cut, _, _) = said_paragraph(LONG, 1, 90);
+        assert_eq!(cut.len(), 1);
+        assert!(cut[0].ends_with(DOTS), "{cut:?}");
+    }
+
+    #[test]
+    fn a_clamped_paragraph_is_as_tall_as_its_lines() {
+        let theme = Theme::DARK;
+        let r = fusuma_render_vello_cpu::new(300, 300).unwrap();
+        let mut t = Tree::<8>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let p = t
+            .paragraph_static(Some(root), LONG, TextRole::Body)
+            .unwrap();
+        t.set_style(p, Style::new().width(Length::Fixed(90)));
+        let line = r.measure_text("Ag", &theme.text_style(TextRole::Body)).h;
+        t.update(&r, &theme, Rect::new(0, 0, 300, 300));
+        let all = t.rect(p).unwrap().h;
+        t.set_max_lines(p, 2);
+        t.update(&r, &theme, Rect::new(0, 0, 300, 300));
+        assert_eq!(
+            t.rect(p).unwrap().h,
+            2 * line + line / 5,
+            "two lines and the gap"
+        );
+        assert!(t.rect(p).unwrap().h < all);
+        t.set_max_lines(p, 0);
+        t.update(&r, &theme, Rect::new(0, 0, 300, 300));
+        assert_eq!(t.rect(p).unwrap().h, all, "back to all of it");
+    }
+
+    #[test]
+    fn the_mark_always_follows_where_the_text_fits_or_not() {
+        let mut buf = [0u8; ROOM];
+        let six = |s: &str| s.chars().count() as u32 * 6;
+        assert_eq!(
+            marked("ab", 60, "~", six, &mut buf),
+            "ab~",
+            "fits with the mark"
+        );
+        let mut buf = [0u8; ROOM];
+        assert_eq!(
+            marked("abcdef", 24, "~", six, &mut buf),
+            "abc~",
+            "cut to fit with the mark"
+        );
+        let mut buf = [0u8; ROOM];
+        assert_eq!(
+            shortened("ab", 60, "~", six, &mut buf),
+            "ab",
+            "shortened leaves what fits"
+        );
     }
 
     #[test]

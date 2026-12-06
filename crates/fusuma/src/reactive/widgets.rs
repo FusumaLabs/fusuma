@@ -478,6 +478,7 @@ impl<M> ViewMarker for Tab<'_, M> {}
 pub struct Paragraph {
     text: &'static str,
     role: TextRole,
+    lines: u8,
 }
 
 /// A paragraph.
@@ -498,10 +499,27 @@ pub const fn paragraph(text: &'static str) -> Paragraph {
     Paragraph {
         text,
         role: TextRole::Body,
+        lines: 0,
     }
 }
 
 impl Paragraph {
+    /// Shows at most `lines` lines; the last ends in an ellipsis when there is more text (`-webkit-line-clamp`). 0 is all of it.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fusuma::{column, paragraph};
+    /// let view = column((paragraph("One two three four five six seven eight nine ten.").lines(2),));
+    /// let built = fusuma::doc::built::<(), _>(&view);
+    /// assert_eq!(built.nodes(), 2);
+    /// ```
+    #[must_use]
+    pub const fn lines(mut self, lines: u8) -> Self {
+        self.lines = lines;
+        self
+    }
+
     /// In the small, quiet type of a caption or a hint, which wraps where `text(..).caption()` is cut off.
     #[must_use]
     pub const fn caption(mut self) -> Self {
@@ -516,11 +534,14 @@ impl<M: Clone> View<M> for Paragraph {
         cx: &mut Cx<'_, M, N, K>,
         parent: Option<NodeId>,
     ) -> Result<NodeId, BuildError> {
-        cx.tree.paragraph_static(parent, self.text, self.role)
+        let id = cx.tree.paragraph_static(parent, self.text, self.role)?;
+        cx.tree.set_max_lines(id, self.lines);
+        Ok(id)
     }
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
         cx.tree.set_paragraph_static(node, self.text);
+        cx.tree.set_max_lines(node, self.lines);
     }
 }
 

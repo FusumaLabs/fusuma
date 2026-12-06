@@ -718,7 +718,12 @@ impl<const N: usize> Tree<N> {
                     pen.text(rect.x.saturating_add(n.style.pad() as i32), row, s, st);
                 }
             }
-            Kind::Paragraph { text, role, .. } => {
+            Kind::Paragraph {
+                text,
+                role,
+                max_lines,
+                ..
+            } => {
                 let inner = rect.inset(n.style.pad());
                 let st = match role {
                     TextRole::Title => look.text(look.cells.emphasis.title),
@@ -729,8 +734,24 @@ impl<const N: usize> Tree<N> {
                 };
                 let text = text.as_str();
                 let width = |s: &str| u32::try_from(fusuma_cells::str_width(s)).unwrap_or(u32::MAX);
-                for (k, (a, b)) in Lines::new(text, inner.w, width).enumerate() {
-                    pen.text(inner.x, inner.y.saturating_add(k as i32), &text[a..b], st);
+                let mut lines = Lines::new(text, inner.w, width);
+                let mut k = 0usize;
+                while let Some((a, b)) = lines.next() {
+                    let row = inner.y.saturating_add(k as i32);
+                    k += 1;
+                    if max_lines > 0 && k >= usize::from(max_lines) {
+                        // The last line that may be shown: with more text after it, it ends in the mark.
+                        let mut buf = [0u8; crate::ellipsis::ROOM];
+                        let more = lines.at() <= text.len();
+                        let line = if more {
+                            crate::ellipsis::marked(&text[a..b], inner.w, "…", width, &mut buf)
+                        } else {
+                            &text[a..b]
+                        };
+                        pen.text(inner.x, row, line, st);
+                        break;
+                    }
+                    pen.text(inner.x, row, &text[a..b], st);
                 }
             }
             Kind::Button {
@@ -1421,6 +1442,35 @@ mod tests {
             want == got,
             "{name} changed (FUSUMA_UPDATE_GOLDEN=1 rewrites it):\n--- golden\n{want}\n--- now\n{got}"
         );
+    }
+
+    #[test]
+    fn a_clamped_paragraph_in_cells_ends_its_last_line_in_the_mark() {
+        let theme = Theme::CELLS;
+        let mut t = Tree::<8>::new();
+        let root = t.column(None, LayoutStyle::new()).unwrap();
+        let p = t
+            .paragraph_static(
+                Some(root),
+                "one two three four five six seven",
+                TextRole::Body,
+            )
+            .unwrap();
+        t.set_style(p, LayoutStyle::new().width(crate::Length::Fixed(10)));
+        let text = |max: u8, t: &mut Tree<8>| {
+            t.set_max_lines(p, max);
+            t.update(&CellMeasure, &theme, Rect::new(0, 0, 20, 10));
+            let mut g = grid(20, 10);
+            t.paint_cells(&mut g, &theme, &CellTheme::UNICODE);
+            snapshot(&g)
+        };
+        let all = text(0, &mut t);
+        assert!(all.contains("seven") && !all.contains('\u{2026}'), "{all}");
+        let two = text(2, &mut t);
+        let lines: Vec<_> = two.lines().filter(|l| !l.is_empty()).collect();
+        assert!(lines[0].starts_with("one two"), "{two}");
+        assert!(lines[1].ends_with('\u{2026}'), "{two}");
+        assert!(!two.contains("seven"), "{two}");
     }
 
     /// The gallery drawn in `cells`, with the states a pointer and a keyboard add.

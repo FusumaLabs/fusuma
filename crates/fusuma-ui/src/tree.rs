@@ -1214,6 +1214,8 @@ pub(crate) enum Kind {
         /// The width the text was last wrapped to, in pixels (0 before the first layout): what the layout measured
         /// with, and what it checks against the width the parent finally gives.
         wrap_w: u32,
+        /// The most lines it shows (0: all); the last one ends in an ellipsis when there is more ([`Tree::set_max_lines`]).
+        max_lines: u8,
     },
     Checkbox {
         text: SmallText,

@@ -569,11 +569,16 @@ impl<const N: usize> Tree<N> {
                         .max(theme.control_height),
                 )
             }
-            Kind::Paragraph { text, role, wrap_w } => {
+            Kind::Paragraph {
+                text,
+                role,
+                wrap_w,
+                max_lines,
+            } => {
                 // Wrapped to the width it was given, its own if that is fixed, else the last one it got, else the
                 // screen's.
                 let wrap = self.wrap_at(n, wrap_w);
-                Self::measure_paragraph(renderer, theme, text.as_str(), role, wrap)
+                Self::measure_paragraph(renderer, theme, text.as_str(), role, wrap, max_lines)
             }
             Kind::Flow { wrap_w, cols, .. } => {
                 // Wrapped to its own width if that is fixed, else the one it was last placed at, else the screen's.

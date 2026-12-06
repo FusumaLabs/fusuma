@@ -355,6 +355,7 @@ fuzz_target!(|data: &[u8]| {
                         id,
                         [Cue::None, Cue::Bar, Cue::Fade, Cue::Both][usize::from(a % 4)],
                     );
+                    tree.set_max_lines(id, b % 5);
                     tree.pointer(Pointer::Down(point));
                     tree.pointer(Pointer::Up(point));
                     tree.pointer(Pointer::Leave);
