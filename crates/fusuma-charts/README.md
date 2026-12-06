@@ -1,6 +1,6 @@
 # fusuma-charts
 
-Charts for [Fusuma](https://github.com/FusumaLabs/fusuma): line, area, bars, stacked bars, sparkline, donut, gauge, scatter and heat map, drawn on the toolkit's canvas in the theme's colours. Tap or drag to read a value; the arrow keys step along the points.
+Charts for [Fusuma](https://github.com/FusumaLabs/fusuma): line, area, bars, stacked bars, ranking, histogram, sparkline, donut, pie, radar, gauge, scatter and heat map, drawn on the toolkit's canvas in the theme's colours. Tap or drag to read a value; the arrow keys step along the points.
 
 ```rust,ignore
 static SERIES: [Series<'static>; 1] = [Series::new("Power", &[3.0, 5.0, 4.0, 8.0])];

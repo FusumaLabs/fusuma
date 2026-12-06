@@ -21,6 +21,18 @@ static XY: [Series<'static>; 1] = [Series::new("Runs", &DOTS)];
 static LOAD: [Series<'static>; 1] = [Series::new("CPU", &ONE)];
 static DAYS: [&str; 6] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 static NAMES: [&str; 3] = ["Rent", "Food", "Fun"];
+static SPREAD: [f32; 24] = [
+    1.0, 2.0, 2.5, 3.0, 3.1, 3.5, 4.0, 4.2, 4.4, 4.5, 4.8, 5.0, 5.1, 5.3, 5.5, 6.0, 6.2, 6.8, 7.0,
+    7.5, 8.0, 8.2, 9.0, 10.0,
+];
+static SPOKES: [&str; 5] = ["Speed", "Power", "Range", "Comfort", "Safety"];
+static R1: [f32; 5] = [8.0, 6.0, 7.0, 5.0, 9.0];
+static R2: [f32; 5] = [5.0, 9.0, 4.0, 8.0, 6.0];
+static RADAR_S: [Series<'static>; 2] = [Series::new("A", &R1), Series::new("B", &R2)];
+static SPREAD_S: [Series<'static>; 1] = [Series::new("Samples", &SPREAD)];
+static WHO: [&str; 3] = ["Ada", "Grace", "Linus"];
+static FLAT: [f32; 4] = [10.0, 10.0, 10.0, 10.0];
+static FLAT_S: [Series<'static>; 1] = [Series::new("Flat", &FLAT)];
 
 static CHARTS: Fixed = Fixed(&[
     Chart::new(Kind::Line, &TWO).labels(&DAYS).title("Line"),
@@ -36,6 +48,16 @@ static CHARTS: Fixed = Fixed(&[
     Chart::new(Kind::Gauge, &LOAD).unit("%").title("Gauge"),
     Chart::new(Kind::Scatter, &XY).title("Scatter"),
     Chart::new(Kind::Heat, &TWO).labels(&DAYS).title("Heat"),
+    Chart::new(Kind::Pie, &SHARES).labels(&NAMES).title("Pie"),
+    Chart::new(Kind::Rows, &SOLO).labels(&DAYS).title("Ranking"),
+    Chart::new(Kind::Histogram, &SPREAD_S).title("Histogram"),
+    Chart::new(Kind::Radar, &RADAR_S)
+        .labels(&SPOKES)
+        .title("Radar"),
+    Chart::new(Kind::Area, &FLAT_S).title("Flat area"),
+    Chart::new(Kind::Rows, &SOLO)
+        .labels(&WHO)
+        .title("Short ranking"),
 ]);
 static BOX: ChartBox = ChartBox::new(&CHARTS);
 
@@ -90,7 +112,7 @@ fn tap(t: &mut Tree<4>, node: NodeId, x: i32, y: i32) {
 
 #[test]
 fn every_kind_of_chart_draws_something() {
-    for id in 0..9u16 {
+    for id in 0..13u16 {
         let (mut t, _) = tree(id);
         let drawn = ink(&mut t);
         assert!(drawn > 300, "chart {id} drew {drawn} pixels");
@@ -99,8 +121,8 @@ fn every_kind_of_chart_draws_something() {
 
 #[test]
 fn a_chart_that_the_source_does_not_have_draws_nothing_and_does_not_fail() {
-    assert!(!BOX.has(9));
-    let (mut t, _) = tree(9);
+    assert!(!BOX.has(99));
+    let (mut t, _) = tree(99);
     assert_eq!(ink(&mut t), 0);
 }
 
@@ -233,5 +255,146 @@ fn select_at_agrees_with_what_a_tap_does() {
             );
             actions(&mut t);
         }
+    }
+}
+
+#[test]
+fn an_area_fades_towards_the_axis() {
+    // A flat line at the top of the plot: the fill under it is stronger near the line than near the axis.
+    let (mut t, _) = tree(13);
+    let mut s = fusuma_render_vello_cpu::new(W, H).unwrap();
+    t.update(&s, &THEME, Rect::new(0, 0, W, H));
+    s.clear(Color::BLACK).unwrap();
+    t.paint(&mut s, &THEME).unwrap();
+    let plot = fusuma_charts::plot(&CHARTS.0[13], W as f32, H as f32);
+    let x = (plot.x0 + plot.w() * 0.5) as i32;
+    let line = plot.at_y(10.0) as i32;
+    let base = plot.at_y(0.0) as i32;
+    let weight = |y: i32| {
+        let p = s.pixel(x, y).unwrap();
+        u32::from(p.r) + u32::from(p.g) + u32::from(p.b)
+    };
+    let near = weight(line + 6);
+    let far = weight(base - 6);
+    assert!(near > far + 20, "{near} near the line, {far} near the axis");
+    assert!(far > 0, "but there is still a fill there");
+}
+
+#[test]
+fn a_pie_slice_moves_out_when_chosen_and_a_ranking_names_its_rows() {
+    let (mut t, node) = tree(9);
+    let before = ink(&mut t);
+    let (cx, cy, r) = fusuma_charts::ring(W as f32, H as f32);
+    tap(&mut t, node, (cx + r * 0.3) as i32, (cy - r * 0.4) as i32);
+    assert_eq!(t.custom_state(node, &BOX), Some(1), "the first slice");
+    assert_ne!(ink(&mut t), before, "it moves and a tooltip names it");
+    // A ranking: the tap picks the row.
+    let (mut t, node) = tree(10);
+    let plot = fusuma_charts::plot(&CHARTS.0[10], W as f32, H as f32);
+    let band = plot.h() / 6.0;
+    tap(&mut t, node, 150, (plot.y0 + band * 2.5) as i32);
+    assert_eq!(t.custom_state(node, &BOX), Some(3), "the third row");
+    assert_eq!(actions(&mut t), [ActionKind::Changed(2)]);
+}
+
+#[test]
+fn a_histogram_and_a_radar_say_which_bin_and_which_spoke() {
+    let (mut t, node) = tree(11);
+    let plot = fusuma_charts::plot(&CHARTS.0[11], W as f32, H as f32);
+    let n = CHARTS.0[11].points();
+    assert!(n >= 4);
+    tap(&mut t, node, (plot.x0 + plot.band(n) * 1.5) as i32, 80);
+    assert_eq!(t.custom_state(node, &BOX), Some(2));
+    let (mut t, node) = tree(12);
+    t.focus(node);
+    for _ in 0..3 {
+        t.key(Key::Right);
+    }
+    assert_eq!(
+        t.custom_state(node, &BOX),
+        Some(3),
+        "three steps, the third spoke"
+    );
+    t.key(Key::Left);
+    t.key(Key::Left);
+    t.key(Key::Left);
+    assert_eq!(
+        t.custom_state(node, &BOX),
+        Some(5),
+        "and back round to the last of five"
+    );
+}
+
+/// The integer renderer (a chip's) draws a path of at most 160 edges: no chart may ask for more, whatever its data.
+#[test]
+fn every_kind_of_chart_fits_the_chips_renderer() {
+    use fusuma_render_integer::{Embedded, Frame};
+    for id in 0..CHARTS.0.len() as u16 {
+        let mut t = Tree::<4>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        t.custom(
+            Some(root),
+            &BOX,
+            Show::of(id),
+            Style::new()
+                .width(Length::Fixed(W))
+                .height(Length::Fixed(H)),
+        )
+        .unwrap();
+        let mut r =
+            Embedded::new(Frame::new(W as u16, H as u16, vec![0u16; (W * H) as usize]).unwrap());
+        t.update(&r, &THEME, Rect::new(0, 0, W, H));
+        let done = t.paint(&mut r, &THEME);
+        assert!(
+            done.is_ok(),
+            "chart {id} ({}): {done:?}",
+            CHARTS.0[id as usize].title
+        );
+    }
+}
+
+/// A chip's renderer flattens a path into 160 edges at most: a long or jagged line must still be drawn, in pieces.
+#[test]
+fn a_long_or_jagged_line_is_drawn_on_a_chip_whatever_the_data() {
+    use fusuma_render_integer::{Embedded, Frame};
+    // 300 points that jump from the floor to the ceiling and back.
+    let jagged: &'static [f32] = Box::leak(
+        (0..300)
+            .map(|i| if i % 2 == 0 { 0.0 } else { 100.0 } + (i % 7) as f32)
+            .collect::<Vec<f32>>()
+            .into_boxed_slice(),
+    );
+    let series: &'static [Series<'static>] = Box::leak(Box::new([Series::new("Jagged", jagged)]));
+    for (name, chart) in [
+        ("line", Chart::new(Kind::Line, series)),
+        ("smooth line", Chart::new(Kind::Line, series).smooth(true)),
+        ("area", Chart::new(Kind::Area, series)),
+        ("smooth area", Chart::new(Kind::Area, series).smooth(true)),
+        (
+            "sparkline",
+            Chart::new(Kind::Sparkline, series).smooth(true),
+        ),
+        ("scatter", Chart::new(Kind::Scatter, series)),
+        ("histogram", Chart::new(Kind::Histogram, series)),
+    ] {
+        let list: &'static [Chart<'static>] = Box::leak(Box::new([chart]));
+        let charts: &'static Fixed = Box::leak(Box::new(Fixed(list)));
+        let widget: &'static ChartBox = Box::leak(Box::new(ChartBox::new(charts)));
+        let mut t = Tree::<4>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        t.custom(
+            Some(root),
+            widget,
+            Show::of(0),
+            Style::new()
+                .width(Length::Fixed(W))
+                .height(Length::Fixed(H)),
+        )
+        .unwrap();
+        let mut r =
+            Embedded::new(Frame::new(W as u16, H as u16, vec![0u16; (W * H) as usize]).unwrap());
+        t.update(&r, &THEME, Rect::new(0, 0, W, H));
+        let done = t.paint(&mut r, &THEME);
+        assert!(done.is_ok(), "{name}: {done:?}");
     }
 }

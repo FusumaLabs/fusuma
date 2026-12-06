@@ -47,6 +47,12 @@ impl Plot {
         self.y1 - self.y.unit(v).clamp(-0.5, 1.5) * self.h()
     }
 
+    /// The x of a value on a horizontal axis (a ranking).
+    #[must_use]
+    pub fn at_h(&self, v: f32) -> f32 {
+        self.x0 + self.y.unit(v).clamp(-0.5, 1.5) * self.w()
+    }
+
     /// The x of a scatter value.
     #[must_use]
     pub fn at_x(&self, v: f32) -> f32 {
@@ -76,7 +82,13 @@ pub fn has_legend(c: &Chart<'_>) -> bool {
     c.series.len() > 1
         && matches!(
             c.kind,
-            Kind::Line | Kind::Area | Kind::Bars | Kind::Stacked | Kind::Scatter
+            Kind::Line
+                | Kind::Area
+                | Kind::Bars
+                | Kind::Stacked
+                | Kind::Scatter
+                | Kind::Rows
+                | Kind::Radar
         )
 }
 
@@ -105,14 +117,24 @@ pub fn plot(c: &Chart<'_>, w: f32, h: f32) -> Plot {
             let lab = if c.labels.is_empty() { 4.0 } else { FONT + 8.0 };
             (names as f32 * CHAR + 10.0, 4.0, 4.0, lab)
         }
-        Kind::Donut | Kind::Gauge => (0.0, 0.0, 0.0, 0.0),
+        Kind::Donut | Kind::Gauge | Kind::Pie | Kind::Radar => (0.0, 0.0, 0.0, 0.0),
+        Kind::Rows => {
+            let names = c
+                .labels
+                .iter()
+                .map(|l| l.chars().count())
+                .max()
+                .unwrap_or(0);
+            let legend = if has_legend(c) { LEGEND } else { 0.0 };
+            (names as f32 * CHAR + 16.0, 10.0 + legend, 48.0, FONT + 12.0)
+        }
         _ => {
             let widest = (0..y.ticks())
                 .map(|i| format_value(y.tick(i), y.step).chars().count())
                 .max()
                 .unwrap_or(1);
             let legend = if has_legend(c) { LEGEND } else { 0.0 };
-            let lab = if c.labels.is_empty() && c.kind != Kind::Scatter {
+            let lab = if c.labels.is_empty() && !matches!(c.kind, Kind::Scatter | Kind::Histogram) {
                 8.0
             } else {
                 FONT + 12.0
@@ -134,6 +156,23 @@ pub fn plot(c: &Chart<'_>, w: f32, h: f32) -> Plot {
 #[must_use]
 pub fn centered(w: f32, h: f32) -> (f32, f32, f32) {
     (w / 2.0, h / 2.0, (w.min(h) / 2.0 - 6.0).max(4.0))
+}
+
+/// The centre and the radius of a radar chart in `w` by `h`: room is left round it for the names of the spokes, and above it for
+/// the legend when there is one.
+#[must_use]
+pub fn radar(c: &Chart<'_>, w: f32, h: f32) -> (f32, f32, f32) {
+    let top = if has_legend(c) { LEGEND } else { 0.0 };
+    let names = c
+        .labels
+        .iter()
+        .map(|l| l.chars().count())
+        .max()
+        .unwrap_or(0) as f32
+        * CHAR;
+    let room_h = (h - top).max(1.0);
+    let r = ((w / 2.0 - names - 10.0).min(room_h / 2.0 - FONT - 8.0)).max(8.0);
+    (w / 2.0, top + room_h / 2.0, r)
 }
 
 /// Whether a donut is wide enough to have its legend beside the ring rather than leave it out.
@@ -190,18 +229,41 @@ pub fn select_at(c: &Chart<'_>, w: f32, h: f32, x: f32, y: f32) -> Option<usize>
                 Some((t * (n - 1) as f32).round() as usize)
             }
         }
-        Kind::Bars | Kind::Stacked => {
+        Kind::Bars | Kind::Stacked | Kind::Histogram => {
             if n == 0 || x < p.x0 || x > p.x1 {
                 None
             } else {
                 Some((((x - p.x0) / p.band(n)) as usize).min(n - 1))
             }
         }
-        Kind::Donut => {
+        Kind::Rows => {
+            if n == 0 || y < p.y0 || y > p.y1 {
+                None
+            } else {
+                Some((((y - p.y0) / (p.h() / n as f32)) as usize).min(n - 1))
+            }
+        }
+        Kind::Radar => {
+            if n < 3 {
+                return None;
+            }
+            let (cx, cy, r) = radar(c, w, h);
+            let (dx, dy) = (x - cx, y - cy);
+            if (dx * dx + dy * dy).sqrt() > r + 28.0 {
+                return None;
+            }
+            let mut t = dy.atan2(dx) / core::f32::consts::TAU + 0.25;
+            if t < 0.0 {
+                t += 1.0;
+            }
+            Some(((t * n as f32).round() as usize) % n)
+        }
+        Kind::Donut | Kind::Pie => {
             let (cx, cy, r) = ring(w, h);
             let (dx, dy) = (x - cx, y - cy);
             let d = (dx * dx + dy * dy).sqrt();
-            if d > r + 4.0 || d < r * 0.4 {
+            let hole = if c.kind == Kind::Pie { 0.0 } else { r * 0.4 };
+            if d > r + 10.0 || d < hole {
                 return None;
             }
             // 0 at the top, clockwise.
@@ -364,6 +426,77 @@ mod tests {
             Some(0)
         );
         assert_eq!(select_at(&c, 300.0, 120.0, p.x0 - 3.0, p.y0 + 3.0), None);
+    }
+
+    #[test]
+    fn a_ranking_touch_picks_the_row_by_its_height() {
+        static S: [Series<'static>; 1] = [Series::new("v", &V)];
+        static NAMES: [&str; 4] = ["alpha", "beta", "gamma", "delta"];
+        let c = Chart::new(Kind::Rows, &S).labels(&NAMES);
+        let p = plot(&c, 300.0, 200.0);
+        let band = p.h() / 4.0;
+        for i in 0..4 {
+            let y = p.y0 + band * (i as f32 + 0.5);
+            assert_eq!(select_at(&c, 300.0, 200.0, 150.0, y), Some(i));
+        }
+        assert_eq!(select_at(&c, 300.0, 200.0, 150.0, p.y0 - 2.0), None);
+        assert_eq!(select_at(&c, 300.0, 200.0, 150.0, p.y1), Some(3));
+        assert!(p.x0 > 5.0 * CHAR, "room for the names at the left");
+        assert!(p.at_h(p.y.hi) <= p.x1 + 0.01);
+    }
+
+    #[test]
+    fn a_histogram_touch_picks_the_bin() {
+        static D: [f32; 8] = [1.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
+        static S: [Series<'static>; 1] = [Series::new("v", &D)];
+        let c = Chart::new(Kind::Histogram, &S).bins(4);
+        let p = plot(&c, 300.0, 160.0);
+        for i in 0..4 {
+            let x = p.x0 + p.band(4) * (i as f32 + 0.5);
+            assert_eq!(select_at(&c, 300.0, 160.0, x, 80.0), Some(i));
+        }
+        assert_eq!(select_at(&c, 300.0, 160.0, p.x1 + 3.0, 80.0), None);
+    }
+
+    #[test]
+    fn a_pie_touch_includes_the_middle_and_a_radar_touch_finds_the_spoke() {
+        static D: [f32; 2] = [1.0, 3.0];
+        static S: [Series<'static>; 1] = [Series::new("v", &D)];
+        let pie = Chart::new(Kind::Pie, &S);
+        let (cx, cy, r) = ring(200.0, 200.0);
+        assert_eq!(
+            select_at(&pie, 200.0, 200.0, cx + 1.0, cy - r * 0.5),
+            Some(0)
+        );
+        assert_eq!(
+            select_at(&pie, 200.0, 200.0, cx - r * 0.5, cy + 1.0),
+            Some(1)
+        );
+        assert!(
+            select_at(&pie, 200.0, 200.0, cx + 2.0, cy + 2.0).is_some(),
+            "a pie has no hole"
+        );
+        assert_eq!(select_at(&pie, 200.0, 200.0, cx + r + 40.0, cy), None);
+        static AX: [f32; 4] = [1.0, 2.0, 3.0, 4.0];
+        static R: [Series<'static>; 1] = [Series::new("v", &AX)];
+        let radar_chart = Chart::new(Kind::Radar, &R);
+        let (rx, ry, rr) = radar(&radar_chart, 300.0, 300.0);
+        // Four spokes: up, right, down, left.
+        assert_eq!(select_at(&radar_chart, 300.0, 300.0, rx, ry - rr), Some(0));
+        assert_eq!(select_at(&radar_chart, 300.0, 300.0, rx + rr, ry), Some(1));
+        assert_eq!(select_at(&radar_chart, 300.0, 300.0, rx, ry + rr), Some(2));
+        assert_eq!(select_at(&radar_chart, 300.0, 300.0, rx - rr, ry), Some(3));
+        assert_eq!(
+            select_at(&radar_chart, 300.0, 300.0, rx + rr + 90.0, ry),
+            None
+        );
+        // Two spokes are not a shape.
+        static TWO: [f32; 2] = [1.0, 2.0];
+        static T: [Series<'static>; 1] = [Series::new("v", &TWO)];
+        assert_eq!(
+            select_at(&Chart::new(Kind::Radar, &T), 300.0, 300.0, rx, ry),
+            None
+        );
     }
 
     #[test]

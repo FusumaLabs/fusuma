@@ -1451,42 +1451,82 @@ pub fn charts<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
         ))
         .gap(look.sm)
     });
+    let two = look.columns.min(2);
     let full = (!look.lite).then(|| {
         column((
+            text("Over time").caption(),
             boxed(
                 look,
                 "Area: solar generation against use, tap a month",
                 chart(c::ENERGY, tall + 20),
             ),
+            boxed(
+                look,
+                "Line: two series with a legend",
+                chart(c::WEATHER, tall),
+            ),
+            text("Comparing").caption(),
             grid(
-                look.columns.min(2),
+                two,
                 (
-                    boxed(
-                        look,
-                        "Line: two series with a legend",
-                        chart(c::WEATHER, tall),
-                    ),
                     boxed(look, "Bars: grouped", chart(c::REGIONS, tall)),
                     boxed(
                         look,
                         "Stacked: the parts of each quarter",
                         chart(c::STACKED, tall),
                     ),
-                    boxed(look, "Donut: shares of a whole", chart(c::SHARES_ID, 190)),
+                    boxed(look, "Ranking: who did most", chart(c::RANKING, tall - 20)),
                     boxed(
                         look,
-                        "Scatter: two numbers per point",
-                        chart(c::GROWTH, tall),
-                    ),
-                    boxed(
-                        look,
-                        "Heat map: a grid shaded by value",
-                        chart(c::ACTIVITY, 150),
+                        "Histogram: how response times spread",
+                        chart(c::HISTOGRAM, tall - 20),
                     ),
                 ),
             )
             .width(Length::Fill(1))
             .gap(look.gutter),
+            text("Parts of a whole").caption(),
+            grid(
+                two,
+                (
+                    boxed(
+                        look,
+                        "Donut: shares, the total in the middle",
+                        chart(c::SHARES_ID, 190),
+                    ),
+                    boxed(
+                        look,
+                        "Pie: the share written in each slice",
+                        chart(c::PIE, 190),
+                    ),
+                ),
+            )
+            .width(Length::Fill(1))
+            .gap(look.gutter),
+            text("Several measures, two variables").caption(),
+            grid(
+                two,
+                (
+                    boxed(
+                        look,
+                        "Radar: two models on six measures",
+                        chart(c::RADAR, tall + 80),
+                    ),
+                    boxed(
+                        look,
+                        "Scatter: two numbers per point",
+                        chart(c::GROWTH, tall + 80),
+                    ),
+                ),
+            )
+            .width(Length::Fill(1))
+            .gap(look.gutter),
+            boxed(
+                look,
+                "Heat map: a grid shaded by value",
+                chart(c::ACTIVITY, 150),
+            ),
+            text("One value: the first gauge turns amber from 70 and red from 90").caption(),
             boxed(
                 look,
                 "Gauges and a sparkline",

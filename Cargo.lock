@@ -1411,6 +1411,7 @@ name = "fusuma-charts"
 version = "0.2.0"
 dependencies = [
  "fusuma-render",
+ "fusuma-render-integer",
  "fusuma-render-vello-cpu",
  "fusuma-ui",
 ]

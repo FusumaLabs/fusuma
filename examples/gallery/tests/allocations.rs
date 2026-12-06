@@ -66,7 +66,8 @@ fn a_running_showcase_asks_the_allocator_for_nothing() {
         for page in Page::ALL {
             // Pictures that are read from text and drawn from lists need an allocator: the page is for a build with std (a chip
             // leaves the `vector` feature off and has no such page).
-            if page == Page::Vector {
+            // The Charts page is the same: a chart builds its paths in vectors (the `charts` feature needs std).
+            if page == Page::Vector || page == Page::Charts {
                 continue;
             }
             let (n, name) = session(w, h, page);

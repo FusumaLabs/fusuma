@@ -1,5 +1,6 @@
 //! Drawing a chart on a canvas.
 
+use fusuma_render::effects::Gradient;
 use fusuma_render::{Align, Color, PathCmd, Point, Rect, TextStyle};
 use fusuma_ui::{Canvas, Theme, mix};
 
@@ -162,10 +163,111 @@ pub fn draw(canvas: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, selected: Opt
         Kind::Line | Kind::Area => lines(canvas, chart, ink, sel, w, h),
         Kind::Sparkline => spark(canvas, chart, ink, w, h),
         Kind::Bars | Kind::Stacked => bars(canvas, chart, ink, sel, w, h),
-        Kind::Donut => donut(canvas, chart, ink, sel, w, h),
+        Kind::Donut => ring_chart(canvas, chart, ink, sel, w, h, false),
+        Kind::Pie => ring_chart(canvas, chart, ink, sel, w, h, true),
+        Kind::Rows => rows(canvas, chart, ink, sel, w, h),
+        Kind::Histogram => histogram(canvas, chart, ink, sel, w, h),
+        Kind::Radar => radar(canvas, chart, ink, sel, w, h),
         Kind::Gauge => gauge(canvas, chart, ink, w, h),
         Kind::Scatter => scatter(canvas, chart, ink, sel, w, h),
         Kind::Heat => heat(canvas, chart, ink, sel, w, h),
+    }
+}
+
+/// How much of a path one stroke may hold: a line counts one, a curve three. The integer renderer flattens a path into a fixed
+/// number of edges, and a long or sharply bending one would not fit.
+const PIECE: usize = 16;
+
+/// Strokes `path` in pieces the renderer of a chip can take, with a round dot where one ends and the next begins.
+fn stroke(c: &mut dyn Canvas, path: &[PathCmd], width: u32, color: Color) {
+    let weight = |cmd: &PathCmd| match cmd {
+        PathCmd::CubicTo(..) | PathCmd::QuadTo(..) => 12,
+        PathCmd::LineTo(_) => 2,
+        PathCmd::MoveTo(_) | PathCmd::Close => 0,
+    };
+    if path.iter().map(weight).sum::<usize>() <= PIECE {
+        c.stroke_path(path, width, color);
+        return;
+    }
+    let mut piece: Vec<PathCmd> = Vec::with_capacity(PIECE + 1);
+    let mut used = 0;
+    let mut last = None;
+    for cmd in path {
+        let w = weight(cmd);
+        if used + w > PIECE && used > 0 {
+            c.stroke_path(&piece, width, color);
+            if let Some(p) = last {
+                c.fill_circle(p, width / 2, color);
+                piece.clear();
+                piece.push(PathCmd::MoveTo(p));
+            }
+            used = 0;
+        }
+        match cmd {
+            PathCmd::MoveTo(p) => {
+                piece.clear();
+                piece.push(*cmd);
+                used = 0;
+                last = Some(*p);
+            }
+            PathCmd::LineTo(p) | PathCmd::QuadTo(_, p) | PathCmd::CubicTo(_, _, p) => {
+                piece.push(*cmd);
+                used += w;
+                last = Some(*p);
+            }
+            PathCmd::Close => {
+                piece.push(*cmd);
+            }
+        }
+    }
+    if used > 0 || piece.len() > 1 {
+        c.stroke_path(&piece, width, color);
+    }
+}
+
+/// The most points a filled area keeps: a row of the picture may cross a filled path only so many times on a chip, and a curve
+/// is cut into ten edges.
+const FILL_POINTS: usize = 40;
+/// The most points a filled area keeps as curves.
+const FILL_CURVES: usize = 12;
+
+/// A closed path for filling under a line, short enough for a chip: a long one is drawn as straight lines through at most
+/// [`FILL_POINTS`] of its points (the highest of each stretch, so a peak stays), a curved one has at most [`FILL_CURVES`] points.
+fn fill_under(pts: &[(f32, f32)], smooth: bool, base: f32) -> Vec<PathCmd> {
+    let curved = smooth && pts.len() <= FILL_CURVES;
+    let mut path = if curved || pts.len() <= FILL_POINTS {
+        curve(pts, curved)
+    } else {
+        let step = pts.len().div_ceil(FILL_POINTS);
+        let mut thin: Vec<(f32, f32)> = pts
+            .chunks(step)
+            .map(|c| {
+                let peak = c
+                    .iter()
+                    .copied()
+                    .fold(c[0], |a, b| if b.1 < a.1 { b } else { a });
+                // Where the stretch starts, so the area keeps the line's width.
+                (c[0].0, peak.1)
+            })
+            .collect();
+        if let Some(last) = pts.last() {
+            thin.push(*last);
+        }
+        curve(&thin, false)
+    };
+    path.push(PathCmd::LineTo(pt(pts[pts.len() - 1].0, base)));
+    path.push(PathCmd::LineTo(pt(pts[0].0, base)));
+    path.push(PathCmd::Close);
+    path
+}
+
+/// Black or white, whichever reads on `bg`.
+fn on(bg: Color) -> Color {
+    let lum = 0.299 * f32::from(bg.r) + 0.587 * f32::from(bg.g) + 0.114 * f32::from(bg.b);
+    if lum > 150.0 {
+        Color::rgb(24, 20, 18)
+    } else {
+        Color::rgb(250, 247, 240)
     }
 }
 
@@ -175,22 +277,18 @@ fn legend(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, p: &Plot) {
     }
     let mut x = p.x0;
     for (i, s) in chart.series.iter().enumerate() {
-        c.fill_circle(pt(x + 4.0, 10.0), 4, ink.of_series(i));
-        write(c, s.name, x + 13.0, 3.0, FONT, ink.muted, Align::Left);
-        x += 13.0 + width_of(c, s.name) + 16.0;
+        c.fill_circle(pt(x + 5.0, 10.0), 5, ink.of_series(i));
+        write(c, s.name, x + 15.0, 3.0, FONT, ink.text, Align::Left);
+        x += 15.0 + width_of(c, s.name) + 18.0;
     }
 }
 
-fn grid_y(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, p: &Plot) {
+fn grid_y(c: &mut dyn Canvas, ink: &Ink, p: &Plot) {
     for i in 0..p.y.ticks() {
         let v = p.y.tick(i);
         let y = p.at_y(v);
-        let line = if v == 0.0 && p.y.lo < 0.0 {
-            ink.strong
-        } else {
-            ink.grid
-        };
-        hline(c, p.x0, p.x1, y, line);
+        let strong = i == 0 || (v == 0.0 && p.y.lo < 0.0);
+        hline(c, p.x0, p.x1, y, if strong { ink.strong } else { ink.grid });
         let label = format_value(v, p.y.step);
         write(
             c,
@@ -202,7 +300,6 @@ fn grid_y(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, p: &Plot) {
             Align::Right,
         );
     }
-    let _ = chart;
 }
 
 /// Names under the x axis, thinned out so they do not run into each other.
@@ -247,20 +344,20 @@ fn tooltip(
     rows: &[(Color, String, String)],
 ) {
     let size = c.size();
-    let pad = 8.0;
+    let pad = 9.0;
     let mut inner = width_of(c, title);
     for (_, name, value) in rows {
-        let mut line = width_of(c, value) + 14.0;
+        let mut line = width_of(c, value) + 16.0;
         if !name.is_empty() {
-            line += width_of(c, name) + 12.0;
+            line += width_of(c, name) + 14.0;
         }
         inner = inner.max(line);
     }
-    let row_h = FONT + 5.0;
+    let row_h = FONT + 6.0;
     let head = if title.is_empty() { 0.0 } else { row_h };
     let (bw, bh) = (
         inner + pad * 2.0,
-        head + row_h * rows.len() as f32 + pad * 2.0 - 3.0,
+        head + row_h * rows.len() as f32 + pad * 2.0 - 4.0,
     );
     let mut x = at_x + 12.0;
     if x + bw > size.w as f32 - 2.0 {
@@ -268,20 +365,22 @@ fn tooltip(
     }
     let x = x.clamp(2.0, (size.w as f32 - bw - 2.0).max(2.0));
     let y = top.clamp(2.0, (size.h as f32 - bh - 2.0).max(2.0));
+    // A soft shadow under it, then the card.
+    c.fill_rect(rect(x + 1.0, y + 3.0, bw, bh), 8, Color::rgba(0, 0, 0, 46));
     let r = rect(x, y, bw, bh);
-    c.fill_rect(r, 6, ink.raised);
-    c.stroke_rect(r, 6, 1, ink.strong);
-    let mut ty = y + pad - 1.0;
+    c.fill_rect(r, 8, ink.raised);
+    c.stroke_rect(r, 8, 1, ink.strong);
+    let mut ty = y + pad - 2.0;
     if !title.is_empty() {
         write(c, title, x + pad, ty, FONT, ink.muted, Align::Left);
         ty += row_h;
     }
     for (color, name, value) in rows {
-        c.fill_circle(pt(x + pad + 3.0, ty + FONT / 2.0 + 1.0), 3, *color);
-        let mut tx = x + pad + 14.0;
+        c.fill_circle(pt(x + pad + 3.0, ty + FONT / 2.0 + 1.0), 4, *color);
+        let mut tx = x + pad + 15.0;
         if !name.is_empty() {
-            write(c, name, tx, ty, FONT, ink.text, Align::Left);
-            tx += width_of(c, name) + 12.0;
+            write(c, name, tx, ty, FONT, ink.muted, Align::Left);
+            tx += width_of(c, name) + 14.0;
         }
         write(c, value, tx, ty, FONT, ink.text, Align::Left);
         ty += row_h;
@@ -305,16 +404,32 @@ fn points_of(chart: &Chart<'_>, p: &Plot, s: usize, n: usize) -> Vec<(f32, f32)>
         .collect()
 }
 
+/// The area under a line, filled with a colour that fades towards the axis (a flat tint where the renderer cannot cut to a path).
+fn fade_under(c: &mut dyn Canvas, fill: &[PathCmd], color: Color, area: Rect, strong: u8) {
+    c.save();
+    if c.clip_path(fill) {
+        c.fill_gradient(
+            area,
+            0,
+            Gradient::vertical(color.with_alpha(strong), color.with_alpha(4)),
+        );
+        c.restore();
+    } else {
+        c.restore();
+        c.fill_path(fill, color.with_alpha(strong / 2));
+    }
+}
+
 fn lines(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>, w: f32, h: f32) {
     let p = geom::plot(chart, w, h);
     let n = chart.points();
     legend(c, chart, ink, &p);
-    grid_y(c, chart, ink, &p);
+    grid_y(c, ink, &p);
     labels_x(c, chart, ink, &p, &|i| p.point_x(i, n), n);
     c.save();
-    c.clip(rect(p.x0 - 4.0, p.y0 - 4.0, p.w() + 8.0, p.h() + 8.0));
+    c.clip(rect(p.x0 - 6.0, p.y0 - 6.0, p.w() + 12.0, p.h() + 12.0));
     let base = p.at_y(0.0f32.clamp(p.y.lo, p.y.hi));
-    for (s, _) in chart.series.iter().enumerate() {
+    for s in 0..chart.series.len() {
         let pts = points_of(chart, &p, s, n);
         if pts.is_empty() {
             continue;
@@ -322,16 +437,18 @@ fn lines(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>, w
         let color = ink.of_series(s);
         let path = curve(&pts, chart.smooth);
         if chart.kind == Kind::Area && pts.len() > 1 {
-            let mut fill = path.clone();
-            fill.push(PathCmd::LineTo(pt(pts[pts.len() - 1].0, base)));
-            fill.push(PathCmd::LineTo(pt(pts[0].0, base)));
-            fill.push(PathCmd::Close);
-            c.fill_path(
+            let fill = fill_under(&pts, chart.smooth, base);
+            let top = pts.iter().map(|q| q.1).fold(f32::INFINITY, f32::min);
+            let strong = if chart.series.len() > 1 { 110 } else { 150 };
+            fade_under(
+                c,
                 &fill,
-                color.with_alpha(if chart.series.len() > 1 { 46 } else { 64 }),
+                color,
+                rect(p.x0, top - 1.0, p.w(), base - top + 2.0),
+                strong,
             );
         }
-        c.stroke_path(&path, 2, color);
+        stroke(c, &path, 2, color);
         if n <= 16 {
             for &(x, y) in &pts {
                 c.fill_circle(pt(x, y), 4, ink.surface);
@@ -347,6 +464,7 @@ fn lines(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>, w
         for (s, series) in chart.series.iter().enumerate() {
             if let Some(v) = chart.value(s, i) {
                 let (y, color) = (p.at_y(v), ink.of_series(s));
+                c.fill_circle(pt(x, y), 8, color.with_alpha(60));
                 c.fill_circle(pt(x, y), 6, ink.surface);
                 c.fill_circle(pt(x, y), 4, color);
                 rows.push((
@@ -374,14 +492,19 @@ fn spark(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, w: f32, h: f32) {
     let color = ink.of_series(0);
     let path = curve(&pts, chart.smooth);
     if pts.len() > 1 {
-        let mut fill = path.clone();
-        fill.push(PathCmd::LineTo(pt(pts[pts.len() - 1].0, p.y1)));
-        fill.push(PathCmd::LineTo(pt(pts[0].0, p.y1)));
-        fill.push(PathCmd::Close);
-        c.fill_path(&fill, color.with_alpha(40));
+        let fill = fill_under(&pts, chart.smooth, p.y1);
+        let top = pts.iter().map(|q| q.1).fold(f32::INFINITY, f32::min);
+        fade_under(
+            c,
+            &fill,
+            color,
+            rect(0.0, top - 1.0, w, p.y1 - top + 2.0),
+            110,
+        );
     }
-    c.stroke_path(&path, 2, color);
+    stroke(c, &path, 2, color);
     let (x, y) = pts[pts.len() - 1];
+    c.fill_circle(pt(x, y), 5, color.with_alpha(70));
     c.fill_circle(pt(x, y), 4, ink.surface);
     c.fill_circle(pt(x, y), 3, color);
 }
@@ -390,12 +513,21 @@ fn bars(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>, w:
     let p = geom::plot(chart, w, h);
     let n = chart.points();
     legend(c, chart, ink, &p);
-    grid_y(c, chart, ink, &p);
+    grid_y(c, ink, &p);
     let band = p.band(n);
     labels_x(c, chart, ink, &p, &|i| p.x0 + band * (i as f32 + 0.5), n);
     let k = chart.series.len().max(1);
     let stacked = chart.kind == Kind::Stacked;
     let group = band * if stacked { 0.6 } else { 0.72 };
+    let each = if stacked {
+        group
+    } else {
+        (group - 3.0 * (k as f32 - 1.0)) / k as f32
+    };
+    // Values are written over the bars when there are few and they are wide enough to carry them.
+    let labelled = !stacked && n * k <= 14 && each >= 24.0;
+    c.save();
+    c.clip(rect(p.x0, p.y0 - 12.0, p.w(), p.h() + 12.0));
     for i in 0..n {
         let dim = sel.is_some_and(|s| s != i);
         let left = p.x0 + band * i as f32 + (band - group) / 2.0;
@@ -407,18 +539,17 @@ fn bars(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>, w:
             } else {
                 ink.of_series(s)
             };
-            let (x, bw) = if stacked {
-                (left, group)
+            let x = if stacked {
+                left
             } else {
-                let each = (group - 3.0 * (k as f32 - 1.0)) / k as f32;
-                (left + (each + 3.0) * s as f32, each)
+                left + (each + 3.0) * s as f32
             };
             let (from, to) = if stacked {
                 let from = if v >= 0.0 { up } else { down };
                 if v >= 0.0 {
-                    up += v
+                    up += v;
                 } else {
-                    down += v
+                    down += v;
                 }
                 (from, from + v)
             } else {
@@ -428,21 +559,42 @@ fn bars(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>, w:
                 p.at_y(from.clamp(p.y.lo, p.y.hi)),
                 p.at_y(to.clamp(p.y.lo, p.y.hi)),
             );
-            let (top, bottom) = (y_a.min(y_b), y_a.max(y_b));
-            let height = (bottom - top).max(if v == 0.0 { 0.0 } else { 2.0 });
-            let radius = if stacked {
-                2
-            } else {
-                (bw / 2.0).min(5.0) as u32
-            };
+            let (mut top, mut bottom) = (y_a.min(y_b), y_a.max(y_b));
+            let radius = if stacked { 2.0 } else { (each / 2.0).min(6.0) };
+            if !stacked {
+                // The round end is the one away from the axis: the other is pushed under it and cut off.
+                if v >= 0.0 {
+                    bottom += radius;
+                } else {
+                    top -= radius;
+                }
+            }
             let gap = if stacked { 1.0 } else { 0.0 };
             c.fill_rect(
-                rect(x, top + gap / 2.0, bw, (height - gap).max(1.0)),
-                radius,
+                rect(x, top + gap / 2.0, each, (bottom - top - gap).max(1.0)),
+                radius as u32,
                 color,
             );
+            if labelled {
+                let text = format_value(v, p.y.step);
+                let at = if v >= 0.0 {
+                    y_a.min(y_b) - FONT - 3.0
+                } else {
+                    y_a.max(y_b) + 3.0
+                };
+                write(
+                    c,
+                    &text,
+                    x + each / 2.0,
+                    at,
+                    FONT,
+                    if dim { ink.grid } else { ink.muted },
+                    Align::Center,
+                );
+            }
         }
     }
+    c.restore();
     if let Some(i) = sel {
         let x = p.x0 + band * (i as f32 + 0.5);
         let mut rows = Vec::new();
@@ -459,7 +611,7 @@ fn bars(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>, w:
                 ));
             }
         }
-        if chart.kind == Kind::Stacked && chart.series.len() > 1 {
+        if stacked && chart.series.len() > 1 {
             let total: f32 = (0..chart.series.len())
                 .filter_map(|s| chart.value(s, i))
                 .sum();
@@ -469,7 +621,187 @@ fn bars(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>, w:
     }
 }
 
-/// The parts of a donut with their names and values, for the legend and the centre.
+/// Bars lying down: a row for each point, the name at the left and the value at the end of each bar.
+fn rows(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>, w: f32, h: f32) {
+    let p = geom::plot(chart, w, h);
+    let n = chart.points();
+    legend(c, chart, ink, &p);
+    for i in 0..p.y.ticks() {
+        let v = p.y.tick(i);
+        let x = p.at_h(v);
+        vline(c, x, p.y0, p.y1, if i == 0 { ink.strong } else { ink.grid });
+        write(
+            c,
+            &format_value(v, p.y.step),
+            x,
+            p.y1 + 6.0,
+            FONT,
+            ink.muted,
+            Align::Center,
+        );
+    }
+    if n == 0 {
+        return;
+    }
+    let band = p.h() / n as f32;
+    let k = chart.series.len().max(1);
+    let group = (band * 0.68).min(30.0 * k as f32);
+    let each = (group - 3.0 * (k as f32 - 1.0)) / k as f32;
+    c.save();
+    c.clip(rect(p.x0, p.y0, w - p.x0, p.h() + 2.0));
+    for i in 0..n {
+        let dim = sel.is_some_and(|s| s != i);
+        let top = p.y0 + band * i as f32 + (band - group) / 2.0;
+        for s in 0..chart.series.len() {
+            let Some(v) = chart.value(s, i) else { continue };
+            let color = if dim {
+                ink.of_series(s).with_alpha(110)
+            } else {
+                ink.of_series(s)
+            };
+            let y = top + (each + 3.0) * s as f32;
+            let end = p.at_h(v.clamp(p.y.lo, p.y.hi));
+            let radius = (each / 2.0).min(6.0);
+            c.fill_rect(
+                rect(p.x0 - radius, y, end - p.x0 + radius, each),
+                radius as u32,
+                color,
+            );
+        }
+    }
+    c.restore();
+    for i in 0..n {
+        let dim = sel.is_some_and(|s| s != i);
+        let mid = p.y0 + band * (i as f32 + 0.5);
+        let name = label_of(chart, i);
+        write(
+            c,
+            &name,
+            p.x0 - 8.0,
+            mid - FONT / 2.0 - 1.0,
+            FONT,
+            if dim { ink.muted } else { ink.text },
+            Align::Right,
+        );
+        // The value, past the end of the bar of each series.
+        let group = (band * 0.68).min(30.0 * k as f32);
+        let each = (group - 3.0 * (k as f32 - 1.0)) / k as f32;
+        let top = p.y0 + band * i as f32 + (band - group) / 2.0;
+        for s in 0..chart.series.len() {
+            let Some(v) = chart.value(s, i) else { continue };
+            let end = p.at_h(v.clamp(p.y.lo, p.y.hi));
+            let y = top + (each + 3.0) * s as f32 + each / 2.0 - FONT / 2.0 - 1.0;
+            write(
+                c,
+                &with_unit(chart, v),
+                end + 6.0,
+                y,
+                FONT,
+                if dim { ink.grid } else { ink.muted },
+                Align::Left,
+            );
+        }
+    }
+    if let Some(i) = sel {
+        let mut tips = Vec::new();
+        for (s, series) in chart.series.iter().enumerate() {
+            if let Some(v) = chart.value(s, i) {
+                tips.push((
+                    ink.of_series(s),
+                    if chart.series.len() > 1 {
+                        series.name.to_string()
+                    } else {
+                        String::new()
+                    },
+                    with_unit(chart, v),
+                ));
+            }
+        }
+        let anchor = chart
+            .value(0, i)
+            .map_or(p.x0, |v| p.at_h(v.clamp(p.y.lo, p.y.hi)));
+        tooltip(
+            c,
+            ink,
+            anchor - 40.0,
+            p.y0 + band * i as f32 - 4.0,
+            &label_of(chart, i),
+            &tips,
+        );
+    }
+}
+
+/// How the numbers are spread: counted into bins, each a bar, with the count over it.
+fn histogram(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>, w: f32, h: f32) {
+    let p = geom::plot(chart, w, h);
+    let (lo, width, counts) = chart.histogram();
+    let n = counts.len();
+    grid_y(c, ink, &p);
+    if n == 0 {
+        return;
+    }
+    let band = p.band(n);
+    let color = ink.of_series(0);
+    c.save();
+    c.clip(rect(p.x0, p.y0 - 12.0, p.w(), p.h() + 12.0));
+    for (i, count) in counts.iter().enumerate() {
+        let dim = sel.is_some_and(|s| s != i);
+        let x = p.x0 + band * i as f32 + 1.0;
+        let top = p.at_y(*count as f32);
+        let radius = ((band - 2.0) / 2.0).min(5.0);
+        c.fill_rect(
+            rect(x, top, band - 2.0, p.y1 - top + radius),
+            radius as u32,
+            if dim { color.with_alpha(110) } else { color },
+        );
+    }
+    c.restore();
+    if band >= 22.0 {
+        for (i, count) in counts.iter().enumerate() {
+            if *count > 0 {
+                write(
+                    c,
+                    &format!("{count}"),
+                    p.x0 + band * (i as f32 + 0.5),
+                    p.at_y(*count as f32) - FONT - 3.0,
+                    FONT,
+                    ink.muted,
+                    Align::Center,
+                );
+            }
+        }
+    }
+    // The edges of the bins, as many as fit.
+    let widest = format_value(lo + width * n as f32, width).chars().count() as f32 * CHAR + 10.0;
+    let every = (widest / band).ceil().max(1.0) as usize;
+    for i in (0..=n).step_by(every) {
+        write(
+            c,
+            &format_value(lo + width * i as f32, width),
+            p.x0 + band * i as f32,
+            p.y1 + 6.0,
+            FONT,
+            ink.muted,
+            Align::Center,
+        );
+    }
+    if let Some(i) = sel.filter(|i| *i < n) {
+        let (a, b) = (lo + width * i as f32, lo + width * (i + 1) as f32);
+        let title = format!("{} to {}", format_exact(a), format_exact(b));
+        let rows = [(
+            color,
+            String::new(),
+            format!(
+                "{} {}",
+                counts[i],
+                if counts[i] == 1 { "value" } else { "values" }
+            ),
+        )];
+        tooltip(c, ink, p.x0 + band * (i as f32 + 0.5), p.y0, &title, &rows);
+    }
+}
+
+/// The parts of a round chart with their names and values, for the legend and the centre.
 fn parts(chart: &Chart<'_>) -> Vec<(String, f32)> {
     let values = chart.series.first().map_or(&[][..], |s| s.values);
     values
@@ -479,92 +811,179 @@ fn parts(chart: &Chart<'_>) -> Vec<(String, f32)> {
         .collect()
 }
 
-fn donut(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>, w: f32, h: f32) {
+/// The names of a donut or a pie in a list beside it, with each one's share.
+fn ring_legend(
+    c: &mut dyn Canvas,
+    ink: &Ink,
+    all: &[(String, f32)],
+    total: f32,
+    sel: Option<usize>,
+    w: f32,
+    h: f32,
+) {
+    let x = h + 16.0;
+    let row = FONT + 10.0;
+    let top = (h - row * all.len() as f32) / 2.0;
+    let name_w = all.iter().map(|(n, _)| width_of(c, n)).fold(0.0, f32::max);
+    for (i, (name, v)) in all.iter().enumerate() {
+        let y = top.max(2.0) + row * i as f32;
+        if y + row > h + 1.0 {
+            break;
+        }
+        let on = sel == Some(i);
+        let color = if sel.is_some() && !on {
+            ink.muted
+        } else {
+            ink.text
+        };
+        c.fill_circle(pt(x + 5.0, y + FONT / 2.0 + 1.0), 5, ink.of_series(i));
+        write(c, name, x + 16.0, y, FONT, color, Align::Left);
+        let share = if total > 0.0 { v / total * 100.0 } else { 0.0 };
+        let at = (x + 16.0 + name_w + 16.0).min(w - 4.0);
+        write(
+            c,
+            &format!("{}%", share.round() as i32),
+            at,
+            y,
+            FONT,
+            if on { ink.text } else { ink.muted },
+            Align::Left,
+        );
+    }
+}
+
+/// A donut (a ring with the total in the middle) or a pie (a disc with the share written in each slice).
+fn ring_chart(
+    c: &mut dyn Canvas,
+    chart: &Chart<'_>,
+    ink: &Ink,
+    sel: Option<usize>,
+    w: f32,
+    h: f32,
+    pie: bool,
+) {
     let (cx, cy, r) = geom::ring(w, h);
     let values = chart.series.first().map_or(&[][..], |s| s.values);
     let spans = geom::slices(values);
-    let thick = (r * 0.3).max(3.0);
-    let gap = if spans.iter().filter(|(a, b)| b > a).count() > 1 {
-        0.02
-    } else {
-        0.0
-    };
-    let tau = core::f32::consts::TAU;
-    let start = -core::f32::consts::FRAC_PI_2;
-    c.stroke_path(
-        &arc(cx, cy, r - thick / 2.0, 0.0, tau * 0.9999),
-        thick.round() as u32,
-        ink.track,
-    );
-    for (i, (a, b)) in spans.iter().enumerate() {
-        if b <= a {
-            continue;
-        }
-        let on = sel == Some(i);
-        let t = if on { thick + 6.0 } else { thick };
-        let color = if sel.is_some() && !on {
-            ink.of_series(i).with_alpha(120)
-        } else {
-            ink.of_series(i)
-        };
-        let (a0, a1) = (start + tau * (a + gap / 2.0), start + tau * (b - gap / 2.0));
-        if a1 > a0 {
-            c.stroke_path(
-                &arc(cx, cy, r - t / 2.0 + if on { 3.0 } else { 0.0 }, a0, a1),
-                t.round() as u32,
-                color,
-            );
-        }
-    }
     let all = parts(chart);
     let total: f32 = all.iter().map(|(_, v)| v.max(0.0)).sum();
-    let (big, small) = match sel.and_then(|i| all.get(i).map(|p| (i, p))) {
-        Some((_, (name, v))) => (with_unit(chart, *v), name.clone()),
-        None => (with_unit(chart, total), String::from("Total")),
-    };
-    let size = (r * 0.42).clamp(11.0, 26.0);
-    write(c, &big, cx, cy - size * 0.75, size, ink.text, Align::Center);
-    if r > 36.0 {
-        write(
-            c,
-            &small,
-            cx,
-            cy + size * 0.3,
-            FONT,
-            ink.muted,
-            Align::Center,
-        );
-    }
-    if geom::wide(w, h) {
-        let x = h + 14.0;
-        let row = FONT + 9.0;
-        let top = (h - row * all.len() as f32) / 2.0;
-        let name_w = all.iter().map(|(n, _)| width_of(c, n)).fold(0.0, f32::max);
-        for (i, (name, v)) in all.iter().enumerate() {
-            let y = top.max(2.0) + row * i as f32;
-            if y + row > h + 1.0 {
-                break;
+    let tau = core::f32::consts::TAU;
+    let start = -core::f32::consts::FRAC_PI_2;
+    let many = spans.iter().filter(|(a, b)| b > a).count() > 1;
+    let r = if pie { r - 8.0 } else { r };
+    if pie {
+        // A chosen slice moves out of the disc; the others dim.
+        for (i, (a, b)) in spans.iter().enumerate() {
+            if b <= a {
+                continue;
             }
-            let color = if sel.is_some() && sel != Some(i) {
-                ink.muted
+            let on = sel == Some(i);
+            let (a0, a1) = (start + tau * a, start + tau * b);
+            let mid = (a0 + a1) / 2.0;
+            let off = if on { 8.0 } else { 0.0 };
+            let (ox, oy) = (cx + mid.cos() * off, cy + mid.sin() * off);
+            let color = if sel.is_some() && !on {
+                ink.of_series(i).with_alpha(120)
             } else {
-                ink.text
+                ink.of_series(i)
             };
-            c.fill_circle(pt(x + 4.0, y + FONT / 2.0 + 1.0), 4, ink.of_series(i));
-            write(c, name, x + 14.0, y, FONT, color, Align::Left);
-            let share = if total > 0.0 { v / total * 100.0 } else { 0.0 };
-            let at = (x + 14.0 + name_w + 14.0).min(w - 4.0);
+            let mut wedge = vec![PathCmd::MoveTo(pt(ox, oy))];
+            for cmd in arc(ox, oy, r, a0, a1) {
+                match cmd {
+                    PathCmd::MoveTo(q) => wedge.push(PathCmd::LineTo(q)),
+                    other => wedge.push(other),
+                }
+            }
+            wedge.push(PathCmd::Close);
+            c.fill_path(&wedge, color);
+            if many {
+                stroke(c, &wedge, 2, ink.surface);
+            }
+            let share = (b - a) * 100.0;
+            if share >= 6.0 && r > 40.0 {
+                let (lx, ly) = (ox + mid.cos() * r * 0.62, oy + mid.sin() * r * 0.62);
+                write(
+                    c,
+                    &format!("{}%", share.round() as i32),
+                    lx,
+                    ly - FONT / 2.0 - 1.0,
+                    FONT,
+                    on_slice(color, ink),
+                    Align::Center,
+                );
+            }
+        }
+        if let Some(i) = sel.and_then(|i| all.get(i).map(|p| (i, p))) {
+            let (i, (name, v)) = i;
+            let (a, b) = spans[i];
+            let mid = start + tau * (a + b) / 2.0;
+            let rows = [(ink.of_series(i), String::new(), with_unit(chart, *v))];
+            tooltip(
+                c,
+                ink,
+                cx + mid.cos() * r * 0.5,
+                cy + mid.sin() * r * 0.5 - 24.0,
+                name,
+                &rows,
+            );
+        }
+    } else {
+        let thick = (r * 0.3).max(3.0);
+        let gap = if many { 0.02 } else { 0.0 };
+        stroke(
+            c,
+            &arc(cx, cy, r - thick / 2.0, 0.0, tau * 0.9999),
+            thick.round() as u32,
+            ink.track,
+        );
+        for (i, (a, b)) in spans.iter().enumerate() {
+            if b <= a {
+                continue;
+            }
+            let on = sel == Some(i);
+            let t = if on { thick + 6.0 } else { thick };
+            let color = if sel.is_some() && !on {
+                ink.of_series(i).with_alpha(120)
+            } else {
+                ink.of_series(i)
+            };
+            let (a0, a1) = (start + tau * (a + gap / 2.0), start + tau * (b - gap / 2.0));
+            if a1 > a0 {
+                stroke(
+                    c,
+                    &arc(cx, cy, r - t / 2.0 + if on { 3.0 } else { 0.0 }, a0, a1),
+                    t.round() as u32,
+                    color,
+                );
+            }
+        }
+        let (big, small) = match sel.and_then(|i| all.get(i)) {
+            Some((name, v)) => (with_unit(chart, *v), name.clone()),
+            None => (with_unit(chart, total), String::from("Total")),
+        };
+        let size = (r * 0.42).clamp(11.0, 26.0);
+        write(c, &big, cx, cy - size * 0.75, size, ink.text, Align::Center);
+        if r > 36.0 {
             write(
                 c,
-                &format!("{}%", share.round() as i32),
-                at,
-                y,
+                &small,
+                cx,
+                cy + size * 0.3,
                 FONT,
                 ink.muted,
-                Align::Left,
+                Align::Center,
             );
         }
     }
+    if geom::wide(w, h) {
+        ring_legend(c, ink, &all, total, sel, w, h);
+    }
+}
+
+/// The colour of text written on a slice.
+fn on_slice(slice: Color, ink: &Ink) -> Color {
+    let _ = ink;
+    on(slice)
 }
 
 fn gauge(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, w: f32, h: f32) {
@@ -577,32 +996,52 @@ fn gauge(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, w: f32, h: f32) {
     } else {
         0.0
     };
+    // The value arc is the brand colour, and the warning and the danger colour from the values the chart names.
+    let color = match (chart.danger, chart.warn) {
+        (Some(d), _) if v >= d => ink.series[4],
+        (_, Some(wn)) if v >= wn => ink.series[3],
+        _ => ink.of_series(0),
+    };
     let thick = (r * 0.17).max(3.0);
     let mid = r - thick / 2.0 - 1.0;
     let (a0, sweep) = (core::f32::consts::PI * 0.75, core::f32::consts::PI * 1.5);
-    c.stroke_path(
+    stroke(
+        c,
         &arc(cx, cy, mid, a0, a0 + sweep),
         thick.round() as u32,
         ink.track,
     );
+    if r > 52.0 {
+        // Ticks on the outside of the arc: ten steps, longer at the ends and the middle.
+        for t in 0..=10 {
+            let a = a0 + sweep * t as f32 / 10.0;
+            let long = t % 5 == 0;
+            let (r0, r1) = (
+                mid + thick / 2.0 + 3.0,
+                mid + thick / 2.0 + if long { 8.0 } else { 6.0 },
+            );
+            c.stroke_path(
+                &[
+                    PathCmd::MoveTo(pt(cx + r0 * a.cos(), cy + r0 * a.sin())),
+                    PathCmd::LineTo(pt(cx + r1 * a.cos(), cy + r1 * a.sin())),
+                ],
+                1,
+                if long { ink.strong } else { ink.grid },
+            );
+        }
+    }
     if frac > 0.0 {
-        c.stroke_path(
+        stroke(
+            c,
             &arc(cx, cy, mid, a0, a0 + sweep * frac),
             thick.round() as u32,
-            ink.of_series(0),
+            color,
         );
-        // A dot at the end of the value, so a small value can be seen.
         let a = a0 + sweep * frac;
-        c.fill_circle(
-            pt(cx + mid * a.cos(), cy + mid * a.sin()),
-            (thick / 2.0 + 2.0) as u32,
-            ink.surface,
-        );
-        c.fill_circle(
-            pt(cx + mid * a.cos(), cy + mid * a.sin()),
-            (thick / 2.0) as u32,
-            ink.of_series(0),
-        );
+        let at = pt(cx + mid * a.cos(), cy + mid * a.sin());
+        c.fill_circle(at, (thick / 2.0 + 3.0) as u32, color.with_alpha(60));
+        c.fill_circle(at, (thick / 2.0 + 1.0) as u32, ink.surface);
+        c.fill_circle(at, (thick / 2.0 - 1.0).max(1.0) as u32, color);
     }
     let size = (r * 0.5).clamp(12.0, 34.0);
     write(
@@ -632,7 +1071,7 @@ fn gauge(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, w: f32, h: f32) {
     }
     if r > 52.0 {
         let end = mid * 0.72;
-        let ey = cy + mid * 0.86;
+        let ey = cy + mid * 0.88;
         write(
             c,
             &format_value(min, 1.0),
@@ -654,14 +1093,138 @@ fn gauge(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, w: f32, h: f32) {
     }
 }
 
+/// Shapes over spokes: how several things compare on the same measures.
+fn radar(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>, w: f32, h: f32) {
+    let n = chart.points();
+    if n < 3 {
+        return;
+    }
+    let (cx, cy, r) = geom::radar(chart, w, h);
+    let axis = chart.value_axis();
+    let tau = core::f32::consts::TAU;
+    let angle = |i: usize| -core::f32::consts::FRAC_PI_2 + tau * i as f32 / n as f32;
+    let at = |i: usize, radius: f32| (cx + radius * angle(i).cos(), cy + radius * angle(i).sin());
+    let p = geom::Plot {
+        x0: 0.0,
+        y0: 0.0,
+        x1: w,
+        y1: h,
+        y: axis,
+        x: axis,
+    };
+    legend(c, chart, ink, &p);
+    // The rings, one for each tick of the axis above zero, and a spoke for each name.
+    let rings = axis.ticks().saturating_sub(1).max(1);
+    for k in 1..=rings {
+        let radius = r * k as f32 / rings as f32;
+        let mut path: Vec<PathCmd> = (0..n)
+            .map(|i| {
+                let (x, y) = at(i, radius);
+                if i == 0 {
+                    PathCmd::MoveTo(pt(x, y))
+                } else {
+                    PathCmd::LineTo(pt(x, y))
+                }
+            })
+            .collect();
+        path.push(PathCmd::Close);
+        stroke(c, &path, 1, if k == rings { ink.strong } else { ink.grid });
+        // The outer ring's number would sit on the name of the first spoke.
+        if k < rings {
+            write(
+                c,
+                &format_value(axis.tick(k), axis.step),
+                cx + 4.0,
+                cy - radius - FONT - 1.0,
+                FONT - 1.0,
+                ink.muted,
+                Align::Left,
+            );
+        }
+    }
+    for i in 0..n {
+        let (x, y) = at(i, r);
+        let on = sel == Some(i);
+        c.stroke_path(
+            &[PathCmd::MoveTo(pt(cx, cy)), PathCmd::LineTo(pt(x, y))],
+            if on { 2 } else { 1 },
+            if on { ink.strong } else { ink.grid },
+        );
+        let (lx, ly) = at(i, r + 10.0);
+        let (dx, dy) = (angle(i).cos(), angle(i).sin());
+        let align = if dx > 0.35 {
+            Align::Left
+        } else if dx < -0.35 {
+            Align::Right
+        } else {
+            Align::Center
+        };
+        let name = label_of(chart, i);
+        write(
+            c,
+            &name,
+            lx,
+            ly - FONT / 2.0 - 1.0 + dy * (FONT / 2.0 + 1.0),
+            FONT,
+            if on { ink.text } else { ink.muted },
+            align,
+        );
+    }
+    for s in 0..chart.series.len() {
+        let color = ink.of_series(s);
+        let pts: Vec<(f32, f32)> = (0..n)
+            .map(|i| {
+                at(
+                    i,
+                    r * axis
+                        .unit(chart.value(s, i).unwrap_or(axis.lo))
+                        .clamp(0.0, 1.0),
+                )
+            })
+            .collect();
+        let mut path = curve(&pts, false);
+        path.push(PathCmd::Close);
+        c.fill_path(
+            &path,
+            color.with_alpha(if chart.series.len() > 1 { 42 } else { 72 }),
+        );
+        stroke(c, &path, 2, color);
+        for &(x, y) in &pts {
+            c.fill_circle(pt(x, y), 4, ink.surface);
+            c.fill_circle(pt(x, y), 3, color);
+        }
+    }
+    if let Some(i) = sel {
+        let mut rows = Vec::new();
+        for (s, series) in chart.series.iter().enumerate() {
+            if let Some(v) = chart.value(s, i) {
+                let (x, y) = at(i, r * axis.unit(v).clamp(0.0, 1.0));
+                c.fill_circle(pt(x, y), 7, ink.of_series(s).with_alpha(70));
+                c.fill_circle(pt(x, y), 5, ink.of_series(s));
+                rows.push((
+                    ink.of_series(s),
+                    if chart.series.len() > 1 {
+                        series.name.to_string()
+                    } else {
+                        String::new()
+                    },
+                    with_unit(chart, v),
+                ));
+            }
+        }
+        let (tx, ty) = at(i, r);
+        tooltip(c, ink, tx, ty - 20.0, &label_of(chart, i), &rows);
+    }
+}
+
 fn scatter(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>, w: f32, h: f32) {
     let p = geom::plot(chart, w, h);
     legend(c, chart, ink, &p);
-    grid_y(c, chart, ink, &p);
+    grid_y(c, ink, &p);
     for i in 0..p.x.ticks() {
         let v = p.x.tick(i);
         let x = p.at_x(v);
-        vline(c, x, p.y0, p.y1, ink.grid);
+        vline(c, x, p.y0, p.y1, if i == 0 { ink.strong } else { ink.grid });
         write(
             c,
             &format_value(v, p.x.step),
@@ -682,11 +1245,16 @@ fn scatter(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>,
             if sel == Some(flat) {
                 chosen = Some((s, x, y, pair[0], pair[1]));
             } else {
+                let color = ink.of_series(s);
                 c.fill_circle(
                     pt(x, y),
-                    5,
-                    ink.of_series(s)
-                        .with_alpha(if sel.is_some() { 110 } else { 200 }),
+                    6,
+                    color.with_alpha(if sel.is_some() { 40 } else { 70 }),
+                );
+                c.fill_circle(
+                    pt(x, y),
+                    4,
+                    color.with_alpha(if sel.is_some() { 120 } else { 230 }),
                 );
             }
             flat += 1;
@@ -694,15 +1262,16 @@ fn scatter(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>,
     }
     c.restore();
     if let Some((s, x, y, vx, vy)) = chosen {
-        c.fill_circle(pt(x, y), 8, ink.surface);
-        c.fill_circle(pt(x, y), 6, ink.of_series(s));
+        c.fill_circle(pt(x, y), 10, ink.of_series(s).with_alpha(60));
+        c.fill_circle(pt(x, y), 7, ink.surface);
+        c.fill_circle(pt(x, y), 5, ink.of_series(s));
         let name = if chart.series.len() > 1 {
             chart.series[s].name.to_string()
         } else {
             String::new()
         };
         let value = format!("{}, {}", format_exact(vx), with_unit(chart, vy));
-        tooltip(c, ink, x, y - 24.0, "", &[(ink.of_series(s), name, value)]);
+        tooltip(c, ink, x, y - 28.0, "", &[(ink.of_series(s), name, value)]);
     }
 }
 
@@ -716,6 +1285,7 @@ fn heat(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>, w:
     let hi = chart.max.unwrap_or_else(|| chart.value_axis().hi);
     let (cw, ch) = (p.w() / cols as f32, p.h() / rows as f32);
     let gap = if cw.min(ch) > 14.0 { 3.0 } else { 1.0 };
+    let numbers = cw - gap >= 34.0 && ch - gap >= 20.0;
     for (r, series) in chart.series.iter().enumerate() {
         write(
             c,
@@ -727,7 +1297,8 @@ fn heat(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>, w:
             Align::Right,
         );
         for col in 0..cols {
-            let t = chart.value(r, col).map_or(0.0, |v| {
+            let value = chart.value(r, col);
+            let t = value.map_or(0.0, |v| {
                 if hi > lo {
                     ((v - lo) / (hi - lo)).clamp(0.0, 1.0)
                 } else {
@@ -741,9 +1312,20 @@ fn heat(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>, w:
                 cw - gap,
                 ch - gap,
             );
-            c.fill_rect(cell, 3, color);
+            c.fill_rect(cell, 4, color);
+            if numbers && let Some(v) = value {
+                write(
+                    c,
+                    &format_value(v, 1.0),
+                    p.x0 + cw * (col as f32 + 0.5),
+                    p.y0 + ch * (r as f32 + 0.5) - FONT / 2.0 - 1.0,
+                    FONT,
+                    on(color),
+                    Align::Center,
+                );
+            }
             if sel == Some(r * cols + col) {
-                c.stroke_rect(cell, 3, 2, ink.text);
+                c.stroke_rect(cell, 4, 2, ink.text);
             }
         }
     }
@@ -757,7 +1339,7 @@ fn heat(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>, w:
                 c,
                 ink,
                 x,
-                p.y0 + ch * r as f32 - 6.0,
+                p.y0 + ch * r as f32 - 8.0,
                 &title,
                 &[(ink.of_series(0), String::new(), with_unit(chart, v))],
             );

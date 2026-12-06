@@ -19,6 +19,14 @@ pub enum Kind {
     Donut,
     /// One value on an arc: the first value of the first series, up to [`Chart::max`] (100 when not set).
     Gauge,
+    /// A disc cut in slices: the values of the first series, one slice each, with the share written in the slice.
+    Pie,
+    /// Bars lying down, one row for each point (the row's name at the left), the value at the end of each bar.
+    Rows,
+    /// How the numbers of the first series are spread: they are counted into bins ([`Chart::bins`]) and each bin is a bar.
+    Histogram,
+    /// One spoke for each point and a shape for each series on them: how several things compare on the same measures.
+    Radar,
     /// Points on two axes: the values of a series are pairs, `x0, y0, x1, y1, ...`.
     Scatter,
     /// A grid of cells shaded by value: a row per series, a column per point.
@@ -36,6 +44,10 @@ impl Kind {
             Self::Stacked => "Stacked bars",
             Self::Sparkline => "Sparkline",
             Self::Donut => "Donut",
+            Self::Pie => "Pie",
+            Self::Rows => "Ranking",
+            Self::Histogram => "Histogram",
+            Self::Radar => "Radar",
             Self::Gauge => "Gauge",
             Self::Scatter => "Scatter",
             Self::Heat => "Heat map",
@@ -47,7 +59,13 @@ impl Kind {
     pub const fn has_axes(self) -> bool {
         matches!(
             self,
-            Self::Line | Self::Area | Self::Bars | Self::Stacked | Self::Scatter
+            Self::Line
+                | Self::Area
+                | Self::Bars
+                | Self::Stacked
+                | Self::Scatter
+                | Self::Rows
+                | Self::Histogram
         )
     }
 }
@@ -95,6 +113,12 @@ pub struct Chart<'a> {
     pub unit: &'a str,
     /// Curves instead of straight lines (line and area).
     pub smooth: bool,
+    /// How many bins a histogram has (0: chosen from how many numbers there are).
+    pub bins: u8,
+    /// A gauge's value from which it is drawn in the warning colour.
+    pub warn: Option<f32>,
+    /// A gauge's value from which it is drawn in the danger colour.
+    pub danger: Option<f32>,
     /// What a screen reader says it is.
     pub title: &'static str,
 }
@@ -111,6 +135,9 @@ impl<'a> Chart<'a> {
             max: None,
             unit: "",
             smooth: false,
+            bins: 0,
+            warn: None,
+            danger: None,
             title: "",
         }
     }
@@ -151,6 +178,21 @@ impl<'a> Chart<'a> {
         self
     }
 
+    /// With this many bins (a histogram).
+    #[must_use]
+    pub const fn bins(mut self, bins: u8) -> Self {
+        self.bins = bins;
+        self
+    }
+
+    /// With the values from which a gauge turns to the warning and the danger colour.
+    #[must_use]
+    pub const fn thresholds(mut self, warn: f32, danger: f32) -> Self {
+        self.warn = Some(warn);
+        self.danger = Some(danger);
+        self
+    }
+
     /// With a name for a screen reader.
     #[must_use]
     pub const fn title(mut self, title: &'static str) -> Self {
@@ -167,11 +209,62 @@ impl<'a> Chart<'a> {
             .map(|s| s.values.len())
             .max()
             .unwrap_or(0);
-        if self.kind == Kind::Scatter {
-            longest / 2
-        } else {
-            longest
+        match self.kind {
+            Kind::Scatter => longest / 2,
+            Kind::Histogram => self.bin_count(),
+            _ => longest,
         }
+    }
+
+    /// How many bins a histogram has: the ones asked for, or one more than the logarithm of how many numbers there are
+    /// (at least 4, at most 20).
+    #[must_use]
+    pub fn bin_count(&self) -> usize {
+        if self.bins > 0 {
+            return usize::from(self.bins);
+        }
+        let n = self
+            .series
+            .first()
+            .map_or(0, |s| s.values.iter().filter(|v| v.is_finite()).count());
+        if n == 0 {
+            return 0;
+        }
+        (((usize::BITS - n.leading_zeros()) as usize) + 1).clamp(4, 20)
+    }
+
+    /// The bins of a histogram: the first number, the width of a bin and the count in each. The numbers of the first series are
+    /// counted; the last bin holds the greatest one.
+    #[must_use]
+    pub fn histogram(&self) -> (f32, f32, Vec<u32>) {
+        let values: Vec<f32> = self
+            .series
+            .first()
+            .map_or(&[][..], |s| s.values)
+            .iter()
+            .copied()
+            .filter(|v| v.is_finite())
+            .collect();
+        let n = self.bin_count();
+        if values.is_empty() || n == 0 {
+            return (0.0, 1.0, vec![0; n]);
+        }
+        let lo = self
+            .min
+            .unwrap_or_else(|| values.iter().copied().fold(f32::INFINITY, f32::min));
+        let hi = self
+            .max
+            .unwrap_or_else(|| values.iter().copied().fold(f32::NEG_INFINITY, f32::max));
+        let width = if hi > lo { (hi - lo) / n as f32 } else { 1.0 };
+        let mut counts = vec![0u32; n];
+        for v in values {
+            if v < lo || v > hi {
+                continue;
+            }
+            let at = (((v - lo) / width) as usize).min(n - 1);
+            counts[at] += 1;
+        }
+        (lo, width, counts)
     }
 
     /// How many things can be chosen: a point, a slice, a cell.
@@ -181,7 +274,7 @@ impl<'a> Chart<'a> {
             Kind::Gauge => 0,
             Kind::Heat => self.series.len() * self.points(),
             Kind::Scatter => self.series.iter().map(|s| s.values.len() / 2).sum(),
-            Kind::Donut => self.series.first().map_or(0, |s| s.values.len()),
+            Kind::Donut | Kind::Pie => self.series.first().map_or(0, |s| s.values.len()),
             _ => self.points(),
         }
     }
@@ -226,6 +319,10 @@ impl<'a> Chart<'a> {
                     }
                 }
             }
+            Kind::Histogram => {
+                lo = 0.0;
+                hi = self.histogram().2.iter().copied().max().unwrap_or(1) as f32;
+            }
             _ => {
                 for s in self.series {
                     for v in s.values.iter().filter(|v| v.is_finite()) {
@@ -235,15 +332,20 @@ impl<'a> Chart<'a> {
                 }
             }
         }
-        if matches!(self.kind, Kind::Bars | Kind::Stacked | Kind::Area) {
+        if matches!(
+            self.kind,
+            Kind::Bars | Kind::Stacked | Kind::Area | Kind::Rows | Kind::Radar
+        ) {
             lo = lo.min(0.0);
             hi = hi.max(0.0);
         }
-        if let Some(m) = self.min {
-            lo = m;
-        }
-        if let Some(m) = self.max {
-            hi = m;
+        if self.kind != Kind::Histogram {
+            if let Some(m) = self.min {
+                lo = m;
+            }
+            if let Some(m) = self.max {
+                hi = m;
+            }
         }
         axis(lo, hi, 4)
     }
@@ -304,6 +406,56 @@ mod tests {
         let s = [Series::new("a", &up), Series::new("b", &more)];
         let a = Chart::new(Kind::Stacked, &s).value_axis();
         assert!(a.hi >= 7.0 && a.lo <= -2.0, "{a:?}");
+    }
+
+    #[test]
+    fn a_histogram_counts_the_numbers_into_bins_and_the_last_bin_holds_the_greatest() {
+        let v = [1.0, 1.5, 2.0, 2.2, 2.4, 9.0, 10.0];
+        let s = [Series::new("v", &v)];
+        let c = Chart::new(Kind::Histogram, &s).bins(3);
+        let (lo, width, counts) = c.histogram();
+        assert_eq!(lo, 1.0);
+        assert!((width - 3.0).abs() < 1e-6);
+        assert_eq!(counts, [5, 0, 2], "10 is in the last bin, not past it");
+        assert_eq!(c.points(), 3);
+        assert_eq!(c.selectable(), 3);
+        let axis = c.value_axis();
+        assert!(
+            axis.lo == 0.0 && axis.hi >= 5.0,
+            "the axis counts: {axis:?}"
+        );
+        // Without a number of bins, one is chosen from how many numbers there are, between 4 and 20.
+        let few = Chart::new(Kind::Histogram, &s);
+        assert_eq!(few.bin_count(), 4);
+        let many = vec![1.0f32; 5000];
+        let big = [Series::new("v", &many)];
+        assert_eq!(Chart::new(Kind::Histogram, &big).bin_count(), 14);
+        let huge = vec![1.0f32; 3_000_000];
+        let h = [Series::new("v", &huge)];
+        assert_eq!(Chart::new(Kind::Histogram, &h).bin_count(), 20);
+        // Nothing to count is no bins, and not a failure.
+        let none: [Series<'static>; 0] = [];
+        let empty = Chart::new(Kind::Histogram, &none);
+        assert_eq!(empty.points(), 0);
+        assert_eq!(empty.histogram().2.len(), 0);
+    }
+
+    #[test]
+    fn a_range_cuts_the_numbers_a_histogram_counts() {
+        let v = [1.0, 2.0, 3.0, 50.0];
+        let s = [Series::new("v", &v)];
+        let c = Chart::new(Kind::Histogram, &s).bins(2).range(1.0, 5.0);
+        assert_eq!(c.histogram().2, [2, 1], "the 50 is out of range");
+    }
+
+    #[test]
+    fn a_pie_has_a_choice_for_each_slice_and_a_ranking_for_each_row() {
+        let s = [Series::new("v", &A)];
+        assert_eq!(Chart::new(Kind::Pie, &s).selectable(), 3);
+        assert_eq!(Chart::new(Kind::Rows, &s).selectable(), 3);
+        assert_eq!(Chart::new(Kind::Radar, &s).selectable(), 3);
+        assert_eq!(Chart::new(Kind::Rows, &s).value_axis().lo, 0.0);
+        assert_eq!(Chart::new(Kind::Radar, &s).value_axis().lo, 0.0);
     }
 
     #[test]

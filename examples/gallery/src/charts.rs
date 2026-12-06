@@ -35,6 +35,21 @@ static COMMITS: [f32; 7] = [2.0, 8.0, 5.0, 0.0, 9.0, 3.0, 1.0];
 static REVIEWS: [f32; 7] = [1.0, 3.0, 4.0, 2.0, 6.0, 0.0, 0.0];
 static BUILDS: [f32; 7] = [4.0, 9.0, 6.0, 1.0, 10.0, 2.0, 1.0];
 
+static LANGS: [f32; 5] = [38.0, 22.0, 18.0, 9.0, 13.0];
+static LANG_NAMES: [&str; 5] = ["Rust", "Go", "C++", "Zig", "Other"];
+static MEASURES: [&str; 6] = ["Speed", "Power", "Range", "Comfort", "Safety", "Value"];
+static MODEL_A: [f32; 6] = [8.0, 6.0, 7.0, 5.0, 9.0, 6.0];
+static MODEL_B: [f32; 6] = [5.0, 9.0, 4.0, 8.0, 6.0, 8.0];
+static AUTHORS: [&str; 5] = ["Ada", "Grace", "Linus", "Margaret", "Dennis"];
+static COMMITS_BY: [f32; 5] = [132.0, 118.0, 97.0, 76.0, 54.0];
+/// Response times in milliseconds, 64 of them.
+static LATENCY: [f32; 64] = [
+    46.9, 56.1, 47.3, 46.2, 38.8, 47.4, 63.3, 55.1, 62.4, 53.0, 54.7, 52.2, 30.0, 60.3, 56.1, 56.0,
+    29.7, 29.1, 39.3, 44.4, 53.7, 49.4, 56.3, 42.3, 53.7, 54.7, 42.1, 70.6, 56.7, 64.4, 42.6, 41.1,
+    45.9, 48.7, 57.6, 53.0, 44.6, 38.5, 43.8, 64.7, 40.3, 52.9, 55.1, 32.1, 50.6, 65.7, 25.8, 46.1,
+    48.7, 40.2, 56.0, 49.3, 32.4, 59.9, 58.0, 61.4, 67.3, 54.3, 51.4, 34.4, 57.4, 42.7, 44.6, 34.8,
+];
+
 static ENERGY_S: [Series<'static>; 2] = [Series::new("Solar", &SOLAR), Series::new("Use", &USE)];
 static VISITS_S: [Series<'static>; 1] = [Series::new("Visits", &VISITS)];
 static WEATHER_S: [Series<'static>; 2] = [
@@ -52,6 +67,13 @@ static TEMP_S: [Series<'static>; 1] = [Series::new("Indoors", &TEMP_NOW)];
 static CHARGE_S: [Series<'static>; 1] = [Series::new("Battery", &CHARGE)];
 static GROWTH_S: [Series<'static>; 2] =
     [Series::new("Plants", &PLANTS), Series::new("Birds", &BIRDS)];
+static LANGS_S: [Series<'static>; 1] = [Series::new("Share", &LANGS)];
+static MODELS_S: [Series<'static>; 2] = [
+    Series::new("Model A", &MODEL_A),
+    Series::new("Model B", &MODEL_B),
+];
+static AUTHORS_S: [Series<'static>; 1] = [Series::new("Commits", &COMMITS_BY)];
+static LATENCY_S: [Series<'static>; 1] = [Series::new("Requests", &LATENCY)];
 static ACTIVITY_S: [Series<'static>; 3] = [
     Series::new("Commits", &COMMITS),
     Series::new("Reviews", &REVIEWS),
@@ -80,7 +102,10 @@ pub static CHARTS: Fixed = Fixed(&[
         .labels(&SPEND)
         .unit(" €")
         .title("Spending shares"),
-    Chart::new(Kind::Gauge, &LOAD_S).unit("%").title("CPU load"),
+    Chart::new(Kind::Gauge, &LOAD_S)
+        .unit("%")
+        .thresholds(70.0, 90.0)
+        .title("CPU load"),
     Chart::new(Kind::Gauge, &TEMP_S)
         .range(10.0, 30.0)
         .unit(" °C")
@@ -95,6 +120,21 @@ pub static CHARTS: Fixed = Fixed(&[
     Chart::new(Kind::Sparkline, &VISITS_S)
         .smooth(true)
         .title("Visits"),
+    Chart::new(Kind::Pie, &LANGS_S)
+        .labels(&LANG_NAMES)
+        .unit("%")
+        .title("Language share"),
+    Chart::new(Kind::Radar, &MODELS_S)
+        .labels(&MEASURES)
+        .range(0.0, 10.0)
+        .title("Two models compared"),
+    Chart::new(Kind::Rows, &AUTHORS_S)
+        .labels(&AUTHORS)
+        .title("Commits by author"),
+    Chart::new(Kind::Histogram, &LATENCY_S)
+        .bins(10)
+        .unit(" ms")
+        .title("Response times"),
 ]);
 
 /// The chart widget every view uses.
@@ -122,3 +162,11 @@ pub const GROWTH: u16 = 8;
 pub const ACTIVITY: u16 = 9;
 /// Visits, tiny.
 pub const SPARK: u16 = 10;
+/// Language share, as a pie.
+pub const PIE: u16 = 11;
+/// Two models over six measures.
+pub const RADAR: u16 = 12;
+/// Commits by author, lying down.
+pub const RANKING: u16 = 13;
+/// Response times, counted into bins.
+pub const HISTOGRAM: u16 = 14;

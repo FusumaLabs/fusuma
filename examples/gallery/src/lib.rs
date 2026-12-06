@@ -4758,7 +4758,7 @@ mod tests {
             .filter(|n| n.role == fusuma::ui::Role::Image)
             .map(|n| (n.id, n.rect))
             .collect();
-        assert!(charts.len() >= 10, "{} charts", charts.len());
+        assert!(charts.len() >= 15, "{} charts", charts.len());
         // A tap on the first chart (the area chart) chooses a month, and the tree says which.
         let (id, at) = charts[0];
         let p = Point::new(at.x + (at.w / 2) as i32, at.y + (at.h / 2) as i32);
