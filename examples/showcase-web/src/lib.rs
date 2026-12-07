@@ -129,6 +129,16 @@ fn bar_height() -> f64 {
         .map_or(0.0, |e| f64::from(e.offset_height()))
 }
 
+/// The pixel ratio the canvas is drawn at: the screen's, or less when the address says `?dpr=0.7` (a small copy of the page,
+/// shown scaled down by the page around it, needs no more pixels than it shows; fewer pixels are cheaper to draw and keep).
+fn pixel_ratio() -> f64 {
+    let screen = window().device_pixel_ratio().max(0.5);
+    asked("dpr")
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+        .map_or(screen, |v| v.clamp(0.5, screen))
+}
+
 /// The CSS height of the canvas: the window less the bar. `innerHeight` is what is visible; `100vh` on a phone is not.
 fn canvas_height() -> String {
     let h = window()
@@ -464,7 +474,13 @@ fn patch_children(old: &web_sys::Element, new: &web_sys::Element) {
 
 /// What a person asks of a widget through the hidden copy (a screen reader's click, a focus, a character typed).
 fn assist(state: &Shared, request: fusuma::Assist<'_>) {
-    state.borrow_mut().shell.app.assist(request);
+    // A frame moving the page's focus to follow the app fires `focusin` while the frame holds the state: that is the app's own
+    // move, not the reader's, and borrowing again would panic (and stop the page).
+    let Ok(mut s) = state.try_borrow_mut() else {
+        return;
+    };
+    s.shell.app.assist(request);
+    drop(s);
     schedule(state);
 }
 
@@ -882,7 +898,7 @@ fn install(state: &Shared) {
 fn resize(state: &Shared) {
     let (size, dpr, fonts) = {
         let s = state.borrow();
-        let dpr = window().device_pixel_ratio().max(0.5);
+        let dpr = pixel_ratio();
         (wanted_size(dpr), dpr, s.fonts)
     };
     {
@@ -1061,7 +1077,7 @@ async fn run() -> Result<(), JsValue> {
     )
     .map_err(|e| JsValue::from_str(&e.to_string()))?;
 
-    let dpr = window().device_pixel_ratio().max(0.5);
+    let dpr = pixel_ratio();
     let size = wanted_size(dpr);
     canvas.set_width(size.0);
     canvas.set_height(size.1);
