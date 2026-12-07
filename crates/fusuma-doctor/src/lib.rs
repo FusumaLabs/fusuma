@@ -1,0 +1,15 @@
+//! `fusuma-doctor`: does this machine build and run Fusuma apps for the target you have in mind?
+//!
+//! The checks are data (`checks.toml`, one area per target: desktop, web, Android, iOS, Linux phones, ESP32, other
+//! microcontrollers); [`examine`] asks a [`Probe`] about each and a [`Report`] says what is missing and what to run. A test
+//! gives it a made-up machine, so every rule is checked without the real one.
+
+mod model;
+mod probe;
+mod report;
+
+pub use model::{Area, Check, Checks, Kind, Level, SYSTEMS, builtin, parse};
+pub use probe::{Os, Probe, System, expand, target_listed, toolchain_listed};
+pub use report::{
+    AreaReport, Finding, Found, Report, Verdict, examine, kind_words, render, summary,
+};

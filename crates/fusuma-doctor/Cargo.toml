@@ -1,0 +1,24 @@
+[package]
+name = "fusuma-doctor"
+description = "Checks that a machine can build and run Fusuma apps for desktop, web, Android, iOS, Linux phones, ESP32 and other microcontrollers, and says what to install when it can not"
+readme = "README.md"
+documentation = "https://docs.rs/fusuma-doctor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords = ["gui", "doctor", "toolchain", "embedded", "cross-compile"]
+categories = ["command-line-utilities", "development-tools"]
+
+[[bin]]
+name = "fusuma-doctor"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

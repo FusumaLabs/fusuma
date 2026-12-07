@@ -21,6 +21,7 @@ members = [
     "crates/fusuma-platform-mobile",
     "crates/fusuma-cells-panel",
     "crates/fusuma-test",
+    "crates/fusuma-doctor",
     "crates/fusuma-palette",
     "crates/fusuma-avatars",
     "crates/fusuma-vector",

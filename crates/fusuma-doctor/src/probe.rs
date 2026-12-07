@@ -1,0 +1,202 @@
+//! Looking at the machine. `Probe` is the one door to it, so every rule above it is tested with a made-up machine.
+
+use crate::model::Kind;
+use std::cell::OnceCell;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// The systems the doctor knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Os {
+    /// macOS.
+    Macos,
+    /// Linux (a phone's too).
+    Linux,
+    /// Windows.
+    Windows,
+    /// Anything else: only checks for every system apply.
+    Other,
+}
+
+impl Os {
+    /// The system this was built for.
+    #[must_use]
+    pub fn current() -> Os {
+        match std::env::consts::OS {
+            "macos" => Os::Macos,
+            "linux" => Os::Linux,
+            "windows" => Os::Windows,
+            _ => Os::Other,
+        }
+    }
+
+    /// The word `os = [...]` uses.
+    #[must_use]
+    pub fn word(self) -> &'static str {
+        match self {
+            Os::Macos => "macos",
+            Os::Linux => "linux",
+            Os::Windows => "windows",
+            Os::Other => "other",
+        }
+    }
+}
+
+/// What a machine has.
+pub trait Probe {
+    /// The system.
+    fn os(&self) -> Os;
+    /// Whether `what` of this `kind` is there.
+    fn has(&self, kind: Kind, what: &str) -> bool;
+}
+
+/// The machine the program runs on.
+#[derive(Debug, Default)]
+pub struct System {
+    targets: OnceCell<String>,
+    toolchains: OnceCell<String>,
+}
+
+impl System {
+    /// A probe of this machine.
+    #[must_use]
+    pub fn new() -> System {
+        System::default()
+    }
+}
+
+/// What a program prints, or nothing when it is not there or fails.
+fn output_of(program: &str, args: &[&str]) -> String {
+    Command::new(program)
+        .args(args)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
+}
+
+fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+fn home() -> Option<String> {
+    env("HOME").or_else(|| env("USERPROFILE"))
+}
+
+impl Probe for System {
+    fn os(&self) -> Os {
+        Os::current()
+    }
+
+    fn has(&self, kind: Kind, what: &str) -> bool {
+        match kind {
+            Kind::Command => on_path(what, env("PATH").as_deref(), home().as_deref()),
+            Kind::RustTarget => {
+                let list = self
+                    .targets
+                    .get_or_init(|| output_of("rustup", &["target", "list", "--installed"]));
+                target_listed(list, what)
+            }
+            Kind::Toolchain => {
+                let list = self
+                    .toolchains
+                    .get_or_init(|| output_of("rustup", &["toolchain", "list"]));
+                toolchain_listed(list, what)
+            }
+            Kind::Env => env(what).is_some(),
+            Kind::Path => {
+                expand(what, &env, home().as_deref()).is_some_and(|p| Path::new(&p).exists())
+            }
+            Kind::PkgConfig => ["pkg-config", "pkgconf"].iter().any(|p| {
+                Command::new(p)
+                    .args(["--exists", what])
+                    .status()
+                    .is_ok_and(|s| s.success())
+            }),
+        }
+    }
+}
+
+/// Whether `rustup target list --installed` printed `target`.
+#[must_use]
+pub fn target_listed(output: &str, target: &str) -> bool {
+    output.lines().any(|l| l.trim() == target)
+}
+
+/// Whether `rustup toolchain list` printed the toolchain `name`: `nightly` is `nightly-aarch64-apple-darwin`, not the dated
+/// `nightly-2026-09-15-...` (a date starts with a digit, a host with a letter).
+#[must_use]
+pub fn toolchain_listed(output: &str, name: &str) -> bool {
+    output
+        .lines()
+        .filter_map(|l| l.split_whitespace().next())
+        .any(|t| {
+            t == name
+                || t.strip_prefix(name)
+                    .and_then(|rest| rest.strip_prefix('-'))
+                    .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_alphabetic()))
+        })
+}
+
+/// `path` with `~` as the home and `$VAR` as the variable; `None` when one of them is not set (an unset variable must not
+/// make `$ANDROID_HOME/ndk` mean `/ndk`).
+#[must_use]
+pub fn expand(
+    path: &str,
+    var: &dyn Fn(&str) -> Option<String>,
+    home: Option<&str>,
+) -> Option<String> {
+    let mut out = String::new();
+    let rest = if let Some(r) = path.strip_prefix('~') {
+        out.push_str(home?);
+        r
+    } else {
+        path
+    };
+    let mut chars = rest.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '$' {
+            out.push(c);
+            continue;
+        }
+        let mut name = String::new();
+        while let Some(&n) = chars.peek() {
+            if n.is_ascii_alphanumeric() || n == '_' {
+                name.push(n);
+                chars.next();
+            } else {
+                break;
+            }
+        }
+        if name.is_empty() {
+            out.push('$');
+        } else {
+            out.push_str(&var(&name)?);
+        }
+    }
+    Some(out)
+}
+
+/// Whether the program `name` is in a directory of `path` (the list `PATH` holds) or in cargo's own, which a job's shell
+/// often leaves out.
+fn on_path(name: &str, path: Option<&str>, home: Option<&str>) -> bool {
+    let mut dirs: Vec<PathBuf> = path
+        .map(|p| std::env::split_paths(p).collect())
+        .unwrap_or_default();
+    if let Some(h) = home {
+        dirs.push(Path::new(h).join(".cargo").join("bin"));
+    }
+    let names = if cfg!(windows) && Path::new(name).extension().is_none() {
+        vec![
+            format!("{name}.exe"),
+            format!("{name}.cmd"),
+            format!("{name}.bat"),
+            name.to_string(),
+        ]
+    } else {
+        vec![name.to_string()]
+    };
+    dirs.iter()
+        .any(|d| names.iter().any(|n| d.join(n).is_file()))
+}

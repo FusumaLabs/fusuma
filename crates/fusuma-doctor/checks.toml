@@ -1,0 +1,389 @@
+# What each target needs, as data. `fusuma-doctor` reads this file (built in); a person can add a file of their own with
+# `--checks <file>` (same shape) to cover an app's own needs.
+#
+# [[area]]   id, title, about, os (optional: only these systems), `default` (checked when no area is named)
+#   [[area.check]]  name, kind, any (satisfied when ANY one of these is), hint, level, os (optional)
+#
+# kind:  command     a program on PATH
+#        rust-target a rustup target that is installed
+#        toolchain   a rustup toolchain that is installed
+#        env         an environment variable that is set
+#        path        a file or directory (`~` is the home, `$VAR` an environment variable; an unset one never matches)
+#        pkg-config  a system library pkg-config knows
+# level: required (default) or optional (a warning, the target still builds)
+# os:    macos, linux, windows
+
+[[area]]
+id = "core"
+title = "Rust toolchain"
+about = "What every target needs."
+default = true
+
+  [[area.check]]
+  name = "rustc"
+  kind = "command"
+  any = ["rustc"]
+  hint = "install Rust: https://rustup.rs"
+
+  [[area.check]]
+  name = "cargo"
+  kind = "command"
+  any = ["cargo"]
+  hint = "install Rust: https://rustup.rs"
+
+  [[area.check]]
+  name = "rustup"
+  kind = "command"
+  any = ["rustup"]
+  hint = "install Rust through rustup: https://rustup.rs (targets and toolchains below come from it)"
+
+  [[area.check]]
+  name = "git"
+  kind = "command"
+  any = ["git"]
+  hint = "install git"
+  level = "optional"
+
+[[area]]
+id = "desktop"
+title = "Desktop (Windows, macOS, Linux)"
+about = "The window host: winit and wgpu, or the CPU renderer when there is no GPU."
+default = true
+
+  [[area.check]]
+  name = "Xcode command line tools"
+  kind = "command"
+  any = ["xcrun"]
+  hint = "xcode-select --install"
+  os = ["macos"]
+
+  [[area.check]]
+  name = "MSVC linker"
+  kind = "command"
+  any = ["link.exe"]
+  hint = "install the Visual Studio Build Tools (the C++ workload), then open a Developer prompt"
+  os = ["windows"]
+
+  [[area.check]]
+  name = "C compiler"
+  kind = "command"
+  any = ["cc", "gcc", "clang"]
+  hint = "install build-essential (Debian, Ubuntu), base-devel (Arch), gcc (Fedora)"
+  os = ["linux"]
+
+  [[area.check]]
+  name = "pkg-config"
+  kind = "command"
+  any = ["pkg-config", "pkgconf"]
+  hint = "install pkg-config"
+  os = ["linux"]
+
+  [[area.check]]
+  name = "wayland-client"
+  kind = "pkg-config"
+  any = ["wayland-client"]
+  hint = "install libwayland-dev (Debian, Ubuntu), wayland (Arch), wayland-devel (Fedora); X11 works without it"
+  level = "optional"
+  os = ["linux"]
+
+  [[area.check]]
+  name = "xkbcommon"
+  kind = "pkg-config"
+  any = ["xkbcommon"]
+  hint = "install libxkbcommon-dev (Debian, Ubuntu), libxkbcommon (Arch), libxkbcommon-devel (Fedora)"
+  os = ["linux"]
+
+  [[area.check]]
+  name = "a Vulkan driver"
+  kind = "pkg-config"
+  any = ["vulkan"]
+  hint = "install libvulkan-dev and your GPU's Vulkan driver; without one Fusuma draws on the CPU (renderer = \"cpu\")"
+  level = "optional"
+  os = ["linux"]
+
+[[area]]
+id = "web"
+title = "Web (WebAssembly)"
+about = "The browser host: scripts/web.nu build, or your own wasm-bindgen build."
+
+  [[area.check]]
+  name = "wasm32 target"
+  kind = "rust-target"
+  any = ["wasm32-unknown-unknown"]
+  hint = "rustup target add wasm32-unknown-unknown"
+
+  [[area.check]]
+  name = "wasm-bindgen"
+  kind = "command"
+  any = ["wasm-bindgen"]
+  hint = "cargo install wasm-bindgen-cli --locked (its version must match the wasm-bindgen your app uses)"
+
+  [[area.check]]
+  name = "wasm-opt"
+  kind = "command"
+  any = ["wasm-opt"]
+  hint = "install binaryen (brew install binaryen, apt install binaryen): it makes the .wasm smaller"
+  level = "optional"
+
+[[area]]
+id = "android"
+title = "Android"
+about = "The phone host as an APK for arm64 and x86_64."
+
+  [[area.check]]
+  name = "Android SDK"
+  kind = "path"
+  any = ["$ANDROID_HOME", "$ANDROID_SDK_ROOT", "~/Library/Android/sdk", "~/Android/Sdk", "~/AppData/Local/Android/Sdk"]
+  hint = "install Android Studio or the command line tools and set ANDROID_HOME"
+
+  [[area.check]]
+  name = "Android NDK"
+  kind = "path"
+  any = ["$ANDROID_NDK_HOME", "$ANDROID_HOME/ndk", "$ANDROID_SDK_ROOT/ndk", "~/Library/Android/sdk/ndk", "~/Android/Sdk/ndk"]
+  hint = "sdkmanager --install 'ndk;27.2.12479018' (any recent NDK)"
+
+  [[area.check]]
+  name = "build-tools (aapt2)"
+  kind = "path"
+  any = ["$ANDROID_HOME/build-tools", "$ANDROID_SDK_ROOT/build-tools", "~/Library/Android/sdk/build-tools", "~/Android/Sdk/build-tools"]
+  hint = "sdkmanager --install 'build-tools;34.0.0'"
+
+  [[area.check]]
+  name = "cargo-ndk"
+  kind = "command"
+  any = ["cargo-ndk"]
+  hint = "cargo install cargo-ndk --locked"
+
+  [[area.check]]
+  name = "arm64 target"
+  kind = "rust-target"
+  any = ["aarch64-linux-android"]
+  hint = "rustup target add aarch64-linux-android"
+
+  [[area.check]]
+  name = "x86_64 target"
+  kind = "rust-target"
+  any = ["x86_64-linux-android"]
+  hint = "rustup target add x86_64-linux-android (the emulator on an Intel or Linux machine)"
+  level = "optional"
+
+  [[area.check]]
+  name = "adb"
+  kind = "command"
+  any = ["adb"]
+  hint = "install the Android platform-tools; it installs and starts the app on a device or emulator"
+  level = "optional"
+
+[[area]]
+id = "ios"
+title = "iOS"
+about = "The phone host as an app, in the simulator or on a device."
+os = ["macos"]
+
+  [[area.check]]
+  name = "Xcode"
+  kind = "command"
+  any = ["xcodebuild"]
+  hint = "install Xcode from the App Store, then sudo xcode-select -s /Applications/Xcode.app"
+
+  [[area.check]]
+  name = "simulator tools"
+  kind = "command"
+  any = ["xcrun"]
+  hint = "xcode-select --install"
+
+  [[area.check]]
+  name = "simulator target"
+  kind = "rust-target"
+  any = ["aarch64-apple-ios-sim"]
+  hint = "rustup target add aarch64-apple-ios-sim"
+
+  [[area.check]]
+  name = "device target"
+  kind = "rust-target"
+  any = ["aarch64-apple-ios"]
+  hint = "rustup target add aarch64-apple-ios (a real iPhone also needs a signing identity)"
+  level = "optional"
+
+[[area]]
+id = "linux-phone"
+title = "Linux phones (Ubuntu Touch, Plasma Mobile, postmarketOS, Phosh, Librem)"
+about = "The desktop host (winit) on a Wayland phone shell, built for arm64. Build on the phone itself, or cross-compile."
+
+  [[area.check]]
+  name = "arm64 Linux target"
+  kind = "rust-target"
+  any = ["aarch64-unknown-linux-gnu", "aarch64-unknown-linux-musl"]
+  hint = "rustup target add aarch64-unknown-linux-gnu (not needed when you build on the phone)"
+  level = "optional"
+
+  [[area.check]]
+  name = "arm64 cross linker"
+  kind = "command"
+  any = ["aarch64-linux-gnu-gcc", "zig", "cross"]
+  hint = "install gcc-aarch64-linux-gnu, or zig (cargo-zigbuild), or `cargo install cross`"
+  level = "optional"
+
+  [[area.check]]
+  name = "wayland-client"
+  kind = "pkg-config"
+  any = ["wayland-client"]
+  hint = "install libwayland-dev (Debian, Ubuntu Touch), wayland-dev (postmarketOS), wayland-devel (Fedora)"
+  level = "optional"
+  os = ["linux"]
+
+  [[area.check]]
+  name = "xkbcommon"
+  kind = "pkg-config"
+  any = ["xkbcommon"]
+  hint = "install libxkbcommon-dev (Debian, PureOS), libxkbcommon-dev (postmarketOS: apk add libxkbcommon-dev)"
+  level = "optional"
+  os = ["linux"]
+
+  [[area.check]]
+  name = "clickable (Ubuntu Touch)"
+  kind = "command"
+  any = ["clickable"]
+  hint = "pipx install clickable-ut: it packs the click for Ubuntu Touch (UBports)"
+  level = "optional"
+
+[[area]]
+id = "esp"
+title = "ESP32 (esp32-p4, esp32-s3, esp32-c6 boards)"
+about = "The firmware (ESP-IDF, std). It builds on its own: nu scripts/showcase.nu."
+
+  [[area.check]]
+  name = "espflash"
+  kind = "command"
+  any = ["espflash"]
+  hint = "cargo install espflash --locked"
+
+  [[area.check]]
+  name = "ldproxy"
+  kind = "command"
+  any = ["ldproxy"]
+  hint = "cargo install ldproxy --locked"
+
+  [[area.check]]
+  name = "python3"
+  kind = "command"
+  any = ["python3", "python"]
+  hint = "install Python 3 (ESP-IDF's own tools need it)"
+
+  [[area.check]]
+  name = "cmake"
+  kind = "command"
+  any = ["cmake"]
+  hint = "install cmake (ESP-IDF builds with it)"
+
+  [[area.check]]
+  name = "ninja"
+  kind = "command"
+  any = ["ninja"]
+  hint = "install ninja (ESP-IDF builds with it)"
+  level = "optional"
+
+  [[area.check]]
+  name = "nightly for RISC-V chips (p4, c6)"
+  kind = "toolchain"
+  any = ["nightly-2026-09-15"]
+  hint = "rustup toolchain install nightly-2026-09-15 --component rust-src"
+
+  [[area.check]]
+  name = "esp toolchain for Xtensa chips (s3)"
+  kind = "toolchain"
+  any = ["esp"]
+  hint = "cargo install espup --locked, then espup install"
+  level = "optional"
+
+  [[area.check]]
+  name = "espup environment (s3)"
+  kind = "path"
+  any = ["~/export-esp.sh"]
+  hint = "espup install writes it; `source ~/export-esp.sh` before building an Xtensa chip"
+  level = "optional"
+
+[[area]]
+id = "embedded"
+title = "Microcontrollers (Cortex-M, RISC-V, no_std)"
+about = "tsubo, fusuma-ui and the integer renderer need no operating system and no heap on chip."
+
+  [[area.check]]
+  name = "Cortex-M0/M0+/M23 target"
+  kind = "rust-target"
+  any = ["thumbv6m-none-eabi"]
+  hint = "rustup target add thumbv6m-none-eabi (RP2040 and similar)"
+  level = "optional"
+
+  [[area.check]]
+  name = "Cortex-M4/M7 target"
+  kind = "rust-target"
+  any = ["thumbv7em-none-eabihf"]
+  hint = "rustup target add thumbv7em-none-eabihf (STM32F4, nRF52 and similar)"
+  level = "optional"
+
+  [[area.check]]
+  name = "RISC-V target"
+  kind = "rust-target"
+  any = ["riscv32imac-unknown-none-elf"]
+  hint = "rustup target add riscv32imac-unknown-none-elf (ESP32-C6 bare metal, CH32V and similar)"
+  level = "optional"
+
+  [[area.check]]
+  name = "flasher and debugger"
+  kind = "command"
+  any = ["probe-rs", "openocd"]
+  hint = "cargo install probe-rs-tools --locked"
+  level = "optional"
+
+[[area]]
+id = "contributing"
+title = "Working on Fusuma itself"
+about = "What `just check-all` and the layout gate use."
+
+  [[area.check]]
+  name = "nushell"
+  kind = "command"
+  any = ["nu"]
+  hint = "install Nushell: https://www.nushell.sh (the project's scripts are Nushell)"
+
+  [[area.check]]
+  name = "just"
+  kind = "command"
+  any = ["just"]
+  hint = "cargo install just --locked"
+
+  [[area.check]]
+  name = "nightly Rust (fuzzing)"
+  kind = "toolchain"
+  any = ["nightly"]
+  hint = "rustup toolchain install nightly"
+  level = "optional"
+
+  [[area.check]]
+  name = "cargo-fuzz"
+  kind = "command"
+  any = ["cargo-fuzz"]
+  hint = "cargo install cargo-fuzz --locked"
+  level = "optional"
+
+  [[area.check]]
+  name = "cargo-deny"
+  kind = "command"
+  any = ["cargo-deny"]
+  hint = "cargo install cargo-deny --locked"
+  level = "optional"
+
+  [[area.check]]
+  name = "cargo-machete"
+  kind = "command"
+  any = ["cargo-machete"]
+  hint = "cargo install cargo-machete --locked"
+  level = "optional"
+
+  [[area.check]]
+  name = "git-cliff"
+  kind = "command"
+  any = ["git-cliff"]
+  hint = "cargo install git-cliff --locked"
+  level = "optional"
