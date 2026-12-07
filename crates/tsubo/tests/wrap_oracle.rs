@@ -14,6 +14,8 @@ use taffy::prelude::{FromLength as _, TaffyAuto as _, TaffyMaxContent as _};
 use tsubo::tree::{Nodes, Style, layout};
 use tsubo::{CrossAlign, Length, Rect, SelfAlign, Size, Track, TrackSize};
 
+type Kid = (u32, u32, [u32; 4], u8, bool, Option<SelfAlign>);
+
 fn plan() -> (u64, u32) {
     let get = |k: &str| std::env::var(k).ok().and_then(|v| v.parse().ok());
     (
@@ -154,12 +156,16 @@ fn rows_that_wrap_agree_with_taffys_flex_wrap() {
         let (w, gap, row_gap, pad) = (120 + r.next(400), r.next(12), r.next(12), r.next(9));
         let how = align(&mut r);
         // Each child: width, height (none: as tall as its line when the row stretches), margin.
-        let kids: Vec<(u32, Option<u32>, u32)> = (0..1 + r.next(14))
+        let kids: Vec<(u32, Option<u32>, [u32; 4])> = (0..1 + r.next(14))
             .map(|_| {
                 (
                     10 + r.next(110),
                     (r.next(4) != 0).then(|| 5 + r.next(50)),
-                    if r.next(3) == 0 { r.next(7) } else { 0 },
+                    if r.next(3) == 0 {
+                        [r.next(7), r.next(7), r.next(7), r.next(7)]
+                    } else {
+                        [0; 4]
+                    },
                 )
             })
             .collect();
@@ -185,7 +191,7 @@ fn rows_that_wrap_agree_with_taffys_flex_wrap() {
                 },
                 Size::new(0, 12),
             );
-            let margin = t::LengthPercentageAuto::from_length(m as f32);
+            let side = |k: usize| t::LengthPercentageAuto::from_length(m[k] as f32);
             ids.push(
                 taffy
                     .new_leaf(t::Style {
@@ -206,10 +212,10 @@ fn rows_that_wrap_agree_with_taffys_flex_wrap() {
                         },
                         flex_shrink: 0.0,
                         margin: t::Rect {
-                            left: margin,
-                            right: margin,
-                            top: margin,
-                            bottom: margin,
+                            left: side(0),
+                            top: side(1),
+                            right: side(2),
+                            bottom: side(3),
                         },
                         ..Default::default()
                     })
@@ -298,12 +304,16 @@ fn grids_agree_with_taffys_css_grid() {
         let dense = count >= 2 && r.next(3) == 0;
         // Each child: width, height, margin, columns, whether the width is its own (else it asks for it and fills its cell),
         // its own place in the cell.
-        let kids: Vec<(u32, u32, u32, u8, bool, Option<SelfAlign>)> = (0..1 + r.next(12))
+        let kids: Vec<Kid> = (0..1 + r.next(12))
             .map(|_| {
                 (
                     10 + r.next(80),
                     5 + r.next(60),
-                    if r.next(3) == 0 { r.next(6) } else { 0 },
+                    if r.next(3) == 0 {
+                        [r.next(6), r.next(6), r.next(6), r.next(6)]
+                    } else {
+                        [0; 4]
+                    },
                     if r.next(4) == 0 {
                         1 + r.next(count as u32) as u8
                     } else {
@@ -352,7 +362,7 @@ fn grids_agree_with_taffys_css_grid() {
                 },
                 Size::new(kw, 0),
             );
-            let margin = t::LengthPercentageAuto::from_length(m as f32);
+            let side = |k: usize| t::LengthPercentageAuto::from_length(m[k] as f32);
             let asked = t::LengthPercentageAuto::from_length(kw as f32);
             ids.push(
                 taffy
@@ -375,10 +385,10 @@ fn grids_agree_with_taffys_css_grid() {
                         },
                         justify_self: justify.map(css),
                         margin: t::Rect {
-                            left: margin,
-                            right: margin,
-                            top: margin,
-                            bottom: margin,
+                            left: side(0),
+                            top: side(1),
+                            right: side(2),
+                            bottom: side(3),
                         },
                         grid_column: t::span(u16::from(span)),
                         ..Default::default()

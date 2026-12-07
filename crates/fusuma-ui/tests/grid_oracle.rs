@@ -58,7 +58,8 @@ enum Look {
 struct Kid {
     w: u32,
     h: u32,
-    margin: u32,
+    /// The margin on each side: left, top, right, bottom.
+    margin: [u32; 4],
     span: u8,
     /// How many rows it covers.
     rspan: u8,
@@ -129,7 +130,11 @@ fn case(r: &mut Rng) -> Case {
         .map(|_| Kid {
             w: 10 + r.next(80),
             h: 5 + r.next(60),
-            margin: if r.next(3) == 0 { r.next(6) } else { 0 },
+            margin: if r.next(3) == 0 {
+                [r.next(6), r.next(6), r.next(6), r.next(6)]
+            } else {
+                [0; 4]
+            },
             rspan: if r.next(5) == 0 {
                 2 + r.next(2) as u8
             } else {
@@ -185,7 +190,7 @@ fn case(r: &mut Rng) -> Case {
         c.row_gap = c.row_gap.max(7);
         for k in c.kids.iter_mut().filter(|k| k.rspan > 1) {
             k.h = 1 + k.h % 5;
-            k.margin = 0;
+            k.margin = [0; 4];
         }
     }
     c
@@ -234,7 +239,12 @@ fn ours(c: &Case) -> Vec<Rect> {
         .map(|k| {
             let mut s = Style::new()
                 .height(Length::Fixed(k.h))
-                .margin(k.margin as u8)
+                .margin_sides(
+                    k.margin[0] as u8,
+                    k.margin[1] as u8,
+                    k.margin[2] as u8,
+                    k.margin[3] as u8,
+                )
                 .span(k.span)
                 .row_span(k.rspan);
             s = match k.look {
@@ -269,7 +279,7 @@ fn taffy(c: &Case) -> Vec<Rect> {
         .kids
         .iter()
         .map(|k| {
-            let m = t::LengthPercentageAuto::from_length(k.margin as f32);
+            let m = |i: usize| t::LengthPercentageAuto::from_length(k.margin[i] as f32);
             let own = t::LengthPercentageAuto::from_length(k.w as f32);
             tree.new_leaf(t::Style {
                 size: t::Size {
@@ -292,10 +302,10 @@ fn taffy(c: &Case) -> Vec<Rect> {
                 justify_self: k.justify.map(css),
                 align_self: k.align.map(css),
                 margin: t::Rect {
-                    left: m,
-                    right: m,
-                    top: m,
-                    bottom: m,
+                    left: m(0),
+                    top: m(1),
+                    right: m(2),
+                    bottom: m(3),
                 },
                 grid_column: t::span(u16::from(k.span)),
                 grid_row: t::span(u16::from(k.rspan)),
@@ -394,7 +404,10 @@ fn grids_agree_with_taffys_css_grid() {
             Some(Col::Fixed(row)) => u32::from(row),
             _ => 0,
         };
-        if c.kids.iter().any(|k| row > 0 && k.h + 2 * k.margin > row) {
+        if c.kids
+            .iter()
+            .any(|k| row > 0 && k.h + k.margin[1] + k.margin[3] > row)
+        {
             continue;
         }
         if matches!(c.rows, Some(Col::Fill(_))) {
@@ -412,7 +425,10 @@ fn grids_agree_with_taffys_css_grid() {
             let head = c.head.map_or(0, u32::from);
             let rest = rows - u32::from(c.head.is_some());
             let share = c.h.saturating_sub(c.row_gap * (rows - 1) + head) / rest.max(1);
-            if c.kids.iter().any(|k| k.h + 2 * k.margin > share) {
+            if c.kids
+                .iter()
+                .any(|k| k.h + k.margin[1] + k.margin[3] > share)
+            {
                 continue;
             }
         }

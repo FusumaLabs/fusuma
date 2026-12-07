@@ -166,7 +166,7 @@ impl Bytes<'_> {
             st.row_gap = self.byte().is_multiple_of(2).then(|| self.px());
         }
         if more & 4 != 0 {
-            st.margin = self.px();
+            st.margin = [self.px(), self.px(), self.px(), self.px()];
             st.auto_margin = [
                 more & 64 != 0,
                 false,

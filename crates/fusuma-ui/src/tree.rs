@@ -144,24 +144,18 @@ pub struct Style {
     /// [`Style::max_percent`]).
     pub max: (u16, u16),
     #[cfg(feature = "box-model")]
-    /// Room around the node, outside its box, on all sides (up to 255).
-    pub margin: u8,
+    /// Room around the node, outside its box: left, top, right, bottom (up to 255 each).
+    pub margin: [u8; 4],
     #[cfg(feature = "box-model")]
     /// How the children are spread along the direction when there is room left over.
     pub justify: Justify,
     #[cfg(feature = "box-model")]
-    /// Where this node sits across its container's direction, if not where the container puts its children.
-    pub align_self: SelfAlign,
-    #[cfg(feature = "box-model")]
-    /// Where this node sits across its grid cell horizontally, if not where the grid puts its children (CSS `justify-self`).
-    pub justify_self: SelfAlign,
-    #[cfg(feature = "box-model")]
-    /// Where the children of this grid sit in their cells horizontally (CSS `justify-items`): `Auto` stretches the ones with
-    /// no width of their own and puts the others at the start.
-    pub justify_items: SelfAlign,
-    #[cfg(feature = "box-model")]
-    /// How much this child gives up when the children of its container do not fit (CSS `flex-shrink`, 0: nothing).
-    pub shrink: u8,
+    /// Four small settings in one word (a node pays for every byte): bits 0 to 2 `align_self` (where this node sits across
+    /// its container's direction, if not where the container puts its children), 3 to 5 `justify_self` (the same across its
+    /// grid cell, CSS `justify-self`), 6 to 8 `justify_items` (where the children of this grid sit in their cells, CSS
+    /// `justify-items`), and 9 to 15 `shrink` (how much this child gives up when the children of its container do not fit,
+    /// CSS `flex-shrink`, up to 127, 0: nothing). Read them with [`align_self_of`](Self::align_self_of) and the like.
+    pub places: u16,
     #[cfg(feature = "box-model")]
     /// Width over height times 1024 (0: none, up to 64:1): the side that has no length of its own follows the other.
     pub ratio: u16,
@@ -169,11 +163,9 @@ pub struct Style {
     /// The size along the container's direction a fill starts from before it takes its share (CSS `flex-basis`, 0: none).
     pub basis: u16,
     #[cfg(feature = "box-model")]
-    /// How many columns of a grid this child covers (0 and 1: one).
-    pub span: u8,
-    #[cfg(feature = "box-model")]
-    /// How many rows of a grid this child covers (0 and 1: one). Only the first eight columns can be spanned downwards.
-    pub rspan: u8,
+    /// How many columns (low four bits, 0 and 1: one) and how many rows (high four bits, 0 and 1: one) of a grid this child
+    /// covers. A grid has at most eight columns, and only those can be spanned downwards.
+    pub spans: u8,
     #[cfg(feature = "box-model")]
     /// Whether this child is out of the flow, pinned to a corner of its container (see [`Pin`]).
     pub pin: Pin,
@@ -289,25 +281,17 @@ impl Style {
         #[cfg(feature = "box-model")]
         max: (0, 0),
         #[cfg(feature = "box-model")]
-        margin: 0,
+        margin: [0; 4],
         #[cfg(feature = "box-model")]
         justify: Justify::Start,
         #[cfg(feature = "box-model")]
-        align_self: SelfAlign::Auto,
-        #[cfg(feature = "box-model")]
-        justify_self: SelfAlign::Auto,
-        #[cfg(feature = "box-model")]
-        justify_items: SelfAlign::Auto,
-        #[cfg(feature = "box-model")]
-        shrink: 0,
+        places: 0,
         #[cfg(feature = "box-model")]
         ratio: 0,
         #[cfg(feature = "box-model")]
         basis: 0,
         #[cfg(feature = "box-model")]
-        span: 0,
-        #[cfg(feature = "box-model")]
-        rspan: 0,
+        spans: 0,
         #[cfg(feature = "box-model")]
         pin: Pin::Flow,
         #[cfg(feature = "box-model")]
@@ -776,10 +760,24 @@ impl Style {
     }
 
     #[cfg(feature = "box-model")]
-    /// With room around the node.
+    /// With the same room on every side of the node.
     #[must_use]
     pub const fn margin(self, margin: u8) -> Self {
-        Self { margin, ..self }
+        Self {
+            margin: [margin; 4],
+            ..self
+        }
+    }
+
+    #[cfg(feature = "box-model")]
+    /// With a different room on each side of the node (CSS `margin-left` and the rest); the last of this and
+    /// [`margin`](Self::margin) wins.
+    #[must_use]
+    pub const fn margin_sides(self, left: u8, top: u8, right: u8, bottom: u8) -> Self {
+        Self {
+            margin: [left, top, right, bottom],
+            ..self
+        }
     }
 
     #[cfg(feature = "box-model")]
@@ -793,27 +791,91 @@ impl Style {
     /// With its own cross-axis place.
     #[must_use]
     pub const fn align_self(self, align_self: SelfAlign) -> Self {
-        Self { align_self, ..self }
+        self.with_place(0, align_self)
+    }
+
+    /// Puts `place` in the three bits of [`places`](Self::places) that start at `at`.
+    #[cfg(feature = "box-model")]
+    const fn with_place(self, at: u32, place: SelfAlign) -> Self {
+        let bits = match place {
+            SelfAlign::Auto => 0,
+            SelfAlign::Start => 1,
+            SelfAlign::Center => 2,
+            SelfAlign::End => 3,
+            SelfAlign::Stretch => 4,
+            SelfAlign::Baseline => 5,
+        };
+        Self {
+            places: (self.places & !(7 << at)) | (bits << at),
+            ..self
+        }
+    }
+
+    /// The place in the three bits of [`places`](Self::places) that start at `at` (a value that is none gives `Auto`).
+    #[cfg(feature = "box-model")]
+    const fn place_at(&self, at: u32) -> SelfAlign {
+        match (self.places >> at) & 7 {
+            1 => SelfAlign::Start,
+            2 => SelfAlign::Center,
+            3 => SelfAlign::End,
+            4 => SelfAlign::Stretch,
+            5 => SelfAlign::Baseline,
+            _ => SelfAlign::Auto,
+        }
+    }
+
+    /// Where this node sits across its container's direction, if not where the container puts its children (`Auto` without
+    /// `box-model`).
+    #[must_use]
+    pub const fn align_self_of(&self) -> SelfAlign {
+        #[cfg(feature = "box-model")]
+        {
+            self.place_at(0)
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            SelfAlign::Auto
+        }
+    }
+
+    /// Where this node sits across its grid cell, if not where the grid puts its children (`Auto` without `box-model`).
+    #[must_use]
+    pub const fn justify_self_of(&self) -> SelfAlign {
+        #[cfg(feature = "box-model")]
+        {
+            self.place_at(3)
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            SelfAlign::Auto
+        }
+    }
+
+    /// Where the children of this grid sit in their cells (`Auto` without `box-model`).
+    #[must_use]
+    pub const fn justify_items_of(&self) -> SelfAlign {
+        #[cfg(feature = "box-model")]
+        {
+            self.place_at(6)
+        }
+        #[cfg(not(feature = "box-model"))]
+        {
+            SelfAlign::Auto
+        }
     }
 
     /// With its own place across its grid cell (CSS `justify-self`).
     #[cfg(feature = "box-model")]
     #[must_use]
     pub const fn justify_self(self, justify_self: SelfAlign) -> Self {
-        Self {
-            justify_self,
-            ..self
-        }
+        self.with_place(3, justify_self)
     }
 
     /// With the children of a grid placed in their cells as `justify_items` says (CSS `justify-items`).
     #[cfg(feature = "box-model")]
     #[must_use]
     pub const fn justify_items(self, justify_items: SelfAlign) -> Self {
-        Self {
-            justify_items,
-            ..self
-        }
+        self.with_place(6, justify_items)
     }
 
     /// The style of a text field: it gives way when the children do not fit (with `box-model`; without it nothing shrinks).
@@ -833,7 +895,11 @@ impl Style {
     #[cfg(feature = "box-model")]
     #[must_use]
     pub const fn shrink(self, shrink: u8) -> Self {
-        Self { shrink, ..self }
+        let shrink = if shrink > 127 { 127 } else { shrink } as u16;
+        Self {
+            places: (self.places & 0x1FF) | (shrink << 9),
+            ..self
+        }
     }
 
     /// With a width-to-height ratio (`w` and `h` in any unit): the side without a length of its own follows the other.
@@ -874,7 +940,7 @@ impl Style {
     pub const fn shrink_of(&self) -> u32 {
         #[cfg(feature = "box-model")]
         {
-            self.shrink as u32
+            (self.places >> 9) as u32
         }
         #[cfg(not(feature = "box-model"))]
         {
@@ -923,7 +989,11 @@ impl Style {
     #[cfg(feature = "box-model")]
     #[must_use]
     pub const fn span(self, span: u8) -> Self {
-        Self { span, ..self }
+        let span = if span > 15 { 15 } else { span };
+        Self {
+            spans: (self.spans & 0xF0) | span,
+            ..self
+        }
     }
 
     /// How many rows of a grid this child covers. It lies over the rows below its own: later children go round it, and it
@@ -931,7 +1001,11 @@ impl Style {
     #[cfg(feature = "box-model")]
     #[must_use]
     pub const fn row_span(self, rspan: u8) -> Self {
-        Self { rspan, ..self }
+        let rspan = if rspan > 15 { 15 } else { rspan };
+        Self {
+            spans: (self.spans & 0x0F) | (rspan << 4),
+            ..self
+        }
     }
 
     /// Takes this child out of the flow and pins it `x` across and `y` down from `corner` of its container's padding box.
@@ -954,18 +1028,33 @@ impl Style {
         size
     }
 
-    /// Room around the node (0 without `box-model`).
+    /// Room around the node on the left, top, right and bottom: [`margin`](Self::margin) or
+    /// [`margin_sides`](Self::margin_sides) (all 0 without `box-model`).
     #[must_use]
     #[cfg(not(feature = "box-model"))]
-    pub const fn margin_px(&self) -> u32 {
-        0
+    pub const fn margins(&self) -> [u32; 4] {
+        [0; 4]
     }
 
-    /// Room around the node (0 without `box-model`).
+    /// Room around the node on the left, top, right and bottom: [`margin`](Self::margin) or
+    /// [`margin_sides`](Self::margin_sides) (all 0 without `box-model`).
     #[must_use]
     #[cfg(feature = "box-model")]
-    pub const fn margin_px(&self) -> u32 {
-        self.margin as u32
+    pub const fn margins(&self) -> [u32; 4] {
+        let m = self.margin;
+        [m[0] as u32, m[1] as u32, m[2] as u32, m[3] as u32]
+    }
+
+    /// The margins along the flow of a line and across it (before, after each), as [`autos`](Self::autos) gives the `auto`
+    /// ones: `flipped` when the flow runs from the right or the bottom.
+    #[must_use]
+    pub const fn margins_in(&self, row: bool, flipped: bool) -> ((u32, u32), (u32, u32)) {
+        let [l, t, r, b] = self.margins();
+        if row {
+            (if flipped { (r, l) } else { (l, r) }, (t, b))
+        } else {
+            (if flipped { (b, t) } else { (t, b) }, (l, r))
+        }
     }
 
     /// How the children spread along the direction ([`Justify::Start`] without `box-model`).
@@ -986,7 +1075,7 @@ impl Style {
     pub const fn align_in(&self, parent: CrossAlign) -> CrossAlign {
         #[cfg(feature = "box-model")]
         {
-            match self.align_self {
+            match self.place_at(0) {
                 SelfAlign::Auto => parent,
                 SelfAlign::Start => CrossAlign::Start,
                 SelfAlign::Center => CrossAlign::Center,
@@ -1112,7 +1201,8 @@ impl Style {
     pub const fn rspan_of(&self) -> u32 {
         #[cfg(feature = "box-model")]
         {
-            if self.rspan > 1 { self.rspan as u32 } else { 1 }
+            let n = (self.spans >> 4) as u32;
+            if n > 1 { n } else { 1 }
         }
         #[cfg(not(feature = "box-model"))]
         {
@@ -1125,7 +1215,8 @@ impl Style {
     pub const fn span_of(&self) -> u32 {
         #[cfg(feature = "box-model")]
         {
-            if self.span > 1 { self.span as u32 } else { 1 }
+            let n = (self.spans & 15) as u32;
+            if n > 1 { n } else { 1 }
         }
         #[cfg(not(feature = "box-model"))]
         {

@@ -259,8 +259,10 @@ pub enum Stick {
 pub struct Child {
     /// What it asks for along the line.
     pub item: Item,
-    /// Room around it, on all sides.
-    pub margin: u32,
+    /// Room around it along the line (before, after).
+    pub main_margin: (u32, u32),
+    /// Room around it across the line (before, after).
+    pub cross_margin: (u32, u32),
     /// Which of its margins along the line are `auto` (start, end).
     pub auto_main: (bool, bool),
     /// Which of its margins across the line are `auto` (start, end).
@@ -290,7 +292,8 @@ impl Default for Child {
                 hi: u32::MAX,
                 ..Item::default()
             },
-            margin: 0,
+            main_margin: (0, 0),
+            cross_margin: (0, 0),
             auto_main: (false, false),
             auto_cross: (false, false),
             align: CrossAlign::Start,
@@ -356,24 +359,29 @@ pub struct Extent {
 }
 
 impl Extent {
-    /// Counts a child of `size` in, with `margin` around it. `baseline` is how far under its top its first line of text
+    /// Counts a child of `size` in, with `margin` (left, top, right, bottom) around it. `baseline` is how far under its top its first line of text
     /// stands, for a child of a row that is lined up by it: such children take what is above the line and what is below it,
     /// not the tallest of them.
     #[inline]
-    pub fn add(&mut self, axis: Axis, size: Size, margin: u32, baseline: Option<u32>) {
-        let m2 = margin.saturating_mul(2);
+    pub fn add(&mut self, axis: Axis, size: Size, margin: [u32; 4], baseline: Option<u32>) {
+        let [ml, mt, mr, mb] = margin;
+        let (mw, mh) = (ml.saturating_add(mr), mt.saturating_add(mb));
+        let (m_main, m_cross) = match axis {
+            Axis::Row => (mw, mh),
+            Axis::Column => (mh, mw),
+        };
         let (main, cross) = match axis {
             Axis::Row => (size.w, size.h),
             Axis::Column => (size.h, size.w),
         };
-        self.main = self.main.saturating_add(main.saturating_add(m2));
+        self.main = self.main.saturating_add(main.saturating_add(m_main));
         match baseline {
             Some(base) => {
-                let up = margin.saturating_add(base);
+                let up = mt.saturating_add(base);
                 self.above = self.above.max(up);
-                self.below = self.below.max(size.h.saturating_add(m2).saturating_sub(up));
+                self.below = self.below.max(size.h.saturating_add(mh).saturating_sub(up));
             }
-            None => self.cross = self.cross.max(cross.saturating_add(m2)),
+            None => self.cross = self.cross.max(cross.saturating_add(m_cross)),
         }
         self.count += 1;
     }
@@ -417,14 +425,15 @@ impl Sums {
                 .unwrap_or_else(|| hold(child.cross_natural, child.cross_bounds));
             self.line_base = self
                 .line_base
-                .max(i64::from(child.margin) + i64::from(base));
+                .max(i64::from(child.cross_margin.0) + i64::from(base));
         }
         if let Some(w) = child.item.fill {
             self.weights = self.weights.saturating_add(w);
         }
         self.taken = self
             .taken
-            .saturating_add(child.margin.saturating_mul(2))
+            .saturating_add(child.main_margin.0)
+            .saturating_add(child.main_margin.1)
             .saturating_add(child.item.base());
     }
 
@@ -565,7 +574,9 @@ impl Run {
     pub fn place(&mut self, child: &Child) -> Placed {
         let line = self.line;
         let row = line.axis == Axis::Row;
-        let (m, m2) = (child.margin, child.margin.saturating_mul(2));
+        let (mb, mm) = (child.main_margin.0, child.main_margin.1);
+        let (cb, ca) = child.cross_margin;
+        let m2 = cb.saturating_add(ca);
         let item = &child.item;
         let base = item.base();
         let main_px = if self.plan.shrinks {
@@ -633,7 +644,7 @@ impl Run {
         let safe = if line.safe { cross_free } else { free };
         let cross_at = match align {
             CrossAlign::Baseline => self.line_base - i64::from(child.baseline.unwrap_or(cross_px)),
-            _ => i64::from(m),
+            _ => i64::from(cb),
         } + match (cross_a, cross_b) {
             (true, true) => cross_free / 2,
             (true, false) => cross_free,
@@ -649,9 +660,9 @@ impl Run {
         let before = self.justify.before(self.left, self.count, self.index) + auto;
         self.slot += u32::from(child.auto_main.1);
         self.index += 1;
-        let mut at = self.pos + before + i64::from(m);
+        let mut at = self.pos + before + i64::from(mb);
         if line.scrolls && child.stick != Stick::No {
-            let (len, m) = (i64::from(main_px), i64::from(m));
+            let (len, m) = (i64::from(main_px), i64::from(mm));
             at = if child.stick == Stick::End {
                 // At the far edge of the window, but not before where the content starts.
                 at.min(i64::from(line.main) - len - m)
@@ -661,7 +672,7 @@ impl Run {
                 at.max(0).min((self.content_end - len - m).max(at))
             };
         }
-        self.pos += i64::from(main_px.saturating_add(m2)) + i64::from(line.gap);
+        self.pos += i64::from(main_px.saturating_add(mb).saturating_add(mm)) + i64::from(line.gap);
         Placed {
             at,
             main: main_px,
@@ -835,17 +846,17 @@ mod tests {
     #[test]
     fn a_container_asks_for_what_its_children_take() {
         let mut e = Extent::default();
-        e.add(Axis::Row, Size::new(30, 10), 2, None);
-        e.add(Axis::Row, Size::new(20, 40), 0, None);
+        e.add(Axis::Row, Size::new(30, 10), [2; 4], None);
+        e.add(Axis::Row, Size::new(20, 40), [0; 4], None);
         assert_eq!(e.size(Axis::Row, 5), Size::new(34 + 20 + 5, 40));
         let mut e = Extent::default();
-        e.add(Axis::Column, Size::new(30, 10), 2, None);
-        e.add(Axis::Column, Size::new(20, 40), 0, None);
+        e.add(Axis::Column, Size::new(30, 10), [2; 4], None);
+        e.add(Axis::Column, Size::new(20, 40), [0; 4], None);
         assert_eq!(e.size(Axis::Column, 5), Size::new(34, 14 + 40 + 5));
         // By baseline: one stands 30 above the line and 10 below, the other 8 above and 22 below.
         let mut e = Extent::default();
-        e.add(Axis::Row, Size::new(10, 40), 0, Some(30));
-        e.add(Axis::Row, Size::new(10, 30), 0, Some(8));
+        e.add(Axis::Row, Size::new(10, 40), [0; 4], Some(30));
+        e.add(Axis::Row, Size::new(10, 30), [0; 4], Some(8));
         assert_eq!(e.size(Axis::Row, 0), Size::new(20, 30 + 22));
         assert_eq!(Extent::default().size(Axis::Row, 9), Size::new(0, 0));
     }

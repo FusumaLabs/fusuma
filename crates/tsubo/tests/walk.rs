@@ -196,7 +196,11 @@ fn style(r: &mut Rng) -> Style {
         ][r.next(4) as usize],
         justify: [Justify::Start, Justify::Center, Justify::SpaceBetween][r.next(3) as usize],
         reverse: r.next(8) == 0,
-        margin: if r.next(4) == 0 { r.next(6) } else { 0 },
+        margin: if r.next(4) == 0 {
+            [r.next(6), r.next(6), r.next(6), r.next(6)]
+        } else {
+            [0; 4]
+        },
         shrink: r.next(2),
         span: 1 + (r.next(6) == 0) as u8 * r.next(3) as u8,
         row_span: 1 + (r.next(8) == 0) as u8 * r.next(3) as u8,
@@ -832,7 +836,7 @@ fn regression_a_box_whose_padding_reaches_the_limit_is_not_moved_with_what_is_in
             width: Length::Fixed(150),
             height: Length::Fixed(10),
             // Its own edges are short of the limit, so only the page says that it is held.
-            margin: 72,
+            margin: [72; 4],
             ..Style::DEFAULT
         },
     );

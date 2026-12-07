@@ -70,7 +70,9 @@ fn boxed(s: Style, a: u8, b: u8) -> Style {
             .min_content(b.is_multiple_of(2))
             .safe(a.is_multiple_of(2)),
         6 => s.min_size(u16::MAX, u16::from(a)).max_percent(a, b),
-        1 => s.margin(a % 12).margin_auto(
+        1 => s
+            .margin_sides(a % 12, b % 9, a % 7, b % 11)
+            .margin_auto(
             b.is_multiple_of(2),
             b.is_multiple_of(3),
             b.is_multiple_of(5),

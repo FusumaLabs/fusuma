@@ -16,8 +16,8 @@ use crate::{CrossAlign, Justify, SelfAlign, Size, Track, TrackSize};
 pub struct Cell {
     /// The size it asks for, without its margin.
     pub size: Size,
-    /// Room around it, on all sides.
-    pub margin: u32,
+    /// Room around it: left, top, right, bottom.
+    pub margin: [u32; 4],
     /// How many columns of a grid it covers (at least one).
     pub span: u32,
     /// How many rows of a grid it covers (at least one).
@@ -30,18 +30,24 @@ impl Cell {
     pub const fn new(size: Size) -> Self {
         Self {
             size,
-            margin: 0,
+            margin: [0; 4],
             span: 1,
             rows: 1,
         }
     }
 
     const fn outer_w(&self) -> u32 {
-        self.size.w.saturating_add(self.margin.saturating_mul(2))
+        self.size
+            .w
+            .saturating_add(self.margin[0])
+            .saturating_add(self.margin[2])
     }
 
     const fn outer_h(&self) -> u32 {
-        self.size.h.saturating_add(self.margin.saturating_mul(2))
+        self.size
+            .h
+            .saturating_add(self.margin[1])
+            .saturating_add(self.margin[3])
     }
 }
 
@@ -912,7 +918,7 @@ mod tests {
     #[test]
     fn a_margin_counts_in_what_a_child_takes() {
         let wide = Cell {
-            margin: 6,
+            margin: [6; 4],
             ..cell(40, 10)
         };
         // 52 + 10 + 40 = 102 does not fit 100.

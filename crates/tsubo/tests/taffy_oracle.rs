@@ -167,9 +167,13 @@ fn child_style(r: &mut Rng, parent: Axis, hug: bool, leaf: bool) -> Style {
             SelfAlign::Stretch,
         ][r.next(6) as usize],
         margin: if auto == 0 && r.next(2) == 0 {
-            r.next(7)
+            if r.next(3) == 0 {
+                [r.next(7); 4]
+            } else {
+                [r.next(7), r.next(7), r.next(7), r.next(7)]
+            }
         } else {
-            0
+            [0; 4]
         },
         auto_margin: [auto & 1 != 0, auto & 2 != 0, auto & 4 != 0, auto & 8 != 0],
         min,
@@ -213,7 +217,7 @@ fn case(r: &mut Rng) -> Tree {
         Style {
             width: Length::Fixed(500 + r.next(300)),
             height: Length::Fixed(500 + r.next(300)),
-            margin: 0,
+            margin: [0; 4],
             auto_margin: [false; 4],
             min: Size::new(0, 0),
             max: Size::new(u32::MAX, u32::MAX),
@@ -263,7 +267,7 @@ fn build_taffy(tree: &Tree) -> (t::TaffyTree<()>, Vec<Option<t::NodeId>>) {
             if s.auto_margin[k] {
                 t::LengthPercentageAuto::AUTO
             } else {
-                t::LengthPercentageAuto::from_length(s.margin as f32)
+                t::LengthPercentageAuto::from_length(s.margin[k] as f32)
             }
         };
         let style = t::Style {
@@ -366,8 +370,10 @@ fn theirs(tree: &Tree) -> (Vec<Rect>, bool) {
             .kids
             .iter()
             .map(|&k| {
-                i64::from(if row { rects[k].w } else { rects[k].h })
-                    + 2 * i64::from(tree.0[k].style.margin)
+                i64::from(if row { rects[k].w } else { rects[k].h }) + {
+                    let m = tree.0[k].style.margin;
+                    i64::from(if row { m[0] + m[2] } else { m[1] + m[3] })
+                }
             })
             .sum::<i64>()
             + i64::from(s.gap) * (n.kids.len() as i64 - 1).max(0);
@@ -375,8 +381,10 @@ fn theirs(tree: &Tree) -> (Vec<Rect>, bool) {
             .kids
             .iter()
             .map(|&k| {
-                i64::from(if row { rects[k].h } else { rects[k].w })
-                    + 2 * i64::from(tree.0[k].style.margin)
+                i64::from(if row { rects[k].h } else { rects[k].w }) + {
+                    let m = tree.0[k].style.margin;
+                    i64::from(if row { m[1] + m[3] } else { m[0] + m[2] })
+                }
             })
             .max()
             .unwrap_or(0);

@@ -67,7 +67,7 @@ impl<const N: usize> Cells for Kids<'_, N> {
         let n = &self.tree.nodes[usize::from(id)];
         Cell {
             size: n.size,
-            margin: n.style.margin_px(),
+            margin: n.style.margins(),
             span: n.style.span_of(),
             rows: n.style.rspan_of(),
         }
@@ -87,7 +87,7 @@ fn weight(w: u16) -> u32 {
 /// How `child` sits across its line: its own `align_self` (with `box-model`), else what the container says.
 #[cfg(feature = "box-model")]
 fn across(child: &Style, parent: CrossAlign) -> CrossAlign {
-    tsubo::tree::align_of(child.align_self, parent)
+    tsubo::tree::align_of(child.align_self_of(), parent)
 }
 
 /// How `child` sits across its line: what the container says (no `align_self` without `box-model`).
@@ -541,7 +541,7 @@ impl<const N: usize> Tree<N> {
             | Kind::Surface { .. } => match self.live(n.first) {
                 Some(c) => {
                     let child = &self.nodes[usize::from(c)];
-                    top.saturating_add(child.style.margin_px())
+                    top.saturating_add(child.style.margins()[1])
                         .saturating_add(child.base())
                 }
                 None => size.h,
@@ -625,7 +625,7 @@ impl<const N: usize> Tree<N> {
                     all.add(
                         axis,
                         child.size,
-                        child.style.margin_px(),
+                        child.style.margins(),
                         lined.then(|| child.base()),
                     );
                 }
@@ -707,7 +707,7 @@ impl<const N: usize> Tree<N> {
             {
                 continue;
             }
-            let bottom = offset(inner.y, i64::from(bottom) - i64::from(st.margin_px()));
+            let bottom = offset(inner.y, i64::from(bottom) - i64::from(st.margins()[3]));
             let h = (i64::from(bottom) - i64::from(r.y)).max(i64::from(r.h)) as u32;
             self.set_rect(k, Rect::new(r.x, r.y, r.w, h));
         }
@@ -752,10 +752,12 @@ impl<const N: usize> Tree<N> {
             let y = y.saturating_add(lines.shift(cur.lines().saturating_sub(1)));
             let n = &self.nodes[ci];
             let (s, style) = (n.size, n.style);
-            let m = style.margin_px();
-            let m2 = m.saturating_mul(2);
+            let [ml, mt, mr, mb] = style.margins();
+            // Along the line, margins are of the near and far side: a mirrored row measures from the right.
+            let m = if self.rtl { mr } else { ml };
+            let (m2w, m2h) = (ml.saturating_add(mr), mt.saturating_add(mb));
             let (bw, dx) = if grid.count() > 0 {
-                Self::in_cell(&style, &st, s.w, (w, m2))
+                Self::in_cell(&style, &st, s.w, (w, m2w))
             } else {
                 (s.w, 0)
             };
@@ -763,7 +765,7 @@ impl<const N: usize> Tree<N> {
                 Length::Fixed(f) => Some(f),
                 _ => None,
             };
-            let (h, dy) = tsubo::wrap::in_line(across(&style, st.align), fixed, s.h, line_h, m2);
+            let (h, dy) = tsubo::wrap::in_line(across(&style, st.align), fixed, s.h, line_h, m2h);
             let (sx, sy) = self.nodes[ci].shift;
             let x = i64::from(x) + i64::from(m) + i64::from(dx);
             let left = if self.rtl {
@@ -773,7 +775,7 @@ impl<const N: usize> Tree<N> {
             };
             let rect = Rect::new(
                 left,
-                offset(inner.y, i64::from(y) + i64::from(m) + i64::from(dy)),
+                offset(inner.y, i64::from(y) + i64::from(mt) + i64::from(dy)),
                 bw,
                 h,
             );
@@ -799,8 +801,8 @@ impl<const N: usize> Tree<N> {
     /// Where a child of `grid` sits in its cell: its own `justify-self`, else the grid's `justify-items`.
     #[cfg(feature = "box-model")]
     fn cell_place(child: &Style, grid: &Style) -> SelfAlign {
-        match child.justify_self {
-            SelfAlign::Auto => grid.justify_items,
+        match child.justify_self_of() {
+            SelfAlign::Auto => grid.justify_items_of(),
             other => other,
         }
     }
@@ -1163,6 +1165,7 @@ impl<const N: usize> Tree<N> {
             item.fill = None;
         }
         let (auto_main, auto_cross) = style.autos(row, flip);
+        let (main_margin, cross_margin) = style.margins_in(row, flip);
         let (pad_main, pad_cross) = match axis {
             Axis::Row => (style.pad_w(), style.pad_h()),
             Axis::Column => (style.pad_h(), style.pad_w()),
@@ -1174,7 +1177,8 @@ impl<const N: usize> Tree<N> {
             && (matches!(child.kind, Kind::Label { .. }) || style.wrapping() != Intrinsic::Auto);
         Child {
             item,
-            margin: style.margin_px(),
+            main_margin,
+            cross_margin,
             auto_main,
             auto_cross,
             align: style.align_in(align),
@@ -2850,6 +2854,130 @@ mod tests {
         assert_eq!(rect(&t, x).w, 40);
         assert_eq!(rect(&t, x).x - rect(&t, g).x, 5);
         assert_eq!(rect(&t, y).x - rect(&t, g).x, 50);
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_margin_can_differ_on_each_side() {
+        // A row: the margins on its line are the left and the right, the ones across it the top and the bottom.
+        let mut t = Tree::<16>::new();
+        let root = t
+            .column(None, Style::new().align(CrossAlign::Start))
+            .unwrap();
+        let row = t.row(Some(root), Style::new()).unwrap();
+        let a = t
+            .spacer(Some(row), fixed(20, 10).margin_sides(7, 2, 3, 5))
+            .unwrap();
+        let b = t.spacer(Some(row), fixed(20, 10)).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 200, 200));
+        assert_eq!(rect(&t, a), Rect::new(7, 2, 20, 10));
+        assert_eq!(rect(&t, b).x, 7 + 20 + 3);
+        // The row is as tall as the tallest child with its margins (17), and as wide as they are together.
+        assert_eq!((rect(&t, row).w, rect(&t, row).h), (7 + 20 + 3 + 20, 17));
+        // Reversed, the row runs from the right and the margins turn with it.
+        let mut t = Tree::<16>::new();
+        let root = t
+            .column(None, Style::new().align(CrossAlign::Start))
+            .unwrap();
+        let row = t
+            .row(
+                Some(root),
+                Style::new().width(Length::Fixed(100)).reverse(true),
+            )
+            .unwrap();
+        let a = t
+            .spacer(Some(row), fixed(20, 10).margin_sides(7, 0, 3, 0))
+            .unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 200, 200));
+        assert_eq!(
+            rect(&t, a).x,
+            100 - 3 - 20,
+            "the right margin is on the start side"
+        );
+        // A column: the top and the bottom are on the line, the left and the right across it.
+        let mut t = Tree::<16>::new();
+        let root = t
+            .column(None, Style::new().align(CrossAlign::Start))
+            .unwrap();
+        let col = t.column(Some(root), Style::new()).unwrap();
+        let a = t
+            .spacer(Some(col), fixed(20, 10).margin_sides(4, 6, 8, 1))
+            .unwrap();
+        let b = t.spacer(Some(col), fixed(20, 10)).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 200, 200));
+        assert_eq!(rect(&t, a), Rect::new(4, 6, 20, 10));
+        assert_eq!(rect(&t, b).y, 6 + 10 + 1);
+        assert_eq!(
+            (rect(&t, col).w, rect(&t, col).h),
+            (4 + 20 + 8, 6 + 10 + 1 + 10)
+        );
+        // A wrapping row: two of 30 with 3 and 9 around them fill 84 of 100, so the third goes to the next line.
+        let mut t = Tree::<16>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let flow = t
+            .flow(Some(root), Style::new().width(Length::Fixed(100)).gap(0))
+            .unwrap();
+        let kid = |t: &mut Tree<16>| {
+            t.spacer(Some(flow), fixed(30, 10).margin_sides(3, 1, 9, 4))
+                .unwrap()
+        };
+        let (a, b, c) = (kid(&mut t), kid(&mut t), kid(&mut t));
+        t.update(&screen(), &THEME, Rect::new(0, 0, 200, 200));
+        assert_eq!(rect(&t, a), Rect::new(3, 1, 30, 10));
+        assert_eq!(rect(&t, b).x, 42 + 3);
+        assert_eq!(rect(&t, c), Rect::new(3, 15 + 1, 30, 10));
+        // A grid: a cell of 50 holds the child less its margins, and a mirrored grid counts them from the other side.
+        for rtl in [false, true] {
+            let mut t = Tree::<16>::new();
+            t.set_rtl(rtl);
+            let root = t.column(None, Style::new()).unwrap();
+            let g = t
+                .grid(Some(root), 2, Style::new().width(Length::Fixed(100)).gap(0))
+                .unwrap();
+            let x = t
+                .spacer(
+                    Some(g),
+                    Style::new()
+                        .height(Length::Fixed(10))
+                        .margin_sides(10, 3, 2, 0),
+                )
+                .unwrap();
+            t.update(&screen(), &THEME, Rect::new(0, 0, 200, 200));
+            let at = if rtl { 100 - 2 - 38 } else { 10 };
+            assert_eq!(rect(&t, x).w, 38, "rtl {rtl}");
+            assert_eq!(rect(&t, x).x - rect(&t, g).x, at, "rtl {rtl}");
+            assert_eq!(rect(&t, x).y - rect(&t, g).y, 3, "rtl {rtl}");
+        }
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_top_margin_moves_a_baseline_aligned_child_down() {
+        let mut t = Tree::<8>::new();
+        let root = t
+            .column(None, Style::new().align(CrossAlign::Start))
+            .unwrap();
+        let row = t
+            .row(Some(root), Style::new().align(CrossAlign::Baseline))
+            .unwrap();
+        let a = t.label(Some(row), "one", TextRole::Body).unwrap();
+        let b = t.label(Some(row), "two", TextRole::Body).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 300, 100));
+        let line = rect(&t, row).h;
+        t.set_style(b, Style::new().margin_sides(0, 9, 0, 0));
+        t.update(&screen(), &THEME, Rect::new(0, 0, 300, 100));
+        // Same text, so one baseline each: `b` has 9 more above it, so `a` is let down by 9 to meet it.
+        assert_eq!(rect(&t, b).y, 9);
+        assert_eq!(
+            rect(&t, a).y,
+            9,
+            "a's top margin is none, its baseline meets b's"
+        );
+        // A bottom margin changes the height of the line only.
+        t.set_style(b, Style::new().margin_sides(0, 0, 0, 9));
+        t.update(&screen(), &THEME, Rect::new(0, 0, 300, 100));
+        assert_eq!((rect(&t, a).y, rect(&t, b).y), (0, 0));
+        assert_eq!(rect(&t, row).h, line + 9);
     }
 
     #[cfg(feature = "box-model")]

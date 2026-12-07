@@ -56,8 +56,8 @@ pub struct Style {
     pub safe: bool,
     /// Where this box sits across its parent's direction, if not where the parent puts its children.
     pub align_self: SelfAlign,
-    /// Room around the box, on all sides.
-    pub margin: u32,
+    /// Room around the box: left, top, right, bottom.
+    pub margin: [u32; 4],
     /// Which margins are `auto`: left, top, right, bottom.
     pub auto_margin: [bool; 4],
     /// The least width and height.
@@ -114,7 +114,7 @@ impl Style {
         reverse: false,
         safe: false,
         align_self: SelfAlign::Auto,
-        margin: 0,
+        margin: [0; 4],
         auto_margin: [false; 4],
         min: Size::new(0, 0),
         max: Size::new(u32::MAX, u32::MAX),
@@ -913,7 +913,8 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
         // The walk tells when a child over several rows has ended; here that is asked for when the child is met (below).
         while cur.take_ended().is_some() {}
         let (cs, size) = (tree.style(slot.id), tree.measured(slot.id));
-        let (m, m2) = (cs.margin, cs.margin.saturating_mul(2));
+        let [ml, mt, mr, mb] = cs.margin;
+        let (m2w, m2h) = (ml.saturating_add(mr), mt.saturating_add(mb));
         let (w, dx) = if grid.count() > 0 {
             let place = match cs.justify_self {
                 SelfAlign::Auto => st.justify_items,
@@ -924,7 +925,7 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
                 Length::Percent(p) => (true, percent(slot.w, p)),
                 _ => (false, size.w),
             };
-            in_cell(place, sized, own, slot.w, m2)
+            in_cell(place, sized, own, slot.w, m2w)
         } else {
             (size.w, 0)
         };
@@ -933,7 +934,7 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
             _ => None,
         };
         let align = align_of(cs.align_self, st.align);
-        let (mut h, dy) = in_line(align, fixed, size.h, slot.line_h, m2);
+        let (mut h, dy) = in_line(align, fixed, size.h, slot.line_h, m2h);
         // A stretched child over several rows reaches down to the bottom of its last one: a copy of the walk goes on until
         // that row is known.
         if cs.row_span > 1 && align == CrossAlign::Stretch && cs.height == Length::Content {
@@ -942,7 +943,7 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
                 let more = wrap.next(&kids, inner.w, &grid, &mut ahead).is_some();
                 while let Some((kid, bottom)) = ahead.take_ended() {
                     if kid == slot.id {
-                        h = h.max(bottom.saturating_sub(slot.y).saturating_sub(m2));
+                        h = h.max(bottom.saturating_sub(slot.y).saturating_sub(m2h));
                         break 'ahead;
                     }
                 }
@@ -958,8 +959,8 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
             (i64::from(base) + i64::from(by)).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
         };
         let rect = Rect::new(
-            far(inner.x, slot.x.saturating_add(m).saturating_add(dx)),
-            far(inner.y, y.saturating_add(m).saturating_add(dy)),
+            far(inner.x, slot.x.saturating_add(ml).saturating_add(dx)),
+            far(inner.y, y.saturating_add(mt).saturating_add(dy)),
             w,
             h,
         );
@@ -998,6 +999,13 @@ fn child_of<T: Nodes>(tree: &T, id: T::Id, parent: &Style, line: &Line) -> Optio
         (Axis::Column, false) => ((t, b), (l, r)),
         (Axis::Column, true) => ((b, t), (l, r)),
     };
+    let [ml, mt, mr, mb] = st.margin;
+    let (main_m, cross_m) = match (axis, parent.reverse) {
+        (Axis::Row, false) => ((ml, mr), (mt, mb)),
+        (Axis::Row, true) => ((mr, ml), (mt, mb)),
+        (Axis::Column, false) => ((mt, mb), (ml, mr)),
+        (Axis::Column, true) => ((mb, mt), (ml, mr)),
+    };
     let (lo, hi) = st.bounds(axis);
     // A box is never smaller than its own padding, so a fill starts from at least that (CSS: the flex base size is a content
     // size floored at nothing, with the padding around it).
@@ -1024,7 +1032,8 @@ fn child_of<T: Nodes>(tree: &T, id: T::Id, parent: &Style, line: &Line) -> Optio
             shrink: st.shrink,
             rigid: pad,
         },
-        margin: st.margin,
+        main_margin: main_m,
+        cross_margin: cross_m,
         auto_main,
         auto_cross,
         align: align_of(st.align_self, parent.align),

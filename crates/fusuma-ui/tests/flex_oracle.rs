@@ -41,7 +41,8 @@ impl Rng {
 struct Child {
     main: Length,
     cross: Option<u32>,
-    margin: u8,
+    /// The margin on each side: left, top, right, bottom.
+    margin: [u8; 4],
     min: (u16, u16),
     max: (u16, u16),
     align_self: SelfAlign,
@@ -163,9 +164,18 @@ fn case(r: &mut Rng) -> Case {
                 cross,
                 auto,
                 margin: if auto == 0 && r.next(2) == 0 {
-                    r.next(7) as u8
+                    if r.next(3) == 0 {
+                        [r.next(7) as u8; 4]
+                    } else {
+                        [
+                            r.next(7) as u8,
+                            r.next(7) as u8,
+                            r.next(7) as u8,
+                            r.next(7) as u8,
+                        ]
+                    }
                 } else {
-                    0
+                    [0; 4]
                 },
                 min,
                 max,
@@ -249,7 +259,7 @@ fn ours(c: &Case) -> Vec<Rect> {
         .map(|k| {
             let mut s = Style::new()
                 .padding(u32::from(k.pad))
-                .margin(k.margin)
+                .margin_sides(k.margin[0], k.margin[1], k.margin[2], k.margin[3])
                 .margin_auto(
                     k.auto & 1 != 0,
                     k.auto & 2 != 0,
@@ -323,7 +333,7 @@ fn theirs(c: &Case) -> Vec<Rect> {
                     t::LengthPercentageAuto::from_length(f32::from(v))
                 }
             };
-            let m = t::LengthPercentageAuto::from_length(f32::from(k.margin));
+            let m = |i: usize| t::LengthPercentageAuto::from_length(f32::from(k.margin[i]));
             let (grow, basis) = match k.main {
                 Length::Fill(w) => (f32::from(w), t::Dimension::from_length(f32::from(k.basis))),
                 _ => (0.0, t::Dimension::AUTO),
@@ -369,18 +379,18 @@ fn theirs(c: &Case) -> Vec<Rect> {
                     height: max_h,
                 },
                 margin: {
-                    let side = |bit: u8| {
+                    let side = |bit: u8, i: usize| {
                         if k.auto & bit != 0 {
                             t::LengthPercentageAuto::AUTO
                         } else {
-                            m
+                            m(i)
                         }
                     };
                     t::Rect {
-                        left: side(1),
-                        right: side(4),
-                        top: side(2),
-                        bottom: side(8),
+                        left: side(1, 0),
+                        right: side(4, 2),
+                        top: side(2, 1),
+                        bottom: side(8, 3),
                     }
                 },
                 flex_grow: grow,
@@ -473,7 +483,11 @@ fn rows_and_columns_agree_with_taffys_flexbox() {
             + c.kids
                 .iter()
                 .zip(&b)
-                .map(|(k, r)| i64::from(if row { r.w } else { r.h }) + 2 * i64::from(k.margin))
+                .map(|(k, r)| {
+                    let m = k.margin;
+                    i64::from(if row { r.w } else { r.h })
+                        + i64::from(if row { m[0] + m[2] } else { m[1] + m[3] })
+                })
                 .sum::<i64>();
         let inner = i64::from(if row { c.w } else { c.h }) - 2 * c.padding as i64;
         // A known difference (about 1 in 14 000 random cases): a fill with a basis and bounds that also shrinks. CSS weighs it by its basis but freezes it by its clamped size.
