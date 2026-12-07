@@ -155,6 +155,22 @@ impl Mode {
             Self::Dark => "Dark",
         }
     }
+
+    /// The word a host keeps between runs (`system`, `light`, `dark`).
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    /// The mode a kept word names; `None` for anything else (a stale or edited value is ignored).
+    #[must_use]
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.key() == key)
+    }
 }
 
 /// The text of the theme dropdown's button: the palette and the mode that are on (a watch has the palette's short
@@ -1975,6 +1991,21 @@ impl Showcase {
     #[must_use]
     pub const fn page(&self) -> Page {
         self.model().page
+    }
+
+    /// The mode the person chose (System until they pick Light or Dark).
+    #[must_use]
+    pub const fn mode(&self) -> Mode {
+        self.model().mode
+    }
+
+    /// Starts in a mode a host kept from the last run.
+    pub fn set_start_mode(&mut self, mode: Mode) {
+        if mode != self.model().mode {
+            self.send(Msg::Mode(
+                Mode::ALL.iter().position(|m| *m == mode).unwrap_or(0) as u8,
+            ));
+        }
     }
 
     /// Whether the dark theme is on.
@@ -4387,6 +4418,24 @@ mod tests {
         assert_eq!(s.is_dark(), !was, "the same again keeps it");
         App::appearance(&mut s, was);
         assert_eq!(s.is_dark(), was);
+    }
+
+    #[test]
+    fn a_kept_mode_comes_back_and_a_stale_word_is_ignored() {
+        for m in Mode::ALL {
+            assert_eq!(Mode::from_key(m.key()), Some(m));
+        }
+        assert_eq!(Mode::from_key("Dark"), None);
+        assert_eq!(Mode::from_key(""), None);
+        let (mut s, _) = app();
+        assert_eq!(s.mode(), Mode::System);
+        s.set_start_mode(Mode::Dark);
+        assert!(s.is_dark() && s.mode() == Mode::Dark);
+        s.set_start_mode(Mode::Light);
+        assert!(!s.is_dark() && s.mode() == Mode::Light);
+        // The same mode again changes nothing.
+        s.set_start_mode(Mode::Light);
+        assert_eq!(s.mode(), Mode::Light);
     }
 
     #[test]

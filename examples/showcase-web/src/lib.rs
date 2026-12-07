@@ -103,6 +103,8 @@ struct State {
     engaged: bool,
     /// A framed app has the finger that is down (it landed on something that scrolls).
     touching: bool,
+    /// The mode last kept in `localStorage` (see [`remember_mode`]).
+    kept_mode: &'static str,
 }
 
 type Shared = Rc<RefCell<State>>;
@@ -180,10 +182,39 @@ fn schedule(state: &Shared) {
 }
 
 /// One frame: time passes in the app, what changed is drawn, and it is shown on the canvas.
+/// The key the mode is kept under in `localStorage`.
+const MODE_KEY: &str = "fusuma.mode";
+
+/// The mode kept from the last visit, if any (storage can be shut off, so every step may fail).
+#[cfg(not(feature = "program"))]
+fn kept_mode() -> Option<fusuma_gallery::Mode> {
+    let word = window().local_storage().ok()??.get_item(MODE_KEY).ok()??;
+    fusuma_gallery::Mode::from_key(&word)
+}
+
+/// Keeps the mode when the person changes it, so the next visit starts in it.
+#[cfg(not(feature = "program"))]
+fn remember_mode(s: &mut State) {
+    let now = s.shell.app.mode().key();
+    if now != s.kept_mode {
+        s.kept_mode = now;
+        if let Ok(Some(store)) = window().local_storage() {
+            let _ = store.set_item(MODE_KEY, now);
+        }
+    }
+}
+
+#[cfg(feature = "program")]
+fn remember_mode(_: &mut State) {}
+
 fn frame(state: &Shared) {
     let again = {
         let mut guard = state.borrow_mut();
         let s = &mut *guard;
+        // An embedded frame keeps nothing: the page around it chooses the look.
+        if !s.embed {
+            remember_mode(s);
+        }
         s.scheduled = false;
         let (w, h) = s.size;
         let now = now_ms().floor() as u64;
@@ -1135,6 +1166,15 @@ async fn run() -> Result<(), JsValue> {
     );
     // `embed=1`: only the page, for a web page that frames one part of the gallery.
     let embed = param("embed").is_some_and(|v| v != "0");
+    // The last visit's mode, unless the address asks for a look (a screenshot) or this is a frame.
+    #[cfg(not(feature = "program"))]
+    let kept = (!embed && param("dark").is_none())
+        .then(kept_mode)
+        .flatten();
+    #[cfg(not(feature = "program"))]
+    if let Some(mode) = kept {
+        shell.app.set_start_mode(mode);
+    }
     #[cfg(not(feature = "program"))]
     if embed {
         shell.app.set_embed(true);
@@ -1189,6 +1229,7 @@ async fn run() -> Result<(), JsValue> {
         embed,
         engaged: !embed,
         touching: false,
+        kept_mode: kept.map_or("", fusuma_gallery::Mode::key),
     }));
     PAGE.with(|page| *page.borrow_mut() = Some(state.clone()));
     state
