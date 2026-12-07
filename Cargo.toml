@@ -13,6 +13,7 @@ members = [
     "crates/fusuma-text",
     "crates/fusuma-platform",
     "crates/fusuma-platform-desktop",
+    "crates/fusuma-platform-web",
     "crates/fusuma-platform-embedded",
     "crates/fusuma-access",
     "crates/fusuma-cells",
@@ -76,6 +77,7 @@ fusuma-charts = { path = "crates/fusuma-charts", version = "0.2.0" }
 fusuma-text = { path = "crates/fusuma-text", version = "0.2.0", default-features = false }
 parley = { version = "0.13", default-features = false, features = ["libm"] }
 fusuma-access = { path = "crates/fusuma-access", version = "0.2.0" }
+fusuma-platform-web = { path = "crates/fusuma-platform-web", version = "0.2.0" }
 fusuma-platform-desktop = { path = "crates/fusuma-platform-desktop", version = "0.2.0" }
 fusuma-anim = { path = "crates/fusuma-anim", version = "0.2.0" }
 fusuma-cells = { path = "crates/fusuma-cells", version = "0.2.0" }

@@ -903,6 +903,10 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> App for Runner<
         self.tree.invalidate();
     }
 
+    fn scrolls_at(&self, at: fusuma_render::Point, horizontal: bool, delta: i32) -> bool {
+        self.tree.wheel_moves(at, horizontal, delta)
+    }
+
     fn host_surfaces(&mut self, on: bool) {
         self.tree.set_host_surfaces(on);
     }

@@ -1,0 +1,39 @@
+[package]
+name = "fusuma-platform-web"
+description = "Fusuma in a web page: an app on one canvas, drawn by Vello on WebGPU or the CPU, with touch, keys, an input method, the clipboard and a screen-reader copy"
+readme = "README.md"
+documentation = "https://docs.rs/fusuma-platform-web"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords = ["gui", "web", "wasm", "canvas", "vello"]
+categories = ["gui", "wasm"]
+
+[package.metadata.docs.rs]
+targets = ["wasm32-unknown-unknown"]
+
+# WebAssembly only: the crate is empty on any other target.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+fusuma = { workspace = true, features = ["std", "toml", "renderer-vello-cpu", "renderer-vello-gpu", "fonts"] }
+fusuma-access = { workspace = true }
+wgpu = { workspace = true, features = ["webgpu"] }
+wasm-bindgen-futures = "0.4"
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+console_error_panic_hook = "0.1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies.web-sys]
+version = "0.3"
+features = [
+    "Window", "Document", "Storage", "HtmlInputElement", "NamedNodeMap", "Attr", "NodeList", "MediaQueryList", "MediaQueryListEvent", "Element", "HtmlElement", "HtmlCanvasElement", "HtmlTextAreaElement",
+    "CanvasRenderingContext2d", "ImageData", "CssStyleDeclaration", "DomRect",
+    "MouseEvent", "WheelEvent", "KeyboardEvent", "TouchEvent", "TouchList", "Touch", "InputEvent",
+    "CompositionEvent", "ClipboardEvent", "DataTransfer", "Event", "EventTarget", "FocusEvent",
+    "AddEventListenerOptions", "FocusOptions", "Performance", "console", "Navigator", "Clipboard", "Location", "UrlSearchParams", "Node", "DomTokenList",
+]
+
+[lints]
+workspace = true

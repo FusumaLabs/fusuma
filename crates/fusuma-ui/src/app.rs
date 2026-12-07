@@ -139,6 +139,14 @@ pub trait App {
         Ok(())
     }
 
+    /// Whether a wheel turn or a finger drag of `delta` pixels at `at` would move something of the app's: down a column
+    /// (`horizontal` false) or along a row. A web page that frames the app keeps the turn for itself when it would not. The
+    /// default says yes, so the app has every turn.
+    fn scrolls_at(&self, at: fusuma_render::Point, horizontal: bool, delta: i32) -> bool {
+        let _ = (at, horizontal, delta);
+        true
+    }
+
     /// Asks for the whole picture to be drawn again (the host lost what it showed: a GPU that kept failing). The default
     /// does nothing.
     fn redraw_all(&mut self) {}

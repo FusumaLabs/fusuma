@@ -2341,6 +2341,10 @@ impl App for Showcase {
         self.app.redraw_all();
     }
 
+    fn scrolls_at(&self, at: fusuma::render::Point, horizontal: bool, delta: i32) -> bool {
+        self.tree().wheel_moves(at, horizontal, delta)
+    }
+
     fn host_surfaces(&mut self, on: bool) {
         self.app.host_surfaces(on);
     }
@@ -2891,6 +2895,21 @@ mod tests {
         assert_eq!(
             s.tree().slider_value(s.widgets().slider.unwrap()),
             Some(950)
+        );
+    }
+
+    #[test]
+    fn the_app_says_where_a_turn_would_move_something_for_a_page_that_frames_it() {
+        let (mut s, mut r) = app();
+        go(&mut s, Page::List);
+        s.frame(&mut r).unwrap();
+        let view = s.rect_of(s.widgets().list.unwrap()).unwrap();
+        let on = Point::new(view.x + 20, view.y + 20);
+        assert!(App::scrolls_at(&s, on, false, 30), "the list scrolls down");
+        let off = Point::new(-5, -5);
+        assert!(
+            !App::scrolls_at(&s, off, false, 30),
+            "nothing under a point outside the screen"
         );
     }
 

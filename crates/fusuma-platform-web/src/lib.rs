@@ -1,0 +1,24 @@
+//! The web host: a `fusuma` [`App`] in a page.
+//!
+//! One `<canvas>` and nothing else the page has to provide: [`run`] takes the canvas, draws the app with Vello (on the
+//! browser's WebGPU when it has it, else on the CPU into WebAssembly memory, a changed rectangle at a time), and feeds it the
+//! page's pointer, touch, wheel, keys, clipboard and input method (a hidden `<textarea>` follows the focused field and takes
+//! typing and a phone's keyboard). A hidden copy of the widgets with ARIA is kept for a screen reader.
+//!
+//! The address can ask for a look: `?renderer=cpu|gpu`, `?dpr=0.7` (fewer pixels), `?embed=1` (the page around keeps the
+//! wheel, the finger and the keys until a press inside) and `?stats=1` (`data-frames`, `data-draw-ms` on the canvas); an app
+//! reads its own through [`Page::param`].
+//!
+//! ```ignore
+//! #[wasm_bindgen(start)]
+//! pub fn start() { fusuma_platform_web::start(Config::new(include_str!("../fusuma.toml")), |page| MyApp::new(page.width, page.height)); }
+//! ```
+//!
+//! The crate is WebAssembly only: on any other target it is empty, so a workspace builds everywhere.
+
+#[cfg(target_arch = "wasm32")]
+mod web;
+#[cfg(target_arch = "wasm32")]
+pub use web::{Config, Page, local_get, local_set, start};
+
+pub mod calc;

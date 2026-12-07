@@ -1518,6 +1518,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "fusuma-platform-web"
+version = "0.2.0"
+dependencies = [
+ "console_error_panic_hook",
+ "fusuma",
+ "fusuma-access",
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
+]
+
+[[package]]
 name = "fusuma-render"
 version = "0.2.0"
 dependencies = [
@@ -1628,16 +1642,11 @@ dependencies = [
 name = "fusuma-showcase-web"
 version = "0.2.0"
 dependencies = [
- "console_error_panic_hook",
  "fusuma",
- "fusuma-access",
  "fusuma-gallery",
+ "fusuma-platform-web",
  "fusuma-showcase",
- "js-sys",
  "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
- "wgpu",
 ]
 
 [[package]]

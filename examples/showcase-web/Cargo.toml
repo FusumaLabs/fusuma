@@ -18,25 +18,10 @@ crate-type = ["cdylib", "rlib"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 fusuma-gallery = { path = "../gallery" }
-fusuma-access = { path = "../../crates/fusuma-access" }
+fusuma-platform-web = { path = "../../crates/fusuma-platform-web" }
 fusuma-showcase = { path = "../showcase", default-features = false, optional = true }
-fusuma = { path = "../../crates/fusuma", features = ["std", "toml", "renderer-vello-cpu", "renderer-vello-gpu", "fonts-fusuma", "icons"] }
-# Vello on WebGPU (the browser's), with the CPU as the fallback.
-wgpu = { workspace = true, features = ["webgpu"] }
-wasm-bindgen-futures = "0.4"
+fusuma = { path = "../../crates/fusuma", features = ["fonts-fusuma", "icons"] }
 wasm-bindgen = "=0.2.130"
-js-sys = "0.3"
-console_error_panic_hook = "0.1"
-
-[target.'cfg(target_arch = "wasm32")'.dependencies.web-sys]
-version = "0.3"
-features = [
-    "Window", "Document", "Storage", "HtmlInputElement", "NamedNodeMap", "Attr", "NodeList", "MediaQueryList", "MediaQueryListEvent", "Element", "HtmlElement", "HtmlCanvasElement", "HtmlTextAreaElement",
-    "CanvasRenderingContext2d", "ImageData", "CssStyleDeclaration", "DomRect",
-    "MouseEvent", "WheelEvent", "KeyboardEvent", "TouchEvent", "TouchList", "Touch", "InputEvent",
-    "CompositionEvent", "ClipboardEvent", "DataTransfer", "Event", "EventTarget", "FocusEvent",
-    "AddEventListenerOptions", "FocusOptions", "Performance", "console", "Navigator", "Clipboard", "Location", "UrlSearchParams", "Node", "DomTokenList",
-]
 
 [lints]
 workspace = true

@@ -435,6 +435,13 @@ mod tests {
         ticks: u32,
     }
 
+    #[test]
+    fn an_app_has_every_turn_unless_it_says_otherwise() {
+        let spy = Spy::default();
+        assert!(spy.scrolls_at(fusuma_render::Point::new(0, 0), false, 10));
+        assert!(spy.scrolls_at(fusuma_render::Point::new(-9, 5), true, -10));
+    }
+
     impl App for Spy {
         fn pointer(&mut self, _: Pointer) {
             self.seen[0] += 1;
