@@ -111,19 +111,41 @@ impl<const N: usize> Tree<N> {
         } else {
             offset
         };
+        self.nearest_point(s, end)
+    }
+
+    /// The rest place of snapping container `s` nearest to `end`; for a `proximity` container only one within a third of the
+    /// window of it (`None` then: it stops where it is). `None` if it does not snap.
+    fn nearest_point(&self, s: usize, end: i32) -> Option<i32> {
         let mut best: Option<i32> = None;
+        let far = |x: i32| (i64::from(x) - i64::from(end)).abs();
         self.snap_points(s, |at| {
-            let far = |x: i32| (i64::from(x) - i64::from(end)).abs();
             if best.is_none_or(|b| far(at) < far(b)) {
                 best = Some(at);
             }
         })?;
-        best
+        let (proximity, view) = (self.nodes[s].kind.proximity(), self.view_len(s));
+        best.filter(|&b| !proximity || far(b) * 3 <= i64::from(view))
+    }
+
+    /// The length of the window of container `s` along its axis.
+    fn view_len(&self, s: usize) -> i32 {
+        let r = self.nodes[s].rect;
+        i32::try_from(if self.nodes[s].kind.scrolls_x() {
+            r.w
+        } else {
+            r.h
+        })
+        .unwrap_or(i32::MAX)
     }
 
     /// Where a snapping container `s` goes for one step of the wheel in the direction `dir` (positive is further on): the next rest
     /// place past `offset`, or the end of the content; the one before it for a negative `dir`. `None` if it does not snap.
     pub(crate) fn snap_step(&self, s: usize, offset: i32, dir: i32) -> Option<i32> {
+        if self.nodes[s].kind.proximity() {
+            // Free to stop anywhere: the wheel moves by its pixels, and the content takes a rest place only if one is near.
+            return self.nearest_point(s, offset.saturating_add(dir));
+        }
         let mut best: Option<i32> = None;
         self.snap_points(s, |at| {
             let ahead = if dir > 0 { at > offset } else { at < offset };
@@ -155,6 +177,10 @@ impl<const N: usize> Tree<N> {
             Kind::Scroll { snap, .. } => snap,
             _ => crate::scrollbar::SnapAlign::Start,
         };
+        let pad = match self.nodes[s].kind {
+            Kind::Scroll { snap_pad, .. } => i64::from(snap_pad),
+            _ => 0,
+        };
         let mut pos = 0i64;
         let mut child = self.nodes[s].first;
         while let Some(c) = child {
@@ -164,9 +190,9 @@ impl<const N: usize> Tree<N> {
                 if !n.style.is_sticky() {
                     use crate::scrollbar::SnapAlign;
                     let at = match how {
-                        SnapAlign::Start => pos,
+                        SnapAlign::Start => pos - pad,
                         SnapAlign::Center => pos + size / 2 - view / 2,
-                        SnapAlign::End => pos + size - view,
+                        SnapAlign::End => pos + size - view + pad,
                     };
                     f(i32::try_from(at).unwrap_or(i32::MAX).clamp(0, max));
                 }
@@ -522,6 +548,79 @@ mod tests {
         assert_eq!(offset(&u), u.t.scroll_max(u.sc).unwrap());
         u.t.pointer(Pointer::Wheel(Point::new(50, 50), i32::MIN));
         u.t.pointer(Pointer::Wheel(Point::new(50, 50), i32::MAX));
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn a_proximity_container_snaps_only_to_a_rest_place_that_is_near() {
+        let mut u = ui(10);
+        let st = Style::new()
+            .height(Length::Fixed(100))
+            .gap(60)
+            .align(CrossAlign::Stretch)
+            .snap(true);
+        u.t.set_style(u.sc, st);
+        u.t.update(&screen(), &THEME, Rect::new(0, 0, 200, 300));
+        u.t.set_snap_proximity(u.sc, true);
+        // Rest places are 0, 104, 208...; a third of the window (100) is 33.
+        u.t.scroll_to(u.sc, 120);
+        assert_eq!(offset(&u), 104, "16 from a rest place: snaps");
+        u.t.scroll_to(u.sc, 70);
+        assert_eq!(
+            offset(&u),
+            70,
+            "34 from the nearest: too far, it stays where it is"
+        );
+        // The wheel moves by its pixels; it lands on a rest place only when one is near the end of the step.
+        u.t.scroll_to(u.sc, 0);
+        u.t.pointer(Pointer::Wheel(Point::new(50, 50), 50));
+        assert_eq!(offset(&u), 50, "50 is 50 from 0 and 54 from 104");
+        u.t.pointer(Pointer::Wheel(Point::new(50, 50), 40));
+        assert_eq!(offset(&u), 104, "90 is 14 from 104");
+        // Mandatory again: anything goes to the nearest.
+        u.t.set_snap_proximity(u.sc, false);
+        u.t.scroll_to(u.sc, 70);
+        assert_eq!(offset(&u), 104);
+        u.t.scroll_to(u.sc, 40);
+        assert_eq!(offset(&u), 0);
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn scroll_padding_keeps_room_at_the_window_edge_a_child_rests_against() {
+        use crate::SnapAlign;
+        let mut u = ui(10);
+        let st = Style::new()
+            .height(Length::Fixed(100))
+            .gap(4)
+            .align(CrossAlign::Stretch)
+            .snap(true);
+        u.t.set_style(u.sc, st);
+        u.t.update(&screen(), &THEME, Rect::new(0, 0, 200, 300));
+        u.t.set_scroll_padding(u.sc, 10);
+        // Start: row k (at 48 k) rests 10 in from the top: 48 k - 10.
+        u.t.scroll_to(u.sc, 100);
+        assert_eq!(offset(&u), 2 * 48 - 10);
+        // End: the end of row k (48 k + 44) rests 10 in from the bottom: 48 k + 44 - 100 + 10.
+        u.t.set_snap_align(u.sc, SnapAlign::End);
+        u.t.scroll_to(u.sc, 100);
+        assert_eq!(
+            offset(&u),
+            3 * 48 + 44 - 100 + 10,
+            "the nearest to 100 of 48 k - 46"
+        );
+        // Centre: padding is on both sides, so the middle stays where it was.
+        u.t.set_snap_align(u.sc, SnapAlign::Center);
+        u.t.scroll_to(u.sc, 100);
+        assert_eq!(
+            offset(&u),
+            3 * 48 + 22 - 50,
+            "the nearest to 100 of 48 k - 28, as without padding"
+        );
+        u.t.set_scroll_padding(u.sc, 0);
+        u.t.set_snap_align(u.sc, SnapAlign::Start);
+        u.t.scroll_to(u.sc, 100);
+        assert_eq!(offset(&u), 2 * 48);
     }
 
     #[test]

@@ -630,6 +630,7 @@ pub struct Special<C, M> {
     cue: fusuma_ui::Cue,
     /// A snapping scroll container: which part of a child it rests on.
     snap: fusuma_ui::SnapAlign,
+    snap_more: (bool, u8),
 }
 
 /// A column that scrolls when its content is taller than it is (give it a height).
@@ -657,6 +658,7 @@ pub const fn scroll<C, M>(children: C) -> Special<C, M> {
         hover: HOVER,
         cue: fusuma_ui::Cue::None,
         snap: fusuma_ui::SnapAlign::Start,
+        snap_more: (false, 0),
     }
 }
 
@@ -684,6 +686,7 @@ pub const fn scroll_x<C, M>(children: C) -> Special<C, M> {
         hover: HOVER,
         cue: fusuma_ui::Cue::None,
         snap: fusuma_ui::SnapAlign::Start,
+        snap_more: (false, 0),
     }
 }
 
@@ -710,6 +713,7 @@ pub const fn tab_bar<C, M>(children: C) -> Special<C, M> {
         hover: HOVER,
         cue: fusuma_ui::Cue::None,
         snap: fusuma_ui::SnapAlign::Start,
+        snap_more: (false, 0),
     }
 }
 
@@ -739,6 +743,7 @@ pub const fn dialog<C, M>(open: bool, children: C) -> Special<C, M> {
         hover: HOVER,
         cue: fusuma_ui::Cue::None,
         snap: fusuma_ui::SnapAlign::Start,
+        snap_more: (false, 0),
     }
 }
 
@@ -765,6 +770,7 @@ pub const fn bottom_sheet<C, M>(open: bool, children: C) -> Special<C, M> {
         hover: HOVER,
         cue: fusuma_ui::Cue::None,
         snap: fusuma_ui::SnapAlign::Start,
+        snap_more: (false, 0),
     }
 }
 
@@ -801,6 +807,7 @@ pub const fn hover_card<C, M>(anchor: fusuma_ui::Id, children: C) -> Special<C, 
         hover: HOVER,
         cue: fusuma_ui::Cue::None,
         snap: fusuma_ui::SnapAlign::Start,
+        snap_more: (false, 0),
     }
 }
 
@@ -833,6 +840,7 @@ pub const fn menu<C, M>(open: bool, anchor: fusuma_ui::Id, children: C) -> Speci
         hover: HOVER,
         cue: fusuma_ui::Cue::None,
         snap: fusuma_ui::SnapAlign::Start,
+        snap_more: (false, 0),
     }
 }
 
@@ -868,6 +876,23 @@ impl<C, M> Special<C, M> {
     #[must_use]
     pub const fn snap_align(mut self, how: fusuma_ui::SnapAlign) -> Self {
         self.snap = how;
+        self
+    }
+
+    /// Makes a snapping container snap only when a rest place is near where it would stop (CSS `proximity`), and keeps `pad`
+    /// pixels of room at the window's edge a child rests against (CSS `scroll-padding`).
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fusuma::{Length, button, column, scroll};
+    /// let view = column((scroll((button("One"), button("Two"))).height(Length::Fixed(30)).snap_loosely(8),));
+    /// let built = fusuma::doc::built::<(), _>(&view);
+    /// assert_eq!(built.texts(), ["One", "Two"]);
+    /// ```
+    #[must_use]
+    pub const fn snap_loosely(mut self, pad: u8) -> Self {
+        self.snap_more = (true, pad);
         self
     }
 
@@ -981,6 +1006,8 @@ impl<M: Clone, C: Children<M>> Special<C, M> {
             Kind::Scroll | Kind::ScrollX => {
                 cx.tree.set_scroll_cue(node, self.cue);
                 cx.tree.set_snap_align(node, self.snap);
+                cx.tree.set_snap_proximity(node, self.snap_more.0);
+                cx.tree.set_scroll_padding(node, self.snap_more.1);
             }
             Kind::TabBar => {}
         }

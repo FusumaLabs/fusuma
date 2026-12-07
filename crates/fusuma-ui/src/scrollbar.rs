@@ -190,6 +190,24 @@ impl<const N: usize> Tree<N> {
         }
     }
 
+    /// Makes a snapping container `id` snap only when a rest place is near where the content would stop (about a third of the
+    /// window; CSS `scroll-snap-type: proximity`), and let it stop anywhere else. Off by default (`mandatory`: always snaps).
+    pub fn set_snap_proximity(&mut self, id: crate::NodeId, on: bool) {
+        let Some(i) = self.slot(id) else { return };
+        if let Kind::Scroll { proximity, .. } = &mut self.nodes[i].kind {
+            *proximity = on;
+        }
+    }
+
+    /// Sets how much room `id` keeps at each end of its window when it rests on a child (CSS `scroll-padding`): a child that
+    /// rests at the start sits `px` in from the top (or left) edge, one that rests at the end `px` in from the other edge.
+    pub fn set_scroll_padding(&mut self, id: crate::NodeId, px: u8) {
+        let Some(i) = self.slot(id) else { return };
+        if let Kind::Scroll { snap_pad, .. } = &mut self.nodes[i].kind {
+            *snap_pad = px;
+        }
+    }
+
     /// How strongly container `id`'s scrollbar shows now, 0 (hidden) to 255; `None` for a stale handle or another
     /// kind of node.
     #[must_use]

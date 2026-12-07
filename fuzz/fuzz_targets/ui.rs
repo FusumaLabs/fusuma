@@ -362,6 +362,8 @@ fuzz_target!(|data: &[u8]| {
                         id,
                         [SnapAlign::Start, SnapAlign::Center, SnapAlign::End][usize::from(b % 3)],
                     );
+                    tree.set_snap_proximity(id, a % 2 == 0);
+                    tree.set_scroll_padding(id, b);
                     tree.pointer(Pointer::Down(point));
                     tree.pointer(Pointer::Up(point));
                     tree.pointer(Pointer::Leave);

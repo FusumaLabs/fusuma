@@ -1439,6 +1439,10 @@ pub(crate) enum Kind {
         cue: Cue,
         /// Which part of a child it rests on when it snaps ([`Tree::set_snap_align`]).
         snap: crate::scrollbar::SnapAlign,
+        /// Whether it snaps only when a rest place is near (`proximity`) rather than always (`mandatory`), and how much room it
+        /// keeps at each end of the window for snapping (CSS `scroll-padding`, in pixels).
+        proximity: bool,
+        snap_pad: u8,
     },
 }
 
@@ -1484,6 +1488,17 @@ pub(crate) struct Drag {
 }
 
 impl Kind {
+    /// Whether the node is a scroll container that snaps only when a rest place is near.
+    pub(crate) const fn proximity(&self) -> bool {
+        matches!(
+            self,
+            Self::Scroll {
+                proximity: true,
+                ..
+            }
+        )
+    }
+
     /// Whether the node is a scroll container that runs along a row.
     pub(crate) const fn scrolls_x(&self) -> bool {
         matches!(self, Self::Scroll { x: true, .. })
@@ -2522,6 +2537,8 @@ impl<const N: usize> Tree<N> {
                 bar: BAR_HIDDEN,
                 cue: Cue::None,
                 snap: crate::scrollbar::SnapAlign::Start,
+                proximity: false,
+                snap_pad: 0,
             },
             style,
         )
