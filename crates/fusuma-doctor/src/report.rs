@@ -11,8 +11,18 @@ pub enum Found {
     Yes(String),
     /// Not there.
     No,
+    /// There, but older than the target needs; the text is what it printed.
+    Old(String),
     /// Not for this system.
     Skipped,
+}
+
+impl Found {
+    /// Not there, or too old.
+    #[must_use]
+    pub fn is_gone(&self) -> bool {
+        matches!(self, Found::No | Found::Old(_))
+    }
 }
 
 /// One check and what it found.
@@ -26,6 +36,8 @@ pub struct Finding {
     pub level: Level,
     /// What to do when it is missing.
     pub hint: String,
+    /// A command that does it.
+    pub fix: Option<String>,
 }
 
 /// One target and what its checks found.
@@ -68,7 +80,7 @@ impl AreaReport {
         let gone = |l: Level| {
             self.results
                 .iter()
-                .any(|r| r.found == Found::No && r.level == l)
+                .any(|r| r.found.is_gone() && r.level == l)
         };
         if gone(Level::Required) {
             Verdict::Missing
@@ -117,16 +129,29 @@ fn look(area: &Area, probe: &dyn Probe, enforced: bool) -> AreaReport {
                 let found = if !here(&c.os, os) {
                     Found::Skipped
                 } else {
-                    c.any
-                        .iter()
-                        .find(|w| probe.has(c.kind, w))
-                        .map_or(Found::No, |w| Found::Yes(w.clone()))
+                    match c.any.iter().find(|w| probe.has(c.kind, w)) {
+                        None => Found::No,
+                        Some(w) => match (&c.min, probe.version(w)) {
+                            (None, _) => Found::Yes(w.clone()),
+                            (Some(min), Some(v)) if crate::probe::at_least(&v, min) => {
+                                Found::Yes(w.clone())
+                            }
+                            (Some(min), Some(v)) => Found::Old(format!(
+                                "{} (needs {min})",
+                                v.lines().next().unwrap_or("").trim()
+                            )),
+                            (Some(min), None) => {
+                                Found::Old(format!("version unknown (needs {min})"))
+                            }
+                        },
+                    }
                 };
                 Finding {
                     name: c.name.clone(),
                     found,
                     level: c.level,
                     hint: c.hint.clone(),
+                    fix: c.fix.clone(),
                 }
             })
             .filter(|r| r.found != Found::Skipped)
@@ -216,6 +241,20 @@ pub fn render(report: &Report, color: bool) -> String {
                 Found::Yes(_) => {
                     let _ = writeln!(out, "    {} {}", paint("32", "✓"), r.name);
                 }
+                Found::Old(v) => {
+                    let (sign, code) = if r.level == Level::Required {
+                        ("✗", "31")
+                    } else {
+                        ("!", "33")
+                    };
+                    let _ = writeln!(
+                        out,
+                        "    {} {} is too old: {v}; {}",
+                        paint(code, sign),
+                        r.name,
+                        r.hint
+                    );
+                }
                 Found::No => {
                     let (sign, code) = if r.level == Level::Required {
                         ("✗", "31")
@@ -264,4 +303,91 @@ pub fn summary(report: &Report) -> String {
             unset.join(", ")
         )
     }
+}
+
+/// What `fix` would run: one `(area, check, command)` for each missing or old piece that has a command, once per command.
+#[must_use]
+pub fn fixes(report: &Report) -> Vec<(String, String, String)> {
+    let mut out: Vec<(String, String, String)> = Vec::new();
+    for a in report.areas.iter().filter(|a| a.applies) {
+        for r in a.results.iter().filter(|r| r.found.is_gone()) {
+            if let Some(cmd) = &r.fix
+                && !out.iter().any(|(_, _, c)| c == cmd)
+            {
+                {
+                    out.push((a.id.clone(), r.name.clone(), cmd.clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn quote(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            '\n' => o.push_str("\\n"),
+            '\t' => o.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(o, "\\u{:04x}", c as u32);
+            }
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+/// The report as JSON, for a script or an editor: `{"os","ok","areas":[{"id","title","applies","enforced","verdict","checks":[
+/// {"name","status","level","hint","fix"}]}]}`; `status` is `found`, `missing` or `old`.
+#[must_use]
+pub fn json(report: &Report) -> String {
+    let verdict = |v: Verdict| match v {
+        Verdict::Ready => "ready",
+        Verdict::Warnings => "warnings",
+        Verdict::Missing => "missing",
+        Verdict::NotHere => "not-here",
+    };
+    let areas: Vec<String> = report
+        .areas
+        .iter()
+        .map(|a| {
+            let checks: Vec<String> = a
+                .results
+                .iter()
+                .map(|r| {
+                    let status = match r.found {
+                        Found::Yes(_) | Found::Skipped => "found",
+                        Found::No => "missing",
+                        Found::Old(_) => "old",
+                    };
+                    let level = if r.level == Level::Required { "required" } else { "optional" };
+                    let fix = r.fix.as_deref().map_or_else(|| "null".to_string(), quote);
+                    format!(
+                        "{{\"name\":{},\"status\":\"{status}\",\"level\":\"{level}\",\"hint\":{},\"fix\":{fix}}}",
+                        quote(&r.name),
+                        quote(&r.hint)
+                    )
+                })
+                .collect();
+            format!(
+                "{{\"id\":{},\"title\":{},\"applies\":{},\"enforced\":{},\"verdict\":\"{}\",\"checks\":[{}]}}",
+                quote(&a.id),
+                quote(&a.title),
+                a.applies,
+                a.enforced,
+                verdict(a.verdict()),
+                checks.join(",")
+            )
+        })
+        .collect();
+    format!(
+        "{{\"os\":\"{}\",\"ok\":{},\"areas\":[{}]}}\n",
+        report.os.word(),
+        report.ok(),
+        areas.join(",")
+    )
 }

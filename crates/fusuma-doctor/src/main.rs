@@ -1,17 +1,20 @@
 //! The `fusuma-doctor` program.
 
-use fusuma_doctor::{System, builtin, examine, parse, render};
+use fusuma_doctor::{System, builtin, examine, fixes, json, parse, render};
 use std::io::IsTerminal;
 use std::process::ExitCode;
 
 const HELP: &str = "fusuma-doctor: can this machine build and run Fusuma apps?
 
-usage: fusuma-doctor [AREA...] [--checks FILE] [--no-color] [--list]
+usage: fusuma-doctor [fix] [AREA...] [--yes] [--json] [--checks FILE] [--no-color] [--list]
 
   AREA          check only these (desktop, web, android, ios, linux-phone, esp, embedded...);
                 a missing piece in a named area fails the run. With none named, everything
                 is shown and only the core and desktop areas fail it.
   --checks FILE add or replace areas from a TOML file (the shape of the built-in checks.toml)
+  fix           show the commands that install what is missing; with --yes, run them
+  --yes         run the commands of `fix` (without it nothing is changed)
+  --json        the report as JSON, for a script or an editor
   --list        the areas and what each is for
   --no-color    plain text (also when NO_COLOR is set or the output is not a terminal)
 
@@ -30,7 +33,7 @@ fn main() -> ExitCode {
 fn run() -> Result<ExitCode, String> {
     let mut named = Vec::new();
     let mut file = None;
-    let (mut list, mut plain) = (false, false);
+    let (mut list, mut plain, mut json_out, mut fix, mut yes) = (false, false, false, false, false);
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -40,6 +43,9 @@ fn run() -> Result<ExitCode, String> {
             }
             "--list" => list = true,
             "--no-color" => plain = true,
+            "--json" => json_out = true,
+            "--yes" | "-y" => yes = true,
+            "fix" if named.is_empty() && !fix => fix = true,
             "--checks" => file = Some(args.next().ok_or("--checks needs a file")?),
             flag if flag.starts_with('-') => {
                 return Err(format!("unknown option {flag}; try --help"));
@@ -67,6 +73,17 @@ fn run() -> Result<ExitCode, String> {
         return Ok(ExitCode::SUCCESS);
     }
     let report = examine(&checks, &System::new(), &named)?;
+    if fix {
+        return Ok(run_fixes(&fixes(&report), yes));
+    }
+    if json_out {
+        print!("{}", json(&report));
+        return Ok(if report.ok() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        });
+    }
     let color = !plain && std::env::var_os("NO_COLOR").is_none() && std::io::stdout().is_terminal();
     print!("{}", render(&report, color));
     Ok(if report.ok() {
@@ -74,4 +91,31 @@ fn run() -> Result<ExitCode, String> {
     } else {
         ExitCode::from(1)
     })
+}
+
+/// Shows the install commands; runs them only with `yes`, one after the other, and stops at the first that fails.
+fn run_fixes(list: &[(String, String, String)], yes: bool) -> ExitCode {
+    if list.is_empty() {
+        println!("Nothing to install.");
+        return ExitCode::SUCCESS;
+    }
+    for (area, name, cmd) in list {
+        println!("[{area}] {name}\n    {cmd}");
+        if !yes {
+            continue;
+        }
+        let status = if cfg!(windows) {
+            std::process::Command::new("cmd").args(["/C", cmd]).status()
+        } else {
+            std::process::Command::new("sh").args(["-c", cmd]).status()
+        };
+        if !status.is_ok_and(|s| s.success()) {
+            eprintln!("fusuma-doctor: that failed; stopping");
+            return ExitCode::from(1);
+        }
+    }
+    if !yes {
+        println!("\nNothing was run. Add --yes to run these.");
+    }
+    ExitCode::SUCCESS
 }

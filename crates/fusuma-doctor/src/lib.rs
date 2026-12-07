@@ -9,7 +9,9 @@ mod probe;
 mod report;
 
 pub use model::{Area, Check, Checks, Kind, Level, SYSTEMS, builtin, parse};
-pub use probe::{Os, Probe, System, expand, target_listed, toolchain_listed};
+pub use probe::{
+    Os, Probe, System, at_least, expand, parse_version, target_listed, toolchain_listed,
+};
 pub use report::{
-    AreaReport, Finding, Found, Report, Verdict, examine, kind_words, render, summary,
+    AreaReport, Finding, Found, Report, Verdict, examine, fixes, json, kind_words, render, summary,
 };

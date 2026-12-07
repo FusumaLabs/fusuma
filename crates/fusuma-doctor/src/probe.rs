@@ -48,6 +48,8 @@ pub trait Probe {
     fn os(&self) -> Os;
     /// Whether `what` of this `kind` is there.
     fn has(&self, kind: Kind, what: &str) -> bool;
+    /// What `program --version` prints, when it runs.
+    fn version(&self, program: &str) -> Option<String>;
 }
 
 /// The machine the program runs on.
@@ -87,6 +89,10 @@ fn home() -> Option<String> {
 impl Probe for System {
     fn os(&self) -> Os {
         Os::current()
+    }
+
+    fn version(&self, program: &str) -> Option<String> {
+        Some(output_of(program, &["--version"])).filter(|s| !s.is_empty())
     }
 
     fn has(&self, kind: Kind, what: &str) -> bool {
@@ -199,4 +205,34 @@ fn on_path(name: &str, path: Option<&str>, home: Option<&str>) -> bool {
     };
     dirs.iter()
         .any(|d| names.iter().any(|n| d.join(n).is_file()))
+}
+
+/// The first `1.2.3` (or `1.2`) in `text`: tools print `rustc 1.90.0 (abc 2026-01-01)`; a date's `2026-01-01` is not one
+/// because only dots join the numbers.
+#[must_use]
+pub fn parse_version(text: &str) -> Option<Vec<u64>> {
+    text.split_whitespace().find_map(|w| {
+        let w = w.trim_start_matches('v');
+        let core = w.split(['-', '+']).next().unwrap_or("");
+        let parts: Vec<u64> = core.split('.').map_while(|p| p.parse().ok()).collect();
+        (parts.len() >= 2 && parts.len() == core.split('.').count()).then_some(parts)
+    })
+}
+
+/// Whether the version in `printed` is at least `min` (a missing part is 0).
+#[must_use]
+pub fn at_least(printed: &str, min: &str) -> bool {
+    let (Some(a), Some(b)) = (parse_version(printed), parse_version(min)) else {
+        return false;
+    };
+    for i in 0..a.len().max(b.len()) {
+        let (x, y) = (
+            a.get(i).copied().unwrap_or(0),
+            b.get(i).copied().unwrap_or(0),
+        );
+        if x != y {
+            return x > y;
+        }
+    }
+    true
 }

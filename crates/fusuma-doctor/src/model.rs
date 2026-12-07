@@ -53,6 +53,12 @@ pub struct Check {
     /// The systems it applies to (all when empty).
     #[serde(default)]
     pub os: Vec<String>,
+    /// A command that installs it; `fusuma-doctor fix` shows it and `--yes` runs it.
+    #[serde(default)]
+    pub fix: Option<String>,
+    /// For a program: the oldest version that will do (`1.90.0`), read from `<program> --version`.
+    #[serde(default)]
+    pub min: Option<String>,
 }
 
 /// How a check looks for a thing.
@@ -115,6 +121,16 @@ pub fn parse(text: &str) -> Result<Checks, String> {
                     "area {}, check {}: `any` names at least one thing",
                     a.id, c.name
                 ));
+            }
+            if let Some(v) = &c.min
+                && (crate::probe::parse_version(v).is_none() || c.kind != Kind::Command)
+            {
+                {
+                    return Err(format!(
+                        "area {}, check {}: `min` is a version (1.2.3) and only for a command",
+                        a.id, c.name
+                    ));
+                }
             }
             systems(&c.os).map_err(|e| format!("area {}, check {}: {e}", a.id, c.name))?;
         }

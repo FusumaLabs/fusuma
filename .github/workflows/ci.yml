@@ -57,6 +57,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: cargo test --workspace
         run: cargo test --workspace --all-features
+      - name: fusuma-doctor runs on this system
+        run: cargo run -p fusuma-doctor -- core --json
 
 
   # The design files (OpenPencil / Figma): the .fig is built from the tracked tokens and must carry them, by name and value.

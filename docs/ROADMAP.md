@@ -814,6 +814,17 @@ the same pixels as the hand-built page, a message log that replays to the same s
 
 ## Boards and platforms
 
+- [x] **`fusuma-doctor`** (`crates/fusuma-doctor`, a Rust program because a user runs it, not a contributor): like
+  `flutter doctor`. One area per target (core, desktop, web, android, ios, linux-phone for Ubuntu Touch / Plasma Mobile /
+  postmarketOS / Phosh / Librem, esp, embedded, contributing), each a list of checks in `checks.toml` (command, rustup
+  target or toolchain, variable, path, pkg-config), required or optional, limited to a system where it must be. Every
+  missing piece names the command that installs it. Without names it shows all areas and only `core` and `desktop` fail the
+  run; named areas fail it. `--checks file.toml` adds or replaces areas. The rules sit behind a `Probe`, so tests use a
+  made-up machine (20 tests, 13 mutants killed). `min = "1.90.0"` on a program compares `<program> --version` (an old or
+  unreadable version counts as missing); `fix = "cmd"` on a check feeds `fusuma-doctor fix` (shows the commands, once each)
+  and `fix --yes` (runs them, stops at the first failure); `--json` gives the report for a script or an editor; the CI test
+  job runs `fusuma-doctor core --json` on macOS and Windows. Not done: a check of an app's own `fusuma.toml`, the version
+  of wasm-bindgen against the one the app's `Cargo.lock` holds.
 - [x] Desktop (`winit`): mouse, touch, keys, wheel, IME, clipboard; GPU Vello else CPU; sleeps when idle (312
   wake-ups in 5 s -> 0); Linux run, macOS and Windows built in CI only
 - [x] `fusuma-platform-embedded`: `Board`, `Driver`, touch tracking (a held finger survives a few failed reads),

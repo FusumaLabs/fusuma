@@ -2,8 +2,8 @@
 //! The doctor against made-up machines.
 
 use fusuma_doctor::{
-    Checks, Finding, Found, Kind, Level, Os, Probe, Verdict, builtin, examine, expand, parse,
-    render, summary, target_listed, toolchain_listed,
+    Checks, Finding, Found, Kind, Level, Os, Probe, Verdict, at_least, builtin, examine, expand,
+    fixes, json, parse, parse_version, render, summary, target_listed, toolchain_listed,
 };
 use std::collections::HashSet;
 
@@ -30,6 +30,12 @@ impl Probe for Machine {
     }
     fn has(&self, kind: Kind, what: &str) -> bool {
         self.has.contains(&key(kind, what))
+    }
+    fn version(&self, program: &str) -> Option<String> {
+        self.has.iter().find_map(|k| {
+            k.strip_prefix(&format!("Version:{program}="))
+                .map(str::to_string)
+        })
     }
 }
 
@@ -307,6 +313,138 @@ fn a_finding_keeps_its_level() {
         found: Found::No,
         level: Level::Optional,
         hint: "h".into(),
+        fix: None,
     };
     assert_eq!(f.level, Level::Optional);
+}
+
+fn with_fix() -> Checks {
+    parse(
+        r#"
+[[area]]
+id = "a"
+title = "A"
+  [[area.check]]
+  name = "rustc"
+  kind = "command"
+  any = ["rustc"]
+  min = "1.90.0"
+  hint = "update"
+  fix = "rustup update stable"
+  [[area.check]]
+  name = "other"
+  kind = "command"
+  any = ["other"]
+  hint = "h"
+  fix = "rustup update stable"
+  [[area.check]]
+  name = "quote"
+  kind = "command"
+  any = ["q"]
+  hint = "say \"hi\"\nnow"
+"#,
+    )
+    .unwrap()
+}
+
+#[test]
+fn versions_are_read_from_what_a_tool_prints_and_compared_part_by_part() {
+    assert_eq!(
+        parse_version("rustc 1.90.0 (abc 2026-01-01)"),
+        Some(vec![1, 90, 0])
+    );
+    assert_eq!(parse_version("cargo-ndk 3.5"), Some(vec![3, 5]));
+    assert_eq!(parse_version("v2.1.0-beta"), Some(vec![2, 1, 0]));
+    assert_eq!(
+        parse_version("built 2026-01-01"),
+        None,
+        "a date is not a version"
+    );
+    assert!(at_least("rustc 1.90.0", "1.90.0"));
+    assert!(
+        at_least("rustc 1.100.0", "1.90.0"),
+        "100 is more than 90, not less"
+    );
+    assert!(!at_least("rustc 1.89.9", "1.90.0"));
+    assert!(at_least("tool 2.0", "1.99.9"));
+    assert!(at_least("tool 1.2", "1.2.0"), "a missing part is 0");
+    assert!(!at_least("no number", "1.0"));
+}
+
+#[test]
+fn a_program_that_is_too_old_counts_as_missing_and_says_which_version() {
+    let m = machine(
+        Os::Linux,
+        &["Command:rustc", "Version:rustc=rustc 1.80.1 (x)"],
+    );
+    let r = examine(&with_fix(), &m, &["a".to_string()]).unwrap();
+    assert!(
+        matches!(&area(&r, "a").results[0].found, Found::Old(v) if v.contains("1.80.1") && v.contains("1.90.0"))
+    );
+    assert_eq!(area(&r, "a").verdict(), Verdict::Missing);
+    assert!(render(&r, false).contains("rustc is too old"));
+    let m = machine(
+        Os::Linux,
+        &["Command:rustc", "Version:rustc=rustc 1.91.0 (x)"],
+    );
+    let r = examine(&with_fix(), &m, &["a".to_string()]).unwrap();
+    assert_eq!(area(&r, "a").results[0].found, Found::Yes("rustc".into()));
+    let m = machine(Os::Linux, &["Command:rustc"]);
+    let r = examine(&with_fix(), &m, &["a".to_string()]).unwrap();
+    assert!(
+        matches!(&area(&r, "a").results[0].found, Found::Old(v) if v.contains("unknown")),
+        "unreadable is not good enough"
+    );
+}
+
+#[test]
+fn min_is_refused_for_a_thing_that_is_not_a_program_or_not_a_version() {
+    let bad = "[[area]]\nid='a'\ntitle='A'\n[[area.check]]\nname='x'\nkind='env'\nany=['X']\nhint='h'\nmin='1.0'\n";
+    assert!(parse(bad).unwrap_err().contains("only for a command"));
+    let bad = "[[area]]\nid='a'\ntitle='A'\n[[area.check]]\nname='x'\nkind='command'\nany=['x']\nhint='h'\nmin='new'\n";
+    assert!(parse(bad).unwrap_err().contains("version"));
+}
+
+#[test]
+fn fix_lists_each_command_once_for_what_is_missing_only() {
+    let m = machine(Os::Linux, &["Command:rustc", "Version:rustc=rustc 1.80.0"]);
+    let r = examine(&with_fix(), &m, &["a".to_string()]).unwrap();
+    let f = fixes(&r);
+    assert_eq!(f.len(), 1, "rustc and other share one command: {f:?}");
+    assert_eq!(
+        f[0],
+        (
+            "a".to_string(),
+            "rustc".to_string(),
+            "rustup update stable".to_string()
+        )
+    );
+    let m = machine(
+        Os::Linux,
+        &[
+            "Command:rustc",
+            "Version:rustc=rustc 1.95.0",
+            "Command:other",
+            "Command:q",
+        ],
+    );
+    assert!(
+        fixes(&examine(&with_fix(), &m, &["a".to_string()]).unwrap()).is_empty(),
+        "nothing missing, nothing to run"
+    );
+}
+
+#[test]
+fn json_escapes_text_and_says_status_level_and_fix() {
+    let m = machine(Os::Linux, &["Command:rustc", "Version:rustc=rustc 1.95.0"]);
+    let j = json(&examine(&with_fix(), &m, &["a".to_string()]).unwrap());
+    assert!(j.starts_with("{\"os\":\"linux\",\"ok\":false"), "{j}");
+    assert!(j.contains("\"status\":\"found\""));
+    assert!(j.contains("\"status\":\"missing\",\"level\":\"required\",\"hint\":\"h\",\"fix\":\"rustup update stable\""), "{j}");
+    assert!(
+        j.contains("say \\\"hi\\\"\\nnow"),
+        "quotes and newlines are escaped: {j}"
+    );
+    assert!(j.contains("\"fix\":null"));
+    assert_eq!(j.matches('{').count(), j.matches('}').count());
 }

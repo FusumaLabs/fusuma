@@ -23,7 +23,9 @@ default = true
   name = "rustc"
   kind = "command"
   any = ["rustc"]
-  hint = "install Rust: https://rustup.rs"
+  min = "1.90.0"
+  hint = "install or update Rust: https://rustup.rs (Fusuma needs 1.90 or newer)"
+  fix = "rustup update stable"
 
   [[area.check]]
   name = "cargo"
@@ -111,12 +113,14 @@ about = "The browser host: scripts/web.nu build, or your own wasm-bindgen build.
   kind = "rust-target"
   any = ["wasm32-unknown-unknown"]
   hint = "rustup target add wasm32-unknown-unknown"
+  fix = "rustup target add wasm32-unknown-unknown"
 
   [[area.check]]
   name = "wasm-bindgen"
   kind = "command"
   any = ["wasm-bindgen"]
   hint = "cargo install wasm-bindgen-cli --locked (its version must match the wasm-bindgen your app uses)"
+  fix = "cargo install wasm-bindgen-cli --locked"
 
   [[area.check]]
   name = "wasm-opt"
@@ -153,18 +157,21 @@ about = "The phone host as an APK for arm64 and x86_64."
   kind = "command"
   any = ["cargo-ndk"]
   hint = "cargo install cargo-ndk --locked"
+  fix = "cargo install cargo-ndk --locked"
 
   [[area.check]]
   name = "arm64 target"
   kind = "rust-target"
   any = ["aarch64-linux-android"]
   hint = "rustup target add aarch64-linux-android"
+  fix = "rustup target add aarch64-linux-android"
 
   [[area.check]]
   name = "x86_64 target"
   kind = "rust-target"
   any = ["x86_64-linux-android"]
   hint = "rustup target add x86_64-linux-android (the emulator on an Intel or Linux machine)"
+  fix = "rustup target add x86_64-linux-android"
   level = "optional"
 
   [[area.check]]
@@ -197,12 +204,14 @@ os = ["macos"]
   kind = "rust-target"
   any = ["aarch64-apple-ios-sim"]
   hint = "rustup target add aarch64-apple-ios-sim"
+  fix = "rustup target add aarch64-apple-ios-sim"
 
   [[area.check]]
   name = "device target"
   kind = "rust-target"
   any = ["aarch64-apple-ios"]
   hint = "rustup target add aarch64-apple-ios (a real iPhone also needs a signing identity)"
+  fix = "rustup target add aarch64-apple-ios"
   level = "optional"
 
 [[area]]
@@ -215,6 +224,7 @@ about = "The desktop host (winit) on a Wayland phone shell, built for arm64. Bui
   kind = "rust-target"
   any = ["aarch64-unknown-linux-gnu", "aarch64-unknown-linux-musl"]
   hint = "rustup target add aarch64-unknown-linux-gnu (not needed when you build on the phone)"
+  fix = "rustup target add aarch64-unknown-linux-gnu"
   level = "optional"
 
   [[area.check]]
@@ -257,12 +267,14 @@ about = "The firmware (ESP-IDF, std). It builds on its own: nu scripts/showcase.
   kind = "command"
   any = ["espflash"]
   hint = "cargo install espflash --locked"
+  fix = "cargo install espflash --locked"
 
   [[area.check]]
   name = "ldproxy"
   kind = "command"
   any = ["ldproxy"]
   hint = "cargo install ldproxy --locked"
+  fix = "cargo install ldproxy --locked"
 
   [[area.check]]
   name = "python3"
@@ -288,12 +300,14 @@ about = "The firmware (ESP-IDF, std). It builds on its own: nu scripts/showcase.
   kind = "toolchain"
   any = ["nightly-2026-09-15"]
   hint = "rustup toolchain install nightly-2026-09-15 --component rust-src"
+  fix = "rustup toolchain install nightly-2026-09-15 --component rust-src"
 
   [[area.check]]
   name = "esp toolchain for Xtensa chips (s3)"
   kind = "toolchain"
   any = ["esp"]
   hint = "cargo install espup --locked, then espup install"
+  fix = "cargo install espup --locked && espup install"
   level = "optional"
 
   [[area.check]]
@@ -313,6 +327,7 @@ about = "tsubo, fusuma-ui and the integer renderer need no operating system and 
   kind = "rust-target"
   any = ["thumbv6m-none-eabi"]
   hint = "rustup target add thumbv6m-none-eabi (RP2040 and similar)"
+  fix = "rustup target add thumbv6m-none-eabi"
   level = "optional"
 
   [[area.check]]
@@ -320,6 +335,7 @@ about = "tsubo, fusuma-ui and the integer renderer need no operating system and 
   kind = "rust-target"
   any = ["thumbv7em-none-eabihf"]
   hint = "rustup target add thumbv7em-none-eabihf (STM32F4, nRF52 and similar)"
+  fix = "rustup target add thumbv7em-none-eabihf"
   level = "optional"
 
   [[area.check]]
@@ -327,6 +343,7 @@ about = "tsubo, fusuma-ui and the integer renderer need no operating system and 
   kind = "rust-target"
   any = ["riscv32imac-unknown-none-elf"]
   hint = "rustup target add riscv32imac-unknown-none-elf (ESP32-C6 bare metal, CH32V and similar)"
+  fix = "rustup target add riscv32imac-unknown-none-elf"
   level = "optional"
 
   [[area.check]]
@@ -334,6 +351,7 @@ about = "tsubo, fusuma-ui and the integer renderer need no operating system and 
   kind = "command"
   any = ["probe-rs", "openocd"]
   hint = "cargo install probe-rs-tools --locked"
+  fix = "cargo install probe-rs-tools --locked"
   level = "optional"
 
 [[area]]
@@ -352,12 +370,14 @@ about = "What `just check-all` and the layout gate use."
   kind = "command"
   any = ["just"]
   hint = "cargo install just --locked"
+  fix = "cargo install just --locked"
 
   [[area.check]]
   name = "nightly Rust (fuzzing)"
   kind = "toolchain"
   any = ["nightly"]
   hint = "rustup toolchain install nightly"
+  fix = "rustup toolchain install nightly"
   level = "optional"
 
   [[area.check]]
@@ -365,6 +385,7 @@ about = "What `just check-all` and the layout gate use."
   kind = "command"
   any = ["cargo-fuzz"]
   hint = "cargo install cargo-fuzz --locked"
+  fix = "cargo install cargo-fuzz --locked"
   level = "optional"
 
   [[area.check]]
@@ -372,6 +393,7 @@ about = "What `just check-all` and the layout gate use."
   kind = "command"
   any = ["cargo-deny"]
   hint = "cargo install cargo-deny --locked"
+  fix = "cargo install cargo-deny --locked"
   level = "optional"
 
   [[area.check]]
@@ -379,6 +401,7 @@ about = "What `just check-all` and the layout gate use."
   kind = "command"
   any = ["cargo-machete"]
   hint = "cargo install cargo-machete --locked"
+  fix = "cargo install cargo-machete --locked"
   level = "optional"
 
   [[area.check]]
@@ -386,4 +409,5 @@ about = "What `just check-all` and the layout gate use."
   kind = "command"
   any = ["git-cliff"]
   hint = "cargo install git-cliff --locked"
+  fix = "cargo install git-cliff --locked"
   level = "optional"
