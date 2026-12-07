@@ -91,7 +91,7 @@ impl Source for Live {
         if case.flags & 16 != 0 {
             chart = chart.labels(&NAMES).unit("kW");
         }
-        f(&chart);
+        f(&chart.log(case.flags & 32 != 0));
     }
 }
 
@@ -132,6 +132,7 @@ fuzz_target!(|data: &[u8]| {
         lo: range.0,
         hi: range.1,
         step: marks.0,
+        log: head[22] % 2 == 0,
     };
     let n = by_hand.ticks();
     let _ = by_hand.tick(n - 1);

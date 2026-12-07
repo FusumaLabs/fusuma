@@ -82,9 +82,12 @@ fn every_kind_of_chart_takes_numbers_at_the_ends_of_f32() {
             Series::new("b", values),
         ]));
         for kind in KINDS {
-            for variant in 0..3 {
-                let chart = Chart::new(kind, series).smooth(variant == 1);
-                let chart = if variant == 2 {
+            for variant in 0..5 {
+                // 3 and 4: the same, on a logarithmic axis.
+                let chart = Chart::new(kind, series)
+                    .smooth(variant == 1)
+                    .log(variant >= 3);
+                let chart = if variant == 2 || variant == 4 {
                     chart
                         .range(-f32::MAX, f32::MAX)
                         .bins(255)

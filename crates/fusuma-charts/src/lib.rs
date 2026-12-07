@@ -44,5 +44,5 @@ mod widget;
 pub use draw::{Ink, arc, curve, draw};
 pub use geom::{Plot, centered, plot, radar, ring, select_at, slices};
 pub use model::{Chart, Kind, Series};
-pub use scale::{Axis, LIMIT, MAX_TICKS, axis, format_exact, format_value, nice_step};
+pub use scale::{Axis, LIMIT, MAX_TICKS, axis, format_exact, format_value, log_axis, nice_step};
 pub use widget::{ChartBox, Fixed, Show, Source};

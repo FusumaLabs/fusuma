@@ -1,6 +1,6 @@
 //! What a chart is made of: a kind, series of numbers, and the words that go with them.
 
-use crate::scale::{Axis, axis};
+use crate::scale::{Axis, axis, log_axis};
 
 /// The shape of a chart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,6 +113,9 @@ pub struct Chart<'a> {
     pub unit: &'a str,
     /// Curves instead of straight lines (line and area).
     pub smooth: bool,
+    /// A logarithmic value axis, a tick for every power of ten (line, area, bars, ranking and scatter; others ignore it). Numbers
+    /// at or under zero rest on its first tick.
+    pub log: bool,
     /// How many bins a histogram has (0: chosen from how many numbers there are).
     pub bins: u8,
     /// A gauge's value from which it is drawn in the warning colour.
@@ -135,6 +138,7 @@ impl<'a> Chart<'a> {
             max: None,
             unit: "",
             smooth: false,
+            log: false,
             bins: 0,
             warn: None,
             danger: None,
@@ -171,7 +175,14 @@ impl<'a> Chart<'a> {
         self
     }
 
-    /// With curves between the points.
+    /// With a logarithmic value axis (see [`Chart::log`](#structfield.log)).
+    #[must_use]
+    pub const fn log(mut self, on: bool) -> Self {
+        self.log = on;
+        self
+    }
+
+    /// Curves instead of straight lines (line and area).
     #[must_use]
     pub const fn smooth(mut self, on: bool) -> Self {
         self.smooth = on;
@@ -347,7 +358,27 @@ impl<'a> Chart<'a> {
                 hi = m;
             }
         }
+        if self.log && self.takes_log() {
+            // Only what can be on a logarithmic axis sets it: the least number above zero.
+            let least = self
+                .series
+                .iter()
+                .flat_map(|s| s.values.iter().copied())
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .fold(f32::INFINITY, f32::min);
+            let lo = self.min.filter(|m| *m > 0.0).unwrap_or(least);
+            let hi = self.max.filter(|m| *m > 0.0).unwrap_or(hi);
+            return log_axis(lo, hi);
+        }
         axis(lo, hi, 4)
+    }
+
+    /// Whether a chart of this kind has a value axis that can be logarithmic.
+    fn takes_log(&self) -> bool {
+        matches!(
+            self.kind,
+            Kind::Line | Kind::Area | Kind::Bars | Kind::Rows | Kind::Scatter | Kind::Sparkline
+        )
     }
 
     /// The axis of the x values of a scatter chart.

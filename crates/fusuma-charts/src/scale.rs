@@ -9,6 +9,9 @@ pub struct Axis {
     pub hi: f32,
     /// The distance between ticks: 1, 2 or 5 times a power of ten.
     pub step: f32,
+    /// Whether the axis is logarithmic: `lo` and `hi` are powers of ten and a tick is a decade (`step` is then `lo`, for writing
+    /// the numbers). An axis with `lo` not above zero is not logarithmic, whatever this says.
+    pub log: bool,
 }
 
 /// The most ticks an axis has.
@@ -22,6 +25,15 @@ impl Axis {
     /// Where `v` lies on the axis: 0 at `lo`, 1 at `hi`.
     #[must_use]
     pub fn unit(&self, v: f32) -> f32 {
+        if self.is_log() {
+            let span = self.hi.log10() - self.lo.log10();
+            // A value at or under zero has no logarithm: it rests on the first tick.
+            return if span > 0.0 {
+                (v.max(self.lo).log10() - self.lo.log10()) / span
+            } else {
+                0.5
+            };
+        }
         let span = self.hi - self.lo;
         if span > 0.0 {
             (v - self.lo) / span
@@ -34,7 +46,10 @@ impl Axis {
     /// hand can have a span without end or a step next to nothing).
     #[must_use]
     pub fn ticks(&self) -> usize {
-        if self.step > 0.0 {
+        if self.is_log() {
+            let decades = (self.hi.log10() - self.lo.log10()).round() as usize;
+            decades.min(MAX_TICKS - 1) + 1
+        } else if self.step > 0.0 {
             // A float as `usize` is held at the ends of `usize` (and not a number is 0), so only the `+ 1` could overflow.
             let intervals = ((self.hi - self.lo) / self.step).round() as usize;
             intervals.min(MAX_TICKS - 1) + 1
@@ -46,7 +61,16 @@ impl Axis {
     /// The `i`-th tick.
     #[must_use]
     pub fn tick(&self, i: usize) -> f32 {
+        if self.is_log() {
+            return (self.lo * 10f32.powi(i.min(64) as i32)).min(LIMIT);
+        }
         self.lo + self.step * i as f32
+    }
+
+    /// Whether this is a logarithmic axis that can be drawn: `lo` above zero and `hi` above `lo`.
+    #[must_use]
+    pub fn is_log(&self) -> bool {
+        self.log && self.lo > 0.0 && self.hi > self.lo && self.hi.is_finite()
     }
 }
 
@@ -106,6 +130,7 @@ pub fn axis(lo: f32, hi: f32, target: u32) -> Axis {
         lo: (lo / step).floor() * step,
         hi: (hi / step).ceil() * step,
         step,
+        log: false,
     };
     if round.lo.is_finite() && round.hi.is_finite() && round.lo < round.hi {
         round
@@ -115,13 +140,45 @@ pub fn axis(lo: f32, hi: f32, target: u32) -> Axis {
             lo,
             hi,
             step: hi - lo,
+            log: false,
         }
     } else {
         Axis {
             lo: 0.0,
             hi: 1.0,
             step: 1.0,
+            log: false,
         }
+    }
+}
+
+/// A logarithmic axis that holds `lo..=hi`, from the power of ten at or under `lo` to the one at or over `hi`, a tick for every
+/// power. Only numbers above zero have a place on it: a range with none (or one that is not a number) gets 1 to 10.
+///
+/// ```
+/// let a = fusuma_charts::log_axis(3.0, 450.0);
+/// assert_eq!((a.lo, a.hi, a.ticks()), (1.0, 1000.0, 4));
+/// assert!((a.unit(10.0) - 1.0 / 3.0).abs() < 1e-6);
+/// ```
+#[must_use]
+pub fn log_axis(lo: f32, hi: f32) -> Axis {
+    let ok = lo.is_finite() && hi.is_finite() && lo > 0.0 && hi >= lo;
+    let (lo, hi) = if ok { (lo, hi) } else { (1.0, 10.0) };
+    let (lo, hi) = (lo.min(LIMIT), hi.min(LIMIT));
+    let mut a = 10f32.powi(lo.log10().floor() as i32);
+    let mut b = 10f32.powi(hi.log10().ceil() as i32);
+    if a <= 0.0 || !a.is_finite() {
+        a = 1.0;
+    }
+    if !b.is_finite() || b <= a {
+        // One power only: the next one over it.
+        b = (a * 10.0).min(LIMIT);
+    }
+    Axis {
+        lo: a,
+        hi: b,
+        step: a,
+        log: true,
     }
 }
 
@@ -285,7 +342,15 @@ mod tests {
             assert_eq!((a.lo, a.hi, a.ticks()), (lo, hi, 2), "{a:?}");
         }
         // An axis made by hand.
-        let by_hand = |lo, hi, step| Axis { lo, hi, step }.ticks();
+        let by_hand = |lo, hi, step| {
+            Axis {
+                lo,
+                hi,
+                step,
+                log: false,
+            }
+            .ticks()
+        };
         assert_eq!(by_hand(-f32::MAX, f32::MAX, 1.0), MAX_TICKS);
         assert_eq!(by_hand(0.0, f32::INFINITY, 1.0), MAX_TICKS);
         assert_eq!(by_hand(0.0, 1.0, f32::MIN_POSITIVE), MAX_TICKS);
@@ -305,6 +370,7 @@ mod tests {
             lo: 1.0,
             hi: 1.0,
             step: 1.0,
+            log: false,
         };
         assert_eq!(flat.unit(1.0), 0.5);
     }
@@ -337,5 +403,71 @@ mod tests {
         assert_eq!(format_value(12_000.0, 2_000.0), "12k");
         assert_eq!(format_value(12_500.0, 2_500.0), "12.5k");
         assert_eq!(format_value(f32::NAN, 1.0), "-");
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+    use crate::{Chart, Kind, Series};
+
+    #[test]
+    fn a_log_axis_runs_from_power_to_power_with_a_tick_for_each() {
+        let a = log_axis(3.0, 450.0);
+        assert_eq!((a.lo, a.hi, a.ticks()), (1.0, 1000.0, 4));
+        assert_eq!((a.tick(0), a.tick(1), a.tick(3)), (1.0, 10.0, 1000.0));
+        // Equal distances for equal ratios; zero and less rest on the first tick.
+        assert!((a.unit(10.0) - 1.0 / 3.0).abs() < 1e-6);
+        assert!((a.unit(100.0) - 2.0 / 3.0).abs() < 1e-6);
+        assert_eq!((a.unit(0.0), a.unit(-5.0), a.unit(1000.0)), (0.0, 0.0, 1.0));
+        // One power is widened to the next, and nothing to show gets 1 to 10.
+        assert_eq!(
+            (log_axis(100.0, 100.0).lo, log_axis(100.0, 100.0).hi),
+            (100.0, 1000.0)
+        );
+        assert_eq!(
+            (log_axis(-1.0, 5.0).lo, log_axis(f32::NAN, 1.0).hi),
+            (1.0, 10.0)
+        );
+        // A hand-made axis that cannot be logarithmic is drawn as a plain one.
+        let by_hand = Axis {
+            lo: 0.0,
+            hi: 10.0,
+            step: 5.0,
+            log: true,
+        };
+        assert_eq!((by_hand.ticks(), by_hand.unit(5.0)), (3, 0.5));
+    }
+
+    #[test]
+    fn a_chart_asks_for_a_log_axis_over_the_numbers_above_zero() {
+        let s = [Series::new("a", &[0.0, 3.0, 450.0, -2.0])];
+        let plain = Chart::new(Kind::Line, &s).value_axis();
+        assert!(!plain.log);
+        let c = Chart::new(Kind::Line, &s).log(true);
+        let a = c.value_axis();
+        assert_eq!((a.lo, a.hi, a.log), (1.0, 1000.0, true));
+        // A set least and greatest are used when above zero.
+        assert_eq!(c.range(10.0, 100.0).value_axis().lo, 10.0);
+        // A kind with no such axis keeps its own.
+        assert!(!Chart::new(Kind::Stacked, &s).log(true).value_axis().log);
+    }
+
+    #[test]
+    fn on_a_log_plot_each_power_is_one_step_up_and_the_axis_labels_are_the_powers() {
+        let s = [Series::new("a", &[2.0, 30.0, 400.0])];
+        let c = Chart::new(Kind::Bars, &s).log(true);
+        let p = crate::plot(&c, 300.0, 200.0);
+        let (y1, y10, y100, y1000) = (p.at_y(1.0), p.at_y(10.0), p.at_y(100.0), p.at_y(1000.0));
+        assert!(
+            ((y1 - y10) - (y10 - y100)).abs() < 0.01
+                && ((y10 - y100) - (y100 - y1000)).abs() < 0.01
+        );
+        // A bar of 0 or less is as high as nothing: it rests on the first tick, the bottom of the plot.
+        assert_eq!(p.at_y(0.0), y1);
+        let labels: Vec<_> = (0..p.y.ticks())
+            .map(|i| format_value(p.y.tick(i), p.y.step))
+            .collect();
+        assert_eq!(labels, ["1", "10", "100", "1000"]);
     }
 }

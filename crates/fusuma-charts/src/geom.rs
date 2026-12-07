@@ -103,6 +103,7 @@ pub fn plot(c: &Chart<'_>, w: f32, h: f32) -> Plot {
             lo: 0.0,
             hi: 1.0,
             step: 1.0,
+            log: false,
         }
     };
     let (left, top, right, bottom) = match c.kind {
