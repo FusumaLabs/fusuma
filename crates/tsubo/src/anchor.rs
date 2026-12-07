@@ -80,3 +80,122 @@ pub fn place(anchor: Rect, size: Size, inner: Rect, side: Side, align: Align, ga
     };
     Rect::new(x as i32, y as i32, size.w, size.h)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCREEN: Rect = Rect::new(0, 0, 200, 100);
+    const PANEL: Size = Size::new(40, 20);
+
+    fn put(anchor: Rect, side: Side, align: Align) -> Rect {
+        place(anchor, PANEL, SCREEN, side, align, 4)
+    }
+
+    #[test]
+    fn a_panel_sits_on_its_side_a_gap_away() {
+        let a = Rect::new(80, 40, 20, 10);
+        assert_eq!(put(a, Side::Below, Align::Start), Rect::new(80, 54, 40, 20));
+        assert_eq!(put(a, Side::Above, Align::Start), Rect::new(80, 16, 40, 20));
+        assert_eq!(
+            put(a, Side::Right, Align::Start),
+            Rect::new(104, 40, 40, 20)
+        );
+        assert_eq!(put(a, Side::Left, Align::Start), Rect::new(36, 40, 40, 20));
+    }
+
+    #[test]
+    fn a_panel_lines_up_with_its_anchor_by_align() {
+        let a = Rect::new(80, 40, 20, 10);
+        assert_eq!(put(a, Side::Below, Align::Center).x, 70);
+        assert_eq!(put(a, Side::Below, Align::End).x, 60);
+        assert_eq!(put(a, Side::Right, Align::Center).y, 35);
+        assert_eq!(put(a, Side::Right, Align::End).y, 30);
+    }
+
+    #[test]
+    fn a_panel_that_does_not_fit_flips_when_the_other_side_does() {
+        // Close to the bottom: below would end at 114, above fits.
+        let low = Rect::new(80, 80, 20, 10);
+        assert_eq!(put(low, Side::Below, Align::Start).y, 56);
+        // Close to the right edge: it goes to the left.
+        let right = Rect::new(170, 40, 20, 10);
+        assert_eq!(put(right, Side::Right, Align::Start).x, 126);
+        // Fitting where it was asked stays there.
+        let mid = Rect::new(80, 40, 20, 10);
+        assert_eq!(put(mid, Side::Above, Align::Start).y, 16);
+        assert_eq!(Side::Below.flipped().flipped(), Side::Below);
+        assert_eq!(Side::Left.flipped(), Side::Right);
+        assert_eq!(Side::Right.flipped(), Side::Left);
+        assert_eq!(Side::Above.flipped(), Side::Below);
+    }
+
+    #[test]
+    fn a_panel_that_fits_exactly_does_not_flip() {
+        // Its far edge lands on the screen's edge: that is inside.
+        assert_eq!(
+            put(Rect::new(80, 66, 20, 10), Side::Below, Align::Start).y,
+            80
+        );
+        assert_eq!(
+            put(Rect::new(80, 24, 20, 10), Side::Above, Align::Start).y,
+            0
+        );
+        assert_eq!(
+            put(Rect::new(136, 40, 20, 10), Side::Right, Align::Start).x,
+            160
+        );
+        assert_eq!(
+            put(Rect::new(44, 40, 20, 10), Side::Left, Align::Start).x,
+            0
+        );
+    }
+
+    #[test]
+    fn a_panel_that_fits_on_neither_side_stays_and_is_held_inside() {
+        // 100 px tall screen, a 90 px panel: neither side of a mid anchor fits.
+        let tall = place(
+            Rect::new(80, 45, 20, 10),
+            Size::new(40, 90),
+            SCREEN,
+            Side::Below,
+            Align::Start,
+            4,
+        );
+        assert_eq!(tall.y, 10, "held inside: the bottom edge is the screen's");
+        // Along the side it is shifted back from the right edge.
+        let edge = put(Rect::new(190, 40, 10, 10), Side::Below, Align::Start);
+        assert_eq!(edge.x, 160);
+        // And from the left edge.
+        let left = put(Rect::new(-30, 40, 10, 10), Side::Below, Align::Start);
+        assert_eq!(left.x, 0);
+    }
+
+    #[test]
+    fn a_panel_larger_than_the_screen_starts_at_its_edge() {
+        let r = place(
+            Rect::new(10, 10, 10, 10),
+            Size::new(500, 500),
+            SCREEN,
+            Side::Below,
+            Align::Center,
+            0,
+        );
+        assert_eq!((r.x, r.y), (0, 0));
+    }
+
+    #[test]
+    fn extreme_numbers_do_not_overflow() {
+        let all = Rect::new(i32::MIN, i32::MIN, u32::MAX, u32::MAX);
+        for side in [Side::Below, Side::Above, Side::Right, Side::Left] {
+            let _ = place(
+                all,
+                Size::new(u32::MAX, u32::MAX),
+                all,
+                side,
+                Align::Center,
+                u32::MAX,
+            );
+        }
+    }
+}

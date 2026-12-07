@@ -11,8 +11,6 @@ authors.workspace = true
 repository.workspace = true
 keywords = ["gui", "accessibility", "a11y", "accesskit", "screen-reader"]
 categories = ["gui", "accessibility"]
-# Not published yet: nothing has run it against a real screen reader.
-publish = false
 
 [dependencies]
 accesskit = "0.25"

@@ -266,3 +266,19 @@ mod tests {
         assert_eq!(Rect::new(1, 1, 4, 4).inset(0), Rect::new(1, 1, 4, 4));
     }
 }
+
+#[cfg(test)]
+mod inset_tests {
+    use super::*;
+
+    #[test]
+    fn inset_by_shrinks_each_side_and_never_goes_negative() {
+        let r = Rect::new(10, 20, 100, 50);
+        assert_eq!(r.inset_by(1, 2, 3, 4), Rect::new(11, 22, 96, 44));
+        // As much as the box: nothing is left, at the same corner.
+        assert_eq!(r.inset_by(50, 0, 50, 0), Rect::new(10, 20, 0, 0));
+        assert_eq!(r.inset_by(0, 25, 0, 25), Rect::new(10, 20, 0, 0));
+        // Far more than the box, and sums that would overflow.
+        assert_eq!(r.inset_by(u32::MAX, u32::MAX, u32::MAX, u32::MAX).w, 0);
+    }
+}

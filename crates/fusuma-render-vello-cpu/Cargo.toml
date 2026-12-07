@@ -37,7 +37,7 @@ fusuma-text = { workspace = true, optional = true }
 fusuma-fonts = { workspace = true, features = ["preset-fusuma"] }
 fusuma-icons.workspace = true
 fusuma-render = { workspace = true, features = ["conformance"] }
-fusuma-render-integer.workspace = true
+fusuma-render-integer = { path = "../fusuma-render-integer" }
 
 [lints]
 workspace = true

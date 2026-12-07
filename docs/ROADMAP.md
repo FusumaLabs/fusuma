@@ -814,6 +814,8 @@ the same pixels as the hand-built page, a message log that replays to the same s
 
 ## Boards and platforms
 
+- [ ] **First release for a desktop and a web app (0.3.0):** crates.io holds a partial 0.2.0 (render, anim, the Vello crates; no `tsubo`, `fusuma-ui`, `fusuma`), so 0.2.0 cannot be completed and the next version is 0.3.0 (`just release 0.3.0`; `CRATES_IO_TOKEN` is set). Done: all 23 crates in `PUBLISH` pass `cargo publish --dry-run` together at 0.3.0 (the dev-dependency cycle between `fusuma-render-integer` and the two Vello crates broke it: those dev-dependencies are path-only now, which cargo drops when packaging), and `fusuma-access` and `fusuma-platform-desktop` are published, which a window needs. **Blocker for the web app:** the web host is `examples/showcase-web/src/lib.rs` (about 1,300 lines: canvas, input, touch, clipboard, IME, accessibility DOM, mode memory), not a crate, so a web app cannot depend on it; it becomes `fusuma-platform-web` before the release. Also: a real screen-reader pass for `fusuma-access` (it is published as is), and `cargo semver-checks` from 0.3.0 on.
+
 - [x] **`fusuma-doctor`** (`crates/fusuma-doctor`, a Rust program because a user runs it, not a contributor): like
   `flutter doctor`. One area per target (core, desktop, web, android, ios, linux-phone for Ubuntu Touch / Plasma Mobile /
   postmarketOS / Phosh / Librem, esp, embedded, contributing), each a list of checks in `checks.toml` (command, rustup

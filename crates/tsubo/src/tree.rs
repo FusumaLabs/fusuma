@@ -1067,3 +1067,17 @@ fn child_of<T: Nodes>(tree: &T, id: T::Id, parent: &Style, line: &Line) -> Optio
         stick: Stick::No,
     })
 }
+
+#[cfg(test)]
+mod dirty_tests {
+    use super::Dirty;
+
+    #[test]
+    fn a_mark_byte_keeps_five_bits_and_round_trips() {
+        for b in 0..=u8::MAX {
+            assert_eq!(Dirty::from_bits(b).bits(), b & 31);
+        }
+        assert!(Dirty::ALL.any(Dirty::OWN) && Dirty::ALL.any(Dirty::PLACE));
+        assert!(!Dirty::CLEAN.any(Dirty::OWN));
+    }
+}

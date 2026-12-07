@@ -214,6 +214,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_track_keeps_its_kind_and_clamps_its_number() {
+        assert_eq!(Track::EQUAL.size(), TrackSize::Equal);
+        assert_eq!(Track::AUTO.size(), TrackSize::Auto);
+        assert_eq!(Track::fixed(90).size(), TrackSize::Fixed(90));
+        assert_eq!(Track::fixed(u16::MAX).size(), TrackSize::Fixed(0x3FFF));
+        assert_eq!(Track::fixed(0).size(), TrackSize::Fixed(0));
+        assert_eq!(Track::fill(3).size(), TrackSize::Fill(3));
+        assert_eq!(Track::fill(0).size(), TrackSize::Fill(1));
+        assert_eq!(Track::fill(u16::MAX).size(), TrackSize::Fill(0x7FFF));
+    }
+
+    #[test]
     fn justify_spreads_the_room_exactly() {
         // 3 children, 30 px left.
         let at = |j: Justify| [0, 1, 2].map(|i| j.before(30, 3, i));
