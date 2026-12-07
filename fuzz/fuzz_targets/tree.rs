@@ -201,6 +201,7 @@ impl Bytes<'_> {
                 Justify::SpaceEvenly,
             ][usize::from(b / 5 % 6)];
             st.align_content = st.justify;
+            st.max_lines = b / 7 % 4;
             st.align_self =
                 [SelfAlign::Auto, SelfAlign::Center, SelfAlign::Stretch][usize::from(b / 30 % 3)];
             st.justify_self =

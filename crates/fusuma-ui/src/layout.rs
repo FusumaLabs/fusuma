@@ -672,9 +672,14 @@ impl<const N: usize> Tree<N> {
     fn wrap_of(&self, i: usize) -> Wrap {
         let n = &self.nodes[i];
         let st = &n.style;
-        let (cols, tracks) = match n.kind {
-            Kind::Flow { cols, tracks, .. } => (cols, tracks),
-            _ => (0, [Track::EQUAL; 8]),
+        let (cols, tracks, max_lines) = match n.kind {
+            Kind::Flow {
+                cols,
+                tracks,
+                max_lines,
+                ..
+            } => (cols, tracks, max_lines),
+            _ => (0, [Track::EQUAL; 8], 0),
         };
         #[cfg(feature = "box-model")]
         let (rows, first_row) = (st.rows.size(), st.first_row.size());
@@ -689,6 +694,7 @@ impl<const N: usize> Tree<N> {
             first_row,
             own_height: st.height != Length::Content,
             dense: self.dense_grid(i),
+            max_lines,
         }
     }
 
@@ -783,6 +789,13 @@ impl<const N: usize> Tree<N> {
                 h,
             );
             self.put_child(ci, rect.translate(i32::from(sx), i32::from(sy)));
+        }
+        // The lines a clamp cut off have no room: their children are given none.
+        let mut left = cur.left_out();
+        while let Some(id) = left {
+            let ci = usize::from(id);
+            self.put_child(ci, Rect::new(inner.x, inner.y, 0, 0));
+            left = self.nodes[ci].next;
         }
     }
 
@@ -1623,6 +1636,29 @@ mod tests {
         assert_eq!(ys(Justify::SpaceBetween), (0, 90));
         assert_eq!(ys(Justify::SpaceAround), (19, 71));
         assert_eq!(ys(Justify::SpaceEvenly), (25, 64));
+    }
+
+    #[test]
+    fn a_clamped_flow_shows_its_first_lines_and_gives_the_rest_no_room() {
+        // Five boxes of 40x10 in 130 wide: three to a line, so two lines (the gap is 4).
+        let run = |lines: u8| {
+            let mut t = Tree::<16>::new();
+            let root = t.column(None, Style::new()).unwrap();
+            let f = t.flow(Some(root), Style::new().gap(4)).unwrap();
+            t.set_flow_lines(f, lines);
+            let kids: Vec<_> = (0..7)
+                .map(|_| t.spacer(Some(f), fixed(40, 10)).unwrap())
+                .collect();
+            t.update(&screen(), &THEME, Rect::new(0, 0, 130, 200));
+            let shown: Vec<bool> = kids.iter().map(|&k| rect(&t, k).w > 0).collect();
+            (rect(&t, f).h, shown.iter().filter(|&&s| s).count())
+        };
+        // 7 boxes: 3 + 3 + 1, three lines of 10 with two gaps.
+        assert_eq!(run(0), (10 * 3 + 4 * 2, 7));
+        assert_eq!(run(2), (10 * 2 + 4, 6));
+        assert_eq!(run(1), (10, 3));
+        // More lines than there are changes nothing.
+        assert_eq!(run(9), (10 * 3 + 4 * 2, 7));
     }
 
     #[cfg(feature = "box-model")]

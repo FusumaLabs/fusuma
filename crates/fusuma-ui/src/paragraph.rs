@@ -195,6 +195,18 @@ impl<const N: usize> Tree<N> {
         }
     }
 
+    /// Limits the wrapping row `id` to `lines` lines (0: as many as it needs, the default): the children on later lines get no
+    /// room, as `-webkit-line-clamp` does for the boxes of a row of tags. A grid ignores it. The layout is redone.
+    pub fn set_flow_lines(&mut self, id: NodeId, lines: u8) {
+        let Some(i) = self.slot(id) else { return };
+        if let Kind::Flow { max_lines, .. } = &mut self.nodes[i].kind
+            && *max_lines != lines
+        {
+            *max_lines = lines;
+            self.request(i, Flags::LAYOUT | Flags::PAINT);
+        }
+    }
+
     /// Replaces the text of a paragraph with a `'static` one; the layout is redone.
     pub fn set_paragraph_static(&mut self, id: NodeId, to: &'static str) {
         let Some(i) = self.slot(id) else { return };

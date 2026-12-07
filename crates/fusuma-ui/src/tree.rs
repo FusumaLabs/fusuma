@@ -1271,6 +1271,8 @@ pub(crate) enum Kind {
         cols: u8,
         /// The width of each of the first eight columns of a grid; all [`Track::EQUAL`] for equal columns.
         tracks: [Track; 8],
+        /// The most lines a wrapping row shows (0: all; a grid ignores it): [`Tree::set_flow_lines`].
+        max_lines: u8,
     },
     Label {
         text: SmallText,
@@ -2315,6 +2317,7 @@ impl<const N: usize> Tree<N> {
                 wrap_w: 0,
                 cols: 0,
                 tracks: [Track::EQUAL; 8],
+                max_lines: 0,
             },
             style,
         )
@@ -2338,6 +2341,7 @@ impl<const N: usize> Tree<N> {
                 wrap_w: 0,
                 cols: cols.max(1),
                 tracks: [Track::EQUAL; 8],
+                max_lines: 0,
             },
             style,
         )
@@ -2371,6 +2375,7 @@ impl<const N: usize> Tree<N> {
                 wrap_w: 0,
                 cols: n as u8,
                 tracks: t,
+                max_lines: 0,
             },
             style,
         )

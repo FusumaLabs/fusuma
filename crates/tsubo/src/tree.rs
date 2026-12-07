@@ -84,6 +84,8 @@ pub struct Style {
     pub row_gap: Option<u32>,
     /// How the lines of a wrapping row spread down its height when room is left over (`align-content`).
     pub align_content: Justify,
+    /// The most lines a wrapping row shows (0: all); the children after them get no room (`line-clamp`).
+    pub max_lines: u8,
     /// Where the children of a grid sit in their cells, along the row (`justify-items`).
     pub justify_items: SelfAlign,
     /// Where this box sits in its cell of a grid, if not where the grid puts its children (`justify-self`).
@@ -128,6 +130,7 @@ impl Style {
         first_row: Track::AUTO,
         row_gap: None,
         align_content: Justify::Start,
+        max_lines: 0,
         justify_items: SelfAlign::Auto,
         justify_self: SelfAlign::Auto,
         span: 1,
@@ -189,6 +192,7 @@ impl Style {
             first_row: self.first_row.size(),
             own_height: !matches!(self.height, Length::Content),
             dense,
+            max_lines: self.max_lines,
         }
     }
 
@@ -968,6 +972,12 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
             h,
         );
         put(tree, slot.id, rect);
+    }
+    // The lines a clamp cut off have no room: their children are given none.
+    let mut left = cur.left_out();
+    while let Some(k) = left {
+        put(tree, k, Rect::new(inner.x, inner.y, 0, 0));
+        left = tree.next_sibling(k);
     }
 }
 

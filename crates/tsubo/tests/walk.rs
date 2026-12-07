@@ -814,6 +814,46 @@ fn a_grid_cell_sits_in_its_row_by_its_own_align_self_and_not_only_the_grids() {
 }
 
 #[test]
+fn a_clamped_wrapping_row_gives_the_children_after_its_lines_no_room() {
+    let run = |lines: u8| {
+        let mut tree = Tree::new();
+        let page = tree.add(None, Style::DEFAULT);
+        let row = tree.add(
+            Some(page),
+            Style {
+                wrap: true,
+                gap: 4,
+                width: Length::Fixed(100),
+                ..Style::DEFAULT
+            },
+        );
+        let kids: Vec<usize> = (0..5)
+            .map(|_| {
+                tree.add(
+                    Some(row),
+                    Style {
+                        width: Length::Fixed(40),
+                        height: Length::Fixed(10),
+                        ..Style::DEFAULT
+                    },
+                )
+            })
+            .collect();
+        // Laid out with every line first, so a child that is cut off later has a place to lose.
+        layout(&mut tree, page, BOUNDS);
+        tree.nodes[row].style.max_lines = lines;
+        tree.touch(row);
+        layout(&mut tree, page, BOUNDS);
+        let shown = kids.iter().filter(|&&k| tree.nodes[k].rect.w > 0).count();
+        (tree.nodes[row].rect.h, shown)
+    };
+    // Two to a line (40 + 4 + 40), three lines.
+    assert_eq!(run(0), (10 * 3 + 4 * 2, 5));
+    assert_eq!(run(2), (10 * 2 + 4, 4));
+    assert_eq!(run(1), (10, 2));
+}
+
+#[test]
 fn regression_a_box_whose_padding_reaches_the_limit_is_not_moved_with_what_is_in_it() {
     // Found by the `tree` fuzz target. The padding puts the inside of the page at the far limit of an `i32`, where it is held:
     // when the page moves by 12, what is in it does not, so it cannot be carried along.

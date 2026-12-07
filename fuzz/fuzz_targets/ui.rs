@@ -358,6 +358,7 @@ fuzz_target!(|data: &[u8]| {
                         [Cue::None, Cue::Bar, Cue::Fade, Cue::Both][usize::from(a % 4)],
                     );
                     tree.set_max_lines(id, b % 5);
+                    tree.set_flow_lines(id, a % 4);
                     tree.set_snap_align(
                         id,
                         [SnapAlign::Start, SnapAlign::Center, SnapAlign::End][usize::from(b % 3)],

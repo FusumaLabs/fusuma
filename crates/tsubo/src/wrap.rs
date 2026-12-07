@@ -88,6 +88,8 @@ pub struct Wrap {
     pub own_height: bool,
     /// Whether the children's places come from [`Cells::placed`] (CSS `grid-auto-flow: dense`, worked out by the caller).
     pub dense: bool,
+    /// The most lines a wrapping row shows (0: all); the children after them are left out, as in CSS `line-clamp`. A grid ignores it.
+    pub max_lines: u8,
 }
 
 impl Wrap {
@@ -103,6 +105,7 @@ impl Wrap {
             first_row: TrackSize::Auto,
             own_height: false,
             dense: false,
+            max_lines: 0,
         }
     }
 
@@ -354,6 +357,12 @@ impl<Id: Copy> Cursor<Id> {
             widest: 0,
             row: 0,
         }
+    }
+
+    /// The first child no line has been given to: after the end of a clamped row (`Wrap::max_lines`), the ones left out.
+    #[must_use]
+    pub const fn left_out(&self) -> Option<Id> {
+        if self.left == 0 { self.after } else { None }
     }
 
     /// How many lines have been started.
@@ -639,6 +648,9 @@ impl Wrap {
             if at.is_none() && !cur.spans.pending() {
                 return false;
             }
+            if cols == 0 && self.max_lines > 0 && cur.row >= u32::from(self.max_lines) {
+                return false;
+            }
             if cur.started {
                 cur.y = cur
                     .y
@@ -913,6 +925,45 @@ mod tests {
         assert_eq!(p[2], (0, 40, 10, 40));
         assert_eq!(p[3], (0, 60, 5, 200));
         assert_eq!(wrap.size(&Kids(&kids), 100, false), Size::new(200, 65));
+    }
+
+    #[test]
+    fn a_clamp_stops_a_flow_after_its_lines_and_names_the_children_left_out() {
+        let kids = [
+            cell(40, 10),
+            cell(40, 10),
+            cell(40, 10),
+            cell(40, 10),
+            cell(40, 10),
+        ];
+        let all = Wrap::flow(10);
+        let one = Wrap {
+            max_lines: 1,
+            ..all
+        };
+        let k = Kids(&kids);
+        // 100 wide: two to a line, three lines.
+        assert_eq!(all.size(&k, 100, false), Size::new(90, 50));
+        assert_eq!(one.size(&k, 100, false), Size::new(90, 10));
+        let mut cur = Cursor::new();
+        let grid = one.cols(&k, 100, false, None);
+        let mut placed = 0;
+        while one.next(&k, 100, &grid, &mut cur).is_some() {
+            placed += 1;
+        }
+        assert_eq!((placed, cur.left_out()), (2, Some(2)));
+        // Nothing is left out when the lines are all shown, and a grid ignores the clamp.
+        let mut cur = Cursor::new();
+        while all.next(&k, 100, &grid, &mut cur).is_some() {}
+        assert_eq!(cur.left_out(), None);
+        let g = Wrap {
+            max_lines: 1,
+            ..Wrap::grid(2, 10)
+        };
+        assert_eq!(
+            g.size(&k, 100, false),
+            Wrap::grid(2, 10).size(&k, 100, false)
+        );
     }
 
     #[test]

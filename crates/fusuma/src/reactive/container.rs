@@ -21,6 +21,7 @@ enum Shape {
 pub struct Container<C> {
     shape: Shape,
     style: Style,
+    lines: u8,
     children: C,
 }
 
@@ -47,6 +48,7 @@ pub const fn column<C>(children: C) -> Column<C> {
     Container {
         shape: Shape::Column,
         style: Style::DEFAULT,
+        lines: 0,
         children,
     }
 }
@@ -69,6 +71,7 @@ pub const fn row<C>(children: C) -> Row<C> {
     Container {
         shape: Shape::Row,
         style: Style::DEFAULT,
+        lines: 0,
         children,
     }
 }
@@ -92,6 +95,7 @@ pub const fn wrap<C>(children: C) -> Row<C> {
     Container {
         shape: Shape::Wrap,
         style: Style::DEFAULT,
+        lines: 0,
         children,
     }
 }
@@ -115,6 +119,7 @@ pub const fn grid<C>(cols: u8, children: C) -> Row<C> {
     Container {
         shape: Shape::Grid(cols),
         style: Style::DEFAULT,
+        lines: 0,
         children,
     }
 }
@@ -146,6 +151,7 @@ pub const fn grid_tracks<C>(tracks: &[Track], children: C) -> Row<C> {
     Container {
         shape: Shape::Tracks(t, if n == 0 { 1 } else { n as u8 }),
         style: Style::DEFAULT,
+        lines: 0,
         children,
     }
 }
@@ -201,6 +207,7 @@ pub fn area<C>(template: &'static str, name: &str, children: C) -> Column<C> {
     Container {
         shape: Shape::Column,
         style: Style::DEFAULT.span(cols).row_span(rows),
+        lines: 0,
         children,
     }
 }
@@ -223,6 +230,7 @@ pub const fn card<C>(children: C) -> Container<C> {
     Container {
         shape: Shape::Card,
         style: Style::DEFAULT,
+        lines: 0,
         children,
     }
 }
@@ -249,6 +257,7 @@ pub fn elevated<C>(level: fusuma_ui::Elevation, children: C) -> Container<C> {
             .round(fusuma_ui::Round::Medium)
             .elevation(level)
             .padding(12),
+        lines: 0,
         children,
     }
 }
@@ -383,6 +392,24 @@ impl<C> Container<C> {
     #[must_use]
     pub fn align_content(mut self, how: fusuma_ui::Justify) -> Self {
         self.style = self.style.align_content(how);
+        self
+    }
+
+    /// A wrapping row shows at most `lines` lines (0: all): the children on later lines get no room (CSS `-webkit-line-clamp`, for a row
+    /// of tags that should not grow past two lines). A grid ignores it.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fusuma::{Length, text, wrap};
+    /// let view = wrap((text("one"), text("two"), text("three"))).width(Length::Fixed(60)).lines(1);
+    /// # fusuma::doc::picture::<(), _>("wrap_lines", &view);
+    /// let built = fusuma::doc::built::<(), _>(&view);
+    /// assert_eq!(built.texts().len(), 3);
+    /// ```
+    #[must_use]
+    pub const fn lines(mut self, lines: u8) -> Self {
+        self.lines = lines;
         self
     }
 
@@ -582,7 +609,11 @@ impl<M: Clone, C: Children<M>> View<M> for Container<C> {
     ) -> Result<NodeId, BuildError> {
         let node = match self.shape {
             Shape::Row => cx.tree.row(parent, self.style())?,
-            Shape::Wrap => cx.tree.flow(parent, self.style())?,
+            Shape::Wrap => {
+                let node = cx.tree.flow(parent, self.style())?;
+                cx.tree.set_flow_lines(node, self.lines);
+                node
+            }
             Shape::Grid(cols) => cx.tree.grid(parent, cols, self.style())?,
             Shape::Tracks(t, n) => {
                 cx.tree
@@ -596,6 +627,9 @@ impl<M: Clone, C: Children<M>> View<M> for Container<C> {
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
         cx.tree.set_style(node, self.style());
+        if self.shape == Shape::Wrap {
+            cx.tree.set_flow_lines(node, self.lines);
+        }
         self.children.rebuild_all(cx, node);
     }
 }
