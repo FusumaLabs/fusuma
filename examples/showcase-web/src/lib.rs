@@ -129,9 +129,14 @@ fn bar_height() -> f64 {
         .map_or(0.0, |e| f64::from(e.offset_height()))
 }
 
-/// The CSS height of the canvas: the window less the bar.
+/// The CSS height of the canvas: the window less the bar. `innerHeight` is what is visible; `100vh` on a phone is not.
 fn canvas_height() -> String {
-    format!("calc(100vh - {}px)", bar_height())
+    let h = window()
+        .inner_height()
+        .ok()
+        .and_then(|v| v.as_f64())
+        .unwrap_or(600.0);
+    format!("{}px", (h - bar_height()).max(64.0))
 }
 
 /// The size the canvas should have: the window less the bar, in device pixels.
@@ -599,9 +604,21 @@ fn send(state: &Shared, input: Input) {
 fn at(state: &Shared, client_x: f64, client_y: f64) -> Point {
     let s = state.borrow();
     let r = s.canvas.get_bounding_client_rect();
+    // By the canvas's real shown size, not by the pixel ratio: on a phone `100vh` is taller than the visible window (the
+    // address bar), so the canvas is shown stretched and a fixed ratio lands the touch off the finger.
+    let sx = if r.width() > 0.0 {
+        f64::from(s.canvas.width()) / r.width()
+    } else {
+        s.dpr
+    };
+    let sy = if r.height() > 0.0 {
+        f64::from(s.canvas.height()) / r.height()
+    } else {
+        s.dpr
+    };
     Point::new(
-        ((client_x - r.left()) * s.dpr).round() as i32,
-        ((client_y - r.top()) * s.dpr).round() as i32,
+        ((client_x - r.left()) * sx).round() as i32,
+        ((client_y - r.top()) * sy).round() as i32,
     )
 }
 
