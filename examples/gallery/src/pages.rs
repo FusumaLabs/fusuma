@@ -817,6 +817,7 @@ pub fn elevation<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                 text("Raised: it sits just above the page.").caption(),
                 divider(),
                 row((text("Status"), fusuma::spacer(), tag(Tone::Success, "ok")))
+                    .width(Length::Fill(1))
                     .align(CrossAlign::Center),
             ),
         )
@@ -828,7 +829,9 @@ pub fn elevation<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                 text("A menu or a dialog").title(),
                 text("Lifted: the highest it gets.").caption(),
                 divider(),
-                row((text("Cost"), fusuma::spacer(), text("$379.99"))).align(CrossAlign::Center),
+                row((text("Cost"), fusuma::spacer(), text("$379.99")))
+                    .width(Length::Fill(1))
+                    .align(CrossAlign::Center),
             ),
         )
         .gap(look.sm)
@@ -855,7 +858,8 @@ pub fn climate<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
                 text("TEMPERATURE").caption(),
                 fusuma::spacer(),
                 text("KYOTO").caption(),
-            )),
+            ))
+            .width(Length::Fill(1)),
             divider(),
             row((text("21.4°").title(), text("C").caption()))
                 .gap(look.xs)
@@ -1161,49 +1165,52 @@ fn side_by_side<'a, C: Children<PageMsg> + 'a>(
 }
 
 /// The Components page: messages, a segmented control, chips, breadcrumbs, pagination and steps. A tiny panel gets the
-/// few that fit.
+/// few that fit, one under the other; a screen gets them in cards by what they are for.
 pub fn components<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     let mut shown = fusuma::SmallText::EMPTY;
     let _ = core::fmt::Write::write_fmt(&mut shown, format_args!("{}", s.page_no));
-    let chips = side_by_side(
-        look,
-        (
-            chip(CHIP_NAMES[0], s.chips[0]).on_press(PageMsg::Chip(0)),
-            chip(CHIP_NAMES[1], s.chips[1]).on_press(PageMsg::Chip(1)),
-            chip(CHIP_NAMES[2], s.chips[2]).on_press(PageMsg::Chip(2)),
-        ),
-    );
-    (
-        (!look.lite).then(|| text("Components").title()),
-        (!look.lite).then(|| {
-            wrap((
-                sprite(CRAB),
-                tile(
-                    BOT_INFO,
-                    "Wall Panel",
-                    "done · 4mo ago",
-                    false,
-                    Length::Fixed(156),
-                ),
-                tile(
-                    CRAB,
-                    "Agents Deck",
-                    "hungry · feed me",
-                    true,
-                    Length::Fixed(156),
-                ),
-            ))
-            .width(Length::Fill(1))
-            .gap(look.md)
-            .align(CrossAlign::Center)
-        }),
+    let chips = || {
+        side_by_side(
+            look,
+            (
+                chip(CHIP_NAMES[0], s.chips[0]).on_press(PageMsg::Chip(0)),
+                chip(CHIP_NAMES[1], s.chips[1]).on_press(PageMsg::Chip(1)),
+                chip(CHIP_NAMES[2], s.chips[2]).on_press(PageMsg::Chip(2)),
+            ),
+        )
+    };
+    let who = || {
+        wrap((
+            sprite(CRAB),
+            tile(
+                BOT_INFO,
+                "Wall Panel",
+                "done · 4mo ago",
+                false,
+                Length::Fixed(156),
+            ),
+            tile(
+                CRAB,
+                "Agents Deck",
+                "hungry · feed me",
+                true,
+                Length::Fixed(156),
+            ),
+        ))
+        .width(Length::Fill(1))
+        .gap(look.md)
+        .align(CrossAlign::Center)
+    };
+    let messages = || {
         column((
             alert(Tone::Warning, "Low battery", "12 percent left"),
             banner(Tone::Success, "Saved"),
             row((tag(Tone::Info, "New"), tag(Tone::Danger, "Offline"))).gap(look.sm),
         ))
         .gap(look.sm)
-        .align(CrossAlign::Stretch),
+        .align(CrossAlign::Stretch)
+    };
+    let gauge_ = || {
         row((
             gauge(
                 u16::try_from(s.page_no * 1000 / PAGES).unwrap_or(1000),
@@ -1217,17 +1224,78 @@ pub fn components<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             .gap(2),
         ))
         .gap(look.md)
-        .align(CrossAlign::Center),
+        .align(CrossAlign::Center)
+    };
+    let seg = || {
         segmented(&SEGMENT_NAMES, usize::from(s.segment), |i| {
             PageMsg::Segment(i as u8)
-        }),
-        chips,
-        (!look.lite).then(|| breadcrumbs(&CRUMB_NAMES, |i| PageMsg::Crumb(i as u8))),
-        (!look.lite).then(|| pagination(s.page_no, PAGES, PageMsg::PageTo)),
-        steps(&STEP_NAMES, usize::from(s.step)),
-        button("Next step").on_press(PageMsg::StepTo((s.step + 1) % 3)),
-        (!look.lite).then(|| stat_card("Steps today", "8,412", "+12%", Tone::Success)),
-        snackbar("Message deleted", "Undo", PageMsg::Undo),
+        })
+    };
+    let step = || {
+        column((
+            steps(&STEP_NAMES, usize::from(s.step)),
+            button("Next step").on_press(PageMsg::StepTo((s.step + 1) % 3)),
+        ))
+        .gap(look.sm)
+    };
+    let plain = look.lite.then(|| {
+        column((
+            messages(),
+            gauge_(),
+            seg(),
+            chips(),
+            step(),
+            snackbar("Message deleted", "Undo", PageMsg::Undo),
+        ))
+        .gap(look.sm)
+    });
+    let cards = (!look.lite).then(|| {
+        grid(
+            look.columns.min(2),
+            (
+                boxed(
+                    look,
+                    "Who and what",
+                    column((
+                        who(),
+                        stat_card("Steps today", "8,412", "+12%", Tone::Success),
+                    ))
+                    .gap(look.md),
+                ),
+                boxed(
+                    look,
+                    "Messages",
+                    column((
+                        messages(),
+                        snackbar("Message deleted", "Undo", PageMsg::Undo),
+                    ))
+                    .gap(look.sm)
+                    .align(CrossAlign::Stretch),
+                ),
+                boxed(
+                    look,
+                    "Choose",
+                    column((seg(), chips(), gauge_())).gap(look.md),
+                ),
+                boxed(
+                    look,
+                    "Where you are",
+                    column((
+                        breadcrumbs(&CRUMB_NAMES, |i| PageMsg::Crumb(i as u8)),
+                        pagination(s.page_no, PAGES, PageMsg::PageTo),
+                        step(),
+                    ))
+                    .gap(look.md),
+                ),
+            ),
+        )
+        .width(Length::Fill(1))
+        .gap(look.gutter)
+    });
+    (
+        (!look.lite).then(|| text("Components").title()),
+        plain,
+        cards,
     )
 }
 
@@ -1710,8 +1778,7 @@ pub fn long_list<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
 /// The Pickers page: a date, a time, a choice, a tree, a fold and a split view.
 pub fn pickers<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     let x = s.x;
-    (
-        (!look.lite).then(|| text("Pickers").title()),
+    let sel = || {
         select(
             &SIZES,
             x.size,
@@ -1720,7 +1787,9 @@ pub fn pickers<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             PageMsg::SelectPick,
             PageMsg::SelectClose,
         )
-        .placeholder("Size"),
+        .placeholder("Size")
+    };
+    let tree = || {
         column((
             tree_item(
                 "src",
@@ -1751,20 +1820,45 @@ pub fn pickers<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                     ),
                 )),
             ),
-        )),
+        ))
+    };
+    let fold = || {
         accordion(
             "More",
             x.fold,
             PageMsg::Fold,
             (text("Hidden until opened"),),
-        ),
+        )
+    };
+    let halves = || {
         split_view(
             x.split,
             PageMsg::Split,
             (text("Left").caption(),),
             (text("Right").caption(),),
-        ),
-    )
+        )
+    };
+    let plain = look
+        .lite
+        .then(|| column((sel(), tree(), fold(), halves())).gap(look.sm));
+    let cards = (!look.lite).then(|| {
+        grid(
+            look.columns.min(2),
+            (
+                boxed(look, "Select", sel()),
+                boxed(look, "Tree", tree()),
+                boxed(
+                    look,
+                    "Accordion",
+                    column((fold(),)).align(CrossAlign::Stretch),
+                ),
+                boxed_wide(look, "Split view", halves()),
+            ),
+        )
+        .width(Length::Fill(1))
+        .gap(look.gutter)
+    });
+    ((!look.lite).then(|| text("Pickers").title()), plain, cards)
 }
 
 /// The cities the combobox suggests, in order: what is typed matches a run of them.
@@ -2044,108 +2138,196 @@ pub fn date_time<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
 /// loading, a message to dismiss, a sheet, a card on hover, a rail, a row that scrolls sideways and a split that is stacked.
 pub fn patterns<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     let x = s.x;
-    (
-        (!look.lite).then(|| text("Patterns").title()),
-        empty_state("No messages", "New ones will show up here."),
+    let empty = || {
         column((
-            skeleton(Length::Fixed(240), 14),
-            skeleton(Length::Fixed(160), 14),
-            skeleton(Length::Fixed(200), 14),
+            empty_state("No messages", "New ones will show up here."),
+            column((
+                skeleton(Length::Fixed(240), 14),
+                skeleton(Length::Fixed(160), 14),
+                skeleton(Length::Fixed(200), 14),
+            ))
+            .gap(8),
         ))
-        .gap(8),
-        x.alert_open.then(|| {
-            dismissible_alert(
-                Tone::Warning,
-                "Low battery",
-                "Plug in soon.",
-                PageMsg::AlertDismiss(true),
-            )
-        }),
-        (!x.alert_open)
-            .then(|| button("Show the alert again").on_press(PageMsg::AlertDismiss(false))),
-        row((
-            named(wid::HOVER, button("Ada")),
-            hover_card(
-                wid::HOVER,
-                (
-                    text("Ada Lovelace"),
-                    text("Wrote the first program.").caption(),
+        .gap(look.md)
+        .align(CrossAlign::Center)
+    };
+    let alerts = || {
+        column((
+            x.alert_open.then(|| {
+                dismissible_alert(
+                    Tone::Warning,
+                    "Low battery",
+                    "Plug in soon.",
+                    PageMsg::AlertDismiss(true),
+                )
+            }),
+            (!x.alert_open)
+                .then(|| button("Show the alert again").on_press(PageMsg::AlertDismiss(false))),
+            row((
+                named(wid::HOVER, button("Ada")),
+                hover_card(
+                    wid::HOVER,
+                    (
+                        text("Ada Lovelace"),
+                        text("Wrote the first program.").caption(),
+                    ),
+                ),
+                button("Open the sheet").on_press(PageMsg::Sheet(true)),
+            ))
+            .gap(8)
+            .align(CrossAlign::Center),
+        ))
+        .gap(look.sm)
+        .align(CrossAlign::Stretch)
+    };
+    let rail = || {
+        column((
+            navigation_rail(&RAIL, 1 << x.rail.min(2), |i| PageMsg::Rail(i as u8)),
+            scroll_x((
+                button("One"),
+                button("Two"),
+                button("Three"),
+                button("Four"),
+                button("Five"),
+                button("Six"),
+                button("Seven"),
+                button("Eight"),
+            ))
+            .width(Length::Fixed(if look.lite { 260 } else { 240 })),
+        ))
+        .gap(look.sm)
+        .align(CrossAlign::Stretch)
+    };
+    let split = || {
+        column((
+            styled(
+                Style::new().height(Length::Fixed(120)),
+                split_view_vertical(
+                    x.vsplit,
+                    PageMsg::VSplit,
+                    (text("Editor").caption(),),
+                    (text("Console").caption(),),
                 ),
             ),
-            button("Open the sheet").on_press(PageMsg::Sheet(true)),
+            // Columns by their widths: a fixed label column, the rest for the value.
+            fusuma::grid_tracks(
+                &[fusuma::Track::fixed(80), fusuma::Track::fill(1)],
+                (
+                    text("Name").caption(),
+                    text("Grace Hopper"),
+                    text("Role").caption(),
+                    text("Analyst"),
+                ),
+            )
+            .width(Length::Fill(1))
+            .gap(look.sm),
         ))
-        .gap(8)
-        .align(CrossAlign::Center),
-        navigation_rail(&RAIL, 1 << x.rail.min(2), |i| PageMsg::Rail(i as u8)),
-        scroll_x((
-            button("One"),
-            button("Two"),
-            button("Three"),
-            button("Four"),
-            button("Five"),
-            button("Six"),
-            button("Seven"),
-            button("Eight"),
-        ))
-        .width(Length::Fixed(260)),
-        styled(
-            Style::new().height(Length::Fixed(120)),
-            split_view_vertical(
-                x.vsplit,
-                PageMsg::VSplit,
-                (text("Editor").caption(),),
-                (text("Console").caption(),),
-            ),
-        ),
-        // Columns by their widths: a fixed label column, the rest for the value.
-        fusuma::grid_tracks(
-            &[fusuma::Track::fixed(80), fusuma::Track::fill(1)],
+        .gap(look.md)
+        .align(CrossAlign::Stretch)
+    };
+    let plain = look
+        .lite
+        .then(|| column((empty(), alerts(), rail(), split())).gap(look.md));
+    let cards = (!look.lite).then(|| {
+        grid(
+            look.columns.min(2),
             (
-                text("Name").caption(),
-                text("Grace Hopper"),
-                text("Role").caption(),
-                text("Analyst"),
+                boxed(look, "Nothing yet, and loading", empty()),
+                boxed(look, "Messages and cards", alerts()),
+                boxed(look, "Rail and a row that scrolls", rail()),
+                boxed(look, "A split and aligned columns", split()),
             ),
         )
         .width(Length::Fill(1))
-        .gap(look.sm),
-    )
+        .gap(look.gutter)
+    });
+    ((!look.lite).then(|| text("Patterns").title()), plain, cards)
 }
 
 const RAIL: [&str; 3] = ["Home", "Search", "Settings"];
 
-/// The Bars page: the bars, groups and fields that frame a screen.
+/// The Bars page: the bars, groups and fields that frame a screen. A tiny panel gets them in one column; a screen gets cards.
 pub fn bars<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     let x = s.x;
     let nav = 1u32 << x.bar_nav.min(2);
-    // A heading and the parts of the page, in groups: a tuple holds 12 at most.
-    (
-        (!look.lite).then(|| text("Bars").title()),
-        top_bar("Garage", (button("Edit"),)),
-        toolbar((
-            toggle_group(&BAR_TOGGLES, marks(&x.toggles), |i| {
+    let top = || top_bar("Garage", (button("Edit"),));
+    // Two toolbars: side by side in one, the groups were squeezed to fit and their labels cut.
+    let tools = || {
+        column((
+            toolbar((toggle_group(&BAR_TOGGLES, marks(&x.toggles), |i| {
                 PageMsg::BarToggle(i as u8)
-            }),
-            button_group(&BAR_ACTIONS, |i| PageMsg::BarAct(i as u8)),
-        )),
-        search_bar(
-            Icon::Search,
-            s.typed,
-            |_| PageMsg::BarSearch,
-            PageMsg::BarSubmit,
-        ),
-        form_field("Name", text_field("Ana Maria"), "As on the card", ""),
-        key_value("Range", "412 km"),
-        chip_group(&BAR_CHIPS, marks(&x.filters), |i| PageMsg::BarChip(i as u8)),
-        row((
+            }),)),
+            toolbar((button_group(&BAR_ACTIONS, |i| PageMsg::BarAct(i as u8)),)),
+        ))
+        .gap(look.sm)
+        .align(CrossAlign::Stretch)
+    };
+    let fields = || {
+        column((
+            search_bar(
+                Icon::Search,
+                s.typed,
+                |_| PageMsg::BarSearch,
+                PageMsg::BarSubmit,
+            ),
+            form_field("Name", text_field("Ana Maria"), "As on the card", ""),
+            key_value("Range", "412 km"),
+        ))
+        .gap(look.sm)
+        .align(CrossAlign::Stretch)
+    };
+    let chips = || chip_group(&BAR_CHIPS, marks(&x.filters), |i| PageMsg::BarChip(i as u8));
+    let actions = || {
+        wrap((
             split_button("Charge", PageMsg::BarMain, PageMsg::BarMore),
             fab(Icon::Pencil, "Add").on_press(PageMsg::BarAdd),
             icon_badge(Icon::Bell, 3),
         ))
-        .gap(look.md),
-        avatar_group(&PEOPLE[..x.people], look.avatar.max(24), 3),
-        navigation_bar(&BAR_NAV, nav, |i| PageMsg::BarNav(i as u8)),
-    )
+        .gap(look.md)
+        .align(CrossAlign::Center)
+    };
+    let people = || avatar_group(&PEOPLE[..x.people], look.avatar.max(24), 3);
+    let nav_bar = || navigation_bar(&BAR_NAV, nav, |i| PageMsg::BarNav(i as u8));
+    let plain = look.lite.then(|| {
+        column((
+            top(),
+            tools(),
+            fields(),
+            chips(),
+            actions(),
+            people(),
+            nav_bar(),
+        ))
+        .padding(8)
+        .gap(8)
+        .align(CrossAlign::Center)
+        .width(Length::Fill(1))
+        .background(Surface::Surface)
+    });
+    let cards = (!look.lite).then(|| {
+        grid(
+            look.columns.min(2),
+            (
+                boxed(
+                    look,
+                    "Top bar and tools",
+                    column((top(), tools()))
+                        .gap(look.sm)
+                        .align(CrossAlign::Stretch),
+                ),
+                boxed(look, "Fields", fields()),
+                boxed(
+                    look,
+                    "Choose and act",
+                    column((chips(), actions(), people())).gap(look.md),
+                ),
+                boxed(look, "Bottom bar", nav_bar()),
+            ),
+        )
+        .width(Length::Fill(1))
+        .gap(look.gutter)
+    });
+    ((!look.lite).then(|| text("Bars").title()), plain, cards)
 }
 
 /// The Buttons page.
@@ -2351,6 +2533,7 @@ fn boxed<'a, V: fusuma::View<PageMsg> + 'a>(
         .padding(look.md)
         .gap(look.sm)
         .width(Length::Fill(1))
+        .align(CrossAlign::Stretch)
         .align_self(fusuma::SelfAlign::Stretch)
 }
 
@@ -2439,7 +2622,7 @@ pub fn controls<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         .then(|| column((switch_(), label(), slider_())).gap(look.sm));
     let cards = (!look.lite).then(|| {
         grid(
-            look.columns.min(2),
+            look.columns.min(3),
             (
                 boxed(
                     look,
@@ -2462,6 +2645,17 @@ pub fn controls<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                     ))
                     .gap(look.sm),
                 ),
+                boxed(
+                    look,
+                    "Disabled",
+                    column((
+                        checkbox("Analytics", true).enabled(false),
+                        button("Delete").enabled(false),
+                        paragraph("A control that cannot be used keeps its place, dimmed.")
+                            .caption(),
+                    ))
+                    .gap(look.sm),
+                ),
             ),
         )
         .width(Length::Fill(1))
@@ -2472,6 +2666,8 @@ pub fn controls<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
 
 /// The Progress page.
 pub fn progress_page<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
+    let mut label_text = fusuma::SmallText::EMPTY;
+    let _ = core::fmt::Write::write_fmt(&mut label_text, format_args!("{}", s.permille / 10));
     let bar = || named(wid::BAR, progress(s.permille));
     let label = || {
         named(
@@ -2500,12 +2696,14 @@ pub fn progress_page<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + '
     });
     let cards = (!look.lite).then(|| {
         grid(
-            look.columns.min(2),
+            look.columns.min(3),
             (
                 boxed(
                     look,
                     "Linear",
-                    column((bar(), label(), progress(s.permille).tall(40))).gap(look.sm),
+                    column((bar(), label(), progress(s.permille).tall(40)))
+                        .gap(look.sm)
+                        .align(CrossAlign::Stretch),
                 ),
                 boxed(
                     look,
@@ -2515,7 +2713,18 @@ pub fn progress_page<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + '
                         segments(s.permille).count(20),
                         side_by_side(look, (start(), reset())),
                     ))
-                    .gap(look.sm),
+                    .gap(look.sm)
+                    .align(CrossAlign::Stretch),
+                ),
+                boxed(
+                    look,
+                    "Gauge and spinner",
+                    row((
+                        gauge(s.permille, label_text.as_str()).size(72),
+                        spinner().size(32),
+                    ))
+                    .gap(look.md)
+                    .align(CrossAlign::Center),
                 ),
             ),
         )
@@ -2692,27 +2901,63 @@ impl fusuma::View<PageMsg> for IconGrid {
     }
 }
 
-/// The Typography page.
+/// The Typography page: each role of the type scale on its own card.
 pub fn typography<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
+    let plain = look.lite.then(|| {
+        column((
+            text("Inter Regular: the quick brown fox jumps over the lazy dog."),
+            text("Romanian: ăâîșț ĂÂÎȘȚ, and more: éüñß €"),
+            text("let x = 42; // JetBrains Mono, fixed width").code(),
+        ))
+        .gap(look.sm)
+    });
+    let cards = (!look.lite).then(|| {
+        grid(
+            look.columns.min(3),
+            (
+                boxed(look, "Title", text("Inter Bold: titles").title()),
+                boxed(
+                    look,
+                    "Body",
+                    paragraph("Inter Regular: the quick brown fox jumps over the lazy dog."),
+                ),
+                boxed(
+                    look,
+                    "Caption",
+                    paragraph("The quiet text under things: hints, units and labels.").caption(),
+                ),
+                boxed(look, "Code", text("let x = 42; // mono").code()),
+                boxed(
+                    look,
+                    "Many languages",
+                    column((text("Romanian: ăâîșț ĂÂÎȘȚ"), text("More: éüñß € ŁĄĘ"))).gap(look.xs),
+                ),
+                boxed(
+                    look,
+                    "No font bundled",
+                    paragraph("With none, text is the bitmap font.").caption(),
+                ),
+            ),
+        )
+        .width(Length::Fill(1))
+        .gap(look.gutter)
+    });
     (
         (!look.lite).then(|| text("Typography").title()),
-        (!look.lite).then(|| text("Inter Bold, for titles and emphasis").title()),
-        text("Inter Regular: the quick brown fox jumps over the lazy dog."),
-        text("Romanian: ăâîșț ĂÂÎȘȚ, and more: éüñß €"),
-        text("let x = 42; // JetBrains Mono, fixed width").code(),
-        (!look.lite).then(|| paragraph("With no font bundled, text is the bitmap font.").caption()),
+        plain,
+        cards,
     )
 }
 
 /// The Navigation page.
 pub fn navigation<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     let tab_of = move |i: usize, icon: Icon| {
-        named(
-            name_of(wid::TAB0, i),
-            tab(TAB_NAMES[i], usize::from(s.tab) == i)
-                .on_select(PageMsg::Tab(u8::try_from(i).unwrap_or(0)))
-                .icon(icon),
-        )
+        named(name_of(wid::TAB0, i), {
+            let t = tab(TAB_NAMES[i], usize::from(s.tab) == i)
+                .on_select(PageMsg::Tab(u8::try_from(i).unwrap_or(0)));
+            // On a narrow screen the icons would take the room of the labels ("H...").
+            if look.columns > 1 { t.icon(icon) } else { t }
+        })
     };
     let menu_row = move |i: usize, icon: Icon| {
         named(
@@ -2722,40 +2967,49 @@ pub fn navigation<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                 .icon(icon),
         )
     };
-    let menu_button = named(
-        wid::MENU_BUTTON,
-        button("Menu")
-            .on_press(PageMsg::MenuOpen)
-            .icon(Icon::EllipsisVertical),
-    );
-    (
-        (!look.lite).then(|| text("Navigation").title()),
-        tab_bar((
-            tab_of(0, Icon::House),
-            tab_of(1, Icon::Search),
-            tab_of(2, Icon::Settings),
-        )),
-        named(
-            wid::TAB_LABEL,
-            text_fmt(format_args!("{} tab", TAB_NAMES[usize::from(s.tab).min(2)])),
-        ),
-        row((menu_button,)).gap(look.md),
-        named(
-            wid::MENU,
-            menu(
-                s.menu_open,
+    let tabs = || {
+        column((
+            tab_bar((
+                tab_of(0, Icon::House),
+                tab_of(1, Icon::Search),
+                tab_of(2, Icon::Settings),
+            )),
+            named(
+                wid::TAB_LABEL,
+                text_fmt(format_args!("{} tab", TAB_NAMES[usize::from(s.tab).min(2)])),
+            ),
+        ))
+        .gap(look.sm)
+        .align(CrossAlign::Stretch)
+    };
+    let menu_ = || {
+        column((
+            row((named(
                 wid::MENU_BUTTON,
-                (
-                    menu_row(0, Icon::Share2),
-                    menu_row(1, Icon::Pencil),
-                    menu_row(2, Icon::Trash2),
-                ),
-            )
-            .padding(look.xs)
-            .gap(look.xs)
-            .align(CrossAlign::Stretch)
-            .on_dismiss(PageMsg::MenuDismiss),
-        ),
+                button("Menu")
+                    .on_press(PageMsg::MenuOpen)
+                    .icon(Icon::EllipsisVertical),
+            ),))
+            .gap(look.md),
+            named(
+                wid::MENU,
+                menu(
+                    s.menu_open,
+                    wid::MENU_BUTTON,
+                    (
+                        menu_row(0, Icon::Share2),
+                        menu_row(1, Icon::Pencil),
+                        menu_row(2, Icon::Trash2),
+                    ),
+                )
+                .padding(look.xs)
+                .gap(look.xs)
+                .align(CrossAlign::Stretch)
+                .on_dismiss(PageMsg::MenuDismiss),
+            ),
+        ))
+    };
+    let swipe = || {
         named(
             wid::CARD,
             gestures(
@@ -2772,7 +3026,27 @@ pub fn navigation<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             )
             .on_long_press(PageMsg::Held)
             .on_swipe(Swipe::Horizontal, PageMsg::Swiped),
-        ),
+        )
+    };
+    let plain = look
+        .lite
+        .then(|| column((tabs(), menu_(), swipe())).gap(look.sm));
+    let cards = (!look.lite).then(|| {
+        grid(
+            look.columns.min(2),
+            (
+                boxed_wide(look, "Tabs", tabs()),
+                boxed(look, "Menu", menu_()),
+                boxed_wide(look, "Gestures", swipe()),
+            ),
+        )
+        .width(Length::Fill(1))
+        .gap(look.gutter)
+    });
+    (
+        (!look.lite).then(|| text("Navigation").title()),
+        plain,
+        cards,
         named(wid::TOAST, toast()),
     )
 }

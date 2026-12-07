@@ -2898,6 +2898,64 @@ mod tests {
         );
     }
 
+    /// The page on a big screen, drawn, with the rectangle of what is named `name` (the first, in document order).
+    fn on_desktop(page: Page, name: &str) -> (Showcase, fusuma::render::Rect) {
+        let mut s = Showcase::new(1280, 800);
+        s.send(Msg::Sliding(false));
+        s.set_page(page);
+        let mut r = fusuma::renderers::vello_cpu::new(1280, 800).unwrap();
+        s.frame(&mut r).unwrap();
+        let id = s
+            .tree()
+            .semantics()
+            .find(|n| n.name == name)
+            .unwrap_or_else(|| panic!("{name} is not on the {page:?} page"))
+            .id;
+        let rect = s.tree().rect(id).unwrap();
+        (s, rect)
+    }
+
+    #[test]
+    fn joined_buttons_keep_the_width_of_their_labels() {
+        // Sharing one width they were squeezed and cut ("Und...", "Co...").
+        let (_, bold) = on_desktop(Page::Bars, "Bold");
+        let (_, underline) = on_desktop(Page::Bars, "Underline");
+        let (_, copy) = on_desktop(Page::Bars, "Copy");
+        assert!(underline.w > bold.w + 20, "{underline:?} {bold:?}");
+        assert!(copy.w >= 70, "{copy:?}");
+    }
+
+    #[test]
+    fn a_row_with_a_spring_puts_its_value_at_the_card_s_far_edge() {
+        let (_, cost) = on_desktop(Page::Elevation, "$379.99");
+        let (_, kyoto) = on_desktop(Page::Climate, "KYOTO");
+        assert!(cost.x > 700, "the value sits at the right: {cost:?}");
+        assert!(kyoto.x > 700, "{kyoto:?}");
+    }
+
+    #[test]
+    fn the_bars_of_the_progress_page_fill_their_card() {
+        // A bar that kept the width of its content was a few pixels long.
+        let (s, _) = on_desktop(Page::Progress, "Start");
+        let bar = s
+            .tree()
+            .rect(s.tree().find(pages::wid::BAR).unwrap())
+            .unwrap();
+        assert!(bar.w > 200, "{bar:?}");
+    }
+
+    #[test]
+    fn a_screen_of_cards_shows_three_across_where_the_room_is() {
+        let (s, _) = on_desktop(Page::Controls, "Notifications");
+        let at = |n: &str| {
+            let id = s.tree().semantics().find(|x| x.name == n).unwrap().id;
+            s.tree().rect(id).unwrap()
+        };
+        let (a, b, c) = (at("Wi-Fi"), at("Volume: 50%"), at("Analytics"));
+        assert!(a.x < b.x && b.x < c.x, "{a:?} {b:?} {c:?}");
+        assert!((b.y - a.y).abs() < 80, "one row: {a:?} {b:?}");
+    }
+
     #[test]
     fn the_app_says_where_a_turn_would_move_something_for_a_page_that_frames_it() {
         let (mut s, mut r) = app();

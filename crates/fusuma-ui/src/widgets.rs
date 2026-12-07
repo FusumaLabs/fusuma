@@ -1059,7 +1059,7 @@ impl<const N: usize> Tree<N> {
                     }
                     return crate::decor::dotted(r, track, px(track.x, w), d.dots, c.border_strong);
                 }
-                r.fill_rect(track, h / 2, c.border)?;
+                r.fill_rect(track, h / 2, c.border_strong)?;
                 if w > 0 {
                     r.fill_rect(Rect::new(track.x, track.y, w, h), (h / 2).min(w / 2), color)?;
                 }
@@ -1160,7 +1160,7 @@ impl<const N: usize> Tree<N> {
                     side,
                     side,
                 );
-                crate::gauge::stroke_arc(r, sq, stroke, crate::gauge::SWEEP, c.surface_raised)?;
+                crate::gauge::stroke_arc(r, sq, stroke, crate::gauge::SWEEP, c.border_strong)?;
                 let color = if n.disabled_eff { c.border } else { c.primary };
                 let sweep = (i32::from(permille) * crate::gauge::SWEEP) / 1000;
                 crate::gauge::stroke_arc(r, sq, stroke, sweep, color)?;
@@ -1446,13 +1446,13 @@ mod tests {
         let at = |frac: u32| r.x + (r.w * frac / 100) as i32;
         frame(&mut f.t, &mut s);
         assert_eq!(s.pixel(at(10), y).unwrap(), THEME.colors.primary);
-        assert_eq!(s.pixel(at(60), y).unwrap(), THEME.colors.border);
+        assert_eq!(s.pixel(at(60), y).unwrap(), THEME.colors.border_strong);
         f.t.set_progress(f.bar, 1000);
         frame(&mut f.t, &mut s);
         assert_eq!(s.pixel(at(95), y).unwrap(), THEME.colors.primary);
         f.t.set_progress(f.bar, 0);
         frame(&mut f.t, &mut s);
-        assert_eq!(s.pixel(at(5), y).unwrap(), THEME.colors.border);
+        assert_eq!(s.pixel(at(5), y).unwrap(), THEME.colors.border_strong);
     }
 
     #[test]

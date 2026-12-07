@@ -366,6 +366,7 @@ impl<M: Clone> View<M> for Choices<'_, M> {
             Look::Toggle | Look::Actions => Style::new()
                 .padding(2)
                 .gap(2)
+                .width(Length::Fill(1))
                 .align(CrossAlign::Stretch)
                 .background(Surface::Raised)
                 .round(Round::Medium),
@@ -382,7 +383,8 @@ impl<M: Clone> View<M> for Choices<'_, M> {
             } else {
                 cx.tree.list_item(Some(bar), label, self.is_on(i))?
             };
-            if self.look != Look::Chips && self.look != Look::Rail {
+            // Joined buttons keep the width of their labels: sharing a width they were squeezed and cut ("Und...").
+            if matches!(self.look, Look::NavBar) {
                 cx.tree.set_style(id, Style::new().width(Length::Fill(1)));
             }
         }

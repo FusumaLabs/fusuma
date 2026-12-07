@@ -196,7 +196,7 @@ mod tests {
         let [left, top, right, bottom] = probe(&r, g);
         assert_eq!(
             [left, top, right],
-            [c.surface_raised; 3],
+            [c.border_strong; 3],
             "an empty gauge is all track"
         );
         assert_eq!(bottom, c.background, "the bottom of the ring is open");
@@ -205,7 +205,7 @@ mod tests {
         assert_eq!(left, c.primary, "half way is the left side up to the top");
         assert_eq!(top, c.primary);
         assert_eq!(
-            right, c.surface_raised,
+            right, c.border_strong,
             "and the right side is still to come"
         );
         let (r, g) = drawn(1000);
