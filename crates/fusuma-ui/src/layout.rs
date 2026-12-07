@@ -730,7 +730,10 @@ impl<const N: usize> Tree<N> {
         let wrap = self.wrap_of(i);
         let (grid, lines) = {
             let kids = self.kids(i);
-            let grid = wrap.cols(&kids, inner.w, false, Some(inner.h));
+            // Auto rows share the room left over only when `align-content` is the default; any other value keeps them as
+            // tall as they are and moves them.
+            let room = (st.content_align() == tsubo::Justify::Start).then_some(inner.h);
+            let grid = wrap.cols(&kids, inner.w, false, room);
             let lines = wrap.shifts(&kids, (inner.w, inner.h), &grid, st.content_align());
             (grid, lines)
         };
@@ -1619,6 +1622,35 @@ mod tests {
         assert_eq!(ys(Justify::End), (76, 90));
         assert_eq!(ys(Justify::SpaceBetween), (0, 90));
         assert_eq!(ys(Justify::SpaceAround), (19, 71));
+        assert_eq!(ys(Justify::SpaceEvenly), (25, 64));
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn the_rows_of_a_taller_grid_sit_as_align_content_says() {
+        // Two rows of 10 with a gap of 4 (24) in a grid 100 tall: 76 is left.
+        let ys = |how: Justify| {
+            let mut t = Tree::<16>::new();
+            let root = t.column(None, Style::new()).unwrap();
+            let g = t
+                .grid(
+                    Some(root),
+                    2,
+                    Style::new()
+                        .gap(4)
+                        .height(Length::Fixed(100))
+                        .align_content(how),
+                )
+                .unwrap();
+            let kids: Vec<_> = (0..4)
+                .map(|_| t.spacer(Some(g), fixed(20, 10)).unwrap())
+                .collect();
+            t.update(&screen(), &THEME, Rect::new(0, 0, 130, 200));
+            (rect(&t, kids[0]).y, rect(&t, kids[3]).y)
+        };
+        assert_eq!(ys(Justify::Center), (38, 52));
+        assert_eq!(ys(Justify::End), (76, 90));
+        assert_eq!(ys(Justify::SpaceBetween), (0, 90));
         assert_eq!(ys(Justify::SpaceEvenly), (25, 64));
     }
 

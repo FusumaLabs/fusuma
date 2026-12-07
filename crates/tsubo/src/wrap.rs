@@ -785,7 +785,7 @@ impl Wrap {
     }
 
     /// How far down each line of a wrapping flow is moved by `how` (its `align-content`): the room it has left under the lines
-    /// in `height`, handed out as `how` says. Nothing for a grid or for lines packed at the start.
+    /// in `height`, handed out as `how` says (for a grid, its rows). Nothing for lines packed at the start.
     pub fn shifts<K: Cells>(
         &self,
         kids: &K,
@@ -793,7 +793,7 @@ impl Wrap {
         grid: &Cols,
         how: Justify,
     ) -> LineShifts {
-        if how == Justify::Start || grid.n > 0 {
+        if how == Justify::Start {
             return LineShifts::NONE;
         }
         let mut cur = Cursor::new();

@@ -896,7 +896,10 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
             parent: id,
             dense,
         };
-        let grid = wrap.cols(&kids, inner.w, false, Some(inner.h));
+        // Auto rows share the room left over only when `align-content` is the default; any other value keeps them as tall
+        // as they are and moves them (CSS: `stretch` is what stretches).
+        let room = (st.align_content == Justify::Start).then_some(inner.h);
+        let grid = wrap.cols(&kids, inner.w, false, room);
         let lines = wrap.shifts(&kids, (inner.w, inner.h), &grid, st.align_content);
         (grid, lines)
     };
