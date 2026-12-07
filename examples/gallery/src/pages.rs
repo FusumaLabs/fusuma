@@ -1511,11 +1511,23 @@ pub fn charts<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
                 "Area: solar generation against use, tap a month",
                 chart(c::ENERGY, tall + 20),
             ),
-            boxed(
-                look,
-                "Line: two series with a legend",
-                chart(c::WEATHER, tall),
-            ),
+            grid(
+                two,
+                (
+                    boxed(
+                        look,
+                        "Line: two series with a legend",
+                        chart(c::WEATHER, tall),
+                    ),
+                    boxed(
+                        look,
+                        "Log axis: every gridline is ten times the last",
+                        chart(c::TRAFFIC_LOG, tall),
+                    ),
+                ),
+            )
+            .width(Length::Fill(1))
+            .gap(look.gutter),
             text("Comparing").caption(),
             grid(
                 two,

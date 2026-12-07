@@ -9,7 +9,7 @@
 )]
 
 use fusuma_render::Rect;
-use fusuma_ui::{CrossAlign, Length, NodeId, SelfAlign, Style, Theme, Track, Tree};
+use fusuma_ui::{CrossAlign, Justify, Length, NodeId, SelfAlign, Style, Theme, Track, Tree};
 use taffy::prelude as t;
 #[allow(unused_imports)]
 use taffy::prelude::{FromLength as _, TaffyAuto as _, TaffyMaxContent as _};
@@ -112,6 +112,8 @@ struct Case {
     /// The grid's `justify-items`.
     items: Option<SelfAlign>,
     h: u32,
+    /// The grid's `align-content`: where its auto rows sit in a height that is taller than they are.
+    content: Justify,
     /// `grid-auto-flow: row dense` (ours needs the `alloc` feature for it; without, the flow is the plain one).
     dense: bool,
     kids: Vec<Kid>,
@@ -162,6 +164,7 @@ fn case(r: &mut Rng) -> Case {
         head,
         items,
         h: 200 + r.next(400),
+        content: Justify::Start,
         dense: cfg!(feature = "alloc") && r.next(3) == 0,
         w: 300 + r.next(400),
         gap: r.next(9),
@@ -184,6 +187,18 @@ fn case(r: &mut Rng) -> Case {
         .iter_mut()
         .filter(|k| k.rspan > 1)
         .for_each(|k| k.align = None);
+    // `align-content` is drawn for a grid with a height and auto rows only, and rows one cell tall (the rest is checked above).
+    if c.rows.is_none() && c.head.is_none() && has_height(&c) && c.kids.iter().all(|k| k.rspan == 1)
+    {
+        c.content = [
+            Justify::Start,
+            Justify::Center,
+            Justify::End,
+            Justify::SpaceBetween,
+            Justify::SpaceAround,
+            Justify::SpaceEvenly,
+        ][r.next(6) as usize];
+    }
     // To a child over rows the gaps between them are room it need not ask the rows for. Here its height is below the gap, so it never
     // makes its rows grow, which is the one thing the two do differently (see the unit tests for ours).
     if c.kids.iter().any(|k| k.rspan > 1) {
@@ -225,6 +240,7 @@ fn ours(c: &Case) -> Vec<Rect> {
                 })
                 .first_row(c.head.map_or(Track::EQUAL, Track::fixed))
                 .dense(c.dense)
+                .align_content(c.content)
                 .justify_items(c.items.unwrap_or(SelfAlign::Auto))
                 .height(if has_height(c) {
                     Length::Fixed(c.h)
@@ -357,6 +373,14 @@ fn taffy(c: &Case) -> Vec<Rect> {
                     height: len(c.row_gap as f32),
                 },
                 justify_items: c.items.map_or_else(t::AlignItems::default, css),
+                align_content: match c.content {
+                    Justify::Start => t::AlignContent::NORMAL,
+                    Justify::Center => t::AlignContent::CENTER,
+                    Justify::End => t::AlignContent::END,
+                    Justify::SpaceBetween => t::AlignContent::SPACE_BETWEEN,
+                    Justify::SpaceAround => t::AlignContent::SPACE_AROUND,
+                    Justify::SpaceEvenly => t::AlignContent::SPACE_EVENLY,
+                },
                 align_items: match c.align {
                     CrossAlign::Start => t::AlignItems::START,
                     CrossAlign::Center => t::AlignItems::CENTER,
@@ -433,6 +457,10 @@ fn grids_agree_with_taffys_css_grid() {
             }
         }
         let (a, b) = (ours(&c), taffy(&c));
+        // Rows taller than the grid: CSS lets `center` and `end` spill above the start edge; ours stops at the edge.
+        if c.content != Justify::Start && b.iter().any(|r| r.y < 0) {
+            continue;
+        }
         let same = c.kids.iter().zip(a.iter().zip(&b)).all(|(k, (a, b))| {
             // A child wider than its cell (a width of its own, or a least width, in a narrow fill column): ours is narrowed to the
             // cell, CSS lets it spill (to the right, or past both edges for `center`), so only where it starts is compared, and not

@@ -15,6 +15,9 @@ static SOLAR: [f32; 12] = [
 static USE: [f32; 12] = [
     310.0, 290.0, 260.0, 230.0, 210.0, 220.0, 240.0, 235.0, 225.0, 255.0, 290.0, 330.0,
 ];
+static TRAFFIC: [f32; 12] = [
+    12.0, 30.0, 85.0, 240.0, 700.0, 1900.0, 5200.0, 14000.0, 21000.0, 33000.0, 52000.0, 90000.0,
+];
 static VISITS: [f32; 12] = [
     4.0, 7.0, 5.0, 9.0, 12.0, 8.0, 6.0, 10.0, 14.0, 11.0, 9.0, 13.0,
 ];
@@ -73,6 +76,7 @@ static MODELS_S: [Series<'static>; 2] = [
     Series::new("Model B", &MODEL_B),
 ];
 static AUTHORS_S: [Series<'static>; 1] = [Series::new("Commits", &COMMITS_BY)];
+static TRAFFIC_S: [Series<'static>; 1] = [Series::new("Requests per second", &TRAFFIC)];
 static LATENCY_S: [Series<'static>; 1] = [Series::new("Requests", &LATENCY)];
 static ACTIVITY_S: [Series<'static>; 3] = [
     Series::new("Commits", &COMMITS),
@@ -135,6 +139,10 @@ pub static CHARTS: Fixed = Fixed(&[
         .bins(10)
         .unit(" ms")
         .title("Response times"),
+    Chart::new(Kind::Line, &TRAFFIC_S)
+        .labels(&MONTHS)
+        .log(true)
+        .title("Traffic growth on a log scale"),
 ]);
 
 /// The chart widget every view uses.
@@ -170,3 +178,28 @@ pub const RADAR: u16 = 12;
 pub const RANKING: u16 = 13;
 /// Response times, counted into bins.
 pub const HISTOGRAM: u16 = 14;
+/// Traffic over a year on a log axis: every step up is ten times more.
+pub const TRAFFIC_LOG: u16 = 15;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_chart_number_points_at_the_chart_it_is_named_for() {
+        let at = |id: u16| &CHARTS.0[usize::from(id)];
+        assert_eq!(at(ENERGY).title, "Solar generation and use by month");
+        assert_eq!(at(HISTOGRAM).title, "Response times");
+        assert_eq!(at(TRAFFIC_LOG).title, "Traffic growth on a log scale");
+        assert!(
+            at(TRAFFIC_LOG).log,
+            "the chart named for the log axis has one"
+        );
+        assert!(!at(WEATHER).log);
+        assert_eq!(
+            CHARTS.0.len(),
+            usize::from(TRAFFIC_LOG) + 1,
+            "the last number is the last chart"
+        );
+    }
+}

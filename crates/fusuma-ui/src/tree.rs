@@ -590,7 +590,7 @@ impl Style {
     }
 
     /// Where the lines of a wrapping flow sit when the flow is taller than the lines are (CSS `align-content`): packed at the start
-    /// (the default), in the middle, at the end, or with the spare room shared between, around or evenly. Ignored in a grid.
+    /// (the default), in the middle, at the end, or with the spare room shared between, around or evenly. In a grid it places the auto rows (they stretch only for the default).
     #[cfg(feature = "box-model")]
     #[must_use]
     pub const fn align_content(self, how: Justify) -> Self {
