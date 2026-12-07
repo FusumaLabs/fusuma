@@ -245,7 +245,10 @@ pub fn split_button<'a, M: Clone + 'a>(
 ) -> impl View<M> + 'a {
     row((
         button(label).primary().on_press(on_press),
-        button("v").primary().on_press(on_more),
+        button("")
+            .icon(fusuma_icons::Icon::ChevronDown)
+            .primary()
+            .on_press(on_more),
     ))
     .gap(1)
 }

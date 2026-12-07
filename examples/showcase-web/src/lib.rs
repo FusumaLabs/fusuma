@@ -34,10 +34,9 @@ pub fn start() -> Result<(), JsValue> {
                 local_set(MODE_KEY, now);
             }
         });
-    fusuma_platform_web::start(config, |page: &Page| {
-        let mut app = Showcase::new(page.width, page.height);
+    let config = config.on_start(|app, page| {
         // The address can ask for a look, so a screenshot test takes the same picture every time: `?page=Navigation&dark=0
-        // &palette=ember&still=1&menu=1`.
+        // &palette=ember&still=1&menu=1`. It runs after the host has given the app its palette, so it is not undone.
         let param = Page::param;
         app.set_start(
             param("page").as_deref(),
@@ -55,8 +54,8 @@ pub fn start() -> Result<(), JsValue> {
         if page.embed {
             app.set_embed(true);
         }
-        app
-    })
+    });
+    fusuma_platform_web::start(config, |page: &Page| Showcase::new(page.width, page.height))
 }
 
 /// Builds the page's app and starts the loop.

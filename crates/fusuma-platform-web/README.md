@@ -31,3 +31,9 @@ reads its own with `Page::param`, and keeps things between visits with `local_ge
 
 WebAssembly only: on any other target the crate is empty except `calc` (pixel ratio, canvas size, touch mapping), which is
 plain arithmetic and tested natively. Screen-reader support has not been tried with a real reader yet.
+
+## Start-up choices
+
+`Config::on_start(|app, page| ..)` runs once, after the host has given the app the palette of its settings, the screen and
+the size. Choose a palette or a page from the address there: in the function that builds the app, the host's palette
+would be put over it.

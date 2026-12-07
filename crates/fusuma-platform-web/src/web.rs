@@ -84,6 +84,7 @@ struct State<A: App + 'static> {
 
 /// What an app wants done after a frame.
 type Hook<A> = Box<dyn FnMut(&mut A)>;
+type Start<A> = Box<dyn FnOnce(&mut A, &Page)>;
 
 type Shared<A> = Rc<RefCell<State<A>>>;
 
@@ -982,6 +983,7 @@ pub struct Config<A> {
     canvas: &'static str,
     bar: Option<&'static str>,
     on_frame: Option<Hook<A>>,
+    on_start: Option<Start<A>>,
 }
 
 impl<A> core::fmt::Debug for Config<A> {
@@ -1002,6 +1004,7 @@ impl<A: App + 'static> Config<A> {
             canvas: "fusuma",
             bar: None,
             on_frame: None,
+            on_start: None,
         }
     }
 
@@ -1023,6 +1026,14 @@ impl<A: App + 'static> Config<A> {
     #[must_use]
     pub fn on_frame(mut self, hook: impl FnMut(&mut A) + 'static) -> Self {
         self.on_frame = Some(Box::new(hook));
+        self
+    }
+
+    /// Runs `hook` once, when the page is ready: after the host has given the app the palette of its settings, the screen
+    /// and the size, so what the hook chooses (a palette or a page from the address) is not overwritten by the host.
+    #[must_use]
+    pub fn on_start(mut self, hook: impl FnOnce(&mut A, &Page) + 'static) -> Self {
+        self.on_start = Some(Box::new(hook));
         self
     }
 }
@@ -1082,7 +1093,7 @@ pub fn start<A: App + 'static>(
 }
 
 async fn run<A: App + 'static>(
-    config: Config<A>,
+    mut config: Config<A>,
     build: impl FnOnce(&Page) -> A,
 ) -> Result<(), JsValue> {
     BAR.with(|b| b.set(config.bar));
@@ -1206,11 +1217,12 @@ async fn run<A: App + 'static>(
     body.append_child(&live)?;
 
     let embed = asked("embed").is_some_and(|v| v != "0");
-    let app = build(&Page {
+    let page = Page {
         width: size.0,
         height: size.1,
         embed,
-    });
+    };
+    let app = build(&page);
     let mut shell = Shell::new(app);
     shell.input(Input::Palette(palette));
     // A page knows its pixel ratio and, from the browser, whether there is a touch screen; it cannot know the glass's size in
@@ -1238,6 +1250,9 @@ async fn run<A: App + 'static>(
         height: size.1,
         scale_percent: (dpr * 100.0).round() as u32,
     });
+    if let Some(start) = config.on_start.take() {
+        start(&mut shell.app, &page);
+    }
     if embed && let Some(root) = document().document_element() {
         // The page around this one scrolls over a frame: the canvas lets the finger and the wheel through.
         let _ = root.class_list().add_1("embed");

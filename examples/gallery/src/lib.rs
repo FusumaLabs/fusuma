@@ -2512,6 +2512,22 @@ mod tests {
         (s, r)
     }
 
+    /// The first widget that shows `icon`: an arrow with no letter in it is found by what it draws.
+    fn by_icon(s: &Showcase, icon: Icon) -> NodeId {
+        s.tree()
+            .semantics()
+            .find(|n| n.icon == Some(icon))
+            .map(|n| n.id)
+            .unwrap_or_else(|| panic!("no {icon:?} on the page"))
+    }
+
+    fn tap_icon(s: &mut Showcase, r: &mut fusuma::renderers::vello_cpu::VelloCpu, icon: Icon) {
+        let id = by_icon(s, icon);
+        s.app.tree_mut().focus(id);
+        s.frame(r).unwrap();
+        tap(s, id);
+    }
+
     fn tap(s: &mut Showcase, id: NodeId) {
         let measure = fusuma::renderers::vello_cpu::new(8, 8).unwrap();
         s.layout(&measure);
@@ -2913,6 +2929,34 @@ mod tests {
             .id;
         let rect = s.tree().rect(id).unwrap();
         (s, rect)
+    }
+
+    #[test]
+    fn the_arrows_are_icons_a_screen_reader_can_name_not_letters() {
+        // The split button's more, the pager's and the pagination's arrows, the tree's fold: each is an icon with no text.
+        let (s, _) = on_desktop(Page::Buttons, "Send");
+        assert!(
+            s.tree()
+                .semantics()
+                .any(|n| n.icon == Some(Icon::ChevronDown) && n.name.is_empty())
+        );
+        let (s, _) = on_desktop(Page::Components, "Next step");
+        for icon in [Icon::ChevronLeft, Icon::ChevronRight] {
+            assert!(
+                s.tree()
+                    .semantics()
+                    .any(|n| n.icon == Some(icon) && n.name.is_empty()),
+                "{icon:?}"
+            );
+        }
+        let (s, _) = on_desktop(Page::Pickers, "lib.rs");
+        assert!(
+            s.tree()
+                .semantics()
+                .filter(|n| n.icon == Some(Icon::ChevronDown) && n.name.is_empty())
+                .count()
+                >= 1
+        );
     }
 
     #[test]
@@ -4460,7 +4504,7 @@ mod tests {
         assert_eq!(s.model().chips, [false, true, false]);
         // Pagination: page 3 is current, the next arrow goes to 4, a number goes there.
         assert_eq!(s.model().page_no, 3);
-        let next = by(&s, ">");
+        let next = by_icon(&s, Icon::ChevronRight);
         press(&mut s, &mut r, next);
         assert_eq!(s.model().page_no, 4);
         assert_eq!(status(&s).as_deref(), Some("Page 4"));
@@ -4468,7 +4512,10 @@ mod tests {
         press(&mut s, &mut r, last);
         assert_eq!(s.model().page_no, 24);
         s.frame(&mut r).unwrap();
-        assert!(s.tree().is_disabled(by(&s, ">")), "no page after the last");
+        assert!(
+            s.tree().is_disabled(by_icon(&s, Icon::ChevronRight)),
+            "no page after the last"
+        );
         // The steps move on, and come round to the first again.
         let more = by(&s, "Next step");
         press(&mut s, &mut r, more);
@@ -5068,7 +5115,7 @@ mod tests {
         tap(&mut s, stars[4]);
         assert_eq!(s.model().x.rating, 5);
         assert_eq!(status(&s).as_deref(), Some("5 of 5"));
-        press(&mut s, &mut r, ">");
+        tap_icon(&mut s, &mut r, Icon::ChevronRight);
         assert_eq!(s.model().x.slide, 1);
         assert!(s.tree().semantics().any(|n| n.name == "Pick a theme"));
         // Date and time: the calendar and the time.
@@ -5135,7 +5182,17 @@ mod tests {
         // The tree: folding hides the children and selects the folder.
         let before = s.tree().semantics().filter(|n| n.name == "lib.rs").count();
         assert_eq!(before, 1);
-        press(&mut s, &mut r, "v");
+        // The page's own bar has chevrons too (the design and the palette); the fold is the last one.
+        let fold = s
+            .tree()
+            .semantics()
+            .filter(|n| n.icon == Some(Icon::ChevronDown))
+            .last()
+            .map(|n| n.id)
+            .unwrap();
+        s.app.tree_mut().focus(fold);
+        s.frame(&mut r).unwrap();
+        tap(&mut s, fold);
         assert!(!s.model().x.tree_open);
         assert_eq!(
             s.tree().semantics().filter(|n| n.name == "lib.rs").count(),

@@ -149,7 +149,7 @@ impl App {
     fn find(&self, name: &str) -> NodeId {
         self.tree
             .semantics()
-            .find(|s| s.name == name)
+            .find(|s| is(s, name))
             .unwrap_or_else(|| panic!("no '{name}'"))
             .id
     }
@@ -172,6 +172,14 @@ impl App {
             .filter(|s| !s.name.is_empty())
             .map(|s| s.name.to_owned())
             .collect()
+    }
+}
+
+/// Whether `s` is what `name` says: a name, or `@chevron-left` for a button that has only that icon (an arrow has no text).
+fn is(s: &fusuma_ui::Semantic<'_>, name: &str) -> bool {
+    match name.strip_prefix('@') {
+        Some(icon) => s.name.is_empty() && s.icon.is_some_and(|i| i.name() == icon),
+        None => s.name == name,
     }
 }
 
@@ -282,8 +290,6 @@ fn every_component_builds_and_says_what_it_says() {
         "Home",
         "Settings",
         "Display",
-        "<",
-        ">",
         "Account",
         "Details",
         "Done",
@@ -377,12 +383,12 @@ fn pagination_pages_and_its_arrows_stop_at_the_ends() {
     let mut r = screen();
     a.frame(&mut r);
     // On page 1 the previous arrow is off.
-    assert!(a.tree.is_disabled(a.find("<")));
-    assert!(!a.tree.is_disabled(a.find(">")));
+    assert!(a.tree.is_disabled(a.find("@chevron-left")));
+    assert!(!a.tree.is_disabled(a.find("@chevron-right")));
     assert_eq!(a.tap("3"), Some(Msg::Page(3)));
     assert_eq!(a.state.page, 3);
-    assert_eq!(a.tap(">"), Some(Msg::Page(4)));
-    assert_eq!(a.tap("<"), Some(Msg::Page(3)));
+    assert_eq!(a.tap("@chevron-right"), Some(Msg::Page(4)));
+    assert_eq!(a.tap("@chevron-left"), Some(Msg::Page(3)));
     // Going to the end changes the window: 1 ... 16 17 18 19 20, and the next arrow is off.
     a.state.page = 20;
     a.sync();
@@ -393,8 +399,8 @@ fn pagination_pages_and_its_arrows_stop_at_the_ends() {
         !names.iter().any(|n| n == "5"),
         "the window moved: {names:?}"
     );
-    assert!(a.tree.is_disabled(a.find(">")));
-    assert!(!a.tree.is_disabled(a.find("<")));
+    assert!(a.tree.is_disabled(a.find("@chevron-right")));
+    assert!(!a.tree.is_disabled(a.find("@chevron-left")));
     // The gaps cannot be pressed.
     let gap = a.find("...");
     assert!(a.tree.is_disabled(gap));
@@ -404,7 +410,7 @@ fn pagination_pages_and_its_arrows_stop_at_the_ends() {
     a.sync();
     a.frame(&mut r);
     let slots: Vec<bool> = {
-        let bar = a.tree.parent_of(a.find("<")).unwrap();
+        let bar = a.tree.parent_of(a.find("@chevron-left")).unwrap();
         a.tree.children(bar).map(|c| a.tree.is_hidden(c)).collect()
     };
     assert_eq!(
@@ -415,7 +421,7 @@ fn pagination_pages_and_its_arrows_stop_at_the_ends() {
     a.state.pages = 50;
     a.sync();
     a.frame(&mut r);
-    let bar = a.tree.parent_of(a.find("<")).unwrap();
+    let bar = a.tree.parent_of(a.find("@chevron-left")).unwrap();
     assert!(a.tree.children(bar).all(|c| !a.tree.is_hidden(c)));
 }
 
@@ -650,7 +656,7 @@ impl Mini {
         let id = self
             .tree
             .semantics()
-            .find(|s| s.name == name)
+            .find(|s| is(s, name))
             .unwrap_or_else(|| panic!("no '{name}'"))
             .id;
         self.tree.focus(id);
@@ -752,16 +758,26 @@ fn a_carousel_goes_one_page_at_a_time_with_dots_and_stops_at_the_ends() {
     let mut a = Mini::new(&view(0));
     assert!(a.names().iter().any(|n| n == "First"));
     a.frame();
-    let prev = a.tree.semantics().find(|s| s.name == "<").unwrap().id;
+    let prev = a
+        .tree
+        .semantics()
+        .find(|s| is(s, "@chevron-left"))
+        .unwrap()
+        .id;
     assert!(a.tree.is_disabled(prev), "no page before the first");
-    assert_eq!(a.tap(">"), Some(M2::Go(1)));
+    assert_eq!(a.tap("@chevron-right"), Some(M2::Go(1)));
     a.show(&view(1));
     assert!(a.names().iter().any(|n| n == "Second") && !a.names().iter().any(|n| n == "First"));
-    assert_eq!(a.tap("<"), Some(M2::Go(0)));
-    assert_eq!(a.tap(">"), Some(M2::Go(2)));
+    assert_eq!(a.tap("@chevron-left"), Some(M2::Go(0)));
+    assert_eq!(a.tap("@chevron-right"), Some(M2::Go(2)));
     a.show(&view(2));
     a.frame();
-    let next = a.tree.semantics().find(|s| s.name == ">").unwrap().id;
+    let next = a
+        .tree
+        .semantics()
+        .find(|s| is(s, "@chevron-right"))
+        .unwrap()
+        .id;
     assert!(a.tree.is_disabled(next), "no page after the last");
     // Out of range is held to the last page.
     a.show(&view(99));
@@ -1144,7 +1160,7 @@ impl Mini3 {
         let id = self
             .tree
             .semantics()
-            .find(|s| s.name == name)
+            .find(|s| is(s, name))
             .unwrap_or_else(|| panic!("no '{name}'"))
             .id;
         self.tree.focus(id);
@@ -1253,15 +1269,19 @@ fn a_tree_is_rows_indented_by_depth_that_open_and_close_their_children() {
     };
     let mut a = Mini3::new(&view(false));
     a.frame();
-    assert!(a.names().iter().any(|n| n == "src") && a.names().iter().any(|n| n == ">"));
+    assert!(a.names().iter().any(|n| n == "src"));
+    assert!(
+        a.tree.semantics().any(|s| is(&s, "@chevron-right")),
+        "the fold is an arrow icon"
+    );
     assert!(
         !a.names().iter().any(|n| n == "lib.rs"),
         "closed: the children are not shown"
     );
-    assert_eq!(a.tap(">"), Some(M3::Fold(0)));
+    assert_eq!(a.tap("@chevron-right"), Some(M3::Fold(0)));
     a.show(&view(true));
     assert!(
-        a.names().iter().any(|n| n == "v"),
+        a.tree.semantics().any(|s| is(&s, "@chevron-down")),
         "open: the triangle points down"
     );
     let x = |a: &Mini3, n: &str| {
@@ -1279,7 +1299,10 @@ fn a_tree_is_rows_indented_by_depth_that_open_and_close_their_children() {
     assert_eq!(x(&a, "lib.rs"), x(&a, "main.rs"));
     // A leaf has no triangle: only the folder's.
     assert_eq!(
-        a.names().iter().filter(|n| *n == "v" || *n == ">").count(),
+        a.tree
+            .semantics()
+            .filter(|s| is(s, "@chevron-down") || is(s, "@chevron-right"))
+            .count(),
         1
     );
     assert_eq!(a.tap("main.rs"), Some(M3::Row(2)));

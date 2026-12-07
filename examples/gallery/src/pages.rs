@@ -2529,7 +2529,7 @@ fn boxed<'a, V: fusuma::View<PageMsg> + 'a>(
     title: &'a str,
     content: V,
 ) -> impl fusuma::View<PageMsg> + 'a {
-    card((section(title), content))
+    card((heading(look, title), content))
         .padding(look.md)
         .gap(look.sm)
         .width(Length::Fill(1))
@@ -2543,12 +2543,28 @@ fn boxed_wide<'a, V: fusuma::View<PageMsg> + 'a>(
     title: &'a str,
     content: V,
 ) -> impl fusuma::View<PageMsg> + 'a {
-    card((section(title), content))
-        .padding(look.md)
-        .gap(look.sm)
-        .width(Length::Fill(1))
-        .align(CrossAlign::Stretch)
-        .align_self(fusuma::SelfAlign::Stretch)
+    boxed(look, title, content)
+}
+
+/// The title of a card: a small bar in the brand colour (the tick of the cyberdeck, the seal of the washi) and the name.
+fn heading<'a>(look: Look, title: &'a str) -> impl fusuma::View<PageMsg> + 'a {
+    row((
+        // A grid of text cells has no room for a 3 px mark.
+        (look.card_w > 0).then(|| {
+            row(())
+                .background(Surface::Primary)
+                .round(Round::Small)
+                .width(Length::Fixed(3))
+                .height(Length::Fixed(12))
+        }),
+        // In a column that takes what is left, so a long title is cut to the card and not the card to the title.
+        column((section(title),))
+            .width(Length::Fill(1))
+            .align(CrossAlign::Start),
+    ))
+    .gap(6)
+    .width(Length::Fill(1))
+    .align(CrossAlign::Center)
 }
 
 /// The List page.

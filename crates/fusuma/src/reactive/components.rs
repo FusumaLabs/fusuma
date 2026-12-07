@@ -543,14 +543,20 @@ impl<M: Clone> View<M> for Pagination<M> {
         let bar = cx
             .tree
             .flow(parent, Style::new().gap(4).align(CrossAlign::Center))?;
+        let prev = cx
+            .tree
+            .button(Some(bar), "", fusuma_ui::ButtonVariant::Secondary)?;
         cx.tree
-            .button(Some(bar), "<", fusuma_ui::ButtonVariant::Secondary)?;
+            .set_icon(prev, Some(fusuma_icons::Icon::ChevronLeft));
         for _ in 0..PAGE_SLOTS {
             cx.tree
                 .button(Some(bar), "1", fusuma_ui::ButtonVariant::Secondary)?;
         }
+        let next = cx
+            .tree
+            .button(Some(bar), "", fusuma_ui::ButtonVariant::Secondary)?;
         cx.tree
-            .button(Some(bar), ">", fusuma_ui::ButtonVariant::Secondary)?;
+            .set_icon(next, Some(fusuma_icons::Icon::ChevronRight));
         self.sync(cx, bar);
         Ok(bar)
     }
@@ -1042,11 +1048,13 @@ pub fn carousel<'a, M: Clone + 'a, V: View<M> + 'a>(
     column((
         content,
         row((
-            button("<")
+            button("")
+                .icon(fusuma_icons::Icon::ChevronLeft)
                 .on_press(on_page(i.saturating_sub(1)))
                 .enabled(i > 0),
             page_dots(total, i),
-            button(">")
+            button("")
+                .icon(fusuma_icons::Icon::ChevronRight)
                 .on_press(on_page((i + 1).min(last)))
                 .enabled(i < last),
         ))
@@ -1876,7 +1884,13 @@ pub fn tree_item<'a, M: Clone + 'a>(
         // A slot of the same width with a triangle in it or nothing, so a leaf lines up with its folder's label.
         column((show(
             expanded.is_some(),
-            button(if expanded == Some(true) { "v" } else { ">" }).on_press(on_toggle),
+            button("")
+                .icon(if expanded == Some(true) {
+                    fusuma_icons::Icon::ChevronDown
+                } else {
+                    fusuma_icons::Icon::ChevronRight
+                })
+                .on_press(on_toggle),
         ),))
         .width(Length::Fixed(40))
         .align(CrossAlign::Stretch),

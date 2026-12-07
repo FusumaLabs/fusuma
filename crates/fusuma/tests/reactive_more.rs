@@ -142,7 +142,10 @@ impl App {
     fn find(&self, name: &str) -> NodeId {
         self.tree
             .semantics()
-            .find(|s| s.name == name)
+            .find(|s| match name.strip_prefix('@') {
+                Some(icon) => s.name.is_empty() && s.icon.is_some_and(|i| i.name() == icon),
+                None => s.name == name,
+            })
             .unwrap_or_else(|| panic!("no '{name}'"))
             .id
     }
@@ -192,7 +195,7 @@ fn every_part_sends_its_own_message() {
     assert_eq!(a.tap("Italic"), Some(Msg::Toggle(1)));
     assert_eq!(a.tap("Copy"), Some(Msg::Act(1)));
     assert_eq!(a.tap("Charge"), Some(Msg::Main));
-    assert_eq!(a.tap("v"), Some(Msg::More));
+    assert_eq!(a.tap("@chevron-down"), Some(Msg::More));
     assert_eq!(a.tap("Add"), Some(Msg::Add));
     assert_eq!(a.tap("Edit"), Some(Msg::Menu));
 }
