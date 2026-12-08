@@ -37,13 +37,15 @@ impl<const N: usize> Tree<N> {
             return false;
         }
         let mut any = false;
+        let turn = u32::from(self.spin_rest) + dt_ms.min(1000) * 36;
+        self.spin_rest = (turn % 10) as u8;
+        let turn = (turn / 10) as u16;
         for i in 0..self.nodes.len() {
             let n = &self.nodes[i];
             if !n.alive() || n.hidden() || n.rect.is_empty() {
                 continue;
             }
             if let Kind::Spinner { phase } = &mut self.nodes[i].kind {
-                let turn = (dt_ms.min(1000) * 36 / 10) as u16;
                 *phase = ((u32::from(*phase) + u32::from(turn)) % 3600) as u16;
                 self.request(i, Flags::PAINT);
                 any = true;

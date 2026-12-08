@@ -1245,3 +1245,5 @@ and Taffy oracles passing, and a build for a Cortex-M0+. It is first in the publ
 - [x] **Gallery: Interaction page** (combobox, draggable lanes with drop targets, tiling panes, grid areas, animate/present/flipping, a virtual list); test `the_interaction_page_suggests_cities_moves_tasks_and_cuts_panes`. The gallery has 30 pages.
 - [x] **Framed gallery no longer scrolls the host page**: the web host focuses with `FocusOptions::set_prevent_scroll(true)` (`focus_quietly` in `examples/showcase-web`).
 - [x] **`gpu_available`** also asks for a device, not only an adapter (a machine can list an adapter and still refuse a device); the test `the_availability_check_agrees_with_making_a_renderer` caught it.
+
+- [x] **From Dodai, done:** tag field, one-time code, range slider, swatch picker, file drop, command palette, side sheet, markdown (`reactive/extra.rs`, catalog entries, Pickers page, tests). Spinner turn keeps its fraction between frames (`Tree::spin_rest`), so it turns at a steady speed at any frame rate. Still missing: tooltips, context menu, navigation drawer, number stepper, shimmer, extra chart kinds (heatmap, waterfall, funnel, candlestick, treemap).

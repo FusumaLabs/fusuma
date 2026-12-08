@@ -24,6 +24,9 @@ Made from `design/components.toml` by the test `design_catalog`; do not edit. Ev
 | `combobox` | A text field with a list of suggestions under it; the app filters its options. | idle, focused, disabled | `color/surface` `color/border-strong` `color/surface-raised` `color/focus-ring` | Text |
 | `form_field` | A label, the control it names, and under it a hint or an error in `color/danger`. | - | `color/text` `color/text-muted` `color/danger` `text/caption` | Text |
 | `select` | A field that shows the choice and opens a menu of the options; the icon is chevron-down. | idle, focused, disabled | `color/surface` `color/border-strong` `color/surface-raised` `size/control-height` | Text |
+| `tag_field` | Tags as buttons with a cross that wrap, over a text field; Enter adds the typed tag, pressing a tag removes it. | - | `color/surface-raised` `radius/md` `space/md` | Pickers |
+| `otp_input` | A one-time code as boxes: filled ones raised, the next one marked, the empty ones plain; typed in the field under them. | - | `color/surface` `color/surface-raised` `color/border` `radius/sm` | Pickers |
+| `file_drop` | A raised card with an upload icon and what to do; sends a message when something is dropped on it. | - | `color/surface-raised` `radius/md` `space/md` | Pickers |
 
 ## Selection
 
@@ -36,6 +39,8 @@ Made from `design/components.toml` by the test `design_catalog`; do not edit. Ev
 | `segmented` | Joined options where one is chosen (filled). | - | `color/surface` `color/border-strong` `color/primary` `color/on-primary` | Selection |
 | `segments` | The state behind a segmented control. | - | `color/surface` `color/primary` | Selection |
 | `rating` | Five stars, the first n filled in `color/warning`. | - | `color/warning` `color/border-strong` | Selection |
+| `range_slider` | Two sliders, From and To, whose ends may cross while dragged (range_ordered puts them in order). | - | `color/primary` `color/border-strong` `size/track-height` `size/indicator` | Pickers |
+| `swatch_picker` | The design's own colours as round swatches, the chosen one larger, with their names as chips. | - | `color/primary` `color/info` `color/success` `color/warning` `color/danger` | Pickers |
 
 ## Feedback
 
@@ -85,6 +90,7 @@ Made from `design/components.toml` by the test `design_catalog`; do not edit. Ev
 | `tile` | A square card for one thing among many. | default | `color/surface` `color/border` `radius/md` | Data |
 | `key_value` | A name on the left and its value on the right. | - | `color/text` `color/text-muted` | Data |
 | `code_block` | Code in the mono font, in a raised box with a small corner. | - | `color/surface-raised` `radius/sm` `font/mono` `space/md` | Data |
+| `markdown` | Headings, bullets, fenced code and paragraphs from markdown text; no inline marks yet. | - | `text/title` `text/body` `font/mono` `color/surface-raised` | Pickers |
 | `kbd` | A key cap. | - | `color/surface-raised` `color/border-strong` `font/mono` | Data |
 | `avatar` | A round picture or the initials. | - | `color/primary` `color/on-primary` | Data |
 | `avatar_group` | Avatars overlapped, with a +n at the end. | - | `color/primary` `color/surface` | Data |
@@ -94,6 +100,16 @@ Made from `design/components.toml` by the test `design_catalog`; do not edit. Ev
 | `paragraph` | Wrapped text, optionally cut after n lines with an ellipsis. | - | `color/text` `text/body` `font/body` | Data |
 | `text` | One line of text. | - | `color/text` `text/body` `font/body` | Data |
 | `marks` | Flags drawn as marks. | - | `color/primary` | Data |
+
+## Overlays
+
+| component | look | states | tokens | page |
+| --- | --- | --- | --- | --- |
+| `command_palette` | A dialog with a search bar over a list of commands; type to filter, press one to run it. | - | `color/surface` `color/surface-raised` `radius/md` `item/hover-fill` | Pickers |
+| `side_sheet` | A panel on the left or right edge as tall as the screen, as wide as its content (at most four fifths); modal, dimmed behind. | - | `color/surface` `color/border` | Pickers |
+| `dialog` | A card over a scrim that holds focus until it is closed. | default | `color/surface` `color/border-strong` `radius/md` `color/scrim` | Navigation |
+| `bottom_sheet` | A card that rises from the bottom edge. | default | `color/surface` `color/border-strong` `color/scrim` | Navigation |
+| `hover_card` | A card that follows the pointer (a long press on touch). | default | `color/surface-raised` `color/border-strong` `radius/md` | Navigation |
 
 ## Charts
 
@@ -109,14 +125,6 @@ Made from `design/components.toml` by the test `design_catalog`; do not edit. Ev
 | --- | --- | --- | --- | --- |
 | `calendar` | A month of days under their weekdays; today ringed, the chosen day filled; chevron arrows change the month. | - | `color/primary` `color/on-primary` `color/text-muted` `color/border` | Pickers |
 | `time_picker` | Hours and minutes with a step up and down. | - | `color/surface` `color/border-strong` `color/primary` | Pickers |
-
-## Overlays
-
-| component | look | states | tokens | page |
-| --- | --- | --- | --- | --- |
-| `dialog` | A card over a scrim that holds focus until it is closed. | default | `color/surface` `color/border-strong` `radius/md` `color/scrim` | Navigation |
-| `bottom_sheet` | A card that rises from the bottom edge. | default | `color/surface` `color/border-strong` `color/scrim` | Navigation |
-| `hover_card` | A card that follows the pointer (a long press on touch). | default | `color/surface-raised` `color/border-strong` `radius/md` | Navigation |
 
 ## Containers
 

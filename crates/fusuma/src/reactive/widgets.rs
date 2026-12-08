@@ -611,6 +611,8 @@ enum Kind {
     TabBar,
     Dialog,
     Sheet,
+    /// A side sheet, on the right when true.
+    Side(bool),
     Menu,
     Hover,
 }
@@ -762,6 +764,34 @@ pub const fn dialog<C, M>(open: bool, children: C) -> Special<C, M> {
 pub const fn bottom_sheet<C, M>(open: bool, children: C) -> Special<C, M> {
     Special {
         kind: Kind::Sheet,
+        style: Style::DEFAULT,
+        children,
+        open,
+        anchor: None,
+        on_dismiss: None,
+        hover: HOVER,
+        cue: fusuma_ui::Cue::None,
+        snap: fusuma_ui::SnapAlign::Start,
+        snap_more: (false, 0),
+    }
+}
+
+/// A side sheet (a drawer): a panel on the left or, with `right`, the right edge, as tall as the screen and as wide as its content (at
+/// most four fifths of it). Modal like [`dialog`]: the screen is dimmed behind it and a press outside sends `on_dismiss`.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{button, column, side_sheet, text};
+/// let view = side_sheet(true, false, (column((text("Menu"), button("Settings"))).gap(8).padding(16),)).on_dismiss(());
+/// # fusuma::doc::picture::<(), _>("side_sheet", &view);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Menu", "Settings"]);
+/// ```
+#[must_use]
+pub const fn side_sheet<C, M>(open: bool, right: bool, children: C) -> Special<C, M> {
+    Special {
+        kind: Kind::Side(right),
         style: Style::DEFAULT,
         children,
         open,
@@ -977,7 +1007,7 @@ impl<M: Clone, C: Children<M>> Special<C, M> {
         };
         cx.tree.set_style(node, style);
         match self.kind {
-            Kind::Dialog | Kind::Sheet => {
+            Kind::Dialog | Kind::Sheet | Kind::Side(_) => {
                 if self.open != cx.tree.is_dialog_open(node) {
                     if self.open {
                         cx.tree.open_dialog(node);
@@ -1029,6 +1059,7 @@ impl<M: Clone, C: Children<M>> View<M> for Special<C, M> {
             Kind::TabBar => cx.tree.tab_bar(parent, self.style)?,
             Kind::Dialog => cx.tree.dialog(parent, self.style)?,
             Kind::Sheet => cx.tree.bottom_sheet(parent, self.style)?,
+            Kind::Side(right) => cx.tree.side_sheet(parent, right, self.style)?,
             Kind::Menu => cx.tree.menu(parent, self.style)?,
             Kind::Hover => cx
                 .tree

@@ -1,0 +1,258 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! The components made of views from the Dodai set: tag field, one-time code, range slider, swatch picker, file drop,
+//! command palette and markdown, and the side sheet.
+
+use fusuma::{
+    Host, View, column, command_palette, file_drop, markdown, otp_input, range_ordered,
+    range_slider, side_sheet, swatch_picker, tag_field, text,
+};
+use fusuma_render::{Point, Rect};
+use fusuma_render_integer::{Embedded, Frame};
+use fusuma_ui::{Pointer, Style, Theme, Tree};
+
+const W: u16 = 360;
+const H: u16 = 560;
+const BOUNDS: Rect = Rect::new(0, 0, W as u32, H as u32);
+const THEME: Theme = Theme::DARK;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum E {
+    Input,
+    Add,
+    Remove(usize),
+    Low(u16),
+    High(u16),
+    Pick(usize),
+    Drop,
+    Submit,
+    Dismiss,
+}
+
+type Screen = Embedded<Frame<Vec<u16>>>;
+
+struct Page {
+    tree: Tree<160>,
+    host: Host<E, 64>,
+    scr: Screen,
+}
+
+impl Page {
+    fn new<V: View<E>>(v: &V) -> Self {
+        let mut p = Self {
+            tree: Tree::new(),
+            host: Host::new(),
+            scr: Embedded::new(
+                Frame::new(W, H, vec![0u16; usize::from(W) * usize::from(H)]).unwrap(),
+            ),
+        };
+        let root = p.tree.column(None, Style::new().padding(4).gap(4)).unwrap();
+        p.host.sync(&mut p.tree, Some(root), v).unwrap();
+        p
+    }
+
+    fn show<V: View<E>>(&mut self, v: &V) {
+        let root = self.tree.root_id();
+        self.host.sync(&mut self.tree, root, v).unwrap();
+    }
+
+    fn frame(&mut self) {
+        self.tree.advance(&THEME, 1000);
+        self.tree.update(&self.scr, &THEME, BOUNDS);
+        self.tree
+            .paint_frame(&mut self.scr, &THEME, BOUNDS)
+            .unwrap();
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.tree
+            .semantics()
+            .filter(|s| !s.name.is_empty())
+            .map(|s| s.name.to_owned())
+            .collect()
+    }
+
+    fn tap(&mut self, name: &str) -> Option<E> {
+        self.frame();
+        let id = self
+            .tree
+            .semantics()
+            .find(|s| s.name == name)
+            .unwrap_or_else(|| panic!("no '{name}' in {:?}", self.names()))
+            .id;
+        self.tree.focus(id);
+        self.frame();
+        let r = self.tree.rect(id).unwrap();
+        let p = Point::new(r.x + 3, r.y + 3);
+        for e in [Pointer::Down(p), Pointer::Up(p), Pointer::Leave] {
+            self.tree.pointer(e);
+        }
+        let mut got = None;
+        while let Some(a) = self.tree.pop_action() {
+            got = self.host.message(&self.tree, a).or(got);
+        }
+        got
+    }
+}
+
+#[test]
+fn a_tag_field_shows_its_tags_removes_the_one_pressed_and_keeps_the_others_nodes() {
+    let rem = |t: &str| E::Remove(t.len());
+    let two = ["rust", "ui"];
+    let mut p = Page::new(&tag_field(&two, "", |_| E::Input, E::Add, rem));
+    p.frame();
+    assert_eq!(p.names()[..2], ["rust", "ui"]);
+    let ui = p.tree.semantics().find(|s| s.name == "ui").unwrap().id;
+    assert_eq!(p.tap("rust"), Some(E::Remove(4)));
+    assert_eq!(p.tap("ui"), Some(E::Remove(2)));
+    // The app removes "rust": "ui" is the same node, and "rust" is gone.
+    let one = ["ui"];
+    p.show(&tag_field(&one, "", |_| E::Input, E::Add, rem));
+    p.frame();
+    assert_eq!(p.tree.semantics().find(|s| s.name == "ui").unwrap().id, ui);
+    assert!(!p.names().contains(&"rust".to_owned()));
+    // And one is added: the new one comes in, the old stays.
+    let more = ["ui", "web"];
+    p.show(&tag_field(&more, "", |_| E::Input, E::Add, rem));
+    p.frame();
+    assert_eq!(p.tree.semantics().find(|s| s.name == "ui").unwrap().id, ui);
+    assert!(p.names().contains(&"web".to_owned()));
+}
+
+#[test]
+fn a_one_time_code_shows_what_is_typed_in_its_boxes_and_never_more_than_it_has() {
+    let mut p = Page::new(&otp_input("12", 4, |_| E::Input));
+    p.frame();
+    assert_eq!(p.names()[..2], ["1", "2"]);
+    // Four boxes, two filled: typed text past the end is not shown.
+    p.show(&otp_input("123456", 4, |_| E::Input));
+    p.frame();
+    let boxes = p
+        .tree
+        .semantics()
+        .filter(|s| s.name.len() == 1 && s.name != " ")
+        .count();
+    assert_eq!(boxes, 4, "{:?}", p.names());
+    // A box count past the most is cut.
+    let mut q = Page::new(&otp_input("", 40, |_| E::Input));
+    q.frame();
+    let n = q.tree.semantics().filter(|s| s.name == " ").count();
+    assert_eq!(n, fusuma::OTP_MAX);
+}
+
+#[test]
+fn a_range_has_its_ends_in_order_and_two_sliders() {
+    assert_eq!(range_ordered(900, 100), (100, 900));
+    assert_eq!(range_ordered(5, 5), (5, 5));
+    let mut p = Page::new(&range_slider(200, 700, E::Low, E::High));
+    p.frame();
+    assert_eq!(p.names()[..2], ["From", "To"]);
+    let sliders = p
+        .tree
+        .semantics()
+        .filter(|s| s.role == fusuma_ui::Role::Slider)
+        .count();
+    assert_eq!(sliders, 2);
+}
+
+#[test]
+fn a_swatch_picker_sends_the_colour_pressed_and_makes_the_chosen_one_larger() {
+    let mut p = Page::new(&swatch_picker(2, E::Pick));
+    p.frame();
+    assert_eq!(p.tap("Danger"), Some(E::Pick(4)));
+    assert_eq!(p.tap("Primary"), Some(E::Pick(0)));
+    // Every swatch is its own colour, and the names go with them.
+    let all: Vec<_> = (0..5).map(fusuma::swatch_surface).collect();
+    for (i, a) in all.iter().enumerate() {
+        assert!(all.iter().skip(i + 1).all(|b| b != a), "swatch {i}");
+    }
+    assert_eq!(fusuma::SWATCHES.len(), 5);
+    // Five squares in a row: the chosen is 32 pixels, the others 20.
+    for chosen in 0..5 {
+        let mut q = Page::new(&swatch_picker(chosen, E::Pick));
+        q.frame();
+        let col = q.tree.children(q.tree.root_id().unwrap()).next().unwrap();
+        let squares = q.tree.children(q.tree.children(col).next().unwrap());
+        let sides: Vec<u32> = squares.map(|n| q.tree.rect(n).unwrap().w).collect();
+        let want: Vec<u32> = (0..5).map(|i| if i == chosen { 32 } else { 20 }).collect();
+        assert_eq!(sides, want);
+    }
+}
+
+#[test]
+fn a_file_drop_says_what_to_drop_and_how() {
+    let mut p = Page::new(&file_drop("Drop files here", E::Drop));
+    p.frame();
+    assert!(p.names().contains(&"Drop files here".to_owned()));
+    assert!(p.names().contains(&"or press to choose".to_owned()));
+}
+
+#[test]
+fn a_command_palette_lists_the_commands_when_open_and_sends_the_pick() {
+    let cmds = ["Open", "Save", "Quit"];
+    let view = |open| {
+        command_palette(
+            open,
+            "",
+            |_| E::Input,
+            E::Submit,
+            &cmds,
+            0,
+            E::Pick,
+            E::Dismiss,
+        )
+    };
+    let mut p = Page::new(&view(false));
+    p.frame();
+    assert!(
+        !p.tree
+            .semantics()
+            .any(|s| s.name == "Save" && !s.rect.is_empty())
+    );
+    p.show(&view(true));
+    p.frame();
+    assert_eq!(p.tap("Quit"), Some(E::Pick(2)));
+}
+
+#[test]
+fn markdown_makes_headings_bullets_code_and_paragraphs_and_follows_its_text() {
+    let src = "# Title\n\nSome words.\n\n- one\n- two\n\n```\nlet x = 1;\n```\n";
+    let mut p = Page::new(&column((markdown(src),)));
+    p.frame();
+    assert_eq!(
+        p.names(),
+        [
+            "Title",
+            "Some words.",
+            "\u{2022} one",
+            "\u{2022} two",
+            "let x = 1;"
+        ]
+    );
+    // Another text builds it again; the same text keeps the nodes.
+    let col = p.tree.semantics().find(|s| s.name == "Title").unwrap().id;
+    p.show(&column((markdown(src),)));
+    assert_eq!(
+        p.tree.semantics().find(|s| s.name == "Title").unwrap().id,
+        col
+    );
+    p.show(&column((markdown("## Other\n- a"),)));
+    p.frame();
+    assert_eq!(p.names(), ["Other", "\u{2022} a"]);
+}
+
+#[test]
+fn a_side_sheet_opens_on_its_edge_and_holds_its_content() {
+    for right in [false, true] {
+        let view = |open| side_sheet(open, right, (text("Menu"),)).padding(10);
+        let mut p = Page::new(&view(false));
+        p.frame();
+        p.show(&view(true));
+        p.frame();
+        let m = p.tree.semantics().find(|s| s.name == "Menu").unwrap().rect;
+        if right {
+            assert!(m.x > i32::from(W) / 2, "{m:?}");
+        } else {
+            assert!(m.x < i32::from(W) / 2, "{m:?}");
+        }
+    }
+}

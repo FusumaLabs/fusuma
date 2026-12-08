@@ -6,7 +6,9 @@
 use fusuma_render::{Color, Rect, Renderer};
 
 use crate::theme::Theme;
-use crate::tree::{Action, ActionKind, BuildError, Flags, Kind, NodeId, Popover, Style, Tree};
+use crate::tree::{
+    Action, ActionKind, BuildError, Flags, Kind, NodeId, Popover, Sheet, Style, Tree,
+};
 
 /// The dimming layer behind an open dialog. Only drawn on a renderer that blends alpha: on one that does not, a
 /// translucent black would be painted opaque and hide the whole screen.
@@ -48,7 +50,7 @@ impl<const N: usize> Tree<N> {
                 prev: None,
                 popover: None,
                 shown: 0,
-                sheet: false,
+                sheet: Sheet::No,
             },
             style,
         )
@@ -72,7 +74,32 @@ impl<const N: usize> Tree<N> {
                 prev: None,
                 popover: None,
                 shown: 0,
-                sheet: true,
+                sheet: Sheet::Bottom,
+            },
+            style,
+        )
+    }
+
+    /// Adds a side sheet (a drawer): a dialog on the left or the right edge, as tall as the screen and as wide as its content (at
+    /// most four fifths of the screen). Otherwise as a [`bottom_sheet`](Self::bottom_sheet): modal, dimmed behind, dismissed by a
+    /// press outside, shown with [`open_dialog`](Self::open_dialog).
+    ///
+    /// # Errors
+    /// [`BuildError`] when the node cannot be added there.
+    pub fn side_sheet(
+        &mut self,
+        parent: Option<NodeId>,
+        right: bool,
+        style: Style,
+    ) -> Result<NodeId, BuildError> {
+        self.add(
+            parent,
+            Kind::Dialog {
+                open: false,
+                prev: None,
+                popover: None,
+                shown: 0,
+                sheet: if right { Sheet::Right } else { Sheet::Left },
             },
             style,
         )
@@ -549,6 +576,64 @@ mod tests {
         // Fully in: the entrance animation has its own tests.
         u.t.advance(&THEME, 1000);
         relayout(u);
+    }
+
+    #[test]
+    fn a_side_sheet_sits_on_its_edge_as_tall_as_the_screen_at_most_four_fifths_wide_and_is_modal() {
+        for right in [false, true] {
+            let mut t = Tree::<16>::new();
+            let root = t.column(None, Style::new().gap(4)).unwrap();
+            let behind = t
+                .button(Some(root), "Behind", ButtonVariant::Primary)
+                .unwrap();
+            let sheet = t
+                .side_sheet(Some(root), right, Style::new().padding(10).gap(6))
+                .unwrap();
+            let ok = t.button(Some(sheet), "Ok", ButtonVariant::Primary).unwrap();
+            let scr = screen();
+            let bounds = Rect::new(0, 0, W, H);
+            t.update(&scr, &THEME, bounds);
+            assert_eq!(t.rect(sheet).map(|r| (r.w, r.h)), Some((0, 0)), "closed");
+            t.open_dialog(sheet);
+            t.advance(&THEME, 1000);
+            t.update(&scr, &THEME, bounds);
+            let r = t.rect(sheet).unwrap();
+            assert_eq!((r.y, r.h), (0, H), "as tall as the screen");
+            assert!(
+                r.w > 20 && r.w <= W / 5 * 4,
+                "as wide as its content: {r:?}"
+            );
+            if right {
+                assert_eq!(r.right(), W as i32, "on the right edge");
+            } else {
+                assert_eq!(r.x, 0, "on the left edge");
+            }
+            let o = t.rect(ok).unwrap();
+            assert!(
+                r.contains(Point::new(o.x + 2, o.y + 2)),
+                "its content is inside"
+            );
+            // Modal, as the bottom sheet is.
+            let b = t.rect(behind).unwrap();
+            for e in [
+                Pointer::Down(Point::new(b.x + 3, b.y + 3)),
+                Pointer::Up(Point::new(b.x + 3, b.y + 3)),
+                Pointer::Leave,
+            ] {
+                t.pointer(e);
+            }
+            assert!(t.pop_action().is_none_or(|a| a.source != behind));
+        }
+        // Wider than it may be: cut to four fifths of the screen.
+        let mut t = Tree::<16>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let sheet = t
+            .side_sheet(Some(root), false, Style::new().width(Length::Fixed(W)))
+            .unwrap();
+        t.open_dialog(sheet);
+        t.advance(&THEME, 1000);
+        t.update(&screen(), &THEME, Rect::new(0, 0, W, H));
+        assert_eq!(t.rect(sheet).unwrap().w, W / 5 * 4);
     }
 
     #[test]

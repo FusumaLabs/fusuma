@@ -5,7 +5,7 @@
 # its `states`; every state is a frame "Component <name> / <state>" in the sheet, painted with the tokens of the state.
 
 # Not components: functions that compute something for one (a calendar's days, the page window of a pagination, a hash).
-helpers = ["days_in_month", "first_cell", "is_leap", "shift_month", "step_time", "weekday", "page_window", "scale_samples", "step_state", "stamp", "text_fmt", "variant", "work", "blocking"]
+helpers = ["days_in_month", "first_cell", "is_leap", "shift_month", "step_time", "weekday", "page_window", "scale_samples", "step_state", "stamp", "text_fmt", "variant", "work", "range_ordered", "swatch_surface", "blocking"]
 
 [[component]]
 name = "button"
@@ -488,6 +488,70 @@ kind = "drawn"
 page = "Data"
 tokens = ["color/surface-raised", "radius/sm", "font/mono", "space/md"]
 look = "Code in the mono font, in a raised box with a small corner."
+
+[[component]]
+name = "tag_field"
+group = "Inputs"
+kind = "drawn"
+page = "Pickers"
+tokens = ["color/surface-raised", "radius/md", "space/md"]
+look = "Tags as buttons with a cross that wrap, over a text field; Enter adds the typed tag, pressing a tag removes it."
+
+[[component]]
+name = "otp_input"
+group = "Inputs"
+kind = "drawn"
+page = "Pickers"
+tokens = ["color/surface", "color/surface-raised", "color/border", "radius/sm"]
+look = "A one-time code as boxes: filled ones raised, the next one marked, the empty ones plain; typed in the field under them."
+
+[[component]]
+name = "range_slider"
+group = "Selection"
+kind = "drawn"
+page = "Pickers"
+tokens = ["color/primary", "color/border-strong", "size/track-height", "size/indicator"]
+look = "Two sliders, From and To, whose ends may cross while dragged (range_ordered puts them in order)."
+
+[[component]]
+name = "swatch_picker"
+group = "Selection"
+kind = "drawn"
+page = "Pickers"
+tokens = ["color/primary", "color/info", "color/success", "color/warning", "color/danger"]
+look = "The design's own colours as round swatches, the chosen one larger, with their names as chips."
+
+[[component]]
+name = "file_drop"
+group = "Inputs"
+kind = "drawn"
+page = "Pickers"
+tokens = ["color/surface-raised", "radius/md", "space/md"]
+look = "A raised card with an upload icon and what to do; sends a message when something is dropped on it."
+
+[[component]]
+name = "command_palette"
+group = "Overlays"
+kind = "drawn"
+page = "Pickers"
+tokens = ["color/surface", "color/surface-raised", "radius/md", "item/hover-fill"]
+look = "A dialog with a search bar over a list of commands; type to filter, press one to run it."
+
+[[component]]
+name = "side_sheet"
+group = "Overlays"
+kind = "drawn"
+page = "Pickers"
+tokens = ["color/surface", "color/border"]
+look = "A panel on the left or right edge as tall as the screen, as wide as its content (at most four fifths); modal, dimmed behind."
+
+[[component]]
+name = "markdown"
+group = "Data display"
+kind = "drawn"
+page = "Pickers"
+tokens = ["text/title", "text/body", "font/mono", "color/surface-raised"]
+look = "Headings, bullets, fenced code and paragraphs from markdown text; no inline marks yet."
 
 [[component]]
 name = "kbd"

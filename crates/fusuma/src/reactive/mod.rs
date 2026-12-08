@@ -10,6 +10,7 @@ mod custom;
 #[cfg(feature = "alloc")]
 mod dynamic;
 mod env;
+mod extra;
 mod host;
 mod keyed;
 mod leaf;
@@ -53,6 +54,10 @@ pub use custom::{Hosted, widget};
 #[cfg(feature = "alloc")]
 pub use dynamic::Ui;
 pub use env::{Env, Locale};
+pub use extra::{
+    OTP_MAX, SWATCHES, command_palette, file_drop, markdown, otp_input, range_ordered,
+    range_slider, swatch_picker, swatch_surface, tag_field,
+};
 pub use host::Host;
 pub use keyed::{
     Custom, Each, Either, Either3, Either4, Imperative, Lazy, Memo, each, imperative, lazy, memo,
@@ -77,7 +82,8 @@ pub use ui_data::{Events, UiError};
 pub use widgets::{
     Dnd, Gestures, IconView, Item, Paragraph, Radio, Slider, Special, Switch, Tab, TextField,
     bottom_sheet, dialog, draggable, drop_target, gestures, hover_card, icon, item, menu,
-    paragraph, radio, scroll, scroll_x, slider, switch, tab, tab_bar, text_field, variant,
+    paragraph, radio, scroll, scroll_x, side_sheet, slider, switch, tab, tab_bar, text_field,
+    variant,
 };
 #[cfg(all(feature = "async", not(target_arch = "wasm32")))]
 pub use work::blocking;

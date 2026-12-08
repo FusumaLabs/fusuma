@@ -864,6 +864,50 @@ impl Model {
             P::VSplit(p) => self.x.vsplit = p.clamp(100, 900),
             P::AlertDismiss(on) => self.x.alert_open = !on,
             P::Sheet(on) => self.x.sheet_open = on,
+            P::TagInput(t) => self.x.tag_draft = t,
+            P::TagAdd => {
+                let draft = self.x.tag_draft.as_str().trim();
+                let n = usize::from(self.x.tag_n);
+                let taken = self.x.tags[..n].iter().any(|t| t.as_str() == draft);
+                if !draft.is_empty() && n < self.x.tags.len() && !taken {
+                    self.x.tags[n] = fusuma::InputText::new(draft);
+                    self.x.tag_n += 1;
+                    self.x.tag_draft = fusuma::InputText::EMPTY;
+                }
+            }
+            P::TagRemove(t) => {
+                let n = usize::from(self.x.tag_n);
+                if let Some(at) = self.x.tags[..n]
+                    .iter()
+                    .position(|x| x.as_str() == t.as_str())
+                {
+                    self.x.tags.copy_within(at + 1..n, at);
+                    self.x.tag_n -= 1;
+                }
+            }
+            P::OtpInput(t) => {
+                // Four boxes: what is typed past them is cut.
+                let s = t.as_str();
+                let end = s.char_indices().nth(4).map_or(s.len(), |(at, _)| at);
+                self.x.otp = fusuma::InputText::new(&s[..end]);
+            }
+            P::RangeLow(v) => self.x.range.0 = v,
+            P::RangeHigh(v) => self.x.range.1 = v,
+            P::Swatch(i) => self.x.swatch = i.min(4),
+            P::Dropped => self.x.dropped = self.x.dropped.saturating_add(1),
+            P::CommandPalette(on) => {
+                self.x.palette_open = on;
+                self.x.palette_query = fusuma::InputText::EMPTY;
+            }
+            P::PaletteQuery(t) => self.x.palette_query = t,
+            P::PalettePick(i) => {
+                let shown = pages::commands_for(self.x.palette_query.as_str());
+                if let Some(c) = shown.get(usize::from(i)) {
+                    self.status = Buf::fmt(format_args!("Ran {c}"));
+                }
+                self.x.palette_open = false;
+            }
+            P::Drawer(on) => self.x.drawer_open = on,
             P::CityInput(t) => self.x.city = t,
             P::CityPick(i) => {
                 if let Some(c) = pages::cities_for(self.x.city.as_str()).get(usize::from(i)) {
@@ -1570,7 +1614,31 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
     .padding(sp.md)
     .gap(sp.sm)
     .on_dismiss(Msg::Sheet(false));
-    (framed, confirm, sheet)
+    // The command palette and the side sheet the Pickers page opens, out of the page for the same reason.
+    let commands = pages::commands_for(m.x.palette_query.as_str());
+    let palette = fusuma::command_palette(
+        m.x.palette_open,
+        m.x.palette_query.as_str(),
+        |t| Msg::PaletteQuery(fusuma::InputText::new(t)),
+        Msg::PalettePick(0),
+        commands,
+        0,
+        |i| Msg::PalettePick(i as u8),
+        Msg::CommandPalette(false),
+    );
+    let drawer = fusuma::side_sheet(
+        m.x.drawer_open,
+        false,
+        (
+            text("Menu").title(),
+            button("Settings").on_press(Msg::Drawer(false)),
+            button("Close").on_press(Msg::Drawer(false)),
+        ),
+    )
+    .padding(sp.md)
+    .gap(sp.sm)
+    .on_dismiss(Msg::Drawer(false));
+    (framed, confirm, sheet, palette, drawer)
 }
 
 /// A colour as `0xRRGGBB`.
@@ -1810,6 +1878,7 @@ impl PageView<'_> {
         at: At,
     ) -> Result<NodeId, fusuma::BuildError> {
         let (m, look) = (self.m, self.look);
+        let tag_names = m.x.tags.each_ref().map(fusuma::InputText::as_str);
         let s = pages::State {
             clicks: m.clicks,
             notify: m.notify,
@@ -1824,6 +1893,9 @@ impl PageView<'_> {
             typed: m.typed.as_str(),
             icon_query: m.icon_query.as_str(),
             city: m.x.city.as_str(),
+            tags: &tag_names[..usize::from(m.x.tag_n)],
+            tag_draft: m.x.tag_draft.as_str(),
+            otp: m.x.otp.as_str(),
             tiles: &m.x.tiles,
             tab: m.tab,
             menu_open: m.menu_open,
@@ -3716,7 +3788,7 @@ mod tests {
         let (mut s, _) = watch();
         open(&mut s, Page::Buttons);
         assert!(
-            s.tree().len() - 6 - 4 - 4 < 15, // the closed dialog's six, the theme menu's four and the closed sheet's four are not the page
+            s.tree().len() - 6 - 4 - 4 - 15 < 15, // the closed dialog's six, the theme menu's four, the closed sheet's four and the closed palette's and side sheet's fifteen are not the page
             "the Buttons page is a button and a counter: {}",
             s.tree().len()
         );
@@ -4808,6 +4880,57 @@ mod tests {
         App::tick(&mut s, 600);
         s.frame(&mut r).unwrap();
         assert_ne!(first, grab(&r), "the shader moved the picture");
+    }
+
+    #[test]
+    fn the_pickers_page_edits_tags_opens_the_palette_and_the_side_sheet() {
+        let (mut s, mut r) = app();
+        go(&mut s, Page::Pickers);
+        settle(&mut s);
+        s.frame(&mut r).unwrap();
+        let press =
+            |s: &mut Showcase, r: &mut fusuma::renderers::vello_cpu::VelloCpu, name: &str| {
+                let id = s
+                    .tree()
+                    .semantics()
+                    .find(|n| n.name == name)
+                    .map(|n| n.id)
+                    .unwrap_or_else(|| panic!("no {name}"));
+                let _ = s.app.tree_mut().focus(id);
+                s.frame(r).unwrap();
+                s.layout(&fusuma::renderers::vello_cpu::new(8, 8).unwrap());
+                let at = s.rect_of(id).expect("placed");
+                let p = Point::new(at.x + (at.w / 2) as i32, at.y + (at.h / 2) as i32);
+                for e in [Pointer::Down(p), Pointer::Up(p), Pointer::Leave] {
+                    s.pointer(e);
+                }
+                settle(s);
+                s.frame(r).unwrap();
+            };
+        let tags = |s: &Showcase| {
+            let x = s.model().x;
+            (x.tag_n, x.tags[0], x.tags[1])
+        };
+        let (n, a, b) = tags(&s);
+        assert_eq!((n, a.as_str(), b.as_str()), (2, "rust", "ui"));
+        press(&mut s, &mut r, "rust");
+        let (n, a, _) = tags(&s);
+        assert_eq!(
+            (n, a.as_str()),
+            (1, "ui"),
+            "the tag pressed goes, the others stay"
+        );
+        // The palette: opens, a command runs and it closes.
+        press(&mut s, &mut r, "Command palette");
+        assert!(s.model().x.palette_open);
+        press(&mut s, &mut r, "Save as");
+        assert!(!s.model().x.palette_open);
+        assert_eq!(s.model().status.text(), "Ran Save as");
+        // The side sheet.
+        press(&mut s, &mut r, "Side sheet");
+        assert!(s.model().x.drawer_open);
+        press(&mut s, &mut r, "Close");
+        assert!(!s.model().x.drawer_open);
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //! [`ActionKind::Dismissed`](crate::ActionKind::Dismissed) from the menu. While open it is modal like a dialog: the
 //! focus stays in it and the widgets behind it do not answer.
 
-use crate::tree::{BuildError, CrossAlign, Kind, NodeId, Popover, Style, Tree};
+use crate::tree::{BuildError, CrossAlign, Kind, NodeId, Popover, Sheet, Style, Tree};
 
 impl<const N: usize> Tree<N> {
     /// Adds a menu under `parent` (usually the root), closed. Its children are the rows (see
@@ -22,7 +22,7 @@ impl<const N: usize> Tree<N> {
                 prev: None,
                 popover: Some(Popover::MENU),
                 shown: 0,
-                sheet: false,
+                sheet: Sheet::No,
             },
             style.align(CrossAlign::Stretch),
         )

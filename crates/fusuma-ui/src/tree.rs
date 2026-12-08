@@ -1259,6 +1259,19 @@ pub enum BuildError {
     BadImage,
 }
 
+/// Where a dialog that is not in the middle of the screen sits (see [`Tree::bottom_sheet`], [`Tree::side_sheet`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sheet {
+    /// A dialog: in the middle.
+    No,
+    /// On the bottom edge, as wide as the screen.
+    Bottom,
+    /// On the left edge, as tall as the screen.
+    Left,
+    /// On the right edge, as tall as the screen.
+    Right,
+}
+
 /// What a node is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -1412,8 +1425,9 @@ pub(crate) enum Kind {
         /// How far in it is, in thousandths: it fades and slides in while it opens and out while it closes (the
         /// animation pass moves it). A menu has no animation.
         shown: u16,
-        /// A bottom sheet: as wide as the screen, sitting on its bottom edge, instead of centred.
-        sheet: bool,
+        /// Where it sits instead of the middle: a bottom sheet is as wide as the screen on its bottom edge, a side sheet as tall
+        /// as the screen on its left or right edge.
+        sheet: Sheet,
     },
     /// A message that shows for a while at the bottom of the screen, out of the flow, drawn over everything: it
     /// fades and slides in, stays, then fades out ([`Tree::show_toast`]).
@@ -1787,6 +1801,9 @@ pub struct Tree<const N: usize> {
     pub(crate) nodes: Slots<N>,
     /// How many nodes were asked for when every one of the `N` was in use.
     pub(crate) refused: u32,
+    /// What a spinner has turned that is less than a tenth of a degree, in tenths of that (so a frame of 8 ms is not 28 tenths
+    /// but 28.8: dropped fractions would make it slow and its speed from frame to frame uneven).
+    pub(crate) spin_rest: u8,
     /// Every slot before this one is in use: where the search for a free slot starts, so building many nodes is not quadratic.
     pub(crate) free_from: usize,
     pub(crate) root: Option<u16>,
@@ -1944,6 +1961,7 @@ impl<const N: usize> Tree<N> {
         Self {
             nodes: Self::slots(),
             refused: 0,
+            spin_rest: 0,
             free_from: 0,
             root: None,
             pointer: None,

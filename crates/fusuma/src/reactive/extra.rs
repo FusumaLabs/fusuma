@@ -1,0 +1,384 @@
+//! Components from the Dodai set that are made of the views that exist: a tag field, a one-time code input, a range slider, a
+//! swatch picker, a file drop zone, a command palette and markdown.
+//!
+//! Like [`more`](super::more), none adds a node kind. Where a part has to change in number (the tags, the lines of a markdown
+//! text) it is a keyed list or is built again when its text changes.
+
+use fusuma_icons::Icon;
+use fusuma_ui::{
+    BuildError, CrossAlign, Justify, Length, NodeId, Round, Style, Surface, TextRole, Tone,
+};
+
+use super::{
+    Cx, Imperative, View, button, chip_group, column, dialog, drop_target, each, icon, imperative,
+    navigation_rail, row, search_bar, slider, stamp, text, text_field, wrap,
+};
+
+/// Tags as buttons that wrap, each with a cross to remove it, and a field to type the next one into (Enter adds it).
+///
+/// The app keeps the tags and the draft: `on_input` gets the whole draft on every edit, `on_add` is sent on Enter (the app
+/// adds the draft to its tags and clears it), `on_remove` gets the tag pressed. Tags must differ from each other: they are the
+/// keys of the list, so a tag keeps its node while others come and go.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::tag_field;
+/// let view = tag_field(&["rust", "ui"], "wa", |_| 0, 1, |_| 2);
+/// # fusuma::doc::picture::<i32, _>("tag_field", &view);
+/// let built = fusuma::doc::built::<i32, _>(&view);
+/// assert_eq!(built.texts(), ["rust", "ui", "wa"]);
+/// ```
+#[must_use]
+pub fn tag_field<'a, M: Clone + 'a>(
+    tags: &'a [&'a str],
+    draft: &'a str,
+    on_input: fn(&str) -> M,
+    on_add: M,
+    on_remove: fn(&str) -> M,
+) -> impl View<M> + 'a {
+    column((
+        wrap((each(
+            tags,
+            |t| stamp(*t),
+            move |t| button(t).icon(Icon::X).on_press(on_remove(t)),
+        ),))
+        .gap(6),
+        text_field(draft)
+            .placeholder("Add a tag")
+            .on_input(on_input)
+            .on_submit(on_add),
+    ))
+    .gap(6)
+    .padding(6)
+    .align(CrossAlign::Stretch)
+    .background(Surface::Raised)
+    .round(Round::Medium)
+}
+
+/// The most boxes an [`otp_input`] has.
+pub const OTP_MAX: usize = 12;
+
+/// The numbers `0..OTP_MAX`, the keys of the boxes.
+const SLOTS: [u8; OTP_MAX] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+
+/// The `i`th character of `text`, as a slice of it, or a space past the end.
+fn nth_char(text: &str, i: usize) -> &str {
+    text.char_indices()
+        .nth(i)
+        .map_or(" ", |(at, c)| &text[at..at + c.len_utf8()])
+}
+
+/// A one-time code: `len` boxes (at most [`OTP_MAX`]) showing what is typed, the next one marked, and the field the typing goes
+/// into under them.
+///
+/// The app keeps the text and cuts it to `len` when it gets it (the boxes show no more than that).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::otp_input;
+/// let view = otp_input("12", 4, |_| 0);
+/// # fusuma::doc::picture::<i32, _>("otp_input", &view);
+/// let built = fusuma::doc::built::<i32, _>(&view);
+/// assert_eq!(built.texts()[..4], ["1", "2", " ", " "]);
+/// ```
+#[must_use]
+pub fn otp_input<'a, M: Clone + 'a>(
+    value: &'a str,
+    len: usize,
+    on_input: fn(&str) -> M,
+) -> impl View<M> + 'a {
+    let len = len.min(OTP_MAX);
+    let typed = value.chars().count();
+    column((
+        row((each(
+            &SLOTS[..len],
+            |i| u32::from(*i),
+            move |i| {
+                let i = usize::from(*i);
+                row((text(nth_char(value, i)),))
+                    .width(Length::Fixed(36))
+                    .height(Length::Fixed(44))
+                    .align(CrossAlign::Center)
+                    .justify(Justify::Center)
+                    .background(if i == typed {
+                        Surface::Border
+                    } else if i < typed {
+                        Surface::Raised
+                    } else {
+                        Surface::Surface
+                    })
+                    .round(Round::Small)
+            },
+        ),))
+        .gap(6),
+        text_field(value).placeholder("Code").on_input(on_input),
+    ))
+    .gap(6)
+}
+
+/// The two ends in thousandths put in order: a range whose ends were dragged past each other is the same range.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::range_ordered;
+/// assert_eq!(range_ordered(700, 200), (200, 700));
+/// assert_eq!(range_ordered(100, 100), (100, 100));
+/// ```
+#[must_use]
+pub const fn range_ordered(a: u16, b: u16) -> (u16, u16) {
+    if a <= b { (a, b) } else { (b, a) }
+}
+
+/// A range: two sliders, "From" and "To", each in thousandths. Show the range with [`range_ordered`] where it is used; the ends
+/// may cross while they are dragged.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::range_slider;
+/// let view = range_slider(200, 700, |_| 0, |_| 1);
+/// # fusuma::doc::picture::<i32, _>("range_slider", &view);
+/// let built = fusuma::doc::built::<i32, _>(&view);
+/// assert_eq!(built.texts(), ["From", "To"]);
+/// ```
+#[must_use]
+pub fn range_slider<'a, M: Clone + 'a>(
+    low: u16,
+    high: u16,
+    on_low: fn(u16) -> M,
+    on_high: fn(u16) -> M,
+) -> impl View<M> + 'a {
+    column((
+        row((text("From").caption(), slider(low).on_change(on_low)))
+            .gap(8)
+            .align(CrossAlign::Center),
+        row((text("To").caption(), slider(high).on_change(on_high)))
+            .gap(8)
+            .align(CrossAlign::Center),
+    ))
+    .gap(6)
+}
+
+/// The colours a [`swatch_picker`] offers, in the order of its choices: the main colour and the four tones.
+pub const SWATCHES: [&str; 5] = ["Primary", "Info", "Success", "Warning", "Danger"];
+
+/// The surface of swatch `i` of [`SWATCHES`] (the main colour past the end).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Surface, Tone, swatch_surface};
+/// assert_eq!(swatch_surface(4), Surface::Tone(Tone::Danger));
+/// ```
+#[must_use]
+pub const fn swatch_surface(i: usize) -> Surface {
+    match i {
+        1 => Surface::Tone(Tone::Info),
+        2 => Surface::Tone(Tone::Success),
+        3 => Surface::Tone(Tone::Warning),
+        4 => Surface::Tone(Tone::Danger),
+        _ => Surface::Primary,
+    }
+}
+
+/// A colour of the design to choose: a square of each, the chosen one larger, and their names as chips to press.
+///
+/// It chooses among the colours the design has (so it follows the palette), not any colour.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::swatch_picker;
+/// let view = swatch_picker(1, |i| i);
+/// # fusuma::doc::picture::<usize, _>("swatch_picker", &view);
+/// let built = fusuma::doc::built::<usize, _>(&view);
+/// assert_eq!(built.texts(), ["Primary", "Info", "Success", "Warning", "Danger"]);
+/// ```
+#[must_use]
+pub fn swatch_picker<'a, M: Clone + 'a>(
+    chosen: usize,
+    on_pick: fn(usize) -> M,
+) -> impl View<M> + 'a {
+    let square = |i: usize| {
+        let side = if i == chosen { 32 } else { 20 };
+        row(())
+            .width(Length::Fixed(side))
+            .height(Length::Fixed(side))
+            .background(swatch_surface(i))
+            .round(Round::Full)
+    };
+    column((
+        row((square(0), square(1), square(2), square(3), square(4)))
+            .gap(8)
+            .align(CrossAlign::Center)
+            .height(Length::Fixed(32)),
+        chip_group(&SWATCHES, 1u32 << chosen.min(31), on_pick),
+    ))
+    .gap(8)
+}
+
+/// A place to drop files on: a card with an upload icon and what to do. `on_drop` is sent when something is dropped on it.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::file_drop;
+/// let view = file_drop("Drop files here", ());
+/// # fusuma::doc::picture::<(), _>("file_drop", &view);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert!(built.texts().contains(&"Drop files here"));
+/// ```
+#[must_use]
+pub fn file_drop<'a, M: Clone + 'a>(label: &'a str, on_drop: M) -> impl View<M> + 'a {
+    drop_target(
+        column((
+            icon(Icon::Upload),
+            text(label),
+            text("or press to choose").caption(),
+        ))
+        .gap(6)
+        .padding(16)
+        .align(CrossAlign::Center)
+        .background(Surface::Raised)
+        .round(Round::Medium),
+        on_drop,
+    )
+}
+
+/// A search box over a list of commands in a dialog: type to filter (the app filters `commands`), pick one with a press, Enter
+/// sends `on_submit`, Escape or a press outside sends `on_dismiss`.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::command_palette;
+/// let view = command_palette(true, "", |_| 0, 1, &["Open", "Save"], 0, |i| 2 + i as i32, 9);
+/// # fusuma::doc::picture::<i32, _>("command_palette", &view);
+/// let built = fusuma::doc::built::<i32, _>(&view);
+/// assert!(built.texts().contains(&"Save"));
+/// ```
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn command_palette<'a, M: Clone + 'a>(
+    open: bool,
+    query: &'a str,
+    on_input: fn(&str) -> M,
+    on_submit: M,
+    commands: &'a [&'a str],
+    chosen: u32,
+    on_pick: fn(usize) -> M,
+    on_dismiss: M,
+) -> impl View<M> + 'a {
+    dialog(
+        open,
+        (
+            search_bar(Icon::Command, query, on_input, on_submit),
+            navigation_rail(commands, chosen, on_pick),
+        ),
+    )
+    .padding(8)
+    .gap(8)
+    .width(Length::Fixed(360))
+    .on_dismiss(on_dismiss)
+}
+
+/// Markdown as views: `#`, `##` and `###` headings, `-` and `*` bullets, fenced code (```), and paragraphs (a blank line ends
+/// one); anything else is a paragraph. It is built again when the text changes, and not otherwise.
+///
+/// No inline marks (`**bold**`, links) yet: they would show as typed.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::markdown;
+/// let view = markdown::<()>("# Title\n\n- one\n- two\n\nSome text.");
+/// # fusuma::doc::picture::<(), _>("markdown", &view);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Title", "\u{2022} one", "\u{2022} two", "Some text."]);
+/// ```
+#[must_use]
+pub fn markdown<M: Clone>(source: &str) -> impl View<M> + '_ {
+    imperative(Markdown(source))
+}
+
+struct Markdown<'a>(&'a str);
+
+impl Markdown<'_> {
+    fn fill<M: Clone, const N: usize, const K: usize>(
+        &self,
+        cx: &mut Cx<'_, M, N, K>,
+        col: NodeId,
+    ) -> Result<(), BuildError> {
+        let mut code: Option<NodeId> = None;
+        for line in self.0.lines() {
+            if line.trim_start().starts_with("```") {
+                code = match code {
+                    Some(_) => None,
+                    None => Some(
+                        cx.tree.column(
+                            Some(col),
+                            Style::new()
+                                .padding(8)
+                                .align(CrossAlign::Stretch)
+                                .background(Surface::Raised)
+                                .round(Round::Small),
+                        )?,
+                    ),
+                };
+                continue;
+            }
+            if let Some(block) = code {
+                cx.tree.label(Some(block), line, TextRole::Code)?;
+                continue;
+            }
+            let t = line.trim();
+            if t.is_empty() {
+                continue;
+            }
+            let heading = t.trim_start_matches('#');
+            if heading.len() < t.len() && heading.starts_with(' ') && t.len() - heading.len() <= 3 {
+                cx.tree
+                    .paragraph(Some(col), heading.trim(), TextRole::Title)?;
+            } else if let Some(item) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
+                let mut bullet = [0u8; 4];
+                let mark = '\u{2022}'.encode_utf8(&mut bullet);
+                let mut s = fusuma_ui::SmallText::new(mark);
+                s.push_str(" ");
+                s.push_str(item);
+                cx.tree.paragraph(Some(col), s.as_str(), TextRole::Body)?;
+            } else {
+                cx.tree.paragraph(Some(col), t, TextRole::Body)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<M: Clone> Imperative<M> for Markdown<'_> {
+    fn build<const N: usize, const K: usize>(
+        &self,
+        cx: &mut Cx<'_, M, N, K>,
+        parent: Option<NodeId>,
+    ) -> Result<NodeId, BuildError> {
+        let col = cx
+            .tree
+            .column(parent, Style::new().gap(6).align(CrossAlign::Stretch))?;
+        self.fill(cx, col)?;
+        cx.tree.set_memo(col, stamp(self.0));
+        Ok(col)
+    }
+
+    fn update<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        if cx.tree.memo_of(node) == stamp(self.0) {
+            return;
+        }
+        while let Some(child) = cx.tree.first_child(node) {
+            cx.tree.remove(child);
+        }
+        let _ = self.fill(cx, node);
+        cx.tree.set_memo(node, stamp(self.0));
+    }
+}

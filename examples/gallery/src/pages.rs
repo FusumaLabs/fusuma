@@ -195,6 +195,30 @@ pub enum PageMsg {
     AlertDismiss(bool),
     /// The bottom sheet opens or closes.
     Sheet(bool),
+    /// The tag field's draft changed to this.
+    TagInput(fusuma::InputText),
+    /// Enter in the tag field: the draft becomes a tag.
+    TagAdd,
+    /// This tag was pressed: it goes.
+    TagRemove(fusuma::InputText),
+    /// The code boxes' field changed to this.
+    OtpInput(fusuma::InputText),
+    /// An end of the range moved (thousandths).
+    RangeLow(u16),
+    /// The other end of the range moved.
+    RangeHigh(u16),
+    /// A swatch of the colour picker.
+    Swatch(u8),
+    /// Something was dropped on the drop zone.
+    Dropped,
+    /// The command palette opens or closes.
+    CommandPalette(bool),
+    /// The palette's search changed to this.
+    PaletteQuery(fusuma::InputText),
+    /// A command of the palette, by its place among those shown.
+    PalettePick(u8),
+    /// The side sheet opens or closes.
+    Drawer(bool),
     /// A place of the navigation rail.
     Rail(u8),
     /// A day of the calendar.
@@ -313,6 +337,21 @@ pub struct Extra {
     pub vsplit: u16,
     pub alert_open: bool,
     pub sheet_open: bool,
+    /// The tags of the tag field, how many there are, and the draft of the next.
+    pub tags: [fusuma::InputText; 5],
+    pub tag_n: u8,
+    pub tag_draft: fusuma::InputText,
+    /// What the one-time code holds.
+    pub otp: fusuma::InputText,
+    /// The ends of the range, in thousandths.
+    pub range: (u16, u16),
+    /// The swatch chosen.
+    pub swatch: u8,
+    /// How many times something was dropped on the drop zone.
+    pub dropped: u8,
+    pub palette_open: bool,
+    pub palette_query: fusuma::InputText,
+    pub drawer_open: bool,
     pub rail: u8,
     pub year: i32,
     pub month: u8,
@@ -369,6 +408,10 @@ impl Extra {
     pub fn start() -> Self {
         let mut x = Self::START;
         let _ = x.tiles.split(1, false, 2);
+        x.tags[0] = fusuma::InputText::new("rust");
+        x.tags[1] = fusuma::InputText::new("ui");
+        x.tag_n = 2;
+        x.otp = fusuma::InputText::new("48");
         x
     }
 
@@ -377,6 +420,16 @@ impl Extra {
         vsplit: 600,
         alert_open: true,
         sheet_open: false,
+        tags: [fusuma::InputText::EMPTY; 5],
+        tag_n: 0,
+        tag_draft: fusuma::InputText::EMPTY,
+        otp: fusuma::InputText::EMPTY,
+        range: (200, 700),
+        swatch: 0,
+        dropped: 0,
+        palette_open: false,
+        palette_query: fusuma::InputText::EMPTY,
+        drawer_open: false,
         rail: 0,
         year: 2026,
         month: 11,
@@ -496,6 +549,10 @@ pub struct State<'a> {
     pub icon_query: &'a str,
     /// What the city box of the Interaction page holds.
     pub city: &'a str,
+    /// The tags of the Pickers page's tag field that there are, its draft, the code typed and the palette's search.
+    pub tags: &'a [&'a str],
+    pub tag_draft: &'a str,
+    pub otp: &'a str,
     /// The panes of the Interaction page's tiling.
     pub tiles: &'a fusuma::Tiles<8>,
     pub tab: u8,
@@ -1835,6 +1892,39 @@ pub fn pickers<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             (text("Hidden until opened"),),
         )
     };
+    let (low, high) = fusuma::range_ordered(x.range.0, x.range.1);
+    let tags = || {
+        fusuma::tag_field(
+            s.tags,
+            s.tag_draft,
+            |t| PageMsg::TagInput(fusuma::InputText::new(t)),
+            PageMsg::TagAdd,
+            |t| PageMsg::TagRemove(fusuma::InputText::new(t)),
+        )
+    };
+    let code = || fusuma::otp_input(s.otp, 4, |t| PageMsg::OtpInput(fusuma::InputText::new(t)));
+    let range = || {
+        column((
+            fusuma::range_slider(x.range.0, x.range.1, PageMsg::RangeLow, PageMsg::RangeHigh),
+            text_fmt(format_args!("{}% to {}%", low / 10, high / 10)).caption(),
+        ))
+        .gap(look.sm)
+        .align(CrossAlign::Stretch)
+    };
+    let colour = || fusuma::swatch_picker(usize::from(x.swatch), |i| PageMsg::Swatch(i as u8));
+    let drop = || fusuma::file_drop("Drop files here", PageMsg::Dropped);
+    let overlays = || {
+        row((
+            button("Command palette").on_press(PageMsg::CommandPalette(true)),
+            button("Side sheet").on_press(PageMsg::Drawer(true)),
+        ))
+        .gap(look.sm)
+    };
+    let notes = || {
+        fusuma::markdown(
+            "### Markdown\nHeadings, **lists** and code:\n- one thing\n- another\n```\nlet x = 42;\n```",
+        )
+    };
     let halves = || {
         column((split_view(
             x.split,
@@ -1845,9 +1935,20 @@ pub fn pickers<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         .height(Length::Fixed(look.row_h + look.md))
         .align(CrossAlign::Stretch)
     };
-    let plain = look
-        .lite
-        .then(|| column((sel(), tree(), fold(), halves())).gap(look.sm));
+    let plain = look.lite.then(|| {
+        column((
+            sel(),
+            tree(),
+            fold(),
+            halves(),
+            tags(),
+            code(),
+            range(),
+            colour(),
+            overlays(),
+        ))
+        .gap(look.sm)
+    });
     let cards = (!look.lite).then(|| {
         grid(
             look.columns.min(2),
@@ -1860,12 +1961,40 @@ pub fn pickers<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                     column((fold(),)).align(CrossAlign::Stretch),
                 ),
                 boxed_wide(look, "Split view", halves()),
+                boxed(look, "Tags", tags()),
+                boxed(look, "One-time code", code()),
+                boxed(look, "Range", range()),
+                boxed(look, "Colour", colour()),
+                boxed(look, "Drop zone", drop()),
+                boxed(look, "Overlays", overlays()),
+                boxed_wide(look, "Markdown", notes()),
             ),
         )
         .width(Length::Fill(1))
         .gap(look.gutter)
     });
     ((!look.lite).then(|| text("Pickers").title()), plain, cards)
+}
+
+/// The commands of the palette.
+pub const COMMANDS: [&str; 6] = ["Open", "Save", "Save as", "Search", "Settings", "Quit"];
+
+/// The commands that start with `typed` (any case), a run of [`COMMANDS`] when they are together, else all that contain it first.
+#[must_use]
+pub fn commands_for(typed: &str) -> &'static [&'static str] {
+    if typed.is_empty() {
+        return &COMMANDS;
+    }
+    let starts = |c: &str| {
+        c.len() >= typed.len() && c.as_bytes()[..typed.len()].eq_ignore_ascii_case(typed.as_bytes())
+    };
+    match COMMANDS.iter().position(|c| starts(c)) {
+        Some(i) => {
+            let n = COMMANDS[i..].iter().take_while(|c| starts(c)).count();
+            &COMMANDS[i..i + n]
+        }
+        None => &COMMANDS[..0],
+    }
 }
 
 /// The cities the combobox suggests, in order: what is typed matches a run of them.

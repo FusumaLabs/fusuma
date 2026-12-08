@@ -276,6 +276,29 @@ mod tests {
     }
 
     #[test]
+    fn a_spinner_turns_a_whole_turn_a_second_at_any_frame_rate_not_a_little_slow() {
+        // 8 ms is 28.8 tenths of a degree: a frame that dropped the .8 would turn 3 percent slow and unevenly.
+        for (frame, count) in [(8, 125), (16, 62), (17, 59), (7, 143), (3, 333)] {
+            let mut t = Tree::<4>::new();
+            let root = t.column(None, Style::new()).unwrap();
+            let a = t.spinner(Some(root)).unwrap();
+            let mut r = fusuma_render_vello_cpu::new(60, 60).unwrap();
+            let bounds = Rect::new(0, 0, 60, 60);
+            t.update(&r, &THEME, bounds);
+            t.paint_frame(&mut r, &THEME, bounds).unwrap();
+            for _ in 0..count {
+                t.advance(&THEME, frame);
+            }
+            let turned = i32::from(t.spinner_phase(a).unwrap());
+            let want = (frame as i32 * count * 36 / 10) % 3600;
+            assert!(
+                (turned - want).abs() <= 1,
+                "{frame} ms x {count}: {turned} vs {want}"
+            );
+        }
+    }
+
+    #[test]
     fn a_spinner_turns_while_shown_stands_still_without_motion_and_hidden_ones_do_not_spin() {
         let mut t = Tree::<8>::new();
         let root = t.column(None, Style::new()).unwrap();

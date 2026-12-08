@@ -9,7 +9,7 @@
 use fusuma_render::{Point, Rect, Size};
 
 use crate::theme::TextRole;
-use crate::tree::{BuildError, Kind, NodeId, Popover, Style, Tree};
+use crate::tree::{BuildError, Kind, NodeId, Popover, Sheet, Style, Tree};
 
 /// How many popovers can open by themselves on a hover at once.
 pub const MAX_HOVERS: usize = 8;
@@ -63,7 +63,7 @@ impl<const N: usize> Tree<N> {
                     modal: false,
                 }),
                 shown: 0,
-                sheet: false,
+                sheet: Sheet::No,
             },
             style,
         )

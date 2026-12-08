@@ -3,7 +3,7 @@
 use fusuma_render::{Rect, Size};
 
 use crate::theme::Theme;
-use crate::tree::{Axis, CrossAlign, Flags, Kind, Length, Node, Style, Tree};
+use crate::tree::{Axis, CrossAlign, Flags, Kind, Length, Node, Sheet, Style, Tree};
 use tsubo::wrap::{Cell, Cells, Cursor, Slot, Wrap};
 use tsubo::{Child, Cross, Extent, Item, Line, Stick, Sums, Track};
 use tsubo::{Intrinsic, SelfAlign};
@@ -471,7 +471,7 @@ impl<const N: usize> Tree<N> {
                     Rect::new(bounds.x, bounds.y, 0, 0)
                 } else if let Some(p) = popover {
                     self.popover_rect(i, p, bounds, margin.min(4))
-                } else if sheet {
+                } else if sheet == Sheet::Bottom {
                     let s = self.nodes[i].size;
                     let h = s.h.min(bounds.h / 4 * 3);
                     Rect::new(
@@ -480,6 +480,14 @@ impl<const N: usize> Tree<N> {
                         bounds.w,
                         h,
                     )
+                } else if matches!(sheet, Sheet::Left | Sheet::Right) {
+                    let w = self.nodes[i].size.w.min(bounds.w / 5 * 4);
+                    let x = if sheet == Sheet::Left {
+                        bounds.x
+                    } else {
+                        offset(bounds.right(), -i64::from(w))
+                    };
+                    Rect::new(x, bounds.y, w, bounds.h)
                 } else {
                     let s = self.nodes[i].size;
                     let w = s.w.min(bounds.w.saturating_sub(margin.saturating_mul(2)));
