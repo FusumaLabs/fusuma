@@ -1245,7 +1245,7 @@ pub fn agent_watch<'a>(look: Look, _: State<'a>) -> impl Children<PageMsg> + 'a 
         .align(CrossAlign::Stretch)
         // At most a watch's width, centred in a wide page; a narrow page narrows it.
         .width(Length::Fill(1))
-        .max_size(if look.lite { 200 } else { 280 }, 0)
+        .max_size(if look.lite { 200 } else { 320 }, 0)
         .margin_auto(true, false, true, false),
     )
 }
@@ -1519,7 +1519,7 @@ pub fn effects<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             .gap(look.sm)
             .align(CrossAlign::Center)
         }),
-        (!look.micro).then(|| section("Light that moves: shimmer, scanlines, glow, aurora")),
+        (!look.micro).then(|| section("Light that moves")),
         motion_demo(look, s),
     )
 }
@@ -1532,21 +1532,28 @@ fn motion_demo<'a>(look: Look, s: State<'a>) -> impl fusuma::View<PageMsg> + 'a 
     let shimmer = FxSpec::shimmer()
         .direction(way)
         .period(s.x.shimmer_tenths * 100);
-    let tile = |name: &'a str, spec: FxSpec| {
+    let tile = |name: &'a str, note: &'a str, spec: FxSpec| {
         column((
             effect(spec)
-                .width(Length::Fixed(120))
-                .height(Length::Fixed(56)),
-            text(name).caption(),
+                .width(Length::Fill(1))
+                .height(Length::Fixed(if look.micro { 40 } else { 104 })),
+            text(name).title(),
+            (!look.micro).then(|| text(note).caption()),
         ))
+        .width(Length::Fixed(if look.micro { 120 } else { 320 }))
+        .padding(look.sm)
         .gap(look.sm)
+        .round(Round::Medium)
+        .background(Surface::Raised)
     };
     column((
         wrap((
-            tile("Shimmer", shimmer),
-            tile("Scanlines", FxSpec::scanlines()),
-            tile("Glow", FxSpec::glow()),
-            tile("Aurora", FxSpec::aurora()),
+            tile("Shimmer", "band of light", shimmer),
+            tile("Scanlines", "CRT lines, roll", FxSpec::scanlines()),
+            tile("Glow", "lit edge, breathing", FxSpec::glow()),
+            tile("Aurora", "drifting colour", FxSpec::aurora()),
+            tile("Chase", "spot on the border", FxSpec::chase()),
+            tile("Glint", "slanted clear coat", FxSpec::glint()),
         ))
         .width(Length::Fill(1))
         .gap(look.md),

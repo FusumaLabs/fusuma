@@ -22,6 +22,10 @@ pub enum FxKind {
     Glow,
     /// Two soft discs of colour that drift.
     Aurora,
+    /// A bright spot that runs around the border with a fading tail (Dodai's border chase).
+    Chase,
+    /// A slanted clear-coat glint that sweeps across, like light on a windscreen.
+    Glint,
 }
 
 /// Which way a sweep (shimmer, roll) goes.
@@ -157,6 +161,34 @@ impl FxSpec {
         }
     }
 
+    /// A spot with a tail of 30 % of the border running around every 2.6 s, in the accent colour, on square corners.
+    #[must_use]
+    pub const fn chase() -> Self {
+        Self {
+            kind: FxKind::Chase,
+            period_ms: 2600,
+            size: 300,
+            direction: Sweep::Right,
+            strength: 255,
+            light: Light::Accent,
+            round: 0,
+        }
+    }
+
+    /// A slanted glint a fifth of the width, across every 3 s, white.
+    #[must_use]
+    pub const fn glint() -> Self {
+        Self {
+            kind: FxKind::Glint,
+            period_ms: 3000,
+            size: 220,
+            direction: Sweep::Right,
+            strength: 110,
+            light: Light::White,
+            round: 6,
+        }
+    }
+
     /// With one turn of the motion taking `ms` milliseconds; 0 stops it.
     #[must_use]
     pub const fn period(mut self, ms: u16) -> Self {
@@ -217,7 +249,9 @@ impl Pack for FxSpec {
             0 => FxKind::Shimmer,
             1 => FxKind::Scanlines,
             2 => FxKind::Glow,
-            _ => FxKind::Aurora,
+            3 => FxKind::Aurora,
+            4 => FxKind::Chase,
+            _ => FxKind::Glint,
         };
         let direction = match w[1] >> 4 & 15 {
             0 => Sweep::Right,
@@ -257,6 +291,20 @@ pub const fn breathe(phase_ms: u32, period_ms: u32) -> u32 {
     }
     let p = (phase_ms % period_ms) as u64 * 2000 / period_ms as u64;
     (if p <= 1000 { p } else { 2000 - p }) as u32
+}
+
+/// The point `at` pixels along the border of a `w` by `h` block, clockwise from the top left, one pixel in.
+const fn perimeter_point(at: i32, w: i32, h: i32) -> (i32, i32) {
+    let (iw, ih) = (w - 2, h - 2);
+    if at < iw {
+        (1 + at, 1)
+    } else if at < iw + ih {
+        (w - 1, 1 + at - iw)
+    } else if at < 2 * iw + ih {
+        (w - 1 - (at - iw - ih), h - 1)
+    } else {
+        (1, h - 1 - (at - 2 * iw - ih))
+    }
 }
 
 /// The effect widget: put it in a view with `widget(&FX, spec)` (or [`shimmer`](https://docs.rs/fusuma) and the other
@@ -418,6 +466,48 @@ impl Widget for Fx {
                     let r = Rect::new(at, at, cx.size.w - 2 * i, cx.size.h - 2 * i);
                     canvas.stroke_rect(r, round.saturating_sub(i), 1, with_alpha(light, a));
                 }
+                canvas.restore();
+            }
+            FxKind::Chase => {
+                canvas.fill_rect(rect, round, c.surface);
+                let (w, h) = (cx.size.w as i32, cx.size.h as i32);
+                canvas.stroke_rect(rect, round, 1, with_alpha(light, strength / 8));
+                let perim = (2 * (w + h) - 4).max(4) as u32;
+                let tail = (perim * u32::from(s.size).min(1000) / 1000).max(2) as i32;
+                let mut head = (clock * perim).checked_div(period).unwrap_or(0) as i32;
+                if s.direction == Sweep::Left {
+                    head = perim as i32 - head;
+                }
+                let sign = if s.direction == Sweep::Left { -1 } else { 1 };
+                let mut d = 0;
+                while d < tail {
+                    let at = (head - sign * d).rem_euclid(perim as i32);
+                    let (x, y) = perimeter_point(at, w, h);
+                    let fade = (tail - d) as u32;
+                    let a = strength * fade / tail as u32 * fade / tail as u32;
+                    canvas.fill_rect(Rect::new(x - 1, y - 1, 3, 3), 1, with_alpha(light, a));
+                    d += 2;
+                }
+            }
+            FxKind::Glint => {
+                canvas.fill_rect(rect, round, c.surface);
+                clip_block(canvas, rect, round);
+                let (w, h) = (cx.size.w as i32, cx.size.h as i32);
+                let bw = (w * i32::from(s.size).min(1000) / 1000).max(4);
+                let x = sweep_start(clock, period, (w + h) as u32, bw as u32);
+                let mut skew = |x: i32, bw: i32, a: u32| {
+                    let p = Point::new;
+                    let path = [
+                        PathCmd::MoveTo(p(x + h, 0)),
+                        PathCmd::LineTo(p(x + h + bw, 0)),
+                        PathCmd::LineTo(p(x + bw, h)),
+                        PathCmd::LineTo(p(x, h)),
+                        PathCmd::Close,
+                    ];
+                    canvas.fill_path(&path, with_alpha(light, a));
+                };
+                skew(x, bw, strength / 2);
+                skew(x + bw / 4, bw / 2, strength);
                 canvas.restore();
             }
             FxKind::Aurora => {
@@ -720,5 +810,39 @@ mod tests {
             (6, 140),
             "the defaults"
         );
+    }
+
+    #[test]
+    fn the_chase_spot_runs_the_border_and_the_glint_sweeps_across() {
+        let sum = |c: Color| u32::from(c.r) + u32::from(c.g) + u32::from(c.b);
+        let bg = sum(THEME.colors.surface);
+        let spec = FxSpec::chase().period(1000).size(100).light(Light::White);
+        // At the start of the turn the head is at the top left and the tail behind it wraps to the left edge.
+        let a = drawn(spec, 0);
+        assert!(sum(px(&a, 1, 1)) > bg + 100, "the head is lit");
+        assert!(sum(px(&a, 30, 10)) == bg, "the inside is not");
+        // Half a turn on it is on the opposite corner.
+        let b = drawn(spec, 500);
+        assert!(sum(px(&b, 58, 18)) > bg + 100, "{:?}", px(&b, 58, 18));
+        assert!(
+            sum(px(&b, 57, 19)) > bg + 100,
+            "on the bottom edge, going left"
+        );
+        assert!(sum(px(&b, 1, 1)) < bg + 60, "and has left the first corner");
+        // Left runs the other way: a quarter of the border back, so the tail trails the other side.
+        let l = drawn(spec.direction(Sweep::Left), 250);
+        let r = drawn(spec, 250);
+        assert_ne!(l.pixel(40, 1), r.pixel(40, 1));
+        // The glint: a slanted band that is lit in its middle at the middle of the turn and not at the start.
+        let g = FxSpec::glint().period(1000).strength(255).size(300);
+        let (mid, start) = (
+            sum(px(&drawn(g, 500), 50, 10)),
+            sum(px(&drawn(g, 0), 50, 10)),
+        );
+        assert!(mid > start + 150, "{mid} {start}");
+        // Slanted: the lit column on the top row is further right than on the bottom row.
+        let d = drawn(g, 500);
+        let col = |y| (0..60).max_by_key(|&x| sum(px(&d, x, y))).unwrap();
+        assert!(col(1) > col(18), "{} {}", col(1), col(18));
     }
 }
