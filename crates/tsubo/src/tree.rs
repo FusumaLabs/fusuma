@@ -35,6 +35,7 @@ use crate::dense::Packer;
 use crate::flex::{Child, Cross, Extent, Item, Line, Stick, Sums, by_ratio};
 use crate::wrap::{Cell, Cells, Cursor, Wrap, in_cell, in_line};
 use crate::{Axis, CrossAlign, Justify, Length, Pin, Rect, SelfAlign, Size, Track};
+use core::cell::Cell as Slot;
 
 /// How one box is sized, and how it lays its children out if it has any.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -394,39 +395,88 @@ fn after_subtree<T: Nodes>(tree: &T, mut id: T::Id, top: T::Id) -> Option<T::Id>
     }
 }
 
+/// A child of a dense grid: its row and column, and which it is.
+type Found<Id> = ((u32, u32), Id);
+
+/// How many children of a dense grid are found in one look at all of them.
+const BATCH: usize = 16;
+
+/// The next children of a dense grid in reading order, found in one look at all of them: no list of them is kept, so
+/// without this every child would cost a look at every other.
+struct Batch<Id> {
+    at: [Slot<Option<Found<Id>>>; BATCH],
+    len: Slot<usize>,
+    /// Which of them was handed out last.
+    pos: Slot<usize>,
+}
+
+impl<Id: Copy + PartialEq> Batch<Id> {
+    fn new() -> Self {
+        Self {
+            at: core::array::from_fn(|_| Slot::new(None)),
+            len: Slot::new(0),
+            pos: Slot::new(0),
+        }
+    }
+
+    /// The child at `i`, and that it is the one handed out last.
+    fn hand(&self, i: usize) -> Option<Id> {
+        self.pos.set(i);
+        self.at[i].get().map(|(_, id)| id)
+    }
+
+    /// Where `id` is among them: mostly the one handed out last.
+    fn find(&self, id: Id) -> Option<usize> {
+        let is = |i: usize| self.at[i].get().is_some_and(|(_, k)| k == id);
+        let (pos, len) = (self.pos.get(), self.len.get());
+        if pos < len && is(pos) {
+            return Some(pos);
+        }
+        (0..len).find(|&i| is(i))
+    }
+}
+
 /// The children of a wrapping box or a grid, for [`Wrap`]: in the order of the tree, or in reading order where their places in
 /// a dense grid have been worked out.
 struct Kids<'a, T: Nodes> {
     tree: &'a T,
     parent: T::Id,
     dense: bool,
+    batch: &'a Batch<T::Id>,
 }
 
-impl<'a, T: Nodes> Kids<'a, T> {
-    fn new(tree: &'a T, parent: T::Id, st: &Style) -> Self {
-        // Dense when the places were worked out when it was measured: a grid the tree had no bytes for is not.
-        let dense = st.packs() && first_in(tree, parent).is_some_and(|c| tree.cell(c).is_some());
-        Self {
-            tree,
-            parent,
-            dense,
-        }
-    }
+/// Whether the places of the children of `parent` were worked out when it was measured: a grid the tree had no bytes for
+/// sets them out in order.
+fn packed<T: Nodes>(tree: &T, parent: T::Id, st: &Style) -> bool {
+    st.packs() && first_in(tree, parent).is_some_and(|c| tree.cell(c).is_some())
+}
 
-    /// The child with the first place after `above` in reading order. A look at every child: no list of them is kept.
-    fn least(&self, above: Option<(u32, u32)>) -> Option<T::Id> {
-        let mut best: Option<((u32, u32), T::Id)> = None;
+impl<T: Nodes> Kids<'_, T> {
+    /// Finds the children with the first places after `above` in reading order, and gives the first of them.
+    fn fill(&self, above: Option<(u32, u32)>) -> Option<T::Id> {
+        let b = self.batch;
+        let mut len = 0;
         let mut c = first_in(self.tree, self.parent);
         while let Some(ci) = c {
-            if let Some(at) = self.tree.cell(ci)
-                && above.is_none_or(|a| at > a)
-                && best.is_none_or(|(b, _)| at < b)
-            {
-                best = Some((at, ci));
-            }
             c = next_in(self.tree, ci);
+            let Some(at) = self.tree.cell(ci) else {
+                continue;
+            };
+            let last = (len == BATCH).then(|| b.at[BATCH - 1].get()).flatten();
+            if above.is_some_and(|a| at <= a) || last.is_some_and(|(l, _)| at >= l) {
+                continue;
+            }
+            // In its place among those kept, which are in order; the last falls out when they are full.
+            let mut i = len.min(BATCH - 1);
+            while i > 0 && b.at[i - 1].get().is_some_and(|(k, _)| at < k) {
+                b.at[i].set(b.at[i - 1].get());
+                i -= 1;
+            }
+            b.at[i].set(Some((at, ci)));
+            len = (len + 1).min(BATCH);
         }
-        best.map(|(_, id)| id)
+        b.len.set(len);
+        (len > 0).then(|| b.hand(0)).flatten()
     }
 }
 
@@ -435,7 +485,7 @@ impl<T: Nodes> Cells for Kids<'_, T> {
 
     fn first(&self) -> Option<T::Id> {
         if self.dense {
-            self.least(None)
+            self.fill(None)
         } else {
             first_in(self.tree, self.parent)
         }
@@ -443,7 +493,13 @@ impl<T: Nodes> Cells for Kids<'_, T> {
 
     fn after(&self, id: T::Id) -> Option<T::Id> {
         if self.dense {
-            self.least(Some(self.tree.cell(id)?))
+            let b = self.batch;
+            match b.find(id) {
+                Some(i) if i + 1 < b.len.get() => b.hand(i + 1),
+                // The last of a look that found fewer than it could: there are no more.
+                Some(_) if b.len.get() < BATCH => None,
+                _ => self.fill(Some(self.tree.cell(id)?)),
+            }
         } else {
             next_in(self.tree, id)
         }
@@ -765,7 +821,13 @@ fn measure_one<T: Nodes>(tree: &mut T, id: T::Id, placed: bool) -> Met {
             _ => (st.max.w, true),
         };
         let avail = avail.saturating_sub(l.saturating_add(r));
-        let kids = Kids::new(&*tree, id, &st);
+        let batch = Batch::new();
+        let kids = Kids {
+            tree: &*tree,
+            parent: id,
+            dense: packed(&*tree, id, &st),
+            batch: &batch,
+        };
         st.wrapping(kids.dense).size(&kids, avail, natural)
     } else {
         let mut all = Extent::default();
@@ -947,13 +1009,15 @@ fn place_line<T: Nodes>(tree: &mut T, first: T::Id, st: &Style, inner: Rect) {
 
 /// Puts the children of a wrapping row or a grid inside `inner`, line by line.
 fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
-    let dense = Kids::new(&*tree, id, st).dense;
+    let dense = packed(&*tree, id, st);
+    let batch = Batch::new();
     let wrap = st.wrapping(dense);
     let (grid, lines) = {
         let kids = Kids {
             tree: &*tree,
             parent: id,
             dense,
+            batch: &batch,
         };
         // Auto rows share the room left over only when `align-content` is the default; any other value keeps them as tall
         // as they are and moves them (CSS: `stretch` is what stretches).
@@ -968,6 +1032,7 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
             tree: &*tree,
             parent: id,
             dense,
+            batch: &batch,
         };
         let Some(slot) = wrap.next(&kids, inner.w, &grid, &mut cur) else {
             break;

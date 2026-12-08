@@ -1079,8 +1079,11 @@ agreement with the other engine, sizes) are shown as facts; wall time is shown w
   **`Nodes::style` gives a `Style` by value**, and `child_of` runs three times for each child in `place_line`; with a fill
   that has a least or a most, the bisection in `Plan::solve` adds some 20 to 30 passes that each build every `Child` again. A
   reference or a split into hot and cold fields; the `Item`s of a short row kept on the stack.
-- [ ] **Quadratic paths**: `Kids::least` looks at every child for each step of a dense grid; a stretched child over several rows
-  walks the cursor ahead once for each such child.
+- [x] **A dense grid finds its children 16 at a time** (`Batch` in `tree.rs`) in place of one look at all of them for each:
+  400 children 2 327 to 236 ns a child, 6 400 children 62 to 4.2 µs a child (`speed_of_a_long_grid` in `walk.rs`). It still
+  grows with the grid (a plain one is 30 to 40 ns a child at any length): a list in reading order would need room in the tree.
+  Held to a plain search for the first free place (`a_long_dense_grid_...`). The stretched child over several rows was
+  measured and is not a cost: 46 to 51 ns a child from 100 to 6 400 children.
 - [ ] **Soft wrapping rows** are measured again by every layout that measures anything (`Dirty::SOFT`), and the settling is held to two rounds.
 - [x] **`Nodes::content_at(id, width)`**: a leaf's height from the width it is given (a text that wraps), measured at its
   widest and again once placed, as a wrapping row. Held to Taffy with a measure function (`walk.rs`, 0 of 303 000 on four

@@ -888,6 +888,95 @@ fn a_dense_grid_fills_its_holes_when_the_tree_lends_the_bytes() {
     assert_eq!(build(true, 0), build(false, 64));
 }
 
+/// A dense grid of any length puts each child where a plain search for the first free place puts it: the walk finds its
+/// children a few at a time, and a long grid takes many such looks.
+#[test]
+fn a_long_dense_grid_puts_every_child_in_the_first_free_place() {
+    let (seed, cases) = plan();
+    let mut r = Rng(seed);
+    for n in 0..cases / 20 {
+        let cols = 2 + r.next(7);
+        let count = 1 + r.next(120) as usize;
+        let mut tree = Tree::new();
+        tree.rows = vec![0; 3 * count];
+        let grid = tree.add(
+            None,
+            Style {
+                cols: cols as u8,
+                width: Length::Fixed(cols * 100),
+                dense: true,
+                ..Style::DEFAULT
+            },
+        );
+        let mut taken: Vec<Vec<bool>> = Vec::new();
+        let mut want = Vec::new();
+        for _ in 0..count {
+            let (span, rows) = (1 + r.next(cols.min(3)), 1 + r.next(3));
+            let id = tree.add(
+                Some(grid),
+                Style {
+                    height: Length::Fixed(10),
+                    span: span as u8,
+                    row_span: rows as u8,
+                    ..Style::DEFAULT
+                },
+            );
+            // The first place from the top left where every cell it covers is free.
+            let free = |taken: &Vec<Vec<bool>>, row: usize, col: usize| {
+                (row..row + rows as usize).all(|y| {
+                    (col..col + span as usize).all(|x| !taken.get(y).is_some_and(|line| line[x]))
+                })
+            };
+            let (row, col) = (0..)
+                .flat_map(|row| (0..=(cols - span) as usize).map(move |col| (row, col)))
+                .find(|&(row, col)| free(&taken, row, col))
+                .unwrap();
+            if taken.len() < row + rows as usize {
+                taken.resize(row + rows as usize, vec![false; cols as usize]);
+            }
+            for line in &mut taken[row..row + rows as usize] {
+                line[col..col + span as usize].fill(true);
+            }
+            want.push((id, col as i32 * 100, row));
+        }
+        layout(&mut tree, 0, BOUNDS);
+        // Every row with a child that ends in it is 10 high, and one that only holds the middle of taller children is 0:
+        // so where a row starts is counted, not multiplied.
+        let ys: Vec<i32> = want
+            .iter()
+            .map(|&(id, _, _)| tree.nodes[id].rect.y)
+            .collect();
+        for (k, &(id, x, row)) in want.iter().enumerate() {
+            assert_eq!(
+                tree.nodes[id].rect.x, x,
+                "case {n} (seed {seed}), child {k}: its column"
+            );
+            for (other, &(_, _, their_row)) in want.iter().enumerate() {
+                // A row that only holds the middle of taller children has no height: two rows may start at one place.
+                let fits = match row.cmp(&their_row) {
+                    std::cmp::Ordering::Less => ys[k] <= ys[other],
+                    std::cmp::Ordering::Equal => ys[k] == ys[other],
+                    std::cmp::Ordering::Greater => ys[k] >= ys[other],
+                };
+                assert!(
+                    fits,
+                    "case {n} (seed {seed}), children {k} and {other}: which row is above"
+                );
+            }
+        }
+        // And it is as tall as its rows that have a height.
+        let bottom = want
+            .iter()
+            .map(|&(id, _, _)| tree.nodes[id].rect.bottom())
+            .max()
+            .unwrap();
+        assert_eq!(
+            tree.nodes[grid].rect.h as i32, bottom,
+            "case {n} (seed {seed})"
+        );
+    }
+}
+
 #[test]
 fn a_grid_cell_sits_in_its_row_by_its_own_align_self_and_not_only_the_grids() {
     // A card with a fixed height 10 and one without: the row is 40 high (the tall neighbour). The grid starts its cells at the
@@ -1331,4 +1420,60 @@ fn speed_of_a_wrapping_row() {
         "600 boxes in a wrapping row that changes width: tsubo {ours:.1} us, Taffy {taffy:.1} us ({:.1}x)",
         taffy / ours
     );
+}
+
+/// What a grid costs for each child as it gets longer: dense, with stretched children over two rows, and plain. A cost that
+/// stays the same for each child is a walk that does not look at the grid again for every one of them.
+#[test]
+#[ignore = "a benchmark, run by hand"]
+fn speed_of_a_long_grid() {
+    let time = |n: u32, dense: bool, spans: bool| {
+        let mut tree = Tree::new();
+        tree.rows = vec![0; 2 * n as usize];
+        let grid = Style {
+            cols: 4,
+            width: Length::Fixed(400),
+            align: CrossAlign::Stretch,
+            dense,
+            ..Style::DEFAULT
+        };
+        let root = tree.add(None, grid);
+        for k in 0..n {
+            tree.add(
+                Some(root),
+                Style {
+                    height: if spans && k % 5 == 0 {
+                        Length::Content
+                    } else {
+                        Length::Fixed(10 + k % 3)
+                    },
+                    span: if dense { 1 + (k % 3 == 0) as u8 } else { 1 },
+                    row_span: if spans && k % 5 == 0 { 2 } else { 1 },
+                    ..Style::DEFAULT
+                },
+            );
+        }
+        let rounds = (400_000 / n).max(3);
+        let start = std::time::Instant::now();
+        for _ in 0..rounds {
+            tree.touch(root);
+            layout(&mut tree, 0, BOUNDS);
+        }
+        start.elapsed().as_secs_f64() * 1e9 / f64::from(rounds) / f64::from(n)
+    };
+    for (name, dense, spans) in [
+        ("plain", false, false),
+        ("dense", true, false),
+        ("row spans", false, true),
+        ("dense, row spans", true, true),
+    ] {
+        let at: Vec<String> = [100, 400, 1600, 6400]
+            .iter()
+            .map(|&n| format!("{:.0}", time(n, dense, spans)))
+            .collect();
+        eprintln!(
+            "{name}: {} ns a child at 100, 400, 1600, 6400 children",
+            at.join(", ")
+        );
+    }
 }
