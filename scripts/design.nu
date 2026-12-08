@@ -124,9 +124,15 @@ def "main tokens" [] {
     print "wrote design/tokens and design/spec"
 }
 
+def "main components" [] {
+    with-env { FUSUMA_DESIGN_WRITE: "1" } { ^cargo test -q -p fusuma --features ui-data --test design_catalog }
+    print "wrote design/components.json and design/spec/components.md"
+}
+
 def "main check" [] {
     main generated
     ^cargo test -q -p fusuma-ui --test design
+    ^cargo test -q -p fusuma --features ui-data --test design_catalog
     print "design tokens and spec: up to date"
 }
 
@@ -157,7 +163,9 @@ def "main build" [--out: string = "dist/design/fusuma.fig"] {
         { files: $files } | to json | save --force $"($tmp)/args.json"
         ^bunx @open-pencil/cli tool call import_design_tokens $fig --args-file $"($tmp)/args.json" --write | ignore
     }
-    print (open --raw design/build.js | ^bunx @open-pencil/cli eval $fig --stdin --write)
+    # The component catalog goes in as a constant: the script runs in the editor and reads no files.
+    let catalog = (open design/components.json | get components | to json --raw)
+    print ($"const CATALOG = ($catalog);\n(open --raw design/build.js)" | ^bunx @open-pencil/cli eval $fig --stdin --write)
     mkdir ($out | path dirname)
     cp $fig $out
     print $"wrote ($out)"
@@ -185,6 +193,18 @@ def alpha_of [value: any]: nothing -> any {
     if not ($s | str starts-with "#") { null } else if ($s | str length) == 9 { ("0x" + ($s | str substring 7..9)) | into int } else { 255 }
 }
 
+# The variables of the collection row `col` in the output of `open-pencil variables --json` (since 0.18 one flat list with a collectionId).
+def variables_of [doc: record, col: list<record>]: nothing -> list<record> {
+    let id = ($col | first | get id)
+    $doc.variables | where collectionId == $id
+}
+
+# The names of all frames of the file, on all its pages (`open-pencil find` looks at the first page only).
+def frame_names [fig: string]: nothing -> list<string> {
+    let js = "const out = []; const walk = (x) => { if (x.type === 'FRAME') out.push(x.name); (x.children || []).forEach(walk); }; figma.root.children.forEach(walk); return JSON.stringify(out);"
+    $js | ^bunx @open-pencil/cli eval $fig --stdin | from json | from json
+}
+
 def "main verify" [--fig: string = "dist/design/fusuma.fig"] {
     let doc = (^bunx @open-pencil/cli variables $fig --json | from json)
     let alphas = (open --raw design/alpha.js | ^bunx @open-pencil/cli eval $fig --stdin | from json | from json)
@@ -195,7 +215,7 @@ def "main verify" [--fig: string = "dist/design/fusuma.fig"] {
         let want = (flat (open $"($entry.name)/($system).tokens.json"))
         let col = ($doc.collections | where name == $system)
         if ($col | is-empty) { $errors = ($errors | append $"collection ($system) is missing"); continue }
-        let have = ($col | first | get variables)
+        let have = (variables_of $doc $col)
         $count += ($have | length)
         if ($want | length) != ($have | length) {
             $errors = ($errors | append $"($system): ($have | length) variables, the tokens define ($want | length)")
@@ -219,16 +239,18 @@ def "main verify" [--fig: string = "dist/design/fusuma.fig"] {
         let name = ($entry.name | path basename)
         let col = ($doc.collections | where name == $"palette-($name)")
         if ($col | is-empty) { $errors = ($errors | append $"palette ($name) is missing"); continue }
-        $count += ($col | first | get variables | length)
+        let vars = (variables_of $doc $col)
+        $count += ($vars | length)
         for w in (flat (open $"($entry.name)/($name).tokens.json")) {
-            let h = ($col | first | get variables | where name == $w.name)
+            let h = ($vars | where name == $w.name)
             if ($h | is-empty) { $errors = ($errors | append $"palette ($name): ($w.name) is missing") } else if (($h | first | get value | into string) != ($w.value | into string)) {
                 $errors = ($errors | append $"palette ($name): ($w.name) is ($h | first | get value), the tokens say ($w.value)")
             }
         }
     }
+    let names = (frame_names $fig)
     let palettes = (ls design/palettes | where type == dir | length)
-    let rows = (^bunx @open-pencil/cli find $fig --type FRAME --name "Palette row" --json | from json | length)
+    let rows = ($names | where $it == "Palette row" | length)
     if $rows < $palettes { $errors = ($errors | append $"($rows) palette rows for ($palettes) palettes") }
     # What the pages draw follows the decoration tokens: tick arm, hatch step, dot step, lattice inset and seal bar width (design/check.js).
     let drawn = (open --raw design/check.js | ^bunx @open-pencil/cli eval $fig --stdin | from json | from json)
@@ -243,10 +265,16 @@ def "main verify" [--fig: string = "dist/design/fusuma.fig"] {
             if $want != $have { $errors = ($errors | append $"($system): the page draws ($pair | last) ($have), decor/($pair | first) says ($want)") }
         }
     }
+    # Every component of the catalog has a card on the Components page of each system.
+    let systems_n = (ls design/tokens | where type == dir | length)
+    for c in (open design/components.json | get components) {
+        let n = ($names | where $it == $"Component ($c.name)" | length)
+        if $n < $systems_n { $errors = ($errors | append $"component ($c.name): ($n) cards for ($systems_n) systems") }
+    }
     # Every system draws both pages.
     let systems = (ls design/tokens | where type == dir | length)
     for frame in ["Foundations" "Controls"] {
-        let n = (^bunx @open-pencil/cli find $fig --type FRAME --name $frame --json | from json | length)
+        let n = ($names | where $it == $frame | length)
         if $n < $systems { $errors = ($errors | append $"($n) ($frame) frames for ($systems) systems") }
     }
     if ($errors | is-not-empty) {

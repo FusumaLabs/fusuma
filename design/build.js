@@ -330,12 +330,71 @@ function palettes() {
   return page;
 }
 
+// One page per system with a card for every component of the catalog (`design/components.toml`, passed in as CATALOG by
+// `design.nu build`): its name, what it looks like, and the tokens it paints with as swatches (colours) and chips
+// (numbers), all bound to the system's variables. `scripts/design.nu verify` fails when a component has no card.
+function components(sys) {
+  const page = figma.createPage();
+  page.name = `${sys} / Components`;
+  figma.currentPage = page;
+  const sheet = col(32);
+  sheet.name = 'Components';
+  backdrop(sheet);
+  const groups = [];
+  for (const c of CATALOG) if (!groups.includes(c.group)) groups.push(c.group);
+  for (const g of groups) {
+    const section = col(12);
+    section.name = `Group ${g}`;
+    section.appendChild(label(g, num('text/title'), 'color/text', false));
+    const wrap = row(16);
+    wrap.layoutWrap = 'WRAP';
+    wrap.resize(1320, 100);
+    for (const c of CATALOG.filter((x) => x.group === g)) {
+      const card = col(8);
+      card.name = `Component ${c.name}`;
+      card.paddingLeft = card.paddingRight = card.paddingTop = card.paddingBottom = num('space/md');
+      card.resize(300, 100);
+      card.primaryAxisSizingMode = 'AUTO';
+      fill(card, 'color/surface');
+      stroke(card, 'color/border', num('size/border'));
+      card.cornerRadius = num('radius/md');
+      bind(card, 'cornerRadius', 'radius/md');
+      card.appendChild(label(`${c.name}  \u00b7  ${c.kind}`, num('text/body'), 'color/text', true));
+      const look = label(c.look, num('text/caption'), 'color/text-muted', false);
+      look.textAutoResize = 'HEIGHT';
+      look.resize(300 - 2 * num('space/md'), look.height);
+      card.appendChild(look);
+      const marks = row(6);
+      marks.layoutWrap = 'WRAP';
+      marks.resize(300 - 2 * num('space/md'), 20);
+      for (const t of c.tokens) {
+        const variable = v(t);
+        if (variable.resolvedType === 'COLOR') {
+          const sw = box(18, 18, t, 'color/border-strong', 0);
+          sw.name = t;
+          marks.appendChild(sw);
+        } else {
+          const chip = label(`${t} ${num(t)}`, 10, 'color/text-muted', true);
+          chip.name = t;
+          marks.appendChild(chip);
+        }
+      }
+      if (c.tokens.length) card.appendChild(marks);
+      wrap.appendChild(card);
+    }
+    section.appendChild(wrap);
+    sheet.appendChild(section);
+  }
+  page.appendChild(sheet);
+}
+
 const first = figma.currentPage;
 palettes();
 for (const c of collections.filter((x) => !x.name.startsWith('palette-'))) {
   use(c.name);
   foundations(c.name);
   controls(c.name);
+  components(c.name);
 }
 if (figma.root.children.length > 1) first.remove();
 figma.currentPage = figma.root.children[0];

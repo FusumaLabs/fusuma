@@ -19,6 +19,8 @@ check` (CI) fails when `generated.rs` is stale. Two systems are described: **cyb
 | `design/palettes/<palette>/<palette>[-light].tokens.json` | **the source**: the 16 colour roles of each of the 27 palettes, dark and light; one collection `palette-<name>` each, drawn on the Palettes page | yes |
 | `design/systems/<system>.toml` | **the source** of a system's numbers: spacing, radii, text sizes, fonts, sizes, elevation, motion, decoration | yes |
 | `crates/fusuma-ui/src/generated.rs` | the `Palette` constants and each system's `Theme` (without hooks), made from the two sources above by `design.nu generate` (do not edit) | yes |
+| `design/components.toml` | **the source** of the component spec: every function `fusuma::reactive` exports, its group, kind (drawn, layout, behaviour), the tokens it paints with, what it looks like and the gallery page that shows it | yes |
+| `design/components.json`, `design/spec/components.md` | the catalog as data and as a written spec, made from `components.toml` by the test `design_catalog` (`nu scripts/design.nu components`) | yes |
 | `design/spec/<system>.md` | written spec: colour roles with contrast, typography, spacing and shape, motion, decoration and its fallbacks, widgets | yes |
 | `design/build.js` | the drawing of the `.fig` (Figma Plugin API, run by `openpencil eval`) | yes |
 | `dist/design/fusuma.fig` | design file for [OpenPencil](https://github.com/open-pencil/open-pencil), opens in Figma-compatible tools | no, build it |
@@ -41,6 +43,7 @@ system:
 | --- | --- |
 | Palettes | one page: a dark and a light row of 16 swatches for each of the 27 palettes, bound to that palette's variables |
 | Foundations | the 16 colour roles as swatches, the type scale, spacing bars, radii |
+| Components | a card for every component of the catalog (its name, kind, look, and the tokens it paints with as swatches and chips, bound to the variables) |
 | Controls | buttons (primary, hover, pressed, secondary, disabled), the chosen and the idle list row (hatched in cyberdeck, a seal bar in fusuma), the dotted progress bar at three values, the progress round the frame, a card and a dialog with corner ticks (cyberdeck) or an outline on a sheet of paper (fusuma) |
 
 Fills, strokes, radii and sizes are bound to variables. The decoration is drawn from the `decor/*` numbers, so a system with
@@ -82,3 +85,12 @@ so a pixel diff would not be meaningful. The pixel check is the Rust test above,
 
 Corner ticks, the hatch and the frame progress are drawn from rectangles and one vector, as the toolkit draws them; the `.fig`
 does not animate them. The font is JetBrains Mono when the editor has it, Inter otherwise.
+
+## Components are specified first
+
+`design/components.toml` is the spec of the components, and the code is held to it (`crates/fusuma/tests/design_catalog.rs`, part of `design.nu check`):
+a function exported by `fusuma::reactive` that is not in the catalog (or in its `helpers` list) fails the test, so does a catalog entry the
+toolkit no longer exports, a token the entry names that either system lacks, a gallery page that does not exist, and a drawn component the gallery never
+calls. `design.nu verify` fails when the `.fig` has no card for a component. To add a component: write it, add its entry (group, tokens, look, page), run `nu scripts/design.nu components`
+and `nu scripts/design.nu build`. The cards describe each component; drawing every component as it looks (as the Controls page does for buttons, rows and cards) comes component by
+component, and the gallery is then compared with the sheet.

@@ -1,0 +1,819 @@
+# The components of the toolkit. SOURCE: every function `fusuma::reactive` exports must be here (or in `helpers`).
+# `nu scripts/design.nu components` (the test `design_catalog`) writes design/components.json and design/spec/components.md from it, and fails when they are stale.
+
+# Not components: functions that compute something for one (a calendar's days, the page window of a pagination, a hash).
+helpers = ["days_in_month", "first_cell", "is_leap", "shift_month", "step_time", "weekday", "page_window", "scale_samples", "step_state", "stamp", "text_fmt", "variant", "work", "blocking"]
+
+[[component]]
+name = "button"
+group = "Actions"
+kind = "drawn"
+page = "Buttons"
+tokens = ["button/primary-idle-bg", "button/primary-idle-border", "button/primary-idle-fg", "button/primary-hover-bg", "button/primary-hover-border", "button/primary-hover-fg", "button/primary-pressed-bg", "button/primary-pressed-border", "button/primary-pressed-fg", "button/primary-disabled-bg", "button/primary-disabled-border", "button/primary-disabled-fg", "button/secondary-idle-bg", "button/secondary-idle-border", "button/secondary-idle-fg", "button/ghost-idle-bg", "button/ghost-idle-border", "button/ghost-idle-fg", "button/radius", "size/control-height"]
+look = "Primary, tonal, secondary, ghost and danger looks; each has an idle, hover, pressed and disabled state, and a focus ring from `color/focus-ring`. With an icon and no label it is an icon button."
+
+[[component]]
+name = "button_group"
+group = "Actions"
+kind = "drawn"
+page = "Buttons"
+tokens = ["button/secondary-idle-bg", "button/secondary-idle-border", "button/secondary-idle-fg", "button/radius"]
+look = "Buttons joined edge to edge; each keeps the width of its label; the chosen one is filled."
+
+[[component]]
+name = "toggle_group"
+group = "Actions"
+kind = "drawn"
+page = "Buttons"
+tokens = ["button/secondary-idle-bg", "button/secondary-idle-border", "button/secondary-idle-fg", "button/primary-idle-bg", "button/primary-idle-border", "button/primary-idle-fg"]
+look = "A button group where one or more buttons are on (filled with `color/primary`)."
+
+[[component]]
+name = "split_button"
+group = "Actions"
+kind = "drawn"
+page = "Buttons"
+tokens = ["button/primary-idle-bg", "button/primary-idle-border", "button/primary-idle-fg", "size/control-height"]
+look = "A primary button and, joined to it, a chevron-down icon button that opens the other choices."
+
+[[component]]
+name = "fab"
+group = "Actions"
+kind = "drawn"
+page = "Buttons"
+tokens = ["color/primary", "color/on-primary", "size/elevation"]
+look = "A round icon button in `color/primary`: the one thing a screen is for."
+
+[[component]]
+name = "chip"
+group = "Actions"
+kind = "drawn"
+page = "Buttons"
+tokens = ["color/surface", "color/border-strong", "color/primary", "color/on-primary", "text/caption"]
+look = "A choice that switches on and off (a filter); on it is filled with `color/primary`."
+
+[[component]]
+name = "chip_group"
+group = "Actions"
+kind = "drawn"
+page = "Buttons"
+tokens = ["color/primary", "color/border-strong"]
+look = "Chips in a wrapping row."
+
+[[component]]
+name = "toast"
+group = "Actions"
+kind = "drawn"
+page = "Buttons"
+tokens = ["color/surface-raised", "color/primary", "radius/md"]
+look = "A short message that appears and goes by itself; outlined in `color/primary`."
+
+[[component]]
+name = "text_field"
+group = "Inputs"
+kind = "drawn"
+page = "Text"
+tokens = ["color/surface", "color/border-strong", "color/focus-ring", "color/text", "color/text-muted", "color/selection", "size/control-height", "radius/sm"]
+look = "One line (or several) of editable text with a caret and a selection; the placeholder is `color/text-muted`; the outline thickens to the focus ring when it has focus."
+
+[[component]]
+name = "search_bar"
+group = "Inputs"
+kind = "drawn"
+page = "Text"
+tokens = ["color/surface", "color/border-strong", "color/text-muted", "radius/lg"]
+look = "A text field in a pill with a search icon before it."
+
+[[component]]
+name = "combobox"
+group = "Inputs"
+kind = "drawn"
+page = "Text"
+tokens = ["color/surface", "color/border-strong", "color/surface-raised", "color/focus-ring"]
+look = "A text field with a list of suggestions under it; the app filters its options."
+
+[[component]]
+name = "form_field"
+group = "Inputs"
+kind = "drawn"
+page = "Text"
+tokens = ["color/text", "color/text-muted", "color/danger", "text/caption"]
+look = "A label, the control it names, and under it a hint or an error in `color/danger`."
+
+[[component]]
+name = "select"
+group = "Inputs"
+kind = "drawn"
+page = "Text"
+tokens = ["color/surface", "color/border-strong", "color/surface-raised", "size/control-height"]
+look = "A field that shows the choice and opens a menu of the options; the icon is chevron-down."
+
+[[component]]
+name = "checkbox"
+group = "Selection"
+kind = "drawn"
+page = "Selection"
+tokens = ["size/indicator", "color/border-strong", "color/primary", "color/on-primary", "color/text-disabled", "radius/sm"]
+look = "A box that is on or off; on it is filled with `color/primary` with a check mark in `color/on-primary`."
+
+[[component]]
+name = "radio"
+group = "Selection"
+kind = "drawn"
+page = "Selection"
+tokens = ["size/indicator", "color/border-strong", "color/primary"]
+look = "One of several; the chosen one has a dot in `color/primary`."
+
+[[component]]
+name = "switch"
+group = "Selection"
+kind = "drawn"
+page = "Selection"
+tokens = ["size/track-height", "color/border-strong", "color/primary", "color/on-primary"]
+look = "An on/off track with a thumb; on the track is `color/primary`."
+
+[[component]]
+name = "slider"
+group = "Selection"
+kind = "drawn"
+page = "Selection"
+tokens = ["size/track-height", "color/border", "color/primary", "size/indicator"]
+look = "A value on a track: the part up to the thumb is `color/primary`."
+
+[[component]]
+name = "segmented"
+group = "Selection"
+kind = "drawn"
+page = "Selection"
+tokens = ["color/surface", "color/border-strong", "color/primary", "color/on-primary"]
+look = "Joined options where one is chosen (filled)."
+
+[[component]]
+name = "segments"
+group = "Selection"
+kind = "drawn"
+page = "Selection"
+tokens = ["color/surface", "color/primary"]
+look = "The state behind a segmented control."
+
+[[component]]
+name = "rating"
+group = "Selection"
+kind = "drawn"
+page = "Selection"
+tokens = ["color/warning", "color/border-strong"]
+look = "Five stars, the first n filled in `color/warning`."
+
+[[component]]
+name = "alert"
+group = "Feedback"
+kind = "drawn"
+page = "Components"
+tokens = ["color/surface", "color/danger", "color/success", "color/warning", "color/info", "radius/md"]
+look = "A message in a card with a bar of its tone down the side: a title and a line."
+
+[[component]]
+name = "dismissible_alert"
+group = "Feedback"
+kind = "drawn"
+page = "Components"
+tokens = ["color/surface", "color/danger", "color/success", "color/warning", "color/info"]
+look = "An alert with a close button."
+
+[[component]]
+name = "banner"
+group = "Feedback"
+kind = "drawn"
+page = "Components"
+tokens = ["color/danger", "color/success", "color/warning", "color/info"]
+look = "A solid strip of a tone with one line on it (black or white text, whichever reads)."
+
+[[component]]
+name = "snackbar"
+group = "Feedback"
+kind = "drawn"
+page = "Components"
+tokens = ["color/surface-raised", "color/primary", "radius/md"]
+look = "A line of text and the action it offers (undo, retry)."
+
+[[component]]
+name = "tag"
+group = "Feedback"
+kind = "drawn"
+page = "Components"
+tokens = ["color/danger", "color/success", "color/warning", "color/info", "text/caption"]
+look = "A short word in a pill of a tone: a status, a count."
+
+[[component]]
+name = "badge"
+group = "Feedback"
+kind = "drawn"
+page = "Components"
+tokens = ["color/danger", "color/primary", "color/on-primary", "text/caption"]
+look = "A small round count or dot over an icon or an avatar."
+
+[[component]]
+name = "icon_badge"
+group = "Feedback"
+kind = "drawn"
+page = "Components"
+tokens = ["color/danger", "color/on-primary"]
+look = "An icon with a badge on its corner."
+
+[[component]]
+name = "empty_state"
+group = "Feedback"
+kind = "drawn"
+page = "Components"
+tokens = ["color/text", "color/text-muted"]
+look = "A title and a sentence, centred, when there is nothing to show."
+
+[[component]]
+name = "skeleton"
+group = "Feedback"
+kind = "drawn"
+page = "Components"
+tokens = ["color/border"]
+look = "A grey bar where something will load; still."
+
+[[component]]
+name = "spinner"
+group = "Feedback"
+kind = "drawn"
+page = "Components"
+tokens = ["color/primary", "color/border"]
+look = "A ring that turns while something is waiting."
+
+[[component]]
+name = "progress"
+group = "Feedback"
+kind = "drawn"
+page = "Components"
+tokens = ["size/track-height", "color/border-strong", "color/primary", "decor/dots"]
+look = "A bar filled to a share; the track is `color/border-strong` so it shows on a card; dotted where the design has dots."
+
+[[component]]
+name = "gauge"
+group = "Feedback"
+kind = "drawn"
+page = "Components"
+tokens = ["color/border-strong", "color/primary", "color/text"]
+look = "A ring filled to a share with the value in the middle."
+
+[[component]]
+name = "tab"
+group = "Navigation"
+kind = "drawn"
+page = "Navigation"
+tokens = ["item/chosen-fg", "item/idle-fg", "item/hover-fill", "color/primary"]
+look = "One tab: the chosen one has a `color/primary` bar under it."
+
+[[component]]
+name = "tab_bar"
+group = "Navigation"
+kind = "drawn"
+page = "Navigation"
+tokens = ["color/border", "color/primary"]
+look = "A row of tabs on a hairline."
+
+[[component]]
+name = "menu"
+group = "Navigation"
+kind = "drawn"
+page = "Navigation"
+tokens = ["color/surface", "color/border-strong", "radius/md", "item/hover-fill"]
+look = "A list of choices in a card that opens over the page; the row under the pointer is `item/hover-fill`."
+
+[[component]]
+name = "breadcrumbs"
+group = "Navigation"
+kind = "drawn"
+page = "Navigation"
+tokens = ["color/text-muted", "color/text"]
+look = "The way to here: parts separated by a slash, the last is plain text."
+
+[[component]]
+name = "pagination"
+group = "Navigation"
+kind = "drawn"
+page = "Navigation"
+tokens = ["color/primary", "color/border-strong", "color/text-disabled"]
+look = "Page buttons with chevron arrows that stop (disabled) at the ends."
+
+[[component]]
+name = "page_dots"
+group = "Navigation"
+kind = "drawn"
+page = "Navigation"
+tokens = ["color/primary", "color/border-strong"]
+look = "One dot per page; the current one is larger and in `color/primary`."
+
+[[component]]
+name = "carousel"
+group = "Navigation"
+kind = "drawn"
+page = "Navigation"
+tokens = ["color/primary", "color/border-strong"]
+look = "One page at a time with chevron arrows and dots under it."
+
+[[component]]
+name = "steps"
+group = "Navigation"
+kind = "drawn"
+page = "Navigation"
+tokens = ["color/primary", "color/success", "color/border-strong"]
+look = "Numbered steps: done, current and still to do."
+
+[[component]]
+name = "stepper"
+group = "Navigation"
+kind = "drawn"
+page = "Navigation"
+tokens = ["color/primary", "color/border-strong"]
+look = "A value with minus and plus buttons."
+
+[[component]]
+name = "accordion"
+group = "Navigation"
+kind = "drawn"
+page = "Navigation"
+tokens = ["color/surface", "color/border-strong", "item/hover-fill"]
+look = "A heading that opens and closes what is under it."
+
+[[component]]
+name = "tree_item"
+group = "Navigation"
+kind = "drawn"
+page = "Navigation"
+tokens = ["item/chosen-fill", "item/hover-fill", "color/text-muted"]
+look = "One row of a tree: indented by depth, a chevron (right closed, down open) when it has children."
+
+[[component]]
+name = "top_bar"
+group = "Navigation"
+kind = "drawn"
+page = "Navigation"
+tokens = ["color/surface", "color/border", "text/title"]
+look = "The bar across the top: a title and actions."
+
+[[component]]
+name = "toolbar"
+group = "Navigation"
+kind = "drawn"
+page = "Navigation"
+tokens = ["color/surface-raised", "color/border"]
+look = "A row of tools in a raised strip."
+
+[[component]]
+name = "navigation_bar"
+group = "Navigation"
+kind = "drawn"
+page = "Navigation"
+tokens = ["color/surface", "color/primary", "color/text-muted"]
+look = "The bar at the bottom of a phone: destinations, the chosen one marked."
+
+[[component]]
+name = "navigation_rail"
+group = "Navigation"
+kind = "drawn"
+page = "Navigation"
+tokens = ["color/surface", "color/primary", "color/text-muted"]
+look = "The same down the side of a wide screen."
+
+[[component]]
+name = "item"
+group = "Navigation"
+kind = "drawn"
+page = "Navigation"
+tokens = ["item/chosen-fill", "item/chosen-fg", "item/idle-fg", "item/hover-fill", "item/pressed-fill"]
+look = "A row of a list: chosen, idle, hover and pressed."
+
+[[component]]
+name = "table"
+group = "Data display"
+kind = "drawn"
+page = "Data"
+tokens = ["color/surface", "color/border", "color/text", "color/text-muted"]
+look = "Rows and columns with a header; a row on hover is `item/hover-fill`."
+
+[[component]]
+name = "timeline"
+group = "Data display"
+kind = "drawn"
+page = "Data"
+tokens = ["color/primary", "color/border-strong"]
+look = "Events on a line, the last one marked."
+
+[[component]]
+name = "stat_card"
+group = "Data display"
+kind = "drawn"
+page = "Data"
+tokens = ["color/surface", "color/border", "color/success", "color/danger", "text/title"]
+look = "A number with its name and how it changed (a tag in the tone of the change)."
+
+[[component]]
+name = "tile"
+group = "Data display"
+kind = "drawn"
+page = "Data"
+tokens = ["color/surface", "color/border", "radius/md"]
+look = "A square card for one thing among many."
+
+[[component]]
+name = "key_value"
+group = "Data display"
+kind = "drawn"
+page = "Data"
+tokens = ["color/text", "color/text-muted"]
+look = "A name on the left and its value on the right."
+
+[[component]]
+name = "kbd"
+group = "Data display"
+kind = "drawn"
+page = "Data"
+tokens = ["color/surface-raised", "color/border-strong", "font/mono"]
+look = "A key cap."
+
+[[component]]
+name = "avatar"
+group = "Data display"
+kind = "drawn"
+page = "Data"
+tokens = ["color/primary", "color/on-primary"]
+look = "A round picture or the initials."
+
+[[component]]
+name = "avatar_group"
+group = "Data display"
+kind = "drawn"
+page = "Data"
+tokens = ["color/primary", "color/surface"]
+look = "Avatars overlapped, with a +n at the end."
+
+[[component]]
+name = "image"
+group = "Data display"
+kind = "drawn"
+page = "Data"
+look = "A picture filled and placed in a box (fit, fill, smoothing)."
+
+[[component]]
+name = "sprite"
+group = "Data display"
+kind = "drawn"
+page = "Data"
+look = "A picture from a sheet of frames."
+
+[[component]]
+name = "icon"
+group = "Data display"
+kind = "drawn"
+page = "Data"
+tokens = ["text/icon", "color/text"]
+look = "A Lucide icon in the text colour, found by name."
+
+[[component]]
+name = "paragraph"
+group = "Data display"
+kind = "drawn"
+page = "Data"
+tokens = ["color/text", "text/body", "font/body"]
+look = "Wrapped text, optionally cut after n lines with an ellipsis."
+
+[[component]]
+name = "text"
+group = "Data display"
+kind = "drawn"
+page = "Data"
+tokens = ["color/text", "text/body", "font/body"]
+look = "One line of text."
+
+[[component]]
+name = "marks"
+group = "Data display"
+kind = "drawn"
+page = "Data"
+tokens = ["color/primary"]
+look = "Flags drawn as marks."
+
+[[component]]
+name = "line_chart"
+group = "Charts"
+kind = "drawn"
+page = "Charts"
+tokens = ["color/primary", "color/border", "color/text-muted"]
+look = "A line through the values; the axis can be log."
+
+[[component]]
+name = "area_chart"
+group = "Charts"
+kind = "drawn"
+page = "Charts"
+tokens = ["color/primary"]
+look = "The same with the area filled."
+
+[[component]]
+name = "bar_chart"
+group = "Charts"
+kind = "drawn"
+page = "Charts"
+tokens = ["color/primary", "color/border"]
+look = "One bar for each value."
+
+[[component]]
+name = "calendar"
+group = "Pickers"
+kind = "drawn"
+page = "Pickers"
+tokens = ["color/primary", "color/on-primary", "color/text-muted", "color/border"]
+look = "A month of days under their weekdays; today ringed, the chosen day filled; chevron arrows change the month."
+
+[[component]]
+name = "time_picker"
+group = "Pickers"
+kind = "drawn"
+page = "Pickers"
+tokens = ["color/surface", "color/border-strong", "color/primary"]
+look = "Hours and minutes with a step up and down."
+
+[[component]]
+name = "dialog"
+group = "Overlays"
+kind = "drawn"
+page = "Navigation"
+tokens = ["color/surface", "color/border-strong", "radius/md", "color/scrim"]
+look = "A card over a scrim that holds focus until it is closed."
+
+[[component]]
+name = "bottom_sheet"
+group = "Overlays"
+kind = "drawn"
+page = "Navigation"
+tokens = ["color/surface", "color/border-strong", "color/scrim"]
+look = "A card that rises from the bottom edge."
+
+[[component]]
+name = "hover_card"
+group = "Overlays"
+kind = "drawn"
+page = "Navigation"
+tokens = ["color/surface-raised", "color/border-strong", "radius/md"]
+look = "A card that follows the pointer (a long press on touch)."
+
+[[component]]
+name = "card"
+group = "Containers"
+kind = "drawn"
+page = "Components"
+tokens = ["color/surface", "color/border", "radius/md", "decor/ticks"]
+look = "A box on the card colour with a hairline border; corner ticks in Cyberdeck."
+
+[[component]]
+name = "elevated"
+group = "Containers"
+kind = "drawn"
+page = "Components"
+tokens = ["color/surface", "size/elevation"]
+look = "Children on a sheet that sits a level above the page."
+
+[[component]]
+name = "divider"
+group = "Containers"
+kind = "drawn"
+page = "Components"
+tokens = ["color/border"]
+look = "A hairline."
+
+[[component]]
+name = "section"
+group = "Containers"
+kind = "drawn"
+page = "Components"
+tokens = ["color/text-muted", "text/caption"]
+look = "A heading over a group."
+
+[[component]]
+name = "row"
+group = "Layout"
+kind = "layout"
+page = "Foundations"
+look = "Children side by side."
+
+[[component]]
+name = "column"
+group = "Layout"
+kind = "layout"
+page = "Foundations"
+look = "Children one under another."
+
+[[component]]
+name = "grid"
+group = "Layout"
+kind = "layout"
+page = "Foundations"
+look = "Equal or sized columns; rows are equal."
+
+[[component]]
+name = "grid_tracks"
+group = "Layout"
+kind = "layout"
+page = "Foundations"
+look = "A grid from track sizes."
+
+[[component]]
+name = "grid_areas"
+group = "Layout"
+kind = "layout"
+page = "Foundations"
+look = "A grid laid out by named areas."
+
+[[component]]
+name = "area"
+group = "Layout"
+kind = "layout"
+page = "Foundations"
+look = "The cell of a named area."
+
+[[component]]
+name = "wrap"
+group = "Layout"
+kind = "layout"
+page = "Foundations"
+look = "Children that wrap onto a new line."
+
+[[component]]
+name = "spacer"
+group = "Layout"
+kind = "layout"
+page = "Foundations"
+look = "Space that grows."
+
+[[component]]
+name = "scroll"
+group = "Layout"
+kind = "layout"
+page = "Foundations"
+look = "A box that scrolls (snap, cue, padding)."
+
+[[component]]
+name = "scroll_x"
+group = "Layout"
+kind = "layout"
+page = "Foundations"
+look = "A row that scrolls sideways."
+
+[[component]]
+name = "split_view"
+group = "Layout"
+kind = "layout"
+page = "Foundations"
+look = "Two panes with a draggable bar."
+
+[[component]]
+name = "split_view_vertical"
+group = "Layout"
+kind = "layout"
+page = "Foundations"
+look = "Two panes one above the other."
+
+[[component]]
+name = "splitter"
+group = "Layout"
+kind = "layout"
+page = "Foundations"
+look = "The draggable bar."
+
+[[component]]
+name = "tiling"
+group = "Layout"
+kind = "layout"
+page = "Foundations"
+look = "Panes cut by bars the user moves."
+
+[[component]]
+name = "virtual_list"
+group = "Layout"
+kind = "layout"
+page = "Foundations"
+look = "A long list made of the rows in view."
+
+[[component]]
+name = "virtual_rows"
+group = "Layout"
+kind = "layout"
+page = "Foundations"
+look = "Rows of one height from a pool."
+
+[[component]]
+name = "host_surface"
+group = "Layout"
+kind = "layout"
+page = "Foundations"
+look = "A box the host fills (a map, a video); draws nothing."
+
+[[component]]
+name = "styled"
+group = "Layout"
+kind = "layout"
+page = "Foundations"
+look = "A box with a style set."
+
+[[component]]
+name = "class"
+group = "Layout"
+kind = "layout"
+page = "Foundations"
+look = "A box with a style class."
+
+[[component]]
+name = "named"
+group = "Layout"
+kind = "layout"
+page = "Foundations"
+look = "A box with a name for tests and assistive tech."
+
+[[component]]
+name = "animate"
+group = "Behaviour"
+kind = "behaviour"
+page = "Interaction"
+look = "Animates a property over time."
+
+[[component]]
+name = "flipping"
+group = "Behaviour"
+kind = "behaviour"
+page = "Interaction"
+look = "Moves a box from where it was."
+
+[[component]]
+name = "present"
+group = "Behaviour"
+kind = "behaviour"
+page = "Interaction"
+look = "Keeps a box while it leaves."
+
+[[component]]
+name = "show"
+group = "Behaviour"
+kind = "behaviour"
+page = "Interaction"
+look = "Shows or hides a box."
+
+[[component]]
+name = "draggable"
+group = "Behaviour"
+kind = "behaviour"
+page = "Interaction"
+look = "Makes a box draggable."
+
+[[component]]
+name = "drop_target"
+group = "Behaviour"
+kind = "behaviour"
+page = "Interaction"
+look = "Takes a dragged box."
+
+[[component]]
+name = "gestures"
+group = "Behaviour"
+kind = "behaviour"
+page = "Interaction"
+look = "Tap, long press and swipe."
+
+[[component]]
+name = "each"
+group = "Behaviour"
+kind = "behaviour"
+page = "Interaction"
+look = "Builds a box for each item of a list, by key."
+
+[[component]]
+name = "lazy"
+group = "Behaviour"
+kind = "behaviour"
+page = "Interaction"
+look = "Builds only when its key changes."
+
+[[component]]
+name = "memo"
+group = "Behaviour"
+kind = "behaviour"
+page = "Interaction"
+look = "Builds once for a value."
+
+[[component]]
+name = "imperative"
+group = "Behaviour"
+kind = "behaviour"
+page = "Interaction"
+look = "A box the app edits itself."
+
+[[component]]
+name = "widget"
+group = "Behaviour"
+kind = "behaviour"
+page = "Interaction"
+look = "A custom widget."
