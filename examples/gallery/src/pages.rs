@@ -1483,7 +1483,6 @@ pub fn effects<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             swatch(Effect::Linear, 0),
             swatch(Effect::Stops, 1),
             swatch(Effect::Radial, 2),
-            swatch(Effect::Dashes, 3),
             column((
                 widget(
                     &BANDS,
@@ -1507,6 +1506,8 @@ pub fn effects<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             fade_card(look, "Danger", Fade::Tone(Tone::Danger)),
         ))
         .gap(look.sm),
+        (!look.micro).then(|| section("Strokes")),
+        swatch(Effect::Dashes, 3),
         (!look.micro).then(|| section("Frosted glass")),
         (!look.micro).then(|| text("The page behind it, blurred").caption()),
         #[cfg(feature = "box-model")]
