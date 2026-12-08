@@ -748,9 +748,16 @@ impl Widget for Fx {
                 canvas.restore();
             }
             FxKind::Chase | FxKind::Loading => {
-                base(canvas, rect, round, cx.theme);
+                let loading = s.kind == FxKind::Loading;
+                if loading {
+                    // A placeholder is a flat, sunken slab with no outline: the light is all there is to see.
+                    canvas.fill_rect(rect, round, c.surface);
+                } else {
+                    base(canvas, rect, round, cx.theme);
+                    canvas.stroke_rect(rect, round, 1, with_alpha(light, strength / 8));
+                }
                 let (w, h) = (cx.size.w as i32, cx.size.h as i32);
-                canvas.stroke_rect(rect, round, 1, with_alpha(light, strength / 8));
+                let big = i32::from(loading);
                 let r = round as i32;
                 let perim = border_len(w, h, r) as u32;
                 let tail = (perim * u32::from(s.size).min(1000) / 1000).max(2) as i32;
@@ -766,13 +773,19 @@ impl Widget for Fx {
                     let a = strength * fade / tail as u32 * fade / tail as u32;
                     if d < 6 {
                         // A halo round the head, so it reads as a lit spot and not a pixel.
+                        let k = 2 + 2 * big;
                         canvas.fill_rect(
-                            Rect::new(x - 2, y - 2, 5, 5),
+                            Rect::new(x - k, y - k, (2 * k + 1) as u32, (2 * k + 1) as u32),
                             2,
                             with_alpha(light, a / 4),
                         );
                     }
-                    canvas.fill_rect(Rect::new(x - 1, y - 1, 3, 3), 1, with_alpha(light, a));
+                    let k = 1 + big;
+                    canvas.fill_rect(
+                        Rect::new(x - k, y - k, (2 * k + 1) as u32, (2 * k + 1) as u32),
+                        1,
+                        with_alpha(light, a),
+                    );
                     d += 2;
                 }
             }

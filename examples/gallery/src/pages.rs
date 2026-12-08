@@ -1551,7 +1551,22 @@ fn motion_demo<'a>(look: Look, s: State<'a>) -> impl fusuma::View<PageMsg> + 'a 
     column((
         wrap((
             tile("Shimmer", "band of light", shimmer),
-            tile("Loading", "the design's busy look", FxSpec::loading()),
+            column((
+                column((
+                    loading(Length::Fill(1), 28),
+                    loading(Length::Fixed(if look.micro { 70 } else { 200 }), 28),
+                    loading(Length::Fixed(if look.micro { 40 } else { 120 }), 28),
+                ))
+                .gap(look.xs)
+                .height(Length::Fixed(if look.micro { 40 } else { 104 })),
+                text("Loading").title(),
+                (!look.micro).then(|| text("chase here, shimmer elsewhere").caption()),
+            ))
+            .width(Length::Fixed(if look.micro { 120 } else { 320 }))
+            .padding(look.sm)
+            .gap(look.sm)
+            .round(Round::Medium)
+            .background(Surface::Raised),
             tile("Scanlines", "CRT lines, roll", FxSpec::scanlines()),
             tile("Glow", "lit edge, breathing", FxSpec::glow()),
             tile("Aurora", "drifting colour", FxSpec::aurora()),
