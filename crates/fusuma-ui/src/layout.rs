@@ -240,16 +240,31 @@ impl<const N: usize> Tree<N> {
             // A paragraph wraps to the width its parent gave it, which is only known now: if that is not the width it
             // was measured at, measure again with it (a paragraph's height depends on its width). Twice is enough for
             // text nested in text-sized containers; more would only chase a layout that does not settle.
+            // Only those and what is above them are measured again, and only what they moved is placed: a flow is placed
+            // at the width it has whatever it was measured at, so one that comes out the same height moves nothing.
             for _ in 0..2 {
                 if !self.settle_paragraphs() {
                     break;
                 }
-                let mut cur = Some(self.leftmost_leaf(root));
+                let mut cur = Some(self.first_changed_leaf(root));
                 while let Some(i) = cur {
+                    let before = (self.nodes[i].size, self.nodes[i].base());
                     self.remeasure(i, renderer, theme);
-                    cur = if i == root { None } else { self.post_next(i) };
+                    if (self.nodes[i].size, self.nodes[i].base()) != before
+                        && let Some(p) = self.nodes[i].parent
+                    {
+                        self.request_quiet(usize::from(p), Flags::PLACE);
+                    }
+                    cur = if i == root {
+                        None
+                    } else {
+                        self.post_next_changed(i)
+                    };
                 }
-                self.place_all(root, bounds, margin);
+                self.place_dirty(bounds, margin);
+                self.place_overlays(bounds, margin);
+                #[cfg(any(test, feature = "check-layout"))]
+                self.assert_placed_like_a_full_layout(root, bounds, margin);
             }
         } else {
             // Only where children sit changed (a scroll moved, a node slid): sizes are the same, so place the
@@ -408,13 +423,15 @@ impl<const N: usize> Tree<N> {
         }
     }
 
-    /// Remembers for every paragraph and flow the width it was placed at; true when one changed.
+    /// Remembers for every paragraph and flow the width it was placed at, and marks the ones where that changed to be
+    /// measured again; true when one changed.
     fn settle_paragraphs(&mut self) -> bool {
         if self.wrapped == 0 {
             return false;
         }
         let mut changed = false;
-        for n in &mut self.nodes {
+        for i in 0..self.nodes.len() {
+            let n = &mut self.nodes[i];
             let (alive, rect_w, pad) = (n.alive(), n.rect.w, n.style.pad_w());
             if let Kind::Paragraph { wrap_w, .. } | Kind::Flow { wrap_w, .. } = &mut n.kind
                 && alive
@@ -422,7 +439,13 @@ impl<const N: usize> Tree<N> {
                 let width = rect_w.saturating_sub(pad);
                 if *wrap_w != width {
                     *wrap_w = width;
+                    if !changed {
+                        // What the pass before asked for is done: from here the marks are of what has to be measured again.
+                        self.clear_requests(Flags::LAYOUT);
+                        self.clear_requests(Flags::PLACE);
+                    }
                     changed = true;
+                    self.request_quiet(i, Flags::LAYOUT);
                 }
             }
         }
@@ -3721,6 +3744,42 @@ mod tests {
         t.invalidate();
         t.update(&r, &THEME, Rect::new(0, 0, 280, 400));
         assert!(r.take() >= 26, "a theme change measures all");
+    }
+
+    /// A flow is measured at the width of the screen before its parent has given it a width, and again at the width it got.
+    /// That second measuring is of the flow and what is above it, not of the page, and the page is placed again only where
+    /// the flow came out another height.
+    #[test]
+    fn a_flow_measured_again_at_its_width_does_not_lay_the_page_out_twice() {
+        // `w` wide boxes in a flow that is 100 wide inside a page of 108: the screen's width is the first guess.
+        let page = |w: u32| {
+            let mut t = Tree::<64>::new();
+            let root = t.column(None, Style::new().padding(4)).unwrap();
+            let f = t
+                .flow(Some(root), Style::new().width(Length::Fill(1)))
+                .unwrap();
+            for _ in 0..6 {
+                t.spacer(Some(f), fixed(w, 10)).unwrap();
+            }
+            let below: std::vec::Vec<_> = (0..40)
+                .map(|_| t.spacer(Some(root), fixed(10, 2)).unwrap())
+                .collect();
+            PLACED.with(|c| c.set(0));
+            t.update(&screen(), &THEME, Rect::new(0, 0, 108, 400));
+            (
+                PLACED.with(|c| c.replace(0)),
+                rect(&t, f),
+                rect(&t, below[0]),
+            )
+        };
+        // Three to a line at 108 and at 100: the same height, so nothing is placed a second time.
+        let (placed, flow, below) = page(30);
+        assert_eq!(placed, 48, "every node once");
+        assert_eq!((flow.w, flow.h, below.y), (100, 20, 24));
+        // Three to a line at 108, two at 100: a line more, and what is under the flow moves down.
+        let (placed, flow, below) = page(34);
+        assert_eq!((flow.w, flow.h, below.y), (100, 30, 34));
+        assert_eq!(placed, 96, "the page is placed again, since its flow grew");
     }
 
     #[test]

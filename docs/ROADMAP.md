@@ -1076,6 +1076,11 @@ agreement with the other engine, sizes) are shown as facts; wall time is shown w
   children ask while it is placed** (`KEPT` in `layout.rs`, lines up to 8, as in `tsubo::tree`): from scratch 86 to 71 µs
   (Taffy 100 µs, 1.1x to 1.4x), 79 ns a node. Still open: a quarter of the samples sit on the first read of a child in
   `Run::place`, which points at the 224 byte node (what the walk reads is spread over four cache lines).
+  Then: **the second measuring of a paragraph or flow is of it and what is above it, not of the page** (it was every node
+  measured and placed twice whenever the screen changed width; now `settle_paragraphs` marks the ones whose width changed,
+  and only what they moved is placed). From scratch 71 to 38.5 µs (Taffy 100 µs, 2.6x), 43 ns a node; 600 wrapped 50 to
+  42 µs (Taffy 48 µs, 0.9x to 1.1x). A flow whose first guess (the screen's width) gave another height still has its
+  parent placed twice: a better first guess, or `content_at`, would end that.
 - [x] **A climb that stops**: `tsubo::tree::measure_walk` no longer measures a node that is only above a change and that no
   child asked to place again (a child that changed or came out another size asks). A text that changed in its card: 3.0 to 1.9 µs.
 - [x] **What a line's children ask is kept** for a line of up to 8 (`KEPT` in `tree.rs`), read once in place of three
