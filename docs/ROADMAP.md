@@ -1075,10 +1075,10 @@ agreement with the other engine, sizes) are shown as facts; wall time is shown w
 - [x] **A climb that stops**: `tsubo::tree::measure_walk` no longer measures a node that is only above a change and that no
   child asked to place again (a child that changed or came out another size asks). A text that changed in its card: 3.0 to 1.9 µs.
 - [x] **What a line's children ask is kept** for a line of up to 8 (`KEPT` in `tree.rs`), read once in place of three
-  times; a longer line reads them again. 838 boxes from scratch: 30.5 to 23 µs (Taffy 85 µs, 3.7x). Still open:
-  **`Nodes::style` gives a `Style` by value**, and `child_of` runs three times for each child in `place_line`; with a fill
-  that has a least or a most, the bisection in `Plan::solve` adds some 20 to 30 passes that each build every `Child` again. A
-  reference or a split into hot and cold fields; the `Item`s of a short row kept on the stack.
+  times; a longer line reads them again. 838 boxes from scratch: 30.5 to 23 µs (Taffy 85 µs, 3.7x). `Nodes::style` giving a
+  reference in place of a `Style` by value was tried and measured, both builds run in turn: 838 boxes from scratch 23.4 to
+  25.7 µs (slower), 1 601 boxes 62.6 to 62.0 µs, a change 2.0 µs both. Not done: it breaks every `Nodes` and gains nothing,
+  the copies the walk needs while it changes the tree stay.
 - [x] **A dense grid finds its children 16 at a time** (`Batch` in `tree.rs`) in place of one look at all of them for each:
   400 children 2 327 to 236 ns a child, 6 400 children 62 to 4.2 µs a child (`speed_of_a_long_grid` in `walk.rs`). It still
   grows with the grid (a plain one is 30 to 40 ns a child at any length): a list in reading order would need room in the tree.
