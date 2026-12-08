@@ -15,6 +15,15 @@ Waveshare ESP32-S3-Touch-AMOLED-2.06 (410x502), the P4 the Waveshare ESP32-P4 7"
 6. **One screen description, phones and e-paper** (built, not run on hardware; see [Screens](#screens-one-description-on-every-platform),
    [E-paper](#e-paper-reflective-panels) and [Mobile](#mobile)): the Sticky and the phone hosts are next to test.
 
+## Where it stands (2026-12-08, from a CodeGraph and project pass)
+
+- **Size:** 29 crates plus `tsubo`, about 139 000 lines of Rust in 300 files (128 000 code); CodeGraph indexes 14 000 symbols and 54 000 edges. 209 roadmap items done, 26 open (about half hardware or big redesigns). 105 components, 8 more than the catalog had a day ago, all in `design/components.toml`.
+- **Where the weight is:** `fusuma-icons/names.rs` (generated, 12 500 lines), `examples/gallery/src/lib.rs` (5 600: the model, `update` of 430 lines and `screen` of 400), `fusuma-ui` `layout.rs` 3 900, `tree.rs` 3 600, `fusuma-render-integer/lib.rs` 3 400, gallery `pages.rs` 3 250. Longest functions outside tests: `cells_node` (650 lines, the text UI's painter), `paint_widget` (490), the gallery's `update` and `screen`, ESP `run_here` (260). These are the next candidates to split by concern, not by size alone.
+- **Code health:** no `todo!`/`FIXME`; `unsafe` only in the ESP crate (FFI), the desktop host, and a few lines in `cells.rs`/gallery; clippy clean with `-D warnings` over all targets and features. 45 crates appear in two versions in the dependency tree (objc2, bitflags, syn, thiserror...): from `wgpu`/`winit`/`naga`, not ours to fix, watch at release.
+- **Held by tests:** component catalog against the code (`design_catalog`), tokens against the Figma file (`design.nu verify`), the gallery at 14 widths (`frames.rs`), layout against Taffy, fuzz targets `ui`, `tree`, `charts`, `vector`, `draw`.
+- **Weak spots, honest:** nothing has run on a phone, a screen reader or an outside app yet (the 0.3.0 release waits on it); the new Pickers cards and the Fusuma-system Components sheet were not looked at in a browser; the gallery's `lib.rs` is too big to read in one go; `file_drop` and `markdown` have no mutation check.
+- **Next, in order:** (1) look at the new cards and fix layout; (2) the missing Dodai components above; (3) tokenize hardcoded numbers in components and the gallery and map each to the spec; sketches for the remaining drawn components with a pixel comparison; (4) responsive and foldable support (posture, hinge, multi-pane); (5) split the gallery `lib.rs` and the long painters; (6) the 0.3.0 release.
+
 Where the watch stands, the same showcase on the S3 with ESP-IDF at 240 MHz:
 
 | | First frame | A tap | A scroll step or page |
@@ -139,7 +148,10 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
 | planned: `fusuma-shaders` | shader engine | no |
 | `fusuma-platform-mobile` | what every phone host shares: the surface lifecycle (a surface is made only with a window and the app in front, dropped the moment the system takes it), safe areas with the soft keyboard as an inset, the keyboard's show and hide once per change, back as cancel | yes |
 | `fusuma-platform-mobile` | **scaffold** (not published): the shared phone lifecycle, insets and back, and per OS, behind the features `android`, `ios` and `linux`, touch and key translation, the shell and output rotation of Linux phones, and the `display(..)` conversions; no activity, view or window runs an app yet | yes |
-| `examples/gallery`, `-desktop`, `-tui`, `-web`, `-esp` | the one app and its hosts: window, terminal, browser (wasm), boards | `showcase` yes |
+| `fusuma-platform-web` | the generic browser host (canvas, rAF, touch, IME, ARIA through `fusuma-access`); apps are on it | no |
+| `fusuma-atlas` | the atlas types shared by fonts and icons | yes |
+| `fusuma-doctor` | a tool: checks a machine's toolchain per target (checks are data) | no |
+| `examples/gallery` (the one app), `examples/showcase*` (small `Program`, hosts: desktop, tui, web, esp, mobile) | the app and its hosts | `gallery`, `showcase` yes |
 
 ## Renderers
 
@@ -403,7 +415,7 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
 - [x] **Component spec first** (`design/components.toml`, `docs/DESIGN.md`): the catalog of every exported component (105 and 13 helpers) with group, kind, tokens, look and gallery page; the test `design_catalog` holds the code to it (an exported function with no entry, an entry the toolkit lacks, a token a system lacks, a missing page, a drawn component the gallery never calls: each fails, mutation-checked); `design.nu verify` fails when the `.fig` lacks a card (a Components page per system). Also fixed `design.nu verify`, which had been failing against OpenPencil CLI 0.18 (the shape of `variables` and `find` changed)
   - [x] 30 components (buttons, items, surfaces, tones, fields, controls, tracks) have a `sketch` and `states` in the catalog; the sheet draws every state bound to the variables; `verify` and the test hold them
   - [x] Polish round: the tree row's fold button is a ghost one; the timeline's rule joins the events (items stretch); `Chart::fill(height)` makes a chart as wide as its card (Data page); tests for each (the rule's one survives: a fixed 20 px equals the stretch at today's font sizes)
-  - [ ] **From Dodai** (`dodai-ui/dist/design/components.json`, `docs/COMPONENTS.md`) as the reference for what is missing and how it looks, drawn in the Fusuma and Cyberdeck designs: (done: `code_block`) tooltip and rich tooltip, context menu, command palette, side sheet and navigation drawer, range slider, number stepper, tag field, colour picker, file drop zone, code block, markdown, OTP input, shimmer, and the charts pie/donut as widgets, heatmap, waterfall, funnel, candlestick, treemap. Each: catalog entry first, then the component, a gallery card, a test.
+  - [ ] **From Dodai, still missing** (reference: `dodai-ui/dist/design/components.json`, `docs/COMPONENTS.md`; drawn in the Fusuma and Cyberdeck designs): tooltip and rich tooltip, context menu, navigation drawer, number stepper, shimmer, and the chart kinds waterfall, funnel, candlestick, treemap (heat map, donut, pie, radar, gauge, scatter exist). Done: `code_block`, tag field, OTP input, range slider, swatch picker, file drop, command palette, side sheet, markdown.
   - [x] Split view sits in a fixed-height box (gallery); chart text is 12 px (`FONT`), only small in a downscaled sheet
   - [ ] Polish still to do from the page audit: Select card is tiny next to its row, Foundations and Pickers leave a tall empty card area
   - [ ] Sketches for the other drawn components (tabs bar, pickers, charts, avatars...), and a pixel comparison of the gallery with the sheet
@@ -911,7 +923,6 @@ the same pixels as the hand-built page, a message log that replays to the same s
   (the roadmap's condition: a host that runs an app). Until then an app depends on `fusuma-platform-mobile` itself. Lifecycle on the web (a
   page going to the background) through the same `Session`
 
-
 ### Screens: one description on every platform
 
 A `Screen` is the one value that describes the device, and every host fills it in the same way. Hosts and board files report
@@ -1239,11 +1250,11 @@ and Taffy oracles passing, and a build for a Cortex-M0+. It is first in the publ
 - [x] **`Surface::Frost`**: a container whose background is the page behind it blurred (`blur_backdrop`, radius 6) with the card colour laid over at 140/255; where nothing can blur it is 245/255 (nearly solid). `paint_frame` grows every drawn part to take in the whole frosted box it touches (`Tree::grown_for_frost`, up to 4 rounds), so the blur never reads its own earlier picture. Tests: seam blurred/solid, change behind the glass equals the full picture, growth (chain, order); 7 mutants killed. On the Effects page (a pinned card; the gallery has a default `box-model` feature, a chip build leaves it off).
 - [x] **Gallery: Images page** (`Fit` and `Anchor`, eight boxes with one 32x20 picture made in a `const fn`); test `the_images_page_shows_one_picture_filled_and_placed_eight_ways` (mutation checked).
 
+- Gallery: a Long list page (2 000 rows from a pool, rows follow the text size, a request answered 1.2 s later with a spinner). 
 
-- Gallery: a Long list page (2 000 rows from a pool, rows follow the text size, a request answered 1.2 s later with a spinner). Page count is now 24.
-
-- [x] **Gallery: Interaction page** (combobox, draggable lanes with drop targets, tiling panes, grid areas, animate/present/flipping, a virtual list); test `the_interaction_page_suggests_cities_moves_tasks_and_cuts_panes`. The gallery has 30 pages.
+- [x] **Gallery: Interaction page** (combobox, draggable lanes with drop targets, tiling panes, grid areas, animate/present/flipping, a virtual list); test `the_interaction_page_suggests_cities_moves_tasks_and_cuts_panes`.
 - [x] **Framed gallery no longer scrolls the host page**: the web host focuses with `FocusOptions::set_prevent_scroll(true)` (`focus_quietly` in `examples/showcase-web`).
 - [x] **`gpu_available`** also asks for a device, not only an adapter (a machine can list an adapter and still refuse a device); the test `the_availability_check_agrees_with_making_a_renderer` caught it.
 
-- [x] **From Dodai, done:** tag field, one-time code, range slider, swatch picker, file drop, command palette, side sheet, markdown (`reactive/extra.rs`, catalog entries, Pickers page, tests). Spinner turn keeps its fraction between frames (`Tree::spin_rest`), so it turns at a steady speed at any frame rate. Still missing: tooltips, context menu, navigation drawer, number stepper, shimmer, extra chart kinds (heatmap, waterfall, funnel, candlestick, treemap).
+- [x] **From Dodai, first batch** (`reactive/extra.rs`, catalog entries, Pickers page, tests in `reactive_extra.rs` and the gallery): tag field, one-time code, range slider, swatch picker, file drop, command palette, side sheet (`Tree::side_sheet`, `Sheet::{Bottom, Left, Right}` in `Kind::Dialog`), markdown (headings, bullets, fenced code, paragraphs; no inline marks). Survivors reported: none left in these; `file_drop` and `markdown` were not mutation-checked.
+- [x] **Spinner at a steady speed**: the turn is kept in tenths of a degree with the remainder carried (`Tree::spin_rest`), so an 8 ms frame no longer drops 0.8 tenths each time (it ran about 3% slow and uneven); test `a_spinner_turns_a_whole_turn_a_second_at_any_frame_rate_not_a_little_slow`. Browser frame time measured: median 8.3 ms, p95 9.3 ms (120 Hz).
