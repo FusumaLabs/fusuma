@@ -330,6 +330,95 @@ function palettes() {
   return page;
 }
 
+// One state of a component drawn as it looks, with the tokens of that state (the `sketch` and `states` of the catalog).
+// Every colour, radius and size is bound to a variable, the same way the Controls page does it.
+function specimen(c, state) {
+  const ch = num('size/control-height');
+  const rad = num('radius/sm');
+  const md = num('space/md');
+  const named = (f) => { f.name = `Component ${c.name} / ${state}`; return f; };
+  const tone = { info: 'color/info', success: 'color/success', warning: 'color/warning', danger: 'color/danger' };
+  switch (c.sketch) {
+    case 'button': {
+      const variant = state === 'idle' || state === 'hover' || state === 'pressed' || state === 'disabled' ? 'primary' : 'secondary';
+      const k = `button/${variant}-${state}`;
+      const b = box(120, ch, `${k}-bg`, `${k}-border`, rad);
+      bind(b, 'cornerRadius', 'button/radius');
+      caption(b, state, `${k}-fg`, true);
+      return named(b);
+    }
+    case 'item': {
+      const b = box(150, ch, `item/${state}-fill`, null, rad);
+      bind(b, 'cornerRadius', 'radius/sm');
+      const t = label(state, num('text/body'), `item/${state}-fg`, true);
+      t.x = md; t.y = Math.round((ch - t.height) / 2);
+      b.appendChild(t);
+      return named(b);
+    }
+    case 'surface': {
+      const b = box(200, 70, c.name === 'elevated' ? 'color/surface-raised' : 'color/surface',
+        c.name === 'dialog' || c.name === 'hover_card' ? 'color/border-strong' : 'color/border', num('radius/md'));
+      bind(b, 'cornerRadius', 'radius/md');
+      const t = label(c.name.replace(/_/g, ' '), num('text/title'), 'color/text', true);
+      t.x = md; t.y = md; b.appendChild(t);
+      const u = label('what it holds', num('text/caption'), 'color/text-muted', true);
+      u.x = md; u.y = t.y + t.height + num('space/sm'); b.appendChild(u);
+      return named(b);
+    }
+    case 'tone': {
+      const b = box(200, ch + 8, 'color/surface', 'color/border', rad);
+      bind(b, 'cornerRadius', 'radius/sm');
+      const m = figma.createFrame();
+      m.resize(4, b.height); fill(m, tone[state]); m.name = 'Tone';
+      b.appendChild(m);
+      const t = label(state, num('text/body'), 'color/text', true);
+      t.x = md + 4; t.y = Math.round((b.height - t.height) / 2);
+      b.appendChild(t);
+      return named(b);
+    }
+    case 'field': {
+      const b = box(200, ch, 'color/surface',
+        state === 'focused' ? 'color/focus-ring' : state === 'disabled' ? 'color/border' : 'color/border-strong', rad);
+      bind(b, 'cornerRadius', 'radius/sm');
+      const t = label(state === 'idle' ? 'Search' : state, num('text/body'), state === 'disabled' ? 'color/text-disabled' : 'color/text-muted', true);
+      t.x = md; t.y = Math.round((ch - t.height) / 2);
+      b.appendChild(t);
+      return named(b);
+    }
+    case 'control': {
+      const on = state === 'on';
+      const dis = state === 'disabled';
+      const size = 20;
+      const wide = c.name === 'switch';
+      const b = box(wide ? 36 : size, size, on ? 'color/primary' : null,
+        on ? null : dis ? 'color/border' : 'color/border-strong', c.name === 'checkbox' ? 4 : size / 2);
+      const knob = figma.createEllipse();
+      if (c.name !== 'checkbox') {
+        knob.resize(on ? 12 : 10, on ? 12 : 10);
+        knob.x = wide ? (on ? 20 : 4) : 5; knob.y = wide ? 4 : 5;
+        if (wide || on) { fill(knob, on ? 'color/on-primary' : dis ? 'color/text-disabled' : 'color/text-muted'); b.appendChild(knob); }
+      } else if (on) {
+        const tick = label('\u2713', 14, 'color/on-primary', true);
+        tick.x = 3; tick.y = 1; b.appendChild(tick);
+      }
+      return named(b);
+    }
+    case 'track': {
+      const h = num('size/track-height');
+      const w = 200;
+      const t = box(w, h, 'color/border-strong', null, h / 2);
+      const part = state === 'full' ? 1 : state === 'half' ? 0.5 : 0;
+      if (part > 0) {
+        const f = figma.createFrame();
+        f.resize(Math.round(w * part), h); fill(f, 'color/primary'); f.name = 'Fill';
+        t.appendChild(f);
+      }
+      return named(t);
+    }
+  }
+  return null;
+}
+
 // One page per system with a card for every component of the catalog (`design/components.toml`, passed in as CATALOG by
 // `design.nu build`): its name, what it looks like, and the tokens it paints with as swatches (colours) and chips
 // (numbers), all bound to the system's variables. `scripts/design.nu verify` fails when a component has no card.
@@ -367,6 +456,7 @@ function components(sys) {
       const marks = row(6);
       marks.layoutWrap = 'WRAP';
       marks.resize(300 - 2 * num('space/md'), 20);
+      marks.counterAxisSizingMode = 'AUTO';
       for (const t of c.tokens) {
         const variable = v(t);
         if (variable.resolvedType === 'COLOR') {
@@ -380,6 +470,15 @@ function components(sys) {
         }
       }
       if (c.tokens.length) card.appendChild(marks);
+      if (c.sketch) {
+        const states = col(6);
+        states.name = `States of ${c.name}`;
+        for (const st of c.states) {
+          const sp = specimen(c, st);
+          if (sp) states.appendChild(sp);
+        }
+        card.appendChild(states);
+      }
       wrap.appendChild(card);
     }
     section.appendChild(wrap);

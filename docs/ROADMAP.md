@@ -401,7 +401,8 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
 - [x] **Design files** (`design/`, `docs/DESIGN.md`): W3C tokens and a written spec per system (cyberdeck, fusuma) and per palette (27) generated
   from `Theme` and `Palette`, and an OpenPencil/Figma `.fig` bound to them (a Foundations and a Controls page per design, a Palettes page); the workspace tests fail when they are stale
 - [x] **Component spec first** (`design/components.toml`, `docs/DESIGN.md`): the catalog of every exported component (105 and 13 helpers) with group, kind, tokens, look and gallery page; the test `design_catalog` holds the code to it (an exported function with no entry, an entry the toolkit lacks, a token a system lacks, a missing page, a drawn component the gallery never calls: each fails, mutation-checked); `design.nu verify` fails when the `.fig` lacks a card (a Components page per system). Also fixed `design.nu verify`, which had been failing against OpenPencil CLI 0.18 (the shape of `variables` and `find` changed)
-  - [ ] Draw each component as it looks in the `.fig` (a frame per state, bound to the variables) and compare the gallery with it, group by group; list each component's states in the catalog
+  - [x] 30 components (buttons, items, surfaces, tones, fields, controls, tracks) have a `sketch` and `states` in the catalog; the sheet draws every state bound to the variables; `verify` and the test hold them
+  - [ ] Sketches for the other drawn components (tabs bar, pickers, charts, avatars...), and a pixel comparison of the gallery with the sheet
 - [x] Material-style scrollbar: hidden at rest, shown while content moves, faded after 300 ms over 250 ms
 - [x] Per-widget style hooks (`Hooks`)
 - [ ] `dodai-fusuma` in `dodai-ui`: a first adapter exists on an unpushed local branch there; waits for that repo's

@@ -269,6 +269,10 @@ def "main verify" [--fig: string = "dist/design/fusuma.fig"] {
     let systems_n = (ls design/tokens | where type == dir | length)
     for c in (open design/components.json | get components) {
         let n = ($names | where $it == $"Component ($c.name)" | length)
+        for st in ($c.states? | default []) {
+            let m = ($names | where $it == $"Component ($c.name) / ($st)" | length)
+            if $m < $systems_n { $errors = ($errors | append $"component ($c.name) / ($st): ($m) drawings for ($systems_n) systems") }
+        }
         if $n < $systems_n { $errors = ($errors | append $"component ($c.name): ($n) cards for ($systems_n) systems") }
     }
     # Every system draws both pages.

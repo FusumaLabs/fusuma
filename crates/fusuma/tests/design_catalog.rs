@@ -29,7 +29,14 @@ struct Component {
     page: String,
     tokens: Vec<String>,
     look: String,
+    sketch: String,
+    states: Vec<String>,
 }
+
+/// The ways `design/build.js` draws a component.
+const SKETCHES: [&str; 7] = [
+    "button", "item", "surface", "tone", "field", "control", "track",
+];
 
 fn catalog() -> (Vec<Component>, Vec<String>) {
     let doc: toml::Table = read("design/components.toml").parse().unwrap();
@@ -54,6 +61,12 @@ fn catalog() -> (Vec<Component>, Vec<String>) {
             page: field(c, "page"),
             tokens: strings(c.get("tokens")),
             look: field(c, "look"),
+            sketch: c
+                .get("sketch")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_owned(),
+            states: strings(c.get("states")),
         })
         .collect();
     (components, strings(doc.get("helpers")))
@@ -238,6 +251,19 @@ fn a_component_names_only_tokens_the_design_has_and_a_page_that_draws_it() {
                 c.name, c.kind
             ));
         }
+        if !c.sketch.is_empty() {
+            if c.kind != "drawn" {
+                problems.push(format!("{}: only a drawn component has a sketch", c.name));
+            }
+            if !SKETCHES.contains(&c.sketch.as_str()) {
+                problems.push(format!("{}: the sheet has no sketch {}", c.name, c.sketch));
+            }
+            if c.states.is_empty() {
+                problems.push(format!("{}: a sketch needs its states", c.name));
+            }
+        } else if !c.states.is_empty() {
+            problems.push(format!("{}: states without a sketch", c.name));
+        }
         if c.look.trim().is_empty() {
             problems.push(format!("{}: no look", c.name));
         }
@@ -267,12 +293,18 @@ fn json(components: &[Component]) -> String {
         let tokens: Vec<_> = c.tokens.iter().map(|t| format!("\"{}\"", esc(t))).collect();
         let _ = writeln!(
             o,
-            "    {{\"name\": \"{}\", \"group\": \"{}\", \"kind\": \"{}\", \"page\": \"{}\", \"tokens\": [{}], \"look\": \"{}\"}}{}",
+            "    {{\"name\": \"{}\", \"group\": \"{}\", \"kind\": \"{}\", \"page\": \"{}\", \"tokens\": [{}], \"sketch\": \"{}\", \"states\": [{}], \"look\": \"{}\"}}{}",
             esc(&c.name),
             esc(&c.group),
             c.kind,
             c.page,
             tokens.join(", "),
+            c.sketch,
+            c.states
+                .iter()
+                .map(|t| format!("\"{t}\""))
+                .collect::<Vec<_>>()
+                .join(", "),
             esc(&c.look),
             if i + 1 < components.len() { "," } else { "" }
         );
@@ -296,7 +328,7 @@ fn spec(components: &[Component]) -> String {
     for g in groups {
         let _ = write!(
             o,
-            "\n## {g}\n\n| component | look | tokens | page |\n| --- | --- | --- | --- |\n"
+            "\n## {g}\n\n| component | look | states | tokens | page |\n| --- | --- | --- | --- | --- |\n"
         );
         for c in components.iter().filter(|c| c.group == g) {
             let tokens = if c.tokens.is_empty() {
@@ -310,9 +342,14 @@ fn spec(components: &[Component]) -> String {
             };
             let _ = writeln!(
                 o,
-                "| `{}` | {} | {} | {} |",
+                "| `{}` | {} | {} | {} | {} |",
                 c.name,
                 c.look.replace('|', "\\|"),
+                if c.states.is_empty() {
+                    "-".to_owned()
+                } else {
+                    c.states.join(", ")
+                },
                 tokens,
                 c.page
             );
