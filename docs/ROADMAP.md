@@ -1072,16 +1072,19 @@ agreement with the other engine, sizes) are shown as facts; wall time is shown w
 
 - [ ] **The toolkit walk costs about 2.5 times `tsubo::tree` for each node** (95 ns against 36 ns; different trees, so rough). A
   sampling profile of `fusuma-ui/src/layout.rs` from scratch; it is also why a wrapping row loses to Taffy.
-- [ ] **A climb that stops**: `tsubo::tree::measure_walk` measures every node above a marked one again, also when the child kept
-  its size. Stop where a node keeps its size and no child had `Dirty::OWN`.
-- [ ] **`Nodes::style` gives a `Style` by value**, and `child_of` runs three times for each child in `place_line`; with a fill
+- [x] **A climb that stops**: `tsubo::tree::measure_walk` no longer measures a node that is only above a change and that no
+  child asked to place again (a child that changed or came out another size asks). A text that changed in its card: 3.0 to 1.9 µs.
+- [x] **What a line's children ask is kept** for a line of up to 8 (`KEPT` in `tree.rs`), read once in place of three
+  times; a longer line reads them again. 838 boxes from scratch: 30.5 to 23 µs (Taffy 85 µs, 3.7x). Still open:
+  **`Nodes::style` gives a `Style` by value**, and `child_of` runs three times for each child in `place_line`; with a fill
   that has a least or a most, the bisection in `Plan::solve` adds some 20 to 30 passes that each build every `Child` again. A
   reference or a split into hot and cold fields; the `Item`s of a short row kept on the stack.
 - [ ] **Quadratic paths**: `Kids::least` looks at every child for each step of a dense grid; a stretched child over several rows
   walks the cursor ahead once for each such child.
 - [ ] **Soft wrapping rows** are measured again by every layout that measures anything (`Dirty::SOFT`), and the settling is held to two rounds.
-- [ ] **`Nodes::content(id, width)`**: a leaf's height from the width it is given (a text that wraps). The largest thing
-  Taffy does that `tsubo::tree` does not; the toolkit works around it with `wrap_w` and settle passes.
+- [x] **`Nodes::content_at(id, width)`**: a leaf's height from the width it is given (a text that wraps), measured at its
+  widest and again once placed, as a wrapping row. Held to Taffy with a measure function (`walk.rs`, 0 of 400 000 on four
+  seeds differ), to a layout from scratch, and in the `tree` fuzz target. The toolkit does not use it yet (`wrap_w`, settle passes).
 - [ ] **The two walks agree, as a test**: `flex_child`/`flex_item` and `child_of`, percent, pins, dense and soft wrapping are
   written twice (by design, see above); each is held to its own from-scratch result, but no test holds one walk to the other.
 - [ ] **Oracle gaps**: baselines, pins and `max_lines` have no Taffy oracle; overflowing cases are left out; the tolerance is up to 2 px.

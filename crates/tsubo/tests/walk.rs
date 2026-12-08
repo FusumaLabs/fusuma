@@ -47,6 +47,14 @@ struct Node {
     rect: Rect,
     dirty: Dirty,
     cell: Option<(u32, u32)>,
+    /// Its content is a text that wraps: `content` is its one line, broken at the width it is given.
+    flows: bool,
+}
+
+/// A line `one` broken at `width`: no wider than that, and a line taller for every full width in it.
+fn flowed(one: Size, width: u32) -> Size {
+    let lines = one.w.div_ceil(width.max(1)).max(1);
+    Size::new(one.w.min(width), one.h.saturating_mul(lines))
 }
 
 /// A tree that keeps a flag per node, and counts the work a layout does.
@@ -77,6 +85,10 @@ impl Nodes for Tree {
     }
     fn content(&self, id: usize) -> Size {
         self.nodes[id].content
+    }
+    fn content_at(&self, id: usize, width: u32) -> Option<Size> {
+        let n = &self.nodes[id];
+        n.flows.then(|| flowed(n.content, width))
     }
     fn measured(&self, id: usize) -> Size {
         self.nodes[id].measured
@@ -242,6 +254,11 @@ fn grow(r: &mut Rng, tree: &mut Tree, parent: usize, depth: u32) {
     for _ in 0..r.next(5) {
         let id = tree.add(Some(parent), style(r));
         tree.nodes[id].content = Size::new(r.next(60), r.next(30));
+        // Some are a text that wraps (it counts where the node has no children).
+        if r.next(4) == 0 {
+            tree.nodes[id].content = Size::new(r.next(400), 4 + r.next(12));
+            tree.nodes[id].flows = true;
+        }
         if depth < 4 && r.next(3) != 0 {
             grow(r, tree, id, depth + 1);
         }
@@ -1030,6 +1047,207 @@ fn speed_of_a_change() {
         scratch / taller
     );
     assert!(wider * 20.0 < scratch);
+}
+
+/// A text that wraps is as tall as the width it is given makes it, and what is under it moves down: in a column that
+/// stretches it and beside a box in a row, as Taffy lays it out with a measure function.
+#[test]
+fn a_text_that_wraps_is_measured_at_the_width_it_is_given_as_taffy_does() {
+    let (seed, cases) = plan();
+    let mut r = Rng(seed);
+    let px = t::LengthPercentage::from_length;
+    for n in 0..cases {
+        let width = 100 + r.next(400);
+        let gap = r.next(8);
+        let mut tree = Tree::new();
+        let root = tree.add(
+            None,
+            Style {
+                width: Length::Fixed(width),
+                gap,
+                align: CrossAlign::Stretch,
+                ..Style::DEFAULT
+            },
+        );
+        let mut theirs: t::TaffyTree<Size> = t::TaffyTree::new();
+        // Their text: no least width of its own (CSS would ask for its narrowest word).
+        let their_text = |grow: f32| t::Style {
+            flex_grow: grow,
+            flex_basis: if grow > 0.0 {
+                t::Dimension::from_length(0.0)
+            } else {
+                t::Dimension::AUTO
+            },
+            min_size: t::Size {
+                width: t::LengthPercentageAuto::from_length(0.0),
+                height: t::LengthPercentageAuto::AUTO,
+            },
+            ..Default::default()
+        };
+        let fixed = |w: u32, h: u32| t::Style {
+            size: t::Size {
+                width: t::Dimension::from_length(w as f32),
+                height: t::Dimension::from_length(h as f32),
+            },
+            flex_shrink: 0.0,
+            ..Default::default()
+        };
+        let (mut pairs, mut kids) = (Vec::new(), Vec::new());
+        for _ in 0..1 + r.next(6) {
+            let one = Size::new(1 + r.next(900), 8 + r.next(10));
+            let pad = if r.next(3) == 0 { 1 + r.next(6) } else { 0 };
+            match r.next(3) {
+                0 => {
+                    let id = tree.add(
+                        Some(root),
+                        Style {
+                            padding: [pad; 4],
+                            ..Style::DEFAULT
+                        },
+                    );
+                    (tree.nodes[id].content, tree.nodes[id].flows) = (one, true);
+                    let mut st = their_text(0.0);
+                    st.padding = t::Rect {
+                        left: px(pad as f32),
+                        right: px(pad as f32),
+                        top: px(pad as f32),
+                        bottom: px(pad as f32),
+                    };
+                    let node = theirs.new_leaf_with_context(st, one).unwrap();
+                    pairs.push((id, node));
+                    kids.push(node);
+                }
+                1 => {
+                    let (w, h) = (5 + r.next(80), 5 + r.next(40));
+                    let id = tree.add(
+                        Some(root),
+                        Style {
+                            width: Length::Fixed(w),
+                            height: Length::Fixed(h),
+                            align_self: SelfAlign::Start,
+                            ..Style::DEFAULT
+                        },
+                    );
+                    let mut st = fixed(w, h);
+                    st.align_self = Some(t::AlignSelf::START);
+                    let node = theirs.new_leaf(st).unwrap();
+                    pairs.push((id, node));
+                    kids.push(node);
+                }
+                _ => {
+                    let (w, h) = (5 + r.next(80), 5 + r.next(40));
+                    let row = tree.add(
+                        Some(root),
+                        Style {
+                            axis: Axis::Row,
+                            gap,
+                            ..Style::DEFAULT
+                        },
+                    );
+                    let side = tree.add(
+                        Some(row),
+                        Style {
+                            width: Length::Fixed(w),
+                            height: Length::Fixed(h),
+                            ..Style::DEFAULT
+                        },
+                    );
+                    let text = tree.add(
+                        Some(row),
+                        Style {
+                            width: Length::Fill(1),
+                            ..Style::DEFAULT
+                        },
+                    );
+                    (tree.nodes[text].content, tree.nodes[text].flows) = (one, true);
+                    let their_side = theirs.new_leaf(fixed(w, h)).unwrap();
+                    let their_text = theirs.new_leaf_with_context(their_text(1.0), one).unwrap();
+                    let their_row = theirs
+                        .new_with_children(
+                            t::Style {
+                                align_items: t::AlignItems::START,
+                                gap: t::Size {
+                                    width: px(gap as f32),
+                                    height: px(0.0),
+                                },
+                                ..Default::default()
+                            },
+                            &[their_side, their_text],
+                        )
+                        .unwrap();
+                    pairs.extend([(row, their_row), (side, their_side), (text, their_text)]);
+                    kids.push(their_row);
+                }
+            }
+        }
+        let troot = theirs
+            .new_with_children(
+                t::Style {
+                    flex_direction: t::FlexDirection::Column,
+                    size: t::Size {
+                        width: t::Dimension::from_length(width as f32),
+                        height: t::Dimension::AUTO,
+                    },
+                    gap: t::Size {
+                        width: px(0.0),
+                        height: px(gap as f32),
+                    },
+                    ..Default::default()
+                },
+                &kids,
+            )
+            .unwrap();
+        theirs
+            .compute_layout_with_measure(troot, t::Size::MAX_CONTENT, |inputs, _, one, style| {
+                taffy::compute_leaf_layout(
+                    inputs,
+                    style,
+                    |_, _| 0.0,
+                    |known, room| {
+                        let Some(one) = one else {
+                            return t::Size::ZERO;
+                        };
+                        // The room is what is inside the padding; a known width is the whole box.
+                        let width = match room.width {
+                            t::AvailableSpace::Definite(w) => w,
+                            _ if known.width.is_some() => known.width.unwrap_or(0.0),
+                            t::AvailableSpace::MinContent => 1.0,
+                            t::AvailableSpace::MaxContent => f32::MAX,
+                        };
+                        let size = flowed(*one, width.min(4e9) as u32);
+                        t::Size {
+                            width: size.w as f32,
+                            height: size.h as f32,
+                        }
+                    },
+                )
+            })
+            .unwrap();
+        layout(&mut tree, 0, BOUNDS);
+        // Where each box is on the page: Taffy says where it is in its parent.
+        for &(id, node) in &pairs {
+            let (mine, l) = (tree.nodes[id].rect, theirs.layout(node).unwrap());
+            let up = tree.nodes[id]
+                .parent
+                .map_or((0, 0), |p| (tree.nodes[p].rect.x, tree.nodes[p].rect.y));
+            let flows = tree.nodes[id].flows;
+            // A text is as wide as its lines here and as its cell there: only where it starts and how tall it is are held.
+            let same = mine.x - up.0 == l.location.x as i32
+                && mine.y - up.1 == l.location.y as i32
+                && mine.h == l.size.height as u32
+                && (flows || mine.w == l.size.width as u32);
+            assert!(
+                same,
+                "case {n} (seed {seed}), node {id}: {mine:?} against {:?} {:?}",
+                l.location, l.size
+            );
+        }
+        assert_eq!(
+            tree.nodes[root].rect.h,
+            theirs.layout(troot).unwrap().size.height as u32,
+            "case {n} (seed {seed}): the page"
+        );
+    }
 }
 
 /// What a wrapping row of 600 boxes costs when its width changes, against Taffy with the same row:

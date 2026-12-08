@@ -43,6 +43,14 @@ impl Nodes for Tree {
     fn content(&self, id: usize) -> Size {
         self.nodes[id].content
     }
+    fn content_at(&self, id: usize, width: u32) -> Option<Size> {
+        // Some are a text that wraps: a line taller for every full width in it.
+        let one = self.nodes[id].content;
+        one.w.is_multiple_of(5).then(|| {
+            let lines = one.w.div_ceil(width.max(1)).max(1);
+            Size::new(one.w.min(width), one.h.saturating_mul(lines))
+        })
+    }
     fn baseline(&self, id: usize) -> Option<u32> {
         // Some nodes have a line of text, a little above the bottom of their content.
         let n = &self.nodes[id];

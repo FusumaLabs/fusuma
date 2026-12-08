@@ -14,6 +14,9 @@
 //! its own breaks its lines there; one that takes its width from its parent (a fill, a percent, stretched across a column) is
 //! first measured as one line, and measured again at the width it was given, so that what is under it moves down.
 //!
+//! The content of a leaf can do the same ([`Nodes::content_at`]): a text that wraps is as tall as the width it is given makes
+//! it, measured first at its widest and again once it is placed.
+//!
 //! A child can be out of the flow, at a corner of its parent ([`Style::pin`], see [`crate::pin`]), and a grid can place its
 //! children dense ([`Style::dense`], see [`crate::dense`]; the tree lends the bytes: [`Nodes::scratch`]).
 //!
@@ -25,8 +28,8 @@
 //! moves what is inside a box that only moved without looking at it, and clears the marks. A tree nothing was marked in, at the
 //! bounds it had, is not looked at. Without the two methods everything is laid out each time.
 //!
-//! The result is the one a layout from scratch gives. For that, every wrapping row that takes its width from its parent is
-//! measured again whenever anything is ([`Dirty::SOFT`] stays on it and on what is above it to find it).
+//! The result is the one a layout from scratch gives. For that, every wrapping row and every wrapping content that takes its width from its
+//! parent is measured again whenever anything is ([`Dirty::SOFT`] stays on it and on what is above it to find it).
 
 use crate::dense::Packer;
 use crate::flex::{Child, Cross, Extent, Item, Line, Stick, Sums, by_ratio};
@@ -284,6 +287,17 @@ pub trait Nodes {
     fn content(&self, id: Self::Id) -> Size {
         let _ = id;
         Size::new(0, 0)
+    }
+    /// What the content of `id`, a node without children, asks for when it is given `width` for it, where the height of
+    /// that content hangs on its width (a text that wraps): no wider than `width`, and as tall as it then is. `None`, the
+    /// default, for content that is [`content`](Self::content) at any width.
+    ///
+    /// A node with a fixed width is asked at that width (less its padding). Any other is asked first at the widest it may be
+    /// ([`Style::max`]; `u32::MAX` when it has none), and again at the width it was given once its parent has placed it, as
+    /// a wrapping row is. It must answer `Some` at every width or at none.
+    fn content_at(&self, id: Self::Id, width: u32) -> Option<Size> {
+        let _ = (id, width);
+        None
     }
     /// How far under its top the first line of text of `id` stands, if it has text.
     fn baseline(&self, id: Self::Id) -> Option<u32> {
@@ -723,9 +737,22 @@ fn measure_walk<T: Nodes>(tree: &mut T, top: T::Id, placed: bool) -> Met {
 fn measure_one<T: Nodes>(tree: &mut T, id: T::Id, placed: bool) -> Met {
     let st = tree.style(id);
     let first = first_in(tree, id);
-    let soft = st.soft() && first.is_some();
+    let mut soft = st.soft() && first.is_some();
     let content = if first.is_none() {
-        tree.content(id)
+        let [l, _, r, _] = st.padding;
+        // As a wrapping row: its own width if that is fixed, else the one it was given, else the most it may be.
+        let width = match st.width {
+            Length::Fixed(w) => w,
+            _ if placed => tree.rect(id).w,
+            _ => st.max.w,
+        };
+        match tree.content_at(id, width.saturating_sub(l.saturating_add(r))) {
+            Some(flowed) => {
+                soft = !matches!(st.width, Length::Fixed(_));
+                flowed
+            }
+            None => tree.content(id),
+        }
     } else if st.wraps() {
         if st.packs() {
             pack(tree, id, st.cols);
