@@ -1043,9 +1043,14 @@ agreement with the other engine, sizes) are shown as facts; wall time is shown w
   times anything. No comparison without that assert.
 - [ ] **Taffy twice**: `TaffyTree` as most people use it (what is measured today), and its low-level API over a flat tree with
   rounding off and no style clone in the timed loop (Taffy at its best). Both are published.
-- [ ] **Other layout engines**, each only for the scenes it can express: Yoga (`yoga`), Morphorm, Clay (`clay-layout`).
+- [ ] **Other layout engines**, each only for the scenes it can express, each with what it is said beside it:
+  - flexbox and grid, as Taffy: Yoga (`yoga`, C++ behind bindings), `stretch2` (Taffy's ancestor, as a baseline of where it came from), `ui_layout`;
+  - other models: Morphorm (Vizia's), Clay (`clay-layout`, C, one pass, an arena), `kasuari` (Cassowary constraints, what ratatui lays out with);
+  - on a microcontroller, where `tsubo` is meant to live: `embedded-layout` (on embedded-graphics, `no_std`), LVGL's flex and grid (`lvgl`, C);
+  - layout that cannot be taken out of its toolkit (iced, egui, Masonry, Slint) goes to the toolkit table below, not here.
+  Before a crate is added: that it builds on the pinned toolchain, is still maintained (said when not), and passes `cargo deny` for the bench crate.
 - [ ] **Toolkits, as a second table** (layout plus widget work, so never mixed with the engine table): iced (there:
-  `benches/cross-toolkit`), egui, Masonry. Said for each: what a frame does there that it does not do here, and the other way round.
+  `benches/cross-toolkit`), egui, Masonry, Slint. Said for each: what a frame does there that it does not do here, and the other way round.
 - [ ] **The scenes**: from scratch, a small change, a change that moves siblings, a deep tree, a wrapping row, a grid, a new
   screen size; at 100, 1 000 and 10 000 nodes. The ones we lose are in it (600 wrapped boxes).
 - [ ] **Exact numbers**: allocations in a pass; instruction counts with `iai-callgrind` on the Linux runner (the same every
