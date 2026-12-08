@@ -1144,7 +1144,9 @@ impl<M: Clone> View<M> for Timeline<'_> {
     ) -> Result<NodeId, BuildError> {
         let col = cx.tree.column(parent, Style::new())?;
         for _ in self.items {
-            let item = cx.tree.row(Some(col), Style::new().gap(8))?;
+            let item = cx
+                .tree
+                .row(Some(col), Style::new().gap(8).align(CrossAlign::Stretch))?;
             let dots = cx
                 .tree
                 .column(Some(item), Style::new().align(CrossAlign::Center))?;
@@ -1153,7 +1155,7 @@ impl<M: Clone> View<M> for Timeline<'_> {
                 Some(dots),
                 Style::new()
                     .width(Length::Fixed(2))
-                    .height(Length::Fixed(20))
+                    .height(Length::Fill(1))
                     .background(Surface::Border),
             )?;
             let texts = cx.tree.column(Some(item), Style::new().gap(2))?;
@@ -1890,6 +1892,7 @@ pub fn tree_item<'a, M: Clone + 'a>(
                 } else {
                     fusuma_icons::Icon::ChevronRight
                 })
+                .ghost()
                 .on_press(on_toggle),
         ),))
         .width(Length::Fixed(40))
@@ -1909,6 +1912,7 @@ pub struct Chart {
     len: usize,
     style: ChartStyle,
     size: Option<(u32, u32)>,
+    spans: bool,
 }
 
 /// `values` scaled to 0 to 255 between `lo` and `hi` (a value outside is held to the ends; `hi <= lo` is all zero), the first
@@ -1949,6 +1953,7 @@ fn chart_of(style: ChartStyle, values: &[i32]) -> Chart {
         len,
         style,
         size: None,
+        spans: false,
     }
 }
 
@@ -2022,6 +2027,14 @@ impl Chart {
         self
     }
 
+    /// As wide as the room it is in, `height` pixels high (a chart in a card of any width).
+    #[must_use]
+    pub const fn fill(mut self, height: u32) -> Self {
+        self.size = Some((0, height));
+        self.spans = true;
+        self
+    }
+
     fn sync<M: Clone, const N: usize, const K: usize>(
         &self,
         cx: &mut Cx<'_, M, N, K>,
@@ -2031,6 +2044,9 @@ impl Chart {
         cx.tree.set_style(
             node,
             match self.size {
+                Some((_, h)) if self.spans => {
+                    Style::new().width(Length::Fill(1)).height(Length::Fixed(h))
+                }
                 Some((w, h)) => Style::new()
                     .width(Length::Fixed(w))
                     .height(Length::Fixed(h)),

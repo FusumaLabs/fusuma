@@ -1301,24 +1301,24 @@ pub fn components<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
 
 /// The Data page: numbers and how they change.
 pub fn data<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
-    let (w, h) = if look.micro {
-        (96, 48)
+    let h = if look.micro {
+        48
     } else if look.lite {
-        (180, 70)
+        70
     } else if look.card_w > 0 {
-        let w = look.card_w.clamp(120, 420);
-        (w, w * 3 / 8)
+        look.card_w.clamp(120, 420) * 3 / 8
     } else {
-        (260, 90)
+        90
     };
     let stat = || stat_card("Steps today", "8,412", "+12%", Tone::Success);
     let charts = || {
         column((
-            line_chart(&READINGS).size(w, h),
-            area_chart(&READINGS).size(w, h),
-            bar_chart(&READINGS).range(&READINGS, 0, 16).size(w, h),
+            line_chart(&READINGS).fill(h),
+            area_chart(&READINGS).fill(h),
+            bar_chart(&READINGS).range(&READINGS, 0, 16).fill(h),
         ))
         .gap(look.sm)
+        .align(CrossAlign::Stretch)
     };
     let carousel_ = || {
         carousel(

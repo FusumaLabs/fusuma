@@ -843,6 +843,22 @@ fn a_timeline_lists_its_events_marks_the_reached_ones_and_has_no_rule_after_the_
         [rule_hidden(0), rule_hidden(1), rule_hidden(2)],
         [false, false, true]
     );
+    // The dot is the size it says, and the rule runs from under it to the end of its row, so the events are joined.
+    let dots = a.tree.children(items[0]).next().unwrap();
+    let d = a.tree.children(dots).next().unwrap();
+    let rule = a.tree.children(dots).nth(1).unwrap();
+    let (dr, rr, ir) = (
+        a.tree.rect(d).unwrap(),
+        a.tree.rect(rule).unwrap(),
+        a.tree.rect(items[0]).unwrap(),
+    );
+    assert_eq!((dr.w, dr.h), (10, 10));
+    assert_eq!(rr.w, 2);
+    assert_eq!(
+        rr.y + rr.h as i32,
+        ir.y + ir.h as i32,
+        "the rule reaches the next event"
+    );
     // Items are one under another.
     let ys: Vec<i32> = items.iter().map(|i| a.tree.rect(*i).unwrap().y).collect();
     assert!(ys.windows(2).all(|w| w[1] > w[0]));
@@ -1974,4 +1990,54 @@ fn a_lifted_box_keeps_room_for_its_shadow_and_draws_it_as_the_theme_says() {
     assert_ne!(shots[0], shots[1], "sheets show under the card");
     assert_ne!(shots[0], shots[2], "a blur shows under the card");
     assert_ne!(shots[1], shots[2]);
+}
+
+#[test]
+fn a_filled_chart_is_as_wide_as_its_room_and_a_sized_one_is_not() {
+    for (chart, wide) in [
+        (fusuma::line_chart(&[1, 3, 2]).fill(40), true),
+        (fusuma::line_chart(&[1, 3, 2]).size(50, 40), false),
+    ] {
+        let mut a = Mini::new(
+            &column((chart,))
+                .width(Length::Fixed(300))
+                .align(CrossAlign::Stretch),
+        );
+        a.frame();
+        let col = a.tree.root_id().unwrap();
+        let c = a
+            .tree
+            .children(a.tree.children(col).next().unwrap())
+            .next()
+            .unwrap();
+        let r = a.tree.rect(c).unwrap();
+        assert_eq!((r.w, r.h), (if wide { 300 } else { 50 }, 40));
+    }
+}
+
+#[test]
+fn the_fold_button_of_a_tree_row_is_a_ghost_one_without_an_outline() {
+    let mut a = Mini::new(&column((
+        fusuma::tree_item("src", 0, Some(false), false, M2::Close, M2::Close),
+        fusuma::tree_item("lib.rs", 0, None, false, M2::Close, M2::Close),
+    )));
+    a.frame();
+    let b = a
+        .tree
+        .semantics()
+        .find(|s| s.icon.is_some_and(|i| i.name() == "chevron-right"))
+        .unwrap();
+    let r = b.rect;
+    // Where the button's outline would be (its left edge) is the page.
+    let edge = a
+        .scr
+        .pixel(r.x, r.y + (r.h / 2) as i32)
+        .unwrap()
+        .to_rgb565();
+    let page = a
+        .scr
+        .pixel(r.x - 1, r.y + (r.h / 2) as i32)
+        .unwrap()
+        .to_rgb565();
+    assert_eq!(edge, page, "a ghost button draws no outline at rest");
 }
