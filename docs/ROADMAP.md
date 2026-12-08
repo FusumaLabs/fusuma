@@ -1083,7 +1083,7 @@ agreement with the other engine, sizes) are shown as facts; wall time is shown w
   walks the cursor ahead once for each such child.
 - [ ] **Soft wrapping rows** are measured again by every layout that measures anything (`Dirty::SOFT`), and the settling is held to two rounds.
 - [x] **`Nodes::content_at(id, width)`**: a leaf's height from the width it is given (a text that wraps), measured at its
-  widest and again once placed, as a wrapping row. Held to Taffy with a measure function (`walk.rs`, 0 of 400 000 on four
+  widest and again once placed, as a wrapping row. Held to Taffy with a measure function (`walk.rs`, 0 of 303 000 on four
   seeds differ), to a layout from scratch, and in the `tree` fuzz target. The toolkit does not use it yet (`wrap_w`, settle passes).
 - [ ] **The two walks agree, as a test**: `flex_child`/`flex_item` and `child_of`, percent, pins, dense and soft wrapping are
   written twice (by design, see above); each is held to its own from-scratch result, but no test holds one walk to the other.
