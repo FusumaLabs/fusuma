@@ -1081,6 +1081,13 @@ agreement with the other engine, sizes) are shown as facts; wall time is shown w
   and only what they moved is placed). From scratch 71 to 38.5 µs (Taffy 100 µs, 2.6x), 43 ns a node; 600 wrapped 50 to
   42 µs (Taffy 48 µs, 0.9x to 1.1x). A flow whose first guess (the screen's width) gave another height still has its
   parent placed twice: a better first guess, or `content_at`, would end that.
+  Then: **a better first guess, and nothing measured again when it was right**. The guess is the screen (or the nearest
+  fixed width above) less the padding and margins on the way down (`room_above`), which is what a paragraph or flow in a
+  page of padded columns does get; `settle_paragraphs` then skips the ones measured at the width they got (that includes
+  every paragraph with a width of its own, which was shaped twice before). 600 wrapped 42.5 to 23.5 µs (Taffy 47 µs, 2.0x);
+  from scratch 38.3 to 35.7 µs (2.7x); cell fits 2.3 to 1.3 µs (16x); cell grows 3.9 to 2.7 µs (10.7x). Why the two
+  cell cases gained was measured (with and without the change, same run) but not traced to a line. Still measured
+  twice: one beside others in a row, where it gets less than the guess.
 - [x] **A climb that stops**: `tsubo::tree::measure_walk` no longer measures a node that is only above a change and that no
   child asked to place again (a child that changed or came out another size asks). A text that changed in its card: 3.0 to 1.9 µs.
 - [x] **What a line's children ask is kept** for a line of up to 8 (`KEPT` in `tree.rs`), read once in place of three

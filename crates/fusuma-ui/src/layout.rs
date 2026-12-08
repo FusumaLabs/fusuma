@@ -404,7 +404,8 @@ impl<const N: usize> Tree<N> {
     }
 
     /// The width a paragraph or flow `n` wraps at: its own if that is fixed, else (as its [`Intrinsic`] says) the narrowest or
-    /// widest it can be, or the width it was last placed at (`wrap_w`), else the screen's; a fit-content one is held to its limit.
+    /// widest it can be, or the width it was last placed at (`wrap_w`), else the most it can be given
+    /// ([`Self::room_above`]); a fit-content one is held to its limit.
     fn wrap_at(&self, n: &Node, wrap_w: u32) -> u32 {
         let pad = n.style.pad_w();
         if let Length::Fixed(w) = n.style.width {
@@ -413,7 +414,7 @@ impl<const N: usize> Tree<N> {
         let room = if wrap_w > 0 {
             wrap_w
         } else {
-            self.bounds.map_or(u32::MAX, |b| b.w).saturating_sub(pad)
+            self.room_above(n).saturating_sub(pad)
         };
         match n.style.wrapping() {
             Intrinsic::Auto => room,
@@ -421,6 +422,26 @@ impl<const N: usize> Tree<N> {
             Intrinsic::MaxContent => u32::MAX,
             Intrinsic::FitContent => room.min(n.style.bounds(Axis::Row).1.saturating_sub(pad)),
         }
+    }
+
+    /// The most width `n` can be given before anything is placed: the screen's, or that of the nearest node above with a
+    /// width of its own, less the padding and margins on the way down. In a page of padded columns that is the width it
+    /// does get, so it is measured once; beside others in a row it gets less, and is measured again.
+    fn room_above(&self, n: &Node) -> u32 {
+        let [l, _, r, _] = n.style.margins();
+        let mut less = l.saturating_add(r);
+        let mut above = n.parent;
+        while let Some(p) = above {
+            let p = &self.nodes[usize::from(p)];
+            let [l, _, r, _] = p.style.margins();
+            let pad = p.style.pad_w();
+            if let Length::Fixed(w) = p.style.width {
+                return w.saturating_sub(pad).saturating_sub(less);
+            }
+            less = less.saturating_add(pad).saturating_add(l).saturating_add(r);
+            above = p.parent;
+        }
+        self.bounds.map_or(u32::MAX, |b| b.w).saturating_sub(less)
     }
 
     /// Remembers for every paragraph and flow the width it was placed at, and marks the ones where that changed to be
@@ -431,14 +452,27 @@ impl<const N: usize> Tree<N> {
         }
         let mut changed = false;
         for i in 0..self.nodes.len() {
-            let n = &mut self.nodes[i];
-            let (alive, rect_w, pad) = (n.alive(), n.rect.w, n.style.pad_w());
-            if let Kind::Paragraph { wrap_w, .. } | Kind::Flow { wrap_w, .. } = &mut n.kind
-                && alive
+            let n = &self.nodes[i];
+            let (Kind::Paragraph { wrap_w: was, .. } | Kind::Flow { wrap_w: was, .. }) = n.kind
+            else {
+                continue;
+            };
+            let width = n.rect.w.saturating_sub(n.style.pad_w());
+            if !n.alive() || was == width {
+                continue;
+            }
+            // Measured at this very width already (the first guess was right, or its width is its own): nothing to do
+            // again. A flow as wide as its content was measured with columns as wide as their cells, which is another
+            // question than this one.
+            let same = self.wrap_at(n, was) == self.wrap_at(n, width)
+                && !(matches!(n.kind, Kind::Flow { .. })
+                    && n.style.width == Length::Content
+                    && was == 0);
+            if let Kind::Paragraph { wrap_w, .. } | Kind::Flow { wrap_w, .. } =
+                &mut self.nodes[i].kind
             {
-                let width = rect_w.saturating_sub(pad);
-                if *wrap_w != width {
-                    *wrap_w = width;
+                *wrap_w = width;
+                if !same {
                     if !changed {
                         // What the pass before asked for is done: from here the marks are of what has to be measured again.
                         self.clear_requests(Flags::LAYOUT);
@@ -3746,20 +3780,26 @@ mod tests {
         assert!(r.take() >= 26, "a theme change measures all");
     }
 
-    /// A flow is measured at the width of the screen before its parent has given it a width, and again at the width it got.
-    /// That second measuring is of the flow and what is above it, not of the page, and the page is placed again only where
-    /// the flow came out another height.
+    /// A flow is measured before its parent has given it a width, at the most it can get: the screen less the padding above
+    /// it. Where that is what it gets, it is measured and the page placed once; where it gets less (beside another in a row),
+    /// it is measured again, and what it moved is placed again.
     #[test]
-    fn a_flow_measured_again_at_its_width_does_not_lay_the_page_out_twice() {
-        // `w` wide boxes in a flow that is 100 wide inside a page of 108: the screen's width is the first guess.
-        let page = |w: u32| {
+    fn a_flow_measured_at_the_width_it_gets_does_not_lay_the_page_out_twice() {
+        // Six boxes, 34 wide, in a flow inside a page 100 wide: with `beside`, a box 40 wide stands next to the flow.
+        let page = |beside: bool| {
             let mut t = Tree::<64>::new();
             let root = t.column(None, Style::new().padding(4)).unwrap();
+            let row = t
+                .row(Some(root), Style::new().width(Length::Fill(1)))
+                .unwrap();
+            if beside {
+                t.spacer(Some(row), fixed(40, 10)).unwrap();
+            }
             let f = t
-                .flow(Some(root), Style::new().width(Length::Fill(1)))
+                .flow(Some(row), Style::new().width(Length::Fill(1)))
                 .unwrap();
             for _ in 0..6 {
-                t.spacer(Some(f), fixed(w, 10)).unwrap();
+                t.spacer(Some(f), fixed(34, 10)).unwrap();
             }
             let below: std::vec::Vec<_> = (0..40)
                 .map(|_| t.spacer(Some(root), fixed(10, 2)).unwrap())
@@ -3772,14 +3812,48 @@ mod tests {
                 rect(&t, below[0]),
             )
         };
-        // Three to a line at 108 and at 100: the same height, so nothing is placed a second time.
-        let (placed, flow, below) = page(30);
-        assert_eq!(placed, 48, "every node once");
-        assert_eq!((flow.w, flow.h, below.y), (100, 20, 24));
-        // Three to a line at 108, two at 100: a line more, and what is under the flow moves down.
-        let (placed, flow, below) = page(34);
+        // Two to a line at 100, which the screen's 108 would have made three: right the first time.
+        let (placed, flow, below) = page(false);
         assert_eq!((flow.w, flow.h, below.y), (100, 30, 34));
-        assert_eq!(placed, 96, "the page is placed again, since its flow grew");
+        assert_eq!(placed, 49, "every node once");
+        // 60 is left beside the box: one to a line, not the two of the first guess, and what is under it moves down.
+        let (placed, flow, below) = page(true);
+        assert_eq!((flow.w, flow.h, below.y), (60, 60, 64));
+        assert!(
+            placed > 50,
+            "what the flow moved is placed again ({placed})"
+        );
+    }
+
+    /// A paragraph is shaped once where the first guess of its width is right, and where its width is its own.
+    #[test]
+    fn a_paragraph_is_measured_once_when_it_gets_the_width_it_was_measured_at() {
+        const TEXT: &str = "a few words that do not fit one line of a narrow page and so wrap";
+        let measured = |style: Style, beside: bool| {
+            let r = Counting::new();
+            let mut t = Tree::<64>::new();
+            let root = t.column(None, Style::new().padding(4)).unwrap();
+            let row = t
+                .row(Some(root), Style::new().padding(3).width(Length::Fill(1)))
+                .unwrap();
+            if beside {
+                t.spacer(Some(row), fixed(30, 10)).unwrap();
+            }
+            let p = t
+                .paragraph_static(Some(row), TEXT, crate::TextRole::Body)
+                .unwrap();
+            t.set_style(p, style);
+            t.update(&r, &THEME, Rect::new(0, 0, 160, 400));
+            r.take()
+        };
+        // 160 less the padding of the page and of the row.
+        let once = measured(Style::new().width(Length::Fixed(146)), false);
+        assert!(once > 0);
+        assert_eq!(measured(Style::new().width(Length::Fill(1)), false), once);
+        assert!(
+            measured(Style::new().width(Length::Fill(1)), true) > once,
+            "beside a box it gets less than the guess, and is measured at that"
+        );
     }
 
     #[test]
