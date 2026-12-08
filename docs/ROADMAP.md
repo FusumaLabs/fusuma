@@ -1024,6 +1024,76 @@ retained (focus, scrolling, dialogs built in), one app for pixels and cells, `no
 - The C++ Skia
 - A design-tool file format such as Rive's (playing Lottie and SVG is in scope)
 
+## Comparison benches and what the layout, view and renderer review found (2026-12-09)
+
+From a read of `tsubo`, the toolkit walk, the view layer and the renderers, and a fresh run of the Taffy benches. Nothing below is
+built yet. A fresh run on the same machine (Taffy 0.15.1): `tsubo` alone 838 boxes from scratch 30.1 µs against 82.8 µs (2.7x);
+`fusuma-ui` 902 nodes from scratch 85.7 µs against 97.5 µs (1.1x, not the 63 µs and 1.5x of the table below); a cell that fits
+2.4 against 21.1 µs; a cell that grows 3.9 against 28.9 µs; 60 deep 10.8 against 137.7 µs; 600 wrapped boxes 50.2 against 46.9 µs
+(we are slower); 0 against 1 551 allocations.
+
+### Comparison benches fit to publish
+
+The aim: numbers the website can show, made by a script and never typed by hand. Exact numbers (allocations, instruction counts,
+agreement with the other engine, sizes) are shown as facts; wall time is shown with its method and its spread.
+
+- [ ] **A bench crate of its own** (`benches/layout-compare`, its own `[workspace]` as `benches/cross-toolkit`, so the other
+  engines stay out of the lockfile): Criterion (warm-up, `black_box`, median and confidence interval), not `#[ignore]` tests that print a mean.
+- [ ] **One scene description builds every side**, and a bench asserts the rectangles agree (with the tolerance said) before it
+  times anything. No comparison without that assert.
+- [ ] **Taffy twice**: `TaffyTree` as most people use it (what is measured today), and its low-level API over a flat tree with
+  rounding off and no style clone in the timed loop (Taffy at its best). Both are published.
+- [ ] **Other layout engines**, each only for the scenes it can express: Yoga (`yoga`), Morphorm, Clay (`clay-layout`).
+- [ ] **Toolkits, as a second table** (layout plus widget work, so never mixed with the engine table): iced (there:
+  `benches/cross-toolkit`), egui, Masonry. Said for each: what a frame does there that it does not do here, and the other way round.
+- [ ] **The scenes**: from scratch, a small change, a change that moves siblings, a deep tree, a wrapping row, a grid, a new
+  screen size; at 100, 1 000 and 10 000 nodes. The ones we lose are in it (600 wrapped boxes).
+- [ ] **Exact numbers**: allocations in a pass; instruction counts with `iai-callgrind` on the Linux runner (the same every
+  run, so they gate regressions; wall time only informs); stack used; node size; code size of the engine alone (thumbv6m).
+- [ ] **What each engine does not do**, as a table beside the numbers (ours: no height from a given width in `tsubo::tree`, 8
+  grid columns, no `minmax`, no line placement, no wrapping column, no `order`; theirs: no incremental marks of this kind, allocation).
+- [ ] **Where it came from**, in the output: commit, version of each engine, rustc, CPU, date. One Nushell script writes
+  `bench.json`; the website draws its table from that file. A CI job on a quiet runner makes it again.
+- [ ] **The table below is brought up to date** from that file (its from-scratch row is stale), and the `tsubo` and `fusuma-ui`
+  rows are kept apart: they are different trees (838 and 902 nodes).
+
+### Layout: what to make better
+
+- [ ] **The toolkit walk costs about 2.5 times `tsubo::tree` for each node** (95 ns against 36 ns; different trees, so rough). A
+  sampling profile of `fusuma-ui/src/layout.rs` from scratch; it is also why a wrapping row loses to Taffy.
+- [ ] **A climb that stops**: `tsubo::tree::measure_walk` measures every node above a marked one again, also when the child kept
+  its size. Stop where a node keeps its size and no child had `Dirty::OWN`.
+- [ ] **`Nodes::style` gives a `Style` by value**, and `child_of` runs three times for each child in `place_line`; with a fill
+  that has a least or a most, the bisection in `Plan::solve` adds some 20 to 30 passes that each build every `Child` again. A
+  reference or a split into hot and cold fields; the `Item`s of a short row kept on the stack.
+- [ ] **Quadratic paths**: `Kids::least` looks at every child for each step of a dense grid; a stretched child over several rows
+  walks the cursor ahead once for each such child.
+- [ ] **Soft wrapping rows** are measured again by every layout that measures anything (`Dirty::SOFT`), and the settling is held to two rounds.
+- [ ] **`Nodes::content(id, width)`**: a leaf's height from the width it is given (a text that wraps). The largest thing
+  Taffy does that `tsubo::tree` does not; the toolkit works around it with `wrap_w` and settle passes.
+- [ ] **The two walks agree, as a test**: `flex_child`/`flex_item` and `child_of`, percent, pins, dense and soft wrapping are
+  written twice (by design, see above); each is held to its own from-scratch result, but no test holds one walk to the other.
+- [ ] **Oracle gaps**: baselines, pins and `max_lines` have no Taffy oracle; overflowing cases are left out; the tolerance is up to 2 px.
+
+### View layer: what to make better
+
+- [ ] `view()` runs in whole after every message; only `lazy`/`memo` skip work, and their key is written by hand (a stale key
+  shows a stale page). A check in debug builds that a skipped part would have built the same nodes.
+- [ ] The fixed limits (`TASK_CAP` 4, `SUB_CAP` 4, a queue of 16, 8 timers) are counted in `Lost` when passed: easy to miss in a release build.
+- [ ] A change of `Either` branch drops focus, hover and scroll of what was under it.
+- [ ] No hook for when a view goes away (an effect tied to a view cannot be stopped by it).
+
+### Renderers: what to make better
+
+- [ ] **Vello on the GPU draws the whole scene each frame**; damage only narrows what is read back.
+- [ ] **An image is copied for each draw** (`to_vec`), and on the GPU a texture is made and filled for it each frame. Keep them by image.
+- [ ] The scene is recorded again each frame; nothing is kept for a node or a layer that did not change.
+- [ ] The text cache holds 48 entries in a `Vec` (a linear search, `remove(0)` to forget); labels are measured and shortened at every paint.
+- [ ] Beyond 8 nested scroll or fade levels a node loses its clip or its layer without a word (`OPEN` in `paint.rs`).
+- [ ] The integer renderer: no path clip and no mask; blur and mask layers fall back to a plain layer; blends and radial gradients go pixel by pixel.
+- [ ] No scale and no rotation in `Renderer`; a screen's density goes through the theme, so nothing sits between two pixels.
+- [ ] The CPU and GPU Vello adapters each write `shift_picture`, `forget_drawn`, the glyph and the group code.
+
 ## Layout against Taffy (`crates/fusuma-ui/tests/taffy_bench.rs`, run by hand with `--ignored`)
 
 Same dashboard (36 cards in a 4-column grid, each a header row and five rows of three filling cells, 902 nodes), after checking that
