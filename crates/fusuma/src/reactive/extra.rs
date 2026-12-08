@@ -14,6 +14,7 @@ use super::{
     Cx, Imperative, View, button, chip_group, column, dialog, drop_target, each, icon, imperative,
     navigation_rail, row, search_bar, side_sheet, slider, stamp, stepper, text, text_field, wrap,
 };
+use fusuma_ui::FxSpec;
 
 /// Tags as buttons that wrap, each with a cross to remove it, and a field to type the next one into (Enter adds it).
 ///
@@ -531,4 +532,24 @@ pub fn navigation_drawer<'a, M: Clone + 'a>(
     side_sheet(open, false, (navigation_rail(labels, chosen, on_pick),))
         .padding(8)
         .on_dismiss(on_dismiss)
+}
+
+/// A block of moving light: a shimmer, CRT scanlines, a glow or an aurora, as `spec` says (see [`FxSpec`]). Give it a size
+/// with `.width(..)` and `.height(..)`; its period, direction, strength, colour and corners are in the spec, so every one can
+/// be changed. A spec with a period of 0 is a still frame, and an effect that does not move asks for no frames.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{FxSpec, Length, Sweep, effect};
+/// let view = effect::<()>(FxSpec::shimmer().period(900).direction(Sweep::Left))
+///     .width(Length::Fixed(120))
+///     .height(Length::Fixed(16));
+/// # fusuma::doc::picture::<(), _>("effect", &view);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.nodes(), 1);
+/// ```
+#[must_use]
+pub const fn effect<M>(spec: FxSpec) -> super::Hosted<fusuma_ui::Fx, M> {
+    super::widget(&fusuma_ui::FX, spec)
 }

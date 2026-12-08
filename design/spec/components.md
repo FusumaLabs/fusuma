@@ -185,3 +185,9 @@ Made from `design/components.toml` by the test `design_catalog`; do not edit. Ev
 | component | look | states | tokens | page |
 | --- | --- | --- | --- | --- |
 | `number_stepper` | A number with minus and plus buttons that keep it in range; at an end the button does nothing. | - | `color/primary` `color/border-strong` | Pickers |
+
+## Display
+
+| component | look | states | tokens | page |
+| --- | --- | --- | --- | --- |
+| `effect` | Moving light in a block, chosen by its spec: a shimmer band (period, width, direction, strength, colour), CRT scanlines with a rolling bar, a breathing glow on the edge, a drifting aurora. A period of 0 is a still frame. | - | `color/surface` `color/surface-raised` `color/primary` `color/info` | Effects |

@@ -179,6 +179,14 @@ pub enum PageMsg {
     CornerSet(u8),
     /// The corner lines: 0 the design's own, 1 off, 2 short, 3 long.
     CornerLines(u8),
+    /// The way the shimmer sweeps: 0 right, 1 left, 2 down, 3 up.
+    ShimmerWay(u8),
+    /// How long one sweep of the shimmer takes, in tenths of a second (0 stops it).
+    ShimmerTenths(u16),
+    /// How far the frosted glass blurs, in pixels.
+    FrostBlur(u16),
+    /// How much of the card colour lies over the frosted glass, 0 to 1000.
+    FrostTint(u16),
     /// How round, a quarter of a percent (250 is the design's own).
     Roundness(u16),
     /// An icon of the Icons page, by its index.
@@ -395,6 +403,10 @@ pub struct Extra {
     pub corner_set: u8,
     /// The corner lines of the Shape page (see [`PageMsg::CornerLines`]).
     pub corner_lines: u8,
+    pub shimmer_way: u8,
+    pub shimmer_tenths: u16,
+    pub frost_blur: u16,
+    pub frost_tint: u16,
     /// The size of the radii: 0 to 1000, 250 as the design says (see [`PageMsg::Roundness`]).
     pub roundness: u16,
     /// The row of the long list that was picked.
@@ -469,6 +481,10 @@ impl Extra {
         corner_shape: 0,
         corner_set: 0,
         corner_lines: 0,
+        shimmer_way: 0,
+        shimmer_tenths: 14,
+        frost_blur: 6,
+        frost_tint: 550,
         roundness: 250,
         long_pick: 0,
         load: 0,
@@ -1455,7 +1471,7 @@ pub fn data<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
 }
 
 /// The Effects page: what the renderer draws beyond boxes and text. The shader moves.
-pub fn effects<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
+pub fn effects<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     use crate::effects::{BANDS, Effect, SWATCH};
     let swatch = move |e: Effect, n: u32| {
         column((widget(&SWATCH, n), text(e.name()).caption())).gap(look.sm)
@@ -1493,7 +1509,65 @@ pub fn effects<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
         (!look.micro).then(|| section("Frost: the page behind it, blurred")),
         #[cfg(feature = "box-model")]
         frost_demo(look),
+        (!look.micro).then(|| {
+            row((
+                text("Blur").caption(),
+                slider(s.x.frost_blur * 1000 / 24).on_change(|p| PageMsg::FrostBlur(p * 24 / 1000)),
+                text("Tint").caption(),
+                slider(s.x.frost_tint).on_change(PageMsg::FrostTint),
+            ))
+            .gap(look.sm)
+            .align(CrossAlign::Center)
+        }),
+        (!look.micro).then(|| section("Light that moves: shimmer, scanlines, glow, aurora")),
+        motion_demo(look, s),
     )
+}
+
+/// The moving effects with the shimmer's way and speed chosen by the controls under them.
+fn motion_demo<'a>(look: Look, s: State<'a>) -> impl fusuma::View<PageMsg> + 'a {
+    use fusuma::{FxSpec, Sweep, effect};
+    let way =
+        [Sweep::Right, Sweep::Left, Sweep::Down, Sweep::Up][usize::from(s.x.shimmer_way.min(3))];
+    let shimmer = FxSpec::shimmer()
+        .direction(way)
+        .period(s.x.shimmer_tenths * 100);
+    let tile = |name: &'a str, spec: FxSpec| {
+        column((
+            effect(spec)
+                .width(Length::Fixed(120))
+                .height(Length::Fixed(56)),
+            text(name).caption(),
+        ))
+        .gap(look.sm)
+    };
+    column((
+        wrap((
+            tile("Shimmer", shimmer),
+            tile("Scanlines", FxSpec::scanlines()),
+            tile("Glow", FxSpec::glow()),
+            tile("Aurora", FxSpec::aurora()),
+        ))
+        .width(Length::Fill(1))
+        .gap(look.md),
+        (!look.micro).then(|| {
+            segmented(
+                &["Right", "Left", "Down", "Up"],
+                usize::from(s.x.shimmer_way),
+                |i| PageMsg::ShimmerWay(i as u8),
+            )
+        }),
+        (!look.micro).then(|| {
+            row((
+                text("Speed").caption(),
+                slider(s.x.shimmer_tenths * 1000 / 30)
+                    .on_change(|p| PageMsg::ShimmerTenths(p * 30 / 1000)),
+            ))
+            .gap(look.sm)
+            .align(CrossAlign::Center)
+        }),
+    ))
+    .gap(look.sm)
 }
 
 /// A card whose background fades from the top to the bottom: a [`Surface::Gradient`] of the theme's colours.

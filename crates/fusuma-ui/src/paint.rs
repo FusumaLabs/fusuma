@@ -13,10 +13,6 @@ fn contains(outer: &Rect, inner: &Rect) -> bool {
         && inner.bottom() <= outer.bottom()
 }
 
-/// The blur radius of [`Surface::Frost`](crate::theme::Surface::Frost), in pixels.
-const FROST_BLUR: u32 = 6;
-/// How much of the card colour shows over the blur (255 is solid).
-const FROST_TINT: u8 = 140;
 /// The same where nothing can be blurred: nearly solid, so the text on it is as easy to read.
 const FROST_SOLID: u8 = 245;
 
@@ -430,10 +426,15 @@ impl<const N: usize> Tree<N> {
                             corners.within(r, rect, |r, radius| r.fill_gradient(rect, radius, g))?
                         }
                         None if n.style.background == crate::theme::Surface::Frost => {
-                            let blurred = corners.within(r, rect, |r, radius| {
-                                r.blur_backdrop(rect, radius, FROST_BLUR)
-                            })?;
-                            let a = if blurred { FROST_TINT } else { FROST_SOLID };
+                            let blurred = theme.decor.frost_blur != 0
+                                && corners.within(r, rect, |r, radius| {
+                                    r.blur_backdrop(rect, radius, u32::from(theme.decor.frost_blur))
+                                })?;
+                            let a = if blurred || theme.decor.frost_blur == 0 {
+                                theme.decor.frost_tint
+                            } else {
+                                FROST_SOLID.max(theme.decor.frost_tint)
+                            };
                             corners.fill(r, rect, color.with_alpha(a))?;
                         }
                         None => corners.fill(r, rect, color)?,

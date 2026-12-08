@@ -661,6 +661,10 @@ impl Model {
         if let Some(style) = self.corner_style() {
             t = t.with_corner_style(style);
         }
+        t = t.with_frost(
+            self.x.frost_blur as u8,
+            (u32::from(self.x.frost_tint) * 255 / 1000) as u8,
+        );
         t = match self.x.corner_lines {
             1 => t.with_ticks(0),
             2 => t.with_ticks(5),
@@ -840,6 +844,10 @@ impl Model {
             P::CornerShape(i) => self.x.corner_shape = i.min(4),
             P::CornerSet(i) => self.x.corner_set = i.min(3),
             P::CornerLines(i) => self.x.corner_lines = i.min(3),
+            P::ShimmerWay(i) => self.x.shimmer_way = i.min(3),
+            P::ShimmerTenths(t) => self.x.shimmer_tenths = t.min(30),
+            P::FrostBlur(b) => self.x.frost_blur = b.min(24),
+            P::FrostTint(t) => self.x.frost_tint = t.min(1000),
             P::Roundness(v) => self.x.roundness = v.min(1000),
             P::IconPick(i) => {
                 self.x.icon_pick = i;
@@ -4896,6 +4904,32 @@ mod tests {
         App::tick(&mut s, 600);
         s.frame(&mut r).unwrap();
         assert_ne!(first, grab(&r), "the shader moved the picture");
+    }
+
+    #[test]
+    fn the_effects_page_chooses_the_shimmer_way_and_speed_and_the_frost() {
+        let (mut s, mut r) = app();
+        go(&mut s, Page::Effects);
+        settle(&mut s);
+        s.frame(&mut r).unwrap();
+        assert_eq!(
+            (s.model().x.shimmer_way, s.model().x.shimmer_tenths),
+            (0, 14)
+        );
+        s.send(pages::PageMsg::ShimmerWay(2));
+        s.send(pages::PageMsg::ShimmerTenths(5));
+        s.send(pages::PageMsg::FrostBlur(99));
+        s.send(pages::PageMsg::FrostTint(400));
+        settle(&mut s);
+        s.frame(&mut r).unwrap();
+        let x = &s.model().x;
+        assert_eq!((x.shimmer_way, x.shimmer_tenths), (2, 5));
+        assert_eq!((x.frost_blur, x.frost_tint), (24, 400), "blur is capped");
+        // The theme the page is drawn with carries the glass.
+        let t = s
+            .model()
+            .theme(&fusuma::Env::new(fusuma::Screen::new(1024, 600)));
+        assert_eq!((t.decor.frost_blur, t.decor.frost_tint), (24, 102));
     }
 
     #[test]

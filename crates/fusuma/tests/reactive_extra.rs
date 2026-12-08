@@ -352,3 +352,19 @@ fn a_navigation_drawer_slides_in_from_the_left_and_sends_the_pick() {
     );
     assert_eq!(p.tap("Search"), Some(E::Pick(1)));
 }
+
+#[test]
+fn an_effect_is_one_node_of_the_size_it_is_given_and_its_spec_changes_it_in_place() {
+    use fusuma::{FxSpec, Length, Sweep, effect};
+    let view = |spec| {
+        column((effect::<E>(spec)
+            .width(Length::Fixed(80))
+            .height(Length::Fixed(20)),))
+    };
+    let mut p = Page::new(&view(FxSpec::shimmer()));
+    p.frame();
+    let before = p.tree.len();
+    p.show(&view(FxSpec::shimmer().direction(Sweep::Up).period(500)));
+    p.frame();
+    assert_eq!(p.tree.len(), before, "a new spec does not add nodes");
+}

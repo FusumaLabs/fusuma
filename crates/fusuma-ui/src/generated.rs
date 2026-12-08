@@ -1164,6 +1164,8 @@ pub(crate) const CYBERDECK_THEME: Theme = Theme {
         lattice: 0,
         bar: 0,
         outline: false,
+        frost_blur: 6,
+        frost_tint: 140,
     },
     corner_style: CornerStyle {
         kind: CornerKind::Chamfer,
@@ -1221,6 +1223,8 @@ pub(crate) const FUSUMA_THEME: Theme = Theme {
         lattice: 0,
         bar: 4,
         outline: true,
+        frost_blur: 6,
+        frost_tint: 140,
     },
     corner_style: CornerStyle {
         kind: CornerKind::Round,

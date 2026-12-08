@@ -984,3 +984,11 @@ kind = "drawn"
 page = "Pickers"
 tokens = ["color/surface", "color/border"]
 look = "The destinations as a rail in a sheet that slides in from the left edge; modal, dimmed behind."
+
+[[component]]
+name = "effect"
+group = "Display"
+kind = "drawn"
+page = "Effects"
+tokens = ["color/surface", "color/surface-raised", "color/primary", "color/info"]
+look = "Moving light in a block, chosen by its spec: a shimmer band (period, width, direction, strength, colour), CRT scanlines with a rolling bar, a breathing glow on the edge, a drifting aurora. A period of 0 is a still frame."

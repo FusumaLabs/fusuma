@@ -363,6 +363,15 @@ impl Theme {
         self
     }
 
+    /// This theme with frosted glass that blurs `blur` pixels and lets `tint` of 255 of the card colour lie over it: a lower
+    /// tint is clearer glass, 0 blur is clear.
+    #[must_use]
+    pub const fn with_frost(mut self, blur: u8, tint: u8) -> Self {
+        self.decor.frost_blur = blur;
+        self.decor.frost_tint = tint;
+        self
+    }
+
     /// This theme with every radius `permille` thousandths of what it was: 0 for square boxes, 2000 for twice as round.
     /// Apply it to the design's own theme; applied twice it multiplies twice.
     #[must_use]

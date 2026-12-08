@@ -79,6 +79,9 @@ impl<const N: usize> Cells for Kids<'_, N> {
     }
 }
 
+/// How many children of a line are kept while it is placed (some 100 bytes each, on the stack).
+const KEPT: usize = 8;
+
 fn weight(w: u16) -> u32 {
     u32::from(w.max(1))
 }
@@ -1024,15 +1027,20 @@ impl<const N: usize> Tree<N> {
         // In one look at the children: how much the fixed and content-sized ones take, how many shares there are, how many auto
         // margins along the flow will take what `justify` would have spread, and, along a row, where the lowest first line of text
         // is among the children that are aligned by their baseline (they hang from it).
+        // What the first children ask is kept, so that a short line (most are) reads each child once and not again to place it.
         let mut sums = Sums::default();
+        let mut kept = [None::<Child>; KEPT];
+        let mut count = 0;
         let mut c = self.nodes[i].first;
         while let Some(ci) = c {
             let child = &self.nodes[usize::from(ci)];
             if !child.skipped() {
-                sums.add(
-                    &line,
-                    &Self::flex_child(child, &line, st.align, flip, room_main),
-                );
+                let asks = Self::flex_child(child, &line, st.align, flip, room_main);
+                sums.add(&line, &asks);
+                if let Some(slot) = kept.get_mut(count) {
+                    *slot = Some(asks);
+                }
+                count += 1;
             }
             c = child.next;
         }
@@ -1055,7 +1063,14 @@ impl<const N: usize> Tree<N> {
                 start = -(i64::from(*offset) + i64::from(*over));
             }
         }
-        let mut run = {
+        let mut run = if count <= KEPT {
+            let each = |f: &mut dyn FnMut(&Item)| {
+                for child in kept.iter().flatten() {
+                    f(&child.item);
+                }
+            };
+            line.run(&sums, &each, start)
+        } else {
             let first = self.nodes[i].first;
             let nodes = &self.nodes;
             let each = |f: &mut dyn FnMut(&Item)| {
@@ -1072,6 +1087,7 @@ impl<const N: usize> Tree<N> {
             };
             line.run(&sums, &each, start)
         };
+        let mut at = 0;
         let mut c = self.nodes[i].first;
         while let Some(ci) = c {
             let ci = usize::from(ci);
@@ -1085,7 +1101,11 @@ impl<const N: usize> Tree<N> {
                 c = next;
                 continue;
             }
-            let child = Self::flex_child(&self.nodes[ci], &line, st.align, flip, room_main);
+            let child = match kept.get(at).copied().flatten() {
+                Some(child) if count <= KEPT => child,
+                _ => Self::flex_child(&self.nodes[ci], &line, st.align, flip, room_main),
+            };
+            at += 1;
             let rect = run.place(&child).rect(inner, axis, flip);
             let (sx, sy) = self.nodes[ci].shift;
             self.put_child(ci, rect.translate(i32::from(sx), i32::from(sy)));
@@ -1297,6 +1317,51 @@ mod tests {
             .collect();
         t.update(&screen(), &THEME, Rect::new(0, 0, room, 400));
         (t, kids, f)
+    }
+
+    /// A line gives its room out the same whether what its children ask was kept while it was placed (up to `KEPT` of them)
+    /// or read from each of them again (a longer line).
+    #[test]
+    fn a_line_shares_its_room_the_same_whether_its_children_are_kept_or_read_again() {
+        for n in 2..=20u32 {
+            let mut t = Tree::<64>::new();
+            let row = t
+                .row(None, Style::new().width(Length::Fixed(700)).gap(3))
+                .unwrap();
+            let kids: std::vec::Vec<_> = (0..n)
+                .map(|k| {
+                    let st = if k == 1 {
+                        fixed(31, 10)
+                    } else {
+                        Style::new()
+                            .width(Length::Fill(1))
+                            .height(Length::Fixed(10))
+                    };
+                    t.spacer(Some(row), st).unwrap()
+                })
+                .collect();
+            t.update(&screen(), &THEME, Rect::new(0, 0, 800, 400));
+            // The fills share what the fixed one and the gaps leave, the pixels left over going to the first of them.
+            let room = 700 - 31 - 3 * (n - 1);
+            let mut x = 0;
+            let mut given = 0;
+            for (k, &id) in kids.iter().enumerate() {
+                let r = rect(&t, id);
+                assert_eq!(r.x, x, "{n} children, child {k}");
+                if k == 1 {
+                    assert_eq!(r.w, 31, "{n} children");
+                } else {
+                    assert!(
+                        r.w.abs_diff(room / (n - 1)) <= 1,
+                        "{n} children, child {k}: {}",
+                        r.w
+                    );
+                    given += r.w;
+                }
+                x += r.w as i32 + 3;
+            }
+            assert_eq!(given, room, "{n} children: all the room is given out");
+        }
     }
 
     #[test]
