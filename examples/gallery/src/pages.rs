@@ -1478,7 +1478,12 @@ pub fn effects<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     };
     (
         (!look.lite).then(|| text("Effects").title()),
+        (!look.micro).then(|| section("Gradients")),
         wrap((
+            swatch(Effect::Linear, 0),
+            swatch(Effect::Stops, 1),
+            swatch(Effect::Radial, 2),
+            swatch(Effect::Dashes, 3),
             column((
                 widget(
                     &BANDS,
@@ -1492,21 +1497,18 @@ pub fn effects<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                 text("Shader, animated").caption(),
             ))
             .gap(look.sm),
-            swatch(Effect::Linear, 0),
-            swatch(Effect::Stops, 1),
-            swatch(Effect::Radial, 2),
-            swatch(Effect::Dashes, 3),
         ))
         .width(Length::Fill(1))
         .gap(look.md),
-        (!look.micro).then(|| section("Fades: a surface from the theme's colours")),
+        (!look.micro).then(|| text("From the theme's colours").caption()),
         row((
             fade_card(look, "Sheen", Fade::Sheen),
             fade_card(look, "Primary", Fade::Primary),
             fade_card(look, "Danger", Fade::Tone(Tone::Danger)),
         ))
         .gap(look.sm),
-        (!look.micro).then(|| section("Frost: the page behind it, blurred")),
+        (!look.micro).then(|| section("Frosted glass")),
+        (!look.micro).then(|| text("The page behind it, blurred").caption()),
         #[cfg(feature = "box-model")]
         frost_demo(look),
         (!look.micro).then(|| {
@@ -1897,31 +1899,28 @@ pub fn charts<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
 /// cannot blur (no room for a layer) the card is nearly solid instead.
 #[cfg(feature = "box-model")]
 fn frost_demo<'a>(look: Look) -> impl fusuma::View<PageMsg> + 'a {
+    let band = |surface| {
+        column(())
+            .width(Length::Fill(1))
+            .height(Length::Fixed(150))
+            .background(surface)
+    };
+    let card = |title, note, x, y| {
+        column((text(title).title(), text(note).caption()))
+            .width(Length::Fixed(if look.micro { 150 } else { 280 }))
+            .height(Length::Fixed(88))
+            .padding(look.sm)
+            .round(Round::Medium)
+            .background(Surface::Frost)
+            .pin(fusuma::Pin::TopLeft, x, y)
+    };
     row((
-        column(())
-            .width(Length::Fill(1))
-            .height(Length::Fixed(96))
-            .background(Surface::Primary),
-        column(())
-            .width(Length::Fill(1))
-            .height(Length::Fixed(96))
-            .background(Surface::Tone(Tone::Info)),
-        column(())
-            .width(Length::Fill(1))
-            .height(Length::Fixed(96))
-            .background(Surface::Tone(Tone::Success)),
-        column((
-            text("Frosted glass").title(),
-            text("blurred behind").caption(),
-        ))
-        // What is left of the box after the offset, at most 220: it stays inside a narrow box.
-        .width(Length::Fill(1))
-        .max_size(if look.micro { 120 } else { 220 }, 0)
-        .height(Length::Fixed(64))
-        .padding(look.sm)
-        .round(Round::Medium)
-        .background(Surface::Frost)
-        .pin(fusuma::Pin::TopLeft, 130, 16),
+        band(Surface::Primary),
+        band(Surface::Tone(Tone::Info)),
+        band(Surface::Tone(Tone::Success)),
+        band(Surface::Tone(Tone::Danger)),
+        card("Frosted glass", "blurred behind", 40, 14),
+        card("Seam", "colours blend", 480, 48),
     ))
 }
 
