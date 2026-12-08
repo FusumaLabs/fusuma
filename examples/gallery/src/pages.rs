@@ -1907,7 +1907,7 @@ fn frost_demo<'a>(look: Look) -> impl fusuma::View<PageMsg> + 'a {
     };
     let card = |title, note, x, y| {
         column((text(title).title(), text(note).caption()))
-            .width(Length::Fixed(if look.micro { 150 } else { 280 }))
+            .width(Length::Fixed(if look.compact { 150 } else { 250 }))
             .height(Length::Fixed(88))
             .padding(look.sm)
             .round(Round::Medium)
@@ -1919,8 +1919,8 @@ fn frost_demo<'a>(look: Look) -> impl fusuma::View<PageMsg> + 'a {
         band(Surface::Tone(Tone::Info)),
         band(Surface::Tone(Tone::Success)),
         band(Surface::Tone(Tone::Danger)),
-        card("Frosted glass", "blurred behind", 40, 14),
-        card("Seam", "colours blend", 480, 48),
+        card("Frost", "blurred", 40, 14),
+        (look.columns >= 3).then(|| card("Seam", "blended", 330, 48)),
     ))
 }
 
