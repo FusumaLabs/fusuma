@@ -661,6 +661,12 @@ impl Model {
         if let Some(style) = self.corner_style() {
             t = t.with_corner_style(style);
         }
+        t = match self.x.corner_lines {
+            1 => t.with_ticks(0),
+            2 => t.with_ticks(5),
+            3 => t.with_ticks(14),
+            _ => t,
+        };
         t.with_text_scale(u32::from(env.text_scale))
             .scaled(env.scale())
             .with_motion(budget)
@@ -833,6 +839,7 @@ impl Model {
             P::Blur(v) => self.x.blur = v.min(1000),
             P::CornerShape(i) => self.x.corner_shape = i.min(4),
             P::CornerSet(i) => self.x.corner_set = i.min(3),
+            P::CornerLines(i) => self.x.corner_lines = i.min(3),
             P::Roundness(v) => self.x.roundness = v.min(1000),
             P::IconPick(i) => {
                 self.x.icon_pick = i;

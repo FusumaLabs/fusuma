@@ -50,37 +50,87 @@ impl Decor {
     }
 }
 
-/// The two arms of a tick at each corner of `r`, `arm` long and `w` thick, inside the rectangle; none at the corners in `cut`.
+/// The two arms of a tick at each corner of `r`, `arm` long and `w` thick, inside the rectangle. A square corner gets two
+/// straight arms; a round one gets the arms along the edges and, between them, an arc that follows the curve, so the highlight
+/// is a line that runs round the corner; a cut or scooped corner gets none.
 pub(crate) fn ticks<R: Renderer>(
     r: &mut R,
     rect: Rect,
     arm: u32,
     w: u32,
     color: Color,
-    cut: fusuma_render::CornerSet,
+    corners: fusuma_render::Corners,
 ) -> Result<(), R::Error> {
-    use fusuma_render::CornerSet as C;
+    use fusuma_render::{CornerKind, CornerSet as C};
     if arm == 0 || rect.w < arm.saturating_mul(2) || rect.h < arm.saturating_mul(2) {
         return Ok(());
     }
     let w = w.max(1);
-    let (x0, y0) = (rect.x, rect.y);
-    let x1 = rect.x + (rect.w - arm) as i32;
-    let y1 = rect.y + (rect.h - arm) as i32;
-    let xe = rect.x + (rect.w - w) as i32;
-    let ye = rect.y + (rect.h - w) as i32;
-    // Horizontal arm then vertical arm at each of the four corners.
-    for (corner, ((hx, hy), (vx, vy))) in [
-        (C::TOP_LEFT, ((x0, y0), (x0, y0))),
-        (C::TOP_RIGHT, ((x1, y0), (xe, y0))),
-        (C::BOTTOM_LEFT, ((x0, ye), (x0, y1))),
-        (C::BOTTOM_RIGHT, ((x1, ye), (xe, y1))),
-    ] {
-        if cut.has(corner) {
+    let size = corners.size.min(rect.w / 2).min(rect.h / 2);
+    let (x0, y0) = (i64::from(rect.x), i64::from(rect.y));
+    let (x1, y1) = (x0 + i64::from(rect.w), y0 + i64::from(rect.h));
+    let (wi, ai, si) = (i64::from(w), i64::from(arm), i64::from(size));
+    // Each corner: the point, the direction of travel arriving at it and leaving it (clockwise), as in `Corners`.
+    let all = [
+        (C::TOP_LEFT, (x0, y0), (0, -1), (1, 0)),
+        (C::TOP_RIGHT, (x1, y0), (1, 0), (0, 1)),
+        (C::BOTTOM_RIGHT, (x1, y1), (0, 1), (-1, 0)),
+        (C::BOTTOM_LEFT, (x0, y1), (-1, 0), (0, -1)),
+    ];
+    let pt = |x: i64, y: i64| Point::new(x as i32, y as i32);
+    // A bar from `p` along `d` for `len`, `w` thick towards `n`.
+    let bar = |r: &mut R, p: (i64, i64), d: (i64, i64), n: (i64, i64), len: i64| {
+        let q = (p.0 + d.0 * len + n.0 * wi, p.1 + d.1 * len + n.1 * wi);
+        let (xa, xb) = (p.0.min(q.0), p.0.max(q.0));
+        let (ya, yb) = (p.1.min(q.1), p.1.max(q.1));
+        r.fill_rect(
+            Rect::new(xa as i32, ya as i32, (xb - xa) as u32, (yb - ya) as u32),
+            0,
+            color,
+        )
+    };
+    for (flag, c, u, v) in all {
+        let shaped = corners.style.set.has(flag);
+        let round = shaped && size > 0 && matches!(corners.style.kind, CornerKind::Round);
+        if shaped && !round {
             continue;
         }
-        r.fill_rect(Rect::new(hx, hy, arm, w), 0, color)?;
-        r.fill_rect(Rect::new(vx, vy, w, arm), 0, color)?;
+        let s = if round { si } else { 0 };
+        if round && (rect.w < 2 * (arm + size) || rect.h < 2 * (arm + size)) {
+            continue;
+        }
+        // The arm on the edge that arrives at the corner starts `s` before it, the other `s` after it, both reaching away.
+        // The arriving edge runs along `u`, so its arm goes back; its inside is `v`, and the other way round.
+        let a = (c.0 - u.0 * s, c.1 - u.1 * s);
+        let b = (c.0 + v.0 * s, c.1 + v.1 * s);
+        let nv = (-u.0, -u.1);
+        let a_far = (a.0 - u.0 * ai, a.1 - u.1 * ai);
+        bar(r, a_far, u, v, ai)?;
+        bar(r, b, v, nv, ai)?;
+        if round {
+            // The ring of the curve: the outer arc, the inner one back.
+            let k = si * 5523 / 10_000;
+            let si2 = (si - wi).max(0);
+            let k2 = si2 * 5523 / 10_000;
+            let a2 = (a.0 + v.0 * wi, a.1 + v.1 * wi);
+            let b2 = (b.0 + nv.0 * wi, b.1 + nv.1 * wi);
+            let path = [
+                PathCmd::MoveTo(pt(a.0, a.1)),
+                PathCmd::CubicTo(
+                    pt(a.0 + u.0 * k, a.1 + u.1 * k),
+                    pt(b.0 - v.0 * k, b.1 - v.1 * k),
+                    pt(b.0, b.1),
+                ),
+                PathCmd::LineTo(pt(b2.0, b2.1)),
+                PathCmd::CubicTo(
+                    pt(b2.0 - v.0 * k2, b2.1 - v.1 * k2),
+                    pt(a2.0 + u.0 * k2, a2.1 + u.1 * k2),
+                    pt(a2.0, a2.1),
+                ),
+                PathCmd::Close,
+            ];
+            r.fill_path(&path, color)?;
+        }
     }
     Ok(())
 }

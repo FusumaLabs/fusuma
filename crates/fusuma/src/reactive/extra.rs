@@ -100,6 +100,7 @@ pub fn otp_input<'a, M: Clone + 'a>(
                 row((text(nth_char(value, i)),))
                     .width(Length::Fixed(36))
                     .height(Length::Fixed(44))
+                    .shrink(0)
                     .align(CrossAlign::Center)
                     .justify(Justify::Center)
                     .background(if i == typed {
@@ -152,12 +153,18 @@ pub fn range_slider<'a, M: Clone + 'a>(
     on_high: fn(u16) -> M,
 ) -> impl View<M> + 'a {
     column((
-        row((text("From").caption(), slider(low).on_change(on_low)))
-            .gap(8)
-            .align(CrossAlign::Center),
-        row((text("To").caption(), slider(high).on_change(on_high)))
-            .gap(8)
-            .align(CrossAlign::Center),
+        row((
+            row((text("From").caption(),)).width(Length::Fixed(36)),
+            slider(low).on_change(on_low),
+        ))
+        .gap(8)
+        .align(CrossAlign::Center),
+        row((
+            row((text("To").caption(),)).width(Length::Fixed(36)),
+            slider(high).on_change(on_high),
+        ))
+        .gap(8)
+        .align(CrossAlign::Center),
     ))
     .gap(6)
 }

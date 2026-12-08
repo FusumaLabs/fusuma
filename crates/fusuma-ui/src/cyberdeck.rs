@@ -367,6 +367,76 @@ mod tests {
         assert_eq!(s.pixel(r.x + (r.w / 2) as i32, r.y), Some(T.colors.border));
     }
 
+    /// A card of the large round on a 90x60 glass painted with `theme`.
+    fn round_card(theme: &Theme) -> (fusuma_render_vello_cpu::VelloCpu, Rect) {
+        let mut s = fusuma_render_vello_cpu::new(90, 60).unwrap();
+        let mut tree = Tree::<8>::new();
+        let card = tree
+            .column(
+                None,
+                Style::new()
+                    .background(crate::theme::Surface::Surface)
+                    .round(crate::theme::Round::Large),
+            )
+            .unwrap();
+        tree.update(&s, theme, Rect::new(0, 0, 90, 60));
+        s.clear(theme.colors.background).unwrap();
+        tree.paint(&mut s, theme).unwrap();
+        let r = tree.rect(card).unwrap();
+        (s, r)
+    }
+
+    #[test]
+    fn the_corner_lines_can_be_turned_off_and_resized_on_any_theme() {
+        let t = T.with_ticks(0);
+        assert_eq!((t.decor.ticks, t.decor.hatch), (0, T.decor.hatch));
+        assert_eq!(T.with_ticks(14).decor.ticks, 14);
+        let (s, r) = round_card(
+            &T.with_ticks(0)
+                .with_corner_style(fusuma_render::CornerStyle::SQUARE),
+        );
+        // No ticks and no outline: the card is a plain fill to its corner.
+        assert_ne!(s.pixel(r.x, r.y), Some(T.colors.border_strong));
+    }
+
+    #[test]
+    fn a_round_corner_gets_its_highlight_as_an_arc_that_follows_the_curve() {
+        use fusuma_render::CornerStyle;
+        let theme = T.with_corner_style(CornerStyle::ROUND);
+        let hi = T.colors.border_strong;
+        let (s, r) = round_card(&theme);
+        let radius = theme.radius(crate::theme::Round::Large) as i32;
+        // The arc is one pixel wide, so on the diagonal it falls between two pixel centres: a pixel there differs from the
+        // plain outline of the same card with the ticks off.
+        let mut off = theme;
+        off.decor.ticks = 0;
+        off.decor.outline = true;
+        let (plain, _) = round_card(&off);
+        let m = (radius as f32 * 0.2929) as i32;
+        let spots = [
+            (r.x + m, r.y + m),
+            (r.right() - 1 - m, r.y + m),
+            (r.right() - 1 - m, r.bottom() - 1 - m),
+            (r.x + m, r.bottom() - 1 - m),
+        ];
+        for (x, y) in spots {
+            let near = |dx: i32, dy: i32| {
+                let at = (x + dx, y + dy);
+                s.pixel(at.0, at.1) != plain.pixel(at.0, at.1)
+            };
+            assert!(
+                near(0, 0) || near(1, 1) || near(-1, -1) || near(1, -1) || near(-1, 1),
+                "arc at {x},{y}"
+            );
+        }
+        assert_eq!(s.pixel(r.x + radius + 2, r.y), Some(hi), "the arm");
+        // Mid-edge stays the quiet outline.
+        assert_eq!(
+            s.pixel(r.x + (r.w / 2) as i32, r.y),
+            Some(theme.colors.border)
+        );
+    }
+
     /// The page painted on the integer renderer of a microcontroller (RGB565) and on a 1 bit glass.
     fn card_on<R: Renderer + Probe>(s: &mut R, theme: &Theme, w: u32, h: u32) {
         let mut tree = Tree::<8>::new();

@@ -355,6 +355,14 @@ impl Theme {
         }
     }
 
+    /// This theme with the highlight lines in the corners of cards and dialogs `arm` pixels long: 0 turns them off. They follow
+    /// the design's corners: straight in a square corner, an arc in a round one, none in a cut one.
+    #[must_use]
+    pub const fn with_ticks(mut self, arm: u32) -> Self {
+        self.decor.ticks = arm;
+        self
+    }
+
     /// This theme with every radius `permille` thousandths of what it was: 0 for square boxes, 2000 for twice as round.
     /// Apply it to the design's own theme; applied twice it multiplies twice.
     #[must_use]

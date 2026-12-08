@@ -455,7 +455,7 @@ impl<const N: usize> Tree<N> {
                             theme.decor.ticks,
                             theme.border_width,
                             theme.colors.border_strong,
-                            theme.shaped_corners(),
+                            corners,
                         )?;
                         crate::decor::lattice(
                             r,

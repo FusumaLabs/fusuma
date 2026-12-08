@@ -175,6 +175,8 @@ pub enum PageMsg {
     CornerShape(u8),
     /// The corners that are shaped: 0 all, 1 top right and bottom left, 2 the two on top, 3 the top left one.
     CornerSet(u8),
+    /// The corner lines: 0 the design's own, 1 off, 2 short, 3 long.
+    CornerLines(u8),
     /// How round, a quarter of a percent (250 is the design's own).
     Roundness(u16),
     /// An icon of the Icons page, by its index.
@@ -383,6 +385,8 @@ pub struct Extra {
     pub corner_shape: u8,
     /// Which corners are shaped (see [`PageMsg::CornerSet`]).
     pub corner_set: u8,
+    /// The corner lines of the Shape page (see [`PageMsg::CornerLines`]).
+    pub corner_lines: u8,
     /// The size of the radii: 0 to 1000, 250 as the design says (see [`PageMsg::Roundness`]).
     pub roundness: u16,
     /// The row of the long list that was picked.
@@ -454,6 +458,7 @@ impl Extra {
         blur: 1000,
         corner_shape: 0,
         corner_set: 0,
+        corner_lines: 0,
         roundness: 250,
         long_pick: 0,
         load: 0,
@@ -767,6 +772,12 @@ pub fn shape_page<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             &["All", "Diagonal", "Top", "One"],
             usize::from(s.x.corner_set),
             |i| PageMsg::CornerSet(i as u8),
+        ),
+        text("Corner lines").caption(),
+        segmented(
+            &["Design", "Off", "Short", "Long"],
+            usize::from(s.x.corner_lines),
+            |i| PageMsg::CornerLines(i as u8),
         ),
         row((
             text("Size").caption(),
