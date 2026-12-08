@@ -5,7 +5,7 @@
 # its `states`; every state is a frame "Component <name> / <state>" in the sheet, painted with the tokens of the state.
 
 # Not components: functions that compute something for one (a calendar's days, the page window of a pagination, a hash).
-helpers = ["days_in_month", "first_cell", "is_leap", "shift_month", "step_time", "weekday", "page_window", "scale_samples", "step_state", "stamp", "text_fmt", "variant", "work", "range_ordered", "swatch_surface", "blocking"]
+helpers = ["days_in_month", "first_cell", "is_leap", "shift_month", "step_time", "weekday", "page_window", "scale_samples", "step_state", "stamp", "text_fmt", "variant", "work", "range_ordered", "swatch_surface", "stepped", "blocking"]
 
 [[component]]
 name = "button"
@@ -952,3 +952,35 @@ group = "Behaviour"
 kind = "behaviour"
 page = "Interaction"
 look = "A custom widget."
+
+[[component]]
+name = "tooltip"
+group = "Overlays"
+kind = "drawn"
+page = "Pickers"
+tokens = ["color/surface-raised", "color/border", "text/caption"]
+look = "A short caption in a small panel above its anchor; it opens after the pointer has rested 400 ms and goes when it leaves."
+
+[[component]]
+name = "rich_tooltip"
+group = "Overlays"
+kind = "drawn"
+page = "Pickers"
+tokens = ["color/surface-raised", "color/border", "text/caption"]
+look = "A title and a line of detail in a panel above its anchor; opens after 600 ms."
+
+[[component]]
+name = "number_stepper"
+group = "Input"
+kind = "drawn"
+page = "Pickers"
+tokens = ["color/primary", "color/border-strong"]
+look = "A number with minus and plus buttons that keep it in range; at an end the button does nothing."
+
+[[component]]
+name = "navigation_drawer"
+group = "Overlays"
+kind = "drawn"
+page = "Pickers"
+tokens = ["color/surface", "color/border"]
+look = "The destinations as a rail in a sheet that slides in from the left edge; modal, dimmed behind."

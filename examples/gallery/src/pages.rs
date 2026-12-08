@@ -31,6 +31,8 @@ pub mod wid {
     use fusuma::Id;
 
     pub const COUNTER: Id = Id::new(1);
+    pub const TIP: Id = Id::new(253);
+    pub const TIP_RICH: Id = Id::new(254);
     pub const CLICK_ME: Id = Id::new(2);
     pub const DELETE: Id = Id::new(3);
     pub const CHECK0: Id = Id::new(4);
@@ -221,6 +223,10 @@ pub enum PageMsg {
     PalettePick(u8),
     /// The side sheet opens or closes.
     Drawer(bool),
+    /// The navigation drawer opens or closes.
+    NavDrawer(bool),
+    /// The number stepper holds this.
+    Count(i32),
     /// A place of the navigation rail.
     Rail(u8),
     /// A day of the calendar.
@@ -354,6 +360,8 @@ pub struct Extra {
     pub palette_open: bool,
     pub palette_query: fusuma::InputText,
     pub drawer_open: bool,
+    pub nav_open: bool,
+    pub count: i32,
     pub rail: u8,
     pub year: i32,
     pub month: u8,
@@ -434,6 +442,8 @@ impl Extra {
         palette_open: false,
         palette_query: fusuma::InputText::EMPTY,
         drawer_open: false,
+        nav_open: false,
+        count: 3,
         rail: 0,
         year: 2026,
         month: 11,
@@ -1925,11 +1935,34 @@ pub fn pickers<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     let colour = || fusuma::swatch_picker(usize::from(x.swatch), |i| PageMsg::Swatch(i as u8));
     let drop = || fusuma::file_drop("Drop files here", PageMsg::Dropped);
     let overlays = || {
-        row((
+        wrap((
             button("Command palette").on_press(PageMsg::CommandPalette(true)),
             button("Side sheet").on_press(PageMsg::Drawer(true)),
+            button("Navigation drawer").on_press(PageMsg::NavDrawer(true)),
         ))
         .gap(look.sm)
+    };
+    let tips = || {
+        column((
+            row((
+                named(wid::TIP, button("Hover me")),
+                fusuma::tooltip(wid::TIP, "A short hint"),
+                named(wid::TIP_RICH, button("And me")),
+                fusuma::rich_tooltip(
+                    wid::TIP_RICH,
+                    "Rich tooltip",
+                    "A title and a line of detail.",
+                ),
+            ))
+            .gap(look.sm),
+            row((
+                text("Number").caption(),
+                fusuma::number_stepper(x.count, 0, 10, PageMsg::Count),
+            ))
+            .gap(look.sm)
+            .align(CrossAlign::Center),
+        ))
+        .gap(look.md)
     };
     let notes = || {
         fusuma::markdown(
@@ -1978,6 +2011,7 @@ pub fn pickers<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                 boxed(look, "Colour", colour()),
                 boxed(look, "Drop zone", drop()),
                 boxed(look, "Overlays", overlays()),
+                boxed(look, "Tooltips and number", tips()),
                 boxed_wide(look, "Markdown", notes()),
             ),
         )

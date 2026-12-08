@@ -3,8 +3,9 @@
 //! command palette and markdown, and the side sheet.
 
 use fusuma::{
-    Host, View, column, command_palette, file_drop, markdown, otp_input, range_ordered,
-    range_slider, side_sheet, swatch_picker, tag_field, text,
+    Host, Id, View, button, column, command_palette, file_drop, markdown, named, navigation_drawer,
+    number_stepper, otp_input, range_ordered, range_slider, rich_tooltip, side_sheet, stepped,
+    swatch_picker, tag_field, text, tooltip,
 };
 use fusuma_render::{Point, Rect};
 use fusuma_render_integer::{Embedded, Frame};
@@ -262,4 +263,92 @@ fn a_side_sheet_opens_on_its_edge_and_holds_its_content() {
             assert!(m.x < i32::from(W) / 2, "{m:?}");
         }
     }
+}
+
+#[test]
+fn a_tooltip_opens_above_its_anchor_after_400_ms_of_rest_and_goes_with_the_pointer() {
+    let anchor = Id::new(9);
+    let view = || {
+        column((
+            column((text("pad"),)).height(fusuma::Length::Fixed(200)),
+            named(anchor, button("Save")),
+            tooltip(anchor, "Save the file"),
+            rich_tooltip(Id::new(10), "T", "B"),
+        ))
+    };
+    let mut p = Page::new(&view());
+    p.frame();
+    let open = |p: &Page| p.names().iter().any(|n| n == "Save the file");
+    assert!(!open(&p), "closed");
+    let r = p.tree.rect(p.tree.find(anchor).unwrap()).unwrap();
+    p.tree.pointer(Pointer::Move(Point::new(r.x + 3, r.y + 3)));
+    for _ in 0..3 {
+        p.show(&view());
+        p.tree.advance(&THEME, 100);
+    }
+    p.show(&view());
+    p.tree.update(&p.scr, &THEME, BOUNDS);
+    assert!(!open(&p), "300 ms: not yet");
+    p.tree.advance(&THEME, 120);
+    p.show(&view());
+    p.tree.update(&p.scr, &THEME, BOUNDS);
+    assert!(open(&p), "420 ms: open");
+    let tip = p
+        .tree
+        .semantics()
+        .find(|s| s.name == "Save the file")
+        .unwrap()
+        .id;
+    assert!(
+        p.tree.rect(tip).unwrap().bottom() <= r.y,
+        "above the anchor"
+    );
+    p.tree.pointer(Pointer::Move(Point::new(350, 550)));
+    p.tree.advance(&THEME, 16);
+    p.show(&view());
+    p.tree.update(&p.scr, &THEME, BOUNDS);
+    assert!(!open(&p), "gone with the pointer");
+}
+
+#[test]
+fn a_number_stepper_keeps_the_number_in_range_and_sends_nothing_at_an_end() {
+    assert_eq!(stepped(5, 1, 0, 10), 6);
+    assert_eq!(stepped(10, 1, 0, 10), 10);
+    assert_eq!(stepped(0, -1, 0, 10), 0);
+    assert_eq!(stepped(i32::MIN, -1, i32::MIN, 0), i32::MIN);
+    let mut p = Page::new(&number_stepper(3, 0, 10, |n| E::Low(n as u16)));
+    p.frame();
+    assert!(p.names().contains(&"3".to_owned()), "{:?}", p.names());
+    let names = p.names();
+    let (minus, plus) = (&names[0], &names[names.len() - 1]);
+    assert_eq!(p.tap(minus), Some(E::Low(2)));
+    assert_eq!(p.tap(plus), Some(E::Low(4)));
+    let mut p = Page::new(&number_stepper(10, 0, 10, |n| E::Low(n as u16)));
+    p.frame();
+    let names = p.names();
+    assert_eq!(p.tap(&names[names.len() - 1]), None, "at the top");
+    let mut p = Page::new(&number_stepper(0, 0, 10, |n| E::Low(n as u16)));
+    p.frame();
+    let names = p.names();
+    assert_eq!(p.tap(&names[0]), None, "at the bottom");
+    // Negative numbers show their sign.
+    let mut p = Page::new(&number_stepper(-42, -100, 100, |n| E::Low(n as u16)));
+    p.frame();
+    assert!(p.names().contains(&"-42".to_owned()));
+}
+
+#[test]
+fn a_navigation_drawer_slides_in_from_the_left_and_sends_the_pick() {
+    let view = |open| navigation_drawer(open, &["Home", "Search"], 0, E::Pick, E::Dismiss);
+    let mut p = Page::new(&view(false));
+    p.frame();
+    assert!(p.names().is_empty(), "closed");
+    p.show(&view(true));
+    p.frame();
+    let home = p.tree.semantics().find(|s| s.name == "Home").unwrap().id;
+    assert!(
+        p.tree.rect(home).unwrap().x < i32::from(W) / 2,
+        "on the left"
+    );
+    assert_eq!(p.tap("Search"), Some(E::Pick(1)));
 }

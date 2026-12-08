@@ -414,6 +414,98 @@ fn a_change_costs_what_changed_not_the_tree() {
 }
 
 #[test]
+fn a_change_that_leaves_its_parent_the_size_it_was_is_not_measured_further_up() {
+    let (mut tree, leaves) = page(200);
+    layout(&mut tree, 0, BOUNDS);
+    // A narrower text in the last card, whose other lines keep the card as wide as it was: the leaf and its card are
+    // measured, the page is not (its 200 cards are not read), and only the leaf gets another rectangle.
+    let last = *leaves.last().unwrap();
+    tree.nodes[last].content = Size::new(60, 10);
+    tree.touch(last);
+    (tree.measured, tree.placed) = (0, 0);
+    tree.looked.set(0);
+    layout(&mut tree, 0, BOUNDS);
+    assert_eq!((tree.measured, tree.placed), (2, 1));
+    assert!(tree.looked.get() < 40, "{} styles read", tree.looked.get());
+    assert_eq!(tree.nodes[last].rect.w, 60);
+    assert!(tree.nodes.iter().all(|n| n.dirty == Dirty::CLEAN));
+
+    // A style that changes what is around a box and not its size (a margin) still reaches the parent: it is measured, comes
+    // out bigger, and so the page is measured too.
+    tree.nodes[last].style.margin = [0, 0, 0, 7];
+    tree.touch(last);
+    tree.measured = 0;
+    layout(&mut tree, 0, BOUNDS);
+    assert_eq!(tree.measured, 3);
+    let mut scratch = tree.fresh();
+    layout(&mut scratch, 0, BOUNDS);
+    assert_eq!(tree.rects(), scratch.rects());
+}
+
+/// A line keeps what its first eight children ask and reads the rest of a longer one again: both ways share the room alike.
+#[test]
+fn a_line_shares_its_room_the_same_whether_its_children_are_kept_or_read_again() {
+    for n in 2..=20usize {
+        let mut tree = Tree::new();
+        let row = tree.add(
+            None,
+            Style {
+                axis: Axis::Row,
+                width: Length::Fixed(700),
+                height: Length::Fixed(20),
+                gap: 3,
+                ..Style::DEFAULT
+            },
+        );
+        // Every child fills; the first may be 30 at most (so the room is shared out with a bound in play), and one in the
+        // middle is pinned, out of the line.
+        let kids: Vec<usize> = (0..n)
+            .map(|k| {
+                let mut st = Style {
+                    width: Length::Fill(1),
+                    ..Style::DEFAULT
+                };
+                if k == 0 {
+                    st.max = Size::new(30, u32::MAX);
+                }
+                tree.add(Some(row), st)
+            })
+            .collect();
+        let pinned = tree.add(
+            Some(row),
+            Style {
+                pin: Pin::TopRight,
+                width: Length::Fixed(5),
+                height: Length::Fixed(5),
+                ..Style::DEFAULT
+            },
+        );
+        layout(&mut tree, 0, BOUNDS);
+        let rects: Vec<Rect> = kids.iter().map(|&k| tree.nodes[k].rect).collect();
+        let gaps = 3 * (n as u32 - 1);
+        assert_eq!(
+            rects.iter().map(|r| r.w).sum::<u32>() + gaps,
+            700,
+            "{n} children: all the room is given out"
+        );
+        assert_eq!(
+            rects[0].w, 30,
+            "{n} children: the first is held to its most"
+        );
+        let rest = &rects[1..];
+        let (least, most) = (
+            rest.iter().map(|r| r.w).min().unwrap(),
+            rest.iter().map(|r| r.w).max().unwrap(),
+        );
+        assert!(most - least <= 1, "{n} children: {least}..{most}");
+        for pair in rects.windows(2) {
+            assert_eq!(pair[1].x, pair[0].x + pair[0].w as i32 + 3, "{n} children");
+        }
+        assert_eq!(tree.nodes[pinned].rect, Rect::new(695, 0, 5, 5));
+    }
+}
+
+#[test]
 fn a_tree_of_any_depth_is_laid_out_on_a_small_stack() {
     // 200 000 boxes, each inside the one before: a walk that called itself for every level would need tens of megabytes.
     let mut tree = Tree::new();
@@ -938,4 +1030,87 @@ fn speed_of_a_change() {
         scratch / taller
     );
     assert!(wider * 20.0 < scratch);
+}
+
+/// What a wrapping row of 600 boxes costs when its width changes, against Taffy with the same row:
+/// `cargo test --release -p tsubo --test walk -- --ignored --nocapture`.
+#[test]
+#[ignore = "a benchmark, run by hand"]
+fn speed_of_a_wrapping_row() {
+    let row = |w: u32| Style {
+        axis: Axis::Row,
+        wrap: true,
+        width: Length::Fixed(w),
+        gap: 4,
+        ..Style::DEFAULT
+    };
+    let mut tree = Tree::new();
+    let root = tree.add(None, row(600));
+    let mut theirs: t::TaffyTree<()> = t::TaffyTree::new();
+    let their_row = |w: f32| t::Style {
+        display: t::Display::Flex,
+        flex_wrap: t::FlexWrap::Wrap,
+        align_items: t::AlignItems::START,
+        size: t::Size {
+            width: t::Dimension::from_length(w),
+            height: t::Dimension::AUTO,
+        },
+        gap: t::Size {
+            width: t::LengthPercentage::from_length(4.0),
+            height: t::LengthPercentage::from_length(4.0),
+        },
+        ..Default::default()
+    };
+    let mut kids = Vec::new();
+    for k in 0..600u32 {
+        let (w, h) = (20 + k % 7 * 6, 12 + k % 3 * 4);
+        tree.add(
+            Some(root),
+            Style {
+                width: Length::Fixed(w),
+                height: Length::Fixed(h),
+                ..Style::DEFAULT
+            },
+        );
+        kids.push(
+            theirs
+                .new_leaf(t::Style {
+                    size: t::Size {
+                        width: t::Dimension::from_length(w as f32),
+                        height: t::Dimension::from_length(h as f32),
+                    },
+                    flex_shrink: 0.0,
+                    ..Default::default()
+                })
+                .unwrap(),
+        );
+    }
+    let troot = theirs.new_with_children(their_row(600.0), &kids).unwrap();
+    layout(&mut tree, 0, BOUNDS);
+    theirs.compute_layout(troot, t::Size::MAX_CONTENT).unwrap();
+    assert_eq!(
+        tree.nodes[root].rect.h,
+        theirs.layout(troot).unwrap().size.height as u32,
+        "the same row on both sides"
+    );
+    let rounds = 2_000u32;
+    let start = std::time::Instant::now();
+    for k in 0..rounds {
+        tree.nodes[root].style = row(if k % 2 == 0 { 608 } else { 808 });
+        tree.touch(root);
+        layout(&mut tree, 0, BOUNDS);
+    }
+    let ours = start.elapsed().as_secs_f64() * 1e6 / f64::from(rounds);
+    let start = std::time::Instant::now();
+    for k in 0..rounds {
+        theirs
+            .set_style(troot, their_row(if k % 2 == 0 { 608.0 } else { 808.0 }))
+            .unwrap();
+        theirs.compute_layout(troot, t::Size::MAX_CONTENT).unwrap();
+    }
+    let taffy = start.elapsed().as_secs_f64() * 1e6 / f64::from(rounds);
+    eprintln!(
+        "600 boxes in a wrapping row that changes width: tsubo {ours:.1} us, Taffy {taffy:.1} us ({:.1}x)",
+        taffy / ours
+    );
 }

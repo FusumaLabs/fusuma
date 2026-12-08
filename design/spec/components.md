@@ -110,6 +110,9 @@ Made from `design/components.toml` by the test `design_catalog`; do not edit. Ev
 | `dialog` | A card over a scrim that holds focus until it is closed. | default | `color/surface` `color/border-strong` `radius/md` `color/scrim` | Navigation |
 | `bottom_sheet` | A card that rises from the bottom edge. | default | `color/surface` `color/border-strong` `color/scrim` | Navigation |
 | `hover_card` | A card that follows the pointer (a long press on touch). | default | `color/surface-raised` `color/border-strong` `radius/md` | Navigation |
+| `tooltip` | A short caption in a small panel above its anchor; it opens after the pointer has rested 400 ms and goes when it leaves. | - | `color/surface-raised` `color/border` `text/caption` | Pickers |
+| `rich_tooltip` | A title and a line of detail in a panel above its anchor; opens after 600 ms. | - | `color/surface-raised` `color/border` `text/caption` | Pickers |
+| `navigation_drawer` | The destinations as a rail in a sheet that slides in from the left edge; modal, dimmed behind. | - | `color/surface` `color/border` | Pickers |
 
 ## Charts
 
@@ -176,3 +179,9 @@ Made from `design/components.toml` by the test `design_catalog`; do not edit. Ev
 | `memo` | Builds once for a value. | - | - | Interaction |
 | `imperative` | A box the app edits itself. | - | - | Interaction |
 | `widget` | A custom widget. | - | - | Interaction |
+
+## Input
+
+| component | look | states | tokens | page |
+| --- | --- | --- | --- | --- |
+| `number_stepper` | A number with minus and plus buttons that keep it in range; at an end the button does nothing. | - | `color/primary` `color/border-strong` | Pickers |

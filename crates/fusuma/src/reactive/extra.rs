@@ -9,9 +9,10 @@ use fusuma_ui::{
     BuildError, CrossAlign, Justify, Length, NodeId, Round, Style, Surface, TextRole, Tone,
 };
 
+use super::widgets::{Special, hover_card};
 use super::{
     Cx, Imperative, View, button, chip_group, column, dialog, drop_target, each, icon, imperative,
-    navigation_rail, row, search_bar, slider, stamp, text, text_field, wrap,
+    navigation_rail, row, search_bar, side_sheet, slider, stamp, stepper, text, text_field, wrap,
 };
 
 /// Tags as buttons that wrap, each with a cross to remove it, and a field to type the next one into (Enter adds it).
@@ -388,4 +389,146 @@ impl<M: Clone> Imperative<M> for Markdown<'_> {
         let _ = self.fill(cx, node);
         cx.tree.set_memo(node, stamp(self.0));
     }
+}
+
+/// A tooltip: a short label over the node called `anchor` that opens by itself when the pointer has rested on it for 400 ms
+/// and goes when it leaves. It is a [`hover_card`] with a caption in a small panel; `anchor` is a name given with
+/// [`named`](crate::named).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Id, button, column, named, tooltip};
+/// const SAVE: Id = Id::new(3);
+/// let view = column((named(SAVE, button("Save")), tooltip(SAVE, "Save the file")));
+/// # fusuma::doc::picture::<(), _>("tooltip", &view);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert!(built.texts().contains(&"Save the file"));
+/// ```
+#[must_use]
+pub fn tooltip<'a, M>(anchor: fusuma_ui::Id, label: &'a str) -> Special<(super::Text<'a>,), M> {
+    hover_card(anchor, (text(label).caption(),))
+        .side(fusuma_ui::Side::Above, fusuma_ui::Align::Center)
+        .after_ms(400)
+        .padding(6)
+}
+
+/// A rich tooltip: a title and a line under it, over the node called `anchor`, opened like a [`tooltip`] but after 600 ms.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Id, button, column, named, rich_tooltip};
+/// const SYNC: Id = Id::new(4);
+/// let view = column((named(SYNC, button("Sync")), rich_tooltip(SYNC, "Sync", "Pushes every change.")));
+/// # fusuma::doc::picture::<(), _>("rich_tooltip", &view);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["Sync", "Sync", "Pushes every change."]);
+/// ```
+#[must_use]
+pub fn rich_tooltip<'a, M>(
+    anchor: fusuma_ui::Id,
+    title: &'a str,
+    body: &'a str,
+) -> Special<(super::Text<'a>, super::Text<'a>), M> {
+    hover_card(anchor, (text(title), text(body).caption()))
+        .side(fusuma_ui::Side::Above, fusuma_ui::Align::Center)
+        .after_ms(600)
+        .padding(8)
+        .gap(2)
+}
+
+/// `value` moved by `delta` and kept in `min..=max` (it saturates, it does not wrap or overflow).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::stepped;
+/// assert_eq!(stepped(2, 1, 0, 3), 3);
+/// assert_eq!(stepped(3, 1, 0, 3), 3);
+/// assert_eq!(stepped(0, -1, 0, 3), 0);
+/// assert_eq!(stepped(i32::MAX, 1, 0, i32::MAX), i32::MAX);
+/// ```
+#[must_use]
+pub const fn stepped(value: i32, delta: i32, min: i32, max: i32) -> i32 {
+    let v = value.saturating_add(delta);
+    if v < min {
+        min
+    } else if v > max {
+        max
+    } else {
+        v
+    }
+}
+
+/// A number with a minus and a plus button that keep it in `min..=max`: `on_change` gets the new number. At an end the button
+/// for that way sends nothing (the number would not change).
+///
+/// # Example
+///
+/// ```
+/// use fusuma::number_stepper;
+/// let view = number_stepper(3, 0, 10, |n| n);
+/// # fusuma::doc::picture::<i32, _>("number_stepper", &view);
+/// let built = fusuma::doc::built::<i32, _>(&view);
+/// assert!(built.texts().contains(&"3"));
+/// ```
+#[must_use]
+pub fn number_stepper<M: Clone>(
+    value: i32,
+    min: i32,
+    max: i32,
+    on_change: fn(i32) -> M,
+) -> super::Stepper<M> {
+    let mut digits = [0u8; 12];
+    let mut at = digits.len();
+    let mut n = i64::from(value);
+    let neg = n < 0;
+    n = n.abs();
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    if neg {
+        at -= 1;
+        digits[at] = b'-';
+    }
+    let shown = core::str::from_utf8(&digits[at..]).unwrap_or("0");
+    let mut s = stepper(shown);
+    if value > min {
+        s = s.on_dec(on_change(stepped(value, -1, min, max)));
+    }
+    if value < max {
+        s = s.on_inc(on_change(stepped(value, 1, min, max)));
+    }
+    s
+}
+
+/// A navigation drawer: the destinations as a rail in a sheet that slides in from the left while `open`; a press on one sends
+/// `on_pick(index)`, Escape and a press outside send `on_dismiss`.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::navigation_drawer;
+/// let view = navigation_drawer(true, &["Home", "Search"], 0, |i| i as i32, -1);
+/// # fusuma::doc::picture::<i32, _>("navigation_drawer", &view);
+/// let built = fusuma::doc::built::<i32, _>(&view);
+/// assert_eq!(built.texts(), ["Home", "Search"]);
+/// ```
+#[must_use]
+pub fn navigation_drawer<'a, M: Clone + 'a>(
+    open: bool,
+    labels: &'a [&'a str],
+    chosen: u32,
+    on_pick: fn(usize) -> M,
+    on_dismiss: M,
+) -> impl View<M> + 'a {
+    side_sheet(open, false, (navigation_rail(labels, chosen, on_pick),))
+        .padding(8)
+        .on_dismiss(on_dismiss)
 }

@@ -114,6 +114,10 @@
     {"name": "lazy", "group": "Behaviour", "kind": "behaviour", "page": "Interaction", "tokens": [], "sketch": "", "states": [], "look": "Builds only when its key changes."},
     {"name": "memo", "group": "Behaviour", "kind": "behaviour", "page": "Interaction", "tokens": [], "sketch": "", "states": [], "look": "Builds once for a value."},
     {"name": "imperative", "group": "Behaviour", "kind": "behaviour", "page": "Interaction", "tokens": [], "sketch": "", "states": [], "look": "A box the app edits itself."},
-    {"name": "widget", "group": "Behaviour", "kind": "behaviour", "page": "Interaction", "tokens": [], "sketch": "", "states": [], "look": "A custom widget."}
+    {"name": "widget", "group": "Behaviour", "kind": "behaviour", "page": "Interaction", "tokens": [], "sketch": "", "states": [], "look": "A custom widget."},
+    {"name": "tooltip", "group": "Overlays", "kind": "drawn", "page": "Pickers", "tokens": ["color/surface-raised", "color/border", "text/caption"], "sketch": "", "states": [], "look": "A short caption in a small panel above its anchor; it opens after the pointer has rested 400 ms and goes when it leaves."},
+    {"name": "rich_tooltip", "group": "Overlays", "kind": "drawn", "page": "Pickers", "tokens": ["color/surface-raised", "color/border", "text/caption"], "sketch": "", "states": [], "look": "A title and a line of detail in a panel above its anchor; opens after 600 ms."},
+    {"name": "number_stepper", "group": "Input", "kind": "drawn", "page": "Pickers", "tokens": ["color/primary", "color/border-strong"], "sketch": "", "states": [], "look": "A number with minus and plus buttons that keep it in range; at an end the button does nothing."},
+    {"name": "navigation_drawer", "group": "Overlays", "kind": "drawn", "page": "Pickers", "tokens": ["color/surface", "color/border"], "sketch": "", "states": [], "look": "The destinations as a rail in a sheet that slides in from the left edge; modal, dimmed behind."}
   ]
 }

@@ -25,8 +25,8 @@ use fusuma::{
 };
 use pages::wid;
 
-/// Nodes the tree can hold; the busiest page uses about 40.
-pub const NODES: usize = 256;
+/// Nodes the tree can hold: the Pickers page, the busiest, uses about 280 with its closed overlays.
+pub const NODES: usize = 384;
 
 /// How long the progress bar takes to fill, in milliseconds.
 const FILL_MS: u32 = 8000;
@@ -915,6 +915,8 @@ impl Model {
                 self.x.palette_open = false;
             }
             P::Drawer(on) => self.x.drawer_open = on,
+            P::NavDrawer(on) => self.x.nav_open = on,
+            P::Count(n) => self.x.count = n,
             P::CityInput(t) => self.x.city = t,
             P::CityPick(i) => {
                 if let Some(c) = pages::cities_for(self.x.city.as_str()).get(usize::from(i)) {
@@ -1645,7 +1647,14 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
     .padding(sp.md)
     .gap(sp.sm)
     .on_dismiss(Msg::Drawer(false));
-    (framed, confirm, sheet, palette, drawer)
+    let nav = fusuma::navigation_drawer(
+        m.x.nav_open,
+        &["Home", "Search", "Library", "Settings"],
+        0,
+        |_| Msg::NavDrawer(false),
+        Msg::NavDrawer(false),
+    );
+    (framed, confirm, sheet, palette, drawer, nav)
 }
 
 /// A colour as `0xRRGGBB`.
@@ -3795,7 +3804,7 @@ mod tests {
         let (mut s, _) = watch();
         open(&mut s, Page::Buttons);
         assert!(
-            s.tree().len() - 6 - 4 - 4 - 15 < 15, // the closed dialog's six, the theme menu's four, the closed sheet's four and the closed palette's and side sheet's fifteen are not the page
+            s.tree().len() - 6 - 4 - 4 - 15 - 6 < 15, // the closed dialog's six, the theme menu's four, the closed sheet's four, the closed palette's and side sheet's fifteen and the closed drawer's six are not the page
             "the Buttons page is a button and a counter: {}",
             s.tree().len()
         );
@@ -4938,6 +4947,21 @@ mod tests {
         assert!(s.model().x.drawer_open);
         press(&mut s, &mut r, "Close");
         assert!(!s.model().x.drawer_open);
+        // The navigation drawer opens and a destination closes it.
+        press(&mut s, &mut r, "Navigation drawer");
+        assert!(s.model().x.nav_open);
+        press(&mut s, &mut r, "Library");
+        assert!(!s.model().x.nav_open);
+        // The number stepper counts up from 3 to its ceiling of 10 and stops there.
+        assert_eq!(s.model().x.count, 3);
+        let names: std::vec::Vec<std::string::String> = s
+            .tree()
+            .semantics()
+            .map(|n| std::string::String::from(n.name))
+            .collect();
+        let at = names.iter().position(|n| n == "3").expect("the number");
+        press(&mut s, &mut r, &names[at + 1]);
+        assert_eq!(s.model().x.count, 4);
     }
 
     #[test]

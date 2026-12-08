@@ -672,7 +672,11 @@ fn measure_walk<T: Nodes>(tree: &mut T, top: T::Id, placed: bool) -> Met {
     let mut id = first_leaf(tree, top);
     loop {
         let d = tree.dirty(id);
-        if d.any(Dirty::MEASURE) {
+        // A node that is only above something that changed, and that no child asked to place its children again, has children
+        // of the sizes and the styles it was measured from: it comes to the size it has, and so does what is above it that
+        // nothing else was changed under. (A child that changed, or came out another size, asks its parent to place.)
+        let settled = d.without(Dirty::BELOW) == Dirty::CLEAN;
+        if d.any(Dirty::MEASURE) && !settled {
             let one = measure_one(tree, id, placed);
             met.soft |= one.soft;
             met.resized |= one.resized;
@@ -841,6 +845,10 @@ fn place_children<T: Nodes>(tree: &mut T, id: T::Id) {
     }
 }
 
+/// How many children of a row or a column are kept while it is placed (about 100 bytes of stack each). A longer line reads
+/// its children again for each of the three passes, as every line did.
+const KEPT: usize = 8;
+
 /// Puts the children of a row or a column, from `first` on, inside `inner`.
 fn place_line<T: Nodes>(tree: &mut T, first: T::Id, st: &Style, inner: Rect) {
     let axis = st.axis;
@@ -858,13 +866,33 @@ fn place_line<T: Nodes>(tree: &mut T, first: T::Id, st: &Style, inner: Rect) {
         scrolls: false,
     };
     // The pinned children are passed over as their styles are read: no second look at each child to find that out.
+    // What the first children ask is kept, so a short line (most are) reads each style once and not three times.
     let mut sums = Sums::default();
+    let mut kept = [None::<(T::Id, Child)>; KEPT];
+    let mut count = 0usize;
     let mut c = Some(first);
     while let Some(ci) = c {
         if let Some(child) = child_of(tree, ci, st, &line) {
             sums.add(&line, &child);
+            if let Some(slot) = kept.get_mut(count) {
+                *slot = Some((ci, child));
+            }
+            count += 1;
         }
         c = tree.next_sibling(ci);
+    }
+    if count <= KEPT {
+        let each = |f: &mut dyn FnMut(&Item)| {
+            for (_, child) in kept.iter().flatten() {
+                f(&child.item);
+            }
+        };
+        let mut run = line.run(&sums, &each, 0);
+        for (ci, child) in kept.iter().flatten() {
+            let at = run.place(child).rect(inner, axis, st.reverse);
+            put(tree, *ci, at);
+        }
+        return;
     }
     let mut run = {
         let tree = &*tree;
