@@ -28,8 +28,11 @@
 //! moves what is inside a box that only moved without looking at it, and clears the marks. A tree nothing was marked in, at the
 //! bounds it had, is not looked at. Without the two methods everything is laid out each time.
 //!
-//! The result is the one a layout from scratch gives. For that, every wrapping row and every wrapping content that takes its width from its
-//! parent is measured again whenever anything is ([`Dirty::SOFT`] stays on it and on what is above it to find it).
+//! The result is the one a layout from scratch gives. A wrapping row or content whose width follows from the styles above it
+//! alone (stretched or filling down columns from a fixed width or from the bounds) is measured at that width straight away,
+//! and again only when one of those styles or the bounds change ([`Dirty::FLOWS`] says where they are). Any other one that
+//! takes its width from its parent is measured again whenever anything is ([`Dirty::SOFT`] stays on it and on what is above
+//! it to find it).
 
 use crate::dense::Packer;
 use crate::flex::{Child, Cross, Extent, Item, Line, Stick, Sums, by_ratio};
@@ -232,6 +235,9 @@ impl Dirty {
     pub const SOFT: Self = Self(8);
     /// A wrapping row met under it by the measuring that is going on.
     const SOFT_NOW: Self = Self(16);
+    /// It wraps at a width that the styles above it give whatever is in them, or such a one is or was under it. A layout
+    /// leaves this one set.
+    pub const FLOWS: Self = Self(32);
     /// Everything: what a tree that keeps no marks says of every node.
     pub const ALL: Self = Self(15);
 
@@ -244,7 +250,7 @@ impl Dirty {
     /// The marks a byte holds.
     #[must_use]
     pub const fn from_bits(bits: u8) -> Self {
-        Self(bits & 31)
+        Self(bits & 63)
     }
 
     /// Whether any mark of `other` is set.
@@ -265,8 +271,13 @@ impl Dirty {
         Self(self.0 & !other.0)
     }
 
-    /// What a layout has to do: every mark but [`SOFT`](Self::SOFT), which only says where the wrapping rows are.
+    /// What a layout has to do: every mark but [`SOFT`](Self::SOFT) and [`FLOWS`](Self::FLOWS), which only say where the
+    /// wrapping rows are.
     const WORK: Self = Self(1 | 2 | 4);
+    /// Whether nothing is marked but where a wrapping row with a known width is: nothing to do here or under it.
+    const fn idle(self) -> bool {
+        self.0 & !Self::FLOWS.0 == 0
+    }
     /// What sends the measuring walk into a node.
     const MEASURE: Self = Self(1 | 2 | 8);
 }
@@ -574,6 +585,93 @@ struct Met {
     soft: bool,
     /// A node whose size is not the one it had.
     resized: bool,
+    /// It wraps at a width known before it is placed.
+    flows: bool,
+}
+
+/// How many boxes up the width of a wrapping row is followed; under more it is measured once it is placed.
+const CHAIN: usize = 8;
+
+/// The width a child with the style `cs` is given in a parent with the style `ps` that is `inner` wide inside, where that
+/// is so whatever is in either: in a column, a child that fills, is stretched, or has a width or a percent of its own.
+fn width_in(cs: &Style, ps: &Style, inner: u32) -> Option<u32> {
+    if ps.axis != Axis::Column || ps.wraps() || cs.pin != Pin::Flow {
+        return None;
+    }
+    let [ml, _, mr, _] = cs.margin;
+    let room = inner.saturating_sub(ml.saturating_add(mr));
+    let [auto_l, _, auto_r, _] = cs.auto_margin;
+    let w = match cs.width {
+        Length::Fill(_) => room,
+        Length::Fixed(w) => w,
+        Length::Percent(p) => percent(inner, p),
+        Length::Content
+            if cs.ratio == 0
+                && !auto_l
+                && !auto_r
+                && align_of(cs.align_self, ps.align) == CrossAlign::Stretch =>
+        {
+            room
+        }
+        Length::Content => return None,
+    };
+    let [pl, _, pr, _] = cs.padding;
+    let (lo, hi) = cs.bounds(Axis::Row);
+    let lo = lo.max(pl.saturating_add(pr).min(hi));
+    Some(w.min(hi).max(lo))
+}
+
+/// The width `id` will be placed at, where the styles from it up to `top` say so whatever is in the boxes: `room` is the
+/// width of the bounds `top` is laid out in, if that is known.
+fn width_given<T: Nodes>(tree: &T, id: T::Id, top: T::Id, room: Option<u32>) -> Option<u32> {
+    // Up to the first box with a width of its own, or to the top.
+    let mut depth = 0usize;
+    let mut at = id;
+    let mut width = loop {
+        let st = tree.style(at);
+        if at == top {
+            let [l, _, r, _] = st.padding;
+            let w = match st.width {
+                Length::Fixed(w) => w.max(l.saturating_add(r)),
+                Length::Fill(_) => room?,
+                Length::Percent(p) => percent(room?, p),
+                Length::Content => return None,
+            };
+            break st.clamp(Size::new(w, 0)).w;
+        }
+        let parent = tree.parent(at)?;
+        let ps = tree.style(parent);
+        let own = width_in(&st, &ps, 0)?;
+        if matches!(st.width, Length::Fixed(_)) {
+            break own;
+        }
+        depth += 1;
+        if depth > CHAIN {
+            return None;
+        }
+        at = parent;
+    };
+    // And down again, box by box.
+    while depth > 0 {
+        depth -= 1;
+        let mut child = id;
+        for _ in 0..depth {
+            child = tree.parent(child)?;
+        }
+        let ps = tree.style(tree.parent(child)?);
+        let [l, _, r, _] = ps.padding;
+        width = width_in(
+            &tree.style(child),
+            &ps,
+            width.saturating_sub(l.saturating_add(r)),
+        )?;
+    }
+    Some(width)
+}
+
+/// The width `top` is placed at in bounds `room` wide, where its style says so whatever is in it.
+fn top_width<T: Nodes>(tree: &T, top: T::Id, room: u32) -> Option<u32> {
+    width_given(tree, top, top, Some(room))
 }
 
 /// The rectangle of the root in `bounds`: all of them where it fills or asks for a percent, its own size otherwise.
@@ -598,7 +696,9 @@ pub fn layout<T: Nodes>(tree: &mut T, root: T::Id, bounds: Rect) {
     if !tree.dirty(root).any(Dirty::WORK) && root_rect(tree, root, bounds) == tree.rect(root) {
         return;
     }
-    let met = measure_walk(tree, root, false);
+    // A root that follows the bounds and is not as wide as it was: what wraps at a width that hangs on it is measured again.
+    let turned = top_width(tree, root, bounds.w).is_some_and(|w| w != tree.rect(root).w);
+    let met = measure_walk(tree, root, false, Some(bounds.w), turned);
     put(tree, root, root_rect(tree, root, bounds));
     // With no wrapping row waiting for its width, this is the last walk: it clears the marks as it goes.
     place_walk(tree, root, !met.soft);
@@ -609,7 +709,7 @@ pub fn layout<T: Nodes>(tree: &mut T, root: T::Id, bounds: Rect) {
     // moves is placed again. Once settles every tree the tests know; a second round is there for a row whose width hangs on
     // its own height through a box with a ratio. More would chase a layout that does not settle.
     for _ in 0..2 {
-        if !measure_walk(tree, root, true).resized {
+        if !measure_walk(tree, root, true, Some(bounds.w), false).resized {
             break;
         }
         put(tree, root, root_rect(tree, root, bounds));
@@ -702,7 +802,7 @@ fn clear<T: Nodes>(tree: &mut T, root: T::Id) {
     let mut cur = Some(root);
     while let Some(id) = cur {
         let d = tree.dirty(id);
-        if d == Dirty::CLEAN {
+        if d.idle() {
             cur = after_subtree(tree, id, root);
             continue;
         }
@@ -720,34 +820,58 @@ fn clear<T: Nodes>(tree: &mut T, root: T::Id) {
 /// size of `id`. A fill and a percent count as their content here: what they come to is known when their parent is placed. A
 /// wrapping row without a width of its own is measured as one line ([`layout`] measures it again once it has one).
 pub fn measure<T: Nodes>(tree: &mut T, id: T::Id) -> Size {
-    measure_walk(tree, id, false);
+    measure_walk(tree, id, false, None, false);
     tree.measured(id)
 }
 
-/// The first node to measure under `id`: down through first children, as far as something is marked.
-fn first_leaf<T: Nodes>(tree: &T, mut id: T::Id) -> T::Id {
-    while tree.dirty(id).any(Dirty::MEASURE)
-        && let Some(c) = tree.first_child(id)
-    {
-        id = c;
+/// Whether the measuring walk goes into a node with the marks `d`: `under` says a style above it changed (or the bounds
+/// did), so what wraps at a width that follows from the styles above it is measured again.
+const fn enters(d: Dirty, under: bool) -> bool {
+    d.any(Dirty::MEASURE) || (under && d.any(Dirty::FLOWS))
+}
+
+/// The first node to measure under `id`: down through first children, as far as something is marked. `under` is the
+/// topmost node on the way whose own style changed, and is set by the first such node met.
+fn first_leaf<T: Nodes>(tree: &T, mut id: T::Id, under: &mut Option<T::Id>) -> T::Id {
+    loop {
+        let d = tree.dirty(id);
+        if !enters(d, under.is_some()) {
+            return id;
+        }
+        if under.is_none() && d.any(Dirty::OWN) {
+            *under = Some(id);
+        }
+        match tree.first_child(id) {
+            Some(c) => id = c,
+            None => return id,
+        }
     }
-    id
 }
 
 /// Measures what is marked under `top`, children before parents, and marks what its new sizes ask to be placed. `placed`
 /// says the nodes have rectangles from a placing of this same layout, so a wrapping row can be measured at the width it was
-/// given.
-fn measure_walk<T: Nodes>(tree: &mut T, top: T::Id, placed: bool) -> Met {
+/// given. `room` is the width of the bounds `top` is laid out in, if that is known, and `turned` says `top` is given
+/// another width than it had.
+fn measure_walk<T: Nodes>(
+    tree: &mut T,
+    top: T::Id,
+    placed: bool,
+    room: Option<u32>,
+    turned: bool,
+) -> Met {
     let mut met = Met::default();
-    let mut id = first_leaf(tree, top);
+    let mut under = turned.then_some(top);
+    let mut id = first_leaf(tree, top, &mut under);
     loop {
         let d = tree.dirty(id);
         // A node that is only above something that changed, and that no child asked to place its children again, has children
         // of the sizes and the styles it was measured from: it comes to the size it has, and so does what is above it that
         // nothing else was changed under. (A child that changed, or came out another size, asks its parent to place.)
-        let settled = d.without(Dirty::BELOW) == Dirty::CLEAN;
-        if d.any(Dirty::MEASURE) && !settled {
-            let one = measure_one(tree, id, placed);
+        let settled = d.without(Dirty::BELOW).idle();
+        // Under a style that changed, what wraps at a width the styles give is measured again, and the boxes down to it.
+        let again = under.is_some() && d.any(Dirty::FLOWS);
+        if (d.any(Dirty::MEASURE) && !settled) || again {
+            let one = measure_one(tree, id, placed, top, room);
             met.soft |= one.soft;
             met.resized |= one.resized;
             let parent = if id == top { None } else { tree.parent(id) };
@@ -756,6 +880,12 @@ fn measure_walk<T: Nodes>(tree: &mut T, top: T::Id, placed: bool) -> Met {
             let mut now = d.without(Dirty::SOFT).without(Dirty::SOFT_NOW);
             if soft {
                 now = now.with(Dirty::SOFT);
+            }
+            // Where those with a known width are stays marked above them once it is; a leaf says it of itself alone.
+            if one.flows {
+                now = now.with(Dirty::FLOWS);
+            } else if tree.first_child(id).is_none() {
+                now = now.without(Dirty::FLOWS);
             }
             // A node that changed has its children placed. So has its parent: the length of a child is the parent's to share
             // out, and a child of another size moves the ones next to it.
@@ -774,13 +904,28 @@ fn measure_walk<T: Nodes>(tree: &mut T, top: T::Id, placed: bool) -> Met {
                     marks = marks.with(Dirty::PLACE);
                 }
                 add(tree, p, marks);
+                // Where it is, for a later change of a style above it (in a tree that keeps marks).
+                if one.flows && !d.any(Dirty::FLOWS) && tree.dirty(id).any(Dirty::FLOWS) {
+                    let mut up = Some(p);
+                    while let Some(u) = up {
+                        let du = tree.dirty(u);
+                        if du.any(Dirty::FLOWS) {
+                            break;
+                        }
+                        tree.set_dirty(u, du.with(Dirty::FLOWS));
+                        up = if u == top { None } else { tree.parent(u) };
+                    }
+                }
             }
+        }
+        if under == Some(id) {
+            under = None;
         }
         if id == top {
             return met;
         }
         id = match tree.next_sibling(id) {
-            Some(next) => first_leaf(tree, next),
+            Some(next) => first_leaf(tree, next, &mut under),
             None => match tree.parent(id) {
                 Some(p) => p,
                 None => return met,
@@ -790,22 +935,54 @@ fn measure_walk<T: Nodes>(tree: &mut T, top: T::Id, placed: bool) -> Met {
 }
 
 /// Measures `id` from the sizes of its children.
-fn measure_one<T: Nodes>(tree: &mut T, id: T::Id, placed: bool) -> Met {
+fn measure_one<T: Nodes>(
+    tree: &mut T,
+    id: T::Id,
+    placed: bool,
+    top: T::Id,
+    room: Option<u32>,
+) -> Met {
     let st = tree.style(id);
     let first = first_in(tree, id);
     let mut soft = st.soft() && first.is_some();
+    let mut flows = false;
+    // The width it will be given, where the styles above say so: then it is measured at that, once.
+    let given = if soft {
+        width_given(tree, id, top, room)
+    } else {
+        None
+    };
+    if given.is_some() {
+        (soft, flows) = (false, true);
+    }
     let content = if first.is_none() {
         let [l, _, r, _] = st.padding;
-        // As a wrapping row: its own width if that is fixed, else the one it was given, else the most it may be.
-        let width = match st.width {
-            Length::Fixed(w) => w,
+        let inside = |w: u32| w.saturating_sub(l.saturating_add(r));
+        // As a wrapping row: its own width if that is fixed, else the one the styles above give it or the one it was given,
+        // else the most it may be.
+        let fixed = matches!(st.width, Length::Fixed(_));
+        // Most leaves do not wrap, and those are not asked where their width comes from: one that did the last time is.
+        let did = !fixed && tree.dirty(id).any(Dirty::FLOWS);
+        let mut given = if did {
+            width_given(tree, id, top, room)
+        } else {
+            None
+        };
+        let width = match (st.width, given) {
+            (Length::Fixed(w), _) | (_, Some(w)) => w,
             _ if placed => tree.rect(id).w,
             _ => st.max.w,
         };
-        match tree.content_at(id, width.saturating_sub(l.saturating_add(r))) {
+        match tree.content_at(id, inside(width)) {
             Some(flowed) => {
-                soft = !matches!(st.width, Length::Fixed(_));
-                flowed
+                if !fixed && !did {
+                    given = width_given(tree, id, top, room);
+                }
+                (soft, flows) = (!fixed && given.is_none(), given.is_some());
+                match given {
+                    Some(w) if w != width => tree.content_at(id, inside(w)).unwrap_or(flowed),
+                    _ => flowed,
+                }
             }
             None => tree.content(id),
         }
@@ -818,7 +995,10 @@ fn measure_one<T: Nodes>(tree: &mut T, id: T::Id, placed: bool) -> Met {
         let (avail, natural) = match st.width {
             Length::Fixed(w) => (w, false),
             _ if soft && placed => (tree.rect(id).w, false),
-            _ => (st.max.w, true),
+            _ => match given {
+                Some(w) => (w, false),
+                None => (st.max.w, true),
+            },
         };
         let avail = avail.saturating_sub(l.saturating_add(r));
         let batch = Batch::new();
@@ -864,7 +1044,11 @@ fn measure_one<T: Nodes>(tree: &mut T, id: T::Id, placed: bool) -> Met {
     let size = st.clamp(Size::new(w, h));
     let resized = tree.measured(id) != size;
     tree.set_measured(id, size);
-    Met { soft, resized }
+    Met {
+        soft,
+        resized,
+        flows,
+    }
 }
 
 /// Puts `id` at `rect` and what is under it inside it, every node before its children. The tree must have been measured
@@ -880,7 +1064,7 @@ fn place_walk<T: Nodes>(tree: &mut T, top: T::Id, last: bool) {
     let mut cur = Some(top);
     while let Some(id) = cur {
         let d = tree.dirty(id);
-        if d == Dirty::CLEAN {
+        if d.idle() {
             // Nothing is marked in it and it is where it was: so is everything under it.
             cur = after_subtree(tree, id, top);
             continue;
@@ -1193,9 +1377,9 @@ mod dirty_tests {
     use super::Dirty;
 
     #[test]
-    fn a_mark_byte_keeps_five_bits_and_round_trips() {
+    fn a_mark_byte_keeps_six_bits_and_round_trips() {
         for b in 0..=u8::MAX {
-            assert_eq!(Dirty::from_bits(b).bits(), b & 31);
+            assert_eq!(Dirty::from_bits(b).bits(), b & 63);
         }
         assert!(Dirty::ALL.any(Dirty::OWN) && Dirty::ALL.any(Dirty::PLACE));
         assert!(!Dirty::CLEAN.any(Dirty::OWN));

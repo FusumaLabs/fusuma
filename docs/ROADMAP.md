@@ -1100,7 +1100,17 @@ agreement with the other engine, sizes) are shown as facts; wall time is shown w
   grows with the grid (a plain one is 30 to 40 ns a child at any length): a list in reading order would need room in the tree.
   Held to a plain search for the first free place (`a_long_dense_grid_...`). The stretched child over several rows was
   measured and is not a cost: 46 to 51 ns a child from 100 to 6 400 children.
-- [ ] **Soft wrapping rows** are measured again by every layout that measures anything (`Dirty::SOFT`), and the settling is held to two rounds.
+- [x] **A wrapping row or text whose width the styles above give is measured once** (`width_given` in `tree.rs`, `Dirty::FLOWS`):
+  stretched, filling or a percent down columns from a fixed width or from the bounds, up to 8 boxes. It is measured at that
+  width before anything is placed, and again only when a style above it or the width of the bounds changes. Before, every
+  such row and text was measured as one line, placed, measured again and placed again by every layout that measured
+  anything: on a page of 400 cards with a wrapping text each (1 601 boxes), a label that changed cost 145 µs, as much as a
+  layout from scratch (150 µs); now 1.8 µs, and from scratch 63 µs (`speed_of_a_change_among_texts_that_wrap`). Trees
+  without such texts measure the same (838 boxes 24 µs before and after). Held to a layout from scratch, to Taffy, and to
+  the width each text is then placed at (five seeds of 60 000 trees; 6 of 7 mutants killed, the seventh changes nothing a
+  test can see); `tree` fuzz target 92 000 runs.
+- [ ] **Other soft wrapping rows** (beside others in a row, in a grid cell, under a box as wide as its content, pinned) are
+  still measured again by every layout that measures anything (`Dirty::SOFT`), and the settling is held to two rounds.
 - [x] **`Nodes::content_at(id, width)`**: a leaf's height from the width it is given (a text that wraps), measured at its
   widest and again once placed, as a wrapping row. Held to Taffy with a measure function (`walk.rs`, 0 of 303 000 on four
   seeds differ), to a layout from scratch, and in the `tree` fuzz target. The toolkit does not use it yet (`wrap_w`, settle passes).

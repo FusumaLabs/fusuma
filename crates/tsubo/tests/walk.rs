@@ -49,6 +49,8 @@ struct Node {
     cell: Option<(u32, u32)>,
     /// Its content is a text that wraps: `content` is its one line, broken at the width it is given.
     flows: bool,
+    /// The width its content was last asked for at ([`Nodes::content_at`]).
+    asked: std::cell::Cell<u32>,
 }
 
 /// A line `one` broken at `width`: no wider than that, and a line taller for every full width in it.
@@ -88,6 +90,7 @@ impl Nodes for Tree {
     }
     fn content_at(&self, id: usize, width: u32) -> Option<Size> {
         let n = &self.nodes[id];
+        n.asked.set(width);
         n.flows.then(|| flowed(n.content, width))
     }
     fn measured(&self, id: usize) -> Size {
@@ -277,7 +280,7 @@ fn case(r: &mut Rng) -> Tree {
 fn a_changed_tree_is_laid_out_like_one_from_scratch() {
     let (seed, cases) = plan();
     let mut r = Rng(seed);
-    let (mut saved, mut all) = (0usize, 0usize);
+    let (mut saved, mut all, mut known) = (0usize, 0usize, 0usize);
     for n in 0..cases {
         let mut tree = case(&mut r);
         layout(&mut tree, 0, BOUNDS);
@@ -317,20 +320,51 @@ fn a_changed_tree_is_laid_out_like_one_from_scratch() {
             );
             saved += scratch.placed - tree.placed.min(scratch.placed);
             all += scratch.placed;
-            // The marks that are left only say where the wrapping rows that wait for their width are: on them and above.
-            let marks: Vec<Dirty> = tree.nodes.iter().map(|n| n.dirty).collect();
-            let kept: Vec<Dirty> = scratch.nodes.iter().map(|n| n.dirty).collect();
-            assert_eq!(marks, kept, "tree {n}, step {step} (seed {seed}): marks");
+            // The marks that are left only say where the wrapping rows are. Of those that wait for their width: on them and
+            // above, as a layout from scratch leaves them. Of those whose width is known before: on them and above too, and
+            // that mark stays where one was (it only says where to look when a style above changes).
+            let waits = |t: &Tree| -> Vec<Dirty> {
+                t.nodes
+                    .iter()
+                    .map(|n| n.dirty.without(Dirty::FLOWS))
+                    .collect()
+            };
+            assert_eq!(
+                waits(&tree),
+                waits(&scratch),
+                "tree {n}, step {step} (seed {seed}): marks"
+            );
             for (i, node) in tree.nodes.iter().enumerate() {
+                let (d, fresh) = (node.dirty, scratch.nodes[i].dirty);
                 assert!(
-                    node.dirty == Dirty::CLEAN || node.dirty == Dirty::SOFT,
-                    "node {i} is left with {:?}",
-                    node.dirty
+                    d.without(Dirty::FLOWS) == Dirty::CLEAN
+                        || d.without(Dirty::FLOWS) == Dirty::SOFT,
+                    "node {i} is left with {d:?}"
                 );
-                if node.dirty == Dirty::SOFT
-                    && let Some(p) = node.parent
-                {
-                    assert_eq!(tree.nodes[p].dirty, Dirty::SOFT, "above node {i}");
+                assert!(
+                    d.any(Dirty::FLOWS) || !fresh.any(Dirty::FLOWS),
+                    "node {i}: a wrapping row with a known width is not marked"
+                );
+                if let Some(p) = node.parent {
+                    for mark in [Dirty::SOFT, Dirty::FLOWS] {
+                        assert!(
+                            !d.any(mark) || tree.nodes[p].dirty.any(mark),
+                            "above node {i}: {mark:?}"
+                        );
+                    }
+                }
+            }
+            // A text whose width was taken from the styles above it, before it was placed, was measured at the very width
+            // it was then given.
+            for (i, node) in tree.nodes.iter().enumerate() {
+                let fixed = matches!(node.style.width, Length::Fixed(_));
+                if node.flows && node.first.is_none() && !fixed && node.dirty.any(Dirty::FLOWS) {
+                    known += 1;
+                    assert_eq!(
+                        node.asked.get(),
+                        node.style.inner(node.rect).w,
+                        "tree {n}, step {step} (seed {seed}): node {i} was measured at another width than it has"
+                    );
                 }
             }
             // Back at the usual screen for the next step.
@@ -341,6 +375,10 @@ fn a_changed_tree_is_laid_out_like_one_from_scratch() {
     }
     eprintln!("{saved} of {all} placings were not needed (seed {seed}, {cases} trees)");
     assert!(saved * 4 > all, "only {saved} of {all} placings saved");
+    assert!(
+        known * 20 > cases as usize,
+        "only {known} texts with a width known before they were placed"
+    );
 }
 
 /// A page of `cards` cards of three lines each, in a column.
@@ -601,9 +639,11 @@ fn a_wrapping_row_breaks_at_the_width_its_parent_gives_it() {
     assert_eq!(tree.nodes[chips[4]].rect, Rect::new(0, 20, 40, 10));
     assert_eq!(tree.nodes[under].rect, Rect::new(0, 30, 100, 7));
     assert_eq!(tree.nodes[page].rect.h, 37);
-    // Where the wrapping row is stays marked, on it and above; nothing is left to do, so the next layout looks at nothing.
-    assert_eq!(tree.nodes[row].dirty, Dirty::SOFT);
-    assert_eq!(tree.nodes[page].dirty, Dirty::SOFT);
+    // The row is stretched in a page with a width of its own: its width was known before it was placed, so it was measured
+    // once. Where it is stays marked, on it and above; nothing is left to do, so the next layout looks at nothing.
+    assert_eq!(tree.measured, 8, "every node once");
+    assert_eq!(tree.nodes[row].dirty, Dirty::FLOWS);
+    assert_eq!(tree.nodes[page].dirty, Dirty::FLOWS);
     assert_eq!(tree.nodes[chips[0]].dirty, Dirty::CLEAN);
     (tree.measured, tree.placed) = (0, 0);
     layout(&mut tree, 0, BOUNDS);
@@ -1136,6 +1176,221 @@ fn speed_of_a_change() {
         scratch / taller
     );
     assert!(wider * 20.0 < scratch);
+}
+
+/// A page of `cards` cards, each a label, a text that wraps and a label; the cards and the texts are stretched down from
+/// the page, which is `width` wide (a fill of the bounds with `None`). Gives the labels and the texts.
+fn page_of_texts(cards: usize, width: Option<u32>) -> (Tree, Vec<usize>, Vec<usize>) {
+    let (mut tree, leaves) = page(cards);
+    tree.nodes[0].style.width = width.map_or(Length::Fill(1), Length::Fixed);
+    let mut texts = Vec::new();
+    for card in leaves.chunks(3) {
+        tree.nodes[card[1]].flows = true;
+        tree.nodes[card[1]].content = Size::new(900, 10);
+        texts.push(card[1]);
+    }
+    for id in 0..tree.nodes.len() {
+        if tree.nodes[id].parent == Some(0) {
+            tree.nodes[id].style.align = CrossAlign::Stretch;
+        }
+        mark(&mut tree, id);
+    }
+    (tree, leaves, texts)
+}
+
+#[test]
+fn a_text_whose_width_the_styles_above_give_is_measured_once_and_again_only_when_they_change() {
+    let (mut tree, leaves, texts) = page_of_texts(50, Some(400));
+    layout(&mut tree, 0, BOUNDS);
+    // 900 of text in a card 400 wide with 4 of padding: three lines of 392, known before anything was placed.
+    assert_eq!(tree.measured, 201, "every node once");
+    assert_eq!(tree.nodes[texts[7]].rect.w, 392);
+    assert_eq!(tree.nodes[texts[7]].rect.h, 30);
+    assert_eq!(tree.nodes[texts[7]].asked.get(), 392);
+    assert!(tree.nodes[texts[7]].dirty == Dirty::FLOWS && tree.nodes[0].dirty == Dirty::FLOWS);
+
+    // A label changes: it, its card and the page, and no text.
+    (tree.measured, tree.placed) = (0, 0);
+    tree.looked.set(0);
+    tree.nodes[leaves[0]].content = Size::new(90, 16);
+    tree.touch(leaves[0]);
+    layout(&mut tree, 0, BOUNDS);
+    assert_eq!(tree.measured, 3, "the label, its card, the page");
+    assert_eq!(tree.rects(), {
+        let mut scratch = tree.fresh();
+        layout(&mut scratch, 0, BOUNDS);
+        scratch.rects()
+    });
+
+    // The page gets narrower: every text is measured again, at the width it now gets.
+    tree.measured = 0;
+    tree.nodes[0].style.width = Length::Fixed(308);
+    tree.touch(0);
+    layout(&mut tree, 0, BOUNDS);
+    assert_eq!(tree.measured, 101, "the texts, their cards, the page");
+    assert_eq!(tree.nodes[texts[7]].rect.w, 300);
+    assert_eq!(tree.nodes[texts[7]].rect.h, 30);
+    assert_eq!(tree.nodes[texts[49]].asked.get(), 300);
+
+    // The padding of one card changes: its text is measured again, and no other.
+    tree.measured = 0;
+    let card = tree.nodes[texts[7]].parent.unwrap();
+    tree.nodes[card].style.padding = [54, 4, 54, 4];
+    tree.touch(card);
+    layout(&mut tree, 0, BOUNDS);
+    assert_eq!(tree.measured, 3, "the text, its card, the page");
+    assert_eq!(tree.nodes[texts[7]].rect.w, 200);
+    assert_eq!(tree.nodes[texts[7]].rect.h, 50);
+    assert_eq!(tree.nodes[texts[8]].asked.get(), 300);
+    assert_eq!(tree.rects(), {
+        let mut scratch = tree.fresh();
+        layout(&mut scratch, 0, BOUNDS);
+        scratch.rects()
+    });
+}
+
+#[test]
+fn a_text_in_a_page_that_fills_the_screen_is_measured_again_when_the_screen_changes_width() {
+    let (mut tree, _, texts) = page_of_texts(50, None);
+    layout(&mut tree, 0, BOUNDS);
+    assert_eq!(tree.measured, 201, "every node once");
+    assert_eq!(tree.nodes[texts[3]].rect.w, 792);
+    assert_eq!(tree.nodes[texts[3]].rect.h, 20);
+
+    // Only taller: nothing wraps anywhere else.
+    tree.measured = 0;
+    layout(&mut tree, 0, Rect::new(0, 0, 800, 900));
+    assert_eq!(tree.measured, 0);
+
+    // Narrower: the texts wrap at the new width.
+    layout(&mut tree, 0, Rect::new(0, 0, 308, 900));
+    assert_eq!(tree.measured, 101, "the texts, their cards, the page");
+    assert_eq!(tree.nodes[texts[3]].rect.w, 300);
+    assert_eq!(tree.nodes[texts[3]].rect.h, 30);
+    assert_eq!(tree.rects(), {
+        let mut scratch = tree.fresh();
+        layout(&mut scratch, 0, Rect::new(0, 0, 308, 900));
+        scratch.rects()
+    });
+}
+
+/// A box is never narrower than its padding, and a text in it is measured at what that leaves.
+#[test]
+fn a_text_in_a_box_narrower_than_its_padding_is_measured_at_the_width_that_leaves() {
+    let column = Style {
+        align: CrossAlign::Stretch,
+        ..Style::DEFAULT
+    };
+    let mut tree = Tree::new();
+    let page = tree.add(
+        None,
+        Style {
+            width: Length::Fixed(300),
+            ..column
+        },
+    );
+    let narrow = tree.add(
+        Some(page),
+        Style {
+            width: Length::Fixed(10),
+            padding: [12, 0, 12, 0],
+            ..column
+        },
+    );
+    let held = tree.add(
+        Some(page),
+        Style {
+            max: Size::new(20, u32::MAX),
+            padding: [13, 0, 13, 0],
+            ..column
+        },
+    );
+    let texts = [narrow, held].map(|parent| {
+        let text = tree.add(Some(parent), Style::DEFAULT);
+        (tree.nodes[text].content, tree.nodes[text].flows) = (Size::new(90, 10), true);
+        text
+    });
+    layout(&mut tree, 0, BOUNDS);
+    assert_eq!(tree.measured, 5, "every node once");
+    assert_eq!(tree.nodes[narrow].rect.w, 24);
+    assert_eq!(tree.nodes[held].rect.w, 20);
+    for text in texts {
+        assert_eq!(tree.nodes[text].dirty, Dirty::FLOWS);
+        assert_eq!(tree.nodes[text].asked.get(), tree.nodes[text].rect.w);
+    }
+    assert_eq!(tree.nodes[texts[0]].rect.w, 0);
+}
+
+#[test]
+fn a_text_beside_a_box_in_a_row_still_waits_for_its_width() {
+    let mut tree = Tree::new();
+    let row = tree.add(
+        None,
+        Style {
+            axis: Axis::Row,
+            width: Length::Fixed(200),
+            ..Style::DEFAULT
+        },
+    );
+    let side = tree.add(
+        Some(row),
+        Style {
+            width: Length::Fixed(50),
+            height: Length::Fixed(10),
+            ..Style::DEFAULT
+        },
+    );
+    let text = tree.add(
+        Some(row),
+        Style {
+            width: Length::Fill(1),
+            ..Style::DEFAULT
+        },
+    );
+    (tree.nodes[text].content, tree.nodes[text].flows) = (Size::new(400, 10), true);
+    layout(&mut tree, 0, BOUNDS);
+    // What is left beside the box is known only once the row is placed.
+    assert_eq!(tree.nodes[text].rect, Rect::new(50, 0, 150, 30));
+    assert_eq!(tree.nodes[text].dirty, Dirty::SOFT);
+    assert_eq!(tree.nodes[row].dirty, Dirty::SOFT);
+    assert_eq!(tree.nodes[side].dirty, Dirty::CLEAN);
+}
+
+/// What a change costs on a page where every card has a text that wraps (400 cards): the texts take their width from the
+/// page, so each is a soft row. Run by hand: `cargo test --release -p tsubo --test walk -- --ignored --nocapture`.
+#[test]
+#[ignore = "a benchmark, run by hand"]
+fn speed_of_a_change_among_texts_that_wrap() {
+    let (mut tree, leaves, _) = page_of_texts(400, Some(400));
+    layout(&mut tree, 0, BOUNDS);
+    let rounds = 2_000u32;
+    let mut time = |all: bool, grows: bool| {
+        (tree.measured, tree.placed) = (0, 0);
+        let start = std::time::Instant::now();
+        for k in 0..rounds {
+            let leaf = leaves[if grows { 0 } else { leaves.len() - 1 }];
+            tree.nodes[leaf].content =
+                Size::new(60 + k % 2 * 20, 10 + u32::from(grows) * (k % 2) * 6);
+            if all {
+                (0..tree.nodes.len()).for_each(|id| mark(&mut tree, id));
+            } else {
+                tree.touch(leaf);
+            }
+            layout(&mut tree, 0, BOUNDS);
+        }
+        (
+            start.elapsed().as_secs_f64() * 1e6 / f64::from(rounds),
+            tree.measured / rounds as usize,
+            tree.placed / rounds as usize,
+        )
+    };
+    let scratch = time(true, false);
+    let wider = time(false, false);
+    let taller = time(false, true);
+    eprintln!(
+        "texts that wrap, (us, measured, placed): from scratch {scratch:.1?}; a text that changed in its card {wider:.1?}; one \
+         that got taller {taller:.1?}"
+    );
 }
 
 /// A text that wraps is as tall as the width it is given makes it, and what is under it moves down: in a column that

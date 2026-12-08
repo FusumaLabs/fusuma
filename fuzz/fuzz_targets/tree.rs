@@ -275,11 +275,17 @@ fn check(tree: &mut Tree, bounds: Rect) {
             a.rect, b.rect,
             "node {i} is not where a layout from scratch puts it"
         );
-        assert_eq!(a.dirty, b.dirty, "node {i}: marks");
+        // Where a wrapping row with a known width is, or was, stays marked: that mark is not a layout from scratch's.
+        let waits = a.dirty.without(Dirty::FLOWS);
+        assert_eq!(waits, b.dirty.without(Dirty::FLOWS), "node {i}: marks");
         assert!(
-            a.dirty == Dirty::CLEAN || a.dirty == Dirty::SOFT,
+            waits == Dirty::CLEAN || waits == Dirty::SOFT,
             "node {i}: {:?}",
             a.dirty
+        );
+        assert!(
+            a.dirty.any(Dirty::FLOWS) || !b.dirty.any(Dirty::FLOWS),
+            "node {i}: a wrapping row with a known width is not marked"
         );
     }
 }
