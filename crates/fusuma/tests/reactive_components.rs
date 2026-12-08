@@ -2041,3 +2041,18 @@ fn the_fold_button_of_a_tree_row_is_a_ghost_one_without_an_outline() {
         .to_rgb565();
     assert_eq!(edge, page, "a ghost button draws no outline at rest");
 }
+
+#[test]
+fn a_code_block_holds_its_text_in_a_raised_box_with_room_around_it() {
+    let mut a = Mini::new(&fusuma::code_block("let x = 42;"));
+    a.frame();
+    let col = a.tree.root_id().unwrap();
+    let b = a.tree.children(col).next().unwrap();
+    let t = a.tree.children(b).next().unwrap();
+    let (br, tr) = (a.tree.rect(b).unwrap(), a.tree.rect(t).unwrap());
+    assert!(
+        tr.x - br.x >= 8 && tr.y - br.y >= 8,
+        "padding {br:?} {tr:?}"
+    );
+    assert!(a.tree.semantics().any(|s| s.name == "let x = 42;"));
+}

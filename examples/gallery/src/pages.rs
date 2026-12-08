@@ -4,10 +4,10 @@
 use fusuma::grid;
 use fusuma::{
     Children, accordion, alert, area_chart, avatar, badge, banner, breadcrumbs, button, card,
-    checkbox, chip, column, divider, each, elevated, gauge, gestures, icon, item, menu, named,
-    pagination, paragraph, progress, radio, row, scroll, section, segmented, slider, snackbar,
-    spacer, stat_card, stepper, steps, switch, tab, tab_bar, tag, text, text_field, text_fmt,
-    toast, wrap,
+    checkbox, chip, code_block, column, divider, each, elevated, gauge, gestures, icon, item, menu,
+    named, pagination, paragraph, progress, radio, row, scroll, section, segmented, slider,
+    snackbar, spacer, stat_card, stepper, steps, switch, tab, tab_bar, tag, text, text_field,
+    text_fmt, toast, wrap,
 };
 use fusuma::{CrossAlign, Elevation, Icon, Id, Length, Round, Surface, Swipe, SwipeDir};
 use fusuma::{Fade, Tone};
@@ -1334,9 +1334,14 @@ pub fn data<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             .align(CrossAlign::Center)
     };
     let keys = || {
-        row((text("Press").caption(), kbd("Ctrl"), kbd("K")))
-            .gap(look.sm)
-            .align(CrossAlign::Center)
+        row((
+            text("Press").caption(),
+            kbd("Ctrl"),
+            kbd("K"),
+            code_block("let x = 42;"),
+        ))
+        .gap(look.sm)
+        .align(CrossAlign::Center)
     };
     // A tiny panel has no room for cards: everything one under the other, as it was.
     let plain = look.lite.then(|| {
@@ -1831,12 +1836,14 @@ pub fn pickers<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         )
     };
     let halves = || {
-        split_view(
+        column((split_view(
             x.split,
             PageMsg::Split,
             (text("Left").caption(),),
             (text("Right").caption(),),
-        )
+        ),))
+        .height(Length::Fixed(look.row_h + look.md))
+        .align(CrossAlign::Stretch)
     };
     let plain = look
         .lite

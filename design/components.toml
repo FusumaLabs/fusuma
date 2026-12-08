@@ -482,6 +482,14 @@ tokens = ["color/text", "color/text-muted"]
 look = "A name on the left and its value on the right."
 
 [[component]]
+name = "code_block"
+group = "Data display"
+kind = "drawn"
+page = "Data"
+tokens = ["color/surface-raised", "radius/sm", "font/mono", "space/md"]
+look = "Code in the mono font, in a raised box with a small corner."
+
+[[component]]
 name = "kbd"
 group = "Data display"
 kind = "drawn"

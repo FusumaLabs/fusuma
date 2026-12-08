@@ -891,6 +891,26 @@ impl Kbd<'_> {
 
 impl ViewMarker for Kbd<'_> {}
 
+/// A block of code or any text that keeps its letters in a grid: the lines in the mono font, in a raised box with a rounded corner.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::code_block;
+/// let view = code_block("let x = 42;");
+/// # fusuma::doc::picture::<(), _>("code_block", &view);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.texts(), ["let x = 42;"]);
+/// ```
+#[must_use]
+pub fn code_block<'a, M: Clone + 'a>(source: &'a str) -> impl View<M> + 'a {
+    column((crate::text(source).code(),))
+        .padding(8)
+        .background(Surface::Raised)
+        .round(Round::Small)
+        .align(CrossAlign::Stretch)
+}
+
 /// An [`alert`] with a close button: pressing it sends `on_dismiss`, and the app stops showing the alert (the view for it
 /// is left out, or wrapped in [`show`]).
 ///
