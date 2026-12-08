@@ -1047,10 +1047,16 @@ agreement with the other engine, sizes) are shown as facts; wall time is shown w
   - flexbox and grid, as Taffy: Yoga (`yoga`, C++ behind bindings), `stretch2` (Taffy's ancestor, as a baseline of where it came from), `ui_layout`;
   - other models: Morphorm (Vizia's), Clay (`clay-layout`, C, one pass, an arena), `kasuari` (Cassowary constraints, what ratatui lays out with);
   - on a microcontroller, where `tsubo` is meant to live: `embedded-layout` (on embedded-graphics, `no_std`), LVGL's flex and grid (`lvgl`, C);
-  - layout that cannot be taken out of its toolkit (iced, egui, Masonry, Slint) goes to the toolkit table below, not here.
+  - layout that cannot be taken out of its toolkit (iced, Slint, GPUI, Xilem and Masonry, egui) goes to the toolkit table below, not here.
   Before a crate is added: that it builds on the pinned toolchain, is still maintained (said when not), and passes `cargo deny` for the bench crate.
-- [ ] **Toolkits, as a second table** (layout plus widget work, so never mixed with the engine table): iced (there:
-  `benches/cross-toolkit`), egui, Masonry, Slint. Said for each: what a frame does there that it does not do here, and the other way round.
+- [ ] **Toolkits, as a second table** (layout plus widget work, so never mixed with the engine table). Said for each: what a
+  frame does there that it does not do here, and the other way round.
+  - iced (there: `benches/cross-toolkit`, its `Null` renderer);
+  - Slint (its own layout, compiled from `.slint`; also the one that runs on a microcontroller, so the closest to compare on a chip);
+  - GPUI (lays out with Taffy, so its row shows what a toolkit adds on top of the engine row; it builds its element tree again each frame);
+  - Xilem (its widgets are Masonry: the view pass and Masonry's layout pass are timed apart and together, since Xilem is the closest in shape to our view layer);
+  - egui (immediate mode: a frame is the layout), as a second kind of baseline.
+  To find out first for each: whether layout can be run without a window and a GPU (a test or headless harness), and which version is pinned.
 - [ ] **The scenes**: from scratch, a small change, a change that moves siblings, a deep tree, a wrapping row, a grid, a new
   screen size; at 100, 1 000 and 10 000 nodes. The ones we lose are in it (600 wrapped boxes).
 - [ ] **Exact numbers**: allocations in a pass; instruction counts with `iai-callgrind` on the Linux runner (the same every
