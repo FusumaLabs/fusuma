@@ -368,3 +368,15 @@ fn an_effect_is_one_node_of_the_size_it_is_given_and_its_spec_changes_it_in_plac
     p.frame();
     assert_eq!(p.tree.len(), before, "a new spec does not add nodes");
 }
+
+#[test]
+fn loading_is_one_moving_node_of_the_size_given() {
+    use fusuma::{Length, loading};
+    let mut p = Page::new(&column((loading::<E>(Length::Fixed(90), 14),)));
+    p.frame();
+    assert_eq!(
+        p.tree.len(),
+        3,
+        "the page root, the column and the placeholder"
+    );
+}

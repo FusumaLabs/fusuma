@@ -55,7 +55,7 @@ pub use custom::{Hosted, widget};
 pub use dynamic::Ui;
 pub use env::{Env, Locale};
 pub use extra::{
-    OTP_MAX, SWATCHES, command_palette, effect, file_drop, markdown, navigation_drawer,
+    OTP_MAX, SWATCHES, command_palette, effect, file_drop, loading, markdown, navigation_drawer,
     number_stepper, otp_input, range_ordered, range_slider, rich_tooltip, stepped, swatch_picker,
     swatch_surface, tag_field, tooltip,
 };

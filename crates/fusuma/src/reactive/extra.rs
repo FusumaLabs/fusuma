@@ -553,3 +553,22 @@ pub fn navigation_drawer<'a, M: Clone + 'a>(
 pub const fn effect<M>(spec: FxSpec) -> super::Hosted<fusuma_ui::Fx, M> {
     super::widget(&fusuma_ui::FX, spec)
 }
+
+/// An animated loading placeholder where something will load: the design's own busy look, a chase of light around the border in
+/// Cyberdeck and a shimmer band elsewhere. Unlike [`skeleton`](super::skeleton) it moves, so leave it out of e-paper views.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{Length, column, loading};
+/// let view = column((loading::<()>(Length::Fixed(240), 14), loading::<()>(Length::Fixed(160), 14)));
+/// # fusuma::doc::picture::<(), _>("loading", &view);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.nodes(), 3);
+/// ```
+#[must_use]
+pub const fn loading<M>(width: fusuma_ui::Length, height: u32) -> super::Hosted<fusuma_ui::Fx, M> {
+    effect(FxSpec::loading())
+        .width(width)
+        .height(fusuma_ui::Length::Fixed(height))
+}

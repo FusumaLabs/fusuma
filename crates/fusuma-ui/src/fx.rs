@@ -9,6 +9,7 @@ use fusuma_render::effects::Gradient;
 use fusuma_render::{Color, PathCmd, Point, Rect, Size};
 
 use crate::custom::{Canvas, EventCx, MeasureCx, Pack, PaintCx, Widget};
+use crate::fx_tex::{self, border_len, border_point};
 use crate::theme::Theme;
 
 /// Which effect an [`Fx`] draws.
@@ -26,6 +27,60 @@ pub enum FxKind {
     Chase,
     /// A slanted clear-coat glint that sweeps across, like light on a windscreen.
     Glint,
+    /// An inner shadow: dark rings pulled in from the edge, fading inward; a sunken surface.
+    Depth,
+    /// Bracket marks in the four corners.
+    Brackets,
+    /// A hairline rim lit from the top left.
+    Rim,
+    /// A faint slanted band that crosses now and then, then rests.
+    Sheen,
+    /// Bursts of split colour and sideways slices, now and then.
+    Glitch,
+    /// Diagonal hairlines.
+    Hatch,
+    /// Diagonal hairlines both ways.
+    Crosshatch,
+    /// A fine grid with a stronger line every fifth.
+    Grid,
+    /// A grid of dots.
+    Dots,
+    /// Slanted stripes.
+    Stripes,
+    /// A checkerboard.
+    Checker,
+    /// Warning tape along the top and bottom edge.
+    Hazard,
+    /// Television snow.
+    Snow,
+    /// A loading placeholder: the chase where the design asks for it (`decor.chase_loading`, Cyberdeck), the shimmer elsewhere.
+    Loading,
+}
+
+impl FxKind {
+    /// Every kind, in the order it is stored.
+    pub const ALL: [Self; 20] = [
+        Self::Shimmer,
+        Self::Scanlines,
+        Self::Glow,
+        Self::Aurora,
+        Self::Chase,
+        Self::Glint,
+        Self::Depth,
+        Self::Brackets,
+        Self::Rim,
+        Self::Sheen,
+        Self::Glitch,
+        Self::Hatch,
+        Self::Crosshatch,
+        Self::Grid,
+        Self::Dots,
+        Self::Stripes,
+        Self::Checker,
+        Self::Hazard,
+        Self::Snow,
+        Self::Loading,
+    ];
 }
 
 /// Which way a sweep (shimmer, roll) goes.
@@ -189,6 +244,202 @@ impl FxSpec {
         }
     }
 
+    /// An inner shadow of six rings, the surface sunk in.
+    #[must_use]
+    pub const fn depth() -> Self {
+        Self {
+            kind: FxKind::Depth,
+            period_ms: 0,
+            size: 0,
+            direction: Sweep::Right,
+            strength: 200,
+            light: Light::Text,
+            round: 6,
+        }
+    }
+
+    /// Bracket marks in the four corners in the accent colour.
+    #[must_use]
+    pub const fn brackets() -> Self {
+        Self {
+            kind: FxKind::Brackets,
+            period_ms: 0,
+            size: 0,
+            direction: Sweep::Right,
+            strength: 230,
+            light: Light::Accent,
+            round: 0,
+        }
+    }
+
+    /// A hairline rim lit from the top left.
+    #[must_use]
+    pub const fn rim() -> Self {
+        Self {
+            kind: FxKind::Rim,
+            period_ms: 0,
+            size: 0,
+            direction: Sweep::Right,
+            strength: 255,
+            light: Light::Accent,
+            round: 6,
+        }
+    }
+
+    /// A faint band that crosses a sixth of the width every 4 s (for 45 % of the time, then rests).
+    #[must_use]
+    pub const fn sheen() -> Self {
+        Self {
+            kind: FxKind::Sheen,
+            period_ms: 4000,
+            size: 160,
+            direction: Sweep::Right,
+            strength: 90,
+            light: Light::White,
+            round: 6,
+        }
+    }
+
+    /// A 260 ms burst of split colour and slices every 2.2 s.
+    #[must_use]
+    pub const fn glitch() -> Self {
+        Self {
+            kind: FxKind::Glitch,
+            period_ms: 2200,
+            size: 0,
+            direction: Sweep::Right,
+            strength: 150,
+            light: Light::Accent,
+            round: 0,
+        }
+    }
+
+    /// Diagonal lines every 8 px.
+    #[must_use]
+    pub const fn hatch() -> Self {
+        Self {
+            kind: FxKind::Hatch,
+            period_ms: 0,
+            size: 8,
+            direction: Sweep::Right,
+            strength: 150,
+            light: Light::Text,
+            round: 6,
+        }
+    }
+
+    /// Diagonal lines both ways every 9 px.
+    #[must_use]
+    pub const fn crosshatch() -> Self {
+        Self {
+            kind: FxKind::Crosshatch,
+            period_ms: 0,
+            size: 9,
+            direction: Sweep::Right,
+            strength: 150,
+            light: Light::Text,
+            round: 6,
+        }
+    }
+
+    /// A grid every 12 px, a stronger line every fifth.
+    #[must_use]
+    pub const fn grid() -> Self {
+        Self {
+            kind: FxKind::Grid,
+            period_ms: 0,
+            size: 12,
+            direction: Sweep::Right,
+            strength: 120,
+            light: Light::Text,
+            round: 6,
+        }
+    }
+
+    /// A dot every 8 px.
+    #[must_use]
+    pub const fn dots() -> Self {
+        Self {
+            kind: FxKind::Dots,
+            period_ms: 0,
+            size: 8,
+            direction: Sweep::Right,
+            strength: 170,
+            light: Light::Text,
+            round: 6,
+        }
+    }
+
+    /// Slanted stripes 18 px apart.
+    #[must_use]
+    pub const fn stripes() -> Self {
+        Self {
+            kind: FxKind::Stripes,
+            period_ms: 0,
+            size: 9,
+            direction: Sweep::Right,
+            strength: 130,
+            light: Light::Text,
+            round: 6,
+        }
+    }
+
+    /// A checkerboard of 8 px cells.
+    #[must_use]
+    pub const fn checker() -> Self {
+        Self {
+            kind: FxKind::Checker,
+            period_ms: 0,
+            size: 8,
+            direction: Sweep::Right,
+            strength: 110,
+            light: Light::Text,
+            round: 6,
+        }
+    }
+
+    /// Warning tape along the top and bottom edge.
+    #[must_use]
+    pub const fn hazard() -> Self {
+        Self {
+            kind: FxKind::Hazard,
+            period_ms: 0,
+            size: 10,
+            direction: Sweep::Right,
+            strength: 230,
+            light: Light::Danger,
+            round: 6,
+        }
+    }
+
+    /// Television snow in 3 px cells, new every 42 ms.
+    #[must_use]
+    pub const fn snow() -> Self {
+        Self {
+            kind: FxKind::Snow,
+            period_ms: 600,
+            size: 3,
+            direction: Sweep::Right,
+            strength: 110,
+            light: Light::Text,
+            round: 6,
+        }
+    }
+
+    /// A loading placeholder: the design's own busy look (a chase in Cyberdeck, a shimmer elsewhere), 1.4 s a turn.
+    #[must_use]
+    pub const fn loading() -> Self {
+        Self {
+            kind: FxKind::Loading,
+            period_ms: 1400,
+            size: 350,
+            direction: Sweep::Right,
+            strength: 200,
+            light: Light::Accent,
+            round: 4,
+        }
+    }
+
     /// With one turn of the motion taking `ms` milliseconds; 0 stops it.
     #[must_use]
     pub const fn period(mut self, ms: u16) -> Self {
@@ -238,34 +489,26 @@ impl Pack for FxSpec {
     fn pack(&self, out: &mut [u32]) {
         out[0] = u32::from(self.period_ms) | u32::from(self.size) << 16;
         out[1] = (self.kind as u32)
-            | (self.direction as u32) << 4
-            | (self.light as u32) << 8
+            | (self.direction as u32) << 8
+            | (self.light as u32) << 12
             | u32::from(self.strength) << 16
             | u32::from(self.round) << 24;
     }
 
     fn unpack(w: &[u32]) -> Self {
-        let kind = match w[1] & 15 {
-            0 => FxKind::Shimmer,
-            1 => FxKind::Scanlines,
-            2 => FxKind::Glow,
-            3 => FxKind::Aurora,
-            4 => FxKind::Chase,
-            _ => FxKind::Glint,
-        };
-        let direction = match w[1] >> 4 & 15 {
+        let direction = match w[1] >> 8 & 15 {
             0 => Sweep::Right,
             1 => Sweep::Left,
             2 => Sweep::Down,
             _ => Sweep::Up,
         };
         Self {
-            kind,
+            kind: FxKind::ALL[((w[1] & 255) as usize).min(FxKind::ALL.len() - 1)],
             period_ms: w[0] as u16,
             size: (w[0] >> 16) as u16,
             direction,
             strength: (w[1] >> 16) as u8,
-            light: Light::ALL[((w[1] >> 8) & 255).min(5) as usize],
+            light: Light::ALL[((w[1] >> 12) & 15).min(5) as usize],
             round: (w[1] >> 24) as u8,
         }
     }
@@ -293,18 +536,43 @@ pub const fn breathe(phase_ms: u32, period_ms: u32) -> u32 {
     (if p <= 1000 { p } else { 2000 - p }) as u32
 }
 
-/// The point `at` pixels along the border of a `w` by `h` block, clockwise from the top left, one pixel in.
-const fn perimeter_point(at: i32, w: i32, h: i32) -> (i32, i32) {
-    let (iw, ih) = (w - 2, h - 2);
-    if at < iw {
-        (1 + at, 1)
-    } else if at < iw + ih {
-        (w - 1, 1 + at - iw)
-    } else if at < 2 * iw + ih {
-        (w - 1 - (at - iw - ih), h - 1)
-    } else {
-        (1, h - 1 - (at - 2 * iw - ih))
-    }
+/// The card a light effect plays on: a vertical wash from the accent-tinted raised surface down to the plain one, so a light
+/// has something to show against.
+fn base(canvas: &mut dyn Canvas, rect: Rect, round: u32, theme: &Theme) {
+    let c = &theme.colors;
+    let top = fx_tex::mix(c.surface_raised, c.primary, 140);
+    canvas.fill_gradient(rect, round, Gradient::vertical(top, c.surface));
+}
+
+/// Two bars like lines of text, so an edge effect has a subject to frame.
+fn subject(canvas: &mut dyn Canvas, size: Size, theme: &Theme) {
+    let (w, h) = (size.w as i32, size.h as i32);
+    let ink = with_alpha(theme.colors.text, 70);
+    let (x, bar) = (w / 8, (h / 9).max(2));
+    let y = h * 2 / 5;
+    canvas.fill_rect(Rect::new(x, y, (w * 5 / 8) as u32, bar as u32), 1, ink);
+    canvas.fill_rect(
+        Rect::new(x, y + bar * 2, (w * 3 / 8) as u32, bar as u32),
+        1,
+        with_alpha(theme.colors.text, 40),
+    );
+}
+
+/// A slanted band `bw` wide starting at `x`, brighter in the middle.
+fn slant(canvas: &mut dyn Canvas, h: i32, x: i32, bw: i32, light: Color, a: u32) {
+    let p = Point::new;
+    let mut strip = |x: i32, bw: i32, a: u32| {
+        let path = [
+            PathCmd::MoveTo(p(x + h, 0)),
+            PathCmd::LineTo(p(x + h + bw, 0)),
+            PathCmd::LineTo(p(x + bw, h)),
+            PathCmd::LineTo(p(x, h)),
+            PathCmd::Close,
+        ];
+        canvas.fill_path(&path, with_alpha(light, a));
+    };
+    strip(x, bw, a / 3);
+    strip(x + bw / 4, bw / 2, a);
 }
 
 /// The effect widget: put it in a view with `widget(&FX, spec)` (or [`shimmer`](https://docs.rs/fusuma) and the other
@@ -389,7 +657,7 @@ impl Widget for Fx {
 
     fn measure(&self, _: &MeasureCx<'_>, p: &FxSpec, _: &u32) -> Size {
         match p.kind {
-            FxKind::Shimmer => Size::new(96, 16),
+            FxKind::Shimmer | FxKind::Loading => Size::new(96, 16),
             _ => Size::new(120, 64),
         }
     }
@@ -402,7 +670,18 @@ impl Widget for Fx {
         let strength = u32::from(s.strength);
         let clock = *cx.state;
         let period = u32::from(s.period_ms);
-        match s.kind {
+        let kind = match s.kind {
+            FxKind::Loading if cx.theme.decor.chase_loading => FxKind::Chase,
+            FxKind::Loading => FxKind::Shimmer,
+            k => k,
+        };
+        // As a placeholder the shimmer is a quiet white glint, not the accent at full strength.
+        let (light, strength) = if s.kind == FxKind::Loading && kind == FxKind::Shimmer {
+            (Light::White.color(cx.theme), strength / 2)
+        } else {
+            (light, strength)
+        };
+        match kind {
             FxKind::Shimmer => {
                 canvas.fill_rect(rect, round, c.surface_raised);
                 if period == 0 {
@@ -452,7 +731,7 @@ impl Widget for Fx {
                 canvas.restore();
             }
             FxKind::Glow => {
-                canvas.fill_rect(rect, round, c.surface);
+                base(canvas, rect, round, cx.theme);
                 clip_block(canvas, rect, round);
                 let lit = 400 + breathe(clock, period) * 600 / 1000;
                 let depth = u32::from(s.size)
@@ -468,11 +747,12 @@ impl Widget for Fx {
                 }
                 canvas.restore();
             }
-            FxKind::Chase => {
-                canvas.fill_rect(rect, round, c.surface);
+            FxKind::Chase | FxKind::Loading => {
+                base(canvas, rect, round, cx.theme);
                 let (w, h) = (cx.size.w as i32, cx.size.h as i32);
                 canvas.stroke_rect(rect, round, 1, with_alpha(light, strength / 8));
-                let perim = (2 * (w + h) - 4).max(4) as u32;
+                let r = round as i32;
+                let perim = border_len(w, h, r) as u32;
                 let tail = (perim * u32::from(s.size).min(1000) / 1000).max(2) as i32;
                 let mut head = (clock * perim).checked_div(period).unwrap_or(0) as i32;
                 if s.direction == Sweep::Left {
@@ -481,37 +761,120 @@ impl Widget for Fx {
                 let sign = if s.direction == Sweep::Left { -1 } else { 1 };
                 let mut d = 0;
                 while d < tail {
-                    let at = (head - sign * d).rem_euclid(perim as i32);
-                    let (x, y) = perimeter_point(at, w, h);
+                    let (x, y) = border_point(head - sign * d, w, h, r);
                     let fade = (tail - d) as u32;
                     let a = strength * fade / tail as u32 * fade / tail as u32;
+                    if d < 6 {
+                        // A halo round the head, so it reads as a lit spot and not a pixel.
+                        canvas.fill_rect(
+                            Rect::new(x - 2, y - 2, 5, 5),
+                            2,
+                            with_alpha(light, a / 4),
+                        );
+                    }
                     canvas.fill_rect(Rect::new(x - 1, y - 1, 3, 3), 1, with_alpha(light, a));
                     d += 2;
                 }
             }
             FxKind::Glint => {
-                canvas.fill_rect(rect, round, c.surface);
+                base(canvas, rect, round, cx.theme);
                 clip_block(canvas, rect, round);
                 let (w, h) = (cx.size.w as i32, cx.size.h as i32);
                 let bw = (w * i32::from(s.size).min(1000) / 1000).max(4);
                 let x = sweep_start(clock, period, (w + h) as u32, bw as u32);
-                let mut skew = |x: i32, bw: i32, a: u32| {
-                    let p = Point::new;
-                    let path = [
-                        PathCmd::MoveTo(p(x + h, 0)),
-                        PathCmd::LineTo(p(x + h + bw, 0)),
-                        PathCmd::LineTo(p(x + bw, h)),
-                        PathCmd::LineTo(p(x, h)),
-                        PathCmd::Close,
-                    ];
-                    canvas.fill_path(&path, with_alpha(light, a));
+                slant(canvas, h, x, bw, light, strength);
+                canvas.restore();
+            }
+            FxKind::Depth => {
+                base(canvas, rect, round, cx.theme);
+                subject(canvas, cx.size, cx.theme);
+                clip_block(canvas, rect, round);
+                fx_tex::depth(canvas, cx.size.w, cx.size.h, round, strength);
+                canvas.restore();
+            }
+            FxKind::Brackets => {
+                base(canvas, rect, round, cx.theme);
+                subject(canvas, cx.size, cx.theme);
+                fx_tex::brackets(
+                    canvas,
+                    cx.size.w,
+                    cx.size.h,
+                    round,
+                    with_alpha(light, strength),
+                );
+            }
+            FxKind::Rim => {
+                base(canvas, rect, round, cx.theme);
+                subject(canvas, cx.size, cx.theme);
+                fx_tex::rim(canvas, cx.size.w, cx.size.h, round, light, strength);
+            }
+            FxKind::Sheen => {
+                base(canvas, rect, round, cx.theme);
+                subject(canvas, cx.size, cx.theme);
+                clip_block(canvas, rect, round);
+                let (w, h) = (cx.size.w as i32, cx.size.h as i32);
+                let at = clock % period.max(1);
+                // The band crosses in the first 45 % of the turn and rests for the rest.
+                if period != 0 && at * 100 < period * 45 {
+                    let bw = (w * i32::from(s.size).min(1000) / 1000).max(8);
+                    let x = sweep_start(at * 100 / 45, period, (w + h) as u32, bw as u32);
+                    slant(canvas, h, x, bw, light, strength);
+                }
+                canvas.restore();
+            }
+            FxKind::Glitch => {
+                base(canvas, rect, round, cx.theme);
+                subject(canvas, cx.size, cx.theme);
+                clip_block(canvas, rect, round);
+                let at = clock % period.max(1);
+                // A still glitch shows one frame of a burst; a moving one bursts for 260 ms of every turn.
+                if period == 0 || at < 260 {
+                    let frame = if period == 0 { 3 } else { (clock / 42) as i32 };
+                    fx_tex::glitch(
+                        canvas,
+                        cx.size,
+                        round,
+                        [light, c.info, c.text],
+                        strength,
+                        frame,
+                    );
+                }
+                canvas.restore();
+            }
+            FxKind::Hatch
+            | FxKind::Crosshatch
+            | FxKind::Grid
+            | FxKind::Dots
+            | FxKind::Stripes
+            | FxKind::Checker
+            | FxKind::Hazard
+            | FxKind::Snow => {
+                canvas.fill_rect(rect, round, c.surface);
+                clip_block(canvas, rect, round);
+                let tex = match kind {
+                    FxKind::Hatch => fx_tex::Tex::Hatch,
+                    FxKind::Crosshatch => fx_tex::Tex::Crosshatch,
+                    FxKind::Grid => fx_tex::Tex::Grid,
+                    FxKind::Dots => fx_tex::Tex::Dots,
+                    FxKind::Stripes => fx_tex::Tex::Stripes,
+                    FxKind::Checker => fx_tex::Tex::Checker,
+                    FxKind::Hazard => fx_tex::Tex::Hazard,
+                    _ => fx_tex::Tex::Static,
                 };
-                skew(x, bw, strength / 2);
-                skew(x + bw / 4, bw / 2, strength);
+                let frame = (clock / 42) as i32;
+                fx_tex::texture(
+                    canvas,
+                    tex,
+                    cx.size,
+                    u32::from(s.size),
+                    light,
+                    strength,
+                    frame,
+                );
                 canvas.restore();
             }
             FxKind::Aurora => {
-                canvas.fill_rect(rect, round, c.surface);
+                base(canvas, rect, round, cx.theme);
                 clip_block(canvas, rect, round);
                 let d = (cx.size.h * u32::from(s.size) / 1000).max(8);
                 let (w, h) = (cx.size.w as i32, cx.size.h as i32);
@@ -566,6 +929,10 @@ mod tests {
 
     /// A 60x20 block of `spec` after `ms` of the clock, drawn on 60x20 glass.
     fn drawn(spec: FxSpec, ms: u32) -> VelloCpu {
+        drawn_in(&THEME, spec, ms)
+    }
+
+    fn drawn_in(theme: &Theme, spec: FxSpec, ms: u32) -> VelloCpu {
         let mut s = fusuma_render_vello_cpu::new(60, 20).unwrap();
         let mut t = Tree::<4>::new();
         let root = t.column(None, Style::new()).unwrap();
@@ -578,13 +945,13 @@ mod tests {
                 .height(Length::Fixed(20)),
         )
         .unwrap();
-        t.update(&s, &THEME, Rect::new(0, 0, 60, 20));
+        t.update(&s, theme, Rect::new(0, 0, 60, 20));
         for _ in 0..ms / 10 {
-            t.advance(&THEME, 10);
+            t.advance(theme, 10);
         }
-        t.update(&s, &THEME, Rect::new(0, 0, 60, 20));
+        t.update(&s, theme, Rect::new(0, 0, 60, 20));
         s.clear(Color::BLACK).unwrap();
-        t.paint(&mut s, &THEME).unwrap();
+        t.paint(&mut s, theme).unwrap();
         s
     }
 
@@ -699,22 +1066,18 @@ mod tests {
         let spec = FxSpec::glow().period(1000).size(8).strength(255).round(0);
         let at_peak = drawn(spec, 500);
         let at_rest = drawn(spec, 0);
+        let plain = drawn(spec.strength(0), 0);
         let sum = |c: Color| u32::from(c.r) + u32::from(c.g) + u32::from(c.b);
-        let surface = sum(THEME.colors.surface);
-        assert_ne!(sum(px(&at_peak, 30, 0)), surface, "the edge is lit");
-        assert!(
-            sum(px(&at_peak, 30, 0)).abs_diff(surface) > sum(px(&at_peak, 30, 5)).abs_diff(surface),
-            "fading inward"
-        );
+        // How far a pixel is from the same pixel with no light.
+        let lit = |s: &VelloCpu, y: i32| sum(px(s, 30, y)).abs_diff(sum(px(&plain, 30, y)));
+        assert!(lit(&at_peak, 0) > 20, "the edge is lit");
+        assert!(lit(&at_peak, 0) > lit(&at_peak, 5), "fading inward");
         assert_eq!(
             px(&at_peak, 30, 10),
-            THEME.colors.surface,
+            px(&plain, 30, 10),
             "the middle is not"
         );
-        let (peak, rest) = (
-            sum(px(&at_peak, 30, 0)).abs_diff(surface),
-            sum(px(&at_rest, 30, 0)).abs_diff(surface),
-        );
+        let (peak, rest) = (lit(&at_peak, 0), lit(&at_rest, 0));
         assert!(peak > rest, "{peak} against {rest}: breathing");
     }
 
@@ -815,20 +1178,28 @@ mod tests {
     #[test]
     fn the_chase_spot_runs_the_border_and_the_glint_sweeps_across() {
         let sum = |c: Color| u32::from(c.r) + u32::from(c.g) + u32::from(c.b);
-        let bg = sum(THEME.colors.surface);
         let spec = FxSpec::chase().period(1000).size(100).light(Light::White);
+        let plain = drawn(spec.strength(0), 0);
+        let bg = |x, y| sum(px(&plain, x, y));
         // At the start of the turn the head is at the top left and the tail behind it wraps to the left edge.
         let a = drawn(spec, 0);
-        assert!(sum(px(&a, 1, 1)) > bg + 100, "the head is lit");
-        assert!(sum(px(&a, 30, 10)) == bg, "the inside is not");
+        assert!(sum(px(&a, 1, 1)) > bg(1, 1) + 100, "the head is lit");
+        assert!(sum(px(&a, 30, 10)) == bg(30, 10), "the inside is not");
         // Half a turn on it is on the opposite corner.
         let b = drawn(spec, 500);
-        assert!(sum(px(&b, 58, 18)) > bg + 100, "{:?}", px(&b, 58, 18));
         assert!(
-            sum(px(&b, 57, 19)) > bg + 100,
+            sum(px(&b, 58, 18)) > bg(58, 18) + 100,
+            "{:?}",
+            px(&b, 58, 18)
+        );
+        assert!(
+            sum(px(&b, 57, 19)) > bg(57, 19) + 100,
             "on the bottom edge, going left"
         );
-        assert!(sum(px(&b, 1, 1)) < bg + 60, "and has left the first corner");
+        assert!(
+            sum(px(&b, 1, 1)) < bg(1, 1) + 60,
+            "and has left the first corner"
+        );
         // Left runs the other way: a quarter of the border back, so the tail trails the other side.
         let l = drawn(spec.direction(Sweep::Left), 250);
         let r = drawn(spec, 250);
@@ -844,5 +1215,226 @@ mod tests {
         let d = drawn(g, 500);
         let col = |y| (0..60).max_by_key(|&x| sum(px(&d, x, y))).unwrap();
         assert!(col(1) > col(18), "{} {}", col(1), col(18));
+    }
+
+    fn sum(c: Color) -> u32 {
+        u32::from(c.r) + u32::from(c.g) + u32::from(c.b)
+    }
+
+    #[test]
+    fn every_kind_survives_packing() {
+        for kind in FxKind::ALL {
+            let spec = FxSpec {
+                kind,
+                ..FxSpec::shimmer()
+            };
+            let mut w = [0u32; 2];
+            spec.pack(&mut w);
+            assert_eq!(FxSpec::unpack(&w).kind, kind);
+        }
+    }
+
+    #[test]
+    fn the_border_follows_round_corners_and_never_cuts_them() {
+        for r in [0, 4, 10, 40] {
+            let (w, h) = (60, 20);
+            let len = border_len(w, h, r);
+            let eff = r.min(29).min(9);
+            let mut last = border_point(0, w, h, r);
+            for at in 1..=len {
+                let (x, y) = border_point(at, w, h, r);
+                assert!(
+                    (1..=w - 1).contains(&x) && (1..=h - 1).contains(&y),
+                    "r{r} at {at}: {x},{y}"
+                );
+                assert!(
+                    (x - last.0).abs() <= 2 && (y - last.1).abs() <= 2,
+                    "r{r}: a jump at {at}: {last:?} to {x},{y}"
+                );
+                // Inside the corner square the point is on the arc, not the sharp corner.
+                if x < 1 + eff && y < 1 + eff {
+                    let (dx, dy) = (1 + eff - x, 1 + eff - y);
+                    assert!(
+                        dx * dx + dy * dy <= (eff + 1) * (eff + 1),
+                        "r{r}: {x},{y} is outside the arc"
+                    );
+                }
+                last = (x, y);
+            }
+            // The lengths are the straight parts plus four quarter circles.
+            assert!(
+                (len - (2 * (58 - 2 * eff) + 2 * (18 - 2 * eff) + 4 * eff * 1571 / 1000)).abs()
+                    <= 1,
+                "r{r}: {len}"
+            );
+        }
+        assert_eq!(
+            border_point(0, 60, 20, 0),
+            (1, 1),
+            "a square border starts at the corner"
+        );
+        assert_ne!(
+            border_point(0, 60, 20, 8),
+            (1, 1),
+            "a round one starts after the curve"
+        );
+    }
+
+    #[test]
+    fn a_round_chase_lights_the_curve_where_a_square_one_has_a_corner() {
+        let spec = FxSpec::chase()
+            .period(1000)
+            .size(100)
+            .light(Light::White)
+            .strength(255);
+        let plain = |r: u8| drawn(spec.round(r).strength(0), 0);
+        // A quarter of the way round, on a 60 x 20 block the head is at the right edge; step back through the corner at 0.
+        let lit = |r: u8, ms: u32, x: i32, y: i32| {
+            sum(px(&drawn(spec.round(r), ms), x, y)).abs_diff(sum(px(&plain(r), x, y)))
+        };
+        // Arc of radius 8 centred (51, 9): the point at 45 degrees is (51 + 5, 9 - 5) = (56, 4). Time for it: top 42 + 6 round.
+        let perim = border_len(60, 20, 8) as u32;
+        let ms = (42 + 6) * 1000 / perim;
+        assert!(lit(8, ms, 56, 4) > 150, "the head sits on the curve");
+        assert!(lit(8, ms, 58, 1) < 40, "and not in the cut corner");
+    }
+
+    #[test]
+    fn loading_is_a_chase_where_the_design_asks_for_it_and_a_shimmer_elsewhere() {
+        let mut chasing = THEME;
+        chasing.decor.chase_loading = true;
+        let spec = FxSpec::loading().period(1000).round(0);
+        let still = |t: &Theme| drawn_in(t, spec.strength(0), 0);
+        let (a, b) = (drawn_in(&chasing, spec, 0), drawn_in(&THEME, spec, 0));
+        let (pc, ps) = (still(&chasing), still(&THEME));
+        let d = |x: &VelloCpu, p: &VelloCpu, px_: (i32, i32)| {
+            sum(px(x, px_.0, px_.1)).abs_diff(sum(px(p, px_.0, px_.1)))
+        };
+        assert!(
+            d(&a, &pc, (1, 1)) > 100,
+            "the chase head starts at the corner"
+        );
+        assert!(
+            d(&b, &ps, (1, 1)) < 20,
+            "a shimmer does not touch the corner"
+        );
+        // Half a turn on: the shimmer's band is mid-block, the chase has left the middle of the top edge.
+        let (a, b) = (drawn_in(&chasing, spec, 500), drawn_in(&THEME, spec, 500));
+        assert!(
+            d(&b, &ps, (30, 10)) > 20,
+            "the shimmer is across the middle"
+        );
+        assert!(
+            d(&a, &pc, (30, 10)) < 20,
+            "the chase never enters the middle"
+        );
+    }
+
+    #[test]
+    fn textures_paint_their_pattern_and_stay_still_unless_they_are_snow() {
+        let ink = |spec: FxSpec| {
+            let plain = drawn(spec.strength(0), 0);
+            let on = drawn(spec.strength(255), 0);
+            let mut hits = 0;
+            for y in 0..20 {
+                for x in 0..60 {
+                    if px(&on, x, y) != px(&plain, x, y) {
+                        hits += 1;
+                    }
+                }
+            }
+            hits
+        };
+        assert!(ink(FxSpec::hatch()) > 60, "hatch");
+        assert!(
+            ink(FxSpec::crosshatch()) > ink(FxSpec::hatch()),
+            "crosshatch has both ways"
+        );
+        assert!(ink(FxSpec::grid()) > 60, "grid");
+        assert!(ink(FxSpec::dots()) > 15, "dots");
+        assert!(ink(FxSpec::stripes()) > 100, "stripes");
+        let ck = FxSpec::checker().size(10);
+        let (cp, co) = (drawn(ck.strength(0), 0), drawn(ck.strength(255), 0));
+        assert_ne!(px(&co, 2, 2), px(&cp, 2, 2), "the first cell is inked");
+        assert_eq!(px(&co, 12, 2), px(&cp, 12, 2), "the next is not");
+        let checker = ink(FxSpec::checker().size(10));
+        assert!(
+            (500..700).contains(&checker),
+            "half of 1200 pixels: {checker}"
+        );
+        // Hazard stays on the edges: the middle row is untouched.
+        let hz = FxSpec::hazard();
+        let (p, o) = (drawn(hz.strength(0), 0), drawn(hz.strength(255), 0));
+        assert_eq!(px(&p, 30, 10), px(&o, 30, 10), "the middle is clean");
+        assert_ne!(px(&p, 3, 1), px(&o, 3, 1), "the tape is on the top edge");
+        // A bigger cell is fewer lines.
+        assert!(ink(FxSpec::dots().size(16)) < ink(FxSpec::dots()));
+        // Still ones do not change with time; snow does.
+        assert_eq!(
+            drawn(FxSpec::grid(), 0).pixel(11, 5),
+            drawn(FxSpec::grid(), 300).pixel(11, 5)
+        );
+        let moved = (0..60)
+            .any(|x| px(&drawn(FxSpec::snow(), 0), x, 5) != px(&drawn(FxSpec::snow(), 100), x, 5));
+        assert!(moved, "snow changes every frame");
+    }
+
+    #[test]
+    fn the_inner_shadow_darkens_the_edge_not_the_middle_and_the_brackets_sit_in_the_corners() {
+        let d = FxSpec::depth().round(0);
+        let (p, o) = (drawn(d.strength(0), 0), drawn(d, 0));
+        assert!(
+            sum(px(&o, 30, 1)) < sum(px(&p, 30, 1)),
+            "the edge is darker"
+        );
+        assert!(
+            sum(px(&o, 30, 1)) < sum(px(&o, 30, 9)),
+            "darker at the edge than inside"
+        );
+        let dark = |y| sum(px(&p, 30, y)) - sum(px(&o, 30, y));
+        assert!(
+            dark(1) > 2 * dark(7),
+            "fading inward: {} against {}",
+            dark(1),
+            dark(7)
+        );
+        assert_eq!(px(&o, 30, 10), px(&p, 30, 10), "the middle is untouched");
+        let b = FxSpec::brackets().round(0);
+        let (p, o) = (drawn(b.strength(0), 0), drawn(b, 0));
+        for (x, y) in [(5, 3), (54, 3), (5, 16), (54, 16)] {
+            assert_ne!(px(&o, x, y), px(&p, x, y), "a bracket at {x},{y}");
+        }
+        assert_eq!(px(&o, 30, 10), px(&p, 30, 10));
+        // The rim is brighter on the top edge than the bottom edge.
+        let r = FxSpec::rim().round(0);
+        let (p, o) = (drawn(r.strength(0), 0), drawn(r, 0));
+        let top = sum(px(&o, 10, 0)).abs_diff(sum(px(&p, 10, 0)));
+        let bottom = sum(px(&o, 50, 19)).abs_diff(sum(px(&p, 50, 19)));
+        assert!(
+            top > bottom,
+            "{top} against {bottom}: lit from the top left"
+        );
+    }
+
+    #[test]
+    fn the_sheen_rests_most_of_the_turn_and_the_glitch_bursts_briefly() {
+        let sh = FxSpec::sheen()
+            .period(1000)
+            .size(300)
+            .strength(255)
+            .round(0);
+        let p = drawn(sh.strength(0), 0);
+        let moving = |ms| (0..60).any(|x| px(&drawn(sh, ms), x, 10) != px(&p, x, 10));
+        assert!(moving(250), "it crosses early in the turn");
+        assert!(!moving(700), "and rests later");
+        let gl = FxSpec::glitch().period(1000).strength(255).round(0);
+        let plain = drawn(gl.strength(0), 600);
+        let changed = |ms| {
+            let o = drawn(gl, ms);
+            (0..60).any(|x| (0..20).any(|y| px(&o, x, y) != px(&plain, x, y)))
+        };
+        assert!(changed(100), "a burst at the start of the turn");
+        assert!(!changed(600), "and calm after it");
+        assert!(changed(1100), "again the next turn");
     }
 }

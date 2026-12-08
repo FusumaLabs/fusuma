@@ -57,3 +57,4 @@ frame = true
 lattice = 0
 bar = 0
 outline = false
+chase_loading = true

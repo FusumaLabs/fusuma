@@ -25,6 +25,7 @@ mod fade;
 mod focus;
 mod fusuma;
 mod fx;
+mod fx_tex;
 mod gauge;
 mod generated;
 mod gesture;

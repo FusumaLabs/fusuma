@@ -58,6 +58,7 @@ Made from `design/components.toml` by the test `design_catalog`; do not edit. Ev
 | `spinner` | A ring that turns while something is waiting. | - | `color/primary` `color/border` | Components |
 | `progress` | A bar filled to a share; the track is `color/border-strong` so it shows on a card; dotted where the design has dots. | empty, half, full | `size/track-height` `color/border-strong` `color/primary` `decor/dots` | Components |
 | `gauge` | A ring filled to a share with the value in the middle. | empty, half, full | `color/border-strong` `color/primary` `color/text` | Components |
+| `loading` | A moving loading placeholder in the design's own busy look: a chase of light around the border where the design sets decor.chase_loading (Cyberdeck), a quiet shimmer band elsewhere. | - | `color/primary` `color/surface-raised` | Effects |
 
 ## Navigation
 

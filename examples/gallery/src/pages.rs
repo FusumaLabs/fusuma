@@ -1526,7 +1526,7 @@ pub fn effects<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
 
 /// The moving effects with the shimmer's way and speed chosen by the controls under them.
 fn motion_demo<'a>(look: Look, s: State<'a>) -> impl fusuma::View<PageMsg> + 'a {
-    use fusuma::{FxSpec, Sweep, effect};
+    use fusuma::{FxSpec, Sweep, effect, loading};
     let way =
         [Sweep::Right, Sweep::Left, Sweep::Down, Sweep::Up][usize::from(s.x.shimmer_way.min(3))];
     let shimmer = FxSpec::shimmer()
@@ -1549,14 +1549,50 @@ fn motion_demo<'a>(look: Look, s: State<'a>) -> impl fusuma::View<PageMsg> + 'a 
     column((
         wrap((
             tile("Shimmer", "band of light", shimmer),
+            tile("Loading", "the design's busy look", FxSpec::loading()),
             tile("Scanlines", "CRT lines, roll", FxSpec::scanlines()),
             tile("Glow", "lit edge, breathing", FxSpec::glow()),
             tile("Aurora", "drifting colour", FxSpec::aurora()),
-            tile("Chase", "spot on the border", FxSpec::chase()),
+            tile("Chase", "spot on the border", FxSpec::chase().round(6)),
             tile("Glint", "slanted clear coat", FxSpec::glint()),
+            tile("Sheen", "crosses, then rests", FxSpec::sheen()),
+            tile("Glitch", "split colour bursts", FxSpec::glitch()),
         ))
         .width(Length::Fill(1))
         .gap(look.md),
+        (!look.micro).then(|| {
+            column((
+                loading(Length::Fill(1), 14),
+                loading(Length::Fixed(220), 14),
+                loading(Length::Fixed(140), 14),
+            ))
+            .gap(look.sm)
+        }),
+        (!look.micro).then(|| section("Edges and depth")),
+        (!look.micro).then(|| {
+            wrap((
+                tile("Depth", "inner shadow", FxSpec::depth()),
+                tile("Brackets", "corner marks", FxSpec::brackets()),
+                tile("Rim", "lit from the top left", FxSpec::rim()),
+            ))
+            .width(Length::Fill(1))
+            .gap(look.md)
+        }),
+        (!look.micro).then(|| section("Textures")),
+        (!look.micro).then(|| {
+            wrap((
+                tile("Hatch", "diagonal lines", FxSpec::hatch()),
+                tile("Crosshatch", "both ways", FxSpec::crosshatch()),
+                tile("Grid", "a stronger fifth", FxSpec::grid()),
+                tile("Dots", "a dot grid", FxSpec::dots()),
+                tile("Stripes", "slanted", FxSpec::stripes()),
+                tile("Checker", "cells", FxSpec::checker()),
+                tile("Hazard", "warning tape", FxSpec::hazard()),
+                tile("Snow", "new every frame", FxSpec::snow()),
+            ))
+            .width(Length::Fill(1))
+            .gap(look.md)
+        }),
         (!look.micro).then(|| {
             segmented(
                 &["Right", "Left", "Down", "Up"],

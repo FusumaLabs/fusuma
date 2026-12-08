@@ -28,6 +28,8 @@ pub struct Decor {
     pub frost_blur: u8,
     /// How much of the card colour lies over the blur, 0 to 255 (255 is solid, no glass).
     pub frost_tint: u8,
+    /// Whether a loading placeholder (`FxKind::Loading`) is the chase around the border (true) or the shimmer band (false).
+    pub chase_loading: bool,
 }
 
 impl Decor {
@@ -42,6 +44,7 @@ impl Decor {
         outline: false,
         frost_blur: 6,
         frost_tint: 140,
+        chase_loading: false,
     };
 
     /// This decoration for a glass that shows no greys (e-paper, a memory LCD): what is made of lines (ticks, the frame)
