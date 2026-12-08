@@ -1072,6 +1072,10 @@ agreement with the other engine, sizes) are shown as facts; wall time is shown w
 
 - [ ] **The toolkit walk costs about 2.5 times `tsubo::tree` for each node** (95 ns against 36 ns; different trees, so rough). A
   sampling profile of `fusuma-ui/src/layout.rs` from scratch; it is also why a wrapping row loses to Taffy.
+  Profiled (`sample`, 902 nodes from scratch): placing is some 70% of it, measuring 16%. Done first: **a line keeps what its
+  children ask while it is placed** (`KEPT` in `layout.rs`, lines up to 8, as in `tsubo::tree`): from scratch 86 to 71 µs
+  (Taffy 100 µs, 1.1x to 1.4x), 79 ns a node. Still open: a quarter of the samples sit on the first read of a child in
+  `Run::place`, which points at the 224 byte node (what the walk reads is spread over four cache lines).
 - [x] **A climb that stops**: `tsubo::tree::measure_walk` no longer measures a node that is only above a change and that no
   child asked to place again (a child that changed or came out another size asks). A text that changed in its card: 3.0 to 1.9 µs.
 - [x] **What a line's children ask is kept** for a line of up to 8 (`KEPT` in `tree.rs`), read once in place of three

@@ -1340,7 +1340,7 @@ mod tests {
                     t.spacer(Some(row), st).unwrap()
                 })
                 .collect();
-            t.update(&screen(), &THEME, Rect::new(0, 0, 800, 400));
+            t.update(&screen(), &THEME, Rect::new(0, 0, 700, 400));
             // The fills share what the fixed one and the gaps leave, the pixels left over going to the first of them.
             let room = 700 - 31 - 3 * (n - 1);
             let mut x = 0;
