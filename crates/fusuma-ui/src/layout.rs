@@ -405,7 +405,9 @@ impl<const N: usize> Tree<N> {
 
     /// The width a paragraph or flow `n` wraps at: its own if that is fixed, else (as its [`Intrinsic`] says) the narrowest or
     /// widest it can be, or the width it was last placed at (`wrap_w`), else the most it can be given
-    /// ([`Self::room_above`]); a fit-content one is held to its limit.
+    /// ([`Self::room_above`]); a fit-content one is held to its limit. A wrapping row with `shrink` 0 (the default) directly in a
+    /// row, as wide as its content, does not wrap at the room it has: it stands as wide as its children ask, so it may stand past
+    /// its parent.
     fn wrap_at(&self, n: &Node, wrap_w: u32) -> u32 {
         let pad = n.style.pad_w();
         if let Length::Fixed(w) = n.style.width {
