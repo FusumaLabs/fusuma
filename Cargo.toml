@@ -109,4 +109,4 @@ strip = true
 # Until pixshade 0.3.0 is on crates.io (Merge::Bilinear, Solver): then set `pixshade = "0.3.0"` in crates/fusuma-pixshade and
 # drop this.
 [patch.crates-io]
-pixshade = { git = "https://github.com/FusumaLabs/pixshade", rev = "5d79785" }
+pixshade = { git = "https://github.com/FusumaLabs/pixshade", rev = "e3a3b91" }

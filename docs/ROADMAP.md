@@ -841,7 +841,9 @@ the same pixels as the hand-built page, a message log that replays to the same s
   default (`LightQuality::Fast`), `LightBoxWith` takes `Sharp` or `Fine` from the view so better light can sit behind a setting;
   the light is solved at most 30 times a second and only when the frame shows something new (a kept solver, no memory asked per
   frame); colours are mixed as light (decoded, summed, encoded) and an unlit surface is the theme's own colour exactly. Tested and
-  mutation-checked on both sides. Until pixshade 0.3.0 is on crates.io the workspace patches pixshade to its git revision (root
+  mutation-checked on both sides. The solver is its own crate now, `pixshade-radiance` (with `pixshade-math` for the vector type),
+  in the pixshade repo: pixshade re-exports it, dodai-shaders dropped its copy for it (branch `shared-radiance`), and anyone can
+  `cargo add pixshade-radiance`. Until pixshade 0.3.0 is on crates.io the workspace patches pixshade to its git revision (root
   `Cargo.toml`): release pixshade, set `pixshade = "0.3.0"`, drop the patch. Not done: the gallery has no quality switch yet, cost
   not measured in a browser.
 - [ ] `fusuma-shaders` (the engine of `dodai-shaders`, rendering to a texture on the host's `wgpu` device) and shader transitions

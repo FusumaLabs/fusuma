@@ -3212,7 +3212,24 @@ dependencies = [
 [[package]]
 name = "pixshade"
 version = "0.2.1"
-source = "git+https://github.com/FusumaLabs/pixshade?rev=5d79785#5d7978561ed55cf57b8ab5d4571f7f4ecdc4421b"
+source = "git+https://github.com/FusumaLabs/pixshade?rev=e3a3b91#e3a3b91a869dafcbd8b686625d75d72e7062e800"
+dependencies = [
+ "pixshade-math",
+ "pixshade-radiance",
+]
+
+[[package]]
+name = "pixshade-math"
+version = "0.2.1"
+source = "git+https://github.com/FusumaLabs/pixshade?rev=e3a3b91#e3a3b91a869dafcbd8b686625d75d72e7062e800"
+
+[[package]]
+name = "pixshade-radiance"
+version = "0.2.1"
+source = "git+https://github.com/FusumaLabs/pixshade?rev=e3a3b91#e3a3b91a869dafcbd8b686625d75d72e7062e800"
+dependencies = [
+ "pixshade-math",
+]
 
 [[package]]
 name = "pkg-config"
