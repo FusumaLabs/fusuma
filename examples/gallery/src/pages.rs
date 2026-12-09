@@ -3497,3 +3497,40 @@ impl fusuma::View<PageMsg> for IconRow {
             .rebuild(cx, node);
     }
 }
+
+/// The Motion page: every easing and spring drawn as a graph with a dot that runs along it, so they can be compared.
+pub fn motion<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
+    use crate::motion::{COUNT, MotionBox, name};
+    static MOTION: MotionBox = MotionBox;
+    const INDEX: [u8; COUNT] = {
+        let mut a = [0; COUNT];
+        let mut i = 0;
+        while i < COUNT {
+            a[i] = i as u8;
+            i += 1;
+        }
+        a
+    };
+    (
+        (!look.lite).then(|| text("Motion").title()),
+        (!look.micro).then(|| {
+            text("The same run of 1.6 s with each curve: the graph is value over time, the track below is the value as a position.")
+                .caption()
+        }),
+        wrap((each(
+            &INDEX[..],
+            |i| u32::from(*i),
+            move |i| {
+                column((
+                    widget::<MotionBox, PageMsg>(&MOTION, *i)
+                        .width(Length::Fill(1))
+                        .height(Length::Fixed(if look.micro { 64 } else { 120 })),
+                    text(name(usize::from(*i))).caption(),
+                ))
+                .width(Length::Fixed(if look.compact { 150 } else { 220 }))
+                .gap(look.xs)
+            },
+        ),))
+        .gap(look.sm),
+    )
+}

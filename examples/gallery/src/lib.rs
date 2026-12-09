@@ -10,6 +10,7 @@
 #[cfg(feature = "charts")]
 mod charts;
 mod effects;
+mod motion;
 mod pages;
 #[cfg(feature = "vector")]
 mod vector;
@@ -297,6 +298,8 @@ pub enum Page {
     Interaction,
     /// 2 000 rows from a pool, and a request answered later.
     LongList,
+    /// Easings and springs as graphs with a dot that runs on them.
+    Motion,
     /// A small control panel for a room: tabs, a reading, a list and tags.
     Climate,
     /// Empty states, loading skeletons, a dismissible alert, a sheet, a hover card, a rail, a sideways scroll and a vertical split.
@@ -311,7 +314,7 @@ pub enum Page {
 
 impl Page {
     /// How many pages there are: the Vector page needs the `vector` feature and the Charts page the `charts` feature.
-    pub const COUNT: usize = 28
+    pub const COUNT: usize = 29
         + if cfg!(feature = "vector") { 1 } else { 0 }
         + if cfg!(feature = "charts") { 1 } else { 0 };
 
@@ -323,6 +326,7 @@ impl Page {
             Self::Elevation,
             Self::Typography,
             Self::Icons,
+            Self::Motion,
             Self::Effects,
             Self::Buttons,
             Self::Selection,
@@ -374,7 +378,7 @@ impl Page {
             | Self::Elevation
             | Self::Typography
             | Self::Icons
-            | Self::Effects => "Foundations",
+            | Self::Motion => "Foundations",
             Self::Buttons
             | Self::Selection
             | Self::Controls
@@ -384,6 +388,7 @@ impl Page {
             | Self::Pickers => "Input",
             Self::Charts | Self::Data | Self::Progress | Self::LongList => "Data",
             Self::List | Self::Reading | Self::Images | Self::Vector => "Display",
+            Self::Effects => "Effects",
             Self::Navigation | Self::Bars | Self::Components | Self::Patterns => "Structure",
             Self::Overview
             | Self::Climate
@@ -418,6 +423,7 @@ impl Page {
             Self::Components => "Components",
             Self::Data => "Data",
             Self::Effects => "Effects",
+            Self::Motion => "Motion",
             Self::Images => "Images",
             Self::Vector => "Vector",
             Self::Charts => "Charts",
@@ -1378,6 +1384,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                         Page::Components
                             | Page::Data
                             | Page::Effects
+                            | Page::Motion
                             | Page::Images
                             | Page::Vector
                             | Page::Charts
@@ -1958,6 +1965,7 @@ impl PageView<'_> {
             Page::Components => self.put(cx, at, pages::components(look, s)),
             Page::Data => self.put(cx, at, pages::data(look, s)),
             Page::Effects => self.put(cx, at, pages::effects(look, s)),
+            Page::Motion => self.put(cx, at, pages::motion(look, s)),
             Page::Images => self.put(cx, at, pages::images(look, s)),
             Page::Vector => self.put(cx, at, pages::vector(look, s)),
             Page::Charts => self.put(cx, at, pages::charts(look, s)),
@@ -2943,7 +2951,11 @@ mod tests {
         assert_eq!(s.tree().focused(), s.theme_button());
         s.key(Key::Next);
         assert_eq!(s.tree().focused(), s.sidebar_item(Page::Foundations));
-        for _ in 0..7 {
+        let at = Page::ALL
+            .iter()
+            .position(|p| *p == Page::Selection)
+            .unwrap();
+        for _ in 0..at {
             s.key(Key::Down);
         }
         s.key(Key::Activate);
@@ -4072,10 +4084,10 @@ mod tests {
         App::shape(&mut s, fusuma::Shape::Circle);
         let mut r = fusuma::renderers::vello_cpu::new(466, 466).unwrap();
         s.frame(&mut r).unwrap();
-        let tile = s.tile(Page::Effects).unwrap();
+        let tile = s.tile(Page::Shape).unwrap();
         let rc = s.rect_of(tile).unwrap();
         assert!(visible(rc.x, rc.y, 466, 466, 233), "{rc:?} on a circle");
-        open(&mut s, Page::Effects);
+        open(&mut s, Page::Shape);
         App::resized(&mut s, 466, 466, 100);
         s.frame(&mut r).unwrap();
         let b = s.rect_of(s.theme_button().unwrap()).unwrap();
