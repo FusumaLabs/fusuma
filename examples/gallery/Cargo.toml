@@ -27,7 +27,7 @@ check-layout = ["fusuma/check-layout"]
 
 [dependencies]
 fusuma.workspace = true
-fusuma-pixshade = { path = "../../crates/fusuma-pixshade", version = "0.2.0", optional = true }
+fusuma-pixshade = { workspace = true, optional = true }
 
 [dev-dependencies]
 allocation-counter = "0.8.1"

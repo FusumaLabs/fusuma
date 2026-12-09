@@ -81,6 +81,7 @@ fusuma-access = { path = "crates/fusuma-access", version = "0.2.0" }
 fusuma-platform-web = { path = "crates/fusuma-platform-web", version = "0.2.0" }
 fusuma-platform-desktop = { path = "crates/fusuma-platform-desktop", version = "0.2.0" }
 fusuma-anim = { path = "crates/fusuma-anim", version = "0.2.0" }
+fusuma-pixshade = { path = "crates/fusuma-pixshade", version = "0.2.0" }
 fusuma-cells = { path = "crates/fusuma-cells", version = "0.2.0" }
 fusuma-platform-mobile = { path = "crates/fusuma-platform-mobile", version = "0.2.0" }
 fusuma-render-vello-common = { path = "crates/fusuma-render-vello-common", version = "0.2.0", default-features = false }
