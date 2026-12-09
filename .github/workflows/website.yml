@@ -1,0 +1,42 @@
+name: Website
+
+# Tells the fusuma-website repository that this one changed, so it syncs the pictures, specs, tokens and guides from this
+# commit and deploys fusuma.org. (/demo has its own workflow, demo.yml.)
+# Secret: FUSUMA_WEBSITE_DISPATCH_TOKEN, a token that may run workflows in FusumaLabs/fusuma-website (fine-grained:
+# Contents read/write on that repository). Without it the job only prints a notice.
+# The website also needs FUSUMA_READ_TOKEN (Contents read on this private repository) to check it out.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "design/**"
+      - "crates/fusuma/src/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website
+  cancel-in-progress: true
+
+jobs:
+  dispatch:
+    name: Rebuild fusuma.org
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch
+        env:
+          TOKEN: ${{ secrets.FUSUMA_WEBSITE_DISPATCH_TOKEN }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::notice::FUSUMA_WEBSITE_DISPATCH_TOKEN is not set: the website was not told"
+            exit 0
+          fi
+          curl --fail-with-body -sS -X POST \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/FusumaLabs/fusuma-website/dispatches \
+            -d "{\"event_type\":\"fusuma-updated\",\"client_payload\":{\"sha\":\"$SHA\"}}"
