@@ -5,9 +5,9 @@
 //! text) it is a keyed list or is built again when its text changes.
 
 use fusuma_icons::Icon;
-use fusuma_ui::{
-    BuildError, CrossAlign, Justify, Length, NodeId, Round, Style, Surface, TextRole, Tone,
-};
+#[cfg(feature = "box-model")]
+use fusuma_ui::Justify;
+use fusuma_ui::{BuildError, CrossAlign, Length, NodeId, Round, Style, Surface, TextRole, Tone};
 
 use super::widgets::{Special, hover_card};
 use super::{
@@ -99,20 +99,20 @@ pub fn otp_input<'a, M: Clone + 'a>(
             |i| u32::from(*i),
             move |i| {
                 let i = usize::from(*i);
-                row((text(nth_char(value, i)),))
+                let cell = row((text(nth_char(value, i)),))
                     .width(Length::Fixed(36))
                     .height(Length::Fixed(44))
-                    .shrink(0)
-                    .align(CrossAlign::Center)
-                    .justify(Justify::Center)
-                    .background(if i == typed {
-                        Surface::Border
-                    } else if i < typed {
-                        Surface::Raised
-                    } else {
-                        Surface::Surface
-                    })
-                    .round(Round::Small)
+                    .align(CrossAlign::Center);
+                #[cfg(feature = "box-model")]
+                let cell = cell.justify(Justify::Center);
+                cell.background(if i == typed {
+                    Surface::Border
+                } else if i < typed {
+                    Surface::Raised
+                } else {
+                    Surface::Surface
+                })
+                .round(Round::Small)
             },
         ),))
         .gap(6),

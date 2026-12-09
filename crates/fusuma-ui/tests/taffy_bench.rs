@@ -540,3 +540,55 @@ fn wrapping_and_nesting_against_taffy() {
         nest_theirs / nest_ours
     );
 }
+
+/// The row every list and menu is made of: an icon and a label. 200 of them in a column; a layout from scratch (the width changes),
+/// and the cost of one label getting new text (only that row is laid out again). Ours only: Taffy needs a text measure for this.
+#[test]
+#[ignore = "a benchmark: run it by hand"]
+fn icon_and_text_rows() {
+    let screen = fusuma_render_vello_cpu::new(8, 8).unwrap();
+    let theme = Theme::CYBERDECK;
+    let bounds = |w: u32| Rect::new(0, 0, w, 100_000);
+    let mut tree = Tree::<1000>::new();
+    let root = tree.column(None, Style::new().padding(4).gap(2)).unwrap();
+    let mut labels = Vec::new();
+    for k in 0..200 {
+        let row = tree
+            .row(Some(root), Style::new().gap(6).align(CrossAlign::Center))
+            .unwrap();
+        tree.icon(Some(row), fusuma_icons::Icon::Check).unwrap();
+        labels.push(
+            tree.label(
+                Some(row),
+                &format!("Item number {k}"),
+                fusuma_ui::TextRole::Body,
+            )
+            .unwrap(),
+        );
+    }
+    tree.update(&screen, &theme, bounds(400));
+    let scratch = nanos(2000, |k| {
+        tree.update(&screen, &theme, bounds(if k % 2 == 0 { 400 } else { 420 }));
+    });
+    let before = tree.rect(labels[3]).unwrap().w;
+    tree.set_text(labels[3], "A much longer text than before");
+    tree.update(&screen, &theme, bounds(400));
+    assert!(
+        tree.rect(labels[3]).unwrap().w > before,
+        "the label did not grow"
+    );
+    let mut flip = false;
+    let one = nanos(5000, |k| {
+        flip = !flip;
+        tree.set_text(
+            labels[(k as usize * 7) % 200],
+            if flip { "Changed" } else { "Item" },
+        );
+        tree.update(&screen, &theme, bounds(400));
+    });
+    println!(
+        "200 icon+text rows, from scratch {:7.1} µs",
+        scratch / 1000.0
+    );
+    println!("one label's text changes         {:7.1} µs", one / 1000.0);
+}
