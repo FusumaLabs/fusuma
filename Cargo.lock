@@ -3211,8 +3211,9 @@ dependencies = [
 
 [[package]]
 name = "pixshade"
-version = "0.2.1"
-source = "git+https://github.com/FusumaLabs/pixshade?rev=a1d297e#a1d297e951bdd7b33b27895ea9a5358800f040c9"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e299cc971fa40083aa79e474caf3c1e577e4ac7e7ab1d11fa89979d03125fab"
 dependencies = [
  "pixshade-math",
  "pixshade-radiance",
@@ -3220,13 +3221,15 @@ dependencies = [
 
 [[package]]
 name = "pixshade-math"
-version = "0.2.1"
-source = "git+https://github.com/FusumaLabs/pixshade?rev=a1d297e#a1d297e951bdd7b33b27895ea9a5358800f040c9"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0226023bbf0a20e65ce908d6c90976de81b2d81a5cccf187f16c00f1e5d16eac"
 
 [[package]]
 name = "pixshade-radiance"
-version = "0.2.1"
-source = "git+https://github.com/FusumaLabs/pixshade?rev=a1d297e#a1d297e951bdd7b33b27895ea9a5358800f040c9"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7257e34e9e22a03613cfa43f43c78e6879b3a4d0ec0007a9c780b2b1fbdee467"
 dependencies = [
  "pixshade-math",
 ]
