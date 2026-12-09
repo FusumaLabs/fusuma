@@ -1162,14 +1162,14 @@ agreement with the other engine, sizes) are shown as facts; wall time is shown w
   other. With it two special cases for a flow as wide as its content had nothing left to do and are gone. 5 seeds of
   40 000 agree, 2 of 2 mutants on what is left killed; benches: no change seen.
 - [ ] **Where the two walks still differ** (left out of that test, each marked `KNOWN` in it):
-  - a wrapping row as wide as what is in it, or under a box that is: the toolkit wraps it at the room above it (two
-    children of 53 and 110 in a row 111 wide: two lines, 110 wide), `tsubo::tree` leaves it one line, 163 wide, past the
-    end of the row. Looked into: directly in a row this is `shrink`. With `shrink` 1 (CSS's default) both walks give 110
-    (test `a_wrapping_row_that_may_shrink_is_wrapped_at_the_room_it_has_by_both_walks`); with 0 the tree is as CSS and the
-    toolkit wraps anyway. Not all of it: with that exclusion off and `shrink` 1 set, 5 seeds of 40 000 still show about one
-    tree in 40 000 that differs, under boxes with a `min` or `basis` that is more than their width, in a row, or pinned, and
-    a content-wide box between the row and its row does not shrink in CSS while the toolkit wraps all the same. To do:
-    make the toolkit wrap a row with `shrink` 0 as CSS does (it may then stand past its parent), or document it;
+  - a wrapping row as wide as what is in it, or under a box that is: directly in a row this is `shrink`, and the toolkit
+    now does as CSS does. With `shrink` 1 (the default) it is wrapped at the room it has, down to its widest child; with 0
+    it stands as wide as its children ask (up to its `max`), past the end of its parent (test
+    `a_wrapping_row_that_may_shrink_is_wrapped_at_the_room_it_has_by_both_walks`; found by the oracle:
+    `regression_a_wrapping_row_that_may_not_shrink_still_wraps_at_its_max_width`). Compose and SwiftUI would wrap at the
+    room given and never overflow; we follow CSS and Taffy. What is left in the test: a pinned one, and one under a
+    content-wide box that is not its row (CSS does not shrink that box, the toolkit wraps), also under a `min` or `basis`
+    larger than the width;
   - a wrapping row in another wrapping row or grid, without a width of its own (the toolkit measures it at its first
     guess);
   - a percent of a box that is as big as what is in it (in CSS not defined either);

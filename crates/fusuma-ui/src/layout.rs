@@ -416,7 +416,15 @@ impl<const N: usize> Tree<N> {
         } else {
             self.room_above(n).saturating_sub(pad)
         };
+        // As in CSS: a wrapping row as wide as its content, in a row, that may not shrink (`shrink` 0), keeps the width its
+        // children ask and stands past the end of its parent if need be.
+        let stands = matches!(n.kind, Kind::Flow { .. })
+            && n.style.width == Length::Content
+            && n.style.shrink_of() == 0
+            && n.parent
+                .is_some_and(|p| matches!(self.nodes[usize::from(p)].kind, Kind::Stack(Axis::Row)));
         match n.style.wrapping() {
+            Intrinsic::Auto if stands => n.style.bounds(Axis::Row).1.saturating_sub(pad),
             Intrinsic::Auto => room,
             Intrinsic::MinContent => 1,
             Intrinsic::MaxContent => u32::MAX,
