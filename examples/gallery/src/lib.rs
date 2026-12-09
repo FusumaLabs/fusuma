@@ -369,13 +369,24 @@ impl Page {
         all
     };
 
-    /// The group of the sidebar the page is under, named as in the Dodai showcase.
+    /// The group under a section in the sidebar (Foundations has three), or "".
+    #[must_use]
+    pub const fn group(self) -> &'static str {
+        match self {
+            Self::Foundations | Self::Typography | Self::Icons => "Tokens",
+            Self::Shape | Self::Elevation => "Shape",
+            Self::Motion => "Motion",
+            _ => "",
+        }
+    }
+
+    /// The section of the sidebar the page is under, named as in the Dodai showcase.
     #[must_use]
     pub const fn section(self) -> &'static str {
         match self {
-            Self::Foundations | Self::Typography | Self::Icons => "Foundations: Tokens",
-            Self::Shape | Self::Elevation => "Foundations: Shape",
-            Self::Motion => "Foundations: Motion",
+            Self::Foundations | Self::Typography | Self::Icons => "Foundations",
+            Self::Shape | Self::Elevation => "Foundations",
+            Self::Motion => "Foundations",
             Self::Effects => "Effects",
             Self::Buttons => "Actions",
             Self::List
@@ -1499,24 +1510,27 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
         let side = if cells { wide(240) } else { rsp.sidebar };
         let key = (m.page.name(), design.title(), sp.sm, sp.xs, side);
         let sidebar = lazy(&key, move || {
-            // A caption over the first page of each section, then the pages.
-            let entries: [_; 2 * Page::COUNT] = core::array::from_fn(|k| {
-                let p = Page::ALL[k / 2];
+            // A heading over the first page of each section, a smaller one over each of its groups, then the pages.
+            let entries: [_; 3 * Page::COUNT] = core::array::from_fn(|k| {
+                let p = Page::ALL[k / 3];
                 if m.hidden(p) {
-                    None
-                } else if k % 2 == 1 {
-                    Some(Either::Second(named(
-                        nth(wid::SIDEBAR0, k / 2),
+                    return None;
+                }
+                let before = shown[..count]
+                    .iter()
+                    .position(|x| *x == p)
+                    .and_then(|at| at.checked_sub(1))
+                    .map(|at| shown[at]);
+                let new_section = before.map(Page::section) != Some(p.section());
+                match k % 3 {
+                    0 => new_section.then(|| Either3::First(text(p.section()).code())),
+                    1 => (!p.group().is_empty()
+                        && (new_section || before.map(Page::group) != Some(p.group())))
+                    .then(|| Either3::Second(text(p.group()).caption())),
+                    _ => Some(Either3::Third(named(
+                        nth(wid::SIDEBAR0, k / 3),
                         item(p.name(), p == m.page).on_select(Msg::Go(p)),
-                    )))
-                } else {
-                    let before = shown[..count]
-                        .iter()
-                        .position(|x| *x == p)
-                        .and_then(|at| at.checked_sub(1))
-                        .map(|at| shown[at].section());
-                    (before != Some(p.section()))
-                        .then(|| Either::First(text(p.section()).caption()))
+                    ))),
                 }
             });
             scroll(entries)
