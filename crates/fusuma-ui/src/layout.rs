@@ -3,7 +3,7 @@
 use fusuma_render::{Rect, Size};
 
 use crate::theme::Theme;
-use crate::tree::{Axis, CrossAlign, Flags, Kind, Length, Node, Sheet, Style, Tree};
+use crate::tree::{Axis, CrossAlign, Flags, Kind, Length, NOT_PLACED, Node, Sheet, Style, Tree};
 use tsubo::wrap::{Cell, Cells, Cursor, Slot, Wrap};
 use tsubo::{Child, Cross, Extent, Item, Line, Stick, Sums, Track};
 use tsubo::{Intrinsic, SelfAlign};
@@ -200,7 +200,7 @@ impl<const N: usize> Tree<N> {
                 // make it narrower).
                 for n in &mut self.nodes {
                     if let Kind::Flow { wrap_w, .. } = &mut n.kind {
-                        *wrap_w = 0;
+                        *wrap_w = NOT_PLACED;
                     }
                 }
             }
@@ -411,7 +411,7 @@ impl<const N: usize> Tree<N> {
         if let Length::Fixed(w) = n.style.width {
             return w.saturating_sub(pad);
         }
-        let room = if wrap_w > 0 {
+        let room = if wrap_w != NOT_PLACED {
             wrap_w
         } else {
             self.room_above(n).saturating_sub(pad)
@@ -487,12 +487,8 @@ impl<const N: usize> Tree<N> {
                 continue;
             }
             // Measured at this very width already (the first guess was right, or its width is its own): nothing to do
-            // again. A flow as wide as its content was measured with columns as wide as their cells, which is another
-            // question than this one.
-            let same = self.wrap_at(n, was) == self.wrap_at(n, width)
-                && !(matches!(n.kind, Kind::Flow { .. })
-                    && n.style.width == Length::Content
-                    && was == 0);
+            // again.
+            let same = self.wrap_at(n, was) == self.wrap_at(n, width);
             if let Kind::Paragraph { wrap_w, .. } | Kind::Flow { wrap_w, .. } =
                 &mut self.nodes[i].kind
             {
@@ -681,8 +677,9 @@ impl<const N: usize> Tree<N> {
                     self.flow_size(i, most.saturating_sub(n.style.pad_w()), true)
                 } else {
                     // Wrapped to its own width if that is fixed, else the one it was last placed at, else the screen's.
+                    // (The grid that gets here has a width of its own, and its columns share that.)
                     let avail = self.wrap_at(n, wrap_w);
-                    self.flow_size(i, avail, n.style.width == Length::Content && wrap_w == 0)
+                    self.flow_size(i, avail, false)
                 }
             }
             Kind::Spacer => Size::new(0, 0),

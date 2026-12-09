@@ -447,12 +447,6 @@ fn theirs(all: &[Spec]) -> Vec<Rect> {
 
 fn differs(all: &[Spec]) -> Option<usize> {
     let (a, b) = (ours(all), theirs(all));
-    // KNOWN: a wrapping row squeezed until it has no width inside. The toolkit keeps 0 for "not placed yet", and measures
-    // it at its first guess.
-    if (0..all.len()).any(|i| all[i].what == What::Flow && b[i].w <= 2 * u32::from(all[i].padding))
-    {
-        return None;
-    }
     (0..all.len()).find(|&i| a[i] != b[i])
 }
 
@@ -690,4 +684,27 @@ fn regression_a_ratio_makes_the_other_side_from_the_padding_when_the_length_is_u
         &[plain(What::Column, None), tall],
         (0, 0, 16, 64),
     );
+}
+
+/// Found by the test above: the toolkit kept 0 for "not placed yet", so a wrapping row placed with no width inside was
+/// taken for one not placed, and kept the height of its first guess: one line, with its children on two.
+#[test]
+fn regression_a_wrapping_row_with_no_width_inside_is_as_tall_as_the_lines_it_places() {
+    let mut top = plain(What::Row, None);
+    (top.width, top.height) = (Length::Fixed(SCREEN.0), Length::Fixed(SCREEN.1));
+    let flow = Spec {
+        width: Length::Fill(1),
+        padding: 8,
+        max: Some((16, 200)),
+        ..plain(What::Flow, Some(0))
+    };
+    let leaf = Spec {
+        width: Length::Fixed(20),
+        height: Length::Fixed(10),
+        ..plain(What::Leaf, Some(1))
+    };
+    let all = [top, flow, leaf, leaf];
+    let want = Rect::new(0, 0, 16, 36);
+    assert_eq!(ours(&all)[1], want, "the toolkit");
+    assert_eq!(theirs(&all)[1], want, "the tree");
 }

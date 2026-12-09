@@ -138,7 +138,7 @@ impl<const N: usize> Tree<N> {
             Kind::Paragraph {
                 text: Para::Inline(SmallText::new(text)),
                 role,
-                wrap_w: 0,
+                wrap_w: crate::tree::NOT_PLACED,
                 max_lines: 0,
             },
             Style::DEFAULT,
@@ -160,7 +160,7 @@ impl<const N: usize> Tree<N> {
             Kind::Paragraph {
                 text: Para::Static(text),
                 role,
-                wrap_w: 0,
+                wrap_w: crate::tree::NOT_PLACED,
                 max_lines: 0,
             },
             Style::DEFAULT,

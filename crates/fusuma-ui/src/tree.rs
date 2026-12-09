@@ -1280,12 +1280,16 @@ pub(crate) enum Sheet {
     Right,
 }
 
+/// The width a paragraph or a wrapping row was last placed at, before it was placed at all. (Not 0: one squeezed until
+/// nothing is left inside is placed at 0, and that is a width like any other.)
+pub(crate) const NOT_PLACED: u32 = u32::MAX;
+
 /// What a node is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Stack(Axis),
     /// A row that wraps: children go left to right and a child that does not fit starts the next line. `wrap_w` is the width
-    /// it was last laid out at (0 until the first pass), which a line's breaks depend on.
+    /// it was last laid out at ([`NOT_PLACED`] until the first pass), which a line's breaks depend on.
     Flow {
         wrap_w: u32,
         /// 0 for a row that wraps; else a grid: this many equal columns, each row as tall as its tallest cell.
@@ -1325,7 +1329,7 @@ pub(crate) enum Kind {
     Paragraph {
         text: crate::paragraph::Para,
         role: TextRole,
-        /// The width the text was last wrapped to, in pixels (0 before the first layout): what the layout measured
+        /// The width the text was last wrapped to, in pixels ([`NOT_PLACED`] before the first layout): what the layout measured
         /// with, and what it checks against the width the parent finally gives.
         wrap_w: u32,
         /// The most lines it shows (0: all); the last one ends in an ellipsis when there is more ([`Tree::set_max_lines`]).
@@ -2340,7 +2344,7 @@ impl<const N: usize> Tree<N> {
         self.add(
             parent,
             Kind::Flow {
-                wrap_w: 0,
+                wrap_w: NOT_PLACED,
                 cols: 0,
                 tracks: [Track::EQUAL; 8],
                 max_lines: 0,
@@ -2364,7 +2368,7 @@ impl<const N: usize> Tree<N> {
         self.add(
             parent,
             Kind::Flow {
-                wrap_w: 0,
+                wrap_w: NOT_PLACED,
                 cols: cols.max(1),
                 tracks: [Track::EQUAL; 8],
                 max_lines: 0,
@@ -2398,7 +2402,7 @@ impl<const N: usize> Tree<N> {
         self.add(
             parent,
             Kind::Flow {
-                wrap_w: 0,
+                wrap_w: NOT_PLACED,
                 cols: n as u8,
                 tracks: t,
                 max_lines: 0,

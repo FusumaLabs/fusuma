@@ -1156,13 +1156,18 @@ agreement with the other engine, sizes) are shown as facts; wall time is shown w
   asked for had narrower columns than it was measured with; and the toolkit measured such a grid again at the width it
   was last placed at, so it shrank at every pass. Grids are in the test now, as wide as their content, filling, in
   percent and one in another. 5 seeds of 40 000 agree, 3 of 3 mutants killed. Speed of the benches: no change seen.
+- [x] **A wrapping row with no width inside is as tall as the lines it places** (found by that test). The toolkit kept
+  0 in `wrap_w` for "not placed yet", so a wrapping row or a paragraph squeezed to its padding was taken for one not
+  placed and kept the height of its first guess. "Not placed" is `NOT_PLACED` (`u32::MAX`) now, and 0 a width like any
+  other. With it two special cases for a flow as wide as its content had nothing left to do and are gone. 5 seeds of
+  40 000 agree, 2 of 2 mutants on what is left killed; benches: no change seen.
 - [ ] **Where the two walks still differ** (left out of that test, each marked `KNOWN` in it):
-  - a wrapping row as wide as what is in it, or under a box that is;
+  - a wrapping row as wide as what is in it, or under a box that is: the toolkit wraps it at the room above it (two
+    children of 53 and 110 in a row 111 wide: two lines, 110 wide), `tsubo::tree` and CSS do not wrap it (one line, 163
+    wide, past the end of the row). A choice to make, not a fault found: the toolkit's is the more useful one;
   - a wrapping row in another wrapping row or grid, without a width of its own (the toolkit measures it at its first
     guess);
   - a percent of a box that is as big as what is in it (in CSS not defined either);
-  - a wrapping row squeezed until it has no width inside: the toolkit keeps 0 for "not placed yet" (`wrap_w`), measures
-    it at the first guess, and so gives it a height that is not that of the lines it places;
   - the root: the toolkit gives it the screen, `tsubo::tree` its own lengths (the test gives it both).
   Not in the test at all: text, baselines, `reverse` on wrapping rows, tracks of grids, `max_lines`, scrolling.
 - [ ] **Oracle gaps**: baselines, pins and `max_lines` have no Taffy oracle; overflowing cases are left out; the tolerance is up to 2 px.
