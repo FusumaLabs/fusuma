@@ -1150,10 +1150,16 @@ agreement with the other engine, sizes) are shown as facts; wall time is shown w
     stood past the end of its row;
   - toolkit: a ratio made the other side from a length under the padding as written, not from the padding;
   - `tsubo::tree`: a side made by a ratio was measured under its padding and placed at it.
+- [x] **A grid without a width of its own is as wide as its columns ask** (found by that test). A grid of 2 columns with
+  one cell 124 wide came out 31 wide in the toolkit and 124 in `tsubo::tree`; it is 248 in both now, as in CSS.
+  `Wrap::size` counted the widest row of children and not the columns nothing is in, so a grid placed at the width it
+  asked for had narrower columns than it was measured with; and the toolkit measured such a grid again at the width it
+  was last placed at, so it shrank at every pass. Grids are in the test now, as wide as their content, filling, in
+  percent and one in another. 5 seeds of 40 000 agree, 3 of 3 mutants killed. Speed of the benches: no change seen.
 - [ ] **Where the two walks still differ** (left out of that test, each marked `KNOWN` in it):
-  - a wrapping row or grid as wide as what is in it, or under a box that is (a grid of 2 columns with one cell 124 wide:
-    the toolkit 31, `tsubo::tree` 124, and CSS would say 248);
-  - a wrapping row or grid in another one, without a width of its own (the toolkit measures it at its first guess);
+  - a wrapping row as wide as what is in it, or under a box that is;
+  - a wrapping row in another wrapping row or grid, without a width of its own (the toolkit measures it at its first
+    guess);
   - a percent of a box that is as big as what is in it (in CSS not defined either);
   - a wrapping row squeezed until it has no width inside: the toolkit keeps 0 for "not placed yet" (`wrap_w`), measures
     it at the first guess, and so gives it a height that is not that of the lines it places;

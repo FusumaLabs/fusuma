@@ -232,8 +232,8 @@ enum Change {
 fn left_out(all: &[Spec], i: usize) -> Option<Change> {
     let s = &all[i];
     let wraps = |s: &Spec| matches!(s.what, What::Flow | What::Grid(_));
-    // KNOWN: a wrapping row or a grid as wide as what is in it, or under a box that is.
-    if wraps(s) {
+    // KNOWN: a wrapping row as wide as what is in it, or under a box that is.
+    if s.what == What::Flow {
         let mut up = Some(i);
         while let Some(u) = up {
             if all[u].width == Length::Content {
@@ -243,7 +243,7 @@ fn left_out(all: &[Spec], i: usize) -> Option<Change> {
         }
     }
     // KNOWN: a wrapping row or a grid under another, without a width of its own or a box with one between them.
-    if wraps(s) && !matches!(s.width, Length::Fixed(_)) {
+    if s.what == What::Flow && !matches!(s.width, Length::Fixed(_)) {
         let mut up = s.parent;
         while let Some(u) = up {
             if wraps(&all[u]) {

@@ -674,10 +674,16 @@ impl<const N: usize> Tree<N> {
                 Self::measure_paragraph(renderer, theme, text.as_str(), role, wrap, max_lines)
             }
             Kind::Flow { wrap_w, cols, .. } => {
-                // Wrapped to its own width if that is fixed, else the one it was last placed at, else the screen's.
-                let avail = self.wrap_at(n, wrap_w);
-                let _ = cols;
-                self.flow_size(i, avail, n.style.width == Length::Content && wrap_w == 0)
+                // A grid without a width of its own is as wide as its columns ask, whatever width it is then given: how
+                // tall its rows are does not hang on that, and what is above it counts with what it asks for.
+                if cols > 0 && !matches!(n.style.width, Length::Fixed(_)) {
+                    let most = n.style.bounds(Axis::Row).1;
+                    self.flow_size(i, most.saturating_sub(n.style.pad_w()), true)
+                } else {
+                    // Wrapped to its own width if that is fixed, else the one it was last placed at, else the screen's.
+                    let avail = self.wrap_at(n, wrap_w);
+                    self.flow_size(i, avail, n.style.width == Length::Content && wrap_w == 0)
+                }
             }
             Kind::Spacer => Size::new(0, 0),
             Kind::Checkbox { .. }
@@ -3848,6 +3854,28 @@ mod tests {
         let (placed, flow, below) = page(true);
         assert_eq!((flow.w, flow.h, below.y), (60, 60, 64));
         assert_eq!(placed, 50, "every node once");
+    }
+
+    /// A grid as wide as what is in it was measured again at the width it was placed at, with columns that share it: with
+    /// one child in two columns it came out narrower each time. It is as wide as its columns ask, at whatever width it is placed.
+    #[test]
+    fn regression_a_grid_without_a_width_is_as_wide_as_its_columns_ask() {
+        let page = |width: Length| {
+            let mut t = Tree::<64>::new();
+            let root = t.row(None, Style::new()).unwrap();
+            let g = t.grid(Some(root), 2, Style::new().width(width)).unwrap();
+            let cell = t.spacer(Some(g), fixed(124, 10)).unwrap();
+            PLACED.with(|c| c.set(0));
+            t.update(&screen(), &THEME, Rect::new(0, 0, 400, 300));
+            (
+                PLACED.with(|c| c.replace(0)),
+                rect(&t, g).w,
+                rect(&t, cell).w,
+            )
+        };
+        assert_eq!(page(Length::Content), (3, 248, 124));
+        // One that fills is given its width, and its columns share that.
+        assert_eq!(page(Length::Fill(1)), (3, 400, 124));
     }
 
     /// A paragraph is shaped once where the first guess of its width is right, and where its width is its own.

@@ -788,12 +788,19 @@ impl Wrap {
         Some(out)
     }
 
-    /// The size of the flow or grid wrapped at `avail`: the widest line and the height of all lines.
+    /// The size of the flow or grid wrapped at `avail`: the widest line and the height of all lines. A grid is as wide as all
+    /// its columns with the gaps between them, also the ones nothing is in when something is in another (as in CSS): else, placed at that width, its
+    /// columns would be narrower than the ones it was measured with.
     pub fn size<K: Cells>(&self, kids: &K, avail: u32, natural: bool) -> Size {
         let grid = self.cols(kids, avail, natural, None);
         let mut cur = Cursor::new();
         self.lines(kids, avail, &grid, &mut cur);
-        cur.size()
+        let size = cur.size();
+        // (One with nothing in it has no size, as any box with nothing in it.)
+        if grid.count() == 0 || !cur.started {
+            return size;
+        }
+        Size::new(grid.span(0, grid.count(), self.gap), size.h)
     }
 
     /// How far down each line of a wrapping flow is moved by `how` (its `align-content`): the room it has left under the lines
@@ -1002,6 +1009,31 @@ mod tests {
         let p = walk(&wrap, &kids, 320, None);
         assert_eq!([p[0].3, p[1].3, p[2].3, p[3].3], [50, 70, 50, 150]);
         assert_eq!([p[0].0, p[1].0, p[2].0, p[3].0], [0, 50, 120, 170]);
+    }
+
+    /// It was as wide as the widest row of children, so one child in three columns gave a grid one column wide, and that
+    /// placed at its own width had columns a third of the child.
+    #[test]
+    fn regression_a_grid_is_as_wide_as_all_its_columns_also_the_ones_with_nothing_in_them() {
+        let kids = [cell(124, 10)];
+        let wrap = Wrap::grid(3, 5);
+        let natural = wrap.size(&Kids(&kids), u32::MAX, true);
+        assert_eq!(natural, Size::new(3 * 124 + 2 * 5, 10));
+        // And placed at that width its columns are the ones it was measured with.
+        assert_eq!(wrap.size(&Kids(&kids), natural.w, false), natural);
+        assert_eq!(walk(&wrap, &kids, natural.w, None)[0].3, 124);
+        // With tracks too: the fixed one counts though nothing is in it.
+        let tracks = Wrap {
+            tracks: {
+                let mut t = [Track::AUTO; 8];
+                t[1] = Track::fixed(50);
+                t
+            },
+            ..Wrap::grid(2, 5)
+        };
+        assert_eq!(tracks.size(&Kids(&kids), u32::MAX, true).w, 124 + 5 + 50);
+        // One with nothing in it has no size.
+        assert_eq!(wrap.size(&Kids(&[]), u32::MAX, true), Size::new(0, 0));
     }
 
     #[test]
