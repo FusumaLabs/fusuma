@@ -235,8 +235,8 @@ impl Dirty {
     pub const SOFT: Self = Self(8);
     /// A wrapping row met under it by the measuring that is going on.
     const SOFT_NOW: Self = Self(16);
-    /// It wraps at a width that the styles above it give whatever is in them, or such a one is or was under it. A layout
-    /// leaves this one set.
+    /// It wraps at a width that the styles above it give whatever is in them ([`width_given`]), or such a one is or was
+    /// under it. A layout leaves this one set, and a node that is moved to another parent may keep it.
     pub const FLOWS: Self = Self(32);
     /// Everything: what a tree that keeps no marks says of every node.
     pub const ALL: Self = Self(15);
@@ -304,9 +304,10 @@ pub trait Nodes {
     /// that content hangs on its width (a text that wraps): no wider than `width`, and as tall as it then is. `None`, the
     /// default, for content that is [`content`](Self::content) at any width.
     ///
-    /// A node with a fixed width is asked at that width (less its padding). Any other is asked first at the widest it may be
-    /// ([`Style::max`]; `u32::MAX` when it has none), and again at the width it was given once its parent has placed it, as
-    /// a wrapping row is. It must answer `Some` at every width or at none.
+    /// A node with a fixed width is asked at that width (less its padding), and one whose width the styles above it give
+    /// ([`width_given`]) at that one. Any other is asked first at the widest it may be ([`Style::max`]; `u32::MAX` when it
+    /// has none), and again at the width it was given once its parent has placed it, as a wrapping row is. It must answer
+    /// `Some` at every width or at none.
     fn content_at(&self, id: Self::Id, width: u32) -> Option<Size> {
         let _ = (id, width);
         None
@@ -621,10 +622,14 @@ fn width_in(cs: &Style, ps: &Style, inner: u32) -> Option<u32> {
     Some(w.min(hi).max(lo))
 }
 
-/// The width `id` will be placed at, where the styles from it up to `top` say so whatever is in the boxes: `room` is the
-/// width of the bounds `top` is laid out in, if that is known.
-fn width_given<T: Nodes>(tree: &T, id: T::Id, top: T::Id, room: Option<u32>) -> Option<u32> {
-    // Up to the first box with a width of its own, or to the top.
+/// The width [`layout`] places `id` at, where the styles from it up to `top` say so whatever is in the boxes: down columns,
+/// through boxes that fill, are stretched or have a width or a percent of their own. `room` is the width of the bounds
+/// `top` is laid out in, if that is known. `None` where the width hangs on what is in a box, or on more than 8 boxes.
+///
+/// A wrapping row or content with such a width is measured at it straight away ([`Dirty::FLOWS`]).
+pub fn width_given<T: Nodes>(tree: &T, id: T::Id, top: T::Id, room: Option<u32>) -> Option<u32> {
+    // Up to the first box with a width of its own, or to the top; the boxes passed are kept for the way down.
+    let mut passed = [id; CHAIN];
     let mut depth = 0usize;
     let mut at = id;
     let mut width = loop {
@@ -640,31 +645,21 @@ fn width_given<T: Nodes>(tree: &T, id: T::Id, top: T::Id, room: Option<u32>) -> 
             break st.clamp(Size::new(w, 0)).w;
         }
         let parent = tree.parent(at)?;
-        let ps = tree.style(parent);
-        let own = width_in(&st, &ps, 0)?;
+        let own = width_in(&st, &tree.style(parent), 0)?;
         if matches!(st.width, Length::Fixed(_)) {
             break own;
         }
+        *passed.get_mut(depth)? = at;
         depth += 1;
-        if depth > CHAIN {
-            return None;
-        }
         at = parent;
     };
-    // And down again, box by box.
-    while depth > 0 {
-        depth -= 1;
-        let mut child = id;
-        for _ in 0..depth {
-            child = tree.parent(child)?;
-        }
-        let ps = tree.style(tree.parent(child)?);
+    // And down again, box by box: `at` is the box above the next one.
+    for &child in passed[..depth].iter().rev() {
+        let ps = tree.style(at);
         let [l, _, r, _] = ps.padding;
-        width = width_in(
-            &tree.style(child),
-            &ps,
-            width.saturating_sub(l.saturating_add(r)),
-        )?;
+        let inner = width.saturating_sub(l.saturating_add(r));
+        width = width_in(&tree.style(child), &ps, inner)?;
+        at = child;
     }
     Some(width)
 }
@@ -904,8 +899,10 @@ fn measure_walk<T: Nodes>(
                     marks = marks.with(Dirty::PLACE);
                 }
                 add(tree, p, marks);
-                // Where it is, for a later change of a style above it (in a tree that keeps marks).
-                if one.flows && !d.any(Dirty::FLOWS) && tree.dirty(id).any(Dirty::FLOWS) {
+                // Where it is, for a later change of a style above it. Asked of every one that has the mark, not only of one
+                // that just got it: a box moved under another parent brings its mark along.
+                // (A tree that keeps no marks has none to bring.)
+                if now.any(Dirty::FLOWS) && tree.dirty(id).any(Dirty::FLOWS) {
                     let mut up = Some(p);
                     while let Some(u) = up {
                         let du = tree.dirty(u);

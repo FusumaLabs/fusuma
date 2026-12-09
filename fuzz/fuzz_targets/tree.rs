@@ -3,7 +3,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use tsubo::tree::{Dirty, Nodes, Style, layout, mark};
+use tsubo::tree::{Dirty, Nodes, Style, layout, mark, width_given};
 use tsubo::{Axis, CrossAlign, Justify, Length, Pin, Rect, SelfAlign, Size, Track};
 
 #[derive(Clone, Default)]
@@ -103,6 +103,40 @@ impl Tree {
         }
         mark(self, id);
         id
+    }
+
+    /// Takes `id` out of its parent and makes it the last child of `to`, unless `to` is in it. Only the two parents
+    /// are marked.
+    fn move_to(&mut self, id: usize, to: usize) {
+        let mut up = Some(to);
+        while let Some(u) = up {
+            if u == id {
+                return;
+            }
+            up = self.nodes[u].parent;
+        }
+        let Some(from) = self.nodes[id].parent else {
+            return;
+        };
+        let (next, mut before) = (self.nodes[id].next.take(), None);
+        let mut at = self.nodes[from].first;
+        while let Some(a) = at.filter(|&a| a != id) {
+            (before, at) = (Some(a), self.nodes[a].next);
+        }
+        match before {
+            Some(b) => self.nodes[b].next = next,
+            None => self.nodes[from].first = next,
+        }
+        if self.nodes[from].last == Some(id) {
+            self.nodes[from].last = before;
+        }
+        match self.nodes[to].last {
+            Some(last) => self.nodes[last].next = Some(id),
+            None => self.nodes[to].first = Some(id),
+        }
+        (self.nodes[to].last, self.nodes[id].parent) = (Some(id), Some(to));
+        mark(self, from);
+        mark(self, to);
     }
 
     fn fresh(&self) -> Self {
@@ -287,6 +321,10 @@ fn check(tree: &mut Tree, bounds: Rect) {
             a.dirty.any(Dirty::FLOWS) || !b.dirty.any(Dirty::FLOWS),
             "node {i}: a wrapping row with a known width is not marked"
         );
+        // Where the styles say how wide a box is, that is how wide it is: what wraps in it was measured at that.
+        if let Some(w) = width_given(&*tree, i, 0, Some(bounds.w)) {
+            assert_eq!(a.rect.w, w, "node {i} is not as wide as its styles say");
+        }
     }
 }
 
@@ -302,7 +340,13 @@ fuzz_target!(|data: &[u8]| {
     let mut bounds = Rect::new(0, 0, 800, 600);
     let mut laid = false;
     while !b.0.is_empty() && tree.nodes.len() < 40 {
-        match b.byte() % 8 {
+        match b.byte() % 9 {
+            // A box goes under another parent, with what is in it.
+            8 => {
+                let id = usize::from(b.byte()) % tree.nodes.len();
+                let to = usize::from(b.byte()) % tree.nodes.len();
+                tree.move_to(id, to);
+            }
             // A new node under any other.
             0..=3 => {
                 let parent = usize::from(b.byte()) % tree.nodes.len();

@@ -12,7 +12,7 @@
 
 use taffy::prelude as t;
 use taffy::prelude::{FromLength as _, TaffyAuto as _, TaffyMaxContent as _};
-use tsubo::tree::{Dirty, Nodes, Style, layout, mark};
+use tsubo::tree::{Dirty, Nodes, Style, layout, mark, width_given};
 use tsubo::{Axis, CrossAlign, Justify, Length, Pin, Rect, SelfAlign, Size, Track};
 
 fn plan() -> (u64, u32) {
@@ -155,6 +155,44 @@ impl Tree {
         mark(self, id);
     }
 
+    /// Whether `id` is `under` or a node below it.
+    fn within(&self, id: usize, under: usize) -> bool {
+        let mut at = Some(id);
+        while let Some(a) = at {
+            if a == under {
+                return true;
+            }
+            at = self.nodes[a].parent;
+        }
+        false
+    }
+
+    /// Takes `id` out of its parent and makes it the last child of `to`. Only the two parents are marked: their
+    /// children changed, and the node itself did not.
+    fn move_to(&mut self, id: usize, to: usize) {
+        let from = self.nodes[id].parent.expect("the root stays");
+        assert!(!self.within(to, id), "not under itself");
+        let (next, mut before) = (self.nodes[id].next.take(), None);
+        let mut at = self.nodes[from].first;
+        while let Some(a) = at.filter(|&a| a != id) {
+            (before, at) = (Some(a), self.nodes[a].next);
+        }
+        match before {
+            Some(b) => self.nodes[b].next = next,
+            None => self.nodes[from].first = next,
+        }
+        if self.nodes[from].last == Some(id) {
+            self.nodes[from].last = before;
+        }
+        match self.nodes[to].last {
+            Some(last) => self.nodes[last].next = Some(id),
+            None => self.nodes[to].first = Some(id),
+        }
+        (self.nodes[to].last, self.nodes[id].parent) = (Some(id), Some(to));
+        mark(self, from);
+        mark(self, to);
+    }
+
     /// The same tree as if nothing had ever been laid out.
     fn fresh(&self) -> Self {
         let mut t = self.clone();
@@ -236,6 +274,18 @@ fn style(r: &mut Rng) -> Style {
         }
         _ => {}
     }
+    if r.next(12) == 0 {
+        st.ratio = 256 + r.next(2048) as u16;
+    }
+    if r.next(12) == 0 {
+        st.auto_margin = [r.next(2) == 0, r.next(2) == 0, r.next(2) == 0, false];
+    }
+    if r.next(16) == 0 {
+        st.min = Size::new(r.next(120), r.next(60));
+    }
+    if r.next(16) == 0 {
+        st.max = Size::new(20 + r.next(300), 20 + r.next(200));
+    }
     if r.next(10) == 0 {
         st.pin = [
             Pin::TopLeft,
@@ -280,7 +330,7 @@ fn case(r: &mut Rng) -> Tree {
 fn a_changed_tree_is_laid_out_like_one_from_scratch() {
     let (seed, cases) = plan();
     let mut r = Rng(seed);
-    let (mut saved, mut all, mut known) = (0usize, 0usize, 0usize);
+    let (mut saved, mut all, mut known, mut said) = (0usize, 0usize, 0usize, 0usize);
     for n in 0..cases {
         let mut tree = case(&mut r);
         layout(&mut tree, 0, BOUNDS);
@@ -288,7 +338,14 @@ fn a_changed_tree_is_laid_out_like_one_from_scratch() {
             // A style, a content, or the screen changes; then only the flags say what to look at.
             let id = r.next(tree.nodes.len() as u32) as usize;
             let mut bounds = BOUNDS;
-            match r.next(5) {
+            match r.next(6) {
+                // A box goes under another parent, with what is in it.
+                5 => {
+                    let to = r.next(tree.nodes.len() as u32) as usize;
+                    if id != 0 && !tree.within(to, id) {
+                        tree.move_to(id, to);
+                    }
+                }
                 0 => {
                     let pin = tree.nodes[id].style.pin;
                     tree.nodes[id].style = style(&mut r);
@@ -354,6 +411,16 @@ fn a_changed_tree_is_laid_out_like_one_from_scratch() {
                     }
                 }
             }
+            // Where the styles say how wide a box is, that is how wide it was placed: what wraps was measured at it.
+            for i in 0..tree.nodes.len() {
+                if let Some(w) = width_given(&tree, i, 0, Some(bounds.w)) {
+                    said += 1;
+                    assert_eq!(
+                        tree.nodes[i].rect.w, w,
+                        "tree {n}, step {step} (seed {seed}): node {i} is not as wide as its styles say"
+                    );
+                }
+            }
             // A text whose width was taken from the styles above it, before it was placed, was measured at the very width
             // it was then given.
             for (i, node) in tree.nodes.iter().enumerate() {
@@ -375,6 +442,10 @@ fn a_changed_tree_is_laid_out_like_one_from_scratch() {
     }
     eprintln!("{saved} of {all} placings were not needed (seed {seed}, {cases} trees)");
     assert!(saved * 4 > all, "only {saved} of {all} placings saved");
+    assert!(
+        said * 20 > all,
+        "only {said} boxes of {all} with a width their styles say"
+    );
     assert!(
         known * 20 > cases as usize,
         "only {known} texts with a width known before they were placed"
@@ -1319,6 +1390,54 @@ fn a_text_in_a_box_narrower_than_its_padding_is_measured_at_the_width_that_leave
         assert_eq!(tree.nodes[text].asked.get(), tree.nodes[text].rect.w);
     }
     assert_eq!(tree.nodes[texts[0]].rect.w, 0);
+}
+
+/// A text that is moved keeps the mark that says its width is known: the boxes it is now under have to get it too, or a
+/// later change of their width would pass the text by.
+#[test]
+fn regression_a_text_moved_under_another_box_is_measured_again_when_that_box_changes_width() {
+    let column = |w: Length| Style {
+        width: w,
+        align: CrossAlign::Stretch,
+        ..Style::DEFAULT
+    };
+    let mut tree = Tree::new();
+    let page = tree.add(None, column(Length::Fixed(400)));
+    let left = tree.add(Some(page), column(Length::Fixed(300)));
+    let right = tree.add(Some(page), column(Length::Fixed(200)));
+    let inner = tree.add(Some(right), column(Length::Content));
+    let text = tree.add(Some(left), Style::DEFAULT);
+    (tree.nodes[text].content, tree.nodes[text].flows) = (Size::new(600, 10), true);
+    layout(&mut tree, 0, BOUNDS);
+    assert_eq!(tree.nodes[text].rect, Rect::new(0, 0, 300, 20));
+    assert_eq!(tree.nodes[inner].dirty, Dirty::CLEAN);
+
+    tree.move_to(text, inner);
+    layout(&mut tree, 0, BOUNDS);
+    assert_eq!(tree.nodes[text].rect, Rect::new(0, 0, 200, 30));
+    assert_eq!(tree.nodes[left].rect.h, 0);
+    for id in [inner, right, page] {
+        assert!(tree.nodes[id].dirty.any(Dirty::FLOWS), "node {id}");
+    }
+
+    tree.nodes[right].style.width = Length::Fixed(100);
+    tree.touch(right);
+    layout(&mut tree, 0, BOUNDS);
+    assert_eq!(tree.nodes[text].rect, Rect::new(0, 0, 100, 60));
+
+    // And a box with a text in it, moved whole.
+    tree.move_to(inner, left);
+    layout(&mut tree, 0, BOUNDS);
+    assert_eq!(tree.nodes[text].rect, Rect::new(0, 0, 300, 20));
+    tree.nodes[left].style.width = Length::Fixed(150);
+    tree.touch(left);
+    layout(&mut tree, 0, BOUNDS);
+    assert_eq!(tree.nodes[text].rect, Rect::new(0, 0, 150, 40));
+    assert_eq!(tree.rects(), {
+        let mut scratch = tree.fresh();
+        layout(&mut scratch, 0, BOUNDS);
+        scratch.rects()
+    });
 }
 
 #[test]

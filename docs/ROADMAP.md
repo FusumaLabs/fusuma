@@ -1109,6 +1109,13 @@ agreement with the other engine, sizes) are shown as facts; wall time is shown w
   without such texts measure the same (838 boxes 24 µs before and after). Held to a layout from scratch, to Taffy, and to
   the width each text is then placed at (five seeds of 60 000 trees; 6 of 7 mutants killed, the seventh changes nothing a
   test can see); `tree` fuzz target 92 000 runs.
+  Second pass: `width_given` is public and held to the placed width of every box it answers for (random trees now also
+  have ratios, auto margins, least and most sizes, and boxes moved to another parent; five seeds of 60 000, `tree` fuzz
+  106 000 runs). That found one fault, fixed: a text moved under another parent kept its mark, so the boxes it came under
+  did not get one, and a later change of their width passed it by
+  (`regression_a_text_moved_under_another_box_is_measured_again_when_that_box_changes_width`). The way down no longer
+  climbs again for each box. Tried and not done: asking where the width comes from before asking the content of every
+  leaf is simpler, and 7 to 13 % slower from scratch on trees of plain leaves (57 → 61.5 µs, 62 → 70.5 µs).
 - [ ] **Other soft wrapping rows** (beside others in a row, in a grid cell, under a box as wide as its content, pinned) are
   still measured again by every layout that measures anything (`Dirty::SOFT`), and the settling is held to two rounds.
 - [x] **`Nodes::content_at(id, width)`**: a leaf's height from the width it is given (a text that wraps), measured at its
