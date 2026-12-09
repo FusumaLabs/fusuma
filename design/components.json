@@ -89,7 +89,7 @@
     {"name": "grid_tracks", "group": "Layout", "kind": "layout", "page": "Foundations", "tokens": [], "sketch": "", "states": [], "look": "A grid from track sizes."},
     {"name": "grid_areas", "group": "Layout", "kind": "layout", "page": "Foundations", "tokens": [], "sketch": "", "states": [], "look": "A grid laid out by named areas."},
     {"name": "area", "group": "Layout", "kind": "layout", "page": "Foundations", "tokens": [], "sketch": "", "states": [], "look": "The cell of a named area."},
-    {"name": "wrap", "group": "Layout", "kind": "layout", "page": "Foundations", "tokens": [], "sketch": "", "states": [], "look": "Children that wrap onto a new line."},
+    {"name": "wrap", "group": "Layout", "kind": "layout", "page": "Foundations", "tokens": [], "sketch": "", "states": [], "look": "Children that wrap onto a new line. Inside a row it wraps at the room it has (shrink 1); shrink 0 lets it stand past its parent."},
     {"name": "spacer", "group": "Layout", "kind": "layout", "page": "Foundations", "tokens": [], "sketch": "", "states": [], "look": "Space that grows."},
     {"name": "scroll", "group": "Layout", "kind": "layout", "page": "Foundations", "tokens": [], "sketch": "", "states": [], "look": "A box that scrolls (snap, cue, padding)."},
     {"name": "scroll_x", "group": "Layout", "kind": "layout", "page": "Foundations", "tokens": [], "sketch": "", "states": [], "look": "A row that scrolls sideways."},

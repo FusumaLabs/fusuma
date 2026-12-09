@@ -776,7 +776,7 @@ name = "wrap"
 group = "Layout"
 kind = "layout"
 page = "Foundations"
-look = "Children that wrap onto a new line."
+look = "Children that wrap onto a new line. Inside a row it wraps at the room it has (shrink 1); shrink 0 lets it stand past its parent."
 
 [[component]]
 name = "spacer"

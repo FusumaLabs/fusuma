@@ -149,7 +149,7 @@ Made from `design/components.toml` by the test `design_catalog`; do not edit. Ev
 | `grid_tracks` | A grid from track sizes. | - | - | Foundations |
 | `grid_areas` | A grid laid out by named areas. | - | - | Foundations |
 | `area` | The cell of a named area. | - | - | Foundations |
-| `wrap` | Children that wrap onto a new line. | - | - | Foundations |
+| `wrap` | Children that wrap onto a new line. Inside a row it wraps at the room it has (shrink 1); shrink 0 lets it stand past its parent. | - | - | Foundations |
 | `spacer` | Space that grows. | - | - | Foundations |
 | `scroll` | A box that scrolls (snap, cue, padding). | - | - | Foundations |
 | `scroll_x` | A row that scrolls sideways. | - | - | Foundations |
