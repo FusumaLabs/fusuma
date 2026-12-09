@@ -3211,9 +3211,9 @@ dependencies = [
 
 [[package]]
 name = "pixshade"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "62d75e7cb5aa048e454732c2740f945c22d7cd32c5b49b08eb376362c1854357"
+checksum = "63e4d55ad7487e2adbfa4b53b55a845bb57f47c5955e7039b070de7c1143682d"
 
 [[package]]
 name = "pkg-config"

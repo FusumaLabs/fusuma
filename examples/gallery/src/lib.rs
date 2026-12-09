@@ -846,6 +846,7 @@ impl Model {
             P::CornerLines(i) => self.x.corner_lines = i.min(3),
             P::ShimmerWay(i) => self.x.shimmer_way = i.min(3),
             P::ShimmerTenths(t) => self.x.shimmer_tenths = t.min(30),
+            P::LiveEffects(on) => self.x.live_effects = on,
             P::FrostBlur(b) => self.x.frost_blur = b.min(24),
             P::FrostTint(t) => self.x.frost_tint = t.min(1000),
             P::Roundness(v) => self.x.roundness = v.min(1000),
@@ -4904,6 +4905,28 @@ mod tests {
         App::tick(&mut s, 600);
         s.frame(&mut r).unwrap();
         assert_ne!(first, grab(&r), "the shader moved the picture");
+    }
+
+    #[test]
+    fn live_effects_are_off_until_asked_and_then_draw() {
+        let (mut s, mut r) = app();
+        go(&mut s, Page::Effects);
+        settle(&mut s);
+        s.frame(&mut r).unwrap();
+        assert!(!s.model().x.live_effects, "off by default");
+        let off = s.tree().len();
+        s.send(pages::PageMsg::LiveEffects(true));
+        settle(&mut s);
+        s.frame(&mut r).unwrap();
+        assert!(s.model().x.live_effects);
+        assert!(
+            s.tree().len() > off + 100,
+            "the moving light and the shaders are built only when on"
+        );
+        s.send(pages::PageMsg::LiveEffects(false));
+        settle(&mut s);
+        s.frame(&mut r).unwrap();
+        assert_eq!(s.tree().len(), off, "and gone again when off");
     }
 
     #[test]

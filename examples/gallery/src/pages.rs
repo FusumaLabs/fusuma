@@ -183,6 +183,8 @@ pub enum PageMsg {
     ShimmerWay(u8),
     /// How long one sweep of the shimmer takes, in tenths of a second (0 stops it).
     ShimmerTenths(u16),
+    /// Live effects (moving light, shaders, radiance) on or off. Off until asked: they cost CPU every frame.
+    LiveEffects(bool),
     /// How far the frosted glass blurs, in pixels.
     FrostBlur(u16),
     /// How much of the card colour lies over the frosted glass, 0 to 1000.
@@ -405,6 +407,8 @@ pub struct Extra {
     pub corner_lines: u8,
     pub shimmer_way: u8,
     pub shimmer_tenths: u16,
+    /// Whether the moving effects are drawn (off by default: they run every frame).
+    pub live_effects: bool,
     pub frost_blur: u16,
     pub frost_tint: u16,
     /// The size of the radii: 0 to 1000, 250 as the design says (see [`PageMsg::Roundness`]).
@@ -483,6 +487,7 @@ impl Extra {
         corner_lines: 0,
         shimmer_way: 0,
         shimmer_tenths: 14,
+        live_effects: false,
         frost_blur: 6,
         frost_tint: 550,
         roundness: 250,
@@ -1527,11 +1532,18 @@ pub fn effects<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         }),
         column((
             (!look.micro).then(|| section("Light that moves")),
-            motion_demo(look, s),
+            switch(
+                "Live effects: moving light, shaders, shadows",
+                s.x.live_effects,
+            )
+            .on_toggle(PageMsg::LiveEffects),
+            (!look.micro && !s.x.live_effects)
+                .then(|| text("Off by default: they redraw every frame and cost CPU.").caption()),
+            s.x.live_effects.then(|| motion_demo(look, s)),
             #[cfg(feature = "pixshade")]
-            (!look.micro).then(|| section("Light and shaders")),
+            (!look.micro && s.x.live_effects).then(|| section("Light and shaders")),
             #[cfg(feature = "pixshade")]
-            (!look.micro).then(|| pixshade_demo(look)),
+            (!look.micro && s.x.live_effects).then(|| pixshade_demo(look)),
         ))
         .gap(look.sm),
     )

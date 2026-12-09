@@ -7,7 +7,7 @@
 use fusuma_render::shader::{Shader, ShaderCx, Uniforms};
 use fusuma_render::{Color, Rect, Size};
 use fusuma_ui::{Canvas, Colors, Description, EventCx, MeasureCx, PaintCx, Role, Widget};
-use pixshade::radiance::{Cascades, Cell, Scene, solve};
+use pixshade::radiance::{Cascades, Cell, Scene, solve_on};
 use pixshade::{Vec3, vec3};
 
 /// How many scenes [`LightBox`] knows (its props count them; a number past the last wraps).
@@ -81,7 +81,12 @@ impl LightPicture {
         let step = box_w.max(box_h).div_ceil(MAX_SIDE).max(1);
         let (w, h) = ((box_w / step).max(1), (box_h / step).max(1));
         let sc = scene(n, w, h, ms, colors);
-        let light = solve(&sc, &Cascades::default());
+        // Spacing 2: 3.5 times cheaper than 1 for a softer penumbra (see `pixshade::radiance`'s cost table); this runs every frame.
+        let layout = Cascades {
+            spacing: 2,
+            ..Cascades::default()
+        };
+        let light = solve_on(1, &sc, &layout);
         let ground = rgb(colors.background);
         let wall = rgb(colors.surface_raised);
         let at = |x: u32, y: u32| light[y.min(h - 1) as usize * w as usize + x.min(w - 1) as usize];
