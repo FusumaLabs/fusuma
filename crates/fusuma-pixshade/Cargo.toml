@@ -1,0 +1,21 @@
+[package]
+name = "fusuma-pixshade"
+description = "pixshade's generators as Fusuma shaders: one Rust source for the CPU and the GPU, coloured by the active theme (std)"
+readme = "README.md"
+documentation = "https://docs.rs/fusuma-pixshade"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords = ["shader", "pixel", "gui", "graphics", "theme"]
+categories = ["gui", "graphics", "rendering"]
+
+[dependencies]
+fusuma-render.workspace = true
+fusuma-ui.workspace = true
+pixshade = "0.1.2"
+
+[lints]
+workspace = true

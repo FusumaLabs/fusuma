@@ -24,6 +24,7 @@ members = [
     "crates/fusuma-test",
     "crates/fusuma-doctor",
     "crates/fusuma-palette",
+    "crates/fusuma-pixshade",
     "crates/fusuma-avatars",
     "crates/fusuma-vector",
     "crates/fusuma-charts",

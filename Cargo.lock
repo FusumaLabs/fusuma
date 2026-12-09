@@ -1460,6 +1460,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fusuma-pixshade"
+version = "0.2.0"
+dependencies = [
+ "fusuma-render",
+ "fusuma-ui",
+ "pixshade",
+]
+
+[[package]]
 name = "fusuma-platform"
 version = "0.2.0"
 dependencies = [
@@ -3198,6 +3207,12 @@ dependencies = [
  "fastrand",
  "futures-io",
 ]
+
+[[package]]
+name = "pixshade"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d22d3d3e13f61d9a6773d7a187993d497a2e00ca4d6bab9ae78cdd395f0697d"
 
 [[package]]
 name = "pkg-config"

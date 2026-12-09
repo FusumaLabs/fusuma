@@ -145,7 +145,7 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
 | `fusuma-cells` | the text UI's cells: grid, diff, ANSI encoder, key and mouse decoder, wide characters | yes |
 | `fusuma-platform-tui`, `fusuma-platform-console` | the text UI in a terminal (`crossterm`) and over a serial console (any `fmt::Write`) | no / yes |
 | `fusuma-cells-panel` | the text UI on a pixel panel through any renderer, one region a frame | yes |
-| planned: `fusuma-shaders` | shader engine | no |
+| `fusuma-pixshade` | [pixshade](https://crates.io/crates/pixshade)'s generators (`plasma`, `neon_grid`, `tv_snow`, `bars`) as `Shader`s, coloured by a theme; pixshade is a standalone crate (one Rust source for the CPU and, through rust-gpu, WGSL) that knows neither Fusuma nor Dodai | no |
 | `fusuma-platform-mobile` | what every phone host shares: the surface lifecycle (a surface is made only with a window and the app in front, dropped the moment the system takes it), safe areas with the soft keyboard as an inset, the keyboard's show and hide once per change, back as cancel | yes |
 | `fusuma-platform-mobile` | **scaffold** (not published): the shared phone lifecycle, insets and back, and per OS, behind the features `android`, `ios` and `linux`, touch and key translation, the shell and output rotation of Linux phones, and the `display(..)` conversions; no activity, view or window runs an app yet | yes |
 | `fusuma-platform-web` | the generic browser host (canvas, rAF, touch, IME, ARIA through `fusuma-access`); apps are on it | no |
@@ -824,6 +824,12 @@ the same pixels as the hand-built page, a message log that replays to the same s
   `Surface::Gradient` is done (see above). **Done since:** masks and a path clip (see "Mask and blur layers" and "Path clip" below);
   both need the open-clip list of the Vello adapters to hold a shape, and the integer renderer has no cover for any shape but a
   rounded rectangle.
+- [x] pixshade and `fusuma-pixshade` (CPU, generators): the shaders are a standalone crate under FusumaLabs (`pixshade` 0.1.2 on crates.io, no
+  dependency on Fusuma or Dodai); `fusuma-pixshade::PixShader` makes a generator a `fusuma_render::shader::Shader`, its five
+  colours taken from a `Colors` set. Tested: it paints what `pixshade::cpu::render` renders (4 generators), refuses a post effect, follows the theme
+  (mutation-checked: a swapped palette slot fails). Not done: the post effects (they read the whole previous picture, which a one-pixel `Shader`
+  has not), the GPU path (`draw_wgsl` passes 4 integers, pixshade binds 5 palette colours and a time: needs a wrapper), a gallery tile, and
+  porting more of `dodai-shaders` into pixshade.
 - [ ] `fusuma-shaders` (the engine of `dodai-shaders`, rendering to a texture on the host's `wgpu` device) and shader transitions
   between two pages. The contract is done another way and ticked above: `fusuma_render::shader` (`Shader`, `Uniforms`,
   `Renderer::draw_shader`), `TextShader`, `ShaderBox` in the toolkit, `draw_wgsl` on the GPU, backdrop blur (`blur_backdrop`, `Surface::Frost`).
