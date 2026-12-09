@@ -1185,15 +1185,24 @@ agreement with the other engine, sizes) are shown as facts; wall time is shown w
   placed and kept the height of its first guess. "Not placed" is `NOT_PLACED` (`u32::MAX`) now, and 0 a width like any
   other. With it two special cases for a flow as wide as its content had nothing left to do and are gone. 5 seeds of
   40 000 agree, 2 of 2 mutants on what is left killed; benches: no change seen.
+- [x] **A wrapping row in a row wraps at the room it has** (2026-12-09). Directly in a row that is too narrow, a
+  wrapping row as wide as its content is a question of `shrink`: with 1 it wraps at the room, down to its widest child;
+  with 0 it stands as wide as its children ask, past the end of its parent. CSS says so, and `tsubo::tree` does so. The
+  toolkit's `shrink` is 0 unless asked (CSS: 1), so for one commit (`8445ad4`) such a row stood past its parent by
+  default; an earlier note here called 1 "the default", which was CSS's, not ours. Now `Tree::flow` gives a wrapping row
+  in a row `shrink` 1 (with `box-model`; without it nothing shrinks and it wraps at the room as before), as CSS, Compose
+  and SwiftUI do, and `Intrinsic::MaxContent` is how to let it stand past. Not in a column: there `shrink` takes from
+  the height and cuts lines, which a desktop test showed
+  (`regression_a_wrapping_row_in_a_column_that_is_too_short_keeps_its_height`). No screen in the repository had this
+  shape (checked with a probe that panics on it: only the tests hit it). Tests:
+  `regression_a_wrapping_row_wraps_at_the_room_it_has_unless_asked_to_be_as_wide_as_it_can`,
+  `a_wrapping_row_is_wrapped_at_the_room_it_has_by_both_walks`. 5 seeds of 40 000 agree with `box-model` and with
+  `alloc`; 5 of 5 mutants killed; fuzz `ui` 85 305 runs; benches: no change seen (from scratch 36.6 µs, 600 wrapped
+  23.1 µs). A clamp to `max` in `wrap_at` from that commit is gone: a mutant showed it did nothing once the row gives
+  way, and it was wrong when `min` is above `max`.
 - [ ] **Where the two walks still differ** (left out of that test, each marked `KNOWN` in it):
-  - a wrapping row as wide as what is in it, or under a box that is: directly in a row this is `shrink`, and the toolkit
-    now does as CSS does. With `shrink` 1 (the default) it is wrapped at the room it has, down to its widest child; with 0
-    it stands as wide as its children ask (up to its `max`), past the end of its parent (test
-    `a_wrapping_row_that_may_shrink_is_wrapped_at_the_room_it_has_by_both_walks`; found by the oracle:
-    `regression_a_wrapping_row_that_may_not_shrink_still_wraps_at_its_max_width`). Compose and SwiftUI would wrap at the
-    room given and never overflow; we follow CSS and Taffy. What is left in the test: a pinned one, and one under a
-    content-wide box that is not its row (CSS does not shrink that box, the toolkit wraps), also under a `min` or `basis`
-    larger than the width;
+  - a wrapping row as wide as what is in it, under a box that is, when it is pinned or that box is not its row (CSS
+    does not shrink that box, the toolkit wraps), also under a `min` or `basis` larger than the width;
   - a wrapping row in another wrapping row or grid, without a width of its own (the toolkit measures it at its first
     guess);
   - a percent of a box that is as big as what is in it (in CSS not defined either);

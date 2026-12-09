@@ -405,9 +405,8 @@ impl<const N: usize> Tree<N> {
 
     /// The width a paragraph or flow `n` wraps at: its own if that is fixed, else (as its [`Intrinsic`] says) the narrowest or
     /// widest it can be, or the width it was last placed at (`wrap_w`), else the most it can be given
-    /// ([`Self::room_above`]); a fit-content one is held to its limit. A wrapping row with `shrink` 0 (the default) directly in a
-    /// row, as wide as its content, does not wrap at the room it has: it stands as wide as its children ask, so it may stand past
-    /// its parent.
+    /// ([`Self::room_above`]); a fit-content one is held to its limit. A wrapping row never stands past the room it
+    /// has unless it is asked to be as wide as it can be ([`Intrinsic::MaxContent`]).
     fn wrap_at(&self, n: &Node, wrap_w: u32) -> u32 {
         let pad = n.style.pad_w();
         if let Length::Fixed(w) = n.style.width {
@@ -418,15 +417,7 @@ impl<const N: usize> Tree<N> {
         } else {
             self.room_above(n).saturating_sub(pad)
         };
-        // As in CSS: a wrapping row as wide as its content, in a row, that may not shrink (`shrink` 0), keeps the width its
-        // children ask and stands past the end of its parent if need be.
-        let stands = matches!(n.kind, Kind::Flow { .. })
-            && n.style.width == Length::Content
-            && n.style.shrink_of() == 0
-            && n.parent
-                .is_some_and(|p| matches!(self.nodes[usize::from(p)].kind, Kind::Stack(Axis::Row)));
         match n.style.wrapping() {
-            Intrinsic::Auto if stands => n.style.bounds(Axis::Row).1.saturating_sub(pad),
             Intrinsic::Auto => room,
             Intrinsic::MinContent => 1,
             Intrinsic::MaxContent => u32::MAX,
@@ -1733,6 +1724,50 @@ mod tests {
             (rect(&t, f).w, rect(&t, f).h),
             (128, 24),
             "and widens again"
+        );
+    }
+
+    /// A wrapping row in a row too narrow for it wraps at the room it has, with and without `box-model`, and stands past its
+    /// parent only when it is asked to be as wide as it can be. (For one commit it stood past it whenever its `shrink` was 0,
+    /// which is every row without `box-model`.)
+    #[test]
+    fn regression_a_wrapping_row_wraps_at_the_room_it_has_unless_asked_to_be_as_wide_as_it_can() {
+        let flow = |style: Style| {
+            let mut t = Tree::<16>::new();
+            let root = t.row(None, Style::new()).unwrap();
+            let f = t.flow(Some(root), style).unwrap();
+            for _ in 0..5 {
+                t.spacer(Some(f), fixed(40, 10)).unwrap();
+            }
+            t.update(&screen(), &THEME, Rect::new(0, 0, 130, 100));
+            (rect(&t, f).w, rect(&t, f).h)
+        };
+        assert_eq!(flow(Style::new()), (120, 20), "three to a line");
+        #[cfg(feature = "box-model")]
+        assert_eq!(
+            flow(Style::new().wrap_to(Intrinsic::MaxContent)),
+            (200, 10),
+            "one line"
+        );
+    }
+
+    /// Giving way is for a wrapping row in a row. In a column that is too short it would take from the height of the
+    /// wrapping row, and cut its lines. (Found by a desktop test when every wrapping row was made to give way.)
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn regression_a_wrapping_row_in_a_column_that_is_too_short_keeps_its_height() {
+        let mut t = Tree::<16>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let f = t.flow(Some(root), Style::new()).unwrap();
+        for _ in 0..5 {
+            t.spacer(Some(f), fixed(40, 10)).unwrap();
+        }
+        t.spacer(Some(root), fixed(40, 90)).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 130, 100));
+        assert_eq!(
+            (rect(&t, f).w, rect(&t, f).h),
+            (120, 20),
+            "two lines, both whole"
         );
     }
 

@@ -2338,9 +2338,23 @@ impl<const N: usize> Tree<N> {
     /// lines. Give it `Length::Fill(1)` (or a fixed width) so there is a width to wrap at; else it wraps at what is left of the
     /// parent's.
     ///
+    /// In a row, a wrapping row gives way when the children of that row do not fit (`shrink` 1 unless the style says more, as
+    /// a flex item does in CSS, and as Compose and SwiftUI do): it wraps at the room it has and does not stand past its
+    /// parent. To let it stand as wide as its children ask, give it [`Intrinsic::MaxContent`]. In a column nothing is
+    /// changed: there `shrink` would take from its height.
+    ///
     /// # Errors
     /// [`BuildError`] when the node cannot be added there.
     pub fn flow(&mut self, parent: Option<NodeId>, style: Style) -> Result<NodeId, BuildError> {
+        #[cfg(feature = "box-model")]
+        let style = {
+            let in_row = parent
+                .and_then(|p| self.slot(p))
+                .is_some_and(|p| matches!(self.nodes[p].kind, Kind::Stack(Axis::Row)));
+            let gives_way =
+                in_row && style.shrink_of() == 0 && style.wrapping() != Intrinsic::MaxContent;
+            if gives_way { style.shrink(1) } else { style }
+        };
         self.add(
             parent,
             Kind::Flow {

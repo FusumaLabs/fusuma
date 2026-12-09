@@ -418,7 +418,14 @@ fn theirs(all: &[Spec]) -> Vec<Rect> {
             max: s.max.map_or(Size::new(u32::MAX, u32::MAX), |(w, h)| {
                 Size::new(u32::from(w), u32::from(h))
             }),
-            shrink: u32::from(s.shrink),
+            // The toolkit's wrapping row in a row always gives way, as a flex item does in CSS unless told not to.
+            shrink: u32::from(
+                if s.what == What::Flow && s.parent.is_some_and(|p| all[p].what == What::Row) {
+                    s.shrink.max(1)
+                } else {
+                    s.shrink
+                },
+            ),
             basis: u32::from(s.basis),
             ratio: s
                 .aspect
@@ -710,44 +717,35 @@ fn regression_a_wrapping_row_with_no_width_inside_is_as_tall_as_the_lines_it_pla
 }
 
 /// A wrapping row as wide as its children, in a row that is too narrow for it, is wrapped by the toolkit at the room it
-/// has. That is not a quarrel with `tsubo::tree`: it is what a flex item that may shrink does (`shrink` 1, the default in
-/// CSS), down to its widest child. With `shrink` 0 both let it stand past the end, as CSS does.
+/// has, whatever `shrink` its style has: the toolkit makes every wrapping row a flex item that may shrink (`shrink` 1, the
+/// default in CSS), and the tree given the same gives the same, down to the widest child.
 #[test]
-fn a_wrapping_row_that_may_shrink_is_wrapped_at_the_room_it_has_by_both_walks() {
+fn a_wrapping_row_is_wrapped_at_the_room_it_has_by_both_walks() {
     let mut row = plain(What::Row, Some(0));
     row.width = Length::Fixed(111);
-    let flow = |shrink| Spec {
-        shrink,
-        ..plain(What::Flow, Some(1))
-    };
-    let leaf = |w, parent| Spec {
+    let leaf = |w| Spec {
         width: Length::Fixed(w),
         height: Length::Fixed(10),
-        ..plain(What::Leaf, Some(parent))
+        ..plain(What::Leaf, Some(2))
     };
     let mut top = plain(What::Row, None);
     (top.width, top.height) = (Length::Fixed(SCREEN.0), Length::Fixed(SCREEN.1));
-    let shrinking = [top, row, flow(1), leaf(53, 2), leaf(110, 2)];
-    let want = Rect::new(0, 0, 110, 20);
-    assert_eq!(ours(&shrinking)[2], want, "the toolkit");
-    assert_eq!(theirs(&shrinking)[2], want, "the tree");
-    let fixed = [top, row, flow(0), leaf(53, 2), leaf(110, 2)];
-    assert_eq!(
-        theirs(&fixed)[2],
-        Rect::new(0, 0, 163, 10),
-        "the tree, no shrink"
-    );
-    assert_eq!(
-        ours(&fixed)[2],
-        Rect::new(0, 0, 163, 10),
-        "the toolkit, no shrink"
-    );
+    for shrink in [0, 1] {
+        let flow = Spec {
+            shrink,
+            ..plain(What::Flow, Some(1))
+        };
+        let all = [top, row, flow, leaf(53), leaf(110)];
+        let want = Rect::new(0, 0, 110, 20);
+        assert_eq!(ours(&all)[2], want, "the toolkit, shrink {shrink}");
+        assert_eq!(theirs(&all)[2], want, "the tree, shrink {shrink}");
+    }
 }
 
-/// Found by the test above: a wrapping row that may not shrink stood as wide as its children whatever its `max` was, so it
-/// did not wrap at the `max` as the tree does.
+/// Found by the test above: a wrapping row with a `max` width under the room it has did not wrap at the `max`, as the
+/// tree does, but at the room.
 #[test]
-fn regression_a_wrapping_row_that_may_not_shrink_still_wraps_at_its_max_width() {
+fn regression_a_wrapping_row_wraps_at_its_max_width_when_that_is_under_the_room() {
     let mut top = plain(What::Row, None);
     (top.width, top.height) = (Length::Fixed(SCREEN.0), Length::Fixed(SCREEN.1));
     let flow = Spec {
