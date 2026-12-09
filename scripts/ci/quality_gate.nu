@@ -64,7 +64,10 @@ def main [--skip-fmt, --skip-test, --skip-nu] {
         $ok = (run_step "cargo test --workspace" { cargo test --workspace --all-features }) and $ok
     }
     $ok = (run_step "cargo doc (warnings are errors)" {
-        with-env { RUSTDOCFLAGS: "-D warnings" } { cargo doc --no-deps --all-features --quiet }
+        # The web host is empty off wasm, so its links resolve only there (as on docs.rs).
+        with-env { RUSTDOCFLAGS: "-D warnings" } {
+            ^bash -c "cargo doc --no-deps --all-features --workspace --exclude fusuma-platform-web --quiet && cargo doc --no-deps -p fusuma-platform-web --target wasm32-unknown-unknown --quiet"
+        }
     }) and $ok
     $ok = (run_step "versions agree" { nu scripts/ci/check_versions.nu }) and $ok
     $ok = (run_step "layers: renderer does not depend on toolkit" { nu scripts/ci/layers.nu }) and $ok

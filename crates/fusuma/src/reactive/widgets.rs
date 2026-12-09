@@ -875,7 +875,7 @@ pub const fn menu<C, M>(open: bool, anchor: fusuma_ui::Id, children: C) -> Speci
 }
 
 impl<C, M> Special<C, M> {
-    /// A scroll container shows a [`Cue`] at rest when there is more than shows (a faint bar, a fade at the cut ends, or both), so
+    /// A scroll container shows a [`Cue`](fusuma_ui::Cue) at rest when there is more than shows (a faint bar, a fade at the cut ends, or both), so
     /// it says that it scrolls; by default the bar shows while the content moves and then fades. Does nothing for the other kinds.
     ///
     /// # Example

@@ -1,5 +1,5 @@
 //! The Fusuma components showcase in a web page: `fusuma-gallery` (or with `--features program` the `Program` example) on
-//! the web host, [`fusuma_platform_web`]. All this adds is the look the address can ask for and the theme mode kept between
+//! the web host, `fusuma_platform_web`. All this adds is the look the address can ask for and the theme mode kept between
 //! visits.
 
 // The crate is WebAssembly only: on any other target it is empty, so the workspace builds everywhere.

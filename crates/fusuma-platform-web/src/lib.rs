@@ -1,6 +1,6 @@
-//! The web host: a `fusuma` [`App`] in a page.
+//! The web host: a `fusuma` [`App`](fusuma::App) in a page.
 //!
-//! One `<canvas>` and nothing else the page has to provide: [`run`] takes the canvas, draws the app with Vello (on the
+//! One `<canvas>` and nothing else the page has to provide: [`start`] takes the canvas, draws the app with Vello (on the
 //! browser's WebGPU when it has it, else on the CPU into WebAssembly memory, a changed rectangle at a time), and feeds it the
 //! page's pointer, touch, wheel, keys, clipboard and input method (a hidden `<textarea>` follows the focused field and takes
 //! typing and a phone's keyboard). A hidden copy of the widgets with ARIA is kept for a screen reader.
