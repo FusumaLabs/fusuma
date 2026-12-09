@@ -1,3 +1,4 @@
+//! The component catalog is held to the code (needs feature `ui-data`).
 #![cfg(feature = "ui-data")]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::format_push_string)]
 //! The component catalog (`design/components.toml`) is the written spec of every component, and the code is held to it:
