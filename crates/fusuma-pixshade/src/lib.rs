@@ -1,5 +1,8 @@
 #![doc = include_str!("../README.md")]
 
+mod light;
+pub use light::{LightBox, LightPicture, SCENES};
+
 use fusuma_render::shader::{Shader, ShaderCx, Uniforms};
 use fusuma_render::{Color, Rect, Size};
 use fusuma_ui::{Canvas, Description, EventCx, MeasureCx, PaintCx, Widget};

@@ -1529,7 +1529,7 @@ pub fn effects<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             (!look.micro).then(|| section("Light that moves")),
             motion_demo(look, s),
             #[cfg(feature = "pixshade")]
-            (!look.micro).then(|| section("Shaders")),
+            (!look.micro).then(|| section("Light and shaders")),
             #[cfg(feature = "pixshade")]
             (!look.micro).then(|| pixshade_demo(look)),
         ))
@@ -1540,8 +1540,9 @@ pub fn effects<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
 /// pixshade's generators, drawn in the colours of the theme on screen: one source that also runs on the GPU.
 #[cfg(feature = "pixshade")]
 fn pixshade_demo<'a>(look: Look) -> impl fusuma::View<PageMsg> + 'a {
-    use fusuma_pixshade::{PixBox, generators};
+    use fusuma_pixshade::{LightBox, PixBox, generators};
     static PIX: PixBox = PixBox;
+    static LIGHT: LightBox = LightBox;
     let tile = move |n: usize, name: &'static str, note: &'static str| {
         column((
             widget::<PixBox, PageMsg>(&PIX, n as u16)
@@ -1556,12 +1557,35 @@ fn pixshade_demo<'a>(look: Look) -> impl fusuma::View<PageMsg> + 'a {
         .round(Round::Medium)
         .background(Surface::Raised)
     };
+    let lit = move |n: u16, name: &'static str, note: &'static str| {
+        column((
+            widget::<LightBox, PageMsg>(&LIGHT, n)
+                .width(Length::Fill(1))
+                .height(Length::Fixed(140)),
+            text(name).title(),
+            text(note).caption(),
+        ))
+        .width(Length::Fixed(if look.compact { 150 } else { 320 }))
+        .padding(look.sm)
+        .gap(look.sm)
+        .round(Round::Medium)
+        .background(Surface::Raised)
+    };
     debug_assert_eq!(generators().count(), 4);
-    wrap((
-        tile(0, "Plasma", "drifting colour"),
-        tile(1, "Neon grid", "perspective floor"),
-        tile(2, "TV snow", "static"),
-        tile(3, "Bars", "colour bars"),
+    column((
+        wrap((
+            lit(0, "Shadows", "a lamp circles blocks"),
+            lit(1, "Two lamps", "a wall between them"),
+            lit(2, "Smoke", "glow dims and tints"),
+        ))
+        .gap(look.sm),
+        wrap((
+            tile(0, "Plasma", "drifting colour"),
+            tile(1, "Neon grid", "perspective floor"),
+            tile(2, "TV snow", "static"),
+            tile(3, "Bars", "colour bars"),
+        ))
+        .gap(look.sm),
     ))
     .gap(look.sm)
 }

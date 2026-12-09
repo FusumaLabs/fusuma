@@ -15,7 +15,7 @@ categories = ["gui", "graphics", "rendering"]
 [dependencies]
 fusuma-render.workspace = true
 fusuma-ui.workspace = true
-pixshade = "0.1.2"
+pixshade = "0.2.0"
 
 [lints]
 workspace = true
