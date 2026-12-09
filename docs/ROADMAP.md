@@ -1087,7 +1087,11 @@ agreement with the other engine, sizes) are shown as facts; wall time is shown w
   every paragraph with a width of its own, which was shaped twice before). 600 wrapped 42.5 to 23.5 µs (Taffy 47 µs, 2.0x);
   from scratch 38.3 to 35.7 µs (2.7x); cell fits 2.3 to 1.3 µs (16x); cell grows 3.9 to 2.7 µs (10.7x). Why the two
   cell cases gained was measured (with and without the change, same run) but not traced to a line. Still measured
-  twice: one beside others in a row, where it gets less than the guess.
+  twice: one beside a box as wide as its content, or beside another that fills, where it gets less than the guess.
+  Beside boxes with widths of their own it is measured once now: `room_above` takes their widths, margins and the gaps
+  of the row off the guess (`taken_beside`). Shown by counts in the tests (a flow beside a box: every node placed once,
+  50 of 50; a paragraph beside a box: shaped as often as one with that width of its own); the benches have no such row,
+  and read the same as before (from scratch 36.5 µs, 600 wrapped 24.5 µs).
 - [x] **A climb that stops**: `tsubo::tree::measure_walk` no longer measures a node that is only above a change and that no
   child asked to place again (a child that changed or came out another size asks). A text that changed in its card: 3.0 to 1.9 µs.
 - [x] **What a line's children ask is kept** for a line of up to 8 (`KEPT` in `tree.rs`), read once in place of three
