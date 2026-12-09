@@ -1116,7 +1116,14 @@ agreement with the other engine, sizes) are shown as facts; wall time is shown w
   (`regression_a_text_moved_under_another_box_is_measured_again_when_that_box_changes_width`). The way down no longer
   climbs again for each box. Tried and not done: asking where the width comes from before asking the content of every
   leaf is simpler, and 7 to 13 % slower from scratch on trees of plain leaves (57 → 61.5 µs, 62 → 70.5 µs).
-- [ ] **Other soft wrapping rows** (beside others in a row, in a grid cell, under a box as wide as its content, pinned) are
+  Then rows: the only box that fills a row of one line, beside up to 8 boxes that have widths of their own and leave it
+  room, has a width the styles give too (an icon and a text), and so has a box with a width of its own that gives nothing
+  up. A change of one child of such a row measures what wraps under the others again (`shares_again`). Not said, so
+  measured once placed as before: a fill that starts from more than the room (`basis`) or may not be that narrow, a
+  second fill, a neighbour as wide as its content. Same checks (five seeds of 60 000, 6 mutants of 6 killed after two
+  guards that changed nothing were taken out, `tree` fuzz 104 000 runs). Speed of the other cases: no change seen, on
+  a machine too busy that day to tell under 5 %.
+- [ ] **Other soft wrapping rows** (beside a box as wide as its content or another that fills, in a grid cell, under a box as wide as its content, pinned) are
   still measured again by every layout that measures anything (`Dirty::SOFT`), and the settling is held to two rounds.
 - [x] **`Nodes::content_at(id, width)`**: a leaf's height from the width it is given (a text that wraps), measured at its
   widest and again once placed, as a wrapping row. Held to Taffy with a measure function (`walk.rs`, 0 of 303 000 on four

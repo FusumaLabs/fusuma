@@ -29,8 +29,8 @@
 //! bounds it had, is not looked at. Without the two methods everything is laid out each time.
 //!
 //! The result is the one a layout from scratch gives. A wrapping row or content whose width follows from the styles above it
-//! alone (stretched or filling down columns from a fixed width or from the bounds) is measured at that width straight away,
-//! and again only when one of those styles or the bounds change ([`Dirty::FLOWS`] says where they are). Any other one that
+//! alone (stretched or filling down columns from a fixed width or from the bounds, or filling a row beside boxes with widths
+//! of their own) is measured at that width straight away, and again only when one of those styles or the bounds change ([`Dirty::FLOWS`] says where they are). Any other one that
 //! takes its width from its parent is measured again whenever anything is ([`Dirty::SOFT`] stays on it and on what is above
 //! it to find it).
 
@@ -593,18 +593,77 @@ struct Met {
 /// How many boxes up the width of a wrapping row is followed; under more it is measured once it is placed.
 const CHAIN: usize = 8;
 
-/// The width a child with the style `cs` is given in a parent with the style `ps` that is `inner` wide inside, where that
-/// is so whatever is in either: in a column, a child that fills, is stretched, or has a width or a percent of its own.
-fn width_in(cs: &Style, ps: &Style, inner: u32) -> Option<u32> {
-    if ps.axis != Axis::Column || ps.wraps() || cs.pin != Pin::Flow {
+/// A width held to the least and the most of the style `cs`, and never under its padding.
+fn held(cs: &Style, w: u32) -> u32 {
+    let [pl, _, pr, _] = cs.padding;
+    let (lo, hi) = cs.bounds(Axis::Row);
+    let lo = lo.max(pl.saturating_add(pr).min(hi));
+    w.min(hi).max(lo)
+}
+
+/// The width the child `id` (style `cs`) is given in its parent (style `ps`) that is `inner` wide inside, where that is so
+/// whatever is in either. In a column: a child that fills, is stretched, or has a width or a percent of its own. In a row
+/// of one line: a child with a width of its own that gives nothing up, and the only child that fills, beside up to 8
+/// others that all have widths of their own and fit. Without `inner` only the styles of the two are looked at, and the
+/// width given is that of a child with a width of its own.
+fn width_in<T: Nodes>(
+    tree: &T,
+    id: T::Id,
+    cs: &Style,
+    ps: &Style,
+    inner: Option<u32>,
+) -> Option<u32> {
+    if ps.wraps() || cs.pin != Pin::Flow {
         return None;
     }
     let [ml, _, mr, _] = cs.margin;
-    let room = inner.saturating_sub(ml.saturating_add(mr));
     let [auto_l, _, auto_r, _] = cs.auto_margin;
+    if ps.axis == Axis::Row {
+        return match cs.width {
+            Length::Fixed(w) if cs.shrink == 0 => Some(held(cs, w)),
+            Length::Fill(_) => {
+                let Some(inner) = inner else {
+                    return Some(0);
+                };
+                // What the others take: each has a width of its own, and with the gaps they leave room.
+                let (mut taken, mut count) = (ml.saturating_add(mr), 0u32);
+                let mut c = tree.first_child(tree.parent(id)?);
+                while let Some(ci) = c {
+                    c = tree.next_sibling(ci);
+                    let os = tree.style(ci);
+                    if os.pin != Pin::Flow {
+                        continue;
+                    }
+                    count += 1;
+                    if ci == id {
+                        continue;
+                    }
+                    let Length::Fixed(w) = os.width else {
+                        return None;
+                    };
+                    if count as usize > CHAIN {
+                        return None;
+                    }
+                    let [l, _, r, _] = os.margin;
+                    taken = taken
+                        .saturating_add(held(&os, w))
+                        .saturating_add(l)
+                        .saturating_add(r);
+                }
+                taken = taken.saturating_add(ps.gap.saturating_mul(count.saturating_sub(1)));
+                let room = inner.checked_sub(taken)?;
+                let w = held(cs, room);
+                // Held wider than the room there is, or starting from more: the others would have to give.
+                (w <= room && cs.basis <= room).then_some(w)
+            }
+            _ => None,
+        };
+    }
+    let inner = inner.unwrap_or(0);
+    let room = inner.saturating_sub(ml.saturating_add(mr));
     let w = match cs.width {
-        Length::Fill(_) => room,
         Length::Fixed(w) => w,
+        Length::Fill(_) => room,
         Length::Percent(p) => percent(inner, p),
         Length::Content
             if cs.ratio == 0
@@ -616,14 +675,12 @@ fn width_in(cs: &Style, ps: &Style, inner: u32) -> Option<u32> {
         }
         Length::Content => return None,
     };
-    let [pl, _, pr, _] = cs.padding;
-    let (lo, hi) = cs.bounds(Axis::Row);
-    let lo = lo.max(pl.saturating_add(pr).min(hi));
-    Some(w.min(hi).max(lo))
+    Some(held(cs, w))
 }
 
 /// The width [`layout`] places `id` at, where the styles from it up to `top` say so whatever is in the boxes: down columns,
-/// through boxes that fill, are stretched or have a width or a percent of their own. `room` is the width of the bounds
+/// through boxes that fill, are stretched or have a width or a percent of their own, and through rows of one line where it
+/// is the only box that fills beside up to 8 that have widths of their own and leave it room. `room` is the width of the bounds
 /// `top` is laid out in, if that is known. `None` where the width hangs on what is in a box, or on more than 8 boxes.
 ///
 /// A wrapping row or content with such a width is measured at it straight away ([`Dirty::FLOWS`]).
@@ -645,8 +702,9 @@ pub fn width_given<T: Nodes>(tree: &T, id: T::Id, top: T::Id, room: Option<u32>)
             break st.clamp(Size::new(w, 0)).w;
         }
         let parent = tree.parent(at)?;
-        let own = width_in(&st, &tree.style(parent), 0)?;
-        if matches!(st.width, Length::Fixed(_)) {
+        let fixed = matches!(st.width, Length::Fixed(_));
+        let own = width_in(tree, at, &st, &tree.style(parent), None)?;
+        if fixed {
             break own;
         }
         *passed.get_mut(depth)? = at;
@@ -658,7 +716,7 @@ pub fn width_given<T: Nodes>(tree: &T, id: T::Id, top: T::Id, room: Option<u32>)
         let ps = tree.style(at);
         let [l, _, r, _] = ps.padding;
         let inner = width.saturating_sub(l.saturating_add(r));
-        width = width_in(&tree.style(child), &ps, inner)?;
+        width = width_in(tree, child, &tree.style(child), &ps, Some(inner))?;
         at = child;
     }
     Some(width)
@@ -825,6 +883,22 @@ const fn enters(d: Dirty, under: bool) -> bool {
     d.any(Dirty::MEASURE) || (under && d.any(Dirty::FLOWS))
 }
 
+/// Whether what wraps under the row `id` (marks `d`) is measured again for a change of one of its children: in a row
+/// the width of one child hangs on the styles of the others.
+fn shares_again<T: Nodes>(tree: &T, id: T::Id, d: Dirty) -> bool {
+    if !(d.any(Dirty::BELOW) && d.any(Dirty::FLOWS)) || tree.style(id).axis != Axis::Row {
+        return false;
+    }
+    let mut c = tree.first_child(id);
+    while let Some(ci) = c {
+        if tree.dirty(ci).any(Dirty::OWN) {
+            return true;
+        }
+        c = tree.next_sibling(ci);
+    }
+    false
+}
+
 /// The first node to measure under `id`: down through first children, as far as something is marked. `under` is the
 /// topmost node on the way whose own style changed, and is set by the first such node met.
 fn first_leaf<T: Nodes>(tree: &T, mut id: T::Id, under: &mut Option<T::Id>) -> T::Id {
@@ -833,7 +907,7 @@ fn first_leaf<T: Nodes>(tree: &T, mut id: T::Id, under: &mut Option<T::Id>) -> T
         if !enters(d, under.is_some()) {
             return id;
         }
-        if under.is_none() && d.any(Dirty::OWN) {
+        if under.is_none() && (d.any(Dirty::OWN) || shares_again(tree, id, d)) {
             *under = Some(id);
         }
         match tree.first_child(id) {

@@ -275,6 +275,9 @@ fn style(r: &mut Rng) -> Style {
         _ => {}
     }
     if r.next(12) == 0 {
+        st.basis = r.next(260);
+    }
+    if r.next(12) == 0 {
         st.ratio = 256 + r.next(2048) as u16;
     }
     if r.next(12) == 0 {
@@ -1440,25 +1443,27 @@ fn regression_a_text_moved_under_another_box_is_measured_again_when_that_box_cha
     });
 }
 
-#[test]
-fn a_text_beside_a_box_in_a_row_still_waits_for_its_width() {
+/// A row with a box and a text that fills what the box leaves; `side` is the width of the box.
+fn row_of_a_box_and_a_text(side: Length) -> (Tree, usize, usize, usize) {
     let mut tree = Tree::new();
     let row = tree.add(
         None,
         Style {
             axis: Axis::Row,
             width: Length::Fixed(200),
+            gap: 10,
             ..Style::DEFAULT
         },
     );
     let side = tree.add(
         Some(row),
         Style {
-            width: Length::Fixed(50),
+            width: side,
             height: Length::Fixed(10),
             ..Style::DEFAULT
         },
     );
+    tree.nodes[side].content = Size::new(40, 10);
     let text = tree.add(
         Some(row),
         Style {
@@ -1467,6 +1472,84 @@ fn a_text_beside_a_box_in_a_row_still_waits_for_its_width() {
         },
     );
     (tree.nodes[text].content, tree.nodes[text].flows) = (Size::new(400, 10), true);
+    (tree, row, side, text)
+}
+
+#[test]
+fn a_text_that_fills_a_row_beside_boxes_with_widths_of_their_own_is_measured_once() {
+    let (mut tree, row, side, text) = row_of_a_box_and_a_text(Length::Fixed(50));
+    layout(&mut tree, 0, BOUNDS);
+    // 200 less the box and the gap: known before the row is placed.
+    assert_eq!(tree.measured, 3, "every node once");
+    assert_eq!(tree.nodes[text].rect, Rect::new(60, 0, 140, 30));
+    assert_eq!(tree.nodes[text].asked.get(), 140);
+    assert_eq!(tree.nodes[text].dirty, Dirty::FLOWS);
+    assert_eq!(tree.nodes[side].dirty, Dirty::CLEAN);
+
+    // The box gets wider: the text has less, and is measured again though nothing above it changed.
+    tree.nodes[side].style.width = Length::Fixed(90);
+    tree.touch(side);
+    layout(&mut tree, 0, BOUNDS);
+    assert_eq!(tree.nodes[text].rect, Rect::new(100, 0, 100, 40));
+    assert_eq!(tree.nodes[text].asked.get(), 100);
+
+    // Another box comes into the row.
+    let more = tree.add(
+        Some(row),
+        Style {
+            width: Length::Fixed(40),
+            ..Style::DEFAULT
+        },
+    );
+    layout(&mut tree, 0, BOUNDS);
+    assert_eq!(tree.nodes[text].rect, Rect::new(100, 0, 50, 80));
+    assert_eq!(tree.nodes[more].rect.x, 160);
+    assert_eq!(tree.nodes[text].asked.get(), 50);
+
+    // Boxes that leave no room: the text is not said to have a width, and gets none.
+    tree.nodes[side].style.width = Length::Fixed(190);
+    tree.touch(side);
+    layout(&mut tree, 0, BOUNDS);
+    assert_eq!(width_given(&tree, text, 0, Some(BOUNDS.w)), None);
+    assert_eq!(tree.rects(), {
+        let mut scratch = tree.fresh();
+        layout(&mut scratch, 0, BOUNDS);
+        scratch.rects()
+    });
+}
+
+/// The room beside the boxes is the text's only while they do not have to give: not when it starts from more than that
+/// room, or may not be as narrow.
+#[test]
+fn a_text_that_asks_for_more_than_the_boxes_beside_it_leave_waits_for_its_width() {
+    type Edit = fn(&mut Style);
+    let asks: [(Edit, u32); 4] = [
+        (|st| st.basis = 170, 146),
+        (|st| st.min = Size::new(180, 0), 180),
+        (|st| st.basis = 30, 140),
+        (|st| st.max = Size::new(90, u32::MAX), 90),
+    ];
+    for (n, (ask, wide)) in asks.into_iter().enumerate() {
+        let (mut tree, _, side, text) = row_of_a_box_and_a_text(Length::Fixed(50));
+        tree.nodes[side].style.shrink = 1;
+        tree.nodes[text].style.shrink = 1;
+        ask(&mut tree.nodes[text].style);
+        layout(&mut tree, 0, BOUNDS);
+        let known = n >= 2;
+        assert_eq!(tree.nodes[text].rect.w, wide, "case {n}");
+        assert_eq!(tree.nodes[text].asked.get(), wide, "case {n}");
+        assert_eq!(
+            width_given(&tree, text, 0, Some(BOUNDS.w)),
+            known.then_some(wide),
+            "case {n}"
+        );
+        assert_eq!(tree.nodes[text].dirty == Dirty::FLOWS, known, "case {n}");
+    }
+}
+
+#[test]
+fn a_text_beside_a_box_as_wide_as_its_content_still_waits_for_its_width() {
+    let (mut tree, row, side, text) = row_of_a_box_and_a_text(Length::Content);
     layout(&mut tree, 0, BOUNDS);
     // What is left beside the box is known only once the row is placed.
     assert_eq!(tree.nodes[text].rect, Rect::new(50, 0, 150, 30));
