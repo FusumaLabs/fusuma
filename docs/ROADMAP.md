@@ -1064,18 +1064,18 @@ against 139 µs; 600 wrapped boxes 22.5 against 47 µs (2.1x; it was 50 µs, slo
 
 **Open, in the order to take it:**
 
-1. **The gate is red** (`just layout-gate`), from work outside layout:
-   - `cargo build -p fusuma --no-default-features` fails: `crates/fusuma/src/reactive/extra.rs:105` calls `.shrink(0)`, which
-     is there only with `box-model` (0 is the default, the box has a width of its own: the call can go);
-   - `fusuma-gallery --test allocations` fails with `TooComplex` in the first frame (a path with more points than the integer
-     renderer takes without an allocator; which page was not traced);
-   - `missing documentation for the crate` in the `design_catalog` test of `fusuma`;
-   - `fusuma-platform-desktop` `scrolling_on_the_gpu_matches_the_cpu` failed once in a run of the workspace and not again: run
-     it ten times.
+1. ~~The gate is red~~ **done 2026-12-09** (`bc5ad95`, `29630fc`): `just layout-gate` prints only the node line and
+   `GATE DONE`; `cargo test --release --workspace --no-fail-fast` is green (127 test binaries); the GPU-against-CPU scroll
+   test passed 10 runs of 10. `otp_input` builds without `box-model` (without it the digits are not centred across, as
+   `justify` is there only with it). `TooComplex` was the Motion page: the integer renderer holds a stroke in 160 edges, some
+   8 for each segment (a quad and a join), so a graph of 40 segments could not be drawn; it has 20 now (24 failed, 21 to 23
+   not tried), coarser on every renderer. Better: let the integer renderer cut a long stroke into pieces, then go back to 40.
 2. **The comparison benches** (next heading): nothing built. First the crate with `tsubo` against Taffy twice and `bench.json`.
-3. **Small things left in layout**: a bench for a row of an icon and a text (that rule has counts and no time); the iced table
+3. **Small things left in layout**: the iced table
    under "Cross-toolkit benchmark" below is from before these passes (88 µs from scratch), run it again; `tree` fuzz target
    after the last toolkit changes (`tsubo` was not touched by them).
+   Done: the bench for a row of an icon and a text (`icon_and_text_rows`, ours only, Taffy has no text): 200 rows from
+   scratch 28.8 µs, one label's text changes 0.4 µs.
 4. **Layout, open items** below: where the two walks still differ, the other soft wrapping rows, the size of a node.
 5. **Renderers**, before more effects come in: `draw_wgsl` carries 4 integers and a pixshade shader needs 5 colours and a
    time (one block of uniforms, not a wrapper for each effect); then the list under "Renderers" below.
