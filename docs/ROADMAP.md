@@ -1163,8 +1163,13 @@ agreement with the other engine, sizes) are shown as facts; wall time is shown w
   40 000 agree, 2 of 2 mutants on what is left killed; benches: no change seen.
 - [ ] **Where the two walks still differ** (left out of that test, each marked `KNOWN` in it):
   - a wrapping row as wide as what is in it, or under a box that is: the toolkit wraps it at the room above it (two
-    children of 53 and 110 in a row 111 wide: two lines, 110 wide), `tsubo::tree` and CSS do not wrap it (one line, 163
-    wide, past the end of the row). A choice to make, not a fault found: the toolkit's is the more useful one;
+    children of 53 and 110 in a row 111 wide: two lines, 110 wide), `tsubo::tree` leaves it one line, 163 wide, past the
+    end of the row. Looked into: directly in a row this is `shrink`. With `shrink` 1 (CSS's default) both walks give 110
+    (test `a_wrapping_row_that_may_shrink_is_wrapped_at_the_room_it_has_by_both_walks`); with 0 the tree is as CSS and the
+    toolkit wraps anyway. Not all of it: with that exclusion off and `shrink` 1 set, 5 seeds of 40 000 still show about one
+    tree in 40 000 that differs, under boxes with a `min` or `basis` that is more than their width, in a row, or pinned, and
+    a content-wide box between the row and its row does not shrink in CSS while the toolkit wraps all the same. To do:
+    make the toolkit wrap a row with `shrink` 0 as CSS does (it may then stand past its parent), or document it;
   - a wrapping row in another wrapping row or grid, without a width of its own (the toolkit measures it at its first
     guess);
   - a percent of a box that is as big as what is in it (in CSS not defined either);

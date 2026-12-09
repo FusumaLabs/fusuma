@@ -708,3 +708,35 @@ fn regression_a_wrapping_row_with_no_width_inside_is_as_tall_as_the_lines_it_pla
     assert_eq!(ours(&all)[1], want, "the toolkit");
     assert_eq!(theirs(&all)[1], want, "the tree");
 }
+
+/// A wrapping row as wide as its children, in a row that is too narrow for it, is wrapped by the toolkit at the room it
+/// has. That is not a quarrel with `tsubo::tree`: it is what a flex item that may shrink does (`shrink` 1, the default in
+/// CSS), down to its widest child. With `shrink` 0 the tree lets it stand past the end, as CSS does, and the toolkit
+/// wraps it all the same.
+#[test]
+fn a_wrapping_row_that_may_shrink_is_wrapped_at_the_room_it_has_by_both_walks() {
+    let mut row = plain(What::Row, Some(0));
+    row.width = Length::Fixed(111);
+    let flow = |shrink| Spec {
+        shrink,
+        ..plain(What::Flow, Some(1))
+    };
+    let leaf = |w, parent| Spec {
+        width: Length::Fixed(w),
+        height: Length::Fixed(10),
+        ..plain(What::Leaf, Some(parent))
+    };
+    let mut top = plain(What::Row, None);
+    (top.width, top.height) = (Length::Fixed(SCREEN.0), Length::Fixed(SCREEN.1));
+    let shrinking = [top, row, flow(1), leaf(53, 2), leaf(110, 2)];
+    let want = Rect::new(0, 0, 110, 20);
+    assert_eq!(ours(&shrinking)[2], want, "the toolkit");
+    assert_eq!(theirs(&shrinking)[2], want, "the tree");
+    let fixed = [top, row, flow(0), leaf(53, 2), leaf(110, 2)];
+    assert_eq!(
+        theirs(&fixed)[2],
+        Rect::new(0, 0, 163, 10),
+        "the tree, no shrink"
+    );
+    assert_eq!(ours(&fixed)[2], want, "the toolkit, no shrink");
+}
