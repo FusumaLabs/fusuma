@@ -1056,11 +1056,30 @@ retained (focus, scrolling, dialogs built in), one app for pixels and cells, `no
 
 ## Comparison benches and what the layout, view and renderer review found (2026-12-09)
 
-From a read of `tsubo`, the toolkit walk, the view layer and the renderers, and a fresh run of the Taffy benches. Nothing below is
-built yet. A fresh run on the same machine (Taffy 0.15.1): `tsubo` alone 838 boxes from scratch 30.1 µs against 82.8 µs (2.7x);
-`fusuma-ui` 902 nodes from scratch 85.7 µs against 97.5 µs (1.1x, not the 63 µs and 1.5x of the table below); a cell that fits
-2.4 against 21.1 µs; a cell that grows 3.9 against 28.9 µs; 60 deep 10.8 against 137.7 µs; 600 wrapped boxes 50.2 against 46.9 µs
-(we are slower); 0 against 1 551 allocations.
+From a read of `tsubo`, the toolkit walk, the view layer and the renderers. The layout items were worked first; the benches,
+the view layer and the renderers are not started. Where it stands (2026-12-09, Taffy 0.15.1, one run on a busy machine): `tsubo`
+alone 838 boxes from scratch 33 µs against 82 µs (2.5x); `fusuma-ui` 902 nodes from scratch 36 µs against 96 µs (2.7x; it was
+86 µs and 1.1x when this was written); a cell that fits 1.5 against 21 µs; a cell that grows 2.9 against 29 µs; 60 deep 9.5
+against 139 µs; 600 wrapped boxes 22.5 against 47 µs (2.1x; it was 50 µs, slower than Taffy); 0 against 1 551 allocations.
+
+**Open, in the order to take it:**
+
+1. **The gate is red** (`just layout-gate`), from work outside layout:
+   - `cargo build -p fusuma --no-default-features` fails: `crates/fusuma/src/reactive/extra.rs:105` calls `.shrink(0)`, which
+     is there only with `box-model` (0 is the default, the box has a width of its own: the call can go);
+   - `fusuma-gallery --test allocations` fails with `TooComplex` in the first frame (a path with more points than the integer
+     renderer takes without an allocator; which page was not traced);
+   - `missing documentation for the crate` in the `design_catalog` test of `fusuma`;
+   - `fusuma-platform-desktop` `scrolling_on_the_gpu_matches_the_cpu` failed once in a run of the workspace and not again: run
+     it ten times.
+2. **The comparison benches** (next heading): nothing built. First the crate with `tsubo` against Taffy twice and `bench.json`.
+3. **Small things left in layout**: a bench for a row of an icon and a text (that rule has counts and no time); the iced table
+   under "Cross-toolkit benchmark" below is from before these passes (88 µs from scratch), run it again; `tree` fuzz target
+   after the last toolkit changes (`tsubo` was not touched by them).
+4. **Layout, open items** below: where the two walks still differ, the other soft wrapping rows, the size of a node.
+5. **Renderers**, before more effects come in: `draw_wgsl` carries 4 integers and a pixshade shader needs 5 colours and a
+   time (one block of uniforms, not a wrapper for each effect); then the list under "Renderers" below.
+6. **View layer**: the list below.
 
 ### Comparison benches fit to publish
 
@@ -1095,29 +1114,50 @@ agreement with the other engine, sizes) are shown as facts; wall time is shown w
   grid columns, no `minmax`, no line placement, no wrapping column, no `order`; theirs: no incremental marks of this kind, allocation).
 - [ ] **Where it came from**, in the output: commit, version of each engine, rustc, CPU, date. One Nushell script writes
   `bench.json`; the website draws its table from that file. A CI job on a quiet runner makes it again.
-- [ ] **The table below is brought up to date** from that file (its from-scratch row is stale), and the `tsubo` and `fusuma-ui`
+- [ ] **The table below is made from that file** (2026-12-09 it was brought up to date by hand, from one run), and the `tsubo` and `fusuma-ui`
   rows are kept apart: they are different trees (838 and 902 nodes).
 
 ### Layout: what to make better
 
-- [ ] **The toolkit walk costs about 2.5 times `tsubo::tree` for each node** (95 ns against 36 ns; different trees, so rough). A
-  sampling profile of `fusuma-ui/src/layout.rs` from scratch; it is also why a wrapping row loses to Taffy.
+Open:
+
+- [ ] **Where the two walks still differ** (left out of `walks_agree.rs`, each marked `KNOWN` in it):
+  - a wrapping row as wide as what is in it, under a box that is, when it is pinned or that box is not its row (CSS
+    does not shrink that box, the toolkit wraps), also under a `min` or `basis` larger than the width;
+  - a wrapping row in another wrapping row or grid, without a width of its own (the toolkit measures it at its first
+    guess);
+  - a percent of a box that is as big as what is in it (in CSS not defined either);
+  - the root: the toolkit gives it the screen, `tsubo::tree` its own lengths (the test gives it both).
+  Not in the test at all: text, baselines, `reverse` on wrapping rows, tracks of grids, `max_lines`, scrolling.
+- [ ] **Oracle gaps**: baselines, pins and `max_lines` have no Taffy oracle; overflowing cases are left out; the tolerance is up to 2 px.
+- [ ] **Other soft wrapping rows** (beside a box as wide as its content or another that fills, in a grid cell, under a box as wide as its content, pinned) are
+  still measured again by every layout that measures anything (`Dirty::SOFT`), and the settling is held to two rounds.
+- [ ] **A node is 224 bytes, the aim is 128** (`a_node_does_not_grow`). A quarter of the samples of a layout from scratch sat
+  on the first read of a child in `Run::place`: what the walk reads is spread over four cache lines. Split what the walk
+  reads from the rest. A large change across `tree.rs`; not started.
+- [ ] **A paragraph or flow in the toolkit is still measured twice** beside a box as wide as its content, or beside another
+  that fills, where it gets less than the first guess (`room_above`). The toolkit does not use `content_at` yet.
+- [ ] **Why a cell that fits and a cell that grows got faster with the better first guess** (2.3 to 1.3 µs, 3.9 to 2.7 µs) was
+  measured, same run, with and without, and not traced to a line.
+- [ ] **A dense grid still grows with its length** (85 ns a child at 100 children, 3.9 µs at 6 400; a plain one 37 to 68 ns at
+  any length), and a long line builds each `Child` again in every step of `Plan::solve`.
+
+Done (each measured before and after; what was tried and not kept is said):
+
+- [x] **The toolkit walk: from 95 to 40 ns a node** (`tsubo::tree`: 36 to 40; different trees, so rough), and a wrapping
+  row no longer loses to Taffy. What is left of it is among the open items above (the size of a node, a flow measured twice, the cell cases).
   Profiled (`sample`, 902 nodes from scratch): placing is some 70% of it, measuring 16%. Done first: **a line keeps what its
   children ask while it is placed** (`KEPT` in `layout.rs`, lines up to 8, as in `tsubo::tree`): from scratch 86 to 71 µs
-  (Taffy 100 µs, 1.1x to 1.4x), 79 ns a node. Still open: a quarter of the samples sit on the first read of a child in
-  `Run::place`, which points at the 224 byte node (what the walk reads is spread over four cache lines).
+  (Taffy 100 µs, 1.1x to 1.4x), 79 ns a node.
   Then: **the second measuring of a paragraph or flow is of it and what is above it, not of the page** (it was every node
   measured and placed twice whenever the screen changed width; now `settle_paragraphs` marks the ones whose width changed,
   and only what they moved is placed). From scratch 71 to 38.5 µs (Taffy 100 µs, 2.6x), 43 ns a node; 600 wrapped 50 to
-  42 µs (Taffy 48 µs, 0.9x to 1.1x). A flow whose first guess (the screen's width) gave another height still has its
-  parent placed twice: a better first guess, or `content_at`, would end that.
+  42 µs (Taffy 48 µs, 0.9x to 1.1x).
   Then: **a better first guess, and nothing measured again when it was right**. The guess is the screen (or the nearest
   fixed width above) less the padding and margins on the way down (`room_above`), which is what a paragraph or flow in a
   page of padded columns does get; `settle_paragraphs` then skips the ones measured at the width they got (that includes
   every paragraph with a width of its own, which was shaped twice before). 600 wrapped 42.5 to 23.5 µs (Taffy 47 µs, 2.0x);
-  from scratch 38.3 to 35.7 µs (2.7x); cell fits 2.3 to 1.3 µs (16x); cell grows 3.9 to 2.7 µs (10.7x). Why the two
-  cell cases gained was measured (with and without the change, same run) but not traced to a line. Still measured
-  twice: one beside a box as wide as its content, or beside another that fills, where it gets less than the guess.
+  from scratch 38.3 to 35.7 µs (2.7x); cell fits 2.3 to 1.3 µs (16x); cell grows 3.9 to 2.7 µs (10.7x).
   Beside boxes with widths of their own it is measured once now: `room_above` takes their widths, margins and the gaps
   of the row off the guess (`taken_beside`). Shown by counts in the tests (a flow beside a box: every node placed once,
   50 of 50; a paragraph beside a box: shaped as often as one with that width of its own); the benches have no such row,
@@ -1157,8 +1197,6 @@ agreement with the other engine, sizes) are shown as facts; wall time is shown w
   second fill, a neighbour as wide as its content. Same checks (five seeds of 60 000, 6 mutants of 6 killed after two
   guards that changed nothing were taken out, `tree` fuzz 104 000 runs). Speed of the other cases: no change seen, on
   a machine too busy that day to tell under 5 %.
-- [ ] **Other soft wrapping rows** (beside a box as wide as its content or another that fills, in a grid cell, under a box as wide as its content, pinned) are
-  still measured again by every layout that measures anything (`Dirty::SOFT`), and the settling is held to two rounds.
 - [x] **`Nodes::content_at(id, width)`**: a leaf's height from the width it is given (a text that wraps), measured at its
   widest and again once placed, as a wrapping row. Held to Taffy with a measure function (`walk.rs`, 0 of 303 000 on four
   seeds differ), to a layout from scratch, and in the `tree` fuzz target. The toolkit does not use it yet (`wrap_w`, settle passes).
@@ -1200,15 +1238,6 @@ agreement with the other engine, sizes) are shown as facts; wall time is shown w
   `alloc`; 5 of 5 mutants killed; fuzz `ui` 85 305 runs; benches: no change seen (from scratch 36.6 µs, 600 wrapped
   23.1 µs). A clamp to `max` in `wrap_at` from that commit is gone: a mutant showed it did nothing once the row gives
   way, and it was wrong when `min` is above `max`.
-- [ ] **Where the two walks still differ** (left out of that test, each marked `KNOWN` in it):
-  - a wrapping row as wide as what is in it, under a box that is, when it is pinned or that box is not its row (CSS
-    does not shrink that box, the toolkit wraps), also under a `min` or `basis` larger than the width;
-  - a wrapping row in another wrapping row or grid, without a width of its own (the toolkit measures it at its first
-    guess);
-  - a percent of a box that is as big as what is in it (in CSS not defined either);
-  - the root: the toolkit gives it the screen, `tsubo::tree` its own lengths (the test gives it both).
-  Not in the test at all: text, baselines, `reverse` on wrapping rows, tracks of grids, `max_lines`, scrolling.
-- [ ] **Oracle gaps**: baselines, pins and `max_lines` have no Taffy oracle; overflowing cases are left out; the tolerance is up to 2 px.
 
 ### View layer: what to make better
 
@@ -1236,14 +1265,14 @@ both put the last card in the same place. Release build, one Apple M-series core
 
 | | ours | Taffy 0.15 | |
 |---|---|---|---|
-| from scratch (the screen gets another width) | 63 µs | 96 µs | 1.5x |
-| a cell changes height inside its row | 2.4 µs | 21 µs | 9x |
-| a cell grows, so the cards below move | 3.8 µs | 29 µs | 7.6x |
+| from scratch (the screen gets another width) | 36 µs | 96 µs | 2.7x |
+| a cell changes height inside its row | 1.5 µs | 21 µs | 14x |
+| a cell grows, so the cards below move | 2.9 µs | 29 µs | 10x |
 | allocations in one from-scratch pass | 0 | 1,551 | |
-| 600 boxes of different widths in a wrapping flow, the width changes | 42 µs | 47 µs | 1.1x |
-| a tree 60 levels deep, the leaf at the bottom changes width | 9 µs | 138 µs | 15x |
+| 600 boxes of different widths in a wrapping flow, the width changes | 22.5 µs | 47 µs | 2.1x |
+| a tree 60 levels deep, the leaf at the bottom changes width | 9.5 µs | 139 µs | 15x |
 
-(The figures are of the latest run, after the performance pass below; the machine is noisy, so read the ratio, and repeat runs.) Wrapping is the shape where we are not ahead: a wrapped flow walks its lines twice (measure, place) and every child moves, so damage is recorded for each (Taffy has no damage to record). A first version of this table (from scratch 32 µs, 2.9x) was wrong: it changed the style of the root, whose width the screen sets, so
+(The figures are of one run on 2026-12-09, after the passes in "Layout: what to make better" above; the machine is noisy, so read the ratio, and repeat runs. What follows was written before those passes: wrapping is ahead now, and the times named in it are the older ones.) Wrapping is the shape where we are not ahead: a wrapped flow walks its lines twice (measure, place) and every child moves, so damage is recorded for each (Taffy has no damage to record). A first version of this table (from scratch 32 µs, 2.9x) was wrong: it changed the style of the root, whose width the screen sets, so
 it measured a place again and not a layout at another width. A box that grows used to place the whole page again (25 µs); the
 cards that came out as big as they were are now moved as they are (`Tree::put_child`), which is the 3.8 µs. Open: a layout from
 scratch measures every node and places every node; most of its 53 µs is the walk over the nodes (about a fifth is measuring, the rest placing), not the arithmetic; a sampling profile (`xctrace` Time Profiler on a release build with symbols) is the way to find the next cost.
@@ -1404,7 +1433,7 @@ child (`pin::size`, `pin::rect`) and of a panel hung from another box (`anchor::
   scratch. 480 000 runs clean after the fix above.
 - **wraps a row at the width its parent gives it.** A wrapping row without a fixed width (a fill, a percent, stretched across a
   column) is measured as one line, placed, measured again at the width it got and what is under it placed again, as `fusuma-ui`
-  does for its flows. Such rows are measured again whenever anything is (`Dirty::SOFT` stays on them and above, to find them). Against Taffy's
+  does for its flows. One whose width the styles above give (`width_given`, `Dirty::FLOWS`) is measured once, at that width; the others are measured again whenever anything is (`Dirty::SOFT` stays on them and above, to find them). Against Taffy's
   `flex-wrap`: 0 of 500 000 columns of wrapping rows differ on four seeds; dense grids are in the grid oracle (Taffy's
   `grid-auto-flow: row dense`), which fails without the packing.
 From scratch the dashboard of 838 boxes went from 28 to 30 us (Taffy 90): the flags and the pin of each child are looked at.
