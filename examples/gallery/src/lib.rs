@@ -323,6 +323,7 @@ impl Page {
             Self::Elevation,
             Self::Typography,
             Self::Icons,
+            Self::Effects,
             Self::Buttons,
             Self::Selection,
             Self::Controls,
@@ -335,7 +336,6 @@ impl Page {
             Self::LongList,
             Self::List,
             Self::Reading,
-            Self::Effects,
             Self::Images,
             Self::Navigation,
             Self::Bars,
@@ -369,9 +369,12 @@ impl Page {
     #[must_use]
     pub const fn section(self) -> &'static str {
         match self {
-            Self::Foundations | Self::Shape | Self::Elevation | Self::Typography | Self::Icons => {
-                "Foundations"
-            }
+            Self::Foundations
+            | Self::Shape
+            | Self::Elevation
+            | Self::Typography
+            | Self::Icons
+            | Self::Effects => "Foundations",
             Self::Buttons
             | Self::Selection
             | Self::Controls
@@ -380,7 +383,7 @@ impl Page {
             | Self::Interaction
             | Self::Pickers => "Input",
             Self::Charts | Self::Data | Self::Progress | Self::LongList => "Data",
-            Self::List | Self::Reading | Self::Effects | Self::Images | Self::Vector => "Display",
+            Self::List | Self::Reading | Self::Images | Self::Vector => "Display",
             Self::Navigation | Self::Bars | Self::Components | Self::Patterns => "Structure",
             Self::Overview
             | Self::Climate
@@ -2940,7 +2943,7 @@ mod tests {
         assert_eq!(s.tree().focused(), s.theme_button());
         s.key(Key::Next);
         assert_eq!(s.tree().focused(), s.sidebar_item(Page::Foundations));
-        for _ in 0..6 {
+        for _ in 0..7 {
             s.key(Key::Down);
         }
         s.key(Key::Activate);
@@ -4069,10 +4072,10 @@ mod tests {
         App::shape(&mut s, fusuma::Shape::Circle);
         let mut r = fusuma::renderers::vello_cpu::new(466, 466).unwrap();
         s.frame(&mut r).unwrap();
-        let tile = s.tile(Page::Buttons).unwrap();
+        let tile = s.tile(Page::Effects).unwrap();
         let rc = s.rect_of(tile).unwrap();
         assert!(visible(rc.x, rc.y, 466, 466, 233), "{rc:?} on a circle");
-        open(&mut s, Page::Buttons);
+        open(&mut s, Page::Effects);
         App::resized(&mut s, 466, 466, 100);
         s.frame(&mut r).unwrap();
         let b = s.rect_of(s.theme_button().unwrap()).unwrap();
