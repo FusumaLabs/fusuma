@@ -1190,7 +1190,7 @@ pub fn agent_detail<'a>(look: Look, _: State<'a>) -> impl Children<PageMsg> + 'a
             divider(),
             column((
                 text("last prompt").caption(),
-                text("fast fix, when we are in the details of the agents, shake is turning on the sick and not release!"),
+                paragraph("fast fix, when we are in the details of the agents, shake is turning on the sick and not release!"),
             ))
             .gap(look.xs),
             wrap((
@@ -3468,16 +3468,22 @@ pub fn navigation<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         .lite
         .then(|| column((tabs(), menu_(), swipe())).gap(look.sm));
     let cards = (!look.lite).then(|| {
-        grid(
-            look.columns.min(2),
-            (
-                boxed_wide(look, "Tabs", tabs()),
-                boxed(look, "Menu", menu_()),
-                boxed_wide(look, "Gestures", swipe()),
-            ),
-        )
+        // The tabs get the whole width: three tabs with an icon and a name need more than half a card.
+        column((
+            grid(
+                look.columns.min(2),
+                (
+                    boxed(look, "Menu", menu_()),
+                    boxed_wide(look, "Gestures", swipe()),
+                ),
+            )
+            .width(Length::Fill(1))
+            .gap(look.gutter),
+            boxed_wide(look, "Tabs", tabs()),
+        ))
         .width(Length::Fill(1))
         .gap(look.gutter)
+        .align(CrossAlign::Stretch)
     });
     (
         (!look.lite).then(|| text("Navigation").title()),
@@ -3546,7 +3552,7 @@ pub fn motion<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
     (
         (!look.lite).then(|| text("Motion").title()),
         (!look.micro).then(|| {
-            text("The same run of 1.6 s with each curve: the graph is value over time, the track below is the value as a position.")
+            paragraph("The same run of 1.6 s with each curve: the graph is value over time, the track below is the value as a position.")
                 .caption()
         }),
         wrap((each(
