@@ -1,8 +1,9 @@
 #![doc = include_str!("../README.md")]
 
-use fusuma_render::Color;
-use fusuma_render::shader::{Shader, ShaderCx};
-use fusuma_ui::Colors;
+use fusuma_render::shader::{Shader, ShaderCx, Uniforms};
+use fusuma_render::{Color, Rect, Size};
+use fusuma_ui::{Canvas, Description, EventCx, MeasureCx, PaintCx, Widget};
+use fusuma_ui::{Colors, Role};
 use pixshade::{Ctx, Info, Kind, ShaderPalette, vec2};
 
 /// The id is not a generator of pixshade's catalogue.
@@ -61,6 +62,65 @@ impl PixShader {
     }
 }
 
+/// The generators of pixshade's catalogue, in order: what [`PixBox`]'s props count.
+pub fn generators() -> impl Iterator<Item = &'static Info> {
+    pixshade::catalog()
+        .iter()
+        .filter(|i| i.kind == Kind::Generator)
+}
+
+/// A widget that plays pixshade's `n`th generator ([`generators`]) over its box, in the colours of the theme it is drawn in, so
+/// it follows a palette or a mode change with no work from the view. Keep it in a `static`
+/// (`static PIX: PixBox = PixBox;`) and use `widget::<PixBox, Msg>(&PIX, 1)`. A number past the last wraps. 64 by 64 unless the
+/// style says otherwise; the clock runs while it is shown.
+#[derive(Clone, Copy, Debug)]
+pub struct PixBox;
+
+impl PixBox {
+    /// The shader the props `n` mean, in `colors`.
+    #[must_use]
+    pub fn shader(n: u16, colors: &Colors) -> PixShader {
+        let count = generators().count().max(1);
+        let info = generators()
+            .nth(usize::from(n) % count)
+            .expect("the catalogue has a generator");
+        PixShader {
+            info,
+            pal: palette(colors),
+        }
+    }
+}
+
+impl Widget for PixBox {
+    type Props = u16;
+    /// The clock in milliseconds.
+    type State = u32;
+    const ANIMATED: bool = true;
+
+    fn measure(&self, _: &MeasureCx<'_>, _: &u16, _: &u32) -> Size {
+        Size::new(64, 64)
+    }
+
+    fn paint(&self, cx: &PaintCx<'_, u16, u32>, canvas: &mut dyn Canvas) {
+        let shader = Self::shader(*cx.props, &cx.theme.colors);
+        canvas.draw_shader(
+            Rect::new(0, 0, cx.size.w, cx.size.h),
+            8,
+            &shader,
+            Uniforms::at(*cx.state),
+        );
+    }
+
+    fn tick(&self, cx: &mut EventCx<'_, u16, u32>, dt_ms: u32) -> bool {
+        *cx.state = cx.state.wrapping_add(dt_ms);
+        true
+    }
+
+    fn describe(&self, _: &u16, _: &u32) -> Description {
+        Description::new(Role::Group)
+    }
+}
+
 fn quantize(v: f32) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
 }
@@ -108,6 +168,33 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_pix_box_picks_the_nth_generator_wrapping_and_follows_the_theme() {
+        let n = generators().count() as u16;
+        let dark = Theme::DARK.colors;
+        let frame = ShaderCx::new(16, 16, &Uniforms::at(300));
+        for (i, g) in generators().enumerate() {
+            let want = PixShader::new(g.id, &dark).unwrap().shade(3, 4, &frame);
+            assert_eq!(
+                PixBox::shader(i as u16, &dark).shade(3, 4, &frame),
+                want,
+                "{}",
+                g.id
+            );
+            assert_eq!(
+                PixBox::shader(i as u16 + n, &dark).shade(3, 4, &frame),
+                want,
+                "wraps"
+            );
+        }
+        let light = Theme::LIGHT.colors;
+        let differs = (0..n).any(|i| {
+            PixBox::shader(i, &dark).shade(3, 4, &frame)
+                != PixBox::shader(i, &light).shade(3, 4, &frame)
+        });
+        assert!(differs, "a light theme must not paint like a dark one");
     }
 
     #[test]

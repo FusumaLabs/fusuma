@@ -827,8 +827,8 @@ the same pixels as the hand-built page, a message log that replays to the same s
 - [x] pixshade and `fusuma-pixshade` (CPU, generators): the shaders are a standalone crate under FusumaLabs (`pixshade` 0.1.2 on crates.io, no
   dependency on Fusuma or Dodai); `fusuma-pixshade::PixShader` makes a generator a `fusuma_render::shader::Shader`, its five
   colours taken from a `Colors` set. Tested: it paints what `pixshade::cpu::render` renders (4 generators), refuses a post effect, follows the theme
-  (mutation-checked: a swapped palette slot fails). Not done: the post effects (they read the whole previous picture, which a one-pixel `Shader`
-  has not), the GPU path (`draw_wgsl` passes 4 integers, pixshade binds 5 palette colours and a time: needs a wrapper), a gallery tile, and
+  (mutation-checked: a swapped palette slot fails). `PixBox` is the widget form: it reads the theme it is drawn in, so a palette or mode change recolours it with no view work; the Effects page has a "Shaders" row of the four generators (checked in the browser, Fusuma design, dark). Not done: the post effects (they read the whole previous picture, which a one-pixel `Shader`
+  has not), the GPU path (`draw_wgsl` passes 4 integers, pixshade binds 5 palette colours and a time: needs a wrapper), and
   porting more of `dodai-shaders` into pixshade.
 - [ ] `fusuma-shaders` (the engine of `dodai-shaders`, rendering to a texture on the host's `wgpu` device) and shader transitions
   between two pages. The contract is done another way and ticked above: `fusuma_render::shader` (`Shader`, `Uniforms`,

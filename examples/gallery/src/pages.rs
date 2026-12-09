@@ -1525,9 +1525,45 @@ pub fn effects<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             .gap(look.sm)
             .align(CrossAlign::Center)
         }),
-        (!look.micro).then(|| section("Light that moves")),
-        motion_demo(look, s),
+        column((
+            (!look.micro).then(|| section("Light that moves")),
+            motion_demo(look, s),
+            #[cfg(feature = "pixshade")]
+            (!look.micro).then(|| section("Shaders")),
+            #[cfg(feature = "pixshade")]
+            (!look.micro).then(|| pixshade_demo(look)),
+        ))
+        .gap(look.sm),
     )
+}
+
+/// pixshade's generators, drawn in the colours of the theme on screen: one source that also runs on the GPU.
+#[cfg(feature = "pixshade")]
+fn pixshade_demo<'a>(look: Look) -> impl fusuma::View<PageMsg> + 'a {
+    use fusuma_pixshade::{PixBox, generators};
+    static PIX: PixBox = PixBox;
+    let tile = move |n: usize, name: &'static str, note: &'static str| {
+        column((
+            widget::<PixBox, PageMsg>(&PIX, n as u16)
+                .width(Length::Fill(1))
+                .height(Length::Fixed(104)),
+            text(name).title(),
+            text(note).caption(),
+        ))
+        .width(Length::Fixed(if look.compact { 150 } else { 320 }))
+        .padding(look.sm)
+        .gap(look.sm)
+        .round(Round::Medium)
+        .background(Surface::Raised)
+    };
+    debug_assert_eq!(generators().count(), 4);
+    wrap((
+        tile(0, "Plasma", "drifting colour"),
+        tile(1, "Neon grid", "perspective floor"),
+        tile(2, "TV snow", "static"),
+        tile(3, "Bars", "colour bars"),
+    ))
+    .gap(look.sm)
 }
 
 /// The moving effects with the shimmer's way and speed chosen by the controls under them.
