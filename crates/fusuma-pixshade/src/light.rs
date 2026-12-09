@@ -1,33 +1,105 @@
 //! Light that casts shadows: pixshade's radiance cascades as a widget, lit in the colours of the theme.
 //!
 //! [`LightBox`] builds a small scene of lights, walls and glow, solves how the light spreads (soft shadows, light round a corner,
-//! lit rims) and draws the result over its box. The scene is solved at a fraction of the box's pixels and sampled up smoothly, so a
-//! frame costs a few milliseconds on one core.
+//! lit rims) and draws the result over its box. The scene is solved at a fraction of the box's pixels and sampled up smoothly.
+//!
+//! What it costs is chosen, and the cheap way is the default: [`LightBox`] solves at [`LightQuality::Fast`], well under a
+//! millisecond a solve on the thread that paints. [`LightBoxWith`] takes the quality from the view, so an app can offer
+//! [`LightQuality::Sharp`] (true shadows) or [`LightQuality::Fine`] (the paper's bilinear fix on top: no rings, no light through
+//! thin walls) as a setting. At any quality the light is solved at most [`LIGHT_HZ`] times a second, whatever the frame rate,
+//! and the memory of a solve is kept for the next.
+
+use core::cell::RefCell;
 
 use fusuma_render::shader::{Shader, ShaderCx, Uniforms};
 use fusuma_render::{Color, Rect, Size};
-use fusuma_ui::{Canvas, Colors, Description, EventCx, MeasureCx, PaintCx, Role, Widget};
-use pixshade::radiance::{Cascades, Cell, Scene, solve_on};
+use fusuma_ui::{Canvas, Colors, Description, EventCx, MeasureCx, Pack, PaintCx, Role, Widget};
+use pixshade::radiance::{Cascades, Cell, Merge, Scene, Solver};
 use pixshade::{Vec3, vec3};
 
 /// How many scenes [`LightBox`] knows (its props count them; a number past the last wraps).
 pub const SCENES: u16 = 3;
 
+/// How often the light is solved again, a second: the lamps move slowly, so frames in between show the last solve.
+pub const LIGHT_HZ: u32 = 30;
+
 /// The most solved pixels along one side: a box is solved at a coarser grid than its own.
 const MAX_SIDE: u32 = 96;
 
-fn rgb(c: Color) -> Vec3 {
-    vec3(f32::from(c.r), f32::from(c.g), f32::from(c.b)) * (1.0 / 255.0)
+/// How much work a solve does. Each step up costs about 3.5 times the one before.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LightQuality {
+    /// A probe every second solved pixel, plain merging: the cheapest that still looks like light. Shadows are faint and
+    /// soft, and a wall thinner than about four solved pixels lets light through.
+    #[default]
+    Fast,
+    /// A probe per solved pixel: shadows as dark and as sharp as the scene makes them.
+    Sharp,
+    /// [`Sharp`](Self::Sharp) with the bilinear fix of the paper (Osborne and Sannikov, section 2.5): no rings round a lamp,
+    /// no light through any wall.
+    Fine,
 }
 
-/// The scene `n` at `ms` milliseconds for a grid of `w` by `h`: what sits where is a fraction of the size, so it looks the same at
-/// any resolution.
-fn scene(n: u16, w: u32, h: u32, ms: u32, colors: &Colors) -> Scene {
-    let (wf, hf) = (w as f32, h as f32);
+impl LightQuality {
+    fn cascades(self) -> Cascades {
+        match self {
+            Self::Fast => Cascades {
+                spacing: 2,
+                ..Cascades::default()
+            },
+            Self::Sharp => Cascades::default(),
+            Self::Fine => Cascades {
+                merge: Merge::Bilinear,
+                ..Cascades::default()
+            },
+        }
+    }
+}
+
+impl Pack for LightQuality {
+    const WORDS: usize = 1;
+    fn pack(&self, out: &mut [u32]) {
+        out[0] = *self as u32;
+    }
+    fn unpack(words: &[u32]) -> Self {
+        match words[0] {
+            1 => Self::Sharp,
+            2 => Self::Fine,
+            _ => Self::Fast,
+        }
+    }
+}
+
+/// How bright the solved light is drawn: a lamp of 8 lights the far side of its box a little, not all of it.
+const GAIN: f32 = 0.7;
+/// The absorption at which smoke shows half of its own colour.
+const SMOKE: f32 = 0.5;
+
+/// A theme colour as light: decoded with a gamma of 2 (close to sRGB, and a square root brings it back), so that light adds
+/// up the way it does on a wall.
+fn linear(c: Color) -> Vec3 {
+    let v = vec3(f32::from(c.r), f32::from(c.g), f32::from(c.b)) * (1.0 / 255.0);
+    vec3(v.x * v.x, v.y * v.y, v.z * v.z)
+}
+
+/// A surface of colour `base` (linear) under the light `lit`: unlit it is `base` exactly, so the dark of a scene is the
+/// theme's own surface, and no light takes it past white.
+fn lit_surface(base: Vec3, lit: Vec3) -> Vec3 {
+    let one = |b: f32, l: f32| {
+        let l = l.max(0.0);
+        b + (1.0 - b) * (l / (1.0 + l))
+    };
+    vec3(one(base.x, lit.x), one(base.y, lit.y), one(base.z, lit.z))
+}
+
+/// Draws the scene `n` at `ms` milliseconds into `s`: what sits where is a fraction of the size, so it looks the same at any
+/// resolution.
+fn scene(s: &mut Scene, n: u16, ms: u32, primary: Color, warning: Color) {
+    let (wf, hf) = (s.width() as f32, s.height() as f32);
     let t = ms as f32 / 1000.0;
-    let mut s = Scene::new(w, h);
-    let warm = rgb(colors.primary) * 8.0;
-    let cool = rgb(colors.warning) * 8.0;
+    s.clear();
+    let warm = linear(primary) * 8.0;
+    let cool = linear(warning) * 8.0;
     match n % SCENES {
         // One lamp circling two blocks: the blocks throw shadows that sweep round.
         0 => {
@@ -63,7 +135,6 @@ fn scene(n: u16, w: u32, h: u32, ms: u32, colors: &Colors) -> Scene {
             s.fill_rect(wf * 0.70, hf * 0.30, wf * 0.74, hf * 0.70, Cell::wall());
         }
     }
-    s
 }
 
 /// A solved and coloured scene: a picture a shader can sample.
@@ -71,31 +142,115 @@ fn scene(n: u16, w: u32, h: u32, ms: u32, colors: &Colors) -> Scene {
 pub struct LightPicture {
     w: u32,
     h: u32,
+    /// Display colours (gamma encoded), 0 to 1.
     px: Vec<Vec3>,
 }
 
 impl LightPicture {
-    /// Scene `n` at `ms` for a box of `box_w` by `box_h` pixels, solved and coloured with `colors`.
+    /// Scene `n` at `ms` for a box of `box_w` by `box_h` pixels, solved the cheap way and coloured with `colors`.
     #[must_use]
     pub fn build(n: u16, box_w: u32, box_h: u32, ms: u32, colors: &Colors) -> Self {
+        Self::build_with(LightQuality::Fast, n, box_w, box_h, ms, colors)
+    }
+
+    /// [`build`](Self::build) at a chosen quality.
+    #[must_use]
+    pub fn build_with(
+        quality: LightQuality,
+        n: u16,
+        box_w: u32,
+        box_h: u32,
+        ms: u32,
+        colors: &Colors,
+    ) -> Self {
+        let mut work = Work::default();
+        work.solve(Key::new(quality, n, box_w, box_h, ms, colors));
+        work.picture
+    }
+}
+
+/// What a picture depends on: the same key is the same picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Key {
+    quality: LightQuality,
+    n: u16,
+    w: u32,
+    h: u32,
+    ms: u32,
+    colors: [Color; 4],
+}
+
+impl Key {
+    fn new(quality: LightQuality, n: u16, box_w: u32, box_h: u32, ms: u32, c: &Colors) -> Self {
         let step = box_w.max(box_h).div_ceil(MAX_SIDE).max(1);
-        let (w, h) = ((box_w / step).max(1), (box_h / step).max(1));
-        let sc = scene(n, w, h, ms, colors);
-        // Spacing 2: 3.5 times cheaper than 1 for a softer penumbra (see `pixshade::radiance`'s cost table); this runs every frame.
-        let layout = Cascades {
-            spacing: 2,
-            ..Cascades::default()
-        };
-        let light = solve_on(1, &sc, &layout);
-        let ground = rgb(colors.background);
-        let wall = rgb(colors.surface_raised);
+        Self {
+            quality,
+            n: n % SCENES,
+            w: (box_w / step).max(1),
+            h: (box_h / step).max(1),
+            ms,
+            colors: [c.background, c.surface_raised, c.primary, c.warning],
+        }
+    }
+}
+
+/// What solving needs and leaves: kept by the thread that paints, so a frame asks for no memory and a frame with nothing new
+/// solves nothing.
+#[derive(Debug)]
+struct Work {
+    /// One thread: the solve runs inside a frame, the other cores are the app's (and a browser has none to give).
+    solver: Solver,
+    scene: Scene,
+    picture: LightPicture,
+    /// What `picture` shows.
+    shown: Option<Key>,
+    /// Solves so far (tests count them).
+    solves: u32,
+}
+
+impl Default for Work {
+    fn default() -> Self {
+        Self {
+            solver: Solver::with_threads(1),
+            scene: Scene::new(0, 0),
+            picture: LightPicture {
+                w: 1,
+                h: 1,
+                px: vec![Vec3::default()],
+            },
+            shown: None,
+            solves: 0,
+        }
+    }
+}
+
+impl Work {
+    /// The picture of `key`, solved only when it is not the one already here.
+    fn picture(&mut self, key: Key) -> &LightPicture {
+        if self.shown != Some(key) {
+            self.solve(key);
+        }
+        &self.picture
+    }
+
+    fn solve(&mut self, key: Key) {
+        let (w, h) = (key.w, key.h);
+        if (self.scene.width(), self.scene.height()) != (w, h) {
+            self.scene = Scene::new(w, h);
+        }
+        let [background, raised, primary, warning] = key.colors;
+        scene(&mut self.scene, key.n, key.ms, primary, warning);
+        let sc = &self.scene;
+        let light = self.solver.solve(sc, &key.quality.cascades());
+        let (ground, wall) = (linear(background), linear(raised));
         let at = |x: u32, y: u32| light[y.min(h - 1) as usize * w as usize + x.min(w - 1) as usize];
-        let mut px = Vec::with_capacity(light.len());
+        let px = &mut self.picture.px;
+        px.clear();
         for y in 0..h {
             for x in 0..w {
                 let cell = sc.cell(x, y);
                 let solid = cell.absorption > 32.0;
-                let (base, lit) = if solid && cell.source == Vec3::default() {
+                let c = if solid && cell.source == Vec3::default() {
                     // a wall is lit by what shines on the air beside it
                     let rim = [
                         at(x.saturating_sub(1), y),
@@ -107,19 +262,25 @@ impl LightPicture {
                     .fold(Vec3::default(), |a, b| {
                         if b.luma() > a.luma() { b } else { a }
                     });
-                    (wall, rim * 0.8)
+                    lit_surface(wall, rim * GAIN)
                 } else if cell.absorption > 0.0 {
-                    (cell.source, at(x, y))
+                    // a lamp shows its own colour; smoke only as much of it as it is thick
+                    let own = cell.source * (cell.absorption / (cell.absorption + SMOKE));
+                    lit_surface(ground, own + at(x, y) * GAIN)
                 } else {
-                    (ground, at(x, y))
+                    lit_surface(ground, at(x, y) * GAIN)
                 };
-                let c = base + lit * 2.4;
-                let tone = |v: f32| v.max(0.0) / (1.0 + v.max(0.0)) * 1.3;
-                px.push(vec3(tone(c.x), tone(c.y), tone(c.z)));
+                px.push(vec3(c.x.sqrt(), c.y.sqrt(), c.z.sqrt()));
             }
         }
-        Self { w, h, px }
+        (self.picture.w, self.picture.h) = (w, h);
+        self.shown = Some(key);
+        self.solves += 1;
     }
+}
+
+thread_local! {
+    static WORK: RefCell<Work> = RefCell::new(Work::default());
 }
 
 impl Shader for LightPicture {
@@ -141,41 +302,79 @@ impl Shader for LightPicture {
     }
 }
 
+/// The clock of the solve a frame at `ms` shows: the last step of 1/[`LIGHT_HZ`] s.
+fn solved_at(ms: u32) -> u32 {
+    let step = 1000 / LIGHT_HZ;
+    ms / step * step
+}
+
+/// Paints scene `n` at the clock `ms` over a box of `size`, solving only when the last solve shows something else. The clock
+/// is cut to steps of 1/[`LIGHT_HZ`] s.
+fn paint(
+    quality: LightQuality,
+    n: u16,
+    ms: u32,
+    size: Size,
+    colors: &Colors,
+    canvas: &mut dyn Canvas,
+) {
+    let key = Key::new(quality, n, size.w, size.h, solved_at(ms), colors);
+    let rect = Rect::new(0, 0, size.w, size.h);
+    WORK.with(|work| match work.try_borrow_mut() {
+        Ok(mut work) => canvas.draw_shader(rect, 8, work.picture(key), Uniforms::at(0)),
+        // a light box painted from inside another one's paint: it gets a picture of its own
+        Err(_) => {
+            let mut own = Work::default();
+            canvas.draw_shader(rect, 8, own.picture(key), Uniforms::at(0));
+        }
+    });
+}
+
 /// A widget that lights a scene (props: which, 0 to [`SCENES`] - 1, wrapping) with radiance cascades, in the colours of the theme
 /// it is drawn in. Keep it in a `static` (`static LIGHT: LightBox = LightBox;`) and use `widget::<LightBox, Msg>(&LIGHT, 0)`.
-/// 64 by 64 unless the style says otherwise; the clock runs while it is shown.
+/// 64 by 64 unless the style says otherwise; the clock runs while it is shown. It solves the cheap way
+/// ([`LightQuality::Fast`]); [`LightBoxWith`] is the same widget at a quality the view chooses.
 #[derive(Clone, Copy, Debug)]
 pub struct LightBox;
 
-impl Widget for LightBox {
-    type Props = u16;
-    /// The clock in milliseconds.
-    type State = u32;
-    const ANIMATED: bool = true;
+/// [`LightBox`] at a quality the view chooses (props: the scene and the [`LightQuality`]):
+/// `widget::<LightBoxWith, Msg>(&LIGHT, (0, LightQuality::Fine))`. For a box that is the point of the screen, or behind a
+/// setting; decoration wants [`LightBox`].
+#[derive(Clone, Copy, Debug)]
+pub struct LightBoxWith;
 
-    fn measure(&self, _: &MeasureCx<'_>, _: &u16, _: &u32) -> Size {
-        Size::new(64, 64)
-    }
+macro_rules! light_widget {
+    ($name:ident, $props:ty, $read:expr) => {
+        impl Widget for $name {
+            type Props = $props;
+            /// The clock in milliseconds.
+            type State = u32;
+            const ANIMATED: bool = true;
 
-    fn paint(&self, cx: &PaintCx<'_, u16, u32>, canvas: &mut dyn Canvas) {
-        let pic = LightPicture::build(*cx.props, cx.size.w, cx.size.h, *cx.state, &cx.theme.colors);
-        canvas.draw_shader(
-            Rect::new(0, 0, cx.size.w, cx.size.h),
-            8,
-            &pic,
-            Uniforms::at(0),
-        );
-    }
+            fn measure(&self, _: &MeasureCx<'_>, _: &$props, _: &u32) -> Size {
+                Size::new(64, 64)
+            }
 
-    fn tick(&self, cx: &mut EventCx<'_, u16, u32>, dt_ms: u32) -> bool {
-        *cx.state = cx.state.wrapping_add(dt_ms);
-        true
-    }
+            fn paint(&self, cx: &PaintCx<'_, $props, u32>, canvas: &mut dyn Canvas) {
+                let read: fn(&$props) -> (u16, LightQuality) = $read;
+                let (n, quality) = read(cx.props);
+                paint(quality, n, *cx.state, cx.size, &cx.theme.colors, canvas);
+            }
 
-    fn describe(&self, _: &u16, _: &u32) -> Description {
-        Description::new(Role::Group)
-    }
+            fn tick(&self, cx: &mut EventCx<'_, $props, u32>, dt_ms: u32) -> bool {
+                *cx.state = cx.state.wrapping_add(dt_ms);
+                true
+            }
+
+            fn describe(&self, _: &$props, _: &u32) -> Description {
+                Description::new(Role::Group)
+            }
+        }
+    };
 }
+
+light_widget!(LightBox, u16, |n| (*n, LightQuality::Fast));
+light_widget!(LightBoxWith, (u16, LightQuality), |p| *p);
 
 #[cfg(test)]
 mod tests {
@@ -255,6 +454,88 @@ mod tests {
                 let _ = p.shade(w.saturating_sub(1), h.saturating_sub(1), &frame);
             }
         }
+    }
+
+    #[test]
+    fn the_cheap_solve_is_the_default_and_the_fine_one_is_asked_for() {
+        assert_eq!(LightQuality::default(), LightQuality::Fast);
+        let layout = |q: LightQuality| (q.cascades().spacing, q.cascades().merge);
+        assert_eq!(layout(LightQuality::Fast), (2, Merge::Plain));
+        assert_eq!(layout(LightQuality::Sharp), (1, Merge::Plain));
+        assert_eq!(layout(LightQuality::Fine), (1, Merge::Bilinear));
+        // a quality survives the trip through a node's props; a word that is none of them is the cheap one
+        for q in [LightQuality::Fast, LightQuality::Sharp, LightQuality::Fine] {
+            let mut word = [7u32];
+            q.pack(&mut word);
+            assert_eq!(LightQuality::unpack(&word), q);
+        }
+        assert_eq!(LightQuality::unpack(&[99]), LightQuality::Fast);
+        // both widgets fit in a node (the sizes are checked when the handle is made)
+        static PLAIN: LightBox = LightBox;
+        static CHOSEN: LightBoxWith = LightBoxWith;
+        let _ = (
+            fusuma_ui::Handle::new(&PLAIN),
+            fusuma_ui::Handle::new(&CHOSEN),
+        );
+        let c = Theme::DARK.colors;
+        assert_eq!(
+            LightPicture::build(0, 96, 60, 3491, &c),
+            LightPicture::build_with(LightQuality::Fast, 0, 96, 60, 3491, &c)
+        );
+        // the fine one is another picture of the same scene: the block still shadows
+        let p = LightPicture::build_with(LightQuality::Fine, 0, 96, 60, 3491, &c);
+        assert_ne!(p, LightPicture::build(0, 96, 60, 3491, &c));
+        assert!(at(&p, 0.38, 0.92).luma() > at(&p, 0.52, 0.5).luma() * 1.3);
+        // and what the dearer ones buy is a darker shadow: less light gets past the block
+        let behind = |q| at(&LightPicture::build_with(q, 0, 96, 60, 3491, &c), 0.52, 0.5).luma();
+        assert!(behind(LightQuality::Sharp) < behind(LightQuality::Fast));
+        assert!(behind(LightQuality::Fine) <= behind(LightQuality::Sharp));
+    }
+
+    #[test]
+    fn an_unlit_surface_is_the_theme_s_colour_and_no_light_passes_white() {
+        let base = linear(Color::rgb(40, 90, 200));
+        assert_eq!(lit_surface(base, Vec3::default()), base);
+        assert_eq!(lit_surface(base, vec3(-3.0, f32::MIN, -0.0)), base);
+        let (dim, bright, blinding) = (
+            lit_surface(base, vec3(0.1, 0.1, 0.1)),
+            lit_surface(base, vec3(2.0, 2.0, 2.0)),
+            lit_surface(base, vec3(1e9, 1e9, 1e9)),
+        );
+        assert!(base.x < dim.x && dim.x < bright.x && bright.x < blinding.x);
+        assert!(blinding.x <= 1.0 && blinding.y <= 1.0 && blinding.z <= 1.0);
+        // in a picture: deep in the block's shadow the ground is within a few steps of the theme's background
+        let c = Theme::DARK.colors;
+        let mut work = Work::default();
+        let key = Key::new(LightQuality::Fine, 1, 96, 60, 0, &c);
+        let frame = ShaderCx::new(96, 60, &Uniforms::at(0));
+        let got = work.picture(key).shade(2, 2, &frame);
+        assert!(got.r >= c.background.r && got.g >= c.background.g && got.b >= c.background.b);
+    }
+
+    #[test]
+    fn the_light_is_solved_once_for_a_frame_it_already_shows_and_thirty_times_a_second() {
+        let c = Theme::DARK.colors;
+        let mut work = Work::default();
+        let key = |ms| Key::new(LightQuality::Fast, 0, 200, 120, solved_at(ms), &c);
+        let first = work.picture(key(1000)).clone();
+        // 60 frames a second: five frames from 1000 to 1066 ms are three solves (990, 1023, 1056)
+        for ms in [1000, 1016, 1033, 1050, 1066] {
+            let _ = work.picture(key(ms));
+        }
+        assert_eq!(work.solves, 3);
+        assert_eq!(
+            (solved_at(0), solved_at(32), solved_at(33), solved_at(999)),
+            (0, 0, 33, 990)
+        );
+        // a theme change or another size is another picture; coming back solves again and gives the same
+        let mut light = c;
+        light.background = Color::rgb(240, 240, 240);
+        let _ = work.picture(Key::new(LightQuality::Fast, 0, 200, 120, 990, &light));
+        let _ = work.picture(Key::new(LightQuality::Fine, 2, 31, 77, 5, &c));
+        assert_eq!(work.solves, 5);
+        assert_eq!(*work.picture(key(1000)), first);
+        assert_eq!(first, LightPicture::build(0, 200, 120, 990, &c));
     }
 
     #[test]

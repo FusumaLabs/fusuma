@@ -830,6 +830,20 @@ the same pixels as the hand-built page, a message log that replays to the same s
   (mutation-checked: a swapped palette slot fails). `PixBox` is the widget form: it reads the theme it is drawn in, so a palette or mode change recolours it with no view work; the Effects page has a "Shaders" row of the four generators (checked in the browser, Fusuma design, dark). **Radiance cascades** (Dodai's `radiance`, Osborne and Sannikov, arXiv:2408.14425) now live in pixshade 0.2.0 (`pixshade::radiance`: `Scene`, `Cell`, `solve`; one core runs it inline, so it works in a browser's wasm) and `fusuma_pixshade::LightBox` draws three scenes (a lamp circling blocks, two lamps and a wall, a lamp behind smoke) lit in the theme's colours; solved at up to 96 px a side and sampled up bilinearly. Tested and mutation-checked: a wall shadows (equal-distance points), the theme colours the light, the clock moves it, bilinear not blocks; the single-core path equals the threaded one. Radiance cost (pixshade 0.2.1 `radiance_bench`, one thread, native): 96² is 3.5 ms at spacing 1 and 1.0 ms at spacing 2 (16 % error against 512 rays, vs 6 %), so `LightBox` solves at spacing 2 on one thread. **Live effects are opt-in**: the gallery's Effects page has a "Live effects" switch, off by default, and builds the moving light, shaders and shadows only when on (tested both ways, mutation-checked). Checked in the browser (Fusuma design, dark); wasm and phone cost not measured. Not done: the post effects (they read the whole previous picture, which a one-pixel `Shader`
   has not), the GPU path (`draw_wgsl` passes 4 integers, pixshade binds 5 palette colours and a time: needs a wrapper), and
   porting more of `dodai-shaders` into pixshade.
+- [x] Radiance cascades held against the paper (arXiv:2408.14425) and Yaazarai's GM shaders, in pixshade (after 0.2.1) and `LightBox`.
+  In pixshade: the march crosses matter by the exact path length in each cell (it stepped half pixels); rays that start outside the
+  scene are clipped, not dropped, and every coarse cascade has probes beyond the edge (edge pixels were up to 15 % off); a cascade
+  stores the mean of each four rays (pre-averaging, a quarter of the memory); `Merge::Bilinear` is the paper's bilinear fix (no
+  light through a wall of one pixel, about 40 % less error against brute force, about 4 times the time, off by default);
+  `Cascades::ambient` is light from beyond the edge; `Solver` keeps its memory between solves. Tried and dropped: starting each ray
+  where its parent ray ends (the GM shaders' fork), which bends the directions towards the middle of each cone and reads 10 % high.
+  One thread costs what it did (96 by 96: 3.6 ms), all cores are 2 to 3 times faster. In `LightBox`: the cheap solve is the
+  default (`LightQuality::Fast`), `LightBoxWith` takes `Sharp` or `Fine` from the view so better light can sit behind a setting;
+  the light is solved at most 30 times a second and only when the frame shows something new (a kept solver, no memory asked per
+  frame); colours are mixed as light (decoded, summed, encoded) and an unlit surface is the theme's own colour exactly. Tested and
+  mutation-checked on both sides. Until pixshade 0.3.0 is on crates.io the workspace patches pixshade to its git revision (root
+  `Cargo.toml`): release pixshade, set `pixshade = "0.3.0"`, drop the patch. Not done: the gallery has no quality switch yet, cost
+  not measured in a browser.
 - [ ] `fusuma-shaders` (the engine of `dodai-shaders`, rendering to a texture on the host's `wgpu` device) and shader transitions
   between two pages. The contract is done another way and ticked above: `fusuma_render::shader` (`Shader`, `Uniforms`,
   `Renderer::draw_shader`), `TextShader`, `ShaderBox` in the toolkit, `draw_wgsl` on the GPU, backdrop blur (`blur_backdrop`, `Surface::Frost`).

@@ -19,3 +19,16 @@ assert_eq!(colour.a, 255);
 The theme's colours drive the picture: `background` and `text` are the ground and the lines, `primary` and `primary_hover` the two
 brand colours, `warning` the accent. Only **generators** are here: a post effect (`crt`, `vignette`) reads the picture before it,
 and a `Shader` gets one pixel at a time. Draw a generator into a box with `Renderer::draw_shader`.
+
+## Light
+
+`LightBox` is pixshade's radiance cascades (2D light with soft shadows, Osborne and Sannikov, arXiv:2408.14425) as a widget,
+lit in the theme's colours. It solves the cheap way and at most 30 times a second. `LightBoxWith` takes a `LightQuality` from
+the view (`Fast`, `Sharp`, `Fine`; each step costs about 3.5 times the one before), so the better light can sit behind a
+setting that is off by default:
+
+```rust,ignore
+static LIGHT: LightBoxWith = LightBoxWith;
+let quality = if state.fine_light { LightQuality::Fine } else { LightQuality::Fast };
+widget::<LightBoxWith, Msg>(&LIGHT, (0, quality))
+```
