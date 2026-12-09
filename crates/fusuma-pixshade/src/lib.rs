@@ -1,7 +1,11 @@
 #![doc = include_str!("../README.md")]
 
+mod chain;
 mod light;
+pub use chain::{CHAIN_MAX, ChainBox, chain_props};
 pub use light::{LIGHT_HZ, LightBox, LightBoxWith, LightPicture, LightQuality, SCENES};
+/// pixshade itself: the catalogue, chains, presets and the light solver.
+pub use pixshade;
 
 use fusuma_render::shader::{Shader, ShaderCx, Uniforms};
 use fusuma_render::{Color, Rect, Size};
@@ -63,6 +67,15 @@ impl PixShader {
         self.pal = palette(colors);
         self
     }
+}
+
+/// The props of a [`PixBox`] that plays the generator `id`: its place among [`generators`]. `None` for an id that is not a
+/// generator.
+#[must_use]
+pub fn generator_index(id: &str) -> Option<u16> {
+    generators()
+        .position(|g| g.id == id)
+        .and_then(|n| u16::try_from(n).ok())
 }
 
 /// The generators of pixshade's catalogue, in order: what [`PixBox`]'s props count.
@@ -198,6 +211,22 @@ mod tests {
                 != PixBox::shader(i, &light).shade(3, 4, &frame)
         });
         assert!(differs, "a light theme must not paint like a dark one");
+    }
+
+    #[test]
+    fn a_generator_is_found_by_its_id() {
+        let colors = Theme::DARK.colors;
+        let frame = ShaderCx::new(16, 16, &Uniforms::at(300));
+        for id in ["plasma", "bars", "gh_meadow", "digital_rain"] {
+            let n = generator_index(id).unwrap();
+            assert_eq!(
+                PixBox::shader(n, &colors).shade(5, 6, &frame),
+                PixShader::new(id, &colors).unwrap().shade(5, 6, &frame),
+                "{id}"
+            );
+        }
+        assert_eq!(generator_index("crt"), None);
+        assert_eq!(generator_index("nope"), None);
     }
 
     #[test]

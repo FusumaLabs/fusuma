@@ -1549,21 +1549,25 @@ pub fn effects<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     )
 }
 
-/// pixshade's generators, drawn in the colours of the theme on screen: one source that also runs on the GPU.
+/// pixshade in the colours of the theme on screen: light with shadows, generators, and whole chains with post effects. One
+/// source that also runs on the GPU.
 #[cfg(feature = "pixshade")]
 fn pixshade_demo<'a>(look: Look) -> impl fusuma::View<PageMsg> + 'a {
-    use fusuma_pixshade::{LightBox, PixBox, generators};
+    use fusuma_pixshade::{ChainBox, LightBox, PixBox, generator_index};
     static PIX: PixBox = PixBox;
     static LIGHT: LightBox = LightBox;
-    let tile = move |n: usize, name: &'static str, note: &'static str| {
+    static CHAIN: ChainBox = ChainBox;
+    let wide = Length::Fixed(if look.compact { 150 } else { 320 });
+    // A generator by its id: an id pixshade drops shows the first generator, not a hole.
+    let tile = move |id: &'static str, name: &'static str, note: &'static str| {
         column((
-            widget::<PixBox, PageMsg>(&PIX, n as u16)
+            widget::<PixBox, PageMsg>(&PIX, generator_index(id).unwrap_or(0))
                 .width(Length::Fill(1))
                 .height(Length::Fixed(104)),
             text(name).title(),
             text(note).caption(),
         ))
-        .width(Length::Fixed(if look.compact { 150 } else { 320 }))
+        .width(wide)
         .padding(look.sm)
         .gap(look.sm)
         .round(Round::Medium)
@@ -1577,13 +1581,27 @@ fn pixshade_demo<'a>(look: Look) -> impl fusuma::View<PageMsg> + 'a {
             text(name).title(),
             text(note).caption(),
         ))
-        .width(Length::Fixed(if look.compact { 150 } else { 320 }))
+        .width(wide)
         .padding(look.sm)
         .gap(look.sm)
         .round(Round::Medium)
         .background(Surface::Raised)
     };
-    debug_assert_eq!(generators().count(), 4);
+    // A whole chain by its text: one that does not parse paints nothing.
+    let chained = move |chain: &'static str, name: &'static str, note: &'static str| {
+        column((
+            widget::<ChainBox, PageMsg>(&CHAIN, ChainBox::parse(chain).unwrap_or_default())
+                .width(Length::Fill(1))
+                .height(Length::Fixed(140)),
+            text(name).title(),
+            text(note).caption(),
+        ))
+        .width(wide)
+        .padding(look.sm)
+        .gap(look.sm)
+        .round(Round::Medium)
+        .background(Surface::Raised)
+    };
     column((
         wrap((
             lit(0, "Shadows", "a lamp circles blocks"),
@@ -1592,10 +1610,24 @@ fn pixshade_demo<'a>(look: Look) -> impl fusuma::View<PageMsg> + 'a {
         ))
         .gap(look.sm),
         wrap((
-            tile(0, "Plasma", "drifting colour"),
-            tile(1, "Neon grid", "perspective floor"),
-            tile(2, "TV snow", "static"),
-            tile(3, "Bars", "colour bars"),
+            tile("plasma", "Plasma", "drifting colour"),
+            tile("neon_grid", "Neon grid", "perspective floor"),
+            tile("tv_snow", "TV snow", "static"),
+            tile("bars", "Bars", "colour bars"),
+        ))
+        .gap(look.sm),
+        wrap((
+            chained(
+                "neon_grid|crt|vignette",
+                "Neon grid on a CRT",
+                "a generator, then two effects",
+            ),
+            chained("digital_rain|bloom", "Digital rain", "with bloom"),
+            chained(
+                "gh_meadow|film_grain",
+                "Meadow",
+                "hand-painted, with film grain",
+            ),
         ))
         .gap(look.sm),
     ))

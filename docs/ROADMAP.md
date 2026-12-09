@@ -828,8 +828,7 @@ the same pixels as the hand-built page, a message log that replays to the same s
   dependency on Fusuma or Dodai); `fusuma-pixshade::PixShader` makes a generator a `fusuma_render::shader::Shader`, its five
   colours taken from a `Colors` set. Tested: it paints what `pixshade::cpu::render` renders (4 generators), refuses a post effect, follows the theme
   (mutation-checked: a swapped palette slot fails). `PixBox` is the widget form: it reads the theme it is drawn in, so a palette or mode change recolours it with no view work; the Effects page has a "Shaders" row of the four generators (checked in the browser, Fusuma design, dark). **Radiance cascades** (Dodai's `radiance`, Osborne and Sannikov, arXiv:2408.14425) now live in pixshade 0.2.0 (`pixshade::radiance`: `Scene`, `Cell`, `solve`; one core runs it inline, so it works in a browser's wasm) and `fusuma_pixshade::LightBox` draws three scenes (a lamp circling blocks, two lamps and a wall, a lamp behind smoke) lit in the theme's colours; solved at up to 96 px a side and sampled up bilinearly. Tested and mutation-checked: a wall shadows (equal-distance points), the theme colours the light, the clock moves it, bilinear not blocks; the single-core path equals the threaded one. Radiance cost (pixshade 0.2.1 `radiance_bench`, one thread, native): 96² is 3.5 ms at spacing 1 and 1.0 ms at spacing 2 (16 % error against 512 rays, vs 6 %), so `LightBox` solves at spacing 2 on one thread. **Live effects are opt-in**: the gallery's Effects page has a "Live effects" switch, off by default, and builds the moving light, shaders and shadows only when on (tested both ways, mutation-checked). Checked in the browser (Fusuma design, dark); wasm and phone cost not measured. Not done: the post effects (they read the whole previous picture, which a one-pixel `Shader`
-  has not), the GPU path (`draw_wgsl` passes 4 integers, pixshade binds 5 palette colours and a time: needs a wrapper), and
-  porting more of `dodai-shaders` into pixshade.
+  has not), the GPU path (`draw_wgsl` passes 4 integers, pixshade binds 5 palette colours and a time: needs a wrapper).
 - [x] Radiance cascades held against the paper (arXiv:2408.14425) and Yaazarai's GM shaders, in pixshade (after 0.2.1) and `LightBox`.
   In pixshade: the march crosses matter by the exact path length in each cell (it stepped half pixels); rays that start outside the
   scene are clipped, not dropped, and every coarse cascade has probes beyond the edge (edge pixels were up to 15 % off); a cascade
@@ -846,6 +845,15 @@ the same pixels as the hand-built page, a message log that replays to the same s
   `cargo add pixshade-radiance`. Until pixshade 0.3.0 is on crates.io the workspace patches pixshade to its git revision (root
   `Cargo.toml`): release pixshade, set `pixshade = "0.3.0"`, drop the patch. Not done: the gallery has no quality switch yet, cost
   not measured in a browser.
+- [x] Fusuma and Dodai on one pixshade. The whole catalogue of `dodai-shaders` (117 generators, 83 post effects, nine families,
+  groups, presets), its GPU host with background pipeline warming and its GPU-or-CPU `Renderer` moved into pixshade;
+  `dodai-shaders` is now pixshade plus the Dodai side (themes, playback, toolkit views; branch `shared-radiance`). Here:
+  `PixBox` reaches every generator (`generator_index`), `ChainBox` plays a generator with up to three post effects (rendered on
+  the CPU at 160 pixels a side at most, 30 times a second, each box at its own rate; `LightBox` had the fault that two boxes on
+  one screen made each other solve every frame, fixed the same way), the Effects page shows three chains. The web showcase grew
+  from 6.4 to 6.7 MB of wasm. Tested and mutation-checked; drawn and looked at through the Vello CPU renderer, not yet in a
+  browser. Not done: the GPU path in Fusuma (`draw_wgsl` passes 4 integers, pixshade binds 5 colours and a time), a gallery page
+  that browses the catalogue.
 - [ ] `fusuma-shaders` (the engine of `dodai-shaders`, rendering to a texture on the host's `wgpu` device) and shader transitions
   between two pages. The contract is done another way and ticked above: `fusuma_render::shader` (`Shader`, `Uniforms`,
   `Renderer::draw_shader`), `TextShader`, `ShaderBox` in the toolkit, `draw_wgsl` on the GPU, backdrop blur (`blur_backdrop`, `Surface::Frost`).

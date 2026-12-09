@@ -138,7 +138,7 @@ fn scene(s: &mut Scene, n: u16, ms: u32, primary: Color, warning: Color) {
 }
 
 /// A solved and coloured scene: a picture a shader can sample.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct LightPicture {
     w: u32,
     h: u32,
@@ -192,7 +192,15 @@ impl Key {
             colors: [c.background, c.surface_raised, c.primary, c.warning],
         }
     }
+
+    /// The same box showing the same scene, at whatever time.
+    fn same_box(&self, o: &Self) -> bool {
+        Self { ms: 0, ..*self } == Self { ms: 0, ..*o }
+    }
 }
+
+/// How many boxes keep their last picture: more light boxes than this on one screen solve on every frame.
+const KEPT: usize = 8;
 
 /// What solving needs and leaves: kept by the thread that paints, so a frame asks for no memory and a frame with nothing new
 /// solves nothing.
@@ -204,6 +212,9 @@ struct Work {
     picture: LightPicture,
     /// What `picture` shows.
     shown: Option<Key>,
+    /// The last picture of the other boxes on screen, oldest first: each box is solved at its own rate, not whenever another
+    /// one was painted in between.
+    kept: Vec<(Key, LightPicture)>,
     /// Solves so far (tests count them).
     solves: u32,
 }
@@ -219,6 +230,7 @@ impl Default for Work {
                 px: vec![Vec3::default()],
             },
             shown: None,
+            kept: Vec::new(),
             solves: 0,
         }
     }
@@ -227,6 +239,19 @@ impl Default for Work {
 impl Work {
     /// The picture of `key`, solved only when it is not the one already here.
     fn picture(&mut self, key: Key) -> &LightPicture {
+        if self.shown.is_some_and(|k| !k.same_box(&key)) {
+            // another box: put this picture away and take out the one that box showed last
+            if let Some(old) = self.shown.take() {
+                self.kept.push((old, core::mem::take(&mut self.picture)));
+            }
+            if let Some(i) = self.kept.iter().position(|(k, _)| k.same_box(&key)) {
+                let (k, p) = self.kept.remove(i);
+                (self.shown, self.picture) = (Some(k), p);
+            }
+            if self.kept.len() > KEPT {
+                self.kept.remove(0);
+            }
+        }
         if self.shown != Some(key) {
             self.solve(key);
         }
@@ -283,27 +308,33 @@ thread_local! {
     static WORK: RefCell<Work> = RefCell::new(Work::default());
 }
 
+/// The colour at pixel `x`, `y` of a `frame` from a coarser picture of `w` by `h` colours (0 to 1): bilinear, so the coarse
+/// grid does not show as blocks. A picture of nothing is black.
+pub(crate) fn sample(px: &[Vec3], w: u32, h: u32, x: u32, y: u32, frame: &ShaderCx) -> Color {
+    if w == 0 || h == 0 || px.len() < w as usize * h as usize {
+        return Color::rgb(0, 0, 0);
+    }
+    let u = ((x as f32 + 0.5) * w as f32 / frame.w.max(1) as f32 - 0.5).clamp(0.0, (w - 1) as f32);
+    let v = ((y as f32 + 0.5) * h as f32 / frame.h.max(1) as f32 - 0.5).clamp(0.0, (h - 1) as f32);
+    let (x0, y0) = (u as u32, v as u32);
+    let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+    let (fx, fy) = (u - x0 as f32, v - y0 as f32);
+    let p = |x: u32, y: u32| px[(y * w + x) as usize];
+    let top = p(x0, y0) * (1.0 - fx) + p(x1, y0) * fx;
+    let bottom = p(x0, y1) * (1.0 - fx) + p(x1, y1) * fx;
+    let c = top * (1.0 - fy) + bottom * fy;
+    let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    Color::rgb(q(c.x), q(c.y), q(c.z))
+}
+
 impl Shader for LightPicture {
     fn shade(&self, x: u32, y: u32, frame: &ShaderCx) -> Color {
-        // Bilinear, so the coarse grid does not show as blocks.
-        let u = ((x as f32 + 0.5) * self.w as f32 / frame.w.max(1) as f32 - 0.5)
-            .clamp(0.0, (self.w - 1) as f32);
-        let v = ((y as f32 + 0.5) * self.h as f32 / frame.h.max(1) as f32 - 0.5)
-            .clamp(0.0, (self.h - 1) as f32);
-        let (x0, y0) = (u as u32, v as u32);
-        let (x1, y1) = ((x0 + 1).min(self.w - 1), (y0 + 1).min(self.h - 1));
-        let (fx, fy) = (u - x0 as f32, v - y0 as f32);
-        let p = |x: u32, y: u32| self.px[(y * self.w + x) as usize];
-        let top = p(x0, y0) * (1.0 - fx) + p(x1, y0) * fx;
-        let bottom = p(x0, y1) * (1.0 - fx) + p(x1, y1) * fx;
-        let c = top * (1.0 - fy) + bottom * fy;
-        let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-        Color::rgb(q(c.x), q(c.y), q(c.z))
+        sample(&self.px, self.w, self.h, x, y, frame)
     }
 }
 
 /// The clock of the solve a frame at `ms` shows: the last step of 1/[`LIGHT_HZ`] s.
-fn solved_at(ms: u32) -> u32 {
+pub(crate) fn solved_at(ms: u32) -> u32 {
     let step = 1000 / LIGHT_HZ;
     ms / step * step
 }
@@ -536,6 +567,50 @@ mod tests {
         assert_eq!(work.solves, 5);
         assert_eq!(*work.picture(key(1000)), first);
         assert_eq!(first, LightPicture::build(0, 200, 120, 990, &c));
+    }
+
+    #[test]
+    fn boxes_on_one_screen_are_each_solved_at_their_own_rate() {
+        let c = Theme::DARK.colors;
+        let mut work = Work::default();
+        let key = |n, ms| Key::new(LightQuality::Fast, n, 120, 80, solved_at(ms), &c);
+        // three boxes painted in turn, two frames inside one step of the light's clock: three solves, not six
+        let mut first = Vec::new();
+        for ms in [1000, 1016] {
+            for n in 0..3 {
+                let p = work.picture(key(n, ms)).clone();
+                if ms == 1000 {
+                    first.push(p);
+                } else {
+                    assert_eq!(p, first[usize::from(n)], "box {n} shows its own picture");
+                }
+            }
+        }
+        assert_eq!(work.solves, 3);
+        assert_ne!(first[0], first[1]);
+        // the next step solves each once more
+        for n in 0..3 {
+            let _ = work.picture(key(n, 1040));
+        }
+        assert_eq!(work.solves, 6);
+        // more boxes than are kept still paint right: the oldest is solved again
+        for n in 0..(KEPT as u32 + 3) {
+            let _ = work.picture(Key::new(LightQuality::Fast, 0, 40 + n, 30, 0, &c));
+        }
+        assert!(work.kept.len() <= KEPT);
+        assert_eq!(
+            *work.picture(key(1, 1040)),
+            LightPicture::build(1, 120, 80, solved_at(1040), &c)
+        );
+    }
+
+    #[test]
+    fn a_picture_of_nothing_is_black_not_a_panic() {
+        let frame = ShaderCx::new(8, 8, &Uniforms::at(0));
+        assert_eq!(
+            LightPicture::default().shade(3, 3, &frame),
+            Color::rgb(0, 0, 0)
+        );
     }
 
     #[test]

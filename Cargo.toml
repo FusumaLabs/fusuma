@@ -106,7 +106,7 @@ lto = true
 codegen-units = 1
 strip = true
 
-# Until pixshade 0.3.0 is on crates.io (Merge::Bilinear, Solver): then set `pixshade = "0.3.0"` in crates/fusuma-pixshade and
+# Until pixshade 0.3.0 is on crates.io (the whole catalogue, Merge::Bilinear, Solver): then set `pixshade = "0.3.0"` in crates/fusuma-pixshade and
 # drop this.
 [patch.crates-io]
-pixshade = { git = "https://github.com/FusumaLabs/pixshade", rev = "e3a3b91" }
+pixshade = { git = "https://github.com/FusumaLabs/pixshade", rev = "a1d297e" }
