@@ -322,29 +322,29 @@ impl Page {
     pub const ALL: [Self; Self::COUNT] = {
         let base = [
             Self::Foundations,
-            Self::Shape,
-            Self::Elevation,
             Self::Typography,
             Self::Icons,
+            Self::Shape,
+            Self::Elevation,
             Self::Motion,
             Self::Effects,
             Self::Buttons,
+            Self::List,
+            Self::Reading,
+            Self::Images,
+            Self::Data,
+            Self::LongList,
+            Self::Navigation,
+            Self::Bars,
+            Self::Components,
+            Self::Patterns,
             Self::Selection,
             Self::Controls,
             Self::Text,
             Self::DateTime,
             Self::Interaction,
             Self::Pickers,
-            Self::Data,
             Self::Progress,
-            Self::LongList,
-            Self::List,
-            Self::Reading,
-            Self::Images,
-            Self::Navigation,
-            Self::Bars,
-            Self::Components,
-            Self::Patterns,
             Self::Overview,
             Self::Climate,
             Self::AgentGrid,
@@ -360,7 +360,7 @@ impl Page {
                 all[j] = Self::Vector;
                 j += 1;
             }
-            if cfg!(feature = "charts") && matches!(base[i], Self::Pickers) {
+            if cfg!(feature = "charts") && matches!(base[i], Self::LongList) {
                 all[j] = Self::Charts;
                 j += 1;
             }
@@ -369,27 +369,30 @@ impl Page {
         all
     };
 
-    /// The section of the sidebar the page is under: what a developer reaches for it to do.
+    /// The group of the sidebar the page is under, named as in the Dodai showcase.
     #[must_use]
     pub const fn section(self) -> &'static str {
         match self {
-            Self::Foundations
-            | Self::Shape
-            | Self::Elevation
-            | Self::Typography
-            | Self::Icons
-            | Self::Motion => "Foundations",
-            Self::Buttons
-            | Self::Selection
+            Self::Foundations | Self::Typography | Self::Icons => "Foundations: Tokens",
+            Self::Shape | Self::Elevation => "Foundations: Shape",
+            Self::Motion => "Foundations: Motion",
+            Self::Effects => "Effects",
+            Self::Buttons => "Actions",
+            Self::List
+            | Self::Reading
+            | Self::Images
+            | Self::Vector
+            | Self::Data
+            | Self::LongList => "Data display",
+            Self::Charts => "Charts",
+            Self::Navigation | Self::Bars | Self::Components | Self::Patterns => "Navigation",
+            Self::Selection
             | Self::Controls
             | Self::Text
             | Self::DateTime
             | Self::Interaction
-            | Self::Pickers => "Input",
-            Self::Charts | Self::Data | Self::Progress | Self::LongList => "Data",
-            Self::List | Self::Reading | Self::Images | Self::Vector => "Display",
-            Self::Effects => "Effects",
-            Self::Navigation | Self::Bars | Self::Components | Self::Patterns => "Structure",
+            | Self::Pickers => "Inputs",
+            Self::Progress => "Loading",
             Self::Overview
             | Self::Climate
             | Self::AgentGrid
@@ -4460,7 +4463,7 @@ mod tests {
         let now = app.state().clone();
         assert_eq!(
             (now.clicks, now.dark, now.palette.design(), now.page),
-            (2, false, Design::Cyberdeck, Page::LongList),
+            (2, false, Design::Cyberdeck, Page::Overview),
             "the session did what it was meant to: {}",
             now.status.text()
         );
