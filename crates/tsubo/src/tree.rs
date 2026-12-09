@@ -1108,8 +1108,13 @@ fn measure_one<T: Nodes>(
     };
     // One side with a length and the other without: the ratio says what the other is.
     match (st.width, st.height) {
-        (Length::Fixed(_), Length::Content) => h = by_ratio(st.ratio, w, true).unwrap_or(h),
-        (Length::Content, Length::Fixed(_)) => w = by_ratio(st.ratio, h, false).unwrap_or(w),
+        // (And that side too is never under its padding: it is placed so, and what is above it counts on that.)
+        (Length::Fixed(_), Length::Content) => {
+            h = by_ratio(st.ratio, w, true).map_or(h, |h| h.max(t.saturating_add(b)));
+        }
+        (Length::Content, Length::Fixed(_)) => {
+            w = by_ratio(st.ratio, h, false).map_or(w, |w| w.max(l.saturating_add(r)));
+        }
         _ => {}
     }
     let size = st.clamp(Size::new(w, h));

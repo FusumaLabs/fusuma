@@ -1179,8 +1179,16 @@ impl Style {
     /// `rect` less the padding of every side.
     #[must_use]
     pub fn inner(&self, rect: Rect) -> Rect {
-        let p = self.pads();
-        rect.inset_by(p[0], p[1], p[2], p[3])
+        // Each side on its own, as `tsubo::tree` has it: a box whose padding takes all of its height (or that has none) still
+        // has an inside with a width, at its place, and its children are as wide as that.
+        let [l, t, r, b] = self.pads();
+        let near = |at: i32, by: u32| at.saturating_add(i32::try_from(by).unwrap_or(i32::MAX));
+        Rect::new(
+            near(rect.x, l),
+            near(rect.y, t),
+            rect.w.saturating_sub(l.saturating_add(r)),
+            rect.h.saturating_sub(t.saturating_add(b)),
+        )
     }
 
     /// Whether this node is pinned to a corner of its container, out of the flow.

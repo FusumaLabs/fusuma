@@ -725,12 +725,13 @@ impl<const N: usize> Tree<N> {
                 all.size(axis, u32::from(n.style.gap))
             }
         };
+        // (A length under its padding is the padding, here already: a ratio makes the other side from it.)
         let mut w = match n.style.width {
-            Length::Fixed(w) => w,
+            Length::Fixed(w) => w.max(pad_w),
             _ => content.w.saturating_add(pad_w),
         };
         let mut h = match n.style.height {
-            Length::Fixed(h) => h,
+            Length::Fixed(h) => h.max(pad_h),
             _ => content.h.saturating_add(pad_h),
         };
         // One side with a length and the other without: the ratio says what the other is.
@@ -1220,11 +1221,12 @@ impl<const N: usize> Tree<N> {
         cross: u32,
     ) -> (Style, Size) {
         let (mut st, mut size) = (child.style, child.size);
-        let part = |len: Length, total: Option<u32>, own: u32| match (len, total) {
-            (Length::Percent(p), Some(t)) => (
-                Length::Fixed(((u64::from(t) * u64::from(p) + 50) / 100) as u32),
-                ((u64::from(t) * u64::from(p) + 50) / 100) as u32,
-            ),
+        // Never under its padding, as a box with a width of its own is not: else it is counted narrower than it is placed.
+        let part = |len: Length, total: Option<u32>, own: u32, pad: u32| match (len, total) {
+            (Length::Percent(p), Some(t)) => {
+                let px = (((u64::from(t) * u64::from(p) + 50) / 100) as u32).max(pad);
+                (Length::Fixed(px), px)
+            }
             (Length::Percent(_), None) => (Length::Content, own),
             (other, _) => (other, own),
         };
@@ -1232,8 +1234,8 @@ impl<const N: usize> Tree<N> {
             Axis::Row => (main, Some(cross)),
             Axis::Column => (Some(cross), main),
         };
-        (st.width, size.w) = part(st.width, wt, size.w);
-        (st.height, size.h) = part(st.height, ht, size.h);
+        (st.width, size.w) = part(st.width, wt, size.w, st.pad_w());
+        (st.height, size.h) = part(st.height, ht, size.h, st.pad_h());
         #[cfg(feature = "box-model")]
         {
             st = st.with_bounds_in((wt, ht));
@@ -3553,7 +3555,8 @@ mod tests {
                     continue;
                 };
                 let (st, rect) = (t.nodes[i].style, t.nodes[i].rect);
-                let inner = rect.inset(st.pad());
+                // (Inside the padding also where the padding takes all of one side: see `Style::inner`.)
+                let inner = st.inner(rect);
                 let (main_total, cross_total) = match axis {
                     Axis::Column => (inner.h, inner.w),
                     Axis::Row => (inner.w, inner.h),

@@ -1138,8 +1138,27 @@ agreement with the other engine, sizes) are shown as facts; wall time is shown w
 - [x] **`Nodes::content_at(id, width)`**: a leaf's height from the width it is given (a text that wraps), measured at its
   widest and again once placed, as a wrapping row. Held to Taffy with a measure function (`walk.rs`, 0 of 303 000 on four
   seeds differ), to a layout from scratch, and in the `tree` fuzz target. The toolkit does not use it yet (`wrap_w`, settle passes).
-- [ ] **The two walks agree, as a test**: `flex_child`/`flex_item` and `child_of`, percent, pins, dense and soft wrapping are
-  written twice (by design, see above); each is held to its own from-scratch result, but no test holds one walk to the other.
+- [x] **The two walks agree, as a test** (`walks_agree.rs` in `fusuma-ui`): random trees of up to 40 boxes (rows, columns,
+  wrapping rows, grids, dense with `alloc`; percents, pins, margins and auto margins, least and most, shrink, basis, ratios,
+  spans) are built once and laid out by the toolkit's walk and by `tsubo::tree`; every box must be at the same place, to
+  the pixel. A tree that differs is made as small as it can be and counted by kind. 3 seeds of 30 000 and 3 of 40 000
+  agree; 10 of 11 mutants killed (the one left makes the first guess of a wrap width wrong, which costs time and not the
+  result). It found four faults, all fixed, each with a test of its own:
+  - toolkit: the inside of a box with no height had no width either (`Style::inner`), so what was in it came out 0 wide,
+    and what was in a box that is all padding sat at its corner;
+  - toolkit: a percent that comes out under the padding was counted that narrow and placed as wide as the padding, so it
+    stood past the end of its row;
+  - toolkit: a ratio made the other side from a length under the padding as written, not from the padding;
+  - `tsubo::tree`: a side made by a ratio was measured under its padding and placed at it.
+- [ ] **Where the two walks still differ** (left out of that test, each marked `KNOWN` in it):
+  - a wrapping row or grid as wide as what is in it, or under a box that is (a grid of 2 columns with one cell 124 wide:
+    the toolkit 31, `tsubo::tree` 124, and CSS would say 248);
+  - a wrapping row or grid in another one, without a width of its own (the toolkit measures it at its first guess);
+  - a percent of a box that is as big as what is in it (in CSS not defined either);
+  - a wrapping row squeezed until it has no width inside: the toolkit keeps 0 for "not placed yet" (`wrap_w`), measures
+    it at the first guess, and so gives it a height that is not that of the lines it places;
+  - the root: the toolkit gives it the screen, `tsubo::tree` its own lengths (the test gives it both).
+  Not in the test at all: text, baselines, `reverse` on wrapping rows, tracks of grids, `max_lines`, scrolling.
 - [ ] **Oracle gaps**: baselines, pins and `max_lines` have no Taffy oracle; overflowing cases are left out; the tolerance is up to 2 px.
 
 ### View layer: what to make better

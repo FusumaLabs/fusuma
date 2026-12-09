@@ -1934,3 +1934,24 @@ fn speed_of_a_long_grid() {
         );
     }
 }
+
+/// Found by holding this walk to the toolkit's (`walks_agree` in `fusuma-ui`): a side made by a ratio was measured under
+/// the padding and placed at the padding, so the box above was smaller than what is in it.
+#[test]
+fn regression_a_side_made_by_a_ratio_is_never_under_its_padding() {
+    let mut tree = Tree::new();
+    let page = tree.add(None, Style::DEFAULT);
+    let wide = tree.add(
+        Some(page),
+        Style {
+            width: Length::Fixed(32),
+            padding: [6; 4],
+            ratio: 4096,
+            ..Style::DEFAULT
+        },
+    );
+    layout(&mut tree, 0, BOUNDS);
+    // 32 over 4 is 8, and the padding alone is 12.
+    assert_eq!(tree.nodes[wide].rect, Rect::new(0, 0, 32, 12));
+    assert_eq!(tree.nodes[page].rect.h, 12);
+}

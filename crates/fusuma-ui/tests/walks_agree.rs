@@ -1,0 +1,693 @@
+//! The two layout walks against each other: `fusuma-ui` lays its tree out with a walk of its own over `tsubo`'s lines, wraps
+//! and grids, and `tsubo::tree` is the walk any other tree uses. What a child asks of its line, percents, pins, dense
+//! grids and wrapping at a width only the parent knows are written in both. The same random trees, laid out by both, must
+//! put every box at the same place, to the pixel.
+#![cfg(feature = "box-model")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::too_many_lines,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss
+)]
+
+use fusuma_render::Rect;
+use fusuma_render_integer::{Embedded, Frame};
+use fusuma_ui::{Axis, CrossAlign, Justify, Length, NodeId, Pin, SelfAlign, Style, Theme, Tree};
+use tsubo::Size;
+use tsubo::tree::{Nodes, Style as Plain, layout};
+
+fn plan() -> (u64, u32) {
+    let get = |k: &str| std::env::var(k).ok().and_then(|v| v.parse().ok());
+    (
+        get("ORACLE_SEED").unwrap_or(7),
+        get("ORACLE_CASES").unwrap_or(20_000) as u32,
+    )
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self, n: u32) -> u32 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((self.0 >> 33) % u64::from(n)) as u32
+    }
+
+    fn one_in(&mut self, n: u32) -> bool {
+        self.next(n) == 0
+    }
+}
+
+/// What a box is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum What {
+    Row,
+    Column,
+    /// A row that wraps.
+    Flow,
+    /// A grid of so many equal columns.
+    Grid(u8),
+    /// Nothing in it.
+    Leaf,
+}
+
+/// One box, said once for both trees.
+#[derive(Clone, Copy, Debug)]
+struct Spec {
+    what: What,
+    parent: Option<usize>,
+    width: Length,
+    height: Length,
+    padding: u8,
+    gap: u8,
+    row_gap: Option<u8>,
+    align: CrossAlign,
+    justify: Justify,
+    reverse: bool,
+    align_self: SelfAlign,
+    margin: [u8; 4],
+    auto: [bool; 4],
+    min: (u16, u16),
+    max: Option<(u16, u16)>,
+    shrink: u8,
+    basis: u16,
+    aspect: Option<(u16, u16)>,
+    span: u8,
+    row_span: u8,
+    dense: bool,
+    pin: Pin,
+    at: (i16, i16),
+}
+
+const SCREEN: (u32, u32) = (400, 300);
+
+fn length(r: &mut Rng, most: u32) -> Length {
+    match r.next(8) {
+        0 | 1 => Length::Fill(1 + r.next(3) as u16),
+        2 | 3 => Length::Content,
+        4 => Length::Percent(10 + r.next(90) as u8),
+        _ => Length::Fixed(5 + r.next(most)),
+    }
+}
+
+fn spec(r: &mut Rng, parent: Option<usize>, what: What) -> Spec {
+    let mut s = Spec {
+        what,
+        parent,
+        width: length(r, 120),
+        height: length(r, 60),
+        padding: if r.one_in(3) { r.next(9) as u8 } else { 0 },
+        gap: r.next(7) as u8,
+        row_gap: r.one_in(6).then(|| r.next(9) as u8),
+        align: [
+            CrossAlign::Start,
+            CrossAlign::Center,
+            CrossAlign::End,
+            CrossAlign::Stretch,
+        ][r.next(4) as usize],
+        justify: [
+            Justify::Start,
+            Justify::Center,
+            Justify::End,
+            Justify::SpaceBetween,
+            Justify::SpaceAround,
+            Justify::SpaceEvenly,
+        ][r.next(6) as usize],
+        reverse: r.one_in(8),
+        align_self: SelfAlign::Auto,
+        margin: [0; 4],
+        auto: [false; 4],
+        min: (0, 0),
+        max: None,
+        shrink: if r.one_in(3) { 1 + r.next(2) as u8 } else { 0 },
+        basis: 0,
+        aspect: None,
+        span: 1,
+        row_span: 1,
+        dense: false,
+        pin: Pin::Flow,
+        at: (0, 0),
+    };
+    if r.one_in(5) {
+        s.align_self = [
+            SelfAlign::Start,
+            SelfAlign::Center,
+            SelfAlign::End,
+            SelfAlign::Stretch,
+        ][r.next(4) as usize];
+    }
+    if r.one_in(4) {
+        s.margin = [0; 4].map(|_| r.next(6) as u8);
+    }
+    if r.one_in(12) {
+        s.auto = [r.one_in(2), r.one_in(2), r.one_in(2), r.one_in(2)];
+    }
+    if r.one_in(8) {
+        s.min = (r.next(80) as u16, r.next(40) as u16);
+    }
+    if r.one_in(8) {
+        s.max = Some((20 + r.next(150) as u16, 20 + r.next(90) as u16));
+    }
+    if r.one_in(10) {
+        s.basis = 5 + r.next(120) as u16;
+    }
+    if r.one_in(14) {
+        s.aspect = Some((1 + r.next(4) as u16, 1 + r.next(4) as u16));
+    }
+    if r.one_in(5) {
+        s.span = 1 + r.next(3) as u8;
+    }
+    if r.one_in(10) {
+        s.row_span = 1 + r.next(2) as u8;
+    }
+    if let What::Grid(cols) = what {
+        s.dense = cfg!(feature = "alloc") && cols >= 2 && r.one_in(2);
+    }
+    if parent.is_some() && r.one_in(12) {
+        s.pin = [
+            Pin::TopLeft,
+            Pin::TopRight,
+            Pin::BottomLeft,
+            Pin::BottomRight,
+            Pin::Center,
+            Pin::Top,
+            Pin::Bottom,
+            Pin::Left,
+            Pin::Right,
+        ][r.next(9) as usize];
+        s.at = (r.next(20) as i16 - 5, r.next(20) as i16 - 5);
+    }
+    s
+}
+
+/// A random tree of up to 40 boxes: the first is the screen, a column or row as wide and tall as it.
+fn case(r: &mut Rng) -> Vec<Spec> {
+    let top = if r.one_in(2) { What::Row } else { What::Column };
+    let mut all = vec![spec(r, None, top)];
+    all[0].width = Length::Fixed(SCREEN.0);
+    all[0].height = Length::Fixed(SCREEN.1);
+    all[0].margin = [0; 4];
+    all[0].auto = [false; 4];
+    all[0].min = (0, 0);
+    all[0].max = None;
+    all[0].aspect = None;
+    let count = 2 + r.next(38) as usize;
+    let mut boxes = vec![0usize];
+    while all.len() < count {
+        let parent = boxes[r.next(boxes.len() as u32) as usize];
+        let what = match r.next(12) {
+            0 | 1 => What::Row,
+            2 | 3 => What::Column,
+            4 => What::Flow,
+            5 => What::Grid(1 + r.next(4) as u8),
+            _ => What::Leaf,
+        };
+        if what != What::Leaf {
+            boxes.push(all.len());
+        }
+        let one = spec(r, Some(parent), what);
+        all.push(one);
+    }
+    for i in 0..all.len() {
+        while let Some(change) = left_out(&all, i) {
+            match change {
+                Change::Width(u, to) => all[u].width = to,
+                Change::Height(u, to) => all[u].height = to,
+            }
+        }
+    }
+    all
+}
+
+/// What to change in a tree for a box to be let in.
+enum Change {
+    Width(usize, Length),
+    Height(usize, Length),
+}
+
+/// Where the two walks are known to differ, so that the rest can be held: the change that lets box `i` in.
+fn left_out(all: &[Spec], i: usize) -> Option<Change> {
+    let s = &all[i];
+    let wraps = |s: &Spec| matches!(s.what, What::Flow | What::Grid(_));
+    // KNOWN: a wrapping row or a grid as wide as what is in it, or under a box that is.
+    if wraps(s) {
+        let mut up = Some(i);
+        while let Some(u) = up {
+            if all[u].width == Length::Content {
+                return Some(Change::Width(u, Length::Fill(1)));
+            }
+            up = all[u].parent;
+        }
+    }
+    // KNOWN: a wrapping row or a grid under another, without a width of its own or a box with one between them.
+    if wraps(s) && !matches!(s.width, Length::Fixed(_)) {
+        let mut up = s.parent;
+        while let Some(u) = up {
+            if wraps(&all[u]) {
+                return Some(Change::Width(i, Length::Fixed(60)));
+            }
+            up = all[u]
+                .parent
+                .filter(|_| !matches!(all[u].width, Length::Fixed(_)));
+        }
+    }
+    let parent = &all[s.parent?];
+    // KNOWN: a percent of a box that is as big as what is in it.
+    if matches!(s.width, Length::Percent(_)) && parent.width == Length::Content {
+        return Some(Change::Width(i, Length::Fixed(30)));
+    }
+    if matches!(s.height, Length::Percent(_)) && parent.height == Length::Content {
+        return Some(Change::Height(i, Length::Fixed(20)));
+    }
+    None
+}
+
+fn let_in(all: &[Spec]) -> bool {
+    (0..all.len()).all(|i| left_out(all, i).is_none())
+}
+
+fn ours(all: &[Spec]) -> Vec<Rect> {
+    let mut tree = Tree::<64>::new();
+    let mut ids: Vec<NodeId> = Vec::new();
+    for s in all {
+        let mut st = Style::new()
+            .width(s.width)
+            .height(s.height)
+            .padding(u32::from(s.padding))
+            .gap(u32::from(s.gap))
+            .align(s.align)
+            .justify(s.justify)
+            .reverse(s.reverse)
+            .align_self(s.align_self)
+            .margin_sides(s.margin[0], s.margin[1], s.margin[2], s.margin[3])
+            .margin_auto(s.auto[0], s.auto[1], s.auto[2], s.auto[3])
+            .min_size(s.min.0, s.min.1)
+            .shrink(s.shrink)
+            .basis(s.basis)
+            .span(s.span)
+            .row_span(s.row_span)
+            .dense(s.dense);
+        if let Some(gap) = s.row_gap {
+            st = st.row_gap(u32::from(gap));
+        }
+        if let Some((w, h)) = s.max {
+            st = st.max_size(w, h);
+        }
+        if let Some((w, h)) = s.aspect {
+            st = st.aspect(w, h);
+        }
+        if s.pin != Pin::Flow {
+            st = st.pin(s.pin, s.at.0, s.at.1);
+        }
+        let parent = s.parent.map(|p| ids[p]);
+        ids.push(
+            match s.what {
+                What::Row => tree.row(parent, st),
+                What::Column => tree.column(parent, st),
+                What::Flow => tree.flow(parent, st),
+                What::Grid(cols) => tree.grid(parent, cols, st),
+                What::Leaf => tree.spacer(parent, st),
+            }
+            .unwrap(),
+        );
+    }
+    let mut px = [0u16; 1];
+    let screen = Embedded::new(Frame::new(1, 1, &mut px[..]).unwrap());
+    tree.update(
+        &screen,
+        &Theme::CYBERDECK,
+        Rect::new(0, 0, SCREEN.0, SCREEN.1),
+    );
+    ids.iter().map(|&id| tree.rect(id).unwrap()).collect()
+}
+
+/// The tree `tsubo::tree` lays out: the specs, and what it keeps for each.
+struct Flat {
+    style: Vec<Plain>,
+    parent: Vec<Option<usize>>,
+    first: Vec<Option<usize>>,
+    next: Vec<Option<usize>>,
+    measured: Vec<Size>,
+    rect: Vec<tsubo::Rect>,
+    cell: Vec<Option<(u32, u32)>>,
+    rows: [u8; 128],
+}
+
+impl Nodes for Flat {
+    type Id = usize;
+    fn style(&self, id: usize) -> Plain {
+        self.style[id]
+    }
+    fn parent(&self, id: usize) -> Option<usize> {
+        self.parent[id]
+    }
+    fn first_child(&self, id: usize) -> Option<usize> {
+        self.first[id]
+    }
+    fn next_sibling(&self, id: usize) -> Option<usize> {
+        self.next[id]
+    }
+    fn content(&self, _: usize) -> Size {
+        Size::default()
+    }
+    fn measured(&self, id: usize) -> Size {
+        self.measured[id]
+    }
+    fn set_measured(&mut self, id: usize, size: Size) {
+        self.measured[id] = size;
+    }
+    fn rect(&self, id: usize) -> tsubo::Rect {
+        self.rect[id]
+    }
+    fn set_rect(&mut self, id: usize, rect: tsubo::Rect) {
+        self.rect[id] = rect;
+    }
+    fn cell(&self, id: usize) -> Option<(u32, u32)> {
+        self.cell[id]
+    }
+    fn set_cell(&mut self, id: usize, cell: Option<(u32, u32)>) {
+        self.cell[id] = cell;
+    }
+    fn scratch(&mut self) -> &mut [u8] {
+        &mut self.rows
+    }
+}
+
+fn theirs(all: &[Spec]) -> Vec<Rect> {
+    let n = all.len();
+    let mut flat = Flat {
+        style: Vec::new(),
+        parent: all.iter().map(|s| s.parent).collect(),
+        first: vec![None; n],
+        next: vec![None; n],
+        measured: vec![Size::default(); n],
+        rect: vec![tsubo::Rect::default(); n],
+        cell: vec![None; n],
+        rows: [0; 128],
+    };
+    let mut last = vec![None::<usize>; n];
+    for (i, s) in all.iter().enumerate() {
+        if let Some(p) = s.parent {
+            match last[p] {
+                Some(l) => flat.next[l] = Some(i),
+                None => flat.first[p] = Some(i),
+            }
+            last[p] = Some(i);
+        }
+        let pad = u32::from(s.padding);
+        flat.style.push(Plain {
+            axis: if s.what == What::Row {
+                Axis::Row
+            } else {
+                Axis::Column
+            },
+            width: s.width,
+            height: s.height,
+            padding: [pad; 4],
+            gap: u32::from(s.gap),
+            align: s.align,
+            justify: s.justify,
+            reverse: s.reverse,
+            align_self: s.align_self,
+            margin: s.margin.map(u32::from),
+            auto_margin: s.auto,
+            min: Size::new(u32::from(s.min.0), u32::from(s.min.1)),
+            max: s.max.map_or(Size::new(u32::MAX, u32::MAX), |(w, h)| {
+                Size::new(u32::from(w), u32::from(h))
+            }),
+            shrink: u32::from(s.shrink),
+            basis: u32::from(s.basis),
+            ratio: s
+                .aspect
+                .map_or(0, |(w, h)| Style::new().aspect(w, h).ratio_of()),
+            wrap: s.what == What::Flow,
+            cols: if let What::Grid(cols) = s.what {
+                cols
+            } else {
+                0
+            },
+            row_gap: s.row_gap.map(u32::from),
+            span: s.span,
+            row_span: s.row_span,
+            dense: s.dense,
+            pin: s.pin,
+            at: (i32::from(s.at.0), i32::from(s.at.1)),
+            ..Plain::DEFAULT
+        });
+    }
+    layout(&mut flat, 0, tsubo::Rect::new(0, 0, SCREEN.0, SCREEN.1));
+    flat.rect
+        .iter()
+        .map(|r| Rect::new(r.x, r.y, r.w, r.h))
+        .collect()
+}
+
+fn differs(all: &[Spec]) -> Option<usize> {
+    let (a, b) = (ours(all), theirs(all));
+    // KNOWN: a wrapping row squeezed until it has no width inside. The toolkit keeps 0 for "not placed yet", and measures
+    // it at its first guess.
+    if (0..all.len()).any(|i| all[i].what == What::Flow && b[i].w <= 2 * u32::from(all[i].padding))
+    {
+        return None;
+    }
+    (0..all.len()).find(|&i| a[i] != b[i])
+}
+
+/// A box with nothing said.
+fn plain(what: What, parent: Option<usize>) -> Spec {
+    Spec {
+        what,
+        parent,
+        width: Length::Content,
+        height: Length::Content,
+        padding: 0,
+        gap: 0,
+        row_gap: None,
+        align: CrossAlign::Start,
+        justify: Justify::Start,
+        reverse: false,
+        align_self: SelfAlign::Auto,
+        margin: [0; 4],
+        auto: [false; 4],
+        min: (0, 0),
+        max: None,
+        shrink: 0,
+        basis: 0,
+        aspect: None,
+        span: 1,
+        row_span: 1,
+        dense: false,
+        pin: Pin::Flow,
+        at: (0, 0),
+    }
+}
+
+/// The fields of a box that say something, each with a way to take it back.
+fn said(s: &Spec) -> Vec<(&'static str, Spec)> {
+    let d = plain(s.what, s.parent);
+    let mut out = Vec::new();
+    macro_rules! field {
+        ($($f:ident),*) => {$(
+            if format!("{:?}", s.$f) != format!("{:?}", d.$f) {
+                let mut t = *s;
+                t.$f = d.$f;
+                out.push((stringify!($f), t));
+            }
+        )*};
+    }
+    field!(
+        width, height, padding, gap, row_gap, align, justify, reverse, align_self, margin, auto,
+        min, max, shrink, basis, aspect, span, row_span, dense, pin, at
+    );
+    if s.what != What::Leaf && s.what != What::Column && s.parent.is_some() {
+        let mut t = *s;
+        t.what = What::Column;
+        out.push(("what", t));
+    }
+    out
+}
+
+/// The smallest tree found that still differs: boxes with nothing under them taken out and fields taken back, one at a time.
+fn smallest(mut all: Vec<Spec>) -> Vec<Spec> {
+    loop {
+        let mut smaller = false;
+        let mut i = all.len();
+        while i > 1 {
+            i -= 1;
+            if all.iter().any(|s| s.parent == Some(i)) {
+                continue;
+            }
+            let mut t = all.clone();
+            t.remove(i);
+            for s in &mut t {
+                s.parent = s.parent.map(|p| if p > i { p - 1 } else { p });
+            }
+            if let_in(&t) && differs(&t).is_some() {
+                all = t;
+                smaller = true;
+            }
+        }
+        for i in 0..all.len() {
+            for (name, back) in said(&all[i]) {
+                // The screen stays as wide and tall as it is.
+                if i == 0 && matches!(name, "width" | "height") {
+                    continue;
+                }
+                let mut t = all.clone();
+                t[i] = back;
+                if let_in(&t) && differs(&t).is_some() {
+                    all = t;
+                    smaller = true;
+                }
+            }
+        }
+        if !smaller {
+            return all;
+        }
+    }
+}
+
+fn show(all: &[Spec]) -> String {
+    let (a, b) = (ours(all), theirs(all));
+    let mut out = String::new();
+    for (k, s) in all.iter().enumerate() {
+        let d = plain(s.what, s.parent);
+        let mut line = format!("  {k}: {:?} in {:?}", s.what, s.parent);
+        macro_rules! field {
+            ($($f:ident),*) => {$(
+                if format!("{:?}", s.$f) != format!("{:?}", d.$f) {
+                    line += &format!(" {}={:?}", stringify!($f), s.$f);
+                }
+            )*};
+        }
+        field!(
+            width, height, padding, gap, row_gap, align, justify, reverse, align_self, margin,
+            auto, min, max, shrink, basis, aspect, span, row_span, dense, pin, at
+        );
+        let mark = if a[k] == b[k] { "" } else { "   <-- differs" };
+        out += &format!(
+            "{line}\n       toolkit {:?} tree {:?}{mark}\n",
+            (a[k].x, a[k].y, a[k].w, a[k].h),
+            (b[k].x, b[k].y, b[k].w, b[k].h)
+        );
+    }
+    out
+}
+
+/// What kind of tree it is, to count the kinds: the boxes and what each says, without the numbers.
+fn kind(all: &[Spec]) -> String {
+    all.iter()
+        .map(|s| {
+            let names: Vec<_> = said(s)
+                .into_iter()
+                .map(|(n, _)| n)
+                .filter(|n| *n != "what")
+                .collect();
+            let what = match s.what {
+                What::Grid(_) => "Grid".to_string(),
+                w => format!("{w:?}"),
+            };
+            format!("{what}[{}]", names.join(","))
+        })
+        .collect::<Vec<_>>()
+        .join(" > ")
+}
+
+#[test]
+fn the_toolkit_walk_and_the_tree_walk_put_every_box_at_the_same_place() {
+    let (seed, cases) = plan();
+    let mut r = Rng(seed);
+    let mut wrong = 0u32;
+    let mut kinds = std::collections::BTreeMap::<String, (u32, String)>::new();
+    for _ in 0..cases {
+        let all = case(&mut r);
+        if differs(&all).is_some() {
+            wrong += 1;
+            let small = smallest(all);
+            let e = kinds
+                .entry(kind(&small))
+                .or_insert_with(|| (0, show(&small)));
+            e.0 += 1;
+        }
+    }
+    let mut by: Vec<_> = kinds.into_iter().collect();
+    by.sort_by_key(|(_, (n, _))| std::cmp::Reverse(*n));
+    for (k, (n, shown)) in by.iter().take(25) {
+        eprintln!("{n} x {k}\n{shown}");
+    }
+    assert_eq!(
+        wrong,
+        0,
+        "{wrong} of {cases} trees differ, {} kinds",
+        by.len()
+    );
+}
+
+/// The screen and the boxes given under it, each under the one before it; both walks must put the last one at `at`.
+fn chain(top: What, under: &[Spec], at: (i32, i32, u32, u32)) {
+    let mut all = vec![plain(top, None)];
+    (all[0].width, all[0].height) = (Length::Fixed(SCREEN.0), Length::Fixed(SCREEN.1));
+    for (i, s) in under.iter().enumerate() {
+        all.push(Spec {
+            parent: Some(i),
+            ..*s
+        });
+    }
+    let want = Rect::new(at.0, at.1, at.2, at.3);
+    assert_eq!(ours(&all).last(), Some(&want), "the toolkit");
+    assert_eq!(theirs(&all).last(), Some(&want), "the tree");
+}
+
+/// Found by the test above: the toolkit took the inside of a box with no height to have no width either, so what was in
+/// it came out 0 wide.
+#[test]
+fn regression_a_box_with_no_height_still_gives_its_children_its_width() {
+    let fill = Spec {
+        width: Length::Fill(1),
+        ..plain(What::Column, None)
+    };
+    chain(What::Column, &[fill, fill], (0, 0, 400, 0));
+    // And one that is all padding puts what is in it inside the padding.
+    let padded = Spec {
+        padding: 8,
+        ..plain(What::Column, None)
+    };
+    chain(What::Row, &[padded, plain(What::Leaf, None)], (8, 8, 0, 0));
+}
+
+/// Found by the test above: the toolkit counted a percent that comes out under the padding as that narrow, and placed it
+/// as wide as its padding, so it stood past the end of its row.
+#[test]
+fn regression_a_percent_under_its_padding_is_counted_as_wide_as_it_is_placed() {
+    let row = Spec {
+        width: Length::Fixed(48),
+        justify: Justify::End,
+        ..plain(What::Row, None)
+    };
+    let small = Spec {
+        width: Length::Percent(15),
+        padding: 6,
+        ..plain(What::Column, None)
+    };
+    chain(What::Row, &[row, small], (36, 0, 12, 12));
+}
+
+/// Found by the test above: a length under the padding is the padding, and the toolkit made the other side from the
+/// length as written.
+#[test]
+fn regression_a_ratio_makes_the_other_side_from_the_padding_when_the_length_is_under_it() {
+    let tall = Spec {
+        width: Length::Fixed(10),
+        padding: 8,
+        aspect: Some((1, 4)),
+        ..plain(What::Leaf, None)
+    };
+    chain(
+        What::Row,
+        &[plain(What::Column, None), tall],
+        (0, 0, 16, 64),
+    );
+}
