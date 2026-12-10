@@ -16,6 +16,16 @@ pub enum Effect {
     Radial,
     /// A curve stroked in dashes.
     Dashes,
+    /// The same curve, unbroken, to compare with.
+    Solid,
+    /// Dots: a dash as long as the line is wide.
+    Dots,
+    /// Long dashes with long gaps.
+    Long,
+    /// A thick dashed line.
+    Thick,
+    /// A box with round corners, outlined in dashes (a drop zone, a placeholder).
+    Frame,
 }
 
 impl Effect {
@@ -25,7 +35,12 @@ impl Effect {
             Self::Linear => "Linear gradient",
             Self::Stops => "Three stops, rounded",
             Self::Radial => "Radial gradient",
-            Self::Dashes => "Dashed stroke",
+            Self::Dashes => "Dashed",
+            Self::Solid => "Solid",
+            Self::Dots => "Dotted",
+            Self::Long => "Long dashes",
+            Self::Thick => "Thick",
+            Self::Frame => "Dashed outline",
         }
     }
 }
@@ -62,9 +77,9 @@ impl Widget for Swatch {
                     .stop(700, INK),
             ),
             2 => canvas.fill_gradient(all, w.min(h) / 2, Gradient::radial(SUN, SKY)),
-            _ => {
+            n => {
                 let (x1, x2, y) = (4, w as i32 - 4, h as i32 / 2);
-                let path = [
+                let curve = [
                     PathCmd::MoveTo(Point::new(x1, y)),
                     PathCmd::CubicTo(
                         Point::new(x1 + (x2 - x1) / 3, y - 40),
@@ -72,7 +87,30 @@ impl Widget for Swatch {
                         Point::new(x2, y),
                     ),
                 ];
-                canvas.stroke_path_dashed(&path, 3, Dash::new(8, 5), INK);
+                match n {
+                    3 => canvas.stroke_path_dashed(&curve, 3, Dash::new(8, 5), INK),
+                    4 => canvas.stroke_path(&curve, 3, INK),
+                    5 => canvas.stroke_path_dashed(&curve, 3, Dash::new(3, 7), INK),
+                    6 => canvas.stroke_path_dashed(&curve, 3, Dash::new(18, 10), INK),
+                    7 => canvas.stroke_path_dashed(&curve, 6, Dash::new(12, 8), INK),
+                    _ => {
+                        // A rectangle with corners cut by quadratic curves.
+                        let (l, t, r, b, c) = (4, 4, w as i32 - 4, h as i32 - 4, 12);
+                        let frame = [
+                            PathCmd::MoveTo(Point::new(l + c, t)),
+                            PathCmd::LineTo(Point::new(r - c, t)),
+                            PathCmd::QuadTo(Point::new(r, t), Point::new(r, t + c)),
+                            PathCmd::LineTo(Point::new(r, b - c)),
+                            PathCmd::QuadTo(Point::new(r, b), Point::new(r - c, b)),
+                            PathCmd::LineTo(Point::new(l + c, b)),
+                            PathCmd::QuadTo(Point::new(l, b), Point::new(l, b - c)),
+                            PathCmd::LineTo(Point::new(l, t + c)),
+                            PathCmd::QuadTo(Point::new(l, t), Point::new(l + c, t)),
+                            PathCmd::Close,
+                        ];
+                        canvas.stroke_path_dashed(&frame, 2, Dash::new(6, 4), INK);
+                    }
+                }
             }
         }
     }

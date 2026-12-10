@@ -1521,7 +1521,16 @@ pub fn effects<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         .gap(look.sm),
         column((
             (!look.micro).then(|| section("Strokes")),
-            swatch(Effect::Dashes, 3),
+            wrap((
+                swatch(Effect::Solid, 4),
+                swatch(Effect::Dashes, 3),
+                swatch(Effect::Dots, 5),
+                swatch(Effect::Long, 6),
+                swatch(Effect::Thick, 7),
+                swatch(Effect::Frame, 8),
+            ))
+            .width(Length::Fill(1))
+            .gap(look.md),
         ))
         .gap(look.sm),
         (!look.micro).then(|| section("Frosted glass")),

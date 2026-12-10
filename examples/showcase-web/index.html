@@ -21,6 +21,15 @@
   #site a:hover, #site a:focus-visible { color: #fff; }
   #site .home { color: #f3efe6; font-weight: 650; display: inline-flex; align-items: center; gap: .5rem; }
   #site .sp { flex: 1; }
+  #site button { font: inherit; color: #a9b0bf; background: none; border: 1px solid #262b36; border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+  #site button:hover, #site button:focus-visible { color: #fff; border-color: #4a5160; }
+  #site select { max-width: 220px; font: inherit; color: #a9b0bf; background: #0b0d12; border: 1px solid #262b36; border-radius: 6px; padding: 5px 8px; }
+  /* A device preview: the same page in a frame of the device's size, scaled down to fit under the bar. */
+  #stage { display: none; align-items: center; justify-content: center; height: calc(100vh - 44px); overflow: hidden; background: #0b0d12; }
+  body.device #stage { display: flex; }
+  body.device #fusuma { display: none; }
+  #stage .dev { position: relative; flex: none; border: 1px solid #262b36; border-radius: 14px; overflow: hidden; background: #101218; }
+  #stage iframe { border: 0; transform-origin: 0 0; position: absolute; left: 0; top: 0; }
   #site .live { color: #ee6a4b; font-weight: 600; }
   @media (max-width: 560px) { #site .opt { display: none; } }
 </style>
@@ -34,10 +43,96 @@
   <a class="opt" href="/platforms/">Platforms</a>
   <span class="sp"></span>
   <span class="live">Live demo</span>
+  <select id="device" aria-label="Device">
+    <option value="">Fit to window</option>
+    <optgroup label="iPhone">
+      <option value="375x667">iPhone SE 375 × 667</option>
+      <option value="393x852">iPhone 15 393 × 852</option>
+      <option value="430x932">iPhone 15 Pro Max 430 × 932</option>
+    </optgroup>
+    <optgroup label="Android">
+      <option value="412x915">Pixel 8 412 × 915</option>
+      <option value="360x780">Galaxy S24 360 × 780</option>
+      <option value="673x841">Galaxy Z Fold, open 673 × 841</option>
+    </optgroup>
+    <optgroup label="Tablet">
+      <option value="744x1133">iPad mini 744 × 1133</option>
+      <option value="834x1194">iPad Pro 11" 834 × 1194</option>
+      <option value="800x1280">Android tablet 800 × 1280</option>
+    </optgroup>
+    <optgroup label="Sideways">
+      <option value="852x393">iPhone 15, sideways 852 × 393</option>
+      <option value="915x412">Pixel 8, sideways 915 × 412</option>
+      <option value="1194x834">iPad Pro, sideways 1194 × 834</option>
+    </optgroup>
+    <optgroup label="Computer">
+      <option value="1280x800">Laptop 1280 × 800</option>
+      <option value="1920x1080">Desktop 1920 × 1080</option>
+      <option value="2560x1080">Ultrawide 2560 × 1080</option>
+    </optgroup>
+    <optgroup label="Watch">
+      <option value="198x242">Apple Watch 45 mm 198 × 242</option>
+      <option value="205x251">Apple Watch Ultra 205 × 251</option>
+      <option value="216x216">Galaxy Watch 6 216 × 216</option>
+      <option value="192x192">Pixel Watch 2 192 × 192</option>
+    </optgroup>
+    <optgroup label="ESP32 boards">
+      <option value="280x456">S3 AMOLED 1.64" 280 × 456</option>
+      <option value="368x448">S3 AMOLED 1.8" 368 × 448</option>
+      <option value="410x502">S3 AMOLED 2.06" 410 × 502</option>
+      <option value="450x600">S3 AMOLED 2.41" 450 × 600</option>
+      <option value="466x466">S3 AMOLED 1.75" round 466 × 466</option>
+      <option value="480x480">C6 AMOLED 2.16" 480 × 480</option>
+      <option value="1024x600">P4 7" touch 1024 × 600</option>
+      <option value="200x200">E-paper 1.54" 200 × 200</option>
+      <option value="400x300">E-paper 4.2" RLCD 400 × 300</option>
+      <option value="800x480">E-paper 3.97" 800 × 480</option>
+    </optgroup>
+  </select>
+  <button id="full" type="button" aria-label="Full screen" title="Full screen (Ctrl+Cmd+F)">Full screen</button>
 </nav>
 <h1 class="sr">Fusuma components, running live</h1>
+<div id="stage"><div class="dev"><iframe id="devframe" title="Fusuma on a device" tabindex="0"></iframe></div></div>
 <canvas id="fusuma" tabindex="0" aria-label="The Fusuma gallery"></canvas>
 <script>if (window.parent === window) document.body.classList.add("top");</script>
+<script>
+  // Like the desktop showcase: a button and Ctrl+Cmd+F toggle full screen (a browser asks for a click or a key first).
+  (function () {
+    function toggle() {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else document.documentElement.requestFullscreen && document.documentElement.requestFullscreen();
+    }
+    document.getElementById("full").addEventListener("click", toggle);
+    // Device presets: the same address in a frame of the device's size. A frame has its own window size, so the app lays
+    // itself out for it (a phone gets the phone layout), as it would on the device.
+    var sel = document.getElementById("device"), fr = document.getElementById("devframe");
+    function fit() {
+      var v = sel.value; if (!v) return;
+      var d = v.split("x"), w = +d[0], h = +d[1], st = document.getElementById("stage");
+      var k = Math.min(1, (st.clientWidth - 32) / w, (st.clientHeight - 32) / h), box = fr.parentNode;
+      box.style.width = w * k + "px"; box.style.height = h * k + "px";
+      fr.style.width = w + "px"; fr.style.height = h + "px"; fr.style.transform = "scale(" + k + ")";
+    }
+    function apply() {
+      var on = !!sel.value;
+      document.body.classList.toggle("device", on);
+      if (on) { if (!fr.getAttribute("src")) fr.src = location.pathname + location.search; fit(); }
+      else fr.removeAttribute("src");
+      var u = new URL(location.href); if (on) u.searchParams.set("device", sel.value); else u.searchParams.delete("device");
+      history.replaceState(null, "", u);
+    }
+    sel.addEventListener("change", apply);
+    addEventListener("resize", fit);
+    var q = new URLSearchParams(location.search).get("device");
+    if (q && window.parent === window) { sel.value = q; if (sel.value === q) apply(); }
+    addEventListener("keydown", function (e) {
+      if (e.ctrlKey && e.metaKey && (e.key === "f" || e.key === "F")) { e.preventDefault(); toggle(); }
+    });
+    document.addEventListener("fullscreenchange", function () {
+      document.getElementById("full").textContent = document.fullscreenElement ? "Exit full screen" : "Full screen";
+    });
+  })();
+</script>
 <script type="module">
   import init from "./pkg/fusuma_showcase_web.js";
   init()
