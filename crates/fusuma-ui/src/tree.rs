@@ -3129,6 +3129,33 @@ impl<const N: usize> Tree<N> {
         }
     }
 
+    /// The first node under `root`, in drawing order, whose text is `text`.
+    #[must_use]
+    pub fn find_text(&self, root: NodeId, text: &str) -> Option<NodeId> {
+        let mut at = root;
+        loop {
+            if self.text(at) == Some(text) {
+                return Some(at);
+            }
+            // The next node in drawing order: the first child, else the next sibling, else one of an ancestor's.
+            at = match self.first_child(at) {
+                Some(c) => c,
+                None => {
+                    let mut up = at;
+                    loop {
+                        if up == root {
+                            return None;
+                        }
+                        if let Some(n) = self.next_sibling(up) {
+                            break n;
+                        }
+                        up = self.parent_of(up)?;
+                    }
+                }
+            };
+        }
+    }
+
     /// Whether the pointer is over `id`.
     #[must_use]
     pub fn is_hovered(&self, id: NodeId) -> bool {

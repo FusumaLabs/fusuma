@@ -18,6 +18,8 @@ pub enum Effect<M> {
     Focus(Id),
     /// Scroll the container called this to this many pixels from the top.
     ScrollTo(Id, i32),
+    /// Scroll the container called this so the first text in it that reads this is at its top.
+    ScrollToText(Id, &'static str),
     /// Show this text in the toast called this, for this many milliseconds once it is in.
     Toast(Id, &'static str, u32),
     /// Hide the toast called this now.
@@ -80,6 +82,12 @@ impl<M: Copy> Task<M> {
         Self::of(Effect::ScrollTo(id, offset))
     }
 
+    /// Scroll the container called `id` so the first text in it that reads `text` is at its top: a jump to a part of a page.
+    #[must_use]
+    pub const fn scroll_to_text(id: Id, text: &'static str) -> Self {
+        Self::of(Effect::ScrollToText(id, text))
+    }
+
     /// Show `text` in the toast called `id` for `hold_ms`.
     #[must_use]
     pub const fn toast(id: Id, text: &'static str, hold_ms: u32) -> Self {
@@ -132,6 +140,7 @@ impl<M: Copy> Task<M> {
                 Effect::After(ms, m) => Effect::After(ms, L::lift(m)),
                 Effect::Focus(id) => Effect::Focus(id),
                 Effect::ScrollTo(id, y) => Effect::ScrollTo(id, y),
+                Effect::ScrollToText(id, t) => Effect::ScrollToText(id, t),
                 Effect::Toast(id, text, hold) => Effect::Toast(id, text, hold),
                 Effect::HideToast(id) => Effect::HideToast(id),
                 #[cfg(feature = "async")]

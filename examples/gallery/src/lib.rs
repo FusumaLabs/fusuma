@@ -22,12 +22,12 @@ use fusuma::{
     App, Children, CrossAlign, Design, Either, Either3, Env, Id, Key, Length, NodeId, Palette,
     Pointer, Program, Round, Runner, Style, Sub, Surface, Task, Theme, Tree, View, bottom_sheet,
     button, column, dialog, item, lazy, menu, named, nav_row, row, scroll, section, spacer, styled,
-    text, widget,
+    text, text_field, widget,
 };
 use pages::wid;
 
 /// Nodes the tree can hold: the Pickers page, the busiest, with the sidebar of rows, uses about 400 with its closed overlays.
-pub const NODES: usize = 448;
+pub const NODES: usize = 512;
 
 /// How long the progress bar takes to fill, in milliseconds.
 const FILL_MS: u32 = 8000;
@@ -384,6 +384,59 @@ impl Page {
     /// The groups under Foundations, in order.
     pub const GROUPS: [&'static str; 3] = ["Tokens", "Shape", "Motion"];
 
+    /// The parts of the page, the titles of its cards: what the jump rows under it in the sidebar scroll to.
+    #[must_use]
+    pub const fn parts(self) -> &'static [&'static str] {
+        match self {
+            Self::Foundations => &[
+                "Colour",
+                "Corners",
+                "Spacing",
+                "Screen edges",
+                "Type",
+                "Icons",
+            ],
+            Self::Shape => &["Corners", "Sizes", "On widgets"],
+            Self::Elevation => &["Style", "On components"],
+            Self::Components => &["Who and what", "Messages", "Choose", "Where you are"],
+            Self::Data => &["Charts", "Table", "Timeline", "More"],
+            Self::Effects => &["Gradients", "Strokes", "Frosted glass", "Light that moves"],
+            Self::Images => &["Fit", "Anchor (the part that shows)"],
+            Self::Pickers => &[
+                "Select",
+                "Tree",
+                "Accordion",
+                "Split view",
+                "Tags",
+                "One-time code",
+                "Range",
+                "Drop zone",
+                "Overlays",
+                "Markdown",
+            ],
+            Self::Interaction => &[
+                "Combobox: a field that suggests",
+                "Draggable and drop target: move a task",
+                "Tiling: panes with bars to drag",
+                "Grid areas: a layout by name",
+            ],
+            Self::DateTime => &["Date", "Time"],
+            Self::Patterns => &[
+                "Messages and cards",
+                "Rail and a row that scrolls",
+                "A split and aligned columns",
+            ],
+            Self::Bars => &[
+                "Top bar and tools",
+                "Fields",
+                "Choose and act",
+                "Bottom bar",
+            ],
+            Self::Typography => &["Title", "Body", "Caption", "Code"],
+            _ => &[],
+        }
+    }
+
     /// The place of the page's section in [`Self::SECTIONS`].
     #[must_use]
     pub fn section_no(self) -> u8 {
@@ -542,6 +595,8 @@ pub struct Model {
     pub page: Page,
     /// The sidebar rows folded shut: bit `n` of a section (see `Page::SECTIONS`), bit `9 + n` of a group (`Page::GROUPS`).
     pub fold: u16,
+    /// What the sidebar's filter box says: only the pages with it in their name, section or group are listed.
+    pub side_filter: fusuma::InputText,
     /// Watch only: a page is open (otherwise the tile grid shows).
     pub open: bool,
     /// Dark or light, as the mode and the platform make it.
@@ -613,6 +668,7 @@ impl Model {
         Self {
             page: Page::Foundations,
             fold: 0,
+            side_filter: fusuma::InputText::new(""),
             open: false,
             dark: true,
             mode: Mode::System,
@@ -1138,6 +1194,12 @@ impl Model {
                 self.status = Buf::fmt(format_args!("Page: {}", page.name()));
             }
             P::FoldRow(bit) => self.fold ^= 1 << bit,
+            P::SideFilter(text) => self.side_filter = text,
+            P::Jump(i) => {
+                if let Some(title) = self.page.parts().get(usize::from(i)) {
+                    return Task::scroll_to_text(wid::CONTENT, title);
+                }
+            }
             P::Show(page) => self.show(page),
             P::Open(page) => {
                 self.page = page;
@@ -1546,78 +1608,156 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
     } else {
         let side = if cells { wide(240) } else { rsp.sidebar };
         let fold = m.fold;
-        let key = (m.page.name(), design.title(), sp.sm, sp.xs, side, fold);
+        let query = m.side_filter.as_str().trim();
+        let key = (
+            m.page.name(),
+            design.title(),
+            sp.sm,
+            sp.xs,
+            side,
+            fold,
+            query,
+        );
         let sidebar = lazy(&key, move || {
             // How many pages a row stands for, as text to put at its end.
             const NUMS: [&str; 24] = [
                 "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14",
                 "15", "16", "17", "18", "19", "20", "21", "22", "23",
             ];
-            let pages = &shown[..count];
+            // The pages listed: those the filter lets through. A filter opens every row, so nothing found is folded away.
+            let listed = |p: Page| {
+                !m.hidden(p)
+                    && (pages::has(p.name(), query)
+                        || pages::has(p.section(), query)
+                        || pages::has(p.group(), query))
+            };
+            let mut found = [Page::Foundations; Page::COUNT];
+            let mut n_found = 0;
+            for p in Page::ALL {
+                if listed(p) {
+                    found[n_found] = p;
+                    n_found += 1;
+                }
+            }
+            let pages = &found[..n_found];
+            let filtering = !query.is_empty();
             let in_section = |s: u8| pages.iter().filter(|p| p.section_no() == s).count();
             let in_group = |g: u8| pages.iter().filter(|p| p.group_no() == Some(g)).count();
-            // Per page: its section's row (over the first page of the section), its group's row, then the page, unless folded.
-            let entries: [_; 3 * Page::COUNT] = core::array::from_fn(|k| {
-                let p = Page::ALL[k / 3];
-                if m.hidden(p) {
-                    return None;
+            // The rows, top down: a section's, a group's, a page's, and under the page on show the jumps to its parts. One
+            // kind of row for all of them, so the list stays small.
+            #[derive(Clone, Copy)]
+            enum Row {
+                Section(u8),
+                Group(u8),
+                Page(Page),
+                Jump(Page, u8),
+            }
+            const ROWS: usize = 64;
+            let mut rows = [None; ROWS];
+            let mut at = 0;
+            let mut push = |r: Row| {
+                if at < ROWS {
+                    rows[at] = Some(r);
+                    at += 1;
                 }
-                let before = pages
-                    .iter()
-                    .position(|x| *x == p)
-                    .and_then(|at| at.checked_sub(1))
-                    .map(|at| pages[at]);
+            };
+            for (i, &p) in pages.iter().enumerate() {
+                let before = i.checked_sub(1).map(|j| pages[j]);
                 let sec = p.section_no();
                 let new_section = before.map(Page::section) != Some(p.section());
-                let section_shut = fold & (1 << sec) != 0;
-                let group_shut = p.group_no().is_some_and(|g| fold & (1 << (9 + g)) != 0);
-                match k % 3 {
-                    0 => new_section.then(|| {
-                        Either3::First(nav_row(
-                            p.section(),
+                if new_section {
+                    push(Row::Section(sec));
+                }
+                if !filtering && fold & (1 << sec) != 0 {
+                    continue;
+                }
+                if let Some(g) = p.group_no() {
+                    if new_section || before.map(Page::group) != Some(p.group()) {
+                        push(Row::Group(g));
+                    }
+                    if !filtering && fold & (1 << (9 + g)) != 0 {
+                        continue;
+                    }
+                }
+                push(Row::Page(p));
+                if p == m.page {
+                    for j in 0..p.parts().len().min(10) {
+                        push(Row::Jump(p, j as u8));
+                    }
+                }
+            }
+            let entries: [_; ROWS] = core::array::from_fn(|k| {
+                rows[k].map(|r| match r {
+                    Row::Section(sec) => named(
+                        nth(wid::SIDE_ROW0, k),
+                        nav_row(
+                            Page::SECTIONS[usize::from(sec)],
                             0,
-                            Some(!section_shut),
+                            Some(fold & (1 << sec) == 0 || filtering),
                             false,
                             NUMS[in_section(sec).min(23)],
                             Msg::FoldRow(sec),
-                        ))
-                    }),
-                    1 => p.group_no().filter(|_| !section_shut).and_then(|g| {
-                        (new_section || before.map(Page::group) != Some(p.group())).then(|| {
-                            Either3::Second(nav_row(
-                                p.group(),
-                                1,
-                                Some(!group_shut),
-                                false,
-                                NUMS[in_group(g).min(23)],
-                                Msg::FoldRow(9 + g),
-                            ))
-                        })
-                    }),
-                    _ => (!section_shut && !group_shut).then(|| {
-                        Either3::Third(named(
-                            nth(wid::SIDEBAR0, k / 3),
-                            nav_row(
-                                p.name(),
-                                if p.group().is_empty() { 1 } else { 2 },
-                                None,
-                                p == m.page,
-                                "",
-                                Msg::Go(p),
-                            ),
-                        ))
-                    }),
-                }
+                        ),
+                    ),
+                    Row::Group(g) => named(
+                        nth(wid::SIDE_ROW0, k),
+                        nav_row(
+                            Page::GROUPS[usize::from(g)],
+                            1,
+                            Some(fold & (1 << (9 + g)) == 0 || filtering),
+                            false,
+                            NUMS[in_group(g).min(23)],
+                            Msg::FoldRow(9 + g),
+                        ),
+                    ),
+                    Row::Page(p) => named(
+                        nth(
+                            wid::SIDEBAR0,
+                            Page::ALL.iter().position(|x| *x == p).unwrap_or(0),
+                        ),
+                        nav_row(
+                            p.name(),
+                            if p.group().is_empty() { 1 } else { 2 },
+                            None,
+                            p == m.page,
+                            "",
+                            Msg::Go(p),
+                        ),
+                    ),
+                    Row::Jump(p, j) => named(
+                        nth(wid::SIDE_ROW0, k),
+                        nav_row(
+                            p.parts()[usize::from(j)],
+                            if p.group().is_empty() { 2 } else { 3 },
+                            None,
+                            false,
+                            "",
+                            Msg::Jump(j),
+                        ),
+                    ),
+                })
             });
-            scroll(entries)
-                .cue(fusuma::Cue::Both)
-                .width(Length::Fixed(side))
-                .height(Length::Fill(1))
-                .padding(sp.sm)
-                .gap(sp.xs)
-                .align(CrossAlign::Stretch)
-                .background(Surface::Surface)
-                .round(Round::Medium)
+            column((
+                named(
+                    wid::SIDE_FILTER,
+                    text_field(m.side_filter.as_str())
+                        .placeholder("Filter")
+                        .on_input(|t| Msg::SideFilter(fusuma::InputText::new(t))),
+                ),
+                scroll(entries)
+                    .cue(fusuma::Cue::Both)
+                    .width(Length::Fill(1))
+                    .height(Length::Fill(1))
+                    .gap(sp.xs)
+                    .align(CrossAlign::Stretch),
+            ))
+            .width(Length::Fixed(side))
+            .height(Length::Fill(1))
+            .padding(sp.sm)
+            .gap(sp.sm)
+            .align(CrossAlign::Stretch)
+            .background(Surface::Surface)
+            .round(Round::Medium)
         });
         Either3::Third(
             row((sidebar, page()))
@@ -3056,6 +3196,78 @@ mod tests {
     }
 
     #[test]
+    fn the_filter_lists_only_the_pages_it_matches_and_opens_what_was_folded() {
+        let (mut s, mut r) = app();
+        s.frame(&mut r).unwrap();
+        s.send(Msg::FoldRow(9 + 1));
+        s.frame(&mut r).unwrap();
+        assert!(s.sidebar_item(Page::Shape).is_none(), "folded away");
+        s.send(Msg::SideFilter(fusuma::InputText::new("shape")));
+        s.frame(&mut r).unwrap();
+        assert!(s.sidebar_item(Page::Shape).is_some(), "a filter opens it");
+        assert!(s.sidebar_item(Page::Typography).is_none(), "not a match");
+        assert!(s.sidebar_item(Page::Buttons).is_none());
+        s.send(Msg::SideFilter(fusuma::InputText::new("BUTT")));
+        s.frame(&mut r).unwrap();
+        assert!(s.sidebar_item(Page::Buttons).is_some(), "whatever the case");
+        s.send(Msg::SideFilter(fusuma::InputText::new("")));
+        s.frame(&mut r).unwrap();
+        assert!(
+            s.sidebar_item(Page::Typography).is_some(),
+            "empty: all again"
+        );
+    }
+
+    #[test]
+    fn every_part_a_jump_row_names_is_on_its_page() {
+        for p in Page::ALL {
+            let (mut s, mut r) = app();
+            go(&mut s, p);
+            s.frame(&mut r).unwrap();
+            let content = s.find(wid::CONTENT).unwrap();
+            for part in p.parts() {
+                assert!(
+                    s.tree().find_text(content, part).is_some(),
+                    "no '{part}' on the {} page",
+                    p.name()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_jump_row_scrolls_the_page_to_its_part() {
+        let (mut s, mut r) = app();
+        go(&mut s, Page::Effects);
+        s.frame(&mut r).unwrap();
+        let content = s.find(wid::CONTENT).unwrap();
+        assert_eq!(s.tree().scroll_offset(content), Some(0));
+        let last = Page::Effects.parts().len() - 1;
+        for part in Page::Effects.parts() {
+            assert!(
+                s.tree().find_text(content, part).is_some(),
+                "no '{part}' on the Effects page"
+            );
+        }
+        s.send(Msg::Jump(last as u8));
+        s.frame(&mut r).unwrap();
+        assert!(
+            s.tree().scroll_offset(content).unwrap() > 100,
+            "the page moved down to {}: {:?} {:?} max {:?}",
+            Page::Effects.parts()[last],
+            s.tree()
+                .find_text(content, "Textures")
+                .and_then(|t| s.tree().rect(t)),
+            s.tree().rect(content),
+            s.tree().scroll_max(content)
+        );
+        // The jump rows are under the page on show only.
+        go(&mut s, Page::Buttons);
+        s.frame(&mut r).unwrap();
+        assert!(s.sidebar_item(Page::Buttons).is_some());
+    }
+
+    #[test]
     fn the_keyboard_drives_the_whole_app() {
         let (mut s, _) = app();
         s.key(Key::Next);
@@ -3066,7 +3278,9 @@ mod tests {
         );
         s.key(Key::Next);
         assert_eq!(s.tree().focused(), s.theme_button());
-        // The sidebar's section row and its Tokens group row come before the first page.
+        // The filter box, the sidebar's section row and its Tokens group row come before the first page.
+        s.key(Key::Next);
+        assert_eq!(s.tree().focused(), s.find(wid::SIDE_FILTER));
         s.key(Key::Next);
         s.key(Key::Next);
         s.key(Key::Next);

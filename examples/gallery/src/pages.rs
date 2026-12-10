@@ -93,6 +93,8 @@ pub mod wid {
     pub const DIALOG_OK: Id = Id::new(116);
     /// The sidebar's entry of the first page; the others follow in `Page::ALL`'s order.
     pub const SIDEBAR0: Id = Id::new(130);
+    pub const SIDE_FILTER: Id = Id::new(255);
+    pub const SIDE_ROW0: Id = Id::new(300);
     /// A watch's tile of the first page.
     pub const TILE0: Id = Id::new(160);
     /// The dropdown's row of the first palette, in `Palette::ALL`'s order.
@@ -285,6 +287,10 @@ pub enum PageMsg {
     Go(crate::Page),
     /// A section or group row of the sidebar: fold it or open it (the bit of `Model::fold`).
     FoldRow(u8),
+    /// The filter box of the sidebar was typed in.
+    SideFilter(fusuma::InputText),
+    /// A jump row under the page on show: scroll to the part of the page it names (its place in `Page::parts`).
+    Jump(u8),
     /// Show the page, from the host (an address, a script): nothing is said.
     Show(crate::Page),
     /// A tile of a watch's home screen: open the page.

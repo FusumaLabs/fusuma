@@ -535,6 +535,21 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
                         self.tree.scroll_to(n, offset);
                     }
                 }
+                Effect::ScrollToText(id, text) => {
+                    let found = self.tree.find(id).and_then(|n| {
+                        let t = self.tree.find_text(n, text)?;
+                        Some((
+                            n,
+                            self.tree.scroll_offset(n)?,
+                            self.tree.rect(n)?,
+                            self.tree.rect(t)?,
+                        ))
+                    });
+                    if let Some((n, from, at, r)) = found {
+                        // A little above, so the heading is not against the edge.
+                        self.tree.scroll_to(n, from + r.y - at.y - 8);
+                    }
+                }
                 Effect::Toast(id, text, hold) => {
                     if let Some(n) = self.tree.find(id) {
                         self.tree.show_toast(n, text, hold);
