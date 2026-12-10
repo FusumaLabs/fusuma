@@ -26,17 +26,11 @@ jobs:
     name: Rebuild fusuma.org
     runs-on: ubuntu-latest
     steps:
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: "0.116.1"
       - name: Dispatch
         env:
           TOKEN: ${{ secrets.FUSUMA_WEBSITE_DISPATCH_TOKEN }}
           SHA: ${{ github.sha }}
-        run: |
-          if [ -z "$TOKEN" ]; then
-            echo "::notice::FUSUMA_WEBSITE_DISPATCH_TOKEN is not set: the website was not told"
-            exit 0
-          fi
-          curl --fail-with-body -sS -X POST \
-            -H "Authorization: Bearer $TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            https://api.github.com/repos/FusumaLabs/fusuma-website/dispatches \
-            -d "{\"event_type\":\"fusuma-updated\",\"client_payload\":{\"sha\":\"$SHA\"}}"
+        run: nu scripts/ci/website_dispatch.nu

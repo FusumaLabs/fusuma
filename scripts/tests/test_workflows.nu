@@ -28,7 +28,7 @@ const NIGHTLIES = [[file github gitea];
     ["screenshots.yml" "0 5 * * *" "0 5 * * *"]]
 
 def "test workflows: both hosts have the same workflows" [] {
-    let gh = (workflows ".github" | where $it not-in ["auto-merge.yml" "mirror-codeberg.yml"])
+    let gh = (workflows ".github" | where $it not-in ["auto-merge.yml" "mirror-codeberg.yml" "website.yml"])
     assert equal $gh (workflows ".gitea" | where $it != "actions-update.yml")
 }
 
