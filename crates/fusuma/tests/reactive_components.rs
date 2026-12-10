@@ -1324,6 +1324,32 @@ fn a_tree_is_rows_indented_by_depth_that_open_and_close_their_children() {
     assert_eq!(a.tap("main.rs"), Some(M3::Row(2)));
 }
 
+#[test]
+fn a_nav_row_is_indented_shows_a_badge_and_one_press_sends_one_message() {
+    let view = column((
+        fusuma::nav_row("Foundations", 0, Some(true), false, "3", M3::Fold(0)),
+        fusuma::nav_row("Shape", 1, Some(false), false, "2", M3::Fold(1)),
+        fusuma::nav_row("Motion", 2, None, false, "", M3::Row(2)),
+    ));
+    let mut a = Mini3::new(&view);
+    a.frame();
+    let names = a.names();
+    assert!(names.iter().any(|n| n == "Foundations") && names.iter().any(|n| n == "Motion"));
+    assert!(
+        names.iter().any(|n| n == "3") && names.iter().any(|n| n == "2"),
+        "badges: {names:?}"
+    );
+    let x = |a: &Mini3, n: &str| {
+        a.tree
+            .rect(a.tree.semantics().find(|s| s.name == n).unwrap().id)
+            .unwrap()
+            .x
+    };
+    assert!(x(&a, "Motion") > x(&a, "Shape") && x(&a, "Shape") > x(&a, "Foundations"));
+    assert_eq!(a.tap("Shape"), Some(M3::Fold(1)));
+    assert_eq!(a.tap("Motion"), Some(M3::Row(2)));
+}
+
 static PIXEL: [u8; 16] = [
     255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
 ];

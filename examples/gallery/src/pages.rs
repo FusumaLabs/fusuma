@@ -283,6 +283,8 @@ pub enum PageMsg {
     // What the screen around the page sends.
     /// An entry of the sidebar: show the page and say so.
     Go(crate::Page),
+    /// A section or group row of the sidebar: fold it or open it (the bit of `Model::fold`).
+    FoldRow(u8),
     /// Show the page, from the host (an address, a script): nothing is said.
     Show(crate::Page),
     /// A tile of a watch's home screen: open the page.

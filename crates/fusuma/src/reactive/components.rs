@@ -1923,6 +1923,54 @@ pub fn tree_item<'a, M: Clone + 'a>(
     .align(CrossAlign::Center)
 }
 
+/// One row of a navigation tree, as in a showcase sidebar: indented by `depth`, a chevron when it has children (`expanded` is
+/// `Some`), the label, and a count or other `badge` at the end. One press, `on_press`, does it all: the app chooses the row and,
+/// for a branch, opens it or closes it. Build the tree as a column of rows, with the children of a closed branch left out.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{column, nav_row};
+/// let view = column((
+///     nav_row("Foundations", 0, Some(true), false, "", 1),
+///     nav_row("Tokens", 1, Some(false), false, "3", 2),
+///     nav_row("Shape", 2, None, true, "", 3),
+/// ));
+/// # fusuma::doc::picture::<i32, _>("nav_row", &view);
+/// let built = fusuma::doc::built::<i32, _>(&view);
+/// assert!(built.texts().contains(&"Tokens"));
+/// ```
+#[must_use]
+pub fn nav_row<'a, M: Clone + 'a>(
+    label: &'a str,
+    depth: u32,
+    expanded: Option<bool>,
+    selected: bool,
+    badge: &'a str,
+    on_press: M,
+) -> impl View<M> + 'a {
+    let mut it = item(label, selected).on_select(on_press);
+    if let Some(open) = expanded {
+        it = it.icon(if open {
+            fusuma_icons::Icon::ChevronDown
+        } else {
+            fusuma_icons::Icon::ChevronRight
+        });
+    }
+    row((
+        show(
+            depth > 0,
+            row(()).width(Length::Fixed(depth.saturating_mul(16))),
+        ),
+        column((it,))
+            .width(Length::Fill(1))
+            .align(CrossAlign::Stretch),
+        show(!badge.is_empty(), text(badge).caption()),
+    ))
+    .gap(4)
+    .align(CrossAlign::Center)
+}
+
 // ── Charts ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /// A line, area or bar chart of up to [`CHART_MAX`] values, scaled to its height.

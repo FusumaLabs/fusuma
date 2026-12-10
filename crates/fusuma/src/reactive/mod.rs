@@ -38,10 +38,10 @@ pub use components::{
     Breadcrumbs, Chart, Gauge, Image, Kbd, PAGE_SLOTS, PageDots, PageSlot, Pagination, STARS,
     SUGGESTIONS, Segmented, Segments, Select, Spinner, Splitter, Sprite, StepState, Steps, Table,
     Timeline, accordion, alert, area_chart, banner, bar_chart, breadcrumbs, carousel, chip,
-    code_block, combobox, dismissible_alert, empty_state, gauge, image, kbd, line_chart, page_dots,
-    page_window, pagination, rating, scale_samples, segmented, segments, select, skeleton,
-    snackbar, spinner, split_view, split_view_vertical, splitter, sprite, stat_card, step_state,
-    steps, table, tag, tile, timeline, tree_item,
+    code_block, combobox, dismissible_alert, empty_state, gauge, image, kbd, line_chart, nav_row,
+    page_dots, page_window, pagination, rating, scale_samples, segmented, segments, select,
+    skeleton, snackbar, spinner, split_view, split_view_vertical, splitter, sprite, stat_card,
+    step_state, steps, table, tag, tile, timeline, tree_item,
 };
 pub use container::{
     Animated, Classed, Column, Container, Flipping, Named, Presence, Row, Show, Styled, animate,

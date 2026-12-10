@@ -151,7 +151,11 @@ fn the_sidebar_keeps_a_faint_scrollbar_at_rest() {
         App::tick(&mut s, 16);
     }
     let item = s.sidebar_item(Page::Foundations).unwrap();
-    let side = s.tree().parent_of(item).unwrap();
+    // The item is in a column in the row of the entry, and the row is in the scrolling sidebar.
+    let t = s.tree();
+    let side = t
+        .parent_of(t.parent_of(t.parent_of(item).unwrap()).unwrap())
+        .unwrap();
     let alpha = s.tree().scrollbar_alpha(side, s.theme()).unwrap();
     assert!(
         (1..255).contains(&alpha),

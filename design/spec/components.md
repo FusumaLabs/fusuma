@@ -75,6 +75,7 @@ Made from `design/components.toml` by the test `design_catalog`; do not edit. Ev
 | `stepper` | A value with minus and plus buttons. | - | `color/primary` `color/border-strong` | Navigation |
 | `accordion` | A heading that opens and closes what is under it. | - | `color/surface` `color/border-strong` `item/hover-fill` | Navigation |
 | `tree_item` | One row of a tree: indented by depth, a chevron (right closed, down open) when it has children. | chosen, idle, hover, pressed | `item/chosen-fill` `item/hover-fill` `color/text-muted` | Navigation |
+| `nav_row` | One row of a navigation tree, as in the sidebar of the gallery: indented by depth, a chevron when it has children, the label, and a count at the end. One press does it all. | chosen, idle, hover, pressed | `item/chosen-fill` `item/hover-fill` `color/text-muted` | Navigation |
 | `top_bar` | The bar across the top: a title and actions. | - | `color/surface` `color/border` `text/title` | Navigation |
 | `toolbar` | A row of tools in a raised strip. | - | `color/surface-raised` `color/border` | Navigation |
 | `navigation_bar` | The bar at the bottom of a phone: destinations, the chosen one marked. | - | `color/surface` `color/primary` `color/text-muted` | Navigation |
