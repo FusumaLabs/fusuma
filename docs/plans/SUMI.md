@@ -1,0 +1,347 @@
+# sumi: a rendering engine of our own (plan, 2026-12-11)
+
+Working name **sumi** (ink). Check crates.io before the first commit; pick another short name if taken.
+
+Read [README.md](README.md) first: it has the rules of work and the order across all plans.
+
+## The aim
+
+One crate that draws Fusuma on a CPU and on a GPU, from a microcontroller to a desktop, a phone and the web:
+
+- every feature Vello's sparse-strip renderers have (the floor), by taking their code where ours has less;
+- **elevation**: two soft shadows on any rounded shape, in closed form;
+- **the Hyprland look**: blur of what is behind a surface, squircles, gradient borders that turn, glow, group opacity,
+  dimming, a shader over the screen, motion on everything;
+- **shaders written once in Rust** (pixshade), on the CPU and the GPU;
+- **geometry**: paths, strokes, dashes, clips by any shape, masks, affine transforms;
+- **speed**: at least Vello's on a user interface, far better on a small change.
+
+**Vello leaves the default build as early as the gates allow** (planned: end of R3). All work is on `main`.
+
+## Decisions
+
+1. **One crate.** The integer renderer is its base, always compiled; not a feature, not a sibling crate.
+2. **It picks for itself.** The target decides what is compiled; `Sumi::auto` probes at start (GPU adapter, SIMD,
+   cores, memory) and logs the choice with its reason. Features are overrides.
+3. **One path filler**, in fixed point with SIMD, the same bits on every machine. A second, Vello-derived `f32` filler
+   comes in only if the gate of R2 fails.
+4. **Vello's code is taken, with the notice kept** (MIT or Apache-2.0; add `crates/sumi/NOTICE` and a header in each
+   file that holds ported code), from `~/Projects/vello`:
+   - blend and compose modes: `vello_cpu/src/fine/{lowp,highp}/{blend,compose}.rs`
+   - layer filters: `vello_common/src/filter_effects.rs`, `vello_cpu/src/filter/*`, `vello_gpu/src/filter.rs`
+   - the closed form of a blurred rounded box: `vello_cpu/src/fine/common/rounded_blurred_rect.rs`
+   - image sampling and extend modes: `vello_cpu/src/fine/common/image.rs`
+   - glyphs (COLR, hinting, the cache): `glifo/`
+   - strip layout for the GPU and its scheduling: `vello_common/src/{strip,tile}.rs`, `vello_gpu/src/schedule/*`
+5. **Nothing in it knows a platform.** No `winit`, no Wayland, no OS crate. It draws into a `wgpu` texture or a pixel
+   buffer the host hands it.
+6. **Kept open for a compositor**: a texture from outside is an image with no copy, and damage is per output. Neither
+   is built now; neither may be designed out.
+7. **Motion is `fusuma-anim`'s.** The engine owes it: affine transforms, layers kept as textures, and paint values that
+   change without recording again. See [MOTION.md](MOTION.md).
+8. **On a GPU, a path is first a picture in the atlas.** Icons and small paths are filled once on the CPU, kept in the
+   atlas by (path, size, sub-pixel), and drawn as sprites. This is what lets Vello GPU go before the strip pipeline
+   exists. Strips on the GPU (R5) are for paths that are large or change each frame.
+
+## Why this can beat Vello for a user interface
+
+Vello's sparse-strip crates are about 52 000 lines, built for any vector picture. For a UI:
+
+1. **A UI is boxes, glyphs and images.** Vello flattens a rounded rectangle to a path, makes strips on the CPU and
+   uploads them. One instanced quad with a signed-distance function in the fragment shader does the same (GPUI, Iced's
+   quad pipeline, Hyprland).
+2. **We know what changed.** Fusuma has damage out of the diff. The adapter records the whole scene for Vello each
+   frame; on the GPU it also draws all of it.
+3. **We have a second renderer already.** `fusuma-render-integer`: strips in integers, smooth boxes, one-pass soft
+   shadows, gradients, atlas text, backdrop blur, no allocation. First frame on the S3 watch: 92 ms against 558 ms for
+   `vello_cpu` (ROADMAP).
+4. **The effects wanted are not Vello's.** Backdrop blur on Vello GPU is render, read back, blur on the CPU, draw
+   again. A shader needs a wrapper with 4 integers.
+
+Not promised: faster than Vello on a large vector picture (a map, a complex SVG). The aim there is within 1.5x.
+
+## What exists
+
+| Crate | Lines | Becomes |
+|---|---|---|
+| `fusuma-render` | 5 600 | stays: the `Renderer` trait, effects, the conformance suite |
+| `fusuma-render-integer` | 7 400 | moves into `sumi` (R1); a thin re-export until its users are moved, then removed |
+| `fusuma-render-vello-common` | 1 700 | removed at R6 |
+| `fusuma-render-vello-cpu` | 1 700 | out of the default build at R2, removed at R6 |
+| `fusuma-render-vello` | 1 900 | out of the default build at R3, removed at R6 |
+
+Versions today: `vello_cpu`, `vello_gpu`, `vello_common` 0.4; `wgpu` 30; `parley` 0.13; `winit` 0.30.
+
+Known pain (ROADMAP, "Renderers: what to make better"): whole scene each frame on the GPU; an image copied at each
+draw and its texture made each frame; no scale or rotation in `Renderer`; shadows on Vello are up to 12 stacked boxes;
+the integer renderer has no path clip, no mask, a stroke holds 160 edges; `draw_wgsl` carries 4 integers; the web build
+is 6.5 MB.
+
+## Design
+
+### Layout of the crate
+
+```
+crates/sumi/src
+├── lib.rs        Sumi, Sumi::auto, Capabilities, the feature and target gates (the only file with OS cfg)
+├── core/         no_std, no alloc: geometry (integers, 24.8 fixed point), Color, Paint, Shape, Cmd, Target
+├── raster/       no_std, no alloc: flatten, strips, fill rules, stroke, dash; SDF coverage of boxes; shadow maths
+├── cpu/          spans into a Target (RGB565, RGBA8 premultiplied, gray 4, mono); blends; gradients; images
+│   ├── simd/     NEON, SSE4.1/AVX2, wasm simd128 through `core::arch`; scalar is the reference
+│   └── bands.rs  threads (std)
+├── atlas/        alloc: glyphs, images and path pictures; one packer for a CPU pixmap and a GPU texture
+├── text/         alloc: skrifa outlines into the atlas; ported glyph cache
+├── gpu/          wgpu: quad, sprite, layer, backdrop, shader, strip pipelines; the persistent target
+└── shader/       the pixshade uniform block; fn pointer on a CPU, WGSL on a GPU
+```
+
+### Features: what a user writes
+
+```toml
+[features]
+default = ["gpu", "simd", "threads", "text", "shaders"]
+alloc   = []            # on by itself where there is an OS; a chip with a heap asks for it
+gpu     = ["dep:wgpu"]
+simd    = []
+threads = []
+text    = ["dep:skrifa"]
+shaders = []
+
+[target.'cfg(not(any(target_os = "none", target_os = "espidf")))'.dependencies]
+wgpu   = { workspace = true, optional = true }
+skrifa = { version = "..", optional = true }
+```
+
+A module that needs an OS is behind one `cfg` alias (`sumi_os`, set in `build.rs` from the target and the features),
+so a default feature does nothing on a chip.
+
+| Who | Writes | Gets |
+|---|---|---|
+| Desktop, phone, web | `sumi = ".."` | GPU with the CPU behind it, chosen at start |
+| Microcontroller, no heap | `sumi = ".."` | the integer core; nothing else compiled or downloaded |
+| Chip with a heap | `features = ["alloc"]` | layers, recording, small blur |
+| A small web build, a server | `default-features = false, features = ["simd", "text"]` | no `wgpu` |
+
+Rules: a feature only adds; no feature changes what a command means, only how well it is drawn; `#[cfg]` stands on
+modules, not inside functions.
+
+### The contract with the toolkit
+
+`fusuma_render::Renderer` stays. `sumi` implements it, so the conformance suite (`fusuma-render/src/conformance.rs`)
+is its first test. The trait gains, each with a default so every backend still compiles:
+
+```rust
+pub enum Shape { Rect, Rounded([u16; 4]), Squircle { radius: u16, power: u8 }, Circle, Pill }
+
+fn fill_shape(&mut self, rect: Rect, shape: Shape, paint: &Paint) -> Result<(), Self::Error>;      // default: fill_rounded
+fn stroke_shape(&mut self, rect: Rect, shape: Shape, border: &Border) -> Result<(), Self::Error>;
+fn draw_elevation(&mut self, rect: Rect, shape: Shape, key: Shadow, ambient: Shadow, cut: bool) -> Result<(), Self::Error>;
+fn transform(&mut self, to: Affine) -> Result<(), Self::Error>;       // default: refuses all but a translation
+fn backdrop(&mut self, rect: Rect, shape: Shape, fx: &BackdropFx) -> Result<(), Self::Error>;     // default: blur_backdrop or a tint
+fn draw_shader(&mut self, rect: Rect, shape: Shape, id: ShaderId, u: &Uniforms) -> Result<(), Self::Error>;
+```
+
+`Capabilities` gains `transforms`, `backdrop`, `shaders`, `screen_shader`, `squircle`.
+
+### Commands
+
+On a chip a command is drawn as it comes. With `alloc` a frame is a list in **chunks**: a chunk belongs to a node or a
+layer of the tree and has a generation number; one that did not change is not drawn again (CPU) and keeps its instances
+(GPU).
+
+```rust
+pub enum Cmd<'a> {
+    Box { rect, shape: Shape, fill: Paint, border: Option<Border> },
+    Shadow { rect, shape: Shape, cast: Cast, cut: bool },
+    Glyphs { run: &'a [Glyph], font: FontId, size, paint: Paint },
+    Image { id: ImageId, src: Rect, dst: Rect, fit, tint },
+    Path { path: PathId, fill: Fill, paint: Paint },
+    Stroke { path: PathId, style: StrokeStyle, paint: Paint },
+    Backdrop { rect, shape: Shape, fx: BackdropFx },
+    Shader { rect, shape: Shape, id: ShaderId, uniforms: Uniforms },
+    PushLayer { rect, clip: Clip, opacity, blend: Blend, filter: Filter, transform: Affine, keep: bool },
+    PopLayer,
+}
+
+pub enum Paint { Solid(Color), Linear { stops, angle }, Radial { .. }, Sweep { .. }, Image(ImageId), Shader(ShaderId, Uniforms) }
+pub struct Border { width: [u16; 4], paint: Paint, dash: Option<Dash> }
+pub struct BackdropFx { blur: u16, passes: u8, tint: Color, noise: u8, contrast: u16, brightness: u16, vibrancy: u16, by_host: bool }
+pub struct Uniforms { time_ms: u32, size: [f32; 2], pointer: [f32; 2], colors: [Color; 5], free: [f32; 8] }
+```
+
+`keep: true` on a layer: its texture is kept between frames, so a move, a fade, a scale or a blur of it costs only
+compositing. `by_host: true` on a backdrop: draw translucent and let the compositor blur (Hyprland, KWin, macOS).
+
+### GPU
+
+Instanced pipelines, drawn in order, a batch broken only when the pipeline or texture changes:
+
+1. **quad**: box, border, shadow. The fragment shader evaluates the shape's distance (corners each, squircle by power,
+   circle), the border ring and the paint. A shadow is the closed form of a blurred rounded box, one quad; key and
+   ambient are two instances.
+2. **sprite**: glyphs (R8 coverage), colour glyphs and images (RGBA), path pictures from the atlas.
+3. **layer**: an offscreen texture composed with opacity, blend, a clip shape, a transform and a filter.
+4. **backdrop**: a dual-Kawase pyramid of what is behind, made once a frame per damaged area and shared by every
+   frosted surface, then sampled with the `BackdropFx`. Never read back.
+5. **shader**: a user's WGSL on a quad, with the uniform block; and one pass over the screen at the end.
+6. **strip** (R5): sparse strips from the CPU, one quad a strip.
+
+The picture lives in a texture (as `GpuScene` has it now). A frame sets the scissor to the damage and draws the chunks
+that meet it; instance buffers are written for changed chunks only. Images and atlas pages are textures kept by id.
+
+### CPU
+
+From `fusuma-render-integer`, behind a `Target` trait over the pixel format:
+
+- the path filler to exact area coverage, non-zero and even-odd, no limit on edges (a long path is cut in pieces);
+- added: path clips, masks, layers with opacity and blend, blur of a layer, affine transforms, radial and sweep
+  gradients by span;
+- SIMD spans (fill, blend, gradient, coverage to alpha), each held to the scalar routine bit for bit by a test;
+- bands across threads.
+
+### Tiers
+
+| | Chip, no heap | Chip with a heap, phone CPU | Desktop CPU | GPU |
+|---|---|---|---|---|
+| Boxes, borders, squircles, gradients | yes | yes | yes | yes |
+| Two soft shadows | yes | yes | yes | yes |
+| Paths, strokes, clips | yes | yes | yes | yes |
+| Layers with opacity, blend modes | drawn at once | yes | yes | yes |
+| Backdrop blur | a tint | small areas | yes | yes |
+| Shaders | per pixel, small | per pixel | per pixel, threads | WGSL |
+| Transforms | translate | affine | affine | affine |
+| Kept layers, screen shader | no | no | yes | yes |
+
+### Text
+
+Shaping and lines stay Parley's (`fusuma-text`). Outlines come from `skrifa`; our filler draws them into the atlas at
+4 sub-pixel positions across; colour glyphs and hinting come with the code ported from `glifo`. Chips keep atlases
+made at build time, in the same atlas format.
+
+### Shaders
+
+pixshade is the language: a Rust function per pixel on a CPU, WGSL through rust-gpu on a GPU. `sumi` gives it the
+uniform block, `Paint::Shader` on any shape, `Filter::Shader` on a layer (the layer is its input texture) and the
+screen shader.
+
+### The Hyprland look, mapped
+
+| Hyprland | sumi | Toolkit |
+|---|---|---|
+| `decoration:blur` (size, passes, noise, contrast, brightness, vibrancy) | `Cmd::Backdrop` | `Surface::Frost`, tokens |
+| `rounding`, `rounding_power` | `Shape::Rounded`, `Shape::Squircle` | `Round`, a `squircle` token |
+| `shadow` (range, power, colour, offset) | `Cmd::Shadow`, two a box | [ELEVATION.md](ELEVATION.md) |
+| a gradient border with an angle that turns | `Border { paint: Linear { angle } }` | a border paint token, the angle animated |
+| `active_opacity`, `dim_inactive` | `PushLayer { opacity }`, a tint | fades, scrim |
+| `animations` (bezier, slide, popin, fade) | `PushLayer { transform, keep }` | [MOTION.md](MOTION.md) |
+| `screen_shader` | the screen pass | `App::screen_shader` |
+
+### Hosts (outside the crate)
+
+`sumi` runs wherever the host gives it a target. Two host items belong to this look and live in
+`fusuma-platform-desktop`, after R4, each its own task:
+
+- **layer-shell** (bars, launchers, lock screens on Hyprland, Sway, niri) through `smithay-client-toolkit`; `winit` has
+  none. Not on GNOME.
+- the **"blur behind my window" hint** per compositor, used when `BackdropFx::by_host` is set.
+
+A compositor of our own (Smithay for the protocol and the screens, `sumi` for the pixels) is a separate project. It
+needs decision 6 and nothing else from this plan.
+
+## Phases
+
+Every phase lands on `main` in small commits. Until a phase's gate passes, `sumi` is chosen only by
+`FUSUMA_RENDERER=sumi` (add the name to `fusuma-platform`'s choice; check what the variable is called there today) and
+Vello stays the default; when the gate passes, the default flips in one commit that can be reverted. Each gate writes
+its numbers to `bench.json`. Week counts are estimates, not measured.
+
+### R0. Proof and contract (1 week)
+
+1. `benches/render-spike` (own `[workspace]`): the gallery's boxes and text through a bare `wgpu` quad and sprite
+   pipeline. Measure against Vello GPU on the same pages.
+2. A dummy crate with the feature and target table above, built for `thumbv6m-none-eabi`, `riscv32imc-unknown-none-elf`,
+   `riscv32imc-esp-espidf`, `wasm32-unknown-unknown` and the host. (Target-gated optional dependencies with default
+   features are unproven on `espidf`.)
+3. `Renderer`: `Shape`, `transform`, `draw_elevation` with defaults; conformance cases for each default.
+4. Vello adapter: `draw_shadow` through `fill_blurred_rounded_rect` (`vello_cpu-0.4.0/src/render.rs:400`,
+   `vello_gpu-0.4.0/src/scene.rs:587`), so elevation work is not held up.
+
+**Gate:** the spike is at least 2x Vello GPU on the box-heavy pages, and the five targets build. If the spike is under
+2x: stop, write the numbers into this file, ask the user.
+
+### R1. The crate, with the integer renderer inside (3 weeks)
+
+`crates/sumi` with `core`, `raster`, `cpu`; the integer code moved in behind `Target`; RGB565 and RGBA8 targets;
+`fusuma-render-integer` re-exports from `sumi`. CI builds the target table.
+
+**Gate:** conformance passes on both targets; every test of `fusuma-render-integer` passes unchanged; the watch's frame
+times and binary size are within 5 % (`crates/fusuma-platform-esp` speed tests; say "not run on hardware" if no board
+is attached, and compare instruction counts in the simulator instead).
+
+### R2. The CPU engine complete; `vello_cpu` leaves the default (5 weeks)
+
+Exact-area filler, both fill rules, path clip, masks, layers, the ported blend modes and filters, affine transforms,
+radial and sweep spans, images by the ported sampler, SIMD, threads. Text at run time (`text/`). Squircles. Shadows
+with spread and cut.
+
+Oracle (`crates/sumi/tests/vello_oracle.rs`, `vello_cpu` as a dev-dependency): every conformance scene and 500 seeded
+random scenes; mean error under 1/255, no pixel off an edge over 8/255. Fuzz target `sumi_cpu`: no panic, no write
+outside the target, SIMD equals scalar.
+
+**Gate:** within 1.5x of `vello_cpu` (one thread, SIMD) on `conformance::complex_scene`, faster on the gallery's pages,
+and every gallery page in every design within the tolerance of its Vello picture. Then: desktop CPU, the wasm fallback
+and headless screenshots use `sumi`; `fusuma-render-vello-cpu` goes behind `feature = "vello"`.
+If the 1.5x fails: port Vello's `flatten_simd`, `tile`, `strip` as a second filler (`cpu/strips_f32/`, `alloc`), keep
+the integer one for chips, and measure again.
+
+### R3. The GPU engine; Vello leaves the default (5 weeks)
+
+Quad, sprite, layer pipelines; path pictures through the atlas (decision 8); the persistent target with scissored
+damage; images and atlas pages kept; WebGPU in the browser; `present` with no read-back.
+
+**Gate:** conformance on a real GPU and on `lavapipe` in CI; every gallery page equals the CPU picture within the
+tolerance; frame time under Vello GPU on every page. Then the default renderer is `sumi` everywhere and
+`fusuma-render-vello` goes behind `feature = "vello"`. **Vello is out of the default build here.**
+
+### R4. Effects (4 weeks)
+
+Kawase backdrop with the full `BackdropFx` and `by_host`; `Paint::Shader`, `Filter::Shader`, the screen shader; borders
+with a paint and a turning angle; glow; kept layers with transforms. Gallery section "Compositor" with one page an
+effect; a showcase that looks like a Hyprland desktop (frosted panels over a shader, turning borders, pop-in panels).
+
+**Gate:** each effect has a conformance case on CPU and GPU; a kept layer that only moves redraws nothing inside it
+(counted, not timed).
+
+### R5. Retained chunks and GPU strips (3 weeks)
+
+Chunks by node with generations; instance buffers written in part; the strip pipeline for large or changing paths
+(charts, an SVG). Measured in instructions (`iai-callgrind`) for "one label changed".
+
+### R6. Vello removed (1 week)
+
+The three `fusuma-render-vello*` crates deleted; `vello_cpu` stays as a dev-dependency of `sumi`'s oracle only.
+`cargo deny` and the wasm size re-checked; the report on the website generated from `bench.json`. WebGL 2 is its own
+item after this, not part of the plan.
+
+About 22 weeks; Vello out of the default after about 14. R4 can run beside R3 with a second agent once the quad
+pipeline is in.
+
+## Tests that must exist
+
+- Conformance on every target and tier; the tier table above as a test of `Capabilities`.
+- The Vello oracle and its tolerance (set once in R2; a failing test is fixed in the engine, the number stays).
+- A frame drawn by damage equals a frame drawn whole (CPU exact; GPU within tolerance).
+- SIMD equals scalar, bit for bit.
+- No allocation on the chip tier (the existing zero-allocation harness); stack and code size budgets for `thumbv6m`.
+- Fuzz: `sumi_cpu`, `sumi_cmds` (any command list is safe), with the existing `draw` target moved over.
+
+## Risks
+
+- **Two rasterisers never agree to the bit.** Hence one tolerance, fixed.
+- **GPU drivers**: old Android GLES, browsers without WebGPU, Vulkan on Linux phones. The CPU path is the safety net;
+  real devices are a manual pass each release.
+- **Text looks wrong before a test fails** (hinting, gamma). Compare by eye with the Vello picture at 1x, 2x and on a
+  watch before R2's gate.
+- **Ported code ages.** Each ported file names the Vello commit it came from (`d4149319` today), so a later diff is
+  possible.
+- **The estimate.** Each gate leaves something that is used if the next phase never comes.
