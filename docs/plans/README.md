@@ -55,7 +55,7 @@ share files are not worked on at the same time.
 
 | Package | Plan | Needs | Shares files with |
 |---|---|---|---|
-| **The `sumie` crate on the integer renderer; `Backend::Sumie`; the `Renderer` contract** | SUMIE S1 | none | `fusuma-render/src/renderer.rs`, `fusuma-platform` |
+| [x] **The `sumie` crate on the integer renderer; `Backend::Sumie`; the `Renderer` contract** (`6ec94b3`) | SUMIE S1 | none | `fusuma-render/src/renderer.rs`, `fusuma-platform` |
 | **The CPU engine, real shadows, text: replaces `vello_cpu`** | SUMIE S2, ELEVATION 1 | S1 | |
 | **The GPU engine: replaces `vello_gpu`** | SUMIE S3 | S2 | |
 | **Vello removed** | SUMIE S4 | S3 | |
@@ -94,7 +94,7 @@ share files are not worked on at the same time.
 
 ## Known unknowns, to settle in the first package that meets them
 
-- Target-gated optional dependencies with default features on `espidf` (SUMIE S1.1).
+- ~~Target-gated optional dependencies with default features on `espidf` (SUMIE S1.1).~~ Settled: they work (SUMIE S1).
 - Where Taffy keeps its browser fixtures and in what form (TSUBO T1).
 - Which slot of a node holds the level it shows while a level animates (ELEVATION, "State and motion").
 - Whether `dialog.rs` already draws a scrim (ELEVATION, "Scrim").

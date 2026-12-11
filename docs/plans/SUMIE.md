@@ -262,23 +262,46 @@ built in `sumie` only.
 
 ### S1. The crate, with the integer renderer as its base
 
-1. A dummy crate with the feature and target table above, built for `thumbv6m-none-eabi`, `riscv32imc-unknown-none-elf`,
+1. [x] A dummy crate with the feature and target table above, built for `thumbv6m-none-eabi`, `riscv32imc-unknown-none-elf`,
    `riscv32imc-esp-espidf`, `wasm32-unknown-unknown` and the host; then deleted. (Target-gated optional dependencies
    with default features are unproven on `espidf`. If they do not work: `gpu` and `text` leave `default`, and the
    `fusuma` facade turns them on by target.)
-2. `Renderer` gains `Shape`, `fill_shape`, `stroke_shape`, `draw_elevation`, `transform`, each with a default and a
+2. [x] `Renderer` gains `Shape`, `fill_shape`, `stroke_shape`, `draw_elevation`, `transform`, each with a default and a
    conformance case for the default.
-3. `crates/sumie` with `core`, `raster`, `cpu`: the code of `fusuma-render-integer` moved in (`raster.rs`, `cover.rs`,
+3. [x] `crates/sumie` with `core`, `raster`, `cpu`: the code of `fusuma-render-integer` moved in (`raster.rs`, `cover.rs`,
    `fill.rs`, `soft.rs`, `frame.rs`, the `Renderer` impl) behind a `Target` trait; targets RGB565 and RGBA8
    premultiplied. `fusuma-render-integer` becomes a re-export so chips and their tests do not change.
-4. `Backend::Sumie`: on the desktop it draws RGBA8 at the window's full resolution (the `integer` feature of
+4. [x] `Backend::Sumie`: on the desktop it draws RGBA8 at the window's full resolution (the `integer` feature of
    `fusuma-platform-desktop` already puts the chip's renderer in a window as squares of 16-bit pixels:
    `canvas.rs`, `Surface::Integer`; `Surface::Sumie` is the same route without the squares).
-5. CI builds the target table.
+5. [x] CI builds the target table.
 
 **Gate:** conformance passes on both targets; every test of `fusuma-render-integer` passes unchanged; the gallery runs
 with `--renderer sumie`; the watch's frame times and binary size are within 5 % (`crates/fusuma-platform-esp` speed
 tests; say "not run on hardware" if no board is attached and compare in the simulator).
+
+**Done (2026-12-11)**, in `15911bb` (contract), `99411d9` (crate), `681bc8c` (RGBA8), `d963393` (`Backend::Sumie`),
+`6ec94b3` (CI). Evidence and corrections to the plan:
+- S1.1: a dummy crate with `gpu` and `text` default and their dependencies under
+  `cfg(not(any(target_os = "none", target_os = "espidf")))` built for `thumbv6m-none-eabi`, `riscv32imc-unknown-none-elf`,
+  `riscv32imc-esp-espidf` (esp toolchain, `-Zbuild-std=core`), `wasm32-unknown-unknown` and the host; on the chips no
+  optional dependency was pulled. The features stay default; the known unknown is settled.
+- The `Target` trait is two traits that already existed: `Pixel` (new: the stored value, pack, unpack, mix, channels) over
+  embedded-graphics' `DrawTarget`, and `Blend<P>` for what reads back. `Frame` (RGB565) and `Frame32` (premultiplied
+  RGBA8) are one `Buffer<S, P>`. There is no `core/` yet: `fusuma_render` holds the geometry, `Shape` and `Paint`.
+- Conformance passes on RGB565 and RGBA8, with and without layers; every `fusuma-render-integer` test passes unchanged
+  (they run through the re-export). The pixels on RGB565 are the same (the `speed` bench's picture hashes).
+- Speed on RGB565 (`fusuma-render-integer --test speed`, before and after, same sitting): equal within noise but for a
+  backdrop blur, 4 % slower (103 to 108 us; its inner loop is the same instructions, placed elsewhere), and a multiplied
+  group, 41 % faster. A shader's row was 30 % slower through `pack(Color)` until `Pixel::pack_rgb` took the channels.
+- The watch: not run on hardware (no board attached), and `crates/fusuma-platform-esp` has no speed tests. In their
+  place: the ESP-C6 showcase firmware is 448 bytes smaller (2 869 656 to 2 869 208 text), and the whole first frame of
+  every gallery page at 410 x 502 on the host is 0.178 against 0.179 ms.
+- `--renderer sumie` runs the showcase in a window; every gallery page drawn on sumie and on Vello's CPU renderer was
+  looked at side by side (`sumie_pictures_of_every_page`): the same pages, the headings smaller (atlas text has the
+  three sizes of the chip; S2's text replaces it).
+- Found on the way: the Vello adapter's path clip overflowed for a box at `i32::MIN` (fixed, a conformance case), and
+  Vello's path clip fills non-zero where the docs say even-odd (the elevation cut winds both ways).
 
 ### S2. The CPU engine complete: `sumie` replaces `vello_cpu`
 

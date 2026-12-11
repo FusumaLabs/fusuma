@@ -162,6 +162,11 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
   `Capabilities::transforms` and `squircle` say more), each with a default every backend takes; conformance cases for all,
   mutation-checked, fuzzed (`draw` ops 19, 20). The fuzzer found the Vello adapter's path clip rounding a box past
   `i32::MIN` (overflow): fixed with saturation, kept as a conformance case
+- [x] **`sumie` S1** (`docs/plans/SUMIE.md`): the crate `sumie` holds the integer renderer (`raster/`, `cpu/`), generic over
+  the pixel (`Pixel`: RGB565 and premultiplied RGBA8, `Frame32`); `fusuma-render-integer` re-exports it unchanged.
+  `Backend::Sumie` (`backend = "sumie"`, `--renderer sumie`, `just showcase-sumie`) draws the desktop window at full
+  resolution, held to its own full redraw and to Vello's page. Same pixels and speed on chips (a blur 4 % slower, a
+  multiplied group 41 % faster), firmware 448 bytes smaller; CI builds it for thumbv6m, riscv32imc, riscv32imac, wasm32
 - [x] Vello CPU and GPU through one adapter (`fusuma-render-vello-common`); the GPU one passes on a real GPU (AMD RX
   7800 XT, Vulkan) and matches the CPU one; tests skip without a GPU
 - [x] Partial redraws: `vello_cpu` rasterises only the damaged area, in bands through one reused 128 KB buffer, pixel
