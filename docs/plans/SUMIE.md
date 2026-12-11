@@ -228,6 +228,21 @@ with one uniform block (time, size, pointer, five colours, eight floats). It is 
 app's business; pixshade is one source (one Rust source for both sides, through rust-gpu) and lives in its own
 repository with its Fusuma adapter ([CRATES.md](CRATES.md)). `sumie` does not depend on it.
 
+The mechanism has **two doors on a GPU**, because a shader library does not have to be a fragment shader:
+
+| Door | What comes in | For |
+|---|---|---|
+| a fragment shader | a WGSL module, an entry point and the uniform block; the module is compiled once, however many entry points are used | a shader an app writes: a paint, a layer filter, the screen pass |
+| a texture from outside | a `wgpu::Texture` somebody else filled on the same device, drawn as an image with no copy and no read-back | pixshade, video, a camera, a compositor's client |
+
+For the second, `sumie` lends its device and queue (`device()`, `queue()`), takes a texture by id
+(`set_texture(id, &wgpu::Texture)`) and draws it with `draw_image`. The texture is the caller's; `sumie` keeps a view.
+
+Checked 2026-12-11: pixshade's kernels are one WGSL module of 268 **compute** entry points on its own buffers, so they
+come through the second door, not the first. pixshade has the other half since `0e34be7`+1: `Gpu::with_device`,
+`Gpu::draw` (a `Rgba8Unorm` texture, nothing read back), `Gpu::view`. On a CPU the same shaders are plain `Shader`
+functions. The adapter picks the door.
+
 ### The Hyprland look, mapped
 
 | Hyprland | sumie | Toolkit |
@@ -352,6 +367,8 @@ If the 1.5x is not reached: port Vello's `flatten_simd`, `tile`, `strip` as a se
 - sprite pipeline: glyphs, colour glyphs, images, path pictures from the atlas (decision 8)
 - layer pipeline: opacity, blend, clip shape, transform, filter
 - the persistent target with scissored damage; images and atlas pages kept as textures by id
+- a texture from outside by id, and the device and queue lent to the host (decision 6 and "Shaders"): a conformance
+  case draws a texture filled by another pipeline and counts no copy and no read-back
 - WebGPU in the browser; `present` with no read-back
 - `Sumie::auto`: GPU when an adapter is there, else the CPU, the choice logged
 
