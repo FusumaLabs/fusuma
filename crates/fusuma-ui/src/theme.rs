@@ -677,8 +677,11 @@ impl Palette {
     /// Washi with a cherry blossom (sakura) accent.
     pub const WASHI_SAKURA: Self = crate::fusuma::SAKURA;
 
+    /// Deep indigo with a periwinkle main action, on tinted glass: see [`Theme::GLASS`].
+    pub const GLASS: Self = crate::glass::PALETTE;
+
     /// Every palette, the blue one first and the cyberdeck and washi families last: the order a switcher steps through.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::FUSUMA,
         Self::FOREST,
         Self::OCEAN,
@@ -706,6 +709,7 @@ impl Palette {
         Self::WASHI_MATCHA,
         Self::WASHI_KINCHA,
         Self::WASHI_SAKURA,
+        Self::GLASS,
     ];
     /// The palette called `name`.
     #[must_use]
@@ -746,11 +750,30 @@ impl Palette {
         a.len() == b.len() || a[b.len()] == b'-'
     }
 
+    /// Whether this is the glass palette, which comes with a design of its own ([`Theme::GLASS`]).
+    #[must_use]
+    pub const fn is_glass(&self) -> bool {
+        let (a, b) = (self.name.as_bytes(), Self::GLASS.name.as_bytes());
+        if a.len() != b.len() {
+            return false;
+        }
+        let mut i = 0;
+        while i < b.len() {
+            if a[i] != b[i] {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+
     /// The design this palette belongs to: the cyberdeck palettes have the cyberdeck design, every other one the fusuma
     /// design (its shapes with that palette's colours).
     #[must_use]
     pub const fn design(&self) -> Design {
-        if self.is_cyberdeck() {
+        if self.is_glass() {
+            Design::Glass
+        } else if self.is_cyberdeck() {
             Design::Cyberdeck
         } else {
             Design::Fusuma
@@ -862,11 +885,13 @@ pub enum Design {
     Fusuma,
     /// Near-black, mono text, outlines, ticks, hatch and dots ([`Theme::CYBERDECK`]).
     Cyberdeck,
+    /// Deep indigo, tinted glass over a glow, pill controls, large corners ([`Theme::GLASS`]).
+    Glass,
 }
 
 impl Design {
-    /// Both designs.
-    pub const ALL: [Self; 2] = [Self::Fusuma, Self::Cyberdeck];
+    /// Every design.
+    pub const ALL: [Self; 3] = [Self::Fusuma, Self::Cyberdeck, Self::Glass];
 
     /// The name settings use.
     #[must_use]
@@ -874,6 +899,7 @@ impl Design {
         match self {
             Self::Fusuma => "fusuma",
             Self::Cyberdeck => "cyberdeck",
+            Self::Glass => "glass",
         }
     }
 
@@ -883,6 +909,7 @@ impl Design {
         match self {
             Self::Fusuma => "Fusuma",
             Self::Cyberdeck => "Cyberdeck",
+            Self::Glass => "Glass",
         }
     }
 
@@ -892,12 +919,13 @@ impl Design {
         Self::ALL.into_iter().find(|d| d.id() == id)
     }
 
-    /// The other design.
+    /// The next design, back to the first after the last.
     #[must_use]
     pub const fn other(self) -> Self {
         match self {
             Self::Fusuma => Self::Cyberdeck,
-            Self::Cyberdeck => Self::Fusuma,
+            Self::Cyberdeck => Self::Glass,
+            Self::Glass => Self::Fusuma,
         }
     }
 
@@ -907,6 +935,7 @@ impl Design {
         match self {
             Self::Fusuma => Theme::FUSUMA,
             Self::Cyberdeck => Theme::CYBERDECK,
+            Self::Glass => Theme::GLASS,
         }
     }
 
@@ -916,6 +945,7 @@ impl Design {
         match self {
             Self::Fusuma => Palette::WASHI,
             Self::Cyberdeck => Palette::CYBERDECK,
+            Self::Glass => Palette::GLASS,
         }
     }
 
@@ -933,7 +963,7 @@ impl Default for Palette {
 
 impl Accent {
     /// Every palette's main action, in the palettes' order.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Palette::FUSUMA.accent(),
         Palette::FOREST.accent(),
         Palette::OCEAN.accent(),
@@ -961,6 +991,7 @@ impl Accent {
         Palette::WASHI_MATCHA.accent(),
         Palette::WASHI_KINCHA.accent(),
         Palette::WASHI_SAKURA.accent(),
+        Palette::GLASS.accent(),
     ];
     /// The accent called `name`.
     #[must_use]
@@ -1042,6 +1073,8 @@ pub enum Fade {
     Sheen,
     /// From the main action's colour to the page colour, as a hero or a header.
     Primary,
+    /// From the page colour lit with the main action's, to the page colour: the glow behind glass.
+    Glow,
     /// From a tone's colour to the page colour.
     Tone(Tone),
 }
@@ -1156,6 +1189,10 @@ impl Theme {
     /// [`Palette::CYBERDECK`]'s dark ones; use [`with_colors`](Self::with_colors) for the light.
     pub const CYBERDECK: Self = crate::cyberdeck::THEME;
 
+    /// The glass design: deep indigo, a periwinkle main action, see-through cards, pill controls and large corners. Colours are
+    /// [`Palette::GLASS`]'s dark ones; use [`with_colors`](Self::with_colors) for the light.
+    pub const GLASS: Self = crate::glass::THEME;
+
     /// The dark default measured in character cells, for a text UI: a cell is the unit of every length (a line is 1,
     /// a gap is 1 column), outlines are a cell, corners are square. Draw it with
     /// [`Tree::paint_cells`](crate::Tree::paint_cells).
@@ -1251,6 +1288,10 @@ impl Theme {
         match fade {
             Fade::Sheen => (self.colors.surface_raised, self.colors.surface),
             Fade::Primary => (self.colors.primary, self.colors.background),
+            Fade::Glow => (
+                mix(self.colors.background, self.colors.primary, 330),
+                self.colors.background,
+            ),
             Fade::Tone(t) => (self.colors.tone(t), self.colors.background),
         }
     }
@@ -1780,7 +1821,7 @@ mod tests {
         let e = std::format!("{}", ThemeError::UnknownPalette("green"));
         assert_eq!(
             e,
-            "no palette 'green'; there are fusuma, forest, ocean, petrol, violet, ember, graphite, rose, amber, mint, sky, indigo, slate, crimson, lime, cyberdeck, cyberdeck-orange, cyberdeck-cyan, cyberdeck-lime, cyberdeck-magenta, cyberdeck-amber, cyberdeck-violet, washi, washi-indigo, washi-matcha, washi-kincha, washi-sakura"
+            "no palette 'green'; there are fusuma, forest, ocean, petrol, violet, ember, graphite, rose, amber, mint, sky, indigo, slate, crimson, lime, cyberdeck, cyberdeck-orange, cyberdeck-cyan, cyberdeck-lime, cyberdeck-magenta, cyberdeck-amber, cyberdeck-violet, washi, washi-indigo, washi-matcha, washi-kincha, washi-sakura, glass"
         );
     }
 
@@ -1821,7 +1862,8 @@ mod tests {
                 "washi-indigo",
                 "washi-matcha",
                 "washi-kincha",
-                "washi-sakura"
+                "washi-sakura",
+                "glass"
             ]
         );
         let mut p = &Palette::ALL[0];
@@ -1852,6 +1894,7 @@ mod tests {
             "washi-matcha",
             "washi-kincha",
             "washi-sakura",
+            "glass",
             "fusuma",
         ] {
             p = p.next();
@@ -1875,7 +1918,13 @@ mod tests {
         assert_eq!(Palette::CYBERDECK_CYAN.design(), Design::Cyberdeck);
         assert_eq!(Design::Cyberdeck.palettes().count(), 7);
         assert_eq!(Design::Fusuma.palettes().count(), 20);
-        assert_eq!(Design::Fusuma.other().other(), Design::Fusuma);
+        assert_eq!(Design::Fusuma.other().other().other(), Design::Fusuma);
+        assert_eq!(Palette::GLASS.design(), Design::Glass);
+        assert_eq!(Design::Glass.palettes().count(), 1);
+        assert!(
+            !Palette::GLASS.dark.surface.is_opaque(),
+            "glass lets the page show through"
+        );
         assert_eq!(Design::named("cyberdeck"), Some(Design::Cyberdeck));
         assert!(Design::ALL.iter().all(|d| d.palette().design() == *d));
         let own = Palette {
@@ -1933,7 +1982,8 @@ mod tests {
                 "washi-indigo",
                 "washi-matcha",
                 "washi-kincha",
-                "washi-sakura"
+                "washi-sakura",
+                "glass"
             ]
         );
     }

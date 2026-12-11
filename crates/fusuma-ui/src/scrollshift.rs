@@ -145,6 +145,10 @@ impl<const N: usize> Tree<N> {
         else {
             return None;
         };
+        // Cards that let the page show through lie over a backdrop that does not move with them: the rows are drawn anew.
+        if !theme.colors.surface.is_opaque() {
+            return None;
+        }
         // A fade lies over the rows at the cut ends: moved with them it would be left in the middle of the list, and
         // drawn only in the strip that came in, the ends would not follow. The container is drawn anew.
         if cue.fade() && i64::from(content) > i64::from(n.style.inner(n.rect).h) {

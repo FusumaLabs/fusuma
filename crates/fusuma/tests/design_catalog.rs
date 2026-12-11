@@ -227,7 +227,7 @@ fn every_exported_function_is_a_described_component_or_a_listed_helper() {
 #[test]
 fn a_component_names_only_tokens_the_design_has_and_a_page_that_draws_it() {
     let (components, _) = catalog();
-    let systems = ["fusuma", "cyberdeck"].map(|s| (s, tokens(s)));
+    let systems = ["fusuma", "cyberdeck", "glass"].map(|s| (s, tokens(s)));
     let pages = pages();
     let gallery = format!(
         "{}{}{}",

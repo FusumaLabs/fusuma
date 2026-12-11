@@ -85,6 +85,19 @@ pub const fn theme(dark: bool, palette: &Palette) -> Theme {
             colors: palette.colors(dark),
             ..Theme::FUSUMA
         },
+        Design::Glass => Theme {
+            text: fusuma::TextSizes {
+                caption: 15,
+                body: 20,
+                title: 30,
+                icon: 24,
+            },
+            control_height: 56,
+            indicator: 26,
+            track_height: 10,
+            colors: palette.colors(dark),
+            ..Theme::GLASS
+        },
     }
 }
 
@@ -133,6 +146,7 @@ fn palette_button_text(palette: &Palette) -> &'static str {
         "washi-matcha" => "Washi Matcha",
         "washi-kincha" => "Washi Kincha",
         "washi-sakura" => "Washi Sakura",
+        "glass" => "Glass",
         _ => "Colours",
     }
 }
@@ -201,7 +215,7 @@ fn theme_button_text(palette: &Palette, mode: Mode, watch: bool) -> Buf {
 /// The most palettes one design has (the rows a watch's dropdown makes room for after the two designs).
 const MAX_PALETTES: usize = 20;
 
-const PALETTE_NAMES: [&str; 27] = [
+const PALETTE_NAMES: [&str; 28] = [
     "Blue",
     "Forest",
     "Ocean",
@@ -229,6 +243,7 @@ const PALETTE_NAMES: [&str; 27] = [
     "Matcha",
     "Kincha",
     "Sakura",
+    "Glass",
 ];
 
 /// The rows of a design's palettes in the dropdown, as indexes into [`Palette::ALL`]: the fusuma design starts with its
@@ -1971,6 +1986,12 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
         )
     };
 
+    // The glass design lies over a glow; the others over their plain page colour.
+    let backdrop = if design == Design::Glass {
+        Surface::Gradient(fusuma::Fade::Glow)
+    } else {
+        Surface::Background
+    };
     let page_column = column((
         header,
         design_menu,
@@ -1990,7 +2011,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
     })
     .gap(sp.md)
     .align(CrossAlign::Stretch)
-    .background(Surface::Background);
+    .background(backdrop);
     // The showcase fills its window, however wide: the layout follows the window, with no column stopping in the middle.
     let widest = 0;
     let page_column = page_column
@@ -2026,7 +2047,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
             .width(Length::Fill(1))
             .height(Length::Fill(1))
             .align(CrossAlign::Stretch)
-            .background(Surface::Background),
+            .background(backdrop),
         )
     };
 
@@ -2125,7 +2146,7 @@ struct Parts {
 
 /// The rows of the designs: the one that is on is marked, apart from the palette that is on.
 fn design_rows<'a>(design: Design, xs: u32) -> impl View<Msg> + 'a {
-    let rows: [_; 2] = core::array::from_fn(|k| {
+    let rows: [_; Design::ALL.len()] = core::array::from_fn(|k| {
         wide_item(
             nth(wid::DESIGN_ROW0, k),
             Design::ALL[k].title(),
@@ -4328,6 +4349,35 @@ mod tests {
                 if let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") {
                     let name = std::format!(
                         "{dir}/cyberdeck-{}-{}.png",
+                        if dark { "dark" } else { "light" },
+                        p.name()
+                    );
+                    std::fs::write(name, fusuma::renderers::vello_cpu::png(&r).unwrap()).unwrap();
+                }
+            }
+        }
+    }
+
+    /// The glass design on every page in both modes: it draws, its colours let the page show through, and nothing is left
+    /// of an earlier frame (the PNG is written when asked).
+    #[test]
+    fn every_page_draws_in_the_glass_design_in_both_modes() {
+        for dark in [true, false] {
+            for p in Page::ALL.into_iter().filter(|&p| p != Page::Elevation) {
+                let (mut s, mut r) = app();
+                choose_design(&mut s, Design::Glass);
+                if !dark {
+                    toggle_theme(&mut s);
+                }
+                go(&mut s, p);
+                s.frame(&mut r).unwrap();
+                let t = s.theme();
+                assert_eq!(t.colors.primary, Palette::GLASS.colors(dark).primary);
+                assert!(!t.colors.surface.is_opaque());
+                assert_eq!(t.radii.md, 16);
+                if let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") {
+                    let name = std::format!(
+                        "{dir}/glass-{}-{}.png",
                         if dark { "dark" } else { "light" },
                         p.name()
                     );

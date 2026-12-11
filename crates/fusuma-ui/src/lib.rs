@@ -29,6 +29,7 @@ mod fx_tex;
 mod gauge;
 mod generated;
 mod gesture;
+mod glass;
 mod hidden;
 mod iconed;
 mod ids;

@@ -81,8 +81,8 @@ pub mod wid {
     pub const THEME_BUTTON: Id = Id::new(107);
     pub const THEME_MENU: Id = Id::new(108);
     pub const THEME_ROW0: Id = Id::new(109);
-    /// The dropdown's Fusuma and Cyberdeck rows.
-    pub const DESIGN_ROW0: Id = Id::new(117);
+    /// The dropdown's rows of the designs (Fusuma, Cyberdeck, Glass).
+    pub const DESIGN_ROW0: Id = Id::new(470);
     /// The button of the design dropdown and the dropdown (a wide screen).
     pub const DESIGN_BUTTON: Id = Id::new(119);
     pub const DESIGN_MENU: Id = Id::new(120);
@@ -927,10 +927,16 @@ pub fn home<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     .padding(look.md)
     .gap(look.md)
     .width(Length::Fill(1));
+    let label = |t: &'static str| {
+        styled(
+            Style::new().width(Length::Fixed(look.lg.saturating_mul(4))),
+            text(t).caption(),
+        )
+    };
     let prefs = card((
         text("Preferences").title(),
         row((
-            text("Animate").caption(),
+            label("Animate"),
             segmented(&["Off", "On"], usize::from(s.animate), |i| {
                 PageMsg::Animate(i == 1)
             }),
@@ -938,7 +944,7 @@ pub fn home<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         .gap(look.md)
         .align(CrossAlign::Center),
         row((
-            text("Speed").caption(),
+            label("Speed"),
             segmented(&["0.5x", "1x", "2x", "4x"], usize::from(s.speed), |i| {
                 PageMsg::Speed(i as u8)
             }),
@@ -946,7 +952,7 @@ pub fn home<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         .gap(look.md)
         .align(CrossAlign::Center),
         row((
-            text("Direction").caption(),
+            label("Direction"),
             segmented(&["LTR", "RTL"], usize::from(s.rtl), |i| {
                 PageMsg::Rtl(i == 1)
             }),
@@ -954,7 +960,7 @@ pub fn home<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         .gap(look.md)
         .align(CrossAlign::Center),
         row((
-            text("Patterns").caption(),
+            label("Patterns"),
             segmented(&["Design", "Off", "On"], usize::from(s.patterns), |i| {
                 PageMsg::Patterns(i as u8)
             }),

@@ -499,6 +499,47 @@ pub(crate) const FUSUMA: Palette = Palette {
     },
 };
 
+/// The `glass` palette, from design/palettes/glass.
+pub(crate) const GLASS: Palette = Palette {
+    name: "glass",
+    dark: Colors {
+        background: Color::rgb(13, 11, 31),
+        surface: Color::rgb(29, 26, 69),
+        surface_raised: Color::rgb(44, 40, 102),
+        border: Color::rgb(74, 70, 144),
+        border_strong: Color::rgb(138, 134, 214),
+        text: Color::rgb(242, 241, 255),
+        text_muted: Color::rgb(180, 177, 224),
+        text_disabled: Color::rgb(111, 108, 158),
+        primary: Color::rgb(128, 128, 255),
+        primary_hover: Color::rgb(154, 154, 255),
+        primary_active: Color::rgb(106, 106, 240),
+        on_primary: Color::rgb(11, 11, 26),
+        danger: Color::rgb(255, 107, 139),
+        success: Color::rgb(95, 227, 161),
+        warning: Color::rgb(255, 207, 92),
+        info: Color::rgb(108, 182, 255),
+    },
+    light: Colors {
+        background: Color::rgb(232, 233, 255),
+        surface: Color::rgb(255, 255, 255),
+        surface_raised: Color::rgb(241, 241, 255),
+        border: Color::rgb(197, 198, 234),
+        border_strong: Color::rgb(109, 111, 168),
+        text: Color::rgb(20, 20, 43),
+        text_muted: Color::rgb(76, 77, 120),
+        text_disabled: Color::rgb(154, 155, 196),
+        primary: Color::rgb(74, 74, 216),
+        primary_hover: Color::rgb(61, 61, 196),
+        primary_active: Color::rgb(48, 48, 168),
+        on_primary: Color::rgb(255, 255, 255),
+        danger: Color::rgb(194, 33, 74),
+        success: Color::rgb(18, 128, 74),
+        warning: Color::rgb(138, 98, 0),
+        info: Color::rgb(31, 95, 184),
+    },
+};
+
 /// The `graphite` palette, from design/palettes/graphite.
 pub(crate) const GRAPHITE: Palette = Palette {
     name: "graphite",
@@ -1226,6 +1267,66 @@ pub(crate) const FUSUMA_THEME: Theme = Theme {
         outline: true,
         frost_blur: 6,
         frost_tint: 140,
+        chase_loading: false,
+    },
+    corner_style: CornerStyle {
+        kind: CornerKind::Round,
+        set: CornerSet::from_bits(15),
+    },
+};
+
+/// The `glass` design without its hooks, from design/systems/glass.toml.
+pub(crate) const GLASS_THEME: Theme = Theme {
+    colors: GLASS.dark,
+    spacing: Spacing {
+        xs: 4,
+        sm: 8,
+        md: 14,
+        lg: 24,
+    },
+    radii: Radii {
+        sm: 10,
+        md: 16,
+        lg: 24,
+    },
+    text: TextSizes {
+        caption: 11,
+        body: 15,
+        title: 22,
+        icon: 20,
+    },
+    fonts: Fonts {
+        body: Font::Sans,
+        title: Font::SansBold,
+        mono: Font::Mono,
+        icons: Font::Icons,
+    },
+    control_height: 44,
+    elevation: 16,
+    elevation_style: ElevationStyle::Blur,
+    elevation_blur: 1000,
+    border_width: 1,
+    indicator: 20,
+    track_height: 8,
+    motion: MotionTimes {
+        fast_ms: 120,
+        normal_ms: 260,
+        slow_ms: 450,
+        bar_hold_ms: 300,
+        bar_fade_ms: 250,
+    },
+    hooks: Hooks::NONE,
+    cells: false,
+    decor: Decor {
+        ticks: 0,
+        hatch: 0,
+        dots: 0,
+        frame: false,
+        lattice: 0,
+        bar: 0,
+        outline: true,
+        frost_blur: 14,
+        frost_tint: 110,
         chase_loading: false,
     },
     corner_style: CornerStyle {

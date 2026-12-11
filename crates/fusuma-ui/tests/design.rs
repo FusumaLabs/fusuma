@@ -27,7 +27,7 @@ struct System {
     palette: Palette,
 }
 
-fn systems() -> [System; 2] {
+fn systems() -> [System; 3] {
     [
         System {
             id: "cyberdeck",
@@ -35,6 +35,13 @@ fn systems() -> [System; 2] {
             about: "Near-black, white mono text, one vermilion accent, 1 px outlines, square corners, no shadow; corner ticks, a hatch on the chosen row, a dotted track and a progress bar round the frame.",
             theme: Theme::CYBERDECK,
             palette: Palette::CYBERDECK,
+        },
+        System {
+            id: "glass",
+            title: "Glass",
+            about: "A deep indigo page with a glow, cards of tinted glass that let it show through, a periwinkle accent, pill-shaped controls, large corners and a soft shadow under what floats.",
+            theme: Theme::GLASS,
+            palette: Palette::GLASS,
         },
         System {
             id: "fusuma",
@@ -416,10 +423,10 @@ fn spec(s: &System) -> String {
     writeln!(
         o,
         "\nSource of the look: `crates/fusuma-ui/src/{}`.",
-        if s.id == "cyberdeck" {
-            "cyberdeck.rs"
-        } else {
-            "fusuma.rs"
+        match s.id {
+            "cyberdeck" => "cyberdeck.rs",
+            "glass" => "glass.rs",
+            _ => "fusuma.rs",
         }
     )
     .unwrap();

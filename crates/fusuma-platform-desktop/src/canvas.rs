@@ -650,10 +650,20 @@ mod tests {
     }
 
     fn showcase_canvas(backend: Backend) -> Option<(Canvas, Shell<Showcase>)> {
+        showcase_canvas_in(backend, 0)
+    }
+
+    fn gallery_msg_design(design: u8) -> fusuma_gallery::Msg {
+        fusuma_gallery::Msg::Design(design)
+    }
+
+    /// The same, in the design that is the `design`th of the dropdown.
+    fn showcase_canvas_in(backend: Backend, design: u8) -> Option<(Canvas, Shell<Showcase>)> {
         let canvas = Canvas::new(backend, 1024, 600, FontSet::default())?;
         let mut app = Showcase::new(1024, 600);
         // The Buttons page has the widgets these tests press.
         app.set_start(Some("Buttons"), None, None, true, false);
+        app.send(gallery_msg_design(design));
         Some((canvas, Shell::new(app)))
     }
 
@@ -1117,8 +1127,8 @@ mod tests {
     }
 
     /// Scrolling the sidebar leaves the window as a full redraw would draw it: nothing stale, nothing drawn twice.
-    fn scrolling_the_sidebar_leaves_no_trace(backend: Backend) {
-        let Some((mut canvas, mut shell)) = showcase_canvas(backend) else {
+    fn scrolling_the_sidebar_leaves_no_trace(backend: Backend, design: u8) {
+        let Some((mut canvas, mut shell)) = showcase_canvas_in(backend, design) else {
             eprintln!("{} is not available here, skipped", backend.name());
             return;
         };
@@ -1159,12 +1169,22 @@ mod tests {
 
     #[test]
     fn scrolling_the_sidebar_leaves_no_trace_on_the_cpu() {
-        scrolling_the_sidebar_leaves_no_trace(Backend::VelloCpu);
+        scrolling_the_sidebar_leaves_no_trace(Backend::VelloCpu, 0);
+    }
+
+    #[test]
+    fn scrolling_the_sidebar_in_glass_leaves_no_trace_on_the_cpu() {
+        scrolling_the_sidebar_leaves_no_trace(Backend::VelloCpu, 2);
+    }
+
+    #[test]
+    fn scrolling_the_sidebar_in_glass_leaves_no_trace_on_the_gpu() {
+        scrolling_the_sidebar_leaves_no_trace(Backend::VelloGpu, 2);
     }
 
     #[test]
     fn scrolling_the_sidebar_leaves_no_trace_on_the_gpu() {
-        scrolling_the_sidebar_leaves_no_trace(Backend::VelloGpu);
+        scrolling_the_sidebar_leaves_no_trace(Backend::VelloGpu, 0);
     }
 
     /// The GPU draws the whole screen for every frame, but hands on only what changed.
