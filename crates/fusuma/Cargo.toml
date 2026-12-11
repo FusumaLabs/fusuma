@@ -35,7 +35,7 @@ toml = ["fusuma-platform/toml"]
 # Renderer backends, each linked only when asked for. The platform picks among those linked.
 renderer-integer = ["dep:fusuma-render-integer"]
 # Fusuma's own renderer, `sumie` (on a desktop: RGBA8 at full resolution; `docs/plans/SUMIE.md`).
-renderer-sumie = ["dep:sumie"]
+renderer-sumie = ["dep:sumie", "sumie/alloc"]
 renderer-vello-cpu = ["dep:fusuma-render-vello-cpu"]
 renderer-vello-gpu = ["dep:fusuma-render-vello"]
 # `fusuma::text`: Parley layout over the linked font families, for an app that lays out text itself.

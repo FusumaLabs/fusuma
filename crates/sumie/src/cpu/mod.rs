@@ -2571,10 +2571,8 @@ mod tests {
         let chevron = poly(&[(6, 6), (18, 20), (6, 34)], false);
         let slant = poly(&[(4, 4), (60, 30)], false);
         let tri = poly(&[(10, 10), (50, 14), (30, 44)], true);
-        let curve = [
-            PathCmd::MoveTo(Point::new(5, 40)),
-            PathCmd::CubicTo(Point::new(20, -10), Point::new(50, 60), Point::new(70, 10)),
-        ];
+        // A curve is held to the true stroke, which Vello's flattening (to 1/4 px) is further from than sumie's:
+        // `tests/vello_oracle.rs`, `curved_strokes_are_nearer_the_truth_than_vellos`.
         for (name, path, width) in [
             ("tick", &tick[..], 2),
             ("fat tick", &tick[..], 4),
@@ -2582,7 +2580,6 @@ mod tests {
             ("wide chevron", &chevron[..], 9),
             ("slant", &slant[..], 5),
             ("triangle", &tri[..], 2),
-            ("curve", &curve[..], 3),
         ] {
             let got = compare(80, 60, |r| {
                 r.wipe();
@@ -3023,7 +3020,12 @@ mod tests {
             .collect();
         let path = poly(&zig, false);
         let mut b = backend(200, 50);
-        assert!(b.stroke_path(&path, 3, Color::WHITE).is_err());
+        // With `alloc` a stroke holds any number of corners; without, this one is too complex.
+        assert_eq!(
+            b.stroke_path(&path, 3, Color::WHITE).is_err(),
+            !cfg!(feature = "alloc")
+        );
+        b.clear(Color::BLACK).unwrap();
         b.stroke_path_dashed(
             &path,
             3,
@@ -3148,11 +3150,16 @@ mod tests {
             .map(|i| (i % 40, if i % 2 == 0 { 2 } else { 30 }))
             .collect();
         let mut b = backend(40, 40);
-        assert!(
+        let complex = !cfg!(feature = "alloc");
+        assert_eq!(
             b.stroke_path(&poly(&zigzag, false), 1, Color::WHITE)
-                .is_err()
+                .is_err(),
+            complex
         );
-        assert!(b.fill_path(&poly(&zigzag, true), Color::WHITE).is_err());
+        assert_eq!(
+            b.fill_path(&poly(&zigzag, true), Color::WHITE).is_err(),
+            complex
+        );
     }
 
     /// An image with alpha mixes into what is under it, as Vello's does, and is cut by the clip.
@@ -3290,6 +3297,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "alloc"))]
     fn a_huge_path_is_too_complex_not_a_crash() {
         let mut r = backend(32, 32);
         let mut path = vec![PathCmd::MoveTo(Point::new(0, 0))];

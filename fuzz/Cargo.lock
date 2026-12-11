@@ -568,6 +568,7 @@ dependencies = [
  "fusuma-ui",
  "fusuma-vector",
  "libfuzzer-sys",
+ "sumie",
  "tsubo",
 ]
 

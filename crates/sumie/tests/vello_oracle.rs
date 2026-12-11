@@ -39,7 +39,7 @@ struct Apart {
     at: (i32, i32),
 }
 
-fn apart(a: &impl Probe, b: &impl Probe, w: i32, h: i32) -> Apart {
+fn apart(a: &(impl Probe + ?Sized), b: &(impl Probe + ?Sized), w: i32, h: i32) -> Apart {
     let (mut sum, mut max, mut at) = (0u64, 0u8, (0, 0));
     for y in 0..h {
         for x in 0..w {
@@ -160,6 +160,24 @@ fn off_truth(r: &impl Probe, t: &[u8], w: i32, h: i32) -> (f64, u8) {
 }
 
 #[test]
+fn a_stroke_that_turns_straight_back_is_vellos() {
+    use fusuma_render::{PathCmd, Point};
+    // A miter join turning straight back is past the limit, a bevel, which leaves the end square at the turn; a round
+    // cap at the start.
+    let path = [
+        PathCmd::MoveTo(Point::new(4, 10)),
+        PathCmd::LineTo(Point::new(30, 10)),
+        PathCmd::LineTo(Point::new(12, 10)),
+    ];
+    let mut a = sumie(40, 20);
+    a.stroke_path(&path, 6, Color::WHITE).unwrap();
+    let mut b = vello(40, 20);
+    b.stroke_path(&path, 6, Color::WHITE).unwrap();
+    let d = apart(&a, &b, 40, 20);
+    assert!(d.max <= 2, "{d:?}");
+}
+
+#[test]
 fn shadows_are_vellos_blurred_rounded_box() {
     let (w, h) = (200, 160);
     let mut worst = 0.0f64;
@@ -213,4 +231,282 @@ fn shadows_are_vellos_blurred_rounded_box() {
         worst = worst.max(d.mean);
     }
     eprintln!("worst mean {worst:.3}");
+}
+
+/// A small seeded generator (SplitMix64), so a failing scene can be drawn again by its number.
+struct Seed(u64);
+
+impl Seed {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    /// A number in `[lo, hi)`.
+    fn int(&mut self, lo: i32, hi: i32) -> i32 {
+        lo + (self.next() % (hi - lo) as u64) as i32
+    }
+
+    fn color(&mut self) -> Color {
+        let v = self.next();
+        Color::rgba(
+            v as u8,
+            (v >> 8) as u8,
+            (v >> 16) as u8,
+            [255, 255, 200, 120][(v >> 24) as usize % 4],
+        )
+    }
+
+    fn point(&mut self, w: i32, h: i32) -> fusuma_render::Point {
+        fusuma_render::Point::new(self.int(-10, w + 10), self.int(-10, h + 10))
+    }
+}
+
+/// One random scene of `n` shapes, drawn on `r`.
+fn random_scene<R: Renderer>(r: &mut R, seed: u64, n: usize, (w, h): (i32, i32)) {
+    use fusuma_render::PathCmd;
+    let mut s = Seed(seed);
+    r.clear(Color::rgb(240, 240, 236)).unwrap();
+    for _ in 0..n {
+        let color = s.color();
+        match s.int(0, 6) {
+            0 => {
+                let rect = Rect::new(
+                    s.int(-10, w),
+                    s.int(-10, h),
+                    s.int(1, 120) as u32,
+                    s.int(1, 90) as u32,
+                );
+                let _ = r.fill_rect(rect, s.int(0, 30) as u32, color);
+            }
+            1 => {
+                let rect = Rect::new(
+                    s.int(-10, w),
+                    s.int(-10, h),
+                    s.int(4, 120) as u32,
+                    s.int(4, 90) as u32,
+                );
+                let _ = r.stroke_rect(rect, s.int(0, 20) as u32, s.int(1, 6) as u32, color);
+            }
+            2 => {
+                let _ = r.fill_circle(s.point(w, h), s.int(1, 50) as u32, color);
+            }
+            k => {
+                let mut path = vec![PathCmd::MoveTo(s.point(w, h))];
+                for _ in 0..s.int(2, 7) {
+                    path.push(match s.int(0, 3) {
+                        0 => PathCmd::LineTo(s.point(w, h)),
+                        1 => PathCmd::QuadTo(s.point(w, h), s.point(w, h)),
+                        _ => PathCmd::CubicTo(s.point(w, h), s.point(w, h), s.point(w, h)),
+                    });
+                }
+                if k == 5 {
+                    let _ = r.stroke_path(&path, s.int(1, 8) as u32, color);
+                } else {
+                    path.push(PathCmd::Close);
+                    let _ = r.fill_path(&path, color);
+                }
+            }
+        }
+    }
+}
+
+/// Like [`apart`], with the largest difference taken only away from edges: where in both pictures the 3 by 3 pixels
+/// around are all one colour. A shape one draws and the other does not is still found (its inside is one colour in
+/// both); a sliver between two strokes, an edge in one picture, is left to the mean.
+fn apart_off_edges(a: &dyn Probe, b: &dyn Probe, w: i32, h: i32) -> Apart {
+    let mut d = apart(a, b, w, h);
+    let (mut max, mut at) = (0u8, (0, 0));
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let (p, q) = (a.pixel(x, y).unwrap(), b.pixel(x, y).unwrap());
+            let flat = |r: &dyn Probe, c: Color| {
+                (-1..=1).all(|j| (-1..=1).all(|i| r.pixel(x + i, y + j).unwrap() == c))
+            };
+            if !flat(a, p) || !flat(b, q) {
+                continue;
+            }
+            for (u, v) in [(p.r, q.r), (p.g, q.g), (p.b, q.b)] {
+                if u.abs_diff(v) > max {
+                    (max, at) = (u.abs_diff(v), (x, y));
+                }
+            }
+        }
+    }
+    d.max = max;
+    d.at = at;
+    d
+}
+
+#[test]
+fn random_scenes_are_vellos() {
+    let (w, h) = (160u16, 120u16);
+    let (mut worst, mut sum) = (0.0f64, 0.0);
+    let mut failed = Vec::new();
+    let scenes = 500;
+    for seed in 0..scenes {
+        let mut a = sumie(w, h);
+        random_scene(&mut a, seed, 6, (i32::from(w), i32::from(h)));
+        let mut b = vello(w, h);
+        random_scene(&mut b, seed, 6, (i32::from(w), i32::from(h)));
+        let d = apart_off_edges(&a, &b, i32::from(w), i32::from(h));
+        if d.max > 8 {
+            failed.push((seed, d.mean, d.max, d.at));
+        }
+        worst = worst.max(d.mean);
+        sum += d.mean;
+    }
+    eprintln!(
+        "{scenes} scenes: mean {:.3}, worst mean {worst:.3}, {} over: {:?}",
+        sum / scenes as f64,
+        failed.len(),
+        &failed[..failed.len().min(12)]
+    );
+    // Off every edge each scene is Vello's; over the scenes the edges are within 1/255 on average. A scene dense with
+    // curved strokes may be further from Vello than that, because Vello flattens a stroke's sides to 1/4 px and sumie to
+    // 1/16 px (`curved_strokes_are_nearer_the_truth_than_vellos` holds both to the true picture).
+    assert!(failed.is_empty());
+    assert!(sum / (scenes as f64) < 1.0);
+}
+
+/// Writes scene `FUSUMA_SCENE` drawn by both side by side to `FUSUMA_SHOTS/scene.ppm`, with what each call returned.
+#[test]
+#[ignore = "writes a picture, run by hand"]
+fn picture_of_a_scene() {
+    let seed: u64 = std::env::var("FUSUMA_SCENE").map_or(0, |s| s.parse().unwrap());
+    let (w, h) = (160u16, 120u16);
+    let mut a = sumie(w, h);
+    random_scene(&mut a, seed, 6, (i32::from(w), i32::from(h)));
+    let mut b = vello(w, h);
+    random_scene(&mut b, seed, 6, (i32::from(w), i32::from(h)));
+    let mut out = format!("P6 {} {} 255\n", 2 * w + 4, h).into_bytes();
+    for y in 0..i32::from(h) {
+        for x in 0..2 * i32::from(w) + 4 {
+            let c = if x < i32::from(w) {
+                a.pixel(x, y).unwrap()
+            } else if x >= i32::from(w) + 4 {
+                b.pixel(x - i32::from(w) - 4, y).unwrap()
+            } else {
+                Color::rgb(255, 0, 0)
+            };
+            out.extend([c.r, c.g, c.b]);
+        }
+    }
+    let dir = std::env::var("FUSUMA_SHOTS").unwrap_or_else(|_| "/tmp".into());
+    std::fs::write(format!("{dir}/scene-{seed}.ppm"), out).unwrap();
+}
+
+/// The true picture of a black stroke `width` wide along one curve from `p0` (control points `c`, end `p3`; a quadratic
+/// when `c` has one), round-capped, on white: 8 by 8 samples a pixel, each in the stroke when it is within half the width
+/// of the curve (cut into 2000 pieces). Pixel centres are where Vello and sumie put a path's whole-pixel points.
+fn true_stroke(w: i32, h: i32, pts: &[(f64, f64)], width: f64) -> Vec<u8> {
+    let at = |t: f64| -> (f64, f64) {
+        let u = 1.0 - t;
+        let shift = |(x, y): (f64, f64)| (x + 0.5, y + 0.5);
+        let p: Vec<(f64, f64)> = pts.iter().map(|&q| shift(q)).collect();
+        if p.len() == 3 {
+            (
+                u * u * p[0].0 + 2.0 * u * t * p[1].0 + t * t * p[2].0,
+                u * u * p[0].1 + 2.0 * u * t * p[1].1 + t * t * p[2].1,
+            )
+        } else {
+            (
+                u * u * u * p[0].0
+                    + 3.0 * u * u * t * p[1].0
+                    + 3.0 * u * t * t * p[2].0
+                    + t * t * t * p[3].0,
+                u * u * u * p[0].1
+                    + 3.0 * u * u * t * p[1].1
+                    + 3.0 * u * t * t * p[2].1
+                    + t * t * t * p[3].1,
+            )
+        }
+    };
+    let line: Vec<(f64, f64)> = (0..=2000).map(|i| at(f64::from(i) / 2000.0)).collect();
+    let distance = |x: f64, y: f64| {
+        line.windows(2)
+            .map(|s| {
+                let ((ax, ay), (bx, by)) = (s[0], s[1]);
+                let (dx, dy) = (bx - ax, by - ay);
+                let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+                (x - ax - t * dx).hypot(y - ay - t * dy)
+            })
+            .fold(f64::MAX, f64::min)
+    };
+    let near = |x: f64, y: f64| distance(x, y) <= width / 2.0;
+    let mut px = vec![255u8; (w * h) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            // A pixel whose middle is farther than its half diagonal from the stroke is wholly in or wholly out.
+            let d = distance(f64::from(x) + 0.5, f64::from(y) + 0.5) - width / 2.0;
+            if d.abs() > 0.75 {
+                px[(y * w + x) as usize] = if d < 0.0 { 0 } else { 255 };
+                continue;
+            }
+            let mut c = 0;
+            for j in 0..8 {
+                for i in 0..8 {
+                    c += u32::from(near(
+                        f64::from(x) + (f64::from(i) + 0.5) / 8.0,
+                        f64::from(y) + (f64::from(j) + 0.5) / 8.0,
+                    ));
+                }
+            }
+            px[(y * w + x) as usize] = (255.0 * (1.0 - f64::from(c) / 64.0)).round() as u8;
+        }
+    }
+    px
+}
+
+#[test]
+fn curved_strokes_are_nearer_the_truth_than_vellos() {
+    use fusuma_render::{PathCmd, Point};
+    let (w, h) = (80, 60);
+    for (pts, width) in [
+        (vec![(2.0, 2.0), (20.0, 30.0), (30.0, 2.0)], 3u32),
+        (
+            vec![(5.0, 40.0), (20.0, -10.0), (50.0, 60.0), (70.0, 10.0)],
+            3,
+        ),
+        (vec![(5.0, 50.0), (75.0, 50.0), (5.0, 5.0), (70.0, 5.0)], 6),
+        (vec![(10.0, 10.0), (70.0, 55.0), (12.0, 52.0)], 9),
+        // Wide: its caps and the turns inside it are arcs of 15 px, which must be cut fine enough.
+        (vec![(18.0, 18.0), (60.0, 40.0), (20.0, 44.0)], 30),
+        // A cusp: the control points crossed, so the curve stops and turns back on itself.
+        (
+            vec![(10.0, 50.0), (70.0, 10.0), (10.0, 10.0), (70.0, 50.0)],
+            12,
+        ),
+    ] {
+        let p = |i: usize| {
+            let (x, y): (f64, f64) = pts[i];
+            Point::new(x as i32, y as i32)
+        };
+        let path = if pts.len() == 3 {
+            vec![PathCmd::MoveTo(p(0)), PathCmd::QuadTo(p(1), p(2))]
+        } else {
+            vec![PathCmd::MoveTo(p(0)), PathCmd::CubicTo(p(1), p(2), p(3))]
+        };
+        let mut a = sumie(w, h);
+        a.clear(Color::WHITE).unwrap();
+        a.stroke_path(&path, width, Color::BLACK).unwrap();
+        let mut b = vello(w, h);
+        b.clear(Color::WHITE).unwrap();
+        b.stroke_path(&path, width, Color::BLACK).unwrap();
+        let t = true_stroke(i32::from(w), i32::from(h), &pts, f64::from(width));
+        let (ta, tb) = (
+            off_truth(&a, &t, i32::from(w), i32::from(h)),
+            off_truth(&b, &t, i32::from(w), i32::from(h)),
+        );
+        eprintln!("{pts:?} width {width}: from the truth sumie {ta:?} vello {tb:?}");
+        assert!(
+            ta.0 <= tb.0 && ta.1 <= tb.1,
+            "sumie {ta:?} against Vello {tb:?}"
+        );
+        // And near the truth in its own right: under half a 255th on average, no pixel half wrong.
+        assert!(ta.0 < 0.45 && ta.1 < 128, "sumie {ta:?}");
+    }
 }

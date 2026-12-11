@@ -1,33 +1,47 @@
-//! Smooth filled paths and strokes in integer maths, with no allocation.
+//! Smooth filled paths and strokes in integer maths; with `alloc` any number of edges, without it fixed storage.
 //!
-//! A path is flattened into straight edges in 1/16 px. A stroke is built from those same edges: a quad for each
-//! segment, a join where two segments meet (miter up to Vello's limit of 4, else bevel) and a round cap at each open
-//! end, every piece wound the same way so that a non-zero fill gives their union. The filler takes four samples a
-//! pixel row (the middle of each quarter) and measures the horizontal coverage of each exactly to 1/16 px, which is
-//! enough to hold a tick or a chevron to Vello's picture.
+//! A path is flattened into straight edges in 1/256 px (curves to within 1/16 px, Wang's formula, with `alloc`). A
+//! stroke is one outline round the path, as kurbo strokes it: the left side forward, the right side back, at each turn
+//! the corner on the outer side (a miter up to Vello's limit of 4, else a bevel; round inside a curve and for an icon)
+//! and the inner side straight across, round caps at the open ends; a curve's joins and caps follow its true
+//! tangents. Nothing of a stroke lies over another part of it, which matters because the filler adds up area.
+//!
+//! The filler gives each pixel the exact area the outline covers in it (FreeType's and Vello's cells: the winding each
+//! edge adds to a pixel and the area it leaves to its right), then the fill rule on that winding. It only works out the
+//! pixels edges touch; the stretches between them are one alpha each, emitted as a length when whole.
 
 use fusuma_render::{PathCmd, Point};
 
-/// Units of a pixel: coordinates are 1/16 px.
-const SUB: i64 = 16;
-/// Most edges a path or stroke may hold.
+/// Units of a pixel: coordinates are 1/256 px, so a stroke's sides are placed as finely as the filler measures.
+const SUB: i64 = 256;
+/// Units of the outline to a sixteenth of a pixel, the unit an icon's path comes in.
+#[cfg(feature = "icons")]
+const ICON: i64 = SUB / 16;
+/// Most edges a path or stroke may hold without `alloc`.
+#[cfg(not(feature = "alloc"))]
 pub(crate) const MAX_EDGES: usize = 160;
-/// Samples taken in each pixel row.
-const SAMPLES: i64 = 4;
-/// Most places one sample line may cross edges.
-const MAX_CROSSINGS: usize = 64;
 /// Columns worked at once.
 const CHUNK: usize = 256;
 /// Segments a quadratic and a cubic curve are cut into, finely, and when that is too many edges, coarsely.
+#[cfg(not(feature = "alloc"))]
 const FINE: (i64, i64) = (12, 16);
+#[cfg(any(not(feature = "alloc"), feature = "icons"))]
 const COARSE: (i64, i64) = (6, 8);
+/// Curves cut into as many pieces as keep them within [`TOLERANCE`] of the true curve (Wang's formula), not a fixed
+/// count: what a filler with no limit on edges uses.
+#[cfg(feature = "alloc")]
+const ADAPTIVE: (i64, i64) = (0, 0);
+/// How far a flattened curve may stray from the true one: 1/16 px (Vello's is 1/4). At that a curved stroke is nearer
+/// the true one than Vello's in every case `tests/vello_oracle.rs` measures, a cusp included (whose largest error moves
+/// with where the pieces fall: 16, 32 and 68 255ths at 1/8, 1/16 and 1/32 px, Vello's 54).
+const TOLERANCE: i64 = SUB / 16;
+/// Most pieces a curve is cut into.
+const MOST_PIECES: i64 = 256;
 /// Fewest pieces a curve of an icon is cut into, for one with very many curves.
 #[cfg(feature = "icons")]
 const COARSEST: (i64, i64) = (2, 3);
 /// The sharpest turn that is mitred, as 1000 x its cosine: Vello's miter limit of 4 means `1 + cos >= 1/8`.
 const MITER_COS: i64 = -875;
-/// A turn of a round-joined stroke gentler than this cosine (in 1/1000, about 20 degrees) is left without a join.
-const ROUND_GENTLE: i64 = 940;
 /// A turn gentler than this cosine (in 1/1000) needs only a bevel: its miter tip is a hair from the edge.
 const GENTLE: i64 = 900;
 
@@ -35,7 +49,7 @@ const GENTLE: i64 = 900;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TooComplex;
 
-/// A point in 1/16 px.
+/// A point in units of [`SUB`].
 type P = (i64, i64);
 
 /// How overlapping or nested outlines count.
@@ -55,9 +69,13 @@ struct Seg {
     by: i32,
 }
 
-/// A set of straight edges in 1/16 px, in device pixels.
+/// A set of straight edges in units of [`SUB`], in device pixels: as many as it takes with `alloc`, [`MAX_EDGES`] without.
 pub(crate) struct Outline {
+    #[cfg(feature = "alloc")]
+    list: alloc::vec::Vec<Seg>,
+    #[cfg(not(feature = "alloc"))]
     list: [Seg; MAX_EDGES],
+    #[cfg(not(feature = "alloc"))]
     len: usize,
 }
 
@@ -81,12 +99,36 @@ fn isqrt(n: u128) -> u128 {
 /// One step of a flattened path.
 enum Ev {
     Move(P),
-    Line(P),
+    /// A straight step to the point; `true` when the point is inside a curve (a piece of it ends there, another
+    /// begins), where a stroke turns smoothly rather than at a corner.
+    Line(P, bool),
+    /// A curve begins, going the way of `P` (a direction, not a point): its true tangent there, which a stroke's join
+    /// or cap before it follows rather than the first piece's. (At its end the last piece's direction is as good:
+    /// measured, `tests/vello_oracle.rs`.)
+    Begin(P),
     Close,
 }
 
-/// Walks `path` as straight steps (curves cut into pieces), moved by `(tx, ty)` and `shift` (1/16 px). A point is
-/// `unit` sixteenths of a pixel to the unit: `SUB` for pixels, 1 for a path already in sixteenths (an icon's).
+/// The first of `ds` that is not zero, else zero: a curve's tangent where control points may coincide with an end.
+fn heading(ds: &[P]) -> P {
+    ds.iter().copied().find(|&d| d != (0, 0)).unwrap_or((0, 0))
+}
+
+/// How many pieces a curve whose largest second difference is `l` (units of [`SUB`]) and of `degree` 2 or 3 needs to stay within
+/// [`TOLERANCE`]: Wang's formula, `sqrt(d (d - 1) / 8 * l / tol)`, rounded up.
+fn pieces(l: i64, degree: i64) -> i64 {
+    let num = i128::from(degree * (degree - 1)) * i128::from(l);
+    let den = 8 * i128::from(TOLERANCE);
+    let x = ((num + den - 1) / den).max(0) as u128;
+    let mut n = isqrt(x);
+    if n * n < x {
+        n += 1;
+    }
+    (n as i64).clamp(1, MOST_PIECES)
+}
+
+/// Walks `path` as straight steps (curves cut into pieces), moved by `(tx, ty)` and `shift` (units of [`SUB`]). A
+/// point is `unit` of those to its unit: `SUB` for pixels, `SUB / 16` for a path already in sixteenths (an icon's).
 fn walk(
     path: impl Iterator<Item = PathCmd>,
     (tx, ty): (i64, i64),
@@ -118,23 +160,49 @@ fn walk(
             }
             PathCmd::LineTo(p) => {
                 cur = pt(p);
-                f(Ev::Line(cur))?;
+                f(Ev::Line(cur, false))?;
             }
             PathCmd::QuadTo(c, p) => {
                 let (a, b, e) = (cur, pt(c), pt(p));
+                let quad_steps = if quad_steps > 0 {
+                    quad_steps
+                } else {
+                    let d = |u: i64, v: i64, w: i64| (u - 2 * v + w).unsigned_abs();
+                    pieces(
+                        d(a.0, b.0, e.0).max(d(a.1, b.1, e.1)).min(1 << 40) as i64,
+                        2,
+                    )
+                };
                 let den = quad_steps * quad_steps;
+                let d = |u: P, v: P| (v.0 - u.0, v.1 - u.1);
+                f(Ev::Begin(heading(&[d(a, b), d(a, e)])))?;
                 for i in 1..=quad_steps {
                     let (s, t) = (quad_steps - i, i);
                     let q = |u: i64, v: i64, w: i64| {
                         (s * s * u + 2 * s * t * v + t * t * w + den / 2).div_euclid(den)
                     };
-                    f(Ev::Line((q(a.0, b.0, e.0), q(a.1, b.1, e.1))))?;
+                    f(Ev::Line(
+                        (q(a.0, b.0, e.0), q(a.1, b.1, e.1)),
+                        i < quad_steps,
+                    ))?;
                 }
                 cur = e;
             }
             PathCmd::CubicTo(c1, c2, p) => {
                 let (a, b, c, e) = (cur, pt(c1), pt(c2), pt(p));
+                let cubic_steps = if cubic_steps > 0 {
+                    cubic_steps
+                } else {
+                    let d = |u: i64, v: i64, w: i64| (u - 2 * v + w).unsigned_abs();
+                    let l = d(a.0, b.0, c.0)
+                        .max(d(a.1, b.1, c.1))
+                        .max(d(b.0, c.0, e.0))
+                        .max(d(b.1, c.1, e.1));
+                    pieces(l.min(1 << 40) as i64, 3)
+                };
                 let den = cubic_steps * cubic_steps * cubic_steps;
+                let d = |u: P, v: P| (v.0 - u.0, v.1 - u.1);
+                f(Ev::Begin(heading(&[d(a, b), d(a, c), d(a, e)])))?;
                 for i in 1..=cubic_steps {
                     let (s, t) = (cubic_steps - i, i);
                     let q = |u: i64, v: i64, w: i64, z: i64| {
@@ -145,7 +213,10 @@ fn walk(
                             + den / 2)
                             .div_euclid(den)
                     };
-                    f(Ev::Line((q(a.0, b.0, c.0, e.0), q(a.1, b.1, c.1, e.1))))?;
+                    f(Ev::Line(
+                        (q(a.0, b.0, c.0, e.0), q(a.1, b.1, c.1, e.1)),
+                        i < cubic_steps,
+                    ))?;
                 }
                 cur = e;
             }
@@ -162,49 +233,44 @@ fn walk(
 impl Outline {
     fn new() -> Self {
         Self {
+            #[cfg(feature = "alloc")]
+            list: alloc::vec::Vec::new(),
+            #[cfg(not(feature = "alloc"))]
             list: [Seg::default(); MAX_EDGES],
+            #[cfg(not(feature = "alloc"))]
             len: 0,
         }
     }
 
     /// Whether it holds no edge.
-    pub(crate) const fn is_empty(&self) -> bool {
-        self.len == 0
+    pub(crate) fn is_empty(&self) -> bool {
+        self.segs().is_empty()
+    }
+
+    /// Its edges.
+    fn segs(&self) -> &[Seg] {
+        #[cfg(feature = "alloc")]
+        return &self.list;
+        #[cfg(not(feature = "alloc"))]
+        return &self.list[..self.len];
     }
 
     fn edge(&mut self, a: P, b: P) -> Result<(), TooComplex> {
         if a == b {
             return Ok(());
         }
-        *self.list.get_mut(self.len).ok_or(TooComplex)? = Seg {
+        let seg = Seg {
             ax: clamp32(a.0),
             ay: clamp32(a.1),
             bx: clamp32(b.0),
             by: clamp32(b.1),
         };
-        self.len += 1;
-        Ok(())
-    }
-
-    /// A closed polygon, wound the same way whatever order it came in, so that pieces add up under a non-zero fill.
-    fn polygon(&mut self, pts: &[P]) -> Result<(), TooComplex> {
-        let n = pts.len();
-        let area: i128 = (0..n)
-            .map(|i| {
-                let (a, b) = (pts[i], pts[(i + 1) % n]);
-                i128::from(a.0) * i128::from(b.1) - i128::from(b.0) * i128::from(a.1)
-            })
-            .sum();
-        if area == 0 {
-            return Ok(());
-        }
-        for i in 0..n {
-            let (a, b) = (pts[i], pts[(i + 1) % n]);
-            if area > 0 {
-                self.edge(a, b)?;
-            } else {
-                self.edge(b, a)?;
-            }
+        #[cfg(feature = "alloc")]
+        self.list.push(seg);
+        #[cfg(not(feature = "alloc"))]
+        {
+            *self.list.get_mut(self.len).ok_or(TooComplex)? = seg;
+            self.len += 1;
         }
         Ok(())
     }
@@ -212,6 +278,9 @@ impl Outline {
     /// The outline of filling `path` moved by `(tx, ty)` pixels: every sub-path closed.
     pub(crate) fn fill(path: &[PathCmd], t: (i64, i64)) -> Result<Self, TooComplex> {
         let p = || path.iter().copied();
+        #[cfg(feature = "alloc")]
+        return Self::fill_with(p(), t, ADAPTIVE, SUB);
+        #[cfg(not(feature = "alloc"))]
         Self::fill_with(p(), t, FINE, SUB).or_else(|_| Self::fill_with(p(), t, COARSE, SUB))
     }
 
@@ -223,9 +292,9 @@ impl Outline {
         t: (i64, i64),
         steps: (i64, i64),
     ) -> Result<Self, TooComplex> {
-        Self::fill_with(path.clone(), t, steps, 1)
-            .or_else(|_| Self::fill_with(path.clone(), t, COARSE, 1))
-            .or_else(|_| Self::fill_with(path, t, COARSEST, 1))
+        Self::fill_with(path.clone(), t, steps, ICON)
+            .or_else(|_| Self::fill_with(path.clone(), t, COARSE, ICON))
+            .or_else(|_| Self::fill_with(path, t, COARSEST, ICON))
     }
 
     fn fill_with(
@@ -244,10 +313,11 @@ impl Outline {
                     }
                     (start, cur, open) = (p, p, true);
                 }
-                Ev::Line(p) => {
+                Ev::Line(p, _) => {
                     o.edge(cur, p)?;
                     cur = p;
                 }
+                Ev::Begin(_) => {}
                 Ev::Close => {
                     o.edge(cur, start)?;
                     cur = start;
@@ -272,6 +342,9 @@ impl Outline {
             shift: SUB / 2,
             unit: SUB,
         };
+        #[cfg(feature = "alloc")]
+        return Self::stroke_with(p(), hw, at, ADAPTIVE, false);
+        #[cfg(not(feature = "alloc"))]
         Self::stroke_with(p(), hw, at, (10, 14), false)
             .or_else(|_| Self::stroke_with(p(), hw, at, COARSE, false))
     }
@@ -289,10 +362,11 @@ impl Outline {
         let at = Place {
             t,
             shift: 0,
-            unit: 1,
+            unit: ICON,
         };
-        Self::stroke_with(path.clone(), width / 2, at, steps, true)
-            .or_else(|_| Self::stroke_with(path, width / 2, at, COARSE, true))
+        let hw = width * ICON / 2;
+        Self::stroke_with(path.clone(), hw, at, steps, true)
+            .or_else(|_| Self::stroke_with(path, hw, at, COARSE, true))
     }
 
     fn stroke_with(
@@ -309,6 +383,8 @@ impl Outline {
             hw,
             start: (0, 0),
             prev: (0, 0),
+            inner: false,
+            begin: None,
             first: None,
             last: None,
             closed: false,
@@ -321,7 +397,11 @@ impl Outline {
                 s.dot = false;
                 Ok(())
             }
-            Ev::Line(p) => s.line(p),
+            Ev::Line(p, inner) => s.line(p, inner),
+            Ev::Begin(d) => {
+                s.begin = s.heading(d);
+                Ok(())
+            }
             Ev::Close => s.close(),
         })?;
         s.finish()?;
@@ -329,7 +409,7 @@ impl Outline {
     }
 }
 
-/// Where a path lands: moved by `t`, shifted by `shift` (1/16 px), at `unit` sixteenths of a pixel to its unit.
+/// Where a path lands: moved by `t`, shifted by `shift` (units of [`SUB`]), at `unit` of those to its unit.
 #[derive(Clone, Copy)]
 struct Place {
     t: (i64, i64),
@@ -343,26 +423,77 @@ struct Stroker {
     round: bool,
     /// The sub-path so far went nowhere (a dot: `M12 20h.01`), which a round cap still draws.
     dot: bool,
-    /// Half the width, in 1/16 px.
+    /// Half the width, in units of [`SUB`].
     hw: i64,
     start: P,
     prev: P,
-    /// The left normals (length `hw`) of the first and the last segment of this sub-path.
+    /// `prev` is inside a curve: the turn there is the curve's, smooth.
+    inner: bool,
+    /// The normal of the true tangent where a curve just began, for the join or cap before its first piece.
+    begin: Option<P>,
+    /// The left normals (length `hw`) the sub-path starts with and goes on with now.
     first: Option<P>,
     last: Option<P>,
     closed: bool,
 }
 
-/// The sine and cosine (x1024) of -90 to 90 degrees in steps of 30: a half circle.
-const HALF: [(i64, i64); 7] = [
-    (-1024, 0),
-    (-887, 512),
-    (-512, 887),
-    (0, 1024),
-    (512, 887),
-    (887, 512),
-    (1024, 0),
-];
+/// The sine and cosine (x1024) of -90 to 90 degrees in steps of 3.75: a half circle, taken a [stride](Stroker::stride)
+/// at a time (1, 2, 4 or 8 steps).
+const ARC: [(i64, i64); 49] = ARC_TABLE;
+
+/// The strides an arc may take through [`ARC`], finest first: 3.75, 7.5, 15 and 30 degrees.
+const ARC_STRIDES: [usize; 4] = [1, 2, 4, 8];
+
+/// How a turn of the stroke is drawn on its outer side.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Turn {
+    /// A corner of the path: mitred up to Vello's limit, else bevelled.
+    Corner,
+    /// Round: a corner of an icon, or a turn inside a curve.
+    Round,
+}
+
+const fn cross(a: P, b: P) -> i128 {
+    a.0 as i128 * b.1 as i128 - a.1 as i128 * b.0 as i128
+}
+
+const fn dot(a: P, b: P) -> i128 {
+    a.0 as i128 * b.0 as i128 + a.1 as i128 * b.1 as i128
+}
+
+const fn add(a: P, b: P) -> P {
+    (a.0 + b.0, a.1 + b.1)
+}
+
+const fn sub(a: P, b: P) -> P {
+    (a.0 - b.0, a.1 - b.1)
+}
+
+/// The offsets of one side of a turn, from the first normal to the last: a few points, kept without a heap.
+struct Offsets {
+    v: [P; 52],
+    n: usize,
+}
+
+impl Offsets {
+    const fn new() -> Self {
+        Self {
+            v: [(0, 0); 52],
+            n: 0,
+        }
+    }
+
+    fn push(&mut self, p: P) {
+        if let Some(slot) = self.v.get_mut(self.n) {
+            *slot = p;
+            self.n += 1;
+        }
+    }
+
+    fn as_slice(&self) -> &[P] {
+        &self.v[..self.n]
+    }
+}
 
 impl Stroker {
     /// The left normal of `a -> b`, of length `hw`.
@@ -374,101 +505,173 @@ impl Stroker {
         (round(-dy * hw) as i64, round(dx * hw) as i64)
     }
 
-    fn line(&mut self, p: P) -> Result<(), TooComplex> {
+    /// The left normal, of length `hw`, of the direction `d` (none for no direction).
+    fn heading(&self, d: P) -> Option<P> {
+        (d != (0, 0)).then(|| self.normal((0, 0), d))
+    }
+
+    /// The stroke's sides along `a -> b`: the left one forward, the right one back, so that with the joins and caps they
+    /// make one ring round the stroke, wound one way, and no piece lies over another (an area filler adds up what
+    /// overlaps).
+    fn line(&mut self, p: P, inner: bool) -> Result<(), TooComplex> {
         if p == self.prev || self.closed {
             self.dot |= self.first.is_none() && !self.closed;
             return Ok(());
         }
         let (a, b) = (self.prev, p);
         let n = self.normal(a, b);
-        let add = |u: P, v: P| (u.0 + v.0, u.1 + v.1);
-        let sub = |u: P, v: P| (u.0 - v.0, u.1 - v.1);
-        self.o
-            .polygon(&[add(a, n), add(b, n), sub(b, n), sub(a, n)])?;
-        if let Some(prev) = self.last {
-            self.join(a, prev, n)?;
-        } else {
-            self.first = Some(n);
+        // A curve's first piece: the join (or cap) goes by the curve's tangent, and a smooth turn from it to the piece.
+        let to = self.begin.take().unwrap_or(n);
+        match self.last {
+            Some(prev) => {
+                let kind = if self.inner || self.round {
+                    Turn::Round
+                } else {
+                    Turn::Corner
+                };
+                self.turn(a, prev, to, kind)?;
+            }
+            None => self.first = Some(to),
         }
+        if to != n {
+            self.turn(a, to, n, Turn::Round)?;
+        }
+        self.o.edge(add(a, n), add(b, n))?;
+        self.o.edge(sub(b, n), sub(a, n))?;
         self.last = Some(n);
         self.prev = b;
+        self.inner = inner;
         Ok(())
     }
 
-    /// The outer side of a turn at `p` from normal `n0` to `n1`.
-    fn join(&mut self, p: P, n0: P, n1: P) -> Result<(), TooComplex> {
-        let cross = i128::from(n0.0) * i128::from(n1.1) - i128::from(n0.1) * i128::from(n1.0);
-        let dot = i128::from(n0.0) * i128::from(n1.0) + i128::from(n0.1) * i128::from(n1.1);
+    /// Joins the sides at `p` where the normal turns from `n0` to `n1`: on the outer side the corner (a miter, a bevel or
+    /// an arc), on the inner side straight across from one side to the other. (Through `p`, as kurbo goes, adds the
+    /// triangle between the inner sides once more where they cross, which overfills every tight bend: measured against
+    /// the true stroke in `tests/vello_oracle.rs`.)
+    fn turn(&mut self, p: P, n0: P, n1: P, kind: Turn) -> Result<(), TooComplex> {
+        if n0 == n1 {
+            return Ok(());
+        }
+        let (c, d) = (cross(n0, n1), dot(n0, n1));
+        let mut out = Offsets::new();
+        out.push(n0);
         let hw2 = i128::from(self.hw) * i128::from(self.hw);
-        if cross == 0 {
-            if dot < 0 {
-                // Straight back on itself: a round end.
-                self.cap(p, n0)?;
+        if c == 0 {
+            // Straight back: round round the end it came to, on the left, for a round join; a corner's miter is past
+            // any limit there and its bevel is nothing, which leaves the end square, as Vello draws it.
+            if kind == Turn::Round {
+                let ahead = (n0.1, -n0.0);
+                self.arc(&mut out, n0, ahead, -1);
+                out.push(ahead);
+                self.arc(&mut out, ahead, n1, -1);
             }
-            return Ok(());
-        }
-        if self.round {
-            // A turn too slight to show is a flattened curve's: no join. A sharper one gets a disc.
-            let cos = (dot * 1000 / hw2.max(1)) as i64;
-            return if cos >= ROUND_GENTLE {
-                Ok(())
-            } else {
-                self.disc(p)
-            };
-        }
-        let s: i64 = if cross > 0 { -1 } else { 1 };
-        let at = |n: P| (p.0 + s * n.0, p.1 + s * n.1);
-        let (a, b) = (at(n0), at(n1));
-        if a == b {
-            return Ok(());
-        }
-        // 1000 * cos of the turn, and 1000 * (1 + cos).
-        let cos = (dot * 1000 / hw2.max(1)) as i64;
-        if (MITER_COS..GENTLE).contains(&cos) {
-            // The miter tip: (n0 + n1) / (1 + cos), outward.
-            let den = hw2 + dot;
-            if den > 0 {
-                let tip = (
-                    p.0 + (i128::from(s) * i128::from(n0.0 + n1.0) * hw2 / den) as i64,
-                    p.1 + (i128::from(s) * i128::from(n0.1 + n1.1) * hw2 / den) as i64,
-                );
-                return self.o.polygon(&[p, a, tip, b]);
+        } else {
+            match kind {
+                Turn::Round => self.arc(&mut out, n0, n1, if c > 0 { 1 } else { -1 }),
+                Turn::Corner => {
+                    // 1000 * cos of the turn.
+                    let cos = (d * 1000 / hw2.max(1)) as i64;
+                    let den = hw2 + d;
+                    if (MITER_COS..GENTLE).contains(&cos) && den > 0 {
+                        // The miter tip: (n0 + n1) hw^2 / (hw^2 + n0.n1).
+                        out.push((
+                            (i128::from(n0.0 + n1.0) * hw2 / den) as i64,
+                            (i128::from(n0.1 + n1.1) * hw2 / den) as i64,
+                        ));
+                    }
+                }
             }
         }
-        self.o.polygon(&[p, a, b])
+        out.push(n1);
+        let v = out.as_slice();
+        // Turning toward the left normal (`c > 0`) puts the left side inside the turn; straight back, the round end is
+        // drawn on the left.
+        let left_outer = c <= 0;
+        if left_outer {
+            for w in v.windows(2) {
+                self.o.edge(add(p, w[0]), add(p, w[1]))?;
+            }
+            self.o.edge(sub(p, n1), sub(p, n0))?;
+        } else {
+            self.o.edge(add(p, n0), add(p, n1))?;
+            for w in v.windows(2).rev() {
+                self.o.edge(sub(p, w[1]), sub(p, w[0]))?;
+            }
+        }
+        Ok(())
     }
 
-    /// A disc of radius `hw` at `p`: a round join.
-    fn disc(&mut self, p: P) -> Result<(), TooComplex> {
-        let mut pts = [(0i64, 0i64); 12];
-        for (i, &(sin, cos)) in HALF.iter().enumerate() {
-            pts[i] = (p.0 + self.hw * cos / 1024, p.1 + self.hw * sin / 1024);
+    /// How many of [`ARC`]'s steps an arc of radius `hw` takes at once: the fewer sides it gets, the farther they stray
+    /// from the circle, `hw (1 - cos(step / 2))`, which is kept within [`TOLERANCE`].
+    fn stride(&self) -> usize {
+        #[cfg(not(feature = "alloc"))]
+        return ARC_STRIDES[ARC_STRIDES.len() - 1];
+        #[cfg(feature = "alloc")]
+        {
+            // 1 - cos(half a step) for each stride, in 1/1000000.
+            const SAG: [i64; 4] = [535, 2141, 8555, 34074];
+            // The coarsest whose sides stay within the tolerance.
+            ARC_STRIDES
+                .iter()
+                .zip(SAG)
+                .rev()
+                .find(|&(_, sag)| self.hw * sag <= TOLERANCE * 1_000_000)
+                .map_or(1, |(&stride, _)| stride)
         }
-        for (i, &(sin, cos)) in HALF[1..6].iter().rev().enumerate() {
-            pts[7 + i] = (p.0 - self.hw * cos / 1024, p.1 + self.hw * sin / 1024);
-        }
-        self.o.polygon(&pts)
     }
 
-    /// A half circle at `p` bulging along the direction that `n` (a left normal) turns into: `(n.y, -n.x)`.
-    fn cap(&mut self, p: P, n: P) -> Result<(), TooComplex> {
-        // Direction (n.y, -n.x), at length hw; rotated through -90..90 degrees.
-        let (ux, uy) = (n.1, -n.0);
-        let mut pts = [(0i64, 0i64); 7];
-        for (slot, &(sin, cos)) in pts.iter_mut().zip(&HALF) {
-            // Rotate by the angle whose sine is `sin / 1024` and cosine `cos / 1024`.
-            let x = (ux * cos - uy * sin) / 1024;
-            let y = (ux * sin + uy * cos) / 1024;
-            *slot = (p.0 + x, p.1 + y);
+    /// The offsets strictly between `from` and `to` (both of length `hw`, less than a half turn apart) on an arc turning
+    /// `dir` (1 toward the left normal, -1 the other way), a stride at a time.
+    fn arc(&self, out: &mut Offsets, from: P, to: P, dir: i64) {
+        let (sin, cos) = ARC[24 + self.stride()];
+        let mut cur = from;
+        for _ in 0..48 {
+            let r = |v: i64| (v + 512).div_euclid(1024);
+            let next = (
+                r(cur.0 * cos - dir * cur.1 * sin),
+                r(dir * cur.0 * sin + cur.1 * cos),
+            );
+            // Reached or passed `to`: the rest is the last side.
+            if cross(next, to) * i128::from(dir) <= 0 {
+                break;
+            }
+            out.push(next);
+            cur = next;
         }
-        self.o.polygon(&pts)
+    }
+
+    /// The round end at `p` from the side `-n` round to `n` (ahead of `p` when `ahead`): a half circle.
+    fn cap(&mut self, p: P, n: P, ahead: bool) -> Result<(), TooComplex> {
+        // Ahead is the direction (n.y, -n.x); the arc goes from -n through it to n, or from n through it to -n.
+        let d = (n.1, -n.0);
+        let (from, mid, to) = if ahead {
+            (n, d, (-n.0, -n.1))
+        } else {
+            ((-n.0, -n.1), (-d.0, -d.1), n)
+        };
+        let dir = if cross(from, mid) > 0 { 1 } else { -1 };
+        let mut out = Offsets::new();
+        out.push(from);
+        self.arc(&mut out, from, mid, dir);
+        out.push(mid);
+        self.arc(&mut out, mid, to, dir);
+        out.push(to);
+        for w in out.as_slice().windows(2) {
+            self.o.edge(add(p, w[0]), add(p, w[1]))?;
+        }
+        Ok(())
     }
 
     fn close(&mut self) -> Result<(), TooComplex> {
         if self.last.is_some() {
-            self.line(self.start)?;
+            self.line(self.start, false)?;
             if let (Some(a), Some(b)) = (self.last, self.first) {
-                self.join(self.start, a, b)?;
+                let kind = if self.round {
+                    Turn::Round
+                } else {
+                    Turn::Corner
+                };
+                self.turn(self.start, a, b, kind)?;
             }
         }
         self.closed = true;
@@ -480,63 +683,73 @@ impl Stroker {
             return Ok(());
         }
         if self.dot && self.round && self.first.is_none() {
-            self.disc(self.start)?;
+            // A dot: both ends of a stroke of no length, a disc.
+            let n = (0, self.hw);
+            self.cap(self.start, n, true)?;
+            self.cap(self.start, n, false)?;
         }
         self.dot = false;
         if let (Some(f), Some(l)) = (self.first, self.last) {
-            // The start's cap bulges backwards: the direction of the first segment, reversed.
-            self.cap(self.start, (-f.0, -f.1))?;
-            self.cap(self.prev, l)?;
+            self.cap(self.start, f, false)?;
+            self.cap(self.prev, l, true)?;
         }
         (self.first, self.last) = (None, None);
         Ok(())
     }
 }
 
-/// Adds the part of `[xa, xb)` (1/16 px) inside the columns `acc` stands for, which start at column `cx`, in 1/16 px of
-/// coverage.
-fn add_span(acc: &mut [u8], cx: i64, xa: i64, xb: i64) {
-    let lo = (xa - cx * SUB).max(0);
-    let hi = (xb - cx * SUB).min(acc.len() as i64 * SUB);
-    if hi <= lo {
-        return;
-    }
-    let (pa, pb) = ((lo / SUB) as usize, (hi / SUB) as usize);
-    if pa == pb {
-        acc[pa] += (hi - lo) as u8;
-        return;
-    }
-    acc[pa] += (SUB - lo % SUB) as u8;
-    for v in &mut acc[pa + 1..pb] {
-        *v += SUB as u8;
-    }
-    if pb < acc.len() {
-        acc[pb] += (hi % SUB) as u8;
-    }
-}
-
-/// The x where the edge from `(ax, ay)` to `(bx, by)` crosses the scanline `sy` (which is between `ay` and `by`), rounded to the
-/// nearest unit. Coordinates are in 1/16 pixels and may be anywhere in `i32` (a path with a point 2^27 pixels away is allowed), so
-/// the product of two differences can leave `i64`: it is then done in `i128`, and the result, which lies between `ax` and `bx`,
-/// fits again.
-fn crossing(ax: i64, ay: i64, bx: i64, by: i64, sy: i64) -> i64 {
-    let (dy, den) = if by > ay {
-        (sy - ay, by - ay)
-    } else {
-        (ay - sy, ay - by)
-    };
-    let dx = bx - ax;
-    if let Some(num) = dy.checked_mul(dx)
-        && let Some(top) = num.checked_mul(2).and_then(|n| n.checked_add(den))
-        && let Some(bottom) = den.checked_mul(2)
-    {
-        return ax + top.div_euclid(bottom);
-    }
-    let num = i128::from(dy) * i128::from(dx);
-    let step = (2 * num + i128::from(den)).div_euclid(2 * i128::from(den));
-    // Between ax and bx, so it fits; the clamp only keeps a wrong input from wrapping.
-    (i128::from(ax) + step).clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
-}
+/// The table behind [`ARC`].
+const ARC_TABLE: [(i64, i64); 49] = [
+    (-1024, 0),
+    (-1022, 67),
+    (-1015, 134),
+    (-1004, 200),
+    (-989, 265),
+    (-970, 329),
+    (-946, 392),
+    (-918, 453),
+    (-887, 512),
+    (-851, 569),
+    (-812, 623),
+    (-770, 675),
+    (-724, 724),
+    (-675, 770),
+    (-623, 812),
+    (-569, 851),
+    (-512, 887),
+    (-453, 918),
+    (-392, 946),
+    (-329, 970),
+    (-265, 989),
+    (-200, 1004),
+    (-134, 1015),
+    (-67, 1022),
+    (0, 1024),
+    (67, 1022),
+    (134, 1015),
+    (200, 1004),
+    (265, 989),
+    (329, 970),
+    (392, 946),
+    (453, 918),
+    (512, 887),
+    (569, 851),
+    (623, 812),
+    (675, 770),
+    (724, 724),
+    (770, 675),
+    (812, 623),
+    (851, 569),
+    (887, 512),
+    (918, 453),
+    (946, 392),
+    (970, 329),
+    (989, 265),
+    (1004, 200),
+    (1015, 134),
+    (1022, 67),
+    (1024, 0),
+];
 
 /// A run of pixels on one row that a filled outline covers, the way sparse strips keep a shape: only its edges have a
 /// coverage for each pixel, and the inside is a length.
@@ -552,430 +765,819 @@ pub(crate) enum Run<'a> {
 /// than mixing them.
 const MIN_STRIP: usize = 8;
 
-/// What every sample of every pixel covered comes to.
-const FULL: u8 = (SAMPLES * SUB) as u8;
+/// What a pixel covered wholly comes to.
+const FULL: u8 = 255;
 
-/// The alpha of a pixel for each coverage it can have (in 1/16 px over the samples), so a row is looked up, not divided.
-const ALPHA: [u8; FULL as usize + 1] = {
-    let mut t = [0u8; FULL as usize + 1];
-    let mut a = 0;
-    while a < t.len() {
-        let v = (a as u32 * 255 + 32) / FULL as u32;
-        t[a] = if v > 255 { 255 } else { v as u8 };
-        a += 1;
-    }
-    t
-};
+/// Units of a pixel the filler works in: 1/256 px, the outline's own, so a point of it is exact and a crossing of a
+/// pixel's side is within 1/512 px.
+const FX: i64 = 256;
+/// The doubled area of a whole pixel at a winding of one, in filler units.
+const ONE: i64 = 2 * FX * FX;
+const _: () = assert!(ONE == 1 << 17);
 
-/// How many values at the start of `acc` are `v`.
-fn run_of(acc: &[u8], v: u8) -> usize {
-    acc.iter().position(|&a| a != v).unwrap_or(acc.len())
+/// The runs of one chunk of a row as its stretches of one alpha come: like stretches next to each other are one, a
+/// long one of whole or of empty pixels is a length or nothing, the rest is gathered into a run of alphas.
+struct Gather {
+    c0: i64,
+    y: i64,
+    /// The alphas gathered so far: `buf[start..end]`, from column `start`.
+    start: usize,
+    end: usize,
+    /// The stretch not yet placed: from, length and alpha.
+    pending: (usize, usize, u8),
 }
 
-/// Cuts the coverage of a row (`acc`, from column `x0`) into runs: nothing for what is empty, a length for what is whole, the
-/// alphas (written into `out`) for the rest.
-fn strips(
-    acc: &[u8],
-    out: &mut [u8; CHUNK],
-    x0: i64,
-    y: i64,
-    emit: &mut impl FnMut(i64, i64, Run<'_>),
-) {
-    let n = acc.len();
-    let mut i = 0;
-    while i < n {
-        let empty = run_of(&acc[i..], 0);
-        i += empty;
-        if i >= n {
-            break;
+impl Gather {
+    fn stretch(
+        &mut self,
+        at: usize,
+        n: usize,
+        v: u8,
+        buf: &mut [u8; CHUNK],
+        emit: &mut impl FnMut(i64, i64, Run<'_>),
+    ) {
+        if n == 0 {
+            return;
         }
-        let whole = run_of(&acc[i..], FULL);
-        if whole >= MIN_STRIP {
-            emit(y, x0 + i as i64, Run::Solid(whole));
-            i += whole;
-            continue;
+        let (ps, pn, pv) = self.pending;
+        if pn > 0 && pv == v && ps + pn == at {
+            self.pending.1 += n;
+            return;
         }
-        // An edge: up to the next long run of whole or of empty pixels.
-        let start = i;
-        i += whole.max(1);
-        while i < n {
-            let v = acc[i];
-            if v == 0 || v == FULL {
-                let same = run_of(&acc[i..], v);
-                if same >= MIN_STRIP || i + same == n && v == 0 {
-                    break;
-                }
-                i += same;
-            } else {
-                i += 1;
+        self.place(buf, emit);
+        self.pending = (at, n, v);
+    }
+
+    /// Places the pending stretch.
+    fn place(&mut self, buf: &mut [u8; CHUNK], emit: &mut impl FnMut(i64, i64, Run<'_>)) {
+        let (at, n, v) = self.pending;
+        self.pending.1 = 0;
+        if n == 0 {
+            return;
+        }
+        if (v == 0 || v == FULL) && n >= MIN_STRIP {
+            self.flush(buf, emit);
+            if v == FULL {
+                emit(self.y, self.c0 + at as i64, Run::Solid(n));
+            }
+            (self.start, self.end) = (at + n, at + n);
+        } else if v == 0 && self.end == self.start {
+            // Empty before anything is gathered: nothing to keep.
+            (self.start, self.end) = (at + n, at + n);
+        } else {
+            buf[at..at + n].fill(v);
+            self.end = at + n;
+        }
+    }
+
+    /// Emits what is gathered, without the empty pixels at its end.
+    fn flush(&mut self, buf: &[u8; CHUNK], emit: &mut impl FnMut(i64, i64, Run<'_>)) {
+        while self.end > self.start && buf[self.end - 1] == 0 {
+            self.end -= 1;
+        }
+        if self.end > self.start {
+            emit(
+                self.y,
+                self.c0 + self.start as i64,
+                Run::Edge(&buf[self.start..self.end]),
+            );
+        }
+        self.start = self.end;
+    }
+
+    fn finish(&mut self, buf: &mut [u8; CHUNK], emit: &mut impl FnMut(i64, i64, Run<'_>)) {
+        self.place(buf, emit);
+        self.flush(buf, emit);
+    }
+}
+
+/// `u` where the line from `(au, av)` to `(bu, bv)` is at `v == at` (`av != bv`), rounded to the nearest unit. In
+/// `i128`, so the product of two differences anywhere in `i64` does not overflow.
+fn along(au: i64, av: i64, bu: i64, bv: i64, at: i64) -> i64 {
+    // The common case in `i64`, which is several times faster than dividing in `i128`.
+    if let Some(num) = (at - av).checked_mul(bu - au)
+        && let Some(two) = num.checked_mul(2)
+    {
+        let (num, den) = if bv > av {
+            (two, bv - av)
+        } else {
+            (-two, av - bv)
+        };
+        if let Some(top) = num.checked_add(den) {
+            return au + top.div_euclid(2 * den);
+        }
+    }
+    let (mut num, mut den) = (
+        i128::from(at - av) * i128::from(bu - au),
+        i128::from(bv - av),
+    );
+    if den < 0 {
+        (num, den) = (-num, -den);
+    }
+    let step = (2 * num + den).div_euclid(2 * den);
+    (i128::from(au) + step).clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
+}
+
+/// The cells of one chunk of a pixel row: for each pixel the winding its edges add (`cover`, in filler units of height)
+/// and twice the area they leave to their right inside it (`area`), as FreeType's and Vello's rasterisers keep them; and
+/// the winding of the edges left of the chunk (`carry`), which reaches every pixel of it.
+struct Cells {
+    cover: [i32; CHUNK],
+    area: [i32; CHUNK],
+    /// The cells an edge touched, in the order touched, and which they are: the rest of the row lies between them, one
+    /// coverage from one to the next.
+    touched: [u16; CHUNK],
+    count: usize,
+    marked: [bool; CHUNK],
+    carry: i64,
+    /// The first column, and how many there are.
+    c0: i64,
+    len: usize,
+}
+
+impl Cells {
+    /// A piece of edge inside column `k` from `fa` to `fb` across it (0 to [`FX`]), `dy` high.
+    fn piece(&mut self, k: i64, fa: i64, fb: i64, dy: i64) {
+        let i = k - self.c0;
+        if i < 0 {
+            self.carry += dy;
+        } else if (i as usize) < self.len {
+            let i = i as usize;
+            if !self.marked[i] {
+                self.marked[i] = true;
+                self.touched[self.count] = i as u16;
+                self.count += 1;
+            }
+            self.cover[i] = self.cover[i].saturating_add(dy as i32);
+            self.area[i] = self.area[i].saturating_add((dy * (fa + fb)) as i32);
+        }
+    }
+
+    /// An edge from `(x0, y0)` to `(x1, y1)` within the row (filler units, `y` from the row's top, 0 to [`FX`]).
+    fn line(&mut self, (mut x0, mut y0): (i64, i64), (mut x1, mut y1): (i64, i64), slope: Slope) {
+        if y0 == y1 {
+            return;
+        }
+        let (lo, hi) = (self.c0 * FX, (self.c0 + self.len as i64) * FX);
+        // What lies left of the chunk only adds to the carry, what lies right of it adds nothing: the walk below stays
+        // inside the chunk, however far the edge reaches.
+        if x0.max(x1) <= lo {
+            self.carry += y1 - y0;
+            return;
+        }
+        if x0.min(x1) >= hi {
+            return;
+        }
+        let (p, q) = ((x0, y0), (x1, y1));
+        let (ylo, yhi) = (y0.min(y1), y0.max(y1));
+        // `y` where the edge is at `at`: by the slope from the piece's start, kept within the piece.
+        let cut = |at: i64| match slope.dydx {
+            STEEP => along(p.1, p.0, q.1, q.0, at),
+            m => (p.1 + fixed(at - p.0, m)).clamp(ylo, yhi),
+        };
+        if x0 < lo {
+            let y = cut(lo);
+            self.carry += y - y0;
+            (x0, y0) = (lo, y);
+        } else if x1 < lo {
+            let y = cut(lo);
+            self.carry += y1 - y;
+            (x1, y1) = (lo, y);
+        }
+        if x0 > hi {
+            (x0, y0) = (hi, cut(hi));
+        } else if x1 > hi {
+            (x1, y1) = (hi, cut(hi));
+        }
+        let (k0, k1) = (x0.div_euclid(FX), x1.div_euclid(FX));
+        let (mut x, mut y) = (x0, y0);
+        if k1 > k0 {
+            for k in k0..k1 {
+                let bx = (k + 1) * FX;
+                let by = cut(bx);
+                self.piece(k, x - k * FX, FX, by - y);
+                (x, y) = (bx, by);
+            }
+        } else if k1 < k0 {
+            for k in (k1 + 1..=k0).rev() {
+                let bx = k * FX;
+                let by = cut(bx);
+                self.piece(k, x - k * FX, 0, by - y);
+                (x, y) = (bx, by);
             }
         }
-        for (o, &a) in out[..i - start].iter_mut().zip(&acc[start..i]) {
-            *o = ALPHA[usize::from(a.min(FULL))];
+        self.piece(k1, x - k1 * FX, x1 - k1 * FX, y1 - y);
+    }
+
+    /// Starts a chunk of `len` columns from `c0`, with nothing in it.
+    fn begin(&mut self, c0: i64, len: usize) {
+        (self.carry, self.c0, self.len, self.count) = (0, c0, len, 0);
+    }
+
+    /// Emits the runs of row `y` of the chunk under `rule`, and leaves the cells empty. Only the cells an edge touched
+    /// are worked out; between two of them every pixel has the same alpha, so a long stretch of whole or of empty
+    /// pixels is a length or nothing, and the rest is gathered (in `buf`) into runs of alphas.
+    fn sweep(
+        &mut self,
+        rule: Rule,
+        buf: &mut [u8; CHUNK],
+        y: i64,
+        emit: &mut impl FnMut(i64, i64, Run<'_>),
+    ) {
+        let alpha = |w: i64| {
+            let a = match rule {
+                Rule::NonZero => w.abs().min(ONE),
+                Rule::EvenOdd => {
+                    let v = w.abs() % (2 * ONE);
+                    if v > ONE { 2 * ONE - v } else { v }
+                }
+            };
+            ((a * 255 + ONE / 2) >> 17) as u8
+        };
+        let mut out = Gather {
+            c0: self.c0,
+            y,
+            start: 0,
+            end: 0,
+            pending: (0, 0, 0),
+        };
+        let touched = &mut self.touched[..self.count];
+        insertion_sort(touched, |&t| i64::from(t));
+        let (mut acc, mut at) = (self.carry, 0usize);
+        for &t in touched.iter() {
+            let i = usize::from(t);
+            out.stretch(at, i - at, alpha(2 * FX * acc), buf, emit);
+            let cover = i64::from(self.cover[i]);
+            out.stretch(
+                i,
+                1,
+                alpha(2 * FX * (acc + cover) - i64::from(self.area[i])),
+                buf,
+                emit,
+            );
+            acc += cover;
+            (self.cover[i], self.area[i], self.marked[i]) = (0, 0, false);
+            at = i + 1;
         }
-        emit(y, x0 + start as i64, Run::Edge(&out[..i - start]));
+        out.stretch(at, self.len - at, alpha(2 * FX * acc), buf, emit);
+        out.finish(buf, emit);
     }
 }
 
 /// Fills `outline` inside `[cx0, cx1) x [cy0, cy1)` (device pixels): calls `emit(y, x, run)` for each [`Run`] of pixels
 /// with some coverage, from column `x` of row `y`. Nothing is emitted for what the outline does not cover.
 ///
+/// Each pixel's coverage is the exact area the outline covers in it (to 1/512 px at a crossing), the winding summed as
+/// signed area and then put through `rule` the way Vello does: under non-zero the area of the winding up to one, under
+/// even-odd its distance from the nearest even winding.
+///
 /// # Errors
-/// [`TooComplex`] when a sample line crosses more edges than fixed storage holds.
+/// None today; kept for a filler with fixed storage.
 pub(crate) fn rasterize(
     outline: &Outline,
     rule: Rule,
-    bounds: (i64, i64, i64, i64),
-    emit: impl FnMut(i64, i64, Run<'_>),
-) -> Result<(), TooComplex> {
-    rasterize_with(outline, rule, bounds, true, emit)
-}
-
-/// [`rasterize`], with the short way for a row with one stretch (`sparse`) or without it: the tests hold the two to the same
-/// picture.
-fn rasterize_with(
-    outline: &Outline,
-    rule: Rule,
     (cx0, cy0, cx1, cy1): (i64, i64, i64, i64),
-    sparse: bool,
     mut emit: impl FnMut(i64, i64, Run<'_>),
 ) -> Result<(), TooComplex> {
-    let list = &outline.list[..outline.len];
+    let list = outline.segs();
     if list.is_empty() || cx1 <= cx0 || cy1 <= cy0 {
         return Ok(());
     }
-    let (mut x_lo, mut x_hi, mut y_lo, mut y_hi) = (i64::MAX, i64::MIN, i64::MAX, i64::MIN);
-    for e in list {
-        x_lo = x_lo.min(i64::from(e.ax.min(e.bx)));
-        x_hi = x_hi.max(i64::from(e.ax.max(e.bx)));
-        y_lo = y_lo.min(i64::from(e.ay.min(e.by)));
-        y_hi = y_hi.max(i64::from(e.ay.max(e.by)));
+    let top_of = |e: &Seg| i64::from(e.ay.min(e.by));
+    let bottom_of = |e: &Seg| i64::from(e.ay.max(e.by));
+    // The edges by where they begin, and those the row at hand reaches.
+    let mut order = Indices::new();
+    for i in 0..list.len() {
+        order.push(i)?;
     }
-    let (bx0, bx1) = (
-        x_lo.div_euclid(SUB).max(cx0),
-        (x_hi + SUB - 1).div_euclid(SUB).min(cx1),
-    );
+    order.sort_by_key(|i| top_of(&list[i]));
+    let mut active = Live::new();
+    let mut next = 0;
+    let y_hi = list.iter().map(bottom_of).max().unwrap_or(0);
+    let y_lo = top_of(&list[order.get(0)]);
     let (by0, by1) = (
         y_lo.div_euclid(SUB).max(cy0),
         (y_hi + SUB - 1).div_euclid(SUB).min(cy1),
     );
+    let mut cells = Cells {
+        cover: [0; CHUNK],
+        area: [0; CHUNK],
+        touched: [0; CHUNK],
+        count: 0,
+        marked: [false; CHUNK],
+        carry: 0,
+        c0: 0,
+        len: 0,
+    };
     let mut out = [0u8; CHUNK];
-    let mut acc = [0u8; CHUNK];
-    // Where each sample line of the row crosses the edges, in order, with the way the edge runs. Worked out once a row,
-    // whatever the number of chunks; an x lies between the ends of its edge, so it fits `i32`.
-    let mut xs = [[(0i32, 0i8); MAX_CROSSINGS]; SAMPLES as usize];
-    let mut counts = [0usize; SAMPLES as usize];
-    // The edges that reach into the row, so the four sample lines look at those only.
-    let mut active = [0u8; MAX_EDGES];
+    // Edge `e` within the row from `t` to `b`: its two ends, `y` from the row's top.
+    let piece = |e: &Seg, slope: Slope, t: i64, b: i64| {
+        let (ax, ay, bx, by) = (
+            i64::from(e.ax),
+            i64::from(e.ay),
+            i64::from(e.bx),
+            i64::from(e.by),
+        );
+        let end = |x: i64, y: i64| {
+            if y < t || y > b {
+                let v = y.clamp(t, b);
+                let x = match slope.dxdy {
+                    STEEP => along(ax, ay, bx, by, v),
+                    m => ax + fixed(v - ay, m),
+                };
+                (x, v - t)
+            } else {
+                (x, y - t)
+            }
+        };
+        (end(ax, ay), end(bx, by))
+    };
     for y in by0..by1 {
         let (top, bottom) = (y * SUB, (y + 1) * SUB);
-        let mut live = 0;
-        for (i, e) in list.iter().enumerate() {
-            let (ay, by) = (i64::from(e.ay), i64::from(e.by));
-            if ay.min(by) < bottom && ay.max(by) > top {
-                active[live] = i as u8;
-                live += 1;
-            }
+        while next < order.len() && top_of(&list[order.get(next)]) < bottom {
+            let i = order.get(next);
+            active.push(i, Slope::of(&list[i]))?;
+            next += 1;
         }
-        if live == 0 {
+        active.retain(|i| bottom_of(&list[i]) > top);
+        if active.len() == 0 {
             continue;
         }
-        // The columns the row has anything in.
+        // The columns the row's edges reach.
         let (mut lo, mut hi) = (i64::MAX, i64::MIN);
-        for k in 0..SAMPLES as usize {
-            let sy = top + SUB / (2 * SAMPLES) + k as i64 * SUB / SAMPLES;
-            let row = &mut xs[k];
-            let mut n = 0;
-            for &i in &active[..live] {
-                let e = &list[usize::from(i)];
-                let (ay, by) = (i64::from(e.ay), i64::from(e.by));
-                if sy < ay.min(by) || sy >= ay.max(by) {
-                    continue;
-                }
-                let x = crossing(i64::from(e.ax), ay, i64::from(e.bx), by, sy);
-                *row.get_mut(n).ok_or(TooComplex)? = (clamp32(x), if by > ay { 1 } else { -1 });
-                n += 1;
-            }
-            row[..n].sort_unstable_by_key(|c| c.0);
-            counts[k] = n;
-            if n > 0 {
-                lo = lo.min(i64::from(row[0].0));
-                hi = hi.max(i64::from(row[n - 1].0));
-            }
-        }
-        if hi <= lo {
-            continue;
+        for &(i, slope) in active.as_slice() {
+            let ((xa, _), (xb, _)) = piece(&list[i as usize], slope, top, bottom);
+            lo = lo.min(xa.min(xb));
+            hi = hi.max(xa.max(xb));
         }
         let (row0, row1) = (
-            lo.div_euclid(SUB).max(bx0),
-            (hi + SUB - 1).div_euclid(SUB).min(bx1),
+            lo.div_euclid(SUB).max(cx0),
+            (hi.div_euclid(SUB) + 1).min(cx1),
         );
-        // All of it past the clip.
-        if row1 <= row0 {
-            continue;
-        }
-        let lines = Lines {
-            xs: &xs,
-            counts: &counts,
-            rule,
-        };
-        // The common row has one stretch on every sample line. Then what lies between the latest start and the earliest end
-        // is whole, and only the two edges need their coverage worked out: the shape is kept as sparse strips.
-        if sparse && counts.iter().all(|&n| n == 2) {
-            let start = xs.iter().map(|r| i64::from(r[0].0)).max().unwrap_or(0);
-            let end = xs.iter().map(|r| i64::from(r[1].0)).min().unwrap_or(0);
-            let whole0 = (start + SUB - 1).div_euclid(SUB).clamp(row0, row1);
-            let whole1 = end.div_euclid(SUB).clamp(whole0, row1);
-            if whole1 - whole0 >= MIN_STRIP as i64 {
-                lines.cover(&mut acc, &mut out, (row0, whole0), y, &mut emit);
-                emit(y, whole0, Run::Solid((whole1 - whole0) as usize));
-                lines.cover(&mut acc, &mut out, (whole1, row1), y, &mut emit);
-                continue;
+        let mut c0 = row0;
+        while c0 < row1 {
+            let len = (row1 - c0).min(CHUNK as i64) as usize;
+            cells.begin(c0, len);
+            for &(i, slope) in active.as_slice() {
+                let (p, q) = piece(&list[i as usize], slope, top, bottom);
+                cells.line(p, q, slope);
             }
+            cells.sweep(rule, &mut out, y, &mut emit);
+            c0 += len as i64;
         }
-        lines.cover(&mut acc, &mut out, (row0, row1), y, &mut emit);
     }
     Ok(())
 }
 
-/// Where the sample lines of one pixel row cross the outline.
-struct Lines<'a> {
-    xs: &'a [[(i32, i8); MAX_CROSSINGS]; SAMPLES as usize],
-    counts: &'a [usize; SAMPLES as usize],
-    rule: Rule,
+/// Sorts `v` by `key`, moving each into place: the lists here are short and mostly in order already (a path's edges by
+/// where they begin, a row's cells by column), and the code is a fraction of a general sort's, which a chip pays for in
+/// flash.
+fn insertion_sort<T: Copy>(v: &mut [T], key: impl Fn(&T) -> i64) {
+    for i in 1..v.len() {
+        let x = v[i];
+        let k = key(&x);
+        let mut j = i;
+        while j > 0 && key(&v[j - 1]) > k {
+            v[j] = v[j - 1];
+            j -= 1;
+        }
+        v[j] = x;
+    }
 }
 
-impl Lines<'_> {
-    /// Works out the coverage of the columns `from..to` of row `y`, a chunk at a time, and emits it as runs.
-    fn cover(
-        &self,
-        acc: &mut [u8; CHUNK],
-        out: &mut [u8; CHUNK],
-        (from, to): (i64, i64),
-        y: i64,
-        emit: &mut impl FnMut(i64, i64, Run<'_>),
-    ) {
-        let mut chunk = from;
-        while chunk < to {
-            let len = (to - chunk).min(CHUNK as i64) as usize;
-            let acc = &mut acc[..len];
-            acc.fill(0);
-            let mut any = false;
-            for (row, &n) in self.xs.iter().zip(self.counts) {
-                let row = &row[..n];
-                let mut wind = 0i32;
-                for i in 0..row.len() {
-                    let before = wind;
-                    wind = match self.rule {
-                        Rule::NonZero => wind + i32::from(row[i].1),
-                        Rule::EvenOdd => 1 - wind,
-                    };
-                    if before != 0 && i > 0 {
-                        any = true;
-                        add_span(acc, chunk, i64::from(row[i - 1].0), i64::from(row[i].0));
-                    }
-                }
-            }
-            if any {
-                strips(acc, out, chunk, y, emit);
-            }
-            chunk += CHUNK as i64;
+/// `v * m` for a slope `m` in 32.32 fixed point, rounded to the nearest unit.
+fn fixed(v: i64, m: i64) -> i64 {
+    ((i128::from(v) * i128::from(m) + (1 << 31)) >> 32) as i64
+}
+
+/// An edge's slopes, `dx / dy` and `dy / dx`, in 32.32 fixed point, [`STEEP`] where the slope is too steep for that
+/// (then the exact division is used), so a row costs a multiplication an edge, not a division.
+#[derive(Clone, Copy)]
+struct Slope {
+    dxdy: i64,
+    dydx: i64,
+}
+
+/// A slope too steep for 32.32 fixed point.
+const STEEP: i64 = i64::MIN;
+
+impl Default for Slope {
+    fn default() -> Self {
+        Self {
+            dxdy: STEEP,
+            dydx: STEEP,
         }
     }
 }
 
-#[cfg(test)]
-mod strip_tests {
-    extern crate std;
-    use super::*;
-    use std::vec::Vec;
-
-    /// The runs of a row of coverages, as `(column, whole pixels)` or `(column, alphas)`.
-    fn cut(acc: &[u8]) -> Vec<(i64, Result<usize, Vec<u8>>)> {
-        let mut got = Vec::new();
-        let mut out = [0u8; CHUNK];
-        strips(acc, &mut out, 100, 7, &mut |y, x, run| {
-            assert_eq!(y, 7);
-            got.push((
-                x,
-                match run {
-                    Run::Solid(n) => Ok(n),
-                    Run::Edge(a) => Err(a.to_vec()),
-                },
-            ));
-        });
-        got
-    }
-
-    #[test]
-    fn a_row_is_cut_into_edges_and_a_whole_inside_and_nothing_where_it_is_empty() {
-        let mut acc = [0u8; 40];
-        acc[5] = 16;
-        acc[6] = 48;
-        acc[7..30].fill(FULL);
-        acc[30] = 32;
-        assert_eq!(
-            cut(&acc),
-            [
-                (105, Err(Vec::from([64, 191]))),
-                (107, Ok(23)),
-                (130, Err(Vec::from([128]))),
-            ]
+impl Slope {
+    fn of(e: &Seg) -> Self {
+        let (dx, dy) = (
+            i128::from(e.bx) - i128::from(e.ax),
+            i128::from(e.by) - i128::from(e.ay),
         );
-        assert_eq!(cut(&[0; 40]), []);
-        assert_eq!(cut(&[FULL; 40]), [(100, Ok(40))]);
-    }
-
-    #[test]
-    fn a_few_whole_or_empty_pixels_stay_in_the_edge_they_lie_in() {
-        // Two thin strokes side by side: one edge run, the gap of three and the four whole pixels in it.
-        let mut acc = [0u8; 24];
-        acc[2] = 20;
-        acc[3..7].fill(FULL);
-        acc[7] = 20;
-        acc[11] = 30;
-        let got = cut(&acc);
-        assert_eq!(got.len(), 1);
-        assert_eq!(got[0].0, 102);
-        let alphas = got[0].1.clone().unwrap_err();
-        assert_eq!(alphas.len(), 10);
-        assert_eq!(&alphas[1..5], &[255; 4]);
-        assert_eq!(&alphas[6..9], &[0; 3]);
-    }
-
-    #[test]
-    fn every_pixel_with_coverage_is_in_exactly_one_run_with_the_alpha_of_the_table() {
-        // Random rows: putting the runs back together gives the row.
-        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
-        let mut next = |n: u64| {
-            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-            (seed >> 33) % n
+        let m = |num: i128, den: i128| {
+            if den == 0 {
+                return STEEP;
+            }
+            i64::try_from((num << 32) / den)
+                .ok()
+                .filter(|&m| m != STEEP)
+                .unwrap_or(STEEP)
         };
-        for _ in 0..2000 {
-            let len = 1 + next(CHUNK as u64) as usize;
-            let mut acc = std::vec![0u8; len];
-            let mut i = 0;
-            while i < len {
-                let run = 1 + next(20) as usize;
-                let v = match next(3) {
-                    0 => 0,
-                    1 => FULL,
-                    _ => 1 + next(u64::from(FULL) - 1) as u8,
-                };
-                for a in acc.iter_mut().skip(i).take(run) {
-                    *a = v;
-                }
-                i += run;
-            }
-            let mut back = std::vec![0u8; len];
-            for (x, run) in cut(&acc) {
-                let at = (x - 100) as usize;
-                match run {
-                    Ok(n) => {
-                        assert!(n >= MIN_STRIP);
-                        back[at..at + n].iter_mut().for_each(|b| {
-                            assert_eq!(*b, 0, "a pixel in two runs");
-                            *b = 255;
-                        });
-                    }
-                    Err(a) => back[at..at + a.len()]
-                        .iter_mut()
-                        .zip(&a)
-                        .for_each(|(b, &a)| {
-                            assert_eq!(*b, 0, "a pixel in two runs");
-                            *b = a;
-                        }),
-                }
-            }
-            let want: Vec<u8> = acc.iter().map(|&a| ALPHA[usize::from(a)]).collect();
-            assert_eq!(back, want);
+        Self {
+            dxdy: m(dx, dy),
+            dydx: m(dy, dx),
         }
     }
 }
 
+/// The edges a row reaches, with their slopes: on the heap with `alloc`, else in [`MAX_LIVE`] slots.
+struct Live {
+    #[cfg(feature = "alloc")]
+    v: alloc::vec::Vec<(u32, Slope)>,
+    #[cfg(not(feature = "alloc"))]
+    v: [(u32, Slope); MAX_LIVE],
+    #[cfg(not(feature = "alloc"))]
+    n: usize,
+}
+
+/// Most edges one row may reach without `alloc`: all of them (a comb's teeth all cross one row).
+#[cfg(not(feature = "alloc"))]
+const MAX_LIVE: usize = MAX_EDGES;
+
+impl Live {
+    fn new() -> Self {
+        Self {
+            #[cfg(feature = "alloc")]
+            v: alloc::vec::Vec::new(),
+            #[cfg(not(feature = "alloc"))]
+            v: [(0, Slope::default()); MAX_LIVE],
+            #[cfg(not(feature = "alloc"))]
+            n: 0,
+        }
+    }
+
+    fn push(&mut self, i: usize, s: Slope) -> Result<(), TooComplex> {
+        let i = u32::try_from(i).map_err(|_| TooComplex)?;
+        #[cfg(feature = "alloc")]
+        self.v.push((i, s));
+        #[cfg(not(feature = "alloc"))]
+        {
+            *self.v.get_mut(self.n).ok_or(TooComplex)? = (i, s);
+            self.n += 1;
+        }
+        Ok(())
+    }
+
+    fn as_slice(&self) -> &[(u32, Slope)] {
+        #[cfg(feature = "alloc")]
+        return &self.v;
+        #[cfg(not(feature = "alloc"))]
+        return &self.v[..self.n];
+    }
+
+    fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    fn retain(&mut self, keep: impl Fn(usize) -> bool) {
+        #[cfg(feature = "alloc")]
+        self.v.retain(|&(i, _)| keep(i as usize));
+        #[cfg(not(feature = "alloc"))]
+        {
+            let mut n = 0;
+            for k in 0..self.n {
+                if keep(self.v[k].0 as usize) {
+                    self.v[n] = self.v[k];
+                    n += 1;
+                }
+            }
+            self.n = n;
+        }
+    }
+}
+
+/// A list of edge numbers: on the heap with `alloc`, else in [`MAX_EDGES`] slots.
+struct Indices {
+    #[cfg(feature = "alloc")]
+    v: alloc::vec::Vec<u32>,
+    #[cfg(not(feature = "alloc"))]
+    v: [u16; MAX_EDGES],
+    #[cfg(not(feature = "alloc"))]
+    n: usize,
+}
+
+impl Indices {
+    fn new() -> Self {
+        Self {
+            #[cfg(feature = "alloc")]
+            v: alloc::vec::Vec::new(),
+            #[cfg(not(feature = "alloc"))]
+            v: [0; MAX_EDGES],
+            #[cfg(not(feature = "alloc"))]
+            n: 0,
+        }
+    }
+
+    #[cfg(feature = "alloc")]
+    fn push(&mut self, i: usize) -> Result<(), TooComplex> {
+        self.v.push(u32::try_from(i).map_err(|_| TooComplex)?);
+        Ok(())
+    }
+
+    #[cfg(not(feature = "alloc"))]
+    fn push(&mut self, i: usize) -> Result<(), TooComplex> {
+        *self.v.get_mut(self.n).ok_or(TooComplex)? = i as u16;
+        self.n += 1;
+        Ok(())
+    }
+
+    fn slice(&mut self) -> &mut [impl Copy + Into<u32>] {
+        #[cfg(feature = "alloc")]
+        return &mut self.v[..];
+        #[cfg(not(feature = "alloc"))]
+        return &mut self.v[..self.n];
+    }
+
+    fn len(&self) -> usize {
+        #[cfg(feature = "alloc")]
+        return self.v.len();
+        #[cfg(not(feature = "alloc"))]
+        return self.n;
+    }
+
+    fn get(&self, k: usize) -> usize {
+        self.v[k] as usize
+    }
+
+    fn sort_by_key(&mut self, key: impl Fn(usize) -> i64) {
+        insertion_sort(self.slice(), |&i| key(Into::<u32>::into(i) as usize));
+    }
+}
+
 #[cfg(test)]
-mod sparse_tests {
+mod area_tests {
     extern crate std;
     use super::*;
     use std::vec::Vec;
 
-    /// The alpha of every pixel of a 96 x 96 picture of `outline`, with the short way or without.
-    fn picture(
-        outline: &Outline,
-        rule: Rule,
-        sparse: bool,
-        clip: (i64, i64, i64, i64),
-    ) -> (Vec<u8>, usize) {
-        let mut px = std::vec![0u8; 96 * 96];
+    /// The alpha of every pixel of a `w` by `h` picture of `outline`, each pixel in one run at most.
+    fn picture(outline: &Outline, rule: Rule, w: i64, h: i64) -> (Vec<u8>, usize) {
+        let mut px = std::vec![0u8; (w * h) as usize];
         let mut solid = 0;
-        rasterize_with(outline, rule, clip, sparse, |y, x, run| {
-            let at = (y * 96 + x) as usize;
+        rasterize(outline, rule, (0, 0, w, h), |y, x, run| {
+            let at = (y * w + x) as usize;
+            let mut put = |i: usize, a: u8| {
+                assert_eq!(px[at + i], 0, "a pixel in two runs");
+                assert!(a > 0 || matches!(run, Run::Edge(_)));
+                px[at + i] = a;
+            };
             match run {
                 Run::Solid(n) => {
                     solid += n;
-                    px[at..at + n].iter_mut().for_each(|p| {
-                        assert_eq!(*p, 0, "a pixel emitted twice");
-                        *p = 255;
-                    });
+                    (0..n).for_each(|i| put(i, 255));
                 }
-                Run::Edge(a) => px[at..at + a.len()].iter_mut().zip(a).for_each(|(p, &a)| {
-                    assert_eq!(*p, 0, "a pixel emitted twice");
-                    *p = a;
-                }),
+                Run::Edge(a) => {
+                    // A run of alphas starts and ends on a pixel with some, and holds no long stretch of whole or of
+                    // empty pixels: those are a length, or nothing.
+                    assert!(a[0] > 0 && a[a.len() - 1] > 0, "{a:?}");
+                    for v in [0, 255] {
+                        assert!(
+                            !a.windows(MIN_STRIP).any(|w| w.iter().all(|&x| x == v)),
+                            "{a:?}"
+                        );
+                    }
+                    a.iter().enumerate().for_each(|(i, &a)| put(i, a));
+                }
             }
         })
         .unwrap();
         (px, solid)
     }
 
+    /// The area of the part of polygon `pts` (pixels) inside the pixel at `(x, y)`, clipped side by side.
+    fn area_in(pts: &[(f64, f64)], x: f64, y: f64) -> f64 {
+        let mut poly: Vec<(f64, f64)> = pts.to_vec();
+        let sides: [(usize, f64, bool); 4] = [
+            (0, x, true),
+            (0, x + 1.0, false),
+            (1, y, true),
+            (1, y + 1.0, false),
+        ];
+        for (axis, at, keep_above) in sides {
+            let get = |p: (f64, f64)| if axis == 0 { p.0 } else { p.1 };
+            let inside = |p: (f64, f64)| {
+                if keep_above {
+                    get(p) >= at
+                } else {
+                    get(p) <= at
+                }
+            };
+            let mut out = Vec::new();
+            for k in 0..poly.len() {
+                let (a, b) = (poly[k], poly[(k + 1) % poly.len()]);
+                if inside(a) {
+                    out.push(a);
+                }
+                if inside(a) != inside(b) {
+                    let t = (at - get(a)) / (get(b) - get(a));
+                    out.push((a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1)));
+                }
+            }
+            poly = out;
+            if poly.is_empty() {
+                return 0.0;
+            }
+        }
+        let n = poly.len();
+        ((0..n)
+            .map(|k| poly[k].0 * poly[(k + 1) % n].1 - poly[(k + 1) % n].0 * poly[k].1)
+            .sum::<f64>()
+            / 2.0)
+            .abs()
+    }
+
     #[test]
-    fn the_short_way_for_a_row_with_one_stretch_gives_the_same_picture() {
+    fn each_pixel_is_the_exact_area_the_outline_covers_in_it() {
         let mut seed = 0x1234_5678_9ABC_DEF1u64;
         let mut next = |n: i64| {
             seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
             ((seed >> 33) % n as u64) as i64
         };
-        let mut whole = 0;
-        for round in 0..400 {
-            // A polygon of three to seven corners, some of them outside the picture; every other round a convex-ish fan
-            // around the middle, which is what has rows with one stretch.
-            let n = 3 + next(5);
+        let (w, h) = (48i64, 40i64);
+        let mut solid = 0;
+        for round in 0..300 {
+            // Convex polygons in order round a middle (no crossings, so both rules agree with the area), some of them
+            // past the picture, at any 1/256 px.
+            let n = 3 + next(6);
+            let (cx, cy) = (next(60 * SUB) - 6 * SUB, next(52 * SUB) - 6 * SUB);
+            let r = 2 * SUB + next(30 * SUB);
             let pts: Vec<P> = (0..n)
                 .map(|k| {
-                    if round % 2 == 0 {
-                        (next(120 * SUB) - 12 * SUB, next(120 * SUB) - 12 * SUB)
-                    } else {
-                        // Around a circle, in order.
-                        let (cx, cy, r) = (48 * SUB, 48 * SUB, 20 * SUB + next(30 * SUB));
-                        let (dx, dy) =
-                            [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1)]
-                                [k as usize];
-                        (cx + dx * r + next(SUB * 4), cy + dy * r + next(SUB * 4))
-                    }
+                    let a =
+                        core::f64::consts::TAU * (k as f64 + next(100) as f64 / 150.0) / n as f64;
+                    let (s, c) = (a.sin(), a.cos());
+                    (cx + (c * r as f64) as i64, cy + (s * r as f64) as i64)
                 })
                 .collect();
             let mut o = Outline::new();
-            o.polygon(&pts).unwrap();
-            let clip = if round % 3 == 0 {
-                (10, 5, 70, 90)
-            } else {
-                (0, 0, 96, 96)
-            };
+            for k in 0..pts.len() {
+                o.edge(pts[k], pts[(k + 1) % pts.len()]).unwrap();
+            }
+            let f: Vec<(f64, f64)> = pts
+                .iter()
+                .map(|&(x, y)| (x as f64 / SUB as f64, y as f64 / SUB as f64))
+                .collect();
             for rule in [Rule::NonZero, Rule::EvenOdd] {
-                let (a, _) = picture(&o, rule, false, clip);
-                let (b, solid) = picture(&o, rule, true, clip);
-                assert_eq!(a, b, "round {round} {rule:?}: {pts:?}");
-                whole += solid;
+                let (px, s) = picture(&o, rule, w, h);
+                solid += s;
+                for y in 0..h {
+                    for x in 0..w {
+                        let want = (area_in(&f, x as f64, y as f64) * 255.0).round() as i64;
+                        let got = i64::from(px[(y * w + x) as usize]);
+                        assert!(
+                            (got - want).abs() <= 1,
+                            "round {round} {rule:?} at {x},{y}: {got} for {want}"
+                        );
+                    }
+                }
             }
         }
-        // The short way was taken: most of what was filled came as whole runs.
-        assert!(whole > 400_000, "{whole}");
+        // Most of what was filled came as whole runs, not pixel by pixel.
+        assert!(solid > 50_000, "{solid}");
+    }
+
+    #[test]
+    fn overlapping_windings_follow_the_rule() {
+        // Two squares over each other, wound the same way: non-zero fills where they overlap, even-odd leaves it empty.
+        let mut o = Outline::new();
+        for (x0, y0) in [(2, 2), (6, 6)] {
+            let s = |v: i64| v * SUB;
+            let c = [
+                (s(x0), s(y0)),
+                (s(x0 + 8), s(y0)),
+                (s(x0 + 8), s(y0 + 8)),
+                (s(x0), s(y0 + 8)),
+            ];
+            for k in 0..4 {
+                o.edge(c[k], c[(k + 1) % 4]).unwrap();
+            }
+        }
+        let (nz, _) = picture(&o, Rule::NonZero, 20, 20);
+        let (eo, _) = picture(&o, Rule::EvenOdd, 20, 20);
+        assert_eq!((nz[8 * 20 + 8], eo[8 * 20 + 8]), (255, 0), "the overlap");
+        assert_eq!(
+            (nz[3 * 20 + 3], eo[3 * 20 + 3]),
+            (255, 255),
+            "one square only"
+        );
+        assert_eq!((nz[0], eo[0]), (0, 0), "outside");
+    }
+
+    #[test]
+    #[cfg(feature = "icons")]
+    fn an_icon_stroke_turning_straight_back_has_a_round_end_ahead() {
+        // An icon's path in sixteenths of a pixel: right 20 px, then back 12. Its round join bulges ahead of the turn.
+        let px = |v: i32| Point::new(v * 16, 10 * 16);
+        let path = [
+            PathCmd::MoveTo(px(4)),
+            PathCmd::LineTo(px(24)),
+            PathCmd::LineTo(px(12)),
+        ];
+        let o = Outline::stroke_icon(path.iter().copied(), 6 * 16, (0, 0), (8, 8)).unwrap();
+        let (img, _) = picture(&o, Rule::NonZero, 32, 20);
+        let at = |x: usize, y: usize| img[y * 32 + x];
+        assert!(
+            at(25, 10) > 200 && at(26, 10) > 100,
+            "round past the turn: {}, {}",
+            at(25, 10),
+            at(26, 10)
+        );
+        // The path runs along y = 10 (a pixel's edge here, no half pixel added), the end round about (24, 10).
+        assert!(at(26, 7) < 40, "rounded, not square: {}", at(26, 7));
+        assert_eq!(at(28, 10), 0);
+    }
+
+    #[test]
+    fn a_row_every_edge_crosses_is_filled() {
+        // A comb of thin teeth, all crossing the middle row: as many edges as an outline holds without `alloc`.
+        let mut o = Outline::new();
+        let teeth = 39;
+        for k in 0..teeth {
+            let x = k * SUB + SUB / 4;
+            let c = [
+                (x, SUB),
+                (x + SUB / 2, SUB),
+                (x + SUB / 2, 9 * SUB),
+                (x, 9 * SUB),
+            ];
+            for i in 0..4 {
+                o.edge(c[i], c[(i + 1) % 4]).unwrap();
+            }
+        }
+        let (px, _) = picture(&o, Rule::NonZero, 48, 10);
+        assert!(
+            (0..teeth as usize).all(|k| px[5 * 48 + k] == 128),
+            "{:?}",
+            &px[5 * 48..6 * 48]
+        );
+    }
+
+    #[test]
+    fn a_long_gap_between_two_shapes_is_nothing_not_a_run_of_zeros() {
+        let mut o = Outline::new();
+        for x0 in [2, 30] {
+            let c = [
+                (x0 * SUB + 64, 2 * SUB),
+                (x0 * SUB + 6 * SUB, 3 * SUB),
+                (x0 * SUB + 64, 9 * SUB),
+            ];
+            for k in 0..3 {
+                o.edge(c[k], c[(k + 1) % 3]).unwrap();
+            }
+        }
+        // `picture` holds each run of alphas to having no long stretch of empty pixels.
+        let (px, _) = picture(&o, Rule::NonZero, 48, 12);
+        assert!(px[5 * 48 + 3] > 0 && px[5 * 48 + 31] > 0);
+    }
+
+    #[test]
+    fn a_winding_over_one_in_part_of_a_pixel_folds_back_under_even_odd() {
+        // Two squares, the second half a pixel right of the first: where both cover a pixel wholly the winding is 2,
+        // where one covers half of it 1.5, which even-odd shows as half and non-zero as whole.
+        let mut o = Outline::new();
+        for x0 in [2 * SUB, 2 * SUB + SUB / 2] {
+            let c = [
+                (x0, 2 * SUB),
+                (x0 + 8 * SUB, 2 * SUB),
+                (x0 + 8 * SUB, 10 * SUB),
+                (x0, 10 * SUB),
+            ];
+            for k in 0..4 {
+                o.edge(c[k], c[(k + 1) % 4]).unwrap();
+            }
+        }
+        let (nz, _) = picture(&o, Rule::NonZero, 20, 20);
+        let (eo, _) = picture(&o, Rule::EvenOdd, 20, 20);
+        let at = |x: usize| 5 * 20 + x;
+        assert_eq!(
+            (nz[at(2)], eo[at(2)]),
+            (255, 128),
+            "winding 1.5 in the first column"
+        );
+        assert_eq!((nz[at(5)], eo[at(5)]), (255, 0), "winding 2");
+        assert_eq!(
+            (nz[at(10)], eo[at(10)]),
+            (128, 128),
+            "half a pixel of the second square"
+        );
     }
 }
 
 #[cfg(test)]
 mod crossing_tests {
-    use super::crossing;
+    use super::along as crossing;
 
     #[test]
     fn a_crossing_is_exact_for_small_and_enormous_coordinates_and_never_overflows() {

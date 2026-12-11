@@ -13,6 +13,8 @@ fusuma-render = { path = "../crates/fusuma-render" }
 fusuma-anim = { path = "../crates/fusuma-anim" }
 fusuma-ui = { path = "../crates/fusuma-ui", features = ["check-layout", "box-model", "alloc"] }
 fusuma-render-integer = { path = "../crates/fusuma-render-integer" }
+# The desktop's sumie: paths and strokes of any number of edges.
+sumie = { path = "../crates/sumie", features = ["alloc"] }
 fusuma-render-vello-cpu = { path = "../crates/fusuma-render-vello-cpu" }
 fusuma-platform-embedded = { path = "../crates/fusuma-platform-embedded" }
 fusuma = { path = "../crates/fusuma" }
@@ -82,6 +84,13 @@ bench = false
 [[bin]]
 name = "charts"
 path = "fuzz_targets/charts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sumie_cpu"
+path = "fuzz_targets/sumie_cpu.rs"
 test = false
 doc = false
 bench = false

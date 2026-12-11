@@ -13,6 +13,8 @@ keywords.workspace = true
 categories.workspace = true
 
 [features]
+# Paths and strokes with as many edges as they take (fixed storage of 160 without it, for chips with no heap).
+alloc = []
 # Romanian, Central European, Cyrillic and Greek in the built-in bitmap font (about 100 KB of flash).
 bitmap-extended = ["fusuma-render/bitmap-extended"]
 # Smooth text: the families `fusuma-fonts` links, from glyph atlases rasterised at build time (about 40 KB a face
@@ -41,3 +43,7 @@ fusuma-icons = { workspace = true, features = ["paths"] }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "vello_oracle"
+required-features = ["alloc"]

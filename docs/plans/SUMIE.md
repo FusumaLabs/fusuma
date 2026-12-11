@@ -310,10 +310,21 @@ tests; say "not run on hardware" if no board is attached and compare in the simu
 
 Everything the toolkit draws through `fusuma-render-vello-cpu` today, and what it could not:
 
-- the filler to exact area coverage, both fill rules, no limit on edges; strokes, joins, caps, dashes
+- [x] the filler to exact area coverage, both fill rules, no limit on edges; strokes, joins, caps, dashes. Done: cells
+  of winding and area as FreeType and Vello keep them, in 1/256 px, only the touched cells worked out and stretches
+  between emitted as lengths; curves to 1/16 px by Wang's formula with the `alloc` feature (the desktop's `sumie` turns
+  it on; chips keep fixed storage of 160 edges and fixed curve steps); a stroke is one outline (sides, outer corner,
+  inner side straight across, round caps), a curve's start following its true tangent. Evidence:
+  `area_tests::each_pixel_is_the_exact_area_the_outline_covers_in_it` (300 polygons against `f64` clipping, within
+  1/255), 500 random scenes against Vello (mean 0.57/255, nothing over 8/255 off the edges), curved strokes nearer the
+  true stroke than Vello's in all six cases (`curved_strokes_are_nearer_the_truth_than_vellos`), fuzz `sumie_cpu`.
+  Faster than the four-sample filler it replaced (blob 40 to 35 us, tick 35 to 20, dashed blob 102 to 85); the C6
+  firmware 19 KB larger (0.7 %), its RAM the same. Kurbo's inner join through the point was tried and dropped: it adds
+  the triangle where the inner sides cross once more, which overfills every tight bend
 - clips by any path, masks, layers with opacity, the blend and compose modes (ported)
-- **shadows: two soft shadows on any `Shape`, by the closed form of a blurred rounded box (ported), with spread, and
-  cut under a translucent box, coloured (glow) and inset**: all of "Where it goes past Material" in
+- [ ] **shadows: two soft shadows on any `Shape`, by the closed form of a blurred rounded box (ported), with spread, and
+  cut under a translucent box, coloured (glow) and inset** (done but for a shape whose corners differ, which casts the
+  box of its largest radius: `draw_elevation`, `draw_inner_shadow`, `vello_oracle::shadows_are_vellos_blurred_rounded_box`): all of "Where it goes past Material" in
   [ELEVATION.md](ELEVATION.md); `draw_elevation` implemented, not defaulted
 - squircles; borders with a paint
 - linear, radial and sweep gradients by span; images with the ported sampler and extend modes, kept by id
