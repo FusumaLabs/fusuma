@@ -6,7 +6,7 @@ mod icon;
 mod mono;
 mod pixel;
 
-use crate::raster::{cover, fill, soft};
+use crate::raster::{self, cover, fill, soft};
 
 pub use frame::{Blend, Buffer, Frame, Frame32, PixelSource, mix565};
 pub use mono::{Dither, MonoFrame, luma565};
@@ -1276,7 +1276,7 @@ where
             layers: blend && !self.store.as_ref().is_empty(),
             retains_picture: true,
             transforms: false,
-            squircle: false,
+            squircle: true,
         }
     }
 
@@ -1373,6 +1373,41 @@ where
             )?;
         }
         Ok(())
+    }
+
+    // A squircle, and a box whose corners differ, are filled from their outline in 1/256 px (their edges land where the
+    // shape says, not on whole pixels as a path would); the rest as the trait's default does.
+    fn fill_shape(
+        &mut self,
+        rect: Rect,
+        shape: fusuma_render::Shape,
+        paint: fusuma_render::Paint,
+    ) -> Result<(), Self::Error> {
+        let fusuma_render::Paint::Solid(color) = paint else {
+            return fusuma_render::shape::fill(self, rect, shape, paint);
+        };
+        if shape.uniform(rect).is_some() && !matches!(shape, fusuma_render::Shape::Squircle { .. })
+        {
+            return fusuma_render::shape::fill(self, rect, shape, paint);
+        }
+        let outline = raster::shape::outline(rect, shape, self.offset(), None)
+            .map_err(|_| Error::TooComplex)?;
+        self.coverage(&outline, fill::Rule::NonZero, color)
+    }
+
+    fn stroke_shape(
+        &mut self,
+        rect: Rect,
+        shape: fusuma_render::Shape,
+        border: fusuma_render::Border,
+    ) -> Result<(), Self::Error> {
+        if shape.uniform(rect).is_some() && !matches!(shape, fusuma_render::Shape::Squircle { .. })
+        {
+            return fusuma_render::shape::stroke(self, rect, shape, border);
+        }
+        let outline = raster::shape::outline(rect, shape, self.offset(), Some(border.width))
+            .map_err(|_| Error::TooComplex)?;
+        self.coverage(&outline, fill::Rule::EvenOdd, border.color)
     }
 
     fn fill_rect(&mut self, rect: Rect, radius: u32, color: Color) -> Result<(), Self::Error> {

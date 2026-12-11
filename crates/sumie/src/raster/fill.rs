@@ -235,7 +235,7 @@ fn walk(
 }
 
 impl Outline {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             #[cfg(feature = "alloc")]
             list: alloc::vec::Vec::new(),
@@ -286,6 +286,15 @@ impl Outline {
         return Self::fill_with(p(), t, ADAPTIVE, SUB);
         #[cfg(not(feature = "alloc"))]
         Self::fill_with(p(), t, FINE, SUB).or_else(|_| Self::fill_with(p(), t, COARSE, SUB))
+    }
+
+    /// The outline of filling `path`, whose points are already in units of [`SUB`] and placed.
+    pub(crate) fn fill_units(path: &[PathCmd]) -> Result<Self, TooComplex> {
+        let p = || path.iter().copied();
+        #[cfg(feature = "alloc")]
+        return Self::fill_with(p(), (0, 0), ADAPTIVE, 1);
+        #[cfg(not(feature = "alloc"))]
+        Self::fill_with(p(), (0, 0), FINE, 1).or_else(|_| Self::fill_with(p(), (0, 0), COARSE, 1))
     }
 
     /// The outline of filling a path of an icon: its points are in 1/16 px, moved by `t` (1/16 px), curves cut into

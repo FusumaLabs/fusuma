@@ -579,3 +579,107 @@ fn clips_masks_and_groups_are_vellos() {
     eprintln!("grouped scene: {d:?}");
     assert!(d.mean < 1.0 && d.max <= 8, "{d:?}");
 }
+
+/// The true picture of a black superellipse-cornered box (`|x|^n + |y|^n <= 1` in each corner, `n` = power / 10) on
+/// white, 8 by 8 samples a pixel; `inset` draws only the ring that wide inside its edge.
+fn true_squircle(w: i32, h: i32, b: Rect, radius: f64, n: f64, ring: Option<f64>) -> Vec<u8> {
+    let inside = |x: f64, y: f64, d: f64| {
+        let (x0, y0, x1, y1) = (
+            f64::from(b.x) + d,
+            f64::from(b.y) + d,
+            f64::from(b.right()) - d,
+            f64::from(b.bottom()) - d,
+        );
+        if x < x0 || x > x1 || y < y0 || y > y1 {
+            return false;
+        }
+        let r = (radius - d).max(0.0).min((x1 - x0).min(y1 - y0) / 2.0);
+        if r == 0.0 {
+            return true;
+        }
+        let (cx, cy) = (x.clamp(x0 + r, x1 - r), y.clamp(y0 + r, y1 - r));
+        ((x - cx).abs() / r).powf(n) + ((y - cy).abs() / r).powf(n) <= 1.0
+    };
+    let mut px = vec![255u8; (w * h) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let mut c = 0;
+            for j in 0..8 {
+                for i in 0..8 {
+                    let (sx, sy) = (
+                        f64::from(x) + (f64::from(i) + 0.5) / 8.0,
+                        f64::from(y) + (f64::from(j) + 0.5) / 8.0,
+                    );
+                    let hit = inside(sx, sy, 0.0) && ring.is_none_or(|wd| !inside(sx, sy, wd));
+                    c += u32::from(hit);
+                }
+            }
+            px[(y * w + x) as usize] = (255.0 * (1.0 - f64::from(c) / 64.0)).round() as u8;
+        }
+    }
+    px
+}
+
+#[test]
+fn a_squircle_is_not_a_round_box() {
+    use fusuma_render::{Paint, Shape};
+    let rect = Rect::new(6, 5, 76, 58);
+    let draw = |shape| {
+        let mut a = sumie(90, 70);
+        a.clear(Color::WHITE).unwrap();
+        a.fill_shape(rect, shape, Paint::Solid(Color::BLACK))
+            .unwrap();
+        a
+    };
+    let (round, squircle) = (
+        draw(Shape::rounded(24)),
+        draw(Shape::Squircle {
+            radius: 24,
+            power: 40,
+        }),
+    );
+    // Out along the corner's diagonal the squircle fills more (it is squarer); along the sides both are straight.
+    let diag = |r: &Sumie| r.pixel(6 + 6, 5 + 6).unwrap().g;
+    assert!(
+        diag(&squircle) + 100 < diag(&round),
+        "{} {}",
+        diag(&squircle),
+        diag(&round)
+    );
+    assert_eq!(round.pixel(44, 5).unwrap(), squircle.pixel(44, 5).unwrap());
+}
+
+#[test]
+fn squircles_are_superellipses() {
+    use fusuma_render::{Border, Paint, Shape};
+    let (w, h) = (90u16, 70u16);
+    let rect = Rect::new(6, 5, 76, 58);
+    for (radius, power) in [(20u16, 20u8), (24, 40), (28, 50), (14, 30), (29, 100)] {
+        let shape = Shape::Squircle { radius, power };
+        for ring in [None, Some(5u32)] {
+            let mut a = sumie(w, h);
+            a.clear(Color::WHITE).unwrap();
+            match ring {
+                None => a
+                    .fill_shape(rect, shape, Paint::Solid(Color::BLACK))
+                    .unwrap(),
+                Some(wd) => a
+                    .stroke_shape(rect, shape, Border::new(wd, Color::BLACK))
+                    .unwrap(),
+            }
+            let t = true_squircle(
+                i32::from(w),
+                i32::from(h),
+                rect,
+                f64::from(radius),
+                f64::from(power) / 10.0,
+                ring.map(f64::from),
+            );
+            let d = off_truth(&a, &t, i32::from(w), i32::from(h));
+            eprintln!("squircle {radius} power {power} ring {ring:?}: {d:?}");
+            // A pixel the edge crosses is sampled 64 times in the truth, so it may be 4/255 off by that alone;
+            // Vello's own round box is 0.58 and 52 off the circle-cornered truth.
+            assert!(d.0 < 0.35 && d.1 <= 20, "{d:?}");
+        }
+    }
+}

@@ -270,7 +270,9 @@ impl Affine {
 }
 
 /// The trait's default of [`Renderer::fill_shape`].
-pub(crate) fn fill<R: Renderer + ?Sized>(
+///
+/// Public so a backend that draws some shapes itself can leave the rest to it.
+pub fn fill<R: Renderer + ?Sized>(
     r: &mut R,
     rect: Rect,
     shape: Shape,
@@ -365,7 +367,9 @@ pub(crate) fn inner_shadow<R: Renderer + ?Sized>(
 }
 
 /// The trait's default of [`Renderer::stroke_shape`].
-pub(crate) fn stroke<R: Renderer + ?Sized>(
+///
+/// Public so a backend that draws some shapes itself can leave the rest to it.
+pub fn stroke<R: Renderer + ?Sized>(
     r: &mut R,
     rect: Rect,
     shape: Shape,

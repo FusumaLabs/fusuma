@@ -2,6 +2,7 @@
 
 pub(crate) mod cover;
 pub(crate) mod fill;
+pub(crate) mod shape;
 pub(crate) mod soft;
 
 use fusuma_render::{PathCmd, Point, Rect};

@@ -346,7 +346,12 @@ Everything the toolkit draws through `fusuma-render-vello-cpu` today, and what i
   sumie already mixes; a mask layer clips its group thing by thing rather than as a whole
 - [ ] **shadows: two soft shadows on any `Shape`, by the closed form of a blurred rounded box (ported), with spread, and
   cut under a translucent box, coloured (glow) and inset** (done but for a shape whose corners differ, which casts the
-  box of its largest radius: `draw_elevation`, `draw_inner_shadow`, `vello_oracle::shadows_are_vellos_blurred_rounded_box`): all of "Where it goes past Material" in
+  box of its largest radius: `draw_elevation`, `draw_inner_shadow`, `vello_oracle::shadows_are_vellos_blurred_rounded_box`)
+- [x] squircles and boxes whose corners differ: `fill_shape` and `stroke_shape` build the outline in 1/256 px (a round
+  corner one cubic, a squircle's two, split at 45 degrees and fitted to `|x|^n + |y|^n = 1` within 0.07 % of the radius
+  for powers 2 to 10), `Capabilities::squircle` true. Evidence: `vello_oracle::squircles_are_superellipses` (five
+  powers, filled and as a ring, against the true superellipse: mean under 0.35/255; Vello's round box is 0.58 off the
+  circle's truth), `a_squircle_is_not_a_round_box`: all of "Where it goes past Material" in
   [ELEVATION.md](ELEVATION.md); `draw_elevation` implemented, not defaulted
 - squircles; borders with a paint
 - linear, radial and sweep gradients by span; images with the ported sampler and extend modes, kept by id
