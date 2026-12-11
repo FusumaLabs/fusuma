@@ -233,7 +233,8 @@ mod on {
         #[test]
         fn every_part_of_every_page_has_its_code() {
             let mut missing = std::vec::Vec::new();
-            for page in Page::ALL {
+            // The landing page has no code: it is not a widget.
+            for page in Page::ALL.into_iter().filter(|p| *p != Page::Home) {
                 for part in parts_of(page) {
                     if find(page.name(), part).is_none() {
                         missing.push(std::format!("{} / {part}", page.name()));

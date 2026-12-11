@@ -251,6 +251,8 @@ fn palette_order(design: Design) -> impl Iterator<Item = usize> {
 /// The pages in the sidebar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
+    /// The landing page: what Fusuma is, in numbers, and a card for each section.
+    Home,
     /// The colours, corners and type every widget is made from.
     Foundations,
     /// Buttons of both looks, enabled and disabled.
@@ -318,13 +320,14 @@ pub enum Page {
 
 impl Page {
     /// How many pages there are: the Vector page needs the `vector` feature and the Charts page the `charts` feature.
-    pub const COUNT: usize = 29
+    pub const COUNT: usize = 30
         + if cfg!(feature = "vector") { 1 } else { 0 }
         + if cfg!(feature = "charts") { 1 } else { 0 };
 
     /// Every page, in sidebar order.
     pub const ALL: [Self; Self::COUNT] = {
         let base = [
+            Self::Home,
             Self::Foundations,
             Self::Typography,
             Self::Icons,
@@ -355,7 +358,7 @@ impl Page {
             Self::AgentDetail,
             Self::AgentWatch,
         ];
-        let mut all = [Self::Foundations; Self::COUNT];
+        let mut all = [Self::Home; Self::COUNT];
         let (mut i, mut j) = (0, 0);
         while i < base.len() {
             all[j] = base[i];
@@ -474,6 +477,7 @@ impl Page {
     #[must_use]
     pub const fn section(self) -> &'static str {
         match self {
+            Self::Home => "All",
             Self::Foundations | Self::Typography | Self::Icons => "Foundations",
             Self::Shape | Self::Elevation => "Foundations",
             Self::Motion => "Foundations",
@@ -506,6 +510,7 @@ impl Page {
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
+            Self::Home => "All",
             Self::Foundations => "Foundations",
             Self::Overview => "Account",
             Self::Climate => "Climate",
@@ -670,7 +675,7 @@ impl Model {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            page: Page::Foundations,
+            page: Page::Home,
             fold: 0,
             side_filter: fusuma::InputText::new(""),
             open: false,
@@ -730,7 +735,8 @@ impl Model {
 
     /// Elevation is Fusuma's: Cyberdeck is flat by design, so it has no such page.
     fn hidden(&self, page: Page) -> bool {
-        page == Page::Elevation && self.palette.design() == Design::Cyberdeck
+        (page == Page::Elevation && self.palette.design() == Design::Cyberdeck)
+            || (page == Page::Home && self.class == Some(Class::Watch))
     }
 
     /// The pages in the order they are shown, and how many.
@@ -1692,6 +1698,10 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
             };
             for (i, &p) in pages.iter().enumerate() {
                 let before = i.checked_sub(1).map(|j| pages[j]);
+                if p == Page::Home {
+                    push(Row::Page(p));
+                    continue;
+                }
                 let sec = p.section_no();
                 let new_section = before.map(Page::section) != Some(p.section());
                 if new_section {
@@ -1748,7 +1758,11 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                         ),
                         nav_row(
                             p.name(),
-                            if p.group().is_empty() { 1 } else { 2 },
+                            match (p, p.group().is_empty()) {
+                                (Page::Home, _) => 0,
+                                (_, true) => 1,
+                                _ => 2,
+                            },
                             None,
                             p == m.page,
                             "",
@@ -2222,6 +2236,7 @@ impl PageView<'_> {
             x: m.x,
         };
         match m.page {
+            Page::Home => self.put(cx, at, pages::home(look, s)),
             Page::Foundations => self.put(cx, at, self.coded(pages::foundations(look, s))),
             Page::Overview => self.put(cx, at, self.coded(pages::overview(look, s))),
             Page::Climate => self.put(cx, at, self.coded(pages::climate(look, s))),
@@ -3329,6 +3344,7 @@ mod tests {
         s.key(Key::Next);
         s.key(Key::Next);
         s.key(Key::Next);
+        s.key(Key::Next);
         assert_eq!(s.tree().focused(), s.sidebar_item(Page::Foundations));
         // Down walks the rows, the section and group rows among the pages.
         let mut downs = 0;
@@ -3907,6 +3923,23 @@ mod tests {
     }
 
     #[test]
+    fn the_app_opens_on_the_landing_page_and_its_cards_open_the_sections() {
+        let (mut s, mut r) = app();
+        assert_eq!(Showcase::new(1024, 600).page(), Page::Home);
+        s.send(Msg::Go(Page::Home));
+        s.frame(&mut r).unwrap();
+        assert_eq!(pages::ICONS, std::format!("{}", fusuma::Icon::ALL.len()));
+        for (i, name) in Page::SECTIONS.iter().enumerate() {
+            let id = s.find(Id::new(wid::HOME0.0 + i as u16)).expect(name);
+            s.app.tree_mut().focus(id);
+            tap(&mut s, id);
+            assert_eq!(s.page().section(), *name);
+            s.send(Msg::Go(Page::Home));
+            s.frame(&mut r).unwrap();
+        }
+    }
+
+    #[test]
     fn next_and_previous_walk_the_pages_and_wrap_round() {
         let (mut s, mut r) = phone();
         let (prev, next) = s.nav_buttons().unwrap();
@@ -3920,11 +3953,7 @@ mod tests {
             s.frame(&mut r).unwrap();
         }
         tap(&mut s, next);
-        assert_eq!(
-            s.page(),
-            Page::Foundations,
-            "after the last comes the first"
-        );
+        assert_eq!(s.page(), Page::Home, "after the last comes the first");
         tap(&mut s, prev);
         assert_eq!(
             s.page(),
@@ -4254,7 +4283,7 @@ mod tests {
         let (mut s, mut r) = watch();
         assert_eq!(s.class(), Class::Watch);
         assert!(!s.is_open() && s.back_button().is_none() && s.nav_buttons().is_none());
-        for p in Page::ALL {
+        for p in Page::ALL.into_iter().filter(|p| *p != Page::Home) {
             assert!(s.tile(p).is_some(), "{p:?}");
         }
         open(&mut s, Page::Controls);
@@ -4329,7 +4358,7 @@ mod tests {
             if !dark {
                 toggle_theme(&mut s);
             }
-            for p in Page::ALL {
+            for p in Page::ALL.into_iter().filter(|p| *p != Page::Home) {
                 open(&mut s, p);
                 s.frame(&mut r).unwrap();
                 let w = s.widgets();
@@ -4382,7 +4411,7 @@ mod tests {
             fusuma::renderers::vello_cpu::png(&r).unwrap(),
         )
         .unwrap();
-        for p in Page::ALL {
+        for p in Page::ALL.into_iter().filter(|p| *p != Page::Home) {
             open(&mut s, p);
             s.frame(&mut r).unwrap();
             std::fs::write(

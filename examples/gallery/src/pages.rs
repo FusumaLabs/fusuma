@@ -113,6 +113,8 @@ pub mod wid {
     pub const CODE_PART0: Id = Id::new(401);
     #[cfg(feature = "code")]
     pub const CODE_TAB0: Id = Id::new(420);
+    /// The "Open" button of the first of the landing page's category cards (nine).
+    pub const HOME0: Id = Id::new(440);
 }
 
 /// What the pages send.
@@ -809,6 +811,153 @@ pub fn foundations<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a 
                 (!look.lite).then_some(edges),
                 (!look.lite).then_some(type_scale),
                 (!look.lite).then_some(icon_card),
+            ),
+        )
+        .align(CrossAlign::Stretch)
+        .width(Length::Fill(1))
+        .gap(look.gutter),
+    )
+}
+
+/// The icon, the blurb and the first page of each section, for the landing page.
+const SECTION_INFO: [(Icon, &str); 9] = [
+    (
+        Icon::Layers,
+        "Colour, type, icons, corners, elevation and motion: what every widget is made from.",
+    ),
+    (
+        Icon::Sparkles,
+        "Gradients, dashed strokes and shaders that move.",
+    ),
+    (
+        Icon::Play,
+        "Buttons of every look, enabled, disabled and pressed.",
+    ),
+    (
+        Icon::Table,
+        "Lists, reading views, pictures, tables and long lists.",
+    ),
+    (
+        Icon::ChartColumn,
+        "Line, area, bars, donut, gauge, scatter, heat map and sparkline.",
+    ),
+    (
+        Icon::Menu,
+        "Tabs, bars, rails, menus, patterns and the small parts around them.",
+    ),
+    (
+        Icon::SlidersHorizontal,
+        "Checkboxes, switches, sliders, text, dates, pickers and drag and drop.",
+    ),
+    (Icon::Loader, "Progress that runs, skeletons and spinners."),
+    (
+        Icon::LayoutGrid,
+        "Whole screens made from the widgets: an account, a climate panel, agents on a watch.",
+    ),
+];
+
+/// The numbers as words: how many pages, sections and designs the landing page counts.
+const NUMS: [&str; 40] = [
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
+    "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32",
+    "33", "34", "35", "36", "37", "38", "39",
+];
+
+const PAGE_COUNTS: [&str; 13] = [
+    "no pages", "1 page", "2 pages", "3 pages", "4 pages", "5 pages", "6 pages", "7 pages",
+    "8 pages", "9 pages", "10 pages", "11 pages", "12 pages",
+];
+
+/// How many widgets the catalog (`design/components.toml`) names and how many icons Lucide gives: checked by a test.
+pub const WIDGETS: &str = "123";
+/// How many Lucide icons are linked.
+pub const ICONS: &str = "2431";
+
+/// The landing page: the hero, the numbers, and a card for each section that opens its first page.
+pub fn home<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
+    let stat = |n: &'static str, label: &'static str| {
+        column((text(n).title(), text(label).caption()))
+            .width(Length::Fill(1))
+            .gap(look.xs)
+    };
+    let targets = wrap((
+        tag(Tone::Info, "desktop"),
+        tag(Tone::Info, "web"),
+        tag(Tone::Info, "phone"),
+        tag(Tone::Info, "watch"),
+        tag(Tone::Info, "esp32"),
+        tag(Tone::Info, "terminal"),
+    ))
+    .width(Length::Fill(1))
+    .gap(look.xs);
+    let hero = card((
+        text("A UI TOOLKIT · RUST · FROM CHIP TO DESKTOP").caption(),
+        row((icon(Icon::Layers), text("Fusuma").title()))
+            .gap(look.md)
+            .align(CrossAlign::Center),
+        paragraph("One set of tokens, widgets, charts and shaders. Swappable designs, every screen from a watch to a desk."),
+        targets,
+        divider(),
+        grid(
+            if look.compact { 2 } else { 5 },
+            (
+            stat(WIDGETS, "WIDGETS"),
+            stat(NUMS[SECTION_INFO.len()], "SECTIONS"),
+            stat(NUMS[crate::Design::ALL.len()], "DESIGNS"),
+            stat(ICONS, "ICONS"),
+            stat(NUMS[crate::Page::COUNT - 1], "PAGES"),
+            ),
+        )
+        .width(Length::Fill(1))
+        .gap(look.md),
+    ))
+    .padding(look.md)
+    .gap(look.md)
+    .width(Length::Fill(1));
+    let category = |i: usize| {
+        let name = crate::Page::SECTIONS[i];
+        let first = crate::Page::ALL
+            .iter()
+            .copied()
+            .find(|p| *p != crate::Page::Home && p.section() == name)
+            .unwrap_or(crate::Page::Foundations);
+        let count = crate::Page::ALL
+            .iter()
+            .filter(|p| **p != crate::Page::Home && p.section() == name)
+            .count();
+        let (symbol, blurb) = SECTION_INFO[i];
+        card((
+            row((icon(symbol), text(name).title()))
+                .gap(look.md)
+                .align(CrossAlign::Center),
+            text(PAGE_COUNTS[count.min(PAGE_COUNTS.len() - 1)]).caption(),
+            paragraph(blurb).caption(),
+            named(
+                Id::new(wid::HOME0.0 + i as u16),
+                button("Open")
+                    .icon(Icon::ChevronRight)
+                    .on_press(PageMsg::Go(first)),
+            ),
+        ))
+        .padding(look.md)
+        .gap(look.sm)
+        .width(Length::Fill(1))
+    };
+    (
+        hero,
+        text("Browse by section").title(),
+        grid(
+            look.columns,
+            (
+                category(0),
+                category(1),
+                category(2),
+                category(3),
+                category(4),
+                category(5),
+                category(6),
+                category(7),
+                category(8),
             ),
         )
         .align(CrossAlign::Stretch)
