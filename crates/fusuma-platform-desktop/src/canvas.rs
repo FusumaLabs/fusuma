@@ -1116,6 +1116,57 @@ mod tests {
         }
     }
 
+    /// Scrolling the sidebar leaves the window as a full redraw would draw it: nothing stale, nothing drawn twice.
+    fn scrolling_the_sidebar_leaves_no_trace(backend: Backend) {
+        let Some((mut canvas, mut shell)) = showcase_canvas(backend) else {
+            eprintln!("{} is not available here, skipped", backend.name());
+            return;
+        };
+        canvas.frame(&mut shell, 0).unwrap();
+        let at = Point::new(80, 300);
+        let mut now = 0;
+        for turn in 0..14 {
+            let dy = if turn < 9 { 41 } else { -37 };
+            shell.input(fusuma::Input::Pointer(Pointer::Wheel(at, dy)));
+            for _ in 0..3 {
+                now += 16;
+                canvas.frame(&mut shell, now);
+            }
+            let kept = canvas.pixels().to_vec();
+            shell.redraw_all();
+            now += 16;
+            canvas.frame(&mut shell, now).unwrap();
+            let apart: Vec<usize> = kept
+                .iter()
+                .zip(canvas.pixels())
+                .enumerate()
+                .filter(|(_, (a, b))| {
+                    [16, 8, 0]
+                        .iter()
+                        .any(|s| ((**a >> s) & 255).abs_diff((**b >> s) & 255) > 6)
+                })
+                .map(|(i, _)| i)
+                .collect();
+            assert!(
+                apart.is_empty(),
+                "{} pixels differ from a full redraw after turn {turn}, the first at x {} y {}",
+                apart.len(),
+                apart[0] % 1024,
+                apart[0] / 1024
+            );
+        }
+    }
+
+    #[test]
+    fn scrolling_the_sidebar_leaves_no_trace_on_the_cpu() {
+        scrolling_the_sidebar_leaves_no_trace(Backend::VelloCpu);
+    }
+
+    #[test]
+    fn scrolling_the_sidebar_leaves_no_trace_on_the_gpu() {
+        scrolling_the_sidebar_leaves_no_trace(Backend::VelloGpu);
+    }
+
     /// The GPU draws the whole screen for every frame, but hands on only what changed.
 
     #[test]
