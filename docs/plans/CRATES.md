@@ -43,12 +43,17 @@ A crate depends only on layers above its own in this table. The directory stays 
 | **Contract** | `fusuma-render`: the `Renderer` trait, its types, the conformance suite | geometry only |
 | **Data** | `fusuma-icons`, `fusuma-fonts`, `fusuma-palette`, `fusuma-avatars` | contract |
 | **Toolkit** | `fusuma-ui` (tree, widgets, themes), `fusuma-cells` (text UI, with console and panel) | engines, contract, data |
-| **Parts** | `fusuma-charts`, `fusuma-vector`, `fusuma-access` | toolkit |
+| **Parts** | `fusuma-charts`, `fusuma-vector`, `fusuma-access`, `fusuma-pixshade` | toolkit |
 | **Facade** | `fusuma`: the view layer, and the one crate an app names | all above |
 | **Hosts** | `fusuma-platform` (choice and settings), `-desktop`, `-web`, `-embedded`, `-esp`, text host | facade |
 | **Tools** | `fusuma-test`, `fusuma-doctor` (moves to `tools/`: it is a program) | facade |
 
 About 23 crates. An app names `fusuma` and one host; nothing else.
+
+`fusuma-pixshade` stays a crate (checked: it is three widgets, `PixBox`, `LightBox`, `ChainBox`, over `fusuma-ui`, a
+theme-to-palette mapping, and the `pixshade` dependency with its 275 shaders). It cannot go into `sumie`: the engine
+must not know widgets or themes. What `sumie` owns is the mechanism only: the `Shader` trait, the uniform block,
+`Paint::Shader`, the screen shader. `sumie` does not depend on `pixshade`.
 
 ### What breaks the layers today (checked in the manifests, dev-dependencies included)
 
@@ -97,7 +102,6 @@ Each is one commit or a few, through the gate; every example and the embedded CI
 | `fusuma-atlas` | 139 | `fusuma-fonts` | `sumie`'s atlas module if chips can take it from there with no new dependency, else `fusuma-fonts` | with SUMIE S2 text |
 | `fusuma-platform-console` | 300 | none | `fusuma-cells`, feature `console` | any time |
 | `fusuma-cells-panel` | 497 | none | `fusuma-cells`, feature `panel` | any time |
-| `fusuma-pixshade` | 1 190 | the gallery | `sumie`'s shader module | with SUMIE S5 |
 | `fusuma-text` | 612 | 4 crates | `sumie`'s text module, only if Parley then stays out of every chip build | with SUMIE S2 text; else it stays |
 | `fusuma-render-integer` | 4 | 8 crates | removed; its users name `sumie` | SUMIE S4 |
 | the three `fusuma-render-vello*` | | | removed | SUMIE S4 |
@@ -133,5 +137,5 @@ written down in its README. No change to `fusuma-avatars`.
 
 ## Result
 
-32 crates become about 22. The first full release (0.3.0, see [REVIEW.md](REVIEW.md)) is made only after C1 and C2
+32 crates become about 23. The first full release (0.3.0, see [REVIEW.md](REVIEW.md)) is made only after C1 and C2
 and after SUMIE S4, so no crate that is about to go gets a version.
