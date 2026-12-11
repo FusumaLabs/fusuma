@@ -49,4 +49,11 @@ def "test embedded matrix: the facade is built without its defaults, which need 
     assert ($MATRIX | any { |e| ($e.package? | default "") == "fusuma" and ($e.bare? | default false) })
 }
 
+def "test embedded matrix: sumie builds for a Cortex-M0+, RISC-V without atomics and the web" [] {
+    let sumie = $MATRIX | where { |e| ($e.package? | default "") == "sumie" } | get target
+    for want in ["thumbv6m-none-eabi" "riscv32imc-unknown-none-elf" "wasm32-unknown-unknown"] {
+        assert ($want in $sumie) $"sumie is not built for ($want)"
+    }
+}
+
 def main [] { run-tests }

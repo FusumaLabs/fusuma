@@ -28,6 +28,12 @@ export const MATRIX = [
     { target: "thumbv6m-none-eabi", features: "", package: "fusuma-cells-panel" }
     { target: "riscv32imac-unknown-none-elf", features: "", package: "fusuma", bare: true }
     { target: "thumbv6m-none-eabi", features: "", package: "fusuma", bare: true }
+    # sumie, Fusuma's renderer, on the smallest chips (no atomics, no float unit), a RISC-V chip with its text and icons,
+    # and the web.
+    { target: "thumbv6m-none-eabi", features: "", package: "sumie" }
+    { target: "riscv32imc-unknown-none-elf", features: "", package: "sumie" }
+    { target: "riscv32imac-unknown-none-elf", features: "fonts,icons", package: "sumie" }
+    { target: "wasm32-unknown-unknown", features: "fonts,icons", package: "sumie" }
 ]
 
 # The cargo arguments that build one entry.
