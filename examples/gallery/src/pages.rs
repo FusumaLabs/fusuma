@@ -301,6 +301,14 @@ pub enum PageMsg {
     FoldRow(u8),
     /// The sidebar's collapse button: down to a rail of icons, or back.
     SideToggle,
+    /// The landing page's preferences.
+    Animate(bool),
+    /// The animation speed, an index of [`SPEEDS`].
+    Speed(u8),
+    /// The layout direction: right to left or not.
+    Rtl(bool),
+    /// The patterns: the design's own (0), off (1) or on (2).
+    Patterns(u8),
     /// The filter box of the sidebar was typed in.
     SideFilter(fusuma::InputText),
     /// A jump row under the page on show: scroll to the part of the page it names (its place in `Page::parts`).
@@ -609,6 +617,14 @@ pub struct State<'a> {
     pub size: u8,
     /// Which of [`EDGE_NAMES`] the Foundations page has chosen.
     pub edges: u8,
+    /// The landing page's preferences: animation on, the speed (an index of [`SPEEDS`]), right to left, and the patterns (design's own, off, on).
+    pub animate: bool,
+    /// See [`PageMsg::Speed`].
+    pub speed: u8,
+    /// See [`PageMsg::Rtl`].
+    pub rtl: bool,
+    /// See [`PageMsg::Patterns`].
+    pub patterns: u8,
     pub chosen: u8,
     pub wifi: bool,
     pub volume: u16,
@@ -873,13 +889,16 @@ const PAGE_COUNTS: [&str; 13] = [
     "8 pages", "9 pages", "10 pages", "11 pages", "12 pages",
 ];
 
+/// The animation speeds the landing page offers, in percent, and their names.
+pub const SPEEDS: [u32; 4] = [50, 100, 200, 400];
+
 /// How many widgets the catalog (`design/components.toml`) names and how many icons Lucide gives: checked by a test.
 pub const WIDGETS: &str = "123";
 /// How many Lucide icons are linked.
 pub const ICONS: &str = "2431";
 
 /// The landing page: the hero, the numbers, and a card for each section that opens its first page.
-pub fn home<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
+pub fn home<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     let stat = |n: &'static str, label: &'static str| {
         column((text(n).title(), text(label).caption()))
             .width(Length::Fill(1))
@@ -907,6 +926,44 @@ pub fn home<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
     ))
     .padding(look.md)
     .gap(look.md)
+    .width(Length::Fill(1));
+    let prefs = card((
+        text("Preferences").title(),
+        row((
+            text("Animate").caption(),
+            segmented(&["Off", "On"], usize::from(s.animate), |i| {
+                PageMsg::Animate(i == 1)
+            }),
+        ))
+        .gap(look.md)
+        .align(CrossAlign::Center),
+        row((
+            text("Speed").caption(),
+            segmented(&["0.5x", "1x", "2x", "4x"], usize::from(s.speed), |i| {
+                PageMsg::Speed(i as u8)
+            }),
+        ))
+        .gap(look.md)
+        .align(CrossAlign::Center),
+        row((
+            text("Direction").caption(),
+            segmented(&["LTR", "RTL"], usize::from(s.rtl), |i| {
+                PageMsg::Rtl(i == 1)
+            }),
+        ))
+        .gap(look.md)
+        .align(CrossAlign::Center),
+        row((
+            text("Patterns").caption(),
+            segmented(&["Design", "Off", "On"], usize::from(s.patterns), |i| {
+                PageMsg::Patterns(i as u8)
+            }),
+        ))
+        .gap(look.md)
+        .align(CrossAlign::Center),
+    ))
+    .padding(look.md)
+    .gap(look.sm)
     .width(Length::Fill(1));
     let category = |i: usize| {
         let name = crate::Page::SECTIONS[i];
@@ -939,6 +996,7 @@ pub fn home<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
     };
     (
         hero,
+        prefs,
         text("Browse by section").title(),
         grid(
             look.columns,

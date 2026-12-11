@@ -606,6 +606,14 @@ pub struct Model {
     pub fold: u16,
     /// Whether the sidebar is open, or down to a rail of icons.
     pub side_open: bool,
+    /// The landing page's preferences: whether things move, how fast (an index of `pages::SPEEDS`), the direction, the patterns.
+    pub animate: bool,
+    /// The speed of the animations: an index of `pages::SPEEDS`.
+    pub speed: u8,
+    /// Whether the layout runs right to left.
+    pub rtl: bool,
+    /// Whether the patterns (hatch, dots) are the design's own (0), off (1) or on (2).
+    pub patterns: u8,
     /// What the sidebar's filter box says: only the pages with it in their name, section or group are listed.
     pub side_filter: fusuma::InputText,
     /// Watch only: a page is open (otherwise the tile grid shows).
@@ -680,6 +688,10 @@ impl Model {
             page: Page::Home,
             fold: 0,
             side_open: true,
+            animate: true,
+            speed: 1,
+            rtl: false,
+            patterns: 0,
             side_filter: fusuma::InputText::new(""),
             open: false,
             dark: true,
@@ -799,9 +811,33 @@ impl Model {
             3 => t.with_ticks(14),
             _ => t,
         };
-        t.with_text_scale(u32::from(env.text_scale))
+        t = match self.patterns {
+            1 => {
+                t.decor.hatch = 0;
+                t.decor.dots = 0;
+                t
+            }
+            2 => {
+                t.decor.hatch = t.decor.hatch.max(6);
+                t.decor.dots = t.decor.dots.max(4);
+                t
+            }
+            _ => t,
+        };
+        let mut t = t
+            .with_text_scale(u32::from(env.text_scale))
             .scaled(env.scale())
-            .with_motion(budget)
+            .with_motion(if self.animate {
+                budget
+            } else {
+                fusuma::MotionBudget::Off
+            });
+        // The speed: the lengths of the transitions, over the speed in percent.
+        let pct = pages::SPEEDS[usize::from(self.speed)];
+        t.motion.fast_ms = t.motion.fast_ms * 100 / pct;
+        t.motion.normal_ms = t.motion.normal_ms * 100 / pct;
+        t.motion.slow_ms = t.motion.slow_ms * 100 / pct;
+        t
     }
 
     /// The corners the Foundations page chose, or None to keep the design's own.
@@ -1217,6 +1253,10 @@ impl Model {
             }
             P::FoldRow(bit) => self.fold ^= 1 << bit,
             P::SideToggle => self.side_open = !self.side_open,
+            P::Animate(on) => self.animate = on,
+            P::Speed(i) => self.speed = i.min(pages::SPEEDS.len() as u8 - 1),
+            P::Rtl(on) => self.rtl = on,
+            P::Patterns(i) => self.patterns = i.min(2),
             P::SideFilter(text) => self.side_filter = text,
             P::Jump(i) => {
                 if let Some(title) = self.page.parts().get(usize::from(i)) {
@@ -2319,6 +2359,10 @@ impl PageView<'_> {
             location: m.location,
             size: m.size,
             edges: m.edges,
+            animate: m.animate,
+            speed: m.speed,
+            rtl: m.rtl,
+            patterns: m.patterns,
             chosen: m.chosen,
             wifi: m.wifi,
             volume: m.volume,
@@ -2451,6 +2495,8 @@ impl Showcase {
     #[inline(never)]
     fn settle(&mut self) {
         self.app.settle();
+        let rtl = self.model().rtl;
+        self.app.tree_mut().set_rtl(rtl);
     }
 
     /// Asks for the colours `palette`: one of [`Palette::ALL`], as it is or with the main action of another (what
@@ -2687,7 +2733,7 @@ impl Showcase {
 
     /// Lays the whole app out right to left (rows start at the right); the pages and the state are kept.
     pub fn set_rtl(&mut self, rtl: bool) {
-        self.app.tree_mut().set_rtl(rtl);
+        self.send(Msg::Rtl(rtl));
     }
 
     /// The font size setting in percent.
@@ -4064,6 +4110,35 @@ mod tests {
         tap(&mut s, toggle);
         s.frame(&mut r).unwrap();
         assert!(s.find(wid::SIDE_FILTER).is_some());
+    }
+
+    #[test]
+    fn the_preferences_of_the_landing_page_change_the_motion_the_direction_and_the_patterns() {
+        let (mut s, mut r) = app();
+        s.send(Msg::Go(Page::Home));
+        s.frame(&mut r).unwrap();
+        let normal = s.theme().motion.normal_ms;
+        assert!(normal > 0);
+        s.send(Msg::Speed(2));
+        assert_eq!(s.theme().motion.normal_ms, normal / 2);
+        s.send(Msg::Speed(0));
+        assert_eq!(s.theme().motion.normal_ms, normal * 2);
+        s.send(Msg::Animate(false));
+        assert_eq!(s.theme().motion.normal_ms, 0);
+        s.send(Msg::Animate(true));
+        s.send(Msg::Patterns(2));
+        assert!(s.theme().decor.hatch > 0 && s.theme().decor.dots > 0);
+        s.send(Msg::Patterns(1));
+        assert!(s.theme().decor.hatch == 0 && s.theme().decor.dots == 0);
+        let title = s.find(wid::THEME_BUTTON).unwrap();
+        s.frame(&mut r).unwrap();
+        let ltr = s.rect_of(title).unwrap().x;
+        s.send(Msg::Rtl(true));
+        s.frame(&mut r).unwrap();
+        assert!(s.rect_of(title).unwrap().x < ltr, "the header mirrors");
+        s.send(Msg::Rtl(false));
+        s.frame(&mut r).unwrap();
+        assert_eq!(s.rect_of(title).unwrap().x, ltr);
     }
 
     #[test]
