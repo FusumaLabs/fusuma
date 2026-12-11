@@ -700,6 +700,8 @@ impl<S: Scene> Renderer for Backend<S> {
             effects: true,
             layers: self.inner.borrow().scene.has_groups(),
             retains_picture: self.inner.borrow().scene.retains_picture(),
+            transforms: false,
+            squircle: false,
         }
     }
 
@@ -765,11 +767,19 @@ impl<S: Scene> Renderer for Backend<S> {
         // (`f64::floor` is `std`; a cast truncates towards zero, so a negative one is stepped down.)
         let floor = |v: f64| {
             let t = v as i32;
-            if f64::from(t) > v { t - 1 } else { t }
+            if f64::from(t) > v {
+                t.saturating_sub(1)
+            } else {
+                t
+            }
         };
         let ceil = |v: f64| {
             let t = v as i32;
-            if f64::from(t) < v { t + 1 } else { t }
+            if f64::from(t) < v {
+                t.saturating_add(1)
+            } else {
+                t
+            }
         };
         let (x0, y0) = (floor(bb.x0), floor(bb.y0));
         let (x1, y1) = (ceil(bb.x1), ceil(bb.y1));

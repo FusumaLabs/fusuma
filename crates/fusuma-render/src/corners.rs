@@ -132,7 +132,7 @@ impl CornerStyle {
 }
 
 /// The longest path of a box: a start, a line and a curve for each corner, and the close; twice that for an outline.
-const MAX: usize = 22;
+pub(crate) const MAX: usize = 22;
 
 /// A path of at most 22 commands, on the stack.
 #[derive(Clone, Copy, Debug)]
@@ -142,14 +142,14 @@ pub struct Outline {
 }
 
 impl Outline {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             cmds: [PathCmd::Close; MAX],
             len: 0,
         }
     }
 
-    fn push(&mut self, c: PathCmd) {
+    pub(crate) fn push(&mut self, c: PathCmd) {
         if self.len < MAX {
             self.cmds[self.len] = c;
             self.len += 1;

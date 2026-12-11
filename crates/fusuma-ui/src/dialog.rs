@@ -1004,6 +1004,8 @@ mod tests {
                 effects: false,
                 layers: false,
                 retains_picture: true,
+                transforms: false,
+                squircle: false,
             }
         }
         fn save(&mut self) -> Result<(), Self::Error> {

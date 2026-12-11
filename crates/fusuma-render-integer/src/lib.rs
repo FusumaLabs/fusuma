@@ -972,6 +972,8 @@ where
             effects: blend,
             layers: blend && !self.store.as_ref().is_empty(),
             retains_picture: true,
+            transforms: false,
+            squircle: false,
         }
     }
 

@@ -156,6 +156,12 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
 ## Renderers
 
 - [x] `Renderer` contract with a conformance suite every backend passes; fuzzed
+- [x] **The `Renderer` contract of `sumie` (S1)**: `Shape` (rect, a radius per corner, squircle, circle, pill), `Paint`,
+  `Border`, `Affine`, and `fill_shape`, `stroke_shape`, `draw_elevation` (key and ambient shadow, the box cut out of its own
+  shadow by an even-odd ring that winds against the box, so either fill rule cuts) and `transform` (whole moves by default,
+  `Capabilities::transforms` and `squircle` say more), each with a default every backend takes; conformance cases for all,
+  mutation-checked, fuzzed (`draw` ops 19, 20). The fuzzer found the Vello adapter's path clip rounding a box past
+  `i32::MIN` (overflow): fixed with saturation, kept as a conformance case
 - [x] Vello CPU and GPU through one adapter (`fusuma-render-vello-common`); the GPU one passes on a real GPU (AMD RX
   7800 XT, Vulkan) and matches the CPU one; tests skip without a GPU
 - [x] Partial redraws: `vello_cpu` rasterises only the damaged area, in bands through one reused 128 KB buffer, pixel

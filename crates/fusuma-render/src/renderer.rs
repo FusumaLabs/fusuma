@@ -6,6 +6,7 @@ use crate::geometry::{Point, Rect, Size};
 use crate::image::Image;
 use crate::path::PathCmd;
 use crate::shader::{self, Shader, Uniforms};
+use crate::shape::{self, Affine, Border, Paint, Shape};
 use crate::text::TextStyle;
 
 /// The smallest depth of the `save` stack every backend supports.
@@ -26,6 +27,10 @@ pub struct Capabilities {
     /// picture as it was. A backend that starts every frame from nothing (a GPU scene) says false, and the toolkit
     /// then draws the whole screen each frame.
     pub retains_picture: bool,
+    /// [`Renderer::transform`] takes a scale, a turn or a fraction of a pixel, not only a whole move.
+    pub transforms: bool,
+    /// [`Shape::Squircle`] is drawn as a superellipse, not as round corners.
+    pub squircle: bool,
 }
 
 /// Why a drawing call failed.
@@ -208,6 +213,94 @@ pub trait Renderer {
         effects::shadow_layers(rect, radius, &shadow, |r, radius, color| {
             self.fill_rect(r, radius, color)
         })
+    }
+
+    /// Draws the two shadows of a level of elevation under a box of `shape` in `rect`: `ambient` (wide and faint) and then `key`
+    /// (the one the light casts). With `cut`, nothing is drawn inside the box itself, so a translucent box does not show its own
+    /// shadow through it.
+    ///
+    /// The default casts both with [`draw_shadow`](Self::draw_shadow) and the shape's largest radius, and cuts the box out with
+    /// an even-odd [`clip_path`](Self::clip_path) where the backend clips paths (where it does not, the box is drawn over its
+    /// shadow and hides it only when opaque). A backend with real shadows draws both in one pass.
+    ///
+    /// # Errors
+    /// Returns the backend's error.
+    fn draw_elevation(
+        &mut self,
+        rect: Rect,
+        shape: Shape,
+        key: Shadow,
+        ambient: Shadow,
+        cut: bool,
+    ) -> Result<(), Self::Error> {
+        let b = shape.bounds(rect);
+        let radius = shape.radius(rect);
+        if !cut {
+            self.draw_shadow(b, radius, ambient)?;
+            return self.draw_shadow(b, radius, key);
+        }
+        // The ring between everything either shadow can reach and the box. The outside runs against the box's outline, so the
+        // ring is the same by the even-odd rule and the non-zero one.
+        let reach = effects::shadow_reach(b, &ambient).union(&effects::shadow_reach(b, &key));
+        let mut ring = [PathCmd::Close; 2 * shape::MAX_OUTLINE + 6];
+        let outer = [
+            PathCmd::MoveTo(Point::new(reach.x, reach.y)),
+            PathCmd::LineTo(Point::new(reach.x, reach.bottom())),
+            PathCmd::LineTo(Point::new(reach.right(), reach.bottom())),
+            PathCmd::LineTo(Point::new(reach.right(), reach.y)),
+            PathCmd::Close,
+        ];
+        let inner = shape.outline(rect);
+        let n = outer.len() + inner.as_slice().len();
+        ring[..outer.len()].copy_from_slice(&outer);
+        ring[outer.len()..n].copy_from_slice(inner.as_slice());
+        self.save()?;
+        let drawn = (|| {
+            let _ = self.clip_path(&ring[..n])?;
+            self.draw_shadow(b, radius, ambient)?;
+            self.draw_shadow(b, radius, key)
+        })();
+        let back = self.restore();
+        drawn?;
+        back
+    }
+
+    /// Fills a box of `shape` in `rect` with `paint`. The default draws a shape whose corners are alike with
+    /// [`fill_rect`](Self::fill_rect) or [`fill_gradient`](Self::fill_gradient) and one whose corners differ as a path (a
+    /// gradient inside a clip of it); a squircle as round corners.
+    ///
+    /// # Errors
+    /// Returns the backend's error.
+    fn fill_shape(&mut self, rect: Rect, shape: Shape, paint: Paint) -> Result<(), Self::Error> {
+        shape::fill(self, rect, shape, paint)
+    }
+
+    /// Draws `border` just inside the edge of a box of `shape` in `rect`. The default uses
+    /// [`stroke_rect`](Self::stroke_rect) where the corners are alike and fills the even-odd ring where they differ.
+    ///
+    /// # Errors
+    /// Returns the backend's error.
+    fn stroke_shape(
+        &mut self,
+        rect: Rect,
+        shape: Shape,
+        border: Border,
+    ) -> Result<(), Self::Error> {
+        shape::stroke(self, rect, shape, border)
+    }
+
+    /// Transforms what is drawn next, after the current translation, until the matching [`restore`](Self::restore): a scale, a
+    /// turn, a move by a fraction of a pixel. Returns false, and changes nothing, when this backend cannot draw `to`; the
+    /// default can only move by whole pixels (through [`translate`](Self::translate)) and refuses the rest, and
+    /// [`Capabilities::transforms`] says whether a backend takes more.
+    ///
+    /// # Errors
+    /// Returns the backend's error.
+    fn transform(&mut self, to: Affine) -> Result<bool, Self::Error> {
+        match to.as_translation() {
+            Some((dx, dy)) => self.translate(dx, dy).map(|()| true),
+            None => Ok(false),
+        }
     }
 
     /// Begins a group that is faded as one: what is drawn until the matching [`pop_layer`](Self::pop_layer) shows through at

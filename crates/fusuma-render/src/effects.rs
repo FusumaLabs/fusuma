@@ -356,6 +356,19 @@ pub fn shadow_layers<E>(
     Ok(())
 }
 
+/// The pixels a shadow of a box in `rect` can reach, on every backend: the box moved by the offset and grown by the spread
+/// and the blur (no backend's shadow goes farther: the stacked boxes reach the blur, a blurred box about half of it).
+#[must_use]
+pub fn shadow_reach(rect: Rect, s: &Shadow) -> Rect {
+    let moved = Rect::new(
+        rect.x.saturating_add(s.offset.0),
+        rect.y.saturating_add(s.offset.1),
+        rect.w,
+        rect.h,
+    );
+    grown(moved, i64::from(s.spread) + i64::from(s.blur))
+}
+
 /// `r` made `by` pixels bigger on every side (smaller when negative), empty rather than inverted.
 fn grown(r: Rect, by: i64) -> Rect {
     let w = i64::from(r.w) + 2 * by;

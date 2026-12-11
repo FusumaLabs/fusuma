@@ -148,6 +148,11 @@ pub fn run_all<R: Renderer + Probe>(make: impl Fn() -> R) {
     backdrop_blur(&make);
     shaders(&make);
     shadows(&make);
+    shapes(&make);
+    shape_borders(&make);
+    shapes_far_out(&make);
+    elevation(&make);
+    transforms(&make);
     layers(&make);
     blend_layers(&make);
     smooth_images(&make);
@@ -1777,6 +1782,206 @@ fn shadows<R: Renderer + Probe>(make: &impl Fn() -> R) {
         Color::WHITE,
         "a shadow outside the clip, and an invisible one",
     );
+}
+
+fn shapes<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    use crate::shape::{Paint, Shape};
+    // Corners of their own: round top left and bottom right, square the others.
+    let mut r = fresh(make);
+    let rect = Rect::new(8, 8, 40, 40);
+    r.fill_shape(rect, Shape::Rounded([12, 0, 12, 0]), Paint::Solid(RED))
+        .expect("rounded");
+    is(&r, 8, 8, BLACK, "a round corner is cut");
+    is(&r, 47, 47, BLACK, "a round corner is cut");
+    is(&r, 47, 8, RED, "a square corner is filled");
+    is(&r, 8, 47, RED, "a square corner is filled");
+    is(&r, 28, 28, RED, "the middle");
+    // Alike corners are a rounded rectangle, a circle is the disc in the middle of its box, a pill has round ends.
+    let mut r = fresh(make);
+    r.fill_shape(Rect::new(0, 0, 40, 20), Shape::Circle, Paint::Solid(GREEN))
+        .expect("circle");
+    is(&r, 4, 10, BLACK, "beside the circle");
+    is(&r, 20, 10, GREEN, "the middle of the circle");
+    is(&r, 11, 1, BLACK, "the corner of the circle's square");
+    r.fill_shape(Rect::new(0, 30, 40, 20), Shape::Pill, Paint::Solid(BLUE))
+        .expect("pill");
+    is(&r, 0, 30, BLACK, "a pill's end is round");
+    is(&r, 20, 31, BLUE, "a pill's straight side");
+    r.fill_shape(Rect::new(44, 0, 10, 10), Shape::Rect, Paint::Solid(RED))
+        .expect("rect");
+    is(&r, 44, 0, RED, "a square corner");
+    // A gradient in a shape whose corners differ: inside a clip of the shape, or of the rounded box of its smallest radius
+    // where the backend clips no path.
+    let mut r = fresh(make);
+    let g = crate::effects::Gradient::horizontal(RED, BLUE);
+    r.fill_shape(rect, Shape::Rounded([12, 4, 12, 4]), Paint::Gradient(g))
+        .expect("gradient");
+    let mid = r.pixel(28, 28).expect("in");
+    assert!(
+        mid.r > 60 && mid.b > 60 && mid.g < 20,
+        "the middle of the gradient: {mid:?}"
+    );
+    is(&r, 8, 8, BLACK, "every corner is round");
+    is(&r, 47, 47, BLACK, "every corner is round");
+    let paths = {
+        let mut probe = fresh(make);
+        clips_to_paths(&mut probe)
+    };
+    let big = r.pixel(10, 10).expect("in");
+    assert_eq!(
+        big == BLACK || near(big, BLACK),
+        paths,
+        "inside the small radius, outside the big one: {big:?}"
+    );
+    is(&r, 48, 28, BLACK, "nothing past the box");
+    is(&r, 28, 48, BLACK, "nothing past the box");
+    // Alike corners with a gradient: what `fill_gradient` draws.
+    let mut r = fresh(make);
+    r.fill_shape(rect, Shape::rounded(12), Paint::Gradient(g))
+        .expect("gradient");
+    is(&r, 8, 8, BLACK, "a round corner is cut");
+    assert_ne!(r.pixel(28, 28), Some(BLACK), "the middle is painted");
+}
+
+/// Found by the fuzzer: shapes far out, near the ends of an `i32`, are drawn or left out without a panic (a path clip's box
+/// was rounded out past `i32::MIN`).
+fn shapes_far_out<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    use crate::effects::{Gradient, Shadow};
+    use crate::shape::{Paint, Shape};
+    let g = Paint::Gradient(Gradient::vertical(RED, BLUE));
+    let mut r = fresh(make);
+    for (x, y) in [
+        (i32::MIN, i32::MIN),
+        (i32::MAX - 20, i32::MAX - 20),
+        (i32::MIN + 3, 0),
+        (0, i32::MAX - 100),
+    ] {
+        // From the far left, `u32::MAX` wide would reach over the surface: such a box is drawn, rightly.
+        let widest = if x < 0 { 1 << 20 } else { u32::MAX };
+        for w in [7, 90, widest] {
+            let rect = Rect::new(x, y, w, w);
+            let shape = Shape::Rounded([40, 0, 41, 3]);
+            r.fill_shape(rect, shape, g).expect("far fill");
+            let s = Shadow::drop(9, 3, 90);
+            r.draw_elevation(rect, shape, s, s, true).expect("far cut");
+        }
+    }
+    // The path that was: a cubic whose box comes out a hair past `i32::MIN` in floating point.
+    let (lo, hi) = (i32::MIN, i32::MAX);
+    let p = |x: i32, y: i32| Point::new(x, y);
+    let path = [
+        PathCmd::MoveTo(p(hi, lo + 101)),
+        PathCmd::CubicTo(p(hi, lo + 46), p(lo + 45, lo), p(lo + 100, lo)),
+        PathCmd::LineTo(p(hi - 102, lo)),
+        PathCmd::Close,
+    ];
+    r.save().expect("save");
+    r.translate(129, 122).expect("move");
+    let _ = r.clip_path(&path).expect("far clip");
+    r.restore().expect("restore");
+    is(&r, 32, 32, BLACK, "nothing near");
+}
+
+fn shape_borders<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    use crate::shape::{Border, Shape};
+    let rect = Rect::new(8, 8, 40, 40);
+    for shape in [Shape::Rounded([12, 0, 12, 0]), Shape::rounded(12)] {
+        let mut r = fresh(make);
+        r.stroke_shape(rect, shape, Border::new(3, RED))
+            .expect("border");
+        is(&r, 28, 8, RED, "the top edge");
+        is(&r, 28, 10, RED, "the top edge, inside");
+        is(&r, 28, 12, BLACK, "inside the border");
+        is(&r, 8, 8, BLACK, "outside a round corner");
+        is(&r, 28, 28, BLACK, "the middle");
+        is(&r, 28, 48, BLACK, "past the box");
+    }
+    let mut r = fresh(make);
+    r.stroke_shape(rect, Shape::Rounded([12, 0, 12, 0]), Border::new(3, RED))
+        .expect("border");
+    is(&r, 47, 8, RED, "a square corner of the border");
+    let mut r = fresh(make);
+    r.stroke_shape(rect, Shape::Rect, Border::new(0, RED))
+        .expect("no border");
+    is(&r, 8, 8, BLACK, "a border 0 wide draws nothing");
+}
+
+fn elevation<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    use crate::effects::Shadow;
+    use crate::shape::Shape;
+    let rect = Rect::new(20, 16, 24, 20);
+    let (key, ambient) = (Shadow::drop(6, 4, 160), Shadow::drop(16, 0, 60));
+    let mut r = fresh(make);
+    r.clear(WHITE).expect("clear");
+    r.draw_elevation(rect, Shape::rounded(4), key, ambient, false)
+        .expect("elevation");
+    if !r.capabilities().alpha {
+        is(&r, 32, 26, WHITE, "no alpha, no shadow");
+        return;
+    }
+    let under = r.pixel(32, 26).expect("under").r;
+    let below = r.pixel(32, 40).expect("below").r;
+    let far = r.pixel(32, 62).expect("far").r;
+    assert!(
+        under < below && below < far && far > 250,
+        "dark under the box, fading out: {under} {below} {far}"
+    );
+    // Two shadows are darker than the key alone.
+    let mut one = fresh(make);
+    one.clear(WHITE).expect("clear");
+    one.draw_shadow(rect, 4, key).expect("key");
+    assert!(
+        under < one.pixel(32, 26).expect("under").r,
+        "the ambient shadow adds"
+    );
+    // Cut: the inside of the box is left as it was where the backend clips paths, and the shadow around it is drawn.
+    let mut r = fresh(make);
+    r.clear(WHITE).expect("clear");
+    r.draw_elevation(rect, Shape::rounded(4), key, ambient, true)
+        .expect("cut");
+    let cuts = {
+        let mut probe = fresh(make);
+        clips_to_paths(&mut probe)
+    };
+    let inside = r.pixel(32, 26).expect("inside").r;
+    if cuts {
+        assert!(inside > 245, "the box's own shadow is cut away: {inside}");
+    }
+    let outside = r.pixel(32, 40).expect("below").r;
+    assert!(outside < 245, "the shadow around the box stays: {outside}");
+    // And the clip is given back.
+    r.fill_rect(Rect::new(30, 24, 4, 4), 0, RED).expect("after");
+    is(&r, 31, 25, RED, "drawing after a cut shadow");
+}
+
+fn transforms<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    use crate::shape::Affine;
+    let mut r = fresh(make);
+    r.save().expect("save");
+    assert!(
+        r.transform(Affine::translate(5.0, 6.0)).expect("move"),
+        "every backend moves by whole pixels"
+    );
+    r.fill_rect(Rect::new(0, 0, 2, 2), 0, RED).expect("fill");
+    r.restore().expect("restore");
+    is(&r, 5, 6, RED, "moved");
+    is(&r, 0, 0, BLACK, "not where it was");
+    r.fill_rect(Rect::new(0, 0, 2, 2), 0, GREEN).expect("fill");
+    is(&r, 0, 0, GREEN, "restore ends the transform");
+    // A scale is taken only by a backend that says so, and a refusal changes nothing.
+    let mut r = fresh(make);
+    let can = r.capabilities().transforms;
+    r.save().expect("save");
+    let took = r.transform(Affine::scale(2.0, 2.0)).expect("scale");
+    assert_eq!(took, can, "a scale is taken where the backend says it can");
+    r.fill_rect(Rect::new(4, 4, 4, 4), 0, RED).expect("fill");
+    r.restore().expect("restore");
+    if took {
+        is(&r, 14, 14, RED, "scaled by two");
+    } else {
+        is(&r, 7, 7, RED, "as it was");
+        is(&r, 9, 9, BLACK, "not scaled");
+    }
 }
 
 fn accented_text<R: Renderer + Probe>(make: &impl Fn() -> R) {

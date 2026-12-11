@@ -49,7 +49,7 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
     let mut depth = 0usize;
     let mut layers = 0usize;
     for _ in 0..64 {
-        match b.u8() % 19 {
+        match b.u8() % 21 {
             0 => {
                 if r.save().is_ok() {
                     depth += 1;
@@ -222,6 +222,47 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
                         corners
                             .within(r, rect, |r, radius| r.fill_rect(rect, radius, Color::WHITE)),
                     ),
+                }
+            }
+            19 => {
+                // A shape filled, bordered or cast as a level of elevation.
+                use fusuma_render::{Border, Paint, Shape};
+                let shape = match b.u8() % 5 {
+                    0 => Shape::Rect,
+                    1 => Shape::Rounded([0; 4].map(|_: u8| u16::from(b.u8()))),
+                    2 => Shape::Squircle {
+                        radius: u16::from(b.u8()),
+                        power: b.u8(),
+                    },
+                    3 => Shape::Circle,
+                    _ => Shape::Pill,
+                };
+                let rect = b.rect();
+                match b.u8() % 4 {
+                    0 => drop(r.fill_shape(rect, shape, Paint::Solid(b.color()))),
+                    1 => {
+                        let g = Gradient::vertical(b.color(), b.color());
+                        drop(r.fill_shape(rect, shape, Paint::Gradient(g)));
+                    }
+                    2 => drop(r.stroke_shape(rect, shape, Border::new(b.u32(), b.color()))),
+                    _ => {
+                        let mut shadow = || Shadow {
+                            offset: (b.i32(), b.i32()),
+                            blur: b.u32(),
+                            spread: b.i32(),
+                            color: b.color(),
+                        };
+                        let (key, ambient) = (shadow(), shadow());
+                        drop(r.draw_elevation(rect, shape, key, ambient, b.u8() % 2 == 0));
+                    }
+                }
+            }
+            20 => {
+                // A transform, in a state of its own.
+                if r.save().is_ok() {
+                    depth += 1;
+                    let t = [0.0; 6].map(|_: f32| f32::from(b.u8() as i8) / 8.0);
+                    let _ = r.transform(fusuma_render::Affine(t));
                 }
             }
             _ => {
