@@ -121,8 +121,8 @@ pub trait Renderer {
     /// Limits drawing to the inside of `path` (even-odd rule, open sub-paths closed), intersected with the current clip: a
     /// circle, a leaf, a speech bubble, a ticket stub. The edge is smoothed where the backend can.
     ///
-    /// Returns false, and changes nothing, when this backend cannot clip to a path (the default, and the integer renderer, which
-    /// holds no mask): the caller then clips to the path's bounding box with [`clip`](Self::clip), or draws without. Where it
+    /// Returns false, and changes nothing, when this backend cannot clip to a path (the default, and `sumie` without its
+    /// `alloc` feature, which holds no mask): the caller then clips to the path's bounding box with [`clip`](Self::clip), or draws without. Where it
     /// returns true the clip ends with the matching [`restore`](Self::restore), like any other.
     ///
     /// # Errors

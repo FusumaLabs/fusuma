@@ -336,7 +336,14 @@ Everything the toolkit draws through `fusuma-render-vello-cpu` today, and what i
   Faster than the four-sample filler it replaced (blob 40 to 35 us, tick 35 to 20, dashed blob 102 to 85); the C6
   firmware 19 KB larger (0.7 %), its RAM the same. Kurbo's inner join through the point was tried and dropped: it adds
   the triangle where the inner sides cross once more, which overfills every tight bend
-- clips by any path, masks, layers with opacity, the blend and compose modes (ported)
+- [ ] clips by any path, masks, layers with opacity, the blend and compose modes (ported). Done: clips by a path
+  (even-odd, smoothed) and mask layers with `alloc`, kept as a mask of the clip's size that every span and pixel goes
+  through, ended by their restore; blur layers (a Gaussian of three or more box passes over the group drawn alone on a
+  clear area, then put over what was under) on RGBA8 with `alloc`; layers with opacity as before. Evidence:
+  `vello_oracle::clips_masks_and_groups_are_vellos` (a star clip, a ramp mask, a blur layer, a faded group: mean
+  0.51/255, largest 1), `a_path_clip_is_even_odd_nests_and_ends_with_its_restore`, fuzz `sumie_cpu` (which found a
+  curve's points overflowing near the ends of `i32`, fixed). Open: compose modes (Porter-Duff) beside the blend modes
+  sumie already mixes; a mask layer clips its group thing by thing rather than as a whole
 - [ ] **shadows: two soft shadows on any `Shape`, by the closed form of a blurred rounded box (ported), with spread, and
   cut under a translucent box, coloured (glow) and inset** (done but for a shape whose corners differ, which casts the
   box of its largest radius: `draw_elevation`, `draw_inner_shadow`, `vello_oracle::shadows_are_vellos_blurred_rounded_box`): all of "Where it goes past Material" in

@@ -510,3 +510,72 @@ fn curved_strokes_are_nearer_the_truth_than_vellos() {
         assert!(ta.0 < 0.45 && ta.1 < 128, "sumie {ta:?}");
     }
 }
+
+/// One scene of clips and groups on both: a path clip (a star), a mask layer (a soft ramp), a blur layer, a faded layer.
+fn grouped_scene<R: Renderer>(r: &mut R) -> [bool; 3] {
+    use fusuma_render::{PathCmd, Point};
+    r.clear(Color::rgb(30, 34, 44)).unwrap();
+    // A star, its points on two circles (no crossing: Vello clips by non-zero where the trait says even-odd, so a
+    // crossing path would tell the two apart for that reason alone).
+    let star: Vec<PathCmd> = (0..10)
+        .map(|k| {
+            let a = f64::from(k) * core::f64::consts::PI / 5.0 - core::f64::consts::FRAC_PI_2;
+            let r = if k % 2 == 0 { 34.0 } else { 14.0 };
+            let p = Point::new(
+                50 + (r * a.cos()).round() as i32,
+                46 + (r * a.sin()).round() as i32,
+            );
+            if k == 0 {
+                PathCmd::MoveTo(p)
+            } else {
+                PathCmd::LineTo(p)
+            }
+        })
+        .chain([PathCmd::Close])
+        .collect();
+    r.save().unwrap();
+    let clipped = r.clip_path(&star).unwrap();
+    r.fill_rect(Rect::new(0, 0, 100, 100), 0, Color::rgb(240, 180, 40))
+        .unwrap();
+    r.fill_circle(
+        fusuma_render::Point::new(50, 46),
+        14,
+        Color::rgba(200, 40, 90, 180),
+    )
+    .unwrap();
+    r.restore().unwrap();
+    // A mask that fades from left to right.
+    let mask: Vec<u8> = (0..60 * 30).map(|i| ((i % 60) * 255 / 59) as u8).collect();
+    let masked = r
+        .push_mask_layer(Rect::new(110, 10, 60, 30), &mask)
+        .unwrap();
+    r.fill_rect(Rect::new(100, 0, 90, 50), 6, Color::rgb(60, 200, 160))
+        .unwrap();
+    r.pop_layer().unwrap();
+    // A blurred bar and a ring.
+    let blurred = r.push_blur_layer(Rect::new(110, 60, 70, 50), 3).unwrap();
+    r.fill_rect(Rect::new(125, 70, 14, 30), 0, Color::WHITE)
+        .unwrap();
+    r.stroke_rect(Rect::new(145, 70, 24, 24), 12, 3, Color::rgb(90, 140, 255))
+        .unwrap();
+    r.pop_layer().unwrap();
+    // A faded group over everything.
+    r.push_layer(Rect::new(20, 90, 160, 20), 120).unwrap();
+    r.fill_rect(Rect::new(20, 90, 160, 20), 4, Color::rgb(255, 255, 255))
+        .unwrap();
+    r.pop_layer().unwrap();
+    [clipped, masked, blurred]
+}
+
+#[test]
+fn clips_masks_and_groups_are_vellos() {
+    let (w, h) = (192u16, 120u16);
+    let mut a = sumie(w, h);
+    let can = grouped_scene(&mut a);
+    let mut b = vello(w, h);
+    assert_eq!(grouped_scene(&mut b), [true; 3], "Vello does all three");
+    assert_eq!(can, [true; 3], "and so does sumie with alloc on RGBA8");
+    let d = apart_off_edges(&a, &b, i32::from(w), i32::from(h));
+    eprintln!("grouped scene: {d:?}");
+    assert!(d.mean < 1.0 && d.max <= 8, "{d:?}");
+}

@@ -1,6 +1,6 @@
 #![no_main]
 //! `sumie`'s CPU filler on its own (`docs/plans/SUMIE.md`, S2): random paths and strokes of any size, filled and stroked
-//! on RGBA8 under a random clip and translation. Nothing panics, nothing is written outside the clip, every pixel stays
+//! on RGBA8 under a random clip and translation, through path clips, mask layers, blur layers and faded groups. Nothing panics, nothing is written outside the clip, every pixel stays
 //! premultiplied, and white on black stays grey (one coverage for every channel).
 
 use fusuma_render::{Color, Dash, PathCmd, Point, Probe, Rect, Renderer};
@@ -34,7 +34,10 @@ const H: u16 = 72;
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
-    let mut r = Embedded::new(Frame32::new(W, H, vec![0u32; usize::from(W) * usize::from(H)]).unwrap());
+    let mut r = Embedded::with_layers(
+        Frame32::new(W, H, vec![0u32; usize::from(W) * usize::from(H)]).unwrap(),
+        vec![0u32; usize::from(W) * usize::from(H) * 3],
+    );
     r.clear(Color::BLACK).unwrap();
     let clip = Rect::new(
         i32::from(b.u8() % 40),
@@ -58,12 +61,28 @@ fuzz_target!(|data: &[u8]| {
         }
         let width = u32::from(b.u8() % 40);
         let white = Color::WHITE;
-        match b.u8() % 3 {
+        let area = Rect::new(b.i32(), b.i32(), u32::from(b.u8()), u32::from(b.u8()));
+        match b.u8() % 9 {
             0 => drop(r.fill_path(&path, white)),
             1 => drop(r.stroke_path(&path, width, white)),
-            _ => drop(r.stroke_path_dashed(&path, width, Dash::new(u32::from(b.u8() % 20), u32::from(b.u8() % 20)), white)),
+            2 => drop(r.stroke_path_dashed(&path, width, Dash::new(u32::from(b.u8() % 20), u32::from(b.u8() % 20)), white)),
+            // Clips and groups, opened here and closed at the end (or by a later restore).
+            3 => {
+                r.save().unwrap();
+                drop(r.clip_path(&path));
+            }
+            4 => {
+                let mask: Vec<u8> = (0..area.w as usize * area.h as usize).map(|i| i as u8).collect();
+                drop(r.push_mask_layer(area, &mask));
+            }
+            5 => drop(r.push_blur_layer(area, u32::from(b.u8() % 24))),
+            6 => drop(r.push_layer(area, b.u8())),
+            7 => drop(r.pop_layer()),
+            _ => drop(r.restore()),
         }
     }
+    while r.pop_layer().is_ok() {}
+    while r.restore().is_ok() {}
     for y in 0..i32::from(H) {
         for x in 0..i32::from(W) {
             let c = r.pixel(x, y).unwrap();

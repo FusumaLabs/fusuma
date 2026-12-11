@@ -205,13 +205,17 @@ fn walk(
                 f(Ev::Begin(heading(&[d(a, b), d(a, c), d(a, e)])))?;
                 for i in 1..=cubic_steps {
                     let (s, t) = (cubic_steps - i, i);
+                    // In `i128`: up to 256 steps cubed times a point anywhere an `i32` can say, in 1/256 px.
+                    let (s, t, den) = (i128::from(s), i128::from(t), i128::from(den));
                     let q = |u: i64, v: i64, w: i64, z: i64| {
+                        let (u, v, w, z) =
+                            (i128::from(u), i128::from(v), i128::from(w), i128::from(z));
                         (s * s * s * u
                             + 3 * s * s * t * v
                             + 3 * s * t * t * w
                             + t * t * t * z
                             + den / 2)
-                            .div_euclid(den)
+                            .div_euclid(den) as i64
                     };
                     f(Ev::Line(
                         (q(a.0, b.0, c.0, e.0), q(a.1, b.1, c.1, e.1)),
@@ -1497,6 +1501,26 @@ mod area_tests {
         // The path runs along y = 10 (a pixel's edge here, no half pixel added), the end round about (24, 10).
         assert!(at(26, 7) < 40, "rounded, not square: {}", at(26, 7));
         assert_eq!(at(28, 10), 0);
+    }
+
+    #[test]
+    fn a_curve_at_the_ends_of_the_coordinates_does_not_overflow() {
+        // Found by the fuzzer: the most pieces a curve is cut into, cubed, times a point near `i32::MAX` pixels.
+        for (a, b) in [
+            (i32::MIN, i32::MAX),
+            (i32::MAX, i32::MIN),
+            (i32::MIN, i32::MIN),
+        ] {
+            let path = [
+                PathCmd::MoveTo(Point::new(a, a)),
+                PathCmd::CubicTo(Point::new(b, b), Point::new(a, b), Point::new(b, a)),
+                PathCmd::Close,
+            ];
+            for t in [(0, 0), (-128, -128), (127, 127)] {
+                let _ = Outline::fill(&path, t);
+                let _ = Outline::stroke(&path, 9, t);
+            }
+        }
     }
 
     #[test]

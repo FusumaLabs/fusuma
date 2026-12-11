@@ -76,6 +76,30 @@ struct State {
     /// The rounded rectangles the clip is also cut to ([`Renderer::clip_rounded`]), in device pixels; `clip` is their
     /// bounding box. A third one is only a rectangle.
     round: [Option<cover::RoundRect>; ROUNDS],
+    /// How many clips by a path ([`Renderer::clip_path`]) and by a mask are open: the first that many of
+    /// `Embedded::masks` (with `alloc`; always 0 without).
+    masks: u8,
+}
+
+/// A clip by a path or a mask: how much of each pixel of `area` (device pixels) it leaves, row by row.
+#[cfg(feature = "alloc")]
+#[derive(Debug)]
+struct ClipMask {
+    area: Rect,
+    alpha: alloc::vec::Vec<u8>,
+}
+
+#[cfg(feature = "alloc")]
+impl ClipMask {
+    /// How much of pixel `(x, y)` it leaves: none outside its area.
+    fn at(&self, x: i64, y: i64) -> u8 {
+        let a = self.area;
+        let (dx, dy) = (x - i64::from(a.x), y - i64::from(a.y));
+        if dx < 0 || dy < 0 || dx >= i64::from(a.w) || dy >= i64::from(a.h) {
+            return 0;
+        }
+        self.alpha[dy as usize * a.w as usize + dx as usize]
+    }
 }
 
 /// How many rounded clips ([`Renderer::clip_rounded`]) can be open in one state, one inside the other.
@@ -97,6 +121,8 @@ enum Cover {
 struct Masked<'a, T> {
     target: &'a mut T,
     round: [Option<cover::RoundRect>; ROUNDS],
+    #[cfg(feature = "alloc")]
+    masks: &'a [ClipMask],
 }
 
 impl<P: Pixel, T: DrawTarget<Color = P>> embedded_graphics::geometry::Dimensions for Masked<'_, T> {
@@ -114,8 +140,14 @@ impl<P: Pixel, T: DrawTarget<Color = P>> DrawTarget for Masked<'_, T> {
         I: IntoIterator<Item = embedded_graphics::Pixel<P>>,
     {
         let round = self.round;
+        #[cfg(feature = "alloc")]
+        let masks = self.masks;
         self.target.draw_iter(pixels.into_iter().filter(|p| {
             let (x, y) = (i64::from(p.0.x), i64::from(p.0.y));
+            #[cfg(feature = "alloc")]
+            if masks.iter().any(|m| m.at(x, y) < 128) {
+                return false;
+            }
             round.iter().flatten().all(|r| r.coverage(x, y) >= 128)
         }))
     }
@@ -146,6 +178,15 @@ pub use fusuma_render::bitmap::{font_for, font_for_char, runs, text_size};
 
 /// The widest window half a blur uses (a bigger blur is the same window drawn again).
 const BLUR_MAX: u32 = fusuma_render::BLUR_REACH;
+
+/// The box blurs that make a Gaussian of deviation `sigma` (pixels): how many passes of which half width. A box of half
+/// width `r` has a variance of `r (r + 1) / 3`; three or more passes are a Gaussian to the eye, and their variances add.
+fn gauss_boxes(sigma: u32) -> (u32, u32) {
+    let r = sigma.clamp(1, BLUR_MAX);
+    let need = 3 * u64::from(sigma) * u64::from(sigma);
+    let one = u64::from(r) * u64::from(r + 1);
+    (need.div_ceil(one).clamp(3, 64) as u32, r)
+}
 
 /// Blurs `n` pixels of `data` (stored values of `P`) that start at `base` and are `stride` apart, in place: each becomes the
 /// average of the `2 * reach + 1` around it, with the first and last repeated past the ends.
@@ -233,6 +274,10 @@ struct Layer {
     mode: BlendMode,
     /// Where its pixels start in the store; `None` for a layer there was no room for (drawn as it is).
     kept: Option<usize>,
+    /// A mask layer: a clip by the mask, opened by `save` and ended by `restore`.
+    clipped: bool,
+    /// A blur layer: its group was drawn alone on a clear area, which is blurred by this and put over what is kept.
+    blur: u32,
 }
 
 /// A shape in device pixels, with its rows and its columns that are inside the clip.
@@ -255,6 +300,9 @@ pub struct Embedded<T, L = [u16; 0]> {
     stored: usize,
     layers: [Layer; LAYER_DEPTH],
     layer_depth: usize,
+    /// The clips by a path or a mask, the open ones first ([`State::masks`]).
+    #[cfg(feature = "alloc")]
+    masks: alloc::vec::Vec<ClipMask>,
     /// Which linked family draws each font role (smooth text).
     #[cfg(feature = "fonts")]
     fonts: fusuma_fonts::FontSet,
@@ -279,6 +327,7 @@ impl<P: Pixel, T: DrawTarget<Color = P>, L> Embedded<T, L> {
             tx: 0,
             ty: 0,
             round: [None; ROUNDS],
+            masks: 0,
         };
         Self {
             target,
@@ -290,6 +339,8 @@ impl<P: Pixel, T: DrawTarget<Color = P>, L> Embedded<T, L> {
             stored: 0,
             layers: [Layer::default(); LAYER_DEPTH],
             layer_depth: 0,
+            #[cfg(feature = "alloc")]
+            masks: alloc::vec::Vec::new(),
             #[cfg(feature = "fonts")]
             fonts: fusuma_fonts::FontSet::default_set(),
         }
@@ -346,6 +397,85 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L: AsRef<[P::Stored]> + AsMu
 {
     /// Ends a blended layer: each pixel the group changed in `area` is mixed with the picture that was under it (kept in the store
     /// from `start`) the way `mode` says, then faded by `alpha` back toward that picture. Pixels it left alone are not touched.
+    /// Opens a layer over `rect` at `alpha` mixed by `mode`, keeping the picture under it when it must be mixed back (or
+    /// `always`); whether it was kept.
+    fn push_layer_kept(
+        &mut self,
+        rect: Rect,
+        alpha: u8,
+        mode: BlendMode,
+        always: bool,
+    ) -> Result<bool, Error<T::Error>> {
+        let slot = self.layer_depth;
+        if slot >= LAYER_DEPTH {
+            return Err(Error::StackFull);
+        }
+        self.layer_depth += 1;
+        let area = rect
+            .translate(self.state.tx, self.state.ty)
+            .intersect(&self.state.clip);
+        self.layers[slot] = Layer {
+            area,
+            alpha,
+            mode,
+            kept: None,
+            clipped: false,
+            blur: 0,
+        };
+        // Nothing to fade, or nowhere to keep the picture under it: the group is drawn as it is.
+        let need = area.w as usize * area.h as usize;
+        let store = self.store.as_mut();
+        if (alpha == 255 && mode == BlendMode::Normal && !always)
+            || area.is_empty()
+            || need > store.len().saturating_sub(self.stored)
+        {
+            return Ok(false);
+        }
+        let start = self.stored;
+        for (k, row) in store[start..start + need]
+            .chunks_exact_mut(area.w as usize)
+            .enumerate()
+        {
+            if !self.target.read_row(area.x, area.y + k as i32, row) {
+                return Ok(false);
+            }
+        }
+        self.stored += need;
+        self.layers[slot].kept = Some(start);
+        Ok(true)
+    }
+
+    /// Ends a blur layer: what the group drew alone over `area` is blurred by `sigma` and put over the picture kept from
+    /// `start` in the store.
+    #[cfg(feature = "alloc")]
+    fn blur_back(&mut self, area: Rect, sigma: u32, start: usize) {
+        let (w, h) = (area.w as usize, area.h as usize);
+        let mut group = alloc::vec![P::Stored::default(); w * h];
+        for (k, row) in group.chunks_exact_mut(w).enumerate() {
+            self.target.read_row(area.x, area.y + k as i32, row);
+        }
+        let (passes, reach) = gauss_boxes(sigma);
+        for _ in 0..passes {
+            for row in 0..h {
+                box_blur::<P>(&mut group, row * w, 1, w, reach as usize);
+            }
+            for col in 0..w {
+                box_blur::<P>(&mut group, col, w, h, reach as usize);
+            }
+        }
+        let opaque = [255u8; 128];
+        let kept = &self.store.as_ref()[start..start + w * h];
+        for (k, (under, over)) in kept.chunks_exact(w).zip(group.chunks_exact(w)).enumerate() {
+            let y = area.y + k as i32;
+            for (i, (u, o)) in under.chunks(128).zip(over.chunks(128)).enumerate() {
+                let x = area.x + (i * 128) as i32;
+                // What was under, then the blurred group over it (premultiplied: source over).
+                self.target.put_colors(x, y, u);
+                self.target.blend_colors(x, y, &opaque[..o.len()], o);
+            }
+        }
+    }
+
     fn mix_back(&mut self, area: Rect, alpha: u8, mode: BlendMode, start: usize) {
         let w = area.w as usize;
         let expand = |v: u32, bits: u32| {
@@ -387,9 +517,95 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L: AsRef<[P::Stored]> + AsMu
 impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
     /// Which of the `buf.len()` pixels of row `y` from `x` the rounded clips leave, and for a part of them how much of each
     /// (0 to 255, in `buf`). With no rounded clip, all of them.
+    /// Opens a clip by a mask that `fill` writes: called with the clip's bounds and `put(y, x, alpha, n)`, which writes
+    /// `alpha` from column `x` of row `y` (or, `n` over 0, that many pixels of `alpha[0]`). The clip's rectangle shrinks
+    /// to what the mask leaves.
+    #[cfg(feature = "alloc")]
+    fn clip_by(
+        &mut self,
+        fill: impl FnOnce(
+            (i64, i64, i64, i64),
+            &mut dyn FnMut(i64, i64, &[u8], usize),
+        ) -> Result<(), Error<T::Error>>,
+    ) -> Result<(), Error<T::Error>> {
+        let clip = self.state.clip;
+        let (w, h) = (clip.w as usize, clip.h as usize);
+        let (x0, y0) = (i64::from(clip.x), i64::from(clip.y));
+        let mut alpha = alloc::vec![0u8; w * h];
+        // What the mask leaves: its bounds within the clip.
+        let (mut lo, mut hi) = ((i64::MAX, i64::MAX), (i64::MIN, i64::MIN));
+        if w > 0 && h > 0 {
+            fill((x0, y0, x0 + w as i64, y0 + h as i64), &mut |y, x, a, n| {
+                let len = if n > 0 { n } else { a.len() };
+                let (dy, dx) = ((y - y0) as usize, (x - x0) as usize);
+                let row = &mut alpha[dy * w + dx..dy * w + dx + len];
+                if n > 0 {
+                    row.fill(a[0]);
+                } else {
+                    row.copy_from_slice(a);
+                }
+                if a.iter().any(|&v| v > 0) {
+                    lo = (lo.0.min(x), lo.1.min(y));
+                    hi = (hi.0.max(x + len as i64), hi.1.max(y + 1));
+                }
+            })?;
+        }
+        let area = if lo.0 > hi.0 {
+            Rect::new(clip.x, clip.y, 0, 0)
+        } else {
+            Rect::new(
+                lo.0 as i32,
+                lo.1 as i32,
+                (hi.0 - lo.0) as u32,
+                (hi.1 - lo.1) as u32,
+            )
+        };
+        // Only the part the mask leaves is kept.
+        let (aw, ah) = (area.w as usize, area.h as usize);
+        let mut kept = alloc::vec::Vec::with_capacity(aw * ah);
+        for y in 0..ah {
+            let from = (area.y as usize - y0 as usize + y) * w + (area.x as usize - x0 as usize);
+            kept.extend_from_slice(&alpha[from..from + aw]);
+        }
+        self.masks.truncate(usize::from(self.state.masks));
+        self.masks.push(ClipMask { area, alpha: kept });
+        self.state.masks = self.state.masks.saturating_add(1);
+        self.state.clip = area;
+        Ok(())
+    }
+
+    /// Whether the clip is more than its rectangle: rounded, or by a path or a mask.
+    const fn shaped(&self) -> bool {
+        self.state.round[0].is_some() || self.state.masks > 0
+    }
+
+    /// The clips by a path or a mask that are open.
+    #[cfg(feature = "alloc")]
+    fn open_masks(&self) -> &[ClipMask] {
+        &self.masks[..usize::from(self.state.masks).min(self.masks.len())]
+    }
+
     fn clip_cover(&self, y: i64, x: i64, buf: &mut [u8]) -> Cover {
         let n = buf.len() as i64;
         let mut cover = Cover::Full;
+        #[cfg(feature = "alloc")]
+        for m in self.open_masks() {
+            let a = m.area;
+            if y < i64::from(a.y)
+                || y >= i64::from(a.bottom())
+                || x + n <= i64::from(a.x)
+                || x >= i64::from(a.right())
+            {
+                return Cover::Nothing;
+            }
+            if cover == Cover::Full {
+                buf.fill(255);
+            }
+            for (i, b) in buf.iter_mut().enumerate() {
+                *b = ((u32::from(*b) * u32::from(m.at(x + i as i64, y)) + 127) / 255) as u8;
+            }
+            cover = Cover::Part;
+        }
         for r in self.state.round.iter().flatten() {
             if y < r.y0 || y >= r.y1 || x + n <= r.x0 || x >= r.x1 {
                 return Cover::Nothing;
@@ -414,7 +630,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
 
     /// Takes from `alpha` (the opacity of the pixels of row `y` from `x`) what the rounded clips take.
     fn mask_alpha(&self, y: i64, x: i64, alpha: &mut [u8]) {
-        if self.state.round[0].is_none() {
+        if !self.shaped() {
             return;
         }
         let mut buf = [0u8; 64];
@@ -435,7 +651,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
 
     /// Mixes `colors` into row `y` from `x`, each at its `alpha`, inside the clips (see [`Blend::blend_colors`]).
     fn blend_colors_in(&mut self, x: i64, y: i64, alpha: &[u8], colors: &[P::Stored]) {
-        if self.state.round[0].is_none() {
+        if !self.shaped() {
             self.target.blend_colors(x as i32, y as i32, alpha, colors);
             return;
         }
@@ -461,7 +677,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         if x1 <= x0 || alpha == 0 {
             return Ok(());
         }
-        if self.state.round[0].is_none() {
+        if !self.shaped() {
             return self.span_plain(y, x0, x1, color, alpha);
         }
         let mut buf = [0u8; 64];
@@ -513,7 +729,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
     /// Mixes `alpha` (one entry a pixel from `(x, y)`) of `color` into the target, inside the clips; a target that cannot
     /// blend gets the pixels at least half covered, solid.
     fn blend(&mut self, x: i32, y: i32, alpha: &[u8], color: P) -> Result<(), Error<T::Error>> {
-        if self.state.round[0].is_none() {
+        if !self.shaped() {
             return self.blend_plain(x, y, alpha, color);
         }
         let mut buf = [0u8; 64];
@@ -646,7 +862,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
                 match shape.row(y) {
                     cover::Row::Empty => continue,
                     cover::Row::Span(a, b) if solid && a <= x && b >= x + n as i64 => {
-                        if self.state.round[0].is_none() {
+                        if !self.shaped() {
                             self.target.put_colors(x as i32, y as i32, &colors[..n]);
                         } else {
                             alpha[..n].fill(255);
@@ -716,7 +932,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
                 }
                 match row {
                     cover::Row::Span(a, b) if solid && a <= x && b >= x + n as i64 => {
-                        if self.state.round[0].is_none() {
+                        if !self.shaped() {
                             self.target.put_colors(x as i32, y as i32, &colors[..n]);
                             x += n as i64;
                             continue;
@@ -774,7 +990,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
                 }
                 match row {
                     cover::Row::Span(a, b) if solid && a <= x && b >= x + n as i64 => {
-                        if self.state.round[0].is_none() {
+                        if !self.shaped() {
                             self.target.put_colors(x as i32, y as i32, &colors[..n]);
                             x += n as i64;
                             continue;
@@ -1074,6 +1290,8 @@ where
     fn restore(&mut self) -> Result<(), Self::Error> {
         self.depth = self.depth.checked_sub(1).ok_or(Error::StackEmpty)?;
         self.state = self.stack[self.depth];
+        #[cfg(feature = "alloc")]
+        self.masks.truncate(usize::from(self.state.masks));
         Ok(())
     }
 
@@ -1099,10 +1317,29 @@ where
 
     // A path that is a rectangle is a clip this renderer holds; any other shape needs a mask it does not keep.
     fn clip_path(&mut self, path: &[PathCmd]) -> Result<bool, Self::Error> {
-        match fusuma_render::as_rect(path) {
-            Some(rect) => self.clip(rect).map(|()| true),
-            None => Ok(false),
+        if let Some(rect) = fusuma_render::as_rect(path) {
+            return self.clip(rect).map(|()| true);
         }
+        #[cfg(feature = "alloc")]
+        {
+            let outline =
+                fill::Outline::fill(path, self.offset()).map_err(|_| Error::TooComplex)?;
+            self.clip_by(|bounds, put| {
+                fill::rasterize(
+                    &outline,
+                    fill::Rule::EvenOdd,
+                    bounds,
+                    |y, x, run| match run {
+                        fill::Run::Solid(n) => put(y, x, &[255; 1][..], n),
+                        fill::Run::Edge(a) => put(y, x, a, 0),
+                    },
+                )
+                .map_err(|_| Error::TooComplex)
+            })?;
+            return Ok(true);
+        }
+        #[allow(unreachable_code)]
+        Ok(false)
     }
 
     fn shift_area(&mut self, rect: Rect, dy: i32) -> bool {
@@ -1122,7 +1359,7 @@ where
     }
 
     fn clear(&mut self, color: Color) -> Result<(), Self::Error> {
-        if self.state.round[0].is_none() {
+        if !self.shaped() {
             return self.draw(|t| t.clear(px(color)));
         }
         let clip = self.state.clip;
@@ -1142,10 +1379,7 @@ where
         if rect.is_empty() || color.a == 0 {
             return Ok(());
         }
-        if radius.min(rect.w / 2).min(rect.h / 2) > 0
-            || color.a < 255
-            || self.state.round[0].is_some()
-        {
+        if radius.min(rect.w / 2).min(rect.h / 2) > 0 || color.a < 255 || self.shaped() {
             return self.cover(
                 cover::Shape {
                     outer: round_rect(rect, i64::from(radius) * 256),
@@ -1341,12 +1575,89 @@ where
     }
 
     // The integer renderer holds no mask and no blur: the group is drawn as it is, and still ends with `pop_layer`.
-    fn push_blur_layer(&mut self, rect: Rect, _sigma: u32) -> Result<bool, Self::Error> {
-        self.push_layer(rect, 255)
+    // The group is drawn alone on a clear area (as wide as the blur reaches past `rect`), which needs a target that
+    // keeps alpha (RGBA8) and room in the store for what was there; it is then blurred and put over that.
+    fn push_blur_layer(&mut self, rect: Rect, sigma: u32) -> Result<bool, Self::Error> {
+        let (passes, reach) = gauss_boxes(sigma);
+        if sigma == 0 || P::BITS[3] == 0 || !self.target.can_blend() || cfg!(not(feature = "alloc"))
+        {
+            return self.push_layer(rect, 255).map(|_| false);
+        }
+        let grow = (passes * reach) as i32;
+        let wide = Rect::new(
+            rect.x.saturating_sub(grow),
+            rect.y.saturating_sub(grow),
+            rect.w.saturating_add(2 * grow as u32),
+            rect.h.saturating_add(2 * grow as u32),
+        );
+        let slot = self.layer_depth;
+        if !self.push_layer_kept(wide, 255, BlendMode::Normal, true)? {
+            return Ok(false);
+        }
+        // The group is drawn inside the area only, on nothing.
+        let area = self.layers[slot].area;
+        self.save()?;
+        self.state.clip = area;
+        let clear = [P::Stored::default(); 128];
+        for y in area.y..area.bottom() {
+            for x in (area.x..area.right()).step_by(128) {
+                let n = (area.right() - x).min(128) as usize;
+                if !self.target.put_colors(x, y, &clear[..n]) {
+                    // A target that cannot be written row by row: drawn sharp, as it is.
+                    self.restore()?;
+                    self.layers[slot].kept = None;
+                    self.stored -= area.w as usize * area.h as usize;
+                    return Ok(false);
+                }
+            }
+        }
+        self.layers[slot].blur = sigma;
+        Ok(true)
     }
 
-    fn push_mask_layer(&mut self, rect: Rect, _alpha: &[u8]) -> Result<bool, Self::Error> {
-        self.push_layer(rect, 255)
+    // A clip by the mask (with `alloc`): each thing drawn in the group shows through it, which is the group shown through
+    // it except where the group's own translucent parts lie over each other.
+    fn push_mask_layer(&mut self, rect: Rect, alpha: &[u8]) -> Result<bool, Self::Error> {
+        let fits = (rect.w as usize).checked_mul(rect.h as usize) == Some(alpha.len())
+            && !alpha.is_empty();
+        #[cfg(feature = "alloc")]
+        if fits {
+            let slot = self.layer_depth;
+            if slot >= LAYER_DEPTH {
+                return Err(Error::StackFull);
+            }
+            self.save()?;
+            self.layer_depth += 1;
+            self.layers[slot] = Layer {
+                clipped: true,
+                ..Layer::default()
+            };
+            let device = rect.translate(self.state.tx, self.state.ty);
+            let w = rect.w as usize;
+            self.clip_by(|(x0, y0, x1, y1), put| {
+                for y in y0.max(i64::from(device.y))..y1.min(i64::from(device.bottom())) {
+                    let from = (
+                        x0.max(i64::from(device.x)),
+                        x1.min(i64::from(device.right())),
+                    );
+                    if from.0 >= from.1 {
+                        continue;
+                    }
+                    let row = (y - i64::from(device.y)) as usize * w;
+                    let i = (from.0 - i64::from(device.x)) as usize;
+                    put(
+                        y,
+                        from.0,
+                        &alpha[row + i..row + i + (from.1 - from.0) as usize],
+                        0,
+                    );
+                }
+                Ok(())
+            })?;
+            return Ok(true);
+        }
+        let _ = fits;
+        self.push_layer(rect, 255).map(|_| false)
     }
 
     fn push_layer_blend(
@@ -1355,41 +1666,7 @@ where
         alpha: u8,
         mode: BlendMode,
     ) -> Result<bool, Self::Error> {
-        let slot = self.layer_depth;
-        if slot >= LAYER_DEPTH {
-            return Err(Error::StackFull);
-        }
-        self.layer_depth += 1;
-        let area = rect
-            .translate(self.state.tx, self.state.ty)
-            .intersect(&self.state.clip);
-        self.layers[slot] = Layer {
-            area,
-            alpha,
-            mode,
-            kept: None,
-        };
-        // Nothing to fade, or nowhere to keep the picture under it: the group is drawn as it is.
-        let need = area.w as usize * area.h as usize;
-        let store = self.store.as_mut();
-        if (alpha == 255 && mode == BlendMode::Normal)
-            || area.is_empty()
-            || need > store.len().saturating_sub(self.stored)
-        {
-            return Ok(false);
-        }
-        let start = self.stored;
-        for (k, row) in store[start..start + need]
-            .chunks_exact_mut(area.w as usize)
-            .enumerate()
-        {
-            if !self.target.read_row(area.x, area.y + k as i32, row) {
-                return Ok(false);
-            }
-        }
-        self.stored += need;
-        self.layers[slot].kept = Some(start);
-        Ok(true)
+        self.push_layer_kept(rect, alpha, mode, false)
     }
 
     fn blur_backdrop(&mut self, rect: Rect, radius: u32, blur: u32) -> Result<bool, Self::Error> {
@@ -1453,10 +1730,21 @@ where
             alpha,
             mode,
             kept,
+            clipped,
+            blur,
         } = self.layers[self.layer_depth];
+        if clipped {
+            return self.restore();
+        }
         let Some(start) = kept else {
             return Ok(());
         };
+        if blur > 0 {
+            #[cfg(feature = "alloc")]
+            self.blur_back(area, blur, start);
+            self.stored = start;
+            return self.restore();
+        }
         if mode != BlendMode::Normal {
             self.mix_back(area, alpha, mode, start);
             self.stored = start;
@@ -1590,7 +1878,7 @@ where
         }
         let area = eg_rect(self.state.clip);
         let what = (text, style.size);
-        if self.state.round[0].is_none() {
+        if !self.shaped() {
             bitmap_text(
                 &mut self.target.clipped(&area),
                 what,
@@ -1599,9 +1887,13 @@ where
                 colour,
             )
         } else {
+            #[cfg(feature = "alloc")]
+            let open = usize::from(self.state.masks).min(self.masks.len());
             let mut masked = Masked {
                 target: &mut self.target,
                 round: self.state.round,
+                #[cfg(feature = "alloc")]
+                masks: &self.masks[..open],
             };
             bitmap_text(&mut masked.clipped(&area), what, origin, advance, colour)
         }
@@ -1961,6 +2253,132 @@ mod tests {
         // The clip moves with the translation: device columns 10 to 50.
         assert_eq!(r.pixel(49, 30).unwrap().r, 75);
         assert_eq!(r.pixel(50, 30), Some(Color::WHITE), "past the clip");
+    }
+
+    #[cfg(feature = "alloc")]
+    fn star(crossing: bool) -> Vec<PathCmd> {
+        // Five points, joined every second one (crossing, its middle a hole under even-odd) or in order round a smaller
+        // circle (no crossing).
+        (0..if crossing { 5 } else { 10 })
+            .map(|k| {
+                let step = if crossing { 4.0 } else { 1.0 } * core::f64::consts::PI / 5.0;
+                let a = f64::from(k) * step - core::f64::consts::FRAC_PI_2;
+                let r = if crossing || k % 2 == 0 { 30.0 } else { 12.0 };
+                let p = Point::new(
+                    40 + (r * a.cos()).round() as i32,
+                    40 + (r * a.sin()).round() as i32,
+                );
+                if k == 0 {
+                    PathCmd::MoveTo(p)
+                } else {
+                    PathCmd::LineTo(p)
+                }
+            })
+            .chain([PathCmd::Close])
+            .collect()
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn a_path_clip_is_even_odd_nests_and_ends_with_its_restore() {
+        let mut r = wide(80, 80, 0);
+        r.clear(Color::BLACK).unwrap();
+        r.save().unwrap();
+        assert!(r.clip_path(&star(true)).unwrap());
+        // Its rectangle shrank to the star's bounds.
+        r.save().unwrap();
+        r.clip(Rect::new(0, 0, 80, 40)).unwrap();
+        r.fill_rect(Rect::new(0, 0, 80, 80), 0, Color::WHITE)
+            .unwrap();
+        r.restore().unwrap();
+        r.fill_rect(Rect::new(0, 40, 80, 40), 0, Color::rgb(255, 0, 0))
+            .unwrap();
+        r.restore().unwrap();
+        let at = |r: &Wide, x, y| r.pixel(x, y).unwrap();
+        assert_eq!(at(&r, 40, 14), Color::WHITE, "the top point");
+        assert_eq!(at(&r, 40, 38), Color::BLACK, "the middle, even-odd's hole");
+        assert_eq!(
+            at(&r, 24, 59),
+            Color::rgb(255, 0, 0),
+            "a lower point, after the inner restore"
+        );
+        assert_eq!(at(&r, 5, 5), Color::BLACK, "outside");
+        // The clip ended: drawing reaches everywhere again, and a later clip is not the old one.
+        r.fill_rect(Rect::new(0, 0, 4, 4), 0, Color::WHITE).unwrap();
+        assert_eq!(at(&r, 1, 1), Color::WHITE);
+        r.save().unwrap();
+        assert!(r.clip_path(&star(false)).unwrap());
+        r.fill_rect(Rect::new(0, 0, 80, 80), 0, Color::rgb(0, 0, 255))
+            .unwrap();
+        r.restore().unwrap();
+        assert_eq!(
+            at(&r, 40, 40),
+            Color::rgb(0, 0, 255),
+            "the middle of the plain star"
+        );
+        assert_eq!(
+            at(&r, 32, 40),
+            Color::rgb(0, 0, 255),
+            "in the crossing star's hole, the plain one's inside"
+        );
+        assert_eq!(
+            at(&r, 60, 60),
+            Color::BLACK,
+            "the second clip keeps to its star"
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn text_through_a_path_clip_keeps_to_it() {
+        // Pixels drawn one by one (bitmap text) are clipped too.
+        let mut r = wide(80, 30, 0);
+        r.clear(Color::BLACK).unwrap();
+        r.save().unwrap();
+        let left = [
+            PathCmd::MoveTo(Point::new(0, 0)),
+            PathCmd::LineTo(Point::new(20, 0)),
+            PathCmd::LineTo(Point::new(10, 30)),
+            PathCmd::LineTo(Point::new(0, 30)),
+            PathCmd::Close,
+        ];
+        assert!(r.clip_path(&left).unwrap());
+        r.draw_text(
+            "MMMMMMMM",
+            Point::new(0, 4),
+            &TextStyle::new(20, Color::WHITE).font(fusuma_render::Font::Bitmap),
+        )
+        .unwrap();
+        r.restore().unwrap();
+        let lit = |x0: i32, x1: i32| {
+            (x0..x1)
+                .flat_map(|x| (0..30).map(move |y| (x, y)))
+                .filter(|&(x, y)| r.pixel(x, y).unwrap() != Color::BLACK)
+                .count()
+        };
+        assert!(lit(0, 10) > 20, "drawn inside");
+        assert_eq!(lit(21, 80), 0, "nothing past the clip");
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn a_blur_layer_spreads_past_its_box_and_keeps_what_is_under() {
+        let mut r = wide(60, 40, 60 * 40 * 2);
+        r.clear(Color::rgb(0, 0, 200)).unwrap();
+        assert!(r.push_blur_layer(Rect::new(20, 10, 20, 20), 4).unwrap());
+        r.fill_rect(Rect::new(26, 16, 8, 8), 0, Color::WHITE)
+            .unwrap();
+        r.pop_layer().unwrap();
+        let at = |x, y| r.pixel(x, y).unwrap();
+        // Soft past the bar's edge, and, the blur reaching 12 px, past the layer's box too where the box is close.
+        assert!(
+            at(30, 20).r > 60 && at(30, 20).r < 255,
+            "the middle, softened: {:?}",
+            at(30, 20)
+        );
+        assert!(at(23, 20).r > 0, "spread left: {:?}", at(23, 20));
+        assert_eq!(at(5, 20), Color::rgb(0, 0, 200), "far off, what was under");
+        assert_eq!(at(30, 20).b.max(200), at(30, 20).b, "over the blue");
     }
 
     /// A renderer whose `draw_elevation` and `draw_shadow` are the defaults (stacked boxes).
@@ -2968,6 +3386,8 @@ mod tests {
         let mut m = Masked {
             target: &mut frame,
             round,
+            #[cfg(feature = "alloc")]
+            masks: &[],
         };
         Rectangle::new(EgPoint::new(0, 0), EgSize::new(40, 40))
             .into_styled(PrimitiveStyle::with_fill(Rgb565::new(31, 63, 31)))
