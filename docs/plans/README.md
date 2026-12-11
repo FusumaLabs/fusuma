@@ -8,7 +8,7 @@ For an agent that starts with no memory of how these were written. Four plans an
 | [SUMI.md](SUMI.md) | our own rendering engine, CPU and GPU in one crate; Vello leaves | R0 to R6, about 22 weeks |
 | [ELEVATION.md](ELEVATION.md) | six levels, two shadows, tone, no room taken, state | 7 phases, about 2 weeks |
 | [MOTION.md](MOTION.md) | motion as design data; enter, exit, scale, rotate; two axes | M1 to M6 |
-| [TSUBO.md](TSUBO.md) | the layout engine: a score against Taffy's fixtures, one walk, CSS coverage | T0 to T6, about 9 weeks |
+| [TSUBO.md](TSUBO.md) | the layout engine: a score against Taffy's fixtures, one algorithm under two walks, CSS coverage | T0 to T6, about 9 weeks |
 
 ## What these plans are, and are not
 
@@ -67,10 +67,10 @@ Packages in one row can be done by different agents at the same time: they touch
 | 4 | `Style` in two parts | TSUBO T2 | T1 | `tree.rs` (not at the same time as ELEVATION 3) |
 | 5 | The CPU engine; `vello_cpu` leaves the default | SUMI R2 | R1 | |
 | 5 | Tone; state and motion of levels; roles, scrim, gallery | ELEVATION 4 to 7 | ELEVATION 3 | |
-| 5 | One walk | TSUBO T3 | T2 | `layout.rs`, `tree.rs` |
+| 5 | One algorithm under two walks | TSUBO T3 | T2 | `layout.rs`, `tree.rs` |
 | 6 | The GPU engine; Vello leaves the default | SUMI R3 | R2 | |
 | 6 | Motion table, scale, rotate; two axes | MOTION M3, M4 | SUMI R0.3 | |
-| 6 | Coverage; oracles; for others | TSUBO T4 to T6 | T3 | |
+| 6 | Coverage; oracles; for others | TSUBO T4 to T6 | the T3 slice of the container touched | |
 | 7 | Effects | SUMI R4 | R3 | |
 | 8 | Kept layers in motion; the Motion page | MOTION M5, M6 | R4 | |
 | 8 | Retained chunks and GPU strips | SUMI R5 | R4 | |

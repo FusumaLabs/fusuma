@@ -11,7 +11,7 @@ anyone can reproduce:
 |---|---|---|
 | **Speed** | 2.5x from scratch, 10x to 15x on a small change, 0 allocations against 1 551 (ROADMAP: one run, typed by hand) | the same, from a script, in `bench.json` |
 | **Coverage** | flexbox and a simple grid; a subset of CSS | Taffy's own fixtures pass at a stated percentage, with every skipped one named |
-| **One engine** | `tsubo::tree` and `fusuma-ui/src/layout.rs` both lay out; four known differences | the toolkit lays out with `tsubo::tree` |
+| **One algorithm** | `tsubo::tree` and `fusuma-ui/src/layout.rs` both hold the rules; four known differences | two walks, every rule of sizing and placing written once, in `tsubo` |
 | **Use by others** | not published, no guide | on crates.io with a guide, an example for a tree that is not Fusuma's |
 
 What Taffy cannot do and `tsubo` does already: integers (the same result on every machine), no allocator, no
@@ -52,6 +52,24 @@ Keep these as the first lines of the README.
 - a soft-wrapped row is measured again (`Dirty::SOFT`, settling capped at two rounds)
 - a paragraph is measured twice; the toolkit does not use `content_at`
 - `Node` in `fusuma-ui` is 224 bytes against an aim of 128 (`a_node_does_not_grow`)
+
+## Decision: two walks, one algorithm
+
+The walks are not merged. The toolkit's walk knows things `tsubo` must not (text that settles, scroll extents, hidden
+nodes, overlays, damage in screen positions); as hooks on `Nodes` they would make the trait worse for everyone else,
+and the roadmap holds measured reasons against the merge.
+
+What is shared is the **maths of one container**: its style and its children's sizes in, their rectangles out, as a
+pure function in `tsubo` over lent slices or a cursor, no tree. Both walks call it. This is the way `wrap::Cells`,
+`pin::rect`, `flex::by_ratio`, `areas` and `dense` already work. A walk keeps only: whom to visit, when to measure,
+what is dirty.
+
+So a new feature is written once and both walks have it, and a difference between the walks can only come from the
+order of visiting.
+
+**Speed is a gate of every step**, not a phase: the T0 numbers are run before and after each move, in one sitting. A
+move that is slower beyond noise (5 %) is made faster (generic over the cursor so it inlines, no `dyn`, no copy of
+`Style`) or reverted and written down as tried.
 
 ## Design
 
@@ -135,20 +153,27 @@ coverage claim.
 `Style` split, `Nodes::tracks` and `placement`, flags; `fusuma-ui`'s `Node` follows. Gate: `a_node_does_not_grow`
 lowered to the new size; benchmarks of T0 not slower.
 
-### T3. One walk (2 to 3 weeks, the risky one)
+### T3. One algorithm (2 to 3 weeks, in slices of a day or two)
 
-`fusuma-ui` implements `Nodes` for `Tree` and calls `tsubo::tree::layout`; what `layout.rs` does beyond boxes (text,
-scroll extents, sticky, snap, anchors to nodes) becomes hooks of `Nodes` or stays as passes after layout. The `KNOWN`
-cases in `walks_agree.rs` are decided one by one: which walk is right by CSS, then both agree, then the test and one
-walk go.
+First, a list: every place where `layout.rs` and `tsubo::tree` each compute a size or a position by their own code
+(use CodeGraph on both; write the list into this file). Then one container kind at a time, smallest first: the maths
+moves into a pure function in `tsubo`, both walks call it, the twin code is deleted, one commit. Expected order:
+alignment and justify of a line, main-axis fill and shrink, percent and min/max clamps, a grid's track sizes, cell
+placement, the root.
 
-Gate: every gallery page in every design is the same picture as before at the 14 widths, or a difference is listed
-with its reason; `check-layout` in the gallery passes; T0 numbers for `fusuma-ui` not slower by more than 5 %.
-If a case cannot be made to agree in two days of work: keep that case in `layout.rs`, write why in ROADMAP, go on.
+A `KNOWN` case in `walks_agree.rs` goes when the code it guarded is shared; one that remains comes from the order of
+visiting: decide which walk is right by CSS, fix the other.
+
+Gate after each slice: `walks_agree` on the five seeds in both feature sets; the gallery's `check-layout`; T0 numbers
+for both walks not slower beyond noise. Gate of the phase: the list is empty or each line left has a reason, and
+`layout.rs` holds no arithmetic on sizes that `tsubo` also holds.
+
+T4 does not wait for the end of T3: a feature may start once the container it touches is shared.
 
 ### T4. Coverage (2 to 3 weeks)
 
-In the order that raises the T1 score most; measure after each: `minmax` and the intrinsic tracks; `auto-fill`,
+Each feature is written once, as container maths in `tsubo`; a feature that needs code in `layout.rs` beyond a call is
+a sign T3 missed a slice: do that slice first. In the order that raises the T1 score most; measure after each: `minmax` and the intrinsic tracks; `auto-fill`,
 `auto-fit`; placement by line and named areas through `Placement` (`areas.rs` exists: join it); wrapping column;
 `order`; insets on four sides; percent of a content-sized box as CSS; direction.
 
