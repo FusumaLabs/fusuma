@@ -126,7 +126,10 @@ mod on {
                             .icon(Icon::CodeXml)
                             .on_press(PageMsg::Code),
                     ),
-                )),
+                ))
+                .width(Length::Fill(1))
+                .gap(look.sm)
+                .align(CrossAlign::Center),
                 state.open.then(|| {
                     column((
                         wrap((

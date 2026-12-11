@@ -1423,6 +1423,8 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
 
     // A phone held sideways has the width and not the height: the way between the pages shares the row of the title.
     let short = !cells && !watch && compact && matches!(rsp.height, fusuma::HeightClass::Short);
+    // A very narrow phone has no room for the name of the colours: the mode only, as a watch page has.
+    let narrow = !cells && env.width < wide(360);
     let header = (!embed).then(|| {
         row((
             (watch && m.open).then(|| named(wid::BACK, button("<").on_press(Msg::Back))),
@@ -1453,6 +1455,8 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                     wid::THEME_BUTTON,
                     button(if watch && m.open {
                         // On a page the header also holds the back button and the page's name: the mode only.
+                        m.mode.name()
+                    } else if narrow {
                         m.mode.name()
                     } else if watch {
                         m.theme_short.text()
@@ -4723,6 +4727,19 @@ mod tests {
             mid.rect_of(mid.theme_button().unwrap()).unwrap().right() > 1280 - 40,
             "a window of the widest content fills"
         );
+    }
+
+    #[test]
+    fn the_header_and_the_way_between_pages_fit_a_narrow_phone() {
+        for w in (280..=420).step_by(10) {
+            let (s, _) = window(w, 640);
+            let (prev, next) = s.nav_buttons().unwrap();
+            let theme = s.theme_button().unwrap();
+            for (what, id) in [("next", next), ("prev", prev), ("theme", theme)] {
+                let r = s.rect_of(id).unwrap();
+                assert!(r.x >= 0 && r.right() <= w as i32, "{what} at {w}: {r:?}");
+            }
+        }
     }
 
     #[test]
