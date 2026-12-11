@@ -167,6 +167,12 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
   `Backend::Sumie` (`backend = "sumie"`, `--renderer sumie`, `just showcase-sumie`) draws the desktop window at full
   resolution, held to its own full redraw and to Vello's page. Same pixels and speed on chips (a blur 4 % slower, a
   multiplied group 41 % faster), firmware 448 bytes smaller; CI builds it for thumbv6m, riscv32imc, riscv32imac, wasm32
+- [ ] **`sumie` S2, shadows** (`docs/plans/SUMIE.md`, ELEVATION 1): `draw_elevation` drawn natively (each shadow one
+  pass, the box cut out of its own shadow by its coverage, no path clip), `draw_inner_shadow` (a default from four slabs
+  of page; sumie in one pass), conformance `smooth_shadows` (fall-off monotonic, no step over 2/255; stacked boxes fail
+  it), glow and inset cases; fuzzed. Open: a shape whose corners differ casts the box of its largest radius, and the
+  fall-off is a smoothstep over the blur where Vello's is the Gaussian closed form, so the Vello oracle (mean error
+  under 1/255) waits for that form to be ported
 - [x] Vello CPU and GPU through one adapter (`fusuma-render-vello-common`); the GPU one passes on a real GPU (AMD RX
   7800 XT, Vulkan) and matches the CPU one; tests skip without a GPU
 - [x] Partial redraws: `vello_cpu` rasterises only the damaged area, in bands through one reused 128 KB buffer, pixel
