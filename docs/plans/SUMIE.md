@@ -365,6 +365,11 @@ Kawase backdrop with the full `BackdropFx` and `by_host`; `Paint::Shader`, `Filt
 with a turning angle; glow; kept layers with transforms. Gallery section "Compositor" with one page an effect; a
 showcase that looks like a Hyprland desktop (frosted panels over a shader, turning borders, pop-in panels).
 
+The GPU side of a `Shader` is a WGSL **module and an entry point**, and the module is compiled once: pixshade's
+`kernels.wgsl` is one 11 MB module with 268 entry points (checked), so one source per shader would compile it 268 times.
+Pipelines are keyed by module and entry point and built on first use; the CPU side stays the Rust function
+(`fusuma_render::shader::Shader`, `shade` and `shade_row`).
+
 **Gate:** each effect has a conformance case on CPU and GPU; a kept layer that only moves redraws nothing inside it
 (counted, not timed).
 

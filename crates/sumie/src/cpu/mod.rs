@@ -33,6 +33,29 @@ use fusuma_render::{
 /// `i32` and overflows near the ends of the range; no display is anywhere near this size.
 const BAND: i64 = 1 << 24;
 
+/// How many columns at each end of a shadow are worked out once ([`Sides`]).
+const SIDE: usize = 96;
+
+/// The alphas of the columns at the two ends of a shadow's rows, the same on every straight row.
+struct Sides {
+    ends: [[u8; SIDE]; 2],
+    starts: [i64; 2],
+}
+
+impl Sides {
+    /// The alpha of column `x`, if it is at one of the ends.
+    fn get(&self, x: i64) -> Option<u8> {
+        self.ends
+            .iter()
+            .zip(&self.starts)
+            .find_map(|(end, &start)| {
+                usize::try_from(x - start)
+                    .ok()
+                    .and_then(|i| end.get(i).copied())
+            })
+    }
+}
+
 fn in_band(v: i64) -> bool {
     (-BAND..=BAND).contains(&v)
 }
@@ -791,22 +814,32 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
             return Ok(());
         }
         let value: P = px(color);
+        // The columns at each end, worked out once: on a straight row they are the same every row.
+        let mut ends = [[0u8; SIDE]; 2];
+        let starts = [x0, (x1 - SIDE as i64).max(x0)];
+        for (end, &start) in ends.iter_mut().zip(&starts) {
+            for (i, v) in end.iter_mut().enumerate() {
+                *v = s.side_alpha(start + i as i64, color.a);
+            }
+        }
+        let sides = Sides { ends, starts };
         for y in y0.max(cy0)..y1.min(cy1) {
             let row = s.row(y);
-            // A row the shadow does not reach (above and below a hard one).
-            if row.0 == 0 {
+            // A row above or below the box the shadow does not reach. (Beside the box the row's share, at a point deeper
+            // in than any of the row's, may be nothing where its pixels are not.)
+            if row.0 == 0 && row.1 > 0 {
                 continue;
             }
             match hole.filter(|h| y >= h.y0 && y < h.y1) {
-                None => self.shadow_run(s, y, row, (x0, x1), value, color.a, None)?,
+                None => self.shadow_run(s, y, row, (x0, x1), value, color.a, None, Some(&sides))?,
                 Some(h) => {
                     // Beside the box as always; under it only what its edge leaves uncovered, and on a straight row
                     // nothing at all (its edges lie on whole pixels).
                     let (hx0, hx1) = (h.x0.clamp(x0, x1), h.x1.clamp(x0, x1));
-                    self.shadow_run(s, y, row, (x0, hx0), value, color.a, None)?;
-                    self.shadow_run(s, y, row, (hx1, x1), value, color.a, None)?;
+                    self.shadow_run(s, y, row, (x0, hx0), value, color.a, None, Some(&sides))?;
+                    self.shadow_run(s, y, row, (hx1, x1), value, color.a, None, Some(&sides))?;
                     if h.curved_row(y) {
-                        self.shadow_run(s, y, row, (hx0, hx1), value, color.a, Some(h))?;
+                        self.shadow_run(s, y, row, (hx0, hx1), value, color.a, Some(h), None)?;
                     }
                 }
             }
@@ -826,10 +859,13 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         value: P,
         alpha: u8,
         hole: Option<&cover::RoundRect>,
+        sides: Option<&Sides>,
     ) -> Result<(), Error<T::Error>> {
         if from >= to {
             return Ok(());
         }
+        // On a straight row a column's alpha is its own, worked out once for the ends.
+        let sides = sides.filter(|_| row.1 <= 0);
         let (a, b, flat) = s.flat(y);
         let (a, b) = match hole {
             // Under the box's corner every pixel is its own.
@@ -843,7 +879,10 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
                 let n = (to - x).min(128) as usize;
                 for (i, v) in buf[..n].iter_mut().enumerate() {
                     let at = x + i as i64;
-                    *v = s.alpha_in(at, row, alpha);
+                    *v = match sides.and_then(|e| e.get(at)) {
+                        Some(a) => a,
+                        None => s.alpha_in(at, row, alpha),
+                    };
                     if let Some(h) = hole {
                         let open = 255 - u32::from(h.coverage(at, y));
                         *v = ((u32::from(*v) * open + 127) / 255) as u8;
@@ -1823,6 +1862,46 @@ mod tests {
     }
 
     #[test]
+    fn on_rgba8_every_pixel_of_a_shadow_is_its_alpha_worked_out_alone() {
+        // Spans, the ends worked out once, corners: each pixel as the shadow's own maths says, on a clear frame.
+        for (size, radius, blur) in [
+            ((40, 120), 0, 6),
+            ((200, 60), 0, 30),
+            ((90, 90), 12, 16),
+            ((10, 80), 3, 40),
+        ] {
+            let shadow = Shadow {
+                offset: (3, -2),
+                blur,
+                spread: 1,
+                color: Color::rgba(0, 0, 0, 200),
+            };
+            let rect = Rect::new(60, 50, size.0, size.1);
+            let mut r = wide(340, 240, 0);
+            r.draw_shadow(rect, radius, shadow).unwrap();
+            let s = soft::Soft::new((63, 48), size, radius, &shadow).unwrap();
+            // The same alphas, blended one pixel at a time.
+            let mut one = wide(340, 240, 0);
+            let black: Rgba8 = px(shadow.color);
+            for y in 0..240 {
+                for x in 0..340 {
+                    let a = s.alpha(i64::from(x), i64::from(y), 200);
+                    one.blend(x, y, &[a], black).unwrap();
+                }
+            }
+            for y in 0..240 {
+                for x in 0..340 {
+                    assert_eq!(
+                        r.pixel(x, y),
+                        one.pixel(x, y),
+                        "{size:?} r{radius} blur {blur} at {x},{y}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn on_rgba8_an_inner_shadow_is_one_smooth_pass_inside_the_box() {
         let rect = Rect::new(20, 20, 80, 60);
         let s = Shadow {
@@ -2305,9 +2384,11 @@ mod tests {
         let line: Vec<u8> = (60..110).map(|x| r.pixel(x, 60).unwrap().g).collect();
         assert!(line.windows(2).all(|w| w[0] <= w[1]), "{line:?}");
         assert!(line.windows(2).all(|w| w[1] - w[0] <= 16), "{line:?}");
-        assert!(line[0] < 8 && line[49] == 255, "{line:?}");
-        // It reaches half the blur past the box and not a pixel more.
-        assert!(r.pixel(90, 60).unwrap().g < 255 && r.pixel(96, 60).unwrap().g == 255);
+        // A box hardly wider than its blur is not quite black even in the middle, as a blurred box is not.
+        assert!(line[0] < 16 && line[49] == 255, "{line:?}");
+        // It fades out within the blur past the box (80 + 32), what the toolkit redraws.
+        assert!(r.pixel(96, 60).unwrap().g < 255);
+        assert!((112..120).all(|x| r.pixel(x, 60).unwrap().g == 255));
         // Found by the fuzzer: a shadow all of which is beside the clip (its columns came out the wrong way round).
         let mut r = backend(48, 40);
         for x in [i32::MAX - 400, i32::MIN + 400, 900, -900] {

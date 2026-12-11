@@ -3845,6 +3845,7 @@ dependencies = [
  "fusuma-fonts",
  "fusuma-icons",
  "fusuma-render",
+ "fusuma-render-vello-common",
  "fusuma-render-vello-cpu",
 ]
 
