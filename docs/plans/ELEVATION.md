@@ -26,6 +26,25 @@
 Two parallel settings also exist for the same thing (`Theme::elevation` with `PanelStyle::shadow`, and
 `ElevationStyle`). One has to go.
 
+## Where it goes past Material
+
+Material 3 is the floor: six levels, a key and an ambient shadow, tone. On top of it, each a field of the spec or a
+duty of `sumi`, none a new concept for the app:
+
+| | Material 3 | Here |
+|---|---|---|
+| The blur | an approximation that differs by platform | the true blurred shape in closed form, the same picture on a CPU, a GPU and a chip |
+| The shape | a rounded rectangle | any `Shape`: corners each, squircle, circle, pill; a path casts its outline (after SUMI S6) |
+| The light | fixed, from above | `light = [dx, dy]` in the design: the key shadow's direction |
+| The colour | black, or one shadow colour | key and ambient colours each; a **glow** is a level whose shadow is the accent colour with no offset |
+| A translucent surface | shows its own shadow through it | the shadow is cut under the box |
+| Room | a shadow is cut by the parent's bounds unless the parent leaves room | no room taken, drawn outside the box, damage follows it |
+| Change of level | a fade between two fixed shadows | offset, blur, spread and alpha each move on the design's spring |
+| Inner | none | `inset = true` on a level: the shadow falls inside (wells, pressed fields) |
+| Small machines | none | the same level as sheets or an outline, by the design, on e-paper and text screens |
+
+`light`, the two colours and `inset` join `ElevationSpec`; glow and inset get a conformance case each.
+
 ## The rule kept
 
 **How high a box sits is the app's. How that looks is the theme's.** A design can show height as a shadow, as tone, as
@@ -217,23 +236,25 @@ same. Faded with the dialog's own transition.
 
 Each ends with the gate, mutation checks and a ROADMAP line.
 
-1. **Real shadows on Vello** (1 day). Override `draw_shadow`; the conformance case for smoothness; cut the shadow under a
-   translucent box. Independent of the rest.
-2. **Six levels and the spec as data** (2 to 3 days). `Elevation` L0 to L5 with role constants; `[elevation]` in the
+1. **Real shadows, in `sumi`** ([SUMI.md](SUMI.md) S2 on the CPU, S3 on the GPU; nothing on Vello). As Material has
+   them: two shadows a level, a key one (offset down, sharper) and an ambient one (no offset, wide, faint), each a true
+   blurred rounded box in closed form, with spread, cut under a translucent box. The conformance case for smoothness
+   (alpha falls monotonically, no step over 2/255) lives in `fusuma-render` and `sumi` must pass it. Phases 2 to 7 do
+   not wait: until `sumi` is the default, a desktop shows them with Vello's stacked boxes.
+2. **Six levels and the spec as data**. `Elevation` L0 to L5 with role constants; `[elevation]` in the
    three system files; generator, `ElevationSpec`, tokens, Figma build and `verify`; `Theme` fields merged;
    `PanelStyle::shadow` removed; key and ambient drawn; `outline` style. Old `Raised` → `CARD`, `Lifted` → `DIALOG`.
-3. **No room taken** (3 to 4 days, the risky one). `ink`, damage, paint, scroll shift, toasts on the general path;
+3. **No room taken** (the risky one). `ink`, damage, paint, scroll shift, toasts on the general path;
    `check-layout` extended: after a frame drawn by damage, the picture equals one drawn whole (the integer renderer makes
    this exact). Fuzz op: set a random level on a random node, then compare. Gallery frames and screenshots redone.
-4. **Tone** (1 to 2 days). `surface_in` with a level; contrast check in `design.nu`; dark modes of the three designs.
-5. **State and motion** (2 to 3 days). `Rise`, the animated step, drag. Simulator test: hover a card, read the pixel
+4. **Tone**. `surface_in` with a level; contrast check in `design.nu`; dark modes of the three designs.
+5. **State and motion**. `Rise`, the animated step, drag. Simulator test: hover a card, read the pixel
    under its edge at three times.
-6. **Roles, scrim, gallery** (2 days). Levels in `components.toml`; the catalog check; an Elevation page that shows L0 to
+6. **Roles, scrim, gallery**. Levels in `components.toml`; the catalog check; an Elevation page that shows L0 to
    L5 in each style, light and dark, with a hover card and a drag row; `fusuma-doctor` warning for clipped shadows.
-7. **Cells and e-paper** (1 day). Text UI: a level is a shade character at the right and bottom edge or nothing, by
+7. **Cells and e-paper**. Text UI: a level is a shade character at the right and bottom edge or nothing, by
    `CellTheme`. E-paper: sheets, checked in a rendered frame.
 
-About two weeks.
 
 ## Tests that must exist
 

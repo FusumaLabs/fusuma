@@ -1,7 +1,7 @@
 # Motion: plan (2026-12-11)
 
-Read [README.md](README.md) first. This plan depends on [SUMI.md](SUMI.md) for transforms (R0) and kept
-layers (R4), and shares its rule with [ELEVATION.md](ELEVATION.md): **the app says what changed, the design says how
+Read [README.md](README.md) first. This plan depends on [SUMI.md](SUMI.md) for transforms (S1) and kept
+layers (S5), and shares its rule with [ELEVATION.md](ELEVATION.md): **the app says what changed, the design says how
 it moves.**
 
 ## What exists
@@ -133,17 +133,17 @@ A soft body (wobble) needs a mesh-warped layer in `sumi`. Left out until asked f
 
 ## Phases
 
-1. **M1. Tokens** (3 days). Curves, springs and rules in the three system files; generator; `MotionSpec` in `Theme`;
+1. **M1. Tokens**. Curves, springs and rules in the three system files; generator; `MotionSpec` in `Theme`;
    `dialog.rs` and `toast.rs` read their rule instead of their own constants. Gate: pictures unchanged with rules that
    restate today's motion.
-2. **M2. Enter, exit, stagger in the view layer** (4 days). `.enter`, `.exit`, `.stagger`, `leaving` nodes; simulator
+2. **M2. Enter, exit, stagger in the view layer**. `.enter`, `.exit`, `.stagger`, `leaving` nodes; simulator
    tests that read a pixel at three times. Uses offset and opacity only, so it needs no renderer work.
-3. **M3. The motion table and new props** (1 week, after R0). `Prop`, `Tree::motions`, `.scale`, `.rotate`; drawn through
+3. **M3. The motion table and new props** (after SUMI S1). `Prop`, `Tree::motions`, `.scale`, `.rotate`; drawn through
    `Renderer::transform` and a layer; fallbacks by `Capabilities`.
-4. **M4. Two axes** (3 days). `Touch2`, `Spring2`, `dnd` hand-off.
-5. **M5. Kept layers** (after R4). Motion composes textures. Gate: a pop-in of a 300-node dialog draws its content once
+4. **M4. Two axes**. `Touch2`, `Spring2`, `dnd` hand-off.
+5. **M5. Kept layers** (after SUMI S5). Motion composes textures. Gate: a pop-in of a 300-node dialog draws its content once
    (counted).
-6. **M6. Gallery** (2 days). A Motion page: every rule of the design in force, played on a button; a card to throw;
+6. **M6. Gallery**. A Motion page: every rule of the design in force, played on a button; a card to throw;
    the budget switch.
 
 ## Tests that must exist

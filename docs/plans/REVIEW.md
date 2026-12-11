@@ -161,10 +161,10 @@ either to write on a desktop. Items 1 to 5 are small and would change that.
 
 ## What to do, in order
 
-1. Real shadows on Vello (`draw_shadow` through `fill_blurred_rounded_rect`): a day, and every design gains.
+1. Real shadows, in `sumi` ([SUMI.md](SUMI.md) S2 and S3); nothing more is built on Vello.
 2. Elevation, phases 1 to 3 of [ELEVATION.md](ELEVATION.md).
 3. The five small API items above.
 4. `benches/layout-compare` and `bench.json`, so claims can be shown.
-5. The renderer decision gate (R0 of [SUMI.md](SUMI.md)).
+5. `sumi` ([SUMI.md](SUMI.md)): decided, first in the order of work.
 6. Text: selection, then bidirectional text on desktop.
 7. 0.3.0 and one outside app.

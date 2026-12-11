@@ -130,7 +130,7 @@ For `sumi` and for damage, `layout` also reports, at no extra walk:
 
 Each ends with `just layout-gate`, the oracles and a ROADMAP line.
 
-### T0. Numbers anyone can make (3 days)
+### T0. Numbers anyone can make
 
 `benches/layout-compare` with its own `[workspace]` (the roadmap's open item): tsubo against Taffy on the same trees
 (from scratch, one cell that fits, one that grows, deep, wrapped), allocations counted, written to `bench.json` by
@@ -138,7 +138,7 @@ Each ends with `just layout-gate`, the oracles and a ROADMAP line.
 
 Gate: the script reproduces the roadmap's table within noise, or the roadmap is corrected to what it prints.
 
-### T1. Taffy's fixtures as a score (1 week)
+### T1. Taffy's fixtures as a score
 
 Taffy has layout fixtures generated from a browser (in its repository under `test_fixtures`; path to confirm in a
 clone). A runner in `crates/tsubo/tests/taffy_fixtures.rs` reads them, builds the tree with `Style::css()`, compares
@@ -148,12 +148,12 @@ file in the repository; the score goes into `bench.json`.
 Gate: the runner works and the first score is written down, whatever it is. This number, not our own tests, is the
 coverage claim.
 
-### T2. Style in two parts (1 week)
+### T2. Style in two parts
 
 `Style` split, `Nodes::tracks` and `placement`, flags; `fusuma-ui`'s `Node` follows. Gate: `a_node_does_not_grow`
 lowered to the new size; benchmarks of T0 not slower.
 
-### T3. One algorithm (2 to 3 weeks, in slices of a day or two)
+### T3. One algorithm (in small slices)
 
 First, a list: every place where `layout.rs` and `tsubo::tree` each compute a size or a position by their own code
 (use CodeGraph on both; write the list into this file). Then one container kind at a time, smallest first: the maths
@@ -170,7 +170,7 @@ for both walks not slower beyond noise. Gate of the phase: the list is empty or 
 
 T4 does not wait for the end of T3: a feature may start once the container it touches is shared.
 
-### T4. Coverage (2 to 3 weeks)
+### T4. Coverage
 
 Each feature is written once, as container maths in `tsubo`; a feature that needs code in `layout.rs` beyond a call is
 a sign T3 missed a slice: do that slice first. In the order that raises the T1 score most; measure after each: `minmax` and the intrinsic tracks; `auto-fill`,
@@ -180,17 +180,16 @@ a sign T3 missed a slice: do that slice first. In the order that raises the T1 s
 Gate: the T1 score for flexbox and grid fixtures is at least 95 %, every skip named. If 95 % is out of reach for a
 stated reason (a feature we choose not to have), the reason is the result.
 
-### T5. Oracles and measuring once (1 week)
+### T5. Oracles and measuring once
 
 Oracles for baselines, pins, `max_lines`, overflow; the 1 px rule; `content_at` used by the toolkit so a paragraph is
 measured once; soft wrapping settles in one round where the width is known.
 
-### T6. For others (3 days)
+### T6. For others
 
 A README written for someone who has never seen Fusuma; `examples/` with a tree in a `Vec` and one in a `static` array
 on `thumbv6m`; docs for every public item; `cargo semver-checks`; published with the workspace release.
 
-About 8 to 10 weeks. T0 and T1 first: they turn the claim into a number.
 
 ## Tests that must exist
 

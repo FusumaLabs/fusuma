@@ -2,13 +2,13 @@
 
 For an agent that starts with no memory of how these were written. Four plans and one review:
 
-| File | What | Size |
-|---|---|---|
-| [REVIEW.md](REVIEW.md) | the state of the project on 2026-12-11: gaps, the API's rough spots, where the roadmap is dated | read once |
-| [SUMI.md](SUMI.md) | our own rendering engine, CPU and GPU in one crate; Vello leaves | R0 to R6, about 22 weeks |
-| [ELEVATION.md](ELEVATION.md) | six levels, two shadows, tone, no room taken, state | 7 phases, about 2 weeks |
-| [MOTION.md](MOTION.md) | motion as design data; enter, exit, scale, rotate; two axes | M1 to M6 |
-| [TSUBO.md](TSUBO.md) | the layout engine: a score against Taffy's fixtures, one algorithm under two walks, CSS coverage | T0 to T6, about 9 weeks |
+| File | What |
+|---|---|
+| [REVIEW.md](REVIEW.md) | the state of the project on 2026-12-11: gaps, the API's rough spots, where the roadmap is dated |
+| [SUMI.md](SUMI.md) | our own rendering engine, CPU and GPU in one crate; Vello leaves |
+| [ELEVATION.md](ELEVATION.md) | six levels, two shadows, tone, no room taken, state |
+| [MOTION.md](MOTION.md) | motion as design data; enter, exit, scale, rotate; two axes |
+| [TSUBO.md](TSUBO.md) | the layout engine: a score against Taffy's fixtures, one algorithm under two walks, CSS coverage |
 
 ## What these plans are, and are not
 
@@ -28,7 +28,7 @@ them.
 ## Rules of work
 
 - **On `main`, in small commits.** Each commit builds and passes the gate. Unfinished work is unreachable by default
-  (behind `FUSUMA_RENDERER=sumi`, or simply not called yet), never half-switched.
+  (the `sumi` backend chosen by name, or simply not called yet), never half-switched.
 - **The gate before each commit** is the fusuma skill's. At least: `cargo fmt --all`, clippy with `--all-targets` for
   the feature sets the skill names, `just layout-gate` when layout or `Node` is touched, the tests of the crates
   touched.
@@ -49,33 +49,31 @@ them.
 
 ## Order
 
-Packages in one row can be done by different agents at the same time: they touch different crates, except where
-"shares" says otherwise. Take the topmost package whose "needs" are ticked.
+**`sumi` is first.** The S packages are the main line and are never left waiting; the others are taken beside them,
+by other agents or when an S package is blocked. Take the topmost package whose "needs" are ticked. Packages that
+share files are not worked on at the same time.
 
-| # | Package | Plan | Needs | Shares files with |
-|---|---|---|---|---|
-| 1 | Real shadows on Vello | SUMI R0.4, ELEVATION 1 | none | |
-| 1 | Layout benchmark and `bench.json` | TSUBO T0 | none | |
-| 1 | Motion tokens | MOTION M1 | none | `design/`, `theme.rs` |
-| 2 | Renderer contract: `Shape`, `transform`, `draw_elevation` | SUMI R0.3 | none | `fusuma-render/src/renderer.rs` |
-| 2 | GPU spike and the target table | SUMI R0.1, R0.2 | none | |
-| 2 | Taffy fixtures as a score | TSUBO T1 | T0 | |
-| 3 | Six levels and the spec as data | ELEVATION 2 | 1 | `design/`, `theme.rs` (after M1) |
-| 3 | The `sumi` crate with the integer renderer inside | SUMI R1 | R0 gate | |
-| 3 | Enter, exit, stagger | MOTION M2 | M1 | `fusuma-ui/src/springs.rs` |
-| 4 | No room taken (ink rectangles, damage) | ELEVATION 3 | ELEVATION 2 | `paint.rs`, `tree.rs` |
-| 4 | `Style` in two parts | TSUBO T2 | T1 | `tree.rs` (not at the same time as ELEVATION 3) |
-| 5 | The CPU engine; `vello_cpu` leaves the default | SUMI R2 | R1 | |
-| 5 | Tone; state and motion of levels; roles, scrim, gallery | ELEVATION 4 to 7 | ELEVATION 3 | |
-| 5 | One algorithm under two walks | TSUBO T3 | T2 | `layout.rs`, `tree.rs` |
-| 6 | The GPU engine; Vello leaves the default | SUMI R3 | R2 | |
-| 6 | Motion table, scale, rotate; two axes | MOTION M3, M4 | SUMI R0.3 | |
-| 6 | Coverage; oracles; for others | TSUBO T4 to T6 | the T3 slice of the container touched | |
-| 7 | Effects | SUMI R4 | R3 | |
-| 8 | Kept layers in motion; the Motion page | MOTION M5, M6 | R4 | |
-| 8 | Retained chunks and GPU strips | SUMI R5 | R4 | |
-| 9 | Vello removed | SUMI R6 | R5 | |
-| later | The five small API items; text; 0.3.0 | REVIEW, "What to do" | | |
+| Package | Plan | Needs | Shares files with |
+|---|---|---|---|
+| **The `sumi` crate on the integer renderer; `Backend::Sumi`; the `Renderer` contract** | SUMI S1 | none | `fusuma-render/src/renderer.rs`, `fusuma-platform` |
+| **The CPU engine, real shadows, text: replaces `vello_cpu`** | SUMI S2, ELEVATION 1 | S1 | |
+| **The GPU engine: replaces `vello_gpu`** | SUMI S3 | S2 | |
+| **Vello removed** | SUMI S4 | S3 | |
+| **Effects** | SUMI S5 | S3 | |
+| **Retained chunks and GPU strips** | SUMI S6 | S5 | |
+| Layout benchmark and `bench.json` | TSUBO T0 | none | |
+| Taffy fixtures as a score | TSUBO T1 | T0 | |
+| `Style` in two parts | TSUBO T2 | T1 | `tree.rs` |
+| One algorithm under two walks | TSUBO T3 | T2 | `layout.rs`, `tree.rs` |
+| Coverage; oracles; for others | TSUBO T4 to T6 | the T3 slice of the container touched | |
+| Six levels and the spec as data | ELEVATION 2 | S1 (`draw_elevation`) | `design/`, `theme.rs` |
+| No room taken (ink rectangles, damage) | ELEVATION 3 | ELEVATION 2 | `paint.rs`, `tree.rs` |
+| Tone; state and motion of levels; roles, scrim, gallery | ELEVATION 4 to 7 | ELEVATION 3 | |
+| Motion tokens | MOTION M1 | none | `design/`, `theme.rs` |
+| Enter, exit, stagger | MOTION M2 | M1 | `fusuma-ui/src/springs.rs` |
+| Motion table, scale, rotate; two axes | MOTION M3, M4 | S1 (`transform`) | |
+| Kept layers in motion; the Motion page | MOTION M5, M6 | S5 | |
+| The five small API items; text; 0.3.0 | REVIEW, "What to do" | | |
 
 ## A package is done when
 
@@ -87,7 +85,7 @@ Packages in one row can be done by different agents at the same time: they touch
 
 ## Stop and ask the user when
 
-- a gate fails and the plan's fallback does not apply (first of all: the R0 spike under 2x);
+- a gate fails and the plan names no next step for it;
 - a decision of a plan turns out wrong in the code (say what you found; do not work around it quietly);
 - a change would make `Node` larger, add a dependency to a `no_std` crate, or remove a public item others use;
 - a test can only pass by widening a tolerance the plans fix (the Vello oracle's, the layout oracle's 1 px);
@@ -97,10 +95,9 @@ Packages in one row can be done by different agents at the same time: they touch
 ## Known unknowns, to settle in the first package that meets them
 
 - Whether `sumi` is free on crates.io.
-- Target-gated optional dependencies with default features on `espidf` (SUMI R0.2).
+- Target-gated optional dependencies with default features on `espidf` (SUMI S1.1).
 - Where Taffy keeps its browser fixtures and in what form (TSUBO T1).
 - Which slot of a node holds the level it shows while a level animates (ELEVATION, "State and motion").
 - Whether `dialog.rs` already draws a scrim (ELEVATION, "Scrim").
 - Whether IME exists (REVIEW, "Text").
 - Whether Windows is built or tested anywhere in CI.
-- The name of the variable `fusuma-platform` reads to choose a renderer.

@@ -16,7 +16,7 @@ One crate that draws Fusuma on a CPU and on a GPU, from a microcontroller to a d
 - **geometry**: paths, strokes, dashes, clips by any shape, masks, affine transforms;
 - **speed**: at least Vello's on a user interface, far better on a small change.
 
-**Vello leaves the default build as early as the gates allow** (planned: end of R3). All work is on `main`.
+**Vello is replaced, then removed** (S4), before effects and retained chunks. All work is on `main`.
 
 ## Decisions
 
@@ -24,7 +24,7 @@ One crate that draws Fusuma on a CPU and on a GPU, from a microcontroller to a d
 2. **It picks for itself.** The target decides what is compiled; `Sumi::auto` probes at start (GPU adapter, SIMD,
    cores, memory) and logs the choice with its reason. Features are overrides.
 3. **One path filler**, in fixed point with SIMD, the same bits on every machine. A second, Vello-derived `f32` filler
-   comes in only if the gate of R2 fails.
+   comes in only if the gate of S2 asks for it.
 4. **Vello's code is taken, with the notice kept** (MIT or Apache-2.0; add `crates/sumi/NOTICE` and a header in each
    file that holds ported code), from `~/Projects/vello`:
    - blend and compose modes: `vello_cpu/src/fine/{lowp,highp}/{blend,compose}.rs`
@@ -41,7 +41,7 @@ One crate that draws Fusuma on a CPU and on a GPU, from a microcontroller to a d
    change without recording again. See [MOTION.md](MOTION.md).
 8. **On a GPU, a path is first a picture in the atlas.** Icons and small paths are filled once on the CPU, kept in the
    atlas by (path, size, sub-pixel), and drawn as sprites. This is what lets Vello GPU go before the strip pipeline
-   exists. Strips on the GPU (R5) are for paths that are large or change each frame.
+   exists. Strips on the GPU (S6) are for paths that are large or change each frame.
 
 ## Why this can beat Vello for a user interface
 
@@ -65,10 +65,10 @@ Not promised: faster than Vello on a large vector picture (a map, a complex SVG)
 | Crate | Lines | Becomes |
 |---|---|---|
 | `fusuma-render` | 5 600 | stays: the `Renderer` trait, effects, the conformance suite |
-| `fusuma-render-integer` | 7 400 | moves into `sumi` (R1); a thin re-export until its users are moved, then removed |
-| `fusuma-render-vello-common` | 1 700 | removed at R6 |
-| `fusuma-render-vello-cpu` | 1 700 | out of the default build at R2, removed at R6 |
-| `fusuma-render-vello` | 1 900 | out of the default build at R3, removed at R6 |
+| `fusuma-render-integer` | 7 400 | moves into `sumi` (S1); a thin re-export until its users are moved, then removed |
+| `fusuma-render-vello-common` | 1 700 | removed at S4 |
+| `fusuma-render-vello-cpu` | 1 700 | replaced at S2, removed at S4 |
+| `fusuma-render-vello` | 1 900 | replaced at S3, removed at S4 |
 
 Versions today: `vello_cpu`, `vello_gpu`, `vello_common` 0.4; `wgpu` 30; `parley` 0.13; `winit` 0.30.
 
@@ -184,7 +184,7 @@ Instanced pipelines, drawn in order, a batch broken only when the pipeline or te
 4. **backdrop**: a dual-Kawase pyramid of what is behind, made once a frame per damaged area and shared by every
    frosted surface, then sampled with the `BackdropFx`. Never read back.
 5. **shader**: a user's WGSL on a quad, with the uniform block; and one pass over the screen at the end.
-6. **strip** (R5): sparse strips from the CPU, one quad a strip.
+6. **strip** (S6): sparse strips from the CPU, one quad a strip.
 
 The picture lives in a texture (as `GpuScene` has it now). A frame sets the scissor to the damage and draws the chunks
 that meet it; instance buffers are written for changed chunks only. Images and atlas pages are textures kept by id.
@@ -239,7 +239,7 @@ screen shader.
 ### Hosts (outside the crate)
 
 `sumi` runs wherever the host gives it a target. Two host items belong to this look and live in
-`fusuma-platform-desktop`, after R4, each its own task:
+`fusuma-platform-desktop`, after S5, each its own task:
 
 - **layer-shell** (bars, launchers, lock screens on Hyprland, Sway, niri) through `smithay-client-toolkit`; `winit` has
   none. Not on GNOME.
@@ -250,86 +250,109 @@ needs decision 6 and nothing else from this plan.
 
 ## Phases
 
-Every phase lands on `main` in small commits. Until a phase's gate passes, `sumi` is chosen only by
-`FUSUMA_RENDERER=sumi` (add the name to `fusuma-platform`'s choice; check what the variable is called there today) and
-Vello stays the default; when the gate passes, the default flips in one commit that can be reverted. Each gate writes
-its numbers to `bench.json`. Week counts are estimates, not measured.
+This plan is committed: there is no gate that asks whether to go on. A gate says when the default flips; a gate that
+fails means more work on `sumi`, not a return to Vello. Each phase lands on `main` in small commits. `sumi` is a named
+backend from the first phase (`Backend::Sumi` in `crates/fusuma-platform/src/lib.rs`, `backend = "sumi"` in
+`settings.rs`, `--renderer sumi` in the showcase), so every commit can be looked at; `auto` chooses it when a phase's
+gate passes. Each gate writes its numbers to `bench.json`.
 
-### R0. Proof and contract (1 week)
+**Nothing new goes into the Vello crates**, not even better shadows: real shadows, and everything else below, are
+built in `sumi` only.
 
-1. `benches/render-spike` (own `[workspace]`): the gallery's boxes and text through a bare `wgpu` quad and sprite
-   pipeline. Measure against Vello GPU on the same pages.
-2. A dummy crate with the feature and target table above, built for `thumbv6m-none-eabi`, `riscv32imc-unknown-none-elf`,
-   `riscv32imc-esp-espidf`, `wasm32-unknown-unknown` and the host. (Target-gated optional dependencies with default
-   features are unproven on `espidf`.)
-3. `Renderer`: `Shape`, `transform`, `draw_elevation` with defaults; conformance cases for each default.
-4. Vello adapter: `draw_shadow` through `fill_blurred_rounded_rect` (`vello_cpu-0.4.0/src/render.rs:400`,
-   `vello_gpu-0.4.0/src/scene.rs:587`), so elevation work is not held up.
+### S1. The crate, with the integer renderer as its base
 
-**Gate:** the spike is at least 2x Vello GPU on the box-heavy pages, and the five targets build. If the spike is under
-2x: stop, write the numbers into this file, ask the user.
+1. A dummy crate with the feature and target table above, built for `thumbv6m-none-eabi`, `riscv32imc-unknown-none-elf`,
+   `riscv32imc-esp-espidf`, `wasm32-unknown-unknown` and the host; then deleted. (Target-gated optional dependencies
+   with default features are unproven on `espidf`. If they do not work: `gpu` and `text` leave `default`, and the
+   `fusuma` facade turns them on by target.)
+2. `Renderer` gains `Shape`, `fill_shape`, `stroke_shape`, `draw_elevation`, `transform`, each with a default and a
+   conformance case for the default.
+3. `crates/sumi` with `core`, `raster`, `cpu`: the code of `fusuma-render-integer` moved in (`raster.rs`, `cover.rs`,
+   `fill.rs`, `soft.rs`, `frame.rs`, the `Renderer` impl) behind a `Target` trait; targets RGB565 and RGBA8
+   premultiplied. `fusuma-render-integer` becomes a re-export so chips and their tests do not change.
+4. `Backend::Sumi`: on the desktop it draws RGBA8 at the window's full resolution (the `integer` feature of
+   `fusuma-platform-desktop` already puts the chip's renderer in a window as squares of 16-bit pixels:
+   `canvas.rs`, `Surface::Integer`; `Surface::Sumi` is the same route without the squares).
+5. CI builds the target table.
 
-### R1. The crate, with the integer renderer inside (3 weeks)
+**Gate:** conformance passes on both targets; every test of `fusuma-render-integer` passes unchanged; the gallery runs
+with `--renderer sumi`; the watch's frame times and binary size are within 5 % (`crates/fusuma-platform-esp` speed
+tests; say "not run on hardware" if no board is attached and compare in the simulator).
 
-`crates/sumi` with `core`, `raster`, `cpu`; the integer code moved in behind `Target`; RGB565 and RGBA8 targets;
-`fusuma-render-integer` re-exports from `sumi`. CI builds the target table.
+### S2. The CPU engine complete: `sumi` replaces `vello_cpu`
 
-**Gate:** conformance passes on both targets; every test of `fusuma-render-integer` passes unchanged; the watch's frame
-times and binary size are within 5 % (`crates/fusuma-platform-esp` speed tests; say "not run on hardware" if no board
-is attached, and compare instruction counts in the simulator instead).
+Everything the toolkit draws through `fusuma-render-vello-cpu` today, and what it could not:
 
-### R2. The CPU engine complete; `vello_cpu` leaves the default (5 weeks)
-
-Exact-area filler, both fill rules, path clip, masks, layers, the ported blend modes and filters, affine transforms,
-radial and sweep spans, images by the ported sampler, SIMD, threads. Text at run time (`text/`). Squircles. Shadows
-with spread and cut.
+- the filler to exact area coverage, both fill rules, no limit on edges; strokes, joins, caps, dashes
+- clips by any path, masks, layers with opacity, the blend and compose modes (ported)
+- **shadows: two soft shadows on any `Shape`, by the closed form of a blurred rounded box (ported), with spread, and
+  cut under a translucent box, coloured (glow) and inset**: all of "Where it goes past Material" in
+  [ELEVATION.md](ELEVATION.md); `draw_elevation` implemented, not defaulted
+- squircles; borders with a paint
+- linear, radial and sweep gradients by span; images with the ported sampler and extend modes, kept by id
+- layer filters (ported): blur, drop shadow, the colour ones; `blur_backdrop`
+- affine transforms
+- text at run time: `skrifa` outlines through our filler into the atlas, sub-pixel positions, colour glyphs and
+  hinting from the ported glyph code
+- SIMD spans held to scalar bit for bit; bands across threads
 
 Oracle (`crates/sumi/tests/vello_oracle.rs`, `vello_cpu` as a dev-dependency): every conformance scene and 500 seeded
-random scenes; mean error under 1/255, no pixel off an edge over 8/255. Fuzz target `sumi_cpu`: no panic, no write
-outside the target, SIMD equals scalar.
+random scenes; mean error under 1/255, no pixel off an edge over 8/255. Shadows are compared with
+`fill_blurred_rounded_rect`, not with the adapter's stacked boxes. Fuzz target `sumi_cpu`: no panic, no write outside
+the target, SIMD equals scalar.
 
-**Gate:** within 1.5x of `vello_cpu` (one thread, SIMD) on `conformance::complex_scene`, faster on the gallery's pages,
-and every gallery page in every design within the tolerance of its Vello picture. Then: desktop CPU, the wasm fallback
-and headless screenshots use `sumi`; `fusuma-render-vello-cpu` goes behind `feature = "vello"`.
-If the 1.5x fails: port Vello's `flatten_simd`, `tile`, `strip` as a second filler (`cpu/strips_f32/`, `alloc`), keep
-the integer one for chips, and measure again.
+**Gate:** every gallery page in every design within the tolerance of its Vello picture (shadows excepted: there the
+picture is better, checked by the smoothness case of [ELEVATION.md](ELEVATION.md)); faster than `vello_cpu` on the
+gallery's pages; within 1.5x on `conformance::complex_scene` (one thread, SIMD). Then `auto` chooses `sumi` wherever it
+chose `vello_cpu` (desktop without a GPU, the wasm fallback, headless screenshots, `fusuma-test`).
+If the 1.5x is not reached: port Vello's `flatten_simd`, `tile`, `strip` as a second filler (`cpu/strips_f32/`,
+`alloc`), keep the integer one for chips, measure again. The flip does not wait for this if the gallery is faster.
 
-### R3. The GPU engine; Vello leaves the default (5 weeks)
+### S3. The GPU engine: `sumi` replaces `vello_gpu`
 
-Quad, sprite, layer pipelines; path pictures through the atlas (decision 8); the persistent target with scissored
-damage; images and atlas pages kept; WebGPU in the browser; `present` with no read-back.
+- quad pipeline: boxes, borders, squircles, gradients, **both shadows of a level as two instances**
+- sprite pipeline: glyphs, colour glyphs, images, path pictures from the atlas (decision 8)
+- layer pipeline: opacity, blend, clip shape, transform, filter
+- the persistent target with scissored damage; images and atlas pages kept as textures by id
+- WebGPU in the browser; `present` with no read-back
+- `Sumi::auto`: GPU when an adapter is there, else the CPU, the choice logged
 
 **Gate:** conformance on a real GPU and on `lavapipe` in CI; every gallery page equals the CPU picture within the
-tolerance; frame time under Vello GPU on every page. Then the default renderer is `sumi` everywhere and
-`fusuma-render-vello` goes behind `feature = "vello"`. **Vello is out of the default build here.**
+tolerance; frame time under Vello GPU on every gallery page, the charts included. If a page with large paths that
+change each frame is slower: build the strip pipeline of S6 now, before the flip. Then `auto` chooses `sumi`
+everywhere.
 
-### R4. Effects (4 weeks)
+### S4. Vello removed
+
+`fusuma-render-vello`, `fusuma-render-vello-cpu`, `fusuma-render-vello-common` deleted; `Backend::VelloCpu` and
+`VelloGpu` removed with their settings, `just` recipes and docs; `vello_cpu` stays only as a dev-dependency of the
+oracle; `fusuma-render-integer` removed once its users name `sumi`. `cargo deny`, the wasm size and the README's
+renderer table redone. The partial 0.2.0 Vello crates on crates.io get a last release that says where to go.
+
+**Gate:** `rg -i vello` finds only the oracle, the NOTICE and history; every example, the web showcase and the ESP
+builds run.
+
+### S5. Effects
 
 Kawase backdrop with the full `BackdropFx` and `by_host`; `Paint::Shader`, `Filter::Shader`, the screen shader; borders
-with a paint and a turning angle; glow; kept layers with transforms. Gallery section "Compositor" with one page an
-effect; a showcase that looks like a Hyprland desktop (frosted panels over a shader, turning borders, pop-in panels).
+with a turning angle; glow; kept layers with transforms. Gallery section "Compositor" with one page an effect; a
+showcase that looks like a Hyprland desktop (frosted panels over a shader, turning borders, pop-in panels).
 
 **Gate:** each effect has a conformance case on CPU and GPU; a kept layer that only moves redraws nothing inside it
 (counted, not timed).
 
-### R5. Retained chunks and GPU strips (3 weeks)
+### S6. Retained chunks and GPU strips
 
 Chunks by node with generations; instance buffers written in part; the strip pipeline for large or changing paths
-(charts, an SVG). Measured in instructions (`iai-callgrind`) for "one label changed".
+(charts, an SVG), if S3 did not need it already. Measured in instructions (`iai-callgrind`) for "one label changed".
+WebGL 2 is its own item after this.
 
-### R6. Vello removed (1 week)
-
-The three `fusuma-render-vello*` crates deleted; `vello_cpu` stays as a dev-dependency of `sumi`'s oracle only.
-`cargo deny` and the wasm size re-checked; the report on the website generated from `bench.json`. WebGL 2 is its own
-item after this, not part of the plan.
-
-About 22 weeks; Vello out of the default after about 14. R4 can run beside R3 with a second agent once the quad
-pipeline is in.
+S5 can be worked on beside S3 by a second agent once the quad pipeline is in.
 
 ## Tests that must exist
 
 - Conformance on every target and tier; the tier table above as a test of `Capabilities`.
-- The Vello oracle and its tolerance (set once in R2; a failing test is fixed in the engine, the number stays).
+- The Vello oracle and its tolerance (set once in S2; a failing test is fixed in the engine, the number stays).
 - A frame drawn by damage equals a frame drawn whole (CPU exact; GPU within tolerance).
 - SIMD equals scalar, bit for bit.
 - No allocation on the chip tier (the existing zero-allocation harness); stack and code size budgets for `thumbv6m`.
@@ -341,7 +364,6 @@ pipeline is in.
 - **GPU drivers**: old Android GLES, browsers without WebGPU, Vulkan on Linux phones. The CPU path is the safety net;
   real devices are a manual pass each release.
 - **Text looks wrong before a test fails** (hinting, gamma). Compare by eye with the Vello picture at 1x, 2x and on a
-  watch before R2's gate.
+  watch before S2's gate.
 - **Ported code ages.** Each ported file names the Vello commit it came from (`d4149319` today), so a later diff is
   possible.
-- **The estimate.** Each gate leaves something that is used if the next phase never comes.
