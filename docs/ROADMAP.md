@@ -176,6 +176,11 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
   out in `f64` (as near as Vello, within 0.1/255). The rows' ends are worked out once a shadow, so it is faster than
   before (300x200 blur 24: 51 to 44 us). A shadow reaches its blur past the box (was half), which is what
   `shadow_reach` already redraws. Open: a shape whose corners differ casts the box of its largest radius
+- [ ] **`sumie` S2, the filler** (`docs/plans/SUMIE.md`): exact area coverage (FreeType's and Vello's cells, in 1/256
+  px), both fill rules, any number of edges with `alloc` (curves to 1/16 px, Wang's formula), strokes as one outline.
+  Held to exact areas (300 polygons), to Vello (500 random scenes, mean 0.57/255) and to the true stroke (curves nearer
+  it than Vello in every case measured); fuzz target `sumie_cpu`. Faster than the filler it replaced (blob 40 to 35
+  us, tick 35 to 20); C6 firmware 19 KB larger
 - [x] Vello CPU and GPU through one adapter (`fusuma-render-vello-common`); the GPU one passes on a real GPU (AMD RX
   7800 XT, Vulkan) and matches the CPU one; tests skip without a GPU
 - [x] Partial redraws: `vello_cpu` rasterises only the damaged area, in bands through one reused 128 KB buffer, pixel
