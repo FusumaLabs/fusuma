@@ -119,7 +119,7 @@ from 2 px to 1 px, and each case that needs the 1 px is of a named kind (pixels 
 
 ### What layout gives the renderer and the tree
 
-For `sumi` and for damage, `layout` also reports, at no extra walk:
+For `sumie` and for damage, `layout` also reports, at no extra walk:
 
 - a box's **content extent** (what a scroll container scrolls over), already there;
 - which boxes **moved** and which were **sized** (`Dirty` after layout), so the tree maps them to damage and, later, to

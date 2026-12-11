@@ -29,12 +29,12 @@ Two parallel settings also exist for the same thing (`Theme::elevation` with `Pa
 ## Where it goes past Material
 
 Material 3 is the floor: six levels, a key and an ambient shadow, tone. On top of it, each a field of the spec or a
-duty of `sumi`, none a new concept for the app:
+duty of `sumie`, none a new concept for the app:
 
 | | Material 3 | Here |
 |---|---|---|
 | The blur | an approximation that differs by platform | the true blurred shape in closed form, the same picture on a CPU, a GPU and a chip |
-| The shape | a rounded rectangle | any `Shape`: corners each, squircle, circle, pill; a path casts its outline (after SUMI S6) |
+| The shape | a rounded rectangle | any `Shape`: corners each, squircle, circle, pill; a path casts its outline (after SUMIE S6) |
 | The light | fixed, from above | `light = [dx, dy]` in the design: the key shadow's direction |
 | The colour | black, or one shadow colour | key and ambient colours each; a **glow** is a level whose shadow is the accent colour with no offset |
 | A translucent surface | shows its own shadow through it | the shadow is cut under the box |
@@ -236,11 +236,11 @@ same. Faded with the dialog's own transition.
 
 Each ends with the gate, mutation checks and a ROADMAP line.
 
-1. **Real shadows, in `sumi`** ([SUMI.md](SUMI.md) S2 on the CPU, S3 on the GPU; nothing on Vello). As Material has
+1. **Real shadows, in `sumie`** ([SUMIE.md](SUMIE.md) S2 on the CPU, S3 on the GPU; nothing on Vello). As Material has
    them: two shadows a level, a key one (offset down, sharper) and an ambient one (no offset, wide, faint), each a true
    blurred rounded box in closed form, with spread, cut under a translucent box. The conformance case for smoothness
-   (alpha falls monotonically, no step over 2/255) lives in `fusuma-render` and `sumi` must pass it. Phases 2 to 7 do
-   not wait: until `sumi` is the default, a desktop shows them with Vello's stacked boxes.
+   (alpha falls monotonically, no step over 2/255) lives in `fusuma-render` and `sumie` must pass it. Phases 2 to 7 do
+   not wait: until `sumie` is the default, a desktop shows them with Vello's stacked boxes.
 2. **Six levels and the spec as data**. `Elevation` L0 to L5 with role constants; `[elevation]` in the
    three system files; generator, `ElevationSpec`, tokens, Figma build and `verify`; `Theme` fields merged;
    `PanelStyle::shadow` removed; key and ambient drawn; `outline` style. Old `Raised` → `CARD`, `Lifted` → `DIALOG`.
@@ -274,4 +274,4 @@ Each ends with the gate, mutation checks and a ROADMAP line.
 - A light direction other than straight down (a per-design `light = [dx, dy]`)? Cheap to add to `Cast`; left out until a
   design asks.
 - Shadows of shapes that are not rounded boxes (a FAB circle is a rounded box; a path is not). Needs the renderer of
-  [SUMI.md](SUMI.md); until then a path casts its bounding rounded box.
+  [SUMIE.md](SUMIE.md); until then a path casts its bounding rounded box.

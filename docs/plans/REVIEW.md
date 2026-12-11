@@ -2,7 +2,7 @@
 
 From a CodeGraph pass (368 files, 14 835 symbols), a read of `tsubo`, the view layer, the renderers, the showcase and
 `docs/ROADMAP.md`. Nothing was built or run for this review: numbers quoted are the roadmap's own. Two plans follow from it:
-[ELEVATION.md](ELEVATION.md) and [SUMI.md](SUMI.md).
+[ELEVATION.md](ELEVATION.md) and [SUMIE.md](SUMIE.md).
 
 ## Short answers
 
@@ -161,10 +161,10 @@ either to write on a desktop. Items 1 to 5 are small and would change that.
 
 ## What to do, in order
 
-1. Real shadows, in `sumi` ([SUMI.md](SUMI.md) S2 and S3); nothing more is built on Vello.
+1. Real shadows, in `sumie` ([SUMIE.md](SUMIE.md) S2 and S3); nothing more is built on Vello.
 2. Elevation, phases 1 to 3 of [ELEVATION.md](ELEVATION.md).
 3. The five small API items above.
 4. `benches/layout-compare` and `bench.json`, so claims can be shown.
-5. `sumi` ([SUMI.md](SUMI.md)): decided, first in the order of work.
+5. `sumie` ([SUMIE.md](SUMIE.md)): decided, first in the order of work.
 6. Text: selection, then bidirectional text on desktop.
 7. 0.3.0 and one outside app.

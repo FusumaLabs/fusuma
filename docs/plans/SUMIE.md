@@ -1,6 +1,7 @@
-# sumi: a rendering engine of our own (plan, 2026-12-11)
+# sumie: a rendering engine of our own (plan, 2026-12-11)
 
-Working name **sumi** (ink). Check crates.io before the first commit; pick another short name if taken.
+The name is **sumie** (墨絵, sumi-e: a picture in ink). `sumi` (ink) is taken on crates.io by an unrelated crate;
+`sumie` was free on 2026-12-11. Publish a placeholder early to hold it.
 
 Read [README.md](README.md) first: it has the rules of work and the order across all plans.
 
@@ -21,11 +22,11 @@ One crate that draws Fusuma on a CPU and on a GPU, from a microcontroller to a d
 ## Decisions
 
 1. **One crate.** The integer renderer is its base, always compiled; not a feature, not a sibling crate.
-2. **It picks for itself.** The target decides what is compiled; `Sumi::auto` probes at start (GPU adapter, SIMD,
+2. **It picks for itself.** The target decides what is compiled; `Sumie::auto` probes at start (GPU adapter, SIMD,
    cores, memory) and logs the choice with its reason. Features are overrides.
 3. **One path filler**, in fixed point with SIMD, the same bits on every machine. A second, Vello-derived `f32` filler
    comes in only if the gate of S2 asks for it.
-4. **Vello's code is taken, with the notice kept** (MIT or Apache-2.0; add `crates/sumi/NOTICE` and a header in each
+4. **Vello's code is taken, with the notice kept** (MIT or Apache-2.0; add `crates/sumie/NOTICE` and a header in each
    file that holds ported code), from `~/Projects/vello`:
    - blend and compose modes: `vello_cpu/src/fine/{lowp,highp}/{blend,compose}.rs`
    - layer filters: `vello_common/src/filter_effects.rs`, `vello_cpu/src/filter/*`, `vello_gpu/src/filter.rs`
@@ -65,7 +66,7 @@ Not promised: faster than Vello on a large vector picture (a map, a complex SVG)
 | Crate | Lines | Becomes |
 |---|---|---|
 | `fusuma-render` | 5 600 | stays: the `Renderer` trait, effects, the conformance suite |
-| `fusuma-render-integer` | 7 400 | moves into `sumi` (S1); a thin re-export until its users are moved, then removed |
+| `fusuma-render-integer` | 7 400 | moves into `sumie` (S1); a thin re-export until its users are moved, then removed |
 | `fusuma-render-vello-common` | 1 700 | removed at S4 |
 | `fusuma-render-vello-cpu` | 1 700 | replaced at S2, removed at S4 |
 | `fusuma-render-vello` | 1 900 | replaced at S3, removed at S4 |
@@ -82,8 +83,8 @@ is 6.5 MB.
 ### Layout of the crate
 
 ```
-crates/sumi/src
-├── lib.rs        Sumi, Sumi::auto, Capabilities, the feature and target gates (the only file with OS cfg)
+crates/sumie/src
+├── lib.rs        Sumie, Sumie::auto, Capabilities, the feature and target gates (the only file with OS cfg)
 ├── core/         no_std, no alloc: geometry (integers, 24.8 fixed point), Color, Paint, Shape, Cmd, Target
 ├── raster/       no_std, no alloc: flatten, strips, fill rules, stroke, dash; SDF coverage of boxes; shadow maths
 ├── cpu/          spans into a Target (RGB565, RGBA8 premultiplied, gray 4, mono); blends; gradients; images
@@ -112,13 +113,13 @@ wgpu   = { workspace = true, optional = true }
 skrifa = { version = "..", optional = true }
 ```
 
-A module that needs an OS is behind one `cfg` alias (`sumi_os`, set in `build.rs` from the target and the features),
+A module that needs an OS is behind one `cfg` alias (`sumie_os`, set in `build.rs` from the target and the features),
 so a default feature does nothing on a chip.
 
 | Who | Writes | Gets |
 |---|---|---|
-| Desktop, phone, web | `sumi = ".."` | GPU with the CPU behind it, chosen at start |
-| Microcontroller, no heap | `sumi = ".."` | the integer core; nothing else compiled or downloaded |
+| Desktop, phone, web | `sumie = ".."` | GPU with the CPU behind it, chosen at start |
+| Microcontroller, no heap | `sumie = ".."` | the integer core; nothing else compiled or downloaded |
 | Chip with a heap | `features = ["alloc"]` | layers, recording, small blur |
 | A small web build, a server | `default-features = false, features = ["simd", "text"]` | no `wgpu` |
 
@@ -127,7 +128,7 @@ modules, not inside functions.
 
 ### The contract with the toolkit
 
-`fusuma_render::Renderer` stays. `sumi` implements it, so the conformance suite (`fusuma-render/src/conformance.rs`)
+`fusuma_render::Renderer` stays. `sumie` implements it, so the conformance suite (`fusuma-render/src/conformance.rs`)
 is its first test. The trait gains, each with a default so every backend still compiles:
 
 ```rust
@@ -220,13 +221,13 @@ made at build time, in the same atlas format.
 
 ### Shaders
 
-pixshade is the language: a Rust function per pixel on a CPU, WGSL through rust-gpu on a GPU. `sumi` gives it the
+pixshade is the language: a Rust function per pixel on a CPU, WGSL through rust-gpu on a GPU. `sumie` gives it the
 uniform block, `Paint::Shader` on any shape, `Filter::Shader` on a layer (the layer is its input texture) and the
 screen shader.
 
 ### The Hyprland look, mapped
 
-| Hyprland | sumi | Toolkit |
+| Hyprland | sumie | Toolkit |
 |---|---|---|
 | `decoration:blur` (size, passes, noise, contrast, brightness, vibrancy) | `Cmd::Backdrop` | `Surface::Frost`, tokens |
 | `rounding`, `rounding_power` | `Shape::Rounded`, `Shape::Squircle` | `Round`, a `squircle` token |
@@ -238,26 +239,26 @@ screen shader.
 
 ### Hosts (outside the crate)
 
-`sumi` runs wherever the host gives it a target. Two host items belong to this look and live in
+`sumie` runs wherever the host gives it a target. Two host items belong to this look and live in
 `fusuma-platform-desktop`, after S5, each its own task:
 
 - **layer-shell** (bars, launchers, lock screens on Hyprland, Sway, niri) through `smithay-client-toolkit`; `winit` has
   none. Not on GNOME.
 - the **"blur behind my window" hint** per compositor, used when `BackdropFx::by_host` is set.
 
-A compositor of our own (Smithay for the protocol and the screens, `sumi` for the pixels) is a separate project. It
+A compositor of our own (Smithay for the protocol and the screens, `sumie` for the pixels) is a separate project. It
 needs decision 6 and nothing else from this plan.
 
 ## Phases
 
 This plan is committed: there is no gate that asks whether to go on. A gate says when the default flips; a gate that
-fails means more work on `sumi`, not a return to Vello. Each phase lands on `main` in small commits. `sumi` is a named
-backend from the first phase (`Backend::Sumi` in `crates/fusuma-platform/src/lib.rs`, `backend = "sumi"` in
-`settings.rs`, `--renderer sumi` in the showcase), so every commit can be looked at; `auto` chooses it when a phase's
+fails means more work on `sumie`, not a return to Vello. Each phase lands on `main` in small commits. `sumie` is a named
+backend from the first phase (`Backend::Sumie` in `crates/fusuma-platform/src/lib.rs`, `backend = "sumie"` in
+`settings.rs`, `--renderer sumie` in the showcase), so every commit can be looked at; `auto` chooses it when a phase's
 gate passes. Each gate writes its numbers to `bench.json`.
 
 **Nothing new goes into the Vello crates**, not even better shadows: real shadows, and everything else below, are
-built in `sumi` only.
+built in `sumie` only.
 
 ### S1. The crate, with the integer renderer as its base
 
@@ -267,19 +268,19 @@ built in `sumi` only.
    `fusuma` facade turns them on by target.)
 2. `Renderer` gains `Shape`, `fill_shape`, `stroke_shape`, `draw_elevation`, `transform`, each with a default and a
    conformance case for the default.
-3. `crates/sumi` with `core`, `raster`, `cpu`: the code of `fusuma-render-integer` moved in (`raster.rs`, `cover.rs`,
+3. `crates/sumie` with `core`, `raster`, `cpu`: the code of `fusuma-render-integer` moved in (`raster.rs`, `cover.rs`,
    `fill.rs`, `soft.rs`, `frame.rs`, the `Renderer` impl) behind a `Target` trait; targets RGB565 and RGBA8
    premultiplied. `fusuma-render-integer` becomes a re-export so chips and their tests do not change.
-4. `Backend::Sumi`: on the desktop it draws RGBA8 at the window's full resolution (the `integer` feature of
+4. `Backend::Sumie`: on the desktop it draws RGBA8 at the window's full resolution (the `integer` feature of
    `fusuma-platform-desktop` already puts the chip's renderer in a window as squares of 16-bit pixels:
-   `canvas.rs`, `Surface::Integer`; `Surface::Sumi` is the same route without the squares).
+   `canvas.rs`, `Surface::Integer`; `Surface::Sumie` is the same route without the squares).
 5. CI builds the target table.
 
 **Gate:** conformance passes on both targets; every test of `fusuma-render-integer` passes unchanged; the gallery runs
-with `--renderer sumi`; the watch's frame times and binary size are within 5 % (`crates/fusuma-platform-esp` speed
+with `--renderer sumie`; the watch's frame times and binary size are within 5 % (`crates/fusuma-platform-esp` speed
 tests; say "not run on hardware" if no board is attached and compare in the simulator).
 
-### S2. The CPU engine complete: `sumi` replaces `vello_cpu`
+### S2. The CPU engine complete: `sumie` replaces `vello_cpu`
 
 Everything the toolkit draws through `fusuma-render-vello-cpu` today, and what it could not:
 
@@ -296,37 +297,37 @@ Everything the toolkit draws through `fusuma-render-vello-cpu` today, and what i
   hinting from the ported glyph code
 - SIMD spans held to scalar bit for bit; bands across threads
 
-Oracle (`crates/sumi/tests/vello_oracle.rs`, `vello_cpu` as a dev-dependency): every conformance scene and 500 seeded
+Oracle (`crates/sumie/tests/vello_oracle.rs`, `vello_cpu` as a dev-dependency): every conformance scene and 500 seeded
 random scenes; mean error under 1/255, no pixel off an edge over 8/255. Shadows are compared with
-`fill_blurred_rounded_rect`, not with the adapter's stacked boxes. Fuzz target `sumi_cpu`: no panic, no write outside
+`fill_blurred_rounded_rect`, not with the adapter's stacked boxes. Fuzz target `sumie_cpu`: no panic, no write outside
 the target, SIMD equals scalar.
 
 **Gate:** every gallery page in every design within the tolerance of its Vello picture (shadows excepted: there the
 picture is better, checked by the smoothness case of [ELEVATION.md](ELEVATION.md)); faster than `vello_cpu` on the
-gallery's pages; within 1.5x on `conformance::complex_scene` (one thread, SIMD). Then `auto` chooses `sumi` wherever it
+gallery's pages; within 1.5x on `conformance::complex_scene` (one thread, SIMD). Then `auto` chooses `sumie` wherever it
 chose `vello_cpu` (desktop without a GPU, the wasm fallback, headless screenshots, `fusuma-test`).
 If the 1.5x is not reached: port Vello's `flatten_simd`, `tile`, `strip` as a second filler (`cpu/strips_f32/`,
 `alloc`), keep the integer one for chips, measure again. The flip does not wait for this if the gallery is faster.
 
-### S3. The GPU engine: `sumi` replaces `vello_gpu`
+### S3. The GPU engine: `sumie` replaces `vello_gpu`
 
 - quad pipeline: boxes, borders, squircles, gradients, **both shadows of a level as two instances**
 - sprite pipeline: glyphs, colour glyphs, images, path pictures from the atlas (decision 8)
 - layer pipeline: opacity, blend, clip shape, transform, filter
 - the persistent target with scissored damage; images and atlas pages kept as textures by id
 - WebGPU in the browser; `present` with no read-back
-- `Sumi::auto`: GPU when an adapter is there, else the CPU, the choice logged
+- `Sumie::auto`: GPU when an adapter is there, else the CPU, the choice logged
 
 **Gate:** conformance on a real GPU and on `lavapipe` in CI; every gallery page equals the CPU picture within the
 tolerance; frame time under Vello GPU on every gallery page, the charts included. If a page with large paths that
-change each frame is slower: build the strip pipeline of S6 now, before the flip. Then `auto` chooses `sumi`
+change each frame is slower: build the strip pipeline of S6 now, before the flip. Then `auto` chooses `sumie`
 everywhere.
 
 ### S4. Vello removed
 
 `fusuma-render-vello`, `fusuma-render-vello-cpu`, `fusuma-render-vello-common` deleted; `Backend::VelloCpu` and
 `VelloGpu` removed with their settings, `just` recipes and docs; `vello_cpu` stays only as a dev-dependency of the
-oracle; `fusuma-render-integer` removed once its users name `sumi`. `cargo deny`, the wasm size and the README's
+oracle; `fusuma-render-integer` removed once its users name `sumie`. `cargo deny`, the wasm size and the README's
 renderer table redone. The partial 0.2.0 Vello crates on crates.io get a last release that says where to go.
 
 **Gate:** `rg -i vello` finds only the oracle, the NOTICE and history; every example, the web showcase and the ESP
@@ -356,7 +357,7 @@ S5 can be worked on beside S3 by a second agent once the quad pipeline is in.
 - A frame drawn by damage equals a frame drawn whole (CPU exact; GPU within tolerance).
 - SIMD equals scalar, bit for bit.
 - No allocation on the chip tier (the existing zero-allocation harness); stack and code size budgets for `thumbv6m`.
-- Fuzz: `sumi_cpu`, `sumi_cmds` (any command list is safe), with the existing `draw` target moved over.
+- Fuzz: `sumie_cpu`, `sumie_cmds` (any command list is safe), with the existing `draw` target moved over.
 
 ## Risks
 

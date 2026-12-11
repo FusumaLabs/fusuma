@@ -5,7 +5,7 @@ For an agent that starts with no memory of how these were written. Four plans an
 | File | What |
 |---|---|
 | [REVIEW.md](REVIEW.md) | the state of the project on 2026-12-11: gaps, the API's rough spots, where the roadmap is dated |
-| [SUMI.md](SUMI.md) | our own rendering engine, CPU and GPU in one crate; Vello leaves |
+| [SUMIE.md](SUMIE.md) | our own rendering engine, CPU and GPU in one crate; Vello leaves |
 | [ELEVATION.md](ELEVATION.md) | six levels, two shadows, tone, no room taken, state |
 | [MOTION.md](MOTION.md) | motion as design data; enter, exit, scale, rotate; two axes |
 | [TSUBO.md](TSUBO.md) | the layout engine: a score against Taffy's fixtures, one algorithm under two walks, CSS coverage |
@@ -28,7 +28,7 @@ them.
 ## Rules of work
 
 - **On `main`, in small commits.** Each commit builds and passes the gate. Unfinished work is unreachable by default
-  (the `sumi` backend chosen by name, or simply not called yet), never half-switched.
+  (the `sumie` backend chosen by name, or simply not called yet), never half-switched.
 - **The gate before each commit** is the fusuma skill's. At least: `cargo fmt --all`, clippy with `--all-targets` for
   the feature sets the skill names, `just layout-gate` when layout or `Node` is touched, the tests of the crates
   touched.
@@ -49,18 +49,18 @@ them.
 
 ## Order
 
-**`sumi` is first.** The S packages are the main line and are never left waiting; the others are taken beside them,
+**`sumie` is first.** The S packages are the main line and are never left waiting; the others are taken beside them,
 by other agents or when an S package is blocked. Take the topmost package whose "needs" are ticked. Packages that
 share files are not worked on at the same time.
 
 | Package | Plan | Needs | Shares files with |
 |---|---|---|---|
-| **The `sumi` crate on the integer renderer; `Backend::Sumi`; the `Renderer` contract** | SUMI S1 | none | `fusuma-render/src/renderer.rs`, `fusuma-platform` |
-| **The CPU engine, real shadows, text: replaces `vello_cpu`** | SUMI S2, ELEVATION 1 | S1 | |
-| **The GPU engine: replaces `vello_gpu`** | SUMI S3 | S2 | |
-| **Vello removed** | SUMI S4 | S3 | |
-| **Effects** | SUMI S5 | S3 | |
-| **Retained chunks and GPU strips** | SUMI S6 | S5 | |
+| **The `sumie` crate on the integer renderer; `Backend::Sumie`; the `Renderer` contract** | SUMIE S1 | none | `fusuma-render/src/renderer.rs`, `fusuma-platform` |
+| **The CPU engine, real shadows, text: replaces `vello_cpu`** | SUMIE S2, ELEVATION 1 | S1 | |
+| **The GPU engine: replaces `vello_gpu`** | SUMIE S3 | S2 | |
+| **Vello removed** | SUMIE S4 | S3 | |
+| **Effects** | SUMIE S5 | S3 | |
+| **Retained chunks and GPU strips** | SUMIE S6 | S5 | |
 | Layout benchmark and `bench.json` | TSUBO T0 | none | |
 | Taffy fixtures as a score | TSUBO T1 | T0 | |
 | `Style` in two parts | TSUBO T2 | T1 | `tree.rs` |
@@ -94,8 +94,7 @@ share files are not worked on at the same time.
 
 ## Known unknowns, to settle in the first package that meets them
 
-- Whether `sumi` is free on crates.io.
-- Target-gated optional dependencies with default features on `espidf` (SUMI S1.1).
+- Target-gated optional dependencies with default features on `espidf` (SUMIE S1.1).
 - Where Taffy keeps its browser fixtures and in what form (TSUBO T1).
 - Which slot of a node holds the level it shows while a level animates (ELEVATION, "State and motion").
 - Whether `dialog.rs` already draws a scrim (ELEVATION, "Scrim").

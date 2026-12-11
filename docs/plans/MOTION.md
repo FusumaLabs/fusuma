@@ -1,6 +1,6 @@
 # Motion: plan (2026-12-11)
 
-Read [README.md](README.md) first. This plan depends on [SUMI.md](SUMI.md) for transforms (S1) and kept
+Read [README.md](README.md) first. This plan depends on [SUMIE.md](SUMIE.md) for transforms (S1) and kept
 layers (S5), and shares its rule with [ELEVATION.md](ELEVATION.md): **the app says what changed, the design says how
 it moves.**
 
@@ -129,7 +129,7 @@ A drag ends with `Spring2::impulse(velocity)`, so what was thrown keeps its spee
 
 ### Optional, not in the phases
 
-A soft body (wobble) needs a mesh-warped layer in `sumi`. Left out until asked for.
+A soft body (wobble) needs a mesh-warped layer in `sumie`. Left out until asked for.
 
 ## Phases
 
@@ -138,10 +138,10 @@ A soft body (wobble) needs a mesh-warped layer in `sumi`. Left out until asked f
    restate today's motion.
 2. **M2. Enter, exit, stagger in the view layer**. `.enter`, `.exit`, `.stagger`, `leaving` nodes; simulator
    tests that read a pixel at three times. Uses offset and opacity only, so it needs no renderer work.
-3. **M3. The motion table and new props** (after SUMI S1). `Prop`, `Tree::motions`, `.scale`, `.rotate`; drawn through
+3. **M3. The motion table and new props** (after SUMIE S1). `Prop`, `Tree::motions`, `.scale`, `.rotate`; drawn through
    `Renderer::transform` and a layer; fallbacks by `Capabilities`.
 4. **M4. Two axes**. `Touch2`, `Spring2`, `dnd` hand-off.
-5. **M5. Kept layers** (after SUMI S5). Motion composes textures. Gate: a pop-in of a 300-node dialog draws its content once
+5. **M5. Kept layers** (after SUMIE S5). Motion composes textures. Gate: a pop-in of a 300-node dialog draws its content once
    (counted).
 6. **M6. Gallery**. A Motion page: every rule of the design in force, played on a button; a card to throw;
    the budget switch.
