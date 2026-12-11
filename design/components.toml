@@ -500,6 +500,14 @@ tokens = ["color/surface-raised", "radius/sm", "font/mono", "space/md"]
 look = "Code in the mono font, in a raised box with a small corner."
 
 [[component]]
+name = "code_view"
+group = "Data display"
+kind = "drawn"
+page = "Data"
+tokens = ["color/surface-raised", "radius/sm", "font/mono", "space/md"]
+look = "Lines of code that live for ever, in the mono font in a raised box: a newline starts a line, the indent is kept, a long line wraps."
+
+[[component]]
 name = "tag_field"
 group = "Inputs"
 kind = "drawn"

@@ -10,7 +10,7 @@ repository.workspace = true
 publish = false
 
 [features]
-default = ["fonts", "box-model", "vector", "charts", "pixshade"]
+default = ["fonts", "box-model", "vector", "charts", "pixshade", "code"]
 # Pinned boxes (the frosted card of the Effects page). Every node grows by 16 bytes with it, so a chip leaves it off.
 box-model = ["fusuma/box-model"]
 # Smooth text (Inter, Inter Bold, JetBrains Mono) and icons (Lucide). Without them text is the built-in
@@ -22,6 +22,9 @@ vector = ["fusuma/vector"]
 charts = ["fusuma/charts"]
 # The Effects page's pixshade tiles: shaders written once in Rust (they need std, so a chip leaves it off).
 pixshade = ["dep:fusuma-pixshade"]
+# The code under each part of a page: its usage, and the source of the widgets it uses (text built into the program, so a
+# chip leaves it off). The examples use the icons, pinned boxes, charts and vector pictures, so it turns those on.
+code = ["fonts", "box-model", "vector", "charts"]
 # The layout check allocates, so the allocation test stands aside.
 check-layout = ["fusuma/check-layout"]
 

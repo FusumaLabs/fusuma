@@ -230,9 +230,10 @@ fn a_component_names_only_tokens_the_design_has_and_a_page_that_draws_it() {
     let systems = ["fusuma", "cyberdeck"].map(|s| (s, tokens(s)));
     let pages = pages();
     let gallery = format!(
-        "{}{}",
+        "{}{}{}",
         read("examples/gallery/src/pages.rs"),
-        read("examples/gallery/src/lib.rs")
+        read("examples/gallery/src/lib.rs"),
+        read("examples/gallery/src/code.rs")
     );
     let mut problems = Vec::new();
     for c in &components {

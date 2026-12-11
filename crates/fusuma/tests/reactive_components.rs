@@ -2082,3 +2082,22 @@ fn a_code_block_holds_its_text_in_a_raised_box_with_room_around_it() {
     );
     assert!(a.tree.semantics().any(|s| s.name == "let x = 42;"));
 }
+
+#[test]
+fn a_code_view_keeps_its_lines_and_is_one_text_node() {
+    let height_of = |source: &'static str| {
+        let mut a = Mini::new(&fusuma::code_view(source));
+        a.frame();
+        let col = a.tree.root_id().unwrap();
+        let b = a.tree.children(col).next().unwrap();
+        assert_eq!(a.tree.children(b).count(), 1, "one node for all the lines");
+        let t = a.tree.children(b).next().unwrap();
+        a.tree.rect(t).unwrap().h
+    };
+    let one = height_of("run();");
+    let three = height_of("fn main() {\n    run();\n}");
+    assert!(
+        three >= one * 5 / 2,
+        "three lines are about three times as tall as one: {one} and {three}"
+    );
+}

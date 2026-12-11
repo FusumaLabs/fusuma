@@ -106,6 +106,13 @@ pub mod wid {
     pub const LOAD: Id = Id::new(251);
     /// The anchor of the hover card on the Patterns page.
     pub const HOVER: Id = Id::new(252);
+    /// The Code button under a page, the chips of its parts (twelve) and the chips of the tabs of a part's code (six).
+    #[cfg(feature = "code")]
+    pub const CODE_BUTTON: Id = Id::new(400);
+    #[cfg(feature = "code")]
+    pub const CODE_PART0: Id = Id::new(401);
+    #[cfg(feature = "code")]
+    pub const CODE_TAB0: Id = Id::new(420);
 }
 
 /// What the pages send.
@@ -291,6 +298,9 @@ pub enum PageMsg {
     SideFilter(fusuma::InputText),
     /// A jump row under the page on show: scroll to the part of the page it names (its place in `Page::parts`).
     Jump(u8),
+    /// The "Code" row under the page on show: open the code and scroll to it.
+    #[cfg(feature = "code")]
+    JumpToCode,
     /// Show the page, from the host (an address, a script): nothing is said.
     Show(crate::Page),
     /// A tile of a watch's home screen: open the page.
@@ -349,6 +359,12 @@ pub enum PageMsg {
     TileResize(u16, u16),
     /// Cut the biggest pane in two, or put the panes back as they were.
     TileAdd,
+    /// The Code button under the page: open the code or close it.
+    Code,
+    /// A part of the page, in the chips over the code (its place in `Page::parts`).
+    CodePart(u8),
+    /// A tab of the code of that part.
+    CodeTab(u8),
     /// Nothing: the view is made again (a benchmark).
     Idle,
     /// A value the page shows changes (a benchmark).
@@ -359,6 +375,8 @@ pub enum PageMsg {
 /// the tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Extra {
+    /// Which codes are open, and the tab each shows.
+    pub code: crate::code::CodeState,
     pub split: u16,
     pub vsplit: u16,
     pub alert_open: bool,
@@ -452,6 +470,7 @@ impl Extra {
     }
 
     pub const START: Self = Self {
+        code: crate::code::CodeState::NONE,
         split: 400,
         vsplit: 600,
         alert_open: true,

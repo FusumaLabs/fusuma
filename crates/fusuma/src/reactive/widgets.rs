@@ -526,6 +526,22 @@ impl Paragraph {
         self.role = TextRole::Caption;
         self
     }
+
+    /// In the fixed-width font, for lines of code: a newline starts a line and the spaces at the start of one are kept.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fusuma::{column, paragraph};
+    /// let view = column((paragraph("fn main() {\n    run();\n}").code(),));
+    /// let built = fusuma::doc::built::<(), _>(&view);
+    /// assert_eq!(built.nodes(), 2);
+    /// ```
+    #[must_use]
+    pub const fn code(mut self) -> Self {
+        self.role = TextRole::Code;
+        self
+    }
 }
 
 impl<M: Clone> View<M> for Paragraph {

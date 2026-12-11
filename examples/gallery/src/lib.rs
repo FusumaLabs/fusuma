@@ -9,9 +9,12 @@
 
 #[cfg(feature = "charts")]
 mod charts;
+mod code;
 mod effects;
 mod motion;
 mod pages;
+#[cfg(feature = "code")]
+mod snippets;
 #[cfg(feature = "vector")]
 mod vector;
 
@@ -26,8 +29,9 @@ use fusuma::{
 };
 use pages::wid;
 
-/// Nodes the tree can hold: the Pickers page, the busiest, with the sidebar of rows, uses about 400 with its closed overlays.
-pub const NODES: usize = 512;
+/// Nodes the tree can hold: the Pickers page, the busiest, with the sidebar of rows, uses about 400 with its closed overlays,
+/// and about 40 more with its code open (a build with the `code` feature has room for that).
+pub const NODES: usize = if cfg!(feature = "code") { 640 } else { 512 };
 
 /// How long the progress bar takes to fill, in milliseconds.
 const FILL_MS: u32 = 8000;
@@ -813,6 +817,7 @@ impl Model {
     /// Shows `page`.
     fn show(&mut self, page: Page) {
         self.page = page;
+        self.x.code.reset();
     }
 
     fn set_palette(&mut self, palette: Palette) {
@@ -962,6 +967,14 @@ impl Model {
             P::ShimmerWay(i) => self.x.shimmer_way = i.min(3),
             P::ShimmerTenths(t) => self.x.shimmer_tenths = t.min(30),
             P::LiveEffects(on) => self.x.live_effects = on,
+            #[cfg(feature = "code")]
+            P::Code => self.x.code.open = !self.x.code.open,
+            #[cfg(feature = "code")]
+            P::CodePart(part) => self.x.code.show_part(part),
+            #[cfg(feature = "code")]
+            P::CodeTab(tab) => self.x.code.tab = tab,
+            #[cfg(not(feature = "code"))]
+            P::Code | P::CodePart(_) | P::CodeTab(_) => {}
             P::FrostBlur(b) => self.x.frost_blur = b.min(24),
             P::FrostTint(t) => self.x.frost_tint = t.min(1000),
             P::Roundness(v) => self.x.roundness = v.min(1000),
@@ -1197,12 +1210,19 @@ impl Model {
             P::SideFilter(text) => self.side_filter = text,
             P::Jump(i) => {
                 if let Some(title) = self.page.parts().get(usize::from(i)) {
+                    // With the code open, it follows: it shows the part that was jumped to.
+                    self.x.code.show_part(i);
                     return Task::scroll_to_text(wid::CONTENT, title);
                 }
             }
+            #[cfg(feature = "code")]
+            P::JumpToCode => {
+                self.x.code.open = true;
+                return Task::scroll_to_text(wid::CONTENT, code::HEADING);
+            }
             P::Show(page) => self.show(page),
             P::Open(page) => {
-                self.page = page;
+                self.show(page);
                 self.open = true;
             }
             P::Back => self.open = false,
@@ -1491,7 +1511,9 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
             PageView {
                 m,
                 look: page_look(m, &theme, class, compact, micro, scale, rsp),
+                // With the `code` feature every page has a panel of code under it, so every page scrolls (a watch has none).
                 scrolls: compact
+                    || (cfg!(feature = "code") && class != Class::Watch)
                     || matches!(
                         m.page,
                         Page::Components
@@ -1651,6 +1673,9 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                 Group(u8),
                 Page(Page),
                 Jump(Page, u8),
+                /// The row that opens the code under the page and scrolls to it.
+                #[cfg(feature = "code")]
+                Code(Page),
             }
             const ROWS: usize = 64;
             let mut rows = [None; ROWS];
@@ -1684,6 +1709,8 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                     for j in 0..p.parts().len().min(10) {
                         push(Row::Jump(p, j as u8));
                     }
+                    #[cfg(feature = "code")]
+                    push(Row::Code(p));
                 }
             }
             let entries: [_; ROWS] = core::array::from_fn(|k| {
@@ -1733,6 +1760,18 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                             false,
                             "",
                             Msg::Jump(j),
+                        ),
+                    ),
+                    #[cfg(feature = "code")]
+                    Row::Code(p) => named(
+                        nth(wid::SIDE_ROW0, k),
+                        nav_row(
+                            "Code",
+                            if p.group().is_empty() { 2 } else { 3 },
+                            None,
+                            false,
+                            "",
+                            Msg::JumpToCode,
                         ),
                     ),
                 })
@@ -2100,7 +2139,8 @@ impl PageView<'_> {
             .iter()
             .position(|p| *p == self.m.page)
             .unwrap_or(0);
-        (at as u32 + 1) | (u32::from(self.scrolls) << 8)
+        // A watch has no code under the page: its box is another one.
+        (at as u32 + 1) | (u32::from(self.scrolls) << 8) | (u32::from(self.look.lite) << 9)
     }
 
     /// The box, around `children`.
@@ -2137,6 +2177,11 @@ impl PageView<'_> {
                 Ok(node)
             }
         }
+    }
+
+    /// `page` and, under it, its code.
+    fn coded<C: Children<Msg>>(&self, page: C) -> impl Children<Msg> {
+        code::with_code(self.look, self.m.page, self.m.x.code, page)
     }
 
     /// Every page is a view of the app's state.
@@ -2177,37 +2222,37 @@ impl PageView<'_> {
             x: m.x,
         };
         match m.page {
-            Page::Foundations => self.put(cx, at, pages::foundations(look, s)),
-            Page::Overview => self.put(cx, at, pages::overview(look, s)),
-            Page::Climate => self.put(cx, at, pages::climate(look, s)),
-            Page::AgentGrid => self.put(cx, at, pages::agent_grid(look, s)),
-            Page::AgentDetail => self.put(cx, at, pages::agent_detail(look, s)),
-            Page::AgentWatch => self.put(cx, at, pages::agent_watch(look, s)),
-            Page::Buttons => self.put(cx, at, pages::buttons(look, s)),
-            Page::Selection => self.put(cx, at, pages::selection(look, s)),
-            Page::List => self.put(cx, at, pages::list(look, s)),
-            Page::Progress => self.put(cx, at, pages::progress_page(look, s)),
-            Page::Controls => self.put(cx, at, pages::controls(look, s)),
-            Page::Text => self.put(cx, at, pages::text_page(look, s)),
-            Page::Shape => self.put(cx, at, pages::shape_page(look, s)),
-            Page::Elevation => self.put(cx, at, pages::elevation(look, s)),
-            Page::Typography => self.put(cx, at, pages::typography(look, s)),
-            Page::Icons => self.put(cx, at, pages::icons_page(look, s)),
-            Page::Navigation => self.put(cx, at, pages::navigation(look, s)),
-            Page::Reading => self.put(cx, at, pages::reading(look, s)),
-            Page::Components => self.put(cx, at, pages::components(look, s)),
-            Page::Data => self.put(cx, at, pages::data(look, s)),
-            Page::Effects => self.put(cx, at, pages::effects(look, s)),
-            Page::Motion => self.put(cx, at, pages::motion(look, s)),
-            Page::Images => self.put(cx, at, pages::images(look, s)),
-            Page::Vector => self.put(cx, at, pages::vector(look, s)),
-            Page::Charts => self.put(cx, at, pages::charts(look, s)),
-            Page::DateTime => self.put(cx, at, pages::date_time(look, s)),
-            Page::Interaction => self.put(cx, at, pages::interaction(look, s)),
-            Page::LongList => self.put(cx, at, pages::long_list(look, s)),
-            Page::Pickers => self.put(cx, at, pages::pickers(look, s)),
-            Page::Bars => self.put(cx, at, pages::bars(look, s)),
-            Page::Patterns => self.put(cx, at, pages::patterns(look, s)),
+            Page::Foundations => self.put(cx, at, self.coded(pages::foundations(look, s))),
+            Page::Overview => self.put(cx, at, self.coded(pages::overview(look, s))),
+            Page::Climate => self.put(cx, at, self.coded(pages::climate(look, s))),
+            Page::AgentGrid => self.put(cx, at, self.coded(pages::agent_grid(look, s))),
+            Page::AgentDetail => self.put(cx, at, self.coded(pages::agent_detail(look, s))),
+            Page::AgentWatch => self.put(cx, at, self.coded(pages::agent_watch(look, s))),
+            Page::Buttons => self.put(cx, at, self.coded(pages::buttons(look, s))),
+            Page::Selection => self.put(cx, at, self.coded(pages::selection(look, s))),
+            Page::List => self.put(cx, at, self.coded(pages::list(look, s))),
+            Page::Progress => self.put(cx, at, self.coded(pages::progress_page(look, s))),
+            Page::Controls => self.put(cx, at, self.coded(pages::controls(look, s))),
+            Page::Text => self.put(cx, at, self.coded(pages::text_page(look, s))),
+            Page::Shape => self.put(cx, at, self.coded(pages::shape_page(look, s))),
+            Page::Elevation => self.put(cx, at, self.coded(pages::elevation(look, s))),
+            Page::Typography => self.put(cx, at, self.coded(pages::typography(look, s))),
+            Page::Icons => self.put(cx, at, self.coded(pages::icons_page(look, s))),
+            Page::Navigation => self.put(cx, at, self.coded(pages::navigation(look, s))),
+            Page::Reading => self.put(cx, at, self.coded(pages::reading(look, s))),
+            Page::Components => self.put(cx, at, self.coded(pages::components(look, s))),
+            Page::Data => self.put(cx, at, self.coded(pages::data(look, s))),
+            Page::Effects => self.put(cx, at, self.coded(pages::effects(look, s))),
+            Page::Motion => self.put(cx, at, self.coded(pages::motion(look, s))),
+            Page::Images => self.put(cx, at, self.coded(pages::images(look, s))),
+            Page::Vector => self.put(cx, at, self.coded(pages::vector(look, s))),
+            Page::Charts => self.put(cx, at, self.coded(pages::charts(look, s))),
+            Page::DateTime => self.put(cx, at, self.coded(pages::date_time(look, s))),
+            Page::Interaction => self.put(cx, at, self.coded(pages::interaction(look, s))),
+            Page::LongList => self.put(cx, at, self.coded(pages::long_list(look, s))),
+            Page::Pickers => self.put(cx, at, self.coded(pages::pickers(look, s))),
+            Page::Bars => self.put(cx, at, self.coded(pages::bars(look, s))),
+            Page::Patterns => self.put(cx, at, self.coded(pages::patterns(look, s))),
         }
     }
 }
@@ -3317,6 +3362,83 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// With the code open, every part and every tab of every page draws, within the node budget, in both designs.
+    #[cfg(feature = "code")]
+    #[test]
+    fn the_code_of_every_part_of_every_page_draws() {
+        for design in [0u8, 1] {
+            for p in Page::ALL {
+                let (mut s, mut r) = app();
+                go(&mut s, p);
+                s.send(Msg::Design(design));
+                s.send(pages::PageMsg::Code);
+                for part in 0..code::parts_of(p).len() {
+                    s.send(pages::PageMsg::CodePart(part as u8));
+                    let tabs =
+                        code::find(p.name(), code::parts_of(p)[part]).map_or(1, |sn| sn.tabs.len());
+                    for tab in 0..tabs {
+                        s.send(pages::PageMsg::CodeTab(tab as u8));
+                        s.frame(&mut r).unwrap();
+                        assert!(
+                            s.tree().len() < NODES,
+                            "{} part {part} tab {tab}: {} nodes",
+                            p.name(),
+                            s.tree().len()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The Code row of the sidebar opens the panel and scrolls to it; a page change closes it.
+    #[cfg(feature = "code")]
+    #[test]
+    fn the_code_opens_from_the_sidebar_and_is_shut_on_the_next_page() {
+        let (mut s, mut r) = app();
+        go(&mut s, Page::Buttons);
+        s.frame(&mut r).unwrap();
+        let content = s.find(wid::CONTENT).unwrap();
+        assert!(
+            s.tree().find_text(content, code::HEADING).is_some(),
+            "the heading is there"
+        );
+        assert!(
+            s.tree().find(pages::wid::CODE_TAB0).is_none(),
+            "the code is shut"
+        );
+        s.send(Msg::JumpToCode);
+        s.frame(&mut r).unwrap();
+        assert!(
+            s.tree().find(pages::wid::CODE_TAB0).is_some(),
+            "the code is open"
+        );
+        if let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") {
+            // Wheel the page down to the panel.
+            let content_id = s.find(wid::CONTENT).unwrap();
+            let content = s.rect_of(content_id).unwrap();
+            let head = s.tree().find_text(content_id, code::HEADING).unwrap();
+            let by = s.rect_of(head).unwrap().y - content.y - 20;
+            s.pointer(Pointer::Wheel(
+                Point::new(content.x + 40, content.y + 40),
+                by,
+            ));
+            s.frame(&mut r).unwrap();
+            assert!(
+                s.tree().scroll_offset(s.find(wid::CONTENT).unwrap()) > Some(0),
+                "the page scrolled"
+            );
+            std::fs::write(
+                std::format!("{dir}/code-buttons.png"),
+                fusuma::renderers::vello_cpu::png(&r).unwrap(),
+            )
+            .unwrap();
+        }
+        go(&mut s, Page::Controls);
+        s.frame(&mut r).unwrap();
+        assert!(s.tree().find(pages::wid::CODE_TAB0).is_none(), "shut again");
     }
 
     #[test]

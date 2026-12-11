@@ -911,6 +911,30 @@ pub fn code_block<'a, M: Clone + 'a>(source: &'a str) -> impl View<M> + 'a {
         .align(CrossAlign::Stretch)
 }
 
+/// Lines of code that live for ever (a constant, or text built into the program), in the mono font in a raised box with a
+/// rounded corner.
+///
+/// Unlike [`code_block`], which is one line of text, this is a [`paragraph`]: a newline starts a line, the spaces at the
+/// start of a line are kept, and a line wider than the box wraps at a space. It is one node however long the code is.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::code_view;
+/// let view = code_view::<()>("fn main() {\n    run();\n}");
+/// # fusuma::doc::picture::<(), _>("code_view", &view);
+/// let built = fusuma::doc::built::<(), _>(&view);
+/// assert_eq!(built.nodes(), 2, "the box and its text");
+/// ```
+#[must_use]
+pub fn code_view<M: Clone>(source: &'static str) -> impl View<M> {
+    column((crate::paragraph(source).code(),))
+        .padding(8)
+        .background(Surface::Raised)
+        .round(Round::Small)
+        .align(CrossAlign::Stretch)
+}
+
 /// An [`alert`] with a close button: pressing it sends `on_dismiss`, and the app stops showing the alert (the view for it
 /// is left out, or wrapped in [`show`]).
 ///

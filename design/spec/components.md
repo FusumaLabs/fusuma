@@ -92,6 +92,7 @@ Made from `design/components.toml` by the test `design_catalog`; do not edit. Ev
 | `tile` | A square card for one thing among many. | default | `color/surface` `color/border` `radius/md` | Data |
 | `key_value` | A name on the left and its value on the right. | - | `color/text` `color/text-muted` | Data |
 | `code_block` | Code in the mono font, in a raised box with a small corner. | - | `color/surface-raised` `radius/sm` `font/mono` `space/md` | Data |
+| `code_view` | Lines of code that live for ever, in the mono font in a raised box: a newline starts a line, the indent is kept, a long line wraps. | - | `color/surface-raised` `radius/sm` `font/mono` `space/md` | Data |
 | `markdown` | Headings, bullets, fenced code and paragraphs from markdown text; no inline marks yet. | - | `text/title` `text/body` `font/mono` `color/surface-raised` | Pickers |
 | `kbd` | A key cap. | - | `color/surface-raised` `color/border-strong` `font/mono` | Data |
 | `avatar` | A round picture or the initials. | - | `color/primary` `color/on-primary` | Data |
