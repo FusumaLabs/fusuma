@@ -4,6 +4,7 @@ For an agent that starts with no memory of how these were written. Four plans an
 
 | File | What |
 |---|---|
+| [SHADERS.md](SHADERS.md) | the mechanism in `sumie`, the shaders in pixshade, the glue moved there |
 | [CRATES.md](CRATES.md) | fewer crates, the half release yanked, phones by target |
 | [REVIEW.md](REVIEW.md) | the state of the project on 2026-12-11: gaps, the API's rough spots, where the roadmap is dated |
 | [SUMIE.md](SUMIE.md) | our own rendering engine, CPU and GPU in one crate; Vello leaves |
@@ -79,6 +80,10 @@ share files are not worked on at the same time.
 | The other merges | CRATES C2 | the SUMIE phase each row names | |
 | Phones by target | CRATES C3 | S3 | `fusuma-platform-mobile`, `-desktop` |
 | The layers hold, checked in CI | CRATES C4 | none | manifests |
+| pixshade's host side finished | SHADERS H1 | none | the pixshade repository |
+| A texture from outside | SHADERS H2 | inside S3 | `crates/sumie` |
+| The fragment shader door | SHADERS H3 | inside S5 | `crates/sumie` |
+| The glue moves to pixshade | SHADERS H4 | H2, H3, `fusuma-render` in `sumie` | `crates/fusuma-pixshade`, gallery |
 | Palette as the source of colours | CRATES C5 | none | `design/` |
 | The five small API items; text; 0.3.0 | REVIEW, "What to do" | CRATES C1, C2; S4 | |
 
