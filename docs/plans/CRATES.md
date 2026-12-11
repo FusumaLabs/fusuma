@@ -43,17 +43,21 @@ A crate depends only on layers above its own in this table. The directory stays 
 | **Contract** | `fusuma-render`: the `Renderer` trait, its types, the conformance suite | geometry only |
 | **Data** | `fusuma-icons`, `fusuma-fonts`, `fusuma-palette`, `fusuma-avatars` | contract |
 | **Toolkit** | `fusuma-ui` (tree, widgets, themes), `fusuma-cells` (text UI, with console and panel) | engines, contract, data |
-| **Parts** | `fusuma-charts`, `fusuma-vector`, `fusuma-access`, `fusuma-pixshade` | toolkit |
+| **Parts** | `fusuma-charts`, `fusuma-vector`, `fusuma-access` | toolkit |
 | **Facade** | `fusuma`: the view layer, and the one crate an app names | all above |
 | **Hosts** | `fusuma-platform` (choice and settings), `-desktop`, `-web`, `-embedded`, `-esp`, text host | facade |
 | **Tools** | `fusuma-test`, `fusuma-doctor` (moves to `tools/`: it is a program) | facade |
 
 About 23 crates. An app names `fusuma` and one host; nothing else.
 
-`fusuma-pixshade` stays a crate (checked: it is three widgets, `PixBox`, `LightBox`, `ChainBox`, over `fusuma-ui`, a
-theme-to-palette mapping, and the `pixshade` dependency with its 275 shaders). It cannot go into `sumie`: the engine
-must not know widgets or themes. What `sumie` owns is the mechanism only: the `Shader` trait, the uniform block,
-`Paint::Shader`, the screen shader. `sumie` does not depend on `pixshade`.
+**Fusuma has a shader mechanism, not shaders.** `sumie` owns the mechanism: the `Shader` trait, the uniform block,
+`Paint::Shader`, `Filter::Shader`, the screen shader. It does not depend on `pixshade`, and nothing in this workspace
+does.
+
+`fusuma-pixshade` (three widgets, `PixBox`, `LightBox`, `ChainBox`, over `fusuma-ui`, a theme-to-palette mapping, and
+the `pixshade` dependency) leaves the workspace: it moves to the pixshade repository (`~/Projects/pixshade`) as that
+project's Fusuma adapter, with its history. The gallery, its only user here, shows the mechanism with two or three
+small shaders written in the gallery itself.
 
 ### What breaks the layers today (checked in the manifests, dev-dependencies included)
 
@@ -103,6 +107,7 @@ Each is one commit or a few, through the gate; every example and the embedded CI
 | `fusuma-platform-console` | 300 | none | `fusuma-cells`, feature `console` | any time |
 | `fusuma-cells-panel` | 497 | none | `fusuma-cells`, feature `panel` | any time |
 | `fusuma-text` | 612 | 4 crates | `sumie`'s text module, only if Parley then stays out of every chip build | with SUMIE S2 text; else it stays |
+| `fusuma-pixshade` | 1 190 | the gallery | out: to the pixshade repository | after SUMIE S5 (the mechanism is final then) |
 | `fusuma-render-integer` | 4 | 8 crates | removed; its users name `sumie` | SUMIE S4 |
 | the three `fusuma-render-vello*` | | | removed | SUMIE S4 |
 | `fusuma-render` | 6 540 | 21 crates | `sumie` (see "Organisation") | after SUMIE S4 |
@@ -137,5 +142,5 @@ written down in its README. No change to `fusuma-avatars`.
 
 ## Result
 
-32 crates become about 23. The first full release (0.3.0, see [REVIEW.md](REVIEW.md)) is made only after C1 and C2
+32 crates become about 22. The first full release (0.3.0, see [REVIEW.md](REVIEW.md)) is made only after C1 and C2
 and after SUMIE S4, so no crate that is about to go gets a version.
