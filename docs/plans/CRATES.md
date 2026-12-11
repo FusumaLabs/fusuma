@@ -61,10 +61,22 @@ About 23 crates. An app names `fusuma` and one host; nothing else.
   test.
 - `fusuma-palette` depends on `fusuma-ui`: data depending on the toolkit. Turn it round (see C4) or call it a part.
 
-### Kept open, not decided
+### `fusuma-render` goes into `sumie` (after SUMIE S4)
 
-Whether `fusuma-render` stays once `sumie` is the only pixel renderer. It stays for now: the toolkit and the text UI
-draw through the trait, tests record through it, and `sumie` stays replaceable. Look again after SUMIE S4.
+The trait stays, the crate does not. Checked 2026-12-11: once Vello is gone the only real implementation of `Renderer`
+is `sumie`; the others are test doubles in `fusuma-ui` (`Spy`, `Said`, `NoAlpha`, `Counting`) and one in `sumie`.
+And `sumie` takes its whole vocabulary (colours, shapes, paints, paths, images, effects) from `fusuma-render`, so the
+engine cannot be used alone while those live in a crate named for the toolkit.
+
+- `sumie` holds the types, the `Renderer` trait, the effects and the conformance suite (the suite behind a feature,
+  as now). The CPU and the GPU renderer are two types that implement the trait; the toolkit, the text UI and tests
+  stay generic over it.
+- `fusuma::render` in the facade re-exports `sumie`, so an app's paths do not change.
+- Geometry stays `tsubo::geometry`, re-exported by `sumie` as `fusuma-render` does now: one `Rect` from layout to
+  pixels, no conversion. So `sumie` depends on `tsubo` for that module only.
+- Not before S4: until then the Vello crates implement the trait too, and moving it twice is waste.
+
+The Contract layer then disappears from the table above: engines, data, toolkit, parts, facade, hosts, tools.
 
 ## Packages
 
@@ -89,6 +101,7 @@ Each is one commit or a few, through the gate; every example and the embedded CI
 | `fusuma-text` | 612 | 4 crates | `sumie`'s text module, only if Parley then stays out of every chip build | with SUMIE S2 text; else it stays |
 | `fusuma-render-integer` | 4 | 8 crates | removed; its users name `sumie` | SUMIE S4 |
 | the three `fusuma-render-vello*` | | | removed | SUMIE S4 |
+| `fusuma-render` | 6 540 | 21 crates | `sumie` (see "Organisation") | after SUMIE S4 |
 
 For each: move the code with `git mv` so history follows, keep the public paths the `fusuma` facade re-exports, delete
 the crate from the workspace, `cargo deny` and `unused-deps` clean.
@@ -120,5 +133,5 @@ written down in its README. No change to `fusuma-avatars`.
 
 ## Result
 
-32 crates become about 23. The first full release (0.3.0, see [REVIEW.md](REVIEW.md)) is made only after C1 and C2
+32 crates become about 22. The first full release (0.3.0, see [REVIEW.md](REVIEW.md)) is made only after C1 and C2
 and after SUMIE S4, so no crate that is about to go gets a version.
