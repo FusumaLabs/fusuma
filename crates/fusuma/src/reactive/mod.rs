@@ -76,7 +76,7 @@ pub use more::{
     toggle_group, toolbar, top_bar,
 };
 pub use msgs::{Handler, Msgs};
-pub use navpane::{NavPane, NavSpan, nav_pane};
+pub use navpane::{NavPane, NavSpan, nav_pane, nav_pane_push};
 pub use program::{Lost, Preset, Program, QUEUE, Runner, TIMERS};
 pub use task::{Effect, Recipe, SUB_CAP, Sub, TASK_CAP, Task};
 pub use tiling::{Tiles, tiling};

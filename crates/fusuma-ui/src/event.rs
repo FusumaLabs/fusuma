@@ -28,6 +28,9 @@ pub enum Pointer {
 /// How far a press must travel before it is a scroll and not a click, in pixels.
 pub(crate) const SCROLL_SLOP: i32 = 8;
 
+/// How wide, in pixels, the hold of a splitter bar is at least (a finger is about this wide).
+pub(crate) const SPLITTER_HIT: u32 = 36;
+
 #[derive(Clone, Copy)]
 enum Phase {
     Down,
@@ -39,26 +42,45 @@ impl<const N: usize> Tree<N> {
     pub(crate) fn hit(&self, p: Point) -> Option<usize> {
         let root = usize::from(self.root?);
         let mut found = None;
+        // A splitter's wide hold, where nothing else is: it never takes a press from a widget under the finger.
+        let mut grip = None;
         // What sticks is drawn over the rest, so it is hit first.
         let mut on_top = false;
         let mut cur = Some(root);
         while let Some(i) = cur {
             let n = &self.nodes[i];
-            if n.kind.pressable()
-                && !n.disabled_eff
-                && n.rect.contains(p)
-                && self.in_viewports(i, p)
-                && !self.blocked(i)
+            if n.kind.pressable() && !n.disabled_eff && self.in_viewports(i, p) && !self.blocked(i)
             {
-                let sticky = self.in_sticky(i);
-                if sticky || !on_top {
-                    found = Some(i);
-                    on_top |= sticky;
+                if n.rect.contains(p) {
+                    let sticky = self.in_sticky(i);
+                    if sticky || !on_top {
+                        found = Some(i);
+                        on_top |= sticky;
+                    }
+                } else if Self::hit_rect(&n.kind, n.rect).contains(p) {
+                    grip = Some(i);
                 }
             }
             cur = self.preorder_next(i, root);
         }
-        found
+        found.or(grip)
+    }
+
+    /// The area that takes a press: the node's own, except a splitter, whose thin bar gets a hold of at least
+    /// [`SPLITTER_HIT`] pixels across so a finger can find it.
+    fn hit_rect(kind: &Kind, r: fusuma_render::Rect) -> fusuma_render::Rect {
+        if !matches!(kind, Kind::Splitter { .. }) {
+            return r;
+        }
+        let grow = |len: u32| SPLITTER_HIT.saturating_sub(len) / 2;
+        // The bar is thin across and long along: widen the thin side.
+        if r.w <= r.h {
+            let g = grow(r.w);
+            fusuma_render::Rect::new(r.x - g as i32, r.y, r.w + 2 * g, r.h)
+        } else {
+            let g = grow(r.h);
+            fusuma_render::Rect::new(r.x, r.y - g as i32, r.w, r.h + 2 * g)
+        }
     }
 
     /// Whether node `i` is, or is inside, a sticky child of a scroll container.

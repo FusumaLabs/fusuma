@@ -1799,6 +1799,30 @@ mod tests {
     }
 
     #[test]
+    fn a_finger_beside_a_thin_splitter_still_takes_hold_of_it_but_never_over_a_button() {
+        let (t, [_, bar, _]) = split(false, 500);
+        let r = t.rect(bar).unwrap();
+        assert!(r.w < 12, "a thin bar: {r:?}");
+        // 14 pixels from the bar's middle: well off the bar and within a finger's reach.
+        let near = Point::new(r.x + (r.w / 2) as i32 + 14, 100);
+        assert_eq!(t.hit(near), t.slot(bar));
+        let far = Point::new(r.x + 60, 100);
+        assert_ne!(t.hit(far), t.slot(bar));
+        // A button next to the bar wins where the two meet.
+        let mut t = Tree::<16>::new();
+        let root = t.row(None, Style::new()).unwrap();
+        let bar = t.splitter(Some(root), 500).unwrap();
+        let button = t
+            .button(Some(root), "Go", crate::theme::ButtonVariant::Secondary)
+            .unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 220, 100));
+        let b = t.rect(button).unwrap();
+        let on_button = Point::new(b.x + 2, b.y + 10);
+        assert_eq!(t.hit(on_button), t.slot(button));
+        assert!(t.slot(bar).is_some());
+    }
+
+    #[test]
     fn a_splitter_between_two_panes_reports_where_it_is_dragged_along_its_parent() {
         let (mut t, ids) = split(false, 300);
         let [a, bar, b] = ids;

@@ -33,6 +33,8 @@ pub struct NavSpan {
 const OPEN: i32 = 1000;
 /// A projected throw this far on (milliseconds of the finger's speed) decides which end a release goes to.
 const THROW_MS: i32 = 220;
+/// The width, in pixels, a pane is drawn from when it is pushed in from the edge.
+const PUSH_MIN: u32 = 24;
 /// Past an end the pane follows the finger a third as far.
 const RESISTANCE: i32 = 3;
 
@@ -133,8 +135,12 @@ impl NavPane {
     pub fn go(&mut self, open: bool) {
         self.open = open;
         self.held = false;
-        self.spring
-            .set_target(Fx::from_int(if open { OPEN } else { 0 }));
+        let end = if open { OPEN } else { 0 };
+        // Already there and still: nothing to move, and nothing to wake a frame for.
+        if self.spring.is_at_rest() && self.openness() == end {
+            return;
+        }
+        self.spring.set_target(Fx::from_int(end));
     }
 
     /// The bar was dragged to `permille` thousandths of the row: the pane follows the hand.
@@ -240,19 +246,87 @@ where
 {
     pane.set_span(span);
     let width = pane.width();
-    let permille = if span.total == 0 {
-        0
-    } else {
-        (u64::from(width) * 1000 / u64::from(span.total)).min(1000) as u16
-    };
     row((
         side(width, pane.is_rail()),
-        splitter(permille, on_drag).on_release(on_release),
-        column((page,)).width(Length::Fill(1)),
+        splitter(share(width, span), on_drag).on_release(on_release),
+        column((page,))
+            .width(Length::Fill(1))
+            .align(crate::CrossAlign::Stretch),
     ))
+    .gap(0)
     .align(crate::CrossAlign::Stretch)
     .width(Length::Fill(1))
     .height(Length::Fill(1))
+}
+
+/// A pane for a phone: the same as [`nav_pane`], but the page keeps the whole width of the row and the pane pushes it
+/// aside, off the screen's right edge, as it opens. Closed, the pane is nothing (`span.rail` 0) and its bar sits at the left
+/// edge, where its wide hold lets a finger pull the pane out with an edge swipe; a pull back, a flick or a tap on the
+/// page's button shuts it. (The example shows it open.) The same messages and the same [`NavPane`] drive it.
+///
+/// # Example
+///
+/// ```
+/// use fusuma::{column, nav_pane_push, text, NavPane, NavSpan};
+/// let pane = NavPane::new(true);
+/// let span = NavSpan { total: 360, rail: 0, full: 280 };
+/// let view = nav_pane_push(
+///     &pane,
+///     span,
+///     i32::from,
+///     -1,
+///     |width, _| column((text("Menu"),)).width(fusuma::Length::Fixed(width)),
+///     column((text("Page"),)),
+/// );
+/// # fusuma::doc::picture::<i32, _>("nav_pane_push", &view);
+/// let built = fusuma::doc::built::<i32, _>(&view);
+/// assert_eq!(built.texts(), ["Menu", "Page"]);
+/// ```
+#[must_use]
+pub fn nav_pane_push<'a, M, S, P>(
+    pane: &NavPane,
+    span: NavSpan,
+    on_drag: fn(u16) -> M,
+    on_release: M,
+    side: impl FnOnce(u32, bool) -> S,
+    page: P,
+) -> impl View<M> + 'a
+where
+    M: Clone + 'a,
+    S: View<M> + 'a,
+    P: View<M> + 'a,
+{
+    pane.set_span(span);
+    let width = pane.width();
+    row((
+        // A pane narrower than its own padding would take that much room: until it is wider than that, an empty strip.
+        if width < PUSH_MIN {
+            super::Either::First(column(()).width(Length::Fixed(width)))
+        } else {
+            super::Either::Second(side(width, pane.is_rail()))
+        },
+        // No width of its own: the page keeps the whole row. The bar's hold reaches out to both sides of the edge.
+        super::styled(
+            crate::Style::new().width(Length::Fixed(0)),
+            splitter(share(width, span), on_drag).on_release(on_release),
+        ),
+        column((page,))
+            .width(Length::Fixed(span.total))
+            .align(crate::CrossAlign::Stretch),
+    ))
+    .gap(0)
+    .align(crate::CrossAlign::Stretch)
+    .width(Length::Fill(1))
+    .height(Length::Fill(1))
+}
+
+/// The bar's place as thousandths of the row.
+fn share(width: u32, span: NavSpan) -> u16 {
+    if span.total == 0 {
+        0
+    } else {
+        (u64::from(width) * 1000 / u64::from(span.total)).min(1000) as u16
+    }
 }
 
 #[cfg(test)]

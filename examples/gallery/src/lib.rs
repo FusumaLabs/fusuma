@@ -621,6 +621,8 @@ pub struct Model {
     pub fold: u16,
     /// The sidebar: open, or down to a rail of icons, on a spring, and pulled by its bar.
     pub nav: fusuma::NavPane,
+    /// Whether the sidebar is a drawer pulled from the edge (a phone), shut until asked for.
+    pub push: bool,
     /// The landing page's preferences: whether things move, how fast (an index of `pages::SPEEDS`), the direction, the patterns.
     pub animate: bool,
     /// The speed of the animations: an index of `pages::SPEEDS`.
@@ -703,6 +705,7 @@ impl Model {
             page: Page::Home,
             fold: 0,
             nav: fusuma::NavPane::new(true),
+            push: false,
             animate: true,
             speed: 1,
             rtl: false,
@@ -885,6 +888,11 @@ impl Model {
     fn show(&mut self, page: Page) {
         self.page = page;
         self.x.code.reset();
+        // A drawer closes on its choice.
+        if self.push {
+            self.nav.go(false);
+            self.nav_still();
+        }
     }
 
     fn set_palette(&mut self, palette: Palette) {
@@ -1383,6 +1391,13 @@ impl Model {
                     self.open = false;
                     self.class = Some(class);
                 }
+                // A phone has the sidebar as a drawer, shut; a wide screen has it open.
+                let push = !self.cells && Env::new(screen).responsive().nav != fusuma::Nav::Sidebar;
+                if push != self.push {
+                    self.push = push;
+                    self.nav.go(!push);
+                    self.nav.settle();
+                }
             }
             P::Sliding(on) => self.slide = on,
             P::Embed(on) => self.embed = on,
@@ -1663,6 +1678,279 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
         )
     };
 
+    let side = if cells { wide(240) } else { rsp.sidebar };
+    let fold = m.fold;
+    let query = m.side_filter.as_str().trim();
+    let key = (
+        m.page.name(),
+        design.title(),
+        sp.sm,
+        sp.xs,
+        side,
+        fold,
+        query,
+    );
+    // The sidebar's room: the row of the page, which is the screen less its insets and margins.
+    let inset = match m.edges {
+        1 => fusuma::InsetsMode::EdgeToEdge.apply(env.raw_insets()),
+        2 => fusuma::InsetsMode::Only(fusuma::Edges::VERTICAL).apply(env.raw_insets()),
+        _ => env.insets(),
+    };
+    let total = env
+        .width
+        .saturating_sub(inset.left + inset.right)
+        .saturating_sub(rsp.margin.saturating_mul(2));
+    let span = fusuma::NavSpan {
+        total,
+        rail: theme.control_height.saturating_mul(2),
+        full: side,
+    };
+    // On a phone the pane has no rail: it is out of sight until pulled from the edge or opened by the menu button.
+    let push_span = fusuma::NavSpan {
+        total,
+        rail: 0,
+        full: wide(300).min(total * 85 / 100),
+    };
+    let sidebar = move |w: u32, rail: bool| {
+        lazy(&(key, w, rail), move || {
+            // How many pages a row stands for, as text to put at its end.
+            const NUMS: [&str; 24] = [
+                "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14",
+                "15", "16", "17", "18", "19", "20", "21", "22", "23",
+            ];
+            // The pages listed: those the filter lets through. A filter opens every row, so nothing found is folded away.
+            let listed = |p: Page| {
+                !m.hidden(p)
+                    && (pages::has(p.name(), query)
+                        || pages::has(p.section(), query)
+                        || pages::has(p.group(), query))
+            };
+            let mut found = [Page::Foundations; Page::COUNT];
+            let mut n_found = 0;
+            for p in Page::ALL {
+                if listed(p) {
+                    found[n_found] = p;
+                    n_found += 1;
+                }
+            }
+            let pages = &found[..n_found];
+            let filtering = !query.is_empty();
+            let in_section = |s: u8| pages.iter().filter(|p| p.section_no() == s).count();
+            let in_group = |g: u8| pages.iter().filter(|p| p.group_no() == Some(g)).count();
+            // The rows, top down: a section's, a group's, a page's, and under the page on show the jumps to its parts. One
+            // kind of row for all of them, so the list stays small.
+            #[derive(Clone, Copy)]
+            enum Row {
+                Section(u8),
+                Group(u8),
+                Page(Page),
+                Jump(Page, u8),
+                /// The row that opens the code under the page and scrolls to it.
+                #[cfg(feature = "code")]
+                Code(Page),
+            }
+            const ROWS: usize = 64;
+            let mut rows = [None; ROWS];
+            let mut at = 0;
+            let mut push = |r: Row| {
+                if at < ROWS {
+                    rows[at] = Some(r);
+                    at += 1;
+                }
+            };
+            for (i, &p) in pages.iter().enumerate() {
+                let before = i.checked_sub(1).map(|j| pages[j]);
+                if p == Page::Home {
+                    push(Row::Page(p));
+                    continue;
+                }
+                let sec = p.section_no();
+                let new_section = before.map(Page::section) != Some(p.section());
+                if new_section {
+                    push(Row::Section(sec));
+                }
+                if !filtering && fold & (1 << sec) != 0 {
+                    continue;
+                }
+                if let Some(g) = p.group_no() {
+                    if new_section || before.map(Page::group) != Some(p.group()) {
+                        push(Row::Group(g));
+                    }
+                    if !filtering && fold & (1 << (9 + g)) != 0 {
+                        continue;
+                    }
+                }
+                push(Row::Page(p));
+                if p == m.page {
+                    for j in 0..p.parts().len().min(10) {
+                        push(Row::Jump(p, j as u8));
+                    }
+                    #[cfg(feature = "code")]
+                    push(Row::Code(p));
+                }
+            }
+            let entries: [_; ROWS] = core::array::from_fn(|k| {
+                rows[k].map(|r| match r {
+                    Row::Section(sec) => named(
+                        nth(wid::SIDE_ROW0, k),
+                        Either::First(side_row(
+                            pages::SECTION_INFO[usize::from(sec)].0,
+                            Page::SECTIONS[usize::from(sec)],
+                            NUMS[in_section(sec).min(23)],
+                            Some(fold & (1 << sec) == 0 || filtering),
+                            false,
+                            Msg::FoldRow(sec),
+                        )),
+                    ),
+                    Row::Group(g) => named(
+                        nth(wid::SIDE_ROW0, k),
+                        Either::Second(nav_row(
+                            Page::GROUPS[usize::from(g)],
+                            1,
+                            Some(fold & (1 << (9 + g)) == 0 || filtering),
+                            false,
+                            NUMS[in_group(g).min(23)],
+                            Msg::FoldRow(9 + g),
+                        )),
+                    ),
+                    Row::Page(Page::Home) => named(
+                        nth(wid::SIDEBAR0, 0),
+                        Either::First(side_row(
+                            fusuma::Icon::LayoutGrid,
+                            "All",
+                            pages::NUMS[Page::COUNT - 1],
+                            None,
+                            m.page == Page::Home,
+                            Msg::Go(Page::Home),
+                        )),
+                    ),
+                    Row::Page(p) => named(
+                        nth(
+                            wid::SIDEBAR0,
+                            Page::ALL.iter().position(|x| *x == p).unwrap_or(0),
+                        ),
+                        Either::Second(nav_row(
+                            p.name(),
+                            match (p, p.group().is_empty()) {
+                                (Page::Home, _) => 0,
+                                (_, true) => 1,
+                                _ => 2,
+                            },
+                            None,
+                            p == m.page,
+                            "",
+                            Msg::Go(p),
+                        )),
+                    ),
+                    Row::Jump(p, j) => named(
+                        nth(wid::SIDE_ROW0, k),
+                        Either::Second(nav_row(
+                            p.parts()[usize::from(j)],
+                            if p.group().is_empty() { 2 } else { 3 },
+                            None,
+                            false,
+                            "",
+                            Msg::Jump(j),
+                        )),
+                    ),
+                    #[cfg(feature = "code")]
+                    Row::Code(p) => named(
+                        nth(wid::SIDE_ROW0, k),
+                        Either::Second(nav_row(
+                            "Code",
+                            if p.group().is_empty() { 2 } else { 3 },
+                            None,
+                            false,
+                            "",
+                            Msg::JumpToCode,
+                        )),
+                    ),
+                })
+            });
+            let brand = row((
+                fusuma::icon(fusuma::Icon::Layers),
+                text("Fusuma").title(),
+                styled(Style::new().width(Length::Fill(1)), spacer()),
+                named(
+                    wid::SIDE_TOGGLE,
+                    button("")
+                        .icon(fusuma::Icon::ChevronsLeft)
+                        .on_press(Msg::SideToggle),
+                ),
+            ))
+            .gap(sp.sm)
+            .align(CrossAlign::Center);
+            if rail {
+                // A rail: the way in to each section, as an icon.
+                let rail: [_; 10] = core::array::from_fn(|i| {
+                    let (symbol, target) = if i == 0 {
+                        (fusuma::Icon::LayoutGrid, Page::Home)
+                    } else {
+                        let name = Page::SECTIONS[i - 1];
+                        (
+                            pages::SECTION_INFO[i - 1].0,
+                            Page::ALL
+                                .into_iter()
+                                .find(|p| p.section() == name && *p != Page::Home)
+                                .unwrap_or(Page::Foundations),
+                        )
+                    };
+                    named(
+                        fusuma::Id::new(wid::RAIL0.0 + i as u16),
+                        button("").icon(symbol).on_press(Msg::Go(target)),
+                    )
+                });
+                return Either::First(
+                    column((
+                        named(
+                            wid::SIDE_TOGGLE,
+                            button("")
+                                .icon(fusuma::Icon::ChevronsRight)
+                                .on_press(Msg::SideToggle),
+                        ),
+                        scroll(rail)
+                            .width(Length::Fill(1))
+                            .height(Length::Fill(1))
+                            .gap(sp.xs)
+                            .align(CrossAlign::Stretch),
+                    ))
+                    .width(Length::Fixed(w))
+                    .height(Length::Fill(1))
+                    .padding(sp.sm)
+                    .gap(sp.sm)
+                    .align(CrossAlign::Stretch)
+                    .background(Surface::Surface)
+                    .round(Round::Medium),
+                );
+            }
+            Either::Second(
+                column((
+                    brand,
+                    named(
+                        wid::SIDE_FILTER,
+                        text_field(m.side_filter.as_str())
+                            .placeholder("Filter components")
+                            .on_input(|t| Msg::SideFilter(fusuma::InputText::new(t))),
+                    ),
+                    scroll(entries)
+                        .cue(fusuma::Cue::Both)
+                        .width(Length::Fill(1))
+                        .height(Length::Fill(1))
+                        .gap(sp.xs)
+                        .align(CrossAlign::Stretch),
+                    text("Up and down move, Enter opens").caption(),
+                ))
+                .width(Length::Fixed(w))
+                .height(Length::Fill(1))
+                .padding(sp.sm)
+                .gap(sp.sm)
+                .align(CrossAlign::Stretch)
+                .background(Surface::Surface)
+                .round(Round::Medium),
+            )
+        })
+    };
+
     let body = if watch {
         Either3::First(
             column((if m.open {
@@ -1728,290 +2016,44 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
             .align(CrossAlign::Stretch),
         )
     } else if compact {
-        Either3::Second(
-            column((
-                (!short && !embed).then(|| {
-                    row((
-                        named(wid::PREV, button("<").on_press(Msg::Prev)),
-                        named(wid::NAV_LABEL, text(m.page.name())),
-                        styled(Style::new().width(Length::Fill(1)), spacer()),
-                        named(wid::NEXT, button(">").on_press(Msg::Next)),
-                    ))
-                    .gap(sp.sm)
-                    .align(CrossAlign::Center)
-                }),
-                page(),
-            ))
-            .height(Length::Fill(1))
-            .gap(sp.md)
-            .align(CrossAlign::Stretch),
-        )
-    } else {
-        let side = if cells { wide(240) } else { rsp.sidebar };
-        let fold = m.fold;
-        let query = m.side_filter.as_str().trim();
-        let key = (
-            m.page.name(),
-            design.title(),
-            sp.sm,
-            sp.xs,
-            side,
-            fold,
-            query,
-        );
-        // The sidebar's room: the row of the page, which is the screen less its insets and margins.
-        let inset = match m.edges {
-            1 => fusuma::InsetsMode::EdgeToEdge.apply(env.raw_insets()),
-            2 => fusuma::InsetsMode::Only(fusuma::Edges::VERTICAL).apply(env.raw_insets()),
-            _ => env.insets(),
-        };
-        let span = fusuma::NavSpan {
-            total: env
-                .width
-                .saturating_sub(inset.left + inset.right)
-                .saturating_sub(rsp.margin.saturating_mul(2)),
-            rail: theme.control_height.saturating_mul(2),
-            full: side,
-        };
-        let sidebar = move |w: u32, rail: bool| {
-            lazy(&(key, w, rail), move || {
-                // How many pages a row stands for, as text to put at its end.
-                const NUMS: [&str; 24] = [
-                    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14",
-                    "15", "16", "17", "18", "19", "20", "21", "22", "23",
-                ];
-                // The pages listed: those the filter lets through. A filter opens every row, so nothing found is folded away.
-                let listed = |p: Page| {
-                    !m.hidden(p)
-                        && (pages::has(p.name(), query)
-                            || pages::has(p.section(), query)
-                            || pages::has(p.group(), query))
-                };
-                let mut found = [Page::Foundations; Page::COUNT];
-                let mut n_found = 0;
-                for p in Page::ALL {
-                    if listed(p) {
-                        found[n_found] = p;
-                        n_found += 1;
-                    }
-                }
-                let pages = &found[..n_found];
-                let filtering = !query.is_empty();
-                let in_section = |s: u8| pages.iter().filter(|p| p.section_no() == s).count();
-                let in_group = |g: u8| pages.iter().filter(|p| p.group_no() == Some(g)).count();
-                // The rows, top down: a section's, a group's, a page's, and under the page on show the jumps to its parts. One
-                // kind of row for all of them, so the list stays small.
-                #[derive(Clone, Copy)]
-                enum Row {
-                    Section(u8),
-                    Group(u8),
-                    Page(Page),
-                    Jump(Page, u8),
-                    /// The row that opens the code under the page and scrolls to it.
-                    #[cfg(feature = "code")]
-                    Code(Page),
-                }
-                const ROWS: usize = 64;
-                let mut rows = [None; ROWS];
-                let mut at = 0;
-                let mut push = |r: Row| {
-                    if at < ROWS {
-                        rows[at] = Some(r);
-                        at += 1;
-                    }
-                };
-                for (i, &p) in pages.iter().enumerate() {
-                    let before = i.checked_sub(1).map(|j| pages[j]);
-                    if p == Page::Home {
-                        push(Row::Page(p));
-                        continue;
-                    }
-                    let sec = p.section_no();
-                    let new_section = before.map(Page::section) != Some(p.section());
-                    if new_section {
-                        push(Row::Section(sec));
-                    }
-                    if !filtering && fold & (1 << sec) != 0 {
-                        continue;
-                    }
-                    if let Some(g) = p.group_no() {
-                        if new_section || before.map(Page::group) != Some(p.group()) {
-                            push(Row::Group(g));
-                        }
-                        if !filtering && fold & (1 << (9 + g)) != 0 {
-                            continue;
-                        }
-                    }
-                    push(Row::Page(p));
-                    if p == m.page {
-                        for j in 0..p.parts().len().min(10) {
-                            push(Row::Jump(p, j as u8));
-                        }
-                        #[cfg(feature = "code")]
-                        push(Row::Code(p));
-                    }
-                }
-                let entries: [_; ROWS] = core::array::from_fn(|k| {
-                    rows[k].map(|r| match r {
-                        Row::Section(sec) => named(
-                            nth(wid::SIDE_ROW0, k),
-                            Either::First(side_row(
-                                pages::SECTION_INFO[usize::from(sec)].0,
-                                Page::SECTIONS[usize::from(sec)],
-                                NUMS[in_section(sec).min(23)],
-                                Some(fold & (1 << sec) == 0 || filtering),
-                                false,
-                                Msg::FoldRow(sec),
-                            )),
-                        ),
-                        Row::Group(g) => named(
-                            nth(wid::SIDE_ROW0, k),
-                            Either::Second(nav_row(
-                                Page::GROUPS[usize::from(g)],
-                                1,
-                                Some(fold & (1 << (9 + g)) == 0 || filtering),
-                                false,
-                                NUMS[in_group(g).min(23)],
-                                Msg::FoldRow(9 + g),
-                            )),
-                        ),
-                        Row::Page(Page::Home) => named(
-                            nth(wid::SIDEBAR0, 0),
-                            Either::First(side_row(
-                                fusuma::Icon::LayoutGrid,
-                                "All",
-                                pages::NUMS[Page::COUNT - 1],
-                                None,
-                                m.page == Page::Home,
-                                Msg::Go(Page::Home),
-                            )),
-                        ),
-                        Row::Page(p) => named(
-                            nth(
-                                wid::SIDEBAR0,
-                                Page::ALL.iter().position(|x| *x == p).unwrap_or(0),
-                            ),
-                            Either::Second(nav_row(
-                                p.name(),
-                                match (p, p.group().is_empty()) {
-                                    (Page::Home, _) => 0,
-                                    (_, true) => 1,
-                                    _ => 2,
-                                },
-                                None,
-                                p == m.page,
-                                "",
-                                Msg::Go(p),
-                            )),
-                        ),
-                        Row::Jump(p, j) => named(
-                            nth(wid::SIDE_ROW0, k),
-                            Either::Second(nav_row(
-                                p.parts()[usize::from(j)],
-                                if p.group().is_empty() { 2 } else { 3 },
-                                None,
-                                false,
-                                "",
-                                Msg::Jump(j),
-                            )),
-                        ),
-                        #[cfg(feature = "code")]
-                        Row::Code(p) => named(
-                            nth(wid::SIDE_ROW0, k),
-                            Either::Second(nav_row(
-                                "Code",
-                                if p.group().is_empty() { 2 } else { 3 },
-                                None,
-                                false,
-                                "",
-                                Msg::JumpToCode,
-                            )),
-                        ),
-                    })
-                });
-                let brand = row((
-                    fusuma::icon(fusuma::Icon::Layers),
-                    text("Fusuma").title(),
+        let phone = column((
+            (!short && !embed).then(|| {
+                row((
+                    // The drawer's button. A text UI has no finger, and a very narrow phone has no room: it pulls the drawer from the edge.
+                    (!cells && env.width >= wide(320)).then(|| {
+                        named(
+                            wid::SIDE_OPEN,
+                            button("")
+                                .icon(fusuma::Icon::Menu)
+                                .on_press(Msg::SideToggle),
+                        )
+                    }),
+                    named(wid::PREV, button("<").on_press(Msg::Prev)),
+                    named(wid::NAV_LABEL, text(m.page.name())),
                     styled(Style::new().width(Length::Fill(1)), spacer()),
-                    named(
-                        wid::SIDE_TOGGLE,
-                        button("")
-                            .icon(fusuma::Icon::ChevronsLeft)
-                            .on_press(Msg::SideToggle),
-                    ),
+                    named(wid::NEXT, button(">").on_press(Msg::Next)),
                 ))
                 .gap(sp.sm)
-                .align(CrossAlign::Center);
-                if rail {
-                    // A rail: the way in to each section, as an icon.
-                    let rail: [_; 10] = core::array::from_fn(|i| {
-                        let (symbol, target) = if i == 0 {
-                            (fusuma::Icon::LayoutGrid, Page::Home)
-                        } else {
-                            let name = Page::SECTIONS[i - 1];
-                            (
-                                pages::SECTION_INFO[i - 1].0,
-                                Page::ALL
-                                    .into_iter()
-                                    .find(|p| p.section() == name && *p != Page::Home)
-                                    .unwrap_or(Page::Foundations),
-                            )
-                        };
-                        named(
-                            fusuma::Id::new(wid::RAIL0.0 + i as u16),
-                            button("").icon(symbol).on_press(Msg::Go(target)),
-                        )
-                    });
-                    return Either::First(
-                        column((
-                            named(
-                                wid::SIDE_TOGGLE,
-                                button("")
-                                    .icon(fusuma::Icon::ChevronsRight)
-                                    .on_press(Msg::SideToggle),
-                            ),
-                            scroll(rail)
-                                .width(Length::Fill(1))
-                                .height(Length::Fill(1))
-                                .gap(sp.xs)
-                                .align(CrossAlign::Stretch),
-                        ))
-                        .width(Length::Fixed(w))
-                        .height(Length::Fill(1))
-                        .padding(sp.sm)
-                        .gap(sp.sm)
-                        .align(CrossAlign::Stretch)
-                        .background(Surface::Surface)
-                        .round(Round::Medium),
-                    );
-                }
-                Either::Second(
-                    column((
-                        brand,
-                        named(
-                            wid::SIDE_FILTER,
-                            text_field(m.side_filter.as_str())
-                                .placeholder("Filter components")
-                                .on_input(|t| Msg::SideFilter(fusuma::InputText::new(t))),
-                        ),
-                        scroll(entries)
-                            .cue(fusuma::Cue::Both)
-                            .width(Length::Fill(1))
-                            .height(Length::Fill(1))
-                            .gap(sp.xs)
-                            .align(CrossAlign::Stretch),
-                        text("Up and down move, Enter opens").caption(),
-                    ))
-                    .width(Length::Fixed(w))
-                    .height(Length::Fill(1))
-                    .padding(sp.sm)
-                    .gap(sp.sm)
-                    .align(CrossAlign::Stretch)
-                    .background(Surface::Surface)
-                    .round(Round::Medium),
-                )
-            })
-        };
+                .align(CrossAlign::Center)
+            }),
+            page(),
+        ))
+        .height(Length::Fill(1))
+        .gap(sp.md)
+        .align(CrossAlign::Stretch);
+        Either3::Second(if embed || cells {
+            Either::First(phone)
+        } else {
+            Either::Second(fusuma::nav_pane_push(
+                &m.nav,
+                push_span,
+                Msg::SideDrag,
+                Msg::SideRelease,
+                sidebar,
+                phone,
+            ))
+        })
+    } else {
         Either3::Third(fusuma::nav_pane(
             &m.nav,
             span,
@@ -4229,6 +4271,38 @@ mod tests {
         s.send(Msg::SideToggle);
         run_nav(&mut s);
         assert!(s.model().nav.is_open());
+    }
+
+    #[test]
+    fn on_a_phone_the_sidebar_is_a_drawer_pulled_from_the_edge_by_a_finger() {
+        let (mut s, mut r) = window(390, 800);
+        s.frame(&mut r).unwrap();
+        assert!(s.model().push && !s.model().nav.is_open(), "shut at first");
+        assert!(s.find(wid::SIDE_FILTER).is_none());
+        // The menu button opens it on a spring, and choosing a page shuts it.
+        let menu = s.find(wid::SIDE_OPEN).expect("a menu button");
+        tap(&mut s, menu);
+        run_nav(&mut s);
+        s.frame(&mut r).unwrap();
+        assert!(s.model().nav.is_open() && s.find(wid::SIDE_FILTER).is_some());
+        go(&mut s, Page::Foundations);
+        assert!(!s.model().nav.is_open(), "a choice shuts the drawer");
+        run_nav(&mut s);
+        s.frame(&mut r).unwrap();
+        // A finger put down near the left edge, a little off the bar, and dragged right: the drawer follows and
+        // keeps the speed of the flick.
+        let (x, y) = (20, 400);
+        s.pointer(Pointer::Down(Point::new(x, y)));
+        for step in 1..=5 {
+            s.pointer(Pointer::Move(Point::new(x + 30 * step, y)));
+            s.send(Msg::Tick(8));
+        }
+        assert!(s.model().nav.is_held() && s.model().nav.width() > 40);
+        s.pointer(Pointer::Up(Point::new(x + 150, y)));
+        s.pointer(Pointer::Leave);
+        assert!(s.model().nav.is_open(), "a flick from the edge opens it");
+        run_nav(&mut s);
+        assert_eq!(s.model().nav.openness(), 1000);
     }
 
     #[test]

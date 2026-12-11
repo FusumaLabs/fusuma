@@ -116,6 +116,8 @@ pub mod wid {
     /// The "Open" button of the first of the landing page's category cards (nine).
     pub const HOME0: Id = Id::new(440);
     /// The sidebar's collapse button, and the rail's buttons (the landing page and nine sections) when it is collapsed.
+    /// The phone's menu button, which opens the drawer.
+    pub const SIDE_OPEN: Id = Id::new(449);
     pub const SIDE_TOGGLE: Id = Id::new(450);
     pub const RAIL0: Id = Id::new(451);
 }

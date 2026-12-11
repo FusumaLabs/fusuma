@@ -1012,6 +1012,14 @@ tokens = ["color/surface", "color/border"]
 look = "A pane that opens and shuts on a spring and is pulled out or in by the bar beside it: it follows the hand, resists past the ends, keeps the speed of a flick and settles on the nearer end."
 
 [[component]]
+name = "nav_pane_push"
+group = "Navigation"
+kind = "drawn"
+page = "Overview"
+tokens = ["color/surface", "color/border"]
+look = "The phone's form of nav_pane: the page keeps the whole row and the pane is pushed in from the left edge, pulled out by a finger on the wide hold of its bar, or by a button, and shut by a flick back or a choice."
+
+[[component]]
 name = "effect"
 group = "Display"
 kind = "drawn"

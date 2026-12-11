@@ -82,6 +82,7 @@ Made from `design/components.toml` by the test `design_catalog`; do not edit. Ev
 | `navigation_rail` | The same down the side of a wide screen. | - | `color/surface` `color/primary` `color/text-muted` | Navigation |
 | `item` | A row of a list: chosen, idle, hover and pressed. | chosen, idle, hover, pressed | `item/chosen-fill` `item/chosen-fg` `item/idle-fg` `item/hover-fill` `item/pressed-fill` | Navigation |
 | `nav_pane` | A pane that opens and shuts on a spring and is pulled out or in by the bar beside it: it follows the hand, resists past the ends, keeps the speed of a flick and settles on the nearer end. | - | `color/surface` `color/border` | Overview |
+| `nav_pane_push` | The phone's form of nav_pane: the page keeps the whole row and the pane is pushed in from the left edge, pulled out by a finger on the wide hold of its bar, or by a button, and shut by a flick back or a choice. | - | `color/surface` `color/border` | Overview |
 
 ## Data display
 
