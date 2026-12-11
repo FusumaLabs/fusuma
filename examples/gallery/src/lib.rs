@@ -1830,12 +1830,8 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
     .gap(sp.md)
     .align(CrossAlign::Stretch)
     .background(Surface::Background);
-    // On a wide window the content stops growing and sits in the middle.
-    let widest = if cells {
-        0
-    } else {
-        u16::try_from(rsp.max_content).unwrap_or(0)
-    };
+    // The showcase fills its window, however wide: the layout follows the window, with no column stopping in the middle.
+    let widest = 0;
     let page_column = page_column
         .width(Length::Fill(1))
         .height(Length::Fill(1))
@@ -4714,14 +4710,10 @@ mod tests {
         let (side, _) = window(844, 390);
         let top = |s: &Showcase| s.rect_of(s.nav_buttons().unwrap().0).unwrap().y;
         assert!(top(&side) < top(&up), "{} {}", top(&side), top(&up));
-        // A wide window stops growing at the widest content and sits in the middle.
+        // A wide window is filled to its edge: the layout follows the window.
         let (wide, _) = window(1920, 1080);
         let bar = wide.rect_of(wide.theme_button().unwrap()).unwrap();
-        let widest = 1440;
-        assert!(
-            (1920 + widest) / 2 - 64 < bar.right() && bar.right() <= (1920 + widest) / 2,
-            "in the middle: {bar:?}"
-        );
+        assert!(bar.right() > 1920 - 100, "fills the window: {bar:?}");
         let (mid, _) = window(1280, 800);
         assert!(
             mid.rect_of(mid.theme_button().unwrap()).unwrap().right() > 1280 - 40,

@@ -30,6 +30,8 @@ struct Flags {
     size: (u32, u32),
     /// `--round`: a round screen.
     round: bool,
+    /// `--fullscreen`: open full screen (F11 toggles it in the window).
+    fullscreen: bool,
 }
 
 /// `480x320` as a width and a height, each from 1 to 8192.
@@ -45,6 +47,7 @@ fn flags(args: impl IntoIterator<Item = String>) -> anyhow::Result<Flags> {
         build: RenderLayer::EMPTY,
         size: SIZE,
         round: false,
+        fullscreen: false,
     };
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -70,8 +73,9 @@ fn flags(args: impl IntoIterator<Item = String>) -> anyhow::Result<Flags> {
                 })?;
             }
             "--round" => flags.round = true,
+            "--fullscreen" => flags.fullscreen = true,
             other => anyhow::bail!(
-                "unknown argument '{other}'; --renderer, --size and --round are known"
+                "unknown argument '{other}'; --renderer, --size, --round and --fullscreen are known"
             ),
         }
     }
@@ -90,6 +94,7 @@ fn main() -> anyhow::Result<()> {
             settings: Some(include_str!("../fusuma.toml")),
             build: flags.build,
             round: flags.round,
+            fullscreen: flags.fullscreen,
             ..Options::default()
         },
     )
@@ -139,6 +144,8 @@ mod tests {
         );
         assert_eq!(flags(args("--size 240X135")).unwrap().size, (240, 135));
         assert!(!flags(args("--size 240x135")).unwrap().round);
+        assert!(flags(args("--fullscreen")).unwrap().fullscreen);
+        assert!(!flags(args("")).unwrap().fullscreen);
     }
 
     #[test]

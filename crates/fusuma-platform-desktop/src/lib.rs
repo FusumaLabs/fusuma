@@ -110,6 +110,8 @@ pub struct Options {
     /// What the app does about what the system covers (a phone's status and gesture bars, a notch): keep clear of it (the
     /// default), use the whole screen, or only on some sides. A `Custom` value tries a notch on a desktop.
     pub insets: fusuma::InsetsMode,
+    /// Open the window full screen. F11 turns it on and off at any time.
+    pub fullscreen: bool,
 }
 
 impl Default for Options {
@@ -122,6 +124,7 @@ impl Default for Options {
             build: RenderLayer::EMPTY,
             round: false,
             insets: fusuma::InsetsMode::Respect,
+            fullscreen: false,
         }
     }
 }
@@ -442,7 +445,12 @@ impl<A: App> Handler<A> {
         let attrs = Window::default_attributes()
             .with_title(self.options.title)
             .with_window_icon(icon)
-            .with_inner_size(LogicalSize::new(w, h));
+            .with_inner_size(LogicalSize::new(w, h))
+            .with_fullscreen(
+                self.options
+                    .fullscreen
+                    .then_some(winit::window::Fullscreen::Borderless(None)),
+            );
         // With an assistive technology to talk to, the adapter must exist before the window is first shown.
         #[cfg(feature = "accessibility")]
         let attrs = attrs.with_visible(false);
@@ -856,6 +864,17 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
                 st.command = m.state().control_key() || m.state().super_key();
             }
             WindowEvent::Ime(ime) => st.ime(ime),
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state == ElementState::Pressed
+                    && event.logical_key
+                        == winit::keyboard::Key::Named(winit::keyboard::NamedKey::F11) =>
+            {
+                let now = st.window.fullscreen();
+                st.window.set_fullscreen(
+                    now.is_none()
+                        .then_some(winit::window::Fullscreen::Borderless(None)),
+                );
+            }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 st.key(&event);
             }
