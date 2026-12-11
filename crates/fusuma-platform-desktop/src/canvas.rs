@@ -19,12 +19,21 @@ use crate::Surfaces;
 #[cfg(feature = "integer")]
 type Chip = Embedded<Frame<Vec<u16>>, Vec<u16>>;
 
+/// Fusuma's own renderer on the window's picture (premultiplied RGBA8, opaque once cleared), with room for a group that
+/// fades as one.
+#[cfg(feature = "sumie")]
+type Sumie =
+    fusuma::renderers::sumie::Embedded<fusuma::renderers::sumie::Frame32<Vec<u32>>, Vec<u32>>;
+
 /// A surface on one of the backends.
 #[derive(Debug)]
 enum Surface {
     /// The microcontrollers' renderer: the picture a chip would draw.
     #[cfg(feature = "integer")]
     Integer(Box<Chip>),
+    /// Fusuma's own renderer, at full resolution.
+    #[cfg(feature = "sumie")]
+    Sumie(Box<Sumie>),
     /// Boxed, like the GPU one: a surface is made once, and this keeps the enum small.
     Cpu(Box<VelloCpu>),
     /// Boxed: a GPU scene is several kilobytes.
@@ -83,6 +92,17 @@ impl Canvas {
                 r.set_fonts(fonts);
                 Surface::Integer(Box::new(r))
             }
+            #[cfg(feature = "sumie")]
+            Backend::Sumie => {
+                let (w, h) = (u16::try_from(width).ok()?, u16::try_from(height).ok()?);
+                let pixels = usize::from(w) * usize::from(h);
+                let mut r = fusuma::renderers::sumie::Embedded::with_layers(
+                    fusuma::renderers::sumie::Frame32::new(w, h, vec![0u32; pixels])?,
+                    vec![0u32; pixels / 4],
+                );
+                r.set_fonts(fonts);
+                Surface::Sumie(Box::new(r))
+            }
             Backend::VelloCpu => {
                 let mut r = vello_cpu::new(width, height)?;
                 r.set_fonts(fonts);
@@ -100,6 +120,8 @@ impl Canvas {
             },
             #[cfg(not(feature = "integer"))]
             Backend::Integer => return None,
+            #[cfg(not(feature = "sumie"))]
+            Backend::Sumie => return None,
         };
         Some(Self {
             surface,
@@ -217,6 +239,22 @@ impl Canvas {
                 }
                 Some(written)
             }
+            #[cfg(feature = "sumie")]
+            Surface::Sumie(r) => {
+                let r: &mut Sumie = r;
+                let drawn = log_err(shell.frame(now_ms, r))?;
+                let region = if hosts.any() {
+                    compose(shell, r, drawn, true, |r, id, rect| {
+                        hosts
+                            .pixels
+                            .as_mut()
+                            .is_some_and(|f| put_pixels(r, bufs, f, id, rect))
+                    })
+                } else {
+                    drawn
+                };
+                Some(copy_rows(r.target().pixels(), width, region, frame))
+            }
             Surface::Cpu(r) => {
                 let r: &mut VelloCpu = r;
                 r.with_scene(vello_cpu::Scene::reset);
@@ -279,6 +317,30 @@ impl Canvas {
             }
         }
     }
+}
+
+/// Copies `region` of a picture `width` wide (`0xAARRGGBB`, opaque) into `dst` as `0x00RRGGBB`; returns the part copied.
+#[cfg(any(feature = "sumie", test))]
+fn copy_rows(src: &[u32], width: u32, region: Rect, dst: &mut [u32]) -> Rect {
+    let w = width as usize;
+    if w == 0 {
+        return Rect::new(0, 0, 0, 0);
+    }
+    let height = (dst.len() / w).min(src.len() / w);
+    let x0 = (region.x.max(0) as usize).min(w);
+    let y0 = (region.y.max(0) as usize).min(height);
+    let x1 = (region.right().max(0) as usize).min(w);
+    let y1 = (region.bottom().max(0) as usize).min(height);
+    if x0 >= x1 || y0 >= y1 {
+        return Rect::new(0, 0, 0, 0);
+    }
+    for y in y0..y1 {
+        let (from, to) = (y * w + x0, y * w + x1);
+        for (d, s) in dst[from..to].iter_mut().zip(&src[from..to]) {
+            *d = s & 0x00ff_ffff;
+        }
+    }
+    Rect::new(x0 as i32, y0 as i32, (x1 - x0) as u32, (y1 - y0) as u32)
 }
 
 /// The buffers a surface is filled through.
@@ -906,6 +968,153 @@ mod tests {
     #[test]
     fn the_gpu_canvas_does_the_same_where_there_is_a_gpu() {
         first_frame_and_a_click(Backend::VelloGpu);
+    }
+
+    #[cfg(feature = "sumie")]
+    #[test]
+    fn sumie_draws_the_showcase_at_full_resolution_and_redraws_on_a_click() {
+        first_frame_and_a_click(Backend::Sumie);
+        let (c, _) = showcase_canvas(Backend::Sumie).unwrap();
+        assert_eq!((c.zoom(), c.app_size()), (1, (1024, 600)), "no squares");
+    }
+
+    /// Sumie draws text from atlases, not outlines, so it is held to its own full redraw, not to Vello: after every frame of a
+    /// dialog's fade out, and at the end, the kept picture is what drawing everything again gives.
+    #[cfg(feature = "sumie")]
+    #[test]
+    fn closing_a_dialog_leaves_nothing_on_sumie() {
+        let (mut c, mut s) = showcase_canvas(Backend::Sumie).unwrap();
+        let mut now = 0;
+        c.frame(&mut s, now).unwrap();
+        let before = c.pixels().to_vec();
+        s.app.ask_delete();
+        for _ in 0..30 {
+            now += 16;
+            c.frame(&mut s, now);
+        }
+        assert_ne!(c.pixels(), &before[..], "the dialog is shown");
+        let cancel = s.app.dialog_nodes()[1].unwrap();
+        let r = s.app.rect_of(cancel).unwrap();
+        let at = Point::new(r.x + 4, r.y + 4);
+        s.input(fusuma::Input::Pointer(Pointer::Down(at)));
+        s.input(fusuma::Input::Pointer(Pointer::Up(at)));
+        for n in 0..30 {
+            now += 16;
+            c.frame(&mut s, now);
+            let kept = c.pixels().to_vec();
+            s.redraw_all();
+            c.frame(&mut s, now);
+            let apart = kept.iter().zip(c.pixels()).filter(|(a, b)| a != b).count();
+            assert_eq!(
+                apart, 0,
+                "{apart} pixels apart from a full redraw {n} frames into the close"
+            );
+        }
+        // The pointer leaves the card it was over when the dialog went, and its hover fades.
+        s.input(fusuma::Input::Pointer(Pointer::Move(Point::new(1020, 595))));
+        for _ in 0..30 {
+            now += 16;
+            c.frame(&mut s, now);
+        }
+        // Only the line at the foot of the page that tells what was last done is new (Vello draws the same); the rest is as
+        // it was before the dialog.
+        let line = Rect::new(0, 540, 300, 40);
+        let apart = before
+            .iter()
+            .zip(c.pixels())
+            .enumerate()
+            .filter(|(i, (a, b))| {
+                a != b && !line.contains(Point::new((i % 1024) as i32, (i / 1024) as i32))
+            })
+            .count();
+        assert_eq!(apart, 0, "nothing of the dialog is left");
+    }
+
+    #[cfg(feature = "sumie")]
+    #[test]
+    fn scrolling_the_sidebar_leaves_no_trace_on_sumie() {
+        scrolling_the_sidebar_leaves_no_trace(Backend::Sumie, 0);
+        scrolling_the_sidebar_leaves_no_trace(Backend::Sumie, 2);
+    }
+
+    #[cfg(feature = "sumie")]
+    #[test]
+    fn sumie_and_the_cpu_draw_the_same_page() {
+        let (mut a, mut sa) = showcase_canvas(Backend::Sumie).unwrap();
+        let (mut b, mut sb) = showcase_canvas(Backend::VelloCpu).unwrap();
+        a.frame(&mut sa, 0).unwrap();
+        b.frame(&mut sb, 0).unwrap();
+        let apart = a
+            .pixels()
+            .iter()
+            .zip(b.pixels())
+            .filter(|(g, c)| {
+                [16, 8, 0]
+                    .iter()
+                    .any(|s| ((**g >> s) & 255).abs_diff((**c >> s) & 255) > 40)
+            })
+            .count();
+        // Text and anti-aliasing differ (atlases against outlines); the page is the same.
+        assert!(apart * 20 < b.pixels().len(), "{apart} pixels apart");
+        assert!(a.pixels().iter().all(|p| p >> 24 == 0), "0x00RRGGBB");
+    }
+
+    /// Draws every gallery page on sumie and on Vello's CPU renderer and writes both as PPM pictures into
+    /// `$FUSUMA_SHOTS` (default the system's temporary folder), to be looked at side by side; checks every page draws.
+    #[cfg(feature = "sumie")]
+    #[test]
+    #[ignore = "writes pictures, run by hand"]
+    fn sumie_pictures_of_every_page() {
+        use std::io::Write as _;
+        let dir = std::env::var("FUSUMA_SHOTS")
+            .map_or_else(|_| std::env::temp_dir(), std::path::PathBuf::from);
+        for backend in [Backend::Sumie, Backend::VelloCpu] {
+            let (mut c, mut s) = showcase_canvas(backend).unwrap();
+            let mut now = 0;
+            c.frame(&mut s, now).unwrap();
+            for (k, page) in fusuma_gallery::Page::ALL.iter().enumerate() {
+                let row = s.app.sidebar_item(*page).unwrap();
+                let r = s.app.rect_of(row).unwrap();
+                let at = Point::new(r.x + 4, r.y + 4);
+                s.input(fusuma::Input::Pointer(Pointer::Down(at)));
+                s.input(fusuma::Input::Pointer(Pointer::Up(at)));
+                s.input(fusuma::Input::Pointer(Pointer::Move(Point::new(1020, 595))));
+                for _ in 0..40 {
+                    now += 50;
+                    c.frame(&mut s, now);
+                }
+                let path = dir.join(format!("{}-{k:02}.ppm", backend.name()));
+                let mut f = std::fs::File::create(&path).unwrap();
+                writeln!(f, "P6 1024 600 255").unwrap();
+                let bytes: Vec<u8> = c
+                    .pixels()
+                    .iter()
+                    .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8])
+                    .collect();
+                f.write_all(&bytes).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn copy_rows_copies_the_region_inside_the_picture_only() {
+        let src: Vec<u32> = (0..12u32).map(|i| 0xff00_0000 | i).collect();
+        let mut dst = vec![7u32; 12];
+        let got = copy_rows(&src, 4, Rect::new(1, 1, 9, 9), &mut dst);
+        assert_eq!(got, Rect::new(1, 1, 3, 2));
+        assert_eq!(dst, [7, 7, 7, 7, 7, 5, 6, 7, 7, 9, 10, 11]);
+        assert_eq!(
+            copy_rows(&src, 4, Rect::new(-9, 0, 2, 2), &mut dst),
+            Rect::new(0, 0, 0, 0)
+        );
+        assert_eq!(
+            copy_rows(&src, 0, Rect::new(0, 0, 2, 2), &mut dst),
+            Rect::new(0, 0, 0, 0)
+        );
+        assert_eq!(
+            copy_rows(&src, 4, Rect::new(5, 0, 2, 2), &mut dst),
+            Rect::new(0, 0, 0, 0)
+        );
     }
 
     #[test]

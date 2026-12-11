@@ -40,7 +40,7 @@ fn build(t: &mut Tree<64>) -> Result<(), fusuma::BuildError> {
 ```toml
 # fusuma.toml: every key is optional
 [render]
-backend = "auto"      # auto, integer, vello-cpu or vello-gpu
+backend = "auto"      # auto, integer, sumie, vello-cpu or vello-gpu
 
 [fonts]
 preset = "legible"    # fusuma, material, legible, plex or noto

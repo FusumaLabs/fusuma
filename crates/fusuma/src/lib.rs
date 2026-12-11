@@ -77,4 +77,7 @@ pub mod renderers {
     /// Vello on the CPU (`renderer-vello-cpu`).
     #[cfg(feature = "renderer-vello-cpu")]
     pub use fusuma_render_vello_cpu as vello_cpu;
+    /// Fusuma's own renderer (`renderer-sumie`).
+    #[cfg(feature = "renderer-sumie")]
+    pub use sumie;
 }

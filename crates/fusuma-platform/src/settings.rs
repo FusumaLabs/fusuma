@@ -2,7 +2,7 @@
 //!
 //! ```toml
 //! [render]
-//! backend = "auto"      # auto (the default), integer, vello-cpu or vello-gpu
+//! backend = "auto"      # auto (the default), integer, sumie, vello-cpu or vello-gpu
 //! fallback = true       # step down to a lighter backend if the chosen one does not fit; default true
 //! min_free_kb = 100     # internal RAM that must stay free after the frame; default 100 (a guess)
 //!

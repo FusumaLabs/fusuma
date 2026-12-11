@@ -34,6 +34,8 @@ multithreading = ["renderer-vello-cpu", "std", "fusuma-render-vello-cpu/multithr
 toml = ["fusuma-platform/toml"]
 # Renderer backends, each linked only when asked for. The platform picks among those linked.
 renderer-integer = ["dep:fusuma-render-integer"]
+# Fusuma's own renderer, `sumie` (on a desktop: RGBA8 at full resolution; `docs/plans/SUMIE.md`).
+renderer-sumie = ["dep:sumie"]
 renderer-vello-cpu = ["dep:fusuma-render-vello-cpu"]
 renderer-vello-gpu = ["dep:fusuma-render-vello"]
 # `fusuma::text`: Parley layout over the linked font families, for an app that lays out text itself.
@@ -46,6 +48,7 @@ fonts = [
     "fusuma-render-vello-cpu?/text",
     "fusuma-render-vello?/text",
     "fusuma-render-integer?/fonts",
+    "sumie?/fonts",
 ]
 # Inter and JetBrains Mono, the default.
 fonts-fusuma = ["fonts", "fusuma-fonts/preset-fusuma"]
@@ -67,9 +70,10 @@ icons = [
     "fusuma-render-vello-cpu?/icons",
     "fusuma-render-vello?/icons",
     "fusuma-render-integer?/icons",
+    "sumie?/icons",
 ]
 # The integer renderer draws every Lucide icon, not only the ones named (a few hundred KB of flash more).
-icons-all = ["icons", "fusuma-render-integer?/icons-all"]
+icons-all = ["icons", "fusuma-render-integer?/icons-all", "sumie?/icons-all"]
 # Avatars (`fusuma::avatars`): pixel robots, creatures, identicons, glyphs and orbits from any seed, at 8, 16 or 32 cells; `Avatar::image`
 # gives an image for the renderers. Also a crate of its own: `fusuma-avatars`.
 avatars = ["dep:fusuma-avatars", "fusuma-avatars/render", "fusuma-avatars/alloc"]
@@ -95,6 +99,7 @@ fusuma-avatars = { workspace = true, optional = true }
 fusuma-vector = { workspace = true, optional = true }
 fusuma-charts = { workspace = true, optional = true }
 fusuma-render-integer = { workspace = true, optional = true }
+sumie = { workspace = true, optional = true }
 fusuma-render-vello-cpu = { workspace = true, optional = true }
 fusuma-render-vello = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }

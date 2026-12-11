@@ -53,13 +53,13 @@ fn flags(args: impl IntoIterator<Item = String>) -> anyhow::Result<Flags> {
         match a.as_str() {
             "--renderer" => {
                 let name = args.next().ok_or_else(|| {
-                    anyhow::anyhow!("--renderer needs auto, integer, vello-cpu or vello-gpu")
+                    anyhow::anyhow!("--renderer needs auto, integer, sumie, vello-cpu or vello-gpu")
                 })?;
                 flags.build.backend = Some(match name.as_str() {
                     "auto" => BackendSetting::Auto,
                     other => BackendSetting::Fixed(Backend::from_name(other).ok_or_else(|| {
                         anyhow::anyhow!(
-                            "unknown renderer '{other}'; auto, integer, vello-cpu or vello-gpu"
+                            "unknown renderer '{other}'; auto, integer, sumie, vello-cpu or vello-gpu"
                         )
                     })?),
                 });
@@ -127,6 +127,10 @@ mod tests {
         assert_eq!(
             flags(args("--renderer vello-cpu")).unwrap().build.backend,
             Some(BackendSetting::Fixed(Backend::VelloCpu))
+        );
+        assert_eq!(
+            flags(args("--renderer sumie")).unwrap().build.backend,
+            Some(BackendSetting::Fixed(Backend::Sumie))
         );
         assert_eq!(
             flags(args("--renderer auto")).unwrap().build.backend,

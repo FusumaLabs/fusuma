@@ -2,13 +2,16 @@
 
 use fusuma::platform::{Backend, Hardware, Machine, Plan, Render, RenderLayer};
 
-/// The backends this crate links: the integer renderer only with the `integer` feature, and then only when asked for
-/// (a computer always has what Vello needs).
-#[cfg(not(feature = "integer"))]
-pub const LINKED: &[Backend] = &[Backend::VelloCpu, Backend::VelloGpu];
-/// The backends this crate links.
-#[cfg(feature = "integer")]
-pub const LINKED: &[Backend] = &[Backend::Integer, Backend::VelloCpu, Backend::VelloGpu];
+/// The backends this crate links: Vello always; the integer renderer with the `integer` feature and Fusuma's own, `sumie`,
+/// with `sumie`, each only when asked for (a computer always has what Vello needs).
+pub const LINKED: &[Backend] = &[
+    #[cfg(feature = "integer")]
+    Backend::Integer,
+    #[cfg(feature = "sumie")]
+    Backend::Sumie,
+    Backend::VelloCpu,
+    Backend::VelloGpu,
+];
 
 /// What a computer has, as far as the choice cares: memory is not a constraint (a frame is a few megabytes),
 /// and `gpu` says whether `wgpu` found an adapter.
@@ -95,17 +98,43 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "sumie")]
+    #[test]
+    fn sumie_is_used_when_asked_for_and_never_chosen() {
+        for gpu in [false, true] {
+            assert_ne!(plan_for(320, 240, gpu, &[]).unwrap().uses, Backend::Sumie);
+            let p = plan_for(800, 600, gpu, &[pin(Backend::Sumie)]).unwrap();
+            assert_eq!(p.uses, Backend::Sumie);
+        }
+    }
+
+    /// A backend not built in is replaced by the nearest lighter one, else the lightest heavier one (the shared rule).
+    #[cfg(not(feature = "sumie"))]
+    #[test]
+    fn sumie_not_built_in_is_replaced() {
+        let p = plan_for(800, 600, false, &[pin(Backend::Sumie)]).unwrap();
+        let want = if cfg!(feature = "integer") {
+            Backend::Integer
+        } else {
+            Backend::VelloCpu
+        };
+        assert_eq!(p.uses, want);
+    }
+
     #[cfg(not(feature = "integer"))]
     #[test]
     fn a_backend_the_desktop_does_not_link_is_replaced_and_the_plan_says_so() {
         let p = plan_for(800, 600, true, &[pin(Backend::Integer)]).unwrap();
-        assert_eq!(
-            (p.choice.backend, p.uses),
-            (Backend::Integer, Backend::VelloCpu)
-        );
+        // Nothing lighter is built in: the lightest heavier one.
+        let (want, name) = if cfg!(feature = "sumie") {
+            (Backend::Sumie, "sumie")
+        } else {
+            (Backend::VelloCpu, "vello-cpu")
+        };
+        assert_eq!((p.choice.backend, p.uses), (Backend::Integer, want));
         assert!(
             p.to_string()
-                .contains("integer is not built in, using vello-cpu"),
+                .contains(&format!("integer is not built in, using {name}")),
             "{p}"
         );
     }

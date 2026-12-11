@@ -1363,6 +1363,7 @@ dependencies = [
  "fusuma-ui",
  "fusuma-vector",
  "serde",
+ "sumie",
  "toml",
 ]
 

@@ -349,6 +349,10 @@ showcase-cpu:
 showcase-integer *args:
     FUSUMA_SETTINGS="{{ justfile_directory() }}/examples/showcase-desktop/fusuma.toml" cargo run --release -p fusuma-showcase-desktop --features integer -- --renderer integer {{ args }}
 
+# Run the showcase on Fusuma's own renderer, sumie, at the window's full resolution
+showcase-sumie *args:
+    FUSUMA_SETTINGS="{{ justfile_directory() }}/examples/showcase-desktop/fusuma.toml" cargo run --release -p fusuma-showcase-desktop --features sumie -- --renderer sumie {{ args }}
+
 # Render every showcase page to PNG on the host (docs/screenshots)
 showcase-shots:
     FUSUMA_SHOWCASE_PNG="{{ justfile_directory() }}/docs/screenshots" cargo test --release -p fusuma-gallery

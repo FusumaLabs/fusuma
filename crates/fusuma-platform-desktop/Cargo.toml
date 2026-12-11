@@ -44,6 +44,9 @@ accessibility = ["dep:fusuma-access", "dep:accesskit_winit"]
 # The microcontrollers' renderer in the window (`backend = "integer"`): the picture a chip would draw, each of its pixels
 # shown as a square of whole screen pixels. For looking at a screen before flashing a board; never chosen automatically.
 integer = ["fusuma/renderer-integer", "fusuma/icons"]
+# Fusuma's own renderer in the window (`backend = "sumie"`): RGBA8 at the window's full resolution. Chosen only by name
+# until it replaces Vello (`docs/plans/SUMIE.md`).
+sumie = ["fusuma/renderer-sumie", "fusuma/icons"]
 
 [dev-dependencies]
 fusuma-gallery = { path = "../../examples/gallery" }

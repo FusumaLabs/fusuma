@@ -25,6 +25,9 @@ pub enum Backend {
     /// `fusuma-render-integer`: integer drawing straight into RGB565; the lightest and fastest, and the one for
     /// chips where Vello has no SIMD (every microcontroller).
     Integer,
+    /// `sumie`, Fusuma's own renderer: the integer renderer's code on premultiplied RGBA8 at the window's full resolution.
+    /// It grows into the one renderer of every machine (`docs/plans/SUMIE.md`); until then it is chosen only by name.
+    Sumie,
     /// `fusuma-render-vello-cpu`: the richest CPU backend, for machines where Vello has SIMD.
     VelloCpu,
     /// `fusuma-render-vello`: Vello on a GPU through `wgpu`.
@@ -33,13 +36,14 @@ pub enum Backend {
 
 impl Backend {
     /// Every backend, lightest first.
-    pub const ALL: [Self; 3] = [Self::Integer, Self::VelloCpu, Self::VelloGpu];
+    pub const ALL: [Self; 4] = [Self::Integer, Self::Sumie, Self::VelloCpu, Self::VelloGpu];
 
     /// The name used in device files and on command lines.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::Integer => "integer",
+            Self::Sumie => "sumie",
             Self::VelloCpu => "vello-cpu",
             Self::VelloGpu => "vello-gpu",
         }
@@ -56,6 +60,7 @@ impl Backend {
     pub const fn variant(self) -> &'static str {
         match self {
             Self::Integer => "Integer",
+            Self::Sumie => "Sumie",
             Self::VelloCpu => "VelloCpu",
             Self::VelloGpu => "VelloGpu",
         }
@@ -66,6 +71,7 @@ impl Backend {
     pub const fn crate_name(self) -> &'static str {
         match self {
             Self::Integer => "fusuma-render-integer",
+            Self::Sumie => "sumie",
             Self::VelloCpu => "fusuma-render-vello-cpu",
             Self::VelloGpu => "fusuma-render-vello",
         }
@@ -76,20 +82,22 @@ impl Backend {
     pub const fn lighter(self) -> Option<Self> {
         match self {
             Self::Integer => None,
-            Self::VelloCpu => Some(Self::Integer),
+            Self::Sumie | Self::VelloCpu => Some(Self::Integer),
             Self::VelloGpu => Some(Self::VelloCpu),
         }
     }
 
     /// RAM the backend needs for a surface of `width` x `height`, in bytes. Measured on an ESP32-C6
     /// and an ESP32-S3 (`tools/bench-c6/RESULT.md`, `tools/bench-s3/RESULT.md` in Hibari): the integer
-    /// renderer's frame is 2 bytes per pixel, `vello_cpu` about 4.8 with its working buffers. The GPU backend keeps its pixels in video memory, so it needs none here.
+    /// renderer's frame is 2 bytes per pixel, `vello_cpu` about 4.8 with its working buffers. `sumie` keeps 4 a pixel and
+    /// room for a faded group of a quarter of the picture (counted, not measured). The GPU backend keeps its pixels in video memory, so it needs none here.
     #[must_use]
     pub const fn memory(self, width: u32, height: u32) -> u64 {
         // u32 x u32 fits in a u64, but the bytes per pixel may not: saturate.
         let pixels = width as u64 * height as u64;
         match self {
             Self::Integer => pixels.saturating_mul(2),
+            Self::Sumie => pixels.saturating_mul(5),
             Self::VelloCpu => pixels.saturating_mul(48) / 10,
             Self::VelloGpu => 0,
         }
@@ -519,10 +527,16 @@ mod tests {
     fn names_round_trip_and_are_unique() {
         for b in Backend::ALL {
             assert_eq!(Backend::from_name(b.name()), Some(b));
-            assert!(b.crate_name().starts_with("fusuma-render"));
+            assert!(b.crate_name().starts_with("fusuma-render") || b == Backend::Sumie);
         }
         assert_eq!(Backend::from_name("vello"), None);
         assert_eq!(Backend::Integer.lighter(), None);
+        assert_eq!(Backend::Sumie.lighter(), Some(Backend::Integer));
+        assert_eq!(Backend::Sumie.memory(100, 10), 5000);
+        for b in Backend::ALL {
+            assert_eq!(Backend::from_name(b.name()), Some(b));
+        }
+        assert_eq!(Backend::from_name("sumie"), Some(Backend::Sumie));
         assert_eq!(Backend::VelloGpu.lighter(), Some(Backend::VelloCpu));
     }
 
