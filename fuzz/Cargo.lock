@@ -520,6 +520,7 @@ dependencies = [
  "fusuma-render-vello",
  "fusuma-render-vello-cpu",
  "fusuma-ui",
+ "sumie",
 ]
 
 [[package]]
