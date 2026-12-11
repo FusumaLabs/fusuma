@@ -115,6 +115,9 @@ pub mod wid {
     pub const CODE_TAB0: Id = Id::new(420);
     /// The "Open" button of the first of the landing page's category cards (nine).
     pub const HOME0: Id = Id::new(440);
+    /// The sidebar's collapse button, and the rail's buttons (the landing page and nine sections) when it is collapsed.
+    pub const SIDE_TOGGLE: Id = Id::new(450);
+    pub const RAIL0: Id = Id::new(451);
 }
 
 /// What the pages send.
@@ -296,6 +299,8 @@ pub enum PageMsg {
     Go(crate::Page),
     /// A section or group row of the sidebar: fold it or open it (the bit of `Model::fold`).
     FoldRow(u8),
+    /// The sidebar's collapse button: down to a rail of icons, or back.
+    SideToggle,
     /// The filter box of the sidebar was typed in.
     SideFilter(fusuma::InputText),
     /// A jump row under the page on show: scroll to the part of the page it names (its place in `Page::parts`).
@@ -820,7 +825,7 @@ pub fn foundations<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a 
 }
 
 /// The icon, the blurb and the first page of each section, for the landing page.
-const SECTION_INFO: [(Icon, &str); 9] = [
+pub(crate) const SECTION_INFO: [(Icon, &str); 9] = [
     (
         Icon::Layers,
         "Colour, type, icons, corners, elevation and motion: what every widget is made from.",
@@ -857,7 +862,7 @@ const SECTION_INFO: [(Icon, &str); 9] = [
 ];
 
 /// The numbers as words: how many pages, sections and designs the landing page counts.
-const NUMS: [&str; 40] = [
+pub(crate) const NUMS: [&str; 40] = [
     "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
     "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32",
     "33", "34", "35", "36", "37", "38", "39",
@@ -880,23 +885,12 @@ pub fn home<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
             .width(Length::Fill(1))
             .gap(look.xs)
     };
-    let targets = wrap((
-        tag(Tone::Info, "desktop"),
-        tag(Tone::Info, "web"),
-        tag(Tone::Info, "phone"),
-        tag(Tone::Info, "watch"),
-        tag(Tone::Info, "esp32"),
-        tag(Tone::Info, "terminal"),
-    ))
-    .width(Length::Fill(1))
-    .gap(look.xs);
     let hero = card((
         text("A UI TOOLKIT · RUST · FROM CHIP TO DESKTOP").caption(),
         row((icon(Icon::Layers), text("Fusuma").title()))
             .gap(look.md)
             .align(CrossAlign::Center),
         paragraph("One set of tokens, widgets, charts and shaders. Swappable designs, every screen from a watch to a desk."),
-        targets,
         divider(),
         grid(
             if look.compact { 2 } else { 5 },

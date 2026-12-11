@@ -604,6 +604,8 @@ pub struct Model {
     pub page: Page,
     /// The sidebar rows folded shut: bit `n` of a section (see `Page::SECTIONS`), bit `9 + n` of a group (`Page::GROUPS`).
     pub fold: u16,
+    /// Whether the sidebar is open, or down to a rail of icons.
+    pub side_open: bool,
     /// What the sidebar's filter box says: only the pages with it in their name, section or group are listed.
     pub side_filter: fusuma::InputText,
     /// Watch only: a page is open (otherwise the tile grid shows).
@@ -677,6 +679,7 @@ impl Model {
         Self {
             page: Page::Home,
             fold: 0,
+            side_open: true,
             side_filter: fusuma::InputText::new(""),
             open: false,
             dark: true,
@@ -1213,6 +1216,7 @@ impl Model {
                 self.status = Buf::fmt(format_args!("Page: {}", page.name()));
             }
             P::FoldRow(bit) => self.fold ^= 1 << bit,
+            P::SideToggle => self.side_open = !self.side_open,
             P::SideFilter(text) => self.side_filter = text,
             P::Jump(i) => {
                 if let Some(title) = self.page.parts().get(usize::from(i)) {
@@ -1389,6 +1393,37 @@ fn grid<C>(window: fusuma::Special<C, Msg>, gap: u32) -> fusuma::Special<C, Msg>
         .height(Length::Fill(1))
         .gap(gap)
         .align(CrossAlign::Stretch)
+}
+
+/// A row of the sidebar that stands for a section (or all of them): its icon, its name, how many pages it holds and, for a
+/// section that folds, a chevron that says whether it is open.
+fn side_row<'a>(
+    symbol: fusuma::Icon,
+    label: &'a str,
+    count: &'a str,
+    open: Option<bool>,
+    selected: bool,
+    on_press: Msg,
+) -> impl fusuma::View<Msg> + 'a {
+    row((
+        // As in a `nav_row`, where the indent is: the item is always the second child.
+        fusuma::show(false, row(())),
+        column((fusuma::item(label, selected)
+            .icon(symbol)
+            .on_select(on_press),))
+        .width(Length::Fill(1))
+        .align(CrossAlign::Stretch),
+        text(count).caption(),
+        open.map(|o| {
+            fusuma::icon(if o {
+                fusuma::Icon::ChevronDown
+            } else {
+                fusuma::Icon::ChevronRight
+            })
+        }),
+    ))
+    .gap(4)
+    .align(CrossAlign::Center)
 }
 
 /// A name `i` places after `base`.
@@ -1649,6 +1684,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
             side,
             fold,
             query,
+            m.side_open,
         );
         let sidebar = lazy(&key, move || {
             // How many pages a row stands for, as text to put at its end.
@@ -1731,32 +1767,43 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                 rows[k].map(|r| match r {
                     Row::Section(sec) => named(
                         nth(wid::SIDE_ROW0, k),
-                        nav_row(
+                        Either::First(side_row(
+                            pages::SECTION_INFO[usize::from(sec)].0,
                             Page::SECTIONS[usize::from(sec)],
-                            0,
+                            NUMS[in_section(sec).min(23)],
                             Some(fold & (1 << sec) == 0 || filtering),
                             false,
-                            NUMS[in_section(sec).min(23)],
                             Msg::FoldRow(sec),
-                        ),
+                        )),
                     ),
                     Row::Group(g) => named(
                         nth(wid::SIDE_ROW0, k),
-                        nav_row(
+                        Either::Second(nav_row(
                             Page::GROUPS[usize::from(g)],
                             1,
                             Some(fold & (1 << (9 + g)) == 0 || filtering),
                             false,
                             NUMS[in_group(g).min(23)],
                             Msg::FoldRow(9 + g),
-                        ),
+                        )),
+                    ),
+                    Row::Page(Page::Home) => named(
+                        nth(wid::SIDEBAR0, 0),
+                        Either::First(side_row(
+                            fusuma::Icon::LayoutGrid,
+                            "All",
+                            pages::NUMS[Page::COUNT - 1],
+                            None,
+                            m.page == Page::Home,
+                            Msg::Go(Page::Home),
+                        )),
                     ),
                     Row::Page(p) => named(
                         nth(
                             wid::SIDEBAR0,
                             Page::ALL.iter().position(|x| *x == p).unwrap_or(0),
                         ),
-                        nav_row(
+                        Either::Second(nav_row(
                             p.name(),
                             match (p, p.group().is_empty()) {
                                 (Page::Home, _) => 0,
@@ -1767,54 +1814,114 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                             p == m.page,
                             "",
                             Msg::Go(p),
-                        ),
+                        )),
                     ),
                     Row::Jump(p, j) => named(
                         nth(wid::SIDE_ROW0, k),
-                        nav_row(
+                        Either::Second(nav_row(
                             p.parts()[usize::from(j)],
                             if p.group().is_empty() { 2 } else { 3 },
                             None,
                             false,
                             "",
                             Msg::Jump(j),
-                        ),
+                        )),
                     ),
                     #[cfg(feature = "code")]
                     Row::Code(p) => named(
                         nth(wid::SIDE_ROW0, k),
-                        nav_row(
+                        Either::Second(nav_row(
                             "Code",
                             if p.group().is_empty() { 2 } else { 3 },
                             None,
                             false,
                             "",
                             Msg::JumpToCode,
-                        ),
+                        )),
                     ),
                 })
             });
-            column((
+            let brand = row((
+                fusuma::icon(fusuma::Icon::Layers),
+                text("Fusuma").title(),
+                styled(Style::new().width(Length::Fill(1)), spacer()),
                 named(
-                    wid::SIDE_FILTER,
-                    text_field(m.side_filter.as_str())
-                        .placeholder("Filter")
-                        .on_input(|t| Msg::SideFilter(fusuma::InputText::new(t))),
+                    wid::SIDE_TOGGLE,
+                    button("")
+                        .icon(fusuma::Icon::ChevronsLeft)
+                        .on_press(Msg::SideToggle),
                 ),
-                scroll(entries)
-                    .cue(fusuma::Cue::Both)
-                    .width(Length::Fill(1))
-                    .height(Length::Fill(1))
-                    .gap(sp.xs)
-                    .align(CrossAlign::Stretch),
             ))
-            .width(Length::Fixed(side))
-            .height(Length::Fill(1))
-            .padding(sp.sm)
             .gap(sp.sm)
-            .align(CrossAlign::Stretch)
-            .background(Surface::Surface)
-            .round(Round::Medium)
+            .align(CrossAlign::Center);
+            if !m.side_open {
+                // A rail: the way in to each section, as an icon.
+                let rail: [_; 10] = core::array::from_fn(|i| {
+                    let (symbol, target) = if i == 0 {
+                        (fusuma::Icon::LayoutGrid, Page::Home)
+                    } else {
+                        let name = Page::SECTIONS[i - 1];
+                        (
+                            pages::SECTION_INFO[i - 1].0,
+                            Page::ALL
+                                .into_iter()
+                                .find(|p| p.section() == name && *p != Page::Home)
+                                .unwrap_or(Page::Foundations),
+                        )
+                    };
+                    named(
+                        fusuma::Id::new(wid::RAIL0.0 + i as u16),
+                        button("").icon(symbol).on_press(Msg::Go(target)),
+                    )
+                });
+                return Either::First(
+                    column((
+                        named(
+                            wid::SIDE_TOGGLE,
+                            button("")
+                                .icon(fusuma::Icon::ChevronsRight)
+                                .on_press(Msg::SideToggle),
+                        ),
+                        scroll(rail)
+                            .width(Length::Fill(1))
+                            .height(Length::Fill(1))
+                            .gap(sp.xs)
+                            .align(CrossAlign::Stretch),
+                    ))
+                    .width(Length::Fixed(theme.control_height.saturating_mul(2)))
+                    .height(Length::Fill(1))
+                    .padding(sp.sm)
+                    .gap(sp.sm)
+                    .align(CrossAlign::Stretch)
+                    .background(Surface::Surface)
+                    .round(Round::Medium),
+                );
+            }
+            Either::Second(
+                column((
+                    brand,
+                    named(
+                        wid::SIDE_FILTER,
+                        text_field(m.side_filter.as_str())
+                            .placeholder("Filter components")
+                            .on_input(|t| Msg::SideFilter(fusuma::InputText::new(t))),
+                    ),
+                    scroll(entries)
+                        .cue(fusuma::Cue::Both)
+                        .width(Length::Fill(1))
+                        .height(Length::Fill(1))
+                        .gap(sp.xs)
+                        .align(CrossAlign::Stretch),
+                    text("Up and down move, Enter opens").caption(),
+                ))
+                .width(Length::Fixed(side))
+                .height(Length::Fill(1))
+                .padding(sp.sm)
+                .gap(sp.sm)
+                .align(CrossAlign::Stretch)
+                .background(Surface::Surface)
+                .round(Round::Medium),
+            )
         });
         Either3::Third(
             row((sidebar, page()))
@@ -3338,7 +3445,9 @@ mod tests {
         );
         s.key(Key::Next);
         assert_eq!(s.tree().focused(), s.theme_button());
-        // The filter box, the sidebar's section row and its Tokens group row come before the first page.
+        // The sidebar's collapse button, the filter box, the section row and its Tokens group row come before the first page.
+        s.key(Key::Next);
+        assert_eq!(s.tree().focused(), s.find(wid::SIDE_TOGGLE));
         s.key(Key::Next);
         assert_eq!(s.tree().focused(), s.find(wid::SIDE_FILTER));
         s.key(Key::Next);
@@ -3937,6 +4046,24 @@ mod tests {
             s.send(Msg::Go(Page::Home));
             s.frame(&mut r).unwrap();
         }
+    }
+
+    #[test]
+    fn the_sidebar_collapses_to_a_rail_of_icons_and_opens_again() {
+        let (mut s, mut r) = app();
+        assert!(s.find(wid::SIDE_FILTER).is_some());
+        let toggle = s.find(wid::SIDE_TOGGLE).unwrap();
+        tap(&mut s, toggle);
+        s.frame(&mut r).unwrap();
+        assert!(s.find(wid::SIDE_FILTER).is_none(), "the filter is gone");
+        let section = s.find(Id::new(wid::RAIL0.0 + 4)).expect("a rail button");
+        tap(&mut s, section);
+        assert_eq!(s.page().section(), Page::SECTIONS[3]);
+        s.frame(&mut r).unwrap();
+        let toggle = s.find(wid::SIDE_TOGGLE).unwrap();
+        tap(&mut s, toggle);
+        s.frame(&mut r).unwrap();
+        assert!(s.find(wid::SIDE_FILTER).is_some());
     }
 
     #[test]
