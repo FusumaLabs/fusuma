@@ -10,8 +10,6 @@ For an agent that starts with no memory of how these were written. Four plans an
 | [MOTION.md](MOTION.md) | motion as design data; enter, exit, scale, rotate; two axes | M1 to M6 |
 | [TSUBO.md](TSUBO.md) | the layout engine: a score against Taffy's fixtures, one walk, CSS coverage | T0 to T6, about 9 weeks |
 
-`RENDERER.md` is the first draft of SUMI.md and is superseded: do not follow it.
-
 ## What these plans are, and are not
 
 They were written from reading the code with CodeGraph, the roadmap and a local clone of Vello (`~/Projects/vello`,
