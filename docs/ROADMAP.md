@@ -170,9 +170,12 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
 - [ ] **`sumie` S2, shadows** (`docs/plans/SUMIE.md`, ELEVATION 1): `draw_elevation` drawn natively (each shadow one
   pass, the box cut out of its own shadow by its coverage, no path clip), `draw_inner_shadow` (a default from four slabs
   of page; sumie in one pass), conformance `smooth_shadows` (fall-off monotonic, no step over 2/255; stacked boxes fail
-  it), glow and inset cases; fuzzed. Open: a shape whose corners differ casts the box of its largest radius, and the
-  fall-off is a smoothstep over the blur where Vello's is the Gaussian closed form, so the Vello oracle (mean error
-  under 1/255) waits for that form to be ported
+  it), glow and inset cases; fuzzed. The fall-off is Vello's closed form in integers (`erf` table, superellipse
+  corners, the narrow-box `delta` and scale), so `crates/sumie/tests/vello_oracle.rs` holds six shadows to Vello's
+  `fill_blurred_rounded_rect` (mean under 1/255, no pixel over 8/255; worst mean 0.25) and to a true Gaussian worked
+  out in `f64` (as near as Vello, within 0.1/255). The rows' ends are worked out once a shadow, so it is faster than
+  before (300x200 blur 24: 51 to 44 us). A shadow reaches its blur past the box (was half), which is what
+  `shadow_reach` already redraws. Open: a shape whose corners differ casts the box of its largest radius
 - [x] Vello CPU and GPU through one adapter (`fusuma-render-vello-common`); the GPU one passes on a real GPU (AMD RX
   7800 XT, Vulkan) and matches the CPU one; tests skip without a GPU
 - [x] Partial redraws: `vello_cpu` rasterises only the damaged area, in bands through one reused 128 KB buffer, pixel
