@@ -4,6 +4,7 @@ For an agent that starts with no memory of how these were written. Four plans an
 
 | File | What |
 |---|---|
+| [CRATES.md](CRATES.md) | fewer crates, the half release yanked, phones by target |
 | [REVIEW.md](REVIEW.md) | the state of the project on 2026-12-11: gaps, the API's rough spots, where the roadmap is dated |
 | [SUMIE.md](SUMIE.md) | our own rendering engine, CPU and GPU in one crate; Vello leaves |
 | [ELEVATION.md](ELEVATION.md) | six levels, two shadows, tone, no room taken, state |
@@ -73,7 +74,13 @@ share files are not worked on at the same time.
 | Enter, exit, stagger | MOTION M2 | M1 | `fusuma-ui/src/springs.rs` |
 | Motion table, scale, rotate; two axes | MOTION M3, M4 | S1 (`transform`) | |
 | Kept layers in motion; the Motion page | MOTION M5, M6 | S5 | |
-| The five small API items; text; 0.3.0 | REVIEW, "What to do" | | |
+| The half release yanked and made impossible | CRATES C1 | none | `.github/`, `scripts/` |
+| Console and panel into `fusuma-cells` | CRATES C2 (those two rows) | none | `crates/fusuma-cells` |
+| The other merges | CRATES C2 | the SUMIE phase each row names | |
+| Phones by target | CRATES C3 | S3 | `fusuma-platform-mobile`, `-desktop` |
+| The layers hold, checked in CI | CRATES C4 | none | manifests |
+| Palette as the source of colours | CRATES C5 | none | `design/` |
+| The five small API items; text; 0.3.0 | REVIEW, "What to do" | CRATES C1, C2; S4 | |
 
 ## A package is done when
 
