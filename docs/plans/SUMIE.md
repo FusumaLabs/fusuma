@@ -13,7 +13,8 @@ One crate that draws Fusuma on a CPU and on a GPU, from a microcontroller to a d
 - **elevation**: two soft shadows on any rounded shape, in closed form;
 - **the Hyprland look**: blur of what is behind a surface, squircles, gradient borders that turn, glow, group opacity,
   dimming, a shader over the screen, motion on everything;
-- **shaders written once in Rust** (pixshade), on the CPU and the GPU;
+- **a shader mechanism**: one interface for a shader on the CPU (a Rust function per pixel) and the GPU (WGSL); no
+  shaders of its own;
 - **geometry**: paths, strokes, dashes, clips by any shape, masks, affine transforms;
 - **speed**: at least Vello's on a user interface, far better on a small change.
 
@@ -93,7 +94,7 @@ crates/sumie/src
 ├── atlas/        alloc: glyphs, images and path pictures; one packer for a CPU pixmap and a GPU texture
 ├── text/         alloc: skrifa outlines into the atlas; ported glyph cache
 ├── gpu/          wgpu: quad, sprite, layer, backdrop, shader, strip pipelines; the persistent target
-└── shader/       the pixshade uniform block; fn pointer on a CPU, WGSL on a GPU
+└── shader/       the Shader trait and the uniform block; fn pointer on a CPU, WGSL on a GPU
 ```
 
 ### Features: what a user writes
@@ -221,9 +222,11 @@ made at build time, in the same atlas format.
 
 ### Shaders
 
-pixshade is the language: a Rust function per pixel on a CPU, WGSL through rust-gpu on a GPU. `sumie` gives it the
-uniform block, `Paint::Shader` on any shape, `Filter::Shader` on a layer (the layer is its input texture) and the
-screen shader.
+`sumie` has the mechanism and no shaders: a `Shader` is a Rust function per pixel on a CPU and a WGSL source on a GPU,
+with one uniform block (time, size, pointer, five colours, eight floats). It is used as `Paint::Shader` on any shape,
+`Filter::Shader` on a layer (the layer is its input texture) and the screen shader. Where the shaders come from is the
+app's business; pixshade is one source (one Rust source for both sides, through rust-gpu) and lives in its own
+repository with its Fusuma adapter ([CRATES.md](CRATES.md)). `sumie` does not depend on it.
 
 ### The Hyprland look, mapped
 
