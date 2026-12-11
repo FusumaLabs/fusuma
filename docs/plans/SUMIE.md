@@ -239,7 +239,7 @@ For the second, `sumie` lends its device and queue (`device()`, `queue()`), take
 (`set_texture(id, &wgpu::Texture)`) and draws it with `draw_image`. The texture is the caller's; `sumie` keeps a view.
 
 Checked 2026-12-11: pixshade's kernels are one WGSL module of 268 **compute** entry points on its own buffers, so they
-come through the second door, not the first. pixshade has the other half since `0e34be7`+1: `Gpu::with_device`,
+come through the second door, not the first. pixshade has the other half since `53ee550`: `Gpu::with_device`,
 `Gpu::draw` (a `Rgba8Unorm` texture, nothing read back), `Gpu::view`. On a CPU the same shaders are plain `Shader`
 functions. The adapter picks the door.
 
