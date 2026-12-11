@@ -81,6 +81,7 @@ Made from `design/components.toml` by the test `design_catalog`; do not edit. Ev
 | `navigation_bar` | The bar at the bottom of a phone: destinations, the chosen one marked. | - | `color/surface` `color/primary` `color/text-muted` | Navigation |
 | `navigation_rail` | The same down the side of a wide screen. | - | `color/surface` `color/primary` `color/text-muted` | Navigation |
 | `item` | A row of a list: chosen, idle, hover and pressed. | chosen, idle, hover, pressed | `item/chosen-fill` `item/chosen-fg` `item/idle-fg` `item/hover-fill` `item/pressed-fill` | Navigation |
+| `nav_pane` | A pane that opens and shuts on a spring and is pulled out or in by the bar beside it: it follows the hand, resists past the ends, keeps the speed of a flick and settles on the nearer end. | - | `color/surface` `color/border` | Overview |
 
 ## Data display
 

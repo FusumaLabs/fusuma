@@ -1789,6 +1789,9 @@ pub enum ActionKind {
     Dropped(NodeId),
     /// A drag ended without a drop: it was let go over nothing that takes it, Escape was pressed, or the pointer left.
     DragCancelled,
+    /// A press on a splitter ended (the finger or the button was let go), or an arrow key moved it: the bar has stopped being
+    /// moved by hand. An app that lets the bar go on a spring (a navigation pane) starts it here.
+    Released,
 }
 
 /// Something that happened in the tree, for the application to handle.

@@ -1331,6 +1331,16 @@ impl ViewMarker for Table<'_> {}
 pub struct Splitter<M> {
     permille: u16,
     on_change: fn(u16) -> M,
+    on_release: Option<M>,
+}
+
+impl<M> Splitter<M> {
+    /// Also sends `message` when the bar is let go (or an arrow key has moved it): the moment an app lets it settle on a spring.
+    #[must_use]
+    pub fn on_release(mut self, message: M) -> Self {
+        self.on_release = Some(message);
+        self
+    }
 }
 
 /// A splitter at `permille` thousandths, sending what `on_change` makes of the new position.
@@ -1349,6 +1359,7 @@ pub const fn splitter<M>(permille: u16, on_change: fn(u16) -> M) -> Splitter<M> 
     Splitter {
         permille,
         on_change,
+        on_release: None,
     }
 }
 
@@ -1360,6 +1371,9 @@ impl<M: Clone> View<M> for Splitter<M> {
     ) -> Result<NodeId, BuildError> {
         let node = cx.tree.splitter(parent, self.permille)?;
         cx.msgs.on(node, Handler::Value(self.on_change));
+        if let Some(m) = &self.on_release {
+            cx.msgs.on(node, Handler::Release(m.clone()));
+        }
         Ok(node)
     }
 
@@ -1369,6 +1383,9 @@ impl<M: Clone> View<M> for Splitter<M> {
             cx.tree.set_slider(node, self.permille);
         }
         cx.msgs.on(node, Handler::Value(self.on_change));
+        if let Some(m) = &self.on_release {
+            cx.msgs.on(node, Handler::Release(m.clone()));
+        }
     }
 }
 

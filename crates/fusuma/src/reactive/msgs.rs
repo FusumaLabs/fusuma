@@ -33,6 +33,8 @@ pub enum Handler<M> {
     DragCancel(M),
     /// Something was dropped on this node.
     Drop(M),
+    /// A splitter was let go (or moved by a key): the hand is off the bar.
+    Release(M),
     /// A virtual list. A row chosen sends a message made from its index in the list, if there is a function for it. The
     /// runner also asks every virtual list that is registered whether it has scrolled to another window, and runs the
     /// view again when it has.
@@ -195,6 +197,7 @@ impl<M: Clone, const K: usize> Msgs<M, K> {
                 (Handler::Swipe(f), ActionKind::Swiped(d)) => Some(f(d)),
                 (Handler::DragStart(m), ActionKind::DragStarted) => Some(m.clone()),
                 (Handler::DragCancel(m), ActionKind::DragCancelled) => Some(m.clone()),
+                (Handler::Release(m), ActionKind::Released) => Some(m.clone()),
                 _ => None,
             })
     }

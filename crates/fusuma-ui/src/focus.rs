@@ -185,6 +185,13 @@ impl<const N: usize> Tree<N> {
                         permille.saturating_add(SLIDER_STEP).min(1000)
                     };
                     self.move_slider(i, to);
+                    if matches!(self.nodes[i].kind, Kind::Splitter { .. }) {
+                        let source = self.id_of(i);
+                        self.push_action(crate::Action {
+                            source,
+                            kind: crate::ActionKind::Released,
+                        });
+                    }
                 }
             }
             Key::Next | Key::Prev | Key::Down | Key::Up => {

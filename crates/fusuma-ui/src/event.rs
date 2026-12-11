@@ -186,6 +186,13 @@ impl<const N: usize> Tree<N> {
                     return true;
                 }
                 self.set_active(i, false);
+                if matches!(self.nodes[i].kind, Kind::Splitter { .. }) {
+                    let source = self.id_of(i);
+                    self.push_action(crate::Action {
+                        source,
+                        kind: crate::ActionKind::Released,
+                    });
+                }
                 if inside
                     && !self.nodes[i].disabled_eff
                     && !self.is_slider(i)

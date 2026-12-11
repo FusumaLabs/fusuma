@@ -1004,6 +1004,14 @@ tokens = ["color/surface", "color/border"]
 look = "The destinations as a rail in a sheet that slides in from the left edge; modal, dimmed behind."
 
 [[component]]
+name = "nav_pane"
+group = "Navigation"
+kind = "drawn"
+page = "Overview"
+tokens = ["color/surface", "color/border"]
+look = "A pane that opens and shuts on a spring and is pulled out or in by the bar beside it: it follows the hand, resists past the ends, keeps the speed of a flick and settles on the nearer end."
+
+[[component]]
 name = "effect"
 group = "Display"
 kind = "drawn"

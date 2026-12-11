@@ -301,6 +301,10 @@ pub enum PageMsg {
     FoldRow(u8),
     /// The sidebar's collapse button: down to a rail of icons, or back.
     SideToggle,
+    /// The bar beside the sidebar was pulled to this share of the row, in thousandths.
+    SideDrag(u16),
+    /// The bar was let go.
+    SideRelease,
     /// The landing page's preferences.
     Animate(bool),
     /// The animation speed, an index of [`SPEEDS`].
