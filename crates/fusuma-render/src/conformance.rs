@@ -1949,9 +1949,66 @@ fn elevation<R: Renderer + Probe>(make: &impl Fn() -> R) {
     }
     let outside = r.pixel(32, 40).expect("below").r;
     assert!(outside < 245, "the shadow around the box stays: {outside}");
+    // A half see-through box over its cut shadow shows the same middle as with no shadow at all.
+    let half = Color::rgba(40, 80, 200, 128);
+    let mut with = fresh(make);
+    with.clear(WHITE).expect("clear");
+    with.draw_elevation(rect, Shape::rounded(4), key, ambient, true)
+        .expect("cut");
+    with.fill_rect(rect, 4, half).expect("box");
+    let mut without = fresh(make);
+    without.clear(WHITE).expect("clear");
+    without.fill_rect(rect, 4, half).expect("box");
+    let native = r.capabilities().alpha && cuts;
+    if native {
+        assert_eq!(
+            with.pixel(32, 26),
+            without.pixel(32, 26),
+            "the shadow does not show through a 50 % box"
+        );
+    }
     // And the clip is given back.
     r.fill_rect(Rect::new(30, 24, 4, 4), 0, RED).expect("after");
     is(&r, 31, 25, RED, "drawing after a cut shadow");
+}
+
+/// The fall-off of a soft shadow is smooth: going out from a box, through a side and through a corner, the shadow only
+/// grows lighter, and by no more than 2/255 from one pixel to the next (stacked translucent boxes fail this: they fade in
+/// steps). For a backend that draws real shadows on 8 bits a channel; not in [`run_all`] (RGB565 has steps of 8/255, and
+/// Vello's adapter stacks boxes).
+///
+/// # Panics
+/// On the first step that is too big or goes the wrong way.
+pub fn smooth_shadows<R: Renderer + Probe>(make: impl Fn() -> R) {
+    use crate::effects::Shadow;
+    use crate::shape::Shape;
+    // What an ambient shadow is: wide and faint.
+    let (rect, s) = (Rect::new(80, 80, 60, 40), Shadow::drop(64, 0, 60));
+    type Walk = (&'static str, (i32, i32), (i32, i32));
+    let walks: [Walk; 4] = [
+        ("right", (140, 100), (1, 0)),
+        ("down", (110, 120), (0, 1)),
+        ("left", (79, 100), (-1, 0)),
+        ("through a corner", (138, 118), (1, 1)),
+    ];
+    for cut in [false, true] {
+        let mut r = make();
+        r.clear(WHITE).expect("clear");
+        r.draw_elevation(rect, Shape::rounded(12), s, Shadow::drop(0, 0, 0), cut)
+            .expect("shadow");
+        for (what, (x, y), (dx, dy)) in walks {
+            let mut last = r.pixel(x, y).expect("in").r;
+            for k in 1..48 {
+                let p = r.pixel(x + k * dx, y + k * dy).expect("in").r;
+                assert!(
+                    p >= last && p - last <= 2,
+                    "{what}, {k} out: {last} then {p} (cut {cut})"
+                );
+                last = p;
+            }
+            assert!(last > 250, "{what}: it fades out ({last})");
+        }
+    }
 }
 
 fn transforms<R: Renderer + Probe>(make: &impl Fn() -> R) {

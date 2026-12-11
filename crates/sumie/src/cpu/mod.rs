@@ -775,7 +775,12 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
     /// A soft shadow in one pass: every pixel gets the alpha its distance from the edge of `s` (the shadow's box, device
     /// pixels) comes to. The rows are a span where the alpha does not change (under the box, and above and below it) and
     /// pixel by pixel at the sides.
-    fn shadow(&mut self, s: &soft::Soft, color: Color) -> Result<(), Error<T::Error>> {
+    fn shadow(
+        &mut self,
+        s: &soft::Soft,
+        color: Color,
+        hole: Option<&cover::RoundRect>,
+    ) -> Result<(), Error<T::Error>> {
         let clip = self.state.clip;
         let (cx0, cy0) = (i64::from(clip.x), i64::from(clip.y));
         let (cx1, cy1) = (cx0 + i64::from(clip.w), cy0 + i64::from(clip.h));
@@ -786,30 +791,69 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
             return Ok(());
         }
         let value: P = px(color);
-        let mut buf = [0u8; 128];
         for y in y0.max(cy0)..y1.min(cy1) {
-            // The columns of the row that all have one alpha.
-            let (a, b, flat) = s.flat(y);
-            let (a, b) = (a.clamp(x0, x1), b.clamp(x0, x1));
             let row = s.row(y);
             // A row the shadow does not reach (above and below a hard one).
             if row.0 == 0 {
                 continue;
             }
-            for (from, to) in [(x0, a), (b, x1)] {
-                let mut x = from;
-                while x < to {
-                    let n = (to - x).min(128) as usize;
-                    for (i, v) in buf[..n].iter_mut().enumerate() {
-                        *v = s.alpha_in(x + i as i64, row, color.a);
+            match hole.filter(|h| y >= h.y0 && y < h.y1) {
+                None => self.shadow_run(s, y, row, (x0, x1), value, color.a, None)?,
+                Some(h) => {
+                    // Beside the box as always; under it only what its edge leaves uncovered, and on a straight row
+                    // nothing at all (its edges lie on whole pixels).
+                    let (hx0, hx1) = (h.x0.clamp(x0, x1), h.x1.clamp(x0, x1));
+                    self.shadow_run(s, y, row, (x0, hx0), value, color.a, None)?;
+                    self.shadow_run(s, y, row, (hx1, x1), value, color.a, None)?;
+                    if h.curved_row(y) {
+                        self.shadow_run(s, y, row, (hx0, hx1), value, color.a, Some(h))?;
                     }
-                    self.blend(x as i32, y as i32, &buf[..n], value)?;
-                    x += n as i64;
                 }
             }
-            self.span(y, a, b, value, soft::scaled(flat, color.a))?;
         }
         Ok(())
+    }
+
+    /// Row `y` of a shadow over the columns `[from, to)`: pixel by pixel where the alpha changes, one span where it does
+    /// not; with `hole`, each pixel keeps only the part the box leaves uncovered.
+    #[allow(clippy::too_many_arguments)]
+    fn shadow_run(
+        &mut self,
+        s: &soft::Soft,
+        y: i64,
+        row: (u32, i64),
+        (from, to): (i64, i64),
+        value: P,
+        alpha: u8,
+        hole: Option<&cover::RoundRect>,
+    ) -> Result<(), Error<T::Error>> {
+        if from >= to {
+            return Ok(());
+        }
+        let (a, b, flat) = s.flat(y);
+        let (a, b) = match hole {
+            // Under the box's corner every pixel is its own.
+            Some(_) => (to, to),
+            None => (a.clamp(from, to), b.clamp(from, to)),
+        };
+        let mut buf = [0u8; 128];
+        for (from, to) in [(from, a), (b, to)] {
+            let mut x = from;
+            while x < to {
+                let n = (to - x).min(128) as usize;
+                for (i, v) in buf[..n].iter_mut().enumerate() {
+                    let at = x + i as i64;
+                    *v = s.alpha_in(at, row, alpha);
+                    if let Some(h) = hole {
+                        let open = 255 - u32::from(h.coverage(at, y));
+                        *v = ((u32::from(*v) * open + 127) / 255) as u8;
+                    }
+                }
+                self.blend(x as i32, y as i32, &buf[..n], value)?;
+                x += n as i64;
+            }
+        }
+        self.span(y, a, b, value, soft::scaled(flat, alpha))
     }
 
     /// The translation, in pixels.
@@ -1156,7 +1200,45 @@ where
         let Some(soft) = soft::Soft::new(at, (rect.w, rect.h), radius, &shadow) else {
             return Ok(());
         };
-        self.shadow(&soft, shadow.color)
+        self.shadow(&soft, shadow.color, None)
+    }
+
+    /// Both shadows in one call, each one pass; with `cut`, nothing under the box but what its round edge leaves
+    /// uncovered, so a translucent box does not show its own shadow (no path clip needed).
+    fn draw_elevation(
+        &mut self,
+        rect: Rect,
+        shape: fusuma_render::Shape,
+        key: Shadow,
+        ambient: Shadow,
+        cut: bool,
+    ) -> Result<(), Self::Error> {
+        let b = shape.bounds(rect);
+        if b.is_empty() || !self.target.can_blend() {
+            return Ok(());
+        }
+        let radius = shape.radius(rect);
+        let (tx, ty) = self.offset();
+        let (x, y) = (i64::from(b.x) + tx, i64::from(b.y) + ty);
+        let hole = cut.then(|| {
+            cover::RoundRect::new(
+                x,
+                y,
+                x + i64::from(b.w),
+                y + i64::from(b.h),
+                i64::from(radius) * 256,
+            )
+        });
+        for s in [ambient, key] {
+            if s.color.a == 0 {
+                continue;
+            }
+            let at = (x + i64::from(s.offset.0), y + i64::from(s.offset.1));
+            if let Some(soft) = soft::Soft::new(at, (b.w, b.h), radius, &s) {
+                self.shadow(&soft, s.color, hole.as_ref())?;
+            }
+        }
+        Ok(())
     }
 
     fn push_layer(&mut self, rect: Rect, alpha: u8) -> Result<bool, Self::Error> {
@@ -1609,6 +1691,142 @@ mod tests {
         });
         fusuma_render::conformance::run_all(|| wide(200, 120, 0));
         fusuma_render::conformance::run_all(|| wide(64, 64, 64 * 64));
+    }
+
+    #[test]
+    fn on_rgba8_shadows_fall_off_smoothly_and_the_box_hides_its_own() {
+        fusuma_render::conformance::smooth_shadows(|| wide(240, 200, 0));
+        // The stacked boxes of the default do not: the suite would catch a backend that fell back to them.
+        let stacked = std::panic::catch_unwind(|| {
+            fusuma_render::conformance::smooth_shadows(|| Stacked(wide(240, 200, 0)));
+        });
+        assert!(stacked.is_err(), "stacked boxes are not smooth");
+        // Cut: under the box nothing, beside it the same shadow as uncut.
+        let (rect, s) = (Rect::new(40, 40, 60, 40), Shadow::drop(16, 4, 160));
+        let none = Shadow::drop(0, 0, 0);
+        let mut cut = wide(160, 140, 0);
+        let mut whole = wide(160, 140, 0);
+        for (r, c) in [(&mut cut, true), (&mut whole, false)] {
+            r.clear(Color::WHITE).unwrap();
+            r.draw_elevation(rect, fusuma_render::Shape::rounded(10), s, none, c)
+                .unwrap();
+        }
+        assert_eq!(cut.pixel(70, 60), Some(Color::WHITE), "the middle");
+        assert_eq!(
+            cut.pixel(70, 40),
+            Some(Color::WHITE),
+            "the top row, a corner row"
+        );
+        assert_eq!(cut.pixel(70, 79), Some(Color::WHITE), "the bottom row");
+        assert_eq!(
+            cut.pixel(41, 60),
+            Some(Color::WHITE),
+            "inside a straight edge"
+        );
+        assert_ne!(whole.pixel(70, 60), Some(Color::WHITE));
+        for (x, y) in [(39, 60), (70, 81), (110, 90), (20, 30)] {
+            assert_eq!(
+                cut.pixel(x, y),
+                whole.pixel(x, y),
+                "beside the box at {x},{y}"
+            );
+        }
+        // Uncut, each shadow is what `draw_shadow` draws, offset either way and spread.
+        let key = Shadow {
+            offset: (-5, 3),
+            blur: 14,
+            spread: 2,
+            color: Color::rgba(0, 0, 0, 150),
+        };
+        let ambient = Shadow {
+            offset: (4, 0),
+            blur: 30,
+            spread: -1,
+            color: Color::rgba(0, 0, 0, 50),
+        };
+        let mut one = wide(160, 140, 0);
+        let mut two = wide(160, 140, 0);
+        one.clear(Color::WHITE).unwrap();
+        two.clear(Color::WHITE).unwrap();
+        one.draw_elevation(rect, fusuma_render::Shape::rounded(10), key, ambient, false)
+            .unwrap();
+        two.draw_shadow(rect, 10, ambient).unwrap();
+        two.draw_shadow(rect, 10, key).unwrap();
+        assert_eq!(one.target().pixels(), two.target().pixels());
+        // On a round corner the pixel the box half covers keeps some of its shadow, one it leaves keeps all.
+        let (c, w) = (cut.pixel(42, 43).unwrap().r, whole.pixel(42, 43).unwrap().r);
+        assert!(
+            c > w && c < 255,
+            "a corner pixel keeps part: {c} against {w}"
+        );
+        assert_eq!(
+            cut.pixel(40, 40),
+            whole.pixel(40, 40),
+            "outside the corner's circle"
+        );
+    }
+
+    /// A renderer whose `draw_elevation` and `draw_shadow` are the defaults (stacked boxes).
+    struct Stacked(Wide);
+    impl Renderer for Stacked {
+        type Error = <Wide as Renderer>::Error;
+        fn size(&self) -> fusuma_render::Size {
+            self.0.size()
+        }
+        fn capabilities(&self) -> fusuma_render::Capabilities {
+            self.0.capabilities()
+        }
+        fn clear(&mut self, c: Color) -> Result<(), Self::Error> {
+            self.0.clear(c)
+        }
+        fn fill_rect(&mut self, r: Rect, rad: u32, c: Color) -> Result<(), Self::Error> {
+            self.0.fill_rect(r, rad, c)
+        }
+        fn stroke_rect(&mut self, r: Rect, rad: u32, w: u32, c: Color) -> Result<(), Self::Error> {
+            self.0.stroke_rect(r, rad, w, c)
+        }
+        fn draw_text(&mut self, t: &str, at: Point, s: &TextStyle) -> Result<(), Self::Error> {
+            self.0.draw_text(t, at, s)
+        }
+        fn measure_text(&self, t: &str, s: &TextStyle) -> fusuma_render::Size {
+            self.0.measure_text(t, s)
+        }
+        fn save(&mut self) -> Result<(), Self::Error> {
+            self.0.save()
+        }
+        fn restore(&mut self) -> Result<(), Self::Error> {
+            self.0.restore()
+        }
+        fn clip(&mut self, r: Rect) -> Result<(), Self::Error> {
+            self.0.clip(r)
+        }
+        fn translate(&mut self, x: i32, y: i32) -> Result<(), Self::Error> {
+            self.0.translate(x, y)
+        }
+        fn fill_circle(&mut self, c: Point, r: u32, col: Color) -> Result<(), Self::Error> {
+            self.0.fill_circle(c, r, col)
+        }
+        fn fill_path(&mut self, p: &[PathCmd], c: Color) -> Result<(), Self::Error> {
+            self.0.fill_path(p, c)
+        }
+        fn stroke_path(&mut self, p: &[PathCmd], w: u32, c: Color) -> Result<(), Self::Error> {
+            self.0.stroke_path(p, w, c)
+        }
+        fn draw_image(
+            &mut self,
+            i: &fusuma_render::Image<'_>,
+            at: Point,
+        ) -> Result<(), Self::Error> {
+            self.0.draw_image(i, at)
+        }
+        fn clip_path(&mut self, p: &[PathCmd]) -> Result<bool, Self::Error> {
+            self.0.clip_path(p)
+        }
+    }
+    impl Probe for Stacked {
+        fn pixel(&self, x: i32, y: i32) -> Option<Color> {
+            self.0.pixel(x, y)
+        }
     }
 
     #[test]
@@ -3321,6 +3539,26 @@ mod atlas_text_tests {
         assert!(
             px.iter().filter(|&&p| p == 0xffff).count() > 20,
             "but the strokes are there"
+        );
+    }
+
+    #[test]
+    fn a_target_that_cannot_blend_gets_no_shadow() {
+        let mut r = Embedded::new(Plain(Frame::new(80, 60, vec![0xffffu16; 80 * 60]).unwrap()));
+        let s = fusuma_render::effects::Shadow::drop(12, 3, 255);
+        for cut in [false, true] {
+            r.draw_elevation(
+                Rect::new(20, 20, 30, 20),
+                fusuma_render::Shape::rounded(6),
+                s,
+                s,
+                cut,
+            )
+            .unwrap();
+        }
+        assert!(
+            r.target().0.pixels().iter().all(|&p| p == 0xffff),
+            "nothing drawn"
         );
     }
 
