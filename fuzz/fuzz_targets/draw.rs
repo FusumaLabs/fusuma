@@ -7,7 +7,7 @@ use fusuma_render::{
     Align, Color, CornerKind, CornerSet, CornerStyle, Dash, Image, PathCmd, Point, Probe, Rect,
     Renderer, TextStyle,
 };
-use fusuma_render_integer::{Dither, Embedded, Frame, MonoFrame};
+use fusuma_render_integer::{Dither, Embedded, Frame, Frame32, MonoFrame};
 use libfuzzer_sys::fuzz_target;
 
 struct Bytes<'a>(&'a [u8]);
@@ -291,6 +291,20 @@ fuzz_target!(|data: &[u8]| {
         vec![0u16; 600],
     );
     run(&mut l, data);
+    // The window's format (premultiplied RGBA8), with room for layers: every pixel stays premultiplied (no channel above
+    // its alpha).
+    let mut w = Embedded::with_layers(
+        Frame32::new(48, 40, vec![0u32; 48 * 40]).unwrap(),
+        vec![0u32; 600],
+    );
+    run(&mut w, data);
+    for &p in w.target().pixels() {
+        let a = p >> 24;
+        assert!(
+            (p >> 16) & 0xff <= a && (p >> 8) & 0xff <= a && p & 0xff <= a,
+            "not premultiplied: {p:08x}"
+        );
+    }
     let mut s = fusuma_render_vello_cpu::new(48, 40).unwrap();
     run(&mut s, data);
     // The one-bit frame (e-paper), both ways of turning colours to black and white; 45 wide so the last byte of a row is partly

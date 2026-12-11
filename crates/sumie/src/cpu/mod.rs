@@ -4,11 +4,13 @@ mod frame;
 #[cfg(feature = "icons")]
 mod icon;
 mod mono;
+mod pixel;
 
 use crate::raster::{cover, fill, soft};
 
-pub use frame::{Blend, Frame, PixelSource, mix565};
+pub use frame::{Blend, Buffer, Frame, Frame32, PixelSource, mix565};
 pub use mono::{Dither, MonoFrame, luma565};
+pub use pixel::{Pixel, Rgba8};
 
 use core::fmt::Debug;
 
@@ -16,7 +18,6 @@ use embedded_graphics::{
     draw_target::DrawTargetExt,
     geometry::Size as EgSize,
     mono_font::MonoTextStyle,
-    pixelcolor::{IntoStorage, Rgb565},
     prelude::{DrawTarget, Drawable, Point as EgPoint},
     primitives::Rectangle,
     text::{Baseline, Text},
@@ -75,19 +76,19 @@ struct Masked<'a, T> {
     round: [Option<cover::RoundRect>; ROUNDS],
 }
 
-impl<T: DrawTarget<Color = Rgb565>> embedded_graphics::geometry::Dimensions for Masked<'_, T> {
+impl<P: Pixel, T: DrawTarget<Color = P>> embedded_graphics::geometry::Dimensions for Masked<'_, T> {
     fn bounding_box(&self) -> Rectangle {
         self.target.bounding_box()
     }
 }
 
-impl<T: DrawTarget<Color = Rgb565>> DrawTarget for Masked<'_, T> {
-    type Color = Rgb565;
+impl<P: Pixel, T: DrawTarget<Color = P>> DrawTarget for Masked<'_, T> {
+    type Color = P;
     type Error = T::Error;
 
     fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
     where
-        I: IntoIterator<Item = embedded_graphics::Pixel<Rgb565>>,
+        I: IntoIterator<Item = embedded_graphics::Pixel<P>>,
     {
         let round = self.round;
         self.target.draw_iter(pixels.into_iter().filter(|p| {
@@ -98,12 +99,12 @@ impl<T: DrawTarget<Color = Rgb565>> DrawTarget for Masked<'_, T> {
 }
 
 /// `text` (bitmap font, runs of one font each) from `origin` on `t`.
-fn bitmap_text<D: DrawTarget<Color = Rgb565>>(
+fn bitmap_text<P: Pixel, D: DrawTarget<Color = P>>(
     t: &mut D,
     (text, size): (&str, u32),
     origin: EgPoint,
     advance: i32,
-    colour: Rgb565,
+    colour: P,
 ) -> Result<(), D::Error> {
     // Nearly every text is one run of one font; a text with Romanian or Cyrillic letters is a few.
     for run in runs(text, size) {
@@ -123,42 +124,41 @@ pub use fusuma_render::bitmap::{font_for, font_for_char, runs, text_size};
 /// The widest window half a blur uses (a bigger blur is the same window drawn again).
 const BLUR_MAX: u32 = fusuma_render::BLUR_REACH;
 
-/// Blurs `n` pixels of `data` (565 colours) that start at `base` and are `stride` apart, in place: each becomes the average of
-/// the `2 * reach + 1` around it, with the first and last repeated past the ends.
-fn box_blur(data: &mut [u16], base: usize, stride: usize, n: usize, reach: usize) {
+/// Blurs `n` pixels of `data` (stored values of `P`) that start at `base` and are `stride` apart, in place: each becomes the
+/// average of the `2 * reach + 1` around it, with the first and last repeated past the ends.
+#[inline(never)]
+fn box_blur<P: Pixel>(data: &mut [P::Stored], base: usize, stride: usize, n: usize, reach: usize) {
     if n < 2 || reach == 0 {
         return;
     }
     let at = |k: usize| base + k * stride;
-    let parts = |c: u16| {
-        (
-            u32::from(c >> 11),
-            u32::from((c >> 5) & 63),
-            u32::from(c & 31),
-        )
-    };
     let (first, last) = (data[at(0)], data[at(n - 1)]);
-    let get = |data: &[u16], i: isize| match usize::try_from(i) {
+    let get = |data: &[P::Stored], i: isize| match usize::try_from(i) {
         Err(_) => first,
         Ok(i) if i >= n => last,
         Ok(i) => data[at(i)],
     };
     let reach_i = reach as isize;
     let window = 2 * reach as u32 + 1;
-    let (mut r, mut g, mut b) = (0u32, 0u32, 0u32);
+    let mut sum = (0u32, 0u32, 0u32, 0u32);
+    let add =
+        |s: (u32, u32, u32, u32), p: [u32; 4]| (s.0 + p[0], s.1 + p[1], s.2 + p[2], s.3 + p[3]);
     for j in -reach_i..=reach_i {
-        let (pr, pg, pb) = parts(get(data, j));
-        (r, g, b) = (r + pr, g + pg, b + pb);
+        sum = add(sum, P::parts(get(data, j)));
     }
     // The originals of the last `reach + 1` pixels (the ones this pass has already overwritten).
-    let mut ring = [0u16; BLUR_MAX as usize + 1];
+    let mut ring = [P::Stored::default(); BLUR_MAX as usize + 1];
     let slots = reach + 1;
+    let half = window / 2;
     for i in 0..n {
         ring[i % slots] = data[at(i)];
-        let half = window / 2;
-        data[at(i)] = ((((r + half) / window) << 11)
-            | (((g + half) / window) << 5)
-            | ((b + half) / window)) as u16;
+        let (r, g, b, a) = sum;
+        data[at(i)] = P::join([
+            (r + half) / window,
+            (g + half) / window,
+            (b + half) / window,
+            (a + half) / window,
+        ]);
         // Out goes the pixel `reach` behind, in comes the one `reach + 1` ahead.
         let out = i as isize - reach_i;
         let gone = if out < 0 {
@@ -167,8 +167,9 @@ fn box_blur(data: &mut [u16], base: usize, stride: usize, n: usize, reach: usize
             ring[out as usize % slots]
         };
         let came = get(data, i as isize + reach_i + 1);
-        let ((a, c, d), (e, f, k)) = (parts(gone), parts(came));
-        (r, g, b) = (r + e - a, g + f - c, b + k - d);
+        let (g, c) = (P::parts(gone), P::parts(came));
+        sum = add(sum, c);
+        sum = (sum.0 - g[0], sum.1 - g[1], sum.2 - g[2], sum.3 - g[3]);
     }
 }
 
@@ -188,8 +189,9 @@ fn isqrt9(n: u32) -> u8 {
     root.min(255) as u8
 }
 
-fn rgb565(c: Color) -> Rgb565 {
-    Rgb565::new(c.r >> 3, c.g >> 2, c.b >> 3)
+/// `c` as a pixel of `P`, opaque.
+fn px<P: Pixel>(c: Color) -> P {
+    P::from_raw(P::pack(c))
 }
 
 fn eg_rect(r: Rect) -> Rectangle {
@@ -213,7 +215,7 @@ struct Layer {
 /// A shape in device pixels, with its rows and its columns that are inside the clip.
 type Placed = (cover::Shape, (i64, i64), (i64, i64));
 
-/// The Fusuma renderer for an `embedded-graphics` RGB565 target.
+/// The Fusuma renderer for an `embedded-graphics` target of RGB565 or premultiplied RGBA8 pixels ([`Pixel`]).
 ///
 /// `L` is the room for layers (groups faded as one): none by default, so nothing is paid for it; give it a buffer with
 /// [`with_layers`](Self::with_layers).
@@ -235,17 +237,17 @@ pub struct Embedded<T, L = [u16; 0]> {
     fonts: fusuma_fonts::FontSet,
 }
 
-impl<T: DrawTarget<Color = Rgb565>> Embedded<T> {
+impl<P: Pixel, T: DrawTarget<Color = P>> Embedded<T, [P::Stored; 0]> {
     /// Draws on `target`; the surface is the target's bounding box, which must start at (0, 0).
     pub fn new(target: T) -> Self {
         Embedded::with_layers(target, [])
     }
 }
 
-impl<T: DrawTarget<Color = Rgb565>, L> Embedded<T, L> {
+impl<P: Pixel, T: DrawTarget<Color = P>, L> Embedded<T, L> {
     /// Draws on `target`, with `store` as the room for layers: a group that is faded as one keeps the picture under it there
-    /// while it is drawn, a pixel (`u16`) for each pixel of its area, so the store says how big a faded group can be (a toast
-    /// of 200 x 60 needs 12 000). A `Vec<u16>`, an array or a `&mut [u16]`.
+    /// while it is drawn, a stored pixel (`u16` for RGB565, `u32` for RGBA8) for each pixel of its area, so the store says how
+    /// big a faded group can be (a toast of 200 x 60 needs 12 000). A `Vec`, an array or a `&mut` slice.
     pub fn with_layers(target: T, store: L) -> Self {
         let b = target.bounding_box();
         let size = Size::new(b.size.width, b.size.height);
@@ -316,7 +318,9 @@ impl<T: DrawTarget<Color = Rgb565>, L> Embedded<T, L> {
     }
 }
 
-impl<T: DrawTarget<Color = Rgb565> + Blend, L: AsRef<[u16]> + AsMut<[u16]>> Embedded<T, L> {
+impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L: AsRef<[P::Stored]> + AsMut<[P::Stored]>>
+    Embedded<T, L>
+{
     /// Ends a blended layer: each pixel the group changed in `area` is mixed with the picture that was under it (kept in the store
     /// from `start`) the way `mode` says, then faded by `alpha` back toward that picture. Pixels it left alone are not touched.
     fn mix_back(&mut self, area: Rect, alpha: u8, mode: BlendMode, start: usize) {
@@ -325,8 +329,8 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L: AsRef<[u16]> + AsMut<[u16]>> Embe
             let top = (1u32 << bits) - 1;
             (v * 255 + top / 2) / top
         };
-        let mut drawn = [0u16; 128];
-        let mut out = [0u16; 128];
+        let mut drawn = [P::Stored::default(); 128];
+        let mut out = [P::Stored::default(); 128];
         let mut cover = [0u8; 128];
         for k in 0..area.h as usize {
             for i in (0..w).step_by(128) {
@@ -339,14 +343,17 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L: AsRef<[u16]> + AsMut<[u16]>> Embe
                 for j in 0..n {
                     let back = self.store.as_ref()[from + j];
                     cover[j] = if drawn[j] == back { 0 } else { 255 };
-                    let channel = |shift: u32, bits: u32| {
-                        let mask = (1u16 << bits) - 1;
-                        let b = expand(u32::from((back >> shift) & mask), bits) as u8;
-                        let s = expand(u32::from((drawn[j] >> shift) & mask), bits) as u8;
-                        u16::from(mode.mix(b, s) >> (8 - bits))
-                    };
-                    let mixed = (channel(11, 5) << 11) | (channel(5, 6) << 5) | channel(0, 5);
-                    out[j] = frame::mix565(back, mixed, alpha);
+                    let (b, d) = (P::parts(back), P::parts(drawn[j]));
+                    let mut mixed = [0u32; 4];
+                    for c in 0..4 {
+                        let bits = P::BITS[c];
+                        if bits == 0 {
+                            continue;
+                        }
+                        let (b, s) = (expand(b[c], bits) as u8, expand(d[c], bits) as u8);
+                        mixed[c] = u32::from(mode.mix(b, s) >> (8 - bits));
+                    }
+                    out[j] = P::mix(back, P::join(mixed), alpha);
                 }
                 self.target.blend_colors(x, y, &cover[..n], &out[..n]);
             }
@@ -354,7 +361,7 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L: AsRef<[u16]> + AsMut<[u16]>> Embe
     }
 }
 
-impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
+impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
     /// Which of the `buf.len()` pixels of row `y` from `x` the rounded clips leave, and for a part of them how much of each
     /// (0 to 255, in `buf`). With no rounded clip, all of them.
     fn clip_cover(&self, y: i64, x: i64, buf: &mut [u8]) -> Cover {
@@ -404,7 +411,7 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
     }
 
     /// Mixes `colors` into row `y` from `x`, each at its `alpha`, inside the clips (see [`Blend::blend_colors`]).
-    fn blend_colors_in(&mut self, x: i64, y: i64, alpha: &[u8], colors: &[u16]) {
+    fn blend_colors_in(&mut self, x: i64, y: i64, alpha: &[u8], colors: &[P::Stored]) {
         if self.state.round[0].is_none() {
             self.target.blend_colors(x as i32, y as i32, alpha, colors);
             return;
@@ -425,7 +432,7 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
         y: i64,
         x0: i64,
         x1: i64,
-        color: Rgb565,
+        color: P,
         alpha: u8,
     ) -> Result<(), Error<T::Error>> {
         if x1 <= x0 || alpha == 0 {
@@ -460,7 +467,7 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
         y: i64,
         x0: i64,
         x1: i64,
-        color: Rgb565,
+        color: P,
         alpha: u8,
     ) -> Result<(), Error<T::Error>> {
         // Inside the clip, which is inside the target: these fit `i32`.
@@ -482,13 +489,7 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
 
     /// Mixes `alpha` (one entry a pixel from `(x, y)`) of `color` into the target, inside the clips; a target that cannot
     /// blend gets the pixels at least half covered, solid.
-    fn blend(
-        &mut self,
-        x: i32,
-        y: i32,
-        alpha: &[u8],
-        color: Rgb565,
-    ) -> Result<(), Error<T::Error>> {
+    fn blend(&mut self, x: i32, y: i32, alpha: &[u8], color: P) -> Result<(), Error<T::Error>> {
         if self.state.round[0].is_none() {
             return self.blend_plain(x, y, alpha, color);
         }
@@ -508,7 +509,7 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
         x: i32,
         y: i32,
         alpha: &[u8],
-        color: Rgb565,
+        color: P,
     ) -> Result<(), Error<T::Error>> {
         if self.target.blend_row(x, y, alpha, color) {
             return Ok(());
@@ -565,7 +566,7 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
         (vx0, vx1): (i64, i64),
         color: Color,
     ) -> Result<(), Error<T::Error>> {
-        let value = rgb565(color);
+        let value: P = px(color);
         let opacity = u32::from(color.a);
         match shape.row(y) {
             cover::Row::Empty => {}
@@ -606,13 +607,14 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
         (vx0, vx1): (i64, i64),
         (g, width): (&Gradient, u32),
     ) -> Result<(), Error<T::Error>> {
-        let (mut colors, mut opacity, mut alpha) = ([0u16; 128], [0u8; 128], [0u8; 128]);
+        let (mut colors, mut opacity, mut alpha) =
+            ([P::Stored::default(); 128], [0u8; 128], [0u8; 128]);
         let mut x = vx0;
         while x < vx1 {
             let n = (vx1 - x).min(128) as usize;
             for i in 0..n {
                 let c = g.at((x + i as i64 - shape.outer.x0) as u32, width);
-                colors[i] = rgb565(c).into_storage();
+                colors[i] = P::pack(c);
                 opacity[i] = c.a;
             }
             // Columns that hide what is under them are copied where the edge is straight: nothing to mix.
@@ -654,10 +656,13 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
         g: &Gradient,
     ) -> Result<(), Error<T::Error>> {
         const STEPS: u32 = 256;
-        let (mut table, mut opacity) = ([0u16; STEPS as usize], [0u8; STEPS as usize]);
+        let (mut table, mut opacity) = (
+            [P::Stored::default(); STEPS as usize],
+            [0u8; STEPS as usize],
+        );
         for k in 0..STEPS {
             let c = g.at(k, STEPS);
-            table[k as usize] = rgb565(c).into_storage();
+            table[k as usize] = P::pack(c);
             opacity[k as usize] = c.a;
         }
         let o = shape.outer;
@@ -666,7 +671,7 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
         // `w * w + h * h` and is the last colour.
         let inv = (u64::from((STEPS - 1) * (STEPS - 1)) << 32) / (w * w + h * h).max(1);
         let (mx, my) = (o.x0 * 2 + w as i64, o.y0 * 2 + h as i64);
-        let (mut colors, mut alpha) = ([0u16; 128], [0u8; 128]);
+        let (mut colors, mut alpha) = ([P::Stored::default(); 128], [0u8; 128]);
         let mut x = vx0;
         for y in y0..y1 {
             let dy = (y * 2 + 1 - my).unsigned_abs();
@@ -721,7 +726,8 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
     ) -> Result<(), Error<T::Error>> {
         let o = shape.outer;
         let frame = ShaderCx::new((o.x1 - o.x0) as u32, (o.y1 - o.y0) as u32, uniforms);
-        let (mut shades, mut colors, mut alpha) = ([Color::BLACK; 128], [0u16; 128], [0u8; 128]);
+        let (mut shades, mut colors, mut alpha) =
+            ([Color::BLACK; 128], [P::Stored::default(); 128], [0u8; 128]);
         for y in y0..y1 {
             let row = shape.row(y);
             if matches!(row, cover::Row::Empty) {
@@ -738,7 +744,8 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
                 );
                 let mut solid = true;
                 for i in 0..n {
-                    colors[i] = rgb565(shades[i]).into_storage();
+                    let c = shades[i];
+                    colors[i] = P::pack_rgb(c.r, c.g, c.b);
                     alpha[i] = shades[i].a;
                     solid &= alpha[i] == 255;
                 }
@@ -778,7 +785,7 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
         if x0 >= x1 {
             return Ok(());
         }
-        let value = rgb565(color);
+        let value: P = px(color);
         let mut buf = [0u8; 128];
         for y in y0.max(cy0)..y1.min(cy1) {
             // The columns of the row that all have one alpha.
@@ -838,7 +845,7 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
         }
         let (x0, y0) = (i64::from(clip.x), i64::from(clip.y));
         let bounds = (x0, y0, x0 + i64::from(clip.w), y0 + i64::from(clip.h));
-        let value = rgb565(color);
+        let value: P = px(color);
         let opacity = u32::from(color.a);
         let mut result = Ok(());
         let mut buf = [0u8; 256];
@@ -885,7 +892,7 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
         let clip = self.state.clip;
         let (cx0, cy0) = (i64::from(clip.x), i64::from(clip.y));
         let (cx1, cy1) = (cx0 + i64::from(clip.w), cy0 + i64::from(clip.h));
-        let color = rgb565(style.color);
+        let color: P = px(style.color);
         let opacity = u32::from(style.color.a);
         let mut buf = [0u8; 256];
         let mut pen: i64 = 0;
@@ -948,8 +955,8 @@ fn atlas_for(
     fusuma_fonts::atlas::for_face(set, face, style.size)
 }
 
-impl<T: DrawTarget<Color = Rgb565> + Blend, L: AsRef<[u16]> + AsMut<[u16]>> Renderer
-    for Embedded<T, L>
+impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L: AsRef<[P::Stored]> + AsMut<[P::Stored]>>
+    Renderer for Embedded<T, L>
 where
     T::Error: Debug,
 {
@@ -1033,7 +1040,7 @@ where
 
     fn clear(&mut self, color: Color) -> Result<(), Self::Error> {
         if self.state.round[0].is_none() {
-            return self.draw(|t| t.clear(rgb565(color)));
+            return self.draw(|t| t.clear(px(color)));
         }
         let clip = self.state.clip;
         for y in i64::from(clip.y)..i64::from(clip.y) + i64::from(clip.h) {
@@ -1041,7 +1048,7 @@ where
                 y,
                 i64::from(clip.x),
                 i64::from(clip.x) + i64::from(clip.w),
-                rgb565(color),
+                px(color),
                 255,
             )?;
         }
@@ -1072,7 +1079,7 @@ where
             return Ok(());
         }
         self.target
-            .fill_solid(&eg_rect(visible), rgb565(color))
+            .fill_solid(&eg_rect(visible), px(color))
             .map_err(Error::Target)
     }
 
@@ -1235,14 +1242,14 @@ where
             let reach = reach as usize;
             for _ in 0..passes {
                 for row in 0..h {
-                    box_blur(pixels, row * w, 1, w, reach);
+                    box_blur::<P>(pixels, row * w, 1, w, reach);
                 }
                 for col in 0..w {
-                    box_blur(pixels, col, w, h, reach);
+                    box_blur::<P>(pixels, col, w, h, reach);
                 }
             }
             let opaque = [255u8; 128];
-            let mut part = [0u16; 128];
+            let mut part = [P::Stored::default(); 128];
             for k in 0..h {
                 for i in (0..w).step_by(128) {
                     let n = (w - i).min(128);
@@ -1400,7 +1407,7 @@ where
         }
         let advance =
             i32::try_from(font.character_size.width + font.character_spacing).unwrap_or(i32::MAX);
-        let colour = rgb565(style.color);
+        let colour: P = px(style.color);
         if self.state.clip.is_empty() {
             return Ok(());
         }
@@ -1455,7 +1462,7 @@ where
     }
 }
 
-impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
+impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
     /// Draws `image` from `origin` (device pixels) over `shown` pixels, row by row inside the clip: each pixel shows the
     /// one of the image under its middle.
     fn image_rows(
@@ -1486,7 +1493,7 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
         let blend = self.target.can_blend();
         let rgba = image.rgba();
         let mut alpha = [0u8; 64];
-        let mut colors = [0u16; 64];
+        let mut colors = [P::Stored::default(); 64];
         for y in oy.max(cy0)..(oy + dh).min(cy1) {
             let sy = if same {
                 y - oy
@@ -1512,9 +1519,7 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
                             .unwrap_or([0; 4])
                     };
                     alpha[i] = px[3];
-                    colors[i] = embedded_graphics::pixelcolor::IntoStorage::into_storage(rgb565(
-                        Color::rgb(px[0], px[1], px[2]),
-                    ));
+                    colors[i] = P::pack_rgb(px[0], px[1], px[2]);
                 }
                 // Inside the clip, so these fit `i32`.
                 let (bx, by) = (x as i32, y as i32);
@@ -1526,9 +1531,7 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
                     let solid = (0..n).filter(|&i| alpha[i] >= 128).map(|i| {
                         embedded_graphics::Pixel(
                             EgPoint::new(bx + i as i32, by),
-                            Rgb565::from(embedded_graphics::pixelcolor::raw::RawU16::new(
-                                colors[i],
-                            )),
+                            P::from_raw(colors[i]),
                         )
                     });
                     self.target.draw_iter(solid).map_err(Error::Target)?;
@@ -1540,11 +1543,9 @@ impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
     }
 }
 
-impl<T: DrawTarget<Color = Rgb565> + PixelSource, L> Probe for Embedded<T, L> {
+impl<P: Pixel, T: DrawTarget<Color = P> + PixelSource<P>, L> Probe for Embedded<T, L> {
     fn pixel(&self, x: i32, y: i32) -> Option<Color> {
-        self.target
-            .pixel_at(x, y)
-            .map(|c| Color::from_rgb565(c.into_storage()))
+        self.target.pixel_at(x, y).map(|c| P::unpack(c.into_raw()))
     }
 }
 
@@ -1552,6 +1553,8 @@ impl<T: DrawTarget<Color = Rgb565> + PixelSource, L> Probe for Embedded<T, L> {
 mod tests {
     extern crate std;
     use super::*;
+    #[allow(unused_imports)]
+    use embedded_graphics::pixelcolor::{IntoStorage, Rgb565};
     use std::vec;
     use std::vec::Vec;
 
@@ -1590,6 +1593,77 @@ mod tests {
     fn passes_the_shared_conformance_suite() {
         fusuma_render::conformance::run_all(|| backend(64, 64));
         fusuma_render::conformance::run_all(|| backend(200, 120));
+    }
+
+    type Wide = Embedded<Frame32<Vec<u32>>, Vec<u32>>;
+
+    fn wide(w: u16, h: u16, room: usize) -> Wide {
+        let frame = Frame32::new(w, h, vec![0u32; usize::from(w) * usize::from(h)]).unwrap();
+        Embedded::with_layers(frame, vec![0u32; room])
+    }
+
+    #[test]
+    fn on_rgba8_it_passes_the_suite_with_and_without_layers() {
+        fusuma_render::conformance::run_all(|| {
+            Embedded::new(Frame32::new(64, 64, vec![0u32; 64 * 64]).unwrap())
+        });
+        fusuma_render::conformance::run_all(|| wide(200, 120, 0));
+        fusuma_render::conformance::run_all(|| wide(64, 64, 64 * 64));
+    }
+
+    #[test]
+    fn on_rgba8_colours_keep_eight_bits_a_channel() {
+        // RGB565 loses the low bits; RGBA8 keeps each one.
+        let c = Color::rgb(201, 103, 55);
+        let mut r = wide(8, 8, 0);
+        r.fill_rect(Rect::new(0, 0, 8, 8), 0, c).unwrap();
+        assert_eq!(r.pixel(3, 3), Some(c));
+        let mut n = backend(8, 8);
+        n.fill_rect(Rect::new(0, 0, 8, 8), 0, c).unwrap();
+        assert_ne!(n.pixel(3, 3), Some(c));
+        // Half of it over black is half of each channel, to the nearest.
+        let mut r = wide(8, 8, 0);
+        r.clear(Color::BLACK).unwrap();
+        r.fill_rect(Rect::new(0, 0, 8, 8), 0, Color::rgba(201, 103, 55, 128))
+            .unwrap();
+        assert_eq!(r.pixel(3, 3), Some(Color::rgb(101, 52, 28)));
+        // A cleared frame is opaque: the window's top byte is 0xff.
+        assert!(r.target().pixels().iter().all(|p| p >> 24 == 0xff));
+    }
+
+    #[test]
+    fn on_rgba8_a_faded_group_and_a_blend_mode_mix_every_channel() {
+        let mut r = wide(32, 32, 32 * 32);
+        r.clear(Color::rgb(0, 0, 200)).unwrap();
+        assert!(r.push_layer(Rect::new(0, 0, 32, 32), 128).unwrap());
+        r.fill_rect(Rect::new(0, 0, 16, 16), 0, Color::rgb(200, 0, 0))
+            .unwrap();
+        r.pop_layer().unwrap();
+        assert_eq!(r.pixel(4, 4), Some(Color::rgb(100, 0, 100)));
+        assert_eq!(r.pixel(20, 20), Some(Color::rgb(0, 0, 200)), "left alone");
+        // Multiply: blue under, a red and blue square over it: only the blue stays.
+        let mut r = wide(32, 32, 32 * 32);
+        r.clear(Color::rgb(0, 0, 200)).unwrap();
+        assert!(
+            r.push_layer_blend(Rect::new(0, 0, 32, 32), 255, BlendMode::Multiply)
+                .unwrap()
+        );
+        r.fill_rect(Rect::new(0, 0, 16, 16), 0, Color::rgb(255, 0, 255))
+            .unwrap();
+        r.pop_layer().unwrap();
+        assert_eq!(r.pixel(4, 4), Some(Color::rgb(0, 0, 200)));
+    }
+
+    #[test]
+    fn on_rgba8_a_blur_averages_every_channel() {
+        let mut line: Vec<u32> = (0..9u32)
+            .map(|i| Rgba8::rgb(i as u8 * 20, 7, 255 - i as u8).0)
+            .collect();
+        box_blur::<Rgba8>(&mut line, 0, 1, 9, 1);
+        // The middle one is the average of three: red 60 80 100, blue 252 251 250.
+        assert_eq!(Rgba8(line[4]).channels(), [80, 7, 251, 255]);
+        // The first repeats itself past the end: (0 + 0 + 20) / 3, to the nearest.
+        assert_eq!(Rgba8(line[0]).channels(), [7, 7, 255, 255]);
     }
 
     type Layered = Embedded<Frame<Vec<u16>>, Vec<u16>>;
@@ -1632,13 +1706,13 @@ mod tests {
             for reach in 1..=BLUR_MAX as usize {
                 let line: Vec<u16> = (0..n).map(|_| next()).collect();
                 let mut a = line.clone();
-                box_blur(&mut a, 0, 1, n, reach);
+                box_blur::<Rgb565>(&mut a, 0, 1, n, reach);
                 assert_eq!(a, slow_blur(&line, reach), "row of {n}, reach {reach}");
                 // The same line as a column of a picture three wide, the others left alone.
                 let mut grid: Vec<u16> = (0..n * 3)
                     .map(|i| if i % 3 == 1 { line[i / 3] } else { 7 })
                     .collect();
-                box_blur(&mut grid, 1, 3, n, reach);
+                box_blur::<Rgb565>(&mut grid, 1, 3, n, reach);
                 let column: Vec<u16> = grid.iter().skip(1).step_by(3).copied().collect();
                 assert_eq!(
                     column,
@@ -1650,10 +1724,10 @@ mod tests {
         }
         // A line of one, and no reach, are as they were.
         let mut one = [1234u16];
-        box_blur(&mut one, 0, 1, 1, 4);
+        box_blur::<Rgb565>(&mut one, 0, 1, 1, 4);
         assert_eq!(one, [1234]);
         let mut two = [1u16, 9999];
-        box_blur(&mut two, 0, 1, 2, 0);
+        box_blur::<Rgb565>(&mut two, 0, 1, 2, 0);
         assert_eq!(two, [1, 9999]);
     }
 
@@ -2706,9 +2780,7 @@ mod tests {
         // Cut by the clip: nothing right of it.
         assert_eq!(
             a.pixel(41, 14),
-            Some(Color::from_rgb565(
-                rgb565(Color::rgb(200, 200, 40)).into_storage()
-            ))
+            Some(Color::from_rgb565(Rgb565::pack(Color::rgb(200, 200, 40))))
         );
     }
 
@@ -3070,6 +3142,7 @@ mod atlas_text_tests {
     use std::vec;
     use std::vec::Vec;
 
+    use embedded_graphics::pixelcolor::Rgb565;
     use fusuma_render::{Align, Font, Probe, Rect, Renderer, TextStyle};
 
     use super::*;

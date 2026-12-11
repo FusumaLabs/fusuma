@@ -3,11 +3,11 @@
 //! An icon is drawn into a square of its size: the 24-unit grid scaled to it, strokes 2 units wide with round caps and
 //! joins, as Lucide draws them (and as Vello draws the icon font, whose glyphs are those strokes).
 
-use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
+use embedded_graphics::draw_target::DrawTarget;
 use fusuma_icons::{Cmd, GRID, Icon, Part, STROKE, Shape};
 use fusuma_render::{Color, Error, PathCmd, Point, Size, TextStyle, left_edge};
 
-use super::{Blend, Embedded, in_band};
+use super::{Blend, Embedded, Pixel, in_band};
 use crate::raster::fill;
 
 /// A path point of the icon in sixteenths of a pixel at `size` pixels: the grid is `GRID` units across.
@@ -39,7 +39,7 @@ fn steps(size: u32) -> (i64, i64) {
     (cubic, cubic)
 }
 
-impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
+impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
     /// The width and height of `text` as icons: a square of `size` for each character.
     pub(crate) fn icons_size(text: &str, size: u32) -> Size {
         let n = u32::try_from(text.chars().count()).unwrap_or(u32::MAX);

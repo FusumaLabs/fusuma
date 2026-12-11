@@ -1,23 +1,26 @@
-//! A plain RGB565 framebuffer over any storage (`Vec<u16>`, `[u16; N]`, `&mut [u16]`).
+//! A framebuffer over any storage: RGB565 (`Frame`, over `Vec<u16>`, `[u16; N]`, `&mut [u16]`) or premultiplied RGBA8
+//! (`Frame32`, over `u32`s).
 
 use core::convert::Infallible;
+use core::marker::PhantomData;
 use embedded_graphics::{
-    Pixel,
     geometry::{OriginDimensions, Size},
-    pixelcolor::{IntoStorage, Rgb565},
+    pixelcolor::Rgb565,
     prelude::{DrawTarget, Point},
     primitives::Rectangle,
 };
 
+use super::pixel::{Pixel, Rgba8};
+
 /// Reads a pixel back; lets a target be used with [`fusuma_render::Probe`] in tests and screenshots.
-pub trait PixelSource {
+pub trait PixelSource<P = Rgb565> {
     /// The pixel at `(x, y)`, `None` outside.
-    fn pixel_at(&self, x: i32, y: i32) -> Option<Rgb565>;
+    fn pixel_at(&self, x: i32, y: i32) -> Option<P>;
 }
 
 /// Mixes a colour into pixels already drawn, for anti-aliased text. A target that cannot read its pixels keeps the
 /// default, and the renderer then draws the pixels that are at least half covered, solid.
-pub trait Blend {
+pub trait Blend<P: Pixel = Rgb565> {
     /// Whether [`blend_row`](Self::blend_row) mixes (so the renderer can promise alpha and anti-aliasing).
     fn can_blend(&self) -> bool {
         false
@@ -25,21 +28,21 @@ pub trait Blend {
 
     /// Mixes `color` into row `y` from column `x`, one pixel for each entry of `alpha` (0 keeps the pixel, 255 is
     /// `color`); pixels outside the target are skipped. False when the target cannot blend.
-    fn blend_row(&mut self, x: i32, y: i32, alpha: &[u8], color: Rgb565) -> bool {
+    fn blend_row(&mut self, x: i32, y: i32, alpha: &[u8], color: P) -> bool {
         let _ = (x, y, alpha, color);
         false
     }
 
-    /// Like [`blend_row`](Self::blend_row), with a colour for each pixel (RGB565 values) beside its alpha: what an
+    /// Like [`blend_row`](Self::blend_row), with a colour for each pixel (stored values) beside its alpha: what an
     /// image with transparency needs. False when the target cannot blend.
-    fn blend_colors(&mut self, x: i32, y: i32, alpha: &[u8], colors: &[u16]) -> bool {
+    fn blend_colors(&mut self, x: i32, y: i32, alpha: &[u8], colors: &[P::Stored]) -> bool {
         let _ = (x, y, alpha, colors);
         false
     }
 
-    /// Puts `colors` (RGB565 values) on row `y` from column `x` as they are: [`blend_colors`](Self::blend_colors) with every
-    /// alpha at 255, which is what the default does. A target overrides it to copy the row.
-    fn put_colors(&mut self, x: i32, y: i32, colors: &[u16]) -> bool {
+    /// Puts `colors` (stored values) on row `y` from column `x` as they are: [`blend_colors`](Self::blend_colors) with
+    /// every alpha at 255, which is what the default does. A target overrides it to copy the row.
+    fn put_colors(&mut self, x: i32, y: i32, colors: &[P::Stored]) -> bool {
         let full = [255u8; 64];
         let mut at = x;
         for part in colors.chunks(64) {
@@ -53,7 +56,7 @@ pub trait Blend {
 
     /// Mixes `color` at one `alpha` into `len` pixels of row `y` from column `x`: what the inside of a translucent shape is.
     /// The default goes through [`blend_row`](Self::blend_row); a target overrides it to skip the row of alphas.
-    fn blend_span(&mut self, x: i32, y: i32, len: u32, alpha: u8, color: Rgb565) -> bool {
+    fn blend_span(&mut self, x: i32, y: i32, len: u32, alpha: u8, color: P) -> bool {
         let buf = [alpha; 64];
         let (mut at, mut left) = (x, len);
         while left > 0 {
@@ -67,9 +70,9 @@ pub trait Blend {
         true
     }
 
-    /// Copies the pixels of row `y` from column `x` into `out` (RGB565 values), all of which must lie inside the target: what a
-    /// layer keeps of the picture under it. False when the target cannot read its pixels (the default).
-    fn read_row(&self, x: i32, y: i32, out: &mut [u16]) -> bool {
+    /// Copies the pixels of row `y` from column `x` into `out` (stored values), all of which must lie inside the target:
+    /// what a layer keeps of the picture under it. False when the target cannot read its pixels (the default).
+    fn read_row(&self, x: i32, y: i32, out: &mut [P::Stored]) -> bool {
         let _ = (x, y, out);
         false
     }
@@ -109,9 +112,9 @@ fn visible(x: i32, len: usize, w: usize) -> Option<(usize, core::ops::Range<usiz
     (from < to).then(|| ((from - x) as usize, from as usize..to as usize))
 }
 
-impl<S: AsRef<[u16]> + AsMut<[u16]>> Frame<S> {
+impl<P: Pixel, S: AsRef<[P::Stored]> + AsMut<[P::Stored]>> Buffer<S, P> {
     /// Row `y`, if it is inside.
-    fn row_mut(&mut self, y: i32) -> Option<&mut [u16]> {
+    fn row_mut(&mut self, y: i32) -> Option<&mut [P::Stored]> {
         let w = usize::from(self.width);
         let y = usize::try_from(y)
             .ok()
@@ -120,36 +123,36 @@ impl<S: AsRef<[u16]> + AsMut<[u16]>> Frame<S> {
     }
 }
 
-impl<S: AsRef<[u16]> + AsMut<[u16]>> Blend for Frame<S> {
+impl<P: Pixel, S: AsRef<[P::Stored]> + AsMut<[P::Stored]>> Blend<P> for Buffer<S, P> {
     fn can_blend(&self) -> bool {
         true
     }
 
-    fn blend_row(&mut self, x: i32, y: i32, alpha: &[u8], color: Rgb565) -> bool {
+    fn blend_row(&mut self, x: i32, y: i32, alpha: &[u8], color: P) -> bool {
         let w = usize::from(self.width);
         let (Some(row), Some((skip, cols))) = (self.row_mut(y), visible(x, alpha.len(), w)) else {
             return true;
         };
-        let color = color.into_storage();
+        let color = color.into_raw();
         for (p, &a) in row[cols].iter_mut().zip(&alpha[skip..]) {
-            *p = mix565(*p, color, a);
+            *p = P::mix(*p, color, a);
         }
         true
     }
 
-    fn blend_span(&mut self, x: i32, y: i32, len: u32, alpha: u8, color: Rgb565) -> bool {
+    fn blend_span(&mut self, x: i32, y: i32, len: u32, alpha: u8, color: P) -> bool {
         let w = usize::from(self.width);
         let (Some(row), Some((_, cols))) = (self.row_mut(y), visible(x, len as usize, w)) else {
             return true;
         };
-        let color = color.into_storage();
+        let color = color.into_raw();
         for p in &mut row[cols] {
-            *p = mix565(*p, color, alpha);
+            *p = P::mix(*p, color, alpha);
         }
         true
     }
 
-    fn read_row(&self, x: i32, y: i32, out: &mut [u16]) -> bool {
+    fn read_row(&self, x: i32, y: i32, out: &mut [P::Stored]) -> bool {
         let (w, h) = (usize::from(self.width), usize::from(self.height));
         let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y)) else {
             return false;
@@ -161,7 +164,7 @@ impl<S: AsRef<[u16]> + AsMut<[u16]>> Blend for Frame<S> {
         true
     }
 
-    fn blend_colors(&mut self, x: i32, y: i32, alpha: &[u8], colors: &[u16]) -> bool {
+    fn blend_colors(&mut self, x: i32, y: i32, alpha: &[u8], colors: &[P::Stored]) -> bool {
         let w = usize::from(self.width);
         let n = alpha.len().min(colors.len());
         let (Some(row), Some((skip, cols))) = (self.row_mut(y), visible(x, n, w)) else {
@@ -172,12 +175,12 @@ impl<S: AsRef<[u16]> + AsMut<[u16]>> Blend for Frame<S> {
             .zip(&alpha[skip..])
             .zip(&colors[skip..])
         {
-            *p = mix565(*p, c, a);
+            *p = P::mix(*p, c, a);
         }
         true
     }
 
-    fn put_colors(&mut self, x: i32, y: i32, colors: &[u16]) -> bool {
+    fn put_colors(&mut self, x: i32, y: i32, colors: &[P::Stored]) -> bool {
         let w = usize::from(self.width);
         let (Some(row), Some((skip, cols))) = (self.row_mut(y), visible(x, colors.len(), w)) else {
             return true;
@@ -215,15 +218,22 @@ impl<S: AsRef<[u16]> + AsMut<[u16]>> Blend for Frame<S> {
     }
 }
 
-/// An RGB565 framebuffer of `width` x `height` pixels.
+/// A framebuffer of `width` x `height` pixels of format `P`, over any storage of its stored values.
 #[derive(Clone, Debug)]
-pub struct Frame<S> {
+pub struct Buffer<S, P> {
     width: u16,
     height: u16,
     pixels: S,
+    format: PhantomData<P>,
 }
 
-impl<S: AsRef<[u16]>> Frame<S> {
+/// An RGB565 framebuffer of `width` x `height` pixels (a `u16` each).
+pub type Frame<S> = Buffer<S, Rgb565>;
+
+/// A framebuffer of premultiplied RGBA8 pixels (a `u32` each, `0xAARRGGBB`), as a window shows it.
+pub type Frame32<S> = Buffer<S, Rgba8>;
+
+impl<P: Pixel, S: AsRef<[P::Stored]>> Buffer<S, P> {
     /// Wraps `pixels`, which must hold exactly `width * height` values; `None` otherwise.
     #[must_use]
     pub fn new(width: u16, height: u16, pixels: S) -> Option<Self> {
@@ -231,12 +241,13 @@ impl<S: AsRef<[u16]>> Frame<S> {
             width,
             height,
             pixels,
+            format: PhantomData,
         })
     }
 
     /// All pixels, row by row.
     #[must_use]
-    pub fn pixels(&self) -> &[u16] {
+    pub fn pixels(&self) -> &[P::Stored] {
         self.pixels.as_ref()
     }
 
@@ -253,53 +264,49 @@ impl<S: AsRef<[u16]>> Frame<S> {
     }
 }
 
-impl<S: AsRef<[u16]>> PixelSource for Frame<S> {
-    fn pixel_at(&self, x: i32, y: i32) -> Option<Rgb565> {
+impl<P: Pixel, S: AsRef<[P::Stored]>> PixelSource<P> for Buffer<S, P> {
+    fn pixel_at(&self, x: i32, y: i32) -> Option<P> {
         let (x, y) = (usize::try_from(x).ok()?, usize::try_from(y).ok()?);
         if x >= usize::from(self.width) || y >= usize::from(self.height) {
             return None;
         }
         let v = *self.pixels.as_ref().get(y * usize::from(self.width) + x)?;
-        Some(Rgb565::new(
-            (v >> 11) as u8 & 0x1f,
-            (v >> 5) as u8 & 0x3f,
-            v as u8 & 0x1f,
-        ))
+        Some(P::from_raw(v))
     }
 }
 
-impl<S: AsRef<[u16]>> OriginDimensions for Frame<S> {
+impl<P: Pixel, S: AsRef<[P::Stored]>> OriginDimensions for Buffer<S, P> {
     fn size(&self) -> Size {
         Size::new(u32::from(self.width), u32::from(self.height))
     }
 }
 
-impl<S: AsRef<[u16]> + AsMut<[u16]>> DrawTarget for Frame<S> {
-    type Color = Rgb565;
+impl<P: Pixel, S: AsRef<[P::Stored]> + AsMut<[P::Stored]>> DrawTarget for Buffer<S, P> {
+    type Color = P;
     type Error = Infallible;
 
-    fn draw_iter<I: IntoIterator<Item = Pixel<Rgb565>>>(
+    fn draw_iter<I: IntoIterator<Item = embedded_graphics::Pixel<P>>>(
         &mut self,
         pixels: I,
     ) -> Result<(), Infallible> {
         let (w, h) = (i32::from(self.width), i32::from(self.height));
         let buf = self.pixels.as_mut();
-        for Pixel(p, c) in pixels {
+        for embedded_graphics::Pixel(p, c) in pixels {
             if p.x >= 0 && p.y >= 0 && p.x < w && p.y < h {
-                buf[(p.y * w + p.x) as usize] = c.into_storage();
+                buf[(p.y * w + p.x) as usize] = c.into_raw();
             }
         }
         Ok(())
     }
 
-    fn fill_solid(&mut self, area: &Rectangle, color: Rgb565) -> Result<(), Infallible> {
+    fn fill_solid(&mut self, area: &Rectangle, color: P) -> Result<(), Infallible> {
         let area = area.intersection(&Rectangle::new(Point::zero(), self.size()));
         let Some(br) = area.bottom_right() else {
             return Ok(());
         };
         let w = usize::from(self.width);
         let (x0, x1) = (area.top_left.x as usize, br.x as usize + 1);
-        let value = color.into_storage();
+        let value = color.into_raw();
         let buf = self.pixels.as_mut();
         for y in area.top_left.y as usize..=br.y as usize {
             buf[y * w + x0..y * w + x1].fill(value);
@@ -312,6 +319,7 @@ impl<S: AsRef<[u16]> + AsMut<[u16]>> DrawTarget for Frame<S> {
 mod tests {
     extern crate std;
     use super::*;
+    use embedded_graphics::Pixel;
     use std::vec;
     use std::vec::Vec;
 
