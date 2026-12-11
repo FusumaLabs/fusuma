@@ -1,5 +1,9 @@
 //! Path flattening and an even-odd scanline fill, in integers and without allocation.
 
+pub(crate) mod cover;
+pub(crate) mod fill;
+pub(crate) mod soft;
+
 use fusuma_render::{PathCmd, Point, Rect};
 
 /// Most edges a path may flatten to.

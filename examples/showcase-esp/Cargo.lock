@@ -1099,16 +1099,14 @@ dependencies = [
 name = "fusuma-render-integer"
 version = "0.2.0"
 dependencies = [
- "embedded-graphics",
- "fusuma-fonts",
- "fusuma-icons",
- "fusuma-render",
+ "sumie",
 ]
 
 [[package]]
 name = "fusuma-render-vello"
 version = "0.2.0"
 dependencies = [
+ "fusuma-render",
  "fusuma-render-vello-common",
  "fusuma-text",
  "glifo",
@@ -2777,6 +2775,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "sumie"
+version = "0.2.0"
+dependencies = [
+ "embedded-graphics",
+ "fusuma-fonts",
+ "fusuma-icons",
+ "fusuma-render",
 ]
 
 [[package]]

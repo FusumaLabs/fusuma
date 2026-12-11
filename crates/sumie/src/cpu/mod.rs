@@ -1,0 +1,3425 @@
+//! The integer renderer: everything drawn with integers into a target of RGB565 pixels, `no_std`, no allocator.
+
+mod frame;
+#[cfg(feature = "icons")]
+mod icon;
+mod mono;
+
+use crate::raster::{cover, fill, soft};
+
+pub use frame::{Blend, Frame, PixelSource, mix565};
+pub use mono::{Dither, MonoFrame, luma565};
+
+use core::fmt::Debug;
+
+use embedded_graphics::{
+    draw_target::DrawTargetExt,
+    geometry::Size as EgSize,
+    mono_font::MonoTextStyle,
+    pixelcolor::{IntoStorage, Rgb565},
+    prelude::{DrawTarget, Drawable, Point as EgPoint},
+    primitives::Rectangle,
+    text::{Baseline, Text},
+};
+use fusuma_render::effects::{self, BlendMode, Direction, Gradient, Shadow};
+use fusuma_render::{
+    Capabilities, Color, Error, Image, PathCmd, Point, Probe, Rect, Renderer, Shader, ShaderCx,
+    Size, TextStyle, Uniforms, left_edge, source_of,
+};
+
+/// Coordinates farther than this from the origin (after the translation) are not drawn, except
+/// for plain rectangles, which are clipped exactly. `embedded-graphics` does its geometry in
+/// `i32` and overflows near the ends of the range; no display is anywhere near this size.
+const BAND: i64 = 1 << 24;
+
+fn in_band(v: i64) -> bool {
+    (-BAND..=BAND).contains(&v)
+}
+
+const MAX_EXTENT: u32 = 16_383;
+
+/// The widest stroke drawn; a wider one is drawn this wide.
+const MAX_STROKE: u32 = 1024;
+
+/// How many nested `save` calls the renderer allows.
+pub const STATE_DEPTH: usize = 8;
+
+#[derive(Clone, Copy, Debug)]
+struct State {
+    clip: Rect,
+    tx: i32,
+    ty: i32,
+    /// The rounded rectangles the clip is also cut to ([`Renderer::clip_rounded`]), in device pixels; `clip` is their
+    /// bounding box. A third one is only a rectangle.
+    round: [Option<cover::RoundRect>; ROUNDS],
+}
+
+/// How many rounded clips ([`Renderer::clip_rounded`]) can be open in one state, one inside the other.
+const ROUNDS: usize = 2;
+
+/// Which of a run of pixels a clip leaves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cover {
+    /// All of them.
+    Full,
+    /// None.
+    Nothing,
+    /// Some, by the shares in the buffer.
+    Part,
+}
+
+/// A target that draws only what the rounded clips leave, pixel by pixel (the pixels at least half inside): what the
+/// bitmap font is drawn on, which is solid pixels.
+struct Masked<'a, T> {
+    target: &'a mut T,
+    round: [Option<cover::RoundRect>; ROUNDS],
+}
+
+impl<T: DrawTarget<Color = Rgb565>> embedded_graphics::geometry::Dimensions for Masked<'_, T> {
+    fn bounding_box(&self) -> Rectangle {
+        self.target.bounding_box()
+    }
+}
+
+impl<T: DrawTarget<Color = Rgb565>> DrawTarget for Masked<'_, T> {
+    type Color = Rgb565;
+    type Error = T::Error;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = embedded_graphics::Pixel<Rgb565>>,
+    {
+        let round = self.round;
+        self.target.draw_iter(pixels.into_iter().filter(|p| {
+            let (x, y) = (i64::from(p.0.x), i64::from(p.0.y));
+            round.iter().flatten().all(|r| r.coverage(x, y) >= 128)
+        }))
+    }
+}
+
+/// `text` (bitmap font, runs of one font each) from `origin` on `t`.
+fn bitmap_text<D: DrawTarget<Color = Rgb565>>(
+    t: &mut D,
+    (text, size): (&str, u32),
+    origin: EgPoint,
+    advance: i32,
+    colour: Rgb565,
+) -> Result<(), D::Error> {
+    // Nearly every text is one run of one font; a text with Romanian or Cyrillic letters is a few.
+    for run in runs(text, size) {
+        let x = origin
+            .x
+            .saturating_add(advance.saturating_mul(i32::try_from(run.before).unwrap_or(i32::MAX)));
+        let mono = MonoTextStyle::new(run.font, colour);
+        Text::with_baseline(run.text, EgPoint::new(x, origin.y), mono, Baseline::Top)
+            .draw(t)
+            .map(drop)?;
+    }
+    Ok(())
+}
+
+pub use fusuma_render::bitmap::{font_for, font_for_char, runs, text_size};
+
+/// The widest window half a blur uses (a bigger blur is the same window drawn again).
+const BLUR_MAX: u32 = fusuma_render::BLUR_REACH;
+
+/// Blurs `n` pixels of `data` (565 colours) that start at `base` and are `stride` apart, in place: each becomes the average of
+/// the `2 * reach + 1` around it, with the first and last repeated past the ends.
+fn box_blur(data: &mut [u16], base: usize, stride: usize, n: usize, reach: usize) {
+    if n < 2 || reach == 0 {
+        return;
+    }
+    let at = |k: usize| base + k * stride;
+    let parts = |c: u16| {
+        (
+            u32::from(c >> 11),
+            u32::from((c >> 5) & 63),
+            u32::from(c & 31),
+        )
+    };
+    let (first, last) = (data[at(0)], data[at(n - 1)]);
+    let get = |data: &[u16], i: isize| match usize::try_from(i) {
+        Err(_) => first,
+        Ok(i) if i >= n => last,
+        Ok(i) => data[at(i)],
+    };
+    let reach_i = reach as isize;
+    let window = 2 * reach as u32 + 1;
+    let (mut r, mut g, mut b) = (0u32, 0u32, 0u32);
+    for j in -reach_i..=reach_i {
+        let (pr, pg, pb) = parts(get(data, j));
+        (r, g, b) = (r + pr, g + pg, b + pb);
+    }
+    // The originals of the last `reach + 1` pixels (the ones this pass has already overwritten).
+    let mut ring = [0u16; BLUR_MAX as usize + 1];
+    let slots = reach + 1;
+    for i in 0..n {
+        ring[i % slots] = data[at(i)];
+        let half = window / 2;
+        data[at(i)] = ((((r + half) / window) << 11)
+            | (((g + half) / window) << 5)
+            | ((b + half) / window)) as u16;
+        // Out goes the pixel `reach` behind, in comes the one `reach + 1` ahead.
+        let out = i as isize - reach_i;
+        let gone = if out < 0 {
+            first
+        } else {
+            ring[out as usize % slots]
+        };
+        let came = get(data, i as isize + reach_i + 1);
+        let ((a, c, d), (e, f, k)) = (parts(gone), parts(came));
+        (r, g, b) = (r + e - a, g + f - c, b + k - d);
+    }
+}
+
+/// The square root of `n` (at most 65025), rounded down: bit by bit, nine times.
+fn isqrt9(n: u32) -> u8 {
+    let (mut root, mut rest) = (0u32, n);
+    let mut bit = 1u32 << 16;
+    while bit > 0 {
+        if rest >= root + bit {
+            rest -= root + bit;
+            root = (root >> 1) + bit;
+        } else {
+            root >>= 1;
+        }
+        bit >>= 2;
+    }
+    root.min(255) as u8
+}
+
+fn rgb565(c: Color) -> Rgb565 {
+    Rgb565::new(c.r >> 3, c.g >> 2, c.b >> 3)
+}
+
+fn eg_rect(r: Rect) -> Rectangle {
+    Rectangle::new(EgPoint::new(r.x, r.y), EgSize::new(r.w, r.h))
+}
+
+/// How many layers ([`Renderer::push_layer`]) may be open at once.
+pub const LAYER_DEPTH: usize = 4;
+
+/// An open layer: the area it fades (device pixels), by how much, and where the picture under it is kept.
+#[derive(Clone, Copy, Debug, Default)]
+struct Layer {
+    area: Rect,
+    alpha: u8,
+    /// How the group mixes with the picture under it.
+    mode: BlendMode,
+    /// Where its pixels start in the store; `None` for a layer there was no room for (drawn as it is).
+    kept: Option<usize>,
+}
+
+/// A shape in device pixels, with its rows and its columns that are inside the clip.
+type Placed = (cover::Shape, (i64, i64), (i64, i64));
+
+/// The Fusuma renderer for an `embedded-graphics` RGB565 target.
+///
+/// `L` is the room for layers (groups faded as one): none by default, so nothing is paid for it; give it a buffer with
+/// [`with_layers`](Self::with_layers).
+#[derive(Debug)]
+pub struct Embedded<T, L = [u16; 0]> {
+    target: T,
+    size: Size,
+    state: State,
+    stack: [State; STATE_DEPTH],
+    depth: usize,
+    /// The picture under each open layer, one after the other.
+    store: L,
+    /// How much of the store is taken.
+    stored: usize,
+    layers: [Layer; LAYER_DEPTH],
+    layer_depth: usize,
+    /// Which linked family draws each font role (smooth text).
+    #[cfg(feature = "fonts")]
+    fonts: fusuma_fonts::FontSet,
+}
+
+impl<T: DrawTarget<Color = Rgb565>> Embedded<T> {
+    /// Draws on `target`; the surface is the target's bounding box, which must start at (0, 0).
+    pub fn new(target: T) -> Self {
+        Embedded::with_layers(target, [])
+    }
+}
+
+impl<T: DrawTarget<Color = Rgb565>, L> Embedded<T, L> {
+    /// Draws on `target`, with `store` as the room for layers: a group that is faded as one keeps the picture under it there
+    /// while it is drawn, a pixel (`u16`) for each pixel of its area, so the store says how big a faded group can be (a toast
+    /// of 200 x 60 needs 12 000). A `Vec<u16>`, an array or a `&mut [u16]`.
+    pub fn with_layers(target: T, store: L) -> Self {
+        let b = target.bounding_box();
+        let size = Size::new(b.size.width, b.size.height);
+        let state = State {
+            clip: Rect::new(0, 0, size.w, size.h),
+            tx: 0,
+            ty: 0,
+            round: [None; ROUNDS],
+        };
+        Self {
+            target,
+            size,
+            state,
+            stack: [state; STATE_DEPTH],
+            depth: 0,
+            store,
+            stored: 0,
+            layers: [Layer::default(); LAYER_DEPTH],
+            layer_depth: 0,
+            #[cfg(feature = "fonts")]
+            fonts: fusuma_fonts::FontSet::default_set(),
+        }
+    }
+
+    /// The target.
+    pub const fn target(&self) -> &T {
+        &self.target
+    }
+
+    /// The target, mutable (to flush a frame, for example).
+    pub fn target_mut(&mut self) -> &mut T {
+        &mut self.target
+    }
+
+    /// Draws the font roles with `set`'s families from now on; a role without one is the bitmap font.
+    #[cfg(feature = "fonts")]
+    pub fn set_fonts(&mut self, set: fusuma_fonts::FontSet) {
+        self.fonts = set;
+    }
+
+    /// Gives the target back.
+    pub fn into_target(self) -> T {
+        self.target
+    }
+
+    fn shift(&self, p: Point) -> EgPoint {
+        EgPoint::new(
+            p.x.saturating_add(self.state.tx),
+            p.y.saturating_add(self.state.ty),
+        )
+    }
+
+    /// Whether a device-space point is inside the safe band.
+    fn point_ok(p: EgPoint) -> bool {
+        in_band(i64::from(p.x)) && in_band(i64::from(p.y))
+    }
+
+    /// Runs `f` on the target limited to the current clip.
+    fn draw<F>(&mut self, f: F) -> Result<(), Error<T::Error>>
+    where
+        F: FnOnce(&mut embedded_graphics::draw_target::Clipped<'_, T>) -> Result<(), T::Error>,
+    {
+        if self.state.clip.is_empty() {
+            return Ok(());
+        }
+        let area = eg_rect(self.state.clip);
+        f(&mut self.target.clipped(&area)).map_err(Error::Target)
+    }
+}
+
+impl<T: DrawTarget<Color = Rgb565> + Blend, L: AsRef<[u16]> + AsMut<[u16]>> Embedded<T, L> {
+    /// Ends a blended layer: each pixel the group changed in `area` is mixed with the picture that was under it (kept in the store
+    /// from `start`) the way `mode` says, then faded by `alpha` back toward that picture. Pixels it left alone are not touched.
+    fn mix_back(&mut self, area: Rect, alpha: u8, mode: BlendMode, start: usize) {
+        let w = area.w as usize;
+        let expand = |v: u32, bits: u32| {
+            let top = (1u32 << bits) - 1;
+            (v * 255 + top / 2) / top
+        };
+        let mut drawn = [0u16; 128];
+        let mut out = [0u16; 128];
+        let mut cover = [0u8; 128];
+        for k in 0..area.h as usize {
+            for i in (0..w).step_by(128) {
+                let n = (w - i).min(128);
+                let (x, y) = (area.x + i as i32, area.y + k as i32);
+                if !self.target.read_row(x, y, &mut drawn[..n]) {
+                    return;
+                }
+                let from = start + k * w + i;
+                for j in 0..n {
+                    let back = self.store.as_ref()[from + j];
+                    cover[j] = if drawn[j] == back { 0 } else { 255 };
+                    let channel = |shift: u32, bits: u32| {
+                        let mask = (1u16 << bits) - 1;
+                        let b = expand(u32::from((back >> shift) & mask), bits) as u8;
+                        let s = expand(u32::from((drawn[j] >> shift) & mask), bits) as u8;
+                        u16::from(mode.mix(b, s) >> (8 - bits))
+                    };
+                    let mixed = (channel(11, 5) << 11) | (channel(5, 6) << 5) | channel(0, 5);
+                    out[j] = frame::mix565(back, mixed, alpha);
+                }
+                self.target.blend_colors(x, y, &cover[..n], &out[..n]);
+            }
+        }
+    }
+}
+
+impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
+    /// Which of the `buf.len()` pixels of row `y` from `x` the rounded clips leave, and for a part of them how much of each
+    /// (0 to 255, in `buf`). With no rounded clip, all of them.
+    fn clip_cover(&self, y: i64, x: i64, buf: &mut [u8]) -> Cover {
+        let n = buf.len() as i64;
+        let mut cover = Cover::Full;
+        for r in self.state.round.iter().flatten() {
+            if y < r.y0 || y >= r.y1 || x + n <= r.x0 || x >= r.x1 {
+                return Cover::Nothing;
+            }
+            // Between the corners' columns of a straight row, and of a curved one away from the corners.
+            if !r.curved_row(y) && x >= r.x0 && x + n <= r.x1 {
+                continue;
+            }
+            if cover == Cover::Full {
+                buf.fill(255);
+            }
+            for (i, b) in buf.iter_mut().enumerate() {
+                *b = ((u32::from(*b) * u32::from(r.coverage(x + i as i64, y)) + 127) / 255) as u8;
+            }
+            cover = Cover::Part;
+        }
+        if cover == Cover::Part && buf.iter().all(|&b| b == 0) {
+            return Cover::Nothing;
+        }
+        cover
+    }
+
+    /// Takes from `alpha` (the opacity of the pixels of row `y` from `x`) what the rounded clips take.
+    fn mask_alpha(&self, y: i64, x: i64, alpha: &mut [u8]) {
+        if self.state.round[0].is_none() {
+            return;
+        }
+        let mut buf = [0u8; 64];
+        for (k, part) in alpha.chunks_mut(64).enumerate() {
+            let at = x + (k * 64) as i64;
+            let cov = &mut buf[..part.len()];
+            match self.clip_cover(y, at, cov) {
+                Cover::Full => {}
+                Cover::Nothing => part.fill(0),
+                Cover::Part => {
+                    for (a, c) in part.iter_mut().zip(cov.iter()) {
+                        *a = ((u32::from(*a) * u32::from(*c) + 127) / 255) as u8;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Mixes `colors` into row `y` from `x`, each at its `alpha`, inside the clips (see [`Blend::blend_colors`]).
+    fn blend_colors_in(&mut self, x: i64, y: i64, alpha: &[u8], colors: &[u16]) {
+        if self.state.round[0].is_none() {
+            self.target.blend_colors(x as i32, y as i32, alpha, colors);
+            return;
+        }
+        let mut buf = [0u8; 64];
+        for (k, (a, c)) in alpha.chunks(64).zip(colors.chunks(64)).enumerate() {
+            let at = x + (k * 64) as i64;
+            buf[..a.len()].copy_from_slice(a);
+            self.mask_alpha(y, at, &mut buf[..a.len()]);
+            self.target
+                .blend_colors(at as i32, y as i32, &buf[..a.len()], c);
+        }
+    }
+
+    /// Fills row `y` from `x0` to `x1` (device pixels, inside the clip) in `color` at `alpha` (0 to 255).
+    fn span(
+        &mut self,
+        y: i64,
+        x0: i64,
+        x1: i64,
+        color: Rgb565,
+        alpha: u8,
+    ) -> Result<(), Error<T::Error>> {
+        if x1 <= x0 || alpha == 0 {
+            return Ok(());
+        }
+        if self.state.round[0].is_none() {
+            return self.span_plain(y, x0, x1, color, alpha);
+        }
+        let mut buf = [0u8; 64];
+        let mut x = x0;
+        while x < x1 {
+            let n = (x1 - x).min(64);
+            let cov = &mut buf[..n as usize];
+            match self.clip_cover(y, x, cov) {
+                Cover::Full => self.span_plain(y, x, x + n, color, alpha)?,
+                Cover::Nothing => {}
+                Cover::Part => {
+                    for c in cov.iter_mut() {
+                        *c = ((u32::from(*c) * u32::from(alpha) + 127) / 255) as u8;
+                    }
+                    self.blend_plain(x as i32, y as i32, cov, color)?;
+                }
+            }
+            x += n;
+        }
+        Ok(())
+    }
+
+    /// [`span`](Self::span) with no rounded clip to look at.
+    fn span_plain(
+        &mut self,
+        y: i64,
+        x0: i64,
+        x1: i64,
+        color: Rgb565,
+        alpha: u8,
+    ) -> Result<(), Error<T::Error>> {
+        // Inside the clip, which is inside the target: these fit `i32`.
+        let (x, y) = (x0 as i32, y as i32);
+        if alpha == 255 {
+            let run = Rectangle::new(EgPoint::new(x, y), EgSize::new((x1 - x0) as u32, 1));
+            return self.target.fill_solid(&run, color).map_err(Error::Target);
+        }
+        if self.target.blend_span(x, y, (x1 - x0) as u32, alpha, color) {
+            return Ok(());
+        }
+        // A target that cannot blend gets what is at least half covered, solid.
+        if alpha >= 128 {
+            let run = Rectangle::new(EgPoint::new(x, y), EgSize::new((x1 - x0) as u32, 1));
+            return self.target.fill_solid(&run, color).map_err(Error::Target);
+        }
+        Ok(())
+    }
+
+    /// Mixes `alpha` (one entry a pixel from `(x, y)`) of `color` into the target, inside the clips; a target that cannot
+    /// blend gets the pixels at least half covered, solid.
+    fn blend(
+        &mut self,
+        x: i32,
+        y: i32,
+        alpha: &[u8],
+        color: Rgb565,
+    ) -> Result<(), Error<T::Error>> {
+        if self.state.round[0].is_none() {
+            return self.blend_plain(x, y, alpha, color);
+        }
+        let mut buf = [0u8; 64];
+        for (k, part) in alpha.chunks(64).enumerate() {
+            let at = i64::from(x) + (k * 64) as i64;
+            buf[..part.len()].copy_from_slice(part);
+            self.mask_alpha(i64::from(y), at, &mut buf[..part.len()]);
+            self.blend_plain(at as i32, y, &buf[..part.len()], color)?;
+        }
+        Ok(())
+    }
+
+    /// [`blend`](Self::blend) with no rounded clip to look at.
+    fn blend_plain(
+        &mut self,
+        x: i32,
+        y: i32,
+        alpha: &[u8],
+        color: Rgb565,
+    ) -> Result<(), Error<T::Error>> {
+        if self.target.blend_row(x, y, alpha, color) {
+            return Ok(());
+        }
+        let solid = alpha
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| **a >= 128)
+            .map(|(i, _)| embedded_graphics::Pixel(EgPoint::new(x + i as i32, y), color));
+        self.target.draw_iter(solid).map_err(Error::Target)
+    }
+
+    /// `shape` (local pixels) in device pixels, with the rows and the columns of it that are inside the clip; none when
+    /// nothing of it is.
+    fn placed(&self, shape: cover::Shape) -> Option<Placed> {
+        let (tx, ty) = (i64::from(self.state.tx), i64::from(self.state.ty));
+        let moved = |r: cover::RoundRect| cover::RoundRect {
+            x0: r.x0 + tx,
+            y0: r.y0 + ty,
+            x1: r.x1 + tx,
+            y1: r.y1 + ty,
+            rad: r.rad,
+        };
+        let shape = cover::Shape {
+            outer: moved(shape.outer),
+            inner: shape.inner.map(moved),
+        };
+        let clip = self.state.clip;
+        let (cx0, cy0) = (i64::from(clip.x), i64::from(clip.y));
+        let (cx1, cy1) = (cx0 + i64::from(clip.w), cy0 + i64::from(clip.h));
+        let o = shape.outer;
+        let rows = (o.y0.max(cy0), o.y1.min(cy1));
+        let cols = (o.x0.max(cx0), o.x1.min(cx1));
+        (cols.0 < cols.1 && rows.0 < rows.1).then_some((shape, rows, cols))
+    }
+
+    /// Paints `shape` (local pixels) in `color`, anti-aliased and clipped: rows without a curved edge as spans, the
+    /// others pixel by pixel.
+    fn cover(&mut self, shape: cover::Shape, color: Color) -> Result<(), Error<T::Error>> {
+        let Some((shape, (y0, y1), cols)) = self.placed(shape) else {
+            return Ok(());
+        };
+        for y in y0..y1 {
+            self.cover_row(&shape, y, cols, color)?;
+        }
+        Ok(())
+    }
+
+    /// Paints row `y` of `shape` (device pixels) between the columns `vx0` and `vx1` in `color`.
+    fn cover_row(
+        &mut self,
+        shape: &cover::Shape,
+        y: i64,
+        (vx0, vx1): (i64, i64),
+        color: Color,
+    ) -> Result<(), Error<T::Error>> {
+        let value = rgb565(color);
+        let opacity = u32::from(color.a);
+        match shape.row(y) {
+            cover::Row::Empty => {}
+            cover::Row::Span(a, b) => self.span(y, a.max(vx0), b.min(vx1), value, color.a)?,
+            cover::Row::Bars(a, b, c, d) => {
+                self.span(y, a.max(vx0), b.min(vx1), value, color.a)?;
+                self.span(y, c.max(vx0), d.min(vx1), value, color.a)?;
+            }
+            cover::Row::Curved(a, d) => {
+                // The corners pixel by pixel, the straight middle as one span.
+                let (b, c) = shape.corner_columns();
+                let alpha = |cov: u8| (u32::from(cov) * opacity / 255) as u8;
+                let mut buf = [0u8; 256];
+                for (from, to) in [(a, b), (c, d)] {
+                    let (mut x, end) = (from.max(vx0), to.min(vx1));
+                    while x < end {
+                        let n = (end - x).min(256) as usize;
+                        for (i, v) in buf[..n].iter_mut().enumerate() {
+                            *v = alpha(shape.coverage(x + i as i64, y));
+                        }
+                        self.blend(x as i32, y as i32, &buf[..n], value)?;
+                        x += n as i64;
+                    }
+                }
+                let middle = alpha(shape.coverage(b, y));
+                self.span(y, b.max(vx0), c.min(vx1), value, middle)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A gradient from the left to the right of `shape` (device pixels, `width` wide): every column has its colour, so a
+    /// chunk of columns is worked out once and mixed in row by row.
+    fn gradient_across(
+        &mut self,
+        shape: &cover::Shape,
+        (y0, y1): (i64, i64),
+        (vx0, vx1): (i64, i64),
+        (g, width): (&Gradient, u32),
+    ) -> Result<(), Error<T::Error>> {
+        let (mut colors, mut opacity, mut alpha) = ([0u16; 128], [0u8; 128], [0u8; 128]);
+        let mut x = vx0;
+        while x < vx1 {
+            let n = (vx1 - x).min(128) as usize;
+            for i in 0..n {
+                let c = g.at((x + i as i64 - shape.outer.x0) as u32, width);
+                colors[i] = rgb565(c).into_storage();
+                opacity[i] = c.a;
+            }
+            // Columns that hide what is under them are copied where the edge is straight: nothing to mix.
+            let solid = opacity[..n].iter().all(|a| *a == 255);
+            for y in y0..y1 {
+                match shape.row(y) {
+                    cover::Row::Empty => continue,
+                    cover::Row::Span(a, b) if solid && a <= x && b >= x + n as i64 => {
+                        if self.state.round[0].is_none() {
+                            self.target.put_colors(x as i32, y as i32, &colors[..n]);
+                        } else {
+                            alpha[..n].fill(255);
+                            self.blend_colors_in(x, y, &alpha[..n], &colors[..n]);
+                        }
+                        continue;
+                    }
+                    cover::Row::Curved(..) => {
+                        for i in 0..n {
+                            let cov = u32::from(shape.coverage(x + i as i64, y));
+                            alpha[i] = (cov * u32::from(opacity[i]) / 255) as u8;
+                        }
+                    }
+                    _ => alpha[..n].copy_from_slice(&opacity[..n]),
+                }
+                self.blend_colors_in(x, y, &alpha[..n], &colors[..n]);
+            }
+            x += n as i64;
+        }
+        Ok(())
+    }
+
+    /// A radial gradient in one pass: every pixel takes the colour of its distance from the middle of the box (the corners
+    /// are the far end), looked up in a table of 256 colours, so a pixel costs a multiply and a square root of nine bits.
+    fn gradient_radial(
+        &mut self,
+        shape: &cover::Shape,
+        (y0, y1): (i64, i64),
+        (vx0, vx1): (i64, i64),
+        g: &Gradient,
+    ) -> Result<(), Error<T::Error>> {
+        const STEPS: u32 = 256;
+        let (mut table, mut opacity) = ([0u16; STEPS as usize], [0u8; STEPS as usize]);
+        for k in 0..STEPS {
+            let c = g.at(k, STEPS);
+            table[k as usize] = rgb565(c).into_storage();
+            opacity[k as usize] = c.a;
+        }
+        let o = shape.outer;
+        let (w, h) = ((o.x1 - o.x0) as u64, (o.y1 - o.y0) as u64);
+        // Distances are doubled so that the middle of a pixel and of the box are whole numbers; a corner is at
+        // `w * w + h * h` and is the last colour.
+        let inv = (u64::from((STEPS - 1) * (STEPS - 1)) << 32) / (w * w + h * h).max(1);
+        let (mx, my) = (o.x0 * 2 + w as i64, o.y0 * 2 + h as i64);
+        let (mut colors, mut alpha) = ([0u16; 128], [0u8; 128]);
+        let mut x = vx0;
+        for y in y0..y1 {
+            let dy = (y * 2 + 1 - my).unsigned_abs();
+            let row = shape.row(y);
+            if matches!(row, cover::Row::Empty) {
+                continue;
+            }
+            x = vx0;
+            while x < vx1 {
+                let n = (vx1 - x).min(128) as usize;
+                let mut solid = true;
+                for i in 0..n {
+                    let dx = ((x + i as i64) * 2 + 1 - mx).unsigned_abs();
+                    let q = ((dx * dx + dy * dy) * inv) >> 32;
+                    let k = usize::from(isqrt9(q.min(u64::from((STEPS - 1) * (STEPS - 1))) as u32));
+                    colors[i] = table[k];
+                    alpha[i] = opacity[k];
+                    solid &= opacity[k] == 255;
+                }
+                match row {
+                    cover::Row::Span(a, b) if solid && a <= x && b >= x + n as i64 => {
+                        if self.state.round[0].is_none() {
+                            self.target.put_colors(x as i32, y as i32, &colors[..n]);
+                            x += n as i64;
+                            continue;
+                        }
+                    }
+                    cover::Row::Curved(..) => {
+                        for (i, a) in alpha[..n].iter_mut().enumerate() {
+                            let cov = u32::from(shape.coverage(x + i as i64, y));
+                            *a = (cov * u32::from(*a) / 255) as u8;
+                        }
+                    }
+                    _ => {}
+                }
+                self.blend_colors_in(x, y, &alpha[..n], &colors[..n]);
+                x += n as i64;
+            }
+        }
+        let _ = x;
+        Ok(())
+    }
+
+    /// A shader in one pass: a row of colours at a time (up to 128 pixels) from the shader, which are blended like a gradient's.
+    fn shaded(
+        &mut self,
+        shape: &cover::Shape,
+        (y0, y1): (i64, i64),
+        (vx0, vx1): (i64, i64),
+        shader: &dyn Shader,
+        uniforms: &Uniforms,
+    ) -> Result<(), Error<T::Error>> {
+        let o = shape.outer;
+        let frame = ShaderCx::new((o.x1 - o.x0) as u32, (o.y1 - o.y0) as u32, uniforms);
+        let (mut shades, mut colors, mut alpha) = ([Color::BLACK; 128], [0u16; 128], [0u8; 128]);
+        for y in y0..y1 {
+            let row = shape.row(y);
+            if matches!(row, cover::Row::Empty) {
+                continue;
+            }
+            let mut x = vx0;
+            while x < vx1 {
+                let n = (vx1 - x).min(128) as usize;
+                shader.shade_row(
+                    (x - o.x0) as u32,
+                    (y - o.y0) as u32,
+                    &frame,
+                    &mut shades[..n],
+                );
+                let mut solid = true;
+                for i in 0..n {
+                    colors[i] = rgb565(shades[i]).into_storage();
+                    alpha[i] = shades[i].a;
+                    solid &= alpha[i] == 255;
+                }
+                match row {
+                    cover::Row::Span(a, b) if solid && a <= x && b >= x + n as i64 => {
+                        if self.state.round[0].is_none() {
+                            self.target.put_colors(x as i32, y as i32, &colors[..n]);
+                            x += n as i64;
+                            continue;
+                        }
+                    }
+                    cover::Row::Curved(..) => {
+                        for (i, a) in alpha[..n].iter_mut().enumerate() {
+                            let cov = u32::from(shape.coverage(x + i as i64, y));
+                            *a = (cov * u32::from(*a) / 255) as u8;
+                        }
+                    }
+                    _ => {}
+                }
+                self.blend_colors_in(x, y, &alpha[..n], &colors[..n]);
+                x += n as i64;
+            }
+        }
+        Ok(())
+    }
+
+    /// A soft shadow in one pass: every pixel gets the alpha its distance from the edge of `s` (the shadow's box, device
+    /// pixels) comes to. The rows are a span where the alpha does not change (under the box, and above and below it) and
+    /// pixel by pixel at the sides.
+    fn shadow(&mut self, s: &soft::Soft, color: Color) -> Result<(), Error<T::Error>> {
+        let clip = self.state.clip;
+        let (cx0, cy0) = (i64::from(clip.x), i64::from(clip.y));
+        let (cx1, cy1) = (cx0 + i64::from(clip.w), cy0 + i64::from(clip.h));
+        let (x0, y0, x1, y1) = s.reach();
+        let (x0, x1) = (x0.max(cx0), x1.min(cx1));
+        // All of it beside the clip.
+        if x0 >= x1 {
+            return Ok(());
+        }
+        let value = rgb565(color);
+        let mut buf = [0u8; 128];
+        for y in y0.max(cy0)..y1.min(cy1) {
+            // The columns of the row that all have one alpha.
+            let (a, b, flat) = s.flat(y);
+            let (a, b) = (a.clamp(x0, x1), b.clamp(x0, x1));
+            let row = s.row(y);
+            // A row the shadow does not reach (above and below a hard one).
+            if row.0 == 0 {
+                continue;
+            }
+            for (from, to) in [(x0, a), (b, x1)] {
+                let mut x = from;
+                while x < to {
+                    let n = (to - x).min(128) as usize;
+                    for (i, v) in buf[..n].iter_mut().enumerate() {
+                        *v = s.alpha_in(x + i as i64, row, color.a);
+                    }
+                    self.blend(x as i32, y as i32, &buf[..n], value)?;
+                    x += n as i64;
+                }
+            }
+            self.span(y, a, b, value, soft::scaled(flat, color.a))?;
+        }
+        Ok(())
+    }
+
+    /// The translation, in pixels.
+    fn offset(&self) -> (i64, i64) {
+        (i64::from(self.state.tx), i64::from(self.state.ty))
+    }
+
+    /// Whether every point of `path`, moved by the translation, is inside the safe band.
+    fn path_ok(&self, path: &[PathCmd]) -> bool {
+        let (tx, ty) = self.offset();
+        path.iter().all(|c| {
+            let pts: &[Point] = match c {
+                PathCmd::MoveTo(a) | PathCmd::LineTo(a) => core::slice::from_ref(a),
+                PathCmd::QuadTo(a, b) => &[*a, *b],
+                PathCmd::CubicTo(a, b, c) => &[*a, *b, *c],
+                PathCmd::Close => &[],
+            };
+            pts.iter()
+                .all(|p| in_band(i64::from(p.x) + tx) && in_band(i64::from(p.y) + ty))
+        })
+    }
+
+    /// Paints an outline's coverage in `color`, clipped.
+    fn coverage(
+        &mut self,
+        outline: &fill::Outline,
+        rule: fill::Rule,
+        color: Color,
+    ) -> Result<(), Error<T::Error>> {
+        let clip = self.state.clip;
+        if clip.is_empty() || outline.is_empty() {
+            return Ok(());
+        }
+        let (x0, y0) = (i64::from(clip.x), i64::from(clip.y));
+        let bounds = (x0, y0, x0 + i64::from(clip.w), y0 + i64::from(clip.h));
+        let value = rgb565(color);
+        let opacity = u32::from(color.a);
+        let mut result = Ok(());
+        let mut buf = [0u8; 256];
+        fill::rasterize(outline, rule, bounds, |y, x, run| {
+            if result.is_err() {
+                return;
+            }
+            result = match run {
+                // The inside of the shape: one fill, or one mix at the colour's alpha.
+                fill::Run::Solid(n) => self.span(y, x, x + n as i64, value, color.a),
+                fill::Run::Edge(alpha) if opacity == 255 => {
+                    self.blend(x as i32, y as i32, alpha, value)
+                }
+                fill::Run::Edge(alpha) => {
+                    let n = alpha.len().min(256);
+                    for (b, &a) in buf.iter_mut().zip(&alpha[..n]) {
+                        *b = (u32::from(a) * opacity / 255) as u8;
+                    }
+                    self.blend(x as i32, y as i32, &buf[..n], value)
+                }
+            };
+        })
+        .map_err(|_| Error::TooComplex)?;
+        result
+    }
+
+    /// Draws `text` from a glyph atlas (smooth text), clipped, each glyph's coverage blended into the target.
+    #[cfg(feature = "fonts")]
+    fn draw_atlas_text(
+        &mut self,
+        atlas: &fusuma_fonts::atlas::Atlas,
+        text: &str,
+        at: Point,
+        style: &TextStyle,
+    ) -> Result<(), Error<T::Error>> {
+        let width = atlas.width(text);
+        let left = left_edge(at.x, width, style.align);
+        // A smaller atlas than asked sits in the middle of the line, as the bitmap font does.
+        let lift = (style.size.saturating_sub(u32::from(atlas.line)) / 2) as i32;
+        let origin = self.shift(Point::new(left, at.y.saturating_add(lift)));
+        if !Self::point_ok(origin) || self.state.clip.is_empty() {
+            return Ok(());
+        }
+        let clip = self.state.clip;
+        let (cx0, cy0) = (i64::from(clip.x), i64::from(clip.y));
+        let (cx1, cy1) = (cx0 + i64::from(clip.w), cy0 + i64::from(clip.h));
+        let color = rgb565(style.color);
+        let opacity = u32::from(style.color.a);
+        let mut buf = [0u8; 256];
+        let mut pen: i64 = 0;
+        let mut prev: Option<char> = None;
+        for ch in text.chars() {
+            let Some(g) = atlas.glyph_or_replacement(ch) else {
+                continue;
+            };
+            // The pair's kerning, as a shaper would apply it.
+            if let Some(p) = prev {
+                pen += i64::from(atlas.kern(p, ch));
+            }
+            prev = Some(ch);
+            let gx = i64::from(origin.x) + (pen + 32) / 64 + i64::from(g.left);
+            let gy = i64::from(origin.y) + i64::from(g.top);
+            pen += i64::from(g.advance);
+            let (x0, x1) = (gx.max(cx0), (gx + i64::from(g.width)).min(cx1));
+            if x0 >= x1 {
+                continue;
+            }
+            for row in 0..u32::from(g.height) {
+                let y = gy + i64::from(row);
+                if y < cy0 || y >= cy1 {
+                    continue;
+                }
+                let n = (x1 - x0) as usize;
+                for (i, a) in buf[..n].iter_mut().enumerate() {
+                    let c = u32::from(atlas.coverage_at(g, (x0 - gx) as u32 + i as u32, row));
+                    *a = (c * 17 * opacity / 255) as u8;
+                }
+                // Inside the band checked above, so these fit `i32`.
+                self.blend(x0 as i32, y as i32, &buf[..n], color)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `rect` with corners of `rad` (1/256 px), cut to half its shorter side.
+fn round_rect(rect: Rect, rad: i64) -> cover::RoundRect {
+    let (x, y) = (i64::from(rect.x), i64::from(rect.y));
+    cover::RoundRect::new(x, y, x + i64::from(rect.w), y + i64::from(rect.h), rad)
+}
+
+/// The atlas for `style`'s font at its size in `set`, when smooth text is built in and the font is not the bitmap one.
+#[cfg(feature = "fonts")]
+fn atlas_for(
+    set: &fusuma_fonts::FontSet,
+    style: &TextStyle,
+) -> Option<&'static fusuma_fonts::atlas::Atlas> {
+    use fusuma_fonts::Face;
+    let face = match style.font {
+        fusuma_render::Font::Sans => Face::Sans,
+        fusuma_render::Font::SansBold => Face::SansBold,
+        fusuma_render::Font::Mono => Face::Mono,
+        // The icons are drawn from their shapes (`icon.rs`), not from an atlas.
+        fusuma_render::Font::Icons => return None,
+        fusuma_render::Font::Bitmap => return None,
+    };
+    fusuma_fonts::atlas::for_face(set, face, style.size)
+}
+
+impl<T: DrawTarget<Color = Rgb565> + Blend, L: AsRef<[u16]> + AsMut<[u16]>> Renderer
+    for Embedded<T, L>
+where
+    T::Error: Debug,
+{
+    type Error = Error<T::Error>;
+
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        // Fills, strokes, text and images mix into a target that can blend.
+        let blend = self.target.can_blend();
+        Capabilities {
+            alpha: blend,
+            antialiasing: blend,
+            // A colour for every row or column of a gradient with its corners smooth, and a shadow that fades pixel by pixel.
+            effects: blend,
+            layers: blend && !self.store.as_ref().is_empty(),
+            retains_picture: true,
+            transforms: false,
+            squircle: false,
+        }
+    }
+
+    fn save(&mut self) -> Result<(), Self::Error> {
+        let slot = self.stack.get_mut(self.depth).ok_or(Error::StackFull)?;
+        *slot = self.state;
+        self.depth += 1;
+        Ok(())
+    }
+
+    fn restore(&mut self) -> Result<(), Self::Error> {
+        self.depth = self.depth.checked_sub(1).ok_or(Error::StackEmpty)?;
+        self.state = self.stack[self.depth];
+        Ok(())
+    }
+
+    fn clip(&mut self, rect: Rect) -> Result<(), Self::Error> {
+        let device = rect.translate(self.state.tx, self.state.ty);
+        self.state.clip = self.state.clip.intersect(&device);
+        Ok(())
+    }
+
+    fn clip_rounded(&mut self, rect: Rect, radius: u32) -> Result<(), Self::Error> {
+        self.clip(rect)?;
+        let device = rect.translate(self.state.tx, self.state.ty);
+        let rad = i64::from(radius.min(device.w / 2).min(device.h / 2));
+        // A square corner is the rectangle already; so is a third rounded clip (two is what a state holds).
+        if rad == 0 {
+            return Ok(());
+        }
+        if let Some(slot) = self.state.round.iter_mut().find(|r| r.is_none()) {
+            *slot = Some(round_rect(device, rad * 256));
+        }
+        Ok(())
+    }
+
+    // A path that is a rectangle is a clip this renderer holds; any other shape needs a mask it does not keep.
+    fn clip_path(&mut self, path: &[PathCmd]) -> Result<bool, Self::Error> {
+        match fusuma_render::as_rect(path) {
+            Some(rect) => self.clip(rect).map(|()| true),
+            None => Ok(false),
+        }
+    }
+
+    fn shift_area(&mut self, rect: Rect, dy: i32) -> bool {
+        let device = rect.translate(self.state.tx, self.state.ty);
+        let surface = Rect::new(0, 0, self.size.w, self.size.h);
+        if device.is_empty() || device.intersect(&surface) != device {
+            return false;
+        }
+        self.target
+            .shift_rows(device.x, device.y, device.w, device.h, dy)
+    }
+
+    fn translate(&mut self, dx: i32, dy: i32) -> Result<(), Self::Error> {
+        self.state.tx = self.state.tx.saturating_add(dx);
+        self.state.ty = self.state.ty.saturating_add(dy);
+        Ok(())
+    }
+
+    fn clear(&mut self, color: Color) -> Result<(), Self::Error> {
+        if self.state.round[0].is_none() {
+            return self.draw(|t| t.clear(rgb565(color)));
+        }
+        let clip = self.state.clip;
+        for y in i64::from(clip.y)..i64::from(clip.y) + i64::from(clip.h) {
+            self.span(
+                y,
+                i64::from(clip.x),
+                i64::from(clip.x) + i64::from(clip.w),
+                rgb565(color),
+                255,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn fill_rect(&mut self, rect: Rect, radius: u32, color: Color) -> Result<(), Self::Error> {
+        if rect.is_empty() || color.a == 0 {
+            return Ok(());
+        }
+        if radius.min(rect.w / 2).min(rect.h / 2) > 0
+            || color.a < 255
+            || self.state.round[0].is_some()
+        {
+            return self.cover(
+                cover::Shape {
+                    outer: round_rect(rect, i64::from(radius) * 256),
+                    inner: None,
+                },
+                color,
+            );
+        }
+        // A plain opaque rectangle is clipped exactly, whatever its coordinates.
+        let visible = rect
+            .translate(self.state.tx, self.state.ty)
+            .intersect(&self.state.clip);
+        if visible.is_empty() {
+            return Ok(());
+        }
+        self.target
+            .fill_solid(&eg_rect(visible), rgb565(color))
+            .map_err(Error::Target)
+    }
+
+    fn fill_gradient(
+        &mut self,
+        rect: Rect,
+        radius: u32,
+        gradient: Gradient,
+    ) -> Result<(), Self::Error> {
+        if rect.is_empty() {
+            return Ok(());
+        }
+        // Without blending there are no smooth corners to be had: the strips every backend can draw.
+        // Radial: in one pass where there is blending, and in discs where there is not (or the box is huge).
+        if gradient.direction == Direction::Radial
+            && (!self.target.can_blend() || rect.w.max(rect.h) > 1 << 20)
+        {
+            return effects::rings(self, rect, radius, &gradient);
+        }
+        if !self.target.can_blend() {
+            return effects::bands(rect, radius, &gradient, |strip, color| {
+                self.fill_rect(strip, 0, color)
+            });
+        }
+        let shape = cover::Shape {
+            outer: round_rect(rect, i64::from(radius) * 256),
+            inner: None,
+        };
+        let Some((shape, rows, cols)) = self.placed(shape) else {
+            return Ok(());
+        };
+        match gradient.direction {
+            Direction::Vertical => {
+                for y in rows.0..rows.1 {
+                    let color = gradient.at((y - shape.outer.y0) as u32, rect.h);
+                    self.cover_row(&shape, y, cols, color)?;
+                }
+                Ok(())
+            }
+            Direction::Horizontal => self.gradient_across(&shape, rows, cols, (&gradient, rect.w)),
+            Direction::Radial => self.gradient_radial(&shape, rows, cols, &gradient),
+        }
+    }
+
+    fn draw_shader(
+        &mut self,
+        rect: Rect,
+        radius: u32,
+        shader: &dyn Shader,
+        uniforms: Uniforms,
+    ) -> Result<(), Self::Error> {
+        if rect.is_empty() {
+            return Ok(());
+        }
+        let shape = cover::Shape {
+            outer: round_rect(rect, i64::from(radius) * 256),
+            inner: None,
+        };
+        let Some((shape, rows, cols)) = self.placed(shape) else {
+            return Ok(());
+        };
+        self.shaded(&shape, rows, cols, shader, &uniforms)
+    }
+
+    fn draw_shadow(&mut self, rect: Rect, radius: u32, shadow: Shadow) -> Result<(), Self::Error> {
+        if rect.is_empty() || shadow.color.a == 0 || !self.target.can_blend() {
+            return Ok(());
+        }
+        let (tx, ty) = self.offset();
+        let at = (
+            i64::from(rect.x) + i64::from(shadow.offset.0) + tx,
+            i64::from(rect.y) + i64::from(shadow.offset.1) + ty,
+        );
+        let Some(soft) = soft::Soft::new(at, (rect.w, rect.h), radius, &shadow) else {
+            return Ok(());
+        };
+        self.shadow(&soft, shadow.color)
+    }
+
+    fn push_layer(&mut self, rect: Rect, alpha: u8) -> Result<bool, Self::Error> {
+        self.push_layer_blend(rect, alpha, BlendMode::Normal)
+    }
+
+    // The integer renderer holds no mask and no blur: the group is drawn as it is, and still ends with `pop_layer`.
+    fn push_blur_layer(&mut self, rect: Rect, _sigma: u32) -> Result<bool, Self::Error> {
+        self.push_layer(rect, 255)
+    }
+
+    fn push_mask_layer(&mut self, rect: Rect, _alpha: &[u8]) -> Result<bool, Self::Error> {
+        self.push_layer(rect, 255)
+    }
+
+    fn push_layer_blend(
+        &mut self,
+        rect: Rect,
+        alpha: u8,
+        mode: BlendMode,
+    ) -> Result<bool, Self::Error> {
+        let slot = self.layer_depth;
+        if slot >= LAYER_DEPTH {
+            return Err(Error::StackFull);
+        }
+        self.layer_depth += 1;
+        let area = rect
+            .translate(self.state.tx, self.state.ty)
+            .intersect(&self.state.clip);
+        self.layers[slot] = Layer {
+            area,
+            alpha,
+            mode,
+            kept: None,
+        };
+        // Nothing to fade, or nowhere to keep the picture under it: the group is drawn as it is.
+        let need = area.w as usize * area.h as usize;
+        let store = self.store.as_mut();
+        if (alpha == 255 && mode == BlendMode::Normal)
+            || area.is_empty()
+            || need > store.len().saturating_sub(self.stored)
+        {
+            return Ok(false);
+        }
+        let start = self.stored;
+        for (k, row) in store[start..start + need]
+            .chunks_exact_mut(area.w as usize)
+            .enumerate()
+        {
+            if !self.target.read_row(area.x, area.y + k as i32, row) {
+                return Ok(false);
+            }
+        }
+        self.stored += need;
+        self.layers[slot].kept = Some(start);
+        Ok(true)
+    }
+
+    fn blur_backdrop(&mut self, rect: Rect, radius: u32, blur: u32) -> Result<bool, Self::Error> {
+        if blur == 0 || rect.is_empty() {
+            return Ok(true);
+        }
+        self.save()?;
+        let done = (|| -> Result<bool, Self::Error> {
+            self.clip_rounded(rect, radius)?;
+            let area = self.state.clip;
+            if area.is_empty() {
+                return Ok(true);
+            }
+            let (w, h) = (area.w as usize, area.h as usize);
+            let start = self.stored;
+            let store = self.store.as_mut();
+            if w * h > store.len().saturating_sub(start) {
+                return Ok(false);
+            }
+            let pixels = &mut store[start..start + w * h];
+            for (k, row) in pixels.chunks_exact_mut(w).enumerate() {
+                if !self.target.read_row(area.x, area.y + k as i32, row) {
+                    return Ok(false);
+                }
+            }
+            let (passes, reach) = fusuma_render::blur_passes(blur);
+            let reach = reach as usize;
+            for _ in 0..passes {
+                for row in 0..h {
+                    box_blur(pixels, row * w, 1, w, reach);
+                }
+                for col in 0..w {
+                    box_blur(pixels, col, w, h, reach);
+                }
+            }
+            let opaque = [255u8; 128];
+            let mut part = [0u16; 128];
+            for k in 0..h {
+                for i in (0..w).step_by(128) {
+                    let n = (w - i).min(128);
+                    let from = start + k * w + i;
+                    part[..n].copy_from_slice(&self.store.as_ref()[from..from + n]);
+                    self.blend_colors_in(
+                        i64::from(area.x) + i as i64,
+                        i64::from(area.y) + k as i64,
+                        &opaque[..n],
+                        &part[..n],
+                    );
+                }
+            }
+            Ok(true)
+        })();
+        self.restore()?;
+        done
+    }
+
+    fn pop_layer(&mut self) -> Result<(), Self::Error> {
+        self.layer_depth = self.layer_depth.checked_sub(1).ok_or(Error::StackEmpty)?;
+        let Layer {
+            area,
+            alpha,
+            mode,
+            kept,
+        } = self.layers[self.layer_depth];
+        let Some(start) = kept else {
+            return Ok(());
+        };
+        if mode != BlendMode::Normal {
+            self.mix_back(area, alpha, mode, start);
+            self.stored = start;
+            return Ok(());
+        }
+        // What was under the group, mixed back over what the group left: at `alpha` 0 the picture is as it was.
+        let back = [255 - alpha; 128];
+        let w = area.w as usize;
+        let kept = &self.store.as_ref()[start..start + w * area.h as usize];
+        for (k, row) in kept.chunks_exact(w).enumerate() {
+            for (i, part) in row.chunks(128).enumerate() {
+                let x = area.x + (i * 128) as i32;
+                self.target
+                    .blend_colors(x, area.y + k as i32, &back[..part.len()], part);
+            }
+        }
+        self.stored = start;
+        Ok(())
+    }
+
+    fn stroke_rect(
+        &mut self,
+        rect: Rect,
+        radius: u32,
+        width: u32,
+        color: Color,
+    ) -> Result<(), Self::Error> {
+        if rect.is_empty() || width == 0 || color.a == 0 {
+            return Ok(());
+        }
+        if width.saturating_mul(2) >= rect.w.min(rect.h) {
+            return self.fill_rect(rect, radius, color);
+        }
+        if radius.min(rect.w / 2).min(rect.h / 2) == 0 {
+            // Four bars: top and bottom full width, left and right between them.
+            let side = rect.h - 2 * width;
+            let bars = [
+                Rect::new(rect.x, rect.y, rect.w, width),
+                Rect::new(
+                    rect.x,
+                    rect.bottom().saturating_sub(width as i32),
+                    rect.w,
+                    width,
+                ),
+                Rect::new(rect.x, rect.y.saturating_add(width as i32), width, side),
+                Rect::new(
+                    rect.right().saturating_sub(width as i32),
+                    rect.y.saturating_add(width as i32),
+                    width,
+                    side,
+                ),
+            ];
+            for bar in bars {
+                self.fill_rect(bar, 0, color)?;
+            }
+            return Ok(());
+        }
+        // A rounded ring: the outer outline less the inner one, which keeps the radius less the width.
+        let outer = i64::from(radius) * 256;
+        self.cover(
+            cover::Shape {
+                outer: round_rect(rect, outer),
+                inner: Some(round_rect(
+                    rect.inset(width),
+                    outer - i64::from(width) * 256,
+                )),
+            },
+            color,
+        )
+    }
+
+    fn fill_circle(&mut self, center: Point, radius: u32, color: Color) -> Result<(), Self::Error> {
+        if color.a == 0 || !Self::point_ok(self.shift(center)) || radius > MAX_EXTENT {
+            return Ok(());
+        }
+        // The disc of pixels within `radius` of the centre pixel: a square of side `2r + 1` with corners of half that,
+        // so the edge runs half a pixel past the outermost pixel centres.
+        let (cx, cy, r) = (i64::from(center.x), i64::from(center.y), i64::from(radius));
+        let outer =
+            cover::RoundRect::new(cx - r, cy - r, cx + r + 1, cy + r + 1, (2 * r + 1) * 128);
+        self.cover(cover::Shape { outer, inner: None }, color)
+    }
+
+    fn fill_path(&mut self, path: &[PathCmd], color: Color) -> Result<(), Self::Error> {
+        if color.a == 0 || !self.path_ok(path) {
+            return Ok(());
+        }
+        let outline = fill::Outline::fill(path, self.offset()).map_err(|_| Error::TooComplex)?;
+        self.coverage(&outline, fill::Rule::EvenOdd, color)
+    }
+
+    fn stroke_path(
+        &mut self,
+        path: &[PathCmd],
+        width: u32,
+        color: Color,
+    ) -> Result<(), Self::Error> {
+        if width == 0 || color.a == 0 || !self.path_ok(path) {
+            return Ok(());
+        }
+        let width = width.min(MAX_STROKE);
+        let outline =
+            fill::Outline::stroke(path, width, self.offset()).map_err(|_| Error::TooComplex)?;
+        self.coverage(&outline, fill::Rule::NonZero, color)
+    }
+
+    fn draw_text(&mut self, text: &str, at: Point, style: &TextStyle) -> Result<(), Self::Error> {
+        if text.is_empty() || style.color.a == 0 {
+            return Ok(());
+        }
+        #[cfg(feature = "icons")]
+        if matches!(style.font, fusuma_render::Font::Icons) {
+            return self.draw_icons(text, at, style);
+        }
+        #[cfg(feature = "fonts")]
+        if let Some(atlas) = atlas_for(&self.fonts, style) {
+            return self.draw_atlas_text(atlas, text, at, style);
+        }
+        let font = font_for(style.size);
+        let width = text_size(font, text).w;
+        let left = left_edge(at.x, width, style.align);
+        let origin = self.shift(Point::new(left, at.y));
+        if !Self::point_ok(origin) {
+            return Ok(());
+        }
+        let advance =
+            i32::try_from(font.character_size.width + font.character_spacing).unwrap_or(i32::MAX);
+        let colour = rgb565(style.color);
+        if self.state.clip.is_empty() {
+            return Ok(());
+        }
+        let area = eg_rect(self.state.clip);
+        let what = (text, style.size);
+        if self.state.round[0].is_none() {
+            bitmap_text(
+                &mut self.target.clipped(&area),
+                what,
+                origin,
+                advance,
+                colour,
+            )
+        } else {
+            let mut masked = Masked {
+                target: &mut self.target,
+                round: self.state.round,
+            };
+            bitmap_text(&mut masked.clipped(&area), what, origin, advance, colour)
+        }
+        .map_err(Error::Target)
+    }
+
+    fn measure_text(&self, text: &str, style: &TextStyle) -> Size {
+        #[cfg(feature = "icons")]
+        if matches!(style.font, fusuma_render::Font::Icons) {
+            return Self::icons_size(text, style.size);
+        }
+        #[cfg(feature = "fonts")]
+        if let Some(atlas) = atlas_for(&self.fonts, style) {
+            let width = atlas.width(text);
+            return Size::new(
+                width,
+                if width == 0 {
+                    0
+                } else {
+                    style.size.max(u32::from(atlas.line))
+                },
+            );
+        }
+        text_size(font_for(style.size), text)
+    }
+
+    fn draw_image(&mut self, image: &Image<'_>, at: Point) -> Result<(), Self::Error> {
+        let origin = self.shift(at);
+        self.image_rows(image, origin, (image.width(), image.height()))
+    }
+
+    fn draw_image_in(&mut self, image: &Image<'_>, rect: Rect) -> Result<(), Self::Error> {
+        let origin = self.shift(Point::new(rect.x, rect.y));
+        self.image_rows(image, origin, (rect.w, rect.h))
+    }
+}
+
+impl<T: DrawTarget<Color = Rgb565> + Blend, L> Embedded<T, L> {
+    /// Draws `image` from `origin` (device pixels) over `shown` pixels, row by row inside the clip: each pixel shows the
+    /// one of the image under its middle.
+    fn image_rows(
+        &mut self,
+        image: &Image<'_>,
+        origin: EgPoint,
+        shown: (u32, u32),
+    ) -> Result<(), Error<T::Error>> {
+        if !Self::point_ok(origin) || self.state.clip.is_empty() {
+            return Ok(());
+        }
+        let clip = self.state.clip;
+        let (cx0, cy0) = (i64::from(clip.x), i64::from(clip.y));
+        let (cx1, cy1) = (cx0 + i64::from(clip.w), cy0 + i64::from(clip.h));
+        let (ox, oy) = (i64::from(origin.x), i64::from(origin.y));
+        let (w, h) = (i64::from(image.width()), i64::from(image.height()));
+        let (dw, dh) = (i64::from(shown.0), i64::from(shown.1));
+        // At its own size a pixel is itself: no sum for each.
+        let same = (dw, dh) == (w, h);
+        let smooth = image.is_smooth() && !same;
+        let (x0, x1) = (ox.max(cx0), (ox + dw).min(cx1));
+        if w == 0 || h == 0 {
+            return Ok(());
+        }
+        if x0 >= x1 {
+            return Ok(());
+        }
+        let blend = self.target.can_blend();
+        let rgba = image.rgba();
+        let mut alpha = [0u8; 64];
+        let mut colors = [0u16; 64];
+        for y in oy.max(cy0)..(oy + dh).min(cy1) {
+            let sy = if same {
+                y - oy
+            } else {
+                i64::from(source_of((y - oy) as u32, image.height(), shown.1))
+            };
+            let row = (sy * w) as usize * 4;
+            let mut x = x0;
+            while x < x1 {
+                let n = (x1 - x).min(64) as usize;
+                for i in 0..n {
+                    let at = (x - ox) as usize + i;
+                    let sx = if same {
+                        at
+                    } else {
+                        source_of(at as u32, image.width(), shown.0) as usize
+                    };
+                    let px: [u8; 4] = if smooth {
+                        image.smoothed(at as u32, (y - oy) as u32, shown.0, shown.1)
+                    } else {
+                        rgba[row + sx * 4..row + sx * 4 + 4]
+                            .try_into()
+                            .unwrap_or([0; 4])
+                    };
+                    alpha[i] = px[3];
+                    colors[i] = embedded_graphics::pixelcolor::IntoStorage::into_storage(rgb565(
+                        Color::rgb(px[0], px[1], px[2]),
+                    ));
+                }
+                // Inside the clip, so these fit `i32`.
+                let (bx, by) = (x as i32, y as i32);
+                if blend {
+                    self.blend_colors_in(x, y, &alpha[..n], &colors[..n]);
+                } else {
+                    self.mask_alpha(y, x, &mut alpha[..n]);
+                    // The target cannot blend: the pixels at least half opaque, solid.
+                    let solid = (0..n).filter(|&i| alpha[i] >= 128).map(|i| {
+                        embedded_graphics::Pixel(
+                            EgPoint::new(bx + i as i32, by),
+                            Rgb565::from(embedded_graphics::pixelcolor::raw::RawU16::new(
+                                colors[i],
+                            )),
+                        )
+                    });
+                    self.target.draw_iter(solid).map_err(Error::Target)?;
+                }
+                x += n as i64;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<T: DrawTarget<Color = Rgb565> + PixelSource, L> Probe for Embedded<T, L> {
+    fn pixel(&self, x: i32, y: i32) -> Option<Color> {
+        self.target
+            .pixel_at(x, y)
+            .map(|c| Color::from_rgb565(c.into_storage()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use super::*;
+    use std::vec;
+    use std::vec::Vec;
+
+    type Backend = Embedded<Frame<Vec<u16>>>;
+
+    fn backend(w: u16, h: u16) -> Backend {
+        Embedded::new(Frame::new(w, h, vec![0u16; usize::from(w) * usize::from(h)]).unwrap())
+    }
+
+    /// A regression found by the fuzzer: a circle far bigger than the screen used to be walked point by
+    /// point (billions of them). It must finish at once and draw the part that is on the screen.
+    #[test]
+    fn a_huge_circle_is_clipped_and_not_walked_point_by_point() {
+        let c = Color::rgb(255, 255, 0);
+        let mut b = backend(48, 40);
+        b.fill_circle(Point::new(24, 20), 10_000, c).unwrap();
+        assert_eq!(b.pixel(0, 0), Some(c), "the screen is inside the circle");
+        assert_eq!(b.pixel(47, 39), Some(c));
+        // A circle whose edge crosses the screen: the near side is filled, the far corner is not.
+        let mut b = backend(48, 40);
+        b.fill_circle(Point::new(-4000, 20), 4010, c).unwrap();
+        assert_eq!(b.pixel(2, 20), Some(c));
+        assert_ne!(b.pixel(47, 20), Some(c));
+        // Entirely off the screen: nothing is drawn, and nothing takes long.
+        let mut b = backend(48, 40);
+        b.fill_circle(Point::new(9000, 9000), 5000, c).unwrap();
+        assert_ne!(b.pixel(10, 10), Some(c));
+        // A circle just above the threshold looks like one just below it.
+        let (mut small, mut big) = (backend(64, 64), backend(64, 64));
+        small.fill_circle(Point::new(32, 32), 30, c).unwrap();
+        big.fill_circle(Point::new(32, 32), 300, c).unwrap();
+        assert_eq!(small.pixel(32, 32), big.pixel(32, 32));
+    }
+
+    #[test]
+    fn passes_the_shared_conformance_suite() {
+        fusuma_render::conformance::run_all(|| backend(64, 64));
+        fusuma_render::conformance::run_all(|| backend(200, 120));
+    }
+
+    type Layered = Embedded<Frame<Vec<u16>>, Vec<u16>>;
+
+    fn layered(w: u16, h: u16, room: usize) -> Layered {
+        let frame = Frame::new(w, h, vec![0u16; usize::from(w) * usize::from(h)]).unwrap();
+        Embedded::with_layers(frame, vec![0u16; room])
+    }
+
+    /// The same line blurred the slow way: every pixel the average of its window, the ends repeated.
+    fn slow_blur(line: &[u16], reach: usize) -> Vec<u16> {
+        let n = line.len() as isize;
+        let at = |i: isize| line[i.clamp(0, n - 1) as usize];
+        let window = 2 * reach as u32 + 1;
+        (0..n)
+            .map(|i| {
+                let (mut r, mut g, mut b) = (0u32, 0u32, 0u32);
+                for j in i - reach as isize..=i + reach as isize {
+                    let c = at(j);
+                    (r, g, b) = (
+                        r + u32::from(c >> 11),
+                        g + u32::from((c >> 5) & 63),
+                        b + u32::from(c & 31),
+                    );
+                }
+                let h = window / 2;
+                ((((r + h) / window) << 11) | (((g + h) / window) << 5) | ((b + h) / window)) as u16
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_running_blur_is_the_slow_blur_along_rows_and_down_columns() {
+        let mut seed = 12345u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as u16
+        };
+        for n in [2usize, 3, 5, 9, 17, 40] {
+            for reach in 1..=BLUR_MAX as usize {
+                let line: Vec<u16> = (0..n).map(|_| next()).collect();
+                let mut a = line.clone();
+                box_blur(&mut a, 0, 1, n, reach);
+                assert_eq!(a, slow_blur(&line, reach), "row of {n}, reach {reach}");
+                // The same line as a column of a picture three wide, the others left alone.
+                let mut grid: Vec<u16> = (0..n * 3)
+                    .map(|i| if i % 3 == 1 { line[i / 3] } else { 7 })
+                    .collect();
+                box_blur(&mut grid, 1, 3, n, reach);
+                let column: Vec<u16> = grid.iter().skip(1).step_by(3).copied().collect();
+                assert_eq!(
+                    column,
+                    slow_blur(&line, reach),
+                    "column of {n}, reach {reach}"
+                );
+                assert!(grid.iter().enumerate().all(|(i, &c)| i % 3 == 1 || c == 7));
+            }
+        }
+        // A line of one, and no reach, are as they were.
+        let mut one = [1234u16];
+        box_blur(&mut one, 0, 1, 1, 4);
+        assert_eq!(one, [1234]);
+        let mut two = [1u16, 9999];
+        box_blur(&mut two, 0, 1, 2, 0);
+        assert_eq!(two, [1, 9999]);
+    }
+
+    #[test]
+    fn a_blur_without_room_or_a_way_to_read_is_refused_and_changes_nothing() {
+        let paint = |r: &mut dyn DynBlur| r.paint();
+        let picture = |b: &Backend| -> Vec<Option<Color>> {
+            (0..30)
+                .flat_map(|y| (0..30).map(move |x| (x, y)))
+                .map(|(x, y)| b.pixel(x, y))
+                .collect()
+        };
+        // No store at all.
+        let mut plain = backend(40, 40);
+        paint(&mut plain);
+        let before = picture(&plain);
+        assert!(!plain.blur_backdrop(Rect::new(2, 2, 20, 20), 0, 4).unwrap());
+        assert_eq!(picture(&plain), before);
+        // A store a pixel too small for the area, and one that is just enough.
+        let mut small = layered(40, 40, 20 * 20 - 1);
+        paint(&mut small);
+        let before: Vec<_> = (0..900).map(|i| small.pixel(i % 30, i / 30)).collect();
+        assert!(!small.blur_backdrop(Rect::new(2, 2, 20, 20), 0, 4).unwrap());
+        assert_eq!(
+            (0..900)
+                .map(|i| small.pixel(i % 30, i / 30))
+                .collect::<Vec<_>>(),
+            before
+        );
+        let mut enough = layered(40, 40, 20 * 20);
+        paint(&mut enough);
+        assert!(enough.blur_backdrop(Rect::new(2, 2, 20, 20), 0, 4).unwrap());
+        assert_ne!(
+            (0..900)
+                .map(|i| enough.pixel(i % 30, i / 30))
+                .collect::<Vec<_>>(),
+            before
+        );
+        // Nothing to blur is done at once; the room that was used is free again (two in a row fit).
+        assert!(enough.blur_backdrop(Rect::new(2, 2, 20, 20), 0, 0).unwrap());
+        assert!(enough.blur_backdrop(Rect::new(2, 2, 20, 20), 0, 4).unwrap());
+        assert!(enough.blur_backdrop(Rect::new(2, 2, 0, 20), 0, 4).unwrap());
+        // Outside the clip nothing is touched; moved and clipped, the blur follows.
+        let mut clipped = layered(40, 40, 20 * 20);
+        paint(&mut clipped);
+        let before: Vec<_> = (0..900).map(|i| clipped.pixel(i % 30, i / 30)).collect();
+        clipped.save().unwrap();
+        clipped.clip(Rect::new(0, 0, 20, 20)).unwrap();
+        clipped.translate(5, 5).unwrap();
+        assert!(
+            clipped
+                .blur_backdrop(Rect::new(0, 0, 20, 20), 0, 4)
+                .unwrap()
+        );
+        clipped.restore().unwrap();
+        let after: Vec<_> = (0..900).map(|i| clipped.pixel(i % 30, i / 30)).collect();
+        for i in 0..900 {
+            let (x, y) = (i % 30, i / 30);
+            if x >= 20 || y >= 20 || x < 5 || y < 5 {
+                assert_eq!(after[i as usize], before[i as usize], "outside at {x}, {y}");
+            }
+        }
+        assert_ne!(after, before);
+    }
+
+    #[test]
+    fn a_blur_goes_both_ways_as_far_as_asked_keeps_to_the_corners_and_shares_the_room() {
+        let (red, blue) = (Color::rgb(255, 0, 0), Color::rgb(0, 0, 255));
+        // A horizontal edge is softened too (the pass down the columns).
+        let mut r = layered(40, 40, 40 * 40);
+        r.fill_rect(Rect::new(0, 0, 40, 20), 0, red).unwrap();
+        r.fill_rect(Rect::new(0, 20, 40, 20), 0, blue).unwrap();
+        assert!(r.blur_backdrop(Rect::new(0, 0, 40, 40), 0, 4).unwrap());
+        let (up, down) = (r.pixel(20, 18).unwrap(), r.pixel(20, 21).unwrap());
+        assert!(
+            up.r > 60 && up.b > 60 && down.r > 60 && down.b > 60,
+            "{up:?} {down:?}"
+        );
+        // A bigger blur reaches further: how many pixels of a column are neither of the two colours.
+        let soft = |blur: u32| {
+            let mut r = layered(40, 40, 40 * 40);
+            r.fill_rect(Rect::new(0, 0, 40, 20), 0, red).unwrap();
+            r.fill_rect(Rect::new(0, 20, 40, 20), 0, blue).unwrap();
+            assert!(r.blur_backdrop(Rect::new(0, 0, 40, 40), 0, blur).unwrap());
+            (0..40)
+                .filter(|&y| r.pixel(20, y).unwrap().r.min(r.pixel(20, y).unwrap().b) > 8)
+                .count()
+        };
+        assert!(soft(8) > soft(2), "{} {}", soft(8), soft(2));
+        assert!(
+            soft(30) > soft(8),
+            "a bigger blur is the same window again: {} {}",
+            soft(30),
+            soft(8)
+        );
+        // The corner of a rounded box stays what it was, where a square one would have blurred it.
+        let stripe = |radius: u32| {
+            let mut r = layered(60, 60, 40 * 40);
+            r.fill_rect(Rect::new(0, 0, 60, 60), 0, blue).unwrap();
+            r.fill_rect(Rect::new(8, 0, 6, 60), 0, red).unwrap();
+            assert!(
+                r.blur_backdrop(Rect::new(10, 10, 40, 40), radius, 5)
+                    .unwrap()
+            );
+            r.pixel(10, 10).unwrap()
+        };
+        assert_eq!(stripe(16), red);
+        assert_ne!(stripe(0), red);
+        // Layers that are open keep their room: the blur has the rest, no more.
+        let mut shared = layered(40, 40, 20 * 20 + 10 * 10 - 1);
+        assert!(shared.push_layer(Rect::new(0, 0, 10, 10), 128).unwrap());
+        assert!(!shared.blur_backdrop(Rect::new(2, 2, 20, 20), 0, 4).unwrap());
+        let mut shared = layered(40, 40, 20 * 20 + 10 * 10);
+        assert!(shared.push_layer(Rect::new(0, 0, 10, 10), 128).unwrap());
+        assert!(shared.blur_backdrop(Rect::new(2, 2, 20, 20), 0, 4).unwrap());
+        shared.pop_layer().unwrap();
+    }
+
+    trait DynBlur {
+        fn paint(&mut self);
+    }
+    impl<R: Renderer> DynBlur for R {
+        fn paint(&mut self) {
+            self.fill_rect(Rect::new(0, 0, 15, 40), 0, Color::rgb(255, 0, 0))
+                .unwrap();
+            self.fill_rect(Rect::new(15, 0, 25, 40), 0, Color::rgb(0, 0, 255))
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn with_room_for_layers_it_passes_the_suite_and_fades_a_group_as_one() {
+        fusuma_render::conformance::run_all(|| layered(64, 64, 64 * 64));
+        let mut r = layered(64, 64, 40 * 40);
+        assert!(r.capabilities().layers && !backend(64, 64).capabilities().layers);
+        r.clear(Color::WHITE).unwrap();
+        assert!(r.push_layer(Rect::new(8, 8, 40, 40), 128).unwrap());
+        r.fill_rect(Rect::new(10, 10, 20, 20), 0, Color::rgb(255, 0, 0))
+            .unwrap();
+        r.fill_rect(Rect::new(20, 20, 20, 20), 0, Color::rgb(255, 0, 0))
+            .unwrap();
+        r.pop_layer().unwrap();
+        assert_eq!(
+            r.pixel(12, 12),
+            r.pixel(25, 25),
+            "the overlap is as one box"
+        );
+        assert_ne!(r.pixel(12, 12), Some(Color::rgb(255, 0, 0)));
+    }
+
+    #[test]
+    fn a_layer_with_no_room_is_drawn_as_it_is_and_the_room_comes_back() {
+        let red = Color::rgb(255, 0, 0);
+        let mut r = layered(64, 64, 30 * 30);
+        r.clear(Color::WHITE).unwrap();
+        // Too big for the store: not faded, and said so.
+        assert!(!r.push_layer(Rect::new(0, 0, 40, 40), 128).unwrap());
+        r.fill_rect(Rect::new(0, 0, 10, 10), 0, red).unwrap();
+        r.pop_layer().unwrap();
+        assert_eq!(r.pixel(5, 5), Some(red));
+        // One that fits, twice in a row: the store is given back when a layer ends.
+        for _ in 0..2 {
+            assert!(r.push_layer(Rect::new(20, 20, 30, 30), 100).unwrap());
+            // Nested, with what is left of the room: none, so the inner one is not faded.
+            assert!(!r.push_layer(Rect::new(20, 20, 5, 5), 100).unwrap());
+            r.pop_layer().unwrap();
+            r.pop_layer().unwrap();
+        }
+        // The clip cuts what a layer has to keep, so a big group in a small clip fits.
+        r.save().unwrap();
+        r.clip(Rect::new(0, 0, 20, 20)).unwrap();
+        assert!(r.push_layer(Rect::new(0, 0, 64, 64), 100).unwrap());
+        r.pop_layer().unwrap();
+        r.restore().unwrap();
+        // Deeper than the stack, and a pop with nothing open.
+        for _ in 0..LAYER_DEPTH {
+            r.push_layer(Rect::new(0, 0, 2, 2), 9).unwrap();
+        }
+        assert_eq!(
+            r.push_layer(Rect::new(0, 0, 2, 2), 9),
+            Err(Error::StackFull)
+        );
+        for _ in 0..LAYER_DEPTH {
+            r.pop_layer().unwrap();
+        }
+        assert_eq!(r.pop_layer(), Err(Error::StackEmpty));
+        // Outside the surface, and no area at all: nothing to keep, nothing breaks.
+        assert!(!r.push_layer(Rect::new(500, 500, 10, 10), 9).unwrap());
+        r.pop_layer().unwrap();
+        assert!(
+            !r.push_layer(Rect::new(i32::MAX, i32::MIN, u32::MAX, u32::MAX), 9)
+                .unwrap()
+        );
+        r.pop_layer().unwrap();
+    }
+
+    #[test]
+    fn a_gradient_has_a_colour_for_every_row_and_smooth_corners() {
+        // 400 rows: more than the 256 strips of the default, so two rows next to each other still differ somewhere.
+        let mut r = backend(64, 420);
+        let g = Gradient::vertical(Color::rgb(0, 0, 0), Color::rgb(255, 255, 255));
+        r.fill_gradient(Rect::new(2, 10, 60, 400), 16, g).unwrap();
+        let rows: Vec<u8> = (10..410).map(|y| r.pixel(32, y).unwrap().g).collect();
+        assert!(
+            rows.windows(2).all(|w| w[0] <= w[1]),
+            "it only gets lighter"
+        );
+        // Green has 64 levels in RGB565: every one of them is there, in runs of about six rows.
+        let levels = rows.windows(2).filter(|w| w[0] != w[1]).count();
+        assert_eq!(levels, 63);
+        // The corner is cut smoothly: a pixel on the curve is between the ground and the colour.
+        let mut r = backend(64, 64);
+        let red = Color::rgb(255, 0, 0);
+        r.fill_gradient(Rect::new(8, 8, 48, 48), 16, Gradient::vertical(red, red))
+            .unwrap();
+        let edge = (8..24)
+            .map(|x| r.pixel(x, 12).unwrap().r)
+            .filter(|&v| v > 20 && v < 235)
+            .count();
+        assert!(edge >= 1, "a partly covered pixel on the corner");
+        assert_eq!(r.pixel(8, 8).unwrap().r, 0);
+        // Across, with alpha at one end: it fades into what is under it.
+        let mut r = backend(64, 64);
+        r.clear(Color::WHITE).unwrap();
+        let fade = Gradient::horizontal(Color::rgba(0, 0, 0, 255), Color::rgba(0, 0, 0, 0));
+        r.fill_gradient(Rect::new(0, 0, 64, 64), 0, fade).unwrap();
+        assert!(r.pixel(0, 30).unwrap().r < 10 && r.pixel(63, 30).unwrap().r > 245);
+        let mid = r.pixel(32, 30).unwrap().r;
+        assert!((110..146).contains(&mid), "{mid}");
+    }
+
+    #[test]
+    fn a_shadow_fades_in_small_steps_and_is_drawn_once() {
+        let mut r = backend(120, 120);
+        r.clear(Color::WHITE).unwrap();
+        r.draw_shadow(Rect::new(40, 40, 40, 40), 8, Shadow::drop(32, 0, 255))
+            .unwrap();
+        // From the middle out to the right: darker to lighter, never a jump (a stack of boxes steps by a twelfth).
+        let line: Vec<u8> = (60..110).map(|x| r.pixel(x, 60).unwrap().g).collect();
+        assert!(line.windows(2).all(|w| w[0] <= w[1]), "{line:?}");
+        assert!(line.windows(2).all(|w| w[1] - w[0] <= 16), "{line:?}");
+        assert!(line[0] < 8 && line[49] == 255, "{line:?}");
+        // It reaches half the blur past the box and not a pixel more.
+        assert!(r.pixel(90, 60).unwrap().g < 255 && r.pixel(96, 60).unwrap().g == 255);
+        // Found by the fuzzer: a shadow all of which is beside the clip (its columns came out the wrong way round).
+        let mut r = backend(48, 40);
+        for x in [i32::MAX - 400, i32::MIN + 400, 900, -900] {
+            r.draw_shadow(Rect::new(x, 10, 20, 20), 4, Shadow::drop(8, 0, 255))
+                .unwrap();
+            r.draw_shadow(Rect::new(10, x, 20, 20), 4, Shadow::drop(8, 0, 255))
+                .unwrap();
+        }
+        assert!((0..48).all(|x| r.pixel(x, 20) == Some(Color::rgb(0, 0, 0))));
+        // Translated and clipped like everything else.
+        let mut r = backend(120, 120);
+        r.clear(Color::WHITE).unwrap();
+        r.translate(30, 30).unwrap();
+        r.clip(Rect::new(0, 0, 30, 60)).unwrap();
+        r.draw_shadow(Rect::new(10, 10, 40, 40), 8, Shadow::drop(8, 0, 255))
+            .unwrap();
+        assert!(
+            r.pixel(55, 60).unwrap().g < 8,
+            "inside the clip, under the box"
+        );
+        assert_eq!(r.pixel(65, 60).unwrap().g, 255, "outside the clip");
+    }
+
+    /// A target that cannot read its pixels: drawn one bit a pixel, and the renderer says so.
+    struct Opaque(Frame<Vec<u16>>);
+    impl embedded_graphics::geometry::OriginDimensions for Opaque {
+        fn size(&self) -> embedded_graphics::geometry::Size {
+            self.0.size()
+        }
+    }
+    impl DrawTarget for Opaque {
+        type Color = Rgb565;
+        type Error = core::convert::Infallible;
+        fn draw_iter<I: IntoIterator<Item = embedded_graphics::Pixel<Rgb565>>>(
+            &mut self,
+            p: I,
+        ) -> Result<(), Self::Error> {
+            self.0.draw_iter(p)
+        }
+    }
+    impl Blend for Opaque {}
+
+    #[test]
+    fn capabilities_are_honest() {
+        let c = backend(8, 8).capabilities();
+        assert!(c.alpha && c.antialiasing, "a frame blends");
+        let mut opaque = Embedded::new(Opaque(Frame::new(40, 40, vec![0u16; 1600]).unwrap()));
+        let c = opaque.capabilities();
+        assert!(!c.alpha && !c.antialiasing, "a target that cannot blend");
+        // It still draws the shapes, the pixels at least half covered.
+        opaque
+            .fill_circle(Point::new(20, 20), 12, Color::WHITE)
+            .unwrap();
+        opaque
+            .fill_rect(Rect::new(0, 0, 10, 10), 0, Color::rgba(255, 255, 255, 100))
+            .unwrap();
+        let px = opaque.target().0.pixels();
+        assert!(px.iter().all(|&p| p == 0 || p == 0xffff), "one bit a pixel");
+        let lit = px.iter().filter(|&&p| p == 0xffff).count();
+        let disc = core::f64::consts::PI * 12.5 * 12.5;
+        assert!(
+            (lit as f64 - disc).abs() < 0.08 * disc,
+            "{lit} pixels for a disc of {disc:.0}"
+        );
+        assert_eq!(px[0], 0, "a fill under half opacity is left out");
+    }
+
+    /// Anti-aliased shapes against Vello drawing the same: the same ink, in the same place.
+    #[test]
+    fn smooth_shapes_look_like_vellos() {
+        let paint = |r: &mut dyn DynShapes| {
+            r.wipe(Color::BLACK);
+            r.circle(Point::new(30, 30), 20);
+            r.circle(Point::new(75, 22), 5);
+            r.rect(Rect::new(100, 8, 70, 40), 12);
+            r.ring(Rect::new(8, 60, 90, 36), 14, 2);
+            r.ring(Rect::new(110, 60, 60, 36), 18, 4);
+        };
+        let (w, h) = (180u32, 100u32);
+        let mut a = backend(w as u16, h as u16);
+        let mut v = fusuma_render_vello_cpu::new(w, h).unwrap();
+        paint(&mut a);
+        paint(&mut v);
+        let grey = |r: &dyn Probe| -> Vec<i64> {
+            (0..h as i32)
+                .flat_map(|y| (0..w as i32).map(move |x| (x, y)))
+                .map(|(x, y)| r.pixel(x, y).map_or(0, |c| i64::from(c.g)))
+                .collect()
+        };
+        let (pa, pv) = (grey(&a), grey(&v));
+        let (ia, iv): (i64, i64) = (pa.iter().sum(), pv.iter().sum());
+        let diff: i64 = pa.iter().zip(&pv).map(|(x, y)| (x - y).abs()).sum();
+        let soft = pa.iter().filter(|&&g| g > 20 && g < 235).count();
+        std::println!(
+            "ink {ia} vs {iv}, difference {:.2}% of the ink, {soft} soft pixels",
+            diff as f64 * 100.0 / iv as f64
+        );
+        assert!((ia - iv).abs() * 100 < iv, "ink within 1%: {ia} vs {iv}");
+        assert!(diff * 100 < iv * 3, "pixels within 3% of the ink: {diff}");
+        assert!(soft > 200, "{soft} soft edge pixels");
+    }
+
+    /// Draws `paint` on the integer renderer and on Vello and returns (ink ours, ink Vello's, pixel difference, soft
+    /// pixels), the ink being the green channel summed.
+    fn compare(w: u32, h: u32, paint: impl Fn(&mut dyn DynPaths)) -> (i64, i64, i64, usize) {
+        let mut a = backend(w as u16, h as u16);
+        let mut v = fusuma_render_vello_cpu::new(w, h).unwrap();
+        paint(&mut a);
+        paint(&mut v);
+        let grey = |r: &dyn Probe| -> Vec<i64> {
+            (0..h as i32)
+                .flat_map(|y| (0..w as i32).map(move |x| (x, y)))
+                .map(|(x, y)| r.pixel(x, y).map_or(0, |c| i64::from(c.g)))
+                .collect()
+        };
+        let (pa, pv) = (grey(&a), grey(&v));
+        let diff = pa.iter().zip(&pv).map(|(x, y)| (x - y).abs()).sum();
+        let soft = pa.iter().filter(|&&g| g > 20 && g < 235).count();
+        (pa.iter().sum(), pv.iter().sum(), diff, soft)
+    }
+
+    /// Paths on either renderer.
+    trait DynPaths {
+        fn wipe(&mut self);
+        fn fill(&mut self, path: &[PathCmd]);
+        fn stroke(&mut self, path: &[PathCmd], width: u32);
+    }
+    impl<R: Renderer> DynPaths for R {
+        fn wipe(&mut self) {
+            Renderer::clear(self, Color::BLACK).unwrap();
+        }
+        fn fill(&mut self, path: &[PathCmd]) {
+            self.fill_path(path, Color::WHITE).unwrap();
+        }
+        fn stroke(&mut self, path: &[PathCmd], width: u32) {
+            self.stroke_path(path, width, Color::WHITE).unwrap();
+        }
+    }
+
+    fn poly(pts: &[(i32, i32)], close: bool) -> Vec<PathCmd> {
+        let mut v: Vec<PathCmd> = pts
+            .iter()
+            .enumerate()
+            .map(|(i, &(x, y))| {
+                let p = Point::new(x, y);
+                if i == 0 {
+                    PathCmd::MoveTo(p)
+                } else {
+                    PathCmd::LineTo(p)
+                }
+            })
+            .collect();
+        if close {
+            v.push(PathCmd::Close);
+        }
+        v
+    }
+
+    fn assert_like_vello(name: &str, got: (i64, i64, i64, usize), ink_pct: i64, diff_pct: i64) {
+        let (ia, iv, diff, soft) = got;
+        std::println!(
+            "{name}: ink {ia} vs {iv}, difference {:.2}% of the ink, {soft} soft pixels",
+            diff as f64 * 100.0 / iv as f64
+        );
+        assert!(
+            (ia - iv).abs() * 100 <= iv * ink_pct,
+            "{name}: ink {ia} vs {iv}"
+        );
+        assert!(
+            diff * 100 <= iv * diff_pct,
+            "{name}: pixels differ by {diff} of {iv}"
+        );
+        assert!(soft > 0, "{name}: no soft edge pixels");
+    }
+
+    #[test]
+    fn strokes_along_paths_look_like_vellos() {
+        // The checkbox tick, a chevron, a slanted line and a closed triangle, flat and curved.
+        let tick = poly(&[(6, 18), (12, 25), (26, 8)], false);
+        let chevron = poly(&[(6, 6), (18, 20), (6, 34)], false);
+        let slant = poly(&[(4, 4), (60, 30)], false);
+        let tri = poly(&[(10, 10), (50, 14), (30, 44)], true);
+        let curve = [
+            PathCmd::MoveTo(Point::new(5, 40)),
+            PathCmd::CubicTo(Point::new(20, -10), Point::new(50, 60), Point::new(70, 10)),
+        ];
+        for (name, path, width) in [
+            ("tick", &tick[..], 2),
+            ("fat tick", &tick[..], 4),
+            ("chevron", &chevron[..], 3),
+            ("wide chevron", &chevron[..], 9),
+            ("slant", &slant[..], 5),
+            ("triangle", &tri[..], 2),
+            ("curve", &curve[..], 3),
+        ] {
+            let got = compare(80, 60, |r| {
+                r.wipe();
+                r.stroke(path, width);
+            });
+            assert_like_vello(name, got, 4, 8);
+        }
+    }
+
+    /// A white fill through a rounded clip of 10 and then the same on Vello CPU: the ink and the soft pixels agree.
+    #[test]
+    fn a_rounded_clip_is_smooth_and_like_vellos() {
+        let paint = |r: &mut dyn DynRound| r.round_fill(Rect::new(5, 5, 50, 36), 12);
+        let (w, h) = (60u32, 46u32);
+        let mut a = backend(w as u16, h as u16);
+        let mut v = fusuma_render_vello_cpu::new(w, h).unwrap();
+        paint(&mut a);
+        paint(&mut v);
+        let grey = |r: &dyn Probe| -> Vec<i64> {
+            (0..h as i32)
+                .flat_map(|y| (0..w as i32).map(move |x| (x, y)))
+                .map(|(x, y)| r.pixel(x, y).map_or(0, |c| i64::from(c.g)))
+                .collect()
+        };
+        let (pa, pv) = (grey(&a), grey(&v));
+        let (ia, iv): (i64, i64) = (pa.iter().sum(), pv.iter().sum());
+        let diff: i64 = pa.iter().zip(&pv).map(|(x, y)| (x - y).abs()).sum();
+        let soft = pa.iter().filter(|&&g| g > 20 && g < 235).count();
+        // The same corners as a rounded box drawn with them (which is the shape the renderer draws everywhere), and Vello's
+        // within what its smooth fills differ by.
+        let mut plain = backend(w as u16, h as u16);
+        plain
+            .fill_rect(Rect::new(5, 5, 50, 36), 12, Color::WHITE)
+            .unwrap();
+        let same = grey(&plain);
+        let off: i64 = pa.iter().zip(&same).map(|(x, y)| (x - y).abs()).sum();
+        assert!(off * 100 < iv, "the clip and the box differ by {off}");
+        assert!((ia - iv).abs() * 100 < iv * 3, "ink {ia} vs {iv}");
+        assert!(diff * 100 < iv * 4, "pixels differ by {diff} of {iv}");
+        assert!(soft > 15, "{soft} soft pixels on the corners");
+    }
+
+    #[test]
+    fn the_nine_bit_square_root_is_the_floor_of_the_root() {
+        for n in 0..=65025u32 {
+            let want = (0..=255u32).rev().find(|r| r * r <= n).unwrap();
+            assert_eq!(u32::from(isqrt9(n)), want, "{n}");
+        }
+    }
+
+    /// The one-pass radial gradient and the discs a backend without blending draws look alike, with a translucent end and a
+    /// rounded corner (the discs are drawn on a fresh picture each, and only the opaque one is compared exactly at the ends).
+    #[test]
+    fn a_shader_is_one_pass_and_like_its_runs() {
+        use fusuma_render::shader::paint_runs;
+        // Noisy, with alpha in places, and 300 wide: more than two chunks of 128 pixels.
+        let noise = |x: u32, y: u32, f: &ShaderCx| {
+            let h = x.wrapping_mul(2_654_435_761) ^ y.wrapping_mul(40_503) ^ f.time_ms;
+            Color::rgba(
+                (h >> 3) as u8,
+                (h >> 11) as u8,
+                (h >> 19) as u8,
+                if h & 7 == 0 { 100 } else { 255 },
+            )
+        };
+        let u = Uniforms::at(77);
+        for (rect, radius) in [
+            (Rect::new(3, 2, 300, 20), 0),
+            (Rect::new(-20, -5, 330, 40), 12),
+            (Rect::new(1, 1, 1, 1), 0),
+            (Rect::new(0, 0, 127, 30), 5),
+            (Rect::new(0, 0, 129, 30), 5),
+        ] {
+            let mut one = backend(320, 40);
+            one.fill_rect(Rect::new(0, 0, 320, 40), 0, Color::rgb(10, 80, 160))
+                .unwrap();
+            let mut runs = backend(320, 40);
+            runs.fill_rect(Rect::new(0, 0, 320, 40), 0, Color::rgb(10, 80, 160))
+                .unwrap();
+            one.draw_shader(rect, radius, &noise, u).unwrap();
+            runs.save().unwrap();
+            runs.clip_rounded(rect, radius).unwrap();
+            paint_runs(rect, &noise, &u, |s, c| runs.fill_rect(s, 0, c)).unwrap();
+            runs.restore().unwrap();
+            let mut off = 0u64;
+            for y in 0..40 {
+                for x in 0..320 {
+                    let (a, b) = (one.pixel(x, y).unwrap(), runs.pixel(x, y).unwrap());
+                    off += u64::from(a.r.abs_diff(b.r))
+                        + u64::from(a.g.abs_diff(b.g))
+                        + u64::from(a.b.abs_diff(b.b));
+                }
+            }
+            assert!(
+                off < 320 * 40 * 3 * 2,
+                "{rect:?} r{radius}: differ by {off}"
+            );
+        }
+        // No allocation and no limit: a box of two million pixels each way still draws what the screen shows, and quickly.
+        let green = |_: u32, _: u32, _: &ShaderCx| Color::rgb(0, 255, 0);
+        let mut huge = backend(80, 60);
+        huge.draw_shader(
+            Rect::new(-(1 << 20), -(1 << 20), 1 << 21, 1 << 21),
+            0,
+            &green,
+            Uniforms::default(),
+        )
+        .unwrap();
+        assert_eq!(huge.pixel(40, 30).unwrap(), Color::rgb(0, 255, 0));
+        // The shader sees the place counted from the box's corner, even where the box begins off the screen.
+        let place = |x: u32, y: u32, _: &ShaderCx| Color::rgb((x % 256) as u8, (y % 256) as u8, 0);
+        let mut off = backend(80, 60);
+        off.draw_shader(
+            Rect::new(-10, -20, 200, 200),
+            0,
+            &place,
+            Uniforms::default(),
+        )
+        .unwrap();
+        let c = off.pixel(0, 0).unwrap();
+        assert!(c.r.abs_diff(10) < 9 && c.g.abs_diff(20) < 9, "{c:?}");
+        // A box with no room on the screen.
+        let mut none = backend(80, 60);
+        none.draw_shader(Rect::new(100, 100, 30, 30), 3, &green, Uniforms::default())
+            .unwrap();
+        none.draw_shader(Rect::new(10, 10, 0, 30), 3, &green, Uniforms::default())
+            .unwrap();
+        assert_eq!(none.pixel(10, 10).unwrap(), Color::BLACK);
+        // The default stops at a limit: a box over the area is not walked pixel by pixel.
+        let mut walked = 0u64;
+        paint_runs(
+            Rect::new(0, 0, 2500, 2500),
+            &|_: u32, _: u32, _: &ShaderCx| Color::WHITE,
+            &u,
+            |_, _| {
+                walked += 1;
+                Ok::<(), ()>(())
+            },
+        )
+        .unwrap();
+        assert_eq!(walked, 0);
+    }
+
+    #[test]
+    fn a_radial_gradient_is_one_pass_and_like_its_discs() {
+        let g = Gradient::radial(Color::rgb(250, 120, 20), Color::rgb(10, 30, 200));
+        let rect = Rect::new(4, 4, 70, 50);
+        let mut one = backend(80, 60);
+        one.fill_gradient(rect, 10, g).unwrap();
+        let mut discs = backend(80, 60);
+        effects::rings(&mut discs, rect, 10, &g).unwrap();
+        let mut off = 0i64;
+        for y in 0..60 {
+            for x in 0..80 {
+                let (a, b) = (one.pixel(x, y).unwrap(), discs.pixel(x, y).unwrap());
+                off += i64::from(a.r.abs_diff(b.r))
+                    + i64::from(a.g.abs_diff(b.g))
+                    + i64::from(a.b.abs_diff(b.b));
+            }
+        }
+        assert!(
+            off < 80 * 60 * 3 * 3,
+            "the two differ by {off} over the picture"
+        );
+        // Fading to nothing at the corners: the corner shows what is under it, the middle does not.
+        let mut fade = backend(80, 60);
+        fade.clear(Color::WHITE).unwrap();
+        fade.fill_gradient(
+            rect,
+            0,
+            Gradient::radial(Color::BLACK, Color::rgba(0, 0, 0, 0)),
+        )
+        .unwrap();
+        let (mid, edge) = (fade.pixel(39, 29).unwrap(), fade.pixel(5, 5).unwrap());
+        assert!(mid.r < 40, "dark in the middle: {mid:?}");
+        assert!(edge.r > 230, "the corner shows the page: {edge:?}");
+        // Round about the middle: an even box has the same colours either side of it.
+        let mut sym = backend(80, 60);
+        sym.fill_gradient(Rect::new(10, 10, 40, 30), 0, g).unwrap();
+        for (x, y) in [(12, 12), (20, 15), (35, 30), (10, 25)] {
+            assert_eq!(sym.pixel(x, y), sym.pixel(59 - x, 49 - y), "{x}, {y}");
+        }
+        // A box too big for the one pass is drawn in discs, and still has its colours where the screen is.
+        let mut huge = backend(80, 60);
+        huge.fill_gradient(Rect::new(-(1 << 20), -(1 << 20), 1 << 21, 1 << 21), 0, g)
+            .unwrap();
+        assert_ne!(huge.pixel(40, 30).unwrap(), Color::BLACK);
+        // Behind a rounded clip nothing leaks out of it.
+        let mut clipped = backend(80, 60);
+        clipped.clip_rounded(Rect::new(10, 10, 20, 20), 10).unwrap();
+        clipped.fill_gradient(rect, 0, g).unwrap();
+        assert_eq!(clipped.pixel(10, 10).unwrap(), Color::BLACK);
+        assert_eq!(clipped.pixel(40, 40).unwrap(), Color::BLACK);
+        assert_ne!(clipped.pixel(20, 20).unwrap(), Color::BLACK);
+    }
+
+    trait DynRound {
+        fn round_fill(&mut self, rect: Rect, radius: u32);
+    }
+    impl<R: Renderer> DynRound for R {
+        fn round_fill(&mut self, rect: Rect, radius: u32) {
+            self.clip_rounded(rect, radius).unwrap();
+            self.fill_rect(Rect::new(0, 0, 200, 200), 0, Color::WHITE)
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_translucent_fill_through_a_rounded_clip_is_translucent_everywhere() {
+        let mut b = backend(40, 40);
+        b.clip_rounded(Rect::new(0, 0, 40, 40), 16).unwrap();
+        b.fill_rect(Rect::new(0, 0, 40, 40), 0, Color::rgba(255, 255, 255, 128))
+            .unwrap();
+        let g = |x, y| b.pixel(x, y).map_or(0, |c| i32::from(c.g));
+        assert!((g(20, 20) - 128).abs() < 6, "the middle {}", g(20, 20));
+        assert!((g(20, 0) - 128).abs() < 6, "the straight edge {}", g(20, 0));
+        let soft = (0..40).filter(|&i| g(i, 3) > 0 && g(i, 3) < 120).count();
+        assert!(soft > 0, "the corner fades below the fill");
+    }
+
+    #[test]
+    fn a_picture_through_a_rounded_clip_on_a_target_that_cannot_blend() {
+        let mut r = Embedded::new(Opaque(Frame::new(40, 40, vec![0u16; 1600]).unwrap()));
+        r.clip_rounded(Rect::new(0, 0, 40, 40), 16).unwrap();
+        let px = vec![255u8; 40 * 40 * 4];
+        r.draw_image(&Image::new(40, 40, &px).unwrap(), Point::new(0, 0))
+            .unwrap();
+        let px = r.target().0.pixels();
+        assert_eq!(px[0], 0, "the corner is cut");
+        assert_eq!(px[20 * 40 + 20], 0xffff, "the middle is there");
+    }
+
+    #[test]
+    fn rounded_clips_hold_two_deep_and_come_back_with_restore() {
+        let mut b = backend(40, 40);
+        b.save().unwrap();
+        b.clip_rounded(Rect::new(0, 0, 40, 40), 20).unwrap();
+        b.clip_rounded(Rect::new(0, 0, 40, 40), 10).unwrap();
+        // A third is the rectangle, so the corner of the second still decides.
+        b.clip_rounded(Rect::new(0, 0, 40, 40), 5).unwrap();
+        b.fill_rect(Rect::new(0, 0, 40, 40), 0, Color::WHITE)
+            .unwrap();
+        assert!(
+            b.pixel(3, 3).is_some_and(|c| c.g < 40),
+            "the biggest radius decides"
+        );
+        b.restore().unwrap();
+        b.fill_rect(Rect::new(0, 0, 1, 1), 0, Color::WHITE).unwrap();
+        assert!(
+            b.pixel(0, 0).is_some_and(|c| c.g > 200),
+            "no clip after the restore"
+        );
+    }
+
+    /// A target that cannot blend (one bit a pixel) takes what is at least half inside.
+    #[test]
+    fn a_rounded_clip_on_a_one_bit_target_cuts_the_corners_hard() {
+        let frame = MonoFrame::new(
+            40,
+            40,
+            vec![0u8; MonoFrame::<Vec<u8>>::stride_of(40) * 40],
+            Dither::default(),
+        )
+        .unwrap();
+        let mut r = Embedded::new(frame);
+        r.clip_rounded(Rect::new(0, 0, 40, 40), 16).unwrap();
+        let px = vec![255u8; 40 * 40 * 4];
+        r.draw_image(&Image::new(40, 40, &px).unwrap(), Point::new(0, 0))
+            .unwrap();
+        let lit = |x, y| r.pixel(x, y).is_some_and(|c| c.g > 128);
+        assert_ne!(lit(0, 0), lit(20, 20), "the corner differs from the middle");
+        assert!(lit(20, 0) == lit(20, 20) && lit(0, 20) == lit(20, 20));
+    }
+
+    #[test]
+    fn a_smoothed_picture_is_a_ramp_where_a_plain_one_is_two_blocks() {
+        let rgba = [0, 0, 0, 255, 255, 255, 255, 255];
+        let at = |smooth: bool, x: i32| {
+            let mut r = backend(32, 8);
+            let img = Image::new(2, 1, &rgba).unwrap().smooth(smooth);
+            r.draw_image_in(&img, Rect::new(4, 2, 16, 4)).unwrap();
+            r.pixel(x, 3).unwrap().g
+        };
+        let grays = |smooth| {
+            (4..20)
+                .filter(|&x| !matches!(at(smooth, x), 0 | 255))
+                .count()
+        };
+        assert_eq!(grays(false), 0);
+        assert!(grays(true) >= 6, "{}", grays(true));
+        // Drawn at its own size it is the same either way.
+        let mut r = backend(32, 8);
+        let img = Image::new(2, 1, &rgba).unwrap().smooth(true);
+        r.draw_image(&img, Point::new(4, 2)).unwrap();
+        assert_eq!(r.pixel(4, 2).unwrap().g, 0);
+        assert_eq!(r.pixel(5, 2).unwrap().g, 255);
+    }
+
+    /// A shader that is a gray ramp becomes a ramp of dots on an ordered-dither panel: the lit share of a column follows the gray.
+    #[test]
+    fn a_gray_ramp_shader_on_an_ordered_dither_panel_is_a_ramp_of_dots() {
+        let mut r = Embedded::new(
+            MonoFrame::new(
+                64,
+                16,
+                vec![0u8; MonoFrame::<Vec<u8>>::stride_of(64) * 16],
+                Dither::Ordered,
+            )
+            .unwrap(),
+        );
+        let ramp = |x: u32, _: u32, _: &ShaderCx| {
+            let g = (x * 4).min(255) as u8;
+            Color::rgb(g, g, g)
+        };
+        r.draw_shader(Rect::new(0, 0, 64, 16), 0, &ramp, Uniforms::default())
+            .unwrap();
+        let share = |x0: i32| {
+            (0..16)
+                .flat_map(|y| (x0..x0 + 4).map(move |x| (x, y)))
+                .filter(|&(x, y)| r.target().white_at(x, y) == Some(true))
+                .count()
+        };
+        let (dark, mid, light) = (share(0), share(28), share(60));
+        assert!(dark <= 8, "near black is nearly all off: {dark} of 64");
+        assert!(
+            (24..=40).contains(&mid),
+            "a middle gray is half lit: {mid} of 64"
+        );
+        assert!(light >= 56, "near white is nearly all on: {light} of 64");
+        let mut last = 0;
+        for x in (0..64).step_by(4) {
+            let n = share(x);
+            assert!(
+                n + 2 >= last,
+                "the share only grows: {last} then {n} at {x}"
+            );
+            last = n;
+        }
+    }
+
+    /// A target that cannot blend gets the same bits from the one pass as from the runs drawn by hand.
+    #[test]
+    fn a_shader_on_a_one_bit_target_is_its_runs() {
+        let mono = || {
+            Embedded::new(
+                MonoFrame::new(
+                    40,
+                    40,
+                    vec![0u8; MonoFrame::<Vec<u8>>::stride_of(40) * 40],
+                    Dither::default(),
+                )
+                .unwrap(),
+            )
+        };
+        let ramp = |x: u32, y: u32, _: &ShaderCx| {
+            Color::rgba(
+                (x * 7) as u8,
+                (y * 7) as u8,
+                255,
+                if x > 30 { 90 } else { 255 },
+            )
+        };
+        let (rect, u) = (Rect::new(2, 3, 34, 30), Uniforms::default());
+        let (mut one, mut runs) = (mono(), mono());
+        one.draw_shader(rect, 9, &ramp, u).unwrap();
+        runs.save().unwrap();
+        runs.clip_rounded(rect, 9).unwrap();
+        fusuma_render::shader::paint_runs(rect, &ramp, &u, |s, c| runs.fill_rect(s, 0, c)).unwrap();
+        runs.restore().unwrap();
+        let mut lit = 0;
+        for y in 0..40 {
+            for x in 0..40 {
+                assert_eq!(one.pixel(x, y), runs.pixel(x, y), "{x}, {y}");
+                lit += i32::from(one.pixel(x, y).is_some_and(|c| c.g > 128));
+            }
+        }
+        assert!(lit > 50, "something was drawn: {lit}");
+    }
+
+    /// The bitmap font draws solid pixels through the clip's mask.
+    #[test]
+    fn solid_pixels_through_a_rounded_clip_stop_at_the_curve() {
+        use embedded_graphics::{prelude::*, primitives::PrimitiveStyle};
+        let mut frame = Frame::new(40, 40, vec![0u16; 1600]).unwrap();
+        let round = [Some(cover::RoundRect::new(0, 0, 40, 40, 16 * 256)), None];
+        let mut m = Masked {
+            target: &mut frame,
+            round,
+        };
+        Rectangle::new(EgPoint::new(0, 0), EgSize::new(40, 40))
+            .into_styled(PrimitiveStyle::with_fill(Rgb565::new(31, 63, 31)))
+            .draw(&mut m)
+            .unwrap();
+        assert_eq!(frame.pixel_at(0, 0), Some(Rgb565::new(0, 0, 0)));
+        assert_eq!(frame.pixel_at(20, 20), Some(Rgb565::new(31, 63, 31)));
+        assert_eq!(frame.pixel_at(20, 0), Some(Rgb565::new(31, 63, 31)));
+    }
+
+    #[test]
+    fn a_group_faded_inside_a_rounded_clip_leaves_the_corner_alone() {
+        let mut r = layered(64, 64, 64 * 64);
+        r.clear(Color::WHITE).unwrap();
+        r.clip_rounded(Rect::new(0, 0, 40, 40), 16).unwrap();
+        assert!(r.push_layer(Rect::new(0, 0, 40, 40), 128).unwrap());
+        r.fill_rect(Rect::new(0, 0, 40, 40), 0, Color::rgb(255, 0, 0))
+            .unwrap();
+        r.pop_layer().unwrap();
+        assert_eq!(r.pixel(0, 0), Some(Color::WHITE), "the corner is as it was");
+        assert_ne!(
+            r.pixel(20, 20),
+            Some(Color::WHITE),
+            "the middle is faded red"
+        );
+    }
+
+    #[test]
+    fn text_and_pictures_stay_inside_a_rounded_clip() {
+        let mut b = backend(60, 40);
+        b.clip_rounded(Rect::new(0, 0, 60, 40), 20).unwrap();
+        let big = TextStyle::new(40, Color::WHITE);
+        b.draw_text("MMMM", Point::new(0, 0), &big).unwrap();
+        for (x, y) in [(0, 0), (59, 0), (0, 39), (59, 39)] {
+            assert_eq!(b.pixel(x, y), Some(Color::BLACK), "text at ({x}, {y})");
+        }
+        let px = vec![255u8; 60 * 40 * 4];
+        let img = Image::new(60, 40, &px).unwrap();
+        b.draw_image(&img, Point::new(0, 0)).unwrap();
+        assert_eq!(b.pixel(0, 0), Some(Color::BLACK));
+        assert_eq!(b.pixel(30, 20), Some(Color::WHITE));
+    }
+
+    #[test]
+    fn a_dash_longer_than_one_stroke_holds_is_not_broken() {
+        // 60 corners: more than a stroke of this renderer holds at once (plain, it is too complex), so the dash is stroked
+        // in pieces that must join up unseen.
+        let zig: Vec<(i32, i32)> = (0..60)
+            .map(|i| (3 + i * 3, if i % 2 == 0 { 10 } else { 30 }))
+            .collect();
+        let path = poly(&zig, false);
+        let mut b = backend(200, 50);
+        assert!(b.stroke_path(&path, 3, Color::WHITE).is_err());
+        b.stroke_path_dashed(
+            &path,
+            3,
+            fusuma_render::Dash::new(1_000_000, 5),
+            Color::WHITE,
+        )
+        .unwrap();
+        for w in zig.windows(2) {
+            let (x, y) = ((w[0].0 + w[1].0) / 2, (w[0].1 + w[1].1) / 2);
+            assert!(
+                b.pixel(x, y).is_some_and(|c| c.g > 128),
+                "gap at ({x}, {y})"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pattern_over_a_huge_path_stops_and_a_curve_is_dashed() {
+        let mut b = backend(200, 50);
+        let far = [
+            PathCmd::MoveTo(Point::new(0, 10)),
+            PathCmd::LineTo(Point::new(i32::MAX, 10)),
+        ];
+        // Left to itself this would be a billion dashes.
+        let began = std::time::Instant::now();
+        b.stroke_path_dashed(&far, 1, fusuma_render::Dash::new(1, 1), Color::WHITE)
+            .unwrap();
+        assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
+        assert!(b.pixel(0, 10).is_some_and(|c| c.g > 0), "the first dash");
+        let mut b = backend(100, 60);
+        let arch = [
+            PathCmd::MoveTo(Point::new(5, 50)),
+            PathCmd::CubicTo(Point::new(5, -10), Point::new(95, -10), Point::new(95, 50)),
+        ];
+        b.stroke_path_dashed(&arch, 2, fusuma_render::Dash::new(6, 8), Color::WHITE)
+            .unwrap();
+        let mut plain = backend(100, 60);
+        plain.stroke_path(&arch, 2, Color::WHITE).unwrap();
+        let ink = |r: &Backend| {
+            (0..60)
+                .flat_map(|y| (0..100).map(move |x| (x, y)))
+                .filter(|&(x, y)| r.pixel(x, y).is_some_and(|c| c.g > 128))
+                .count()
+        };
+        let (d, p) = (ink(&b), ink(&plain));
+        // Dashes of 6 and gaps of 8, the ends round: a bit under half to two thirds of the line.
+        assert!(d * 10 > p * 3 && d * 10 < p * 8, "{d} of {p} pixels");
+    }
+
+    /// A translucent stroke is one layer: the pieces it is built from (segments, joins, caps) must not add up
+    /// where they overlap.
+    #[test]
+    fn a_translucent_stroke_is_even_where_its_pieces_overlap() {
+        let mut b = backend(40, 40);
+        let tick = poly(&[(6, 10), (14, 20), (30, 6)], false);
+        b.stroke_path(&tick, 6, Color::rgba(255, 255, 255, 128))
+            .unwrap();
+        let levels: std::collections::BTreeSet<u8> = (0..40)
+            .flat_map(|y| (0..40).map(move |x| (x, y)))
+            .filter_map(|(x, y)| b.pixel(x, y))
+            .map(|c| c.g)
+            .filter(|&g| g > 100)
+            .collect();
+        // Interior pixels are all the same grey: one layer of 50 %, not 75 % in the overlaps.
+        let top = *levels.iter().max().unwrap();
+        assert!(
+            (120..=136).contains(&top),
+            "brightest {top}, levels {levels:?}"
+        );
+    }
+
+    /// A sharp corner is mitred (a square outer corner), a very sharp one is bevelled, as Vello does.
+    #[test]
+    fn corners_are_mitred_up_to_the_limit() {
+        let mut b = backend(60, 60);
+        b.stroke_path(
+            &poly(&[(10, 20), (30, 20), (30, 40)], false),
+            8,
+            Color::WHITE,
+        )
+        .unwrap();
+        // The outer corner pixel, which a round or bevelled join leaves out.
+        let corner = b.pixel(34, 16).unwrap().g;
+        assert!(
+            (55..=75).contains(&corner),
+            "a quarter of the corner pixel is inside: {corner}"
+        );
+        // A hairpin turn is cut off flat, not a spike: its tip would run about 20 px past the end.
+        let mut b = backend(60, 60);
+        b.stroke_path(
+            &poly(&[(10, 30), (50, 30), (10, 42)], false),
+            6,
+            Color::WHITE,
+        )
+        .unwrap();
+        for y in 28..31 {
+            assert_eq!(b.pixel(57, y), Some(Color::BLACK), "no spike past the turn");
+        }
+    }
+
+    #[test]
+    fn paths_outside_the_clip_or_far_away_draw_nothing_and_finish() {
+        let tick = poly(&[(0, 0), (30, 30), (60, 0)], false);
+        let mut b = backend(40, 40);
+        b.clip(Rect::new(0, 0, 20, 20)).unwrap();
+        b.stroke_path(&tick, 5, Color::WHITE).unwrap();
+        assert_eq!(b.pixel(30, 25), Some(Color::BLACK), "outside the clip");
+        assert_ne!(b.pixel(10, 10), Some(Color::BLACK), "inside the clip");
+        let far = poly(&[(-2_000_000, 5), (2_000_000, 30)], false);
+        let mut b = backend(40, 40);
+        b.stroke_path(&far, 3, Color::WHITE).unwrap();
+        b.fill_path(
+            &poly(
+                &[(-9_000_000, -9_000_000), (9_000_000, 0), (0, 9_000_000)],
+                true,
+            ),
+            Color::WHITE,
+        )
+        .unwrap();
+        // Too many edges is an error, not a crash.
+        let zigzag: Vec<(i32, i32)> = (0..400)
+            .map(|i| (i % 40, if i % 2 == 0 { 2 } else { 30 }))
+            .collect();
+        let mut b = backend(40, 40);
+        assert!(
+            b.stroke_path(&poly(&zigzag, false), 1, Color::WHITE)
+                .is_err()
+        );
+        assert!(b.fill_path(&poly(&zigzag, true), Color::WHITE).is_err());
+    }
+
+    /// An image with alpha mixes into what is under it, as Vello's does, and is cut by the clip.
+    #[test]
+    fn images_with_alpha_blend_like_vellos() {
+        // 24 x 16: red to blue across, opacity 0 to 255 down.
+        let (iw, ih) = (24u32, 16u32);
+        let mut rgba = Vec::new();
+        for y in 0..ih {
+            for x in 0..iw {
+                rgba.extend_from_slice(&[(255 - x * 10) as u8, 40, (x * 10) as u8, (y * 17) as u8]);
+            }
+        }
+        let img = Image::new(iw, ih, &rgba).unwrap();
+        let (w, h) = (48u32, 32u32);
+        let mut a = backend(w as u16, h as u16);
+        let mut v = fusuma_render_vello_cpu::new(w, h).unwrap();
+        fn go<R: Renderer>(r: &mut R, img: &Image<'_>) {
+            r.clear(Color::rgb(200, 200, 40)).unwrap();
+            r.draw_image(img, Point::new(4, 6)).unwrap();
+            r.save().unwrap();
+            r.clip(Rect::new(30, 0, 10, 32)).unwrap();
+            r.draw_image(img, Point::new(26, 10)).unwrap();
+            r.restore().unwrap();
+        }
+        go(&mut a, &img);
+        go(&mut v, &img);
+        let mut worst = 0i32;
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                let (p, q) = (a.pixel(x, y).unwrap(), v.pixel(x, y).unwrap());
+                for (m, n) in [(p.r, q.r), (p.g, q.g), (p.b, q.b)] {
+                    worst = worst.max((i32::from(m) - i32::from(n)).abs());
+                }
+            }
+        }
+        // RGB565 keeps 5 or 6 bits, so a channel can be off by about 8, and rounding adds a little.
+        assert!(worst <= 16, "worst channel difference {worst}");
+        // Half-opaque pixels are a mix, not on or off.
+        let mid = a.pixel(10, 6 + 8).unwrap();
+        assert!(mid.r != 200 && mid.r != 255 - 60, "{mid:?}");
+        // Cut by the clip: nothing right of it.
+        assert_eq!(
+            a.pixel(41, 14),
+            Some(Color::from_rgb565(
+                rgb565(Color::rgb(200, 200, 40)).into_storage()
+            ))
+        );
+    }
+
+    #[test]
+    fn filled_paths_look_like_vellos() {
+        let tri = poly(&[(10, 50), (70, 40), (30, 6)], true);
+        let arrow = poly(
+            &[
+                (5, 20),
+                (30, 20),
+                (30, 8),
+                (55, 30),
+                (30, 52),
+                (30, 40),
+                (5, 40),
+            ],
+            true,
+        );
+        let blob = [
+            PathCmd::MoveTo(Point::new(10, 30)),
+            PathCmd::QuadTo(Point::new(30, -10), Point::new(60, 25)),
+            PathCmd::CubicTo(Point::new(75, 60), Point::new(20, 70), Point::new(10, 30)),
+            PathCmd::Close,
+        ];
+        let thin = poly(&[(2, 2), (70, 6), (2, 8)], true);
+        for (name, path) in [
+            ("triangle", &tri[..]),
+            ("arrow", &arrow[..]),
+            ("blob", &blob[..]),
+            ("sliver", &thin[..]),
+        ] {
+            let got = compare(80, 60, |r| {
+                r.wipe();
+                r.fill(path);
+            });
+            assert_like_vello(name, got, 3, 9);
+        }
+    }
+
+    /// The few shapes the comparison draws, on either renderer.
+    trait DynShapes {
+        fn wipe(&mut self, c: Color);
+        fn circle(&mut self, at: Point, r: u32);
+        fn rect(&mut self, r: Rect, radius: u32);
+        fn ring(&mut self, r: Rect, radius: u32, width: u32);
+    }
+    impl<R: Renderer> DynShapes for R {
+        fn wipe(&mut self, c: Color) {
+            Renderer::clear(self, c).unwrap();
+        }
+        fn circle(&mut self, at: Point, r: u32) {
+            self.fill_circle(at, r, Color::WHITE).unwrap();
+        }
+        fn rect(&mut self, r: Rect, radius: u32) {
+            self.fill_rect(r, radius, Color::WHITE).unwrap();
+        }
+        fn ring(&mut self, r: Rect, radius: u32, width: u32) {
+            self.stroke_rect(r, radius, width, Color::WHITE).unwrap();
+        }
+    }
+
+    #[test]
+    fn fonts_follow_the_requested_size_and_measure_by_glyph() {
+        assert_eq!(font_for(0).character_size.height, 10);
+        assert_eq!(font_for(12).character_size.height, 10);
+        assert_eq!(font_for(13).character_size.height, 15);
+        assert_eq!(font_for(17).character_size.height, 15);
+        assert_eq!(font_for(18).character_size.height, 20);
+        assert_eq!(font_for(u32::MAX).character_size.height, 20);
+        assert_eq!(text_size(font_for(20), "abc"), Size::new(30, 20));
+        assert_eq!(text_size(font_for(20), ""), Size::new(0, 0));
+        assert_eq!(
+            text_size(font_for(20), "é"),
+            Size::new(10, 20),
+            "chars, not bytes"
+        );
+    }
+
+    #[test]
+    fn the_save_stack_is_bounded_and_restores_exactly() {
+        let mut r = backend(8, 8);
+        for _ in 0..STATE_DEPTH {
+            r.save().unwrap();
+        }
+        assert_eq!(r.save(), Err(Error::StackFull));
+        for _ in 0..STATE_DEPTH {
+            r.restore().unwrap();
+        }
+        assert_eq!(r.restore(), Err(Error::StackEmpty));
+    }
+
+    #[test]
+    fn a_huge_path_is_too_complex_not_a_crash() {
+        let mut r = backend(32, 32);
+        let mut path = vec![PathCmd::MoveTo(Point::new(0, 0))];
+        path.extend((1..=200).map(|i| PathCmd::LineTo(Point::new(i % 30, i % 7))));
+        assert_eq!(r.fill_path(&path, Color::WHITE), Err(Error::TooComplex));
+        assert_eq!(
+            r.stroke_path(&path, 2, Color::WHITE),
+            Err(Error::TooComplex)
+        );
+    }
+
+    #[test]
+    fn drawing_with_an_empty_clip_or_far_away_does_nothing_and_never_panics() {
+        let mut r = backend(16, 16);
+        r.clip(Rect::new(100, 100, 5, 5)).unwrap();
+        r.fill_rect(Rect::new(0, 0, 16, 16), 3, Color::WHITE)
+            .unwrap();
+        r.fill_circle(Point::new(i32::MAX, i32::MIN), u32::MAX, Color::WHITE)
+            .unwrap();
+        r.draw_text(
+            "x",
+            Point::new(i32::MIN, i32::MAX),
+            &TextStyle::new(10, Color::WHITE),
+        )
+        .unwrap();
+        assert!(r.target().pixels().iter().all(|&p| p == 0));
+        let mut r = backend(16, 16);
+        r.translate(i32::MAX, i32::MAX).unwrap();
+        r.translate(i32::MAX, i32::MAX).unwrap();
+        r.fill_rect(
+            Rect::new(i32::MAX, i32::MAX, u32::MAX, u32::MAX),
+            u32::MAX,
+            Color::WHITE,
+        )
+        .unwrap();
+        r.stroke_rect(Rect::new(0, 0, 9, 9), 4, u32::MAX, Color::WHITE)
+            .unwrap();
+    }
+
+    #[test]
+    fn regression_wide_and_long_strokes_do_not_overflow_embedded_graphics() {
+        // Found by the draw fuzz target: (2 * width)^2 * length^2 overflowed an i32 in the thick line.
+        let mut r = backend(48, 40);
+        let line = [
+            PathCmd::MoveTo(Point::new(-40_000, 20)),
+            PathCmd::LineTo(Point::new(40_000, 20)),
+        ];
+        r.stroke_path(&line, 1000, Color::WHITE).unwrap();
+        assert_eq!(
+            r.pixel(10, 20).unwrap(),
+            Color::WHITE,
+            "the wide band covers the surface"
+        );
+        let mut r = backend(48, 40);
+        r.stroke_path(&line, 6, Color::WHITE).unwrap();
+        assert_eq!(r.pixel(10, 20).unwrap(), Color::WHITE);
+        assert_eq!(r.pixel(10, 30).unwrap(), Color::BLACK);
+        let mut r = backend(48, 40);
+        r.stroke_rect(Rect::new(0, 0, 30_000, 30_000), 9, u32::MAX, Color::WHITE)
+            .unwrap();
+        r.stroke_rect(Rect::new(2, 2, 40, 30), 12, 3, Color::WHITE)
+            .unwrap();
+        r.fill_rect(Rect::new(0, 0, u32::MAX, u32::MAX), 1_000_000, Color::WHITE)
+            .unwrap();
+    }
+
+    #[test]
+    fn rounded_strokes_are_rings_and_rounded_fills_keep_their_corners_cut() {
+        let mut r = backend(60, 60);
+        r.stroke_rect(Rect::new(5, 5, 50, 50), 14, 4, Color::WHITE)
+            .unwrap();
+        assert_eq!(r.pixel(30, 6).unwrap(), Color::WHITE, "top bar");
+        assert_eq!(r.pixel(6, 30).unwrap(), Color::WHITE, "left bar");
+        assert_eq!(r.pixel(30, 30).unwrap(), Color::BLACK, "hollow inside");
+        assert_eq!(r.pixel(5, 5).unwrap(), Color::BLACK, "round corner");
+        assert_eq!(
+            r.pixel(30, 12).unwrap(),
+            Color::BLACK,
+            "inside the 4 px ring"
+        );
+    }
+
+    #[test]
+    fn a_target_can_be_taken_back() {
+        let mut r = backend(4, 4);
+        r.clear(Color::WHITE).unwrap();
+        assert!(r.target_mut().pixels().iter().all(|&p| p == 0xFFFF));
+        assert!(r.into_target().pixels().iter().all(|&p| p == 0xFFFF));
+    }
+}
+
+#[cfg(test)]
+#[cfg(feature = "icons")]
+mod icon_tests {
+    extern crate std;
+    use std::vec;
+    use std::vec::Vec;
+
+    use fusuma_render::{Font, Probe, Renderer, TextStyle};
+
+    use super::*;
+
+    type Screen = Embedded<Frame<Vec<u16>>>;
+
+    fn screen(w: u16, h: u16) -> Screen {
+        Embedded::new(Frame::new(w, h, vec![0u16; usize::from(w) * usize::from(h)]).unwrap())
+    }
+
+    /// The brightness (0 to 255) of every pixel of a `w x h` area of `r`.
+    fn grey(r: &impl Probe, w: u32, h: u32) -> Vec<u8> {
+        (0..h as i32)
+            .flat_map(|y| (0..w as i32).map(move |x| (x, y)))
+            .map(|(x, y)| r.pixel(x, y).map_or(0, |c| c.g))
+            .collect()
+    }
+
+    /// White `text` on black in `font` at line `size`, drawn by `r`.
+    fn paint<R: Renderer>(r: &mut R, text: &str, font: Font, size: u32) {
+        r.clear(Color::BLACK).unwrap();
+        r.draw_text(
+            text,
+            Point::new(2, 2),
+            &TextStyle::new(size, Color::WHITE)
+                .font(font)
+                .knockout(Color::BLACK),
+        )
+        .unwrap();
+    }
+
+    /// Every icon, drawn by the integer renderer from its shapes and by Vello from the font's outlines: the same ink in
+    /// the same square (the line's), at every size. The weighted overlap of the two pictures is how alike they are.
+    #[test]
+    fn every_icon_looks_like_vellos() {
+        use fusuma_icons::Icon;
+        let mut total = 0.0;
+        let mut n = 0.0;
+        let (mut dx, mut dy, mut ratio) = (0.0, 0.0, 0.0);
+        let mut bad: Vec<(f64, std::string::String)> = Vec::new();
+        for size in [16u32, 24, 40] {
+            let (w, h) = (size + 8, size + 8);
+            let (mut a, mut v) = (
+                screen(w as u16, h as u16),
+                fusuma_render_vello_cpu::new(w, h).unwrap(),
+            );
+            for icon in Icon::ALL {
+                let mut text = [0u8; 4];
+                let text = icon.glyph().encode_utf8(&mut text);
+                a.clear(Color::BLACK).unwrap();
+                v.clear(Color::BLACK).unwrap();
+                paint(&mut a, text, Font::Icons, size);
+                paint(&mut v, text, Font::Icons, size);
+                let (pa, pv) = (grey(&a, w, h), grey(&v, w, h));
+                let ink = |p: &[u8]| p.iter().map(|&g| u64::from(g)).sum::<u64>();
+                assert!(ink(&pv) > 0, "{icon} {size}: Vello drew nothing");
+                assert!(ink(&pa) > 0, "{icon} {size}: drew nothing");
+                let inter: u64 = pa.iter().zip(&pv).map(|(&x, &y)| u64::from(x.min(y))).sum();
+                let union: u64 = pa.iter().zip(&pv).map(|(&x, &y)| u64::from(x.max(y))).sum();
+                let like = inter as f64 / union as f64;
+                total += like;
+                n += 1.0;
+                {
+                    let c = |p: &[u8]| {
+                        let (mut sx, mut sy, mut t) = (0f64, 0f64, 0f64);
+                        for (i, &g) in p.iter().enumerate() {
+                            let (x, y) = ((i as u32 % w) as f64, (i as u32 / w) as f64);
+                            sx += x * f64::from(g);
+                            sy += y * f64::from(g);
+                            t += f64::from(g);
+                        }
+                        (sx / t, sy / t, t)
+                    };
+                    let (ca, cv) = (c(&pa), c(&pv));
+                    dx += ca.0 - cv.0;
+                    dy += ca.1 - cv.1;
+                    ratio += ca.2 / cv.2;
+                    bad.push((like, std::format!("{icon} {size}")));
+                }
+                // Inside the square (with a pixel for the stroke's round ends).
+                for y in 0..h {
+                    for x in 0..w {
+                        let inside = (1..3 + size).contains(&x) && (1..3 + size).contains(&y);
+                        assert!(
+                            inside || pa[(y * w + x) as usize] == 0,
+                            "{icon} {size}: ink at ({x}, {y})"
+                        );
+                    }
+                }
+            }
+        }
+        bad.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (dx, dy, ratio, mean) = (dx / n, dy / n, ratio / n, total / n);
+        // Vello places the glyphs on whole pixels and draws the font's outlines; ours are the strokes themselves.
+        assert!(
+            dx.abs() < 0.3 && dy.abs() < 0.3,
+            "the ink is shifted by ({dx:.3}, {dy:.3}) px"
+        );
+        assert!((0.85..1.15).contains(&ratio), "ink ratio {ratio:.3}");
+        assert!(mean > 0.75, "mean overlap {mean:.3}");
+        assert!(bad[0].0 > 0.3, "{}: overlap {:.3}", bad[0].1, bad[0].0);
+    }
+
+    /// Filled in, an icon has more ink than its outline, on both renderers, and they agree on how much.
+    #[test]
+    fn a_filled_icon_has_its_closed_shapes_filled_on_both_renderers() {
+        use fusuma_icons::Icon;
+        let size = 24u32;
+        let (w, h) = (size + 8, size + 8);
+        let (mut a, mut v) = (
+            screen(w as u16, h as u16),
+            fusuma_render_vello_cpu::new(w, h).unwrap(),
+        );
+        let ink = |p: &[u8]| p.iter().map(|&g| u64::from(g)).sum::<u64>();
+        let (mut total, mut n, mut grew) = (0.0, 0.0, 0);
+        for icon in Icon::ALL {
+            let closed = icon.shapes().is_some_and(|mut s| s.any(|s| s.is_closed()));
+            let mut pics = [(Vec::new(), Vec::new()), (Vec::new(), Vec::new())];
+            for (k, glyph) in [icon.glyph(), icon.glyph_filled()].into_iter().enumerate() {
+                let mut text = [0u8; 4];
+                let text = glyph.encode_utf8(&mut text);
+                a.clear(Color::BLACK).unwrap();
+                v.clear(Color::BLACK).unwrap();
+                paint(&mut a, text, Font::Icons, size);
+                paint(&mut v, text, Font::Icons, size);
+                pics[k] = (grey(&a, w, h), grey(&v, w, h));
+            }
+            let [(oa, ov), (fa, fv)] = pics;
+            if closed {
+                // A closed shape the stroke already covers (a dot) gains nothing; where Vello gains a good deal, so must we.
+                let (ga, gv) = (
+                    ink(&fa).saturating_sub(ink(&oa)),
+                    ink(&fv).saturating_sub(ink(&ov)),
+                );
+                if gv * 10 > ink(&ov) {
+                    assert!(ga * 20 > ink(&oa), "{icon}: Vello gains {gv}, integer {ga}");
+                    grew += 1;
+                }
+            } else {
+                assert_eq!(oa, fa, "{icon}: nothing to fill, yet it changed");
+            }
+            let inter: u64 = fa.iter().zip(&fv).map(|(&x, &y)| u64::from(x.min(y))).sum();
+            let union: u64 = fa.iter().zip(&fv).map(|(&x, &y)| u64::from(x.max(y))).sum();
+            total += inter as f64 / union as f64;
+            n += 1.0;
+        }
+        assert!(grew > 1000, "only {grew} icons have a closed shape");
+        assert!(total / n > 0.8, "mean overlap {:.3}", total / n);
+    }
+
+    /// An icon is a square of its size, like the atlas icon it replaces.
+    #[test]
+    fn an_icon_measures_as_a_square() {
+        use fusuma_icons::Icon;
+        let a = screen(20, 20);
+        for size in [10u32, 15, 20, 33] {
+            let mut text = [0u8; 4];
+            let text = Icon::Settings.glyph().encode_utf8(&mut text);
+            let m = a.measure_text(text, &TextStyle::new(size, Color::WHITE).font(Font::Icons));
+            assert_eq!((m.w, m.h), (size, size));
+        }
+    }
+}
+
+#[cfg(test)]
+#[cfg(feature = "fonts")]
+mod atlas_text_tests {
+    extern crate std;
+    use std::vec;
+    use std::vec::Vec;
+
+    use fusuma_render::{Align, Font, Probe, Rect, Renderer, TextStyle};
+
+    use super::*;
+
+    type Screen = Embedded<Frame<Vec<u16>>>;
+
+    fn screen(w: u16, h: u16) -> Screen {
+        Embedded::new(Frame::new(w, h, vec![0u16; usize::from(w) * usize::from(h)]).unwrap())
+    }
+
+    /// The brightness (0 to 255) of every pixel of a `w x h` area of `r`.
+    fn grey(r: &impl Probe, w: u32, h: u32) -> Vec<u8> {
+        (0..h as i32)
+            .flat_map(|y| (0..w as i32).map(move |x| (x, y)))
+            .map(|(x, y)| r.pixel(x, y).map_or(0, |c| c.g))
+            .collect()
+    }
+
+    /// White `text` on black in `font` at line `size`, drawn by `r`.
+    fn paint<R: Renderer>(r: &mut R, text: &str, font: Font, size: u32) {
+        r.clear(Color::BLACK).unwrap();
+        r.draw_text(
+            text,
+            Point::new(2, 2),
+            &TextStyle::new(size, Color::WHITE).font(font),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn smooth_text_has_partial_pixels_and_fits_its_measured_box() {
+        for (font, size) in [
+            (Font::Sans, 10),
+            (Font::Sans, 15),
+            (Font::SansBold, 20),
+            (Font::Mono, 15),
+        ] {
+            let mut r = screen(160, 40);
+            let text = "Wi-Fi ș 70%";
+            paint(&mut r, text, font, size);
+            let px = grey(&r, 160, 40);
+            let partial = px.iter().filter(|&&g| g > 10 && g < 245).count();
+            let full = px.iter().filter(|&&g| g >= 245).count();
+            // At a 10 pixel line Inter's stems are thinner than a pixel, so none is fully covered there.
+            let strong = px.iter().any(|&g| g > if size >= 15 { 240 } else { 180 });
+            assert!(
+                partial > 20 && strong,
+                "{font:?} {size}: {partial} partial, {full} full"
+            );
+            let m = r.measure_text(text, &TextStyle::new(size, Color::WHITE).font(font));
+            assert_eq!(m.h, size, "the line is as high as asked");
+            // No ink outside the measured box (from (2, 2)), allowing a pixel for edges.
+            for y in 0..40i32 {
+                for x in 0..160i32 {
+                    let inside =
+                        (1..=2 + m.w as i32).contains(&x) && (1..=2 + m.h as i32).contains(&y);
+                    assert!(
+                        inside || px[(y * 160 + x) as usize] == 0,
+                        "{font:?} {size}: ink at ({x}, {y}) outside {m:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_bitmap_font_is_still_the_bitmap_font() {
+        let mut a = screen(100, 30);
+        paint(&mut a, "Hi", Font::Bitmap, 20);
+        assert!(
+            grey(&a, 100, 30).iter().all(|&g| g == 0 || g == 255),
+            "one bit a pixel"
+        );
+        assert_eq!(
+            a.measure_text("Hi", &TextStyle::new(20, Color::WHITE).font(Font::Bitmap)),
+            text_size(font_for(20), "Hi")
+        );
+    }
+
+    #[test]
+    fn text_is_clipped_aligned_and_blends_with_what_is_under_it() {
+        let style = TextStyle::new(15, Color::WHITE);
+        let mut r = screen(120, 30);
+        r.clear(Color::rgb(0, 0, 255)).unwrap();
+        r.save().unwrap();
+        r.clip(Rect::new(0, 0, 20, 30)).unwrap();
+        r.draw_text("Notifications", Point::new(2, 2), &style)
+            .unwrap();
+        r.restore().unwrap();
+        for y in 0..30 {
+            for x in 20..120 {
+                assert_eq!(
+                    r.pixel(x, y),
+                    Some(Color::rgb(0, 0, 255)),
+                    "({x}, {y}) is outside the clip"
+                );
+            }
+        }
+        // Cut across the line: rows below the clip stay untouched.
+        let mut r2 = screen(120, 30);
+        r2.clear(Color::BLACK).unwrap();
+        r2.save().unwrap();
+        r2.clip(Rect::new(0, 0, 120, 9)).unwrap();
+        r2.draw_text("Wipg", Point::new(2, 2), &style).unwrap();
+        r2.restore().unwrap();
+        assert!(
+            (0..120).any(|x| (0..9).any(|y| r2.pixel(x, y).is_some_and(|c| c.g > 0))),
+            "the top shows"
+        );
+        for y in 9..30 {
+            for x in 0..120 {
+                assert_eq!(
+                    r2.pixel(x, y),
+                    Some(Color::BLACK),
+                    "({x}, {y}) is below the clip"
+                );
+            }
+        }
+        // An edge pixel is a mix of white and the blue under it, not of white and black.
+        let mixed = (0..30)
+            .flat_map(|y| (0..20).map(move |x| (x, y)))
+            .filter_map(|(x, y)| r.pixel(x, y))
+            .any(|c| c.r > 40 && c.r < 210 && c.b > 230);
+        assert!(mixed, "edges blend into the blue");
+        // Right-aligned text ends at the anchor.
+        let mut r = screen(120, 30);
+        r.clear(Color::BLACK).unwrap();
+        r.draw_text("Wi", Point::new(100, 5), &style.aligned(Align::Right))
+            .unwrap();
+        let ink_x: Vec<i32> = (0..120)
+            .filter(|&x| (0..30).any(|y| r.pixel(x, y).is_some_and(|c| c.g > 0)))
+            .collect();
+        assert!(
+            *ink_x.last().unwrap() <= 100 && *ink_x.last().unwrap() >= 95,
+            "{ink_x:?}"
+        );
+        // Transparent text draws nothing; absurd positions do not panic.
+        r.draw_text(
+            "Wi",
+            Point::new(10, 5),
+            &TextStyle::new(15, Color::rgba(255, 0, 0, 0)),
+        )
+        .unwrap();
+        r.draw_text("Wi", Point::new(i32::MAX, i32::MIN), &style)
+            .unwrap();
+        r.translate(i32::MAX, 0).unwrap();
+        r.draw_text("Wi", Point::new(i32::MAX, 0), &style).unwrap();
+    }
+
+    /// A target that cannot read its pixels: the text is drawn one bit a pixel.
+    struct Plain(Frame<Vec<u16>>);
+    impl embedded_graphics::geometry::OriginDimensions for Plain {
+        fn size(&self) -> embedded_graphics::geometry::Size {
+            self.0.size()
+        }
+    }
+    impl DrawTarget for Plain {
+        type Color = Rgb565;
+        type Error = core::convert::Infallible;
+        fn draw_iter<I: IntoIterator<Item = embedded_graphics::Pixel<Rgb565>>>(
+            &mut self,
+            p: I,
+        ) -> Result<(), Self::Error> {
+            self.0.draw_iter(p)
+        }
+    }
+    impl Blend for Plain {}
+
+    #[test]
+    fn a_target_that_cannot_blend_gets_the_half_covered_pixels_solid() {
+        let mut r = Embedded::new(Plain(Frame::new(80, 24, vec![0u16; 80 * 24]).unwrap()));
+        r.draw_text("Wi", Point::new(2, 2), &TextStyle::new(15, Color::WHITE))
+            .unwrap();
+        let px = r.target().0.pixels();
+        assert!(px.iter().all(|&p| p == 0 || p == 0xffff), "no blending");
+        assert!(
+            px.iter().filter(|&&p| p == 0xffff).count() > 20,
+            "but the strokes are there"
+        );
+    }
+
+    /// Kerning: pairs such as "AV" and "To" sit closer, as a shaper sets them, so a line is as wide as Vello's.
+    #[test]
+    fn kerned_text_is_as_wide_as_vellos() {
+        let set = fusuma_fonts::FontSet::default_set();
+        let mut closer = 0;
+        for (text, size) in [
+            ("AVATAR", 20u32),
+            ("To We Vo", 20),
+            ("Typography AV", 15),
+            ("WAVE Yo", 20),
+            ("Tel. 02-AV", 10),
+        ] {
+            let mut a = screen(200, 40);
+            a.set_fonts(set);
+            let mut v = fusuma_render_vello_cpu::new(200, 40).unwrap();
+            v.set_fonts(set);
+            let style = TextStyle::new(size, Color::WHITE).font(Font::Sans);
+            let (wa, wv) = (
+                a.measure_text(text, &style).w,
+                v.measure_text(text, &style).w,
+            );
+            // What it would be with no kerning: the advances alone.
+            let atlas =
+                fusuma_fonts::atlas::for_face(&set, fusuma_fonts::Face::Sans, size).unwrap();
+            let plain: u32 = text
+                .chars()
+                .filter_map(|c| atlas.glyph_or_replacement(c))
+                .map(|g| u32::from(g.advance))
+                .sum::<u32>()
+                .div_ceil(64);
+            std::println!("{text:?} {size}: atlas {wa}, without kerning {plain}, Vello {wv}");
+            assert!(
+                wa < plain,
+                "{text:?}: kerning closes a pair ({wa} against {plain})"
+            );
+            assert!(
+                wa.abs_diff(wv) <= 2,
+                "{text:?} at {size}: {wa} px against Vello's {wv}"
+            );
+            if wa.abs_diff(wv) < plain.abs_diff(wv) {
+                closer += 1;
+            }
+        }
+        assert_eq!(closer, 5, "every line is nearer Vello's with kerning");
+    }
+
+    /// The atlas draws the same text as Vello with the same font: the same ink in the same place. Not the same
+    /// pixels: Vello hints and kerns, the atlas does neither, and positions glyphs on whole pixels.
+    #[test]
+    fn smooth_text_looks_like_vellos() {
+        for (font, size) in [
+            (Font::Sans, 10),
+            (Font::Sans, 15),
+            (Font::Sans, 20),
+            (Font::SansBold, 20),
+            (Font::Mono, 15),
+        ] {
+            let text = "Settings 42 ș";
+            let (w, h) = (180u32, 32u32);
+            let mut a = screen(w as u16, h as u16);
+            let mut v = fusuma_render_vello_cpu::new(w, h).unwrap();
+            paint(&mut a, text, font, size);
+            paint(&mut v, text, font, size);
+            let (pa, pv) = (grey(&a, w, h), grey(&v, w, h));
+            let ink = |p: &[u8]| p.iter().map(|&g| u64::from(g)).sum::<u64>();
+            let (ia, iv) = (ink(&pa), ink(&pv));
+            let ratio = ia as f64 / iv as f64;
+            // Where the ink is: the bounding box of pixels above half.
+            let bbox = |p: &[u8]| {
+                let lit: Vec<(u32, u32)> = (0..h)
+                    .flat_map(|y| (0..w).map(move |x| (x, y)))
+                    .filter(|&(x, y)| p[(y * w + x) as usize] > 127)
+                    .collect();
+                let xs = lit.iter().map(|p| p.0);
+                let ys = lit.iter().map(|p| p.1);
+                (
+                    xs.clone().min().unwrap(),
+                    ys.clone().min().unwrap(),
+                    xs.max().unwrap(),
+                    ys.max().unwrap(),
+                )
+            };
+            let (ba, bv) = (bbox(&pa), bbox(&pv));
+            // Blurred difference: each pixel against the 3x3 mean of the other, so a half-pixel shift does not count.
+            let diff: u64 = (1..h - 1)
+                .flat_map(|y| (1..w - 1).map(move |x| (x, y)))
+                .map(|(x, y)| {
+                    let mean = |p: &[u8]| {
+                        (0..9)
+                            .map(|k| u64::from(p[((y + k / 3 - 1) * w + x + k % 3 - 1) as usize]))
+                            .sum::<u64>()
+                            / 9
+                    };
+                    mean(&pa).abs_diff(mean(&pv))
+                })
+                .sum();
+            let rel = diff as f64 / iv as f64;
+            if let Ok(dir) = std::env::var("FUSUMA_ATLAS_PGM") {
+                let mut out = std::format!("P5 {w} {} 255\n", 2 * h).into_bytes();
+                out.extend_from_slice(&pa);
+                out.extend_from_slice(&pv);
+                std::fs::write(std::format!("{dir}/{font:?}-{size}.pgm"), out).unwrap();
+            }
+            std::println!(
+                "{font:?} {size}: ink ratio {ratio:.3}, boxes {ba:?} vs {bv:?}, blurred difference {:.1}% of the ink",
+                rel * 100.0
+            );
+            assert!(
+                (0.85..1.15).contains(&ratio),
+                "{font:?} {size}: ink {ia} vs {iv}"
+            );
+            assert!(
+                ba.1.abs_diff(bv.1) <= 1 && ba.3.abs_diff(bv.3) <= 1,
+                "{font:?} {size}: rows {ba:?} vs {bv:?}"
+            );
+            assert!(
+                ba.0.abs_diff(bv.0) <= 1 && ba.2.abs_diff(bv.2) <= 3,
+                "{font:?} {size}: columns {ba:?} vs {bv:?}"
+            );
+            assert!(
+                rel < 0.25,
+                "{font:?} {size}: blurred difference {:.1}%",
+                rel * 100.0
+            );
+        }
+    }
+}
+
+#[cfg(all(test, feature = "bitmap-extended", not(feature = "fonts")))]
+mod bitmap_extended_tests {
+    extern crate std;
+    use std::{vec, vec::Vec};
+
+    use super::*;
+
+    #[test]
+    fn a_text_in_several_scripts_is_drawn_run_by_run_in_the_right_places() {
+        use fusuma_render::{Color, Probe, Renderer};
+        let style = TextStyle::new(20, Color::WHITE);
+        let mut shot = |text: &str| {
+            let mut r = Embedded::new(Frame::new(120, 24, vec![0u16; 120 * 24]).unwrap());
+            r.draw_text(text, Point::new(0, 0), &style).unwrap();
+            (0..120)
+                .map(|x| {
+                    (0..24)
+                        .filter(|y| r.pixel(x, *y).is_some_and(|c| c != Color::BLACK))
+                        .count()
+                })
+                .collect::<Vec<_>>()
+        };
+        // Each character takes ten pixels whatever font it comes from, so a letter in the middle is where it would be anyway.
+        let (plain, ro) = (shot("a?c"), shot("așc"));
+        assert_eq!(plain[..10], ro[..10], "the a is the same");
+        assert_eq!(
+            plain[20..30],
+            ro[20..30],
+            "and the c, after a character from another font"
+        );
+        assert_ne!(plain[10..20], ro[10..20], "the ș is not a question mark");
+        assert!(ro[10..20].iter().any(|n| *n > 0), "it has ink");
+        // Cyrillic and Greek too.
+        for t in ["Ж", "λ"] {
+            assert_ne!(shot("?")[..10], shot(t)[..10], "{t}");
+        }
+        assert_eq!(
+            Embedded::new(Frame::new(120, 24, vec![0u16; 120 * 24]).unwrap())
+                .measure_text("aș日", &style)
+                .w,
+            30
+        );
+    }
+}

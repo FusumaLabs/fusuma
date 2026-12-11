@@ -7,7 +7,8 @@ use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use fusuma_icons::{Cmd, GRID, Icon, Part, STROKE, Shape};
 use fusuma_render::{Color, Error, PathCmd, Point, Size, TextStyle, left_edge};
 
-use crate::{Blend, Embedded, fill, in_band};
+use super::{Blend, Embedded, in_band};
+use crate::raster::fill;
 
 /// A path point of the icon in sixteenths of a pixel at `size` pixels: the grid is `GRID` units across.
 fn sixteenths(v: i16, size: i64) -> i32 {

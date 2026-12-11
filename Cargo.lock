@@ -1558,6 +1558,7 @@ dependencies = [
  "fusuma-icons",
  "fusuma-render",
  "fusuma-render-vello-cpu",
+ "sumie",
 ]
 
 [[package]]
@@ -3833,6 +3834,17 @@ dependencies = [
  "parking_lot",
  "phf_shared 0.11.3",
  "precomputed-hash",
+]
+
+[[package]]
+name = "sumie"
+version = "0.2.0"
+dependencies = [
+ "embedded-graphics",
+ "fusuma-fonts",
+ "fusuma-icons",
+ "fusuma-render",
+ "fusuma-render-vello-cpu",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 [package]
 name = "fusuma-render-integer"
-description = "Fusuma renderer backend for microcontroller displays: integer drawing on any embedded-graphics RGB565 target (no_std, no allocator)"
+description = "Fusuma renderer backend for microcontroller displays: integer drawing on any embedded-graphics RGB565 target (no_std, no allocator); re-exports sumie"
 readme = "README.md"
 documentation = "https://docs.rs/fusuma-render-integer"
 version.workspace = true
@@ -13,21 +13,13 @@ keywords.workspace = true
 categories.workspace = true
 
 [features]
-# Romanian, Central European, Cyrillic and Greek in the built-in bitmap font (about 100 KB of flash).
-bitmap-extended = ["fusuma-render/bitmap-extended"]
-# Smooth text: the families `fusuma-fonts` links, from glyph atlases rasterised at build time (about 40 KB a face
-# at the default line heights 10, 15 and 20), blended into the target. Without it text is the bitmap font.
-fonts = ["dep:fusuma-fonts", "fusuma-fonts/atlas"]
-# Icons (Lucide) drawn from their shapes, any size, for the icons the toolkit draws and the app names (`[icons] used`).
-icons = ["dep:fusuma-icons", "fusuma-icons/paths-used"]
-# Every Lucide icon, not only the ones named (a few hundred KB of flash more).
-icons-all = ["icons", "fusuma-icons/paths"]
+bitmap-extended = ["sumie/bitmap-extended"]
+fonts = ["sumie/fonts"]
+icons = ["sumie/icons"]
+icons-all = ["sumie/icons-all"]
 
 [dependencies]
-fusuma-render = { workspace = true, features = ["bitmap"] }
-embedded-graphics.workspace = true
-fusuma-fonts = { workspace = true, optional = true, default-features = false }
-fusuma-icons = { workspace = true, optional = true }
+sumie.workspace = true
 
 [dev-dependencies]
 fusuma-render = { workspace = true, features = ["conformance"] }
@@ -36,6 +28,7 @@ fusuma-render-vello-cpu = { workspace = true, features = ["std", "text", "icons"
 # The tests draw with the default preset.
 fusuma-fonts = { workspace = true, features = ["preset-fusuma", "atlas"] }
 fusuma-icons = { workspace = true, features = ["paths"] }
+embedded-graphics.workspace = true
 
 [lints]
 workspace = true

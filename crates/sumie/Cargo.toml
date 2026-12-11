@@ -1,0 +1,41 @@
+[package]
+name = "sumie"
+description = "Fusuma's renderer: integer drawing on any RGB565 target with no allocator, the base every other tier builds on (no_std)"
+readme = "README.md"
+documentation = "https://docs.rs/sumie"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+# Romanian, Central European, Cyrillic and Greek in the built-in bitmap font (about 100 KB of flash).
+bitmap-extended = ["fusuma-render/bitmap-extended"]
+# Smooth text: the families `fusuma-fonts` links, from glyph atlases rasterised at build time (about 40 KB a face
+# at the default line heights 10, 15 and 20), blended into the target. Without it text is the bitmap font.
+fonts = ["dep:fusuma-fonts", "fusuma-fonts/atlas"]
+# Icons (Lucide) drawn from their shapes, any size, for the icons the toolkit draws and the app names (`[icons] used`).
+icons = ["dep:fusuma-icons", "fusuma-icons/paths-used"]
+# Every Lucide icon, not only the ones named (a few hundred KB of flash more).
+icons-all = ["icons", "fusuma-icons/paths"]
+
+[dependencies]
+fusuma-render = { workspace = true, features = ["bitmap"] }
+embedded-graphics.workspace = true
+fusuma-fonts = { workspace = true, optional = true, default-features = false }
+fusuma-icons = { workspace = true, optional = true }
+
+[dev-dependencies]
+fusuma-render = { workspace = true, features = ["conformance"] }
+# The reference smooth text is held to: Vello drawing the same fonts.
+fusuma-render-vello-cpu = { workspace = true, features = ["std", "text", "icons"] }
+# The tests draw with the default preset.
+fusuma-fonts = { workspace = true, features = ["preset-fusuma", "atlas"] }
+fusuma-icons = { workspace = true, features = ["paths"] }
+
+[lints]
+workspace = true

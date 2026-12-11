@@ -195,7 +195,7 @@ validate-tag version:
 release-preview: _check-git-cliff
     @print $"Current version: (nu scripts/version.nu)\n"
     @git-cliff --unreleased
-    @echo "Ships: fusuma-render, fusuma-anim, fusuma-render-integer, fusuma-render-vello-common, fusuma-render-vello-cpu, fusuma-render-vello (crates.io, docs on docs.rs)"
+    @echo "Ships: fusuma-render, fusuma-anim, sumie, fusuma-render-integer, fusuma-render-vello-common, fusuma-render-vello-cpu, fusuma-render-vello (crates.io, docs on docs.rs)"
 
 # Everything in check-all plus a release build and the docs
 check-release: check-all build-release doc

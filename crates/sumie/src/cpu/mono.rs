@@ -16,7 +16,7 @@ use embedded_graphics::{
     primitives::Rectangle,
 };
 
-use crate::frame::{Blend, PixelSource};
+use super::frame::{Blend, PixelSource};
 
 /// The brightness of an RGB565 pixel, 0 to 255 (Rec. 601 weights).
 #[must_use]
