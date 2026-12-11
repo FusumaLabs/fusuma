@@ -1203,6 +1203,62 @@ where
         self.shadow(&soft, shadow.color, None)
     }
 
+    /// One pass: inside the box, what a blurred copy of it, moved by the offset and drawn in by the spread, leaves
+    /// uncovered, times how much of the pixel the box covers.
+    fn draw_inner_shadow(
+        &mut self,
+        rect: Rect,
+        shape: fusuma_render::Shape,
+        shadow: Shadow,
+    ) -> Result<(), Self::Error> {
+        let b = shape.bounds(rect);
+        if b.is_empty() || shadow.color.a == 0 || !self.target.can_blend() {
+            return Ok(());
+        }
+        let radius = shape.radius(rect);
+        let (tx, ty) = self.offset();
+        let (x, y) = (i64::from(b.x) + tx, i64::from(b.y) + ty);
+        let well = cover::RoundRect::new(
+            x,
+            y,
+            x + i64::from(b.w),
+            y + i64::from(b.h),
+            i64::from(radius) * 256,
+        );
+        let at = (
+            x + i64::from(shadow.offset.0),
+            y + i64::from(shadow.offset.1),
+        );
+        let inward = Shadow {
+            spread: shadow.spread.saturating_neg(),
+            ..shadow
+        };
+        // Drawn in past nothing: the whole box is in shadow.
+        let light = soft::Soft::new(at, (b.w, b.h), radius, &inward);
+        let clip = self.state.clip;
+        let (cx0, cy0) = (i64::from(clip.x), i64::from(clip.y));
+        let (cx1, cy1) = (cx0 + i64::from(clip.w), cy0 + i64::from(clip.h));
+        let (x0, x1) = (well.x0.max(cx0), well.x1.min(cx1));
+        let value: P = px(shadow.color);
+        let mut buf = [0u8; 128];
+        for row in well.y0.max(cy0)..well.y1.min(cy1) {
+            let lit = light.as_ref().map(|l| (l, l.row(row)));
+            let mut at = x0;
+            while at < x1 {
+                let n = (x1 - at).min(128) as usize;
+                for (i, v) in buf[..n].iter_mut().enumerate() {
+                    let col = at + i as i64;
+                    let open = lit.map_or(0, |(l, r)| u32::from(l.alpha_in(col, r, 255)));
+                    let dark = (255 - open) * u32::from(shadow.color.a) / 255;
+                    *v = ((dark * u32::from(well.coverage(col, row)) + 127) / 255) as u8;
+                }
+                self.blend(at as i32, row as i32, &buf[..n], value)?;
+                at += n as i64;
+            }
+        }
+        Ok(())
+    }
+
     /// Both shadows in one call, each one pass; with `cut`, nothing under the box but what its round edge leaves
     /// uncovered, so a translucent box does not show its own shadow (no path clip needed).
     fn draw_elevation(
@@ -1764,6 +1820,68 @@ mod tests {
             whole.pixel(40, 40),
             "outside the corner's circle"
         );
+    }
+
+    #[test]
+    fn on_rgba8_an_inner_shadow_is_one_smooth_pass_inside_the_box() {
+        let rect = Rect::new(20, 20, 80, 60);
+        let s = Shadow {
+            offset: (0, 6),
+            blur: 16,
+            spread: 2,
+            color: Color::rgba(0, 0, 0, 180),
+        };
+        let mut r = wide(120, 100, 0);
+        r.clear(Color::WHITE).unwrap();
+        r.draw_inner_shadow(rect, fusuma_render::Shape::rounded(8), s)
+            .unwrap();
+        // Down from the top edge it only grows lighter, by small steps, and the middle is clear.
+        let mut last = r.pixel(60, 20).unwrap().r;
+        assert!(last < 120, "dark along the top: {last}");
+        for y in 21..50 {
+            let p = r.pixel(60, y).unwrap().r;
+            // The smooth step is at most 1.5 times as steep as a straight fall over the blur: 180 * 1.5 / 16.
+            assert!(p >= last && p - last <= 18, "row {y}: {last} then {p}");
+            last = p;
+        }
+        assert!(last > 250, "clear in the middle: {last}");
+        // The bottom edge, which the offset moves the light toward, is lighter than the top.
+        assert!(r.pixel(60, 79).unwrap().r > r.pixel(60, 20).unwrap().r + 40);
+        // Nothing outside, also beside a round corner.
+        for (x, y) in [(19, 50), (101, 50), (60, 81), (20, 20)] {
+            assert_eq!(r.pixel(x, y), Some(Color::WHITE), "outside at {x},{y}");
+        }
+        // A spread that swallows the box shades all of it, as deep as its colour.
+        let mut r = wide(120, 100, 0);
+        r.clear(Color::WHITE).unwrap();
+        let deep = Shadow {
+            spread: 100,
+            blur: 0,
+            ..s
+        };
+        r.draw_inner_shadow(rect, fusuma_render::Shape::Rect, deep)
+            .unwrap();
+        assert_eq!(r.pixel(60, 50).unwrap().r, 75, "255 less 180 of it");
+        // Moved by the translation and cut by the clip.
+        let mut r = wide(120, 100, 0);
+        r.clear(Color::WHITE).unwrap();
+        r.translate(10, 0).unwrap();
+        r.clip(Rect::new(0, 0, 40, 100)).unwrap();
+        r.draw_inner_shadow(Rect::new(0, 20, 60, 40), fusuma_render::Shape::Rect, deep)
+            .unwrap();
+        assert_eq!(r.pixel(9, 30), Some(Color::WHITE), "left of the moved box");
+        assert_eq!(r.pixel(10, 30).unwrap().r, 75);
+        // A clip that starts inside the box cuts it there.
+        let mut c = wide(120, 100, 0);
+        c.clear(Color::WHITE).unwrap();
+        c.clip(Rect::new(30, 0, 40, 100)).unwrap();
+        c.draw_inner_shadow(Rect::new(10, 20, 80, 40), fusuma_render::Shape::Rect, deep)
+            .unwrap();
+        assert_eq!(c.pixel(29, 30), Some(Color::WHITE), "left of the clip");
+        assert_eq!(c.pixel(30, 30).unwrap().r, 75);
+        // The clip moves with the translation: device columns 10 to 50.
+        assert_eq!(r.pixel(49, 30).unwrap().r, 75);
+        assert_eq!(r.pixel(50, 30), Some(Color::WHITE), "past the clip");
     }
 
     /// A renderer whose `draw_elevation` and `draw_shadow` are the defaults (stacked boxes).
@@ -3556,6 +3674,8 @@ mod atlas_text_tests {
             )
             .unwrap();
         }
+        r.draw_inner_shadow(Rect::new(20, 20, 30, 20), fusuma_render::Shape::Rect, s)
+            .unwrap();
         assert!(
             r.target().0.pixels().iter().all(|&p| p == 0xffff),
             "nothing drawn"

@@ -153,6 +153,8 @@ pub fn run_all<R: Renderer + Probe>(make: impl Fn() -> R) {
     shapes_far_out(&make);
     elevation(&make);
     transforms(&make);
+    glows(&make);
+    inner_shadows(&make);
     layers(&make);
     blend_layers(&make);
     smooth_images(&make);
@@ -1864,6 +1866,10 @@ fn shapes_far_out<R: Renderer + Probe>(make: &impl Fn() -> R) {
             r.fill_shape(rect, shape, g).expect("far fill");
             let s = Shadow::drop(9, 3, 90);
             r.draw_elevation(rect, shape, s, s, true).expect("far cut");
+            r.draw_inner_shadow(rect, shape, Shadow { spread: -9, ..s })
+                .expect("far inner");
+            r.draw_inner_shadow(rect, shape, Shadow { spread: 9, ..s })
+                .expect("far inner");
         }
     }
     // The path that was: a cubic whose box comes out a hair past `i32::MIN` in floating point.
@@ -2009,6 +2015,91 @@ pub fn smooth_shadows<R: Renderer + Probe>(make: impl Fn() -> R) {
             assert!(last > 250, "{what}: it fades out ({last})");
         }
     }
+}
+
+/// A glow is a shadow in the accent colour with no offset: it keeps its hue, evenly round the box.
+fn glows<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    use crate::effects::Shadow;
+    use crate::shape::Shape;
+    let mut r = fresh(make);
+    if !r.capabilities().alpha {
+        return;
+    }
+    let glow = Shadow {
+        offset: (0, 0),
+        blur: 12,
+        spread: 2,
+        color: Color::rgba(0, 200, 255, 200),
+    };
+    let rect = Rect::new(22, 22, 20, 20);
+    r.draw_elevation(rect, Shape::rounded(4), glow, Shadow::drop(0, 0, 0), true)
+        .expect("glow");
+    let (left, right, up, down) = (
+        r.pixel(19, 32).expect("in"),
+        r.pixel(44, 32).expect("in"),
+        r.pixel(32, 19).expect("in"),
+        r.pixel(32, 44).expect("in"),
+    );
+    assert!(
+        left.g > 40 && left.b > left.g && left.r < 8,
+        "the hue: {left:?}"
+    );
+    for c in [right, up, down] {
+        assert!(c.g.abs_diff(left.g) <= 12, "even all round: {left:?} {c:?}");
+    }
+    is(&r, 32, 32, BLACK, "nothing under the box");
+}
+
+/// An inner shadow lies inside the box only, darkest along the edges the offset points away from.
+fn inner_shadows<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    use crate::effects::Shadow;
+    use crate::shape::Shape;
+    let mut r = fresh(make);
+    r.clear(WHITE).expect("clear");
+    let rect = Rect::new(12, 12, 40, 40);
+    // Light from above: the page casts down into the well.
+    r.draw_inner_shadow(rect, Shape::rounded(6), Shadow::drop(8, 4, 200))
+        .expect("inner");
+    is(&r, 11, 32, WHITE, "nothing outside");
+    is(&r, 32, 53, WHITE, "nothing outside");
+    if !r.capabilities().alpha {
+        return;
+    }
+    let (top, mid, bottom) = (
+        r.pixel(32, 13).expect("in").r,
+        r.pixel(32, 32).expect("in").r,
+        r.pixel(32, 50).expect("in").r,
+    );
+    assert!(
+        top < bottom && bottom <= mid,
+        "darkest at the top: {top} {bottom} {mid}"
+    );
+    assert!(top < 200, "a shadow along the top: {top}");
+    assert!(mid > 245, "the middle is clear: {mid}");
+    // A spread draws it farther in: deeper under the top edge, the same picture moved down.
+    let mut far = fresh(make);
+    far.clear(WHITE).expect("clear");
+    let spread = Shadow {
+        spread: 6,
+        ..Shadow::drop(8, 4, 200)
+    };
+    far.draw_inner_shadow(rect, Shape::rounded(6), spread)
+        .expect("spread");
+    let (near, deep) = (
+        r.pixel(32, 22).expect("in").r,
+        far.pixel(32, 22).expect("in").r,
+    );
+    assert!(
+        deep + 20 < near,
+        "spread 6 is darker 10 in: {deep} against {near}"
+    );
+    // An invisible one draws nothing, and the clip is given back.
+    let mut r = fresh(make);
+    r.draw_inner_shadow(rect, Shape::Rect, Shadow::drop(8, 4, 0))
+        .expect("none");
+    r.fill_rect(Rect::new(0, 0, 4, 4), 0, RED).expect("after");
+    is(&r, 1, 1, RED, "drawing after an inner shadow");
+    is(&r, 20, 20, BLACK, "nothing drawn");
 }
 
 fn transforms<R: Renderer + Probe>(make: &impl Fn() -> R) {

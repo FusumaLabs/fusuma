@@ -298,6 +298,72 @@ pub(crate) fn fill<R: Renderer + ?Sized>(
     }
 }
 
+/// The trait's default of [`Renderer::draw_inner_shadow`].
+pub(crate) fn inner_shadow<R: Renderer + ?Sized>(
+    r: &mut R,
+    rect: Rect,
+    shape: Shape,
+    shadow: crate::effects::Shadow,
+) -> Result<(), R::Error> {
+    let b = shape.bounds(rect);
+    if b.is_empty() {
+        return Ok(());
+    }
+    // Slabs of page as deep as the shadow can reach, each grown by the spread toward the box.
+    let deep = i64::from(shadow.blur)
+        + i64::from(shadow.spread.unsigned_abs())
+        + i64::from(
+            shadow
+                .offset
+                .0
+                .unsigned_abs()
+                .max(shadow.offset.1.unsigned_abs()),
+        )
+        + 1;
+    let deep = deep.min(1 << 20);
+    let grow = i64::from(shadow.spread);
+    let (x0, y0) = (i64::from(b.x), i64::from(b.y));
+    let (x1, y1) = (x0 + i64::from(b.w), y0 + i64::from(b.h));
+    // A slab from `(ax, ay)` to `(zx, zy)`, worked in `i64` and kept inside an `i32` (a box near the end of the
+    // coordinates casts nothing past it).
+    let slab = |ax: i64, ay: i64, zx: i64, zy: i64| {
+        let c = |v: i64| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX));
+        let (ax, ay, zx, zy) = (c(ax), c(ay), c(zx), c(zy));
+        let side = |a: i64, z: i64| u32::try_from((z - a).max(0)).unwrap_or(u32::MAX);
+        Rect::new(ax as i32, ay as i32, side(ax, zx), side(ay, zy))
+    };
+    let slabs = [
+        // Above and below run past the corners; beside fill between them.
+        slab(x0 - deep, y0 - deep, x1 + deep, y0 + grow),
+        slab(x0 - deep, y1 - grow, x1 + deep, y1 + deep),
+        slab(x0 - deep, y0, x0 + grow, y1),
+        slab(x1 - grow, y0, x1 + deep, y1),
+    ];
+    let cast = crate::effects::Shadow {
+        spread: 0,
+        ..shadow
+    };
+    r.save()?;
+    let drawn = (|| {
+        match shape.uniform(rect) {
+            Some(radius) => r.clip_rounded(b, radius)?,
+            None => {
+                if !r.clip_path(shape.outline(rect).as_slice())? {
+                    let least = shape.radii(rect).into_iter().min().unwrap_or(0);
+                    r.clip_rounded(b, least)?;
+                }
+            }
+        }
+        for s in slabs {
+            r.draw_shadow(s, 0, cast)?;
+        }
+        Ok(())
+    })();
+    let back = r.restore();
+    drawn?;
+    back
+}
+
 /// The trait's default of [`Renderer::stroke_shape`].
 pub(crate) fn stroke<R: Renderer + ?Sized>(
     r: &mut R,

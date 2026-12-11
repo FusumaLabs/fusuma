@@ -238,7 +238,16 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
                     _ => Shape::Pill,
                 };
                 let rect = b.rect();
-                match b.u8() % 4 {
+                match b.u8() % 5 {
+                    4 => {
+                        let s = Shadow {
+                            offset: (b.i32(), b.i32()),
+                            blur: b.u32(),
+                            spread: b.i32(),
+                            color: b.color(),
+                        };
+                        drop(r.draw_inner_shadow(rect, shape, s));
+                    }
                     0 => drop(r.fill_shape(rect, shape, Paint::Solid(b.color()))),
                     1 => {
                         let g = Gradient::vertical(b.color(), b.color());

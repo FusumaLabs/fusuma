@@ -265,6 +265,24 @@ pub trait Renderer {
         back
     }
 
+    /// Draws `shadow` inside a box of `shape` in `rect`, as if the box were a well and the page around it cast the
+    /// shadow: darkest along the edges the offset points away from, nothing outside the box. A positive spread draws
+    /// it farther in. What a pressed field or a sunken panel shows (`inset` of an elevation level).
+    ///
+    /// The default clips to the box and casts the shadows of the four slabs of page around it with
+    /// [`draw_shadow`](Self::draw_shadow), so the corners are a little darker than one blurred frame would make them.
+    ///
+    /// # Errors
+    /// Returns the backend's error.
+    fn draw_inner_shadow(
+        &mut self,
+        rect: Rect,
+        shape: Shape,
+        shadow: Shadow,
+    ) -> Result<(), Self::Error> {
+        shape::inner_shadow(self, rect, shape, shadow)
+    }
+
     /// Fills a box of `shape` in `rect` with `paint`. The default draws a shape whose corners are alike with
     /// [`fill_rect`](Self::fill_rect) or [`fill_gradient`](Self::fill_gradient) and one whose corners differ as a path (a
     /// gradient inside a clip of it); a squircle as round corners.
