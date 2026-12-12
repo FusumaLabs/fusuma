@@ -150,7 +150,24 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
                 };
                 let mode =
                     [Normal, Multiply, Screen, Overlay, Darken, Lighten][usize::from(b.u8() % 6)];
-                if r.push_layer_blend(b.rect(), b.u8(), mode).is_ok() {
+                let pushed = if b.u8() % 2 == 0 {
+                    r.push_layer_blend(b.rect(), b.u8(), mode)
+                } else {
+                    use fusuma_render::Filter;
+                    let f = match b.u8() % 5 {
+                        0 => Filter::Blur(u32::from(b.u8())),
+                        1 => Filter::DropShadow {
+                            offset: (b.i32(), b.i32()),
+                            sigma: b.u32(),
+                            color: b.color(),
+                        },
+                        2 => Filter::HueRotate(b.u8().into()),
+                        3 => Filter::Saturate(u16::from(b.u8()) * 40),
+                        _ => Filter::Opacity(u16::from(b.u8()) * 5),
+                    };
+                    r.push_filter_layer(b.rect(), f)
+                };
+                if pushed.is_ok() {
                     layers += 1;
                 }
             }

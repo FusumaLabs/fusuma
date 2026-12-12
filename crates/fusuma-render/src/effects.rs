@@ -391,6 +391,42 @@ pub fn bands<E>(
     Ok(())
 }
 
+/// What a layer does to its group when the group ends ([`Renderer::push_filter_layer`](crate::Renderer::push_filter_layer)):
+/// CSS's `filter`. Amounts are in thousandths (1000 is CSS's `100%` or `1`); the colour ones work on the straight (not
+/// premultiplied) sRGB colours by the matrices of the Filter Effects specification, each channel clamped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Filter {
+    /// Blurred as one, a Gaussian of this standard deviation in pixels (as
+    /// [`push_blur_layer`](crate::Renderer::push_blur_layer)).
+    Blur(u32),
+    /// The group over its own shadow: its shape (its alpha) moved by `offset`, blurred by a Gaussian of `sigma` pixels and
+    /// coloured `color` (CSS's `drop-shadow`, with the deviation given and not CSS's blur radius, which is twice it).
+    DropShadow {
+        /// How far the shadow is moved, right and down.
+        offset: (i32, i32),
+        /// The standard deviation of its blur, in pixels.
+        sigma: u32,
+        /// Its colour; the alpha is how dark it is.
+        color: Color,
+    },
+    /// Each colour times the amount (1000: unchanged, 0: black).
+    Brightness(u16),
+    /// Each colour pushed from or toward the middle grey by the amount (1000: unchanged, 0: all grey).
+    Contrast(u16),
+    /// Toward grey by the amount (1000: wholly grey).
+    Grayscale(u16),
+    /// The hues turned round by this many degrees.
+    HueRotate(u16),
+    /// Toward the opposite colour by the amount (1000: wholly).
+    Invert(u16),
+    /// The alpha times the amount (as [`push_layer`](crate::Renderer::push_layer)).
+    Opacity(u16),
+    /// The colours more (over 1000) or less (under) saturated.
+    Saturate(u16),
+    /// Toward sepia by the amount (1000: wholly).
+    Sepia(u16),
+}
+
 /// The layers of a default shadow of `rect` with corners of `radius`, from the biggest and faintest to the smallest and darkest:
 /// `(rectangle, radius, colour)`. None when the shadow cannot be seen (no alpha, or an empty box).
 pub fn shadow_layers<E>(

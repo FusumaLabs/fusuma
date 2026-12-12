@@ -1002,3 +1002,92 @@ fn the_default_tiles_are_sumies_own() {
         assert_eq!(d.max, 0, "{rect:?} {place:?} {extend:?}: {d:?}");
     }
 }
+
+/// A group of square boxes (one opaque, one translucent over it), whose edges both renderers draw exactly: what differs
+/// is the filter.
+fn filter_group(r: &mut impl Renderer) {
+    r.fill_rect(Rect::new(30, 24, 50, 34), 0, Color::rgb(240, 120, 30))
+        .unwrap();
+    r.fill_rect(Rect::new(56, 36, 30, 30), 0, Color::rgba(40, 120, 250, 200))
+        .unwrap();
+}
+
+#[test]
+fn blur_layers_are_vellos() {
+    let (w, h) = (120u16, 96u16);
+    for sigma in [2u32, 5, 9] {
+        let mut a = sumie(w, h);
+        a.clear(Color::rgb(230, 230, 220)).unwrap();
+        assert!(a.push_blur_layer(Rect::new(30, 24, 56, 42), sigma).unwrap());
+        filter_group(&mut a);
+        a.pop_layer().unwrap();
+        let mut b = vello(w, h);
+        b.clear(Color::rgb(230, 230, 220)).unwrap();
+        b.push_blur_layer(Rect::new(30, 24, 56, 42), sigma).unwrap();
+        filter_group(&mut b);
+        b.pop_layer().unwrap();
+        // Vello's layer cuts the blurred group to its rect; sumie's spreads past it (as CSS's): inside the rect they
+        // are the same blur.
+        let (mut sum, mut most, mut n) = (0u64, 0u8, 0u64);
+        for y in 24..66 {
+            for x in 30..86 {
+                let (p, q) = (a.pixel(x, y).unwrap(), b.pixel(x, y).unwrap());
+                for d in [p.r.abs_diff(q.r), p.g.abs_diff(q.g), p.b.abs_diff(q.b)] {
+                    sum += u64::from(d);
+                    most = most.max(d);
+                    n += 1;
+                }
+            }
+        }
+        let mean = sum as f64 / n as f64;
+        eprintln!("blur {sigma}: mean {mean:.3}, largest {most}");
+        assert!(
+            mean < 1.0 && most <= 6,
+            "blur {sigma}: mean {mean}, largest {most}"
+        );
+    }
+}
+
+#[test]
+fn drop_shadows_are_vellos() {
+    use vello_cpu::color::{AlphaColor, Srgb};
+    use vello_cpu::filter_effects::{EdgeMode, Filter as VFilter, FilterPrimitive};
+    let (w, h) = (120u16, 96u16);
+    for (offset, sigma, color) in [
+        ((4, 6), 3u32, Color::rgba(0, 0, 0, 160)),
+        ((-6, 3), 7, Color::rgba(20, 40, 160, 220)),
+        ((0, 0), 4, Color::rgba(255, 0, 80, 255)),
+    ] {
+        let mut a = sumie(w, h);
+        a.clear(Color::rgb(230, 230, 220)).unwrap();
+        let f = fusuma_render::Filter::DropShadow {
+            offset,
+            sigma,
+            color,
+        };
+        assert!(a.push_filter_layer(Rect::new(30, 24, 56, 42), f).unwrap());
+        filter_group(&mut a);
+        a.pop_layer().unwrap();
+        let mut b = vello(w, h);
+        b.clear(Color::rgb(230, 230, 220)).unwrap();
+        b.with_scene(|s| {
+            s.context_mut().push_filter_layer(VFilter::from_primitive(
+                FilterPrimitive::DropShadow {
+                    dx: offset.0 as f32,
+                    dy: offset.1 as f32,
+                    std_deviation: sigma as f32,
+                    color: AlphaColor::<Srgb>::from_rgba8(color.r, color.g, color.b, color.a),
+                    edge_mode: EdgeMode::None,
+                },
+            ));
+        });
+        filter_group(&mut b);
+        b.with_scene(|s| s.context_mut().pop_layer());
+        let d = apart(&a, &b, i32::from(w), i32::from(h));
+        eprintln!("shadow {offset:?} {sigma}: {d:?}");
+        assert!(
+            d.mean < 1.0 && d.max <= 6,
+            "shadow {offset:?} {sigma}: {d:?}"
+        );
+    }
+}

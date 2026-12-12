@@ -1,5 +1,7 @@
 //! The integer renderer: everything drawn with integers into a target of RGB565 pixels, `no_std`, no allocator.
 
+#[cfg(feature = "alloc")]
+mod filter;
 mod frame;
 #[cfg(feature = "icons")]
 mod icon;
@@ -27,8 +29,8 @@ use embedded_graphics::{
 };
 use fusuma_render::effects::{self, BlendMode, Direction, Gradient, Shadow};
 use fusuma_render::{
-    Capabilities, Color, Error, Extend, Image, PathCmd, Point, Probe, Rect, Renderer, Sampling,
-    Shader, ShaderCx, Size, TextStyle, Uniforms, left_edge,
+    Capabilities, Color, Error, Extend, Filter, Image, PathCmd, Point, Probe, Rect, Renderer,
+    Sampling, Shader, ShaderCx, Size, TextStyle, Uniforms, left_edge,
 };
 
 /// Coordinates farther than this from the origin (after the translation) are not drawn, except
@@ -336,22 +338,14 @@ fn bitmap_text<P: Pixel, D: DrawTarget<Color = P>>(
 
 pub use fusuma_render::bitmap::{font_for, font_for_char, runs, text_size};
 
-/// The widest window half a blur uses (a bigger blur is the same window drawn again).
-const BLUR_MAX: u32 = fusuma_render::BLUR_REACH;
-
-/// The box blurs that make a Gaussian of deviation `sigma` (pixels): how many passes of which half width. A box of half
-/// width `r` has a variance of `r (r + 1) / 3`; three or more passes are a Gaussian to the eye, and their variances add.
-fn gauss_boxes(sigma: u32) -> (u32, u32) {
-    let r = sigma.clamp(1, BLUR_MAX);
-    let need = 3 * u64::from(sigma) * u64::from(sigma);
-    let one = u64::from(r) * u64::from(r + 1);
-    (need.div_ceil(one).clamp(3, 64) as u32, r)
-}
+/// The widest half window [`box_blur`] takes: a layer's blur makes its boxes up to this wide.
+const BOX_MOST: usize = 255;
 
 /// Blurs `n` pixels of `data` (stored values of `P`) that start at `base` and are `stride` apart, in place: each becomes the
 /// average of the `2 * reach + 1` around it, with the first and last repeated past the ends.
 #[inline(never)]
 fn box_blur<P: Pixel>(data: &mut [P::Stored], base: usize, stride: usize, n: usize, reach: usize) {
+    let reach = reach.min(BOX_MOST);
     if n < 2 || reach == 0 {
         return;
     }
@@ -371,7 +365,7 @@ fn box_blur<P: Pixel>(data: &mut [P::Stored], base: usize, stride: usize, n: usi
         sum = add(sum, P::parts(get(data, j)));
     }
     // The originals of the last `reach + 1` pixels (the ones this pass has already overwritten).
-    let mut ring = [P::Stored::default(); BLUR_MAX as usize + 1];
+    let mut ring = [P::Stored::default(); BOX_MOST + 1];
     let slots = reach + 1;
     let half = window / 2;
     for i in 0..n {
@@ -436,8 +430,12 @@ struct Layer {
     kept: Option<usize>,
     /// A mask layer: a clip by the mask, opened by `save` and ended by `restore`.
     clipped: bool,
-    /// A blur layer: its group was drawn alone on a clear area, which is blurred by this and put over what is kept.
-    blur: u32,
+    /// A filter layer (a blur, a shadow, colours): its group was drawn alone on a clear area, which the filter is put on
+    /// and which is then put over what is kept.
+    filter: Option<Filter>,
+    /// The clip before a filter layer cut it to its area: put back when it ends (not by `save` and `restore`, so the
+    /// caller's own states stay theirs).
+    clip: Rect,
 }
 
 /// A shape in device pixels, with its rows and its columns that are inside the clip.
@@ -581,7 +579,8 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L: AsRef<[P::Stored]> + AsMu
             mode,
             kept: None,
             clipped: false,
-            blur: 0,
+            filter: None,
+            clip: Rect::default(),
         };
         // Nothing to fade, or nowhere to keep the picture under it: the group is drawn as it is.
         let need = area.w as usize * area.h as usize;
@@ -606,32 +605,29 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L: AsRef<[P::Stored]> + AsMu
         Ok(true)
     }
 
-    /// Ends a blur layer: what the group drew alone over `area` is blurred by `sigma` and put over the picture kept from
-    /// `start` in the store.
+    /// Ends a filter layer: what the group drew alone over `area` is put through `filter` ([`filter::apply`]) and over the
+    /// picture kept from `start` in the store.
     #[cfg(feature = "alloc")]
-    fn blur_back(&mut self, area: Rect, sigma: u32, start: usize) {
+    fn filter_back(&mut self, area: Rect, filter: Filter, start: usize) {
         let (w, h) = (area.w as usize, area.h as usize);
         let mut group = alloc::vec![P::Stored::default(); w * h];
         for (k, row) in group.chunks_exact_mut(w).enumerate() {
             self.target.read_row(area.x, area.y + k as i32, row);
         }
-        let (passes, reach) = gauss_boxes(sigma);
-        for _ in 0..passes {
-            for row in 0..h {
-                box_blur::<P>(&mut group, row * w, 1, w, reach as usize);
-            }
-            for col in 0..w {
-                box_blur::<P>(&mut group, col, w, h, reach as usize);
-            }
-        }
+        let under = filter::apply::<P>(&mut group, w, h, filter);
         let opaque = [255u8; 128];
         let kept = &self.store.as_ref()[start..start + w * h];
-        for (k, (under, over)) in kept.chunks_exact(w).zip(group.chunks_exact(w)).enumerate() {
+        for (k, (back, over)) in kept.chunks_exact(w).zip(group.chunks_exact(w)).enumerate() {
             let y = area.y + k as i32;
-            for (i, (u, o)) in under.chunks(128).zip(over.chunks(128)).enumerate() {
+            for (i, (b, o)) in back.chunks(128).zip(over.chunks(128)).enumerate() {
                 let x = area.x + (i * 128) as i32;
-                // What was under, then the blurred group over it (premultiplied: source over).
-                self.target.put_colors(x, y, u);
+                // What was under, the shadow (if any), then the group over them (premultiplied: source over).
+                self.target.put_colors(x, y, b);
+                if let Some(s) = &under {
+                    let from = k * w + i * 128;
+                    self.target
+                        .blend_colors(x, y, &opaque[..o.len()], &s[from..from + o.len()]);
+                }
                 self.target.blend_colors(x, y, &opaque[..o.len()], o);
             }
         }
@@ -1529,6 +1525,54 @@ fn atlas_for(
 }
 
 impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L: AsRef<[P::Stored]> + AsMut<[P::Stored]>>
+    Embedded<T, L>
+where
+    T::Error: Debug,
+{
+    /// Opens a layer whose group is drawn alone over `rect` (device pixels) grown by how far `filter` reaches, on a clear
+    /// area, the picture under it kept: [`filter_back`](Self::filter_back) puts the filtered group back over it. Only a
+    /// target with an alpha that blends, with `alloc`; otherwise the group is drawn as it is.
+    fn push_alone(&mut self, rect: Rect, filter: Filter) -> Result<bool, Error<T::Error>> {
+        if P::BITS[3] == 0 || !self.target.can_blend() || cfg!(not(feature = "alloc")) {
+            return self.push_layer(rect, 255).map(|_| false);
+        }
+        #[cfg(not(feature = "alloc"))]
+        let grow = 0;
+        #[cfg(feature = "alloc")]
+        let grow = filter::reach(filter).min(i32::MAX as u32 / 4) as i32;
+        let wide = Rect::new(
+            rect.x.saturating_sub(grow),
+            rect.y.saturating_sub(grow),
+            rect.w.saturating_add(2 * grow as u32),
+            rect.h.saturating_add(2 * grow as u32),
+        );
+        let slot = self.layer_depth;
+        if !self.push_layer_kept(wide, 255, BlendMode::Normal, true)? {
+            return Ok(false);
+        }
+        // The group is drawn inside the area only, on nothing.
+        let area = self.layers[slot].area;
+        self.layers[slot].clip = self.state.clip;
+        self.state.clip = area;
+        let clear = [P::Stored::default(); 128];
+        for y in area.y..area.bottom() {
+            for x in (area.x..area.right()).step_by(128) {
+                let n = (area.right() - x).min(128) as usize;
+                if !self.target.put_colors(x, y, &clear[..n]) {
+                    // A target that cannot be written row by row: drawn sharp, as it is.
+                    self.state.clip = self.layers[slot].clip;
+                    self.layers[slot].kept = None;
+                    self.stored -= area.w as usize * area.h as usize;
+                    return Ok(false);
+                }
+            }
+        }
+        self.layers[slot].filter = Some(filter);
+        Ok(true)
+    }
+}
+
+impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L: AsRef<[P::Stored]> + AsMut<[P::Stored]>>
     Renderer for Embedded<T, L>
 where
     T::Error: Debug,
@@ -1982,41 +2026,29 @@ where
             Some(xf) => Self::xf_area(xf, rect),
             None => rect,
         };
-        let (passes, reach) = gauss_boxes(sigma);
-        if sigma == 0 || P::BITS[3] == 0 || !self.target.can_blend() || cfg!(not(feature = "alloc"))
-        {
+        if sigma == 0 {
             return self.push_layer(rect, 255).map(|_| false);
         }
-        let grow = (passes * reach) as i32;
-        let wide = Rect::new(
-            rect.x.saturating_sub(grow),
-            rect.y.saturating_sub(grow),
-            rect.w.saturating_add(2 * grow as u32),
-            rect.h.saturating_add(2 * grow as u32),
-        );
-        let slot = self.layer_depth;
-        if !self.push_layer_kept(wide, 255, BlendMode::Normal, true)? {
-            return Ok(false);
-        }
-        // The group is drawn inside the area only, on nothing.
-        let area = self.layers[slot].area;
-        self.save()?;
-        self.state.clip = area;
-        let clear = [P::Stored::default(); 128];
-        for y in area.y..area.bottom() {
-            for x in (area.x..area.right()).step_by(128) {
-                let n = (area.right() - x).min(128) as usize;
-                if !self.target.put_colors(x, y, &clear[..n]) {
-                    // A target that cannot be written row by row: drawn sharp, as it is.
-                    self.restore()?;
-                    self.layers[slot].kept = None;
-                    self.stored -= area.w as usize * area.h as usize;
-                    return Ok(false);
-                }
+        self.push_alone(rect, Filter::Blur(sigma))
+    }
+
+    fn push_filter_layer(&mut self, rect: Rect, filter: Filter) -> Result<bool, Self::Error> {
+        match filter {
+            // A fade needs no group alone: the plain layer does it, on any target.
+            Filter::Opacity(a) => {
+                let alpha = (u32::from(a.min(1000)) * 255 + 500) / 1000;
+                self.push_layer(rect, alpha as u8)
+            }
+            Filter::Blur(sigma) => self.push_blur_layer(rect, sigma),
+            _ => {
+                #[cfg(feature = "alloc")]
+                let rect = match self.xf() {
+                    Some(xf) => Self::xf_area(xf, rect),
+                    None => rect,
+                };
+                self.push_alone(rect, filter)
             }
         }
-        self.layers[slot].blur = sigma;
-        Ok(true)
     }
 
     // A clip by the mask (with `alloc`): each thing drawn in the group shows through it, which is the group shown through
@@ -2084,12 +2116,9 @@ where
         self.push_layer_kept(rect, alpha, mode, false)
     }
 
+    // Under a transform the rounded box is clipped as the turned shape (a clip by a path) and the blur, in device pixels,
+    // covers the box round it.
     fn blur_backdrop(&mut self, rect: Rect, radius: u32, blur: u32) -> Result<bool, Self::Error> {
-        #[cfg(feature = "alloc")]
-        if let Some(xf) = self.xf() {
-            let _ = xf;
-            return Ok(false);
-        }
         if blur == 0 || rect.is_empty() {
             return Ok(true);
         }
@@ -2151,7 +2180,8 @@ where
             mode,
             kept,
             clipped,
-            blur,
+            filter,
+            clip,
         } = self.layers[self.layer_depth];
         if clipped {
             return self.restore();
@@ -2159,11 +2189,14 @@ where
         let Some(start) = kept else {
             return Ok(());
         };
-        if blur > 0 {
+        if let Some(filter) = filter {
             #[cfg(feature = "alloc")]
-            self.blur_back(area, blur, start);
+            self.filter_back(area, filter, start);
+            #[cfg(not(feature = "alloc"))]
+            let _ = filter;
             self.stored = start;
-            return self.restore();
+            self.state.clip = clip;
+            return Ok(());
         }
         if mode != BlendMode::Normal {
             self.mix_back(area, alpha, mode, start);
@@ -3217,6 +3250,135 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "alloc")]
+    fn a_filter_layer_keeps_out_of_the_callers_states_and_gives_the_clip_back() {
+        use fusuma_render::Filter;
+        let mut r = wide(60, 40, 60 * 40);
+        r.clip(Rect::new(0, 0, 50, 30)).unwrap();
+        for f in [Filter::Blur(3), Filter::Invert(1000)] {
+            assert!(r.push_filter_layer(Rect::new(10, 10, 20, 10), f).unwrap());
+            assert!(
+                matches!(r.restore(), Err(Error::StackEmpty)),
+                "no state of the caller's to end"
+            );
+            r.fill_rect(Rect::new(0, 0, 60, 40), 0, Color::WHITE)
+                .unwrap();
+            r.pop_layer().unwrap();
+            // The clip is the caller's again: a box over all of it reaches its edge, not past.
+            r.fill_rect(Rect::new(0, 0, 60, 40), 0, Color::rgb(9, 9, 9))
+                .unwrap();
+            assert_eq!(r.pixel(49, 29), Some(Color::rgb(9, 9, 9)));
+            assert_eq!(r.pixel(50, 30), Some(Color::rgba(0, 0, 0, 0)));
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn a_colour_filter_layer_is_its_group_through_the_matrix() {
+        use fusuma_render::Filter;
+        // A group of a gradient and a translucent box over a picture: filtered, it is the same group drawn alone, each
+        // pixel through the filter's matrix, then put over the picture.
+        let group = |r: &mut Wide| {
+            r.fill_gradient(
+                Rect::new(10, 8, 60, 40),
+                6,
+                Gradient::horizontal(Color::rgb(250, 30, 10), Color::rgb(20, 90, 240)),
+            )
+            .unwrap();
+            r.fill_rect(Rect::new(40, 20, 40, 34), 0, Color::rgba(30, 200, 60, 140))
+                .unwrap();
+        };
+        let back = Color::rgb(200, 190, 170);
+        for f in [
+            Filter::Invert(1000),
+            Filter::Grayscale(700),
+            Filter::Sepia(1000),
+            Filter::HueRotate(120),
+            Filter::Saturate(2500),
+            Filter::Brightness(600),
+            Filter::Contrast(1800),
+        ] {
+            let mut r = wide(90, 64, 90 * 64);
+            r.clear(back).unwrap();
+            assert!(
+                r.push_filter_layer(Rect::new(10, 8, 72, 48), f).unwrap(),
+                "{f:?}"
+            );
+            group(&mut r);
+            r.pop_layer().unwrap();
+            let mut alone = wide(90, 64, 0);
+            group(&mut alone);
+            let m = filter::Matrix::of(f).unwrap();
+            let bg = <Rgba8 as Pixel>::pack(back);
+            for y in 0..64 {
+                for x in 0..90 {
+                    let raw = alone.target().pixels()[(y * 90 + x) as usize];
+                    let over = <Rgba8 as Pixel>::join(m.apply(<Rgba8 as Pixel>::parts(raw)));
+                    let a = <Rgba8 as Pixel>::parts(over)[3] as u8;
+                    // Source over, premultiplied: the filtered group plus the picture times what it leaves.
+                    let want = <Rgba8 as Pixel>::unpack(<Rgba8 as Pixel>::join({
+                        let (o, b) = (<Rgba8 as Pixel>::parts(over), <Rgba8 as Pixel>::parts(bg));
+                        [0, 1, 2, 3].map(|c| o[c] + (b[c] * (255 - u32::from(a)) + 127) / 255)
+                    }));
+                    let got = r.pixel(x, y).unwrap();
+                    let d = got
+                        .r
+                        .abs_diff(want.r)
+                        .max(got.g.abs_diff(want.g))
+                        .max(got.b.abs_diff(want.b));
+                    assert!(d <= 1, "{f:?} ({x}, {y}): {got:?} want {want:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn a_backdrop_blur_under_a_transform_is_the_blur_of_the_box_it_lands_on() {
+        let stripes = |r: &mut Wide| {
+            for k in 0..12 {
+                let c = if k % 2 == 0 {
+                    Color::rgb(250, 250, 250)
+                } else {
+                    Color::rgb(20, 30, 200)
+                };
+                r.fill_rect(Rect::new(k * 8, 0, 8, 80), 0, c).unwrap();
+            }
+        };
+        // Scaled by two: the box (5, 6, 20, 15) lands on (10, 12, 40, 30).
+        let mut a = wide(96, 80, 96 * 80);
+        stripes(&mut a);
+        a.save().unwrap();
+        assert!(a.transform(fusuma_render::Affine::scale(2.0, 2.0)).unwrap());
+        assert!(a.blur_backdrop(Rect::new(5, 6, 20, 15), 0, 4).unwrap());
+        a.restore().unwrap();
+        let mut b = wide(96, 80, 96 * 80);
+        stripes(&mut b);
+        assert!(b.blur_backdrop(Rect::new(10, 12, 40, 30), 0, 4).unwrap());
+        for y in 0..80 {
+            for x in 0..96 {
+                assert_eq!(a.pixel(x, y), b.pixel(x, y), "({x}, {y})");
+            }
+        }
+        // Turned: blurred inside the turned box, left alone outside the box round it.
+        let mut t = wide(96, 80, 96 * 80);
+        stripes(&mut t);
+        t.save().unwrap();
+        t.transform(fusuma_render::Affine::about(
+            fusuma_render::Affine::rotate(0.389, 0.921),
+            Point::new(48, 40),
+        ))
+        .unwrap();
+        assert!(t.blur_backdrop(Rect::new(28, 25, 40, 30), 6, 4).unwrap());
+        t.restore().unwrap();
+        let mut plain = wide(96, 80, 0);
+        stripes(&mut plain);
+        let mid = (t.pixel(48, 40).unwrap(), plain.pixel(48, 40).unwrap());
+        assert_ne!(mid.0, mid.1, "the middle is blurred");
+        assert_eq!(t.pixel(2, 2), plain.pixel(2, 2), "far outside, as it was");
+    }
+
+    #[test]
     fn a_picture_placed_at_the_ends_of_the_coordinates_fills_without_overflow() {
         let px = [255u8, 0, 0, 255, 0, 255, 0, 255];
         let image = Image::new(2, 1, &px).unwrap();
@@ -3706,7 +3868,7 @@ mod tests {
             (seed >> 8) as u16
         };
         for n in [2usize, 3, 5, 9, 17, 40] {
-            for reach in 1..=BLUR_MAX as usize {
+            for reach in 1..=fusuma_render::BLUR_REACH as usize {
                 let line: Vec<u16> = (0..n).map(|_| next()).collect();
                 let mut a = line.clone();
                 box_blur::<Rgb565>(&mut a, 0, 1, n, reach);

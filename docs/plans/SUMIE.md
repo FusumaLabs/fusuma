@@ -386,7 +386,22 @@ Everything the toolkit draws through `fusuma-render-vello-cpu` today, and what i
   the coordinates (fixed, `a_picture_placed_at_the_ends_of_the_coordinates_fills_without_overflow`). Still open in
   this item: linear and radial gradients through `Field` by span (they are already by span; a sweep and an angle are
   per pixel), which is speed only
-- layer filters (ported): blur, drop shadow, the colour ones; `blur_backdrop`
+- [x] layer filters (ported): blur, drop shadow, the colour ones; `blur_backdrop`. `Filter` in the trait (`Blur`,
+  `DropShadow { offset, sigma, color }`, `Brightness`, `Contrast`, `Grayscale`, `HueRotate`, `Invert`, `Opacity`,
+  `Saturate`, `Sepia`; amounts in thousandths, CSS's `filter`) and `Renderer::push_filter_layer` (default: a blur by
+  `push_blur_layer`, an opacity by `push_layer`, the rest drawn as they are and reported false). sumie (`cpu/filter.rs`,
+  RGBA8 with `alloc`): the group drawn alone, then the colour matrices of the Filter Effects specification in
+  65536ths on straight colours, or the shadow (the group's alpha moved, tinted, blurred) under it; blurs are now four
+  box passes or more whose variances add up to the Gaussian's (`Boxes`, Kovesi's mix of two widths; three passes were
+  8/255 off Vello at a small blur). The layer gives the caller's clip back itself instead of ending a saved state.
+  `blur_backdrop` under a transform: the turned box clipped by its path, the blur over the box round it (was refused).
+  Evidence: `vello_oracle::blur_layers_are_vellos` (within 4/255 inside the layer; Vello cuts the blur to the layer's
+  box, sumie spreads it as CSS does), `drop_shadows_are_vellos` (straight through `vello_cpu`'s drop shadow: mean
+  0.14 to 0.38/255, largest 5), `every_colour_filter_is_the_specifications_matrix` (15 filters × 400 colours against
+  `f64`, within 1/255), `a_colour_filter_layer_is_its_group_through_the_matrix`, `the_boxes_have_the_variance_of_the_
+  gaussian`, `a_backdrop_blur_under_a_transform_is_the_blur_of_the_box_it_lands_on`, conformance `filter_layers`.
+  Fuzzing found two: a blur of a huge deviation overflowed (blurs stop at 1024, no screen shows more), and the layer
+  ended a state the caller had begun (`a_filter_layer_keeps_out_of_the_callers_states_and_gives_the_clip_back`)
 - [x] affine transforms (with `alloc`; `Capabilities::transforms`): boxes, circles, shapes, paths, strokes and clips are
   outlines mapped through the transform, so their edges are exact at any scale or turn; text, images, gradients,
   shaders and shadows are drawn into a scratch picture and sampled through the inverse, bilinear, an image's or a square

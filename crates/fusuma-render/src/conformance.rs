@@ -152,6 +152,7 @@ pub fn run_all<R: Renderer + Probe>(make: impl Fn() -> R) {
     shape_borders(&make);
     painted_borders(&make);
     image_tiles(&make);
+    filter_layers(&make);
     shapes_far_out(&make);
     elevation(&make);
     transforms(&make);
@@ -1912,6 +1913,51 @@ fn shape_borders<R: Renderer + Probe>(make: &impl Fn() -> R) {
     r.stroke_shape(rect, Shape::Rect, Border::new(0, RED))
         .expect("no border");
     is(&r, 8, 8, BLACK, "a border 0 wide draws nothing");
+}
+
+/// A red box in a filter layer: filtered when the backend takes the layer, as it is when it does not; nothing outside.
+fn filter_layers<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    use crate::Filter;
+    let rect = Rect::new(10, 10, 20, 20);
+    let cases = [
+        (Filter::Invert(1000), Color::rgb(0, 255, 255)),
+        (Filter::Grayscale(1000), Color::rgb(54, 54, 54)),
+        // 30 % of 255 is 76.5: rounded, 77.
+        (Filter::Opacity(300), Color::rgb(77, 0, 0)),
+        (Filter::Brightness(500), Color::rgb(128, 0, 0)),
+    ];
+    for (filter, want) in cases {
+        let mut r = fresh(make);
+        let took = r.push_filter_layer(rect, filter).expect("layer");
+        r.fill_rect(rect, 0, RED).expect("fill");
+        r.pop_layer().expect("pop");
+        let got = r.pixel(20, 20).expect("in");
+        if took {
+            assert!(near(got, want), "{filter:?}: {got:?}, want {want:?}");
+        } else {
+            assert_eq!(got, RED, "{filter:?}: drawn as it is");
+        }
+        is(&r, 5, 20, BLACK, "nothing left of the box");
+        is(&r, 20, 35, BLACK, "nothing below the box");
+    }
+    // A drop shadow: the box itself is as drawn.
+    let mut r = fresh(make);
+    let shadow = Filter::DropShadow {
+        offset: (4, 4),
+        sigma: 2,
+        color: GREEN,
+    };
+    let took = r.push_filter_layer(rect, shadow).expect("layer");
+    r.fill_rect(rect, 0, RED).expect("fill");
+    r.pop_layer().expect("pop");
+    is(&r, 20, 20, RED, "the group over its shadow");
+    if took {
+        let under = r.pixel(32, 32).expect("in");
+        assert!(
+            under.g > 60 && under.r < 30,
+            "the shadow down and right: {under:?}"
+        );
+    }
 }
 
 /// A picture filling a box past where it is placed, by each [`Extend`](crate::Extend): a 2 by 1 picture (red, green)

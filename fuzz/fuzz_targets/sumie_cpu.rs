@@ -95,6 +95,23 @@ fuzz_target!(|data: &[u8]| {
                 let extend = [fusuma_render::Extend::Pad, fusuma_render::Extend::Repeat, fusuma_render::Extend::Reflect];
                 let place = Rect::new(b.i32(), b.i32(), u32::from(b.u8()), u32::from(b.u8()));
                 drop(r.fill_image(area, &img, place, extend[usize::from(b.u8() % 3)]));
+                let filters = [
+                    fusuma_render::Filter::Blur(u32::from(b.u8() % 40)),
+                    fusuma_render::Filter::DropShadow {
+                        offset: (b.i32() % 64, b.i32() % 64),
+                        sigma: u32::from(b.u8() % 40),
+                        color: white,
+                    },
+                    fusuma_render::Filter::HueRotate(u16::from(b.u8()) * 3),
+                    fusuma_render::Filter::Contrast(u16::from(b.u8()) * 20),
+                    fusuma_render::Filter::Opacity(u16::from(b.u8()) * 4),
+                ];
+                let f = filters[usize::from(b.u8() % 5)];
+                if r.push_filter_layer(area, f).is_ok() {
+                    drop(r.fill_rect(area, 4, white));
+                    drop(r.pop_layer());
+                }
+                drop(r.blur_backdrop(area, u32::from(b.u8() % 20), u32::from(b.u8() % 30)));
             }
             11 => {
                 let s = fusuma_render::effects::Shadow::drop(u32::from(b.u8() % 30), i32::from(b.u8() % 9), b.u8());

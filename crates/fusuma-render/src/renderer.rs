@@ -392,6 +392,30 @@ pub trait Renderer {
         Ok(false)
     }
 
+    /// Begins a group that `filter` is put on when it ends ([`Filter`](effects::Filter)): blurred, over its own shadow, its
+    /// colours changed. `rect` is the area the group draws in; a blur and a shadow reach past it. Ended by
+    /// [`pop_layer`](Self::pop_layer), called either way.
+    ///
+    /// Returns false when this backend cannot: the group is then drawn as it is. The default does a blur by
+    /// [`push_blur_layer`](Self::push_blur_layer) and an opacity by [`push_layer`](Self::push_layer), and nothing else.
+    ///
+    /// # Errors
+    /// [`Error::StackFull`] when layers are nested deeper than the backend allows.
+    fn push_filter_layer(
+        &mut self,
+        rect: Rect,
+        filter: effects::Filter,
+    ) -> Result<bool, Self::Error> {
+        match filter {
+            effects::Filter::Blur(sigma) => self.push_blur_layer(rect, sigma),
+            effects::Filter::Opacity(a) => {
+                let alpha = (u32::from(a.min(1000)) * 255 + 500) / 1000;
+                self.push_layer(rect, alpha as u8)
+            }
+            _ => self.push_layer(rect, 255).map(|_| false),
+        }
+    }
+
     /// Begins a group that shows through a mask: `alpha` is `rect.w * rect.h` coverage values, row by row, 255 for fully shown and
     /// 0 for not at all (a soft edge is the values between). What is outside `rect` is not shown. Ended by
     /// [`pop_layer`](Self::pop_layer), called either way. Returns false when this backend cannot, or `alpha` is not the size of
