@@ -117,9 +117,11 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
                 }
             }
             13 => {
-                let g = match b.u8() % 3 {
+                let g = match b.u8() % 5 {
                     0 => Gradient::vertical(b.color(), b.color()),
                     1 => Gradient::horizontal(b.color(), b.color()),
+                    2 => Gradient::angle(b.color(), b.color(), u16::from(b.u8()) * 3),
+                    3 => Gradient::sweep(b.color(), b.color(), u16::from(b.u8()) * 3),
                     _ => Gradient::radial(b.color(), b.color()),
                 };
                 // With up to three stops between the ends, at any place (even out of order or past the end).

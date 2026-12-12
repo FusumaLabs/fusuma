@@ -35,6 +35,54 @@ use fusuma_render::{
 /// `i32` and overflows near the ends of the range; no display is anywhere near this size.
 const BAND: i64 = 1 << 24;
 
+/// The sine and cosine of `deg` degrees, by the few terms of their series that 1/1000 needs, after folding the angle into
+/// the first eighth of a turn (no `libm` here).
+fn sin_cos(deg: u16) -> (f32, f32) {
+    let d = f32::from(deg % 360);
+    // Into `[-180, 180)`, then by quarter turns into `[-45, 45]`.
+    let d = if d >= 180.0 { d - 360.0 } else { d };
+    let q = ((d + 45.0) / 90.0) as i32 - i32::from(d < -45.0);
+    let r = (d - q as f32 * 90.0) * (core::f32::consts::PI / 180.0);
+    let r2 = r * r;
+    let s = r * (1.0 - r2 / 6.0 * (1.0 - r2 / 20.0 * (1.0 - r2 / 42.0)));
+    let c = 1.0 - r2 / 2.0 * (1.0 - r2 / 12.0 * (1.0 - r2 / 30.0));
+    match q.rem_euclid(4) {
+        0 => (s, c),
+        1 => (c, -s),
+        2 => (-s, -c),
+        _ => (-c, s),
+    }
+}
+
+/// How far round from up, clockwise, the direction `(dx, dy)` is (screen axes, `y` down), in turns from 0 to 1: an
+/// `atan2` in `f32` to well inside a 256th of a turn.
+fn turn(dx: f32, dy: f32) -> f32 {
+    let (ax, ay) = (dx.abs(), dy.abs());
+    if ax == 0.0 && ay == 0.0 {
+        return 0.0;
+    }
+    // The angle in the first eighth, `atan(m)` for `m` up to 1 (a polynomial good to 1e-5 rad).
+    let m = ax.min(ay) / ax.max(ay);
+    let m2 = m * m;
+    let a = m
+        * (0.999_866
+            + m2 * (-0.330_299_5 + m2 * (0.180_141 + m2 * (-0.085_133 + m2 * 0.020_835_1))));
+    // From the axis nearest: up is `-y`.
+    let up = -dy;
+    let from_up = if ax > ay {
+        core::f32::consts::FRAC_PI_2 - a
+    } else {
+        a
+    };
+    let angle = match (dx >= 0.0, up >= 0.0) {
+        (true, true) => from_up,
+        (true, false) => core::f32::consts::PI - from_up,
+        (false, false) => core::f32::consts::PI + from_up,
+        (false, true) => 2.0 * core::f32::consts::PI - from_up,
+    };
+    angle / (2.0 * core::f32::consts::PI)
+}
+
 /// How many columns at each end of a shadow are worked out once ([`Sides`]).
 const SIDE: usize = 96;
 
@@ -905,6 +953,55 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
 
     /// A radial gradient in one pass: every pixel takes the colour of its distance from the middle of the box (the corners
     /// are the far end), looked up in a table of 256 colours, so a pixel costs a multiply and a square root of nine bits.
+    /// A gradient whose place along the way (0 at `from`, 1 at `to`) at the middle of each pixel is `at(x, y)`.
+    fn gradient_field(
+        &mut self,
+        shape: &cover::Shape,
+        (y0, y1): (i64, i64),
+        (vx0, vx1): (i64, i64),
+        g: &Gradient,
+        at: impl Fn(f32, f32) -> f32,
+    ) -> Result<(), Error<T::Error>> {
+        const STEPS: u32 = 256;
+        let (mut table, mut opacity) = (
+            [P::Stored::default(); STEPS as usize],
+            [0u8; STEPS as usize],
+        );
+        for k in 0..STEPS {
+            let c = g.at(k, STEPS);
+            table[k as usize] = P::pack(c);
+            opacity[k as usize] = c.a;
+        }
+        let (mut colors, mut alpha) = ([P::Stored::default(); 128], [0u8; 128]);
+        for y in y0..y1 {
+            let row = shape.row(y);
+            if matches!(row, cover::Row::Empty) {
+                continue;
+            }
+            let fy = y as f32 + 0.5;
+            let mut x = vx0;
+            while x < vx1 {
+                let n = (vx1 - x).min(128) as usize;
+                for i in 0..n {
+                    let t = at((x + i as i64) as f32 + 0.5, fy);
+                    // The steps are colours `k / 255` of the way: the nearest one (NaN goes to 0).
+                    let k = (t * (STEPS - 1) as f32 + 0.5).clamp(0.0, (STEPS - 1) as f32) as usize;
+                    colors[i] = table[k];
+                    alpha[i] = opacity[k];
+                }
+                if let cover::Row::Curved(..) = row {
+                    for (i, a) in alpha[..n].iter_mut().enumerate() {
+                        let cov = u32::from(shape.coverage(x + i as i64, y));
+                        *a = (cov * u32::from(*a) / 255) as u8;
+                    }
+                }
+                self.blend_colors_in(x, y, &alpha[..n], &colors[..n]);
+                x += n as i64;
+            }
+        }
+        Ok(())
+    }
+
     fn gradient_radial(
         &mut self,
         shape: &cover::Shape,
@@ -1525,9 +1622,10 @@ where
         }
         // Without blending there are no smooth corners to be had: the strips every backend can draw.
         // Radial: in one pass where there is blending, and in discs where there is not (or the box is huge).
-        if gradient.direction == Direction::Radial
+        if matches!(gradient.direction, Direction::Radial | Direction::Sweep(_))
             && (!self.target.can_blend() || rect.w.max(rect.h) > 1 << 20)
         {
+            let gradient = gradient.straight();
             return effects::rings(self, rect, radius, &gradient);
         }
         if !self.target.can_blend() {
@@ -1552,6 +1650,30 @@ where
             }
             Direction::Horizontal => self.gradient_across(&shape, rows, cols, (&gradient, rect.w)),
             Direction::Radial => self.gradient_radial(&shape, rows, cols, &gradient),
+            Direction::Angle(deg) => {
+                // Along `(sin, -cos)` of the angle, the line as long as the box's shadow on it, centred on the box.
+                let (sin, cos) = sin_cos(deg);
+                let len = (rect.w as f32 * sin).abs() + (rect.h as f32 * cos).abs();
+                let (cx, cy) = (
+                    rect.x as f32 + rect.w as f32 / 2.0 + self.state.tx as f32,
+                    rect.y as f32 + rect.h as f32 / 2.0 + self.state.ty as f32,
+                );
+                let inv = if len > 0.0 { 1.0 / len } else { 0.0 };
+                self.gradient_field(&shape, rows, cols, &gradient, |x, y| {
+                    ((x - cx) * sin - (y - cy) * cos) * inv + 0.5
+                })
+            }
+            Direction::Sweep(deg) => {
+                let (cx, cy) = (
+                    rect.x as f32 + rect.w as f32 / 2.0 + self.state.tx as f32,
+                    rect.y as f32 + rect.h as f32 / 2.0 + self.state.ty as f32,
+                );
+                let start = f32::from(deg % 360) / 360.0;
+                self.gradient_field(&shape, rows, cols, &gradient, |x, y| {
+                    let t = turn(x - cx, y - cy) - start;
+                    t - (t as i32) as f32 + if t < 0.0 { 1.0 } else { 0.0 }
+                })
+            }
         }
     }
 
@@ -2830,6 +2952,98 @@ mod tests {
             .unwrap();
         r.restore().unwrap();
         assert!((0..20).all(|y| (0..20).all(|x| r.pixel(x, y) == Some(Color::BLACK))));
+    }
+
+    #[test]
+    fn a_sweep_starts_where_it_is_told_and_turns_clockwise() {
+        let g = Gradient::sweep(Color::BLACK, Color::WHITE, 0);
+        let mut r = wide(100, 100, 0);
+        r.fill_gradient(Rect::new(0, 0, 100, 100), 0, g).unwrap();
+        let at = |r: &Wide, x, y| r.pixel(x, y).unwrap().g;
+        // From up (dark), a quarter at the right, half at the bottom, three quarters at the left.
+        assert!(at(&r, 52, 5) < 8, "just right of up: {}", at(&r, 52, 5));
+        assert!(at(&r, 47, 5) > 247, "just left of up: {}", at(&r, 47, 5));
+        assert!(
+            at(&r, 95, 50).abs_diff(64) <= 2
+                && at(&r, 50, 95).abs_diff(128) <= 2
+                && at(&r, 5, 50).abs_diff(191) <= 2
+        );
+        // Started at the right: up is three quarters round.
+        let mut r = wide(100, 100, 0);
+        r.fill_gradient(
+            Rect::new(0, 0, 100, 100),
+            0,
+            Gradient::sweep(Color::BLACK, Color::WHITE, 90),
+        )
+        .unwrap();
+        assert!(at(&r, 50, 5).abs_diff(191) <= 3, "{}", at(&r, 50, 5));
+        // Moved: the middle moves with the box.
+        let mut r = wide(100, 100, 0);
+        r.translate(20, 0).unwrap();
+        r.fill_gradient(Rect::new(0, 0, 60, 100), 0, g).unwrap();
+        // Its middle is at x = 50: straight down from there is half way round.
+        assert!(at(&r, 50, 95).abs_diff(128) <= 3, "{}", at(&r, 50, 95));
+    }
+
+    #[test]
+    fn an_angle_runs_corner_to_corner() {
+        // 45 degrees on a box twice as wide as tall: the bottom-left corner is `from`, the top-right `to`.
+        let g = Gradient::angle(Color::BLACK, Color::WHITE, 45);
+        let mut r = wide(100, 50, 0);
+        r.fill_gradient(Rect::new(0, 0, 100, 50), 0, g).unwrap();
+        let at = |x, y| r.pixel(x, y).unwrap().g;
+        assert!(
+            at(0, 49) < 6 && at(99, 0) > 249,
+            "{} {}",
+            at(0, 49),
+            at(99, 0)
+        );
+        // The middle is half way, and so is every point on the line through it at a right angle.
+        assert!(at(50, 25).abs_diff(128) <= 2 && at(40, 15).abs_diff(128) <= 3);
+        // Without blending the nearest straight gradient: 45 is nearer up than right? 45 rounds to right.
+        let s = Gradient::angle(Color::BLACK, Color::WHITE, 45).straight();
+        assert_eq!(s.direction, Direction::Horizontal);
+        let s = Gradient::angle(Color::BLACK, Color::WHITE, 300).straight();
+        assert_eq!(
+            (s.direction, s.from),
+            (Direction::Horizontal, Color::WHITE),
+            "runs left: ends swapped"
+        );
+        let s = Gradient::angle(Color::BLACK, Color::WHITE, 0)
+            .stop(200, Color::rgb(255, 0, 0))
+            .straight();
+        assert_eq!(
+            (s.direction, s.from, s.middle[0]),
+            (
+                Direction::Vertical,
+                Color::WHITE,
+                (800, Color::rgb(255, 0, 0))
+            )
+        );
+        assert_eq!(
+            Gradient::sweep(Color::BLACK, Color::WHITE, 9)
+                .straight()
+                .direction,
+            Direction::Radial
+        );
+    }
+
+    #[test]
+    fn sines_and_turns_are_right_all_round() {
+        for deg in (0..720).step_by(7) {
+            let (s, c) = sin_cos(deg as u16);
+            let r = (deg as f32).to_radians();
+            assert!(
+                (s - r.sin()).abs() < 1e-3 && (c - r.cos()).abs() < 1e-3,
+                "{deg}: {s} {c}"
+            );
+            // `turn` of the direction at that angle from up, clockwise.
+            let t = turn(r.sin(), -r.cos());
+            let want = (deg % 360) as f32 / 360.0;
+            let d = (t - want).abs();
+            assert!(d.min(1.0 - d) < 1e-4, "{deg}: {t} for {want}");
+        }
+        assert_eq!(turn(0.0, 0.0), 0.0);
     }
 
     /// A renderer whose `draw_elevation` and `draw_shadow` are the defaults (stacked boxes).

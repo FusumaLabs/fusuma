@@ -24,6 +24,14 @@ pub enum Direction {
     Horizontal,
     /// From the middle of the box (`from`) in a circle out to its corners (`to`).
     Radial,
+    /// In a straight line at an angle, in degrees clockwise from up (0 runs up, 90 to the right, 180 down: CSS's
+    /// `linear-gradient`), long enough that the corners it starts and ends at are `from` and `to`. A backend that cannot
+    /// draw it draws the nearest of [`Vertical`](Self::Vertical) and [`Horizontal`](Self::Horizontal)
+    /// ([`Gradient::straight`]).
+    Angle(u16),
+    /// Round the middle of the box, clockwise from the angle given (degrees from up): `from` there and `to` a whole turn
+    /// on (CSS's `conic-gradient`). A backend that cannot draw it draws it [`Radial`](Self::Radial).
+    Sweep(u16),
 }
 
 /// A colour that changes in a straight line from one edge of a box to the opposite one.
@@ -80,6 +88,66 @@ impl Gradient {
             middle: [(0, Color::BLACK); MAX_STOPS],
             stops: 0,
         }
+    }
+
+    /// A gradient at `degrees` clockwise from up ([`Direction::Angle`]).
+    #[must_use]
+    pub const fn angle(from: Color, to: Color, degrees: u16) -> Self {
+        Self {
+            from,
+            to,
+            direction: Direction::Angle(degrees % 360),
+            middle: [(0, Color::BLACK); MAX_STOPS],
+            stops: 0,
+        }
+    }
+
+    /// A gradient round the middle, starting at `degrees` clockwise from up ([`Direction::Sweep`]).
+    #[must_use]
+    pub const fn sweep(from: Color, to: Color, degrees: u16) -> Self {
+        Self {
+            from,
+            to,
+            direction: Direction::Sweep(degrees % 360),
+            middle: [(0, Color::BLACK); MAX_STOPS],
+            stops: 0,
+        }
+    }
+
+    /// What a backend that cannot draw [`Direction::Angle`] or [`Direction::Sweep`] draws instead: an angle as the
+    /// nearest straight direction (its ends swapped where it runs up or left), a sweep as radial. The other directions
+    /// are themselves.
+    #[must_use]
+    pub const fn straight(self) -> Self {
+        let (direction, swap) = match self.direction {
+            Direction::Angle(d) => match ((d % 360) + 45) / 90 {
+                1 => (Direction::Horizontal, false),
+                2 => (Direction::Vertical, false),
+                3 => (Direction::Horizontal, true),
+                _ => (Direction::Vertical, true),
+            },
+            Direction::Sweep(_) => (Direction::Radial, false),
+            d => (d, false),
+        };
+        let mut g = self;
+        g.direction = direction;
+        if !swap {
+            return g;
+        }
+        g.from = self.to;
+        g.to = self.from;
+        let n = if (self.stops as usize) < MAX_STOPS {
+            self.stops as usize
+        } else {
+            MAX_STOPS
+        };
+        let mut i = 0;
+        while i < n {
+            let (at, c) = self.middle[n - 1 - i];
+            g.middle[i] = (1000 - if at > 1000 { 1000 } else { at }, c);
+            i += 1;
+        }
+        g
     }
 
     /// The same gradient with `color` at `permille` thousandths of the way (500 is halfway). Stops are given in order: one
@@ -281,9 +349,10 @@ pub fn bands<E>(
         return Ok(());
     }
     let r = radius.min(rect.w / 2).min(rect.h / 2);
+    let g = &g.straight();
     let (len, cross) = match g.direction {
-        Direction::Vertical | Direction::Radial => (rect.h, rect.w),
         Direction::Horizontal => (rect.w, rect.h),
+        _ => (rect.h, rect.w),
     };
     let strips = len.min(MAX_BANDS);
     for k in 0..strips {
@@ -302,12 +371,14 @@ pub fn bands<E>(
             .unwrap_or(0)
             .min(cross / 2);
         let strip = match g.direction {
-            Direction::Vertical | Direction::Radial => Rect::new(
-                rect.x.saturating_add(inset as i32),
-                rect.y.saturating_add(a as i32),
-                cross - 2 * inset,
-                b - a,
-            ),
+            Direction::Vertical | Direction::Radial | Direction::Angle(_) | Direction::Sweep(_) => {
+                Rect::new(
+                    rect.x.saturating_add(inset as i32),
+                    rect.y.saturating_add(a as i32),
+                    cross - 2 * inset,
+                    b - a,
+                )
+            }
             Direction::Horizontal => Rect::new(
                 rect.x.saturating_add(a as i32),
                 rect.y.saturating_add(inset as i32),
@@ -608,18 +679,27 @@ mod tests {
             assert!(!strips.is_empty());
             // In order along the gradient, edge to edge, no gap and no overlap.
             let mut next = match dir {
-                Direction::Vertical | Direction::Radial => rect.y,
+                Direction::Vertical
+                | Direction::Radial
+                | Direction::Angle(_)
+                | Direction::Sweep(_) => rect.y,
                 Direction::Horizontal => rect.x,
             };
             for (s, _) in &strips {
                 let start = match dir {
-                    Direction::Vertical | Direction::Radial => s.y,
+                    Direction::Vertical
+                    | Direction::Radial
+                    | Direction::Angle(_)
+                    | Direction::Sweep(_) => s.y,
                     Direction::Horizontal => s.x,
                 };
                 assert_eq!(start, next, "{w}x{h} r{radius} {dir:?}");
                 next = start
                     + match dir {
-                        Direction::Vertical | Direction::Radial => s.h,
+                        Direction::Vertical
+                        | Direction::Radial
+                        | Direction::Angle(_)
+                        | Direction::Sweep(_) => s.h,
                         Direction::Horizontal => s.w,
                     } as i32;
                 // Inside the box.
@@ -633,7 +713,10 @@ mod tests {
             assert_eq!(
                 next,
                 match dir {
-                    Direction::Vertical | Direction::Radial => rect.bottom(),
+                    Direction::Vertical
+                    | Direction::Radial
+                    | Direction::Angle(_)
+                    | Direction::Sweep(_) => rect.bottom(),
                     Direction::Horizontal => rect.right(),
                 },
                 "reaches the far edge"
@@ -652,7 +735,10 @@ mod tests {
             if radius >= 2 && w.min(h) >= 6 {
                 let first = strips[0].0;
                 let across = match dir {
-                    Direction::Vertical | Direction::Radial => (first.w, w),
+                    Direction::Vertical
+                    | Direction::Radial
+                    | Direction::Angle(_)
+                    | Direction::Sweep(_) => (first.w, w),
                     Direction::Horizontal => (first.h, h),
                 };
                 assert!(

@@ -356,7 +356,14 @@ Everything the toolkit draws through `fusuma-render-vello-cpu` today, and what i
   circle's truth), `a_squircle_is_not_a_round_box`: all of "Where it goes past Material" in
   [ELEVATION.md](ELEVATION.md); `draw_elevation` implemented, not defaulted
 - squircles; borders with a paint
-- linear, radial and sweep gradients by span; images with the ported sampler and extend modes, kept by id
+- [ ] linear, radial and sweep gradients by span; images with the ported sampler and extend modes, kept by id. Done:
+  `Direction::Angle` (CSS's `linear-gradient` angle) and `Direction::Sweep` (CSS's `conic-gradient`) in the trait, a
+  backend that cannot draw them draws `Gradient::straight` (the nearest straight one, or radial); sumie draws them by a
+  per-pixel field (its own `sin_cos` and `atan2`, no `libm`), Vello by its own gradients (a sweep only from 90
+  degrees: peniko does not wrap a start angle, so other starts are radial there). Evidence:
+  `vello_oracle::angled_and_swept_gradients_are_vellos` (five angles, two sweeps, square and round: within 2/255 of
+  Vello inside the box), `a_sweep_starts_where_it_is_told_and_turns_clockwise`, `an_angle_runs_corner_to_corner`,
+  fuzz `draw`. Open: extend modes, images kept by id, the ported sampler (images today are nearest or the box filter)
 - layer filters (ported): blur, drop shadow, the colour ones; `blur_backdrop`
 - [x] affine transforms (with `alloc`; `Capabilities::transforms`): boxes, circles, shapes, paths, strokes and clips are
   outlines mapped through the transform, so their edges are exact at any scale or turn; text, images, gradients,

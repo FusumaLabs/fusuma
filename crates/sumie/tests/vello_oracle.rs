@@ -717,3 +717,66 @@ fn a_shadow_follows_corners_that_differ() {
         "{tr} {br} {bl}"
     );
 }
+
+#[test]
+fn angled_and_swept_gradients_are_vellos() {
+    use fusuma_render::Gradient;
+    let (w, h) = (120u16, 90u16);
+    let (a0, b0) = (Color::rgb(250, 60, 30), Color::rgb(20, 90, 240));
+    let cases = [
+        Gradient::angle(a0, b0, 0),
+        Gradient::angle(a0, b0, 90),
+        Gradient::angle(a0, b0, 135),
+        Gradient::angle(a0, b0, 200).stop(300, Color::rgb(240, 240, 20)),
+        // Fading to nothing: sumie (as the trait's `Gradient::at`) mixes straight colours, Vello premultiplied ones, so
+        // only the alpha is compared.
+        Gradient::angle(
+            Color::rgba(250, 250, 250, 255),
+            Color::rgba(250, 250, 250, 0),
+            315,
+        ),
+        Gradient::sweep(a0, b0, 90),
+        Gradient::sweep(a0, b0, 90).stop(500, Color::WHITE),
+    ];
+    for g in cases {
+        for radius in [0u32, 18] {
+            let rect = Rect::new(10, 8, 100, 72);
+            let mut a = sumie(w, h);
+            a.clear(Color::rgb(30, 30, 30)).unwrap();
+            a.fill_gradient(rect, radius, g).unwrap();
+            let mut b = vello(w, h);
+            b.clear(Color::rgb(30, 30, 30)).unwrap();
+            b.fill_gradient(rect, radius, g).unwrap();
+            // Inside the box away from its edge and corners, and (a sweep) off the seam where `to` meets `from`, the
+            // row of pixels right of the middle.
+            let inset = 2 + radius as i32 / 2;
+            let (mut sum, mut most, mut n) = (0u64, 0u8, 0u64);
+            for y in rect.y + inset..rect.bottom() - inset {
+                for x in rect.x + inset..rect.right() - inset {
+                    let seam = matches!(g.direction, fusuma_render::Direction::Sweep(_))
+                        && (y - 44).abs() <= 1
+                        && x >= 59;
+                    if seam {
+                        continue;
+                    }
+                    let (p, q) = (a.pixel(x, y).unwrap(), b.pixel(x, y).unwrap());
+                    for d in [p.r.abs_diff(q.r), p.g.abs_diff(q.g), p.b.abs_diff(q.b)] {
+                        sum += u64::from(d);
+                        most = most.max(d);
+                        n += 1;
+                    }
+                }
+            }
+            let mean = sum as f64 / n as f64;
+            eprintln!(
+                "{:?} r{radius}: mean {mean:.3}, largest {most}",
+                g.direction
+            );
+            assert!(
+                mean < 1.0 && most <= 4,
+                "{:?} r{radius}: mean {mean}, largest {most}",
+                g.direction
+            );
+        }
+    }
+}

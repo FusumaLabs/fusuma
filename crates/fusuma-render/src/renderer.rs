@@ -192,6 +192,7 @@ pub trait Renderer {
         radius: u32,
         gradient: Gradient,
     ) -> Result<(), Self::Error> {
+        let gradient = gradient.straight();
         if gradient.direction == effects::Direction::Radial {
             return effects::rings(self, rect, radius, &gradient);
         }

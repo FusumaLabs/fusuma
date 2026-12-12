@@ -881,11 +881,21 @@ impl<S: Scene> Renderer for Backend<S> {
         }
         let (x0, y0) = (f64::from(rect.x), f64::from(rect.y));
         let (x1, y1) = (x0 + f64::from(rect.w), y0 + f64::from(rect.h));
+        let (mx, my) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
         let (start, end) = match g.direction {
-            fusuma_render::Direction::Vertical | fusuma_render::Direction::Radial => {
-                ((x0, y0), (x0, y1))
-            }
             fusuma_render::Direction::Horizontal => ((x0, y0), (x1, y0)),
+            // CSS's line: through the middle at the angle, as long as the box's shadow on it.
+            fusuma_render::Direction::Angle(deg) => {
+                // Through kurbo, which takes them from `libm` in a build without `std`.
+                let unit = kurbo::Vec2::from_angle(f64::from(deg).to_radians());
+                let (sin, cos) = (unit.y, unit.x);
+                let half = ((x1 - x0) * sin.abs() + (y1 - y0) * cos.abs()) / 2.0;
+                (
+                    (mx - sin * half, my + cos * half),
+                    (mx + sin * half, my - cos * half),
+                )
+            }
+            _ => ((x0, y0), (x0, y1)),
         };
         let stop = |c: Color| color::AlphaColor::from_rgba8(c.r, c.g, c.b, c.a);
         let mut stops: [(f32, color::AlphaColor<color::Srgb>); fusuma_render::MAX_STOPS + 2] =
@@ -895,12 +905,21 @@ impl<S: Scene> Renderer for Backend<S> {
             stops[i + 1] = (f32::from(*at) / 1000.0, stop(*c));
         }
         stops[used + 1] = (1.0, stop(g.to));
-        let gradient = if g.direction == fusuma_render::Direction::Radial {
-            let (mx, my) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
-            let reach = (kurbo::Vec2::new(x1 - x0, y1 - y0).hypot() / 2.0) as f32;
-            peniko::Gradient::new_radial((mx, my), reach)
-        } else {
-            peniko::Gradient::new_linear(start, end)
+        let gradient = match g.direction {
+            fusuma_render::Direction::Radial => {
+                let reach = (kurbo::Vec2::new(x1 - x0, y1 - y0).hypot() / 2.0) as f32;
+                peniko::Gradient::new_radial((mx, my), reach)
+            }
+            // Peniko's sweep starts along +x and turns clockwise on screen, so a CSS sweep from 90 degrees is its own.
+            // (It does not wrap a start angle; other starts are drawn radial, the trait's fallback.)
+            fusuma_render::Direction::Sweep(90) => {
+                peniko::Gradient::new_sweep((mx, my), 0.0, core::f32::consts::TAU)
+            }
+            fusuma_render::Direction::Sweep(_) => {
+                let reach = (kurbo::Vec2::new(x1 - x0, y1 - y0).hypot() / 2.0) as f32;
+                peniko::Gradient::new_radial((mx, my), reach)
+            }
+            _ => peniko::Gradient::new_linear(start, end),
         }
         .with_stops(&stops[..used + 2]);
         i.scene.set_paint(PaintType::Gradient(gradient));
