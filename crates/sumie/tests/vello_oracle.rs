@@ -852,3 +852,153 @@ fn painted_borders_are_vellos() {
         }
     }
 }
+
+/// Vello filling `rect` with `image` over `place`, extended by `extend` and sampled by `sampling`, straight through
+/// `vello_cpu` (the adapter has no extend modes).
+fn vello_image(
+    r: &mut fusuma_render_vello_cpu::VelloCpu,
+    rect: Rect,
+    image: &fusuma_render::Image<'_>,
+    place: Rect,
+    extend: fusuma_render::Extend,
+) {
+    use fusuma_render_vello_common::peniko;
+    use vello_cpu::{
+        Image as PaintImage, ImageSource, PaintType, PixelMetadata, Pixmap, kurbo::Affine,
+    };
+    let pixmap = Pixmap::from_parts(
+        image.rgba().to_vec(),
+        image.width() as u16,
+        image.height() as u16,
+        PixelMetadata {
+            may_have_transparency: true,
+            alpha_type: peniko::ImageAlphaType::Alpha,
+        },
+    );
+    let e = match extend {
+        fusuma_render::Extend::Pad => peniko::Extend::Pad,
+        fusuma_render::Extend::Repeat => peniko::Extend::Repeat,
+        fusuma_render::Extend::Reflect => peniko::Extend::Reflect,
+    };
+    let quality = match image.sampled() {
+        fusuma_render::Sampling::Nearest => peniko::ImageQuality::Low,
+        fusuma_render::Sampling::Bilinear => peniko::ImageQuality::Medium,
+        fusuma_render::Sampling::Bicubic => peniko::ImageQuality::High,
+    };
+    let paint = PaintImage {
+        image: ImageSource::Pixmap(std::sync::Arc::new(pixmap)),
+        sampler: peniko::ImageSampler {
+            x_extend: e,
+            y_extend: e,
+            quality,
+            ..peniko::ImageSampler::default()
+        },
+    };
+    r.with_scene(|scene| {
+        let ctx = scene.context_mut();
+        ctx.set_paint(PaintType::Image(paint));
+        ctx.set_paint_transform(
+            Affine::translate((f64::from(place.x), f64::from(place.y)))
+                * Affine::scale_non_uniform(
+                    f64::from(place.w) / f64::from(image.width()),
+                    f64::from(place.h) / f64::from(image.height()),
+                ),
+        );
+        ctx.fill_rect(&K::new(
+            f64::from(rect.x),
+            f64::from(rect.y),
+            f64::from(rect.right()),
+            f64::from(rect.bottom()),
+        ));
+        ctx.set_paint_transform(Affine::IDENTITY);
+    });
+}
+
+#[test]
+fn images_are_sampled_and_extended_as_vello_does() {
+    use fusuma_render::{Extend, Image, Sampling};
+    // A small picture with colour, a see-through corner and hard steps: every sampler shows in it.
+    let (iw, ih) = (7u32, 5u32);
+    let mut rgba = Vec::new();
+    for y in 0..ih {
+        for x in 0..iw {
+            let a = if x + y < 2 {
+                0
+            } else if x == 6 {
+                128
+            } else {
+                255
+            };
+            rgba.extend([
+                (x * 40) as u8,
+                (y * 60) as u8,
+                ((x * y * 17) % 256) as u8,
+                a,
+            ]);
+        }
+    }
+    let (w, h) = (96u16, 72u16);
+    let bg = Color::rgb(30, 30, 40);
+    let rect = Rect::new(3, 2, 90, 68);
+    let mut worst = 0.0f64;
+    for sampling in [Sampling::Nearest, Sampling::Bilinear, Sampling::Bicubic] {
+        for extend in [Extend::Pad, Extend::Repeat, Extend::Reflect] {
+            // Bigger, smaller, and bigger by a share that is no whole number.
+            for place in [
+                Rect::new(20, 14, 35, 25),
+                Rect::new(11, 9, 5, 4),
+                Rect::new(-9, 7, 29, 23),
+            ] {
+                let image = Image::new(iw, ih, &rgba).unwrap().sampling(sampling);
+                let mut a = sumie(w, h);
+                a.clear(bg).unwrap();
+                a.fill_image(rect, &image, place, extend).unwrap();
+                let mut b = vello(w, h);
+                b.clear(bg).unwrap();
+                vello_image(&mut b, rect, &image, place, extend);
+                let d = apart(&a, &b, i32::from(w), i32::from(h));
+                eprintln!("{sampling:?} {extend:?} {place:?}: {d:?}");
+                worst = worst.max(d.mean);
+                assert!(
+                    d.mean < 1.0 && d.max <= 4,
+                    "{sampling:?} {extend:?} {place:?}: {d:?}"
+                );
+            }
+        }
+    }
+    eprintln!("worst mean {worst:.3}");
+}
+
+/// The trait's default `fill_image` (what the Vello adapter draws: the picture, strips and tiles) and sumie's own are the
+/// same picture for a picture drawn pixel by pixel, wherever it is placed.
+#[test]
+fn the_default_tiles_are_sumies_own() {
+    use fusuma_render::{Extend, Image};
+    let (iw, ih) = (5u32, 3u32);
+    let rgba: Vec<u8> = (0..iw * ih)
+        .flat_map(|i| {
+            [
+                (i * 37) as u8,
+                (i * 91) as u8,
+                (255 - i * 13) as u8,
+                if i % 4 == 0 { 0 } else { 255 },
+            ]
+        })
+        .collect();
+    let image = Image::new(iw, ih, &rgba).unwrap();
+    let mut seed = Seed(7);
+    for _ in 0..60 {
+        let mut n = |m: u32| (seed.next() % u64::from(m)) as u32;
+        let rect = Rect::new(n(30) as i32 - 5, n(20) as i32 - 5, 10 + n(60), 10 + n(50));
+        let place = Rect::new(n(70) as i32 - 20, n(50) as i32 - 15, 1 + n(20), 1 + n(14));
+        let extend = [Extend::Pad, Extend::Repeat, Extend::Reflect][n(3) as usize];
+        let mut a = sumie(64, 48);
+        a.clear(Color::rgb(9, 9, 9)).unwrap();
+        a.fill_image(rect, &image, place, extend).unwrap();
+        let mut b = vello(64, 48);
+        b.clear(Color::rgb(9, 9, 9)).unwrap();
+        b.fill_image(rect, &image, place, extend).unwrap();
+        let d = apart(&a, &b, 64, 48);
+        assert_eq!(d.max, 0, "{rect:?} {place:?} {extend:?}: {d:?}");
+    }
+}

@@ -5,6 +5,7 @@ mod frame;
 mod icon;
 mod mono;
 mod pixel;
+mod sample;
 #[cfg(feature = "alloc")]
 mod transform;
 
@@ -26,14 +27,29 @@ use embedded_graphics::{
 };
 use fusuma_render::effects::{self, BlendMode, Direction, Gradient, Shadow};
 use fusuma_render::{
-    Capabilities, Color, Error, Image, PathCmd, Point, Probe, Rect, Renderer, Shader, ShaderCx,
-    Size, TextStyle, Uniforms, left_edge, source_of,
+    Capabilities, Color, Error, Extend, Image, PathCmd, Point, Probe, Rect, Renderer, Sampling,
+    Shader, ShaderCx, Size, TextStyle, Uniforms, left_edge,
 };
 
 /// Coordinates farther than this from the origin (after the translation) are not drawn, except
 /// for plain rectangles, which are clipped exactly. `embedded-graphics` does its geometry in
 /// `i32` and overflows near the ends of the range; no display is anywhere near this size.
 const BAND: i64 = 1 << 24;
+
+/// How many columns of a picture are worked out at a time ([`Columns`]).
+const COLUMNS: usize = 256;
+
+/// What each column of a picture's run reads, worked out once for all its rows ([`Embedded::image_area`]).
+// On the stack for one picture's run, and no heap without `alloc`: the empty variant's size does not matter.
+#[allow(clippy::large_enum_variant)]
+enum Columns {
+    /// Nearest: the byte each column starts at in a row of the picture.
+    Nearest([u32; COLUMNS]),
+    /// Bilinear: each column's two pixels and its share.
+    Bilinear([sample::Pair; COLUMNS]),
+    /// Worked out for each pixel.
+    Each,
+}
 
 /// What colour a gradient over a box (device pixels) gives each pixel, as `fill_gradient` of that box draws it: a
 /// border in a gradient, or a squircle filled with one, is coloured pixel by pixel from it.
@@ -2371,86 +2387,210 @@ where
         let origin = self.shift(Point::new(rect.x, rect.y));
         self.image_rows(image, origin, (rect.w, rect.h))
     }
+
+    fn fill_image(
+        &mut self,
+        rect: Rect,
+        image: &Image<'_>,
+        place: Rect,
+        extend: Extend,
+    ) -> Result<(), Self::Error> {
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            return self.xf_fill_image(xf, rect, image, place, extend);
+        }
+        let (rect, place) = (self.device(rect), self.device(place));
+        let area = (
+            i64::from(rect.x),
+            i64::from(rect.y),
+            i64::from(rect.x) + i64::from(rect.w),
+            i64::from(rect.y) + i64::from(rect.h),
+        );
+        self.image_area(
+            image,
+            (i64::from(place.x), i64::from(place.y), place.w, place.h),
+            area,
+            extend,
+        )
+    }
 }
 
 impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
-    /// Draws `image` from `origin` (device pixels) over `shown` pixels, row by row inside the clip: each pixel shows the
-    /// one of the image under its middle.
+    /// Draws `image` from `origin` (device pixels) over `shown` pixels, inside the clip.
     fn image_rows(
         &mut self,
         image: &Image<'_>,
         origin: EgPoint,
         shown: (u32, u32),
     ) -> Result<(), Error<T::Error>> {
-        if !Self::point_ok(origin) || self.state.clip.is_empty() {
+        if !Self::point_ok(origin) {
             return Ok(());
         }
+        let (ox, oy) = (i64::from(origin.x), i64::from(origin.y));
+        let area = (ox, oy, ox + i64::from(shown.0), oy + i64::from(shown.1));
+        self.image_area(image, (ox, oy, shown.0, shown.1), area, Extend::Pad)
+    }
+
+    /// Fills `area` (device pixels, `x0, y0, x1, y1`), inside the clip, with `image` placed over `place` (its corner and
+    /// the size it is drawn) and carried on past it by `extend`: each pixel the image's colour under its middle by the
+    /// image's sampling ([`sample`]); at its own size and inside it, the pixels themselves.
+    fn image_area(
+        &mut self,
+        image: &Image<'_>,
+        (ox, oy, dw, dh): (i64, i64, u32, u32),
+        (ax0, ay0, ax1, ay1): (i64, i64, i64, i64),
+        extend: Extend,
+    ) -> Result<(), Error<T::Error>> {
         let clip = self.state.clip;
+        if clip.is_empty() || image.width() == 0 || image.height() == 0 || dw == 0 || dh == 0 {
+            return Ok(());
+        }
         let (cx0, cy0) = (i64::from(clip.x), i64::from(clip.y));
         let (cx1, cy1) = (cx0 + i64::from(clip.w), cy0 + i64::from(clip.h));
-        let (ox, oy) = (i64::from(origin.x), i64::from(origin.y));
         let (w, h) = (i64::from(image.width()), i64::from(image.height()));
-        let (dw, dh) = (i64::from(shown.0), i64::from(shown.1));
-        // At its own size a pixel is itself: no sum for each.
-        let same = (dw, dh) == (w, h);
-        let smooth = image.is_smooth() && !same;
-        let (x0, x1) = (ox.max(cx0), (ox + dw).min(cx1));
-        if w == 0 || h == 0 {
+        let (x0, x1) = (ax0.max(cx0), ax1.min(cx1));
+        let (y0, y1) = (ay0.max(cy0), ay1.min(cy1));
+        if x0 >= x1 || y0 >= y1 {
             return Ok(());
         }
-        if x0 >= x1 {
+        // At its own size a pixel is itself, inside the picture: no sum for each.
+        let own = (i64::from(dw), i64::from(dh)) == (w, h);
+        let inside = own && x0 >= ox && x1 <= ox + w && y0 >= oy && y1 <= oy + h;
+        let sampling = if own {
+            Sampling::Nearest
+        } else {
+            image.sampled()
+        };
+        let axis = |start, shown, len| sample::Axis {
+            start,
+            shown,
+            len,
+            extend,
+        };
+        let (ax, ay) = (axis(ox, dw, image.width()), axis(oy, dh, image.height()));
+        // Inside the picture at its own size, its rows as they are.
+        if inside {
+            let rgba = image.rgba();
+            let (mut alpha, mut colors) = ([0u8; 64], [P::Stored::default(); 64]);
+            for y in y0..y1 {
+                let row = ((y - oy) * w) as usize * 4;
+                let mut x = x0;
+                while x < x1 {
+                    let n = (x1 - x).min(64) as usize;
+                    let at = row + (x - ox) as usize * 4;
+                    for (i, px) in rgba[at..at + n * 4].as_chunks::<4>().0.iter().enumerate() {
+                        alpha[i] = px[3];
+                        colors[i] = P::pack_rgb(px[0], px[1], px[2]);
+                    }
+                    self.image_out(x, y, n, &mut alpha, &colors)?;
+                    x += n as i64;
+                }
+            }
             return Ok(());
         }
-        let blend = self.target.can_blend();
+        // A run of up to 256 columns at a time, what each column reads worked out once for all the rows: nearest its
+        // place in a row of the picture, bilinear its two pixels and its share (one table on the stack, 3 KB).
+        let mut c0 = x0;
+        while c0 < x1 {
+            let c1 = (c0 + COLUMNS as i64).min(x1);
+            self.image_columns(image, (&ax, &ay), sampling, (c0, c1), (y0, y1))?;
+            c0 = c1;
+        }
+        Ok(())
+    }
+
+    /// The columns `c0..c1` (at most [`COLUMNS`]) of [`image_area`](Self::image_area), rows `y0..y1`.
+    fn image_columns(
+        &mut self,
+        image: &Image<'_>,
+        (ax, ay): (&sample::Axis, &sample::Axis),
+        sampling: Sampling,
+        (c0, c1): (i64, i64),
+        (y0, y1): (i64, i64),
+    ) -> Result<(), Error<T::Error>> {
+        let width = (c1 - c0) as usize;
+        let table = match sampling {
+            Sampling::Nearest => {
+                let mut cols = [0u32; COLUMNS];
+                for (i, c) in cols[..width].iter_mut().enumerate() {
+                    *c = ax.nearest(c0 + i as i64) * 4;
+                }
+                Columns::Nearest(cols)
+            }
+            Sampling::Bilinear => {
+                let mut pairs = [(0u32, 0u32, 0u32); COLUMNS];
+                for (i, c) in pairs[..width].iter_mut().enumerate() {
+                    *c = ax.linear(c0 + i as i64);
+                }
+                Columns::Bilinear(pairs)
+            }
+            Sampling::Bicubic => Columns::Each,
+        };
         let rgba = image.rgba();
-        let mut alpha = [0u8; 64];
-        let mut colors = [P::Stored::default(); 64];
-        for y in oy.max(cy0)..(oy + dh).min(cy1) {
-            let sy = if same {
-                y - oy
-            } else {
-                i64::from(source_of((y - oy) as u32, image.height(), shown.1))
-            };
-            let row = (sy * w) as usize * 4;
-            let mut x = x0;
-            while x < x1 {
-                let n = (x1 - x).min(64) as usize;
-                for i in 0..n {
-                    let at = (x - ox) as usize + i;
-                    let sx = if same {
-                        at
-                    } else {
-                        source_of(at as u32, image.width(), shown.0) as usize
-                    };
-                    let px: [u8; 4] = if smooth {
-                        image.smoothed(at as u32, (y - oy) as u32, shown.0, shown.1)
-                    } else {
-                        rgba[row + sx * 4..row + sx * 4 + 4]
-                            .try_into()
-                            .unwrap_or([0; 4])
-                    };
-                    alpha[i] = px[3];
-                    colors[i] = P::pack_rgb(px[0], px[1], px[2]);
+        let stride = image.width() as usize * 4;
+        let (mut alpha, mut colors) = ([0u8; 64], [P::Stored::default(); 64]);
+        for y in y0..y1 {
+            let rows = sample::Rows::new(ay, y, sampling);
+            let mut x = c0;
+            while x < c1 {
+                let n = (c1 - x).min(64) as usize;
+                let from = (x - c0) as usize;
+                match &table {
+                    Columns::Nearest(cols) => {
+                        let line = rgba.get(rows.first() as usize * stride..).unwrap_or(&[]);
+                        for (i, &at) in cols[from..from + n].iter().enumerate() {
+                            let at = at as usize;
+                            let px: [u8; 4] = line
+                                .get(at..at + 4)
+                                .and_then(|p| p.try_into().ok())
+                                .unwrap_or([0; 4]);
+                            alpha[i] = px[3];
+                            colors[i] = P::pack_rgb(px[0], px[1], px[2]);
+                        }
+                    }
+                    Columns::Bilinear(pairs) => {
+                        for (i, &pair) in pairs[from..from + n].iter().enumerate() {
+                            let px = sample::bilinear(image, &rows, pair);
+                            alpha[i] = px[3];
+                            colors[i] = P::pack_rgb(px[0], px[1], px[2]);
+                        }
+                    }
+                    Columns::Each => {
+                        for i in 0..n {
+                            let px = sample::sample(image, ax, &rows, x + i as i64, sampling);
+                            alpha[i] = px[3];
+                            colors[i] = P::pack_rgb(px[0], px[1], px[2]);
+                        }
+                    }
                 }
-                // Inside the clip, so these fit `i32`.
-                let (bx, by) = (x as i32, y as i32);
-                if blend {
-                    self.blend_colors_in(x, y, &alpha[..n], &colors[..n]);
-                } else {
-                    self.mask_alpha(y, x, &mut alpha[..n]);
-                    // The target cannot blend: the pixels at least half opaque, solid.
-                    let solid = (0..n).filter(|&i| alpha[i] >= 128).map(|i| {
-                        embedded_graphics::Pixel(
-                            EgPoint::new(bx + i as i32, by),
-                            P::from_raw(colors[i]),
-                        )
-                    });
-                    self.target.draw_iter(solid).map_err(Error::Target)?;
-                }
+                self.image_out(x, y, n, &mut alpha, &colors)?;
                 x += n as i64;
             }
         }
         Ok(())
+    }
+
+    /// Puts `n` pixels of a picture's row at `(x, y)` (inside the clip): blended, or where the target cannot blend, the
+    /// ones at least half opaque.
+    fn image_out(
+        &mut self,
+        x: i64,
+        y: i64,
+        n: usize,
+        alpha: &mut [u8; 64],
+        colors: &[P::Stored; 64],
+    ) -> Result<(), Error<T::Error>> {
+        if self.target.can_blend() {
+            self.blend_colors_in(x, y, &alpha[..n], &colors[..n]);
+            return Ok(());
+        }
+        self.mask_alpha(y, x, &mut alpha[..n]);
+        // Inside the clip, so these fit `i32`.
+        let (bx, by) = (x as i32, y as i32);
+        let solid = (0..n).filter(|&i| alpha[i] >= 128).map(|i| {
+            embedded_graphics::Pixel(EgPoint::new(bx + i as i32, by), P::from_raw(colors[i]))
+        });
+        self.target.draw_iter(solid).map_err(Error::Target)
     }
 }
 
@@ -3074,6 +3214,102 @@ mod tests {
             .unwrap();
         r.restore().unwrap();
         assert!((0..20).all(|y| (0..20).all(|x| r.pixel(x, y) == Some(Color::BLACK))));
+    }
+
+    #[test]
+    fn a_picture_placed_at_the_ends_of_the_coordinates_fills_without_overflow() {
+        let px = [255u8, 0, 0, 255, 0, 255, 0, 255];
+        let image = Image::new(2, 1, &px).unwrap();
+        let mut r = wide(20, 20, 0);
+        for sampling in [Sampling::Nearest, Sampling::Bilinear, Sampling::Bicubic] {
+            for extend in [Extend::Pad, Extend::Repeat, Extend::Reflect] {
+                let image = image.sampling(sampling);
+                for place in [
+                    Rect::new(i32::MIN, i32::MIN, u32::MAX, 1),
+                    Rect::new(i32::MAX, i32::MAX, 1, u32::MAX),
+                    Rect::new(-2_000_000_000, 5, 3, 3),
+                ] {
+                    r.fill_image(Rect::new(0, 0, 20, 20), &image, place, extend)
+                        .unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_wide_picture_is_the_same_in_runs_of_columns_as_in_pieces() {
+        // 600 columns are worked out 256 at a time: the same as three pieces of 200 drawn through clips.
+        let px: Vec<u8> = (0..9 * 4 * 4).map(|i| (i * 37 % 256) as u8).collect();
+        for sampling in [Sampling::Nearest, Sampling::Bilinear, Sampling::Bicubic] {
+            let image = Image::new(9, 4, &px).unwrap().sampling(sampling);
+            let place = Rect::new(-7, 1, 613, 9);
+            let mut whole = wide(600, 12, 0);
+            whole
+                .fill_image(Rect::new(0, 0, 600, 12), &image, place, Extend::Reflect)
+                .unwrap();
+            let mut parts = wide(600, 12, 0);
+            for k in 0..3 {
+                parts.save().unwrap();
+                parts.clip(Rect::new(k * 200, 0, 200, 12)).unwrap();
+                parts
+                    .fill_image(Rect::new(0, 0, 600, 12), &image, place, Extend::Reflect)
+                    .unwrap();
+                parts.restore().unwrap();
+            }
+            for y in 0..12 {
+                for x in 0..600 {
+                    assert_eq!(
+                        whole.pixel(x, y),
+                        parts.pixel(x, y),
+                        "{sampling:?} ({x}, {y})"
+                    );
+                }
+            }
+            assert_ne!(whole.pixel(300, 5), Some(Color::rgba(0, 0, 0, 0)), "drawn");
+        }
+    }
+
+    #[test]
+    fn a_picture_fills_by_its_sampling() {
+        // A 2 by 1 picture, red and blue, four times its size: nearest is two blocks, bilinear and bicubic a ramp
+        // (bicubic steeper in the middle), pad keeps the ends flat.
+        let px = [255u8, 0, 0, 255, 0, 0, 255, 255];
+        let row = |sampling| {
+            let mut r = wide(8, 1, 0);
+            let image = Image::new(2, 1, &px).unwrap().sampling(sampling);
+            r.fill_image(
+                Rect::new(0, 0, 8, 1),
+                &image,
+                Rect::new(0, 0, 8, 1),
+                Extend::Pad,
+            )
+            .unwrap();
+            (0..8).map(|x| r.pixel(x, 0).unwrap().r).collect::<Vec<_>>()
+        };
+        assert_eq!(row(Sampling::Nearest), [255, 255, 255, 255, 0, 0, 0, 0]);
+        let lin = row(Sampling::Bilinear);
+        assert_eq!(lin, [255, 255, 223, 159, 96, 32, 0, 0]);
+        let cub = row(Sampling::Bicubic);
+        assert!(
+            cub[0] == 255 && cub[7] == 0 && cub.windows(2).all(|w| w[0] >= w[1]),
+            "{cub:?}"
+        );
+        assert!(
+            cub[3] > lin[3] && cub[4] < lin[4],
+            "steeper: {cub:?} {lin:?}"
+        );
+        // At its own size, any sampling is the pixels.
+        let mut r = wide(4, 1, 0);
+        let image = Image::new(2, 1, &px).unwrap().sampling(Sampling::Bicubic);
+        r.fill_image(
+            Rect::new(0, 0, 4, 1),
+            &image,
+            Rect::new(1, 0, 2, 1),
+            Extend::Repeat,
+        )
+        .unwrap();
+        let reds: Vec<u8> = (0..4).map(|x| r.pixel(x, 0).unwrap().r).collect();
+        assert_eq!(reds, [0, 255, 0, 255]);
     }
 
     #[test]

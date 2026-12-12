@@ -4,8 +4,8 @@
 
 use fusuma_render::effects::{Gradient, Shadow};
 use fusuma_render::{
-    Align, Color, CornerKind, CornerSet, CornerStyle, Dash, Image, PathCmd, Point, Probe, Rect,
-    Renderer, TextStyle,
+    Align, Color, CornerKind, CornerSet, CornerStyle, Dash, Extend, Image, PathCmd, Point, Probe,
+    Rect, Renderer, Sampling, TextStyle,
 };
 use fusuma_render_integer::{Dither, Embedded, Frame, Frame32, MonoFrame};
 use libfuzzer_sys::fuzz_target;
@@ -110,10 +110,14 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
                 let (w, h) = (u32::from(b.u8() % 5), u32::from(b.u8() % 5));
                 let px: Vec<u8> = (0..w * h * 4).map(|_| b.u8()).collect();
                 if let Some(img) = Image::new(w, h, &px) {
-                    let img = img.smooth(b.u8() % 2 == 0);
+                    let sampling = [Sampling::Nearest, Sampling::Bilinear, Sampling::Bicubic];
+                    let img = img.sampling(sampling[usize::from(b.u8() % 3)]);
                     drop(r.draw_image(&img, b.point()));
                     // And made bigger or smaller, to any rectangle.
                     drop(r.draw_image_in(&img, b.rect()));
+                    // And filling a box past where it is placed.
+                    let extend = [Extend::Pad, Extend::Repeat, Extend::Reflect][usize::from(b.u8() % 3)];
+                    drop(r.fill_image(b.rect(), &img, b.rect(), extend));
                 }
             }
             13 => {

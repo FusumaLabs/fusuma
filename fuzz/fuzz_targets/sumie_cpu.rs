@@ -88,7 +88,13 @@ fuzz_target!(|data: &[u8]| {
                 let style = fusuma_render::TextStyle::new(u32::from(b.u8() % 40), white);
                 drop(r.draw_text("Wg", b.point(), &style));
                 let px = [255u8, 255, 255, 255, 90, 90, 90, 128];
-                drop(r.draw_image_in(&fusuma_render::Image::new(2, 1, &px).unwrap(), area));
+                let img = fusuma_render::Image::new(2, 1, &px).unwrap();
+                drop(r.draw_image_in(&img, area));
+                let sampling = [fusuma_render::Sampling::Bilinear, fusuma_render::Sampling::Bicubic];
+                let img = img.sampling(sampling[usize::from(b.u8() % 2)]);
+                let extend = [fusuma_render::Extend::Pad, fusuma_render::Extend::Repeat, fusuma_render::Extend::Reflect];
+                let place = Rect::new(b.i32(), b.i32(), u32::from(b.u8()), u32::from(b.u8()));
+                drop(r.fill_image(area, &img, place, extend[usize::from(b.u8() % 3)]));
             }
             11 => {
                 let s = fusuma_render::effects::Shadow::drop(u32::from(b.u8() % 30), i32::from(b.u8() % 9), b.u8());

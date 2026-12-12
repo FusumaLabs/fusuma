@@ -366,14 +366,26 @@ Everything the toolkit draws through `fusuma-render-vello-cpu` today, and what i
   the_boxs_gradient_where_they_cover` (four shapes, five directions, moved), `a_big_painted_round_box_is_the_gradient_
   through_its_coverage`, conformance `painted_borders`, `a_ring_is_a_ring_by_either_rule`; fuzz `draw` found an
   overflow in the radial field of a huge box (fixed, `a_painted_border_of_the_largest_box_does_not_overflow`)
-- [ ] linear, radial and sweep gradients by span; images with the ported sampler and extend modes, kept by id. Done:
+- [x] linear, radial and sweep gradients by span; images with the ported sampler and extend modes, kept by id. Done:
   `Direction::Angle` (CSS's `linear-gradient` angle) and `Direction::Sweep` (CSS's `conic-gradient`) in the trait, a
   backend that cannot draw them draws `Gradient::straight` (the nearest straight one, or radial); sumie draws them by a
   per-pixel field (its own `sin_cos` and `atan2`, no `libm`), Vello by its own gradients (a sweep only from 90
   degrees: peniko does not wrap a start angle, so other starts are radial there). Evidence:
   `vello_oracle::angled_and_swept_gradients_are_vellos` (five angles, two sweeps, square and round: within 2/255 of
   Vello inside the box), `a_sweep_starts_where_it_is_told_and_turns_clockwise`, `an_angle_runs_corner_to_corner`,
-  fuzz `draw`. Open: extend modes, images kept by id, the ported sampler (images today are nearest or the box filter)
+  fuzz `draw`. Images: `Sampling::{Nearest, Bilinear, Bicubic}` on `Image` (`smooth(true)` is bilinear), `Extend::{Pad,
+  Repeat, Reflect}` and `Renderer::fill_image(rect, image, place, extend)` (default: the picture, its edges as strips,
+  tiles, mirrored ones pixel by pixel, at most 64 tiles a side); `Image::keep(id)` names a picture a backend may keep
+  (the CPU engine reads the pixels and keeps nothing; the GPU engine of S3 keeps textures by it). sumie's sampler
+  (`cpu/sample.rs`) is `vello_cpu`'s in whole numbers: Mitchell's cubic (B = C = 1/3) in 65536ths, each run of 256
+  columns worked out once for all rows. Evidence: `vello_oracle::images_are_sampled_and_extended_as_vello_does` (three
+  samplings × three extends × three placings straight through `vello_cpu`: mean at most 0.50/255, largest 3),
+  `the_default_tiles_are_sumies_own` (60 random placings, the trait's default and sumie's equal), conformance
+  `image_tiles`, `a_picture_fills_by_its_sampling`, `a_wide_picture_is_the_same_in_runs_of_columns_as_in_pieces`;
+  speed: stretched 25 → 23 µs, smoothed 186 → 155 µs. Fuzzing found an overflow for a picture placed at the ends of
+  the coordinates (fixed, `a_picture_placed_at_the_ends_of_the_coordinates_fills_without_overflow`). Still open in
+  this item: linear and radial gradients through `Field` by span (they are already by span; a sweep and an angle are
+  per pixel), which is speed only
 - layer filters (ported): blur, drop shadow, the colour ones; `blur_backdrop`
 - [x] affine transforms (with `alloc`; `Capabilities::transforms`): boxes, circles, shapes, paths, strokes and clips are
   outlines mapped through the transform, so their edges are exact at any scale or turn; text, images, gradients,

@@ -151,6 +151,7 @@ pub fn run_all<R: Renderer + Probe>(make: impl Fn() -> R) {
     shapes(&make);
     shape_borders(&make);
     painted_borders(&make);
+    image_tiles(&make);
     shapes_far_out(&make);
     elevation(&make);
     transforms(&make);
@@ -1911,6 +1912,52 @@ fn shape_borders<R: Renderer + Probe>(make: &impl Fn() -> R) {
     r.stroke_shape(rect, Shape::Rect, Border::new(0, RED))
         .expect("no border");
     is(&r, 8, 8, BLACK, "a border 0 wide draws nothing");
+}
+
+/// A picture filling a box past where it is placed, by each [`Extend`](crate::Extend): a 2 by 1 picture (red, green)
+/// placed 4 by 2 at x = 10 in a box from x = 2 to 22.
+fn image_tiles<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    use crate::{Extend, Image};
+    let rgba = [255, 0, 0, 255, 0, 255, 0, 255];
+    let image = Image::new(2, 1, &rgba).expect("image");
+    let rect = Rect::new(2, 3, 20, 6);
+    let place = Rect::new(10, 5, 4, 2);
+    // From x = 2: what each column shows, `R` red, `G` green.
+    let cases: [(Extend, &str); 3] = [
+        (Extend::Pad, "RRRRRRRRRRGGGGGGGGGG"),
+        (Extend::Repeat, "RRGGRRGGRRGGRRGGRRGG"),
+        (Extend::Reflect, "RRGGGGRRRRGGGGRRRRGG"),
+    ];
+    for (extend, want) in cases {
+        let mut r = fresh(make);
+        r.fill_image(rect, &image, place, extend).expect("tiles");
+        for (i, c) in want.bytes().enumerate() {
+            let x = 2 + i as i32;
+            let color = if c == b'R' { RED } else { GREEN };
+            // The same in every row of the box, above and below the place too.
+            for y in [3, 5, 8] {
+                is(&r, x, y, color, "a column of the tiles");
+            }
+        }
+        is(&r, 1, 5, BLACK, "nothing left of the box");
+        is(&r, 22, 5, BLACK, "nothing right of the box");
+        is(&r, 12, 2, BLACK, "nothing above the box");
+        is(&r, 12, 9, BLACK, "nothing below the box");
+    }
+    // Moved: the place moves with the box.
+    let mut r = fresh(make);
+    r.translate(2, 0).expect("move");
+    r.fill_image(rect, &image, place, Extend::Repeat)
+        .expect("tiles");
+    is(&r, 4, 5, RED, "moved two right");
+    is(&r, 6, 5, GREEN, "moved two right");
+    // An empty box, an empty place: nothing.
+    let mut r = fresh(make);
+    r.fill_image(Rect::new(2, 3, 0, 6), &image, place, Extend::Pad)
+        .expect("empty");
+    r.fill_image(rect, &image, Rect::new(10, 5, 0, 2), Extend::Repeat)
+        .expect("empty");
+    is(&r, 12, 5, BLACK, "nothing drawn");
 }
 
 fn painted_borders<R: Renderer + Probe>(make: &impl Fn() -> R) {

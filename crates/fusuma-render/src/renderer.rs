@@ -535,6 +535,36 @@ pub trait Renderer {
         }
         Ok(())
     }
+
+    /// Fills `rect` with `image` placed over `place` (made bigger or smaller to fill it, as
+    /// [`draw_image_in`](Self::draw_image_in)) and carried on past it by `extend`: a tiled background, a stretched edge.
+    /// Its sampling is the image's own ([`Image::sampling`]).
+    ///
+    /// The default cuts to `rect` and draws the picture over `place`, then: [`Extend::Pad`] its edge pixels as strips
+    /// and its corners as boxes, [`Extend::Repeat`] and [`Extend::Reflect`] a picture for each tile that `rect` touches,
+    /// a mirrored one pixel by pixel. It draws at most 64 tiles along each side from the first one in `rect`.
+    ///
+    /// # Errors
+    /// Returns the backend's error.
+    fn fill_image(
+        &mut self,
+        rect: Rect,
+        image: &Image<'_>,
+        place: Rect,
+        extend: crate::Extend,
+    ) -> Result<(), Self::Error> {
+        if rect.is_empty() || place.is_empty() || image.width() == 0 || image.height() == 0 {
+            return Ok(());
+        }
+        self.save()?;
+        let drawn = (|| {
+            self.clip(rect)?;
+            crate::image::tiles(self, rect, image, place, extend)
+        })();
+        let back = self.restore();
+        drawn?;
+        back
+    }
 }
 
 /// Reads back what was drawn, for tests and screenshots.

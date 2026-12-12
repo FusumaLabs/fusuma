@@ -1,12 +1,68 @@
 //! A borrowed RGBA image.
 
+use crate::{color::Color, geometry::Rect};
+
 /// An image of `width` x `height` pixels: 4 bytes per pixel, straight RGBA, row by row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Image<'a> {
     width: u32,
     height: u32,
     rgba: &'a [u8],
-    smooth: bool,
+    sampling: Sampling,
+    id: Option<u64>,
+}
+
+/// How a picture drawn bigger or smaller than its own size picks its colours.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Sampling {
+    /// The pixel under the middle of each one drawn ([`source_of`]): hard edges, pixel art stays pixel art.
+    #[default]
+    Nearest,
+    /// The four pixels around, weighted by how near they are.
+    Bilinear,
+    /// The sixteen pixels around, through Mitchell's cubic (B = C = 1/3, Vello's and Skia's `High`): sharper than
+    /// bilinear when made bigger. A backend that cannot draws it bilinear.
+    Bicubic,
+}
+
+/// What a picture shows past its edge, where it fills more than the box it is placed in
+/// ([`Renderer::fill_image`](crate::Renderer::fill_image)). Each axis the same.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Extend {
+    /// Its edge pixels go on.
+    #[default]
+    Pad,
+    /// It is drawn again and again (tiles).
+    Repeat,
+    /// It is drawn again and again, every other one mirrored, so the tiles meet without a seam.
+    Reflect,
+}
+
+impl Extend {
+    /// The pixel of a side `n` long shown at place `i` (any whole number, before the side or past it).
+    #[must_use]
+    pub const fn index(self, i: i64, n: u32) -> u32 {
+        if n == 0 {
+            return 0;
+        }
+        let n = n as i64;
+        match self {
+            Self::Pad => {
+                if i < 0 {
+                    0
+                } else if i >= n {
+                    (n - 1) as u32
+                } else {
+                    i as u32
+                }
+            }
+            Self::Repeat => i.rem_euclid(n) as u32,
+            Self::Reflect => {
+                let r = i.rem_euclid(2 * n);
+                (if r >= n { 2 * n - 1 - r } else { r }) as u32
+            }
+        }
+    }
 }
 
 impl<'a> Image<'a> {
@@ -20,7 +76,8 @@ impl<'a> Image<'a> {
             width,
             height,
             rgba,
-            smooth: false,
+            sampling: Sampling::Nearest,
+            id: None,
         })
     }
 
@@ -28,14 +85,46 @@ impl<'a> Image<'a> {
     /// size it makes no difference. A backend that cannot smooth draws it as it is.
     #[must_use]
     pub const fn smooth(mut self, on: bool) -> Self {
-        self.smooth = on;
+        self.sampling = if on {
+            Sampling::Bilinear
+        } else {
+            Sampling::Nearest
+        };
         self
     }
 
-    /// Whether the picture is to be smoothed when it is scaled.
+    /// Drawn with `sampling` when it is scaled ([`Sampling`]); at its own size it is drawn pixel for pixel whatever this is.
+    #[must_use]
+    pub const fn sampling(mut self, sampling: Sampling) -> Self {
+        self.sampling = sampling;
+        self
+    }
+
+    /// Whether the picture is to be smoothed when it is scaled (any sampling but [`Sampling::Nearest`]).
     #[must_use]
     pub const fn is_smooth(&self) -> bool {
-        self.smooth
+        !matches!(self.sampling, Sampling::Nearest)
+    }
+
+    /// How it is sampled when it is scaled.
+    #[must_use]
+    pub const fn sampled(&self) -> Sampling {
+        self.sampling
+    }
+
+    /// The same picture with a name the backend may keep what it made of it under (a texture on a GPU, a converted copy)
+    /// from one frame to the next. The caller promises that the same id always comes with the same pixels: a picture that
+    /// changes takes a new id. Without one, nothing is kept.
+    #[must_use]
+    pub const fn keep(mut self, id: u64) -> Self {
+        self.id = Some(id);
+        self
+    }
+
+    /// The name given by [`keep`](Self::keep).
+    #[must_use]
+    pub const fn id(&self) -> Option<u64> {
+        self.id
     }
 
     /// The colour of pixel `(dx, dy)` of the picture drawn `dw` by `dh`, smoothed: the four pixels around the middle of it,
@@ -101,6 +190,98 @@ impl<'a> Image<'a> {
         let i = (u64::from(y) * u64::from(self.width) + u64::from(x)) as usize * 4;
         self.rgba.get(i..i + 4)?.try_into().ok()
     }
+}
+
+/// The body of [`Renderer::fill_image`]'s default, inside a clip of `rect`.
+pub(crate) fn tiles<R: crate::Renderer + ?Sized>(
+    r: &mut R,
+    rect: Rect,
+    image: &Image<'_>,
+    place: Rect,
+    extend: Extend,
+) -> Result<(), R::Error> {
+    let (w, h) = (image.width(), image.height());
+    let pixel = |x: u32, y: u32| {
+        let [r, g, b, a] = image.pixel(x, y).unwrap_or([0; 4]);
+        Color::rgba(r, g, b, a)
+    };
+    // A box from `(x0, y0)` to `(x1, y1)`, in `i64`, clamped to what a `Rect` holds; nothing where it is empty.
+    let fill = |r: &mut R, x0: i64, y0: i64, x1: i64, y1: i64, c: Color| {
+        let lo = |v: i64| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX));
+        let (x0, y0, x1, y1) = (lo(x0), lo(y0), lo(x1), lo(y1));
+        if x1 <= x0 || y1 <= y0 || c.a == 0 {
+            return Ok(());
+        }
+        let at = Rect::new(x0 as i32, y0 as i32, (x1 - x0) as u32, (y1 - y0) as u32);
+        r.fill_rect(at, 0, c)
+    };
+    let (rx0, ry0) = (i64::from(rect.x), i64::from(rect.y));
+    let (rx1, ry1) = (rx0 + i64::from(rect.w), ry0 + i64::from(rect.h));
+    let (px0, py0) = (i64::from(place.x), i64::from(place.y));
+    let (pw, ph) = (i64::from(place.w), i64::from(place.h));
+    let (px1, py1) = (px0 + pw, py0 + ph);
+    if extend == Extend::Pad {
+        r.draw_image_in(image, place)?;
+        // The edge columns up and down, the edge rows left and right.
+        for sx in 0..w {
+            let (a, b) = shown_at(sx, w, place.w);
+            let (a, b) = (px0 + i64::from(a), px0 + i64::from(b));
+            fill(r, a, ry0, b, py0, pixel(sx, 0))?;
+            fill(r, a, py1, b, ry1, pixel(sx, h - 1))?;
+        }
+        for sy in 0..h {
+            let (a, b) = shown_at(sy, h, place.h);
+            let (a, b) = (py0 + i64::from(a), py0 + i64::from(b));
+            fill(r, rx0, a, px0, b, pixel(0, sy))?;
+            fill(r, px1, a, rx1, b, pixel(w - 1, sy))?;
+        }
+        fill(r, rx0, ry0, px0, py0, pixel(0, 0))?;
+        fill(r, px1, ry0, rx1, py0, pixel(w - 1, 0))?;
+        fill(r, rx0, py1, px0, ry1, pixel(0, h - 1))?;
+        return fill(r, px1, py1, rx1, ry1, pixel(w - 1, h - 1));
+    }
+    // The tiles `rect` touches, counted from the one at `place`.
+    const MOST: i64 = 64;
+    let (tx0, ty0) = ((rx0 - px0).div_euclid(pw), (ry0 - py0).div_euclid(ph));
+    let (tx1, ty1) = (
+        (rx1 - 1 - px0).div_euclid(pw).min(tx0 + MOST - 1),
+        (ry1 - 1 - py0).div_euclid(ph).min(ty0 + MOST - 1),
+    );
+    for ty in ty0..=ty1 {
+        for tx in tx0..=tx1 {
+            let (x0, y0) = (px0 + tx * pw, py0 + ty * ph);
+            let flip = (
+                extend == Extend::Reflect && tx.rem_euclid(2) == 1,
+                extend == Extend::Reflect && ty.rem_euclid(2) == 1,
+            );
+            if flip == (false, false) {
+                let (Ok(x), Ok(y)) = (i32::try_from(x0), i32::try_from(y0)) else {
+                    continue;
+                };
+                r.draw_image_in(image, Rect::new(x, y, place.w, place.h))?;
+                continue;
+            }
+            for sy in 0..h {
+                let (a, b) = shown_at(sy, h, place.h);
+                let (a, b) = if flip.1 {
+                    (place.h - b, place.h - a)
+                } else {
+                    (a, b)
+                };
+                for sx in 0..w {
+                    let (c, d) = shown_at(sx, w, place.w);
+                    let (c, d) = if flip.0 {
+                        (place.w - d, place.w - c)
+                    } else {
+                        (c, d)
+                    };
+                    let (c, d) = (x0 + i64::from(c), x0 + i64::from(d));
+                    fill(r, c, y0 + i64::from(a), d, y0 + i64::from(b), pixel(sx, sy))?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Which pixel of a side `src` long is shown at pixel `d` of that side drawn `dst` long: the one under the middle of `d`

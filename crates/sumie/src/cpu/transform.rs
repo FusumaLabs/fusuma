@@ -400,6 +400,19 @@ where
         self.through_scratch(xf, rect, Some(rect), |s| s.draw_image_in(image, rect))
     }
 
+    pub(super) fn xf_fill_image(
+        &mut self,
+        xf: Affine,
+        rect: Rect,
+        image: &Image<'_>,
+        place: Rect,
+        extend: fusuma_render::Extend,
+    ) -> Result<(), Error<T::Error>> {
+        self.through_scratch(xf, rect, Some(rect), |s| {
+            s.fill_image(rect, image, place, extend)
+        })
+    }
+
     pub(super) fn xf_gradient(
         &mut self,
         xf: Affine,
