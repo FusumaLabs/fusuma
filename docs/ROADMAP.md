@@ -181,6 +181,12 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
   Held to exact areas (300 polygons), to Vello (500 random scenes, mean 0.57/255) and to the true stroke (curves nearer
   it than Vello in every case measured); fuzz target `sumie_cpu`. Faster than the filler it replaced (blob 40 to 35
   us, tick 35 to 20); C6 firmware 19 KB larger
+- [x] **Vello removed: Fusuma draws with sumie only** (`docs/plans/SUMIE.md` S4, ahead of S3): the three Vello crates
+  are gone, Vello lives on only as `crates/vello-oracle`, the reference sumie's tests compare with. `Backend` is
+  `Integer` and `Sumie`; every host draws with sumie on the CPU (no GPU drawing until S3). The allocation tests pass on
+  sumie (paths and clips kept in place or in reused room). The gallery in the Cyberdeck design is slower than it was on
+  Vello (44 ms against 25 over 62 pages at 1024x600, measured on a busy machine); the Fusuma design is faster (19
+  against 25)
 - [ ] **`sumie` S2, clips, transforms, shapes, gradients** (`docs/plans/SUMIE.md`): clips by a path and mask layers
   (`alloc`), blur layers on RGBA8; affine transforms (outlines mapped exactly, pictures through the inverse, held to the
   true polygon); squircles and boxes whose corners differ from a 1/256 px outline (held to the true superellipse), and
