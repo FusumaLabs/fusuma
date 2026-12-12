@@ -13,7 +13,7 @@
 use fusuma_render::{PathCmd, Point};
 
 /// Units of a pixel: coordinates are 1/256 px, so a stroke's sides are placed as finely as the filler measures.
-const SUB: i64 = 256;
+pub(crate) const SUB: i64 = 256;
 /// Units of the outline to a sixteenth of a pixel, the unit an icon's path comes in.
 #[cfg(feature = "icons")]
 const ICON: i64 = SUB / 16;
@@ -243,6 +243,23 @@ impl Outline {
             list: [Seg::default(); MAX_EDGES],
             #[cfg(not(feature = "alloc"))]
             len: 0,
+        }
+    }
+
+    /// Moves every point by `f` (units of [`SUB`]).
+    #[cfg(feature = "alloc")]
+    pub(crate) fn map(&mut self, f: impl Fn((i64, i64)) -> (i64, i64)) {
+        for e in &mut self.list {
+            let (a, b) = (
+                f((i64::from(e.ax), i64::from(e.ay))),
+                f((i64::from(e.bx), i64::from(e.by))),
+            );
+            *e = Seg {
+                ax: clamp32(a.0),
+                ay: clamp32(a.1),
+                bx: clamp32(b.0),
+                by: clamp32(b.1),
+            };
         }
     }
 

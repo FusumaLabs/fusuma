@@ -358,7 +358,16 @@ Everything the toolkit draws through `fusuma-render-vello-cpu` today, and what i
 - squircles; borders with a paint
 - linear, radial and sweep gradients by span; images with the ported sampler and extend modes, kept by id
 - layer filters (ported): blur, drop shadow, the colour ones; `blur_backdrop`
-- affine transforms
+- [x] affine transforms (with `alloc`; `Capabilities::transforms`): boxes, circles, shapes, paths, strokes and clips are
+  outlines mapped through the transform, so their edges are exact at any scale or turn; text, images, gradients,
+  shaders and shadows are drawn into a scratch picture and sampled through the inverse, bilinear, an image's or a square
+  gradient's edge cut exactly by its mapped box; groups and blur layers cover the device box round theirs; a transform
+  that comes back to a whole-pixel move takes the fast ways again. Evidence: `a_turned_box_is_the_turned_polygon`
+  (30 degrees and a fraction of a pixel, against the true polygon: no pixel over 4/255),
+  `a_scale_by_two_draws_what_twice_the_size_draws`, `text_and_images_are_drawn_through_the_transform`,
+  `a_clip_under_a_turn_is_turned_and_moves_compose`, `transforms_compose_in_user_space_and_pictures_turn_with_them`,
+  conformance `transforms`, fuzz `sumie_cpu` and `draw` (which found a group's box overflowing after a far move,
+  fixed). Open: a backdrop blur under a transform reports false (the caller draws its fallback)
 - text at run time: `skrifa` outlines through our filler into the atlas, sub-pixel positions, colour glyphs and
   hinting from the ported glyph code
 - SIMD spans held to scalar bit for bit; bands across threads

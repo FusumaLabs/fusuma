@@ -5,6 +5,8 @@ mod frame;
 mod icon;
 mod mono;
 mod pixel;
+#[cfg(feature = "alloc")]
+mod transform;
 
 use crate::raster::{self, cover, fill, soft};
 
@@ -79,6 +81,9 @@ struct State {
     /// How many clips by a path ([`Renderer::clip_path`]) and by a mask are open: the first that many of
     /// `Embedded::masks` (with `alloc`; always 0 without).
     masks: u8,
+    /// The transform from user space to device pixels when it is more than a move by whole pixels (`tx`, `ty`); only
+    /// with `alloc`.
+    xf: Option<fusuma_render::Affine>,
 }
 
 /// A clip by a path or a mask: how much of each pixel of `area` (device pixels) it leaves, row by row.
@@ -328,6 +333,7 @@ impl<P: Pixel, T: DrawTarget<Color = P>, L> Embedded<T, L> {
             ty: 0,
             round: [None; ROUNDS],
             masks: 0,
+            xf: None,
         };
         Self {
             target,
@@ -743,6 +749,18 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
     }
 
     /// [`blend`](Self::blend) with no rounded clip to look at.
+    /// One pixel at `alpha` of `color`, the clip already counted.
+    #[cfg(feature = "alloc")]
+    fn blend_plain_one(
+        &mut self,
+        x: i32,
+        y: i32,
+        alpha: u8,
+        color: P,
+    ) -> Result<(), Error<T::Error>> {
+        self.blend_plain(x, y, &[alpha], color)
+    }
+
     fn blend_plain(
         &mut self,
         x: i32,
@@ -1279,7 +1297,7 @@ where
             effects: blend,
             layers: blend && !self.store.as_ref().is_empty(),
             retains_picture: true,
-            transforms: false,
+            transforms: cfg!(feature = "alloc"),
             squircle: true,
         }
     }
@@ -1300,12 +1318,24 @@ where
     }
 
     fn clip(&mut self, rect: Rect) -> Result<(), Self::Error> {
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            return self.xf_clip_shape(xf, rect, fusuma_render::Shape::Rect);
+        }
         let device = rect.translate(self.state.tx, self.state.ty);
         self.state.clip = self.state.clip.intersect(&device);
         Ok(())
     }
 
     fn clip_rounded(&mut self, rect: Rect, radius: u32) -> Result<(), Self::Error> {
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            return self.xf_clip_shape(
+                xf,
+                rect,
+                fusuma_render::Shape::rounded(radius.min(u32::from(u16::MAX)) as u16),
+            );
+        }
         self.clip(rect)?;
         let device = rect.translate(self.state.tx, self.state.ty);
         let rad = i64::from(radius.min(device.w / 2).min(device.h / 2));
@@ -1321,6 +1351,10 @@ where
 
     // A path that is a rectangle is a clip this renderer holds; any other shape needs a mask it does not keep.
     fn clip_path(&mut self, path: &[PathCmd]) -> Result<bool, Self::Error> {
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            return self.xf_clip_path(xf, path).map(|()| true);
+        }
         if let Some(rect) = fusuma_render::as_rect(path) {
             return self.clip(rect).map(|()| true);
         }
@@ -1347,6 +1381,9 @@ where
     }
 
     fn shift_area(&mut self, rect: Rect, dy: i32) -> bool {
+        if self.state.xf.is_some() {
+            return false;
+        }
         let device = rect.translate(self.state.tx, self.state.ty);
         let surface = Rect::new(0, 0, self.size.w, self.size.h);
         if device.is_empty() || device.intersect(&surface) != device {
@@ -1356,7 +1393,23 @@ where
             .shift_rows(device.x, device.y, device.w, device.h, dy)
     }
 
+    // Any transform with `alloc`; a move by whole pixels without.
+    fn transform(&mut self, to: fusuma_render::Affine) -> Result<bool, Self::Error> {
+        #[cfg(feature = "alloc")]
+        return Ok(self.take_transform(to));
+        #[cfg(not(feature = "alloc"))]
+        match to.as_translation() {
+            Some((dx, dy)) => self.translate(dx, dy).map(|()| true),
+            None => Ok(false),
+        }
+    }
+
     fn translate(&mut self, dx: i32, dy: i32) -> Result<(), Self::Error> {
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            self.state.xf = Some(fusuma_render::Affine::translate(dx as f32, dy as f32).then(xf));
+            return Ok(());
+        }
         self.state.tx = self.state.tx.saturating_add(dx);
         self.state.ty = self.state.ty.saturating_add(dy);
         Ok(())
@@ -1387,6 +1440,10 @@ where
         shape: fusuma_render::Shape,
         paint: fusuma_render::Paint,
     ) -> Result<(), Self::Error> {
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            return self.xf_fill_shape(xf, rect, shape, paint);
+        }
         let fusuma_render::Paint::Solid(color) = paint else {
             return fusuma_render::shape::fill(self, rect, shape, paint);
         };
@@ -1405,6 +1462,10 @@ where
         shape: fusuma_render::Shape,
         border: fusuma_render::Border,
     ) -> Result<(), Self::Error> {
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            return self.xf_stroke_shape(xf, rect, shape, border);
+        }
         if shape.uniform(rect).is_some() && !matches!(shape, fusuma_render::Shape::Squircle { .. })
         {
             return fusuma_render::shape::stroke(self, rect, shape, border);
@@ -1415,6 +1476,16 @@ where
     }
 
     fn fill_rect(&mut self, rect: Rect, radius: u32, color: Color) -> Result<(), Self::Error> {
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            return self.xf_shape(
+                xf,
+                rect,
+                fusuma_render::Shape::rounded(radius.min(u32::from(u16::MAX)) as u16),
+                None,
+                color,
+            );
+        }
         if rect.is_empty() || color.a == 0 {
             return Ok(());
         }
@@ -1445,6 +1516,10 @@ where
         radius: u32,
         gradient: Gradient,
     ) -> Result<(), Self::Error> {
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            return self.xf_gradient(xf, rect, radius, gradient);
+        }
         if rect.is_empty() {
             return Ok(());
         }
@@ -1487,6 +1562,10 @@ where
         shader: &dyn Shader,
         uniforms: Uniforms,
     ) -> Result<(), Self::Error> {
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            return self.xf_shader(xf, rect, radius, shader, uniforms);
+        }
         if rect.is_empty() {
             return Ok(());
         }
@@ -1501,6 +1580,16 @@ where
     }
 
     fn draw_shadow(&mut self, rect: Rect, radius: u32, shadow: Shadow) -> Result<(), Self::Error> {
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            return self.xf_elevation(
+                xf,
+                rect,
+                fusuma_render::Shape::rounded(radius.min(u32::from(u16::MAX)) as u16),
+                (shadow, Shadow::drop(0, 0, 0)),
+                false,
+            );
+        }
         if rect.is_empty() || shadow.color.a == 0 || !self.target.can_blend() {
             return Ok(());
         }
@@ -1523,6 +1612,10 @@ where
         shape: fusuma_render::Shape,
         shadow: Shadow,
     ) -> Result<(), Self::Error> {
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            return self.xf_inner_shadow(xf, rect, shape, shadow);
+        }
         let b = shape.bounds(rect);
         if b.is_empty() || shadow.color.a == 0 || !self.target.can_blend() {
             return Ok(());
@@ -1583,6 +1676,10 @@ where
         ambient: Shadow,
         cut: bool,
     ) -> Result<(), Self::Error> {
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            return self.xf_elevation(xf, rect, shape, (key, ambient), cut);
+        }
         let b = shape.bounds(rect);
         if b.is_empty() || !self.target.can_blend() {
             return Ok(());
@@ -1619,6 +1716,12 @@ where
     // The group is drawn alone on a clear area (as wide as the blur reaches past `rect`), which needs a target that
     // keeps alpha (RGBA8) and room in the store for what was there; it is then blurred and put over that.
     fn push_blur_layer(&mut self, rect: Rect, sigma: u32) -> Result<bool, Self::Error> {
+        // Under a transform the group's box is the device box round it, and the blur is in device pixels.
+        #[cfg(feature = "alloc")]
+        let rect = match self.xf() {
+            Some(xf) => Self::xf_area(xf, rect),
+            None => rect,
+        };
         let (passes, reach) = gauss_boxes(sigma);
         if sigma == 0 || P::BITS[3] == 0 || !self.target.can_blend() || cfg!(not(feature = "alloc"))
         {
@@ -1659,6 +1762,11 @@ where
     // A clip by the mask (with `alloc`): each thing drawn in the group shows through it, which is the group shown through
     // it except where the group's own translucent parts lie over each other.
     fn push_mask_layer(&mut self, rect: Rect, alpha: &[u8]) -> Result<bool, Self::Error> {
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            let area = Self::xf_area(xf, rect);
+            return self.push_layer(area, 255).map(|_| false);
+        }
         let fits = (rect.w as usize).checked_mul(rect.h as usize) == Some(alpha.len())
             && !alpha.is_empty();
         #[cfg(feature = "alloc")]
@@ -1707,10 +1815,21 @@ where
         alpha: u8,
         mode: BlendMode,
     ) -> Result<bool, Self::Error> {
+        // Under a transform the group's box is the device box round it.
+        #[cfg(feature = "alloc")]
+        let rect = match self.xf() {
+            Some(xf) => Self::xf_area(xf, rect),
+            None => rect,
+        };
         self.push_layer_kept(rect, alpha, mode, false)
     }
 
     fn blur_backdrop(&mut self, rect: Rect, radius: u32, blur: u32) -> Result<bool, Self::Error> {
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            let _ = xf;
+            return Ok(false);
+        }
         if blur == 0 || rect.is_empty() {
             return Ok(true);
         }
@@ -1813,6 +1932,16 @@ where
         width: u32,
         color: Color,
     ) -> Result<(), Self::Error> {
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            return self.xf_shape(
+                xf,
+                rect,
+                fusuma_render::Shape::rounded(radius.min(u32::from(u16::MAX)) as u16),
+                Some(width),
+                color,
+            );
+        }
         if rect.is_empty() || width == 0 || color.a == 0 {
             return Ok(());
         }
@@ -1858,6 +1987,10 @@ where
     }
 
     fn fill_circle(&mut self, center: Point, radius: u32, color: Color) -> Result<(), Self::Error> {
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            return self.xf_circle(xf, center, radius, color);
+        }
         if color.a == 0 || !Self::point_ok(self.shift(center)) || radius > MAX_EXTENT {
             return Ok(());
         }
@@ -1870,6 +2003,10 @@ where
     }
 
     fn fill_path(&mut self, path: &[PathCmd], color: Color) -> Result<(), Self::Error> {
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            return self.xf_path(xf, path, color);
+        }
         if color.a == 0 || !self.path_ok(path) {
             return Ok(());
         }
@@ -1883,6 +2020,10 @@ where
         width: u32,
         color: Color,
     ) -> Result<(), Self::Error> {
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            return self.xf_stroke(xf, path, width, color);
+        }
         if width == 0 || color.a == 0 || !self.path_ok(path) {
             return Ok(());
         }
@@ -1893,6 +2034,10 @@ where
     }
 
     fn draw_text(&mut self, text: &str, at: Point, style: &TextStyle) -> Result<(), Self::Error> {
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            return self.xf_text(xf, text, at, style);
+        }
         if text.is_empty() || style.color.a == 0 {
             return Ok(());
         }
@@ -1962,11 +2107,23 @@ where
     }
 
     fn draw_image(&mut self, image: &Image<'_>, at: Point) -> Result<(), Self::Error> {
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            return self.xf_image(
+                xf,
+                image,
+                Rect::new(at.x, at.y, image.width(), image.height()),
+            );
+        }
         let origin = self.shift(at);
         self.image_rows(image, origin, (image.width(), image.height()))
     }
 
     fn draw_image_in(&mut self, image: &Image<'_>, rect: Rect) -> Result<(), Self::Error> {
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            return self.xf_image(xf, image, rect);
+        }
         let origin = self.shift(Point::new(rect.x, rect.y));
         self.image_rows(image, origin, (rect.w, rect.h))
     }
@@ -2420,6 +2577,259 @@ mod tests {
         assert!(at(23, 20).r > 0, "spread left: {:?}", at(23, 20));
         assert_eq!(at(5, 20), Color::rgb(0, 0, 200), "far off, what was under");
         assert_eq!(at(30, 20).b.max(200), at(30, 20).b, "over the blue");
+    }
+
+    /// How much of pixel `(x, y)` the polygon `pts` covers (16 by 16 samples, even-odd), 0 to 255.
+    #[cfg(feature = "alloc")]
+    fn true_cover(pts: &[(f32, f32)], x: i32, y: i32) -> u8 {
+        let mut c = 0;
+        for j in 0..16 {
+            for i in 0..16 {
+                let (px, py) = (
+                    x as f32 + (i as f32 + 0.5) / 16.0,
+                    y as f32 + (j as f32 + 0.5) / 16.0,
+                );
+                let mut inside = false;
+                for k in 0..pts.len() {
+                    let (a, b) = (pts[k], pts[(k + 1) % pts.len()]);
+                    if (a.1 > py) != (b.1 > py) && px < a.0 + (py - a.1) / (b.1 - a.1) * (b.0 - a.0)
+                    {
+                        inside = !inside;
+                    }
+                }
+                c += u32::from(inside);
+            }
+        }
+        ((c * 255 + 128) / 256) as u8
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn a_turned_box_is_the_turned_polygon() {
+        use fusuma_render::Affine;
+        // 30 degrees about the box's middle, and moved by a fraction of a pixel.
+        let (sin, cos) = (0.5f32, 0.866_025_4f32);
+        let rect = Rect::new(20, 24, 40, 20);
+        let xf = Affine::about(Affine::rotate(sin, cos), Point::new(40, 34))
+            .then(Affine::translate(0.25, 0.5));
+        let mut r = wide(80, 70, 0);
+        r.clear(Color::BLACK).unwrap();
+        r.save().unwrap();
+        assert!(r.transform(xf).unwrap());
+        r.fill_rect(rect, 0, Color::WHITE).unwrap();
+        r.restore().unwrap();
+        let corners = [(20.0, 24.0), (60.0, 24.0), (60.0, 44.0), (20.0, 44.0)].map(|p| xf.apply(p));
+        let (mut sum, mut most) = (0u32, 0u8);
+        for y in 0..70 {
+            for x in 0..80 {
+                let d = r
+                    .pixel(x, y)
+                    .unwrap()
+                    .g
+                    .abs_diff(true_cover(&corners, x, y));
+                sum += u32::from(d);
+                most = most.max(d);
+            }
+        }
+        assert!(most <= 4 && sum < 80 * 70 / 4, "largest {most}, sum {sum}");
+        // Restored: drawing is plain again.
+        r.fill_rect(Rect::new(0, 0, 2, 2), 0, Color::rgb(255, 0, 0))
+            .unwrap();
+        assert_eq!(r.pixel(1, 1), Some(Color::rgb(255, 0, 0)));
+        assert_eq!(r.pixel(2, 2), Some(Color::BLACK));
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn a_scale_by_two_draws_what_twice_the_size_draws() {
+        use fusuma_render::Affine;
+        let scene = |r: &mut Wide| {
+            r.fill_rect(Rect::new(3, 4, 10, 6), 3, Color::rgb(200, 80, 40))
+                .unwrap();
+            r.fill_circle(Point::new(20, 20), 5, Color::rgb(40, 200, 90))
+                .unwrap();
+            r.stroke_rect(Rect::new(26, 4, 10, 10), 2, 1, Color::WHITE)
+                .unwrap();
+        };
+        let mut a = wide(80, 60, 0);
+        a.clear(Color::BLACK).unwrap();
+        a.save().unwrap();
+        assert!(a.transform(Affine::scale(2.0, 2.0)).unwrap());
+        scene(&mut a);
+        a.restore().unwrap();
+        let mut b = wide(80, 60, 0);
+        b.clear(Color::BLACK).unwrap();
+        b.fill_rect(Rect::new(6, 8, 20, 12), 6, Color::rgb(200, 80, 40))
+            .unwrap();
+        b.stroke_rect(Rect::new(52, 8, 20, 20), 4, 2, Color::WHITE)
+            .unwrap();
+        // The box and the ring are the same; the disc of radius 5 (an edge 5.5 from the centre pixel's middle) is one of
+        // 11 at twice the size, round the middle of pixels 40 and 41.
+        for (x, y) in [
+            (6, 8),
+            (15, 13),
+            (25, 19),
+            (5, 8),
+            (52, 8),
+            (55, 11),
+            (60, 18),
+        ] {
+            assert_eq!(a.pixel(x, y), b.pixel(x, y), "at {x},{y}");
+        }
+        assert_eq!(a.pixel(41, 41).unwrap().g, 200, "the disc's middle");
+        assert_eq!(a.pixel(41, 28).unwrap().g, 0, "past its top (30)");
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn text_and_images_are_drawn_through_the_transform() {
+        use fusuma_render::Affine;
+        let style = TextStyle::new(15, Color::WHITE).font(fusuma_render::Font::Bitmap);
+        let mut plain = wide(80, 30, 0);
+        plain.clear(Color::BLACK).unwrap();
+        plain.draw_text("Wi", Point::new(10, 6), &style).unwrap();
+        // Half a pixel to the right: each pixel the mean of its own and the one left of it.
+        let mut half = wide(80, 30, 0);
+        half.clear(Color::BLACK).unwrap();
+        half.save().unwrap();
+        assert!(half.transform(Affine::translate(0.5, 0.0)).unwrap());
+        half.draw_text("Wi", Point::new(10, 6), &style).unwrap();
+        half.restore().unwrap();
+        let (mut lit, mut off) = (0, 0u32);
+        for y in 0..30 {
+            for x in 1..80 {
+                let want = (u32::from(plain.pixel(x, y).unwrap().g)
+                    + u32::from(plain.pixel(x - 1, y).unwrap().g))
+                    / 2;
+                let got = u32::from(half.pixel(x, y).unwrap().g);
+                off = off.max(got.abs_diff(want));
+                lit += u32::from(got > 0);
+            }
+        }
+        assert!(lit > 20 && off <= 2, "lit {lit}, off {off}");
+        // An image of two pixels scaled by eight: a smooth ramp between them, and nothing past its box.
+        let data = [255u8, 0, 0, 255, 0, 0, 255, 255];
+        let img = fusuma_render::Image::new(2, 1, &data).unwrap();
+        let mut r = wide(40, 20, 0);
+        r.clear(Color::BLACK).unwrap();
+        r.save().unwrap();
+        assert!(r.transform(Affine::scale(8.0, 8.0)).unwrap());
+        r.draw_image(&img, Point::new(1, 1)).unwrap();
+        r.restore().unwrap();
+        let at = |x| r.pixel(x, 12).unwrap();
+        assert_eq!((at(8).r, at(8).b), (255, 0), "the red pixel's left");
+        assert_eq!((at(23).r, at(23).b), (0, 255), "the blue one's right");
+        assert!(
+            at(16).r > 60 && at(16).b > 60,
+            "between them a mix: {:?}",
+            at(16)
+        );
+        assert_eq!(at(24), Color::BLACK, "past its box");
+        assert_eq!(r.pixel(12, 5), Some(Color::BLACK), "above it");
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn a_layer_under_a_transform_after_a_far_move_covers_the_drawing() {
+        use fusuma_render::Affine;
+        // Found by the fuzzer: a move to the end of `i32`, then a scale, then a group.
+        let mut r = wide(40, 40, 40 * 40 * 2);
+        r.clear(Color::BLACK).unwrap();
+        r.translate(i32::MIN, 0).unwrap();
+        r.translate(i32::MAX, 0).unwrap();
+        r.translate(11, 0).unwrap();
+        assert!(r.transform(Affine::scale(2.0, 2.0)).unwrap());
+        assert!(r.push_layer(Rect::new(0, 0, 10, 10), 128).unwrap());
+        r.fill_rect(Rect::new(0, 0, 10, 10), 0, Color::WHITE)
+            .unwrap();
+        r.pop_layer().unwrap();
+        // The box lands at 10 (a move of 10, after `MIN + MAX = -1`), twice the size, at half its strength.
+        assert_eq!(r.pixel(15, 5).unwrap().g, 128);
+        assert_eq!(r.pixel(5, 5).unwrap().g, 0);
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn transforms_compose_in_user_space_and_pictures_turn_with_them() {
+        use fusuma_render::Affine;
+        // A move of 40 across, then a scale by two: the scale is of the moved space, so a box at 0 lands at 40.
+        let mut r = wide(100, 40, 0);
+        r.clear(Color::BLACK).unwrap();
+        r.save().unwrap();
+        assert!(r.transform(Affine::translate(40.0, 0.0)).unwrap());
+        assert!(r.transform(Affine::scale(2.0, 2.0)).unwrap());
+        assert!(
+            !r.shift_area(Rect::new(0, 0, 4, 4), 1),
+            "no shifting rows under a scale"
+        );
+        r.fill_rect(Rect::new(0, 0, 5, 5), 0, Color::WHITE).unwrap();
+        r.restore().unwrap();
+        assert_eq!(r.pixel(40, 0), Some(Color::WHITE));
+        assert_eq!(r.pixel(49, 9), Some(Color::WHITE));
+        assert_eq!(r.pixel(39, 0), Some(Color::BLACK));
+        assert_eq!(r.pixel(50, 0), Some(Color::BLACK));
+        // An image under a quarter turn about its middle: its left column is at the top.
+        let data = [255u8, 0, 0, 255, 0, 0, 255, 255];
+        let img = fusuma_render::Image::new(2, 1, &data).unwrap();
+        let mut r = wide(40, 40, 0);
+        r.clear(Color::BLACK).unwrap();
+        r.save().unwrap();
+        assert!(
+            r.transform(Affine::about(Affine::rotate(1.0, 0.0), Point::new(20, 20)))
+                .unwrap()
+        );
+        r.draw_image_in(&img, Rect::new(10, 15, 20, 10)).unwrap();
+        r.restore().unwrap();
+        // The box's long side now runs down: red at the top, blue at the bottom.
+        let (top, bottom) = (r.pixel(20, 12).unwrap(), r.pixel(20, 27).unwrap());
+        assert!(top.r > 200 && top.b < 50, "{top:?}");
+        assert!(bottom.b > 200 && bottom.r < 50, "{bottom:?}");
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn a_clip_under_a_turn_is_turned_and_moves_compose() {
+        use fusuma_render::Affine;
+        // A quarter turn about (30, 30): a clip of the top half becomes the right half.
+        let xf = Affine::about(Affine::rotate(1.0, 0.0), Point::new(30, 30));
+        let mut r = wide(60, 60, 0);
+        r.clear(Color::BLACK).unwrap();
+        r.save().unwrap();
+        assert!(r.transform(xf).unwrap());
+        r.clip(Rect::new(0, 0, 60, 30)).unwrap();
+        // A move under the turn is turned too: right by 0 and down by... a move of (0, 0) changes nothing.
+        r.translate(0, 0).unwrap();
+        r.fill_rect(Rect::new(0, 0, 60, 60), 0, Color::WHITE)
+            .unwrap();
+        r.restore().unwrap();
+        assert_eq!(r.pixel(45, 30), Some(Color::WHITE), "right half");
+        assert_eq!(r.pixel(15, 30), Some(Color::BLACK), "left half");
+        // A whole-pixel move after a turn is turned: down in user space is left on the screen.
+        let mut r = wide(60, 60, 0);
+        r.clear(Color::BLACK).unwrap();
+        r.save().unwrap();
+        assert!(r.transform(xf).unwrap());
+        r.translate(0, 10).unwrap();
+        r.fill_rect(Rect::new(28, 28, 4, 4), 0, Color::WHITE)
+            .unwrap();
+        r.restore().unwrap();
+        assert_eq!(r.pixel(20, 30), Some(Color::WHITE), "moved left by 10");
+        assert_eq!(r.pixel(30, 30), Some(Color::BLACK));
+        // A transform that undoes itself is a plain move again, and a flat one draws nothing.
+        let mut r = wide(20, 20, 0);
+        r.clear(Color::BLACK).unwrap();
+        r.save().unwrap();
+        assert!(r.transform(Affine::scale(2.0, 2.0)).unwrap());
+        assert!(r.transform(Affine::scale(0.5, 0.5)).unwrap());
+        assert!(
+            r.shift_area(Rect::new(0, 0, 4, 4), 1),
+            "plain again: the fast ways work"
+        );
+        assert!(r.transform(Affine::scale(0.0, 1.0)).unwrap());
+        r.draw_text("W", Point::new(2, 2), &TextStyle::new(15, Color::WHITE))
+            .unwrap();
+        r.restore().unwrap();
+        assert!((0..20).all(|y| (0..20).all(|x| r.pixel(x, y) == Some(Color::BLACK))));
     }
 
     /// A renderer whose `draw_elevation` and `draw_shadow` are the defaults (stacked boxes).

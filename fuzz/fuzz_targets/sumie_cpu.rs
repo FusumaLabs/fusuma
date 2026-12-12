@@ -1,6 +1,6 @@
 #![no_main]
 //! `sumie`'s CPU filler on its own (`docs/plans/SUMIE.md`, S2): random paths and strokes of any size, filled and stroked
-//! on RGBA8 under a random clip and translation, through path clips, mask layers, blur layers and faded groups. Nothing panics, nothing is written outside the clip, every pixel stays
+//! on RGBA8 under a random clip, translation and affine transform, through path clips, mask layers, blur layers and faded groups. Nothing panics, nothing is written outside the clip, every pixel stays
 //! premultiplied, and white on black stays grey (one coverage for every channel).
 
 use fusuma_render::{Color, Dash, PathCmd, Point, Probe, Rect, Renderer};
@@ -62,7 +62,7 @@ fuzz_target!(|data: &[u8]| {
         let width = u32::from(b.u8() % 40);
         let white = Color::WHITE;
         let area = Rect::new(b.i32(), b.i32(), u32::from(b.u8()), u32::from(b.u8()));
-        match b.u8() % 9 {
+        match b.u8() % 12 {
             0 => drop(r.fill_path(&path, white)),
             1 => drop(r.stroke_path(&path, width, white)),
             2 => drop(r.stroke_path_dashed(&path, width, Dash::new(u32::from(b.u8() % 20), u32::from(b.u8() % 20)), white)),
@@ -78,6 +78,24 @@ fuzz_target!(|data: &[u8]| {
             5 => drop(r.push_blur_layer(area, u32::from(b.u8() % 24))),
             6 => drop(r.push_layer(area, b.u8())),
             7 => drop(r.pop_layer()),
+            9 => {
+                r.save().unwrap();
+                let f = |b: &mut Bytes| (f32::from(b.u8()) - 128.0) / [1.0, 16.0, 0.01, 1e6][usize::from(b.u8() % 4)];
+                let xf = fusuma_render::Affine([f(&mut b), f(&mut b), f(&mut b), f(&mut b), f(&mut b), f(&mut b)]);
+                drop(r.transform(xf));
+            }
+            10 => {
+                let style = fusuma_render::TextStyle::new(u32::from(b.u8() % 40), white);
+                drop(r.draw_text("Wg", b.point(), &style));
+                let px = [255u8, 255, 255, 255, 90, 90, 90, 128];
+                drop(r.draw_image_in(&fusuma_render::Image::new(2, 1, &px).unwrap(), area));
+            }
+            11 => {
+                let s = fusuma_render::effects::Shadow::drop(u32::from(b.u8() % 30), i32::from(b.u8() % 9), b.u8());
+                drop(r.draw_elevation(area, fusuma_render::Shape::rounded(u16::from(b.u8() % 20)), s, s, b.u8() % 2 == 0));
+                drop(r.fill_gradient(area, u32::from(b.u8() % 20), fusuma_render::Gradient::vertical(white, Color::BLACK)));
+                drop(r.clip(area));
+            }
             _ => drop(r.restore()),
         }
     }
