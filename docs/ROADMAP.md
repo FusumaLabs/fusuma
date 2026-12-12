@@ -181,6 +181,12 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
   Held to exact areas (300 polygons), to Vello (500 random scenes, mean 0.57/255) and to the true stroke (curves nearer
   it than Vello in every case measured); fuzz target `sumie_cpu`. Faster than the filler it replaced (blob 40 to 35
   us, tick 35 to 20); C6 firmware 19 KB larger
+- [x] **One renderer under one name**: `fusuma-render-integer` (a `pub use sumie::*`) and the `renderer-*` features
+  are gone; `fusuma` has one feature, `sumie` (default), re-exported as `fusuma::sumie`, and sumie's features follow
+  `fusuma`'s. `Backend` became `PixelFormat::{Rgb565, Rgba8}` (`pixels = "rgb565"` in `fusuma.toml`, `--pixels`, `just
+  showcase-chip`): what used to be two renderers is sumie writing a panel's format or a window's. A board with a heap
+  (ESP-IDF) gets sumie's heap room, and with the `text` feature text laid out at run time on RGB565; not run on
+  hardware yet, built for RISC-V in the embedded matrix
 - [x] **Vello removed: Fusuma draws with sumie only** (`docs/plans/SUMIE.md` S4, ahead of S3): the three Vello crates
   are gone, Vello lives on only as `crates/vello-oracle`, the reference sumie's tests compare with. `Backend` is
   `Integer` and `Sumie`; every host draws with sumie on the CPU (no GPU drawing until S3). The allocation tests pass on

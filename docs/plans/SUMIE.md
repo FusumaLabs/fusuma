@@ -487,7 +487,8 @@ drawing until S3). What it took in sumie: a path's edges, a row's live edges and
 chip) before the heap; clips by a path in one arena; the room of a transformed drawing kept; 64 nested saves with
 `alloc`; a faded group that drew nothing no longer changes what is under it (a bug the switch found). The allocation
 tests of `fusuma` and the gallery pass on sumie. Open from this section: the last release of the 0.2.0 Vello crates
-on crates.io; `fusuma-render-integer` stays (chips name it).
+on crates.io. Then `fusuma-render-integer` went too (one renderer, one name): `Backend` is `PixelFormat::{Rgb565,
+Rgba8}`, and a chip with a heap may use sumie's heap room and run-time text.
 
 
 `fusuma-render-vello`, `fusuma-render-vello-cpu`, `fusuma-render-vello-common` deleted; `Backend::VelloCpu` and
