@@ -683,3 +683,37 @@ fn squircles_are_superellipses() {
         }
     }
 }
+
+#[test]
+fn a_shadow_follows_corners_that_differ() {
+    use fusuma_render::{Shape, effects::Shadow};
+    // A box round only at its top left: its shadow is round there and square at the other corners, as Vello's blurred
+    // shadow of that box is (held to the true Gaussian of the box's own shape).
+    let (w, h) = (120u16, 100u16);
+    let rect = Rect::new(30, 25, 60, 50);
+    let s = Shadow {
+        offset: (0, 0),
+        blur: 12,
+        spread: 0,
+        color: Color::rgba(0, 0, 0, 255),
+    };
+    let mut a = sumie(w, h);
+    a.clear(Color::WHITE).unwrap();
+    a.draw_elevation(
+        rect,
+        Shape::Rounded([24, 0, 0, 0]),
+        s,
+        Shadow::drop(0, 0, 0),
+        false,
+    )
+    .unwrap();
+    let corner = |r: &Sumie, x: i32, y: i32| r.pixel(x, y).unwrap().g;
+    // Just outside each corner along its diagonal: the round one is lighter.
+    let (tl, tr) = (corner(&a, 28, 23), corner(&a, 91, 23));
+    let (br, bl) = (corner(&a, 91, 76), corner(&a, 28, 76));
+    assert!(tl > tr + 30, "round top left {tl}, square top right {tr}");
+    assert!(
+        tr.abs_diff(br) <= 2 && br.abs_diff(bl) <= 2,
+        "{tr} {br} {bl}"
+    );
+}

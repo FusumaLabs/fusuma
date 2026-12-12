@@ -30,10 +30,12 @@ pub(crate) struct Soft {
     fh: i64,
     /// Its shorter side, what the far edge takes back from the near one's share.
     side: i64,
-    /// The radius of its corners, as the blur rounds them.
-    rad: i64,
-    /// The lengths of the corners' superellipse ([`norm_row`]), whose exponent is in 256ths from 2 to 3.5.
-    norm: [u32; 33],
+    /// Its corners as the blur rounds them, top left then clockwise: the radius of each and the lengths of its
+    /// superellipse ([`norm_row`]), whose exponent is in 256ths from 2 to 3.5.
+    corners: [Corner; 4],
+    /// The largest radius of the corners of the top half and of the bottom half: where a row stops being straight.
+    top: i64,
+    bottom: i64,
     /// 128 / blur, in 65536ths and rounded up (0 for no blur).
     per: i64,
     /// How far each side of an edge the fall-off reaches: the blur (0: a hard edge).
@@ -152,10 +154,32 @@ pub(crate) const fn scaled(share: u32, alpha: u8) -> u8 {
     ((share * alpha as u32 + 128) >> 8) as u8
 }
 
+/// One corner of a shadow: its radius as the blur rounds it, and its superellipse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Corner {
+    rad: i64,
+    norm: [u32; 33],
+}
+
+/// A row of a shadow ([`Soft::row`]): the share of its straight middle, how far it is past where its corners begin
+/// (the larger of the two, over 0 where it is not straight), and whether it is in the bottom half.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Row {
+    pub(crate) share: u32,
+    pub(crate) past: i64,
+    /// The corners left and right of the middle in this row's half, and how far the row is past where each begins.
+    sides: [(u8, i64); 2],
+}
+
 impl Soft {
     /// The shadow of a box of `size` with its top left corner at `at` (device pixels, the shadow's offset counted in) and
-    /// corners of `radius`; none when the spread leaves nothing of it.
-    pub(crate) fn new(at: (i64, i64), size: (u32, u32), radius: u32, s: &Shadow) -> Option<Self> {
+    /// corners of `radii` (top left, then clockwise); none when the spread leaves nothing of it.
+    pub(crate) fn new(
+        at: (i64, i64),
+        size: (u32, u32),
+        radii: [u32; 4],
+        s: &Shadow,
+    ) -> Option<Self> {
         let spread = i64::from(s.spread);
         let (w, h) = (
             i64::from(size.0) + 2 * spread,
@@ -168,22 +192,32 @@ impl Soft {
         let blur = i64::from(s.blur.min(4096));
         let (width, height) = (UNIT * w, UNIT * h);
         let side = width.min(height);
-        let rad = (UNIT * (i64::from(radius) + spread)).clamp(0, side / 2);
+        let rads = radii.map(|r| (UNIT * (i64::from(r) + spread)).clamp(0, side / 2));
+        let rad = rads.into_iter().max().unwrap_or(0);
         // The deviation, 3/8 of the blur.
         let dev = 6 * blur;
-        // The corner as Vello rounds it: a superellipse of radius `r1` and exponent `2 r1 / r0`, the corner's radius
+        // A corner as Vello rounds it: a superellipse of radius `r1` and exponent `2 r1 / r0`, the corner's radius
         // grown by twice and by 1.15 times the deviation.
         let hyp = |a: i64, b: i64| {
             (u128::from(a.unsigned_abs()).pow(2) + u128::from(b.unsigned_abs()).pow(2)).isqrt()
                 as i64
         };
-        let r0 = hyp(rad, dev * 23 / 20).min(side / 2);
-        let r1 = hyp(rad, dev * 2).min(side / 2);
-        let e = if r0 == 0 {
-            512
-        } else {
-            (512 * r1 / r0).clamp(512, 896) as u32
+        let corner = |rad: i64| {
+            let r0 = hyp(rad, dev * 23 / 20).min(side / 2);
+            let r1 = hyp(rad, dev * 2).min(side / 2);
+            let e = if r0 == 0 {
+                512
+            } else {
+                (512 * r1 / r0).clamp(512, 896) as u32
+            };
+            Corner {
+                rad: r1,
+                norm: norm_row(e),
+            }
         };
+        // Most boxes have one radius: its corner is worked out once.
+        let first = corner(rads[0]);
+        let corners = rads.map(|r| if r == rads[0] { first } else { corner(r) });
         // A box narrow against its blur: the longer side is drawn in by `1.25 dev (exp(-(w/2dev)^2) - exp(-(h/2dev)^2))`.
         let (fw, fh, most) = if dev == 0 {
             (width / 2, height / 2, 256)
@@ -203,8 +237,9 @@ impl Soft {
             fw,
             fh,
             side,
-            rad: r1,
-            norm: norm_row(e),
+            corners,
+            top: corners[0].rad.max(corners[1].rad),
+            bottom: corners[2].rad.max(corners[3].rad),
             per: if blur == 0 {
                 0
             } else {
@@ -232,7 +267,7 @@ impl Soft {
             return if d < 0 { 256 } else { 0 };
         }
         // 0 the blur outside, 256 the blur inside, then the fall-off of a blurred edge.
-        let d = d.clamp(-self.blur, self.blur);
+        let d = d.max(-self.blur).min(self.blur);
         let t = (((self.blur - d) * self.per) >> 16).clamp(0, 256);
         u32::from(EDGE[t as usize])
     }
@@ -240,62 +275,100 @@ impl Soft {
     /// The share at a point `px` and `py` past where the corners begin (less than 0 short of it), Vello's closed form:
     /// how far the point is outside the box with its rounded corners, through the fall-off of the near edge less that of
     /// the far one.
-    fn at(&self, px: i64, py: i64) -> u32 {
-        let far = self.rad + self.blur;
+    fn at(&self, c: &Corner, px: i64, py: i64) -> u32 {
+        let far = c.rad + self.blur;
         let d = match (px > 0, py > 0) {
             // Beyond the reach along either: nothing (and no products of a far point).
             _ if px > far || py > far => return 0,
-            (true, true) => norm(px as u64, py as u64, &self.norm) as i64 - self.rad,
+            (true, true) => norm(px as u64, py as u64, &c.norm) as i64 - c.rad,
             // Beside a side or inside: the nearer edge.
-            _ => px.max(py) - self.rad,
+            _ => px.max(py) - c.rad,
         };
         let near = self.share(d).saturating_sub(self.share(d + self.side));
         (near * self.most + 128) >> 8
     }
 
-    /// How far row `y` is past where the corners begin.
-    const fn past_y(&self, y: i64) -> i64 {
-        (UNIT * y + HALF - self.cy).abs() - (self.fh - self.rad)
-    }
-
-    /// What every pixel of row `y` shares: its share where the sides count for nothing, and how far it is past where the
-    /// corners begin.
-    pub(crate) fn row(&self, y: i64) -> (u32, i64) {
-        let py = self.past_y(y);
-        (self.at(py.min(0), py), py)
+    /// Row `y`: the share where the sides count for nothing, how far it is past where its corners begin.
+    pub(crate) fn row(&self, y: i64) -> Row {
+        let dy = UNIT * y + HALF - self.cy;
+        let low = dy >= 0;
+        let most = if low { self.bottom } else { self.top };
+        // Down from the middle `|dy| - fh`, the same for every corner: the share of the straight middle.
+        let past = dy.abs() - (self.fh - most);
+        let share = self.at(
+            &self.corners[0],
+            i64::MIN / 4,
+            dy.abs() - self.fh + self.corners[0].rad,
+        );
+        let (l, r) = if low { (3, 2) } else { (0, 1) };
+        let py = |i: u8| dy.abs() - (self.fh - self.corners[usize::from(i)].rad);
+        Row {
+            share,
+            past,
+            sides: [(l, py(l)), (r, py(r))],
+        }
     }
 
     /// The alpha of pixel `(x, y)` for a colour with `alpha`.
     #[cfg(test)]
     pub(crate) fn alpha(&self, x: i64, y: i64, alpha: u8) -> u8 {
-        self.alpha_in(x, self.row(y), alpha)
+        self.alpha_in(x, &self.row(y), alpha)
     }
 
     /// The alpha of the pixel in column `x` of a `row` ([`row`](Self::row)) for a colour with `alpha`.
-    pub(crate) fn alpha_in(&self, x: i64, (_, py): (u32, i64), alpha: u8) -> u8 {
-        let px = (UNIT * x + HALF - self.cx).abs() - (self.fw - self.rad);
-        scaled(self.at(px, py), alpha)
+    pub(crate) fn alpha_in(&self, x: i64, row: &Row, alpha: u8) -> u8 {
+        let dx = UNIT * x + HALF - self.cx;
+        let (i, py) = row.sides[usize::from(dx >= 0)];
+        let c = &self.corners[usize::from(i)];
+        scaled(self.at(c, dx.abs() - (self.fw - c.rad), py), alpha)
     }
 
-    /// The alpha of column `x` on a straight row (one past no corner, [`row`](Self::row) not over 0), where the row is
-    /// not flat ([`flat`](Self::flat)): it is the column's alone, the same on every such row.
+    /// The alphas of the pixels of a `row` from column `x` on, into `out`, for a colour with `alpha`: the same as
+    /// [`alpha_in`](Self::alpha_in) for each, the corner and the row's place worked out once for each half of the box.
+    pub(crate) fn alphas_in(&self, x: i64, row: &Row, alpha: u8, out: &mut [u8]) {
+        // The columns left of the middle, then the rest.
+        let mid = (self.cx - HALF).div_euclid(UNIT) + 1;
+        let split = (mid - x).clamp(0, out.len() as i64) as usize;
+        let (left, right) = out.split_at_mut(split);
+        for (side, (part, from)) in [(left, x), (right, x + split as i64)]
+            .into_iter()
+            .enumerate()
+        {
+            let (i, py) = row.sides[side];
+            let c = &self.corners[usize::from(i)];
+            let mut dx = UNIT * from + HALF - self.cx;
+            let reach = self.fw - c.rad;
+            for v in part.iter_mut() {
+                *v = scaled(self.at(c, dx.abs() - reach, py), alpha);
+                dx += UNIT;
+            }
+        }
+    }
+
+    /// The alpha of column `x` on a straight row (one past no corner, [`Row::past`] not over 0), where the row is not
+    /// flat ([`flat`](Self::flat)): it is the column's alone, the same on every such row.
     pub(crate) fn side_alpha(&self, x: i64, alpha: u8) -> u8 {
-        let px = (UNIT * x + HALF - self.cx).abs() - (self.fw - self.rad);
-        scaled(self.at(px, i64::MIN / 4), alpha)
+        let dx = UNIT * x + HALF - self.cx;
+        let c = &self.corners[if dx < 0 { 0 } else { 1 }];
+        let px = dx.abs() - (self.fw - c.rad);
+        scaled(self.at(c, px, i64::MIN / 4), alpha)
     }
 
     /// The columns `[a, b)` of row `y` that all have the same share of the colour, and that share: where a pixel is no
     /// nearer a side than the row is to the top or bottom, and no corner is near, only how far down the row is counts.
     pub(crate) fn flat(&self, y: i64) -> (i64, i64, u32) {
-        let (share, py) = self.row(y);
-        let half = self.fw - self.rad + py.min(0);
-        if half <= 0 {
+        let row = self.row(y);
+        // Each side as far as its corner leaves it: `fw - rad` where the row passes a corner, less how far the row is
+        // inside the straight part.
+        let reach = |(i, py): (u8, i64)| self.fw - self.corners[usize::from(i)].rad + py.min(0);
+        let (left, right) = (reach(row.sides[0]), reach(row.sides[1]));
+        if left <= 0 || right <= 0 {
             return (0, 0, 0);
         }
-        // The pixels whose middle is within `half` of the middle of the box.
-        let a = (self.cx - half - HALF + UNIT - 1).div_euclid(UNIT);
-        let b = (self.cx + half - HALF).div_euclid(UNIT) + 1;
-        (a, b.max(a), share)
+        // The pixels whose middle is from `left` before the middle of the box to `right` after it.
+        let a = (self.cx - left - HALF + UNIT - 1).div_euclid(UNIT);
+        let b = (self.cx + right - HALF).div_euclid(UNIT) + 1;
+        (a, b.max(a), row.share)
     }
 }
 
@@ -319,7 +392,7 @@ mod tests {
             spread,
             color: Color::rgba(0, 0, 0, 255),
         };
-        Soft::new((20, 20), (40, 30), 6, &s).unwrap()
+        Soft::new((20, 20), (40, 30), [6; 4], &s).unwrap()
     }
 
     #[test]
@@ -397,8 +470,8 @@ mod tests {
             spread: 0,
             color: Color::rgba(0, 0, 0, 255),
         };
-        let round = Soft::new((20, 20), (40, 40), 14, &shadow).unwrap();
-        let square = Soft::new((20, 20), (40, 40), 0, &shadow).unwrap();
+        let round = Soft::new((20, 20), (40, 40), [14; 4], &shadow).unwrap();
+        let square = Soft::new((20, 20), (40, 40), [0; 4], &shadow).unwrap();
         // Just inside the corner of the box: under the square one, outside the round one's circle.
         assert!(square.alpha(22, 22, 255) > 200);
         assert!(round.alpha(22, 22, 255) < 30);
@@ -435,7 +508,7 @@ mod tests {
                 spread,
                 color: Color::rgba(0, 0, 0, 255),
             };
-            let Some(s) = Soft::new(at, size, radius, &shadow) else {
+            let Some(s) = Soft::new(at, size, [radius; 4], &shadow) else {
                 continue;
             };
             let _ = s.reach();
@@ -464,7 +537,7 @@ mod tests {
             spread: -15,
             color: Color::rgba(0, 0, 0, 255),
         };
-        assert_eq!(Soft::new((20, 20), (40, 30), 6, &none), None);
+        assert_eq!(Soft::new((20, 20), (40, 30), [6; 4], &none), None);
     }
 
     #[test]
@@ -477,7 +550,7 @@ mod tests {
                 color: Color::rgba(0, 0, 0, 255),
             };
             // Square corners on a tall box: the sides' fall-off reaches nearest the rows' flat part.
-            Soft::new((20, 20), (40, 90), 0, &s).unwrap()
+            Soft::new((20, 20), (40, 90), [0; 4], &s).unwrap()
         };
         let cases = [(0, 0), (4, 0), (12, 2), (60, -3), (3, 9), (7, 0)]
             .map(|(blur, spread)| (blur, soft(blur, spread)));

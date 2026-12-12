@@ -344,9 +344,11 @@ Everything the toolkit draws through `fusuma-render-vello-cpu` today, and what i
   0.51/255, largest 1), `a_path_clip_is_even_odd_nests_and_ends_with_its_restore`, fuzz `sumie_cpu` (which found a
   curve's points overflowing near the ends of `i32`, fixed). Open: compose modes (Porter-Duff) beside the blend modes
   sumie already mixes; a mask layer clips its group thing by thing rather than as a whole
-- [ ] **shadows: two soft shadows on any `Shape`, by the closed form of a blurred rounded box (ported), with spread, and
-  cut under a translucent box, coloured (glow) and inset** (done but for a shape whose corners differ, which casts the
-  box of its largest radius: `draw_elevation`, `draw_inner_shadow`, `vello_oracle::shadows_are_vellos_blurred_rounded_box`)
+- [x] **shadows: two soft shadows on any `Shape`, by the closed form of a blurred rounded box (ported), with spread, and
+  cut under a translucent box, coloured (glow) and inset**: `draw_elevation`, `draw_inner_shadow`, each corner its own
+  radius (`vello_oracle::shadows_are_vellos_blurred_rounded_box`, `a_shadow_follows_corners_that_differ`). Costs: the
+  300x200 shadow is 57 us (51 before S2, 45 with one radius); the cut under a box whose corners differ still uses its
+  largest radius, and an inner shadow one radius
 - [x] squircles and boxes whose corners differ: `fill_shape` and `stroke_shape` build the outline in 1/256 px (a round
   corner one cubic, a squircle's two, split at 45 degrees and fitted to `|x|^n + |y|^n = 1` within 0.07 % of the radius
   for powers 2 to 10), `Capabilities::squircle` true. Evidence: `vello_oracle::squircles_are_superellipses` (five

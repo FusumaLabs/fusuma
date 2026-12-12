@@ -1043,7 +1043,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
             let row = s.row(y);
             // A row above or below the box the shadow does not reach. (Beside the box the row's share, at a point deeper
             // in than any of the row's, may be nothing where its pixels are not.)
-            if row.0 == 0 && row.1 > 0 {
+            if row.share == 0 && row.past > 0 {
                 continue;
             }
             match hole.filter(|h| y >= h.y0 && y < h.y1) {
@@ -1070,7 +1070,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         &mut self,
         s: &soft::Soft,
         y: i64,
-        row: (u32, i64),
+        row: soft::Row,
         (from, to): (i64, i64),
         value: P,
         alpha: u8,
@@ -1081,7 +1081,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
             return Ok(());
         }
         // On a straight row a column's alpha is its own, worked out once for the ends.
-        let sides = sides.filter(|_| row.1 <= 0);
+        let sides = sides.filter(|_| row.past <= 0);
         let (a, b, flat) = s.flat(y);
         let (a, b) = match hole {
             // Under the box's corner every pixel is its own.
@@ -1093,14 +1093,18 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
             let mut x = from;
             while x < to {
                 let n = (to - x).min(128) as usize;
-                for (i, v) in buf[..n].iter_mut().enumerate() {
-                    let at = x + i as i64;
-                    *v = match sides.and_then(|e| e.get(at)) {
-                        Some(a) => a,
-                        None => s.alpha_in(at, row, alpha),
-                    };
-                    if let Some(h) = hole {
-                        let open = 255 - u32::from(h.coverage(at, y));
+                match sides {
+                    Some(e) => {
+                        for (i, v) in buf[..n].iter_mut().enumerate() {
+                            let at = x + i as i64;
+                            *v = e.get(at).unwrap_or_else(|| s.alpha_in(at, &row, alpha));
+                        }
+                    }
+                    None => s.alphas_in(x, &row, alpha, &mut buf[..n]),
+                }
+                if let Some(h) = hole {
+                    for (i, v) in buf[..n].iter_mut().enumerate() {
+                        let open = 255 - u32::from(h.coverage(x + i as i64, y));
                         *v = ((u32::from(*v) * open + 127) / 255) as u8;
                     }
                 }
@@ -1505,7 +1509,7 @@ where
             i64::from(rect.x) + i64::from(shadow.offset.0) + tx,
             i64::from(rect.y) + i64::from(shadow.offset.1) + ty,
         );
-        let Some(soft) = soft::Soft::new(at, (rect.w, rect.h), radius, &shadow) else {
+        let Some(soft) = soft::Soft::new(at, (rect.w, rect.h), [radius; 4], &shadow) else {
             return Ok(());
         };
         self.shadow(&soft, shadow.color, None)
@@ -1542,7 +1546,7 @@ where
             ..shadow
         };
         // Drawn in past nothing: the whole box is in shadow.
-        let light = soft::Soft::new(at, (b.w, b.h), radius, &inward);
+        let light = soft::Soft::new(at, (b.w, b.h), [radius; 4], &inward);
         let clip = self.state.clip;
         let (cx0, cy0) = (i64::from(clip.x), i64::from(clip.y));
         let (cx1, cy1) = (cx0 + i64::from(clip.w), cy0 + i64::from(clip.h));
@@ -1556,7 +1560,9 @@ where
                 let n = (x1 - at).min(128) as usize;
                 for (i, v) in buf[..n].iter_mut().enumerate() {
                     let col = at + i as i64;
-                    let open = lit.map_or(0, |(l, r)| u32::from(l.alpha_in(col, r, 255)));
+                    let open = lit
+                        .as_ref()
+                        .map_or(0, |(l, r)| u32::from(l.alpha_in(col, r, 255)));
                     let dark = (255 - open) * u32::from(shadow.color.a) / 255;
                     *v = ((dark * u32::from(well.coverage(col, row)) + 127) / 255) as u8;
                 }
@@ -1598,7 +1604,7 @@ where
                 continue;
             }
             let at = (x + i64::from(s.offset.0), y + i64::from(s.offset.1));
-            if let Some(soft) = soft::Soft::new(at, (b.w, b.h), radius, &s) {
+            if let Some(soft) = soft::Soft::new(at, (b.w, b.h), shape.radii(rect), &s) {
                 self.shadow(&soft, s.color, hole.as_ref())?;
             }
         }
@@ -2206,7 +2212,7 @@ mod tests {
             let rect = Rect::new(60, 50, size.0, size.1);
             let mut r = wide(340, 240, 0);
             r.draw_shadow(rect, radius, shadow).unwrap();
-            let s = soft::Soft::new((63, 48), size, radius, &shadow).unwrap();
+            let s = soft::Soft::new((63, 48), size, [radius; 4], &shadow).unwrap();
             // The same alphas, blended one pixel at a time.
             let mut one = wide(340, 240, 0);
             let black: Rgba8 = px(shadow.color);
