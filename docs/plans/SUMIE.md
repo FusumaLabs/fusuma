@@ -336,14 +336,21 @@ Everything the toolkit draws through `fusuma-render-vello-cpu` today, and what i
   Faster than the four-sample filler it replaced (blob 40 to 35 us, tick 35 to 20, dashed blob 102 to 85); the C6
   firmware 19 KB larger (0.7 %), its RAM the same. Kurbo's inner join through the point was tried and dropped: it adds
   the triangle where the inner sides cross once more, which overfills every tight bend
-- [ ] clips by any path, masks, layers with opacity, the blend and compose modes (ported). Done: clips by a path
+- [x] clips by any path, masks, layers with opacity, the blend and compose modes (ported). Done: clips by a path
   (even-odd, smoothed) and mask layers with `alloc`, kept as a mask of the clip's size that every span and pixel goes
   through, ended by their restore; blur layers (a Gaussian of three or more box passes over the group drawn alone on a
   clear area, then put over what was under) on RGBA8 with `alloc`; layers with opacity as before. Evidence:
   `vello_oracle::clips_masks_and_groups_are_vellos` (a star clip, a ramp mask, a blur layer, a faded group: mean
   0.51/255, largest 1), `a_path_clip_is_even_odd_nests_and_ends_with_its_restore`, fuzz `sumie_cpu` (which found a
-  curve's points overflowing near the ends of `i32`, fixed). Open: compose modes (Porter-Duff) beside the blend modes
-  sumie already mixes; a mask layer clips its group thing by thing rather than as a whole
+  curve's points overflowing near the ends of `i32`, fixed). Compose modes: `Compose` (the 13 Porter-Duff operators,
+  `Compose::apply` on premultiplied pixels) and `Renderer::push_compose_layer` (default: `SrcOver` only); sumie draws
+  the group alone and puts it together with what was kept, over the whole box of the layer. A mask layer now masks its
+  group as a whole (drawn alone, then each pixel times the mask) where there is room on RGBA8, as CSS and Vello do;
+  without room, or on a target that cannot blend, each thing is still masked as it is drawn. Evidence:
+  `vello_oracle::compose_layers_are_vellos` (all 13 against `vello_cpu`'s own compose layers: within 1/255
+  premultiplied, mean at most 0.06), `porter_duff_is_its_factors`, `a_mask_layer_masks_its_group_as_a_whole_where_there_
+  is_room` (the overlap of two translucent boxes against `f64`), `a_compose_layer_under_a_transform_acts_on_the_box_it_
+  lands_on`, conformance `compose_layers`, fuzz `draw`
 - [x] **shadows: two soft shadows on any `Shape`, by the closed form of a blurred rounded box (ported), with spread, and
   cut under a translucent box, coloured (glow) and inset**: `draw_elevation`, `draw_inner_shadow`, each corner its own
   radius (`vello_oracle::shadows_are_vellos_blurred_rounded_box`, `a_shadow_follows_corners_that_differ`). Costs: the

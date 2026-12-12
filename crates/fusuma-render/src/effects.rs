@@ -427,6 +427,74 @@ pub enum Filter {
     Sepia(u16),
 }
 
+/// How a group is put together with the picture under it, the source `S` (the group) and the destination `D` (what was
+/// there), each premultiplied: Porter and Duff's operators, as CSS's `mix-blend-mode`'s compositing and Vello's
+/// `Compose` ([`Renderer::push_compose_layer`](crate::Renderer::push_compose_layer)). Each is `S * Fa + D * Fb`, with
+/// `as` and `ad` the alphas of the two; the operator works over the whole box of its layer, so where the group drew
+/// nothing it still acts (a `Copy` clears the rest of its box).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Compose {
+    /// Nothing is left (`Fa = 0, Fb = 0`).
+    Clear,
+    /// The group replaces the picture (`1, 0`).
+    Copy,
+    /// The picture is kept and the group thrown away (`0, 1`).
+    Dest,
+    /// The group over the picture (`1, 1 - as`): what every other layer does.
+    #[default]
+    SrcOver,
+    /// The picture over the group (`1 - ad, 1`).
+    DestOver,
+    /// The group where the picture is (`ad, 0`).
+    SrcIn,
+    /// The picture where the group is (`0, as`).
+    DestIn,
+    /// The group where the picture is not (`1 - ad, 0`).
+    SrcOut,
+    /// The picture where the group is not (`0, 1 - as`): the group cuts a hole.
+    DestOut,
+    /// The group over the picture, only where the picture is (`ad, 1 - as`).
+    SrcAtop,
+    /// The picture over the group, only where the group is (`1 - ad, as`).
+    DestAtop,
+    /// Each where the other is not (`1 - ad, 1 - as`).
+    Xor,
+    /// The two added, each channel at most 255 (`1, 1`).
+    Plus,
+}
+
+impl Compose {
+    /// The source `s` put together with the destination `d` (premultiplied `[r, g, b, a]`), each channel rounded.
+    #[must_use]
+    pub const fn apply(self, s: [u8; 4], d: [u8; 4]) -> [u8; 4] {
+        let (sa, da) = (s[3] as u32, d[3] as u32);
+        // The factors, in 255ths.
+        let (fa, fb) = match self {
+            Self::Clear => (0, 0),
+            Self::Copy => (255, 0),
+            Self::Dest => (0, 255),
+            Self::SrcOver => (255, 255 - sa),
+            Self::DestOver => (255 - da, 255),
+            Self::SrcIn => (da, 0),
+            Self::DestIn => (0, sa),
+            Self::SrcOut => (255 - da, 0),
+            Self::DestOut => (0, 255 - sa),
+            Self::SrcAtop => (da, 255 - sa),
+            Self::DestAtop => (255 - da, sa),
+            Self::Xor => (255 - da, 255 - sa),
+            Self::Plus => (255, 255),
+        };
+        let mut out = [0u8; 4];
+        let mut c = 0;
+        while c < 4 {
+            let v = (s[c] as u32 * fa + d[c] as u32 * fb + 127) / 255;
+            out[c] = if v > 255 { 255 } else { v as u8 };
+            c += 1;
+        }
+        out
+    }
+}
+
 /// The layers of a default shadow of `rect` with corners of `radius`, from the biggest and faintest to the smallest and darkest:
 /// `(rectangle, radius, colour)`. None when the shadow cannot be seen (no alpha, or an empty box).
 pub fn shadow_layers<E>(
@@ -562,6 +630,46 @@ impl BlendMode {
 mod tests {
     extern crate std;
     use std::vec::Vec;
+
+    #[test]
+    fn porter_duff_is_its_factors() {
+        use super::Compose::*;
+        // Half-clear red over half-clear blue, premultiplied.
+        let (s, d) = ([128, 0, 0, 128], [0, 0, 128, 128]);
+        let cases = [
+            (Clear, [0, 0, 0, 0]),
+            (Copy, s),
+            (Dest, d),
+            (SrcOver, [128, 0, 64, 192]),
+            (DestOver, [64, 0, 128, 192]),
+            (SrcIn, [64, 0, 0, 64]),
+            (DestIn, [0, 0, 64, 64]),
+            (SrcOut, [64, 0, 0, 64]),
+            (DestOut, [0, 0, 64, 64]),
+            (SrcAtop, [64, 0, 64, 128]),
+            (DestAtop, [64, 0, 64, 128]),
+            (Xor, [64, 0, 64, 127]),
+            (Plus, [128, 0, 128, 255]),
+        ];
+        for (op, want) in cases {
+            assert_eq!(op.apply(s, d), want, "{op:?}");
+        }
+        assert_eq!(
+            Plus.apply([200, 0, 0, 200], [100, 0, 0, 100]),
+            [255, 0, 0, 255],
+            "added, at most 255"
+        );
+        assert_eq!(Compose::default(), SrcOver);
+        // Opaque over anything is itself; anything over nothing is itself.
+        for op in [SrcOver, SrcAtop, Copy] {
+            assert_eq!(
+                op.apply([10, 20, 30, 255], [200, 100, 0, 255]),
+                [10, 20, 30, 255],
+                "{op:?}"
+            );
+        }
+        assert_eq!(SrcOver.apply([10, 20, 30, 40], [0; 4]), [10, 20, 30, 40]);
+    }
 
     use super::*;
 

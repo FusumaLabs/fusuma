@@ -163,9 +163,16 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
                         },
                         2 => Filter::HueRotate(b.u8().into()),
                         3 => Filter::Saturate(u16::from(b.u8()) * 40),
-                        _ => Filter::Opacity(u16::from(b.u8()) * 5),
+                        4 => Filter::Opacity(u16::from(b.u8()) * 5),
+                        _ => unreachable!(),
                     };
-                    r.push_filter_layer(b.rect(), f)
+                    if b.u8() % 2 == 0 {
+                        use fusuma_render::Compose::*;
+                        let ops = [Clear, Copy, Dest, SrcOver, DestOver, SrcIn, DestIn, SrcOut, DestOut, SrcAtop, DestAtop, Xor, Plus];
+                        r.push_compose_layer(b.rect(), ops[usize::from(b.u8() % 13)])
+                    } else {
+                        r.push_filter_layer(b.rect(), f)
+                    }
                 };
                 if pushed.is_ok() {
                     layers += 1;

@@ -392,6 +392,24 @@ pub trait Renderer {
         Ok(false)
     }
 
+    /// Begins a group that is put together with the picture under it by `compose` when it ends ([`Compose`](effects::Compose)):
+    /// cut a hole with `DestOut`, keep a picture inside a shape with `DestIn`. It acts over all of `rect` (inside the clip),
+    /// also where the group draws nothing. Ended by [`pop_layer`](Self::pop_layer), called either way.
+    ///
+    /// Returns false when this backend cannot: the group is then drawn over the picture as it is. The default can do
+    /// [`Compose::SrcOver`](effects::Compose::SrcOver) (that is `push_layer`) and nothing else.
+    ///
+    /// # Errors
+    /// [`Error::StackFull`] when layers are nested deeper than the backend allows.
+    fn push_compose_layer(
+        &mut self,
+        rect: Rect,
+        compose: effects::Compose,
+    ) -> Result<bool, Self::Error> {
+        self.push_layer(rect, 255)?;
+        Ok(compose == effects::Compose::SrcOver)
+    }
+
     /// Begins a group that `filter` is put on when it ends ([`Filter`](effects::Filter)): blurred, over its own shadow, its
     /// colours changed. `rect` is the area the group draws in; a blur and a shadow reach past it. Ended by
     /// [`pop_layer`](Self::pop_layer), called either way.

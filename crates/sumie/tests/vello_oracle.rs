@@ -1091,3 +1091,80 @@ fn drop_shadows_are_vellos() {
         );
     }
 }
+
+#[test]
+fn compose_layers_are_vellos() {
+    use fusuma_render::Compose;
+    use fusuma_render_vello_common::peniko;
+    use vello_cpu::kurbo::Shape as _;
+    let (w, h) = (100u16, 80u16);
+    // A picture with a see-through part, so every operator shows: a box, and a translucent one.
+    let under = |r: &mut dyn FnMut(Rect, Color)| {
+        r(Rect::new(10, 10, 50, 40), Color::rgb(230, 60, 40));
+        r(Rect::new(40, 30, 40, 40), Color::rgba(30, 90, 220, 150));
+    };
+    let group = |r: &mut dyn FnMut(Rect, Color)| {
+        r(Rect::new(30, 20, 40, 30), Color::rgba(250, 210, 30, 200));
+        r(Rect::new(20, 45, 20, 20), Color::rgb(40, 200, 90));
+    };
+    let ops = [
+        (Compose::Clear, peniko::Compose::Clear),
+        (Compose::Copy, peniko::Compose::Copy),
+        (Compose::Dest, peniko::Compose::Dest),
+        (Compose::SrcOver, peniko::Compose::SrcOver),
+        (Compose::DestOver, peniko::Compose::DestOver),
+        (Compose::SrcIn, peniko::Compose::SrcIn),
+        (Compose::DestIn, peniko::Compose::DestIn),
+        (Compose::SrcOut, peniko::Compose::SrcOut),
+        (Compose::DestOut, peniko::Compose::DestOut),
+        (Compose::SrcAtop, peniko::Compose::SrcAtop),
+        (Compose::DestAtop, peniko::Compose::DestAtop),
+        (Compose::Xor, peniko::Compose::Xor),
+        (Compose::Plus, peniko::Compose::Plus),
+    ];
+    let layer = Rect::new(15, 15, 70, 55);
+    for (ours, theirs) in ops {
+        let mut a = sumie(w, h);
+        under(&mut |r, c| a.fill_rect(r, 0, c).unwrap());
+        assert!(a.push_compose_layer(layer, ours).unwrap(), "{ours:?}");
+        group(&mut |r, c| a.fill_rect(r, 0, c).unwrap());
+        a.pop_layer().unwrap();
+        let mut b = vello(w, h);
+        under(&mut |r, c| b.fill_rect(r, 0, c).unwrap());
+        b.with_scene(|s| {
+            let clip = vello_cpu::kurbo::Rect::new(15.0, 15.0, 85.0, 70.0).to_path(0.1);
+            s.context_mut().push_layer(
+                Some(&clip),
+                Some(peniko::BlendMode::new(peniko::Mix::Normal, theirs)),
+                None,
+                None,
+                None,
+            );
+        });
+        group(&mut |r, c| b.fill_rect(r, 0, c).unwrap());
+        b.with_scene(|s| s.context_mut().pop_layer());
+        // Premultiplied, as both store them: a straight colour of a nearly clear pixel would magnify a rounding step.
+        let pre = |c: Color| {
+            [c.r, c.g, c.b]
+                .map(|v| (u32::from(v) * u32::from(c.a) + 127) / 255)
+                .into_iter()
+                .chain([u32::from(c.a)])
+        };
+        let (mut sum, mut most, mut n) = (0u64, 0u32, 0u64);
+        for y in 0..i32::from(h) {
+            for x in 0..i32::from(w) {
+                for (p, q) in pre(a.pixel(x, y).unwrap()).zip(pre(b.pixel(x, y).unwrap())) {
+                    sum += u64::from(p.abs_diff(q));
+                    most = most.max(p.abs_diff(q));
+                    n += 1;
+                }
+            }
+        }
+        let mean = sum as f64 / n as f64;
+        eprintln!("{ours:?}: mean {mean:.3}, largest {most}");
+        assert!(
+            mean < 0.1 && most <= 1,
+            "{ours:?}: mean {mean}, largest {most}"
+        );
+    }
+}

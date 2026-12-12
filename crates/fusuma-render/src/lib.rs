@@ -33,7 +33,7 @@ pub use color::Color;
 pub use corners::{CornerKind, CornerSet, CornerStyle, Corners, Outline};
 pub use dash::Dash;
 pub use effects::{
-    BLUR_REACH, BlendMode, Direction, Filter, Gradient, MAX_STOPS, Shadow, blur_passes,
+    BLUR_REACH, BlendMode, Compose, Direction, Filter, Gradient, MAX_STOPS, Shadow, blur_passes,
 };
 pub use geometry::{Point, Rect, Size};
 pub use image::{Along, Anchor, Extend, Fit, Image, Sampling, shown_at, source_of};

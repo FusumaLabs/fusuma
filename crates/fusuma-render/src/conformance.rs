@@ -153,6 +153,7 @@ pub fn run_all<R: Renderer + Probe>(make: impl Fn() -> R) {
     painted_borders(&make);
     image_tiles(&make);
     filter_layers(&make);
+    compose_layers(&make);
     shapes_far_out(&make);
     elevation(&make);
     transforms(&make);
@@ -1913,6 +1914,44 @@ fn shape_borders<R: Renderer + Probe>(make: &impl Fn() -> R) {
     r.stroke_shape(rect, Shape::Rect, Border::new(0, RED))
         .expect("no border");
     is(&r, 8, 8, BLACK, "a border 0 wide draws nothing");
+}
+
+/// A green box cut out of a red one by `DestOut`, and kept only inside it by `DestIn`; drawn as it is where the backend
+/// does not take the layer.
+fn compose_layers<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    use crate::Compose;
+    for (op, inside, outside) in [
+        (Compose::DestOut, BLACK, RED),
+        (Compose::DestIn, RED, BLACK),
+        (Compose::SrcOver, GREEN, RED),
+    ] {
+        let mut r = fresh(make);
+        r.fill_rect(Rect::new(10, 10, 30, 30), 0, RED)
+            .expect("under");
+        let took = r
+            .push_compose_layer(Rect::new(10, 10, 30, 30), op)
+            .expect("layer");
+        r.fill_rect(Rect::new(20, 20, 10, 10), 0, GREEN)
+            .expect("over");
+        r.pop_layer().expect("pop");
+        if took {
+            // A clear pixel over black reads black on every target.
+            let got = r.pixel(25, 25).expect("in");
+            assert!(
+                got == inside || near(got, inside) || got.a == 0,
+                "{op:?} inside: {got:?}"
+            );
+            let got = r.pixel(12, 12).expect("in");
+            assert!(
+                got == outside || near(got, outside) || (outside == BLACK && got.a == 0),
+                "{op:?} outside: {got:?}"
+            );
+        } else {
+            is(&r, 25, 25, GREEN, "drawn as it is");
+            is(&r, 12, 12, RED, "drawn as it is");
+        }
+        is(&r, 45, 45, BLACK, "nothing past the layer");
+    }
 }
 
 /// A red box in a filter layer: filtered when the backend takes the layer, as it is when it does not; nothing outside.

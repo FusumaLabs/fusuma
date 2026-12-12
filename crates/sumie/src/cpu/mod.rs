@@ -29,14 +29,24 @@ use embedded_graphics::{
 };
 use fusuma_render::effects::{self, BlendMode, Direction, Gradient, Shadow};
 use fusuma_render::{
-    Capabilities, Color, Error, Extend, Filter, Image, PathCmd, Point, Probe, Rect, Renderer,
-    Sampling, Shader, ShaderCx, Size, TextStyle, Uniforms, left_edge,
+    Capabilities, Color, Compose, Error, Extend, Filter, Image, PathCmd, Point, Probe, Rect,
+    Renderer, Sampling, Shader, ShaderCx, Size, TextStyle, Uniforms, left_edge,
 };
 
 /// Coordinates farther than this from the origin (after the translation) are not drawn, except
 /// for plain rectangles, which are clipped exactly. `embedded-graphics` does its geometry in
 /// `i32` and overflows near the ends of the range; no display is anywhere near this size.
 const BAND: i64 = 1 << 24;
+
+/// What a layer drawn alone does when it ends ([`Embedded::push_alone`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Alone {
+    Filter(Filter),
+    Compose(Compose),
+    /// Masked as a whole by the innermost of `group_masks`.
+    #[cfg(feature = "alloc")]
+    Mask,
+}
 
 /// How many columns of a picture are worked out at a time ([`Columns`]).
 const COLUMNS: usize = 256;
@@ -430,9 +440,9 @@ struct Layer {
     kept: Option<usize>,
     /// A mask layer: a clip by the mask, opened by `save` and ended by `restore`.
     clipped: bool,
-    /// A filter layer (a blur, a shadow, colours): its group was drawn alone on a clear area, which the filter is put on
-    /// and which is then put over what is kept.
-    filter: Option<Filter>,
+    /// A layer whose group was drawn alone on a clear area: a filter (a blur, a shadow, colours) is put on it, then it is
+    /// put over what is kept; or it is put together with what is kept by a Porter-Duff operator.
+    alone: Option<Alone>,
     /// The clip before a filter layer cut it to its area: put back when it ends (not by `save` and `restore`, so the
     /// caller's own states stay theirs).
     clip: Rect,
@@ -461,6 +471,9 @@ pub struct Embedded<T, L = [u16; 0]> {
     /// The clips by a path or a mask, the open ones first ([`State::masks`]).
     #[cfg(feature = "alloc")]
     masks: alloc::vec::Vec<ClipMask>,
+    /// The masks of the open mask layers drawn alone (device box, coverage row by row), the innermost last.
+    #[cfg(feature = "alloc")]
+    group_masks: alloc::vec::Vec<(Rect, alloc::vec::Vec<u8>)>,
     /// Which linked family draws each font role (smooth text).
     #[cfg(feature = "fonts")]
     fonts: fusuma_fonts::FontSet,
@@ -500,6 +513,8 @@ impl<P: Pixel, T: DrawTarget<Color = P>, L> Embedded<T, L> {
             layer_depth: 0,
             #[cfg(feature = "alloc")]
             masks: alloc::vec::Vec::new(),
+            #[cfg(feature = "alloc")]
+            group_masks: alloc::vec::Vec::new(),
             #[cfg(feature = "fonts")]
             fonts: fusuma_fonts::FontSet::default_set(),
         }
@@ -579,7 +594,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L: AsRef<[P::Stored]> + AsMu
             mode,
             kept: None,
             clipped: false,
-            filter: None,
+            alone: None,
             clip: Rect::default(),
         };
         // Nothing to fade, or nowhere to keep the picture under it: the group is drawn as it is.
@@ -605,16 +620,49 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L: AsRef<[P::Stored]> + AsMu
         Ok(true)
     }
 
-    /// Ends a filter layer: what the group drew alone over `area` is put through `filter` ([`filter::apply`]) and over the
-    /// picture kept from `start` in the store.
+    /// Ends a layer whose group was drawn alone over `area`: through its filter ([`filter::apply`]) and over the picture
+    /// kept from `start` in the store, or put together with that picture by its operator.
     #[cfg(feature = "alloc")]
-    fn filter_back(&mut self, area: Rect, filter: Filter, start: usize) {
+    fn alone_back(&mut self, area: Rect, alone: Alone, start: usize) {
         let (w, h) = (area.w as usize, area.h as usize);
         let mut group = alloc::vec![P::Stored::default(); w * h];
         for (k, row) in group.chunks_exact_mut(w).enumerate() {
             self.target.read_row(area.x, area.y + k as i32, row);
         }
-        let under = filter::apply::<P>(&mut group, w, h, filter);
+        let filter = match alone {
+            Alone::Filter(f) => Some(f),
+            Alone::Compose(op) => {
+                let kept = &self.store.as_ref()[start..start + w * h];
+                let bytes = |p: P::Stored| P::parts(p).map(|v| v as u8);
+                for (k, (back, over)) in kept
+                    .chunks_exact(w)
+                    .zip(group.chunks_exact_mut(w))
+                    .enumerate()
+                {
+                    for (d, s) in back.iter().zip(over.iter_mut()) {
+                        *s = P::join(op.apply(bytes(*s), bytes(*d)).map(u32::from));
+                    }
+                    self.target.put_colors(area.x, area.y + k as i32, over);
+                }
+                return;
+            }
+            Alone::Mask => {
+                let (at, mask) = self.group_masks.pop().unwrap_or_default();
+                // Each pixel of the group times the mask there, then over what was kept. The area is the mask's box cut by
+                // the clip, so every pixel of it has a value.
+                for (k, row) in group.chunks_exact_mut(w).enumerate() {
+                    let y = area.y + k as i32;
+                    for (i, p) in row.iter_mut().enumerate() {
+                        let x = area.x + i as i32;
+                        let at = (y - at.y) as usize * at.w as usize + (x - at.x) as usize;
+                        let m = u32::from(mask.get(at).copied().unwrap_or(0));
+                        *p = P::join(P::parts(*p).map(|v| (v * m + 127) / 255));
+                    }
+                }
+                None
+            }
+        };
+        let under = filter.and_then(|f| filter::apply::<P>(&mut group, w, h, f));
         let opaque = [255u8; 128];
         let kept = &self.store.as_ref()[start..start + w * h];
         for (k, (back, over)) in kept.chunks_exact(w).zip(group.chunks_exact(w)).enumerate() {
@@ -1532,14 +1580,17 @@ where
     /// Opens a layer whose group is drawn alone over `rect` (device pixels) grown by how far `filter` reaches, on a clear
     /// area, the picture under it kept: [`filter_back`](Self::filter_back) puts the filtered group back over it. Only a
     /// target with an alpha that blends, with `alloc`; otherwise the group is drawn as it is.
-    fn push_alone(&mut self, rect: Rect, filter: Filter) -> Result<bool, Error<T::Error>> {
+    fn push_alone(&mut self, rect: Rect, alone: Alone) -> Result<bool, Error<T::Error>> {
         if P::BITS[3] == 0 || !self.target.can_blend() || cfg!(not(feature = "alloc")) {
             return self.push_layer(rect, 255).map(|_| false);
         }
         #[cfg(not(feature = "alloc"))]
         let grow = 0;
         #[cfg(feature = "alloc")]
-        let grow = filter::reach(filter).min(i32::MAX as u32 / 4) as i32;
+        let grow = match alone {
+            Alone::Filter(f) => filter::reach(f).min(i32::MAX as u32 / 4) as i32,
+            Alone::Compose(_) | Alone::Mask => 0,
+        };
         let wide = Rect::new(
             rect.x.saturating_sub(grow),
             rect.y.saturating_sub(grow),
@@ -1567,7 +1618,7 @@ where
                 }
             }
         }
-        self.layers[slot].filter = Some(filter);
+        self.layers[slot].alone = Some(alone);
         Ok(true)
     }
 }
@@ -2029,7 +2080,7 @@ where
         if sigma == 0 {
             return self.push_layer(rect, 255).map(|_| false);
         }
-        self.push_alone(rect, Filter::Blur(sigma))
+        self.push_alone(rect, Alone::Filter(Filter::Blur(sigma)))
     }
 
     fn push_filter_layer(&mut self, rect: Rect, filter: Filter) -> Result<bool, Self::Error> {
@@ -2046,9 +2097,23 @@ where
                     Some(xf) => Self::xf_area(xf, rect),
                     None => rect,
                 };
-                self.push_alone(rect, filter)
+                self.push_alone(rect, Alone::Filter(filter))
             }
         }
+    }
+
+    fn push_compose_layer(&mut self, rect: Rect, compose: Compose) -> Result<bool, Self::Error> {
+        if compose == Compose::SrcOver {
+            // An opaque group over the picture is what drawing does: the plain layer, which may report it changes
+            // nothing, does it.
+            return self.push_layer(rect, 255).map(|_| true);
+        }
+        #[cfg(feature = "alloc")]
+        let rect = match self.xf() {
+            Some(xf) => Self::xf_area(xf, rect),
+            None => rect,
+        };
+        self.push_alone(rect, Alone::Compose(compose))
     }
 
     // A clip by the mask (with `alloc`): each thing drawn in the group shows through it, which is the group shown through
@@ -2063,6 +2128,16 @@ where
             && !alpha.is_empty();
         #[cfg(feature = "alloc")]
         if fits {
+            // The group drawn alone and masked as a whole when it ends, where there is room: overlapping translucent
+            // things under a soft mask mix as one group (as CSS and Vello do).
+            let device = self.device(rect);
+            if self.push_alone(rect, Alone::Mask)? {
+                self.group_masks.push((device, alpha.to_vec()));
+                return Ok(true);
+            }
+            // No room, or a target that cannot blend: the plain layer it opened is ended, and each thing is masked as it
+            // is drawn.
+            self.pop_layer()?;
             let slot = self.layer_depth;
             if slot >= LAYER_DEPTH {
                 return Err(Error::StackFull);
@@ -2180,7 +2255,7 @@ where
             mode,
             kept,
             clipped,
-            filter,
+            alone,
             clip,
         } = self.layers[self.layer_depth];
         if clipped {
@@ -2189,11 +2264,11 @@ where
         let Some(start) = kept else {
             return Ok(());
         };
-        if let Some(filter) = filter {
+        if let Some(alone) = alone {
             #[cfg(feature = "alloc")]
-            self.filter_back(area, filter, start);
+            self.alone_back(area, alone, start);
             #[cfg(not(feature = "alloc"))]
-            let _ = filter;
+            let _ = alone;
             self.stored = start;
             self.state.clip = clip;
             return Ok(());
@@ -3247,6 +3322,92 @@ mod tests {
             .unwrap();
         r.restore().unwrap();
         assert!((0..20).all(|y| (0..20).all(|x| r.pixel(x, y) == Some(Color::BLACK))));
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn a_mask_layer_masks_its_group_as_a_whole_where_there_is_room() {
+        // Two translucent boxes overlapping under a mask of one half: as a group, the overlap is the two mixed and then
+        // halved; thing by thing (no room) each is halved before the next goes over it, so the overlap is lighter.
+        let (w, h) = (40u16, 20u16);
+        let mask = vec![128u8; 40 * 20];
+        let draw = |r: &mut Wide| {
+            r.clear(Color::WHITE).unwrap();
+            assert!(r.push_mask_layer(Rect::new(0, 0, 40, 20), &mask).unwrap());
+            r.fill_rect(Rect::new(0, 0, 25, 20), 0, Color::rgba(200, 0, 0, 160))
+                .unwrap();
+            r.fill_rect(Rect::new(15, 0, 25, 20), 0, Color::rgba(0, 0, 200, 160))
+                .unwrap();
+            r.pop_layer().unwrap();
+        };
+        let mut group = wide(w, h, 40 * 20);
+        draw(&mut group);
+        let mut each = wide(w, h, 0);
+        draw(&mut each);
+        // The truth for the overlap, premultiplied in f64: blue over red, halved, over white.
+        let (ra, ba) = (160.0 / 255.0, 160.0 / 255.0);
+        let g = [200.0 * ra * (1.0 - ba), 0.0, 200.0 * ba];
+        let ga = ba + ra * (1.0 - ba);
+        let m = 128.0 / 255.0;
+        let want = g.map(|c| c * m + 255.0 * (1.0 - ga * m));
+        let got = group.pixel(20, 10).unwrap();
+        for (c, w) in [got.r, got.g, got.b].into_iter().zip(want) {
+            assert!((f64::from(c) - w).abs() <= 1.5, "{got:?} want {want:?}");
+        }
+        assert_ne!(
+            each.pixel(20, 10),
+            group.pixel(20, 10),
+            "thing by thing is not the group"
+        );
+        // Where only one box is, the two ways agree.
+        let (a, b) = (group.pixel(5, 10).unwrap(), each.pixel(5, 10).unwrap());
+        assert!(a.r.abs_diff(b.r) <= 1 && a.g.abs_diff(b.g) <= 1 && a.b.abs_diff(b.b) <= 1);
+        // Both end what they began: nothing is left open, and no mask clips what comes after.
+        for r in [&mut group, &mut each] {
+            assert!(matches!(r.pop_layer(), Err(Error::StackEmpty)));
+            assert!(matches!(r.restore(), Err(Error::StackEmpty)));
+        }
+        // Outside the mask's box nothing of the group shows.
+        let mut r = wide(w, h, 40 * 20);
+        r.clear(Color::WHITE).unwrap();
+        assert!(
+            r.push_mask_layer(Rect::new(10, 5, 10, 10), &[255u8; 100])
+                .unwrap()
+        );
+        r.fill_rect(Rect::new(0, 0, 40, 20), 0, Color::BLACK)
+            .unwrap();
+        r.pop_layer().unwrap();
+        assert_eq!(
+            (r.pixel(15, 10), r.pixel(5, 10)),
+            (Some(Color::BLACK), Some(Color::WHITE))
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn a_compose_layer_under_a_transform_acts_on_the_box_it_lands_on() {
+        // Scaled by two: a layer over (5, 5, 10, 10) cuts the hole out of (10, 10, 20, 20) of the picture.
+        let mut r = wide(40, 40, 40 * 40);
+        r.fill_rect(Rect::new(0, 0, 40, 40), 0, Color::WHITE)
+            .unwrap();
+        r.save().unwrap();
+        r.transform(fusuma_render::Affine::scale(2.0, 2.0)).unwrap();
+        assert!(
+            r.push_compose_layer(Rect::new(5, 5, 10, 10), Compose::DestOut)
+                .unwrap()
+        );
+        r.fill_rect(Rect::new(5, 5, 10, 10), 0, Color::BLACK)
+            .unwrap();
+        r.pop_layer().unwrap();
+        r.restore().unwrap();
+        assert_eq!(
+            r.pixel(11, 11),
+            Some(Color::rgba(0, 0, 0, 0)),
+            "cut where the box lands"
+        );
+        assert_eq!(r.pixel(28, 28), Some(Color::rgba(0, 0, 0, 0)));
+        assert_eq!(r.pixel(31, 31), Some(Color::WHITE), "past it, kept");
+        assert_eq!(r.pixel(8, 8), Some(Color::WHITE));
     }
 
     #[test]
