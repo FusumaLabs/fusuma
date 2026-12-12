@@ -181,6 +181,12 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
   Held to exact areas (300 polygons), to Vello (500 random scenes, mean 0.57/255) and to the true stroke (curves nearer
   it than Vello in every case measured); fuzz target `sumie_cpu`. Faster than the filler it replaced (blob 40 to 35
   us, tick 35 to 20); C6 firmware 19 KB larger
+- [ ] **`sumie` S2, clips, transforms, shapes, gradients** (`docs/plans/SUMIE.md`): clips by a path and mask layers
+  (`alloc`), blur layers on RGBA8; affine transforms (outlines mapped exactly, pictures through the inverse, held to the
+  true polygon); squircles and boxes whose corners differ from a 1/256 px outline (held to the true superellipse), and
+  their shadows per corner; `Direction::Angle` and `Direction::Sweep` gradients in the trait, drawn by sumie and Vello
+  within 2/255 of each other. Fuzzing found two overflows (a curve's points near the ends of `i32`, a group's box after
+  a far move), both fixed
 - [x] Vello CPU and GPU through one adapter (`fusuma-render-vello-common`); the GPU one passes on a real GPU (AMD RX
   7800 XT, Vulkan) and matches the CPU one; tests skip without a GPU
 - [x] Partial redraws: `vello_cpu` rasterises only the damaged area, in bands through one reused 128 KB buffer, pixel
