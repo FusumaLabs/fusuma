@@ -575,6 +575,10 @@ dependencies = [
 [[package]]
 name = "fusuma-icons"
 version = "0.2.0"
+dependencies = [
+ "serde",
+ "toml",
+]
 
 [[package]]
 name = "fusuma-platform"
@@ -1952,7 +1956,10 @@ version = "0.2.0"
 dependencies = [
  "embedded-graphics",
  "fusuma-fonts",
+ "fusuma-icons",
  "fusuma-render",
+ "fusuma-text",
+ "skrifa",
 ]
 
 [[package]]
