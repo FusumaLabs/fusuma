@@ -4,8 +4,8 @@
 
 use fusuma::{Host, LayerKind, Length, View, button, column, host_surface, row, spacer};
 use fusuma_render::{Color, Probe, Rect, Renderer};
-use fusuma_render_integer::{Embedded, Frame};
 use fusuma_ui::{Style, Theme, Tree};
+use sumie::{Embedded, Frame};
 
 const W: u16 = 300;
 const H: u16 = 200;

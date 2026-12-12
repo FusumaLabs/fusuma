@@ -754,7 +754,7 @@ mod tests {
 
     #[test]
     fn the_same_scene_looks_the_same_as_on_the_integer_backend() {
-        use fusuma_render_integer::{Embedded, Frame};
+        use sumie::{Embedded, Frame};
         let mut a = new(180, 120).unwrap();
         let mut b = Embedded::new(Frame::new(180, 120, vec![0u16; 180 * 120]).unwrap());
         scene(&mut a);
@@ -775,7 +775,7 @@ mod tests {
     #[test]
     fn curves_agree_with_the_integer_backend_except_on_their_edges() {
         use fusuma_render::triangle;
-        use fusuma_render_integer::{Embedded, Frame};
+        use sumie::{Embedded, Frame};
         fn curves<R: fusuma_render::Renderer>(r: &mut R) {
             r.clear(Color::BLACK).unwrap();
             r.fill_circle(Point::new(40, 40), 25, Color::WHITE).unwrap();
@@ -1429,7 +1429,7 @@ mod tests {
     fn the_blur_of_what_is_behind_is_the_integer_renderers_to_within_rounding_in_a_clip_and_a_translation()
      {
         use fusuma_render::{Color, Probe, Rect, Renderer};
-        use fusuma_render_integer::{Embedded, Frame};
+        use sumie::{Embedded, Frame};
         for (blur, radius) in [(3u32, 0u32), (6, 0), (6, 12), (11, 8)] {
             let mut v = new(64, 64).unwrap();
             let mut i = Embedded::with_layers(
@@ -1453,7 +1453,7 @@ mod tests {
                     worst = worst.max(a.r.abs_diff(b.r)).max(a.b.abs_diff(b.b));
                 }
             }
-            // The integer renderer works in 565 colour, so it is off by a few steps of 8.
+            // sumie in RGB565 works in 565 colour, so it is off by a few steps of 8.
             assert!(worst <= 24, "blur {blur} radius {radius}: {worst}");
             assert_ne!(v.pixel(29, 30), Some(Color::rgb(255, 0, 0)), "it is soft");
         }

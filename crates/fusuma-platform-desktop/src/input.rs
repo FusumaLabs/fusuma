@@ -160,7 +160,7 @@ pub fn touch(phase: TouchPhase, at: Point) -> [Option<Pointer>; 2] {
     }
 }
 
-/// How many pixels of a screen with scale `factor` show one pixel of the integer renderer's picture: the factor as a whole
+/// How many pixels of a screen with scale `factor` show one pixel of the RGB565 picture: the factor as a whole
 /// number, at least 1.
 #[must_use]
 pub fn zoom(factor: f64) -> u32 {

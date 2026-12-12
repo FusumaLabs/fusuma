@@ -3,7 +3,7 @@
 Fusuma on e-paper (and other reflective panels: memory LCDs): black and white, slow to refresh, no animation. `no_std` with
 an allocator, tested on the computer against a recording bus; **not yet run on a panel** (see the roadmap).
 
-The app draws as always, on the integer renderer or sumie. This crate does the rest:
+The app draws as always, with sumie, in RGB565 or RGBA8. This crate does the rest:
 
 - **`EinkDriver`**: one `step(now_ms)` runs a frame, notes what changed and refreshes the panel when the policy allows. It
   tells the app what the glass is (`fusuma::Input::Screen`), so the theme turns to black on white (`Palette::PAPER`) and the

@@ -1,4 +1,4 @@
-# The icons the toolkit itself draws (its widgets, the showcase): the glyph atlas of the integer renderer always has these.
+# The icons the toolkit itself draws (its widgets, the showcase): the glyph atlas of sumie on a chip always has these.
 arrow-down
 arrow-left
 arrow-right

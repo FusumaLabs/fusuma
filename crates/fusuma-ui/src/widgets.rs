@@ -887,7 +887,7 @@ impl<const N: usize> Tree<N> {
                     crate::tree::ChartStyle::Line | crate::tree::ChartStyle::Area => {
                         if style == crate::tree::ChartStyle::Area && cnt > 1 {
                             // The area as one column of pixels' width per step, so it works on every renderer and
-                            // stays inside the integer renderer's path limit.
+                            // stays inside sumie's path limit on a chip.
                             for k in 0..cnt - 1 {
                                 let (a, b) = (at(k), at(k + 1));
                                 let top = a.y.min(b.y);
@@ -2290,7 +2290,7 @@ mod tests {
     #[test]
     fn a_line_chart_draws_on_the_integer_renderer_with_the_most_samples() {
         use crate::tree::ChartStyle;
-        use fusuma_render_integer::{Embedded, Frame};
+        use sumie::{Embedded, Frame};
         let samples: std::vec::Vec<u8> = (0..32).map(|i| ((i * 37) % 256) as u8).collect();
         for style in [ChartStyle::Line, ChartStyle::Area, ChartStyle::Bars] {
             let mut t = Tree::<4>::new();
@@ -2307,7 +2307,7 @@ mod tests {
     fn the_newer_widgets_survive_absurd_boxes_and_more_samples_than_pixels() {
         // Found by the fuzzer: boxes near the ends of i32 overflowed the sums of a chart, a gauge, a spinner and a splitter, and a bar
         // chart with more samples than pixels forced a bar wider than its slot.
-        use fusuma_render_integer::{Embedded, Frame};
+        use sumie::{Embedded, Frame};
         let mut r = Embedded::new(Frame::new(48, 40, std::vec![0u16; 48 * 40]).unwrap());
         for bounds in [
             Rect::new(i32::MIN, i32::MAX, u32::MAX, u32::MAX),

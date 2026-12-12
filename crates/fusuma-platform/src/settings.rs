@@ -2,18 +2,18 @@
 //!
 //! ```toml
 //! [render]
-//! backend = "auto"      # auto (the default), integer or sumie
-//! fallback = true       # step down to a lighter backend if the chosen one does not fit; default true
+//! pixels = "auto"      # auto (the default), rgb565 or rgba8
+//! fallback = true       # step down to a lighter pixel format if the chosen one does not fit; default true
 //! min_free_kb = 100     # internal RAM that must stay free after the frame; default 100 (a guess)
 //!
 //! [fonts]
 //! preset = "material"   # a preset of fusuma-fonts' catalog; default: the first one the build linked
 //! sans = "roboto"       # or name the families one by one, overriding the preset's
 //! mono = "roboto-mono"
-//! sizes = [10, 15, 20]  # line heights of the glyph atlases (the integer renderer), read at build time
+//! sizes = [10, 15, 20]  # line heights of the glyph atlases (sumie without run-time text), read at build time
 //!
 //! [icons]
-//! used = ["house", "settings"]  # Lucide icons (lucide.dev names) the integer renderer has the shapes of, besides the toolkit's own; read at build time
+//! used = ["house", "settings"]  # Lucide icons (lucide.dev names) sumie has the shapes of, besides the toolkit's own; read at build time
 //!
 //! [theme]
 //! palette = "forest"    # fusuma (default), forest, ocean, petrol or violet; the app can switch at run time
@@ -26,11 +26,11 @@
 //! ```
 //!
 //! Every key is optional, and a key left out says nothing, so the layer below it decides. An unknown key
-//! or backend name is an error that names it. [`SETTINGS_SCHEMA`] is the JSON schema of a settings file.
+//! or pixels name is an error that names it. [`SETTINGS_SCHEMA`] is the JSON schema of a settings file.
 
 use serde::Deserialize;
 
-use crate::{Backend, BackendSetting, RenderLayer};
+use crate::{FormatSetting, PixelFormat, RenderLayer};
 
 /// The JSON schema of a settings file, for editors and for a wizard to validate against.
 pub const SETTINGS_SCHEMA: &str = include_str!("../fusuma.schema.json");
@@ -52,8 +52,8 @@ impl std::error::Error for SettingsError {}
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct RawRender {
-    /// `backend`.
-    pub backend: Option<std::string::String>,
+    /// `pixels`.
+    pub pixels: Option<std::string::String>,
     /// `fallback`.
     pub fallback: Option<bool>,
     /// `min_free_kb`.
@@ -64,24 +64,24 @@ impl RawRender {
     /// The layer these settings make.
     ///
     /// # Errors
-    /// [`SettingsError`] for a backend name that is not `auto` or one of [`Backend::ALL`].
+    /// [`SettingsError`] for a pixel format name that is not `auto` or one of [`PixelFormat::ALL`].
     pub fn into_layer(self) -> Result<RenderLayer, SettingsError> {
-        let backend = match self.backend.as_deref() {
+        let pixels = match self.pixels.as_deref() {
             None => None,
-            Some("auto") => Some(BackendSetting::Auto),
-            Some(name) => Some(BackendSetting::Fixed(Backend::from_name(name).ok_or_else(
-                || {
+            Some("auto") => Some(FormatSetting::Auto),
+            Some(name) => Some(FormatSetting::Fixed(
+                PixelFormat::from_name(name).ok_or_else(|| {
                     let known: std::vec::Vec<&str> =
-                        Backend::ALL.iter().map(|b| b.name()).collect();
+                        PixelFormat::ALL.iter().map(|b| b.name()).collect();
                     SettingsError(std::format!(
-                        "unknown render backend '{name}'; known: auto, {}",
+                        "unknown pixel format '{name}'; known: auto, {}",
                         known.join(", ")
                     ))
-                },
-            )?)),
+                })?,
+            )),
         };
         Ok(RenderLayer {
-            backend,
+            pixels,
             fallback: self.fallback,
             min_free_kb: self.min_free_kb,
         })
@@ -129,7 +129,7 @@ pub struct CellsChoice {
         Option<std::collections::BTreeMap<std::string::String, std::vec::Vec<std::string::String>>>,
 }
 
-/// The `[icons]` table: which Lucide icons the integer renderer has the shapes of, besides the toolkit's own. Read at
+/// The `[icons]` table: which Lucide icons sumie has the shapes of, besides the toolkit's own. Read at
 /// build time (`fusuma-icons` reads the file `FUSUMA_SETTINGS` names, and stops the build on a name Lucide does not
 /// have); a renderer that draws from the font needs none.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -168,7 +168,7 @@ impl Settings {
     /// Reads a settings file. A table or key it does not know is an error, so a typo is not silence.
     ///
     /// # Errors
-    /// [`SettingsError`] for text that is not valid TOML, an unknown key or table, an unknown backend, or a line
+    /// [`SettingsError`] for text that is not valid TOML, an unknown key or table, an unknown pixel format, or a line
     /// height outside 6 to 96.
     pub fn from_toml(text: &str) -> Result<Self, SettingsError> {
         let file: File = toml::from_str(text)
@@ -204,11 +204,11 @@ mod tests {
     #[test]
     fn a_full_table_is_read() {
         let l = Settings::from_toml(
-            "[render]\nbackend = \"sumie\"\nfallback = false\nmin_free_kb = 64\n",
+            "[render]\npixels = \"rgba8\"\nfallback = false\nmin_free_kb = 64\n",
         )
         .unwrap()
         .render;
-        assert_eq!(l.backend, Some(BackendSetting::Fixed(Backend::Sumie)));
+        assert_eq!(l.pixels, Some(FormatSetting::Fixed(PixelFormat::Rgba8)));
         assert_eq!((l.fallback, l.min_free_kb), (Some(false), Some(64)));
     }
 
@@ -222,7 +222,7 @@ mod tests {
         let l = Settings::from_toml("[render]\nfallback = false\n")
             .unwrap()
             .render;
-        assert_eq!(l.backend, None);
+        assert_eq!(l.pixels, None);
         assert_eq!(
             Render::layered(&[l]).min_free_kb,
             crate::DEFAULT_MIN_FREE_KB
@@ -230,16 +230,16 @@ mod tests {
     }
 
     #[test]
-    fn auto_is_written_out_and_every_backend_name_works() {
-        let auto = Settings::from_toml("[render]\nbackend = \"auto\"\n")
+    fn auto_is_written_out_and_every_format_name_works() {
+        let auto = Settings::from_toml("[render]\npixels = \"auto\"\n")
             .unwrap()
             .render;
-        assert_eq!(auto.backend, Some(BackendSetting::Auto));
-        for b in Backend::ALL {
-            let l = Settings::from_toml(&std::format!("[render]\nbackend = \"{}\"\n", b.name()))
+        assert_eq!(auto.pixels, Some(FormatSetting::Auto));
+        for b in PixelFormat::ALL {
+            let l = Settings::from_toml(&std::format!("[render]\npixels = \"{}\"\n", b.name()))
                 .unwrap()
                 .render;
-            assert_eq!(l.backend, Some(BackendSetting::Fixed(b)));
+            assert_eq!(l.pixels, Some(FormatSetting::Fixed(b)));
         }
     }
 
@@ -324,11 +324,11 @@ mod tests {
     #[test]
     fn mistakes_are_errors_that_name_the_problem() {
         let err = |t: &str| Settings::from_toml(t).unwrap_err().to_string();
-        assert!(err("[render]\nbackend = \"vello\"\n").contains("unknown render backend 'vello'"));
-        assert!(err("[render]\nbackend = \"vello\"\n").contains("auto, "));
+        assert!(err("[render]\npixels = \"vello\"\n").contains("unknown pixel format 'vello'"));
+        assert!(err("[render]\npixels = \"vello\"\n").contains("auto, "));
         assert!(err("[render]\nbogus = 1\n").contains("bogus"));
         assert!(
-            err("[rendr]\nbackend = \"integer\"\n").contains("rendr"),
+            err("[rendr]\npixels = \"rgb565\"\n").contains("rendr"),
             "a typo in the table name"
         );
         assert!(
@@ -343,12 +343,12 @@ mod tests {
     }
 
     #[test]
-    fn the_schema_names_exactly_the_keys_and_backends_the_parser_takes() {
+    fn the_schema_names_exactly_the_keys_and_formats_the_parser_takes() {
         let v: serde_json_free::Names = serde_json_free::names(SETTINGS_SCHEMA);
-        for key in ["backend", "fallback", "min_free_kb"] {
+        for key in ["pixels", "fallback", "min_free_kb"] {
             assert!(v.has(key), "the schema lacks {key}");
         }
-        for b in Backend::ALL {
+        for b in PixelFormat::ALL {
             assert!(v.has(b.name()), "the schema lacks {}", b.name());
         }
         assert!(v.has("auto") && v.has("additionalProperties"));

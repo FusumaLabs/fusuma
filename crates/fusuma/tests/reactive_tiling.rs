@@ -3,8 +3,8 @@
 
 use fusuma::{Host, Tiles, View, text, tiling};
 use fusuma_render::{Point, Rect};
-use fusuma_render_integer::{Embedded, Frame};
 use fusuma_ui::{NodeId, Pointer, Role, Style, Theme, Tree};
+use sumie::{Embedded, Frame};
 
 const BOUNDS: Rect = Rect::new(0, 0, 400, 300);
 const THEME: Theme = Theme::DARK;

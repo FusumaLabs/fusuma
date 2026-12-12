@@ -43,7 +43,7 @@
 //! fpu = true
 //!
 //! [render]                                # optional: as in `fusuma.toml`
-//! backend = "integer"
+//! pixels = "rgb565"
 //! ```
 //!
 //! Every key is checked: an unknown key, controller, pin or option is an error naming the file and the key.
@@ -1774,8 +1774,8 @@ fpu = true
         );
         fails(
             "fpu = true",
-            "fpu = true\n[render]\nbackend = \"skia\"",
-            "render: unknown render backend 'skia'",
+            "fpu = true\n[render]\npixels = \"skia\"",
+            "render: unknown pixel format 'skia'",
         );
     }
 

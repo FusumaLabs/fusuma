@@ -48,11 +48,10 @@ reports an animation.
 
 ## What a chip would draw
 
-With the `integer` feature and `backend = "integer"` (never chosen automatically) the window is drawn by the
-microcontrollers' renderer: the picture a chip's screen would show, each of its pixels a square of whole screen pixels (2
-across on a dense laptop screen). The app is told of a screen that much smaller, one pixel to a point. Its text comes from
+With `pixels = "rgb565"` (never chosen automatically) the window shows the picture a chip's screen would show, each of
+its pixels a square of whole screen pixels (2 across on a dense laptop screen). The app is told of a screen that much smaller, one pixel to a point. Its text comes from
 glyph atlases made at build time, so name the settings file when building (`FUSUMA_SETTINGS=.../fusuma.toml`, its
-`[fonts] sizes`), as a firmware build does. In this repository: `just showcase-integer`.
+`[fonts] sizes`), as a firmware build does. In this repository: `just showcase-chip`.
 
 ## What this crate does not contain
 

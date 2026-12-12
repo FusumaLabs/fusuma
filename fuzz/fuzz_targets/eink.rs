@@ -6,7 +6,7 @@ use fusuma_platform_embedded::eink::{
     Dither, Planner, Refresh, RefreshPolicy, byte_region, gray_level, pack_gray4, pack_mono,
 };
 use fusuma_render::{Point, Rect};
-use fusuma_render_integer::{Embedded, Frame, MonoFrame};
+use sumie::{Embedded, Frame, MonoFrame};
 use libfuzzer_sys::fuzz_target;
 
 fn n(c: &[u8], i: usize) -> i32 {

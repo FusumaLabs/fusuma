@@ -12,8 +12,8 @@
 )]
 
 use fusuma_render::Rect;
-use fusuma_render_integer::{Embedded, Frame};
 use fusuma_ui::{Axis, CrossAlign, Justify, Length, NodeId, Pin, SelfAlign, Style, Theme, Tree};
+use sumie::{Embedded, Frame};
 use tsubo::Size;
 use tsubo::tree::{Nodes, Style as Plain, layout};
 

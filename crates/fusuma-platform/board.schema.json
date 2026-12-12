@@ -137,7 +137,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "backend": { "enum": ["auto", "integer", "sumie", "vello-cpu", "vello-gpu"] },
+        "pixels": { "enum": ["auto", "rgb565", "rgba8"] },
         "fallback": { "type": "boolean" },
         "min_free_kb": { "type": "integer", "minimum": 0 }
       }

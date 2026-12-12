@@ -9,8 +9,8 @@ use fusuma::{
     text,
 };
 use fusuma_render::{Point, Probe, Rect};
-use fusuma_render_integer::{Embedded, Frame};
 use fusuma_ui::{App, Id, Length, NodeId, Palette, Pointer, Style, Theme};
+use sumie::{Embedded, Frame};
 
 const W: u32 = 320;
 const H: u32 = 240;

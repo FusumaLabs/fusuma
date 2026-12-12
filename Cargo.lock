@@ -1202,7 +1202,6 @@ dependencies = [
  "fusuma-icons",
  "fusuma-platform",
  "fusuma-render",
- "fusuma-render-integer",
  "fusuma-text",
  "fusuma-ui",
  "fusuma-vector",
@@ -1247,7 +1246,6 @@ version = "0.2.0"
 dependencies = [
  "fusuma-cells",
  "fusuma-render",
- "fusuma-render-integer",
  "sumie",
 ]
 
@@ -1256,7 +1254,6 @@ name = "fusuma-charts"
 version = "0.2.0"
 dependencies = [
  "fusuma-render",
- "fusuma-render-integer",
  "fusuma-ui",
  "sumie",
 ]
@@ -1394,17 +1391,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fusuma-render-integer"
-version = "0.2.0"
-dependencies = [
- "embedded-graphics",
- "fusuma-fonts",
- "fusuma-icons",
- "fusuma-render",
- "sumie",
-]
-
-[[package]]
 name = "fusuma-showcase"
 version = "0.2.0"
 dependencies = [
@@ -1413,8 +1399,8 @@ dependencies = [
  "env_logger",
  "fusuma",
  "fusuma-platform-desktop",
- "fusuma-render-integer",
  "fusuma-ui",
+ "sumie",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -1492,7 +1478,6 @@ dependencies = [
  "fusuma-cells",
  "fusuma-icons",
  "fusuma-render",
- "fusuma-render-integer",
  "sumie",
  "taffy",
  "tsubo",
@@ -3546,8 +3531,8 @@ dependencies = [
  "fusuma-gallery",
  "fusuma-icons",
  "fusuma-render",
- "fusuma-render-integer",
  "fusuma-text",
+ "sumie",
  "vello_common",
  "vello_cpu",
 ]

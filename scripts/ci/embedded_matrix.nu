@@ -9,14 +9,14 @@
 # ──────────────────────────────────────────────────────────────────────────────
 
 # Every target and the cargo features to build it with, for `fusuma-platform-embedded` unless an entry names another
-# `package`. `sumie` links sumie on RGBA8 next to the integer renderer (it needs a heap); `fusuma-cells` (the text UI's
-# cells) needs no allocator, so it is built on the smallest chips.
+# `package`. `rgba8` links a frame in RGBA8 next to the panel's RGB565 (it needs a heap); `text` lays text out at run time,
+# as a chip with PSRAM may; `fusuma-cells` (the text UI's cells) needs no allocator, so it is built on the smallest chips.
 export const MATRIX = [
     { target: "riscv32imac-unknown-none-elf", features: "" }
-    { target: "riscv32imac-unknown-none-elf", features: "sumie" }
-    { target: "thumbv7em-none-eabihf", features: "sumie" }
+    { target: "riscv32imac-unknown-none-elf", features: "rgba8,text" }
+    { target: "thumbv7em-none-eabihf", features: "rgba8" }
     { target: "thumbv6m-none-eabi", features: "" }
-    { target: "aarch64-unknown-none", features: "sumie" }
+    { target: "aarch64-unknown-none", features: "rgba8" }
     { target: "riscv32imac-unknown-none-elf", features: "", package: "fusuma-cells" }
     { target: "thumbv6m-none-eabi", features: "", package: "fusuma-cells" }
     { target: "riscv32imac-unknown-none-elf", features: "", package: "fusuma-platform-console" }

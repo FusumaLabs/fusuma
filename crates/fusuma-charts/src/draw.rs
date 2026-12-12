@@ -174,7 +174,7 @@ pub fn draw(canvas: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, selected: Opt
     }
 }
 
-/// How much of a path one stroke may hold: a line counts one, a curve three. The integer renderer flattens a path into a fixed
+/// How much of a path one stroke may hold: a line counts one, a curve three. sumie on a chip flattens a path into a fixed
 /// number of edges, and a long or sharply bending one would not fit.
 const PIECE: usize = 16;
 

@@ -4,7 +4,7 @@
 //! layout in absurd bounds, animation and painting.
 
 use fusuma_render::{Along, Anchor, Fit, Point, Rect, Renderer};
-use fusuma_render_integer::{Embedded, Frame};
+use sumie::{Embedded, Frame};
 use fusuma_ui::{
     Align, BuildError, ButtonVariant, ChartStyle, CrossAlign, Cue, SnapAlign, Intrinsic, Justify, Key, Length,
     NodeId, Pin, Pointer, SelfAlign, Side, Style, TextRole, Theme, Track, Tree,

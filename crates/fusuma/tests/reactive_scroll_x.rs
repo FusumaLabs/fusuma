@@ -4,8 +4,8 @@
 
 use fusuma::{Host, Length, View, button, column, scroll_x};
 use fusuma_render::{Point, Rect};
-use fusuma_render_integer::{Embedded, Frame};
 use fusuma_ui::{Pointer, Style, Theme, Tree};
+use sumie::{Embedded, Frame};
 
 const BOUNDS: Rect = Rect::new(0, 0, 300, 200);
 const THEME: Theme = Theme::DARK;

@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fusuma::fonts::FontSet;
-pub use fusuma::platform::{Backend, BackendSetting, RenderLayer};
 use fusuma::platform::{FontChoice, Plan, Render, Settings, ThemeChoice};
+pub use fusuma::platform::{FormatSetting, PixelFormat, RenderLayer};
 use fusuma::{App, Input, Pointer, Shell};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
@@ -88,7 +88,7 @@ pub struct Options {
     pub settings: Option<&'static str>,
     /// The build's layer, the strongest: a command-line flag or what the program insists on.
     pub build: RenderLayer,
-    /// Show the picture as a round screen does, black outside its circle. Only with the integer renderer, to look at what
+    /// Show the picture as a round screen does, black outside its circle. Only with RGB565, to look at what
     /// a round panel of [`size`](Self::size) shows.
     pub round: bool,
     /// What the app does about what the system covers (a phone's status and gesture bars, a notch): keep clear of it (the
@@ -334,7 +334,7 @@ struct Handler<A> {
     error: Option<anyhow::Error>,
 }
 
-/// A canvas for `plan` drawing with `fonts` on a screen of scale `factor`, stepping down to the CPU when the surface
+/// A canvas for `plan` drawing with `fonts` on a screen of scale `factor`, stepping up to RGBA8 when the surface
 /// cannot be made.
 fn canvas_for(
     plan: &Plan,
@@ -345,23 +345,23 @@ fn canvas_for(
     round: bool,
 ) -> Option<Canvas> {
     let mut canvas = Canvas::zoomed(plan.uses, w, h, input::zoom(factor), fonts).or_else(|| {
-        (plan.uses != Backend::Sumie).then(|| {
-            log::warn!("{} failed, using sumie", plan.uses.name());
-            Canvas::new(Backend::Sumie, w, h, fonts)
+        (plan.uses != PixelFormat::Rgba8).then(|| {
+            log::warn!("{} failed, using rgba8", plan.uses.name());
+            Canvas::new(PixelFormat::Rgba8, w, h, fonts)
         })?
     })?;
     canvas.set_round(round);
     Some(canvas)
 }
 
-/// What the app is told of its picture: its size, and how many pixels a point is. The integer renderer's picture is a
+/// What the app is told of its picture: its size, and how many pixels a point is. RGB565's picture is a
 /// chip's, one pixel to a point, however dense the screen that shows it.
 fn resized(canvas: &Canvas, factor: f64) -> Input {
     let (width, height) = canvas.app_size();
     Input::Resize {
         width,
         height,
-        scale_percent: if canvas.backend() == Backend::Integer {
+        scale_percent: if canvas.format() == PixelFormat::Rgb565 {
             100
         } else {
             input::scale_percent(factor)
@@ -461,7 +461,7 @@ impl<A: App> Handler<A> {
             self.options.round,
         )
         .ok_or_else(|| anyhow::anyhow!("cannot make a {w}x{h} surface"))?;
-        log::info!("drawing with {}", canvas.backend().name());
+        log::info!("drawing with {}", canvas.format().name());
         let context = softbuffer::Context::new(window.clone())
             .map_err(|e| anyhow::anyhow!("no display context: {e}"))?;
         let surface = softbuffer::Surface::new(&context, window.clone())
@@ -594,7 +594,8 @@ impl<A: App> State<A> {
     /// The screen's scale changed: the app hears of it, and a picture shown magnified is made again for the new scale.
     fn rescale(&mut self, factor: f64, layers: &[RenderLayer; 2]) {
         let (w, h) = self.canvas.size();
-        if self.canvas.backend() == Backend::Integer && input::zoom(factor) != self.canvas.zoom() {
+        if self.canvas.format() == PixelFormat::Rgb565 && input::zoom(factor) != self.canvas.zoom()
+        {
             self.remake(w, h, factor, layers);
         } else {
             self.shell.input(resized(&self.canvas, factor));
@@ -929,11 +930,10 @@ mod tests {
 
     use super::*;
 
-    #[cfg(feature = "integer")]
     #[test]
-    fn the_app_on_the_integer_renderer_hears_of_a_chips_screen_and_on_sumie_of_the_windows() {
+    fn the_app_in_rgb565_hears_of_a_chips_screen_and_in_rgba8_of_the_windows() {
         let fonts = FontSet::default();
-        let chip = Canvas::zoomed(Backend::Integer, 800, 600, input::zoom(2.0), fonts).unwrap();
+        let chip = Canvas::zoomed(PixelFormat::Rgb565, 800, 600, input::zoom(2.0), fonts).unwrap();
         assert!(matches!(
             resized(&chip, 2.0),
             Input::Resize {
@@ -942,7 +942,7 @@ mod tests {
                 scale_percent: 100
             }
         ));
-        let full = Canvas::zoomed(Backend::Sumie, 800, 600, input::zoom(2.0), fonts).unwrap();
+        let full = Canvas::zoomed(PixelFormat::Rgba8, 800, 600, input::zoom(2.0), fonts).unwrap();
         assert!(matches!(
             resized(&full, 2.0),
             Input::Resize {

@@ -16,17 +16,20 @@ categories = ["gui", "embedded", "no-std"]
 default = []
 # The standard library (a host test, ESP-IDF). Without it the crate is `no_std` with `alloc`.
 std = ["fusuma/std"]
-# Link sumie on RGBA8 next to the integer renderer, which is always there (it needs a heap for its frame and layers).
-# The automatic choice does not pick it on a microcontroller; a board file can.
-sumie = ["fusuma/renderer-sumie"]
+# A frame in RGBA8 next to the panel's RGB565, which is always there (it needs a heap for its frame and layers, and each
+# flush turns it into RGB565). The automatic choice does not pick it on a microcontroller; a board file can.
+rgba8 = ["fusuma/alloc"]
+# Text laid out at run time and filled from the outlines at any size (`fusuma/text`), for a board with a heap and the
+# flash for Parley; without it the families come from glyph atlases (`fonts`).
+text = ["fusuma/text", "fonts"]
 # Smooth text: the font families `fusuma-fonts` links, drawn by whichever renderer is linked, and `Driver::set_fonts`.
 fonts = ["fusuma/fonts"]
 
 [dependencies]
-fusuma = { workspace = true, features = ["renderer-integer"] }
+fusuma = { workspace = true, features = ["sumie"] }
 
 [dev-dependencies]
-fusuma = { workspace = true, features = ["std", "renderer-integer", "renderer-sumie"] }
+fusuma = { workspace = true, features = ["std", "sumie"] }
 fusuma-gallery = { path = "../../examples/gallery" }
 
 [lints]

@@ -6,7 +6,7 @@ it reads what the chip has (internal RAM, PSRAM, FPU), asks `fusuma-platform` wh
 which one it chose and why:
 
 ```
-renderer: integer (automatic: a chip: the integer renderer (sumie on RGB565) draws in half the memory)
+pixels: rgb565 (automatic: a chip: RGB565, its panel's own format, in half the memory)
 ```
 
 ```rust
@@ -16,8 +16,8 @@ fusuma_platform_esp::run(|w, h| MyApp::new(w, h), fusuma_platform_esp::Options::
 Overrides, strongest first: `Options::build` (a cargo feature or the program), the project's `fusuma.toml`
 (`Options::settings`, embedded with `include_str!`), then the automatic rule; see `fusuma-platform` for the keys.
 With `fallback` (on by default) an explicit choice that does not fit in memory steps down to a lighter one. Cargo feature
-`sumie` links sumie on RGBA8 next to the integer renderer, for a board with the memory that pins it; `fonts` (on by
-default) links the glyph atlases. Leave them off for the smallest firmware, and the choice is made among what is linked.
+`rgba8` links a frame in RGBA8 next to the panel's RGB565, for a board with the memory that pins it; `text` lays text
+out at run time (PSRAM and the flash for Parley); `fonts` (on by default) links the glyph atlases. Leave them off for the smallest firmware, and the choice is made among what is linked.
 
 ## Boards are files, drivers are per controller
 

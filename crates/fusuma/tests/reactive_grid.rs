@@ -3,8 +3,8 @@
 
 use fusuma::{Host, SelfAlign, View, column, grid, text};
 use fusuma_render::Rect;
-use fusuma_render_integer::{Embedded, Frame};
 use fusuma_ui::{Length, Style, Theme, Tree};
+use sumie::{Embedded, Frame};
 
 const BOUNDS: Rect = Rect::new(0, 0, 200, 100);
 

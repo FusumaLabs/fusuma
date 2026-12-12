@@ -13,12 +13,13 @@ keywords = ["gui", "toolkit", "embedded", "no-std", "renderer"]
 categories = ["gui", "embedded", "no-std"]
 
 [features]
-default = ["std", "renderer-sumie", "fonts-fusuma"]
+default = ["std", "sumie", "text", "fonts-fusuma"]
 # The standard library. Without it the crate is `no_std`.
 std = ["alloc", "box-model"]
 # An allocator, for what is only known at run time: `Ui`, a screen described as data (a form from a file, a layout the server
-# sends), and views over a `Vec`. A chip leaves it off; the rest of the crate never allocates.
-alloc = ["fusuma-ui/alloc"]
+# sends), and views over a `Vec`; and sumie's room on the heap (paths of any length, 64 nested saves, layers). A chip
+# without a heap leaves it off; the rest of the crate never allocates.
+alloc = ["fusuma-ui/alloc", "sumie?/alloc"]
 # Work that takes time (`Task::perform`, `Program::perform`, `Inbox`, `blocking`): a request, a file. The runner keeps the
 # futures and looks at them on the app's clock; no async runtime is linked. Off by default: a chip has nothing to wait for.
 async = ["std"]
@@ -28,21 +29,17 @@ box-model = ["fusuma-ui/box-model"]
 ui-data = ["alloc", "dep:serde", "dep:toml"]
 # Reading renderer settings from TOML (`fusuma.toml`).
 toml = ["fusuma-platform/toml"]
-# Renderer backends, each linked only when asked for. The platform picks among those linked.
-renderer-integer = ["dep:fusuma-render-integer"]
-# Fusuma's own renderer, `sumie`: RGBA8 at full resolution on every machine with a heap (`docs/plans/SUMIE.md`).
-renderer-sumie = ["dep:sumie", "sumie/alloc"]
-# `fusuma::text`: Parley layout over the linked font families, for an app that lays out text itself.
-text = ["dep:fusuma-text", "fonts"]
-# Smooth text in every linked renderer (`fusuma::fonts`): sumie lays the families out with Parley and fills their
-# outlines at run time, the integer one draws them from glyph atlases made at build time (no Parley). Which families: a `fonts-*` preset below,
-# or `fusuma-fonts`' own features for single families; which of the linked ones draw: `[fonts]` in `fusuma.toml`.
-fonts = [
-    "dep:fusuma-fonts",
-    "fusuma-render-integer?/fonts",
-    # sumie lays text out with Parley and fills its glyphs at run time (it has a heap here, `renderer-sumie`).
-    "sumie?/text",
-]
+# `fusuma::sumie`, Fusuma's renderer: RGB565 for a panel, RGBA8 for a window, the web or a screenshot
+# (`docs/plans/SUMIE.md`). Without it the crate is the toolkit and the `Renderer` trait, for a renderer of your own.
+sumie = ["dep:sumie"]
+# Text laid out at run time: `fusuma::text` (Parley over the linked font families), and sumie filling every glyph from
+# its outline at any size. Needs a heap; a desktop, a phone, the web, a chip with PSRAM. Without it sumie draws the
+# families from glyph atlases made at build time (`fonts`).
+text = ["alloc", "dep:fusuma-text", "fonts", "sumie?/text"]
+# Smooth text (`fusuma::fonts`): which families, a `fonts-*` preset below or `fusuma-fonts`' own features for single
+# families; which of the linked ones draw, `[fonts]` in `fusuma.toml`. sumie draws them from glyph atlases, or at run
+# time with `text`.
+fonts = ["dep:fusuma-fonts", "sumie?/fonts"]
 # Inter and JetBrains Mono, the default.
 fonts-fusuma = ["fonts", "fusuma-fonts/preset-fusuma"]
 # Roboto and Roboto Mono, the Android and Material look.
@@ -55,16 +52,13 @@ fonts-plex = ["fonts", "fusuma-fonts/preset-plex"]
 fonts-noto = ["fonts", "fusuma-fonts/preset-noto"]
 # Every family.
 fonts-all = ["fonts", "fusuma-fonts/all-families"]
-# Icons (`fusuma::icons`: the typed `Icon` enum of every Lucide icon, `Tree::icon`): sumie and the integer renderer draw
-# them from their shapes; the integer one only the icons the app uses (`[icons] used` in `fusuma.toml` and the
-# toolkit's own), at any size.
-icons = [
-    "fonts",
-    "fusuma-render-integer?/icons",
-    "sumie?/icons",
-]
-# The integer renderer draws every Lucide icon, not only the ones named (a few hundred KB of flash more).
-icons-all = ["icons", "fusuma-render-integer?/icons-all", "sumie?/icons-all"]
+# Icons (`fusuma::icons`: the typed `Icon` enum of every Lucide icon, `Tree::icon`): sumie draws them from their shapes,
+# the icons the app uses (`[icons] used` in `fusuma.toml` and the toolkit's own), at any size.
+icons = ["fonts", "sumie?/icons"]
+# Every Lucide icon, not only the ones named (a few hundred KB of flash more).
+icons-all = ["icons", "sumie?/icons-all"]
+# Romanian, Central European, Cyrillic and Greek in the built-in bitmap font (about 100 KB of flash).
+bitmap-extended = ["sumie?/bitmap-extended"]
 # Avatars (`fusuma::avatars`): pixel robots, creatures, identicons, glyphs and orbits from any seed, at 8, 16 or 32 cells; `Avatar::image`
 # gives an image for the renderers. Also a crate of its own: `fusuma-avatars`.
 avatars = ["dep:fusuma-avatars", "fusuma-avatars/render", "fusuma-avatars/alloc"]
@@ -74,8 +68,8 @@ vector = ["std", "dep:fusuma-vector"]
 charts = ["std", "dep:fusuma-charts"]
 # Lays the tree out twice and compares (a debug aid, it allocates): the tests that count allocations stand aside.
 check-layout = ["fusuma-ui/check-layout"]
-# `renderers::sumie::png`: the picture as a PNG file.
-png = ["std", "renderer-sumie", "sumie/png"]
+# `sumie::png`: the picture as a PNG file.
+png = ["std", "sumie", "sumie/png"]
 
 [dependencies]
 fusuma-ui.workspace = true
@@ -89,7 +83,6 @@ fusuma-icons.workspace = true
 fusuma-avatars = { workspace = true, optional = true }
 fusuma-vector = { workspace = true, optional = true }
 fusuma-charts = { workspace = true, optional = true }
-fusuma-render-integer = { workspace = true, optional = true }
 sumie = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
@@ -99,7 +92,6 @@ workspace = true
 
 [dev-dependencies]
 sumie = { workspace = true, features = ["alloc", "text", "icons"] }
-fusuma-render-integer.workspace = true
 allocation-counter = "0.8.1"
 fusuma-access = { path = "../fusuma-access" }
 accesskit = "0.25"

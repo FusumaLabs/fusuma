@@ -437,7 +437,7 @@ mod tests {
         );
     }
 
-    /// The page painted on the integer renderer of a microcontroller (RGB565) and on a 1 bit glass.
+    /// The page painted by sumie as on a microcontroller (RGB565) and on a 1 bit glass.
     fn card_on<R: Renderer + Probe>(s: &mut R, theme: &Theme, w: u32, h: u32) {
         let mut tree = Tree::<8>::new();
         let root = tree
@@ -507,7 +507,7 @@ mod tests {
 
     #[test]
     fn it_draws_on_the_integer_renderer_of_a_microcontroller() {
-        use fusuma_render_integer::{Embedded, Frame};
+        use sumie::{Embedded, Frame};
         let (w, h) = (120u32, 90u32);
         let frame = Frame::new(w as u16, h as u16, std::vec![0u16; (w * h) as usize]).unwrap();
         let mut s = Embedded::new(frame);
@@ -527,7 +527,7 @@ mod tests {
 
     #[test]
     fn on_a_one_bit_glass_the_patterns_are_gone_and_only_ink_and_paper_remain() {
-        use fusuma_render_integer::{Dither, MonoFrame};
+        use sumie::{Dither, MonoFrame};
         let (w, h) = (120u32, 90u32);
         let paper = Palette::PAPER.dark;
         let flat = Theme {
@@ -537,7 +537,7 @@ mod tests {
             ..THEME
         };
         let bits = std::vec![0u8; MonoFrame::<std::vec::Vec<u8>>::stride_of(w as u16) * h as usize];
-        let mut s = fusuma_render_integer::Embedded::new(
+        let mut s = sumie::Embedded::new(
             MonoFrame::new(w as u16, h as u16, bits, Dither::Threshold(128)).unwrap(),
         );
         card_on(&mut s, &flat, w, h);

@@ -3,7 +3,7 @@
 
 use fusuma::Length;
 use fusuma::fonts::FontSet;
-use fusuma::platform::Backend;
+use fusuma::platform::PixelFormat;
 use fusuma::render::Rect;
 use fusuma::ui::{ButtonVariant, Style, Tree};
 use fusuma::{App, Pointer, Shell};
@@ -101,10 +101,10 @@ fn cell<T>(v: T) -> Cell<T> {
     std::rc::Rc::new(std::cell::Cell::new(v))
 }
 
-fn canvas(backend: Backend) -> Option<Canvas> {
-    let c = Canvas::new(backend, 320, 240, FontSet::default());
+fn canvas(format: PixelFormat) -> Option<Canvas> {
+    let c = Canvas::new(format, 320, 240, FontSet::default());
     if c.is_none() {
-        eprintln!("{} is not available here, skipped", backend.name());
+        eprintln!("{} is not available here, skipped", format.name());
     }
     c
 }
@@ -130,8 +130,8 @@ fn colours(colour: &Cell<u32>, calls: &Cell<u32>) -> Surfaces {
 }
 
 /// The host's picture is in the window, with the app's button drawn over it, and a change of the surface follows.
-fn a_surface_shows_the_hosts_picture_with_controls_over_it(backend: Backend) {
-    let Some(mut canvas) = canvas(backend) else {
+fn a_surface_shows_the_hosts_picture_with_controls_over_it(format: PixelFormat) {
+    let Some(mut canvas) = canvas(format) else {
         return;
     };
     let mut shell = Shell::new(Rig::player());
@@ -161,8 +161,8 @@ fn a_surface_shows_the_hosts_picture_with_controls_over_it(backend: Backend) {
 }
 
 /// An open dialog over a surface is not covered by the host's picture, and is dimmed once, not once per frame.
-fn a_dialog_stays_above_a_surface(backend: Backend) {
-    let Some(mut canvas) = canvas(backend) else {
+fn a_dialog_stays_above_a_surface(format: PixelFormat) {
+    let Some(mut canvas) = canvas(format) else {
         return;
     };
     let mut shell = Shell::new(Rig::new(|t| {
@@ -200,8 +200,8 @@ fn a_dialog_stays_above_a_surface(backend: Backend) {
 }
 
 /// A surface inside another one's children is over it, and what is over the outer one is under the inner one.
-fn a_surface_nests_in_another(backend: Backend) {
-    let Some(mut canvas) = canvas(backend) else {
+fn a_surface_nests_in_another(format: PixelFormat) {
+    let Some(mut canvas) = canvas(format) else {
         return;
     };
     let mut shell = Shell::new(Rig::new(|t| {
@@ -255,8 +255,8 @@ fn a_surface_nests_in_another(backend: Backend) {
 }
 
 /// A surface in a list that scrolls is drawn only inside the list, but the host is given the whole of it.
-fn a_surface_in_a_list_stays_in_the_list(backend: Backend) {
-    let Some(mut canvas) = canvas(backend) else {
+fn a_surface_in_a_list_stays_in_the_list(format: PixelFormat) {
+    let Some(mut canvas) = canvas(format) else {
         return;
     };
     let mut seen = None;
@@ -295,8 +295,8 @@ fn a_surface_in_a_list_stays_in_the_list(backend: Backend) {
 }
 
 /// A surface inside an open dialog is above the dialog and the dimmed picture, and above a surface that lies under both.
-fn a_surface_in_a_dialog_is_above_the_dialog(backend: Backend) {
-    let Some(mut canvas) = canvas(backend) else {
+fn a_surface_in_a_dialog_is_above_the_dialog(format: PixelFormat) {
+    let Some(mut canvas) = canvas(format) else {
         return;
     };
     let mut shell = Shell::new(Rig::new(|t| {
@@ -354,17 +354,17 @@ fn a_surface_in_a_dialog_is_above_the_dialog(backend: Backend) {
     assert!(near(at(&canvas, inner.x + 50, inner.y + 30), 0x00C800));
 }
 
-macro_rules! on_sumie {
+macro_rules! in_rgba8 {
     ($($name:ident),*) => {$(
         mod $name {
             use super::*;
             #[test]
-            fn on_sumie() { super::$name(Backend::Sumie); }
+            fn in_rgba8() { super::$name(PixelFormat::Rgba8); }
         }
     )*};
 }
 
-on_sumie!(
+in_rgba8!(
     a_surface_shows_the_hosts_picture_with_controls_over_it,
     a_dialog_stays_above_a_surface,
     a_surface_nests_in_another,

@@ -557,7 +557,7 @@ pub(crate) fn run_here<A: App>(
     let plan = fusuma::platform::plan(&machine, None, LINKED)
         .ok_or_else(|| anyhow::anyhow!("no renderer is linked"))?;
     log::info!("{w}x{h} e-paper, renderer: {plan}");
-    // The integer renderer draws straight into a one-bit frame (48 KB for 800x480, where RGB565 is 768 KB and nothing is left
+    // sumie draws straight into a one-bit frame (48 KB for 800x480, where RGB565 is 768 KB and nothing is left
     // to pack); sumie, if the settings ask for it, draws RGBA8 that is quantised when it is shown.
     let app = make(w, h);
     #[cfg(fusuma_color)]
@@ -568,7 +568,7 @@ pub(crate) fn run_here<A: App>(
         )
     })?;
     #[cfg(not(fusuma_color))]
-    let mut driver = if plan.uses == fusuma::platform::Backend::Integer {
+    let mut driver = if plan.uses == fusuma::platform::PixelFormat::Rgb565 {
         EinkDriver::new_mono(app, panel, policy)
             .ok_or_else(|| anyhow::anyhow!("cannot make a {w}x{h} one-bit frame"))?
     } else {

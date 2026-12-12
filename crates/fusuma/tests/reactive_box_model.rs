@@ -4,8 +4,8 @@
 
 use fusuma::{Host, Length, Pin, Track, View, column, grid_tracks, row, text};
 use fusuma_render::Rect;
-use fusuma_render_integer::{Embedded, Frame};
 use fusuma_ui::{Style, Theme, Tree};
+use sumie::{Embedded, Frame};
 
 type Screen = Embedded<Frame<Vec<u16>>>;
 

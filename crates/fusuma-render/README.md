@@ -8,7 +8,6 @@ A small renderer abstraction for 2D user interfaces. A toolkit draws through one
 | Crate | Backend | For |
 |---|---|---|
 | `fusuma-render` | the trait, geometry, colors, paths, the conformance suite (`no_std`, no allocator) | everyone |
-| `fusuma-render-integer` | integer drawing on `embedded-graphics` targets (`no_std`) | microcontroller displays |
 | `sumie` | Fusuma's renderer: exact-area anti-aliasing on RGBA8 and RGB565 (`no_std`, more with `alloc`) | every device; screenshots |
 
 The renderer layer of [Fusuma](https://github.com/FusumaLabs/fusuma). It knows nothing about any
@@ -37,7 +36,7 @@ Layers (opacity, blend and compose modes, filters, masks), transforms and shader
 ## Development
 
 `just check-all` runs the gate. Every backend runs `fusuma_render::conformance::run_all` in its tests, so they stay in step.
-The one-bit target of `fusuma-render-integer` (`MonoFrame`) cannot: the suite compares colours, and one bit has two. Its tests
+sumie's one-bit target (`MonoFrame`) cannot: the suite compares colours, and one bit has two. Its tests
 draw the same scenes on it and on the colour frame and compare after the threshold. All of them are fuzzed (`fuzz/draw`).
 
 ## License

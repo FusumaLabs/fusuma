@@ -3,7 +3,7 @@
 //! refused without a panic, and whatever was read is drawn without one: at any frame, into any rectangle.
 
 use fusuma_render::{Color, Rect};
-use fusuma_render_integer::{Embedded, Frame};
+use sumie::{Embedded, Frame};
 use fusuma_vector::{Lottie, Svg, svg};
 use libfuzzer_sys::fuzz_target;
 

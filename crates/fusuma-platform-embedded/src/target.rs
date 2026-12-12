@@ -231,7 +231,7 @@ pub const fn esp_hardware(chip: Chip, psram_kb: u32) -> Hardware {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fusuma::platform::{Backend, Machine, Render, automatic, check, choose};
+    use fusuma::platform::{Machine, PixelFormat, Render, automatic, check, choose};
 
     #[test]
     fn the_build_knows_its_architecture_and_float_unit() {
@@ -286,7 +286,7 @@ mod tests {
         assert!(Chip::ALL.iter().all(|c| c.ram_kb() >= 100));
     }
 
-    fn pick(chip: Chip, psram: u32, w: u32, h: u32) -> (Backend, bool) {
+    fn pick(chip: Chip, psram: u32, w: u32, h: u32) -> (PixelFormat, bool) {
         let m = Machine {
             screen: Some((w, h)),
             hardware: Some(esp_hardware(chip, psram)),
@@ -294,27 +294,39 @@ mod tests {
         };
         let c = automatic(&m).unwrap();
         let (c, fit) = check(&m, choose(&m, None).unwrap_or(c));
-        (c.backend, matches!(fit, fusuma::platform::Fit::Fits))
+        (c.pixels, matches!(fit, fusuma::platform::Fit::Fits))
     }
 
     /// What each chip gets by itself for a screen of its class: the rule's answer, written down so a change to
     /// the rule or to the estimates shows up here.
     #[test]
     fn each_chip_gets_the_renderer_that_fits_its_class_of_screen() {
-        // No ESP chip is a computer: each gets the integer renderer, whatever its memory.
+        // No ESP chip is a computer: each gets RGB565, whatever its memory.
         assert_eq!(
             pick(Chip::Esp32P4, 32768, 1024, 600),
-            (Backend::Integer, true)
+            (PixelFormat::Rgb565, true)
         );
         assert_eq!(
             pick(Chip::Esp32S3, 8192, 410, 502),
-            (Backend::Integer, true),
-            "the S3 watch: the integer renderer"
+            (PixelFormat::Rgb565, true),
+            "the S3 watch: RGB565"
         );
-        assert_eq!(pick(Chip::Esp32C6, 0, 172, 320), (Backend::Integer, true));
-        assert_eq!(pick(Chip::Esp32C6, 0, 160, 160), (Backend::Integer, true));
-        assert_eq!(pick(Chip::Esp32C6, 0, 240, 320), (Backend::Integer, true));
-        assert_eq!(pick(Chip::Esp32C3, 0, 240, 240), (Backend::Integer, true));
+        assert_eq!(
+            pick(Chip::Esp32C6, 0, 172, 320),
+            (PixelFormat::Rgb565, true)
+        );
+        assert_eq!(
+            pick(Chip::Esp32C6, 0, 160, 160),
+            (PixelFormat::Rgb565, true)
+        );
+        assert_eq!(
+            pick(Chip::Esp32C6, 0, 240, 320),
+            (PixelFormat::Rgb565, true)
+        );
+        assert_eq!(
+            pick(Chip::Esp32C3, 0, 240, 240),
+            (PixelFormat::Rgb565, true)
+        );
         assert!(pick(Chip::Esp32C2, 0, 128, 160).1, "whatever it picks fits");
     }
 }

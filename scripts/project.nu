@@ -16,7 +16,7 @@
 export const BINS = []
 
 # Crates published to crates.io, dependencies first.
-export const PUBLISH = ["tsubo", "fusuma-render", "fusuma-atlas", "fusuma-fonts", "fusuma-icons", "fusuma-avatars", "fusuma-vector", "fusuma-text", "fusuma-anim", "fusuma-platform", "sumie", "fusuma-render-integer", "fusuma-cells", "fusuma-ui", "fusuma-charts", "fusuma", "fusuma-access", "fusuma-platform-desktop", "fusuma-platform-web", "fusuma-test", "fusuma-palette", "fusuma-pixshade", "fusuma-doctor"]
+export const PUBLISH = ["tsubo", "fusuma-render", "fusuma-atlas", "fusuma-fonts", "fusuma-icons", "fusuma-avatars", "fusuma-vector", "fusuma-text", "fusuma-anim", "fusuma-platform", "sumie", "fusuma-cells", "fusuma-ui", "fusuma-charts", "fusuma", "fusuma-access", "fusuma-platform-desktop", "fusuma-platform-web", "fusuma-test", "fusuma-palette", "fusuma-pixshade", "fusuma-doctor"]
 
 # System packages (apt) every Linux job that compiles installs first, e.g. the
 # headers a GUI toolkit links against: ["libxkbcommon-dev"].

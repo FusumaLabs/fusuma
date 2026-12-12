@@ -108,7 +108,7 @@ pub trait Renderer {
 
     /// Limits drawing to `rect` with its corners rounded by `radius` (cut to half the shorter side), intersected with the current
     /// clip: what a card, an avatar or a picture with round corners needs. Where a backend can smooth the edge it does; one
-    /// that cannot clip to a curve (the default) clips to `rect`. The integer renderer holds two rounded clips in a state, a
+    /// that cannot clip to a curve (the default) clips to `rect`. sumie on a chip holds two rounded clips in a state, a
     /// third is a rectangle.
     ///
     /// # Errors
@@ -134,7 +134,7 @@ pub trait Renderer {
 
     /// Fills `rect` (corners of `radius`) with what `shader` makes of each pixel: see [`crate::shader`]. Colours with alpha are blended
     /// where the backend blends and drawn as they are where it does not. The default asks the shader for a row at a time and fills runs
-    /// of one colour (up to [`shader::MAX_AREA`] pixels; a backend that knows its clip does better); the integer renderer does it in
+    /// of one colour (up to [`shader::MAX_AREA`] pixels; a backend that knows its clip does better); sumie on a chip does it in
     /// one pass.
     ///
     /// # Errors
@@ -339,7 +339,7 @@ pub trait Renderer {
 
     /// Like [`push_layer`](Self::push_layer), and the group is mixed with the picture under it the way `mode` says
     /// ([`BlendMode`]) before it is faded by `alpha`: a multiplied shadow, a screened glow. Where the group draws opaque pixels
-    /// the result is the same on every backend; where it draws translucent ones the integer renderer, which keeps the picture
+    /// the result is the same on every backend; where it draws translucent ones sumie on a chip, which keeps the picture
     /// and not the group, takes each pixel it changed as the group's own. The default can do [`BlendMode::Normal`] (that is
     /// `push_layer`) and nothing else.
     ///
@@ -382,7 +382,7 @@ pub trait Renderer {
 
     /// Begins a group that is blurred as one (a Gaussian of standard deviation `sigma` pixels) when it ends: a glow, a frosted
     /// icon, a focus pull. Ended by [`pop_layer`](Self::pop_layer), called either way. Returns false when this backend cannot (the
-    /// default, and the integer renderer): the group is then drawn sharp, in place.
+    /// default, and sumie on a chip): the group is then drawn sharp, in place.
     ///
     /// # Errors
     /// [`Error::StackFull`] when layers are nested deeper than the backend allows.
@@ -436,7 +436,7 @@ pub trait Renderer {
     /// Begins a group that shows through a mask: `alpha` is `rect.w * rect.h` coverage values, row by row, 255 for fully shown and
     /// 0 for not at all (a soft edge is the values between). What is outside `rect` is not shown. Ended by
     /// [`pop_layer`](Self::pop_layer), called either way. Returns false when this backend cannot, or `alpha` is not the size of
-    /// `rect` (the default, and the integer renderer, which would have to keep the mask): the group is then drawn without it.
+    /// `rect` (the default, and sumie on a chip, which would have to keep the mask): the group is then drawn without it.
     ///
     /// # Errors
     /// [`Error::StackFull`] when layers are nested deeper than the backend allows.

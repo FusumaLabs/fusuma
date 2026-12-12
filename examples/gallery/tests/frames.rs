@@ -41,7 +41,7 @@ fn shown(page: Page, w: u32, h: u32, embed: bool, touch: bool) -> Showcase {
         FormFactor::Desktop
     };
     App::screen(&mut s, Screen::new(w, h).with_form_factor(form));
-    let mut r = fusuma::renderers::sumie::new(w, h).unwrap();
+    let mut r = fusuma::sumie::new(w, h).unwrap();
     for _ in 0..4 {
         App::tick(&mut s, 16);
         s.frame(&mut r).unwrap();

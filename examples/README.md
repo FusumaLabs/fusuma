@@ -26,7 +26,7 @@ needs the ESP toolchain).
 
 ```
 just showcase-esp /dev/ttyACM0                  # detect, build, flash
-just showcase-esp /dev/ttyACM0 render-integer   # ask for a renderer
+just showcase-esp /dev/ttyACM0 text             # text laid out at run time
 just showcase-esp-log                           # read the board's log without a reset
 just showcase-esp-restore /dev/ttyACM0          # boot the factory app again
 ```
@@ -37,7 +37,7 @@ drawing. Text is Inter, Inter Bold and JetBrains Mono through `fusuma-text`, wit
 fallback (the Typography page shows all three).
 
 **`showcase-desktop/`** is the same app in a window on a computer: `just showcase-desktop` (or `just showcase-desktop
---renderer integer` to see the picture a chip would draw). It uses `fusuma-platform-desktop`, which draws with sumie.
+--pixels rgb565` to see the picture a chip would draw). It uses `fusuma-platform-desktop`, which draws with sumie.
 
 On a screen under 640 logical pixels wide the app switches to a compact layout. (Earlier measurements on the S3 watch
 with Vello, which Fusuma no longer uses, are in the roadmap's history.)

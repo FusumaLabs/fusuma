@@ -1,34 +1,30 @@
-//! The drawing surface of the chosen backend and the persistent frame it fills.
+//! The drawing surface in the chosen pixel format and the persistent frame it fills.
 //!
 //! The renderer keeps its picture; after a partial redraw the canvas copies just the region that changed into `frame`,
 //! `0x00RRGGBB` pixels the window shows.
 
 use fusuma::fonts::FontSet;
-use fusuma::platform::Backend;
+use fusuma::platform::PixelFormat;
 use fusuma::render::{Point, Rect};
-#[cfg(feature = "integer")]
-use fusuma::renderers::embedded::{Embedded, Frame};
+use fusuma::sumie::{Embedded, Frame};
 use fusuma::{App, Shell};
 
 use crate::Surfaces;
 
-/// The integer renderer on a picture of 16-bit pixels, with room for a group that fades as one.
-#[cfg(feature = "integer")]
+/// sumie on a picture of RGB565 pixels, as a chip draws, with room for a group that fades as one.
 type Chip = Embedded<Frame<Vec<u16>>, Vec<u16>>;
 
 /// Fusuma's own renderer on the window's picture (premultiplied RGBA8, opaque once cleared), with room for a group that
 /// fades as one.
-type Sumie =
-    fusuma::renderers::sumie::Embedded<fusuma::renderers::sumie::Frame32<Vec<u32>>, Vec<u32>>;
+type Window = fusuma::sumie::Embedded<fusuma::sumie::Frame32<Vec<u32>>, Vec<u32>>;
 
-/// A surface on one of the backends.
+/// A surface in one of the pixel formats.
 #[derive(Debug)]
 enum Surface {
     /// The microcontrollers' renderer: the picture a chip would draw.
-    #[cfg(feature = "integer")]
-    Integer(Box<Chip>),
+    Rgb565(Box<Chip>),
     /// Fusuma's own renderer, at full resolution.
-    Sumie(Box<Sumie>),
+    Rgba8(Box<Window>),
 }
 
 /// A surface and the picture drawn on it, as `0x00RRGGBB` pixels.
@@ -39,39 +35,38 @@ pub struct Canvas {
     height: u32,
     frame: Vec<u32>,
     bufs: Bufs,
-    backend: Backend,
-    /// How many screen pixels across one pixel of the app's picture is: 1, but for the integer renderer on a dense screen.
+    format: PixelFormat,
+    /// How many screen pixels across one pixel of the app's picture is: 1, but for RGB565 on a dense screen.
     zoom: u32,
-    /// Whether the picture is shown as a round screen shows it (the integer renderer only).
+    /// Whether the picture is shown as a round screen shows it (RGB565 only).
     round: bool,
 }
 
 impl Canvas {
-    /// A canvas of `width` x `height` pixels on `backend`, drawing the font roles with `fonts`; `None` if that
-    /// surface cannot be made (a side of 0 or past `u16::MAX`, or a backend not built in).
-    pub fn new(backend: Backend, width: u32, height: u32, fonts: FontSet) -> Option<Self> {
-        Self::zoomed(backend, width, height, 1, fonts)
+    /// A canvas of `width` x `height` pixels in `format`, drawing the font roles with `fonts`; `None` if that
+    /// surface cannot be made (a side of 0 or past `u16::MAX`, or a format not built in).
+    pub fn new(format: PixelFormat, width: u32, height: u32, fonts: FontSet) -> Option<Self> {
+        Self::zoomed(format, width, height, 1, fonts)
     }
 
-    /// Like [`new`](Self::new), for a screen with `zoom` pixels to a point. sumie draws every pixel of it. The integer
+    /// Like [`new`](Self::new), for a screen with `zoom` pixels to a point. RGBA8 draws every pixel of it. The integer
     /// renderer draws the picture a chip's screen of `width / zoom` x `height / zoom` would show, and each of its pixels is
     /// shown as a square `zoom` across: its text comes from glyph atlases at the sizes a chip uses, and the point is to see
     /// that picture.
     pub fn zoomed(
-        backend: Backend,
+        format: PixelFormat,
         width: u32,
         height: u32,
         zoom: u32,
         fonts: FontSet,
     ) -> Option<Self> {
-        let shown = if backend == Backend::Integer {
+        let shown = if format == PixelFormat::Rgb565 {
             zoom.clamp(1, MAX_ZOOM)
         } else {
             1
         };
-        let surface = match backend {
-            #[cfg(feature = "integer")]
-            Backend::Integer => {
+        let surface = match format {
+            PixelFormat::Rgb565 => {
                 let (w, h) = ((width / shown).max(1), (height / shown).max(1));
                 let (w, h) = (u16::try_from(w).ok()?, u16::try_from(h).ok()?);
                 let pixels = usize::from(w) * usize::from(h);
@@ -81,25 +76,23 @@ impl Canvas {
                     vec![0u16; pixels / 4],
                 );
                 r.set_fonts(fonts);
-                Surface::Integer(Box::new(r))
+                Surface::Rgb565(Box::new(r))
             }
-            Backend::Sumie => {
+            PixelFormat::Rgba8 => {
                 let (w, h) = (u16::try_from(width).ok()?, u16::try_from(height).ok()?);
                 if w == 0 || h == 0 {
                     return None;
                 }
                 let pixels = usize::from(w) * usize::from(h);
-                let mut r = fusuma::renderers::sumie::Embedded::with_layers(
-                    fusuma::renderers::sumie::Frame32::new(w, h, vec![0u32; pixels])?,
+                let mut r = fusuma::sumie::Embedded::with_layers(
+                    fusuma::sumie::Frame32::new(w, h, vec![0u32; pixels])?,
                     vec![0u32; pixels / 4],
                 );
                 r.set_fonts(fonts);
                 // A window has a heap: text laid out and filled at run time.
                 r.set_run_time_text(true);
-                Surface::Sumie(Box::new(r))
+                Surface::Rgba8(Box::new(r))
             }
-            #[cfg(not(feature = "integer"))]
-            Backend::Integer => return None,
         };
         Some(Self {
             surface,
@@ -107,15 +100,15 @@ impl Canvas {
             height,
             frame: vec![0; (width as usize) * (height as usize)],
             bufs: Bufs::default(),
-            backend,
+            format,
             zoom: shown,
             round: false,
         })
     }
 
-    /// Shows the integer renderer's picture as a round screen does: what is outside the circle (an ellipse, when the
+    /// Shows the RGB565 picture as a round screen does: what is outside the circle (an ellipse, when the
     /// picture is not square) stays black. The app still draws the whole rectangle, as it does on such a chip. Nothing
-    /// changes on sumie.
+    /// changes in RGBA8.
     pub const fn set_round(&mut self, round: bool) {
         self.round = round;
     }
@@ -125,9 +118,9 @@ impl Canvas {
         self.round
     }
 
-    /// The backend this canvas draws with.
-    pub const fn backend(&self) -> Backend {
-        self.backend
+    /// The pixel format this canvas draws into.
+    pub const fn format(&self) -> PixelFormat {
+        self.format
     }
 
     /// Width and height in pixels of the window.
@@ -135,7 +128,7 @@ impl Canvas {
         (self.width, self.height)
     }
 
-    /// How many window pixels across one pixel of the app's picture is (1 on sumie).
+    /// How many window pixels across one pixel of the app's picture is (1 in RGBA8).
     pub const fn zoom(&self) -> u32 {
         self.zoom
     }
@@ -190,8 +183,7 @@ impl Canvas {
         let (width, frame) = (self.width, &mut self.frame);
         let bufs = &mut self.bufs;
         match &mut self.surface {
-            #[cfg(feature = "integer")]
-            Surface::Integer(r) => {
+            Surface::Rgb565(r) => {
                 let r: &mut Chip = r;
                 let drawn = log_err(shell.frame(now_ms, r))?;
                 let region = if hosts.any() {
@@ -216,8 +208,8 @@ impl Canvas {
                 }
                 Some(written)
             }
-            Surface::Sumie(r) => {
-                let r: &mut Sumie = r;
+            Surface::Rgba8(r) => {
+                let r: &mut Window = r;
                 let drawn = log_err(shell.frame(now_ms, r))?;
                 let region = if hosts.any() {
                     compose(shell, r, drawn, true, |r, id, rect| {
@@ -467,7 +459,6 @@ fn compose<A: App, R: fusuma::render::Renderer>(
 
 /// Blackens the pixels of `region` of `dst` (`width` pixels a row) that are outside the ellipse a round screen of `shown`
 /// pixels is: a pixel is inside when its middle is.
-#[cfg(feature = "integer")]
 fn mask_round(dst: &mut [u32], width: u32, shown: (u32, u32), region: Rect) {
     let (w, h) = (u128::from(shown.0), u128::from(shown.1));
     let stride = width as usize;
@@ -491,12 +482,11 @@ fn mask_round(dst: &mut [u32], width: u32, shown: (u32, u32), region: Rect) {
     }
 }
 
-/// The most window pixels across one pixel of the integer renderer's picture.
+/// The most window pixels across one pixel of the RGB565 picture.
 const MAX_ZOOM: u32 = 8;
 
 /// A 16-bit pixel (5 bits of red, 6 of green, 5 of blue) as `0x00RRGGBB`; the low bits repeat the high ones, so white is
 /// white.
-#[cfg(feature = "integer")]
 const fn rgb_of(p: u16) -> u32 {
     let (r, g, b) = (
         (p >> 11) as u32,
@@ -509,7 +499,6 @@ const fn rgb_of(p: u16) -> u32 {
 /// Copies `region` of the 16-bit picture `from` (its pixels, and how many a row) into `dst` (`width` pixels a row), each
 /// pixel as a square `zoom` across. Returns the rectangle of `dst` that was written. The region is cut to the picture and
 /// the squares to `dst`.
-#[cfg(feature = "integer")]
 fn magnify(from: (&[u16], u32), region: Rect, zoom: u32, width: u32, dst: &mut [u32]) -> Rect {
     let (src, src_w) = (from.0, from.1 as usize);
     let (z, w) = (zoom.max(1) as usize, width as usize);
@@ -626,8 +615,8 @@ mod tests {
         blit(&src, 4, Rect::new(i32::MIN, 0, 9, 9), &mut dst);
     }
 
-    fn showcase_canvas(backend: Backend) -> Option<(Canvas, Shell<Showcase>)> {
-        showcase_canvas_in(backend, 0)
+    fn showcase_canvas(format: PixelFormat) -> Option<(Canvas, Shell<Showcase>)> {
+        showcase_canvas_in(format, 0)
     }
 
     fn gallery_msg_design(design: u8) -> fusuma_gallery::Msg {
@@ -635,8 +624,8 @@ mod tests {
     }
 
     /// The same, in the design that is the `design`th of the dropdown.
-    fn showcase_canvas_in(backend: Backend, design: u8) -> Option<(Canvas, Shell<Showcase>)> {
-        let canvas = Canvas::new(backend, 1024, 600, FontSet::default())?;
+    fn showcase_canvas_in(format: PixelFormat, design: u8) -> Option<(Canvas, Shell<Showcase>)> {
+        let canvas = Canvas::new(format, 1024, 600, FontSet::default())?;
         let mut app = Showcase::new(1024, 600);
         // The Buttons page has the widgets these tests press.
         app.set_start(Some("Buttons"), None, None, true, false);
@@ -644,7 +633,6 @@ mod tests {
         Some((canvas, Shell::new(app)))
     }
 
-    #[cfg(feature = "integer")]
     #[test]
     fn a_16_bit_pixel_becomes_a_square_and_nothing_is_written_outside_the_region_or_the_window() {
         assert_eq!(
@@ -696,7 +684,6 @@ mod tests {
         assert!(magnify((&src, 0), Rect::new(0, 0, 3, 2), 2, 7, &mut dst).is_empty());
     }
 
-    #[cfg(feature = "integer")]
     #[test]
     fn a_round_screen_is_black_outside_its_circle_and_only_in_the_region() {
         let mut dst = vec![0x00ff_ffff_u32; 12 * 10];
@@ -742,22 +729,21 @@ mod tests {
         );
     }
 
-    /// The window shows what a chip's screen of half its size would: the picture the integer renderer draws alone, every
+    /// The window shows what a chip's screen of half its size would: the picture RGB565 draws alone, every
     /// pixel four times, and a click lands where the eye sees the button.
-    #[cfg(feature = "integer")]
     #[test]
-    fn the_integer_renderer_draws_a_chips_picture_shown_as_squares_and_a_click_lands_on_it() {
-        use fusuma::renderers::embedded::{Embedded, Frame};
+    fn rgb565_draws_a_chips_picture_shown_as_squares_and_a_click_lands_on_it() {
+        use fusuma::sumie::{Embedded, Frame};
         let fonts = FontSet::default();
-        let mut canvas = Canvas::zoomed(Backend::Integer, 1025, 601, 2, fonts).unwrap();
+        let mut canvas = Canvas::zoomed(PixelFormat::Rgb565, 1025, 601, 2, fonts).unwrap();
         assert_eq!(
             (
                 canvas.size(),
                 canvas.app_size(),
                 canvas.zoom(),
-                canvas.backend()
+                canvas.format()
             ),
-            ((1025, 601), (512, 300), 2, Backend::Integer)
+            ((1025, 601), (512, 300), 2, PixelFormat::Rgb565)
         );
         let app = || {
             let mut app = Showcase::new(512, 300);
@@ -821,20 +807,20 @@ mod tests {
             );
             assert!(r.right() <= 1024 && r.bottom() <= 600, "{r:?}");
         }
-        // On sumie the zoom is not used: it draws every pixel of the window.
-        let v = Canvas::zoomed(Backend::Sumie, 64, 48, 2, fonts).unwrap();
+        // In RGBA8 the zoom is not used: it draws every pixel of the window.
+        let v = Canvas::zoomed(PixelFormat::Rgba8, 64, 48, 2, fonts).unwrap();
         assert_eq!((v.app_size(), v.zoom()), ((64, 48), 1));
         assert_eq!(v.to_app(Point::new(9, 7)), Point::new(9, 7));
         // A zoom of nothing is one, and a window smaller than a square still has a picture.
-        let tiny = Canvas::zoomed(Backend::Integer, 3, 3, 0, fonts).unwrap();
+        let tiny = Canvas::zoomed(PixelFormat::Rgb565, 3, 3, 0, fonts).unwrap();
         assert_eq!((tiny.zoom(), tiny.app_size()), (1, (3, 3)));
-        let tiny = Canvas::zoomed(Backend::Integer, 3, 3, 99, fonts).unwrap();
+        let tiny = Canvas::zoomed(PixelFormat::Rgb565, 3, 3, 99, fonts).unwrap();
         assert_eq!((tiny.zoom(), tiny.app_size()), (8, (1, 1)));
     }
 
-    fn first_frame_and_a_click(backend: Backend) {
-        let Some((mut canvas, mut shell)) = showcase_canvas(backend) else {
-            eprintln!("{} is not available here, skipped", backend.name());
+    fn first_frame_and_a_click(format: PixelFormat) {
+        let Some((mut canvas, mut shell)) = showcase_canvas(format) else {
+            eprintln!("{} is not available here, skipped", format.name());
             return;
         };
         let region = canvas.frame(&mut shell, 0).unwrap();
@@ -874,15 +860,15 @@ mod tests {
 
     #[test]
     fn sumie_draws_the_showcase_at_full_resolution_and_redraws_on_a_click() {
-        first_frame_and_a_click(Backend::Sumie);
-        let (c, _) = showcase_canvas(Backend::Sumie).unwrap();
+        first_frame_and_a_click(PixelFormat::Rgba8);
+        let (c, _) = showcase_canvas(PixelFormat::Rgba8).unwrap();
         assert_eq!((c.zoom(), c.app_size()), (1, (1024, 600)), "no squares");
     }
 
     /// After every frame of a dialog's fade out, and at the end, the kept picture is what drawing everything again gives.
     #[test]
-    fn closing_a_dialog_leaves_nothing_on_sumie() {
-        let (mut c, mut s) = showcase_canvas(Backend::Sumie).unwrap();
+    fn closing_a_dialog_leaves_nothing_in_rgba8() {
+        let (mut c, mut s) = showcase_canvas(PixelFormat::Rgba8).unwrap();
         let mut now = 0;
         c.frame(&mut s, now).unwrap();
         let before = c.pixels().to_vec();
@@ -930,9 +916,9 @@ mod tests {
     }
 
     #[test]
-    fn scrolling_the_sidebar_leaves_no_trace_on_sumie() {
-        scrolling_the_sidebar_leaves_no_trace(Backend::Sumie, 0);
-        scrolling_the_sidebar_leaves_no_trace(Backend::Sumie, 2);
+    fn scrolling_the_sidebar_leaves_no_trace_in_rgba8() {
+        scrolling_the_sidebar_leaves_no_trace(PixelFormat::Rgba8, 0);
+        scrolling_the_sidebar_leaves_no_trace(PixelFormat::Rgba8, 2);
     }
 
     #[test]
@@ -958,7 +944,7 @@ mod tests {
 
     #[test]
     fn a_partial_redraw_keeps_the_rest_of_the_picture() {
-        let (mut canvas, mut shell) = showcase_canvas(Backend::Sumie).unwrap();
+        let (mut canvas, mut shell) = showcase_canvas(PixelFormat::Rgba8).unwrap();
         canvas.frame(&mut shell, 0).unwrap();
         let before = canvas.pixels().to_vec();
         let w = shell.app.widgets().click_me.unwrap();
@@ -997,24 +983,19 @@ mod tests {
 
     #[test]
     fn sizes_sumie_does_not_take_make_no_canvas() {
-        assert!(Canvas::new(Backend::Sumie, 0, 10, FontSet::default()).is_none());
-        assert!(Canvas::new(Backend::Sumie, 70_000, 10, FontSet::default()).is_none());
-        #[cfg(not(feature = "integer"))]
-        assert!(
-            Canvas::new(Backend::Integer, 10, 10, FontSet::default()).is_none(),
-            "not a desktop backend"
-        );
-        let c = Canvas::new(Backend::Sumie, 8, 6, FontSet::default()).unwrap();
+        assert!(Canvas::new(PixelFormat::Rgba8, 0, 10, FontSet::default()).is_none());
+        assert!(Canvas::new(PixelFormat::Rgba8, 70_000, 10, FontSet::default()).is_none());
+        let c = Canvas::new(PixelFormat::Rgba8, 8, 6, FontSet::default()).unwrap();
         assert_eq!(
-            (c.size(), c.backend(), c.pixels().len()),
-            ((8, 6), Backend::Sumie, 48)
+            (c.size(), c.format(), c.pixels().len()),
+            ((8, 6), PixelFormat::Rgba8, 48)
         );
     }
 
     /// Scrolling the sidebar leaves the window as a full redraw would draw it: nothing stale, nothing drawn twice.
-    fn scrolling_the_sidebar_leaves_no_trace(backend: Backend, design: u8) {
-        let Some((mut canvas, mut shell)) = showcase_canvas_in(backend, design) else {
-            eprintln!("{} is not available here, skipped", backend.name());
+    fn scrolling_the_sidebar_leaves_no_trace(format: PixelFormat, design: u8) {
+        let Some((mut canvas, mut shell)) = showcase_canvas_in(format, design) else {
+            eprintln!("{} is not available here, skipped", format.name());
             return;
         };
         canvas.frame(&mut shell, 0).unwrap();

@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use fusuma::platform::Settings;
 use fusuma::render::Point;
-use fusuma::renderers::sumie::{self, Rgba};
+use fusuma::sumie::{self, Rgba};
 use fusuma::{App, Edit, Input, InputText, Key, Pointer, Shell};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::{Clamped, JsCast};

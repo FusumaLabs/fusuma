@@ -1,8 +1,8 @@
 # Fusuma settings for this app. Every key is optional: what is left out is decided automatically
-# (the GPU if there is one, else the CPU). `--renderer` on the command line overrides this file.
+# (RGBA8 on a computer or a phone). `--pixels` on the command line overrides this file.
 
 [render]
-# backend = "auto"      # auto, integer, vello-cpu or vello-gpu
+# pixels = "auto"       # auto, rgb565 or rgba8
 # fallback = true
 # min_free_kb = 100
 
@@ -12,10 +12,10 @@
 # preset = "legible"      # fusuma, material, legible, plex or noto
 # sans = "roboto"         # or a family per role, over the preset's
 # mono = "roboto-mono"
-# sizes = [10, 15, 20]    # line heights of the glyph atlases (the integer renderer), read at build time
+# sizes = [10, 15, 20]    # line heights of the glyph atlases (text without run-time layout, as on a chip), read at build time
 
 # The showcase's theme draws text at 15 (captions), 20 (body), 24 (icons) and 30 (titles) pixels: atlases at those sizes for
-# the integer renderer (`just showcase-integer` names this file in `FUSUMA_SETTINGS` when it builds), as the ESP firmware has.
+# a chip's picture (`just showcase-chip` names this file in `FUSUMA_SETTINGS` when it builds), as the ESP firmware has.
 [fonts]
 sizes = [15, 20, 24, 30]
 

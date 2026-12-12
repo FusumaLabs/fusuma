@@ -36,7 +36,7 @@ impl Dash {
 /// Dashes drawn by one call at most; what a path has beyond is left out (the same on every backend), so a path across the
 /// whole `i32` range with a pattern of a pixel cannot hold a frame for ever.
 pub const MAX_DASHES: u32 = 2048;
-/// Points one dash holds before (the integer renderer holds 160 edges in a stroke: a corner costs about eight) it goes on as a second stroke from where the first ended.
+/// Points one dash holds before (sumie on a chip holds 160 edges in a stroke: a corner costs about eight) it goes on as a second stroke from where the first ended.
 const HOLD: usize = 16;
 /// Pieces a curve is cut into.
 const QUAD_STEPS: i64 = 8;

@@ -11,14 +11,13 @@ def pkg [name: string, deps: list<string>]: nothing -> record {
 
 def "test layers: crates are told apart by name" [] {
     assert (is_renderer "fusuma-render")
-    assert (is_renderer "fusuma-render-integer")
     assert (is_renderer "sumie")
     assert (not (is_renderer "fusuma-renderer-ui"))
     assert (not (is_renderer "fusuma"))
     assert (is_toolkit "fusuma")
     assert (is_toolkit "fusuma")
     assert (is_toolkit "fusuma-renderer-ui")
-    assert (not (is_toolkit "fusuma-render-integer"))
+    assert (not (is_toolkit "sumie"))
     assert (not (is_toolkit "skrifa"))
 }
 
@@ -28,8 +27,8 @@ def "test layers: a renderer crate that depends on the toolkit is reported" [] {
 }
 
 def "test layers: renderer crates may depend on each other, and the toolkit on the renderer" [] {
-    assert equal (violations [(pkg sumie [fusuma-render fusuma-render-integer])]) []
-    assert equal (violations [(pkg fusuma [fusuma-render fusuma-render-integer]) (pkg fusuma-widgets [fusuma])]) []
+    assert equal (violations [(pkg sumie [fusuma-render fusuma-text])]) []
+    assert equal (violations [(pkg fusuma [fusuma-render sumie]) (pkg fusuma-widgets [fusuma])]) []
 }
 
 def "test layers: text and font crates are drawing support, which a renderer may use" [] {
@@ -49,7 +48,7 @@ def "test layers: unrelated crates and empty lists are fine" [] {
 }
 
 def "test layers: every offending dependency is listed" [] {
-    let bad = violations [(pkg fusuma-render [fusuma-a fusuma-b]) (pkg fusuma-render-integer [fusuma-a])]
+    let bad = violations [(pkg fusuma-render [fusuma-a fusuma-b]) (pkg sumie [fusuma-a])]
     assert equal ($bad | length) 3
 }
 

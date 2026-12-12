@@ -6,9 +6,9 @@ use fusuma::{
     App, Children, Env, Program, Runner, Task, button, row, text, text_fmt, virtual_rows,
 };
 use fusuma_render::Point;
-use fusuma_render_integer::{Embedded, Frame};
 use fusuma_ui::{Length, Pointer};
 use sumie::Rgba;
+use sumie::{Embedded, Frame};
 
 const ROWS: usize = 5000;
 const ROW_H: u32 = 40;
@@ -154,7 +154,7 @@ fn a_change_in_the_state_shows_in_the_row_without_moving_the_window() {
 #[test]
 #[cfg_attr(feature = "check-layout", ignore = "the layout check allocates")]
 fn scrolling_and_updating_ask_the_allocator_for_nothing() {
-    // The integer renderer, as on a board: the allocator's count is the toolkit's alone.
+    // sumie in RGB565, as on a board: the allocator's count is the toolkit's alone.
     let mut run = Run::new(320, 320);
     let mut r = Embedded::new(Frame::new(320, 320, vec![0u16; 320 * 320]).unwrap());
     run.frame(&mut r).unwrap();

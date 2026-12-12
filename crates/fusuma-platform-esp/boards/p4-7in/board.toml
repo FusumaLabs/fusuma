@@ -39,5 +39,5 @@ flash_mb = 32
 ram_kb = 475
 psram_kb = 32768
 fpu = true
-# Vello has no SIMD code for RISC-V, so the automatic choice is the integer renderer.
+# A chip: the automatic choice is the panel's RGB565.
 simd = false

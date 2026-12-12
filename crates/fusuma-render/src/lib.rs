@@ -2,7 +2,7 @@
 //!
 //! A toolkit draws through the [`Renderer`] trait: filled and stroked rectangles, circles and
 //! paths, text, images, a clip and a translation. Backends implement it for different targets:
-//! an integer, `no_std` one for microcontroller displays (`fusuma-render-integer`), an
+//! an integer, `no_std` one for microcontroller displays (`sumie`), an
 //! anti-aliased one on RGBA8 for desktops, phones and the web (`sumie`), and later a GPU one.
 //! The crate is `no_std`, needs no allocator and knows nothing about any operating system.
 //!

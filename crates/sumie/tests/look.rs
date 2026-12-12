@@ -1,10 +1,10 @@
 //! Writes a picture of the effects to `target/effects.ppm`, to look at. Run by hand:
-//! `cargo test --release -p fusuma-render-integer --test look -- --ignored`.
+//! `cargo test --release -p sumie --test look -- --ignored`.
 #![allow(clippy::unwrap_used)]
 
 use fusuma_render::effects::{Gradient, Shadow};
 use fusuma_render::{Color, PathCmd, Point, Probe, Rect, Renderer};
-use fusuma_render_integer::{Embedded, Frame};
+use sumie::{Embedded, Frame};
 
 #[test]
 #[ignore = "writes a picture, run by hand"]

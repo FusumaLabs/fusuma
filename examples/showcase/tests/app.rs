@@ -4,9 +4,9 @@
 use allocation_counter::measure;
 use fusuma::App;
 use fusuma::render::Point;
-use fusuma_render_integer::{Embedded, Frame};
 use fusuma_showcase::{Msg, SYMBOLS};
 use fusuma_ui::{Pointer, Role};
+use sumie::{Embedded, Frame};
 
 type Run = fusuma_showcase::App;
 type Target = Embedded<Frame<Vec<u16>>>;

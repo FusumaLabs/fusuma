@@ -1,19 +1,19 @@
 //! The Fusuma components showcase on an ESP32 board: the one `FUSUMA_BOARD` names (see `scripts/showcase.nu`).
 //!
 //! The app is `fusuma-gallery`, the same code the host tests draw. Everything else (display, touch, the
-//! frame loop and which renderer to draw with) is `fusuma-platform-esp`. The renderer is automatic; the
-//! project's `fusuma.toml` can pin one, and a cargo feature (`render-integer`,
-//! `render-sumie`) overrides both.
+//! frame loop and which pixel format to draw into) is `fusuma-platform-esp`. The format is automatic (the panel's
+//! RGB565); the project's `fusuma.toml` can pin one, and a cargo feature (`pixels-rgb565`, `pixels-rgba8`) overrides
+//! both.
 
-use fusuma_platform_esp::{Backend, BackendSetting, Options, RenderLayer, run};
+use fusuma_platform_esp::{PixelFormat, FormatSetting, Options, RenderLayer, run};
 use fusuma_gallery::Showcase;
 
-/// The renderer the build asks for, if any; the lightest when several features are on.
-const fn requested() -> Option<Backend> {
-    if cfg!(feature = "render-integer") {
-        Some(Backend::Integer)
-    } else if cfg!(feature = "render-sumie") {
-        Some(Backend::Sumie)
+/// The pixel format the build asks for, if any; the lighter when both features are on.
+const fn requested() -> Option<PixelFormat> {
+    if cfg!(feature = "pixels-rgb565") {
+        Some(PixelFormat::Rgb565)
+    } else if cfg!(feature = "pixels-rgba8") {
+        Some(PixelFormat::Rgba8)
     } else {
         None
     }
@@ -48,8 +48,8 @@ fn bench_view(app: &mut Showcase) {
 fn main() -> anyhow::Result<()> {
     esp_idf_svc::sys::link_patches();
     let build = RenderLayer {
-        backend: match requested() {
-            Some(b) => Some(BackendSetting::Fixed(b)),
+        pixels: match requested() {
+            Some(b) => Some(FormatSetting::Fixed(b)),
             None => None,
         },
         ..RenderLayer::EMPTY

@@ -279,7 +279,7 @@ impl<const N: usize> Tree<N> {
 mod tests {
     use ::sumie::Rgba;
     use fusuma_render::{Color, Point, Probe, Rect, Renderer, Size, TextStyle};
-    use fusuma_render_integer::{Embedded, Frame};
+    use sumie::{Embedded, Frame};
 
     use crate::event::Pointer;
     use crate::theme::{Round, Surface, Theme};

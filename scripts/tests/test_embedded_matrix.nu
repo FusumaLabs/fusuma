@@ -6,8 +6,8 @@ use runner.nu *
 use ../ci/embedded_matrix.nu [MATRIX build_args missing_targets]
 
 def "test embedded matrix: one cargo build per entry, for the right package target and features" [] {
-    let a = build_args { target: "thumbv7em-none-eabihf", features: "sumie" }
-    assert equal $a ["build" "-p" "fusuma-platform-embedded" "--features" "sumie" "--target" "thumbv7em-none-eabihf"]
+    let a = build_args { target: "thumbv7em-none-eabihf", features: "rgba8" }
+    assert equal $a ["build" "-p" "fusuma-platform-embedded" "--features" "rgba8" "--target" "thumbv7em-none-eabihf"]
     let i = build_args { target: "thumbv6m-none-eabi", features: "" }
     assert equal $i ["build" "-p" "fusuma-platform-embedded" "--target" "thumbv6m-none-eabi"]
     let c = build_args { target: "thumbv6m-none-eabi", features: "", package: "fusuma-cells" }
@@ -20,8 +20,9 @@ def "test embedded matrix: the text UI cells build for the smallest chips" [] {
     assert ("riscv32imac-unknown-none-elf" in $cells)
 }
 
-def "test embedded matrix: sumie with its heap is built for a chip and nothing names Vello" [] {
-    assert ($MATRIX | any { |e| ($e.features | str contains "sumie") })
+def "test embedded matrix: RGBA8 and run-time text are built for a chip and nothing names Vello" [] {
+    assert ($MATRIX | any { |e| ($e.features | str contains "rgba8") })
+    assert ($MATRIX | any { |e| ($e.features | str contains "text") })
     assert ($MATRIX | all { |e| not ($e.features | str contains "vello") })
 }
 

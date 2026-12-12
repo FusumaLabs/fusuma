@@ -10,8 +10,8 @@ use fusuma::{
     step_state, steps, tag, text,
 };
 use fusuma_render::{Point, Probe, Rect, Renderer};
-use fusuma_render_integer::{Embedded, Frame};
 use fusuma_ui::{CrossAlign, Length, NodeId, Pointer, Style, Theme, Tree};
+use sumie::{Embedded, Frame};
 
 const W: u16 = 360;
 const H: u16 = 560;
@@ -491,7 +491,7 @@ fn a_pass_with_nothing_changed_makes_no_allocation_and_changes_nothing_on_the_sc
 
 #[test]
 fn a_gauge_draws_on_the_integer_renderer_at_every_size_and_value_and_follows_its_view() {
-    // The integer renderer holds about twenty segments of a stroked path: the arc must fit (once it did not, and nothing
+    // sumie on a chip holds about twenty segments of a stroked path: the arc must fit (once it did not, and nothing
     // was drawn).
     for size in [24u32, 48, 72, 96, 150] {
         for v in [0u16, 1, 100, 500, 999, 1000] {

@@ -325,10 +325,10 @@ fn a_histogram_and_a_radar_say_which_bin_and_which_spoke() {
     );
 }
 
-/// The integer renderer (a chip's) draws a path of at most 160 edges: no chart may ask for more, whatever its data.
+/// sumie on a chip (a chip's) draws a path of at most 160 edges: no chart may ask for more, whatever its data.
 #[test]
 fn every_kind_of_chart_fits_the_chips_renderer() {
-    use fusuma_render_integer::{Embedded, Frame};
+    use sumie::{Embedded, Frame};
     for id in 0..CHARTS.0.len() as u16 {
         let mut t = Tree::<4>::new();
         let root = t.column(None, Style::new()).unwrap();
@@ -356,7 +356,7 @@ fn every_kind_of_chart_fits_the_chips_renderer() {
 /// A chip's renderer flattens a path into 160 edges at most: a long or jagged line must still be drawn, in pieces.
 #[test]
 fn a_long_or_jagged_line_is_drawn_on_a_chip_whatever_the_data() {
-    use fusuma_render_integer::{Embedded, Frame};
+    use sumie::{Embedded, Frame};
     // 300 points that jump from the floor to the ceiling and back.
     let jagged: &'static [f32] = Box::leak(
         (0..300)

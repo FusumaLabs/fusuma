@@ -320,7 +320,7 @@ about = "The firmware (ESP-IDF, std). It builds on its own: nu scripts/showcase.
 [[area]]
 id = "embedded"
 title = "Microcontrollers (Cortex-M, RISC-V, no_std)"
-about = "tsubo, fusuma-ui and the integer renderer need no operating system and no heap on chip."
+about = "tsubo, fusuma-ui and sumie on a chip need no operating system and no heap on chip."
 
   [[area.check]]
   name = "Cortex-M0/M0+/M23 target"

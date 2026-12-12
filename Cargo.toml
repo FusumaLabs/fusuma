@@ -4,7 +4,6 @@ members = [
     "crates/tsubo",
     "crates/fusuma-render",
     "crates/sumie",
-    "crates/fusuma-render-integer",
     "crates/fusuma-anim",
     "crates/fusuma",
     "crates/fusuma-ui",
@@ -59,7 +58,6 @@ ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 tsubo = { path = "crates/tsubo", version = "0.2.0" }
 fusuma-render = { path = "crates/fusuma-render", version = "0.2.0" }
 sumie = { path = "crates/sumie", version = "0.2.0" }
-fusuma-render-integer = { path = "crates/fusuma-render-integer", version = "0.2.0" }
 embedded-graphics = "0.8.2"
 pollster = "1"
 fusuma-ui = { path = "crates/fusuma-ui", version = "0.2.0" }

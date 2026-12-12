@@ -18,7 +18,6 @@ fusuma-render.workspace = true
 fusuma-cells.workspace = true
 
 [dev-dependencies]
-fusuma-render-integer.workspace = true
 sumie = { workspace = true, features = ["alloc"] }
 
 [lints]

@@ -38,7 +38,7 @@ shape with nothing closed (an arrow) is unchanged.
 
 In Fusuma, widgets take an `Icon` (`button("Save").icon(Icon::Save)`, `tab(..).icon(..)`, `fusuma::icon(Icon::Bell)`) and the
 renderers draw it from its shapes: **sumie** on a desktop, a phone or the web, every icon, kept as a mask once drawn; **the
-integer renderer** (microcontrollers) from the shapes too, at any size, with round joins and caps (`icons` for the toolkit's own and `[icons] used` in the `fusuma.toml` that
+same on a microcontroller** from the shapes too, at any size, with round joins and caps (`icons` for the toolkit's own and `[icons] used` in the `fusuma.toml` that
 `FUSUMA_SETTINGS` names, which stops the build on a name Lucide does not have; `icons-all` for every icon). A text screen
 has no icon font: every icon is one stand-in character.
 

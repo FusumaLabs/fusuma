@@ -14,7 +14,7 @@ use crate::{Color, Point, Rect};
 pub const PARAMS: usize = 4;
 
 /// The most pixels the default [`Renderer::draw_shader`](crate::Renderer::draw_shader) goes through (it does not know the clip). A
-/// backend that knows its clip, like the integer renderer, has no such limit.
+/// backend that knows its clip, like sumie on a chip, has no such limit.
 pub const MAX_AREA: u64 = 1 << 22;
 
 /// What the caller gives a shader.

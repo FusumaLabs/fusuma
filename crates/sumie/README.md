@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/FusumaLabs/fusuma/blob/main/LICENSE)
 
-Fusuma's renderer (墨絵, ink picture). Its base, the integer renderer, is always compiled and draws with integers only, in `no_std` and without an
+Fusuma's renderer (墨絵, ink picture). Its CPU engine draws with integers only, in `no_std` and without an
 allocator, on any [`embedded-graphics`](https://crates.io/crates/embedded-graphics) `DrawTarget`
 with `Rgb565` pixels: an SPI or QSPI display driver, a framebuffer in PSRAM, or the `Frame` type
 of this crate.
@@ -28,4 +28,4 @@ memory LCDs: 48 KB for an 800x480 picture where RGB565 is 768 KB. Colours become
 
 **What comes.** This crate grows into the one renderer of Fusuma, from a chip to a desktop: a CPU engine with smooth paths,
 blends, real shadows and text, then a GPU engine, each chosen at start by what the machine has
-([plan](https://github.com/FusumaLabs/fusuma/blob/main/docs/plans/SUMIE.md)). `fusuma-render-integer` re-exports it.
+([plan](https://github.com/FusumaLabs/fusuma/blob/main/docs/plans/SUMIE.md)).

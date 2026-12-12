@@ -4,8 +4,8 @@
 
 use fusuma_charts::{Chart, ChartBox, Fixed, Kind, Series, Show, select_at};
 use fusuma_render::Rect;
-use fusuma_render_integer::{Embedded, Frame};
 use fusuma_ui::{Key, Length, Pointer, Style, Theme, Tree};
+use sumie::{Embedded, Frame};
 
 const KINDS: [Kind; 13] = [
     Kind::Line,
@@ -67,7 +67,7 @@ fn exercise(chart: Chart<'static>) {
         let frame = Frame::new(w as u16, h as u16, vec![0u16; (w * h) as usize]).unwrap();
         let mut r = Embedded::new(frame);
         t.update(&r, &Theme::DARK, Rect::new(0, 0, w, h));
-        // The integer renderer may refuse a path (too many edges); it must not panic.
+        // sumie on a chip may refuse a path (too many edges); it must not panic.
         let _ = t.paint(&mut r, &Theme::DARK);
     }
 }

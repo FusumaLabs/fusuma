@@ -12,7 +12,6 @@ libfuzzer-sys = "0.4"
 fusuma-render = { path = "../crates/fusuma-render" }
 fusuma-anim = { path = "../crates/fusuma-anim" }
 fusuma-ui = { path = "../crates/fusuma-ui", features = ["check-layout", "box-model", "alloc"] }
-fusuma-render-integer = { path = "../crates/fusuma-render-integer" }
 # The desktop's sumie: paths and strokes of any number of edges, text laid out and filled at run time, icons.
 sumie = { path = "../crates/sumie", features = ["alloc", "text", "icons"] }
 

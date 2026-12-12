@@ -11,8 +11,8 @@ use fusuma::{
     toggle_group, toolbar, top_bar,
 };
 use fusuma_render::{Point, Rect};
-use fusuma_render_integer::{Embedded, Frame};
 use fusuma_ui::{NodeId, Pointer, Style, Theme, Tree};
+use sumie::{Embedded, Frame};
 
 const W: u16 = 400;
 const H: u16 = 900;

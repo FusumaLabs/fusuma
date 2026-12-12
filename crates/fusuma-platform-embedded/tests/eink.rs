@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used)]
-//! The showcase on a black and white panel: drawn by the integer renderer and by sumie, quantised, batched and sent to
+//! The showcase on a black and white panel: drawn by sumie in RGB565 and in RGBA8, quantised, batched and sent to
 //! an SSD1680 whose bus is a recorder.
 
-use fusuma::platform::Backend;
+use fusuma::platform::PixelFormat;
 use fusuma::render::Rect;
 use fusuma::{Input, Key};
 use fusuma_gallery::Showcase;
@@ -47,7 +47,7 @@ fn ink(frame: &[u8]) -> usize {
     frame.iter().map(|b| b.count_zeros() as usize).sum()
 }
 
-fn run(backend: Backend) {
+fn run(backend: PixelFormat) {
     let (w, h) = (128, 296);
     let panel = Ssd1680::new(Recorder::default(), Config::EPD_2IN9);
     assert_eq!(panel.size(), (w, h));
@@ -137,13 +137,13 @@ fn run(backend: Backend) {
 
 #[test]
 fn the_showcase_on_an_e_paper_panel_with_the_integer_renderer() {
-    run(Backend::Integer);
+    run(PixelFormat::Rgb565);
 }
 
-#[cfg(feature = "sumie")]
+#[cfg(feature = "rgba8")]
 #[test]
-fn the_showcase_on_an_e_paper_panel_with_sumie() {
-    run(Backend::Sumie);
+fn the_showcase_on_an_e_paper_panel_in_rgba8() {
+    run(PixelFormat::Rgba8);
 }
 
 #[test]
@@ -151,7 +151,7 @@ fn an_idle_page_costs_the_panel_nothing_and_a_long_run_cleans_up_now_and_then() 
     let panel = Ssd1680::new(Recorder::default(), Config::EPD_2IN9);
     let mut p = policy();
     p.full_every = 3;
-    let mut d = EinkDriver::new(Showcase::new(128, 296), panel, Backend::Integer, p).unwrap();
+    let mut d = EinkDriver::new(Showcase::new(128, 296), panel, PixelFormat::Rgb565, p).unwrap();
     d.step(0).unwrap();
     d.step(10).unwrap();
     assert_eq!(d.step(100).unwrap().refreshed, Some(Refresh::Full));
@@ -225,8 +225,13 @@ fn the_showcase_on_the_sticky_800x480_lands_mirrored_on_the_panel() {
     use fusuma_platform_embedded::eink::ssd1677::{Config, Ssd1677};
     let frame = |config: Config| {
         let panel = Ssd1677::new(Recorder::default(), config);
-        let mut d =
-            EinkDriver::new(Showcase::new(800, 480), panel, Backend::Integer, policy()).unwrap();
+        let mut d = EinkDriver::new(
+            Showcase::new(800, 480),
+            panel,
+            PixelFormat::Rgb565,
+            policy(),
+        )
+        .unwrap();
         d.step(0).unwrap();
         d.step(10).unwrap();
         assert_eq!(d.step(100).unwrap().refreshed, Some(Refresh::Full));
@@ -278,7 +283,13 @@ fn the_one_bit_canvas_is_a_sixteenth_of_the_memory_and_gives_the_same_picture() 
         if mono {
             EinkDriver::new_mono(Showcase::new(128, 296), panel, policy()).unwrap()
         } else {
-            EinkDriver::new(Showcase::new(128, 296), panel, Backend::Integer, policy()).unwrap()
+            EinkDriver::new(
+                Showcase::new(128, 296),
+                panel,
+                PixelFormat::Rgb565,
+                policy(),
+            )
+            .unwrap()
         }
     };
     let (mut rgb, mut mono) = (mk(false), mk(true));
@@ -290,7 +301,7 @@ fn the_one_bit_canvas_is_a_sixteenth_of_the_memory_and_gives_the_same_picture() 
     };
     let (a, b) = (first(&mut rgb), first(&mut mono));
     assert_eq!(a.len(), b.len());
-    // Both are the integer renderer, quantised by the same threshold: the pictures agree except where an anti-aliased edge
+    // Both are sumie, quantised by the same threshold: the pictures agree except where an anti-aliased edge
     // is mixed before or after the threshold.
     let differ: u32 = a.iter().zip(&b).map(|(x, y)| (x ^ y).count_ones()).sum();
     let (ink_a, ink_b) = (ink(&a) as u32, ink(&b));
@@ -406,13 +417,18 @@ fn a_four_gray_panel_gets_the_whole_picture_in_levels_with_smooth_edges_for_ever
                 Recorder::default(),
                 fusuma_platform_embedded::eink::ssd1680::Config::EPD_2IN9
             ),
-            Backend::Integer,
+            PixelFormat::Rgb565,
             policy()
         )
         .is_none()
     );
-    let mut d =
-        EinkDriver::new_gray4(Showcase::new(800, 480), panel, Backend::Integer, policy()).unwrap();
+    let mut d = EinkDriver::new_gray4(
+        Showcase::new(800, 480),
+        panel,
+        PixelFormat::Rgb565,
+        policy(),
+    )
+    .unwrap();
     let mut now = 0u64;
     let mut first = None;
     for _ in 0..80 {

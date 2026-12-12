@@ -195,7 +195,7 @@ validate-tag version:
 release-preview: _check-git-cliff
     @print $"Current version: (nu scripts/version.nu)\n"
     @git-cliff --unreleased
-    @echo "Ships: fusuma-render, fusuma-anim, sumie, fusuma-render-integer (crates.io, docs on docs.rs)"
+    @echo "Ships: fusuma-render, fusuma-anim, sumie (crates.io, docs on docs.rs)"
 
 # Everything in check-all plus a release build and the docs
 check-release: check-all build-release doc
@@ -336,18 +336,14 @@ design:
 
 # ── Showcase (examples/gallery, examples/showcase-esp) ───────────────────────
 
-# Run the showcase in a window, release build (short for showcase-desktop); renderer: auto, sumie or integer
-showcase renderer="auto":
-    cargo run --release -p fusuma-showcase-desktop -- --renderer {{ renderer }}
+# Run the showcase in a window, release build (short for showcase-desktop); pixels: auto, rgba8 or rgb565
+showcase pixels="auto":
+    cargo run --release -p fusuma-showcase-desktop -- --pixels {{ pixels }}
 
-# Run the showcase in a window as a chip would draw it: the integer renderer, each of its pixels a square of screen pixels.
-# A board's screen: just showcase-integer --size 480x480; a round one: just showcase-integer --size 466x466 --round
-showcase-integer *args:
-    FUSUMA_SETTINGS="{{ justfile_directory() }}/examples/showcase-desktop/fusuma.toml" cargo run --release -p fusuma-showcase-desktop --features integer -- --renderer integer {{ args }}
-
-# Run the showcase on Fusuma's own renderer, sumie, at the window's full resolution
-showcase-sumie *args:
-    FUSUMA_SETTINGS="{{ justfile_directory() }}/examples/showcase-desktop/fusuma.toml" cargo run --release -p fusuma-showcase-desktop -- --renderer sumie {{ args }}
+# Run the showcase in a window as a chip would draw it: RGB565, each of its pixels a square of screen pixels.
+# A board's screen: just showcase-chip --size 480x480; a round one: just showcase-chip --size 466x466 --round
+showcase-chip *args:
+    FUSUMA_SETTINGS="{{ justfile_directory() }}/examples/showcase-desktop/fusuma.toml" cargo run --release -p fusuma-showcase-desktop -- --pixels rgb565 {{ args }}
 
 # Render every showcase page to PNG on the host (docs/screenshots)
 showcase-shots:
@@ -367,7 +363,7 @@ showcase-esp-build board features="":
     nu scripts/showcase.nu build --board "{{ board }}" --features "{{ features }}"
 
 # Build for the connected board and flash its ota_0 slot (the factory app stays); board="" detects it.
-# e.g. just showcase-esp /dev/ttyACM0, or just showcase-esp /dev/ttyACM0 render-integer
+# e.g. just showcase-esp /dev/ttyACM0, or just showcase-esp /dev/ttyACM0 text
 showcase-esp port="" features="" board="":
     nu scripts/showcase.nu install --port "{{ port }}" --features "{{ features }}" --board "{{ board }}"
 
@@ -400,6 +396,6 @@ showcase-web port="8080":
 showcase-tui *args:
     cargo run -q -p fusuma-showcase-tui -- {{ args }}
 
-# Run the components showcase in a window; the renderer is chosen for you, or: just showcase-desktop --renderer integer
+# Run the components showcase in a window; the pixel format is chosen for you, or: just showcase-desktop --pixels rgb565
 showcase-desktop *args:
     cargo run -q -p fusuma-showcase-desktop -- {{ args }}

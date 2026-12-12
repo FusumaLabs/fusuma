@@ -498,10 +498,10 @@ fn the_ssd1680_against_the_waveshare_1_54_firmware() {
 }
 
 // ── Colour panels, through the whole driver ──────────────────────────────────────────────────────────────────────────────────────────────
-// The showcase drawn in colour by the integer renderer, quantised to the panel's inks by `EinkDriver::new_color`, sent through the panel's
+// The showcase drawn in colour by sumie, quantised to the panel's inks by `EinkDriver::new_color`, sent through the panel's
 // driver to a model of the glass, and then read back from it: the picture on the glass must be the picture the driver packed, ink for ink,
 // with the halves of the 13.3 inch panel back in their places.
-use fusuma::platform::Backend;
+use fusuma::platform::PixelFormat;
 use fusuma_gallery::Showcase;
 use fusuma_platform_embedded::eink::epd4g::{self, Config as Cfg4g, Epd4g};
 use fusuma_platform_embedded::eink::epd13e6::{self, Chip, Config as Cfg13, Epd13e6, Link};
@@ -634,7 +634,7 @@ fn the_showcase_on_the_13_inch_six_colour_panel_comes_out_whole_and_in_its_inks(
     let mut d = EinkDriver::new_color(
         Showcase::new(cfg.width, cfg.height),
         panel,
-        Backend::Integer,
+        PixelFormat::Rgb565,
         policy(),
     )
     .unwrap();
@@ -730,7 +730,7 @@ fn the_showcase_on_the_four_colour_panel_comes_out_in_its_four_inks() {
     let mut d = EinkDriver::new_color(
         Showcase::new(cfg.width, cfg.height),
         panel,
-        Backend::Integer,
+        PixelFormat::Rgb565,
         policy(),
     )
     .unwrap();

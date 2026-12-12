@@ -1,15 +1,15 @@
 //! The Fusuma components showcase in a window. The app is `fusuma-gallery`, the same code the tests draw and
-//! the ESP32-P4 firmware runs; the window and the choice of renderer are `fusuma-platform-desktop`.
+//! the ESP32-P4 firmware runs; the window and the choice of pixel format are `fusuma-platform-desktop`.
 //!
-//! `cargo run -p fusuma-showcase-desktop` picks the renderer from the hardware;
-//! `-- --renderer sumie` (or `integer`, or `auto`) overrides it. `RUST_LOG=info` shows the choice.
+//! `cargo run -p fusuma-showcase-desktop` picks the format from the hardware (RGBA8 on a computer);
+//! `-- --pixels rgb565` (or `rgba8`, or `auto`) overrides it. `RUST_LOG=info` shows the choice.
 //!
-//! `just showcase-integer` (the `integer` feature and `-- --renderer integer`) shows the picture the microcontrollers'
-//! renderer draws: a chip's screen in a window, each of its pixels a square of whole screen pixels. `--size 480x480`
-//! makes it the screen of a board, and `--round` a round one: `just showcase-integer --size 466x466 --round`.
+//! `just showcase-chip` (`-- --pixels rgb565`) shows the picture a microcontroller draws: a chip's screen in a window,
+//! each of its pixels a square of whole screen pixels. `--size 480x480` makes it the screen of a board, and `--round` a
+//! round one: `just showcase-chip --size 466x466 --round`.
 
 use fusuma_gallery::Showcase;
-use fusuma_platform_desktop::{Backend, BackendSetting, Icon, Options, RenderLayer, run};
+use fusuma_platform_desktop::{FormatSetting, Icon, Options, PixelFormat, RenderLayer, run};
 
 /// The size of the window with no `--size`.
 const SIZE: (u32, u32) = (1180, 760);
@@ -24,9 +24,9 @@ const ICON: Icon = Icon {
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
 struct Flags {
-    /// The `--renderer` flag as the build's layer of the choice.
+    /// The `--pixels` flag as the build's layer of the choice.
     build: RenderLayer,
-    /// `--size 480x480`: the drawing area, which with the integer renderer is the screen of a board.
+    /// `--size 480x480`: the drawing area, which in RGB565 is the screen of a board.
     size: (u32, u32),
     /// `--round`: a round screen.
     round: bool,
@@ -51,15 +51,17 @@ fn flags(args: impl IntoIterator<Item = String>) -> anyhow::Result<Flags> {
     };
     while let Some(a) = args.next() {
         match a.as_str() {
-            "--renderer" => {
+            "--pixels" => {
                 let name = args
                     .next()
-                    .ok_or_else(|| anyhow::anyhow!("--renderer needs auto, integer or sumie"))?;
-                flags.build.backend = Some(match name.as_str() {
-                    "auto" => BackendSetting::Auto,
-                    other => BackendSetting::Fixed(Backend::from_name(other).ok_or_else(|| {
-                        anyhow::anyhow!("unknown renderer '{other}'; auto, integer or sumie")
-                    })?),
+                    .ok_or_else(|| anyhow::anyhow!("--pixels needs auto, rgb565 or rgba8"))?;
+                flags.build.pixels = Some(match name.as_str() {
+                    "auto" => FormatSetting::Auto,
+                    other => {
+                        FormatSetting::Fixed(PixelFormat::from_name(other).ok_or_else(|| {
+                            anyhow::anyhow!("unknown pixel format '{other}'; auto, rgb565 or rgba8")
+                        })?)
+                    }
                 });
             }
             "--size" => {
@@ -73,7 +75,7 @@ fn flags(args: impl IntoIterator<Item = String>) -> anyhow::Result<Flags> {
             "--round" => flags.round = true,
             "--fullscreen" => flags.fullscreen = true,
             other => anyhow::bail!(
-                "unknown argument '{other}'; --renderer, --size, --round and --fullscreen are known"
+                "unknown argument '{other}'; --pixels, --size, --round and --fullscreen are known"
             ),
         }
     }
@@ -123,22 +125,22 @@ mod tests {
             (RenderLayer::EMPTY, SIZE, false)
         );
         assert_eq!(
-            flags(args("--renderer sumie")).unwrap().build.backend,
-            Some(BackendSetting::Fixed(Backend::Sumie))
+            flags(args("--pixels rgba8")).unwrap().build.pixels,
+            Some(FormatSetting::Fixed(PixelFormat::Rgba8))
         );
         assert_eq!(
-            flags(args("--renderer auto")).unwrap().build.backend,
-            Some(BackendSetting::Auto)
+            flags(args("--pixels auto")).unwrap().build.pixels,
+            Some(FormatSetting::Auto)
         );
     }
 
     #[test]
     fn a_board_is_a_size_and_may_be_round() {
-        let f = flags(args("--renderer integer --size 480x480 --round")).unwrap();
+        let f = flags(args("--pixels rgb565 --size 480x480 --round")).unwrap();
         assert_eq!((f.size, f.round), ((480, 480), true));
         assert_eq!(
-            f.build.backend,
-            Some(BackendSetting::Fixed(Backend::Integer))
+            f.build.pixels,
+            Some(FormatSetting::Fixed(PixelFormat::Rgb565))
         );
         assert_eq!(flags(args("--size 240X135")).unwrap().size, (240, 135));
         assert!(!flags(args("--size 240x135")).unwrap().round);
@@ -149,8 +151,8 @@ mod tests {
     #[test]
     fn mistakes_are_errors_that_name_the_problem() {
         let err = |s: &str| flags(args(s)).unwrap_err().to_string();
-        assert!(err("--renderer vello-cpu").contains("unknown renderer 'vello-cpu'"));
-        assert!(err("--renderer").contains("needs"));
+        assert!(err("--pixels sumie").contains("unknown pixel format 'sumie'"));
+        assert!(err("--pixels").contains("needs"));
         assert!(err("--bogus").contains("--bogus"));
         assert!(err("--size").contains("needs"));
         for bad in ["480", "0x10", "10x0", "axb", "9000x10", "10x10x10", "-4x4"] {

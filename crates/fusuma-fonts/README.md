@@ -1,7 +1,7 @@
 # fusuma-fonts
 
 The font families Fusuma can bundle, for every renderer and every platform: sumie (desktop, web, phone) lays them
-out with Parley and fills their outlines, the integer renderer (microcontrollers) from glyph atlases this
+out with Parley and fills their outlines, and on a microcontroller from glyph atlases this
 crate makes at build time. `no_std`, data only.
 
 **A family is one cargo feature, opt-in**, so nobody pays flash for a font they do not use. A sans brings Regular
@@ -47,7 +47,7 @@ that is not linked names the feature that links it. With the `fusuma` facade: `f
 
 **Atlases** (feature `atlas`): every glyph of every linked face rasterised to 4-bit coverage at the line heights in
 `[fonts] sizes` of the file `FUSUMA_SETTINGS` names (else 10, 15 and 20), with `fusuma-text`'s em and baseline, about
-40 KB a face. The integer renderer blends them; held to sumie drawing the same fonts at run time.
+40 KB a face. sumie blends them; held to sumie drawing the same fonts at run time.
 
 ## The catalog
 
@@ -66,4 +66,4 @@ The code is MIT. Every family is under the **SIL Open Font License 1.1**, which 
 with software but requires the licence text to travel with the font: `Family::licence` is the text, and the files
 are in `fonts/<id>/`. An application that ships a family should show it (an About screen or a notices file).
 
-**Icons** are not here: they are [`fusuma-icons`](../fusuma-icons). **Kerning**: with the `atlas` feature each face carries the kerning pairs of the printable ASCII, and the integer renderer applies them.
+**Icons** are not here: they are [`fusuma-icons`](../fusuma-icons). **Kerning**: with the `atlas` feature each face carries the kerning pairs of the printable ASCII, and sumie applies them.

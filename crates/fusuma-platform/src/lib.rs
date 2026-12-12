@@ -1,11 +1,11 @@
 #![cfg_attr(not(test), no_std)]
 
-//! Which renderer a machine draws with: the backends, the hardware facts that decide it and the layers
-//! that choose it. Pure logic with no UI and no dependencies, so a platform crate (a board, a desktop, a
+//! What a machine draws into: sumie's pixel formats, the hardware facts that decide between them and the layers
+//! that choose one. Pure logic with no UI and no dependencies, so a platform crate (a board, a desktop, a
 //! phone), a build script and a flashing wizard can all ask the same question and show the same answer.
 //!
 //! Layers, strongest first: the **build** (a cargo feature or a command-line flag), the **settings**
-//! (a board file's `[render] backend`, or a stored setting), then an **automatic** rule over the hardware
+//! (a board file's `[render] pixels`, or a stored setting), then an **automatic** rule over the hardware
 //! facts. Whatever wins, the [`Choice`] says why, so an override is visible.
 
 /// What the choice is about: the screen, what the chip has, and what the settings say.
@@ -19,30 +19,31 @@ pub struct Machine {
     pub render: Render,
 }
 
-/// A renderer backend. Each is a crate of Fusuma and passes the same conformance suite.
+/// The pixels sumie draws into. Both pass the same conformance suite; they differ in memory and in colour depth.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Backend {
-    /// `fusuma-render-integer`: sumie drawing straight into RGB565, in half the memory; the one for chips.
-    Integer,
-    /// `sumie`, Fusuma's own renderer: the integer renderer's code on premultiplied RGBA8 at the window's full resolution.
-    /// What the automatic rule picks on every machine with room for its frame (`docs/plans/SUMIE.md`).
-    Sumie,
+pub enum PixelFormat {
+    /// RGB565, a panel's own format: 2 bytes a pixel, sent to the panel as it is. What every chip draws into.
+    Rgb565,
+    /// Premultiplied RGBA8 at the window's full resolution: 4 bytes a pixel and room for layers, 8 bits a channel.
+    /// What the automatic rule picks on every computer, phone and browser with room for its frame
+    /// (`docs/plans/SUMIE.md`).
+    Rgba8,
 }
 
-impl Backend {
-    /// Every backend, lightest first.
-    pub const ALL: [Self; 2] = [Self::Integer, Self::Sumie];
+impl PixelFormat {
+    /// Every pixel format, lightest first.
+    pub const ALL: [Self; 2] = [Self::Rgb565, Self::Rgba8];
 
     /// The name used in device files and on command lines.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Integer => "integer",
-            Self::Sumie => "sumie",
+            Self::Rgb565 => "rgb565",
+            Self::Rgba8 => "rgba8",
         }
     }
 
-    /// The backend called `name`, if there is one.
+    /// The pixel format called `name`, if there is one.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|b| b.name() == name)
@@ -52,40 +53,31 @@ impl Backend {
     #[must_use]
     pub const fn variant(self) -> &'static str {
         match self {
-            Self::Integer => "Integer",
-            Self::Sumie => "Sumie",
+            Self::Rgb565 => "Rgb565",
+            Self::Rgba8 => "Rgba8",
         }
     }
 
-    /// The Fusuma crate that implements it.
-    #[must_use]
-    pub const fn crate_name(self) -> &'static str {
-        match self {
-            Self::Integer => "fusuma-render-integer",
-            Self::Sumie => "sumie",
-        }
-    }
-
-    /// The next lighter backend, for a fallback; `None` for the lightest.
+    /// The next lighter pixel format, for a fallback; `None` for the lightest.
     #[must_use]
     pub const fn lighter(self) -> Option<Self> {
         match self {
-            Self::Integer => None,
-            Self::Sumie => Some(Self::Integer),
+            Self::Rgb565 => None,
+            Self::Rgba8 => Some(Self::Rgb565),
         }
     }
 
-    /// RAM the backend needs for a surface of `width` x `height`, in bytes. Measured on an ESP32-C6
-    /// and an ESP32-S3 (`tools/bench-c6/RESULT.md`, `tools/bench-s3/RESULT.md` in Hibari): the integer
-    /// renderer's frame is 2 bytes per pixel. `sumie` keeps 4 a pixel and room for a faded group of a quarter of the
+    /// RAM the pixel format needs for a surface of `width` x `height`, in bytes. Measured on an ESP32-C6
+    /// and an ESP32-S3 (`tools/bench-c6/RESULT.md`, `tools/bench-s3/RESULT.md` in Hibari): an RGB565 frame
+    /// is 2 bytes per pixel. RGBA8 keeps 4 a pixel and room for a faded group of a quarter of the
     /// picture (counted, not measured).
     #[must_use]
     pub const fn memory(self, width: u32, height: u32) -> u64 {
         // u32 x u32 fits in a u64, but the bytes per pixel may not: saturate.
         let pixels = width as u64 * height as u64;
         match self {
-            Self::Integer => pixels.saturating_mul(2),
-            Self::Sumie => pixels.saturating_mul(5),
+            Self::Rgb565 => pixels.saturating_mul(2),
+            Self::Rgba8 => pixels.saturating_mul(5),
         }
     }
 }
@@ -101,7 +93,7 @@ pub struct Hardware {
     pub fpu: bool,
     /// Whether the machine has the SIMD of a computer or a phone: x86 and x86_64 (SSE, AVX), aarch64 (NEON) and
     /// WebAssembly (`simd128`). No microcontroller has (an ESP32-S3's own SIMD is not that): those are chips, drawn by
-    /// the integer renderer.
+    /// drawn into RGB565.
     pub simd: bool,
     /// Whether there is a GPU (sumie's GPU engine is still to come; today a GPU only says the machine is no chip).
     pub gpu: bool,
@@ -116,9 +108,9 @@ pub const DEFAULT_MIN_FREE_KB: u32 = 100;
 /// What the settings say about rendering, resolved: every field has a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Render {
-    /// A backend to use whatever the rule would pick; `None` is automatic.
-    pub backend: Option<Backend>,
-    /// Whether to step down to a lighter backend if the chosen one does not fit in memory.
+    /// A pixel format to use whatever the rule would pick; `None` is automatic.
+    pub pixels: Option<PixelFormat>,
+    /// Whether to step down to a lighter pixel format if the chosen one does not fit in memory.
     pub fallback: bool,
     /// Internal RAM that must stay free after the frame, in kilobytes (see [`DEFAULT_MIN_FREE_KB`]).
     pub min_free_kb: u32,
@@ -128,28 +120,28 @@ impl Default for Render {
     /// Automatic, with a fallback, and [`DEFAULT_MIN_FREE_KB`].
     fn default() -> Self {
         Self {
-            backend: None,
+            pixels: None,
             fallback: true,
             min_free_kb: DEFAULT_MIN_FREE_KB,
         }
     }
 }
 
-/// The `backend` setting of one layer: leave it to the rule, or name one.
+/// The `pixels` setting of one layer: leave it to the rule, or name one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BackendSetting {
+pub enum FormatSetting {
     /// `"auto"`: the automatic rule. Written explicitly, it lets a stronger layer undo a weaker one's pick.
     Auto,
-    /// A named backend.
-    Fixed(Backend),
+    /// A named pixel format.
+    Fixed(PixelFormat),
 }
 
 /// One layer of settings, as a file or the build says it: a field left out says nothing, so the layer
 /// below it decides. Layers are combined with [`Render::layered`], weakest first.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RenderLayer {
-    /// `backend`, if the layer says.
-    pub backend: Option<BackendSetting>,
+    /// `pixels`, if the layer says.
+    pub pixels: Option<FormatSetting>,
     /// `fallback`, if the layer says.
     pub fallback: Option<bool>,
     /// `min_free_kb`, if the layer says.
@@ -159,7 +151,7 @@ pub struct RenderLayer {
 impl RenderLayer {
     /// A layer that says nothing.
     pub const EMPTY: Self = Self {
-        backend: None,
+        pixels: None,
         fallback: None,
         min_free_kb: None,
     };
@@ -168,10 +160,10 @@ impl RenderLayer {
     #[must_use]
     pub const fn over(self, weaker: Self) -> Self {
         Self {
-            backend: if self.backend.is_some() {
-                self.backend
+            pixels: if self.pixels.is_some() {
+                self.pixels
             } else {
-                weaker.backend
+                weaker.pixels
             },
             fallback: if self.fallback.is_some() {
                 self.fallback
@@ -190,8 +182,8 @@ impl RenderLayer {
     #[must_use]
     pub const fn resolve(self) -> Render {
         Render {
-            backend: match self.backend {
-                Some(BackendSetting::Fixed(b)) => Some(b),
+            pixels: match self.pixels {
+                Some(FormatSetting::Fixed(b)) => Some(b),
                 _ => None,
             },
             fallback: match self.fallback {
@@ -230,7 +222,7 @@ pub use settings::{
 #[cfg(feature = "toml")]
 pub mod board;
 
-/// Why a backend was chosen.
+/// Why a pixel format was chosen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
     /// The build asked for it (a cargo feature or a flag).
@@ -251,11 +243,11 @@ impl core::fmt::Display for Reason {
     }
 }
 
-/// A backend and why it was chosen.
+/// A pixel format and why it was chosen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Choice {
-    /// The backend.
-    pub backend: Backend,
+    /// The pixel format.
+    pub pixels: PixelFormat,
     /// Why.
     pub reason: Reason,
 }
@@ -269,70 +261,67 @@ pub fn budget(hw: &Hardware, min_free_kb: u32) -> u64 {
     psram.max(internal)
 }
 
-/// Whether `backend` fits a surface of `width` x `height` in `budget_bytes`.
+/// Whether `pixels` fits a surface of `width` x `height` in `budget_bytes`.
 #[must_use]
-pub const fn fits(backend: Backend, width: u32, height: u32, budget_bytes: u64) -> bool {
-    backend.memory(width, height) <= budget_bytes
+pub const fn fits(pixels: PixelFormat, width: u32, height: u32, budget_bytes: u64) -> bool {
+    pixels.memory(width, height) <= budget_bytes
 }
 
-/// The automatic rule, with a reason: sumie on a computer, a phone or the web, where its frame fits; else the integer
-/// renderer (sumie on RGB565), as on every chip
+/// The automatic rule, with a reason: RGBA8 on a computer, a phone or the web, where its frame fits; else RGB565, as on
+/// every chip
 /// (measured on the S3 watch: a tap 7 ms against 47, a first frame 97 ms against 558). `None` for a device without
 /// a screen.
 #[must_use]
 pub fn automatic(machine: &Machine) -> Option<Choice> {
     let (w, h) = machine.screen?;
-    let auto = |backend, why| {
+    let auto = |pixels, why| {
         Some(Choice {
-            backend,
+            pixels,
             reason: Reason::Automatic(why),
         })
     };
     let Some(hw) = machine.hardware else {
         return auto(
-            Backend::Integer,
-            "no hardware facts in the board file, so the lightest renderer",
+            PixelFormat::Rgb565,
+            "no hardware facts in the board file, so the lightest format",
         );
     };
-    // sumie is the renderer of every machine with room for an RGBA8 frame (`docs/plans/SUMIE.md`). A chip without SIMD
-    // keeps the integer renderer (sumie on RGB565).
+    // RGBA8 on every machine with room for its frame (`docs/plans/SUMIE.md`). A chip without SIMD draws into its
+    // panel's RGB565: half the memory, nothing to convert.
     if !hw.simd && !hw.gpu {
         return auto(
-            Backend::Integer,
-            "a chip: the integer renderer (sumie on RGB565) draws in half the memory",
+            PixelFormat::Rgb565,
+            "a chip: RGB565, its panel's own format, in half the memory",
         );
     }
     if fits(
-        Backend::Sumie,
+        PixelFormat::Rgba8,
         w,
         h,
         budget(&hw, machine.render.min_free_kb),
     ) {
-        return auto(
-            Backend::Sumie,
-            "sumie, Fusuma's own renderer, and its frame fits",
-        );
+        return auto(PixelFormat::Rgba8, "RGBA8, and its frame fits");
     }
     auto(
-        Backend::Integer,
-        "sumie's frame does not fit the memory left after the free minimum",
+        PixelFormat::Rgb565,
+        "an RGBA8 frame does not fit the memory left after the free minimum",
     )
 }
 
 /// The layers: the build's choice beats the board file's, which beats the automatic rule. `None` for a
 /// device without a screen.
 #[must_use]
-pub fn choose(machine: &Machine, build: Option<Backend>) -> Option<Choice> {
+pub fn choose(machine: &Machine, build: Option<PixelFormat>) -> Option<Choice> {
     machine.screen?;
-    if let Some(backend) = build {
+    if let Some(pixels) = build {
         return Some(Choice {
-            backend,
+            pixels,
             reason: Reason::Build,
         });
     }
-    if let Some(backend) = machine.render.backend {
+    if let Some(pixels) = machine.render.pixels {
         return Some(Choice {
-            backend,
+            pixels,
             reason: Reason::Board,
         });
     }
@@ -351,12 +340,12 @@ pub enum Fit {
         /// Bytes the device offers.
         budget: u64,
     },
-    /// It did not fit and a lighter backend does: use that one instead.
+    /// It did not fit and a lighter pixel format does: use that one instead.
     FellBack {
-        /// The backend that was chosen first.
-        from: Backend,
+        /// The pixel format that was chosen first.
+        from: PixelFormat,
         /// The lighter one that fits.
-        to: Backend,
+        to: PixelFormat,
     },
 }
 
@@ -368,21 +357,21 @@ pub fn check(machine: &Machine, choice: Choice) -> (Choice, Fit) {
         return (choice, Fit::Fits);
     };
     let budget = budget(&hw, machine.render.min_free_kb);
-    if fits(choice.backend, w, h, budget) {
+    if fits(choice.pixels, w, h, budget) {
         return (choice, Fit::Fits);
     }
     if machine.render.fallback {
-        let mut b = choice.backend;
+        let mut b = choice.pixels;
         while let Some(lighter) = b.lighter() {
             b = lighter;
             if fits(b, w, h, budget) {
                 return (
                     Choice {
-                        backend: b,
+                        pixels: b,
                         reason: choice.reason,
                     },
                     Fit::FellBack {
-                        from: choice.backend,
+                        from: choice.pixels,
                         to: b,
                     },
                 );
@@ -392,7 +381,7 @@ pub fn check(machine: &Machine, choice: Choice) -> (Choice, Fit) {
     (
         choice,
         Fit::TooBig {
-            need: choice.backend.memory(w, h),
+            need: choice.pixels.memory(w, h),
             budget,
         },
     )
@@ -401,19 +390,19 @@ pub fn check(machine: &Machine, choice: Choice) -> (Choice, Fit) {
 /// How a device will really draw: what the layers chose, whether it fits and what is built in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Plan {
-    /// The backend the layers chose, and why (after a memory fallback, if the board file allowed one).
+    /// The pixel format the layers chose, and why (after a memory fallback, if the board file allowed one).
     pub choice: Choice,
     /// What the memory check said about it.
     pub fit: Fit,
-    /// The backend that draws: the choice if it is built in, else the nearest lighter one that is, else
+    /// The pixel format that draws: the choice if it is built in, else the nearest lighter one that is, else
     /// the nearest heavier one. Stepping down first is the memory-safe direction.
-    pub uses: Backend,
+    pub uses: PixelFormat,
 }
 
-/// The backend to use when `wanted` is not built in: the nearest lighter one that is, else the nearest
+/// The pixel format to use when `wanted` is not built in: the nearest lighter one that is, else the nearest
 /// heavier one; `None` when nothing is built in.
 #[must_use]
-pub fn nearest(wanted: Backend, available: &[Backend]) -> Option<Backend> {
+pub fn nearest(wanted: PixelFormat, available: &[PixelFormat]) -> Option<PixelFormat> {
     if available.contains(&wanted) {
         return Some(wanted);
     }
@@ -425,16 +414,20 @@ pub fn nearest(wanted: Backend, available: &[Backend]) -> Option<Backend> {
         lighter = b.lighter();
     }
     // Nothing lighter is built in: the lightest heavier one.
-    Backend::ALL.into_iter().find(|b| available.contains(b))
+    PixelFormat::ALL.into_iter().find(|b| available.contains(b))
 }
 
 /// The whole decision: the layers (`build` is the build's choice, a cargo feature or a flag), the memory
-/// check, and which backends are `available` in this program. `None` for a device without a screen or
-/// when no backend is built in.
+/// check, and which formats are `available` in this program. `None` for a device without a screen or
+/// when no pixel format is built in.
 #[must_use]
-pub fn plan(machine: &Machine, build: Option<Backend>, available: &[Backend]) -> Option<Plan> {
+pub fn plan(
+    machine: &Machine,
+    build: Option<PixelFormat>,
+    available: &[PixelFormat],
+) -> Option<Plan> {
     let (choice, fit) = check(machine, choose(machine, build)?);
-    let uses = nearest(choice.backend, available)?;
+    let uses = nearest(choice.pixels, available)?;
     Some(Plan { choice, fit, uses })
 }
 
@@ -442,11 +435,11 @@ impl core::fmt::Display for Plan {
     /// One line for a log or a terminal: what draws, why, and anything the user should know.
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "{} ({})", self.uses.name(), self.choice.reason)?;
-        if self.uses != self.choice.backend {
+        if self.uses != self.choice.pixels {
             write!(
                 f,
                 "; {} is not built in, using {}",
-                self.choice.backend.name(),
+                self.choice.pixels.name(),
                 self.uses.name()
             )?;
         }
@@ -505,41 +498,41 @@ mod tests {
     /// A computer or a single-board one with SIMD and no GPU.
     const NO_GPU: Hardware = Hardware { gpu: false, ..PC };
 
-    fn pick(w: u32, h: u32, hw: Hardware) -> Backend {
+    fn pick(w: u32, h: u32, hw: Hardware) -> PixelFormat {
         choose(&device(w, h, Some(hw), Render::default()), None)
             .unwrap()
-            .backend
+            .pixels
     }
 
     #[test]
     fn names_round_trip_and_are_unique() {
-        for b in Backend::ALL {
-            assert_eq!(Backend::from_name(b.name()), Some(b));
-            assert!(b.crate_name().starts_with("fusuma-render") || b == Backend::Sumie);
+        for b in PixelFormat::ALL {
+            assert_eq!(PixelFormat::from_name(b.name()), Some(b));
         }
-        assert_eq!(Backend::from_name("vello"), None);
-        assert_eq!(Backend::Integer.lighter(), None);
-        assert_eq!(Backend::Sumie.lighter(), Some(Backend::Integer));
-        assert_eq!(Backend::Sumie.memory(100, 10), 5000);
-        for b in Backend::ALL {
-            assert_eq!(Backend::from_name(b.name()), Some(b));
+        assert_eq!(PixelFormat::from_name("vello"), None);
+        assert_eq!(PixelFormat::Rgb565.lighter(), None);
+        assert_eq!(PixelFormat::Rgba8.lighter(), Some(PixelFormat::Rgb565));
+        assert_eq!(PixelFormat::Rgba8.memory(100, 10), 5000);
+        for b in PixelFormat::ALL {
+            assert_eq!(PixelFormat::from_name(b.name()), Some(b));
         }
-        assert_eq!(Backend::from_name("sumie"), Some(Backend::Sumie));
+        assert_eq!(PixelFormat::from_name("rgba8"), Some(PixelFormat::Rgba8));
+        assert_eq!(PixelFormat::from_name("sumie"), None);
     }
 
     #[test]
     fn memory_follows_the_measurements() {
         assert_eq!(
-            Backend::Integer.memory(172, 320),
+            PixelFormat::Rgb565.memory(172, 320),
             110_080,
             "measured: 110080 bytes"
         );
-        // sumie: 4 bytes a pixel and a quarter of the picture for a faded group.
-        let v = Backend::Sumie.memory(172, 320);
+        // RGBA8: 4 bytes a pixel and a quarter of the picture for a faded group.
+        let v = PixelFormat::Rgba8.memory(172, 320);
         assert_eq!(v, 172 * 320 * 5, "{v}");
-        assert_eq!(Backend::Integer.memory(0, 500), 0);
+        assert_eq!(PixelFormat::Rgb565.memory(0, 500), 0);
         assert!(
-            Backend::Sumie.memory(u32::MAX, u32::MAX) > 0,
+            PixelFormat::Rgba8.memory(u32::MAX, u32::MAX) > 0,
             "no overflow at the extremes"
         );
     }
@@ -548,52 +541,52 @@ mod tests {
     fn the_rule_matches_what_was_measured_on_real_boards() {
         assert_eq!(
             pick(410, 502, S3),
-            Backend::Integer,
-            "the S3 watch is a chip: the integer renderer"
+            PixelFormat::Rgb565,
+            "the S3 watch is a chip: RGB565"
         );
         assert_eq!(
             pick(1024, 600, S3),
-            Backend::Integer,
+            PixelFormat::Rgb565,
             "the P4 likewise (RISC-V)"
         );
         for (w, h) in [(160, 160), (172, 320), (240, 320)] {
-            assert_eq!(pick(w, h, C6), Backend::Integer, "a C6 at {w}x{h}");
+            assert_eq!(pick(w, h, C6), PixelFormat::Rgb565, "a C6 at {w}x{h}");
         }
-        assert_eq!(pick(1920, 1080, PC), Backend::Sumie);
+        assert_eq!(pick(1920, 1080, PC), PixelFormat::Rgba8);
         assert_eq!(
             pick(1920, 1080, NO_GPU),
-            Backend::Sumie,
-            "SIMD and room: sumie"
+            PixelFormat::Rgba8,
+            "SIMD and room: RGBA8"
         );
     }
 
     #[test]
-    fn sumie_needs_a_computer_and_room_and_says_why_it_was_not_picked() {
+    fn rgba8_needs_a_computer_and_room_and_says_why_it_was_not_picked() {
         let why = |hw: Hardware| match automatic(&device(800, 480, Some(hw), Render::default())) {
             Some(Choice {
-                backend,
+                pixels,
                 reason: Reason::Automatic(r),
-            }) => (backend, r),
+            }) => (pixels, r),
             other => panic!("{other:?}"),
         };
         let (b, r) = why(Hardware {
             simd: false,
             ..NO_GPU
         });
-        assert_eq!(b, Backend::Integer);
+        assert_eq!(b, PixelFormat::Rgb565);
         assert!(r.contains("a chip"), "{r}");
-        // SIMD, but a frame of 800x480 (about 1.9 MB for sumie) in 1 MB.
+        // SIMD, but a frame of 800x480 (about 1.9 MB in RGBA8) in 1 MB.
         let (b, r) = why(Hardware {
             ram_kb: 1024,
             psram_kb: 0,
             ..NO_GPU
         });
-        assert_eq!(b, Backend::Integer);
+        assert_eq!(b, PixelFormat::Rgb565);
         assert!(r.contains("does not fit"), "{r}");
-        assert_eq!(why(NO_GPU).0, Backend::Sumie);
+        assert_eq!(why(NO_GPU).0, PixelFormat::Rgba8);
         assert_eq!(
             why(Hardware { simd: false, ..PC }).0,
-            Backend::Sumie,
+            PixelFormat::Rgba8,
             "a machine with a GPU is no chip"
         );
     }
@@ -602,18 +595,18 @@ mod tests {
     fn no_screen_means_no_renderer_and_no_facts_means_the_lightest() {
         let mut p = device(10, 10, Some(S3), Render::default());
         p.screen = None;
-        assert_eq!(choose(&p, Some(Backend::Sumie)), None);
+        assert_eq!(choose(&p, Some(PixelFormat::Rgba8)), None);
         assert_eq!(automatic(&p), None);
         let blind = device(410, 502, None, Render::default());
         let c = choose(&blind, None).unwrap();
-        assert_eq!(c.backend, Backend::Integer);
+        assert_eq!(c.pixels, PixelFormat::Rgb565);
         assert!(matches!(c.reason, Reason::Automatic(_)));
     }
 
     #[test]
     fn the_layers_override_in_order_and_say_why() {
         let board_says = Render {
-            backend: Some(Backend::Sumie),
+            pixels: Some(PixelFormat::Rgba8),
             fallback: false,
             ..Render::default()
         };
@@ -621,14 +614,14 @@ mod tests {
         assert_eq!(
             choose(&p, None),
             Some(Choice {
-                backend: Backend::Sumie,
+                pixels: PixelFormat::Rgba8,
                 reason: Reason::Board
             })
         );
         assert_eq!(
-            choose(&p, Some(Backend::Integer)),
+            choose(&p, Some(PixelFormat::Rgb565)),
             Some(Choice {
-                backend: Backend::Integer,
+                pixels: PixelFormat::Rgb565,
                 reason: Reason::Build
             })
         );
@@ -638,8 +631,8 @@ mod tests {
             Reason::Automatic(_)
         ));
         assert_eq!(
-            choose(&plain, Some(Backend::Sumie)).unwrap().backend,
-            Backend::Sumie,
+            choose(&plain, Some(PixelFormat::Rgba8)).unwrap().pixels,
+            PixelFormat::Rgba8,
             "an explicit choice is not second-guessed"
         );
         for r in [Reason::Build, Reason::Board, Reason::Automatic("x")] {
@@ -682,7 +675,7 @@ mod tests {
                 let p = device(w, h, Some(hw), Render::default());
                 let c = automatic(&p).unwrap();
                 let (got, fit) = check(&p, c);
-                if c.backend == Backend::Integer {
+                if c.pixels == PixelFormat::Rgb565 {
                     continue; // nothing lighter exists: it is the floor, fit or not
                 }
                 assert_eq!(fit, Fit::Fits, "{hw:?} {w}x{h}: {c:?}");
@@ -698,20 +691,20 @@ mod tests {
             320,
             Some(C6),
             Render {
-                backend: Some(Backend::Sumie),
+                pixels: Some(PixelFormat::Rgba8),
                 fallback: false,
                 ..Render::default()
             },
         );
         let (c, fit) = check(&strict, choose(&strict, None).unwrap());
-        assert_eq!(c.backend, Backend::Sumie, "kept");
+        assert_eq!(c.pixels, PixelFormat::Rgba8, "kept");
         assert!(matches!(fit, Fit::TooBig { need, budget } if need > budget));
         let relaxed = device(
             240,
             320,
             Some(C6),
             Render {
-                backend: Some(Backend::Sumie),
+                pixels: Some(PixelFormat::Rgba8),
                 fallback: true,
                 ..Render::default()
             },
@@ -720,14 +713,14 @@ mod tests {
         assert_eq!(
             fit,
             Fit::FellBack {
-                from: Backend::Sumie,
-                to: Backend::Integer
+                from: PixelFormat::Rgba8,
+                to: PixelFormat::Rgb565
             },
-            "sumie's 375 KB does not fit 220 KB"
+            "RGBA8's 375 KB does not fit 220 KB"
         );
         assert_eq!(
-            (c.backend, c.reason),
-            (Backend::Integer, Reason::Board),
+            (c.pixels, c.reason),
+            (PixelFormat::Rgb565, Reason::Board),
             "the reason stays the original one"
         );
         let s3 = device(
@@ -735,7 +728,7 @@ mod tests {
             502,
             Some(S3),
             Render {
-                backend: Some(Backend::Sumie),
+                pixels: Some(PixelFormat::Rgba8),
                 fallback: true,
                 ..Render::default()
             },
@@ -743,15 +736,15 @@ mod tests {
         assert_eq!(
             check(&s3, choose(&s3, None).unwrap()).1,
             Fit::Fits,
-            "a board may pin sumie where it fits, SIMD or not"
+            "a board may pin RGBA8 where it fits, SIMD or not"
         );
-        // The floor: nothing lighter than the integer renderer, so it stays and warns.
+        // The floor: nothing lighter than RGB565, so it stays and warns.
         let tiny = device(
             4000,
             4000,
             Some(C6),
             Render {
-                backend: Some(Backend::Integer),
+                pixels: Some(PixelFormat::Rgb565),
                 fallback: true,
                 ..Render::default()
             },
@@ -804,64 +797,65 @@ mod tests {
             u64::from(u32::MAX) * 1024
         );
         assert!(
-            fits(Backend::Integer, 100, 100, 20_000) && !fits(Backend::Integer, 100, 100, 19_999)
+            fits(PixelFormat::Rgb565, 100, 100, 20_000)
+                && !fits(PixelFormat::Rgb565, 100, 100, 19_999)
         );
     }
 
     #[test]
     fn a_gpu_does_not_make_room_for_a_frame() {
-        // A chip with a GPU of its own but the C6's memory: sumie's frame does not fit, the integer one does.
+        // A chip with a GPU of its own but the C6's memory: an RGBA8 frame does not fit, an RGB565 one does.
         let p = device(
             1920,
             1080,
             Some(Hardware { gpu: true, ..C6 }),
             Render::default(),
         );
-        assert_eq!(choose(&p, None).unwrap().backend, Backend::Integer);
+        assert_eq!(choose(&p, None).unwrap().pixels, PixelFormat::Rgb565);
     }
 
     #[test]
-    fn a_backend_that_is_not_built_in_is_replaced_by_the_nearest_lighter_one() {
-        use Backend::{Integer, Sumie};
+    fn a_format_that_is_not_built_in_is_replaced_by_the_nearest_lighter_one() {
+        use PixelFormat::{Rgb565, Rgba8};
         assert_eq!(
-            nearest(Sumie, &[Integer]),
-            Some(Integer),
+            nearest(Rgba8, &[Rgb565]),
+            Some(Rgb565),
             "down first, it is the safe direction"
         );
         assert_eq!(
-            nearest(Sumie, &[Integer, Sumie]),
-            Some(Sumie),
+            nearest(Rgba8, &[Rgb565, Rgba8]),
+            Some(Rgba8),
             "built in: as asked"
         );
         assert_eq!(
-            nearest(Integer, &[Sumie]),
-            Some(Sumie),
+            nearest(Rgb565, &[Rgba8]),
+            Some(Rgba8),
             "nothing lighter: the lightest heavier one"
         );
-        assert_eq!(nearest(Sumie, &[]), None);
+        assert_eq!(nearest(Rgba8, &[]), None);
     }
 
     #[test]
     fn a_plan_combines_the_layers_the_memory_check_and_what_is_built_in() {
         let s3 = device(410, 502, Some(NO_GPU), Render::default());
-        let all = Backend::ALL;
+        let all = PixelFormat::ALL;
         let p = plan(&s3, None, &all).unwrap();
         assert_eq!(
-            (p.choice.backend, p.uses, p.fit),
-            (Backend::Sumie, Backend::Sumie, Fit::Fits)
+            (p.choice.pixels, p.uses, p.fit),
+            (PixelFormat::Rgba8, PixelFormat::Rgba8, Fit::Fits)
         );
         assert_eq!(
             std::string::ToString::to_string(&p),
-            "sumie (automatic: sumie, Fusuma's own renderer, and its frame fits)"
+            "rgba8 (automatic: RGBA8, and its frame fits)"
         );
-        let integer_only = plan(&s3, None, &[Backend::Integer]).unwrap();
+        let rgb565_only = plan(&s3, None, &[PixelFormat::Rgb565]).unwrap();
         assert_eq!(
-            (integer_only.choice.backend, integer_only.uses),
-            (Backend::Sumie, Backend::Integer)
+            (rgb565_only.choice.pixels, rgb565_only.uses),
+            (PixelFormat::Rgba8, PixelFormat::Rgb565)
         );
-        let line = std::string::ToString::to_string(&integer_only);
+        let line = std::string::ToString::to_string(&rgb565_only);
         assert!(
-            line.contains("sumie is not built in, using integer"),
+            line.contains("rgba8 is not built in, using rgb565"),
             "{line}"
         );
         assert!(
@@ -880,12 +874,13 @@ mod tests {
             320,
             Some(C6),
             Render {
-                backend: Some(Backend::Sumie),
+                pixels: Some(PixelFormat::Rgba8),
                 fallback: false,
                 ..Render::default()
             },
         );
-        let line = std::string::ToString::to_string(&plan(&tight, None, &Backend::ALL).unwrap());
+        let line =
+            std::string::ToString::to_string(&plan(&tight, None, &PixelFormat::ALL).unwrap());
         assert!(
             line.contains("needs 375 KB")
                 && line.contains("offers 220 KB")
@@ -897,21 +892,22 @@ mod tests {
             320,
             Some(C6),
             Render {
-                backend: Some(Backend::Sumie),
+                pixels: Some(PixelFormat::Rgba8),
                 fallback: true,
                 ..Render::default()
             },
         );
-        let line = std::string::ToString::to_string(&plan(&relaxed, None, &Backend::ALL).unwrap());
+        let line =
+            std::string::ToString::to_string(&plan(&relaxed, None, &PixelFormat::ALL).unwrap());
         assert!(
-            line.contains("sumie did not fit, fell back to integer"),
+            line.contains("rgba8 did not fit, fell back to rgb565"),
             "{line}"
         );
     }
 
     #[test]
     fn a_larger_free_minimum_steps_the_choice_down() {
-        // A single-board computer with SIMD and 2 MB to spare: sumie's 800x480 frame needs about 1.9 MB.
+        // A single-board computer with SIMD and 2 MB to spare: an RGBA8 800x480 frame needs about 1.9 MB.
         let board = Hardware {
             ram_kb: 2048,
             psram_kb: 0,
@@ -928,18 +924,18 @@ mod tests {
                 },
             );
             let (c, fit) = check(&m, choose(&m, None).unwrap());
-            (c.backend, fit)
+            (c.pixels, fit)
         };
-        assert_eq!(with(0).0, Backend::Sumie, "everything fits");
-        assert_eq!(with(100).0, Backend::Sumie, "1.8 MB of 1.9 MB");
+        assert_eq!(with(0).0, PixelFormat::Rgba8, "everything fits");
+        assert_eq!(with(100).0, PixelFormat::Rgba8, "1.8 MB of 1.9 MB");
         assert_eq!(
             with(300).0,
-            Backend::Integer,
+            PixelFormat::Rgb565,
             "a bigger reserve leaves room for the lighter one only"
         );
         assert!(matches!(
             with(5000),
-            (Backend::Integer, Fit::Fits | Fit::TooBig { .. })
+            (PixelFormat::Rgb565, Fit::Fits | Fit::TooBig { .. })
         ));
     }
 
@@ -947,7 +943,7 @@ mod tests {
     fn the_defaults_are_automatic_with_a_fallback_and_the_documented_minimum() {
         let r = Render::default();
         assert_eq!(
-            (r.backend, r.fallback, r.min_free_kb),
+            (r.pixels, r.fallback, r.min_free_kb),
             (None, true, DEFAULT_MIN_FREE_KB)
         );
         assert_eq!(RenderLayer::EMPTY.resolve(), r);
@@ -957,7 +953,7 @@ mod tests {
     #[test]
     fn layers_combine_weakest_first_and_the_last_to_speak_wins() {
         let project = RenderLayer {
-            backend: Some(BackendSetting::Fixed(Backend::Integer)),
+            pixels: Some(FormatSetting::Fixed(PixelFormat::Rgb565)),
             fallback: Some(false),
             min_free_kb: Some(150),
         };
@@ -966,35 +962,38 @@ mod tests {
             ..RenderLayer::EMPTY
         };
         let build = RenderLayer {
-            backend: Some(BackendSetting::Fixed(Backend::Sumie)),
+            pixels: Some(FormatSetting::Fixed(PixelFormat::Rgba8)),
             ..RenderLayer::EMPTY
         };
         let r = Render::layered(&[project, user, build]);
-        assert_eq!(r.backend, Some(Backend::Sumie));
+        assert_eq!(r.pixels, Some(PixelFormat::Rgba8));
         assert!(r.fallback, "the user layer beat the project");
         assert_eq!(r.min_free_kb, 150, "nobody stronger said anything");
-        assert_eq!(Render::layered(&[project]).backend, Some(Backend::Integer));
+        assert_eq!(
+            Render::layered(&[project]).pixels,
+            Some(PixelFormat::Rgb565)
+        );
         // Order matters: the same layers the other way round.
         assert_eq!(
-            Render::layered(&[build, project]).backend,
-            Some(Backend::Integer)
+            Render::layered(&[build, project]).pixels,
+            Some(PixelFormat::Rgb565)
         );
     }
 
     #[test]
     fn auto_in_a_stronger_layer_undoes_a_weaker_layers_pick() {
         let pinned = RenderLayer {
-            backend: Some(BackendSetting::Fixed(Backend::Integer)),
+            pixels: Some(FormatSetting::Fixed(PixelFormat::Rgb565)),
             ..RenderLayer::EMPTY
         };
         let auto = RenderLayer {
-            backend: Some(BackendSetting::Auto),
+            pixels: Some(FormatSetting::Auto),
             ..RenderLayer::EMPTY
         };
-        assert_eq!(Render::layered(&[pinned, auto]).backend, None);
+        assert_eq!(Render::layered(&[pinned, auto]).pixels, None);
         assert_eq!(
-            Render::layered(&[auto, pinned]).backend,
-            Some(Backend::Integer)
+            Render::layered(&[auto, pinned]).pixels,
+            Some(PixelFormat::Rgb565)
         );
     }
 }

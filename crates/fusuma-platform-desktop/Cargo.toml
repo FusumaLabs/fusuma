@@ -13,7 +13,7 @@ keywords = ["gui", "window", "desktop", "renderer"]
 categories = ["gui"]
 
 [dependencies]
-fusuma = { workspace = true, features = ["std", "toml", "renderer-sumie", "fonts"] }
+fusuma = { workspace = true, features = ["std", "toml", "sumie", "text", "icons"] }
 # Without `wayland-csd-adwaita`: on a Wayland desktop that draws no decorations (GNOME) winit draws its plain
 # fallback frame instead of an Adwaita one, which would pull in a second rasteriser.
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
@@ -41,11 +41,6 @@ accesskit_winit = { version = "0.34", optional = true }
 [features]
 default = []
 accessibility = ["dep:fusuma-access", "dep:accesskit_winit"]
-# The microcontrollers' renderer in the window (`backend = "integer"`): the picture a chip would draw, each of its pixels
-# shown as a square of whole screen pixels. For looking at a screen before flashing a board; never chosen automatically.
-integer = ["fusuma/renderer-integer", "fusuma/icons"]
-# Kept for builds that name it: sumie is always linked now (`backend = "sumie"`, the automatic choice).
-sumie = ["fusuma/icons"]
 
 [dev-dependencies]
 fusuma-gallery = { path = "../../examples/gallery" }

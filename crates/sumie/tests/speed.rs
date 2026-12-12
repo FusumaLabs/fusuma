@@ -1,11 +1,11 @@
-//! How long the integer renderer takes for what a screen is made of, on the host. Run by hand:
-//! `cargo test --release -p fusuma-render-integer --test speed -- --ignored --nocapture`. The numbers are for comparing a change
+//! How long sumie in RGB565 takes for what a screen is made of, on the host. Run by hand:
+//! `cargo test --release -p sumie --test speed -- --ignored --nocapture`. The numbers are for comparing a change
 //! with what was before on the same machine (machine noise is large, so run it a few times); a chip is slower by its clock.
 #![allow(clippy::unwrap_used)]
 
 use fusuma_render::effects::{Gradient, Shadow};
 use fusuma_render::{Color, PathCmd, Point, Rect, Renderer, Uniforms};
-use fusuma_render_integer::{Embedded, Frame};
+use sumie::{Embedded, Frame};
 
 type Screen = Embedded<Frame<Vec<u16>>, Vec<u16>>;
 

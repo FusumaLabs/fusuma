@@ -9,19 +9,17 @@
       "description": "Which renderer draws. Every key is optional; a key left out says nothing, so the layer below decides.",
       "additionalProperties": false,
       "properties": {
-        "backend": {
-          "description": "auto (the default) picks by hardware; or name a backend.",
+        "pixels": {
+          "description": "auto (the default) picks by hardware; or name a pixel format: rgb565 (a panel's own, half the memory) or rgba8.",
           "enum": [
             "auto",
-            "integer",
-            "sumie",
-            "vello-cpu",
-            "vello-gpu"
+            "rgb565",
+            "rgba8"
           ]
         },
         "fallback": {
           "type": "boolean",
-          "description": "Step down to a lighter backend if the chosen one does not fit in memory. Default true."
+          "description": "Step down to a lighter pixel format if the chosen one does not fit in memory. Default true."
         },
         "min_free_kb": {
           "type": "integer",
@@ -55,13 +53,13 @@
             "maximum": 96
           },
           "minItems": 1,
-          "description": "Line heights of the glyph atlases the integer renderer draws with, read at build time (FUSUMA_SETTINGS). Default 10, 15 and 20."
+          "description": "Line heights of the glyph atlases sumie on a chip draws with, read at build time (FUSUMA_SETTINGS). Default 10, 15 and 20."
         }
       }
     },
     "icons": {
       "type": "object",
-      "description": "Which Lucide icons the integer renderer has the shapes of (fusuma-icons, feature paths-used), besides the toolkit's own. Read at build time (FUSUMA_SETTINGS).",
+      "description": "Which Lucide icons sumie on a chip has the shapes of (fusuma-icons, feature paths-used), besides the toolkit's own. Read at build time (FUSUMA_SETTINGS).",
       "additionalProperties": false,
       "properties": {
         "used": {

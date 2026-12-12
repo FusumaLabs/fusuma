@@ -8,8 +8,8 @@ use fusuma::{
     Children, Program, Runner, Sub, Task, button, card, column, named, row, show, text_fmt, toast,
 };
 use fusuma_render::{Point, Rect};
-use fusuma_render_integer::{Embedded, Frame};
 use fusuma_ui::{App, Id, Pointer, Shell};
+use sumie::{Embedded, Frame};
 
 const TOAST: Id = Id::new(1);
 

@@ -363,9 +363,7 @@ fn work_a_message_of_this_tick_started_is_looked_at_in_this_tick() {
 fn work_that_asks_to_be_looked_at_again_while_it_is_looked_at_keeps_frames_coming() {
     // Settled: the view was made, so only the work can ask for a frame.
     let mut app = App1::new(100, 100);
-    let mut r = fusuma_render_integer::Embedded::new(
-        fusuma_render_integer::Frame::new(100, 100, vec![0u16; 10_000]).unwrap(),
-    );
+    let mut r = sumie::Embedded::new(sumie::Frame::new(100, 100, vec![0u16; 10_000]).unwrap());
     app.tick(1);
     app.frame(&mut r).unwrap();
     assert!(!app.tick(1));

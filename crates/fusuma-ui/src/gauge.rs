@@ -45,7 +45,7 @@ pub const START: i32 = 1350;
 pub const SWEEP: i32 = 2700;
 
 /// The most points an arc is made of: a point every 15 degrees, and one for the end. A chord of 15 degrees is within 0.9 percent
-/// of the radius of the arc (a third of a pixel on a watch face), and the integer renderer holds only so many edges in a
+/// of the radius of the arc (a third of a pixel on a watch face), and sumie on a chip holds only so many edges in a
 /// stroked path (160, about 20 segments): more would not draw at all.
 const POINTS: usize = 19;
 

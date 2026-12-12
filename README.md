@@ -17,7 +17,7 @@ paper.
 
 A UI toolkit that runs smoothly on many platforms, from an ESP32 board to a desktop window, a phone and a browser: the same widgets, layout, focus, scrolling, dialogs and animation,
 laid out by screen size. Everything is drawn by Fusuma's own renderer, sumie: on RGBA8 on a desktop, a phone and in a
-browser, and on RGB565 (the integer renderer) on a microcontroller, with smooth text and shapes on both. Vello is its
+browser, and on a panel's RGB565 on a microcontroller, with smooth text and shapes on both. Vello is its
 reference and a source of ideas, not a dependency. Fonts, icons, colours and boards are
 data (`fusuma.toml`, a font catalog, `board.toml`), not code.
 
@@ -41,7 +41,7 @@ fn build(t: &mut Tree<64>) -> Result<(), fusuma::BuildError> {
 ```toml
 # fusuma.toml: every key is optional
 [render]
-backend = "auto"      # auto, integer or sumie
+pixels = "auto"       # auto, rgb565 or rgba8
 
 [fonts]
 preset = "legible"    # fusuma, material, legible, plex or noto
@@ -71,7 +71,6 @@ just showcase-esp-restore      # boot the board's factory app again
 | [`tsubo`](crates/tsubo) | the integer layout vocabulary and flex solver; checked against Taffy | yes, no allocator |
 | [`fusuma-anim`](crates/fusuma-anim) | easing, tweens, keyframes, springs, fling decay, clips, in fixed point | yes |
 | [`fusuma-render`](crates/fusuma-render) | the `Renderer` trait, geometry, colours, paths, the conformance suite every backend passes | yes |
-| [`fusuma-render-integer`](crates/fusuma-render-integer) | the integer renderer for microcontrollers: RGB565, smooth text from glyph atlases, smooth shapes, Lucide icons from their shapes | yes |
 | [`sumie`](crates/sumie) | Fusuma's renderer: exact-area anti-aliasing, shadows, gradients, images, filters, transforms, text laid out at run time; RGBA8 and RGB565 | yes (more with `alloc`) |
 | [`vello-oracle`](crates/vello-oracle) | Vello on the CPU behind the trait, only to test sumie against (never published) | no |
 | [`fusuma-text`](crates/fusuma-text) | Parley layout over the linked fonts | with alloc |

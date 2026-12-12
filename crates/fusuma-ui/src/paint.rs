@@ -942,20 +942,12 @@ mod tests {
     }
 
     #[cfg(feature = "box-model")]
-    type Layered = fusuma_render_integer::Embedded<
-        fusuma_render_integer::Frame<std::vec::Vec<u16>>,
-        std::vec::Vec<u16>,
-    >;
+    type Layered = sumie::Embedded<sumie::Frame<std::vec::Vec<u16>>, std::vec::Vec<u16>>;
 
     #[cfg(feature = "box-model")]
     fn layered(w: u32, h: u32, room: usize) -> Layered {
-        fusuma_render_integer::Embedded::with_layers(
-            fusuma_render_integer::Frame::new(
-                w as u16,
-                h as u16,
-                std::vec![0u16; (w * h) as usize],
-            )
-            .unwrap(),
+        sumie::Embedded::with_layers(
+            sumie::Frame::new(w as u16, h as u16, std::vec![0u16; (w * h) as usize]).unwrap(),
             std::vec![0u16; room],
         )
     }

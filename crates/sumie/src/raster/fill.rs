@@ -18,13 +18,22 @@ pub(crate) const SUB: i64 = 256;
 #[cfg(feature = "icons")]
 const ICON: i64 = SUB / 16;
 /// Most edges a path or stroke holds in place: all it may hold without `alloc`, and with it the most before it asks the
-/// heap for room.
-#[cfg(not(feature = "alloc"))]
+/// heap for room. A microcontroller keeps 160 in place either way: its task stack is small, and with a heap a bigger
+/// path takes its room there.
+#[cfg(any(
+    not(feature = "alloc"),
+    target_arch = "xtensa",
+    target_arch = "riscv32",
+    target_arch = "arm"
+))]
 pub(crate) const MAX_EDGES: usize = 160;
-/// With `alloc`: a path of up to this many edges (a big squircle, curves cut to 1/16 px, a stroked icon: the gallery's
-/// biggest has 634) asks the heap for nothing, which a running program must not; about 44 KB of stack while a path is
-/// filled (a board that pins sumie needs a task stack that big).
-#[cfg(feature = "alloc")]
+/// With `alloc` on a computer: a path of up to this many edges (a big squircle, curves cut to 1/16 px, a stroked icon:
+/// the gallery's biggest has 634) asks the heap for nothing, which a running program must not; about 44 KB of stack
+/// while a path is filled.
+#[cfg(all(
+    feature = "alloc",
+    not(any(target_arch = "xtensa", target_arch = "riscv32", target_arch = "arm"))
+))]
 pub(crate) const MAX_EDGES: usize = 1024;
 /// Columns worked at once.
 const CHUNK: usize = 256;

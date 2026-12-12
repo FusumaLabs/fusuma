@@ -4,10 +4,10 @@ use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use fusuma::platform::Backend;
+use fusuma::platform::PixelFormat;
 use fusuma::render::Rect;
-use fusuma::renderers::embedded::Embedded;
-pub use fusuma::renderers::embedded::{Dither, MonoFrame};
+use fusuma::sumie::Embedded;
+pub use fusuma::sumie::{Dither, MonoFrame};
 use fusuma::{App, DisplayKind, Input, Screen, Shell};
 
 use crate::{DriverError, Pixels, Surface};
@@ -26,7 +26,7 @@ pub mod uc8179;
 /// The brightness of an RGB565 pixel, 0 to 255 (Rec. 601 weights).
 #[must_use]
 pub const fn luma(p: u16) -> u8 {
-    fusuma::renderers::embedded::luma565(p)
+    fusuma::sumie::luma565(p)
 }
 
 /// The four grays a panel with a gray mode shows, darkest first. A level is two bits: 0 black, 1 dark gray, 2 light gray, 3 white.
@@ -503,7 +503,7 @@ pub struct EinkDriver<A, P> {
 }
 
 /// What the app draws on: an RGB565 surface (either renderer) that is quantised for the panel when it is shown, or a one-bit
-/// frame the integer renderer draws on directly (what the panel takes, a sixteenth of the memory, nothing to pack).
+/// frame sumie draws on directly (what the panel takes, a sixteenth of the memory, nothing to pack).
 enum Canvas {
     Rgb(Surface),
     Mono(Box<Embedded<MonoFrame<Vec<u8>>>>),
@@ -629,15 +629,15 @@ impl Canvas {
 }
 
 impl<A: App, P: Panel> EinkDriver<A, P> {
-    /// Runs `app` on `panel` with `backend` (the integer renderer or sumie). `None` when the surface cannot
+    /// Runs `app` on `panel` in `format` (RGB565 or RGBA8). `None` when the surface cannot
     /// be made. The app is told what the panel is before its first frame.
-    pub fn new(app: A, panel: P, backend: Backend, policy: RefreshPolicy) -> Option<Self> {
+    pub fn new(app: A, panel: P, backend: PixelFormat, policy: RefreshPolicy) -> Option<Self> {
         let (w, h) = panel.size();
         let surface = Surface::new(backend, w, h)?;
         Some(Self::with_canvas(app, panel, Canvas::Rgb(surface), policy))
     }
 
-    /// Like [`new`](Self::new), drawing straight into a one-bit frame with the integer renderer: a sixteenth of the memory
+    /// Like [`new`](Self::new), drawing straight into a one-bit frame with sumie: a sixteenth of the memory
     /// (48 KB for an 800x480 panel, where RGB565 is 768 KB, which only a chip with PSRAM has) and nothing to quantise when it
     /// is shown. `policy.dither` is the dither the renderer turns colours with as it draws (a threshold keeps text crisp);
     /// anti-aliasing becomes hard edges or dots. `None` when the panel is wider than 65 535 pixels or has no room.
@@ -655,7 +655,12 @@ impl<A: App, P: Panel> EinkDriver<A, P> {
     /// four grays, so smooth text and edges are smooth, and every refresh is a whole gray one (the chips' gray mode has no partial
     /// refresh). `None` when the panel has no gray mode, or the surface cannot be made. It needs the colour surface (768 KB for
     /// 800x480), so a chip with PSRAM.
-    pub fn new_gray4(app: A, panel: P, backend: Backend, policy: RefreshPolicy) -> Option<Self> {
+    pub fn new_gray4(
+        app: A,
+        panel: P,
+        backend: PixelFormat,
+        policy: RefreshPolicy,
+    ) -> Option<Self> {
         if !panel.gray4() {
             return None;
         }
@@ -674,7 +679,12 @@ impl<A: App, P: Panel> EinkDriver<A, P> {
     /// Like [`new`](Self::new) for a colour panel ([`Panel::palette`]): the picture is drawn in colour and each pixel becomes the nearest
     /// ink, and every refresh is a whole one (these panels have no partial refresh, and take seconds). `None` when the panel has no
     /// colours or the surface cannot be made. It needs the colour surface, so a chip with PSRAM for anything large.
-    pub fn new_color(app: A, panel: P, backend: Backend, policy: RefreshPolicy) -> Option<Self> {
+    pub fn new_color(
+        app: A,
+        panel: P,
+        backend: PixelFormat,
+        policy: RefreshPolicy,
+    ) -> Option<Self> {
         let palette = panel.palette()?;
         let mut d = Self::new(app, panel, backend, policy)?;
         d.gray = true;

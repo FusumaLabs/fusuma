@@ -129,7 +129,7 @@ mod tests {
     /// The showcase on its Text page with the field focused.
     fn typing() -> Shell<Showcase> {
         let mut shell = Shell::new(Showcase::new(1024, 600));
-        let mut r = fusuma::renderers::sumie::new(1024, 600).unwrap();
+        let mut r = fusuma::sumie::new(1024, 600).unwrap();
         shell.frame(0, &mut r).unwrap();
         let tap = |shell: &mut Shell<Showcase>, id| {
             let rc = shell.app.rect_of(id).unwrap();

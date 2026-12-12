@@ -6,7 +6,7 @@ use allocation_counter::measure;
 use fusuma::{
     App, Children, Env, Locale, Program, Runner, Task, button, column, lazy, text, text_fmt,
 };
-use fusuma_render_integer::{Embedded, Frame};
+use sumie::{Embedded, Frame};
 
 #[repr(usize)]
 #[derive(Clone, Copy)]

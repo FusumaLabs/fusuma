@@ -14,7 +14,7 @@
 //! `FUSUMA_SUMIE_PPM` names a folder to write each pair side by side into (sumie on the left).
 
 use fusuma::render::Probe;
-use fusuma::renderers::sumie::{Embedded, Frame32};
+use fusuma::sumie::{Embedded, Frame32};
 use fusuma_gallery::Showcase;
 
 type Sumie = Embedded<Frame32<Vec<u32>>, Vec<u32>>;

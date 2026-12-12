@@ -697,7 +697,7 @@ const ROWS: [(u32, &str); 12] = [
     (11, "Lagoon"),
 ];
 /// What the Reading page shows: long enough to wrap onto many lines and scroll.
-pub const READING: &str = "Fusuma draws the same widgets on a watch, a phone and a desktop. Text wraps to the room it has: on a watch it takes many short lines, on a desktop a few long ones, and a text view scrolls when there are more lines than fit. A word that is too long for a line is broken where it no longer fits, and a newline always starts a new line.\nDrag this text, turn the wheel, or move the focus.\nThe lines are worked out with the renderer's own measuring, so the same words break at the same places on the integer renderer and on Vello. Nothing here is a web page: it is a retained tree of widgets, drawn by a renderer that fits in a few kilobytes.";
+pub const READING: &str = "Fusuma draws the same widgets on a watch, a phone and a desktop. Text wraps to the room it has: on a watch it takes many short lines, on a desktop a few long ones, and a text view scrolls when there are more lines than fit. A word that is too long for a line is broken where it no longer fits, and a newline always starts a new line.\nDrag this text, turn the wheel, or move the focus.\nThe lines are worked out with the renderer's own measuring, so the same words break at the same places on a chip and in a window. Nothing here is a web page: it is a retained tree of widgets, drawn by a renderer that fits in a few kilobytes.";
 
 fn name_of(base: Id, i: usize) -> Id {
     Id::new(base.0 + u16::try_from(i).unwrap_or(0))

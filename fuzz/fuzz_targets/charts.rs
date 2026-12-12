@@ -8,7 +8,7 @@ use fusuma_charts::{
     Axis, Chart, ChartBox, Kind, Series, Show, Source, axis, format_exact, format_value, select_at,
 };
 use fusuma_render::{Point, Rect};
-use fusuma_render_integer::{Embedded, Frame};
+use sumie::{Embedded, Frame};
 use fusuma_ui::{Key, Length, Pointer, Style, Theme, Tree};
 use libfuzzer_sys::fuzz_target;
 

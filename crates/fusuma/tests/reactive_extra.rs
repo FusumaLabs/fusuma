@@ -8,8 +8,8 @@ use fusuma::{
     swatch_picker, tag_field, text, tooltip,
 };
 use fusuma_render::{Point, Rect};
-use fusuma_render_integer::{Embedded, Frame};
 use fusuma_ui::{Pointer, Style, Theme, Tree};
+use sumie::{Embedded, Frame};
 
 const W: u16 = 360;
 const H: u16 = 560;

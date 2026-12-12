@@ -175,9 +175,7 @@ fn press(run: &mut Run, label: &str, nth: usize) {
 
 fn started() -> Run {
     let mut run = Run::new(240, 600);
-    let mut r = fusuma_render_integer::Embedded::new(
-        fusuma_render_integer::Frame::new(240, 600, vec![0u16; 240 * 600]).unwrap(),
-    );
+    let mut r = sumie::Embedded::new(sumie::Frame::new(240, 600, vec![0u16; 240 * 600]).unwrap());
     run.frame(&mut r).unwrap();
     run
 }

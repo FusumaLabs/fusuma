@@ -18,10 +18,6 @@ env_logger = { version = "0.11", default-features = false, features = ["auto-col
 # `cargo run -p fusuma-showcase-desktop --features accessibility`: the window tells a screen reader what is on it.
 [features]
 accessibility = ["fusuma-platform-desktop/accessibility"]
-# `just showcase-integer`: the window shows the picture the microcontrollers' renderer draws (`--renderer integer`).
-integer = ["fusuma-platform-desktop/integer"]
-# `just showcase-sumie`: Fusuma's own renderer in the window (`--renderer sumie`).
-sumie = ["fusuma-platform-desktop/sumie"]
 
 [lints]
 workspace = true

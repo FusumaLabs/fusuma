@@ -1,6 +1,6 @@
 //! The frame step every board shares: read touch, run a frame, show what changed.
 
-use fusuma::platform::Backend;
+use fusuma::platform::PixelFormat;
 use fusuma::render::Rect;
 use fusuma::{App, Input, Shell, TouchTracker};
 
@@ -26,7 +26,7 @@ pub struct Step {
 pub struct Timing {
     /// Reading the touch panel and handing its events to the app.
     pub input_us: u32,
-    /// The app's frame: layout and the paint commands (with the integer renderer, the drawing itself).
+    /// The app's frame: layout and the paint commands (with sumie, the drawing itself).
     pub draw_us: u32,
     /// Turning the paint commands into pixels, for a renderer that does it lazily; 0 for those linked here.
     pub raster_us: u32,
@@ -56,7 +56,7 @@ pub struct Driver<A, B> {
 impl<A: App, B: Board> Driver<A, B> {
     /// Runs `app` on `board` with `backend`. `None` when the surface cannot be made (the backend is not linked,
     /// or there is no room for it).
-    pub fn new(app: A, board: B, backend: Backend) -> Option<Self> {
+    pub fn new(app: A, board: B, backend: PixelFormat) -> Option<Self> {
         let (w, h) = board.size();
         let surface = Surface::new(backend, w, h)?;
         let mut shell = Shell::new(app);
@@ -396,17 +396,17 @@ mod tests {
         }
     }
 
-    fn backends() -> Vec<Backend> {
+    fn backends() -> Vec<PixelFormat> {
         crate::LINKED.to_vec()
     }
 
     /// The families decide how text looks: with none every role is the bitmap font (one bit a pixel), with the
-    /// default set the integer renderer blends its atlases (pixels in between).
+    /// default set sumie blends its atlases (pixels in between).
     #[cfg(feature = "fonts")]
     #[test]
     fn the_font_set_decides_how_text_is_drawn() {
         let partial = |set: fusuma::fonts::FontSet| {
-            let mut d = wide(Backend::Integer);
+            let mut d = wide(PixelFormat::Rgb565);
             d.set_fonts(set);
             d.step(0).unwrap();
             let lit = |p: &u16| *p != 0 && *p != 0xffff;
@@ -432,12 +432,12 @@ mod tests {
         app
     }
 
-    fn driver(backend: Backend) -> Driver<Showcase, Fake> {
+    fn driver(backend: PixelFormat) -> Driver<Showcase, Fake> {
         Driver::new(buttons_app(320, 200), Fake::new(320, 200), backend).unwrap()
     }
 
     /// A screen big enough to lay the showcase's page out (its sidebar alone is 240 px wide).
-    fn wide(backend: Backend) -> Driver<Showcase, Fake> {
+    fn wide(backend: PixelFormat) -> Driver<Showcase, Fake> {
         Driver::new(buttons_app(1024, 600), Fake::new(1024, 600), backend).unwrap()
     }
 
@@ -526,7 +526,7 @@ mod tests {
 
     #[test]
     fn a_hover_shows_a_small_region_not_the_screen() {
-        let mut d = wide(Backend::Integer);
+        let mut d = wide(PixelFormat::Rgb565);
         d.step(0).unwrap();
         let id = d.shell().app.widgets().click_me.unwrap();
         let r = d.shell().app.rect_of(id).unwrap();
@@ -546,7 +546,7 @@ mod tests {
     #[test]
     fn a_panel_that_takes_a_few_pixels_at_a_time_gets_the_same_picture() {
         let whole = {
-            let mut d = driver(Backend::Integer);
+            let mut d = driver(PixelFormat::Rgb565);
             d.step(0).unwrap();
             d.board.screen.clone()
         };
@@ -558,7 +558,7 @@ mod tests {
                     f.chunk = chunk;
                     f
                 },
-                Backend::Integer,
+                PixelFormat::Rgb565,
             )
             .unwrap();
             d.step(0).unwrap();
@@ -568,7 +568,7 @@ mod tests {
 
     #[test]
     fn a_failing_touch_panel_is_a_lifted_finger_and_a_failing_screen_is_an_error() {
-        let mut d = wide(Backend::Integer);
+        let mut d = wide(PixelFormat::Rgb565);
         d.step(0).unwrap();
         let id = d.shell().app.widgets().click_me.unwrap();
         let r = d.shell().app.rect_of(id).unwrap();
@@ -590,7 +590,7 @@ mod tests {
     #[test]
     fn inputs_from_outside_the_panel_and_a_resume_work_and_a_backend_that_is_not_linked_makes_no_driver()
      {
-        let mut d = driver(Backend::Integer);
+        let mut d = driver(PixelFormat::Rgb565);
         d.step(0).unwrap();
         d.input(Input::Key(fusuma::Key::Next));
         assert!(d.wants_frame());
@@ -600,9 +600,9 @@ mod tests {
             "the focus ring is drawn"
         );
         assert_eq!(
-            Driver::new(Showcase::new(10, 10), Fake::new(10, 10), Backend::Sumie).is_some(),
-            cfg!(feature = "sumie"),
-            "sumie only when linked"
+            Driver::new(Showcase::new(10, 10), Fake::new(10, 10), PixelFormat::Rgba8).is_some(),
+            cfg!(feature = "rgba8"),
+            "RGBA8 only when linked"
         );
     }
 
@@ -610,11 +610,11 @@ mod tests {
     fn the_boards_shape_reaches_the_app_before_the_first_frame() {
         let mut board = Fake::new(410, 502);
         board.shape = fusuma::Shape::Rounded(60);
-        let mut round = Driver::new(Showcase::new(410, 502), board, Backend::Integer).unwrap();
+        let mut round = Driver::new(Showcase::new(410, 502), board, PixelFormat::Rgb565).unwrap();
         let plain = Driver::new(
             Showcase::new(410, 502),
             Fake::new(410, 502),
-            Backend::Integer,
+            PixelFormat::Rgb565,
         )
         .unwrap();
         round.step(0).unwrap();
@@ -633,12 +633,12 @@ mod tests {
             .with_glass(fusuma::DisplayKind::Reflective, 1, 300);
         let mut board = Fake::new(296, 128);
         board.facts = Some(eink);
-        let told = Driver::new(Showcase::new(296, 128), board, Backend::Integer).unwrap();
+        let told = Driver::new(Showcase::new(296, 128), board, PixelFormat::Rgb565).unwrap();
         assert_eq!(told.shell().app.device(), eink);
         let plain = Driver::new(
             Showcase::new(296, 128),
             Fake::new(296, 128),
-            Backend::Integer,
+            PixelFormat::Rgb565,
         )
         .unwrap();
         assert!(!plain.shell().app.device().is_reflective());

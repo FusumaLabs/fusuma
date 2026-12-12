@@ -66,12 +66,7 @@ mod vector_box;
 #[cfg(feature = "vector")]
 pub use vector_box::{LottieBox, Play, SvgBox};
 
-/// The renderer backends linked by the `renderer-*` features.
-pub mod renderers {
-    /// The integer, `no_std` renderer for microcontroller displays (`renderer-integer`).
-    #[cfg(feature = "renderer-integer")]
-    pub use fusuma_render_integer as embedded;
-    /// Fusuma's own renderer (`renderer-sumie`): `sumie::new(w, h)` for a picture in memory, `sumie::png` with `png`.
-    #[cfg(feature = "renderer-sumie")]
-    pub use sumie;
-}
+/// Fusuma's renderer (the `sumie` feature): `sumie::Embedded` over a panel's RGB565 `Frame` or an RGBA8 `Frame32`,
+/// `sumie::new(w, h)` for a picture in memory, `sumie::png` with `png`.
+#[cfg(feature = "sumie")]
+pub use sumie;

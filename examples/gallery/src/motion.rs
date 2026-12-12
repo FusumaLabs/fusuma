@@ -8,7 +8,7 @@ use fusuma::{Canvas, Description, EventCx, MeasureCx, PaintCx, Role, Widget};
 /// How long a run takes, and how long the end holds before it starts over.
 const RUN_MS: u32 = 1600;
 const LOOP_MS: u32 = 2400;
-/// Segments in the graph. The integer renderer outlines a stroke in at most 160 edges: more than about 20 segments is `TooComplex`
+/// Segments in the graph. sumie on a chip outlines a stroke in at most 160 edges: more than about 20 segments is `TooComplex`
 /// and the frame fails on a chip.
 const STEPS: usize = 20;
 

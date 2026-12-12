@@ -15,12 +15,16 @@ publish = false
 [workspace]
 
 [features]
-# The integer renderer with smooth text: what the automatic choice picks on every ESP chip. `sumie` links sumie on
-# RGBA8 for a board that pins it in its `fusuma.toml`; without `fonts` text is the bitmap font.
+# sumie on the panel's RGB565 with smooth text from glyph atlases: what the automatic choice picks on every ESP chip.
+# ESP-IDF has a heap, so sumie keeps what does not fit in place there. `text` lays text out at run time (a board with
+# PSRAM and the flash for Parley); `rgba8` links a frame in RGBA8 for a board that pins it in its `fusuma.toml`;
+# without `fonts` text is the bitmap font.
 default = ["fonts"]
-# Link sumie on RGBA8 next to the integer renderer, which is always there.
-sumie = ["fusuma/renderer-sumie", "fusuma-platform-embedded/sumie"]
-# Smooth text with the default preset (Inter, JetBrains Mono): glyph atlases for the integer renderer (about 125 KB of
+# A frame in RGBA8 next to the panel's RGB565, which is always there.
+rgba8 = ["fusuma-platform-embedded/rgba8"]
+# Text laid out at run time and filled from the outlines at any size, instead of glyph atlases (more flash).
+text = ["fonts", "fusuma-platform-embedded/text"]
+# Smooth text with the default preset (Inter, JetBrains Mono): glyph atlases (about 125 KB of
 # flash). Other families: the firmware turns on `fusuma/fonts-*` or
 # `fusuma-fonts/<family>` and picks them in `[fonts]`. Without it text is the bitmap font.
 fonts = ["fusuma/fonts-fusuma", "fusuma/icons", "fusuma-platform-embedded/fonts"]
@@ -34,7 +38,7 @@ all-fonts = ["fonts", "fusuma/fonts-all"]
 
 [dependencies]
 fusuma-platform-embedded = { path = "../fusuma-platform-embedded", features = ["std"] }
-fusuma = { path = "../fusuma", default-features = false, features = ["std", "toml", "renderer-integer"] }
+fusuma = { path = "../fusuma", default-features = false, features = ["std", "toml", "sumie"] }
 esp-idf-svc = { version = "0.53", features = ["experimental"] }
 log = "0.4"
 anyhow = "1"

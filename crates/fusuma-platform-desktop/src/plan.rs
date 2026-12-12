@@ -1,13 +1,9 @@
-//! Which backend the desktop draws with: the shared chooser, fed the facts of a computer.
+//! Which pixel format the desktop draws into: the shared chooser, fed the facts of a computer.
 
-use fusuma::platform::{Backend, Hardware, Machine, Plan, Render, RenderLayer};
+use fusuma::platform::{Hardware, Machine, PixelFormat, Plan, Render, RenderLayer};
 
-/// The backends this crate links: sumie always; the integer renderer with the `integer` feature.
-pub const LINKED: &[Backend] = &[
-    #[cfg(feature = "integer")]
-    Backend::Integer,
-    Backend::Sumie,
-];
+/// The formats this crate links: both (RGB565 shows what a chip would draw).
+pub const LINKED: &[PixelFormat] = &[PixelFormat::Rgb565, PixelFormat::Rgba8];
 
 /// What a computer has, as far as the choice cares: memory is not a constraint (a frame is a few megabytes),
 /// and `gpu` says whether a GPU was found.
@@ -40,11 +36,11 @@ pub fn plan_for(width: u32, height: u32, gpu: bool, layers: &[RenderLayer]) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fusuma::platform::BackendSetting;
+    use fusuma::platform::FormatSetting;
 
-    fn pin(b: Backend) -> RenderLayer {
+    fn pin(b: PixelFormat) -> RenderLayer {
         RenderLayer {
-            backend: Some(BackendSetting::Fixed(b)),
+            pixels: Some(FormatSetting::Fixed(b)),
             ..RenderLayer::EMPTY
         }
     }
@@ -52,7 +48,10 @@ mod tests {
     #[test]
     fn a_computer_draws_with_sumie_with_or_without_a_gpu() {
         for gpu in [true, false] {
-            assert_eq!(plan_for(800, 600, gpu, &[]).unwrap().uses, Backend::Sumie);
+            assert_eq!(
+                plan_for(800, 600, gpu, &[]).unwrap().uses,
+                PixelFormat::Rgba8
+            );
         }
     }
 
@@ -63,29 +62,15 @@ mod tests {
         assert_eq!(p.fit, fusuma::platform::Fit::Fits);
     }
 
-    #[cfg(feature = "integer")]
     #[test]
-    fn the_integer_renderer_is_used_when_asked_for_and_never_chosen() {
+    fn rgb565_is_used_when_asked_for_and_never_chosen() {
         for gpu in [false, true] {
-            assert_ne!(plan_for(320, 240, gpu, &[]).unwrap().uses, Backend::Integer);
-            let p = plan_for(800, 600, gpu, &[pin(Backend::Integer)]).unwrap();
-            assert_eq!(p.uses, Backend::Integer);
+            assert_ne!(
+                plan_for(320, 240, gpu, &[]).unwrap().uses,
+                PixelFormat::Rgb565
+            );
+            let p = plan_for(800, 600, gpu, &[pin(PixelFormat::Rgb565)]).unwrap();
+            assert_eq!(p.uses, PixelFormat::Rgb565);
         }
-    }
-
-    #[cfg(not(feature = "integer"))]
-    #[test]
-    fn a_backend_the_desktop_does_not_link_is_replaced_and_the_plan_says_so() {
-        let p = plan_for(800, 600, true, &[pin(Backend::Integer)]).unwrap();
-        // Nothing lighter is built in: the lightest heavier one.
-        assert_eq!(
-            (p.choice.backend, p.uses),
-            (Backend::Integer, Backend::Sumie)
-        );
-        assert!(
-            p.to_string()
-                .contains("integer is not built in, using sumie"),
-            "{p}"
-        );
     }
 }

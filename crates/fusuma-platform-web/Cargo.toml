@@ -17,7 +17,7 @@ targets = ["wasm32-unknown-unknown"]
 
 # WebAssembly only: the crate is empty on any other target.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-fusuma = { workspace = true, features = ["std", "toml", "renderer-sumie", "fonts"] }
+fusuma = { workspace = true, features = ["std", "toml", "sumie", "text"] }
 fusuma-access = { workspace = true }
 wasm-bindgen-futures = "0.4"
 wasm-bindgen = "0.2"

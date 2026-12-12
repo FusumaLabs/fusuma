@@ -7,7 +7,7 @@ use fusuma_render::{
     Align, Color, CornerKind, CornerSet, CornerStyle, Dash, Extend, Image, PathCmd, Point, Probe,
     Rect, Renderer, Sampling, TextStyle,
 };
-use fusuma_render_integer::{Dither, Embedded, Frame, Frame32, MonoFrame};
+use sumie::{Dither, Embedded, Frame, Frame32, MonoFrame};
 use libfuzzer_sys::fuzz_target;
 
 struct Bytes<'a>(&'a [u8]);

@@ -17,7 +17,7 @@
 //! takes a tap or a drag to read the value under the finger, and the arrow keys to step along the points. The drawing is
 //! also a plain function, [`draw`], over a `Canvas`, for a host that has its own.
 //!
-//! Paths are cut into pieces a chip's renderer can flatten (see [`draw`]), so every kind draws on the integer renderer too, whatever
+//! Paths are cut into pieces a chip's renderer can flatten (see [`draw`]), so every kind draws in sumie on a chip too, whatever
 //! the data: a test draws 300 jagged points of each. The axes get round numbers ([`axis`]), the colours come from the [`Theme`](fusuma_ui::Theme) ([`Ink`]), so a chart looks like
 //! what is around it in every design and in light and dark.
 //!

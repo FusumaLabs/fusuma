@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use fusuma::App;
 use fusuma::platform::Hardware;
-pub use fusuma::platform::{Backend, BackendSetting, RenderLayer};
+pub use fusuma::platform::{PixelFormat, FormatSetting, RenderLayer};
 #[cfg(not(fusuma_eink))]
 use fusuma::platform::{Machine, Render, Settings};
 #[cfg(not(fusuma_eink))]
@@ -27,11 +27,11 @@ use fusuma_platform_embedded::Board as _;
 #[cfg(not(fusuma_eink))]
 use fusuma_platform_embedded::{Driver, DriverError};
 
-/// The backends linked into this program: the integer one always, the others by cargo feature.
-pub const LINKED: &[Backend] = &[
-    Backend::Integer,
-    #[cfg(feature = "sumie")]
-    Backend::Sumie,
+/// The formats linked into this program: RGB565 always, RGBA8 with the `rgba8` feature.
+pub const LINKED: &[PixelFormat] = &[
+    PixelFormat::Rgb565,
+    #[cfg(feature = "rgba8")]
+    PixelFormat::Rgba8,
 ];
 
 /// What the application chooses about the platform. The default is the best experience for the hardware.
@@ -75,7 +75,7 @@ fn hardware() -> Hardware {
         ram_kb: u32::try_from(ram / 1024).unwrap_or(u32::MAX),
         psram_kb: u32::try_from(psram / 1024).unwrap_or(u32::MAX),
         fpu: board::fpu(),
-        // An ESP chip is no computer: the integer renderer draws here.
+        // An ESP chip is no computer: sumie draws into the panel's RGB565 here.
         simd: fusuma_platform_embedded::computer_simd(),
         gpu: false,
     }
@@ -184,9 +184,9 @@ fn run_here<A: App>(make: impl FnOnce(u32, u32) -> A, options: Options) -> anyho
         "renderer settings: fallback {}, keep {} KB free{}",
         render.fallback,
         render.min_free_kb,
-        match (options.build.backend, file.backend) {
-            (Some(BackendSetting::Fixed(_)), _) => ", backend from the build",
-            (_, Some(BackendSetting::Fixed(_))) => ", backend from fusuma.toml",
+        match (options.build.pixels, file.backend) {
+            (Some(FormatSetting::Fixed(_)), _) => ", backend from the build",
+            (_, Some(FormatSetting::Fixed(_))) => ", backend from fusuma.toml",
             _ => "",
         }
     );

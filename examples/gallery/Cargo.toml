@@ -34,7 +34,7 @@ fusuma-pixshade = { workspace = true, optional = true }
 
 [dev-dependencies]
 allocation-counter = "0.8.1"
-fusuma = { workspace = true, features = ["std", "png", "renderer-integer"] }
+fusuma = { workspace = true, features = ["std", "png", "sumie"] }
 
 [lints]
 workspace = true

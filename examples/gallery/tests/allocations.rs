@@ -8,7 +8,7 @@
 
 use allocation_counter::measure;
 use fusuma::render::Point;
-use fusuma::renderers::embedded::{Embedded, Frame};
+use fusuma::sumie::{Embedded, Frame};
 use fusuma::{App, Pointer};
 use fusuma_gallery::{Page, Showcase};
 

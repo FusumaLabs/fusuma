@@ -28,12 +28,12 @@ fusuma-text = { workspace = true, optional = true }
 fusuma-icons = { workspace = true, optional = true }
 
 [dev-dependencies]
-fusuma = { workspace = true, features = ["std", "renderer-sumie", "fonts-fusuma"] }
+fusuma = { workspace = true, features = ["std", "sumie", "text", "fonts-fusuma"] }
 fusuma-gallery = { path = "../../examples/gallery" }
 fusuma-fonts = { workspace = true, features = ["preset-fusuma"] }
 fusuma-icons.workspace = true
 fusuma-render = { workspace = true, features = ["conformance"] }
-fusuma-render-integer = { path = "../fusuma-render-integer" }
+sumie.workspace = true
 
 [lints]
 workspace = true

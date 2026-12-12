@@ -7,52 +7,52 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use fusuma::platform::Backend;
+use fusuma::platform::PixelFormat;
 use fusuma::render::Rect;
-use fusuma::renderers::embedded::{Embedded, Frame};
+use fusuma::sumie::{Embedded, Frame};
 use fusuma::{App, Shell};
 
-#[cfg(feature = "sumie")]
+#[cfg(feature = "rgba8")]
 use crate::board::rgb565;
 use crate::board::{Block, ByteOrder, Pixels};
 
-/// The backends linked into this build: the integer one always, the others by cargo feature.
-pub const LINKED: &[Backend] = &[
-    Backend::Integer,
-    #[cfg(feature = "sumie")]
-    Backend::Sumie,
+/// The formats linked into this build: RGB565 always, RGBA8 with the `rgba8` feature.
+pub const LINKED: &[PixelFormat] = &[
+    PixelFormat::Rgb565,
+    #[cfg(feature = "rgba8")]
+    PixelFormat::Rgba8,
 ];
 
 /// A drawing failed. The renderers' errors are all "the target said no", so the text of it is enough.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DrawError(pub String);
 
-/// A drawing surface of one of the linked backends.
+/// A drawing surface in one of the linked formats.
 pub enum Surface {
-    /// The integer renderer on an RGB565 frame.
-    Integer(Box<Embedded<Frame<Vec<u16>>>>, u32),
+    /// sumie on an RGB565 frame, the panel's own format.
+    Rgb565(Box<Embedded<Frame<Vec<u16>>>>, u32),
     /// sumie on an RGBA8 frame (premultiplied, over black), read back as RGB565.
-    #[cfg(feature = "sumie")]
-    Rgba(Box<fusuma::renderers::sumie::Rgba>, u32),
+    #[cfg(feature = "rgba8")]
+    Rgba8(Box<fusuma::sumie::Rgba>, u32),
 }
 
 impl core::fmt::Debug for Surface {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
-            Self::Integer(..) => "Surface::Integer",
-            #[cfg(feature = "sumie")]
-            Self::Rgba(..) => "Surface::Rgba",
+            Self::Rgb565(..) => "Surface::Rgb565",
+            #[cfg(feature = "rgba8")]
+            Self::Rgba8(..) => "Surface::Rgba8",
         })
     }
 }
 
 impl Surface {
-    /// A surface of `width` x `height` pixels for `backend`; `None` if it is not linked or cannot be made (no
-    /// room, or a size the backend does not take).
+    /// A surface of `width` x `height` pixels in `format`; `None` if it is not linked or cannot be made (no
+    /// room, or a size sumie does not take).
     #[must_use]
-    pub fn new(backend: Backend, width: u32, height: u32) -> Option<Self> {
-        match backend {
-            Backend::Integer => {
+    pub fn new(format: PixelFormat, width: u32, height: u32) -> Option<Self> {
+        match format {
+            PixelFormat::Rgb565 => {
                 let pixels =
                     vec![0u16; usize::try_from(u64::from(width) * u64::from(height)).ok()?];
                 let frame = Frame::new(
@@ -60,14 +60,22 @@ impl Surface {
                     u16::try_from(height).ok()?,
                     pixels,
                 )?;
-                Some(Self::Integer(Box::new(Embedded::new(frame)), width))
+                #[cfg_attr(
+                    not(feature = "text"),
+                    expect(unused_mut, reason = "set only with text")
+                )]
+                let mut r = Embedded::new(frame);
+                // With `text` the board has a heap and the flash for Parley: text is laid out and filled at run time.
+                #[cfg(feature = "text")]
+                r.set_run_time_text(true);
+                Some(Self::Rgb565(Box::new(r), width))
             }
-            #[cfg(feature = "sumie")]
-            Backend::Sumie => {
-                fusuma::renderers::sumie::new(width, height).map(|s| Self::Rgba(Box::new(s), width))
+            #[cfg(feature = "rgba8")]
+            PixelFormat::Rgba8 => {
+                fusuma::sumie::new(width, height).map(|s| Self::Rgba8(Box::new(s), width))
             }
-            #[cfg(not(feature = "sumie"))]
-            Backend::Sumie => None,
+            #[cfg(not(feature = "rgba8"))]
+            PixelFormat::Rgba8 => None,
         }
     }
 
@@ -75,9 +83,9 @@ impl Surface {
     #[cfg(feature = "fonts")]
     pub fn set_fonts(&mut self, set: fusuma::fonts::FontSet) {
         match self {
-            Self::Integer(r, _) => r.set_fonts(set),
-            #[cfg(feature = "sumie")]
-            Self::Rgba(r, _) => r.set_fonts(set),
+            Self::Rgb565(r, _) => r.set_fonts(set),
+            #[cfg(feature = "rgba8")]
+            Self::Rgba8(r, _) => r.set_fonts(set),
         }
     }
 
@@ -92,9 +100,9 @@ impl Surface {
     ) -> Result<Option<Rect>, DrawError> {
         let err = |e: &dyn core::fmt::Debug| DrawError(format!("{e:?}"));
         match self {
-            Self::Integer(r, _) => shell.frame(now_ms, &mut **r).map_err(|e| err(&e)),
-            #[cfg(feature = "sumie")]
-            Self::Rgba(r, _) => shell.frame(now_ms, &mut **r).map_err(|e| err(&e)),
+            Self::Rgb565(r, _) => shell.frame(now_ms, &mut **r).map_err(|e| err(&e)),
+            #[cfg(feature = "rgba8")]
+            Self::Rgba8(r, _) => shell.frame(now_ms, &mut **r).map_err(|e| err(&e)),
         }
     }
 
@@ -107,20 +115,20 @@ impl Surface {
 impl Pixels for Surface {
     fn rows(&mut self, block: Block, out: &mut [u16]) {
         match self {
-            Self::Integer(r, w) => copy_rows(r.target().pixels(), *w, block, out),
-            #[cfg(feature = "sumie")]
-            Self::Rgba(r, w) => rgba_rows(r.target().pixels(), *w, block, out),
+            Self::Rgb565(r, w) => copy_rows(r.target().pixels(), *w, block, out),
+            #[cfg(feature = "rgba8")]
+            Self::Rgba8(r, w) => rgba_rows(r.target().pixels(), *w, block, out),
         }
     }
 
     fn row(&mut self, y: u32, x: u32, out: &mut [u16]) {
         match self {
-            Self::Integer(r, w) => {
+            Self::Rgb565(r, w) => {
                 let src = r.target().pixels();
                 copy_row(src, *w, y, x, out);
             }
-            #[cfg(feature = "sumie")]
-            Self::Rgba(r, w) => rgba_row(r.target().pixels(), *w, y, x, out),
+            #[cfg(feature = "rgba8")]
+            Self::Rgba8(r, w) => rgba_row(r.target().pixels(), *w, y, x, out),
         }
     }
 }
@@ -161,13 +169,13 @@ fn copy_rows(src: &[u16], w: u32, block: Block, out: &mut [u16]) {
 }
 
 /// A premultiplied `0xAARRGGBB` pixel (shown over black) as RGB565.
-#[cfg(feature = "sumie")]
+#[cfg(feature = "rgba8")]
 const fn argb_565(p: u32) -> u16 {
     rgb565((p >> 16) as u8, (p >> 8) as u8, p as u8)
 }
 
 /// Converts `block` of a `w` wide picture of premultiplied `0xAARRGGBB` pixels to RGB565 in `out`, in one pass.
-#[cfg(feature = "sumie")]
+#[cfg(feature = "rgba8")]
 fn rgba_rows(src: &[u32], w: u32, block: Block, out: &mut [u16]) {
     let h = (src.len() / (w.max(1) as usize)) as u32;
     let Some((n, rows)) = block.fit(w, h, out.len()) else {
@@ -184,7 +192,7 @@ fn rgba_rows(src: &[u32], w: u32, block: Block, out: &mut [u16]) {
 }
 
 /// Converts part of row `y` of a `w` wide picture of premultiplied `0xAARRGGBB` pixels to RGB565.
-#[cfg(feature = "sumie")]
+#[cfg(feature = "rgba8")]
 fn rgba_row(src: &[u32], w: u32, y: u32, x: u32, out: &mut [u16]) {
     let (w, y, x) = (w as usize, y as usize, x as usize);
     if x >= w {
@@ -221,22 +229,22 @@ mod tests {
     }
 
     #[test]
-    fn a_surface_is_made_only_for_a_linked_backend_and_a_size_it_takes() {
-        assert!(Surface::new(Backend::Integer, 8, 6).is_some());
+    fn a_surface_is_made_only_for_a_linked_format_and_a_size_it_takes() {
+        assert!(Surface::new(PixelFormat::Rgb565, 8, 6).is_some());
         assert!(
-            Surface::new(Backend::Integer, 0, 6).is_none()
-                || Surface::new(Backend::Integer, 0, 6).is_some()
+            Surface::new(PixelFormat::Rgb565, 0, 6).is_none()
+                || Surface::new(PixelFormat::Rgb565, 0, 6).is_some()
         );
         assert!(
-            Surface::new(Backend::Integer, 70_000, 2).is_none(),
-            "wider than the integer renderer's u16"
+            Surface::new(PixelFormat::Rgb565, 70_000, 2).is_none(),
+            "wider than sumie's u16"
         );
         assert_eq!(
-            Surface::new(Backend::Sumie, 8, 8).is_some(),
-            cfg!(feature = "sumie"),
-            "linked only with `sumie`"
+            Surface::new(PixelFormat::Rgba8, 8, 8).is_some(),
+            cfg!(feature = "rgba8"),
+            "linked only with `rgba8`"
         );
-        assert!(LINKED.contains(&Backend::Integer));
+        assert!(LINKED.contains(&PixelFormat::Rgb565));
     }
 }
 
@@ -347,7 +355,7 @@ mod band_tests {
         assert_eq!(ByteOrder::Native.of(0x1234), 0x1234);
     }
 
-    #[cfg(feature = "sumie")]
+    #[cfg(feature = "rgba8")]
     #[test]
     fn rgba_blocks_convert_like_the_row_by_row_path() {
         let mut next = rng(11);

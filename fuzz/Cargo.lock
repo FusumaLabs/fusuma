@@ -188,7 +188,7 @@ dependencies = [
  "fusuma-icons",
  "fusuma-platform",
  "fusuma-render",
- "fusuma-render-integer",
+ "fusuma-text",
  "fusuma-ui",
  "sumie",
 ]
@@ -233,7 +233,6 @@ dependencies = [
  "fusuma-charts",
  "fusuma-platform-embedded",
  "fusuma-render",
- "fusuma-render-integer",
  "fusuma-ui",
  "fusuma-vector",
  "libfuzzer-sys",
@@ -266,13 +265,6 @@ version = "0.2.0"
 dependencies = [
  "embedded-graphics",
  "tsubo",
-]
-
-[[package]]
-name = "fusuma-render-integer"
-version = "0.2.0"
-dependencies = [
- "sumie",
 ]
 
 [[package]]

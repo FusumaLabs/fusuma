@@ -34,10 +34,10 @@ wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["Window", "Location", "Response"] }
 
 [dev-dependencies]
-fusuma = { workspace = true, features = ["std", "renderer-integer"] }
+fusuma = { workspace = true, features = ["std", "sumie"] }
 allocation-counter = "0.8.1"
 fusuma-ui = { path = "../../crates/fusuma-ui" }
-fusuma-render-integer = { path = "../../crates/fusuma-render-integer" }
+sumie = { path = "../../crates/sumie" }
 
 [lints]
 workspace = true

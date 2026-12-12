@@ -1,4 +1,5 @@
-//! The integer renderer: everything drawn with integers into a target of RGB565 pixels, `no_std`, no allocator.
+//! sumie's CPU engine: everything drawn with integers into a target of RGB565 or RGBA8 pixels, `no_std`, no allocator
+//! unless `alloc` gives it a heap.
 
 #[cfg(feature = "alloc")]
 mod filter;
@@ -596,7 +597,7 @@ impl<P: Pixel, T: DrawTarget<Color = P>, L> Embedded<T, L> {
 
     /// Lays text out and fills its glyphs at run time (Parley and the fonts' outlines: any size, kerning, every script
     /// the fonts have) instead of drawing it from the atlases made at build time. Off at first: new text asks the
-    /// allocator for memory, which a program on a chip must not, and the integer renderer is this one. A window turns it
+    /// allocator for memory, which a program on a chip without a heap must not. A window, and a board with `text`, turns it
     /// on.
     #[cfg(feature = "text")]
     pub fn set_run_time_text(&mut self, on: bool) {
@@ -2218,7 +2219,7 @@ where
         self.push_layer_blend(rect, alpha, BlendMode::Normal)
     }
 
-    // The integer renderer holds no mask and no blur: the group is drawn as it is, and still ends with `pop_layer`.
+    // Without room for a layer sumie holds no mask and no blur: the group is drawn as it is, and still ends with `pop_layer`.
     // The group is drawn alone on a clear area (as wide as the blur reaches past `rect`), which needs a target that
     // keeps alpha (RGBA8) and room in the store for what was there; it is then blurred and put over that.
     fn push_blur_layer(&mut self, rect: Rect, sigma: u32) -> Result<bool, Self::Error> {
@@ -4647,7 +4648,7 @@ mod tests {
         assert!(soft > 200, "{soft} soft edge pixels");
     }
 
-    /// Draws `paint` on the integer renderer and on Vello and returns (ink ours, ink Vello's, pixel difference, soft
+    /// Draws `paint` with sumie and with Vello and returns (ink ours, ink Vello's, pixel difference, soft
     /// pixels), the ink being the green channel summed.
     fn compare(w: u32, h: u32, paint: impl Fn(&mut dyn DynPaths)) -> (i64, i64, i64, usize) {
         let mut a = backend(w as u16, h as u16);
@@ -5587,7 +5588,7 @@ mod icon_tests {
         .unwrap();
     }
 
-    /// Every icon, drawn by the integer renderer from its shapes and by Vello from the font's outlines: the same ink in
+    /// Every icon, drawn by sumie from its shapes and by Vello from the font's outlines: the same ink in
     /// the same square (the line's), at every size. The weighted overlap of the two pictures is how alike they are.
     #[test]
     fn every_icon_looks_like_vellos() {
