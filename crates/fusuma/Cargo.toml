@@ -48,7 +48,8 @@ fonts = [
     "fusuma-render-vello-cpu?/text",
     "fusuma-render-vello?/text",
     "fusuma-render-integer?/fonts",
-    "sumie?/fonts",
+    # sumie lays text out with Parley and fills its glyphs at run time (it has a heap here, `renderer-sumie`).
+    "sumie?/text",
 ]
 # Inter and JetBrains Mono, the default.
 fonts-fusuma = ["fonts", "fusuma-fonts/preset-fusuma"]

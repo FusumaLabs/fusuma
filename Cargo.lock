@@ -3846,6 +3846,8 @@ dependencies = [
  "fusuma-render",
  "fusuma-render-vello-common",
  "fusuma-render-vello-cpu",
+ "fusuma-text",
+ "skrifa",
  "vello_cpu",
 ]
 

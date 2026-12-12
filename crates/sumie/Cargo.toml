@@ -20,6 +20,10 @@ bitmap-extended = ["fusuma-render/bitmap-extended"]
 # Smooth text: the families `fusuma-fonts` links, from glyph atlases rasterised at build time (about 40 KB a face
 # at the default line heights 10, 15 and 20), blended into the target. Without it text is the bitmap font.
 fonts = ["dep:fusuma-fonts", "fusuma-fonts/atlas"]
+# Text at run time: laid out by Parley (`fusuma-text`) and every glyph filled from its outline (`skrifa`) by sumie's
+# own filler at any size, a quarter pixel across and down, kept in a cache. Needs a heap; for desktops, phones, the
+# web. Without it smooth text comes from the atlases of `fonts`.
+text = ["alloc", "fonts", "dep:fusuma-text", "dep:skrifa"]
 # Icons (Lucide) drawn from their shapes, any size, for the icons the toolkit draws and the app names (`[icons] used`).
 icons = ["dep:fusuma-icons", "fusuma-icons/paths-used"]
 # Every Lucide icon, not only the ones named (a few hundred KB of flash more).
@@ -30,6 +34,8 @@ fusuma-render = { workspace = true, features = ["bitmap"] }
 embedded-graphics.workspace = true
 fusuma-fonts = { workspace = true, optional = true, default-features = false }
 fusuma-icons = { workspace = true, optional = true }
+fusuma-text = { workspace = true, optional = true }
+skrifa = { workspace = true, optional = true }
 
 [dev-dependencies]
 fusuma-render = { workspace = true, features = ["conformance"] }
@@ -49,3 +55,7 @@ workspace = true
 [[test]]
 name = "vello_oracle"
 required-features = ["alloc"]
+
+[[test]]
+name = "text_oracle"
+required-features = ["text"]

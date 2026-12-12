@@ -1032,6 +1032,14 @@ impl Cells {
             pending: (0, 0, 0),
         };
         let touched = &mut self.touched[..self.count];
+        // Many cells (a row crossed by many edges) are in no order: the library's sort where there is a heap.
+        #[cfg(feature = "alloc")]
+        if touched.len() > 24 {
+            touched.sort_unstable();
+        } else {
+            insertion_sort(touched, |&t| i64::from(t));
+        }
+        #[cfg(not(feature = "alloc"))]
         insertion_sort(touched, |&t| i64::from(t));
         let (mut acc, mut at) = (self.carry, 0usize);
         for &t in touched.iter() {
@@ -1100,6 +1108,9 @@ pub(crate) fn rasterize(
         len: 0,
     };
     let mut out = [0u8; CHUNK];
+    // The runs of the last row whose edges were all upright and crossed it whole: the next such row with the same
+    // edges has the same runs, sent again without the cells (the sides of a box, a ring, a panel).
+    let mut kept = Kept::new();
     // Edge `e` within the row from `t` to `b`: its two ends, `y` from the row's top.
     let piece = |e: &Seg, slope: Slope, t: i64, b: i64| {
         let (ax, ay, bx, by) = (
@@ -1131,7 +1142,22 @@ pub(crate) fn rasterize(
         }
         active.retain(|i| bottom_of(&list[i]) > top);
         if active.len() == 0 {
+            kept.forget();
             continue;
+        }
+        // Every edge upright and crossing the whole row: the same as the row kept, or kept now.
+        let upright = active.as_slice().iter().all(|&(i, _)| {
+            let e = &list[i as usize];
+            e.ax == e.bx && top_of(e) <= top && bottom_of(e) >= bottom
+        });
+        if upright && kept.is_for(active.as_slice()) {
+            kept.replay(y, &mut emit);
+            continue;
+        }
+        if upright {
+            kept.start(active.as_slice());
+        } else {
+            kept.forget();
         }
         // The columns the row's edges reach.
         let (mut lo, mut hi) = (i64::MAX, i64::MIN);
@@ -1152,11 +1178,114 @@ pub(crate) fn rasterize(
                 let (p, q) = piece(&list[i as usize], slope, top, bottom);
                 cells.line(p, q, slope);
             }
-            cells.sweep(rule, &mut out, y, &mut emit);
+            if kept.recording() {
+                cells.sweep(rule, &mut out, y, &mut |y, x, run| {
+                    kept.record(x, &run);
+                    emit(y, x, run);
+                });
+            } else {
+                cells.sweep(rule, &mut out, y, &mut emit);
+            }
             c0 += len as i64;
         }
+        kept.close();
     }
     Ok(())
+}
+
+/// The runs of one row, kept to send again for the rows after it that have the same upright edges ([`rasterize`]).
+/// Fixed storage: a row with more runs or edge pixels than it holds is not kept.
+struct Kept {
+    /// The edges (their indices) the runs are of; `edges == usize::MAX` when nothing is kept.
+    of: [u32; 16],
+    edges: usize,
+    /// Each run: where it starts, and either a whole run of that many pixels or the alphas `from..to` in `alphas`.
+    runs: [(i64, bool, u32, u32); 32],
+    count: usize,
+    alphas: [u8; 64],
+    used: usize,
+    /// Whether the row being worked out is being kept, and whether it all fitted.
+    open: bool,
+}
+
+impl Kept {
+    fn new() -> Self {
+        Self {
+            of: [0; 16],
+            edges: usize::MAX,
+            runs: [(0, false, 0, 0); 32],
+            count: 0,
+            alphas: [0; 64],
+            used: 0,
+            open: false,
+        }
+    }
+
+    fn forget(&mut self) {
+        (self.edges, self.open) = (usize::MAX, false);
+    }
+
+    /// Whether the runs kept are of these edges.
+    fn is_for(&self, active: &[(u32, Slope)]) -> bool {
+        !self.open
+            && self.edges == active.len()
+            && active.iter().zip(&self.of).all(|(&(i, _), &k)| i == k)
+    }
+
+    /// Begins keeping the runs of a row of these edges (when there are few enough).
+    fn start(&mut self, active: &[(u32, Slope)]) {
+        self.forget();
+        if active.len() > self.of.len() {
+            return;
+        }
+        for (k, &(i, _)) in self.of.iter_mut().zip(active) {
+            *k = i;
+        }
+        (self.edges, self.count, self.used, self.open) = (active.len(), 0, 0, true);
+    }
+
+    /// Ends keeping the row being worked out: what it kept (if it all fitted) is for the rows after it.
+    fn close(&mut self) {
+        self.open = false;
+    }
+
+    fn recording(&self) -> bool {
+        self.open
+    }
+
+    fn record(&mut self, x: i64, run: &Run<'_>) {
+        if !self.open {
+            return;
+        }
+        if self.count == self.runs.len() {
+            self.forget();
+            return;
+        }
+        match *run {
+            Run::Solid(n) => self.runs[self.count] = (x, true, n as u32, 0),
+            Run::Edge(a) => {
+                if self.used + a.len() > self.alphas.len() {
+                    self.forget();
+                    return;
+                }
+                self.alphas[self.used..self.used + a.len()].copy_from_slice(a);
+                self.runs[self.count] = (x, false, self.used as u32, (self.used + a.len()) as u32);
+                self.used += a.len();
+            }
+        }
+        self.count += 1;
+    }
+
+    /// Sends the runs kept again, for row `y`; the row is closed for keeping (it is the one kept).
+    fn replay(&self, y: i64, emit: &mut impl FnMut(i64, i64, Run<'_>)) {
+        for &(x, solid, a, b) in &self.runs[..self.count] {
+            if solid {
+                emit(y, x, Run::Solid(a as usize));
+            } else {
+                emit(y, x, Run::Edge(&self.alphas[a as usize..b as usize]));
+            }
+        }
+    }
 }
 
 /// Sorts `v` by `key`, moving each into place: the lists here are short and mostly in order already (a path's edges by
@@ -1342,6 +1471,12 @@ impl Indices {
     }
 
     fn sort_by_key(&mut self, key: impl Fn(usize) -> i64) {
+        // A path of many sub-paths (a hatch, a chart's bars) has edges that start near the top again and again, where an
+        // insertion sort is quadratic; with a heap the size of the code does not matter, so the library's sort.
+        #[cfg(feature = "alloc")]
+        self.slice()
+            .sort_unstable_by_key(|&i| key(Into::<u32>::into(i) as usize));
+        #[cfg(not(feature = "alloc"))]
         insertion_sort(self.slice(), |&i| key(Into::<u32>::into(i) as usize));
     }
 }
@@ -1350,6 +1485,49 @@ impl Indices {
 mod area_tests {
     extern crate std;
     use super::*;
+
+    #[test]
+    fn a_row_where_an_upright_edge_ends_is_not_the_row_above_again() {
+        // A box from x = 2.5 to 9.5 down to y = 5.5, whose sides run through pixels: rows 0 to 4 are half, whole, half;
+        // row 5 a quarter, a half, a quarter; nothing below (the kept runs of the rows above must not be sent again for
+        // row 5, where the sides end).
+        let half = SUB / 2;
+        let p = |x: i64, y: i64| Point::new(x as i32, y as i32);
+        let path = [
+            PathCmd::MoveTo(p(2 * SUB + half, 0)),
+            PathCmd::LineTo(p(9 * SUB + half, 0)),
+            PathCmd::LineTo(p(9 * SUB + half, 5 * SUB + half)),
+            PathCmd::LineTo(p(2 * SUB + half, 5 * SUB + half)),
+            PathCmd::Close,
+        ];
+        let o = Outline::fill_units(&path).unwrap();
+        let mut rows = [[0u8; 12]; 8];
+        rasterize(&o, Rule::NonZero, (0, 0, 12, 8), |y, x, run| {
+            let row = &mut rows[y as usize];
+            match run {
+                Run::Solid(n) => row[x as usize..x as usize + n].fill(255),
+                Run::Edge(a) => row[x as usize..x as usize + a.len()].copy_from_slice(a),
+            }
+        })
+        .unwrap();
+        for (y, row) in rows.iter().enumerate() {
+            let depth = match y {
+                0..=4 => 1.0,
+                5 => 0.5,
+                _ => 0.0,
+            };
+            for (x, &v) in row.iter().enumerate() {
+                let across = match x {
+                    2 | 9 => 0.5,
+                    3..=8 => 1.0,
+                    _ => 0.0,
+                };
+                let w = (255.0f64 * across * depth).round() as u8;
+                assert!(v.abs_diff(w) <= 1, "({x}, {y}): {v}, want {w}");
+            }
+        }
+    }
+
     use std::vec::Vec;
 
     /// The alpha of every pixel of a `w` by `h` picture of `outline`, each pixel in one run at most.

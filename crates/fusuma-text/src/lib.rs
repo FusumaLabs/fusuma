@@ -174,18 +174,23 @@ impl TextEngine {
         if size == 0 {
             return None;
         }
-        let key = Key {
-            text: text.into(),
-            font,
-            size,
-        };
-        let at = match self.cache.iter().position(|(k, _)| *k == key) {
+        // Found without making a key (a hit asks the allocator for nothing); made only for a new layout.
+        let found = self
+            .cache
+            .iter()
+            .position(|(k, _)| k.font == font && k.size == size && k.text == text);
+        let at = match found {
             Some(i) => i,
             None => {
                 let laid = self.build(text, family, weight, size, font == Font::Icons);
                 if self.cache.len() >= CACHE {
                     self.cache.remove(0);
                 }
+                let key = Key {
+                    text: text.into(),
+                    font,
+                    size,
+                };
                 self.cache.push((key, laid));
                 self.cache.len() - 1
             }

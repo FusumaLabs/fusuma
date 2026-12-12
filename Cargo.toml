@@ -79,6 +79,8 @@ fusuma-vector = { path = "crates/fusuma-vector", version = "0.2.0" }
 fusuma-charts = { path = "crates/fusuma-charts", version = "0.2.0" }
 fusuma-text = { path = "crates/fusuma-text", version = "0.2.0", default-features = false }
 parley = { version = "0.13", default-features = false, features = ["libm"] }
+# The outlines of the glyphs sumie draws at run time (the version Parley and glifo already bring).
+skrifa = { version = "0.49", default-features = false, features = ["libm"] }
 fusuma-access = { path = "crates/fusuma-access", version = "0.2.0" }
 fusuma-platform-web = { path = "crates/fusuma-platform-web", version = "0.2.0" }
 fusuma-platform-desktop = { path = "crates/fusuma-platform-desktop", version = "0.2.0" }

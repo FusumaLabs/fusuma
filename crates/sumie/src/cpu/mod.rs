@@ -8,6 +8,8 @@ mod icon;
 mod mono;
 mod pixel;
 mod sample;
+#[cfg(feature = "text")]
+mod text;
 #[cfg(feature = "alloc")]
 mod transform;
 
@@ -477,6 +479,12 @@ pub struct Embedded<T, L = [u16; 0]> {
     /// Which linked family draws each font role (smooth text).
     #[cfg(feature = "fonts")]
     fonts: fusuma_fonts::FontSet,
+    /// Text laid out and its glyphs filled at run time, the masks kept; used only once turned on
+    /// ([`set_run_time_text`](Self::set_run_time_text)).
+    #[cfg(feature = "text")]
+    glyphs: text::Glyphs,
+    #[cfg(feature = "text")]
+    run_time_text: bool,
 }
 
 impl<P: Pixel, T: DrawTarget<Color = P>> Embedded<T, [P::Stored; 0]> {
@@ -517,6 +525,10 @@ impl<P: Pixel, T: DrawTarget<Color = P>, L> Embedded<T, L> {
             group_masks: alloc::vec::Vec::new(),
             #[cfg(feature = "fonts")]
             fonts: fusuma_fonts::FontSet::default_set(),
+            #[cfg(feature = "text")]
+            glyphs: text::Glyphs::new(fusuma_fonts::FontSet::default_set()),
+            #[cfg(feature = "text")]
+            run_time_text: false,
         }
     }
 
@@ -534,6 +546,17 @@ impl<P: Pixel, T: DrawTarget<Color = P>, L> Embedded<T, L> {
     #[cfg(feature = "fonts")]
     pub fn set_fonts(&mut self, set: fusuma_fonts::FontSet) {
         self.fonts = set;
+        #[cfg(feature = "text")]
+        self.glyphs.set_fonts(set);
+    }
+
+    /// Lays text out and fills its glyphs at run time (Parley and the fonts' outlines: any size, kerning, every script
+    /// the fonts have) instead of drawing it from the atlases made at build time. Off at first: new text asks the
+    /// allocator for memory, which a program on a chip must not, and the integer renderer is this one. A window turns it
+    /// on.
+    #[cfg(feature = "text")]
+    pub fn set_run_time_text(&mut self, on: bool) {
+        self.run_time_text = on;
     }
 
     /// Gives the target back.
@@ -1490,6 +1513,76 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
     }
 
     /// Draws `text` from a glyph atlas (smooth text), clipped, each glyph's coverage blended into the target.
+    /// Draws `text` laid out at run time with its left (as `style.align` places it) and top at `at`: each glyph's mask
+    /// blended in the colour, through the clip and the masks. `None` when the engine has not the font.
+    #[cfg(feature = "text")]
+    fn draw_laid(
+        &mut self,
+        text: &str,
+        at: Point,
+        style: &TextStyle,
+    ) -> Option<Result<(), Error<T::Error>>> {
+        let (tx, ty) = (i64::from(self.state.tx), i64::from(self.state.ty));
+        let empty = self.state.clip.is_empty();
+        // The masks are lent out while the target is drawn on (taking them asks the allocator for nothing).
+        let mut glyphs = core::mem::take(&mut self.glyphs);
+        let mut result = Ok(());
+        let found = glyphs.draw_layout(
+            text,
+            style.font,
+            style.size,
+            |laid| {
+                let left = left_edge(at.x, laid.size.w, style.align);
+                let (ox, oy) = (i64::from(left) + tx, i64::from(at.y) + ty);
+                // Places are `f32`, whole pixels only up to about 16 million.
+                (!empty && ox.abs() <= 1 << 22 && oy.abs() <= 1 << 22)
+                    .then_some((ox as f32, oy as f32))
+            },
+            |g| {
+                if result.is_ok() {
+                    result = self.blend_mask(g.mask, g.at, style.color);
+                }
+            },
+        );
+        self.glyphs = glyphs;
+        found.then_some(result)
+    }
+
+    /// Blends `m` in `color` with its place at `at` (device pixels): its top left `m.left, m.top` from there, through the
+    /// clip and the masks.
+    #[cfg(feature = "text")]
+    fn blend_mask(
+        &mut self,
+        m: &text::Mask,
+        at: (i64, i64),
+        color: Color,
+    ) -> Result<(), Error<T::Error>> {
+        let clip = self.state.clip;
+        let (cx0, cy0) = (i64::from(clip.x), i64::from(clip.y));
+        let (cx1, cy1) = (cx0 + i64::from(clip.w), cy0 + i64::from(clip.h));
+        let value: P = px(color);
+        let opacity = u32::from(color.a);
+        let mut buf = [0u8; 256];
+        let (gx, gy) = (at.0 + i64::from(m.left), at.1 + i64::from(m.top));
+        let (x0, x1) = (gx.max(cx0), (gx + i64::from(m.w)).min(cx1));
+        let (y0, y1) = (gy.max(cy0), (gy + i64::from(m.h)).min(cy1));
+        for y in y0..y1 {
+            let row = &m.alpha[(y - gy) as usize * m.w as usize..][..m.w as usize];
+            let mut x = x0;
+            while x < x1 {
+                let n = ((x1 - x) as usize).min(256);
+                let from = (x - gx) as usize;
+                for (b, &a) in buf.iter_mut().zip(&row[from..from + n]) {
+                    *b = (u32::from(a) * opacity / 255) as u8;
+                }
+                // Inside the clip, so these fit `i32`.
+                self.blend(x as i32, y as i32, &buf[..n], value)?;
+                x += n as i64;
+            }
+        }
+        Ok(())
+    }
+
     #[cfg(feature = "fonts")]
     fn draw_atlas_text(
         &mut self,
@@ -2413,6 +2506,14 @@ where
         if matches!(style.font, fusuma_render::Font::Icons) {
             return self.draw_icons(text, at, style);
         }
+        #[cfg(feature = "text")]
+        if let Some(drawn) = self
+            .run_time_text
+            .then(|| self.draw_laid(text, at, style))
+            .flatten()
+        {
+            return drawn;
+        }
         #[cfg(feature = "fonts")]
         if let Some(atlas) = atlas_for(&self.fonts, style) {
             return self.draw_atlas_text(atlas, text, at, style);
@@ -2459,6 +2560,17 @@ where
         if matches!(style.font, fusuma_render::Font::Icons) {
             return Self::icons_size(text, style.size);
         }
+        #[cfg(feature = "text")]
+        if let Some(size) = self
+            .run_time_text
+            .then(|| {
+                self.glyphs
+                    .with(|e| e.measure(text, style.font, style.size))
+            })
+            .flatten()
+        {
+            return size;
+        }
         #[cfg(feature = "fonts")]
         if let Some(atlas) = atlas_for(&self.fonts, style) {
             let width = atlas.width(text);
@@ -2472,6 +2584,65 @@ where
             );
         }
         text_size(font_for(style.size), text)
+    }
+
+    fn caret_x(&self, text: &str, style: &TextStyle, at: usize) -> u32 {
+        #[cfg(feature = "text")]
+        if let Some(x) = self
+            .run_time_text
+            .then(|| {
+                self.glyphs
+                    .with(|e| e.caret_x(text, style.font, style.size, at))
+            })
+            .flatten()
+        {
+            return x.max(0.0).round() as u32;
+        }
+        fusuma_render::measure::prefix_caret_x(&|s| self.measure_text(s, style).w, text, at)
+    }
+
+    fn index_at(&self, text: &str, style: &TextStyle, x: i32) -> usize {
+        #[cfg(feature = "text")]
+        if let Some(i) = self
+            .run_time_text
+            .then(|| {
+                self.glyphs
+                    .with(|e| e.index_at(text, style.font, style.size, x as f32))
+            })
+            .flatten()
+        {
+            return i;
+        }
+        fusuma_render::measure::prefix_index_at(&|s| self.measure_text(s, style).w, text, x)
+    }
+
+    fn selection_spans(
+        &self,
+        text: &str,
+        style: &TextStyle,
+        lo: usize,
+        hi: usize,
+        out: &mut dyn FnMut(i32, i32),
+    ) {
+        #[cfg(feature = "text")]
+        if let Some(spans) = self
+            .run_time_text
+            .then(|| {
+                self.glyphs
+                    .with(|e| e.selection_spans(text, style.font, style.size, lo, hi))
+            })
+            .flatten()
+        {
+            for (a, b) in spans {
+                out(a.round() as i32, b.round() as i32);
+            }
+            return;
+        }
+        let (a, b) = (self.caret_x(text, style, lo), self.caret_x(text, style, hi));
+        out(
+            i32::try_from(a).unwrap_or(i32::MAX),
+            i32::try_from(b).unwrap_or(i32::MAX),
+        );
     }
 
     fn draw_image(&mut self, image: &Image<'_>, at: Point) -> Result<(), Self::Error> {
@@ -5414,6 +5585,77 @@ mod icon_tests {
 
     /// Filled in, an icon has more ink than its outline, on both renderers, and they agree on how much.
     #[test]
+    #[cfg(feature = "text")]
+    fn a_plain_icon_from_its_mask_is_the_icon_drawn_shape_by_shape() {
+        use fusuma_icons::Icon;
+        type Wide = Embedded<Frame32<Vec<u32>>, Vec<u32>>;
+        let wide = |w: u16, h: u16| -> Wide {
+            let frame = Frame32::new(w, h, vec![0u32; usize::from(w) * usize::from(h)]).unwrap();
+            let mut r = Embedded::with_layers(frame, Vec::new());
+            r.set_run_time_text(true);
+            r
+        };
+        let bg = Color::rgb(20, 20, 30);
+        // Every seventh plain icon at three sizes. Opaque, the kept mask (`draw_text` in the icon font) is what drawing
+        // its shapes one after another gives (`draw_icon`), to rounding. Translucent, the mask counts an overlap of two
+        // shapes once, as a font's glyph does (drawn shape by shape it would be blended twice): its coverage, times the
+        // alpha.
+        let mut checked = 0;
+        for icon in Icon::ALL.iter().copied().step_by(7) {
+            let c = icon.glyph();
+            if Icon::is_filled_glyph(c) {
+                continue;
+            }
+            for size in [16u32, 23, 40] {
+                let draw = |color: Color| {
+                    let mut r = wide(48, 48);
+                    r.clear(bg).unwrap();
+                    let style = TextStyle::new(size, color).font(Font::Icons);
+                    r.draw_text(c.encode_utf8(&mut [0; 4]), Point::new(4, 3), &style)
+                        .unwrap();
+                    r
+                };
+                let opaque = Color::rgb(30, 200, 90);
+                let (a, faint) = (draw(opaque), draw(Color::rgba(250, 40, 10, 150)));
+                let mut b = wide(48, 48);
+                b.clear(bg).unwrap();
+                b.draw_icon(icon, None, 4, 3, size, opaque).unwrap();
+                let mut white = wide(48, 48);
+                white.clear(Color::BLACK).unwrap();
+                let style = TextStyle::new(size, Color::WHITE).font(Font::Icons);
+                white
+                    .draw_text(c.encode_utf8(&mut [0; 4]), Point::new(4, 3), &style)
+                    .unwrap();
+                for y in 0..48 {
+                    for x in 0..48 {
+                        let (p, q) = (a.pixel(x, y).unwrap(), b.pixel(x, y).unwrap());
+                        let d =
+                            p.r.abs_diff(q.r)
+                                .max(p.g.abs_diff(q.g))
+                                .max(p.b.abs_diff(q.b));
+                        assert!(d <= 1, "{icon:?} {size} at ({x}, {y}): {p:?} {q:?}");
+                        let k = f64::from(white.pixel(x, y).unwrap().r) * 150.0 / 255.0 / 255.0;
+                        let mix = |c: u8, b: u8| f64::from(c) * k + f64::from(b) * (1.0 - k);
+                        let f = faint.pixel(x, y).unwrap();
+                        for (got, want) in [
+                            (f.r, mix(250, bg.r)),
+                            (f.g, mix(40, bg.g)),
+                            (f.b, mix(10, bg.b)),
+                        ] {
+                            assert!(
+                                (f64::from(got) - want).abs() <= 1.5,
+                                "{icon:?} {size} faint at ({x}, {y}): {f:?}"
+                            );
+                        }
+                    }
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 100, "{checked}");
+    }
+
+    #[test]
     fn a_filled_icon_has_its_closed_shapes_filled_on_both_renderers() {
         use fusuma_icons::Icon;
         let size = 24u32;
@@ -5511,6 +5753,8 @@ mod atlas_text_tests {
     }
 
     #[test]
+    // The atlas's own line height: with `text` the text is laid out at run time instead.
+    #[cfg(not(feature = "text"))]
     fn smooth_text_has_partial_pixels_and_fits_its_measured_box() {
         for (font, size) in [
             (Font::Sans, 10),

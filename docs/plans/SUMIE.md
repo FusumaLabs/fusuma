@@ -419,8 +419,22 @@ Everything the toolkit draws through `fusuma-render-vello-cpu` today, and what i
   `a_clip_under_a_turn_is_turned_and_moves_compose`, `transforms_compose_in_user_space_and_pictures_turn_with_them`,
   conformance `transforms`, fuzz `sumie_cpu` and `draw` (which found a group's box overflowing after a far move,
   fixed). Open: a backdrop blur under a transform reports false (the caller draws its fallback)
-- text at run time: `skrifa` outlines through our filler into the atlas, sub-pixel positions, colour glyphs and
-  hinting from the ported glyph code
+- [ ] text at run time: `skrifa` outlines through our filler into the atlas, sub-pixel positions, colour glyphs and
+  hinting from the ported glyph code. Done (feature `text`, on for the desktop through `fusuma`'s `fonts`): Parley lays
+  text out (`fusuma-text`, the same engine Vello's adapter uses, so measures, carets, hit tests and selections are
+  equal to the pixel), each glyph's outline comes from `skrifa`, hinted up and down as `glifo` hints it (the
+  autohinter where the font has none, advances kept), filled by sumie's filler at a sixteenth of a pixel across (Vello
+  places glyphs at their exact `x`: a quarter, `glifo`'s atlas, left some cases 66/255 off) with the baseline on a
+  whole pixel, and kept by font, glyph, size and place (`cpu/text.rs`). Plain stroked icons are kept as masks too
+  (drawn shape by shape before: 2.5 times slower). It is turned on by `Embedded::set_run_time_text` (the desktop's
+  window does): the integer renderer is this crate, and new text asks the allocator, which a chip's program must not;
+  a hit in the layout cache no longer copies its text (`fusuma-text`). Evidence: `text_oracle::text_is_vellos_text`
+  (3 fonts × 5 sizes × 4 lines with kerning, ligatures, Romanian and typographic marks: worst mean 0.60/255),
+  `aligned_and_translucent_text_is_vellos`, `text_aligns_measures_and_answers_carets_as_vello` (exact),
+  `a_plain_icon_from_its_mask_is_the_icon_drawn_shape_by_shape` (every seventh icon, three sizes; translucent, an
+  overlap counts once as a glyph's does), the allocation tests of `fusuma` and the gallery, fuzz `sumie_cpu`. Speed: 20
+  lines of 14 px text 47 µs against Vello's 250 to 320. Open: colour glyphs (emoji), and the atlas pages shared with
+  the GPU engine (S3)
 - SIMD spans held to scalar bit for bit; bands across threads
 
 Oracle (`crates/sumie/tests/vello_oracle.rs`, `vello_cpu` as a dev-dependency): every conformance scene and 500 seeded
@@ -434,6 +448,17 @@ gallery's pages; within 1.5x on `conformance::complex_scene` (one thread, SIMD).
 chose `vello_cpu` (desktop without a GPU, the wasm fallback, headless screenshots, `fusuma-test`).
 If the 1.5x is not reached: port Vello's `flatten_simd`, `tile`, `strip` as a second filler (`cpu/strips_f32/`,
 `alloc`), keep the integer one for chips, measure again. The flip does not wait for this if the gallery is faster.
+
+Where the S2 gate stands (`crates/fusuma-platform-desktop/tests/sumie_pages.rs`, ignored, run by hand: every gallery
+page in both designs and both themes at 1024x600, sumie against vello_cpu):
+
+- pictures: all 126 within a mean of 0.27/255, at most 1/255 away from edges: met;
+- speed: the Fusuma design 40.7 ms against 47.9 over 64 pages, faster; Cyberdeck 62.7 against 48.3 over 62 pages, not
+  yet. Cyberdeck draws many paths (cut corners, a hatch of thin diagonal lines): what was done for it so far is rows
+  whose edges are all upright sent again from the row before (a 1 px cut ring 78 → 19 µs), the library's sort for many
+  edges, the icon masks, and the hatch stroked as eight lines a path. A filled 700x500 cut box is 48 µs against
+  Vello's 20 (sumie works out every row's cells where Vello fills whole tiles), and a hatch 104 against 38. Not
+  flipped: `auto` still picks vello_cpu.
 
 ### S3. The GPU engine: `sumie` replaces `vello_gpu`
 

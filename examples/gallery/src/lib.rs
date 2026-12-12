@@ -2847,6 +2847,25 @@ impl Showcase {
         *self.app.screen()
     }
 
+    /// The names of the pages, in the order of the sidebar (those the design leaves out too).
+    pub fn page_names() -> impl Iterator<Item = &'static str> {
+        Page::ALL.iter().map(|p| p.name())
+    }
+
+    /// Whether the design in use lists the page named `name`.
+    #[must_use]
+    pub fn has_page(&self, name: &str) -> bool {
+        Page::ALL
+            .iter()
+            .find(|p| p.name().eq_ignore_ascii_case(name))
+            .is_some_and(|p| self.sidebar_item(*p).is_some())
+    }
+
+    /// Uses design `k` of the design menu (0 is Fusuma).
+    pub fn set_design(&mut self, k: u8) {
+        self.send(Msg::Design(k));
+    }
+
     /// Starts in a given look, for a host that takes it from its address or its settings: `page`, dark or light and a
     /// palette by name (what is not known is left alone), pages not sliding in, and the theme dropdown open.
     pub fn set_start(

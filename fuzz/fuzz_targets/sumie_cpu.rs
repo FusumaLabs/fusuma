@@ -87,6 +87,18 @@ fuzz_target!(|data: &[u8]| {
             10 => {
                 let style = fusuma_render::TextStyle::new(u32::from(b.u8() % 40), white);
                 drop(r.draw_text("Wg", b.point(), &style));
+                // Run-time text: any size, font, alignment and place, mixed scripts and icons.
+                r.set_run_time_text(true);
+                let fonts = [fusuma_render::Font::Sans, fusuma_render::Font::SansBold, fusuma_render::Font::Mono, fusuma_render::Font::Icons];
+                let aligns = [fusuma_render::Align::Left, fusuma_render::Align::Center, fusuma_render::Align::Right];
+                let style = fusuma_render::TextStyle::new(u32::from(b.u8()) * 3, white)
+                    .font(fonts[usize::from(b.u8() % 4)])
+                    .aligned(aligns[usize::from(b.u8() % 3)]);
+                let texts = ["Ăă fi → ∑", "\u{e000}\u{e001}\u{e0a0}", "", "\n\t", "a\u{0301}\u{200d}b"];
+                let t = texts[usize::from(b.u8() % 5)];
+                drop(r.draw_text(t, b.point(), &style));
+                let _ = (r.measure_text(t, &style), r.caret_x(t, &style, usize::from(b.u8())), r.index_at(t, &style, b.i32()));
+                r.set_run_time_text(false);
                 let px = [255u8, 255, 255, 255, 90, 90, 90, 128];
                 let img = fusuma_render::Image::new(2, 1, &px).unwrap();
                 drop(r.draw_image_in(&img, area));

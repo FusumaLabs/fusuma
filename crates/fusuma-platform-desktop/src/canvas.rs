@@ -101,6 +101,8 @@ impl Canvas {
                     vec![0u32; pixels / 4],
                 );
                 r.set_fonts(fonts);
+                // A window has a heap: text laid out and filled at run time, as Vello draws it.
+                r.set_run_time_text(true);
                 Surface::Sumie(Box::new(r))
             }
             Backend::VelloCpu => {

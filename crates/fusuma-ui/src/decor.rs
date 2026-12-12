@@ -194,19 +194,33 @@ pub(crate) fn hatch<R: Renderer>(
     }
     let (w, h) = (rect.w as i32, rect.h as i32);
     let step = step as i32;
-    let mut k = 0;
-    // Each line runs from the bottom-left towards the top-right and is cut to the rectangle by the clip.
-    while k < w + h {
-        let a = Point::new(rect.x + k, rect.y);
-        let b = Point::new(rect.x + k - h, rect.y + h);
-        r.save()?;
+    // Each line runs from the bottom-left towards the top-right and is cut to the rectangle by the clip: inside one clip,
+    // up to `LINES` of them stroked as one path (they never touch, so it is the same picture as one at a time). Eight
+    // fit the fixed storage of a renderer on a chip; a path that does not fit is drawn a line at a time.
+    const LINES: usize = 8;
+    let mut path = [PathCmd::Close; 2 * LINES];
+    r.save()?;
+    let drawn = (|| {
         r.clip(rect)?;
-        let drawn = r.stroke_path(&[PathCmd::MoveTo(a), PathCmd::LineTo(b)], 1, color);
-        r.restore()?;
-        drawn?;
-        k += step;
-    }
-    Ok(())
+        let mut k = 0;
+        while k < w + h {
+            let mut n = 0;
+            while n < LINES && k < w + h {
+                path[2 * n] = PathCmd::MoveTo(Point::new(rect.x + k, rect.y));
+                path[2 * n + 1] = PathCmd::LineTo(Point::new(rect.x + k - h, rect.y + h));
+                n += 1;
+                k += step;
+            }
+            if r.stroke_path(&path[..2 * n], 1, color).is_err() {
+                for line in path[..2 * n].chunks(2) {
+                    r.stroke_path(line, 1, color)?;
+                }
+            }
+        }
+        Ok(())
+    })();
+    r.restore()?;
+    drawn
 }
 
 /// The unfilled part of a track as dots: a 1 pixel column every `step` pixels, `height` tall.
