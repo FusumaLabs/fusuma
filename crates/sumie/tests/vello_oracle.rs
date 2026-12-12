@@ -581,7 +581,7 @@ fn clips_masks_and_groups_are_vellos() {
 }
 
 /// The true picture of a black superellipse-cornered box (`|x|^n + |y|^n <= 1` in each corner, `n` = power / 10) on
-/// white, 8 by 8 samples a pixel; `inset` draws only the ring that wide inside its edge.
+/// white, 16 by 16 samples a pixel; `inset` draws only the ring that wide inside its edge.
 fn true_squircle(w: i32, h: i32, b: Rect, radius: f64, n: f64, ring: Option<f64>) -> Vec<u8> {
     let inside = |x: f64, y: f64, d: f64| {
         let (x0, y0, x1, y1) = (
@@ -604,17 +604,17 @@ fn true_squircle(w: i32, h: i32, b: Rect, radius: f64, n: f64, ring: Option<f64>
     for y in 0..h {
         for x in 0..w {
             let mut c = 0;
-            for j in 0..8 {
-                for i in 0..8 {
+            for j in 0..16 {
+                for i in 0..16 {
                     let (sx, sy) = (
-                        f64::from(x) + (f64::from(i) + 0.5) / 8.0,
-                        f64::from(y) + (f64::from(j) + 0.5) / 8.0,
+                        f64::from(x) + (f64::from(i) + 0.5) / 16.0,
+                        f64::from(y) + (f64::from(j) + 0.5) / 16.0,
                     );
                     let hit = inside(sx, sy, 0.0) && ring.is_none_or(|wd| !inside(sx, sy, wd));
                     c += u32::from(hit);
                 }
             }
-            px[(y * w + x) as usize] = (255.0 * (1.0 - f64::from(c) / 64.0)).round() as u8;
+            px[(y * w + x) as usize] = (255.0 * (1.0 - f64::from(c) / 256.0)).round() as u8;
         }
     }
     px
@@ -776,6 +776,78 @@ fn angled_and_swept_gradients_are_vellos() {
                 mean < 1.0 && most <= 4,
                 "{:?} r{radius}: mean {mean}, largest {most}",
                 g.direction
+            );
+        }
+    }
+}
+
+/// A border in a gradient is Vello's gradient over the box, through the true coverage of the ring. Vello's own way here
+/// (the trait's default: the gradient clipped by the ring as a path) is printed beside it: its clip lands up to half a
+/// pixel off, so it is not the reference.
+#[test]
+fn painted_borders_are_vellos() {
+    use fusuma_render::{Border, Gradient, Paint, Shape};
+    let (w, h) = (100u16, 80u16);
+    let bg = Color::rgb(20, 20, 30);
+    let g = Gradient::angle(Color::rgb(250, 200, 40), Color::rgb(120, 60, 20), 160);
+    let rect = Rect::new(8, 6, 84, 66);
+    let mut fill = vello(w, h);
+    fill.clear(bg).unwrap();
+    fill.fill_gradient(rect, 0, g).unwrap();
+    for (shape, radius) in [(Shape::rounded(16), 16.0), (Shape::Pill, 33.0)] {
+        for width in [1u32, 3, 8] {
+            let border = Border::painted(width, Paint::Gradient(g));
+            let truth = true_squircle(
+                i32::from(w),
+                i32::from(h),
+                rect,
+                radius,
+                2.0,
+                Some(f64::from(width)),
+            );
+            let off = |r: &dyn Probe| {
+                let (mut sum, mut most, mut n) = (0u64, 0u8, 0u64);
+                for y in 0..i32::from(h) {
+                    for x in 0..i32::from(w) {
+                        let k = 255 - u32::from(truth[(y * i32::from(w) + x) as usize]);
+                        let (f, got) = (fill.pixel(x, y).unwrap(), r.pixel(x, y).unwrap());
+                        let mix = |c: u8, b: u8| {
+                            ((u32::from(c) * k + u32::from(b) * (255 - k) + 127) / 255) as u8
+                        };
+                        for (want, got) in [
+                            (mix(f.r, bg.r), got.r),
+                            (mix(f.g, bg.g), got.g),
+                            (mix(f.b, bg.b), got.b),
+                        ] {
+                            let d = want.abs_diff(got);
+                            sum += u64::from(d);
+                            most = most.max(d);
+                            n += 1;
+                        }
+                    }
+                }
+                (sum as f64 / n as f64, most)
+            };
+            let mut a = sumie(w, h);
+            a.clear(bg).unwrap();
+            a.stroke_shape(rect, shape, border).unwrap();
+            let mut b = vello(w, h);
+            b.clear(bg).unwrap();
+            b.stroke_shape(rect, shape, border).unwrap();
+            let ((mean, most), vello) = (off(&a), off(&b));
+            eprintln!("{shape:?} {width}: sumie mean {mean:.3}, largest {most}; vello {vello:?}");
+            assert!(
+                mean < 0.5 && most <= 16,
+                "{shape:?} {width}: mean {mean}, largest {most}"
+            );
+            assert!(
+                mean <= vello.0,
+                "{shape:?} {width}: nearer the truth than Vello"
+            );
+            // Vello clips by the non-zero rule: the ring's hole must run the other way for it to be a ring there.
+            assert!(
+                vello.0 < 1.5,
+                "{shape:?} {width}: Vello draws the ring: {vello:?}"
             );
         }
     }

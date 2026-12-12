@@ -355,7 +355,17 @@ Everything the toolkit draws through `fusuma-render-vello-cpu` today, and what i
   powers, filled and as a ring, against the true superellipse: mean under 0.35/255; Vello's round box is 0.58 off the
   circle's truth), `a_squircle_is_not_a_round_box`: all of "Where it goes past Material" in
   [ELEVATION.md](ELEVATION.md); `draw_elevation` implemented, not defaulted
-- squircles; borders with a paint
+- [x] squircles; borders with a paint. Squircles: see the commit of `raster/shape.rs` (`squircles_are_superellipses`).
+  Borders: `Border { width, paint }` (`Border::painted`; `Border::new` keeps the colour), a gradient running over the
+  whole box. The trait's default fills the gradient inside a clip of the ring, or the ring in `Paint::flat` (the colour
+  half way) where no path clips; the ring's hole now runs the other way round, so it is a ring by the non-zero rule too
+  (Vello clips by that rule). sumie fills the ring's outline and colours each pixel from a `Field` of the box's
+  gradient (`paint_coverage`; a shape filled with a gradient goes the same way, any direction); a target that cannot
+  blend gets the default's bands. Evidence: `vello_oracle::painted_borders_are_vellos` (against the true ring through
+  Vello's gradient: mean 0.08 to 0.18/255, Vello's own clip 0.55 to 1.16), `a_painted_border_and_a_painted_shape_are_
+  the_boxs_gradient_where_they_cover` (four shapes, five directions, moved), `a_big_painted_round_box_is_the_gradient_
+  through_its_coverage`, conformance `painted_borders`, `a_ring_is_a_ring_by_either_rule`; fuzz `draw` found an
+  overflow in the radial field of a huge box (fixed, `a_painted_border_of_the_largest_box_does_not_overflow`)
 - [ ] linear, radial and sweep gradients by span; images with the ported sampler and extend modes, kept by id. Done:
   `Direction::Angle` (CSS's `linear-gradient` angle) and `Direction::Sweep` (CSS's `conic-gradient`) in the trait, a
   backend that cannot draw them draws `Gradient::straight` (the nearest straight one, or radial); sumie draws them by a

@@ -473,7 +473,14 @@ where
         shape: Shape,
         border: Border,
     ) -> Result<(), Error<T::Error>> {
-        self.xf_shape(xf, rect, shape, Some(border.width), border.color)
+        match border.paint {
+            fusuma_render::Paint::Solid(c) => self.xf_shape(xf, rect, shape, Some(border.width), c),
+            fusuma_render::Paint::Gradient(_) => {
+                self.through_scratch(xf, shape.bounds(rect), None, |s| {
+                    s.stroke_shape(rect, shape, border)
+                })
+            }
+        }
     }
 
     /// The device area a layer over `rect` (user space) covers.

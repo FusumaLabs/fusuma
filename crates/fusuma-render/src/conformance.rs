@@ -150,6 +150,7 @@ pub fn run_all<R: Renderer + Probe>(make: impl Fn() -> R) {
     shadows(&make);
     shapes(&make);
     shape_borders(&make);
+    painted_borders(&make);
     shapes_far_out(&make);
     elevation(&make);
     transforms(&make);
@@ -1812,8 +1813,8 @@ fn shapes<R: Renderer + Probe>(make: &impl Fn() -> R) {
     r.fill_shape(Rect::new(44, 0, 10, 10), Shape::Rect, Paint::Solid(RED))
         .expect("rect");
     is(&r, 44, 0, RED, "a square corner");
-    // A gradient in a shape whose corners differ: inside a clip of the shape, or of the rounded box of its smallest radius
-    // where the backend clips no path.
+    // A gradient in a shape whose corners differ: the shape, or (where the backend neither clips by a path nor draws the
+    // shape) the rounded box of its smallest radius.
     let mut r = fresh(make);
     let g = crate::effects::Gradient::horizontal(RED, BLUE);
     r.fill_shape(rect, Shape::Rounded([12, 4, 12, 4]), Paint::Gradient(g))
@@ -1829,10 +1830,10 @@ fn shapes<R: Renderer + Probe>(make: &impl Fn() -> R) {
         let mut probe = fresh(make);
         clips_to_paths(&mut probe)
     };
+    // Cut by the big radius wherever a path clips (a backend may also draw the shape itself, clip or not).
     let big = r.pixel(10, 10).expect("in");
-    assert_eq!(
-        big == BLACK || near(big, BLACK),
-        paths,
+    assert!(
+        !paths || near(big, BLACK),
         "inside the small radius, outside the big one: {big:?}"
     );
     is(&r, 48, 28, BLACK, "nothing past the box");
@@ -1910,6 +1911,48 @@ fn shape_borders<R: Renderer + Probe>(make: &impl Fn() -> R) {
     r.stroke_shape(rect, Shape::Rect, Border::new(0, RED))
         .expect("no border");
     is(&r, 8, 8, BLACK, "a border 0 wide draws nothing");
+}
+
+fn painted_borders<R: Renderer + Probe>(make: &impl Fn() -> R) {
+    use crate::shape::{Border, Paint, Shape};
+    let rect = Rect::new(8, 8, 40, 40);
+    let g = crate::effects::Gradient::vertical(RED, GREEN);
+    for shape in [
+        Shape::Rounded([12, 0, 12, 0]),
+        Shape::rounded(12),
+        Shape::Rect,
+    ] {
+        let mut r = fresh(make);
+        r.stroke_shape(rect, shape, Border::painted(3, Paint::Gradient(g)))
+            .expect("border");
+        let (top, bottom) = (
+            r.pixel(28, 9).expect("top"),
+            r.pixel(28, 46).expect("bottom"),
+        );
+        assert!(
+            top != BLACK && bottom != BLACK,
+            "{shape:?}: the ring is drawn: {top:?} {bottom:?}"
+        );
+        // From red at the top to green at the bottom (or, where no path can clip, the colour half way all round).
+        assert!(
+            top.r >= bottom.r && top.g <= bottom.g,
+            "{shape:?}: top {top:?}, bottom {bottom:?}"
+        );
+        is(&r, 28, 28, BLACK, "the middle");
+        is(&r, 28, 14, BLACK, "inside the border");
+        is(&r, 28, 52, BLACK, "past the box");
+        if shape != Shape::Rect {
+            is(&r, 8, 8, BLACK, "outside a round corner");
+        }
+    }
+    let mut r = fresh(make);
+    r.stroke_shape(
+        rect,
+        Shape::rounded(12),
+        Border::painted(0, Paint::Gradient(g)),
+    )
+    .expect("no border");
+    is(&r, 28, 8, BLACK, "a border 0 wide draws nothing");
 }
 
 fn elevation<R: Renderer + Probe>(make: &impl Fn() -> R) {

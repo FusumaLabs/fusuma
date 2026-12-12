@@ -107,11 +107,15 @@ impl Shape {
     pub fn ring(self, rect: Rect, width: u32) -> Outline {
         let mut o = self.outline(rect);
         let inner = self.bounds(rect).inset(width);
+        let mut hole = Outline::new();
         edge(
             inner,
             self.radii(rect).map(|r| r.saturating_sub(width)),
-            &mut o,
+            &mut hole,
         );
+        // The hole goes the other way round, so the ring is the same by the non-zero rule (a clip on a backend that
+        // knows only that one) as by even-odd.
+        backwards(hole.as_slice(), &mut o);
         o.push(PathCmd::Close);
         o
     }
@@ -156,6 +160,36 @@ fn edge(rect: Rect, radii: [u32; 4], o: &mut Outline) {
     }
 }
 
+/// Adds `path`, one sub-path from a `MoveTo` (without its `Close`), travelled the other way round, to `o`.
+fn backwards(path: &[PathCmd], o: &mut Outline) {
+    let end = |c: &PathCmd| match *c {
+        PathCmd::MoveTo(p)
+        | PathCmd::LineTo(p)
+        | PathCmd::QuadTo(_, p)
+        | PathCmd::CubicTo(_, _, p) => Some(p),
+        PathCmd::Close => None,
+    };
+    let Some(last) = path.iter().rev().find_map(end) else {
+        return;
+    };
+    let Some(first) = path.first().and_then(end) else {
+        return;
+    };
+    // From where the edge started, back along its closing line to its last point, then each piece back to its start.
+    o.push(PathCmd::MoveTo(first));
+    o.push(PathCmd::LineTo(last));
+    for (i, c) in path.iter().enumerate().skip(1).rev() {
+        let Some(from) = end(&path[i - 1]) else {
+            continue;
+        };
+        o.push(match *c {
+            PathCmd::QuadTo(q, _) => PathCmd::QuadTo(q, from),
+            PathCmd::CubicTo(a, b, _) => PathCmd::CubicTo(b, a, from),
+            _ => PathCmd::LineTo(from),
+        });
+    }
+}
+
 /// What fills a shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Paint {
@@ -163,6 +197,18 @@ pub enum Paint {
     Solid(Color),
     /// A [`Gradient`] across the shape's rectangle.
     Gradient(Gradient),
+}
+
+impl Paint {
+    /// The one colour that stands in for this paint where it cannot be drawn: the colour itself, or a gradient's
+    /// colour half way.
+    #[must_use]
+    pub fn flat(self) -> Color {
+        match self {
+            Self::Solid(c) => c,
+            Self::Gradient(g) => g.at(1, 3),
+        }
+    }
 }
 
 impl From<Color> for Paint {
@@ -182,15 +228,25 @@ impl From<Gradient> for Paint {
 pub struct Border {
     /// How wide, in pixels.
     pub width: u32,
-    /// Its colour.
-    pub color: Color,
+    /// What it is drawn in: a colour, or a gradient across the shape's whole rectangle (so a border from gold at the top
+    /// to bronze at the bottom runs as the box's fill would).
+    pub paint: Paint,
 }
 
 impl Border {
     /// A border `width` wide in `color`.
     #[must_use]
     pub const fn new(width: u32, color: Color) -> Self {
-        Self { width, color }
+        Self {
+            width,
+            paint: Paint::Solid(color),
+        }
+    }
+
+    /// A border `width` wide in `paint`.
+    #[must_use]
+    pub const fn painted(width: u32, paint: Paint) -> Self {
+        Self { width, paint }
     }
 }
 
@@ -375,15 +431,96 @@ pub fn stroke<R: Renderer + ?Sized>(
     shape: Shape,
     border: Border,
 ) -> Result<(), R::Error> {
-    match shape.uniform(rect) {
-        Some(radius) => r.stroke_rect(shape.bounds(rect), radius, border.width, border.color),
-        None => r.fill_path(shape.ring(rect, border.width).as_slice(), border.color),
+    let g = match border.paint {
+        Paint::Solid(c) => {
+            return match shape.uniform(rect) {
+                Some(radius) => r.stroke_rect(shape.bounds(rect), radius, border.width, c),
+                None => r.fill_path(shape.ring(rect, border.width).as_slice(), c),
+            };
+        }
+        Paint::Gradient(g) => g,
+    };
+    if border.width == 0 {
+        return Ok(());
     }
+    // The gradient over the whole box, inside a clip of the ring; where no path can clip, the ring in one colour.
+    r.save()?;
+    let drawn = (|| {
+        if r.clip_path(shape.ring(rect, border.width).as_slice())? {
+            r.fill_gradient(shape.bounds(rect), 0, g)
+        } else {
+            stroke(
+                r,
+                rect,
+                shape,
+                Border::new(border.width, border.paint.flat()),
+            )
+        }
+    })();
+    let back = r.restore();
+    drawn?;
+    back
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gradient_stands_in_as_its_colour_half_way() {
+        let g = crate::effects::Gradient::vertical(Color::rgb(0, 0, 0), Color::rgb(200, 100, 50));
+        assert_eq!(Paint::Gradient(g).flat(), Color::rgb(100, 50, 25));
+        assert_eq!(Paint::Solid(Color::WHITE).flat(), Color::WHITE);
+    }
+
+    #[test]
+    fn a_ring_is_a_ring_by_either_rule() {
+        extern crate std;
+        use std::{vec, vec::Vec};
+        // The hole runs the other way round: by the non-zero rule the middle is out, as by even-odd.
+        let o = Shape::rounded(10).ring(Rect::new(0, 0, 60, 40), 4);
+        let cmds = o.as_slice();
+        let mut winding = 0;
+        let mut area2 = |pts: &[(i64, i64)]| {
+            let mut a = 0;
+            for k in 0..pts.len() {
+                let (p, q) = (pts[k], pts[(k + 1) % pts.len()]);
+                a += p.0 * q.1 - q.0 * p.1;
+            }
+            winding += a.signum();
+            a
+        };
+        let mut subs: Vec<Vec<(i64, i64)>> = Vec::new();
+        for c in cmds {
+            match *c {
+                PathCmd::MoveTo(p) => subs.push(vec![(p.x.into(), p.y.into())]),
+                PathCmd::LineTo(p) | PathCmd::QuadTo(_, p) => {
+                    subs.last_mut().unwrap().push((p.x.into(), p.y.into()))
+                }
+                PathCmd::CubicTo(a, b, p) => {
+                    let s = subs.last_mut().unwrap();
+                    s.extend([
+                        (a.x.into(), a.y.into()),
+                        (b.x.into(), b.y.into()),
+                        (p.x.into(), p.y.into()),
+                    ]);
+                }
+                PathCmd::Close => {}
+            }
+        }
+        assert_eq!(subs.len(), 2);
+        let (outer, inner) = (area2(&subs[0]), area2(&subs[1]));
+        assert!(
+            outer.signum() == -inner.signum() && outer.abs() > inner.abs(),
+            "{outer} {inner}"
+        );
+        assert_eq!(winding, 0);
+        // The hole's corner curves bulge outward from the middle (their control points sit nearer the corner than the
+        // chord's middle).
+        let hole = &subs[1];
+        let corner = hole.iter().filter(|p| p.0 < 10 && p.1 < 10).count();
+        assert!(corner >= 2, "{hole:?}");
+    }
 
     #[test]
     fn radii_are_cut_to_half_the_shorter_side_and_a_circle_is_a_square() {

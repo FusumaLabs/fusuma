@@ -35,6 +35,97 @@ use fusuma_render::{
 /// `i32` and overflows near the ends of the range; no display is anywhere near this size.
 const BAND: i64 = 1 << 24;
 
+/// What colour a gradient over a box (device pixels) gives each pixel, as `fill_gradient` of that box draws it: a
+/// border in a gradient, or a squircle filled with one, is coloured pixel by pixel from it.
+struct Field {
+    g: Gradient,
+    rect: Rect,
+    /// The colours `k / 255` of the way, for the directions worked out as a place along the way.
+    table: [Color; 256],
+    /// Angle: the direction `(sin, -cos)` and one over the line's length. Sweep: the start, in turns.
+    sin: f32,
+    cos: f32,
+    inv: f32,
+    /// Radial: `255^2 << 32` over the box's doubled diagonal squared.
+    reach: u64,
+}
+
+impl Field {
+    fn new(g: &Gradient, rect: Rect) -> Self {
+        let mut table = [Color::BLACK; 256];
+        if !matches!(g.direction, Direction::Vertical | Direction::Horizontal) {
+            for (k, c) in table.iter_mut().enumerate() {
+                *c = g.at(k as u32, 256);
+            }
+        }
+        let (mut sin, mut cos, mut inv, mut reach) = (0.0, 0.0, 0.0, 0);
+        match g.direction {
+            Direction::Angle(deg) => {
+                // Along `(sin, -cos)` of the angle, the line as long as the box's shadow on it, centred on the box.
+                (sin, cos) = sin_cos(deg);
+                let len = (rect.w as f32 * sin).abs() + (rect.h as f32 * cos).abs();
+                inv = if len > 0.0 { 1.0 / len } else { 0.0 };
+            }
+            Direction::Sweep(deg) => inv = f32::from(deg % 360) / 360.0,
+            Direction::Radial => {
+                // As `gradient_radial`: distances doubled, a corner the last colour.
+                let (w, h) = (u64::from(rect.w), u64::from(rect.h));
+                reach = ((255u64 * 255) << 32) / (w * w).saturating_add(h * h).max(1);
+            }
+            _ => {}
+        }
+        Self {
+            g: *g,
+            rect,
+            table,
+            sin,
+            cos,
+            inv,
+            reach,
+        }
+    }
+
+    /// How far along the way (0 at `from`, 1 at `to`) the point `(x, y)` is, for an angle or a sweep.
+    fn along(&self, x: f32, y: f32) -> f32 {
+        let (cx, cy) = (
+            self.rect.x as f32 + self.rect.w as f32 / 2.0,
+            self.rect.y as f32 + self.rect.h as f32 / 2.0,
+        );
+        if let Direction::Sweep(_) = self.g.direction {
+            let t = turn(x - cx, y - cy) - self.inv;
+            return t - (t as i32) as f32 + if t < 0.0 { 1.0 } else { 0.0 };
+        }
+        ((x - cx) * self.sin - (y - cy) * self.cos) * self.inv + 0.5
+    }
+
+    /// The colour of pixel `(x, y)`.
+    fn color(&self, x: i64, y: i64) -> Color {
+        let r = self.rect;
+        match self.g.direction {
+            Direction::Vertical => self
+                .g
+                .at((y - i64::from(r.y)).clamp(0, i64::from(r.h)) as u32, r.h),
+            Direction::Horizontal => self
+                .g
+                .at((x - i64::from(r.x)).clamp(0, i64::from(r.w)) as u32, r.w),
+            Direction::Radial => {
+                let dx = (x * 2 + 1 - (i64::from(r.x) * 2 + i64::from(r.w))).unsigned_abs();
+                let dy = (y * 2 + 1 - (i64::from(r.y) * 2 + i64::from(r.h))).unsigned_abs();
+                let q = dx
+                    .saturating_mul(dx)
+                    .saturating_add(dy.saturating_mul(dy))
+                    .saturating_mul(self.reach)
+                    >> 32;
+                self.table[usize::from(isqrt9(q.min(255 * 255) as u32))]
+            }
+            Direction::Angle(_) | Direction::Sweep(_) => {
+                let t = self.along(x as f32 + 0.5, y as f32 + 0.5);
+                self.table[(t * 255.0 + 0.5).clamp(0.0, 255.0) as usize]
+            }
+        }
+    }
+}
+
 /// The sine and cosine of `deg` degrees, by the few terms of their series that 1/1000 needs, after folding the angle into
 /// the first eighth of a turn (no `libm` here).
 fn sin_cos(deg: u16) -> (f32, f32) {
@@ -951,8 +1042,6 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         Ok(())
     }
 
-    /// A radial gradient in one pass: every pixel takes the colour of its distance from the middle of the box (the corners
-    /// are the far end), looked up in a table of 256 colours, so a pixel costs a multiply and a square root of nine bits.
     /// A gradient whose place along the way (0 at `from`, 1 at `to`) at the middle of each pixel is `at(x, y)`.
     fn gradient_field(
         &mut self,
@@ -1002,6 +1091,8 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         Ok(())
     }
 
+    /// A radial gradient in one pass: every pixel takes the colour of its distance from the middle of the box (the corners
+    /// are the far end), looked up in a table of 256 colours, so a pixel costs a multiply and a square root of nine bits.
     fn gradient_radial(
         &mut self,
         shape: &cover::Shape,
@@ -1290,6 +1381,54 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         result
     }
 
+    /// `rect` (the current space) in device pixels.
+    fn device(&self, rect: Rect) -> Rect {
+        rect.translate(self.state.tx, self.state.ty)
+    }
+
+    /// Paints an outline's coverage in `paint`, clipped: a gradient runs across `rect` (the current space) as
+    /// `fill_gradient` of that box would run, each pixel its own colour.
+    fn paint_coverage(
+        &mut self,
+        outline: &fill::Outline,
+        rule: fill::Rule,
+        paint: fusuma_render::Paint,
+        rect: Rect,
+    ) -> Result<(), Error<T::Error>> {
+        let g = match paint {
+            fusuma_render::Paint::Solid(c) => return self.coverage(outline, rule, c),
+            fusuma_render::Paint::Gradient(g) => g,
+        };
+        let clip = self.state.clip;
+        if clip.is_empty() || outline.is_empty() {
+            return Ok(());
+        }
+        let field = Field::new(&g, self.device(rect));
+        let (x0, y0) = (i64::from(clip.x), i64::from(clip.y));
+        let bounds = (x0, y0, x0 + i64::from(clip.w), y0 + i64::from(clip.h));
+        let (mut colors, mut alpha) = ([P::Stored::default(); 128], [0u8; 128]);
+        fill::rasterize(outline, rule, bounds, |y, x, run| {
+            let (n, edge) = match run {
+                fill::Run::Solid(n) => (n, None),
+                fill::Run::Edge(a) => (a.len(), Some(a)),
+            };
+            let mut done = 0;
+            while done < n {
+                let k = (n - done).min(128);
+                let at = x + done as i64;
+                for i in 0..k {
+                    let c = field.color(at + i as i64, y);
+                    colors[i] = P::pack(c);
+                    let cov = edge.map_or(255, |a| u32::from(a[done + i]));
+                    alpha[i] = (cov * u32::from(c.a) / 255) as u8;
+                }
+                self.blend_colors_in(at, y, &alpha[..k], &colors[..k]);
+                done += k;
+            }
+        })
+        .map_err(|_| Error::TooComplex)
+    }
+
     /// Draws `text` from a glyph atlas (smooth text), clipped, each glyph's coverage blended into the target.
     #[cfg(feature = "fonts")]
     fn draw_atlas_text(
@@ -1541,16 +1680,16 @@ where
         if let Some(xf) = self.xf() {
             return self.xf_fill_shape(xf, rect, shape, paint);
         }
-        let fusuma_render::Paint::Solid(color) = paint else {
-            return fusuma_render::shape::fill(self, rect, shape, paint);
-        };
-        if shape.uniform(rect).is_some() && !matches!(shape, fusuma_render::Shape::Squircle { .. })
-        {
+        // A box with one radius is drawn by `fill_rect` and `fill_gradient`; a gradient needs blending to be smooth.
+        let square = shape.uniform(rect).is_some()
+            && !matches!(shape, fusuma_render::Shape::Squircle { .. });
+        let gradient = matches!(paint, fusuma_render::Paint::Gradient(_));
+        if square || (gradient && !self.target.can_blend()) {
             return fusuma_render::shape::fill(self, rect, shape, paint);
         }
         let outline = raster::shape::outline(rect, shape, self.offset(), None)
             .map_err(|_| Error::TooComplex)?;
-        self.coverage(&outline, fill::Rule::NonZero, color)
+        self.paint_coverage(&outline, fill::Rule::NonZero, paint, rect)
     }
 
     fn stroke_shape(
@@ -1563,13 +1702,16 @@ where
         if let Some(xf) = self.xf() {
             return self.xf_stroke_shape(xf, rect, shape, border);
         }
-        if shape.uniform(rect).is_some() && !matches!(shape, fusuma_render::Shape::Squircle { .. })
-        {
+        let gradient = matches!(border.paint, fusuma_render::Paint::Gradient(_));
+        let square = shape.uniform(rect).is_some()
+            && !matches!(shape, fusuma_render::Shape::Squircle { .. });
+        // A target that cannot blend draws a gradient in bands, inside a clip of the ring.
+        if (square && !gradient) || (gradient && !self.target.can_blend()) || border.width == 0 {
             return fusuma_render::shape::stroke(self, rect, shape, border);
         }
         let outline = raster::shape::outline(rect, shape, self.offset(), Some(border.width))
             .map_err(|_| Error::TooComplex)?;
-        self.coverage(&outline, fill::Rule::EvenOdd, border.color)
+        self.paint_coverage(&outline, fill::Rule::EvenOdd, border.paint, rect)
     }
 
     fn fill_rect(&mut self, rect: Rect, radius: u32, color: Color) -> Result<(), Self::Error> {
@@ -1650,29 +1792,9 @@ where
             }
             Direction::Horizontal => self.gradient_across(&shape, rows, cols, (&gradient, rect.w)),
             Direction::Radial => self.gradient_radial(&shape, rows, cols, &gradient),
-            Direction::Angle(deg) => {
-                // Along `(sin, -cos)` of the angle, the line as long as the box's shadow on it, centred on the box.
-                let (sin, cos) = sin_cos(deg);
-                let len = (rect.w as f32 * sin).abs() + (rect.h as f32 * cos).abs();
-                let (cx, cy) = (
-                    rect.x as f32 + rect.w as f32 / 2.0 + self.state.tx as f32,
-                    rect.y as f32 + rect.h as f32 / 2.0 + self.state.ty as f32,
-                );
-                let inv = if len > 0.0 { 1.0 / len } else { 0.0 };
-                self.gradient_field(&shape, rows, cols, &gradient, |x, y| {
-                    ((x - cx) * sin - (y - cy) * cos) * inv + 0.5
-                })
-            }
-            Direction::Sweep(deg) => {
-                let (cx, cy) = (
-                    rect.x as f32 + rect.w as f32 / 2.0 + self.state.tx as f32,
-                    rect.y as f32 + rect.h as f32 / 2.0 + self.state.ty as f32,
-                );
-                let start = f32::from(deg % 360) / 360.0;
-                self.gradient_field(&shape, rows, cols, &gradient, |x, y| {
-                    let t = turn(x - cx, y - cy) - start;
-                    t - (t as i32) as f32 + if t < 0.0 { 1.0 } else { 0.0 }
-                })
+            Direction::Angle(_) | Direction::Sweep(_) => {
+                let field = Field::new(&gradient, self.device(rect));
+                self.gradient_field(&shape, rows, cols, &gradient, |x, y| field.along(x, y))
             }
         }
     }
@@ -2952,6 +3074,153 @@ mod tests {
             .unwrap();
         r.restore().unwrap();
         assert!((0..20).all(|y| (0..20).all(|x| r.pixel(x, y) == Some(Color::BLACK))));
+    }
+
+    #[test]
+    fn a_painted_border_of_the_largest_box_does_not_overflow() {
+        use fusuma_render::{Border, Paint, Shape};
+        let mut r = wide(40, 40, 0);
+        let rect = Rect::new(i32::MIN, i32::MIN, u32::MAX, u32::MAX);
+        for g in [
+            Gradient::radial(Color::WHITE, Color::BLACK),
+            Gradient::sweep(Color::WHITE, Color::BLACK, 7),
+        ] {
+            r.stroke_shape(
+                rect,
+                Shape::Rounded([9, 0, 0, 0]),
+                Border::painted(u32::MAX / 2, Paint::Gradient(g)),
+            )
+            .unwrap();
+            r.fill_shape(rect, Shape::Rounded([9, 0, 0, 0]), Paint::Gradient(g))
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_big_painted_round_box_is_the_gradient_through_its_coverage() {
+        use fusuma_render::{Paint, Shape};
+        // Wide enough that a run of edge pixels along its top (about 190 in row 1) is longer than one batch of 128.
+        let rect = Rect::new(0, 0, 9000, 9000);
+        let g = Gradient::horizontal(Color::rgb(255, 40, 0), Color::rgb(0, 40, 255));
+        let mut a = wide(9000, 3, 0);
+        a.clear(Color::BLACK).unwrap();
+        a.fill_shape(rect, Shape::Rounded([4500, 4500, 0, 0]), Paint::Gradient(g))
+            .unwrap();
+        let mut b = wide(9000, 3, 0);
+        b.clear(Color::BLACK).unwrap();
+        b.fill_shape(
+            rect,
+            Shape::Rounded([4500, 4500, 0, 0]),
+            Paint::Solid(Color::WHITE),
+        )
+        .unwrap();
+        for y in 0..3 {
+            for x in 0..9000 {
+                let k = u32::from(b.pixel(x, y).unwrap().r);
+                let want = g.at(x as u32, 9000);
+                let got = a.pixel(x, y).unwrap();
+                let mix = |c: u8| (u32::from(c) * k / 255) as u8;
+                assert!(
+                    got.r.abs_diff(mix(want.r)) <= 2 && got.b.abs_diff(mix(want.b)) <= 2,
+                    "({x}, {y}): {got:?}, {k}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_painted_border_and_a_painted_shape_are_the_boxs_gradient_where_they_cover() {
+        use fusuma_render::{Border, Paint, Shape};
+        let rect = Rect::new(6, 5, 70, 50);
+        let shapes = [
+            Shape::rounded(14),
+            Shape::Rounded([20, 0, 8, 3]),
+            Shape::Squircle {
+                radius: 18,
+                power: 40,
+            },
+            Shape::Rect,
+        ];
+        let (a, b) = (Color::rgb(240, 40, 20), Color::rgba(10, 200, 250, 160));
+        let gradients = [
+            Gradient::vertical(a, b),
+            Gradient::horizontal(a, b).stop(300, Color::WHITE),
+            Gradient::radial(a, b),
+            Gradient::angle(a, b, 60),
+            Gradient::sweep(a, b, 200),
+        ];
+        for g in gradients {
+            // What the box's own gradient gives each pixel.
+            let mut whole = wide(90, 64, 0);
+            whole.clear(Color::rgb(30, 30, 30)).unwrap();
+            whole.fill_gradient(rect, 0, g).unwrap();
+            for shape in shapes {
+                for (what, border) in [("border", Some(4)), ("fill", None)] {
+                    let mut r = wide(90, 64, 0);
+                    r.clear(Color::rgb(30, 30, 30)).unwrap();
+                    // Moved, to see the gradient moves with the box.
+                    r.translate(-3, 2).unwrap();
+                    let at = Rect::new(rect.x + 3, rect.y - 2, rect.w, rect.h);
+                    match border {
+                        Some(w) => {
+                            r.stroke_shape(at, shape, Border::painted(w, Paint::Gradient(g)))
+                        }
+                        None => r.fill_shape(at, shape, Paint::Gradient(g)),
+                    }
+                    .unwrap();
+                    // Where the shape covers a pixel and its neighbours wholly (the same shape drawn white says), it is
+                    // the gradient's colour there; where it does not touch it, nothing is drawn.
+                    let mut plain = wide(90, 64, 0);
+                    plain.clear(Color::rgb(30, 30, 30)).unwrap();
+                    plain.translate(-3, 2).unwrap();
+                    let white = Paint::Solid(Color::WHITE);
+                    match border {
+                        Some(w) => plain.stroke_shape(at, shape, Border::painted(w, white)),
+                        None => plain.fill_shape(at, shape, white),
+                    }
+                    .unwrap();
+                    let (mut inside, mut outside) = (0, 0);
+                    for y in 1..63 {
+                        for x in 1..89 {
+                            let cov = |dx: i32, dy: i32| plain.pixel(x + dx, y + dy).unwrap().r;
+                            let full = (-1..=1).all(|dy| (-1..=1).all(|dx| cov(dx, dy) == 255));
+                            let none = (-1..=1).all(|dy| (-1..=1).all(|dx| cov(dx, dy) == 30));
+                            let (got, want) = (r.pixel(x, y).unwrap(), whole.pixel(x, y).unwrap());
+                            if full {
+                                inside += 1;
+                                let d = got
+                                    .r
+                                    .abs_diff(want.r)
+                                    .max(got.g.abs_diff(want.g))
+                                    .max(got.b.abs_diff(want.b));
+                                assert!(
+                                    d <= 2,
+                                    "{what} {shape:?} {:?} at ({x}, {y}): {got:?}, want {want:?}",
+                                    g.direction
+                                );
+                            } else if none {
+                                outside += 1;
+                                // (A one-radius box in white goes the quicker way of `stroke_rect`, whose edge may differ by 1/255.)
+                                let d = got
+                                    .r
+                                    .abs_diff(30)
+                                    .max(got.g.abs_diff(30))
+                                    .max(got.b.abs_diff(30));
+                                assert!(
+                                    d <= 1,
+                                    "{what} {shape:?} {:?} at ({x}, {y}): {got:?}",
+                                    g.direction
+                                );
+                            }
+                        }
+                    }
+                    assert!(
+                        inside > 150 && outside > 300,
+                        "{what} {shape:?}: {inside} {outside}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -4831,6 +5100,43 @@ mod atlas_text_tests {
         assert!(
             px.iter().filter(|&&p| p == 0xffff).count() > 20,
             "but the strokes are there"
+        );
+    }
+
+    #[test]
+    fn a_target_that_cannot_blend_gets_a_painted_border_in_bands_or_one_colour() {
+        use embedded_graphics::pixelcolor::RgbColor as _;
+        use fusuma_render::{Border, Paint, Shape};
+        let mut r = Embedded::new(Plain(Frame::new(80, 60, vec![0u16; 80 * 60]).unwrap()));
+        let g = Gradient::vertical(Color::rgb(255, 0, 0), Color::rgb(0, 0, 255));
+        r.stroke_shape(
+            Rect::new(10, 10, 60, 40),
+            Shape::rounded(12),
+            Border::painted(4, Paint::Gradient(g)),
+        )
+        .unwrap();
+        let px = |x: usize, y: usize| r.target().0.pixels()[y * 80 + x];
+        let (top, bottom) = (
+            Rgb565::from(embedded_graphics::pixelcolor::raw::RawU16::new(px(40, 11))),
+            Rgb565::from(embedded_graphics::pixelcolor::raw::RawU16::new(px(40, 48))),
+        );
+        if cfg!(feature = "alloc") {
+            // Bands of the gradient inside a clip of the ring.
+            assert!(
+                top.r() > 25 && top.b() < 6 && bottom.b() > 25 && bottom.r() < 6,
+                "{top:?} {bottom:?}"
+            );
+        } else {
+            // No clip by a path without `alloc`: the ring in the colour half way.
+            assert!(
+                top == bottom && top.r().abs_diff(16) <= 1 && top.b().abs_diff(16) <= 1,
+                "{top:?}"
+            );
+        }
+        assert_eq!(
+            (px(40, 30), px(10, 10), px(40, 16)),
+            (0, 0, 0),
+            "the middle and the corner are left alone"
         );
     }
 

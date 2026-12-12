@@ -255,6 +255,14 @@ fn run<R: Renderer + Probe>(r: &mut R, data: &[u8]) {
                         let g = Gradient::vertical(b.color(), b.color());
                         drop(r.fill_shape(rect, shape, Paint::Gradient(g)));
                     }
+                    2 if b.u8() % 2 == 0 => {
+                        let g = match b.u8() % 3 {
+                            0 => Gradient::radial(b.color(), b.color()),
+                            1 => Gradient::angle(b.color(), b.color(), u16::from(b.u8()) * 3),
+                            _ => Gradient::sweep(b.color(), b.color(), u16::from(b.u8()) * 3),
+                        };
+                        drop(r.stroke_shape(rect, shape, Border::painted(b.u32(), Paint::Gradient(g))));
+                    }
                     2 => drop(r.stroke_shape(rect, shape, Border::new(b.u32(), b.color()))),
                     _ => {
                         let mut shadow = || Shadow {
