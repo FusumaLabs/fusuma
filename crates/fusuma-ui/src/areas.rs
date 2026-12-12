@@ -127,7 +127,7 @@ mod tests {
     const PAGE: &str = "header header header / nav main aside / nav footer footer";
 
     fn screen() -> impl fusuma_render::Renderer {
-        fusuma_render_vello_cpu::new(8, 8).unwrap()
+        sumie::new(8, 8).unwrap()
     }
 
     fn rect<const N: usize>(t: &Tree<N>, id: NodeId) -> Rect {

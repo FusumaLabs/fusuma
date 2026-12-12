@@ -2,7 +2,7 @@
 //! the ESP32-P4 firmware runs; the window and the choice of renderer are `fusuma-platform-desktop`.
 //!
 //! `cargo run -p fusuma-showcase-desktop` picks the renderer from the hardware;
-//! `-- --renderer vello-cpu` (or `vello-gpu`, or `auto`) overrides it. `RUST_LOG=info` shows the choice.
+//! `-- --renderer sumie` (or `integer`, or `auto`) overrides it. `RUST_LOG=info` shows the choice.
 //!
 //! `just showcase-integer` (the `integer` feature and `-- --renderer integer`) shows the picture the microcontrollers'
 //! renderer draws: a chip's screen in a window, each of its pixels a square of whole screen pixels. `--size 480x480`
@@ -52,15 +52,13 @@ fn flags(args: impl IntoIterator<Item = String>) -> anyhow::Result<Flags> {
     while let Some(a) = args.next() {
         match a.as_str() {
             "--renderer" => {
-                let name = args.next().ok_or_else(|| {
-                    anyhow::anyhow!("--renderer needs auto, integer, sumie, vello-cpu or vello-gpu")
-                })?;
+                let name = args
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("--renderer needs auto, integer or sumie"))?;
                 flags.build.backend = Some(match name.as_str() {
                     "auto" => BackendSetting::Auto,
                     other => BackendSetting::Fixed(Backend::from_name(other).ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "unknown renderer '{other}'; auto, integer, sumie, vello-cpu or vello-gpu"
-                        )
+                        anyhow::anyhow!("unknown renderer '{other}'; auto, integer or sumie")
                     })?),
                 });
             }
@@ -125,10 +123,6 @@ mod tests {
             (RenderLayer::EMPTY, SIZE, false)
         );
         assert_eq!(
-            flags(args("--renderer vello-cpu")).unwrap().build.backend,
-            Some(BackendSetting::Fixed(Backend::VelloCpu))
-        );
-        assert_eq!(
             flags(args("--renderer sumie")).unwrap().build.backend,
             Some(BackendSetting::Fixed(Backend::Sumie))
         );
@@ -155,7 +149,7 @@ mod tests {
     #[test]
     fn mistakes_are_errors_that_name_the_problem() {
         let err = |s: &str| flags(args(s)).unwrap_err().to_string();
-        assert!(err("--renderer vello").contains("unknown renderer 'vello'"));
+        assert!(err("--renderer vello-cpu").contains("unknown renderer 'vello-cpu'"));
         assert!(err("--renderer").contains("needs"));
         assert!(err("--bogus").contains("--bogus"));
         assert!(err("--size").contains("needs"));

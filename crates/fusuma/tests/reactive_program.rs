@@ -486,7 +486,7 @@ fn a_program_is_described_to_assistive_technology_and_does_what_a_reader_asks() 
     use accesskit::{Action, ActionRequest, Role, TreeId};
     use fusuma_access::{Outcome, WINDOW, ak_id, app_update, perform_on_app};
     let mut r = Runner::<Clicker, 16, 16, 0>::new(300, 200);
-    let mut s = fusuma_render_vello_cpu::new(300, 200).unwrap();
+    let mut s = sumie::new(300, 200).unwrap();
     r.frame(&mut s).unwrap();
     // The window, the text and the button, with their names.
     let up = app_update(&r, "Clicker");
@@ -657,7 +657,7 @@ fn a_once_fires_after_its_time_only_once_and_starts_again_when_it_is_wanted_agai
 fn a_shortcut_takes_the_keys_it_wants_and_leaves_the_others_to_the_widgets_and_a_resize_is_heard_when_asked()
  {
     let mut r = Runner::<Scoped, 16, 16, 0>::new(300, 200);
-    let mut s = fusuma_render_vello_cpu::new(300, 200).unwrap();
+    let mut s = sumie::new(300, 200).unwrap();
     r.frame(&mut s).unwrap();
     App::key(&mut r, fusuma_ui::Key::Left);
     App::key(&mut r, fusuma_ui::Key::Right);

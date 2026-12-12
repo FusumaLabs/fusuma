@@ -558,7 +558,7 @@ pub(crate) fn run_here<A: App>(
         .ok_or_else(|| anyhow::anyhow!("no renderer is linked"))?;
     log::info!("{w}x{h} e-paper, renderer: {plan}");
     // The integer renderer draws straight into a one-bit frame (48 KB for 800x480, where RGB565 is 768 KB and nothing is left
-    // to pack); Vello, if the settings ask for it, draws RGB565 that is quantised when it is shown.
+    // to pack); sumie, if the settings ask for it, draws RGBA8 that is quantised when it is shown.
     let app = make(w, h);
     #[cfg(fusuma_color)]
     let mut driver = EinkDriver::new_color(app, panel, plan.uses, policy).ok_or_else(|| {

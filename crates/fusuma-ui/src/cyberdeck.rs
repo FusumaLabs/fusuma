@@ -155,7 +155,7 @@ mod tests {
     use crate::tree::{Style, Tree};
     use fusuma_render::Font;
     use fusuma_render::{Probe, Rect, Renderer};
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
     const T: Theme = Theme {
         fonts: Fonts {
@@ -270,7 +270,7 @@ mod tests {
         w: u32,
         h: u32,
         theme: &Theme,
-    ) -> (VelloCpu, Tree<8>, crate::tree::NodeId) {
+    ) -> (Rgba, Tree<8>, crate::tree::NodeId) {
         let mut tree = Tree::<8>::new();
         let root = tree
             .column(
@@ -282,7 +282,7 @@ mod tests {
             )
             .unwrap();
         let bar = tree.progress_bar(Some(root), permille).unwrap();
-        let mut s = fusuma_render_vello_cpu::new(w, h).unwrap();
+        let mut s = sumie::new(w, h).unwrap();
         tree.update(&s, theme, Rect::new(0, 0, w, h));
         s.clear(theme.colors.background).unwrap();
         tree.paint(&mut s, theme).unwrap();
@@ -313,7 +313,7 @@ mod tests {
             .unwrap();
         let framed = tree.progress_bar(Some(root), 400).unwrap();
         tree.set_style(framed, Style::new().height(crate::tree::Length::Fixed(60)));
-        let mut s = fusuma_render_vello_cpu::new(100, 60).unwrap();
+        let mut s = sumie::new(100, 60).unwrap();
         tree.update(&s, &T, Rect::new(0, 0, 100, 60));
         s.clear(c.background).unwrap();
         tree.paint(&mut s, &T).unwrap();
@@ -350,7 +350,7 @@ mod tests {
             .unwrap();
         tree.label(Some(card), "x", crate::theme::TextRole::Body)
             .unwrap();
-        let mut s = fusuma_render_vello_cpu::new(80, 60).unwrap();
+        let mut s = sumie::new(80, 60).unwrap();
         tree.update(&s, &T, Rect::new(0, 0, 80, 60));
         s.clear(T.colors.background).unwrap();
         tree.paint(&mut s, &T).unwrap();
@@ -368,8 +368,8 @@ mod tests {
     }
 
     /// A card of the large round on a 90x60 glass painted with `theme`.
-    fn round_card(theme: &Theme) -> (fusuma_render_vello_cpu::VelloCpu, Rect) {
-        let mut s = fusuma_render_vello_cpu::new(90, 60).unwrap();
+    fn round_card(theme: &Theme) -> (sumie::Rgba, Rect) {
+        let mut s = sumie::new(90, 60).unwrap();
         let mut tree = Tree::<8>::new();
         let card = tree
             .column(
@@ -458,7 +458,7 @@ mod tests {
 
     /// A card of `round` on a 90x60 glass: the pixel at each corner, clockwise from the top left.
     fn card_corners(theme: &Theme, round: crate::theme::Round) -> [Color; 4] {
-        let mut s = fusuma_render_vello_cpu::new(90, 60).unwrap();
+        let mut s = sumie::new(90, 60).unwrap();
         let mut tree = Tree::<8>::new();
         tree.column(
             None,

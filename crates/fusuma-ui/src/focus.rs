@@ -245,7 +245,7 @@ mod tests {
     use crate::theme::{ButtonVariant, Theme};
     use crate::tree::{ActionKind, Style};
     use fusuma_render::{Point, Rect};
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
     struct Ui {
         t: Tree<12>,
@@ -269,7 +269,7 @@ mod tests {
             .button(Some(root), "End", ButtonVariant::Secondary)
             .unwrap();
         t.update(
-            &fusuma_render_vello_cpu::new(8, 8).unwrap() as &VelloCpu,
+            &sumie::new(8, 8).unwrap() as &Rgba,
             &Theme::DARK,
             Rect::new(0, 0, 200, 300),
         );
@@ -348,7 +348,7 @@ mod tests {
         u.t.focus(u.check);
         u.t.set_enabled(u.check, false);
         u.t.update(
-            &fusuma_render_vello_cpu::new(8, 8).unwrap() as &VelloCpu,
+            &sumie::new(8, 8).unwrap() as &Rgba,
             &Theme::DARK,
             Rect::new(0, 0, 200, 300),
         );

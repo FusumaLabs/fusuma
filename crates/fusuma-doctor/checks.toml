@@ -49,7 +49,7 @@ default = true
 [[area]]
 id = "desktop"
 title = "Desktop (Windows, macOS, Linux)"
-about = "The window host: winit and wgpu, or the CPU renderer when there is no GPU."
+about = "The window host: winit and softbuffer, drawn by sumie on the CPU."
 default = true
 
   [[area.check]]

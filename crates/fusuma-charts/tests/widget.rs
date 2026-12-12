@@ -74,14 +74,14 @@ fn tree(id: u16) -> (Tree<4>, NodeId) {
                 .height(Length::Fixed(H)),
         )
         .unwrap();
-    let s = fusuma_render_vello_cpu::new(W, H).unwrap();
+    let s = sumie::new(W, H).unwrap();
     t.update(&s, &THEME, Rect::new(0, 0, W, H));
     (t, node)
 }
 
 /// How many pixels are not the colour the surface was cleared to.
 fn ink(t: &mut Tree<4>) -> usize {
-    let mut s = fusuma_render_vello_cpu::new(W, H).unwrap();
+    let mut s = sumie::new(W, H).unwrap();
     t.update(&s, &THEME, Rect::new(0, 0, W, H));
     s.clear(Color::BLACK).unwrap();
     t.paint(&mut s, &THEME).unwrap();
@@ -228,7 +228,7 @@ fn a_larger_value_draws_a_longer_gauge_arc() {
                 .height(Length::Fixed(H)),
         )
         .unwrap();
-        let mut s = fusuma_render_vello_cpu::new(W, H).unwrap();
+        let mut s = sumie::new(W, H).unwrap();
         t.update(&s, &THEME, Rect::new(0, 0, W, H));
         s.clear(Color::BLACK).unwrap();
         t.paint(&mut s, &THEME).unwrap();
@@ -262,7 +262,7 @@ fn select_at_agrees_with_what_a_tap_does() {
 fn an_area_fades_towards_the_axis() {
     // A flat line at the top of the plot: the fill under it is stronger near the line than near the axis.
     let (mut t, _) = tree(13);
-    let mut s = fusuma_render_vello_cpu::new(W, H).unwrap();
+    let mut s = sumie::new(W, H).unwrap();
     t.update(&s, &THEME, Rect::new(0, 0, W, H));
     s.clear(Color::BLACK).unwrap();
     t.paint(&mut s, &THEME).unwrap();

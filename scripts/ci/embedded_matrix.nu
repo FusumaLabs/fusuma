@@ -3,20 +3,20 @@
 # Fusuma — the embedded platform builds for other architectures
 # ──────────────────────────────────────────────────────────────────────────────
 # `fusuma-platform-embedded` is the part every board shares, so it must build `no_std` for the kinds of chip Fusuma
-# claims: 32-bit RISC-V, Cortex-M0+ (no atomics with compare-and-swap, so no Vello), Cortex-M4F and bare-metal ARM64.
+# claims: 32-bit RISC-V, Cortex-M0+ (no atomics with compare-and-swap), Cortex-M4F and bare-metal ARM64.
 #
 #   nu scripts/ci/embedded_matrix.nu       # exit 1 and name the failing builds
 # ──────────────────────────────────────────────────────────────────────────────
 
 # Every target and the cargo features to build it with, for `fusuma-platform-embedded` unless an entry names another
-# `package`. Vello needs atomics a Cortex-M0+ lacks, so it is left out there; `libm` is software floating point, which
-# `no_std` Vello needs. `fusuma-cells` (the text UI's cells) needs no allocator, so it is built on the smallest chips.
+# `package`. `sumie` links sumie on RGBA8 next to the integer renderer (it needs a heap); `fusuma-cells` (the text UI's
+# cells) needs no allocator, so it is built on the smallest chips.
 export const MATRIX = [
     { target: "riscv32imac-unknown-none-elf", features: "" }
-    { target: "riscv32imac-unknown-none-elf", features: "vello-cpu,libm" }
-    { target: "thumbv7em-none-eabihf", features: "vello-cpu,libm" }
+    { target: "riscv32imac-unknown-none-elf", features: "sumie" }
+    { target: "thumbv7em-none-eabihf", features: "sumie" }
     { target: "thumbv6m-none-eabi", features: "" }
-    { target: "aarch64-unknown-none", features: "vello-cpu,libm" }
+    { target: "aarch64-unknown-none", features: "sumie" }
     { target: "riscv32imac-unknown-none-elf", features: "", package: "fusuma-cells" }
     { target: "thumbv6m-none-eabi", features: "", package: "fusuma-cells" }
     { target: "riscv32imac-unknown-none-elf", features: "", package: "fusuma-platform-console" }
@@ -40,7 +40,7 @@ export const MATRIX = [
 export def build_args [entry: record]: nothing -> list<string> {
     let package = $entry.package? | default "fusuma-platform-embedded"
     let features = if ($entry.features | is-empty) { [] } else { ["--features" $entry.features] }
-    # `bare`: the crate has default features that need `std` or Vello (the `fusuma` facade); a chip builds without them.
+    # `bare`: the crate has default features that need `std` (the `fusuma` facade); a chip builds without them.
     let bare = if ($entry.bare? | default false) { ["--no-default-features"] } else { [] }
     ["build" "-p" $package ...$bare ...$features "--target" $entry.target]
 }

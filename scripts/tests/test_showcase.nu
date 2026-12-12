@@ -83,7 +83,7 @@ def "test showcase: the port is passed only when given" [] {
 
 def "test showcase: cargo features are passed through, in any list format" [] {
     assert equal (feature_args "") []
-    assert equal (feature_args "render-vello-cpu") ["--features" "render-vello-cpu"]
+    assert equal (feature_args "render-sumie") ["--features" "render-sumie"]
     assert equal (feature_args "a b , c") ["--features" "a,b,c"]
 }
 
@@ -166,8 +166,8 @@ def "test showcase: the espup exports become the environment, its PATH in front"
 }
 
 def "test showcase: a board builds with its toolchain, target, directory and feature" [] {
-    let a = build_args (board_named "s3-amoled-206") "render-vello-cpu, fonts" "/t/s3"
-    assert equal $a ["+esp" "build" "--release" "--target" "xtensa-esp32s3-espidf" "--target-dir" "/t/s3" "--features" "render-vello-cpu,fonts"]
+    let a = build_args (board_named "s3-amoled-206") "render-sumie, fonts" "/t/s3"
+    assert equal $a ["+esp" "build" "--release" "--target" "xtensa-esp32s3-espidf" "--target-dir" "/t/s3" "--features" "render-sumie,fonts"]
     let p = build_args (board_named "p4-7in") "" "/t/p4"
     assert equal ($p | last) "/t/p4" "no features, and the board is not one"
     assert equal $p.0 "+nightly-2026-09-15"

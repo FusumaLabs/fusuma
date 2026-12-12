@@ -567,14 +567,14 @@ mod tests {
     use crate::theme::{ButtonVariant, Round, Surface, TextRole};
     use crate::tree::{CrossAlign, Length, NodeId, Style};
     use fusuma_render::{Probe, Renderer};
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
     const THEME: Theme = crate::theme::BITMAP_TEST;
     const W: u32 = 160;
     const H: u32 = 120;
 
-    fn screen() -> VelloCpu {
-        fusuma_render_vello_cpu::new(W, H).unwrap()
+    fn screen() -> Rgba {
+        sumie::new(W, H).unwrap()
     }
 
     fn app() -> (Tree<8>, NodeId, NodeId, NodeId) {
@@ -600,7 +600,7 @@ mod tests {
         (t, title, primary, secondary)
     }
 
-    fn frame(t: &mut Tree<8>, s: &mut VelloCpu) {
+    fn frame(t: &mut Tree<8>, s: &mut Rgba) {
         t.update(s, &THEME, Rect::new(0, 0, W, H));
         s.clear(THEME.colors.background).unwrap();
         t.paint(s, &THEME).unwrap();
@@ -675,7 +675,7 @@ mod tests {
         let (mut t, _, primary, secondary) = app();
         let mut s = screen();
         frame(&mut t, &mut s);
-        let at = |s: &VelloCpu, (x, y)| s.pixel(x, y).unwrap();
+        let at = |s: &Rgba, (x, y)| s.pixel(x, y).unwrap();
         assert_eq!(at(&s, edge_of(&t, primary)), THEME.colors.primary);
         assert_eq!(at(&s, edge_of(&t, secondary)), THEME.colors.surface_raised);
         // Inside the container, between the widgets, and outside of it.
@@ -866,10 +866,10 @@ mod tests {
         let (mut b, ..) = app();
         let mut small = screen();
         frame(&mut a, &mut small);
-        let mut vello = fusuma_render_vello_cpu::new(W, H).unwrap();
-        b.update(&vello, &THEME, Rect::new(0, 0, W, H));
-        vello.clear(THEME.colors.background).unwrap();
-        b.paint(&mut vello, &THEME).unwrap();
+        let mut rgba = sumie::new(W, H).unwrap();
+        b.update(&rgba, &THEME, Rect::new(0, 0, W, H));
+        rgba.clear(THEME.colors.background).unwrap();
+        b.paint(&mut rgba, &THEME).unwrap();
         // Text is measured by the same fonts, so the layouts are identical.
         for id in [primary, secondary] {
             assert_eq!(a.rect(id), b.rect(id));
@@ -880,7 +880,7 @@ mod tests {
         for id in [primary, secondary] {
             let (x, y) = edge_of(&a, id);
             assert!(
-                near(small.pixel(x, y).unwrap(), vello.pixel(x, y).unwrap()),
+                near(small.pixel(x, y).unwrap(), rgba.pixel(x, y).unwrap()),
                 "{x},{y}"
             );
         }

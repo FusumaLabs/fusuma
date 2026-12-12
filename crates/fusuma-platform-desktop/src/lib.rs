@@ -27,33 +27,18 @@ pub use canvas::{Canvas, blit};
 /// over them.
 pub type FillSurface = Box<dyn FnMut(u32, fusuma::render::Rect, &mut [u32])>;
 
-/// What gives a surface of the layer plan a GPU texture instead of pixels, so a video frame or a camera image reaches the
-/// window with no copy through the CPU: it gets the surface's id, its rectangle and a [`TextureTarget`](fusuma::renderers::vello_gpu::TextureTarget) (the device and
-/// queue the window draws with, and the texture of this surface to write into, which the window owns). It returns `true`
-/// when the texture holds a picture, which is stretched over the rectangle, or `false` to fall back to the pixel
-/// [`FillSurface`]. GPU backend only; the CPU one asks for pixels.
-pub type TextureSurface = Box<
-    dyn FnMut(
-        u32,
-        fusuma::render::Rect,
-        &mut fusuma::renderers::vello_gpu::TextureTarget<'_>,
-    ) -> bool,
->;
-
 /// What the host puts in the surfaces of the layer plan.
 #[derive(Default)]
 pub struct Surfaces {
-    /// Pixels, for any backend.
+    /// Pixels.
     pub pixels: Option<FillSurface>,
-    /// A GPU texture, tried first on the GPU backend.
-    pub textures: Option<TextureSurface>,
 }
 
 impl Surfaces {
     /// Whether the host fills any surface.
     #[must_use]
     pub fn any(&self) -> bool {
-        self.pixels.is_some() || self.textures.is_some()
+        self.pixels.is_some()
     }
 }
 
@@ -61,7 +46,6 @@ impl core::fmt::Debug for Surfaces {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Surfaces")
             .field("pixels", &self.pixels.is_some())
-            .field("textures", &self.textures.is_some())
             .finish()
     }
 }
@@ -165,17 +149,10 @@ pub fn run_with_surfaces<A: App + 'static>(
     options: Options,
     fill: Option<FillSurface>,
 ) -> anyhow::Result<()> {
-    run_with_hosts(
-        make,
-        options,
-        Surfaces {
-            pixels: fill,
-            textures: None,
-        },
-    )
+    run_with_hosts(make, options, Surfaces { pixels: fill })
 }
 
-/// Like [`run_with_surfaces`], and a surface may be a GPU texture (see [`TextureSurface`]).
+/// Like [`run_with_surfaces`], with the host's [`Surfaces`].
 ///
 /// # Errors
 /// As [`run`].
@@ -368,9 +345,9 @@ fn canvas_for(
     round: bool,
 ) -> Option<Canvas> {
     let mut canvas = Canvas::zoomed(plan.uses, w, h, input::zoom(factor), fonts).or_else(|| {
-        (plan.uses != Backend::VelloCpu).then(|| {
-            log::warn!("{} failed, using vello-cpu", plan.uses.name());
-            Canvas::new(Backend::VelloCpu, w, h, fonts)
+        (plan.uses != Backend::Sumie).then(|| {
+            log::warn!("{} failed, using sumie", plan.uses.name());
+            Canvas::new(Backend::Sumie, w, h, fonts)
         })?
     })?;
     canvas.set_round(round);
@@ -464,7 +441,8 @@ impl<A: App> Handler<A> {
         };
         let size = window.inner_size();
         let (w, h) = (size.width.max(1), size.height.max(1));
-        let gpu = fusuma::renderers::vello_gpu::gpu_available();
+        // No GPU is used: sumie draws on the CPU (its GPU engine is still to come).
+        let gpu = false;
         let render = Render::layered(&self.layers);
         let plan = plan::plan_for(w, h, gpu, &self.layers)
             .ok_or_else(|| anyhow::anyhow!("no renderer for a {w}x{h} window"))?;
@@ -625,7 +603,7 @@ impl<A: App> State<A> {
 
     /// A new surface for a window of `w` x `h` on a screen of scale `factor`.
     fn remake(&mut self, w: u32, h: u32, factor: f64, layers: &[RenderLayer; 2]) {
-        let gpu = self.canvas.backend() == Backend::VelloGpu;
+        let gpu = false;
         let Some(plan) = plan::plan_for(w, h, gpu, layers) else {
             return;
         };
@@ -953,7 +931,7 @@ mod tests {
 
     #[cfg(feature = "integer")]
     #[test]
-    fn the_app_on_the_integer_renderer_hears_of_a_chips_screen_and_on_vello_of_the_windows() {
+    fn the_app_on_the_integer_renderer_hears_of_a_chips_screen_and_on_sumie_of_the_windows() {
         let fonts = FontSet::default();
         let chip = Canvas::zoomed(Backend::Integer, 800, 600, input::zoom(2.0), fonts).unwrap();
         assert!(matches!(
@@ -964,9 +942,9 @@ mod tests {
                 scale_percent: 100
             }
         ));
-        let vello = Canvas::zoomed(Backend::VelloCpu, 800, 600, input::zoom(2.0), fonts).unwrap();
+        let full = Canvas::zoomed(Backend::Sumie, 800, 600, input::zoom(2.0), fonts).unwrap();
         assert!(matches!(
-            resized(&vello, 2.0),
+            resized(&full, 2.0),
             Input::Resize {
                 width: 800,
                 height: 600,

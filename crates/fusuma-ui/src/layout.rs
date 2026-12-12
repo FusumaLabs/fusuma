@@ -1353,14 +1353,14 @@ mod tests {
     #[cfg(feature = "box-model")]
     use crate::tree::Justify;
     use fusuma_render::Renderer;
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
     #[cfg(feature = "box-model")]
     use tsubo::Track;
 
-    type Screen = VelloCpu;
+    type Screen = Rgba;
 
     fn screen() -> Screen {
-        fusuma_render_vello_cpu::new(8, 8).unwrap()
+        sumie::new(8, 8).unwrap()
     }
 
     const THEME: Theme = crate::theme::BITMAP_TEST;
@@ -3699,14 +3699,14 @@ mod tests {
 
     /// A renderer that counts how often it was asked to measure text, so a test can see how much was laid out.
     struct Counting {
-        inner: VelloCpu,
+        inner: Rgba,
         measured: core::cell::Cell<u32>,
     }
 
     impl Counting {
         fn new() -> Self {
             Self {
-                inner: fusuma_render_vello_cpu::new(8, 8).unwrap(),
+                inner: sumie::new(8, 8).unwrap(),
                 measured: core::cell::Cell::new(0),
             }
         }
@@ -3718,7 +3718,7 @@ mod tests {
     }
 
     impl Renderer for Counting {
-        type Error = <VelloCpu as Renderer>::Error;
+        type Error = <Rgba as Renderer>::Error;
         fn size(&self) -> Size {
             self.inner.size()
         }

@@ -328,7 +328,7 @@ impl<const N: usize> Tree<N> {
 #[cfg(test)]
 mod tests {
     use fusuma_render::{Color, Point, Probe, Rect, Renderer};
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
     use crate::event::Pointer;
     use crate::theme::{ButtonVariant, Theme};
@@ -339,8 +339,8 @@ mod tests {
     const H: u32 = 160;
     const BOUNDS: Rect = Rect::new(0, 0, W, H);
 
-    fn screen() -> VelloCpu {
-        fusuma_render_vello_cpu::new(W, H).unwrap()
+    fn screen() -> Rgba {
+        sumie::new(W, H).unwrap()
     }
 
     struct Ui {
@@ -371,7 +371,7 @@ mod tests {
         pixels(&s)
     }
 
-    fn pixels(s: &VelloCpu) -> Vec<Color> {
+    fn pixels(s: &Rgba) -> Vec<Color> {
         (0..H as i32)
             .flat_map(|y| (0..W as i32).map(move |x| (x, y)))
             .map(|(x, y)| s.pixel(x, y).unwrap())
@@ -379,7 +379,7 @@ mod tests {
     }
 
     /// A platform's frame on a picture it keeps: what changed is drawn over it.
-    fn frame(u: &mut Ui, s: &mut VelloCpu) {
+    fn frame(u: &mut Ui, s: &mut Rgba) {
         u.t.update(s, &THEME, BOUNDS);
         if let Some(d) = u.t.take_damage_in(BOUNDS) {
             s.save().unwrap();

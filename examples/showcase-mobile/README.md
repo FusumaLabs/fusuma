@@ -12,5 +12,4 @@ nu scripts/ios.nu run         # build the simulator app, install and start it
 ```
 
 Needs the Android SDK with an NDK, `cargo-ndk` and the targets `aarch64-linux-android`, `x86_64-linux-android` (and
-`aarch64-apple-ios-sim` for iOS, with an iOS simulator runtime). The renderer is chosen from the hardware as on the desktop: Vello GPU
-where there is a GPU, Vello CPU otherwise.
+`aarch64-apple-ios-sim` for iOS, with an iOS simulator runtime). The renderer is chosen as on the desktop: sumie.

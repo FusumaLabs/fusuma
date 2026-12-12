@@ -19,7 +19,7 @@ fusuma-render.workspace = true
 
 [dev-dependencies]
 fusuma-icons.workspace = true
-fusuma-render-vello-cpu = { workspace = true, features = ["std"] }
+sumie = { workspace = true, features = ["alloc"] }
 
 [lints]
 workspace = true

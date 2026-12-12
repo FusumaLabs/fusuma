@@ -1263,7 +1263,7 @@ mod tests {
 
     use fusuma_cells::{Cell, Grid};
     use fusuma_render::Probe;
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
     use super::*;
     use crate::cells::CellMeasure;
@@ -1274,8 +1274,8 @@ mod tests {
     const GREEN: Color = Color::rgb(0, 255, 0);
     const THEME: Theme = Theme::DARK;
 
-    fn screen() -> VelloCpu {
-        fusuma_render_vello_cpu::new(120, 120).unwrap()
+    fn screen() -> Rgba {
+        sumie::new(120, 120).unwrap()
     }
 
     /// A widget that logs what it is asked, in a log of its own (each test has its own static).

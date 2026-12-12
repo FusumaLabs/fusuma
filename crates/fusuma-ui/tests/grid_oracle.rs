@@ -277,7 +277,7 @@ fn ours(c: &Case) -> Vec<Rect> {
             tree.spacer(Some(root), s).unwrap()
         })
         .collect();
-    let screen = fusuma_render_vello_cpu::new(8, 8).unwrap();
+    let screen = sumie::new(8, 8).unwrap();
     tree.update(&screen, &Theme::CYBERDECK, Rect::new(0, 0, c.w, 4000));
     let o = tree.rect(root).unwrap();
     ids.iter()

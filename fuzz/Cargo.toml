@@ -15,7 +15,7 @@ fusuma-ui = { path = "../crates/fusuma-ui", features = ["check-layout", "box-mod
 fusuma-render-integer = { path = "../crates/fusuma-render-integer" }
 # The desktop's sumie: paths and strokes of any number of edges, text laid out and filled at run time, icons.
 sumie = { path = "../crates/sumie", features = ["alloc", "text", "icons"] }
-fusuma-render-vello-cpu = { path = "../crates/fusuma-render-vello-cpu" }
+
 fusuma-platform-embedded = { path = "../crates/fusuma-platform-embedded" }
 fusuma = { path = "../crates/fusuma" }
 tsubo = { path = "../crates/tsubo" }

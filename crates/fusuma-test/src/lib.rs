@@ -4,8 +4,8 @@ use std::fmt;
 
 use fusuma::{Program, Runner};
 use fusuma_render::Point;
-use fusuma_render_vello_cpu::VelloCpu;
 use fusuma_ui::{App, Id, Key, NodeId, Pointer, Role, Semantic};
+use sumie::Rgba;
 
 /// How a widget is found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,10 +85,10 @@ impl std::error::Error for Error {}
 /// How long one frame is, in milliseconds, when time passes.
 pub const FRAME_MS: u32 = 16;
 
-/// A program run like a user would: headless, on Vello's CPU renderer, one click or key at a time.
+/// A program run like a user would: headless, on sumie, one click or key at a time.
 pub struct Sim<P: Program, const N: usize, const K: usize, const L: usize = 64> {
     run: Runner<P, N, K, L>,
-    screen: VelloCpu,
+    screen: Rgba,
     steps: Vec<String>,
     shots: Vec<(String, Vec<u8>)>,
 }
@@ -121,7 +121,7 @@ where
     }
 
     fn from_runner(run: Runner<P, N, K, L>, width: u32, height: u32) -> Self {
-        let screen = fusuma_render_vello_cpu::new(width, height).expect("a screen of this size");
+        let screen = sumie::new(width, height).expect("a screen of this size");
         let mut s = Self {
             run,
             screen,
@@ -313,7 +313,7 @@ where
     #[must_use]
     pub fn screenshot(&mut self) -> Vec<u8> {
         self.frame();
-        fusuma_render_vello_cpu::png(&self.screen).expect("a PNG of the screen")
+        sumie::png(&self.screen).expect("a PNG of the screen")
     }
 
     /// The pictures a script took with `shot`, by name.

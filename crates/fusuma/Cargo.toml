@@ -9,13 +9,13 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-keywords = ["gui", "toolkit", "embedded", "no-std", "vello"]
+keywords = ["gui", "toolkit", "embedded", "no-std", "renderer"]
 categories = ["gui", "embedded", "no-std"]
 
 [features]
-default = ["std", "renderer-vello-cpu", "fonts-fusuma"]
-# The standard library. Without it the crate is `no_std` (the Vello renderers then need `libm`, see their README).
-std = ["alloc", "box-model", "fusuma-render-vello-cpu?/std"]
+default = ["std", "renderer-sumie", "fonts-fusuma"]
+# The standard library. Without it the crate is `no_std`.
+std = ["alloc", "box-model"]
 # An allocator, for what is only known at run time: `Ui`, a screen described as data (a form from a file, a layout the server
 # sends), and views over a `Vec`. A chip leaves it off; the rest of the crate never allocates.
 alloc = ["fusuma-ui/alloc"]
@@ -26,27 +26,19 @@ async = ["std"]
 box-model = ["fusuma-ui/box-model"]
 # `Ui::from_toml`: a screen read from a TOML text (a file the app ships, a layout from a server).
 ui-data = ["alloc", "dep:serde", "dep:toml"]
-# Software floating point (the `libm` crate) for the Vello renderers without `std`, on a chip with no FPU or no libm.
-libm = ["fusuma-render-vello-cpu?/libm"]
-# Worker threads for the Vello CPU renderer (desktop; a window with a big picture renders 2 to 3 times faster).
-multithreading = ["renderer-vello-cpu", "std", "fusuma-render-vello-cpu/multithreading"]
 # Reading renderer settings from TOML (`fusuma.toml`).
 toml = ["fusuma-platform/toml"]
 # Renderer backends, each linked only when asked for. The platform picks among those linked.
 renderer-integer = ["dep:fusuma-render-integer"]
-# Fusuma's own renderer, `sumie` (on a desktop: RGBA8 at full resolution; `docs/plans/SUMIE.md`).
+# Fusuma's own renderer, `sumie`: RGBA8 at full resolution on every machine with a heap (`docs/plans/SUMIE.md`).
 renderer-sumie = ["dep:sumie", "sumie/alloc"]
-renderer-vello-cpu = ["dep:fusuma-render-vello-cpu"]
-renderer-vello-gpu = ["dep:fusuma-render-vello"]
 # `fusuma::text`: Parley layout over the linked font families, for an app that lays out text itself.
-text = ["dep:fusuma-text", "fonts", "fusuma-render-vello-cpu?/text", "fusuma-render-vello?/text"]
-# Smooth text in every linked renderer (`fusuma::fonts`): the Vello ones draw the families from their outlines through
-# Parley, the integer one from glyph atlases made at build time (no Parley). Which families: a `fonts-*` preset below,
+text = ["dep:fusuma-text", "fonts"]
+# Smooth text in every linked renderer (`fusuma::fonts`): sumie lays the families out with Parley and fills their
+# outlines at run time, the integer one draws them from glyph atlases made at build time (no Parley). Which families: a `fonts-*` preset below,
 # or `fusuma-fonts`' own features for single families; which of the linked ones draw: `[fonts]` in `fusuma.toml`.
 fonts = [
     "dep:fusuma-fonts",
-    "fusuma-render-vello-cpu?/text",
-    "fusuma-render-vello?/text",
     "fusuma-render-integer?/fonts",
     # sumie lays text out with Parley and fills its glyphs at run time (it has a heap here, `renderer-sumie`).
     "sumie?/text",
@@ -63,13 +55,11 @@ fonts-plex = ["fonts", "fusuma-fonts/preset-plex"]
 fonts-noto = ["fonts", "fusuma-fonts/preset-noto"]
 # Every family.
 fonts-all = ["fonts", "fusuma-fonts/all-families"]
-# Icons (`fusuma::icons`: the typed `Icon` enum of every Lucide icon, `Tree::icon`): the Vello renderers draw them from the
-# Lucide font, the integer one from the shapes of the icons the app uses (`[icons] used` in `fusuma.toml` and the
+# Icons (`fusuma::icons`: the typed `Icon` enum of every Lucide icon, `Tree::icon`): sumie and the integer renderer draw
+# them from their shapes; the integer one only the icons the app uses (`[icons] used` in `fusuma.toml` and the
 # toolkit's own), at any size.
 icons = [
     "fonts",
-    "fusuma-render-vello-cpu?/icons",
-    "fusuma-render-vello?/icons",
     "fusuma-render-integer?/icons",
     "sumie?/icons",
 ]
@@ -84,8 +74,8 @@ vector = ["std", "dep:fusuma-vector"]
 charts = ["std", "dep:fusuma-charts"]
 # Lays the tree out twice and compares (a debug aid, it allocates): the tests that count allocations stand aside.
 check-layout = ["fusuma-ui/check-layout"]
-# `png()` for the CPU Vello renderer: the surface as a PNG file.
-png = ["renderer-vello-cpu", "fusuma-render-vello-cpu/png"]
+# `renderers::sumie::png`: the picture as a PNG file.
+png = ["std", "renderer-sumie", "sumie/png"]
 
 [dependencies]
 fusuma-ui.workspace = true
@@ -101,8 +91,6 @@ fusuma-vector = { workspace = true, optional = true }
 fusuma-charts = { workspace = true, optional = true }
 fusuma-render-integer = { workspace = true, optional = true }
 sumie = { workspace = true, optional = true }
-fusuma-render-vello-cpu = { workspace = true, optional = true }
-fusuma-render-vello = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 
@@ -110,7 +98,7 @@ toml = { workspace = true, optional = true }
 workspace = true
 
 [dev-dependencies]
-fusuma-render-vello-cpu = { workspace = true, features = ["std"] }
+sumie = { workspace = true, features = ["alloc", "text", "icons"] }
 fusuma-render-integer.workspace = true
 allocation-counter = "0.8.1"
 fusuma-access = { path = "../fusuma-access" }

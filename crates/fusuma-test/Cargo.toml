@@ -16,7 +16,7 @@ categories = ["gui", "development-tools::testing"]
 fusuma-ui.workspace = true
 fusuma = { workspace = true, features = ["std"] }
 fusuma-render.workspace = true
-fusuma-render-vello-cpu = { workspace = true, features = ["std", "png"] }
+sumie = { workspace = true, features = ["alloc", "text", "icons", "png"] }
 
 [lints]
 workspace = true

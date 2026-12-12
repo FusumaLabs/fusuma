@@ -3,6 +3,7 @@
 
 extern crate alloc;
 
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -18,9 +19,34 @@ use parley::{
 
 pub use parley::FontData;
 
-/// How many measurements and layouts are remembered. Layout asks for the same few strings every frame, so a
-/// small cache removes nearly all the work; it forgets the oldest first.
-const CACHE: usize = 48;
+/// How many measurements and layouts are remembered. Layout and painting ask for the same strings every frame: a
+/// gallery page has a few hundred (48 made every page lay all of its text out again each frame). It forgets the oldest
+/// first.
+const CACHE: usize = 1024;
+
+/// FNV-1a, for the cache's index: no seed, no allocation.
+struct Fnv(u64);
+
+impl core::hash::Hasher for Fnv {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+}
+
+/// What the cache files `text` in `font` at `size` under.
+fn key_hash(text: &str, font: Font, size: u32) -> u64 {
+    use core::hash::{Hash, Hasher};
+    let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+    text.hash(&mut h);
+    font.hash(&mut h);
+    size.hash(&mut h);
+    h.finish()
+}
 
 /// A glyph, placed relative to the top left of its text.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,6 +107,10 @@ pub struct TextEngine {
     /// Which linked family fills each role.
     set: FontSet,
     cache: Vec<(Key, Option<Laid>)>,
+    /// Where each entry of `cache` is, by [`key_hash`] (two keys with one hash: the later one is found, the other made
+    /// again), and the entry replaced next once it is full.
+    index: BTreeMap<u64, usize>,
+    next: usize,
 }
 
 impl core::fmt::Debug for TextEngine {
@@ -127,6 +157,8 @@ impl TextEngine {
             layouts: LayoutContext::new(),
             set: FontSet::default_set(),
             cache: Vec::new(),
+            index: BTreeMap::new(),
+            next: 0,
         }
     }
 
@@ -135,6 +167,8 @@ impl TextEngine {
         if set != self.set {
             self.set = set;
             self.cache.clear();
+            self.index.clear();
+            self.next = 0;
         }
     }
 
@@ -174,25 +208,38 @@ impl TextEngine {
         if size == 0 {
             return None;
         }
-        // Found without making a key (a hit asks the allocator for nothing); made only for a new layout.
-        let found = self
-            .cache
-            .iter()
-            .position(|(k, _)| k.font == font && k.size == size && k.text == text);
+        // Found by its hash without making a key (a hit asks the allocator for nothing); made only for a new layout.
+        let hash = key_hash(text, font, size);
+        let found = self.index.get(&hash).copied().filter(|&i| {
+            let k = &self.cache[i].0;
+            k.font == font && k.size == size && k.text == text
+        });
         let at = match found {
             Some(i) => i,
             None => {
                 let laid = self.build(text, family, weight, size, font == Font::Icons);
-                if self.cache.len() >= CACHE {
-                    self.cache.remove(0);
-                }
                 let key = Key {
                     text: text.into(),
                     font,
                     size,
                 };
-                self.cache.push((key, laid));
-                self.cache.len() - 1
+                let at = if self.cache.len() < CACHE {
+                    self.cache.push((key, laid));
+                    self.cache.len() - 1
+                } else {
+                    // The oldest goes, and its place in the index (if it is still its own).
+                    let at = self.next;
+                    self.next = (self.next + 1) % CACHE;
+                    let old = &self.cache[at].0;
+                    let old = key_hash(&old.text, old.font, old.size);
+                    if self.index.get(&old) == Some(&at) {
+                        self.index.remove(&old);
+                    }
+                    self.cache[at] = (key, laid);
+                    at
+                };
+                self.index.insert(hash, at);
+                at
             }
         };
         self.cache[at].1.as_ref()
@@ -487,6 +534,18 @@ mod tests {
             assert!(e.layout(&s, Font::Sans, 20).is_some());
         }
         assert_eq!(e.cache.len(), CACHE, "the oldest are forgotten");
+        assert_eq!(e.index.len(), CACHE, "one place in the index for each");
+        // The newest are found, the oldest made again.
+        let at = e.cache.len();
+        e.layout(&std::format!("text {}", CACHE * 3 - 1), Font::Sans, 20)
+            .unwrap();
+        assert_eq!(e.cache.len(), at);
+        let before = e.next;
+        e.layout("text 0", Font::Sans, 20).unwrap();
+        assert_ne!(
+            e.next, before,
+            "forgotten: made again in the oldest's place"
+        );
         // A different size or font is a different entry.
         e.layout("same", Font::Sans, 21).unwrap();
         assert_eq!(e.cache.len(), CACHE);

@@ -129,7 +129,7 @@ pub fn stroke_arc_from<R: Renderer>(
 #[cfg(test)]
 mod tests {
     use fusuma_render::{Probe, Rect, Renderer};
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
     use super::*;
     use crate::theme::Theme;
@@ -164,13 +164,13 @@ mod tests {
         }
     }
 
-    fn drawn(value: u16) -> (VelloCpu, Rect) {
+    fn drawn(value: u16) -> (Rgba, Rect) {
         let mut t = Tree::<4>::new();
         let root = t
             .column(None, Style::new().padding(10).width(Length::Fill(1)))
             .unwrap();
         let g = t.gauge(Some(root), value, "").unwrap();
-        let mut r = fusuma_render_vello_cpu::new(120, 120).unwrap();
+        let mut r = sumie::new(120, 120).unwrap();
         t.update(&r, &THEME, Rect::new(0, 0, 120, 120));
         r.clear(THEME.colors.background).unwrap();
         t.paint(&mut r, &THEME).unwrap();
@@ -182,7 +182,7 @@ mod tests {
     fn the_arc_fills_clockwise_from_the_bottom_left_and_leaves_the_bottom_open() {
         let c = THEME.colors;
         // The ring's left, top and right points, and the gap at the bottom.
-        let probe = |r: &VelloCpu, g: Rect| {
+        let probe = |r: &Rgba, g: Rect| {
             let (cx, cy) = (g.x + g.w as i32 / 2, g.y + g.h as i32 / 2);
             let radius = g.w.min(g.h) as i32 / 2 - 4;
             [
@@ -222,7 +222,7 @@ mod tests {
     fn a_gauge_repaints_when_its_value_changes_and_not_when_it_does_not() {
         let mut t = Tree::<4>::new();
         let g = t.gauge(None, 100, "12").unwrap();
-        let mut r = fusuma_render_vello_cpu::new(120, 120).unwrap();
+        let mut r = sumie::new(120, 120).unwrap();
         let b = Rect::new(0, 0, 120, 120);
         t.update(&r, &THEME, b);
         t.paint_frame(&mut r, &THEME, b).unwrap();
@@ -244,7 +244,7 @@ mod tests {
 
     #[test]
     fn an_arc_of_any_value_never_overflows_its_path_or_panics() {
-        let mut r = fusuma_render_vello_cpu::new(60, 60).unwrap();
+        let mut r = sumie::new(60, 60).unwrap();
         for sweep in [
             -5,
             0,
@@ -282,7 +282,7 @@ mod tests {
             let mut t = Tree::<4>::new();
             let root = t.column(None, Style::new()).unwrap();
             let a = t.spinner(Some(root)).unwrap();
-            let mut r = fusuma_render_vello_cpu::new(60, 60).unwrap();
+            let mut r = sumie::new(60, 60).unwrap();
             let bounds = Rect::new(0, 0, 60, 60);
             t.update(&r, &THEME, bounds);
             t.paint_frame(&mut r, &THEME, bounds).unwrap();
@@ -304,7 +304,7 @@ mod tests {
         let root = t.column(None, Style::new()).unwrap();
         let a = t.spinner(Some(root)).unwrap();
         let b = t.spinner(Some(root)).unwrap();
-        let mut r = fusuma_render_vello_cpu::new(120, 120).unwrap();
+        let mut r = sumie::new(120, 120).unwrap();
         let bounds = Rect::new(0, 0, 120, 120);
         t.update(&r, &THEME, bounds);
         t.paint_frame(&mut r, &THEME, bounds).unwrap();
@@ -342,7 +342,7 @@ mod tests {
             let mut t = Tree::<4>::new();
             let root = t.column(None, Style::new().padding(10)).unwrap();
             let s = t.spinner(Some(root)).unwrap();
-            let mut r = fusuma_render_vello_cpu::new(120, 120).unwrap();
+            let mut r = sumie::new(120, 120).unwrap();
             t.update(&r, &THEME, Rect::new(0, 0, 120, 120));
             t.advance(&THEME, phase_ms);
             t.update(&r, &THEME, Rect::new(0, 0, 120, 120));

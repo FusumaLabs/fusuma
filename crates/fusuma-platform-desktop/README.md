@@ -1,9 +1,8 @@
 # fusuma-platform-desktop
 
 Runs a Fusuma `App` in a window on Linux, macOS and Windows, with mouse, touch and keyboard. **The app never
-names a renderer:** at start it asks `fusuma-platform` which backend suits the machine, Vello on the GPU when
-`wgpu` finds an adapter and Vello on the CPU otherwise, and logs which one and why. If the GPU surface cannot be
-made it steps down to the CPU.
+names a renderer:** at start it asks `fusuma-platform` which backend suits the machine (sumie, on the CPU), and logs
+which one and why.
 
 ```rust,ignore
 fusuma_platform_desktop::run(|w, h| MyApp::new(w, h), fusuma_platform_desktop::Options::default())
@@ -40,7 +39,7 @@ reports an animation.
 ## Limits
 
 - Text is Inter, Inter Bold and JetBrains Mono (Latin subsets: no Greek, Cyrillic, CJK or emoji, and no system fonts
-  yet) drawn by Parley and the Vello glyph runs. It is a single line per label; nothing wraps yet.
+  yet) laid out by Parley and filled by sumie. It is a single line per label; nothing wraps yet.
 - Text input is a single line of at most 64 bytes, with no mouse-drag selection, no double-click word selection, no
   caret blink and no undo.
 - Typing, edit keys, IME and clipboard are tested through the translation functions and the app, not with real

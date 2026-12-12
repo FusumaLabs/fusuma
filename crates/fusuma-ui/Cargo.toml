@@ -32,7 +32,7 @@ fusuma-cells.workspace = true
 fusuma-icons.workspace = true
 
 [dev-dependencies]
-fusuma-render-vello-cpu = { workspace = true, features = ["std"] }
+sumie = { workspace = true, features = ["alloc"] }
 fusuma-render-integer.workspace = true
 # The oracle of the layout tests: the same trees laid out by Taffy (CSS flexbox, checked against browsers) must agree with ours.
 taffy = { version = "0.15", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid"] }

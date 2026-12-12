@@ -2156,7 +2156,7 @@ mod tests {
 #[cfg(test)]
 mod hook_tests {
     use fusuma_render::{Color, Point, Probe, Rect, Renderer};
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
     use super::*;
     use crate::event::Pointer;
@@ -2238,8 +2238,8 @@ mod hook_tests {
         t
     }
 
-    fn screen() -> VelloCpu {
-        fusuma_render_vello_cpu::new(220, 260).unwrap()
+    fn screen() -> Rgba {
+        sumie::new(220, 260).unwrap()
     }
 
     #[test]
@@ -2425,7 +2425,7 @@ mod hook_tests {
         tree.set_class(danger, DANGER);
         tree.set_class(panel, DANGER);
         assert_eq!((tree.class_of(plain), tree.class_of(danger)), (0, DANGER));
-        let mut s = fusuma_render_vello_cpu::new(200, 160).unwrap();
+        let mut s = sumie::new(200, 160).unwrap();
         tree.update(&s, &t, Rect::new(0, 0, 200, 160));
         s.clear(t.colors.background).unwrap();
         tree.paint(&mut s, &t).unwrap();

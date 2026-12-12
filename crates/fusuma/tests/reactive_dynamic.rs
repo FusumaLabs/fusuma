@@ -3,8 +3,8 @@
 
 use fusuma::{App, Children, Env, Program, Runner, Task, Ui};
 use fusuma_render::Point;
-use fusuma_render_vello_cpu::VelloCpu;
 use fusuma_ui::{Pointer, Role};
+use sumie::Rgba;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Kind {
@@ -107,9 +107,9 @@ impl Program for Form {
 
 type Run = Runner<Form, 64, 32, 0>;
 
-fn start() -> (Run, VelloCpu) {
+fn start() -> (Run, Rgba) {
     let mut run = Run::new(320, 400);
-    let mut r = fusuma_render_vello_cpu::new(320, 400).unwrap();
+    let mut r = sumie::new(320, 400).unwrap();
     run.frame(&mut r).unwrap();
     (run, r)
 }
@@ -122,7 +122,7 @@ fn names(run: &Run) -> Vec<String> {
         .collect()
 }
 
-fn tap(run: &mut Run, r: &mut VelloCpu, name: &str) {
+fn tap(run: &mut Run, r: &mut Rgba, name: &str) {
     let id = run
         .tree()
         .semantics()
@@ -286,7 +286,7 @@ mod seams {
     #[test]
     fn a_ui_under_lazy_is_changed_not_replaced() {
         let mut run = Runner::<Wrapped, 32, 16, 0>::new(320, 300);
-        let mut r = fusuma_render_vello_cpu::new(320, 300).unwrap();
+        let mut r = sumie::new(320, 300).unwrap();
         run.frame(&mut r).unwrap();
         let field = |run: &Runner<Wrapped, 32, 16, 0>| {
             run.tree()
@@ -308,7 +308,7 @@ mod seams {
     #[test]
     fn slider_and_text_field_send_their_own_number() {
         let mut run = Runner::<Wrapped, 32, 16, 0>::new(320, 300);
-        let mut r = fusuma_render_vello_cpu::new(320, 300).unwrap();
+        let mut r = sumie::new(320, 300).unwrap();
         run.frame(&mut r).unwrap();
         let s = run
             .tree()

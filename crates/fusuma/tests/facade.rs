@@ -10,7 +10,7 @@ fn an_app_can_build_draw_and_click_using_only_the_facade() {
     let ok = tree
         .button(Some(root), "OK", ButtonVariant::Primary)
         .unwrap();
-    let mut screen = fusuma::renderers::vello_cpu::new(120, 80).unwrap();
+    let mut screen = fusuma::renderers::sumie::new(120, 80).unwrap();
     let theme = Theme::DARK;
     tree.update(&screen, &theme, Rect::new(0, 0, 120, 80));
     screen.clear(theme.colors.background).unwrap();

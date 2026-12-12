@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-//! The showcase on a black and white panel: drawn by the integer renderer and by Vello, quantised, batched and sent to
+//! The showcase on a black and white panel: drawn by the integer renderer and by sumie, quantised, batched and sent to
 //! an SSD1680 whose bus is a recorder.
 
 use fusuma::platform::Backend;
@@ -140,10 +140,10 @@ fn the_showcase_on_an_e_paper_panel_with_the_integer_renderer() {
     run(Backend::Integer);
 }
 
-#[cfg(feature = "vello-cpu")]
+#[cfg(feature = "sumie")]
 #[test]
-fn the_showcase_on_an_e_paper_panel_with_vello_on_the_cpu() {
-    run(Backend::VelloCpu);
+fn the_showcase_on_an_e_paper_panel_with_sumie() {
+    run(Backend::Sumie);
 }
 
 #[test]

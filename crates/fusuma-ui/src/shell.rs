@@ -476,7 +476,7 @@ mod tests {
         ]);
         assert_eq!(shell.app.seen[..2], [1, 1]);
         assert_eq!(shell.app.size, Some((800, 600, 200)));
-        let mut r = fusuma_render_vello_cpu::new(8, 8).unwrap();
+        let mut r = sumie::new(8, 8).unwrap();
         shell.frame(100, &mut r).unwrap();
         shell.frame(116, &mut r).unwrap();
         assert_eq!((shell.app.ticks, shell.app.seen[3]), (16, 2));
@@ -535,7 +535,7 @@ mod tests {
             ok,
             clicked: false,
         });
-        let mut r = fusuma_render_vello_cpu::new(100, 100).unwrap();
+        let mut r = sumie::new(100, 100).unwrap();
         shell.frame(0, &mut r).unwrap();
         let at = shell.app.tree.rect(ok).unwrap();
         let finger = Point::new(at.x + 3, at.y + 3);
@@ -578,7 +578,7 @@ mod tests {
             drawn: 0,
             dts: Vec::new(),
         });
-        let mut r = fusuma_render_vello_cpu::new(8, 8).unwrap();
+        let mut r = sumie::new(8, 8).unwrap();
         assert!(shell.wants_frame(), "the first frame is wanted");
         shell.frame(0, &mut r).unwrap();
         assert!(
@@ -609,7 +609,7 @@ mod tests {
             drawn: 0,
             dts: Vec::new(),
         });
-        let mut r = fusuma_render_vello_cpu::new(8, 8).unwrap();
+        let mut r = sumie::new(8, 8).unwrap();
         shell.frame(0, &mut r).unwrap();
         assert_eq!(shell.wake(10), crate::Wake::Never);
         shell.woken();
@@ -629,7 +629,7 @@ mod tests {
             drawn: 0,
             dts: Vec::new(),
         });
-        let mut r = fusuma_render_vello_cpu::new(8, 8).unwrap();
+        let mut r = sumie::new(8, 8).unwrap();
         shell.frame(0, &mut r).unwrap();
         shell.input(Input::Pointer(Pointer::Leave));
         shell.resume(10_000);
@@ -650,7 +650,7 @@ mod tests {
             drawn: 0,
             dts: Vec::new(),
         });
-        let mut r = fusuma_render_vello_cpu::new(8, 8).unwrap();
+        let mut r = sumie::new(8, 8).unwrap();
         shell.frame(0, &mut r).unwrap();
         shell.frame(7_000, &mut r).unwrap();
         assert_eq!(shell.app.dts.last(), Some(&7_000));
@@ -663,7 +663,7 @@ mod tests {
             drawn: 0,
             dts: Vec::new(),
         });
-        let mut r = fusuma_render_vello_cpu::new(8, 8).unwrap();
+        let mut r = sumie::new(8, 8).unwrap();
         shell.frame(0, &mut r).unwrap();
         assert!(
             shell.wants_frame(),
@@ -758,7 +758,7 @@ mod tests {
 
     #[test]
     fn an_idle_app_with_a_deadline_sleeps_until_it_and_the_time_asleep_counts() {
-        let mut r = fusuma_render_vello_cpu::new(8, 8).unwrap();
+        let mut r = sumie::new(8, 8).unwrap();
         let mut s = Shell::new(Timed {
             left: 400,
             ticks: 0,

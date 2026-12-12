@@ -9,9 +9,7 @@ A small renderer abstraction for 2D user interfaces. A toolkit draws through one
 |---|---|---|
 | `fusuma-render` | the trait, geometry, colors, paths, the conformance suite (`no_std`, no allocator) | everyone |
 | `fusuma-render-integer` | integer drawing on `embedded-graphics` targets (`no_std`) | microcontroller displays |
-| `fusuma-render-vello-cpu` | anti-aliased CPU drawing on `vello_cpu` | desktop, phone, watch without a GPU; screenshots |
-| `fusuma-render-vello` | GPU drawing on `vello_gpu` and `wgpu` (reads back, or presents to a surface) | desktop, phone and web with a GPU |
-| `fusuma-render-vello-common` | the one mapping from `Renderer` to Vello that the two above share | (not used directly) |
+| `sumie` | Fusuma's renderer: exact-area anti-aliasing on RGBA8 and RGB565 (`no_std`, more with `alloc`) | every device; screenshots |
 
 The renderer layer of [Fusuma](https://github.com/FusumaLabs/fusuma). It knows nothing about any
 operating system and nothing about the toolkit above it.
@@ -33,8 +31,8 @@ The trait has optional parts with a safe default, so a backend that cannot do th
 pixels of a scrolled area instead of redrawing them; `false` means "draw it") and `will_draw` (tell a CPU renderer which part a
 frame will touch, so it rasterises only that). `Capabilities` says whether alpha and anti-aliasing are real.
 
-`fill_gradient` and `draw_shadow` have defaults made of rectangles, so every backend draws them; Vello does real gradients
-(`Capabilities::effects`). Not in the trait yet: blur, opacity layers and shaders (planned, see the roadmap's *Effects and shaders*).
+`fill_gradient` and `draw_shadow` have defaults made of rectangles, so every backend draws them; sumie draws them exactly.
+Layers (opacity, blend and compose modes, filters, masks), transforms and shaders are in the trait, each with a default.
 
 ## Development
 

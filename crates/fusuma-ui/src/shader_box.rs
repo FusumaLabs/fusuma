@@ -136,7 +136,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use fusuma_render::{Color, Probe, Renderer, ShaderCx};
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
     use super::*;
     use crate::theme::Theme;
@@ -154,8 +154,8 @@ mod tests {
     }
     static BOX: ShaderBox<fn(u32, u32, &ShaderCx) -> Color> = ShaderBox::new(paint);
 
-    fn screen() -> VelloCpu {
-        fusuma_render_vello_cpu::new(60, 60).unwrap()
+    fn screen() -> Rgba {
+        sumie::new(60, 60).unwrap()
     }
 
     fn build(props: ShaderProps) -> (Tree<4>, crate::NodeId) {
@@ -174,7 +174,7 @@ mod tests {
         (t, id)
     }
 
-    fn draw(t: &mut Tree<4>, s: &mut VelloCpu) {
+    fn draw(t: &mut Tree<4>, s: &mut Rgba) {
         t.update(s, &THEME, Rect::new(0, 0, 60, 60));
         s.clear(Color::BLACK).unwrap();
         t.paint(s, &THEME).unwrap();

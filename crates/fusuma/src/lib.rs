@@ -71,13 +71,7 @@ pub mod renderers {
     /// The integer, `no_std` renderer for microcontroller displays (`renderer-integer`).
     #[cfg(feature = "renderer-integer")]
     pub use fusuma_render_integer as embedded;
-    /// Vello on a GPU (`renderer-vello-gpu`).
-    #[cfg(feature = "renderer-vello-gpu")]
-    pub use fusuma_render_vello as vello_gpu;
-    /// Vello on the CPU (`renderer-vello-cpu`).
-    #[cfg(feature = "renderer-vello-cpu")]
-    pub use fusuma_render_vello_cpu as vello_cpu;
-    /// Fusuma's own renderer (`renderer-sumie`).
+    /// Fusuma's own renderer (`renderer-sumie`): `sumie::new(w, h)` for a picture in memory, `sumie::png` with `png`.
     #[cfg(feature = "renderer-sumie")]
     pub use sumie;
 }

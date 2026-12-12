@@ -4,7 +4,7 @@ use fusuma_render::{Color, Probe, Rect, Renderer};
 use fusuma_vector::{Lottie, Svg};
 
 fn canvas() -> impl Renderer + Probe {
-    let mut r = fusuma_render_vello_cpu::new(100, 100).expect("a surface");
+    let mut r = sumie::new(100, 100).expect("a surface");
     r.clear(Color::BLACK).expect("clear");
     r
 }

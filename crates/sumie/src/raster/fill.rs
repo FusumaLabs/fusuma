@@ -17,9 +17,15 @@ pub(crate) const SUB: i64 = 256;
 /// Units of the outline to a sixteenth of a pixel, the unit an icon's path comes in.
 #[cfg(feature = "icons")]
 const ICON: i64 = SUB / 16;
-/// Most edges a path or stroke may hold without `alloc`.
+/// Most edges a path or stroke holds in place: all it may hold without `alloc`, and with it the most before it asks the
+/// heap for room.
 #[cfg(not(feature = "alloc"))]
 pub(crate) const MAX_EDGES: usize = 160;
+/// With `alloc`: a path of up to this many edges (a big squircle, curves cut to 1/16 px, a stroked icon: the gallery's
+/// biggest has 634) asks the heap for nothing, which a running program must not; about 44 KB of stack while a path is
+/// filled (a board that pins sumie needs a task stack that big).
+#[cfg(feature = "alloc")]
+pub(crate) const MAX_EDGES: usize = 1024;
 /// Columns worked at once.
 const CHUNK: usize = 256;
 /// Segments a quadratic and a cubic curve are cut into, finely, and when that is too many edges, coarsely.
@@ -69,14 +75,82 @@ struct Seg {
     by: i32,
 }
 
-/// A set of straight edges in units of [`SUB`], in device pixels: as many as it takes with `alloc`, [`MAX_EDGES`] without.
-pub(crate) struct Outline {
+/// Up to `N` items in place, and with `alloc` as many more as it takes on the heap: a path or a row of the usual size
+/// asks the allocator for nothing (a running program must not), a big one still draws where there is a heap.
+pub(crate) struct Store<T: Copy + Default, const N: usize> {
+    fixed: [T; N],
+    n: usize,
+    /// Every item, once there are more than `N` (they move here all together).
     #[cfg(feature = "alloc")]
-    list: alloc::vec::Vec<Seg>,
-    #[cfg(not(feature = "alloc"))]
-    list: [Seg; MAX_EDGES],
-    #[cfg(not(feature = "alloc"))]
-    len: usize,
+    spill: alloc::vec::Vec<T>,
+}
+
+impl<T: Copy + Default, const N: usize> Store<T, N> {
+    fn new() -> Self {
+        Self {
+            fixed: [T::default(); N],
+            n: 0,
+            #[cfg(feature = "alloc")]
+            spill: alloc::vec::Vec::new(),
+        }
+    }
+
+    fn push(&mut self, v: T) -> Result<(), TooComplex> {
+        #[cfg(feature = "alloc")]
+        if !self.spill.is_empty() {
+            self.spill.push(v);
+            return Ok(());
+        }
+        if let Some(slot) = self.fixed.get_mut(self.n) {
+            *slot = v;
+            self.n += 1;
+            return Ok(());
+        }
+        #[cfg(feature = "alloc")]
+        {
+            self.spill.reserve(2 * N);
+            self.spill.extend_from_slice(&self.fixed[..self.n]);
+            self.spill.push(v);
+            return Ok(());
+        }
+        #[allow(unreachable_code)]
+        Err(TooComplex)
+    }
+
+    fn as_slice(&self) -> &[T] {
+        #[cfg(feature = "alloc")]
+        if !self.spill.is_empty() {
+            return &self.spill;
+        }
+        &self.fixed[..self.n]
+    }
+
+    fn as_mut_slice(&mut self) -> &mut [T] {
+        #[cfg(feature = "alloc")]
+        if !self.spill.is_empty() {
+            return &mut self.spill;
+        }
+        &mut self.fixed[..self.n]
+    }
+
+    /// Keeps the first `n` items.
+    fn truncate(&mut self, n: usize) {
+        #[cfg(feature = "alloc")]
+        if !self.spill.is_empty() {
+            self.spill.truncate(n.max(1));
+            if n == 0 {
+                self.spill.clear();
+                self.n = 0;
+            }
+            return;
+        }
+        self.n = self.n.min(n);
+    }
+}
+
+/// A set of straight edges in units of [`SUB`], in device pixels: [`MAX_EDGES`] in place, more on the heap with `alloc`.
+pub(crate) struct Outline {
+    list: Store<Seg, MAX_EDGES>,
 }
 
 fn clamp32(v: i64) -> i32 {
@@ -236,20 +310,13 @@ fn walk(
 
 impl Outline {
     pub(crate) fn new() -> Self {
-        Self {
-            #[cfg(feature = "alloc")]
-            list: alloc::vec::Vec::new(),
-            #[cfg(not(feature = "alloc"))]
-            list: [Seg::default(); MAX_EDGES],
-            #[cfg(not(feature = "alloc"))]
-            len: 0,
-        }
+        Self { list: Store::new() }
     }
 
     /// Moves every point by `f` (units of [`SUB`]).
     #[cfg(feature = "alloc")]
     pub(crate) fn map(&mut self, f: impl Fn((i64, i64)) -> (i64, i64)) {
-        for e in &mut self.list {
+        for e in self.list.as_mut_slice() {
             let (a, b) = (
                 f((i64::from(e.ax), i64::from(e.ay))),
                 f((i64::from(e.bx), i64::from(e.by))),
@@ -270,10 +337,7 @@ impl Outline {
 
     /// Its edges.
     fn segs(&self) -> &[Seg] {
-        #[cfg(feature = "alloc")]
-        return &self.list;
-        #[cfg(not(feature = "alloc"))]
-        return &self.list[..self.len];
+        self.list.as_slice()
     }
 
     fn edge(&mut self, a: P, b: P) -> Result<(), TooComplex> {
@@ -286,14 +350,7 @@ impl Outline {
             bx: clamp32(b.0),
             by: clamp32(b.1),
         };
-        #[cfg(feature = "alloc")]
-        self.list.push(seg);
-        #[cfg(not(feature = "alloc"))]
-        {
-            *self.list.get_mut(self.len).ok_or(TooComplex)? = seg;
-            self.len += 1;
-        }
-        Ok(())
+        self.list.push(seg)
     }
 
     /// The outline of filling `path` moved by `(tx, ty)` pixels: every sub-path closed.
@@ -1032,15 +1089,12 @@ impl Cells {
             pending: (0, 0, 0),
         };
         let touched = &mut self.touched[..self.count];
-        // Many cells (a row crossed by many edges) are in no order: the library's sort where there is a heap.
-        #[cfg(feature = "alloc")]
+        // Many cells (a row crossed by many edges) are in no order: the library's sort for many (it needs no heap).
         if touched.len() > 24 {
             touched.sort_unstable();
         } else {
             insertion_sort(touched, |&t| i64::from(t));
         }
-        #[cfg(not(feature = "alloc"))]
-        insertion_sort(touched, |&t| i64::from(t));
         let (mut acc, mut at) = (self.carry, 0usize);
         for &t in touched.iter() {
             let i = usize::from(t);
@@ -1351,49 +1405,22 @@ impl Slope {
     }
 }
 
-/// The edges a row reaches, with their slopes: on the heap with `alloc`, else in [`MAX_LIVE`] slots.
+/// The edges a row reaches, with their slopes: [`MAX_EDGES`] in place, more on the heap with `alloc`.
 struct Live {
-    #[cfg(feature = "alloc")]
-    v: alloc::vec::Vec<(u32, Slope)>,
-    #[cfg(not(feature = "alloc"))]
-    v: [(u32, Slope); MAX_LIVE],
-    #[cfg(not(feature = "alloc"))]
-    n: usize,
+    v: Store<(u32, Slope), MAX_EDGES>,
 }
-
-/// Most edges one row may reach without `alloc`: all of them (a comb's teeth all cross one row).
-#[cfg(not(feature = "alloc"))]
-const MAX_LIVE: usize = MAX_EDGES;
 
 impl Live {
     fn new() -> Self {
-        Self {
-            #[cfg(feature = "alloc")]
-            v: alloc::vec::Vec::new(),
-            #[cfg(not(feature = "alloc"))]
-            v: [(0, Slope::default()); MAX_LIVE],
-            #[cfg(not(feature = "alloc"))]
-            n: 0,
-        }
+        Self { v: Store::new() }
     }
 
     fn push(&mut self, i: usize, s: Slope) -> Result<(), TooComplex> {
-        let i = u32::try_from(i).map_err(|_| TooComplex)?;
-        #[cfg(feature = "alloc")]
-        self.v.push((i, s));
-        #[cfg(not(feature = "alloc"))]
-        {
-            *self.v.get_mut(self.n).ok_or(TooComplex)? = (i, s);
-            self.n += 1;
-        }
-        Ok(())
+        self.v.push((u32::try_from(i).map_err(|_| TooComplex)?, s))
     }
 
     fn as_slice(&self) -> &[(u32, Slope)] {
-        #[cfg(feature = "alloc")]
-        return &self.v;
-        #[cfg(not(feature = "alloc"))]
-        return &self.v[..self.n];
+        self.v.as_slice()
     }
 
     fn len(&self) -> usize {
@@ -1401,83 +1428,53 @@ impl Live {
     }
 
     fn retain(&mut self, keep: impl Fn(usize) -> bool) {
-        #[cfg(feature = "alloc")]
-        self.v.retain(|&(i, _)| keep(i as usize));
-        #[cfg(not(feature = "alloc"))]
-        {
-            let mut n = 0;
-            for k in 0..self.n {
-                if keep(self.v[k].0 as usize) {
-                    self.v[n] = self.v[k];
-                    n += 1;
-                }
+        let items = self.v.as_mut_slice();
+        let mut n = 0;
+        for k in 0..items.len() {
+            if keep(items[k].0 as usize) {
+                items[n] = items[k];
+                n += 1;
             }
-            self.n = n;
         }
+        self.v.truncate(n);
     }
 }
 
-/// A list of edge numbers: on the heap with `alloc`, else in [`MAX_EDGES`] slots.
+/// A list of edge numbers: [`MAX_EDGES`] in place, more on the heap with `alloc`.
 struct Indices {
-    #[cfg(feature = "alloc")]
-    v: alloc::vec::Vec<u32>,
-    #[cfg(not(feature = "alloc"))]
-    v: [u16; MAX_EDGES],
-    #[cfg(not(feature = "alloc"))]
-    n: usize,
+    v: Store<u32, MAX_EDGES>,
 }
 
 impl Indices {
     fn new() -> Self {
-        Self {
-            #[cfg(feature = "alloc")]
-            v: alloc::vec::Vec::new(),
-            #[cfg(not(feature = "alloc"))]
-            v: [0; MAX_EDGES],
-            #[cfg(not(feature = "alloc"))]
-            n: 0,
-        }
+        Self { v: Store::new() }
     }
 
-    #[cfg(feature = "alloc")]
     fn push(&mut self, i: usize) -> Result<(), TooComplex> {
-        self.v.push(u32::try_from(i).map_err(|_| TooComplex)?);
-        Ok(())
+        self.v.push(u32::try_from(i).map_err(|_| TooComplex)?)
     }
 
-    #[cfg(not(feature = "alloc"))]
-    fn push(&mut self, i: usize) -> Result<(), TooComplex> {
-        *self.v.get_mut(self.n).ok_or(TooComplex)? = i as u16;
-        self.n += 1;
-        Ok(())
-    }
-
-    fn slice(&mut self) -> &mut [impl Copy + Into<u32>] {
-        #[cfg(feature = "alloc")]
-        return &mut self.v[..];
-        #[cfg(not(feature = "alloc"))]
-        return &mut self.v[..self.n];
+    fn slice(&mut self) -> &mut [u32] {
+        self.v.as_mut_slice()
     }
 
     fn len(&self) -> usize {
-        #[cfg(feature = "alloc")]
-        return self.v.len();
-        #[cfg(not(feature = "alloc"))]
-        return self.n;
+        self.v.as_slice().len()
     }
 
     fn get(&self, k: usize) -> usize {
-        self.v[k] as usize
+        self.v.as_slice()[k] as usize
     }
 
     fn sort_by_key(&mut self, key: impl Fn(usize) -> i64) {
         // A path of many sub-paths (a hatch, a chart's bars) has edges that start near the top again and again, where an
-        // insertion sort is quadratic; with a heap the size of the code does not matter, so the library's sort.
-        #[cfg(feature = "alloc")]
-        self.slice()
-            .sort_unstable_by_key(|&i| key(Into::<u32>::into(i) as usize));
-        #[cfg(not(feature = "alloc"))]
-        insertion_sort(self.slice(), |&i| key(Into::<u32>::into(i) as usize));
+        // insertion sort is quadratic: the library's sort for many, which needs no heap.
+        let v = self.slice();
+        if v.len() > 32 {
+            v.sort_unstable_by_key(|&i| key(i as usize));
+        } else {
+            insertion_sort(v, |&i| key(i as usize));
+        }
     }
 }
 

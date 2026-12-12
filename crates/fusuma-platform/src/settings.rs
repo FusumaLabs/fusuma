@@ -2,7 +2,7 @@
 //!
 //! ```toml
 //! [render]
-//! backend = "auto"      # auto (the default), integer, sumie, vello-cpu or vello-gpu
+//! backend = "auto"      # auto (the default), integer or sumie
 //! fallback = true       # step down to a lighter backend if the chosen one does not fit; default true
 //! min_free_kb = 100     # internal RAM that must stay free after the frame; default 100 (a guess)
 //!
@@ -204,11 +204,11 @@ mod tests {
     #[test]
     fn a_full_table_is_read() {
         let l = Settings::from_toml(
-            "[render]\nbackend = \"vello-cpu\"\nfallback = false\nmin_free_kb = 64\n",
+            "[render]\nbackend = \"sumie\"\nfallback = false\nmin_free_kb = 64\n",
         )
         .unwrap()
         .render;
-        assert_eq!(l.backend, Some(BackendSetting::Fixed(Backend::VelloCpu)));
+        assert_eq!(l.backend, Some(BackendSetting::Fixed(Backend::Sumie)));
         assert_eq!((l.fallback, l.min_free_kb), (Some(false), Some(64)));
     }
 

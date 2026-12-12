@@ -1,7 +1,5 @@
-#![doc = include_str!("../README.md")]
-#![cfg_attr(not(test), no_std)]
-
-extern crate alloc;
+//! What the CPU backend shares with the GPU one it came with: the `Renderer` implementation, generic over a recording
+//! scene.
 
 mod font;
 

@@ -352,7 +352,7 @@ fuzz_target!(|data: &[u8]| {
             "not premultiplied: {p:08x}"
         );
     }
-    let mut s = fusuma_render_vello_cpu::new(48, 40).unwrap();
+    let mut s = sumie::new(48, 40).unwrap();
     run(&mut s, data);
     // The one-bit frame (e-paper), both ways of turning colours to black and white; 45 wide so the last byte of a row is partly
     // padding, which must stay white.

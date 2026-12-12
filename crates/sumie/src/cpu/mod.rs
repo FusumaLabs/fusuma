@@ -156,6 +156,13 @@ impl Field {
     }
 }
 
+/// `v` to the nearest whole number (no `libm` here), within `i32`.
+#[cfg(feature = "text")]
+fn round_f32(v: f32) -> i32 {
+    let r = if v < 0.0 { v - 0.5 } else { v + 0.5 };
+    r as i32
+}
+
 /// The sine and cosine of `deg` degrees, by the few terms of their series that 1/1000 needs, after folding the angle into
 /// the first eighth of a turn (no `libm` here).
 fn sin_cos(deg: u16) -> (f32, f32) {
@@ -236,8 +243,14 @@ const MAX_EXTENT: u32 = 16_383;
 /// The widest stroke drawn; a wider one is drawn this wide.
 const MAX_STROKE: u32 = 1024;
 
-/// How many nested `save` calls the renderer allows.
+/// How many nested `save` calls the renderer allows: 8 on a chip; with `alloc` (a window, where a page nests scrollers
+/// and dialogs deeper), 64.
+#[cfg(not(feature = "alloc"))]
 pub const STATE_DEPTH: usize = 8;
+/// How many nested `save` calls the renderer allows: 8 on a chip; with `alloc` (a window, where a page nests scrollers
+/// and dialogs deeper), 64.
+#[cfg(feature = "alloc")]
+pub const STATE_DEPTH: usize = 64;
 
 #[derive(Clone, Copy, Debug)]
 struct State {
@@ -255,24 +268,32 @@ struct State {
     xf: Option<fusuma_render::Affine>,
 }
 
-/// A clip by a path or a mask: how much of each pixel of `area` (device pixels) it leaves, row by row.
+/// A clip by a path or a mask: how much of each pixel of `area` (device pixels) it leaves, row by row, from `from` in the
+/// renderer's arena of masks (open masks are a stack, so they lie one after another there).
 #[cfg(feature = "alloc")]
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 struct ClipMask {
     area: Rect,
-    alpha: alloc::vec::Vec<u8>,
+    from: usize,
 }
 
 #[cfg(feature = "alloc")]
 impl ClipMask {
-    /// How much of pixel `(x, y)` it leaves: none outside its area.
-    fn at(&self, x: i64, y: i64) -> u8 {
+    /// How much of pixel `(x, y)` it leaves, from the arena `data`: none outside its area.
+    fn at(&self, data: &[u8], x: i64, y: i64) -> u8 {
         let a = self.area;
         let (dx, dy) = (x - i64::from(a.x), y - i64::from(a.y));
         if dx < 0 || dy < 0 || dx >= i64::from(a.w) || dy >= i64::from(a.h) {
             return 0;
         }
-        self.alpha[dy as usize * a.w as usize + dx as usize]
+        data.get(self.from + dy as usize * a.w as usize + dx as usize)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Where it ends in the arena.
+    fn end(&self) -> usize {
+        self.from + self.area.w as usize * self.area.h as usize
     }
 }
 
@@ -297,6 +318,8 @@ struct Masked<'a, T> {
     round: [Option<cover::RoundRect>; ROUNDS],
     #[cfg(feature = "alloc")]
     masks: &'a [ClipMask],
+    #[cfg(feature = "alloc")]
+    data: &'a [u8],
 }
 
 impl<P: Pixel, T: DrawTarget<Color = P>> embedded_graphics::geometry::Dimensions for Masked<'_, T> {
@@ -315,11 +338,11 @@ impl<P: Pixel, T: DrawTarget<Color = P>> DrawTarget for Masked<'_, T> {
     {
         let round = self.round;
         #[cfg(feature = "alloc")]
-        let masks = self.masks;
+        let (masks, data) = (self.masks, self.data);
         self.target.draw_iter(pixels.into_iter().filter(|p| {
             let (x, y) = (i64::from(p.0.x), i64::from(p.0.y));
             #[cfg(feature = "alloc")]
-            if masks.iter().any(|m| m.at(x, y) < 128) {
+            if masks.iter().any(|m| m.at(data, x, y) < 128) {
                 return false;
             }
             round.iter().flatten().all(|r| r.coverage(x, y) >= 128)
@@ -470,9 +493,22 @@ pub struct Embedded<T, L = [u16; 0]> {
     stored: usize,
     layers: [Layer; LAYER_DEPTH],
     layer_depth: usize,
-    /// The clips by a path or a mask, the open ones first ([`State::masks`]).
+    /// The clips by a path or a mask, the open ones first ([`State::masks`]); those past them are closed. Their alphas
+    /// lie in `mask_data`, reserved for two pictures at the first clip, so a running program asks the allocator for
+    /// nothing.
     #[cfg(feature = "alloc")]
     masks: alloc::vec::Vec<ClipMask>,
+    #[cfg(feature = "alloc")]
+    mask_data: alloc::vec::Vec<u8>,
+    /// Room a clip by a path is worked out in, kept from one clip to the next.
+    #[cfg(feature = "alloc")]
+    mask_room: alloc::vec::Vec<u8>,
+    /// The room of what is drawn under a transform (`transform::through_scratch`): its picture, its layers and the box's
+    /// coverage, kept from one drawing to the next.
+    #[cfg(feature = "alloc")]
+    scratch: [alloc::vec::Vec<u32>; 2],
+    #[cfg(feature = "alloc")]
+    scratch_cover: alloc::vec::Vec<u8>,
     /// The masks of the open mask layers drawn alone (device box, coverage row by row), the innermost last.
     #[cfg(feature = "alloc")]
     group_masks: alloc::vec::Vec<(Rect, alloc::vec::Vec<u8>)>,
@@ -521,6 +557,14 @@ impl<P: Pixel, T: DrawTarget<Color = P>, L> Embedded<T, L> {
             layer_depth: 0,
             #[cfg(feature = "alloc")]
             masks: alloc::vec::Vec::new(),
+            #[cfg(feature = "alloc")]
+            mask_room: alloc::vec::Vec::new(),
+            #[cfg(feature = "alloc")]
+            scratch: [alloc::vec::Vec::new(), alloc::vec::Vec::new()],
+            #[cfg(feature = "alloc")]
+            scratch_cover: alloc::vec::Vec::new(),
+            #[cfg(feature = "alloc")]
+            mask_data: alloc::vec::Vec::new(),
             #[cfg(feature = "alloc")]
             group_masks: alloc::vec::Vec::new(),
             #[cfg(feature = "fonts")]
@@ -759,7 +803,18 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         let clip = self.state.clip;
         let (w, h) = (clip.w as usize, clip.h as usize);
         let (x0, y0) = (i64::from(clip.x), i64::from(clip.y));
-        let mut alpha = alloc::vec![0u8; w * h];
+        let mut alpha = core::mem::take(&mut self.mask_room);
+        let open = usize::from(self.state.masks);
+        if self.masks.capacity() == 0 {
+            // At the first clip: room for a picture's worth, two masks deep, and sixteen of them.
+            let b = self.target.bounding_box().size;
+            let (fw, fh) = (b.width as usize, b.height as usize);
+            alpha.reserve(fw * fh);
+            self.mask_data.reserve(2 * fw * fh);
+            self.masks.reserve(16);
+        }
+        alpha.clear();
+        alpha.resize(w * h, 0);
         // What the mask leaves: its bounds within the clip.
         let (mut lo, mut hi) = ((i64::MAX, i64::MAX), (i64::MIN, i64::MIN));
         if w > 0 && h > 0 {
@@ -790,13 +845,17 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         };
         // Only the part the mask leaves is kept.
         let (aw, ah) = (area.w as usize, area.h as usize);
-        let mut kept = alloc::vec::Vec::with_capacity(aw * ah);
+        // After the open masks: what lay past them is closed.
+        let open = open.min(self.masks.len());
+        let start = self.masks[..open].last().map_or(0, ClipMask::end);
+        self.mask_data.truncate(start);
         for y in 0..ah {
             let from = (area.y as usize - y0 as usize + y) * w + (area.x as usize - x0 as usize);
-            kept.extend_from_slice(&alpha[from..from + aw]);
+            self.mask_data.extend_from_slice(&alpha[from..from + aw]);
         }
-        self.masks.truncate(usize::from(self.state.masks));
-        self.masks.push(ClipMask { area, alpha: kept });
+        self.masks.truncate(open);
+        self.masks.push(ClipMask { area, from: start });
+        self.mask_room = alpha;
         self.state.masks = self.state.masks.saturating_add(1);
         self.state.clip = area;
         Ok(())
@@ -830,7 +889,8 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
                 buf.fill(255);
             }
             for (i, b) in buf.iter_mut().enumerate() {
-                *b = ((u32::from(*b) * u32::from(m.at(x + i as i64, y)) + 127) / 255) as u8;
+                let v = m.at(&self.mask_data, x + i as i64, y);
+                *b = ((u32::from(*b) * u32::from(v) + 127) / 255) as u8;
             }
             cover = Cover::Part;
         }
@@ -1752,8 +1812,6 @@ where
     fn restore(&mut self) -> Result<(), Self::Error> {
         self.depth = self.depth.checked_sub(1).ok_or(Error::StackEmpty)?;
         self.state = self.stack[self.depth];
-        #[cfg(feature = "alloc")]
-        self.masks.truncate(usize::from(self.state.masks));
         Ok(())
     }
 
@@ -2371,15 +2429,29 @@ where
             self.stored = start;
             return Ok(());
         }
-        // What was under the group, mixed back over what the group left: at `alpha` 0 the picture is as it was.
-        let back = [255 - alpha; 128];
+        // Each pixel the mix of what was under the group and what the group left, `alpha` of the way to the latter
+        // (premultiplied, channel by channel): at 0 the picture is as it was, at 255 the group as drawn, and an empty
+        // group leaves it as it was, see-through or not.
         let w = area.w as usize;
-        let kept = &self.store.as_ref()[start..start + w * area.h as usize];
-        for (k, row) in kept.chunks_exact(w).enumerate() {
-            for (i, part) in row.chunks(128).enumerate() {
-                let x = area.x + (i * 128) as i32;
-                self.target
-                    .blend_colors(x, area.y + k as i32, &back[..part.len()], part);
+        let (k, n) = (u32::from(alpha), area.h as usize);
+        let mut now = [P::Stored::default(); 128];
+        for row in 0..n {
+            let y = area.y + row as i32;
+            let mut i = 0;
+            while i < w {
+                let len = (w - i).min(128);
+                let x = area.x + i as i32;
+                self.target.read_row(x, y, &mut now[..len]);
+                let at = start + row * w + i;
+                let kept = &self.store.as_ref()[at..at + len];
+                for (c, &b) in now[..len].iter_mut().zip(kept) {
+                    let (g, b) = (P::parts(*c), P::parts(b));
+                    *c = P::join(core::array::from_fn(|ch| {
+                        (b[ch] * (255 - k) + g[ch] * k + 127) / 255
+                    }));
+                }
+                self.target.put_colors(x, y, &now[..len]);
+                i += len;
             }
         }
         self.stored = start;
@@ -2549,6 +2621,8 @@ where
                 round: self.state.round,
                 #[cfg(feature = "alloc")]
                 masks: &self.masks[..open],
+                #[cfg(feature = "alloc")]
+                data: &self.mask_data,
             };
             bitmap_text(&mut masked.clipped(&area), what, origin, advance, colour)
         }
@@ -2596,7 +2670,7 @@ where
             })
             .flatten()
         {
-            return x.max(0.0).round() as u32;
+            return (x.max(0.0) + 0.5) as u32;
         }
         fusuma_render::measure::prefix_caret_x(&|s| self.measure_text(s, style).w, text, at)
     }
@@ -2634,7 +2708,7 @@ where
             .flatten()
         {
             for (a, b) in spans {
-                out(a.round() as i32, b.round() as i32);
+                out(round_f32(a), round_f32(b));
             }
             return;
         }
@@ -4551,7 +4625,7 @@ mod tests {
         };
         let (w, h) = (180u32, 100u32);
         let mut a = backend(w as u16, h as u16);
-        let mut v = fusuma_render_vello_cpu::new(w, h).unwrap();
+        let mut v = vello_oracle::new(w, h).unwrap();
         paint(&mut a);
         paint(&mut v);
         let grey = |r: &dyn Probe| -> Vec<i64> {
@@ -4577,7 +4651,7 @@ mod tests {
     /// pixels), the ink being the green channel summed.
     fn compare(w: u32, h: u32, paint: impl Fn(&mut dyn DynPaths)) -> (i64, i64, i64, usize) {
         let mut a = backend(w as u16, h as u16);
-        let mut v = fusuma_render_vello_cpu::new(w, h).unwrap();
+        let mut v = vello_oracle::new(w, h).unwrap();
         paint(&mut a);
         paint(&mut v);
         let grey = |r: &dyn Probe| -> Vec<i64> {
@@ -4677,7 +4751,7 @@ mod tests {
         let paint = |r: &mut dyn DynRound| r.round_fill(Rect::new(5, 5, 50, 36), 12);
         let (w, h) = (60u32, 46u32);
         let mut a = backend(w as u16, h as u16);
-        let mut v = fusuma_render_vello_cpu::new(w, h).unwrap();
+        let mut v = vello_oracle::new(w, h).unwrap();
         paint(&mut a);
         paint(&mut v);
         let grey = |r: &dyn Probe| -> Vec<i64> {
@@ -5052,6 +5126,8 @@ mod tests {
             round,
             #[cfg(feature = "alloc")]
             masks: &[],
+            #[cfg(feature = "alloc")]
+            data: &[],
         };
         Rectangle::new(EgPoint::new(0, 0), EgSize::new(40, 40))
             .into_styled(PrimitiveStyle::with_fill(Rgb565::new(31, 63, 31)))
@@ -5260,7 +5336,7 @@ mod tests {
         let img = Image::new(iw, ih, &rgba).unwrap();
         let (w, h) = (48u32, 32u32);
         let mut a = backend(w as u16, h as u16);
-        let mut v = fusuma_render_vello_cpu::new(w, h).unwrap();
+        let mut v = vello_oracle::new(w, h).unwrap();
         fn go<R: Renderer>(r: &mut R, img: &Image<'_>) {
             r.clear(Color::rgb(200, 200, 40)).unwrap();
             r.draw_image(img, Point::new(4, 6)).unwrap();
@@ -5522,10 +5598,7 @@ mod icon_tests {
         let mut bad: Vec<(f64, std::string::String)> = Vec::new();
         for size in [16u32, 24, 40] {
             let (w, h) = (size + 8, size + 8);
-            let (mut a, mut v) = (
-                screen(w as u16, h as u16),
-                fusuma_render_vello_cpu::new(w, h).unwrap(),
-            );
+            let (mut a, mut v) = (screen(w as u16, h as u16), vello_oracle::new(w, h).unwrap());
             for icon in Icon::ALL {
                 let mut text = [0u8; 4];
                 let text = icon.glyph().encode_utf8(&mut text);
@@ -5660,10 +5733,7 @@ mod icon_tests {
         use fusuma_icons::Icon;
         let size = 24u32;
         let (w, h) = (size + 8, size + 8);
-        let (mut a, mut v) = (
-            screen(w as u16, h as u16),
-            fusuma_render_vello_cpu::new(w, h).unwrap(),
-        );
+        let (mut a, mut v) = (screen(w as u16, h as u16), vello_oracle::new(w, h).unwrap());
         let ink = |p: &[u8]| p.iter().map(|&g| u64::from(g)).sum::<u64>();
         let (mut total, mut n, mut grew) = (0.0, 0.0, 0);
         for icon in Icon::ALL {
@@ -5979,7 +6049,7 @@ mod atlas_text_tests {
         ] {
             let mut a = screen(200, 40);
             a.set_fonts(set);
-            let mut v = fusuma_render_vello_cpu::new(200, 40).unwrap();
+            let mut v = vello_oracle::new(200, 40).unwrap();
             v.set_fonts(set);
             let style = TextStyle::new(size, Color::WHITE).font(Font::Sans);
             let (wa, wv) = (
@@ -6025,7 +6095,7 @@ mod atlas_text_tests {
             let text = "Settings 42 ș";
             let (w, h) = (180u32, 32u32);
             let mut a = screen(w as u16, h as u16);
-            let mut v = fusuma_render_vello_cpu::new(w, h).unwrap();
+            let mut v = vello_oracle::new(w, h).unwrap();
             paint(&mut a, text, font, size);
             paint(&mut v, text, font, size);
             let (pa, pv) = (grey(&a, w, h), grey(&v, w, h));

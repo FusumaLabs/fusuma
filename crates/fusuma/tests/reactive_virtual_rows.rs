@@ -7,8 +7,8 @@ use fusuma::{
 };
 use fusuma_render::Point;
 use fusuma_render_integer::{Embedded, Frame};
-use fusuma_render_vello_cpu::VelloCpu;
 use fusuma_ui::{Length, Pointer};
+use sumie::Rgba;
 
 const ROWS: usize = 5000;
 const ROW_H: u32 = 40;
@@ -65,14 +65,14 @@ impl Program for Book {
 
 type Run = Runner<Book, 128, 32, 0>;
 
-fn start() -> (Run, VelloCpu) {
+fn start() -> (Run, Rgba) {
     let mut run = Run::new(320, 320);
-    let mut r = fusuma_render_vello_cpu::new(320, 320).unwrap();
+    let mut r = sumie::new(320, 320).unwrap();
     run.frame(&mut r).unwrap();
     (run, r)
 }
 
-fn settle(run: &mut Run, r: &mut VelloCpu) {
+fn settle(run: &mut Run, r: &mut Rgba) {
     for _ in 0..200 {
         let more = run.tick(16);
         run.frame(r).unwrap();

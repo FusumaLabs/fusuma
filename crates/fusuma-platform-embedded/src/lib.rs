@@ -15,4 +15,4 @@ pub use board::{
 };
 pub use driver::{Driver, DriverError, Step, Timing};
 pub use surface::{DrawError, LINKED, Surface};
-pub use target::{Arch, Chip, esp_hardware, hardware, has_fpu, has_simd, vello_has_simd};
+pub use target::{Arch, Chip, computer_simd, esp_hardware, hardware, has_fpu, has_simd};

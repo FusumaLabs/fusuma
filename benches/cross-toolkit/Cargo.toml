@@ -12,7 +12,7 @@ iced_core = "0.14"
 iced_widget = "0.14"
 fusuma-ui = { path = "../../crates/fusuma-ui", features = ["box-model", "alloc"] }
 fusuma-render = { path = "../../crates/fusuma-render" }
-fusuma-render-vello-cpu = { path = "../../crates/fusuma-render-vello-cpu" }
+sumie = { path = "../../crates/sumie", features = ["alloc", "text", "icons"] }
 # iced_widget pulls the renderer crate in, which wants a backend chosen even though layout never draws.
 iced_renderer = { version = "0.14", default-features = false, features = ["tiny-skia"] }
 

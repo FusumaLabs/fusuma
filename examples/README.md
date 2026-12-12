@@ -37,13 +37,7 @@ drawing. Text is Inter, Inter Bold and JetBrains Mono through `fusuma-text`, wit
 fallback (the Typography page shows all three).
 
 **`showcase-desktop/`** is the same app in a window on a computer: `just showcase-desktop` (or `just showcase-desktop
---renderer vello-cpu` to force the CPU). It uses `fusuma-platform-desktop`, which picks Vello on the GPU when there is one.
+--renderer integer` to see the picture a chip would draw). It uses `fusuma-platform-desktop`, which draws with sumie.
 
-Measured on the S3 watch with this firmware (ESP-IDF, 240 MHz): the first full frame takes **558 ms** with Vello and the
-Inter fonts, of which 49 ms is turning the picture into the panel's RGB565; the panel transfer hides behind the
-conversion but 2 ms. On a screen under 640 logical pixels wide the app switches to a compact layout.
-
-The watch's earlier firmware, `tools/fusuma-showcase-s3` in the Hibari repository (on `esp-hal`, no ESP-IDF, the CPU at
-160 MHz), measured 196 ms with the integer renderer and bitmap text, 523 ms with Vello and bitmap text, and 948 ms with
-Vello and Inter. Those are not comparable one to one with the numbers above (another runtime and
-clock).
+On a screen under 640 logical pixels wide the app switches to a compact layout. (Earlier measurements on the S3 watch
+with Vello, which Fusuma no longer uses, are in the roadmap's history.)

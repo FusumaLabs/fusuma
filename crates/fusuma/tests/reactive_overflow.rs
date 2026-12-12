@@ -33,7 +33,7 @@ impl Program for P {
 #[test]
 fn a_tree_too_small_for_the_page_counts_what_it_refused() {
     let mut run = Runner::<P, 6, 4, 0>::new(200, 100);
-    let mut r = fusuma_render_vello_cpu::new(200, 100).unwrap();
+    let mut r = sumie::new(200, 100).unwrap();
     run.frame(&mut r).unwrap();
     // In a debug build this is a debug assertion; the release build keeps going and says so here.
     assert!(run.lost().nodes > 0, "{:?}", run.lost());
@@ -43,7 +43,7 @@ fn a_tree_too_small_for_the_page_counts_what_it_refused() {
 #[test]
 fn a_tree_with_room_loses_nothing() {
     let mut run = Runner::<P, 16, 4, 0>::new(200, 100);
-    let mut r = fusuma_render_vello_cpu::new(200, 100).unwrap();
+    let mut r = sumie::new(200, 100).unwrap();
     run.frame(&mut r).unwrap();
     assert!(!run.lost().any());
 }
@@ -53,7 +53,7 @@ fn a_tree_with_room_loses_nothing() {
 #[test]
 fn a_tree_too_small_for_the_page_grows_instead() {
     let mut run = Runner::<P, 6, 4, 0>::new(200, 100);
-    let mut r = fusuma_render_vello_cpu::new(200, 100).unwrap();
+    let mut r = sumie::new(200, 100).unwrap();
     run.frame(&mut r).unwrap();
     assert!(!run.lost().any(), "{:?}", run.lost());
     assert!(run.tree().len() >= 9);
@@ -90,7 +90,7 @@ impl Program for Buttons {
 #[test]
 fn a_full_handler_table_grows_instead_of_losing_handlers() {
     let mut run = Runner::<Buttons, 32, 2, 0>::new(200, 300);
-    let mut r = fusuma_render_vello_cpu::new(200, 300).unwrap();
+    let mut r = sumie::new(200, 300).unwrap();
     run.frame(&mut r).unwrap();
     assert!(!run.lost().any(), "{:?}", run.lost());
 }
@@ -99,7 +99,7 @@ fn a_full_handler_table_grows_instead_of_losing_handlers() {
 #[test]
 fn a_full_handler_table_counts_what_it_dropped() {
     let mut run = Runner::<Buttons, 32, 2, 0>::new(200, 300);
-    let mut r = fusuma_render_vello_cpu::new(200, 300).unwrap();
+    let mut r = sumie::new(200, 300).unwrap();
     run.frame(&mut r).unwrap();
     assert!(run.lost().handlers > 0);
 }

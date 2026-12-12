@@ -680,7 +680,7 @@ fn the_fusuma_card_sheets_and_bar_are_where_the_tokens_say() {
         .unwrap();
     tree.label(Some(card), "x", fusuma_ui::TextRole::Body)
         .unwrap();
-    let mut s = fusuma_render_vello_cpu::new(120, 80).unwrap();
+    let mut s = sumie::new(120, 80).unwrap();
     tree.update(&s, &t, Rect::new(0, 0, 120, 80));
     s.clear(c.background).unwrap();
     tree.paint(&mut s, &t).unwrap();
@@ -709,7 +709,7 @@ fn the_fusuma_card_sheets_and_bar_are_where_the_tokens_say() {
             .unwrap();
         tree.label(Some(lifted), "x", fusuma_ui::TextRole::Body)
             .unwrap();
-        let mut s = fusuma_render_vello_cpu::new(120, 100).unwrap();
+        let mut s = sumie::new(120, 100).unwrap();
         tree.update(&s, &t, Rect::new(0, 0, 120, 100));
         s.clear(c.background).unwrap();
         tree.paint(&mut s, &t).unwrap();
@@ -727,7 +727,7 @@ fn the_fusuma_card_sheets_and_bar_are_where_the_tokens_say() {
     // The chosen row: a bar `bar` px wide in the main action's colour on its left edge.
     let mut tree = Tree::<8>::new();
     let row = tree.list_item(None, "", true).unwrap();
-    let mut s = fusuma_render_vello_cpu::new(160, 60).unwrap();
+    let mut s = sumie::new(160, 60).unwrap();
     tree.update(&s, &t, Rect::new(0, 0, 160, 60));
     s.clear(c.background).unwrap();
     tree.paint(&mut s, &t).unwrap();
@@ -759,7 +759,7 @@ fn the_pixels_are_what_the_spec_says() {
         .unwrap();
     tree.label(Some(card), "x", fusuma_ui::TextRole::Body)
         .unwrap();
-    let mut s = fusuma_render_vello_cpu::new(120, 80).unwrap();
+    let mut s = sumie::new(120, 80).unwrap();
     tree.update(&s, &t, Rect::new(0, 0, 120, 80));
     s.clear(c.background).unwrap();
     tree.paint(&mut s, &t).unwrap();
@@ -774,7 +774,7 @@ fn the_pixels_are_what_the_spec_says() {
     // The chosen row: the hatch lines `hatch` px apart along a horizontal scan.
     let mut tree = Tree::<8>::new();
     let row = tree.list_item(None, "", true).unwrap();
-    let mut s = fusuma_render_vello_cpu::new(160, 60).unwrap();
+    let mut s = sumie::new(160, 60).unwrap();
     tree.update(&s, &t, Rect::new(0, 0, 160, 60));
     s.clear(c.background).unwrap();
     tree.paint(&mut s, &t).unwrap();
@@ -801,7 +801,7 @@ fn the_pixels_are_what_the_spec_says() {
         )
         .unwrap();
     let bar = tree.progress_bar(Some(root), 250).unwrap();
-    let mut s = fusuma_render_vello_cpu::new(160, 30).unwrap();
+    let mut s = sumie::new(160, 30).unwrap();
     tree.update(&s, &t, Rect::new(0, 0, 160, 30));
     s.clear(c.background).unwrap();
     tree.paint(&mut s, &t).unwrap();

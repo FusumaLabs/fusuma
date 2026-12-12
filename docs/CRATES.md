@@ -11,7 +11,7 @@
 
 ## Feature when
 
-the same toolchain builds it and only the compiled code differs: a controller (`ssd1680`, `uc8179`, ...), `fonts`, `vello-cpu`,
+the same toolchain builds it and only the compiled code differs: a controller (`ssd1680`, `uc8179`, ...), `fonts`, `sumie`,
 `bitmap-extended`, the mobile host of one OS.
 
 ## Charts are a crate of their own

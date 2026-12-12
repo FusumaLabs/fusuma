@@ -887,12 +887,12 @@ mod tests {
     use crate::event::Pointer;
     use crate::tree::{CrossAlign, Length, Style};
     use fusuma_render::Probe;
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
     const THEME: Theme = crate::theme::BITMAP_TEST;
 
-    fn screen() -> VelloCpu {
-        fusuma_render_vello_cpu::new(300, 120).unwrap()
+    fn screen() -> Rgba {
+        sumie::new(300, 120).unwrap()
     }
 
     struct Ui {
@@ -1128,7 +1128,7 @@ mod tests {
     }
 
     /// A renderer that reads right to left: the caret of byte `at` is that many characters in from the right.
-    struct Mirror(VelloCpu);
+    struct Mirror(Rgba);
 
     impl fusuma_render::Measure for Mirror {
         fn measure_text(&self, text: &str, style: &TextStyle) -> fusuma_render::Size {

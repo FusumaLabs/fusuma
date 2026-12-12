@@ -1,6 +1,6 @@
 # fusuma-platform-web
 
-Fusuma in a web page. One `<canvas>`; the app is drawn by Vello on the browser's WebGPU, or on the CPU when there is none.
+Fusuma in a web page. One `<canvas>`; the app is drawn by sumie and copied to the canvas a changed rectangle at a time.
 Pointer, touch, wheel, keys, the clipboard and an input method (a hidden `<textarea>` follows the focused field) come from the
 page. A hidden copy of the widgets with ARIA goes to a screen reader (via `fusuma-access`).
 

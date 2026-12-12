@@ -145,7 +145,7 @@ macro_rules! run {
             )
             .unwrap();
         let mut host: Box<Host<Msg, 16>> = Box::new(Host::new());
-        let measure = fusuma_render_vello_cpu::new(8, 8).unwrap();
+        let measure = sumie::new(8, 8).unwrap();
         let mut m = Market::new();
         host.sync_children(&mut tree, root, &$view(&m)).unwrap();
         tree.update(&measure, &THEME, Rect::new(0, 0, 800, 4000));

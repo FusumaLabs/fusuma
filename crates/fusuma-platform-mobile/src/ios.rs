@@ -12,7 +12,7 @@ pub const HOST: HostInfo = HostInfo {
         "aarch64-apple-ios-sim",
         "x86_64-apple-ios",
     ],
-    surface: "a UIView with a CAMetalLayer through winit; Metal by wgpu, Vello CPU as the fallback",
+    surface: "a UIView through winit; sumie on the CPU",
     text_input: "UIKeyInput and UITextInput, marked text as the preedit",
     status: Status::Scaffold,
 };

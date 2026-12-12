@@ -12,15 +12,15 @@ use fusuma::render::Rect;
 use fusuma::renderers::embedded::{Embedded, Frame};
 use fusuma::{App, Shell};
 
-#[cfg(feature = "vello-cpu")]
+#[cfg(feature = "sumie")]
 use crate::board::rgb565;
 use crate::board::{Block, ByteOrder, Pixels};
 
 /// The backends linked into this build: the integer one always, the others by cargo feature.
 pub const LINKED: &[Backend] = &[
     Backend::Integer,
-    #[cfg(feature = "vello-cpu")]
-    Backend::VelloCpu,
+    #[cfg(feature = "sumie")]
+    Backend::Sumie,
 ];
 
 /// A drawing failed. The renderers' errors are all "the target said no", so the text of it is enough.
@@ -31,17 +31,17 @@ pub struct DrawError(pub String);
 pub enum Surface {
     /// The integer renderer on an RGB565 frame.
     Integer(Box<Embedded<Frame<Vec<u16>>>>, u32),
-    /// Vello on the CPU.
-    #[cfg(feature = "vello-cpu")]
-    Vello(Box<fusuma::renderers::vello_cpu::VelloCpu>, u32),
+    /// sumie on an RGBA8 frame (premultiplied, over black), read back as RGB565.
+    #[cfg(feature = "sumie")]
+    Rgba(Box<fusuma::renderers::sumie::Rgba>, u32),
 }
 
 impl core::fmt::Debug for Surface {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
             Self::Integer(..) => "Surface::Integer",
-            #[cfg(feature = "vello-cpu")]
-            Self::Vello(..) => "Surface::Vello",
+            #[cfg(feature = "sumie")]
+            Self::Rgba(..) => "Surface::Rgba",
         })
     }
 }
@@ -62,10 +62,12 @@ impl Surface {
                 )?;
                 Some(Self::Integer(Box::new(Embedded::new(frame)), width))
             }
-            #[cfg(feature = "vello-cpu")]
-            Backend::VelloCpu => fusuma::renderers::vello_cpu::new(width, height)
-                .map(|s| Self::Vello(Box::new(s), width)),
-            _ => None,
+            #[cfg(feature = "sumie")]
+            Backend::Sumie => {
+                fusuma::renderers::sumie::new(width, height).map(|s| Self::Rgba(Box::new(s), width))
+            }
+            #[cfg(not(feature = "sumie"))]
+            Backend::Sumie => None,
         }
     }
 
@@ -74,8 +76,8 @@ impl Surface {
     pub fn set_fonts(&mut self, set: fusuma::fonts::FontSet) {
         match self {
             Self::Integer(r, _) => r.set_fonts(set),
-            #[cfg(feature = "vello-cpu")]
-            Self::Vello(r, _) => r.set_fonts(set),
+            #[cfg(feature = "sumie")]
+            Self::Rgba(r, _) => r.set_fonts(set),
         }
     }
 
@@ -91,49 +93,23 @@ impl Surface {
         let err = |e: &dyn core::fmt::Debug| DrawError(format!("{e:?}"));
         match self {
             Self::Integer(r, _) => shell.frame(now_ms, &mut **r).map_err(|e| err(&e)),
-            #[cfg(feature = "vello-cpu")]
-            Self::Vello(r, _) => {
-                // The scene forgets what it drew before; this frame redraws only the damaged part.
-                r.with_scene(fusuma::renderers::vello_cpu::Scene::reset);
-                let drawn = shell.frame(now_ms, &mut **r).map_err(|e| err(&e))?;
-                // Only what changed has to be rasterised: a hover is a few hundred pixels, not the screen.
-                // Several separate rectangles were each announced by the toolkit (`will_draw`).
-                if let Some(d) = drawn.filter(|_| shell.frame_rects().len() < 2) {
-                    r.with_scene(|s| {
-                        fusuma::renderers::vello_cpu::Scene::set_damage(s, (d.x, d.y, d.w, d.h));
-                    });
-                }
-                Ok(drawn)
-            }
+            #[cfg(feature = "sumie")]
+            Self::Rgba(r, _) => shell.frame(now_ms, &mut **r).map_err(|e| err(&e)),
         }
     }
 
-    /// Turns the draw commands of the last frame into pixels, where the renderer does that lazily (Vello does it
-    /// on the first read of the pixels); a no-op for the integer renderer, which draws straight into its frame.
-    /// The driver calls it apart from [`frame`](Self::frame) so the two are timed apart.
-    pub fn rasterise(&mut self) {
-        match self {
-            Self::Integer(..) => {}
-            #[cfg(feature = "vello-cpu")]
-            Self::Vello(r, _) => r.with_scene(|s| {
-                let _ = fusuma::renderers::vello_cpu::Scene::pixels(s);
-            }),
-        }
-    }
+    /// Turns the draw commands of the last frame into pixels, for a renderer that does it lazily; a no-op for both
+    /// linked here, which draw straight into their frames. The driver calls it apart from [`frame`](Self::frame) so the
+    /// two are timed apart.
+    pub const fn rasterise(&mut self) {}
 }
 
 impl Pixels for Surface {
     fn rows(&mut self, block: Block, out: &mut [u16]) {
         match self {
             Self::Integer(r, w) => copy_rows(r.target().pixels(), *w, block, out),
-            #[cfg(feature = "vello-cpu")]
-            Self::Vello(r, w) => {
-                let w = *w;
-                r.with_scene(|scene| {
-                    let rgba = fusuma::renderers::vello_cpu::Scene::pixels(scene);
-                    rgba_rows(rgba, w, block, out);
-                });
-            }
+            #[cfg(feature = "sumie")]
+            Self::Rgba(r, w) => rgba_rows(r.target().pixels(), *w, block, out),
         }
     }
 
@@ -143,19 +119,8 @@ impl Pixels for Surface {
                 let src = r.target().pixels();
                 copy_row(src, *w, y, x, out);
             }
-            #[cfg(feature = "vello-cpu")]
-            Self::Vello(r, w) => {
-                let w = *w;
-                r.with_scene(|scene| {
-                    rgba_row(
-                        fusuma::renderers::vello_cpu::Scene::pixels(scene),
-                        w,
-                        y,
-                        x,
-                        out,
-                    );
-                });
-            }
+            #[cfg(feature = "sumie")]
+            Self::Rgba(r, w) => rgba_row(r.target().pixels(), *w, y, x, out),
         }
     }
 }
@@ -195,37 +160,40 @@ fn copy_rows(src: &[u16], w: u32, block: Block, out: &mut [u16]) {
     }
 }
 
-/// Converts `block` of a `w` wide RGBA8 picture to RGB565 in `out`, in one pass: one slice a row and no bounds
-/// check a pixel.
-#[cfg(feature = "vello-cpu")]
-fn rgba_rows(rgba: &[u8], w: u32, block: Block, out: &mut [u16]) {
-    let h = (rgba.len() / (w.max(1) as usize * 4)) as u32;
+/// A premultiplied `0xAARRGGBB` pixel (shown over black) as RGB565.
+#[cfg(feature = "sumie")]
+const fn argb_565(p: u32) -> u16 {
+    rgb565((p >> 16) as u8, (p >> 8) as u8, p as u8)
+}
+
+/// Converts `block` of a `w` wide picture of premultiplied `0xAARRGGBB` pixels to RGB565 in `out`, in one pass.
+#[cfg(feature = "sumie")]
+fn rgba_rows(src: &[u32], w: u32, block: Block, out: &mut [u16]) {
+    let h = (src.len() / (w.max(1) as usize)) as u32;
     let Some((n, rows)) = block.fit(w, h, out.len()) else {
         return;
     };
     let (w, stride) = (w as usize, block.stride);
     for r in 0..rows {
-        let at = ((block.y as usize + r) * w + block.x as usize) * 4;
-        let from = &rgba[at..at + n * 4];
+        let at = (block.y as usize + r) * w + block.x as usize;
         let to = &mut out[r * stride..r * stride + n];
-        for (d, [r, g, b, _]) in to.iter_mut().zip(from.as_chunks::<4>().0) {
-            *d = block.order.of(rgb565(*r, *g, *b));
+        for (d, p) in to.iter_mut().zip(&src[at..at + n]) {
+            *d = block.order.of(argb_565(*p));
         }
     }
 }
 
-/// Converts part of row `y` of a `w` wide RGBA8 picture to RGB565.
-#[cfg(feature = "vello-cpu")]
-fn rgba_row(rgba: &[u8], w: u32, y: u32, x: u32, out: &mut [u16]) {
+/// Converts part of row `y` of a `w` wide picture of premultiplied `0xAARRGGBB` pixels to RGB565.
+#[cfg(feature = "sumie")]
+fn rgba_row(src: &[u32], w: u32, y: u32, x: u32, out: &mut [u16]) {
     let (w, y, x) = (w as usize, y as usize, x as usize);
     if x >= w {
         return;
     }
     let n = out.len().min(w - x);
     for (k, px) in out[..n].iter_mut().enumerate() {
-        let i = (y.saturating_mul(w).saturating_add(x + k)).saturating_mul(4);
-        if let Some(p) = rgba.get(i..i + 4) {
-            *px = rgb565(p[0], p[1], p[2]);
+        if let Some(p) = src.get(y.saturating_mul(w).saturating_add(x + k)) {
+            *px = argb_565(*p);
         }
     }
 }
@@ -263,9 +231,10 @@ mod tests {
             Surface::new(Backend::Integer, 70_000, 2).is_none(),
             "wider than the integer renderer's u16"
         );
-        assert!(
-            Surface::new(Backend::VelloGpu, 8, 8).is_none(),
-            "not a board backend"
+        assert_eq!(
+            Surface::new(Backend::Sumie, 8, 8).is_some(),
+            cfg!(feature = "sumie"),
+            "linked only with `sumie`"
         );
         assert!(LINKED.contains(&Backend::Integer));
     }
@@ -378,12 +347,12 @@ mod band_tests {
         assert_eq!(ByteOrder::Native.of(0x1234), 0x1234);
     }
 
-    #[cfg(feature = "vello-cpu")]
+    #[cfg(feature = "sumie")]
     #[test]
     fn rgba_blocks_convert_like_the_row_by_row_path() {
         let mut next = rng(11);
         let (w, h) = (29u32, 17u32);
-        let rgba: Vec<u8> = (0..w * h * 4).map(|_| next() as u8).collect();
+        let rgba: Vec<u32> = (0..w * h).map(|_| next()).collect();
         for case in 0..300 {
             let y = next() % (h + 2);
             let x = next() % (w + 2);

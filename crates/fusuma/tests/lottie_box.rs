@@ -1,6 +1,6 @@
 //! A Lottie in a tree plays with the frame clock.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-#![cfg(all(feature = "vector", feature = "renderer-vello-cpu"))]
+#![cfg(feature = "vector")]
 
 use fusuma::render::{Color, Probe, Rect, Renderer};
 use fusuma::{Length, LottieBox, NodeId, Play, Style, SvgBox, Theme, Tree};
@@ -29,14 +29,14 @@ fn tree(widget: &'static LottieBox, play: Play) -> (Tree<4>, NodeId) {
                 .height(Length::Fixed(40)),
         )
         .unwrap();
-    let s = fusuma::renderers::vello_cpu::new(60, 60).unwrap();
+    let s = fusuma::renderers::sumie::new(60, 60).unwrap();
     t.update(&s, &THEME, Rect::new(0, 0, 60, 60));
     (t, id)
 }
 
 /// Whether the middle of the box is red now.
 fn red(t: &mut Tree<4>) -> bool {
-    let mut s = fusuma::renderers::vello_cpu::new(60, 60).unwrap();
+    let mut s = fusuma::renderers::sumie::new(60, 60).unwrap();
     t.update(&s, &THEME, Rect::new(0, 0, 60, 60));
     s.clear(Color::BLACK).unwrap();
     t.paint(&mut s, &THEME).unwrap();
@@ -105,7 +105,7 @@ fn its_size_is_the_compositions_unless_the_style_says() {
     let id = t
         .custom(Some(root), &BOX, Play::once(), Style::new())
         .unwrap();
-    let s = fusuma::renderers::vello_cpu::new(200, 200).unwrap();
+    let s = fusuma::renderers::sumie::new(200, 200).unwrap();
     t.update(&s, &THEME, Rect::new(0, 0, 200, 200));
     let r = t.rect(id).unwrap();
     assert_eq!((r.w, r.h), (100, 100));
@@ -146,7 +146,7 @@ fn what_cannot_be_read_is_64_by_64() {
     let id = t
         .custom(Some(root), &BROKEN, Play::once(), Style::new())
         .unwrap();
-    let s = fusuma::renderers::vello_cpu::new(200, 200).unwrap();
+    let s = fusuma::renderers::sumie::new(200, 200).unwrap();
     t.update(&s, &THEME, Rect::new(0, 0, 200, 200));
     let r = t.rect(id).unwrap();
     assert_eq!((r.w, r.h), (64, 64));
@@ -162,7 +162,7 @@ fn an_svg_takes_the_theme_text_colour_for_current_color_and_has_the_pictures_siz
     let mut t = Tree::<4>::new();
     let root = t.column(None, Style::new()).unwrap();
     let id = t.custom(Some(root), &DOT, (), Style::new()).unwrap();
-    let mut s = fusuma::renderers::vello_cpu::new(60, 60).unwrap();
+    let mut s = fusuma::renderers::sumie::new(60, 60).unwrap();
     t.update(&s, &THEME, Rect::new(0, 0, 60, 60));
     assert_eq!((t.rect(id).unwrap().w, t.rect(id).unwrap().h), (10, 10));
     s.clear(Color::BLACK).unwrap();
@@ -185,7 +185,7 @@ fn an_svg_that_cannot_be_read_is_an_empty_24_by_24_box() {
     let mut t = Tree::<4>::new();
     let root = t.column(None, Style::new()).unwrap();
     let id = t.custom(Some(root), &NO_SVG, (), Style::new()).unwrap();
-    let mut s = fusuma::renderers::vello_cpu::new(60, 60).unwrap();
+    let mut s = fusuma::renderers::sumie::new(60, 60).unwrap();
     t.update(&s, &THEME, Rect::new(0, 0, 60, 60));
     assert_eq!((t.rect(id).unwrap().w, t.rect(id).unwrap().h), (24, 24));
     s.clear(Color::BLACK).unwrap();

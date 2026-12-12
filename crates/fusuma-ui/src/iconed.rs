@@ -302,7 +302,7 @@ impl<const N: usize> Tree<N> {
 mod tests {
     use fusuma_icons::Icon;
     use fusuma_render::{Color, Point, Probe, Rect, Renderer};
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
     use crate::event::Pointer;
     use crate::theme::{ButtonVariant, Theme};
@@ -312,8 +312,8 @@ mod tests {
     const W: u32 = 240;
     const H: u32 = 120;
 
-    fn screen() -> VelloCpu {
-        fusuma_render_vello_cpu::new(W, H).unwrap()
+    fn screen() -> Rgba {
+        sumie::new(W, H).unwrap()
     }
 
     fn lay(t: &mut Tree<16>) {
@@ -332,7 +332,7 @@ mod tests {
         }
     }
 
-    fn paint(t: &mut Tree<16>) -> VelloCpu {
+    fn paint(t: &mut Tree<16>) -> Rgba {
         let mut s = screen();
         lay(t);
         s.clear(THEME.colors.background).unwrap();
@@ -341,7 +341,7 @@ mod tests {
     }
 
     /// How many pixels of `rect` differ from `bg`.
-    fn ink(s: &VelloCpu, rect: Rect, bg: Color) -> usize {
+    fn ink(s: &Rgba, rect: Rect, bg: Color) -> usize {
         (rect.y..rect.bottom())
             .flat_map(|y| (rect.x..rect.right()).map(move |x| (x, y)))
             .filter(|&(x, y)| s.pixel(x, y) != Some(bg))

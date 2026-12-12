@@ -88,7 +88,7 @@ impl<const N: usize> Tree<N> {
 #[cfg(test)]
 mod tests {
     use fusuma_render::Rect;
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
     use super::*;
     use crate::theme::{ButtonVariant, Theme};
@@ -104,7 +104,7 @@ mod tests {
             t.button(Some(root), "Go", ButtonVariant::Primary).unwrap(),
             t.checkbox(Some(root), "Opt", false).unwrap(),
         ];
-        let s: VelloCpu = fusuma_render_vello_cpu::new(8, 8).unwrap();
+        let s: Rgba = sumie::new(8, 8).unwrap();
         t.update(&s, &THEME, Rect::new(0, 0, 200, 200));
         (t, root, ids)
     }

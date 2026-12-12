@@ -3,8 +3,8 @@
 
 use fusuma::{App, Children, Env, Program, Runner, Task, text, text_fmt, virtual_rows};
 use fusuma_render::Point;
-use fusuma_render_vello_cpu::VelloCpu;
 use fusuma_ui::{Length, Pointer};
+use sumie::Rgba;
 
 const ROWS: usize = 3000;
 
@@ -49,7 +49,7 @@ fn syms(run: &Run) -> Vec<(usize, i32)> {
 #[test]
 fn rows_of_different_heights_follow_the_scroll_and_each_row_shows_its_own_text() {
     let mut run = Run::new(320, 320);
-    let mut r: VelloCpu = fusuma_render_vello_cpu::new(320, 320).unwrap();
+    let mut r: Rgba = sumie::new(320, 320).unwrap();
     run.frame(&mut r).unwrap();
     let first = syms(&run);
     assert_eq!(first[0].0, 0);

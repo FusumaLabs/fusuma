@@ -1,7 +1,7 @@
 //! Tests of the scroll container: layout, input, painting and damage.
 
 use fusuma_render::{Point, Probe, Rect, Renderer};
-use fusuma_render_vello_cpu::VelloCpu;
+use sumie::Rgba;
 
 use crate::event::Pointer;
 use crate::focus::Key;
@@ -22,8 +22,8 @@ struct Ui {
     below: NodeId,
 }
 
-fn screen() -> VelloCpu {
-    fusuma_render_vello_cpu::new(W, H).unwrap()
+fn screen() -> Rgba {
+    sumie::new(W, H).unwrap()
 }
 
 /// A column holding a scroller of ten list rows (44 px each, 4 apart: 476 px) in a 100 px window, and a
@@ -263,7 +263,7 @@ fn scroll_calls_on_other_nodes_are_harmless() {
     u.t.scroll_to(stale, 5);
 }
 
-fn paint(u: &mut Ui, s: &mut VelloCpu) {
+fn paint(u: &mut Ui, s: &mut Rgba) {
     u.t.update(s, &THEME, Rect::new(0, 0, W, H));
     s.clear(THEME.colors.background).unwrap();
     u.t.paint(s, &THEME).unwrap();
@@ -284,7 +284,7 @@ fn nothing_is_drawn_outside_the_window_and_the_scrollbar_shows_the_position() {
     );
     // The scrollbar is at the right edge: hidden at rest, as Material shows it.
     let bar_x = view.right() - 5;
-    let column = |s: &VelloCpu| {
+    let column = |s: &Rgba| {
         (view.y..view.bottom())
             .any(|y| s.pixel(bar_x, y).unwrap() == crate::scrollbar::bar_base(&THEME))
     };
@@ -446,7 +446,7 @@ fn every_widget_paints_at_the_edge_of_the_coordinate_range() {
 }
 
 /// The pixels in `area` that are not `background`.
-fn lit(s: &VelloCpu, area: Rect, background: fusuma_render::Color) -> usize {
+fn lit(s: &Rgba, area: Rect, background: fusuma_render::Color) -> usize {
     let mut n = 0;
     for y in area.y..area.bottom() {
         for x in area.x..area.right() {
@@ -670,7 +670,7 @@ fn a_cue_is_drawn_at_rest_without_any_move() {
     let mut s = screen();
     let view = u.t.rect(u.scroll).unwrap();
     let bar_x = view.right() - 5;
-    let marked = |s: &VelloCpu| {
+    let marked = |s: &Rgba| {
         (view.y..view.bottom()).any(|y| s.pixel(bar_x, y).unwrap() != THEME.colors.background)
     };
     paint(&mut u, &mut s);
@@ -689,29 +689,51 @@ fn a_fade_marks_the_cut_ends_only_and_follows_the_scroll() {
     let mut u = ui();
     let mut s = screen();
     let view = u.t.rect(u.scroll).unwrap();
-    let x = view.x + 4;
-    let (top, bottom) = (view.y + 1, view.bottom() - 2);
-    let bg = |s: &VelloCpu, y| s.pixel(x, y).unwrap();
+    let back = THEME.colors.background;
+    // How far the band of `FADE_LEN` rows at the top or the bottom of the view is from the background, all told: a fade
+    // of the background over it brings what is there (the rows' text) nearer it.
+    let ink = |s: &Rgba, top: bool| -> u32 {
+        let len = crate::scrollbar::FADE_LEN as i32;
+        let rows = if top {
+            view.y..view.y + len
+        } else {
+            view.bottom() - len..view.bottom()
+        };
+        rows.flat_map(|y| (view.x..view.right()).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                let c = s.pixel(x, y).unwrap();
+                u32::from(c.r.abs_diff(back.r))
+                    + u32::from(c.g.abs_diff(back.g))
+                    + u32::from(c.b.abs_diff(back.b))
+            })
+            .sum()
+    };
     paint(&mut u, &mut s);
-    let (top_before, bottom_before) = (bg(&s, top), bg(&s, bottom));
+    let (top_before, bottom_before) = (ink(&s, true), ink(&s, false));
+    assert!(bottom_before > 0, "text at the bottom to fade");
     u.t.set_scroll_cue(u.scroll, Cue::Fade);
     paint(&mut u, &mut s);
-    assert_eq!(bg(&s, top), top_before, "at the start nothing is cut above");
-    assert_ne!(bg(&s, bottom), bottom_before, "more below: the end fades");
+    assert_eq!(
+        ink(&s, true),
+        top_before,
+        "at the start nothing is cut above"
+    );
+    assert!(ink(&s, false) < bottom_before, "more below: the end fades");
     // Scrolled to the end: the fade is above, not below.
     u.t.set_scroll(u.t.slot(u.scroll).unwrap(), i32::MAX);
     u.t.set_scroll_cue(u.scroll, Cue::None);
     paint(&mut u, &mut s);
-    let (top_plain, bottom_plain) = (bg(&s, top), bg(&s, bottom));
+    let (top_plain, bottom_plain) = (ink(&s, true), ink(&s, false));
+    assert!(top_plain > 0, "text at the top to fade");
     u.t.set_scroll_cue(u.scroll, Cue::Fade);
     paint(&mut u, &mut s);
-    assert_ne!(bg(&s, top), top_plain, "cut above: it fades");
+    assert!(ink(&s, true) < top_plain, "cut above: it fades");
     assert_eq!(
-        bg(&s, bottom),
+        ink(&s, false),
         bottom_plain,
         "at the end nothing is cut below"
     );
     u.t.set_scroll_cue(u.scroll, Cue::None);
     paint(&mut u, &mut s);
-    assert_eq!(bg(&s, top), top_plain, "no cue, no fade");
+    assert_eq!(ink(&s, true), top_plain, "no cue, no fade");
 }

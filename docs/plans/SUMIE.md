@@ -478,6 +478,18 @@ everywhere.
 
 ### S4. Vello removed
 
+Done ahead of S3 (2026-12-12), at the user's word "we move fully to sumie, even if it is slower": the three Vello
+crates are gone from Fusuma; their code lives on only as `crates/vello-oracle` (never published, used by sumie's tests:
+`against_vello`, `text_oracle`, and the ignored `gallery_pages`). `Backend` is `Integer` and `Sumie`; the automatic rule
+picks sumie on a computer, a phone and the web, the integer renderer on a chip. The desktop, web, mobile and embedded
+hosts draw with sumie (`sumie::new`, `sumie::rgba8`, `sumie::png`); `wgpu` and `vello_gpu` are gone (there is no GPU
+drawing until S3). What it took in sumie: a path's edges, a row's live edges and its cells in place up to 1024 (160 on a
+chip) before the heap; clips by a path in one arena; the room of a transformed drawing kept; 64 nested saves with
+`alloc`; a faded group that drew nothing no longer changes what is under it (a bug the switch found). The allocation
+tests of `fusuma` and the gallery pass on sumie. Open from this section: the last release of the 0.2.0 Vello crates
+on crates.io; `fusuma-render-integer` stays (chips name it).
+
+
 `fusuma-render-vello`, `fusuma-render-vello-cpu`, `fusuma-render-vello-common` deleted; `Backend::VelloCpu` and
 `VelloGpu` removed with their settings, `just` recipes and docs; `vello_cpu` stays only as a dev-dependency of the
 oracle; `fusuma-render-integer` removed once its users name `sumie`. `cargo deny`, the wasm size and the README's

@@ -10,9 +10,9 @@
 #   nu scripts/ci/layers.nu      # exit 1 and list the offending dependencies on a violation
 # ──────────────────────────────────────────────────────────────────────────────
 
-# Whether `name` is a renderer crate.
+# Whether `name` is a renderer crate: `fusuma-render`, `fusuma-render-*` and sumie.
 export def is_renderer [name: string]: nothing -> bool {
-    ($name == "fusuma-render") or ($name | str starts-with "fusuma-render-")
+    ($name == "fusuma-render") or ($name == "sumie") or ($name | str starts-with "fusuma-render-")
 }
 
 # The crates below the renderers that know nothing of widgets: font data and text layout (a renderer measures and draws text

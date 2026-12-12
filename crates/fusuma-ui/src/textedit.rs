@@ -297,7 +297,7 @@ impl<const N: usize> Tree<N> {
 #[cfg(test)]
 mod tests {
     use fusuma_render::{Point, Probe, Rect, Renderer, TextStyle};
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
     use super::*;
     use crate::event::Pointer;
@@ -307,8 +307,8 @@ mod tests {
 
     const THEME: Theme = crate::theme::BITMAP_TEST;
 
-    fn screen() -> VelloCpu {
-        fusuma_render_vello_cpu::new(400, 120).unwrap()
+    fn screen() -> Rgba {
+        sumie::new(400, 120).unwrap()
     }
 
     struct Ui {
@@ -624,7 +624,7 @@ mod tests {
             u.t.paint(&mut s, &THEME).unwrap();
             (s, u.t.rect(u.field).unwrap())
         };
-        let ink = |s: &VelloCpu, r: Rect| {
+        let ink = |s: &Rgba, r: Rect| {
             let inner = r.inset(6);
             (inner.y..inner.bottom())
                 .flat_map(|y| (inner.x..inner.right()).map(move |x| (x, y)))

@@ -11,8 +11,8 @@
 # no OTA slot (the Waveshare 1.64) installs over the factory app instead, only with `--backup` or `--force`.
 #
 #   nu scripts/showcase.nu detect  [--port P]
-#   nu scripts/showcase.nu build   --board B [--features render-vello-cpu]
-#   nu scripts/showcase.nu install [--board B] [--slot ota_0|factory] [--backup|--force] [--port /dev/ttyACM0] [--features render-vello-cpu]
+#   nu scripts/showcase.nu build   --board B [--features render-sumie]
+#   nu scripts/showcase.nu install [--board B] [--slot ota_0|factory] [--backup|--force] [--port /dev/ttyACM0] [--features render-sumie]
 #   nu scripts/showcase.nu restore [--port P]
 #   nu scripts/showcase.nu monitor [--port P]
 # ──────────────────────────────────────────────────────────────────────────────

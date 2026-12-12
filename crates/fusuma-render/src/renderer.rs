@@ -366,9 +366,8 @@ pub trait Renderer {
     /// result is soft but not a true Gaussian.
     ///
     /// Returns false, and changes nothing, when this backend cannot (the default), or has no room or no way to read the
-    /// pixels back (the integer renderer needs room for a layer, the Vello ones render the picture so far and read it back,
-    /// which costs a render of the whole scene, and refuse an area over 4 million pixels): the caller draws its panel a
-    /// little more opaque instead.
+    /// pixels back (sumie needs room for a layer to keep the picture under it): the caller draws its panel a little more
+    /// opaque instead.
     ///
     /// # Errors
     /// Returns the backend's error.

@@ -477,7 +477,7 @@ mod tests {
     use fusuma_render::{
         Capabilities, Color, Image, PathCmd, Point, Probe, Rect, Renderer, Size, TextStyle,
     };
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
     use crate::event::Pointer;
     use crate::focus::Key;
@@ -488,8 +488,8 @@ mod tests {
     const W: u32 = 200;
     const H: u32 = 240;
 
-    fn screen() -> VelloCpu {
-        fusuma_render_vello_cpu::new(W, H).unwrap()
+    fn screen() -> Rgba {
+        sumie::new(W, H).unwrap()
     }
 
     struct Ui {
@@ -990,10 +990,10 @@ mod tests {
     }
 
     /// A renderer that says it cannot blend, like the integer one: it must get no dimming layer.
-    struct NoAlpha(VelloCpu);
+    struct NoAlpha(Rgba);
 
     impl Renderer for NoAlpha {
-        type Error = <VelloCpu as Renderer>::Error;
+        type Error = <Rgba as Renderer>::Error;
         fn size(&self) -> Size {
             self.0.size()
         }
@@ -1172,7 +1172,7 @@ mod tests {
     }
 
     /// How dark the page behind the dialog is at `spot`, 0 to 765.
-    fn dark(u: &mut Ui, spot: (i32, i32)) -> (u32, VelloCpu) {
+    fn dark(u: &mut Ui, spot: (i32, i32)) -> (u32, Rgba) {
         let mut s = screen();
         paint(u, &mut s);
         let c = s.pixel(spot.0, spot.1).unwrap();
@@ -1190,7 +1190,7 @@ mod tests {
         let (start, s0) = dark(&mut u, spot);
         assert_eq!(start, plain, "nothing is dimmed at the first frame");
         let d = u.t.rect(u.dialog).unwrap();
-        let panel_top = |s: &VelloCpu| {
+        let panel_top = |s: &Rgba| {
             (d.y..H as i32)
                 .find(|&y| s.pixel(d.x + (d.w / 2) as i32, y) == Some(THEME.colors.surface_raised))
         };

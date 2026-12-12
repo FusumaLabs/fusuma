@@ -933,7 +933,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use fusuma_render::{Probe, Renderer};
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
     use super::*;
     use crate::tree::{Length, Style, Tree};
@@ -941,12 +941,12 @@ mod tests {
     const THEME: Theme = Theme::DARK;
 
     /// A 60x20 block of `spec` after `ms` of the clock, drawn on 60x20 glass.
-    fn drawn(spec: FxSpec, ms: u32) -> VelloCpu {
+    fn drawn(spec: FxSpec, ms: u32) -> Rgba {
         drawn_in(&THEME, spec, ms)
     }
 
-    fn drawn_in(theme: &Theme, spec: FxSpec, ms: u32) -> VelloCpu {
-        let mut s = fusuma_render_vello_cpu::new(60, 20).unwrap();
+    fn drawn_in(theme: &Theme, spec: FxSpec, ms: u32) -> Rgba {
+        let mut s = sumie::new(60, 20).unwrap();
         let mut t = Tree::<4>::new();
         let root = t.column(None, Style::new()).unwrap();
         t.custom(
@@ -968,7 +968,7 @@ mod tests {
         s
     }
 
-    fn px(s: &VelloCpu, x: i32, y: i32) -> Color {
+    fn px(s: &Rgba, x: i32, y: i32) -> Color {
         s.pixel(x, y).unwrap()
     }
 
@@ -1024,7 +1024,7 @@ mod tests {
         let base = px(&drawn(spec, 0), 30, 10);
         // Band of 15: at 400 ms it starts at 0.4*75-15 = 15 and lights 15..30, brightest in the middle (22).
         let s = drawn(spec, 400);
-        let lit = |s: &VelloCpu, x| {
+        let lit = |s: &Rgba, x| {
             let c = px(s, x, 10);
             u32::from(c.r) + u32::from(c.g) + u32::from(c.b)
         };
@@ -1082,7 +1082,7 @@ mod tests {
         let plain = drawn(spec.strength(0), 0);
         let sum = |c: Color| u32::from(c.r) + u32::from(c.g) + u32::from(c.b);
         // How far a pixel is from the same pixel with no light.
-        let lit = |s: &VelloCpu, y: i32| sum(px(s, 30, y)).abs_diff(sum(px(&plain, 30, y)));
+        let lit = |s: &Rgba, y: i32| sum(px(s, 30, y)).abs_diff(sum(px(&plain, 30, y)));
         assert!(lit(&at_peak, 0) > 20, "the edge is lit");
         assert!(lit(&at_peak, 0) > lit(&at_peak, 5), "fading inward");
         assert_eq!(
@@ -1104,7 +1104,7 @@ mod tests {
             moved |= px(&a, x, 10) != px(&b, x, 10);
         }
         assert!(moved, "the discs moved");
-        let tinted = |s: &VelloCpu| {
+        let tinted = |s: &Rgba| {
             (0..60)
                 .filter(|&x| px(s, x, 10) != THEME.colors.surface)
                 .count()
@@ -1119,7 +1119,7 @@ mod tests {
 
     #[test]
     fn the_clock_wraps_and_a_stopped_effect_asks_for_no_frames() {
-        let mut s = fusuma_render_vello_cpu::new(60, 20).unwrap();
+        let mut s = sumie::new(60, 20).unwrap();
         let mut t = Tree::<4>::new();
         let root = t.column(None, Style::new()).unwrap();
         t.custom(Some(root), &FX, FxSpec::shimmer().period(100), Style::new())
@@ -1142,7 +1142,7 @@ mod tests {
 
     /// A frosted 30x30 card over a bright backdrop, on glass that cannot blur, painted with `theme`.
     fn frosted(theme: &Theme) -> Color {
-        let mut s = fusuma_render_vello_cpu::new(40, 40).unwrap();
+        let mut s = sumie::new(40, 40).unwrap();
         let mut t = Tree::<4>::new();
         let card = t
             .column(
@@ -1320,7 +1320,7 @@ mod tests {
         let still = |t: &Theme| drawn_in(t, spec.strength(0), 0);
         let (a, b) = (drawn_in(&chasing, spec, 0), drawn_in(&THEME, spec, 0));
         let (pc, ps) = (still(&chasing), still(&THEME));
-        let d = |x: &VelloCpu, p: &VelloCpu, px_: (i32, i32)| {
+        let d = |x: &Rgba, p: &Rgba, px_: (i32, i32)| {
             sum(px(x, px_.0, px_.1)).abs_diff(sum(px(p, px_.0, px_.1)))
         };
         assert!(

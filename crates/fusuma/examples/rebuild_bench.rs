@@ -43,7 +43,7 @@ fn run<const N: usize, const K: usize>(rows: usize) {
         )
         .unwrap();
     let mut host: Box<Host<Msg, K>> = Box::new(Host::new());
-    let measure = fusuma_render_vello_cpu::new(8, 8).unwrap();
+    let measure = sumie::new(8, 8).unwrap();
     let data: Vec<u32> = (0..rows as u32).collect();
 
     let t = Instant::now();
@@ -86,7 +86,7 @@ fn run_virtual(rows: usize) {
     let mut tree: Box<Tree<64>> = Box::new(Tree::new());
     let root: NodeId = tree.column(None, Style::new().padding(4)).unwrap();
     let mut host: Box<Host<Msg, 8>> = Box::new(Host::new());
-    let measure = fusuma_render_vello_cpu::new(8, 8).unwrap();
+    let measure = sumie::new(8, 8).unwrap();
     let names: Vec<String> = (0..rows).map(|i| format!("row {i}")).collect();
     let view = || (virtual_list(names.len(), 24, 30, |i| names[i].as_str()).on_pick(Msg::Row),);
     let t = Instant::now();

@@ -2,11 +2,10 @@
 # ──────────────────────────────────────────────────────────────────────────────
 # Fusuma — the showcase in a web page (examples/showcase-web)
 # ──────────────────────────────────────────────────────────────────────────────
-# WebAssembly with Vello on the CPU drawing one canvas. `build` compiles the crate for `wasm32-unknown-unknown` and runs
+# WebAssembly with sumie drawing one canvas. `build` compiles the crate for `wasm32-unknown-unknown` and runs
 # `wasm-bindgen` over it into `examples/showcase-web/pkg`; `serve` serves that directory.
 #
-# The build turns on WebAssembly's 128-bit SIMD (`simd128`): Vello on the CPU picks its fast paths by it at compile time and
-# is a scalar fallback without it. Every current browser
+# The build turns on WebAssembly's 128-bit SIMD (`simd128`), which the compiler uses where it can. Every current browser
 # has it (Chrome 91, Firefox 89, Safari 16.4); `--no-simd` builds for one that does not.
 #
 #   nu scripts/web.nu install              # the wasm target and wasm-bindgen's CLI, if missing

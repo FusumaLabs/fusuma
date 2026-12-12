@@ -15,8 +15,8 @@
 
 use fusuma_render::effects::Shadow;
 use fusuma_render::{Color, Probe, Rect, Renderer};
-use fusuma_render_vello_common::{color::AlphaColor, kurbo::Rect as K};
 use sumie::{Embedded, Frame32};
+use vello_oracle::common::{color::AlphaColor, kurbo::Rect as K};
 
 type Sumie = Embedded<Frame32<Vec<u32>>, Vec<u32>>;
 
@@ -25,8 +25,8 @@ fn sumie(w: u16, h: u16) -> Sumie {
     Embedded::with_layers(frame, vec![0u32; usize::from(w) * usize::from(h) * 2])
 }
 
-fn vello(w: u16, h: u16) -> fusuma_render_vello_cpu::VelloCpu {
-    fusuma_render_vello_cpu::new(w.into(), h.into()).unwrap()
+fn vello(w: u16, h: u16) -> vello_oracle::VelloCpu {
+    vello_oracle::new(w.into(), h.into()).unwrap()
 }
 
 /// How far apart two pictures are: the mean and the largest difference of a channel, in 255ths.
@@ -62,7 +62,7 @@ fn apart(a: &(impl Probe + ?Sized), b: &(impl Probe + ?Sized), w: i32, h: i32) -
 
 /// The shadow Vello draws for `s` under a box of `rect` with corners of `radius`: its blurred rounded box, with the
 /// deviation `sumie` keeps to (3/8 of the blur).
-fn vello_shadow(r: &mut fusuma_render_vello_cpu::VelloCpu, rect: Rect, radius: u32, s: Shadow) {
+fn vello_shadow(r: &mut vello_oracle::VelloCpu, rect: Rect, radius: u32, s: Shadow) {
     let spread = f64::from(s.spread);
     let k = K::new(
         f64::from(rect.x + s.offset.0) - spread,
@@ -856,16 +856,16 @@ fn painted_borders_are_vellos() {
 /// Vello filling `rect` with `image` over `place`, extended by `extend` and sampled by `sampling`, straight through
 /// `vello_cpu` (the adapter has no extend modes).
 fn vello_image(
-    r: &mut fusuma_render_vello_cpu::VelloCpu,
+    r: &mut vello_oracle::VelloCpu,
     rect: Rect,
     image: &fusuma_render::Image<'_>,
     place: Rect,
     extend: fusuma_render::Extend,
 ) {
-    use fusuma_render_vello_common::peniko;
     use vello_cpu::{
         Image as PaintImage, ImageSource, PaintType, PixelMetadata, Pixmap, kurbo::Affine,
     };
+    use vello_oracle::common::peniko;
     let pixmap = Pixmap::from_parts(
         image.rgba().to_vec(),
         image.width() as u16,
@@ -1095,8 +1095,8 @@ fn drop_shadows_are_vellos() {
 #[test]
 fn compose_layers_are_vellos() {
     use fusuma_render::Compose;
-    use fusuma_render_vello_common::peniko;
     use vello_cpu::kurbo::Shape as _;
+    use vello_oracle::common::peniko;
     let (w, h) = (100u16, 80u16);
     // A picture with a see-through part, so every operator shows: a box, and a translucent one.
     let under = |r: &mut dyn FnMut(Rect, Color)| {

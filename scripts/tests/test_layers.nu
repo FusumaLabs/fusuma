@@ -11,23 +11,24 @@ def pkg [name: string, deps: list<string>]: nothing -> record {
 
 def "test layers: crates are told apart by name" [] {
     assert (is_renderer "fusuma-render")
-    assert (is_renderer "fusuma-render-vello-cpu")
+    assert (is_renderer "fusuma-render-integer")
+    assert (is_renderer "sumie")
     assert (not (is_renderer "fusuma-renderer-ui"))
     assert (not (is_renderer "fusuma"))
     assert (is_toolkit "fusuma")
     assert (is_toolkit "fusuma")
     assert (is_toolkit "fusuma-renderer-ui")
     assert (not (is_toolkit "fusuma-render-integer"))
-    assert (not (is_toolkit "vello_cpu"))
+    assert (not (is_toolkit "skrifa"))
 }
 
 def "test layers: a renderer crate that depends on the toolkit is reported" [] {
-    let bad = violations [(pkg fusuma-render-vello-cpu [vello_cpu fusuma]) (pkg fusuma-render [])]
-    assert equal $bad [{ from: fusuma-render-vello-cpu, to: fusuma }]
+    let bad = violations [(pkg sumie [skrifa fusuma]) (pkg fusuma-render [])]
+    assert equal $bad [{ from: sumie, to: fusuma }]
 }
 
 def "test layers: renderer crates may depend on each other, and the toolkit on the renderer" [] {
-    assert equal (violations [(pkg fusuma-render-vello-cpu [fusuma-render fusuma-render-integer])]) []
+    assert equal (violations [(pkg sumie [fusuma-render fusuma-render-integer])]) []
     assert equal (violations [(pkg fusuma [fusuma-render fusuma-render-integer]) (pkg fusuma-widgets [fusuma])]) []
 }
 
@@ -37,8 +38,8 @@ def "test layers: text and font crates are drawing support, which a renderer may
     assert (not (is_toolkit "fusuma-icons"))
     assert (not (is_toolkit "fusuma-atlas"))
     assert (is_toolkit "fusuma-ui")
-    assert equal (violations [(pkg fusuma-render-vello-common [fusuma-render fusuma-text fusuma-fonts])]) []
-    assert equal (violations [(pkg fusuma-render-vello-cpu [fusuma-text fusuma-ui])] | length) 1
+    assert equal (violations [(pkg sumie [fusuma-render fusuma-text fusuma-fonts])]) []
+    assert equal (violations [(pkg sumie [fusuma-text fusuma-ui])] | length) 1
 }
 
 def "test layers: unrelated crates and empty lists are fine" [] {

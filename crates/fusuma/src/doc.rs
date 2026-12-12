@@ -85,7 +85,7 @@ pub fn picture<M: Clone, V: View<M>>(name: &str, view: &V) {
         host.sync(&mut tree, Some(root), view)
             .expect("the view builds");
         // Laid out tall, to see how tall it wants to be; then drawn on a surface of that height.
-        let probe = fusuma_render_vello_cpu::new(PICTURE_W, 900).expect("a surface");
+        let probe = sumie::new(PICTURE_W, 900).expect("a surface");
         tree.update(&probe, &theme, Rect::new(0, 0, PICTURE_W, 900));
         let height = tree
             .children(root)
@@ -96,8 +96,7 @@ pub fn picture<M: Clone, V: View<M>>(name: &str, view: &V) {
             + 12;
         // A dialog or a sheet fills the whole probe: show it on a small screen instead of a tall one.
         let height = if height >= 900 { 300 } else { height };
-        let mut surface =
-            fusuma_render_vello_cpu::new(PICTURE_W, height.clamp(120, 900)).expect("a surface");
+        let mut surface = sumie::new(PICTURE_W, height.clamp(120, 900)).expect("a surface");
         tree.update(
             &surface,
             &theme,
@@ -105,7 +104,7 @@ pub fn picture<M: Clone, V: View<M>>(name: &str, view: &V) {
         );
         fusuma_render::Renderer::clear(&mut surface, theme.colors.background).expect("clear");
         tree.paint(&mut surface, &theme).expect("paint");
-        let png = fusuma_render_vello_cpu::png(&surface).expect("a PNG");
+        let png = sumie::png(&surface).expect("a PNG");
         std::fs::write(
             std::path::Path::new(&dir).join(format!("{name}-{look}.png")),
             png,

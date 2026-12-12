@@ -3,7 +3,7 @@
 # Fusuma — screenshot tests of the web showcase
 # ──────────────────────────────────────────────────────────────────────────────
 # Builds the web showcase, loads each page in a headless Chromium (`?renderer=cpu&still=1&page=..&dark=..`) and
-# compares the screenshot with the picture the native Vello CPU renderer draws for the same start
+# compares the screenshot with the picture sumie draws natively for the same start
 # (`FUSUMA_WEB_REFERENCE`, see `examples/gallery`). Both run the same code, so the pictures are expected to be the
 # same pixel for pixel; `--tolerance` is how many pixels (as a fraction of the screen) may differ (default 0.1 %).
 #
@@ -84,7 +84,7 @@ def main [
     mkdir $OUT
     let refs = $"($OUT)/reference"
     mkdir $refs
-    print -e "reference pictures (native Vello CPU)"
+    print -e "reference pictures (native sumie)"
     with-env { FUSUMA_WEB_REFERENCE: ($refs | path expand) } {
         ^cargo test -p fusuma-gallery web_reference
     }

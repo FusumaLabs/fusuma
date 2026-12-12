@@ -154,12 +154,12 @@ mod tests {
     use crate::theme::{ButtonVariant, TextRole};
     use crate::tree::Style;
     use fusuma_render::{Point, Rect};
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
     const THEME: Theme = crate::theme::BITMAP_TEST;
 
-    fn screen() -> VelloCpu {
-        fusuma_render_vello_cpu::new(8, 8).unwrap()
+    fn screen() -> Rgba {
+        sumie::new(8, 8).unwrap()
     }
 
     fn app() -> (Tree<8>, crate::tree::NodeId, crate::tree::NodeId, Point) {

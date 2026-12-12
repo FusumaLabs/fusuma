@@ -386,7 +386,7 @@ impl<const N: usize> Tree<N> {
 #[cfg(test)]
 mod tests {
     use fusuma_render::Rect;
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
     use super::*;
     use crate::theme::{ButtonVariant, Theme};
@@ -394,8 +394,8 @@ mod tests {
 
     const THEME: Theme = crate::theme::BITMAP_TEST;
 
-    fn screen() -> VelloCpu {
-        fusuma_render_vello_cpu::new(8, 8).unwrap()
+    fn screen() -> Rgba {
+        sumie::new(8, 8).unwrap()
     }
 
     struct Ui {

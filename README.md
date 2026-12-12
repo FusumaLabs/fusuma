@@ -16,8 +16,9 @@ screen can be arranged in many ways without being rebuilt. The default design ca
 paper.
 
 A UI toolkit that runs smoothly on many platforms, from an ESP32 board to a desktop window, a phone and a browser: the same widgets, layout, focus, scrolling, dialogs and animation,
-laid out by screen size. The renderer is picked for the device: Vello (GPU, else CPU) where it has SIMD, and on a
-microcontroller an integer renderer with smooth text and shapes of its own. Fonts, icons, colours and boards are
+laid out by screen size. Everything is drawn by Fusuma's own renderer, sumie: on RGBA8 on a desktop, a phone and in a
+browser, and on RGB565 (the integer renderer) on a microcontroller, with smooth text and shapes on both. Vello is its
+reference and a source of ideas, not a dependency. Fonts, icons, colours and boards are
 data (`fusuma.toml`, a font catalog, `board.toml`), not code.
 
 Not published yet: breaking changes are fine.
@@ -40,7 +41,7 @@ fn build(t: &mut Tree<64>) -> Result<(), fusuma::BuildError> {
 ```toml
 # fusuma.toml: every key is optional
 [render]
-backend = "auto"      # auto, integer, sumie, vello-cpu or vello-gpu
+backend = "auto"      # auto, integer or sumie
 
 [fonts]
 preset = "legible"    # fusuma, material, legible, plex or noto
@@ -71,7 +72,8 @@ just showcase-esp-restore      # boot the board's factory app again
 | [`fusuma-anim`](crates/fusuma-anim) | easing, tweens, keyframes, springs, fling decay, clips, in fixed point | yes |
 | [`fusuma-render`](crates/fusuma-render) | the `Renderer` trait, geometry, colours, paths, the conformance suite every backend passes | yes |
 | [`fusuma-render-integer`](crates/fusuma-render-integer) | the integer renderer for microcontrollers: RGB565, smooth text from glyph atlases, smooth shapes, Lucide icons from their shapes | yes |
-| [`fusuma-render-vello-cpu`](crates/fusuma-render-vello-cpu), [`fusuma-render-vello`](crates/fusuma-render-vello) | Vello on the CPU and on the GPU (`wgpu`), sharing [`-vello-common`](crates/fusuma-render-vello-common) | CPU with `libm` |
+| [`sumie`](crates/sumie) | Fusuma's renderer: exact-area anti-aliasing, shadows, gradients, images, filters, transforms, text laid out at run time; RGBA8 and RGB565 | yes (more with `alloc`) |
+| [`vello-oracle`](crates/vello-oracle) | Vello on the CPU behind the trait, only to test sumie against (never published) | no |
 | [`fusuma-text`](crates/fusuma-text) | Parley layout over the linked fonts | with alloc |
 | [`fusuma-icons`](crates/fusuma-icons) | every [Lucide](https://lucide.dev/icons/) icon (2431) as a typed `Icon` enum, with the font in three formats, each as SVG, and as Bézier shapes | yes |
 | [`fusuma-atlas`](crates/fusuma-atlas) | the glyph atlas types the fonts and icons crates generate | yes |

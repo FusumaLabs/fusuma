@@ -277,9 +277,9 @@ impl<const N: usize> Tree<N> {
 
 #[cfg(test)]
 mod tests {
+    use ::sumie::Rgba;
     use fusuma_render::{Color, Point, Probe, Rect, Renderer, Size, TextStyle};
     use fusuma_render_integer::{Embedded, Frame};
-    use fusuma_render_vello_cpu::{Scene, VelloCpu};
 
     use crate::event::Pointer;
     use crate::theme::{Round, Surface, Theme};
@@ -298,25 +298,13 @@ mod tests {
         fn hint(&mut self, region: Rect);
     }
 
-    impl Back for VelloCpu {
+    impl Back for Rgba {
         fn make(w: u32, h: u32) -> Self {
-            fusuma_render_vello_cpu::new(w, h).unwrap()
+            ::sumie::new(w, h).unwrap()
         }
-        fn begin(&mut self) {
-            self.with_scene(Scene::reset);
-        }
-        fn after(&mut self, drew: bool) {
-            // Vello renders when the pixels are first read; a platform does that at the end of every frame that
-            // drew. After a frame that drew nothing, reading them must not render the empty scene over the picture.
-            if drew {
-                let _ = self.pixel(0, 0);
-            } else {
-                self.with_scene(|sc| Scene::add_damage(sc, (0, 0, 0, 0)));
-            }
-        }
-        fn hint(&mut self, region: Rect) {
-            self.with_scene(|s| Scene::set_damage(s, (region.x, region.y, region.w, region.h)));
-        }
+        fn begin(&mut self) {}
+        fn after(&mut self, _drew: bool) {}
+        fn hint(&mut self, _region: Rect) {}
     }
 
     type Integer = Embedded<Frame<Vec<u16>>>;
@@ -333,7 +321,7 @@ mod tests {
     /// Every test below, on both renderers: the toolkit's scroll shift must be exact on each.
     macro_rules! on_both {
         ($($name:ident),* $(,)?) => {
-            mod vello_cpu { $(#[test] fn $name() { super::$name::<super::VelloCpu>(); })* }
+            mod on_sumie { $(#[test] fn $name() { super::$name::<super::Rgba>(); })* }
             mod integer { $(#[test] fn $name() { super::$name::<super::Integer>(); })* }
         };
     }

@@ -86,7 +86,7 @@ mod tests {
     use fusuma_render::{
         Capabilities, Color, Image, PathCmd, Point, Rect, Renderer, Size, TextStyle,
     };
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
     /// Every character 10 wide.
     fn tens(s: &str) -> u32 {
@@ -144,14 +144,10 @@ mod tests {
     }
 
     /// A renderer that keeps every text it is asked to draw.
-    struct Said(
-        VelloCpu,
-        std::vec::Vec<std::string::String>,
-        std::vec::Vec<i32>,
-    );
+    struct Said(Rgba, std::vec::Vec<std::string::String>, std::vec::Vec<i32>);
 
     impl Renderer for Said {
-        type Error = <VelloCpu as Renderer>::Error;
+        type Error = <Rgba as Renderer>::Error;
         fn size(&self) -> Size {
             self.0.size()
         }
@@ -205,7 +201,7 @@ mod tests {
     fn a_label_narrower_than_its_text_is_drawn_with_an_ellipsis_that_fits_its_box() {
         let theme = Theme::DARK;
         let mut r = Said(
-            fusuma_render_vello_cpu::new(200, 80).unwrap(),
+            sumie::new(200, 80).unwrap(),
             std::vec::Vec::new(),
             std::vec::Vec::new(),
         );
@@ -256,7 +252,7 @@ mod tests {
     ) -> (std::vec::Vec<std::string::String>, u32, u32) {
         let theme = Theme::DARK;
         let mut r = Said(
-            fusuma_render_vello_cpu::new(300, 300).unwrap(),
+            sumie::new(300, 300).unwrap(),
             std::vec::Vec::new(),
             std::vec::Vec::new(),
         );
@@ -295,7 +291,7 @@ mod tests {
         let _ = (all_h, line);
         // The marked line fits its width.
         let theme = Theme::DARK;
-        let r = fusuma_render_vello_cpu::new(10, 10).unwrap();
+        let r = sumie::new(10, 10).unwrap();
         assert!(r.measure_text(&two[1], &theme.text_style(TextRole::Body)).w <= 90);
     }
 
@@ -318,7 +314,7 @@ mod tests {
     #[test]
     fn a_clamped_paragraph_is_as_tall_as_its_lines() {
         let theme = Theme::DARK;
-        let r = fusuma_render_vello_cpu::new(300, 300).unwrap();
+        let r = sumie::new(300, 300).unwrap();
         let mut t = Tree::<8>::new();
         let root = t.column(None, Style::new()).unwrap();
         let p = t
@@ -369,7 +365,7 @@ mod tests {
         let theme = Theme::DARK;
         let long = "Something far too long for it";
         let mut r = Said(
-            fusuma_render_vello_cpu::new(240, 200).unwrap(),
+            sumie::new(240, 200).unwrap(),
             std::vec::Vec::new(),
             std::vec::Vec::new(),
         );

@@ -28,7 +28,7 @@ pub struct Timing {
     pub input_us: u32,
     /// The app's frame: layout and the paint commands (with the integer renderer, the drawing itself).
     pub draw_us: u32,
-    /// Turning the paint commands into pixels, for a renderer that does it lazily (Vello); 0 for the integer one.
+    /// Turning the paint commands into pixels, for a renderer that does it lazily; 0 for those linked here.
     pub raster_us: u32,
     /// The board showing the region: copying or converting the rows and the transfer to the panel.
     pub present_us: u32,
@@ -599,7 +599,11 @@ mod tests {
             d.step(10_000).unwrap().shown.is_some(),
             "the focus ring is drawn"
         );
-        assert!(Driver::new(Showcase::new(10, 10), Fake::new(10, 10), Backend::VelloGpu).is_none());
+        assert_eq!(
+            Driver::new(Showcase::new(10, 10), Fake::new(10, 10), Backend::Sumie).is_some(),
+            cfg!(feature = "sumie"),
+            "sumie only when linked"
+        );
     }
 
     #[test]

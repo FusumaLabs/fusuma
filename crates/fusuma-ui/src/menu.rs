@@ -78,7 +78,7 @@ impl<const N: usize> Tree<N> {
 #[cfg(test)]
 mod tests {
     use fusuma_render::{Point, Probe, Rect, Renderer};
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
     use crate::event::Pointer;
     use crate::focus::Key;
@@ -89,8 +89,8 @@ mod tests {
     const W: u32 = 200;
     const H: u32 = 240;
 
-    fn screen() -> VelloCpu {
-        fusuma_render_vello_cpu::new(W, H).unwrap()
+    fn screen() -> Rgba {
+        sumie::new(W, H).unwrap()
     }
 
     struct Ui {

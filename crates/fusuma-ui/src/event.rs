@@ -76,10 +76,20 @@ impl<const N: usize> Tree<N> {
         // The bar is thin across and long along: widen the thin side.
         if r.w <= r.h {
             let g = grow(r.w);
-            fusuma_render::Rect::new(r.x - g as i32, r.y, r.w + 2 * g, r.h)
+            fusuma_render::Rect::new(
+                r.x.saturating_sub(g as i32),
+                r.y,
+                r.w.saturating_add(2 * g),
+                r.h,
+            )
         } else {
             let g = grow(r.h);
-            fusuma_render::Rect::new(r.x, r.y - g as i32, r.w, r.h + 2 * g)
+            fusuma_render::Rect::new(
+                r.x,
+                r.y.saturating_sub(g as i32),
+                r.w,
+                r.h.saturating_add(2 * g),
+            )
         }
     }
 
@@ -417,13 +427,26 @@ impl<const N: usize> Tree<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_splitter_at_the_end_of_the_coordinates_grows_without_overflow() {
+        // Found by the `ui` fuzz target: a bar at the very left or top of `i32`.
+        let k = Kind::Splitter { permille: 500 };
+        let r = Tree::<4>::hit_rect(&k, fusuma_render::Rect::new(i32::MIN, 0, 1, 40));
+        assert_eq!(
+            (r.x, r.w),
+            (i32::MIN, 1 + 2 * (SPLITTER_HIT.saturating_sub(1) / 2))
+        );
+        let r = Tree::<4>::hit_rect(&k, fusuma_render::Rect::new(0, i32::MIN, 40, 1));
+        assert_eq!(r.y, i32::MIN);
+    }
     use crate::theme::{ButtonVariant, TextRole, Theme};
     use crate::tree::{ActionKind, Style};
     use fusuma_render::Rect;
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
-    fn screen() -> VelloCpu {
-        fusuma_render_vello_cpu::new(8, 8).unwrap()
+    fn screen() -> Rgba {
+        sumie::new(8, 8).unwrap()
     }
 
     /// A column with a heading and two buttons, laid out in a 200 x 200 area.

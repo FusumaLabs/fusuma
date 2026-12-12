@@ -1232,12 +1232,12 @@ mod tests {
     use crate::theme::TextRole;
     use crate::tree::{CrossAlign, Style};
     use fusuma_render::Probe;
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
     const THEME: Theme = crate::theme::BITMAP_TEST;
 
-    fn screen() -> VelloCpu {
-        fusuma_render_vello_cpu::new(240, 320).unwrap()
+    fn screen() -> Rgba {
+        sumie::new(240, 320).unwrap()
     }
 
     struct Form {
@@ -1400,7 +1400,7 @@ mod tests {
         assert_eq!(f.t.text(f.bar), None);
     }
 
-    fn frame(t: &mut Tree<16>, s: &mut VelloCpu) {
+    fn frame(t: &mut Tree<16>, s: &mut Rgba) {
         t.update(s, &THEME, Rect::new(0, 0, 240, 320));
         s.clear(THEME.colors.background).unwrap();
         t.paint(s, &THEME).unwrap();
@@ -1424,7 +1424,7 @@ mod tests {
         let mut f = form();
         let mut s = screen();
         frame(&mut f.t, &mut s);
-        let dot = |t: &Tree<16>, s: &VelloCpu, id| {
+        let dot = |t: &Tree<16>, s: &Rgba, id| {
             let c = centre_of_indicator(t, id);
             s.pixel(c.x, c.y).unwrap()
         };
@@ -1536,7 +1536,7 @@ mod tests {
         let r = c.t.rect(c.sw).unwrap();
         // The left end of the track: the knob is at the other end when it is on.
         let on_track = (r.x + 2, r.y + (r.h / 2) as i32);
-        let paint = |t: &mut Tree<8>, s: &mut VelloCpu| {
+        let paint = |t: &mut Tree<8>, s: &mut Rgba| {
             t.update(s, &THEME, Rect::new(0, 0, 240, 320));
             s.clear(THEME.colors.background).unwrap();
             t.paint(s, &THEME).unwrap();
@@ -2056,7 +2056,7 @@ mod tests {
         t.set_image_fit(img, fusuma_render::Fit::Fill);
         let mut r = screen();
         t.update(&r, &THEME, Rect::new(0, 0, 100, 100));
-        let row = |t: &mut Tree<8>, r: &mut VelloCpu| {
+        let row = |t: &mut Tree<8>, r: &mut Rgba| {
             r.clear(Color::rgb(255, 0, 0)).unwrap();
             t.paint(r, &THEME).unwrap();
             let b = t.rect(img).unwrap();
@@ -2172,7 +2172,7 @@ mod tests {
         assert_eq!(t.len(), 1, "a refused image leaves no node behind");
     }
 
-    fn chart_pic(style: crate::tree::ChartStyle, samples: &[u8]) -> (VelloCpu, Rect) {
+    fn chart_pic(style: crate::tree::ChartStyle, samples: &[u8]) -> (Rgba, Rect) {
         use fusuma_render::Renderer;
         let mut t = Tree::<4>::new();
         let root = t.column(None, Style::new().padding(10)).unwrap();
@@ -2191,7 +2191,7 @@ mod tests {
         (r, rect)
     }
 
-    fn lit(r: &VelloCpu, g: Rect, x: i32) -> std::vec::Vec<i32> {
+    fn lit(r: &Rgba, g: Rect, x: i32) -> std::vec::Vec<i32> {
         (g.y..g.bottom())
             .filter(|&y| r.pixel(x, y) == Some(THEME.colors.primary))
             .collect()

@@ -3179,11 +3179,11 @@ mod tests {
     use fusuma::Icon;
     use fusuma::render::{Point, Probe};
 
-    fn app() -> (Showcase, fusuma::renderers::vello_cpu::VelloCpu) {
+    fn app() -> (Showcase, fusuma::renderers::sumie::Rgba) {
         let mut s = Showcase::new(1024, 600);
         s.send(Msg::Sliding(false));
         s.set_page(Page::Buttons);
-        let mut r = fusuma::renderers::vello_cpu::new(1024, 600).unwrap();
+        let mut r = fusuma::renderers::sumie::new(1024, 600).unwrap();
         assert!(s.frame(&mut r).unwrap().is_some());
         (s, r)
     }
@@ -3197,7 +3197,7 @@ mod tests {
             .unwrap_or_else(|| panic!("no {icon:?} on the page"))
     }
 
-    fn tap_icon(s: &mut Showcase, r: &mut fusuma::renderers::vello_cpu::VelloCpu, icon: Icon) {
+    fn tap_icon(s: &mut Showcase, r: &mut fusuma::renderers::sumie::Rgba, icon: Icon) {
         let id = by_icon(s, icon);
         s.app.tree_mut().focus(id);
         s.frame(r).unwrap();
@@ -3205,7 +3205,7 @@ mod tests {
     }
 
     fn tap(s: &mut Showcase, id: NodeId) {
-        let measure = fusuma::renderers::vello_cpu::new(8, 8).unwrap();
+        let measure = fusuma::renderers::sumie::new(8, 8).unwrap();
         s.layout(&measure);
         let r = s.rect_of(id).unwrap();
         let p = Point::new(r.x + (r.w / 2) as i32, r.y + (r.h / 2) as i32);
@@ -3462,7 +3462,7 @@ mod tests {
         assert_eq!(rows(&s), palette_order(Design::Fusuma).count());
         // A palette row switches the palette and closes the menu; the button names it.
         if let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") {
-            let png = fusuma::renderers::vello_cpu::png(&r).unwrap();
+            let png = fusuma::renderers::sumie::png(&r).unwrap();
             std::fs::write(std::format!("{dir}/watch-theme-menu.png"), png).unwrap();
         }
         let ocean = Palette::ALL.iter().position(|p| p.name == "ocean").unwrap();
@@ -3647,7 +3647,7 @@ mod tests {
                         if dark { "dark" } else { "light" },
                         p.name()
                     );
-                    std::fs::write(name, fusuma::renderers::vello_cpu::png(&r).unwrap()).unwrap();
+                    std::fs::write(name, fusuma::renderers::sumie::png(&r).unwrap()).unwrap();
                 }
             }
         }
@@ -3721,7 +3721,7 @@ mod tests {
             );
             std::fs::write(
                 std::format!("{dir}/code-buttons.png"),
-                fusuma::renderers::vello_cpu::png(&r).unwrap(),
+                fusuma::renderers::sumie::png(&r).unwrap(),
             )
             .unwrap();
         }
@@ -3776,7 +3776,7 @@ mod tests {
         let mut s = Showcase::new(1280, 800);
         s.send(Msg::Sliding(false));
         s.set_page(page);
-        let mut r = fusuma::renderers::vello_cpu::new(1280, 800).unwrap();
+        let mut r = fusuma::renderers::sumie::new(1280, 800).unwrap();
         s.frame(&mut r).unwrap();
         let id = s
             .tree()
@@ -3914,7 +3914,7 @@ mod tests {
         let (mut s, mut r) = app();
         let before = s.rect_of(s.theme_button().unwrap()).unwrap();
         App::resized(&mut s, 800, 480, 100);
-        let mut small = fusuma::renderers::vello_cpu::new(800, 480).unwrap();
+        let mut small = fusuma::renderers::sumie::new(800, 480).unwrap();
         let region = s.frame(&mut small).unwrap().unwrap();
         assert_eq!(
             region,
@@ -3944,7 +3944,7 @@ mod tests {
         assert_eq!(s.theme().text.body, base_text * 2);
         assert_eq!(s.page(), Page::Controls, "the page on show is kept");
         assert_eq!(s.clicks(), 1, "so is the state");
-        let mut big = fusuma::renderers::vello_cpu::new(2048, 1200).unwrap();
+        let mut big = fusuma::renderers::sumie::new(2048, 1200).unwrap();
         s.frame(&mut big).unwrap();
         let side = s.rect_of(s.sidebar_item(Page::Buttons).unwrap()).unwrap();
         assert!(side.w > 2 * 200, "the sidebar is twice as wide: {side:?}");
@@ -4003,7 +4003,7 @@ mod tests {
         App::text(&mut s, "circle-");
         s.frame(&mut r).unwrap();
         if let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") {
-            let png = fusuma::renderers::vello_cpu::png(&r).unwrap();
+            let png = fusuma::renderers::sumie::png(&r).unwrap();
             std::fs::write(std::format!("{dir}/icons-filled.png"), png).unwrap();
         }
     }
@@ -4068,7 +4068,7 @@ mod tests {
             s.send(pages::PageMsg::CornerShape(shape));
             s.send(pages::PageMsg::Roundness(size));
             s.frame(&mut r).unwrap();
-            seen.push(fusuma::renderers::vello_cpu::png(&r).unwrap());
+            seen.push(fusuma::renderers::sumie::png(&r).unwrap());
             if let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") {
                 std::fs::write(
                     std::format!("{dir}/corners-{shape}.png"),
@@ -4090,7 +4090,7 @@ mod tests {
         if let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") {
             std::fs::write(
                 std::format!("{dir}/corners-cyberdeck.png"),
-                fusuma::renderers::vello_cpu::png(&r).unwrap(),
+                fusuma::renderers::sumie::png(&r).unwrap(),
             )
             .unwrap();
         }
@@ -4105,7 +4105,7 @@ mod tests {
             s.send(pages::PageMsg::Shadows(i as u8));
             s.frame(&mut r).unwrap();
             assert!(s.tree().len() < NODES);
-            let png = fusuma::renderers::vello_cpu::png(&r).unwrap();
+            let png = fusuma::renderers::sumie::png(&r).unwrap();
             if let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") {
                 std::fs::write(std::format!("{dir}/elevation-{name}.png"), &png).unwrap();
             }
@@ -4128,7 +4128,7 @@ mod tests {
                 App::tick(s, 1000);
                 s.redraw_all();
                 s.frame(&mut r).unwrap();
-                fusuma::renderers::vello_cpu::png(&r).unwrap()
+                fusuma::renderers::sumie::png(&r).unwrap()
             };
             let soft = shot(&mut s, 1000);
             let hard = shot(&mut s, 0);
@@ -4176,11 +4176,11 @@ mod tests {
         );
     }
 
-    fn phone() -> (Showcase, fusuma::renderers::vello_cpu::VelloCpu) {
+    fn phone() -> (Showcase, fusuma::renderers::sumie::Rgba) {
         let mut s = Showcase::new(600, 800);
         s.send(Msg::Sliding(false));
         s.set_page(Page::Buttons);
-        let mut r = fusuma::renderers::vello_cpu::new(600, 800).unwrap();
+        let mut r = fusuma::renderers::sumie::new(600, 800).unwrap();
         s.frame(&mut r).unwrap();
         (s, r)
     }
@@ -4440,7 +4440,7 @@ mod tests {
         App::resized(&mut s, 600, 800, 100);
         assert!(s.is_compact());
         assert_eq!((s.page(), s.is_dark()), (Page::Controls, false));
-        let mut small = fusuma::renderers::vello_cpu::new(600, 800).unwrap();
+        let mut small = fusuma::renderers::sumie::new(600, 800).unwrap();
         s.frame(&mut small).unwrap();
         assert_eq!(
             s.tree().text(s.theme_button().unwrap()),
@@ -4497,7 +4497,7 @@ mod tests {
                         if dark { "dark" } else { "light" },
                         p.name()
                     );
-                    std::fs::write(name, fusuma::renderers::vello_cpu::png(&r).unwrap()).unwrap();
+                    std::fs::write(name, fusuma::renderers::sumie::png(&r).unwrap()).unwrap();
                 }
             }
         }
@@ -4553,7 +4553,7 @@ mod tests {
                         if dark { "dark" } else { "light" },
                         p.name()
                     );
-                    std::fs::write(name, fusuma::renderers::vello_cpu::png(&r).unwrap()).unwrap();
+                    std::fs::write(name, fusuma::renderers::sumie::png(&r).unwrap()).unwrap();
                 }
             }
         }
@@ -4582,7 +4582,7 @@ mod tests {
                         if dark { "dark" } else { "light" },
                         p.name()
                     );
-                    std::fs::write(name, fusuma::renderers::vello_cpu::png(&r).unwrap()).unwrap();
+                    std::fs::write(name, fusuma::renderers::sumie::png(&r).unwrap()).unwrap();
                 }
             }
         }
@@ -4599,17 +4599,17 @@ mod tests {
             s.frame(&mut r).unwrap();
             std::fs::write(
                 std::format!("{dir}/phone-{}.png", p.name()),
-                fusuma::renderers::vello_cpu::png(&r).unwrap(),
+                fusuma::renderers::sumie::png(&r).unwrap(),
             )
             .unwrap();
             tap(&mut s, next);
         }
     }
 
-    fn watch() -> (Showcase, fusuma::renderers::vello_cpu::VelloCpu) {
+    fn watch() -> (Showcase, fusuma::renderers::sumie::Rgba) {
         let mut s = Showcase::new(410, 502);
         s.send(Msg::Sliding(false));
-        let mut r = fusuma::renderers::vello_cpu::new(410, 502).unwrap();
+        let mut r = fusuma::renderers::sumie::new(410, 502).unwrap();
         s.frame(&mut r).unwrap();
         (s, r)
     }
@@ -4619,7 +4619,7 @@ mod tests {
         let micro = |w, h| {
             let mut s = Showcase::new(w, h);
             s.send(Msg::Sliding(false));
-            let mut r = fusuma::renderers::vello_cpu::new(w, h).unwrap();
+            let mut r = fusuma::renderers::sumie::new(w, h).unwrap();
             s.frame(&mut r).unwrap();
             (s, r)
         };
@@ -4861,7 +4861,7 @@ mod tests {
         let (mut s, mut r) = watch();
         std::fs::write(
             std::format!("{dir}/watch-Home.png"),
-            fusuma::renderers::vello_cpu::png(&r).unwrap(),
+            fusuma::renderers::sumie::png(&r).unwrap(),
         )
         .unwrap();
         for p in Page::ALL.into_iter().filter(|p| *p != Page::Home) {
@@ -4869,7 +4869,7 @@ mod tests {
             s.frame(&mut r).unwrap();
             std::fs::write(
                 std::format!("{dir}/watch-{}.png", p.name()),
-                fusuma::renderers::vello_cpu::png(&r).unwrap(),
+                fusuma::renderers::sumie::png(&r).unwrap(),
             )
             .unwrap();
             close(&mut s);
@@ -4889,7 +4889,7 @@ mod tests {
         for r in [40u32, 60, 90] {
             let mut s = Showcase::new(410, 502);
             App::shape(&mut s, fusuma::Shape::Rounded(r));
-            let mut screen = fusuma::renderers::vello_cpu::new(410, 502).unwrap();
+            let mut screen = fusuma::renderers::sumie::new(410, 502).unwrap();
             s.frame(&mut screen).unwrap();
             let mut ids = std::vec![s.theme_button().unwrap()];
             ids.extend(Page::ALL.iter().filter_map(|p| s.tile(*p)));
@@ -4956,7 +4956,7 @@ mod tests {
         assert_eq!(plain.rect_of(plain.theme_button().unwrap()), Some(before));
         let mut round = Showcase::new(410, 502);
         App::shape(&mut round, fusuma::Shape::Rounded(60));
-        let mut r = fusuma::renderers::vello_cpu::new(410, 502).unwrap();
+        let mut r = fusuma::renderers::sumie::new(410, 502).unwrap();
         round.frame(&mut r).unwrap();
         let moved = round.rect_of(round.theme_button().unwrap()).unwrap();
         assert!(
@@ -4989,7 +4989,7 @@ mod tests {
             if let Some(m) = msg {
                 s.send(m);
             }
-            let mut r = fusuma::renderers::vello_cpu::new(400, 800).unwrap();
+            let mut r = fusuma::renderers::sumie::new(400, 800).unwrap();
             s.frame(&mut r).unwrap();
             s.rect_of(s.theme_button().unwrap()).unwrap()
         };
@@ -5020,7 +5020,7 @@ mod tests {
     fn the_shape_survives_a_resize_and_a_page_open_and_works_on_a_circle() {
         let mut s = Showcase::new(466, 466);
         App::shape(&mut s, fusuma::Shape::Circle);
-        let mut r = fusuma::renderers::vello_cpu::new(466, 466).unwrap();
+        let mut r = fusuma::renderers::sumie::new(466, 466).unwrap();
         s.frame(&mut r).unwrap();
         let tile = s.tile(Page::Shape).unwrap();
         let rc = s.rect_of(tile).unwrap();
@@ -5042,7 +5042,7 @@ mod tests {
         };
         let mut s = Showcase::new(410, 502);
         App::shape(&mut s, fusuma::Shape::Rounded(70));
-        let mut r = fusuma::renderers::vello_cpu::new(410, 502).unwrap();
+        let mut r = fusuma::renderers::sumie::new(410, 502).unwrap();
         s.frame(&mut r).unwrap();
         // The glass: what is outside the rounded corners is black, as on the real screen.
         for y in 0..502 {
@@ -5055,7 +5055,7 @@ mod tests {
         }
         std::fs::write(
             std::format!("{dir}/watch-rounded-home.png"),
-            fusuma::renderers::vello_cpu::png(&r).unwrap(),
+            fusuma::renderers::sumie::png(&r).unwrap(),
         )
         .unwrap();
     }
@@ -5130,7 +5130,7 @@ mod tests {
         ] {
             let mut s = Showcase::new(w, h);
             App::shape(&mut s, shape);
-            let mut r = fusuma::renderers::vello_cpu::new(w, h).unwrap();
+            let mut r = fusuma::renderers::sumie::new(w, h).unwrap();
             s.frame(&mut r).unwrap();
             if let Some(tile) = s.tile(Page::Buttons) {
                 tap_id(&mut s, tile);
@@ -5161,14 +5161,14 @@ mod tests {
     }
 
     /// The gallery as a desktop host shows it, `w` x `h` pixels: never a watch, whatever the width.
-    fn window(w: u32, h: u32) -> (Showcase, fusuma::renderers::vello_cpu::VelloCpu) {
+    fn window(w: u32, h: u32) -> (Showcase, fusuma::renderers::sumie::Rgba) {
         let mut s = Showcase::new(w, h);
         s.send(Msg::Sliding(false));
         App::screen(
             &mut s,
             fusuma::Screen::new(w, h).with_form_factor(fusuma::FormFactor::Desktop),
         );
-        let mut r = fusuma::renderers::vello_cpu::new(w, h).unwrap();
+        let mut r = fusuma::renderers::sumie::new(w, h).unwrap();
         s.frame(&mut r).unwrap();
         (s, r)
     }
@@ -5244,14 +5244,14 @@ mod tests {
                     fusuma::FormFactor::Desktop
                 };
                 App::screen(&mut s, fusuma::Screen::new(w, h).with_form_factor(form));
-                let mut r = fusuma::renderers::vello_cpu::new(w, h).unwrap();
+                let mut r = fusuma::renderers::sumie::new(w, h).unwrap();
                 s.frame(&mut r).unwrap();
                 s.set_page(page);
                 settle(&mut s);
                 s.frame(&mut r).unwrap();
                 std::fs::write(
                     std::format!("{dir}/r-{name}-{}.png", page.name()),
-                    fusuma::renderers::vello_cpu::png(&r).unwrap(),
+                    fusuma::renderers::sumie::png(&r).unwrap(),
                 )
                 .unwrap();
             }
@@ -5269,7 +5269,7 @@ mod tests {
         ] {
             let mut s = Showcase::new(w, h);
             App::shape(&mut s, shape);
-            let mut r = fusuma::renderers::vello_cpu::new(w, h).unwrap();
+            let mut r = fusuma::renderers::sumie::new(w, h).unwrap();
             s.frame(&mut r).unwrap();
             if let Some(tile) = s.tile(Page::Buttons) {
                 tap_id(&mut s, tile);
@@ -5282,7 +5282,7 @@ mod tests {
             s.frame(&mut r).unwrap();
             std::fs::write(
                 std::format!("{dir}/dialog-{name}.png"),
-                fusuma::renderers::vello_cpu::png(&r).unwrap(),
+                fusuma::renderers::sumie::png(&r).unwrap(),
             )
             .unwrap();
         }
@@ -5291,7 +5291,7 @@ mod tests {
     /// Lets the page that slid in settle, and lays it out.
     fn settle(s: &mut Showcase) {
         App::tick(s, 2000);
-        let measure = fusuma::renderers::vello_cpu::new(8, 8).unwrap();
+        let measure = fusuma::renderers::sumie::new(8, 8).unwrap();
         s.layout(&measure);
     }
 
@@ -5367,7 +5367,7 @@ mod tests {
         // What a person did is a list of messages, and the state is those messages applied in order: a host can record a
         // session and a test can play it back with no screen at all.
         let mut app: Runner<Demo, NODES, HANDLERS, 128> = Runner::new(1024, 600);
-        let mut r = fusuma::renderers::vello_cpu::new(1024, 600).unwrap();
+        let mut r = fusuma::renderers::sumie::new(1024, 600).unwrap();
         let press = |app: &mut Runner<Demo, NODES, HANDLERS, 128>, r: &mut _, id: Id| {
             app.frame(r).unwrap();
             let node = app.tree().find(id).unwrap_or_else(|| panic!("no {id:?}"));
@@ -5692,7 +5692,7 @@ mod tests {
         assert!(p.design_button().is_none());
         let theme = p.theme_button().unwrap();
         tap(&mut p, theme);
-        let mut r = fusuma::renderers::vello_cpu::new(500, 900).unwrap();
+        let mut r = fusuma::renderers::sumie::new(500, 900).unwrap();
         p.frame(&mut r).unwrap();
         assert!(p.find(nth(wid::DESIGN_ROW0, 1)).is_some());
         assert!(p.theme_row(2).is_some());
@@ -5848,7 +5848,7 @@ mod tests {
         settle(&mut s);
         s.frame(&mut r).unwrap();
         use fusuma::render::Probe;
-        let grab = |r: &fusuma::renderers::vello_cpu::VelloCpu| {
+        let grab = |r: &fusuma::renderers::sumie::Rgba| {
             let mut v = std::vec::Vec::new();
             for y in (0..600).step_by(3) {
                 for x in (0..1024).step_by(3) {
@@ -5923,25 +5923,24 @@ mod tests {
         go(&mut s, Page::Pickers);
         settle(&mut s);
         s.frame(&mut r).unwrap();
-        let press =
-            |s: &mut Showcase, r: &mut fusuma::renderers::vello_cpu::VelloCpu, name: &str| {
-                let id = s
-                    .tree()
-                    .semantics()
-                    .find(|n| n.name == name)
-                    .map(|n| n.id)
-                    .unwrap_or_else(|| panic!("no {name}"));
-                let _ = s.app.tree_mut().focus(id);
-                s.frame(r).unwrap();
-                s.layout(&fusuma::renderers::vello_cpu::new(8, 8).unwrap());
-                let at = s.rect_of(id).expect("placed");
-                let p = Point::new(at.x + (at.w / 2) as i32, at.y + (at.h / 2) as i32);
-                for e in [Pointer::Down(p), Pointer::Up(p), Pointer::Leave] {
-                    s.pointer(e);
-                }
-                settle(s);
-                s.frame(r).unwrap();
-            };
+        let press = |s: &mut Showcase, r: &mut fusuma::renderers::sumie::Rgba, name: &str| {
+            let id = s
+                .tree()
+                .semantics()
+                .find(|n| n.name == name)
+                .map(|n| n.id)
+                .unwrap_or_else(|| panic!("no {name}"));
+            let _ = s.app.tree_mut().focus(id);
+            s.frame(r).unwrap();
+            s.layout(&fusuma::renderers::sumie::new(8, 8).unwrap());
+            let at = s.rect_of(id).expect("placed");
+            let p = Point::new(at.x + (at.w / 2) as i32, at.y + (at.h / 2) as i32);
+            for e in [Pointer::Down(p), Pointer::Up(p), Pointer::Leave] {
+                s.pointer(e);
+            }
+            settle(s);
+            s.frame(r).unwrap();
+        };
         let tags = |s: &Showcase| {
             let x = s.model().x;
             (x.tag_n, x.tags[0], x.tags[1])
@@ -5991,26 +5990,25 @@ mod tests {
         settle(&mut s);
         s.frame(&mut r).unwrap();
         let has = |s: &Showcase, name: &str| s.tree().semantics().any(|n| n.name == name);
-        let press =
-            |s: &mut Showcase, r: &mut fusuma::renderers::vello_cpu::VelloCpu, name: &str| {
-                let id = s
-                    .tree()
-                    .semantics()
-                    .find(|n| n.name == name)
-                    .map(|n| n.id)
-                    .unwrap_or_else(|| panic!("no {name}"));
-                // A part of a page that scrolls is brought into view first, as a keyboard would.
-                let _ = s.app.tree_mut().focus(id);
-                s.frame(r).unwrap();
-                s.layout(&fusuma::renderers::vello_cpu::new(8, 8).unwrap());
-                let at = s.rect_of(id).expect("placed");
-                let p = Point::new(at.x + (at.w / 2) as i32, at.y + (at.h / 2) as i32);
-                for e in [Pointer::Down(p), Pointer::Up(p), Pointer::Leave] {
-                    s.pointer(e);
-                }
-                settle(s);
-                s.frame(r).unwrap();
-            };
+        let press = |s: &mut Showcase, r: &mut fusuma::renderers::sumie::Rgba, name: &str| {
+            let id = s
+                .tree()
+                .semantics()
+                .find(|n| n.name == name)
+                .map(|n| n.id)
+                .unwrap_or_else(|| panic!("no {name}"));
+            // A part of a page that scrolls is brought into view first, as a keyboard would.
+            let _ = s.app.tree_mut().focus(id);
+            s.frame(r).unwrap();
+            s.layout(&fusuma::renderers::sumie::new(8, 8).unwrap());
+            let at = s.rect_of(id).expect("placed");
+            let p = Point::new(at.x + (at.w / 2) as i32, at.y + (at.h / 2) as i32);
+            for e in [Pointer::Down(p), Pointer::Up(p), Pointer::Leave] {
+                s.pointer(e);
+            }
+            settle(s);
+            s.frame(r).unwrap();
+        };
         assert!(has(&s, "No messages") && has(&s, "Low battery"));
         // `grid_tracks`: a label column of a fixed width and a value column that takes the rest.
         assert!(has(&s, "Grace Hopper") && has(&s, "Analyst"));
@@ -6048,7 +6046,7 @@ mod tests {
             .unwrap();
         let _ = s.app.tree_mut().focus(ada);
         s.frame(&mut r).unwrap();
-        s.layout(&fusuma::renderers::vello_cpu::new(8, 8).unwrap());
+        s.layout(&fusuma::renderers::sumie::new(8, 8).unwrap());
         let at = s.rect_of(ada).unwrap();
         s.pointer(Pointer::Move(Point::new(at.x + 5, at.y + 5)));
         for _ in 0..6 {
@@ -6221,7 +6219,7 @@ mod tests {
         go(&mut s, Page::Vector);
         settle(&mut s);
         s.frame(&mut r).unwrap();
-        let grab = |r: &fusuma::renderers::vello_cpu::VelloCpu| {
+        let grab = |r: &fusuma::renderers::sumie::Rgba| {
             let mut v = std::vec::Vec::new();
             for y in (0..600).step_by(2) {
                 for x in (0..1024).step_by(2) {
@@ -6577,7 +6575,7 @@ mod tests {
         s.frame(&mut r).unwrap();
         std::fs::write(
             std::format!("{dir}/dropdown.png"),
-            fusuma::renderers::vello_cpu::png(&r).unwrap(),
+            fusuma::renderers::sumie::png(&r).unwrap(),
         )
         .unwrap();
         // The design dropdown, and the theme dropdown on a phone (one dropdown for both).
@@ -6588,23 +6586,23 @@ mod tests {
         s.frame(&mut r).unwrap();
         std::fs::write(
             std::format!("{dir}/dropdown-design.png"),
-            fusuma::renderers::vello_cpu::png(&r).unwrap(),
+            fusuma::renderers::sumie::png(&r).unwrap(),
         )
         .unwrap();
         let mut s = Showcase::new(500, 900);
-        let mut r = fusuma::renderers::vello_cpu::new(500, 900).unwrap();
+        let mut r = fusuma::renderers::sumie::new(500, 900).unwrap();
         let b = s.theme_button().unwrap();
         tap(&mut s, b);
         App::tick(&mut s, 1000);
         s.frame(&mut r).unwrap();
         std::fs::write(
             std::format!("{dir}/dropdown-phone.png"),
-            fusuma::renderers::vello_cpu::png(&r).unwrap(),
+            fusuma::renderers::sumie::png(&r).unwrap(),
         )
         .unwrap();
     }
 
-    /// The pictures the web build must draw: the same start as its address asks for (`set_start`), on Vello CPU at
+    /// The pictures the web build must draw: the same start as its address asks for (`set_start`), on sumie at
     /// 1024 x 600. `scripts/web_shots.nu` compares a browser's screenshots with them.
     #[test]
     fn the_web_reference_pictures_are_written_when_asked() {
@@ -6615,12 +6613,12 @@ mod tests {
             for p in Page::ALL {
                 let mut s = Showcase::new(1024, 600);
                 s.set_start(Some(p.name()), Some(dark), None, true, false);
-                let mut r = fusuma::renderers::vello_cpu::new(1024, 600).unwrap();
+                let mut r = fusuma::renderers::sumie::new(1024, 600).unwrap();
                 App::tick(&mut s, 2000);
                 s.frame(&mut r).unwrap();
                 std::fs::write(
                     std::format!("{dir}/{mode}-{}.png", p.name()),
-                    fusuma::renderers::vello_cpu::png(&r).unwrap(),
+                    fusuma::renderers::sumie::png(&r).unwrap(),
                 )
                 .unwrap();
             }
@@ -6628,12 +6626,12 @@ mod tests {
         // The dropdown open, over the first page.
         let mut s = Showcase::new(1024, 600);
         s.set_start(None, None, None, true, true);
-        let mut r = fusuma::renderers::vello_cpu::new(1024, 600).unwrap();
+        let mut r = fusuma::renderers::sumie::new(1024, 600).unwrap();
         App::tick(&mut s, 2000);
         s.frame(&mut r).unwrap();
         std::fs::write(
             std::format!("{dir}/dark-menu.png"),
-            fusuma::renderers::vello_cpu::png(&r).unwrap(),
+            fusuma::renderers::sumie::png(&r).unwrap(),
         )
         .unwrap();
     }

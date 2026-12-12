@@ -16,12 +16,9 @@ categories = ["gui", "embedded", "no-std"]
 default = []
 # The standard library (a host test, ESP-IDF). Without it the crate is `no_std` with `alloc`.
 std = ["fusuma/std"]
-# Software floating point, needed by `vello-cpu` without `std`.
-libm = ["fusuma/libm"]
-# Link the `vello_cpu` renderer next to the integer one, which is always there. On a chip without `std` it needs
-# `libm` as well. The automatic choice does not pick it on a microcontroller (no SIMD for Vello there); a board file
-# can.
-vello-cpu = ["fusuma/renderer-vello-cpu"]
+# Link sumie on RGBA8 next to the integer renderer, which is always there (it needs a heap for its frame and layers).
+# The automatic choice does not pick it on a microcontroller; a board file can.
+sumie = ["fusuma/renderer-sumie"]
 # Smooth text: the font families `fusuma-fonts` links, drawn by whichever renderer is linked, and `Driver::set_fonts`.
 fonts = ["fusuma/fonts"]
 
@@ -29,7 +26,7 @@ fonts = ["fusuma/fonts"]
 fusuma = { workspace = true, features = ["renderer-integer"] }
 
 [dev-dependencies]
-fusuma = { workspace = true, features = ["std", "renderer-integer", "renderer-vello-cpu"] }
+fusuma = { workspace = true, features = ["std", "renderer-integer", "renderer-sumie"] }
 fusuma-gallery = { path = "../../examples/gallery" }
 
 [lints]

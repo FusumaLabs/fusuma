@@ -629,7 +629,7 @@ impl Canvas {
 }
 
 impl<A: App, P: Panel> EinkDriver<A, P> {
-    /// Runs `app` on `panel` with `backend` (the integer renderer or Vello on the CPU). `None` when the surface cannot
+    /// Runs `app` on `panel` with `backend` (the integer renderer or sumie). `None` when the surface cannot
     /// be made. The app is told what the panel is before its first frame.
     pub fn new(app: A, panel: P, backend: Backend, policy: RefreshPolicy) -> Option<Self> {
         let (w, h) = panel.size();
@@ -750,8 +750,7 @@ impl<A: App, P: Panel> EinkDriver<A, P> {
             .frame(&mut self.shell, now_ms)
             .map_err(DriverError::Draw)?;
         if let Some(region) = drawn {
-            // Vello forgets a frame's commands at the next one, so the pixels are made now and not when the panel is
-            // ready; it only redraws the damaged part, which is small.
+            // A renderer that draws lazily makes its pixels now, not when the panel is ready (both linked here draw at once).
             self.canvas.rasterise();
             self.planner.damage(region, now_ms);
         }

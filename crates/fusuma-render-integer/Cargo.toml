@@ -24,7 +24,6 @@ sumie.workspace = true
 [dev-dependencies]
 fusuma-render = { workspace = true, features = ["conformance"] }
 # The reference smooth text is held to: Vello drawing the same fonts.
-fusuma-render-vello-cpu = { workspace = true, features = ["std", "text", "icons"] }
 # The tests draw with the default preset.
 fusuma-fonts = { workspace = true, features = ["preset-fusuma", "atlas"] }
 fusuma-icons = { workspace = true, features = ["paths"] }

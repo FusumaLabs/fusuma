@@ -211,7 +211,7 @@ fn nanos(runs: u32, mut f: impl FnMut(u32)) -> f64 {
 #[test]
 #[ignore = "a benchmark: run it by hand"]
 fn ours_against_taffy() {
-    let screen = fusuma_render_vello_cpu::new(8, 8).unwrap();
+    let screen = sumie::new(8, 8).unwrap();
     let theme = Theme::CYBERDECK;
     // The screen the page is laid out on: its width is the page's.
     let bounds = |w: u32| Rect::new(0, 0, w, 20000);
@@ -348,7 +348,7 @@ fn ours_against_taffy() {
 #[test]
 #[ignore = "a benchmark: run it by hand"]
 fn wrapping_and_nesting_against_taffy() {
-    let screen = fusuma_render_vello_cpu::new(8, 8).unwrap();
+    let screen = sumie::new(8, 8).unwrap();
     let theme = Theme::CYBERDECK;
     let bounds = |w: u32| Rect::new(0, 0, w, 100_000);
     let width = |k: usize| 20 + (k * 37 % 60) as u32;
@@ -546,7 +546,7 @@ fn wrapping_and_nesting_against_taffy() {
 #[test]
 #[ignore = "a benchmark: run it by hand"]
 fn icon_and_text_rows() {
-    let screen = fusuma_render_vello_cpu::new(8, 8).unwrap();
+    let screen = sumie::new(8, 8).unwrap();
     let theme = Theme::CYBERDECK;
     let bounds = |w: u32| Rect::new(0, 0, w, 100_000);
     let mut tree = Tree::<1000>::new();

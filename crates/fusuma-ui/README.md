@@ -65,7 +65,7 @@ let root = tree
 tree.label(Some(root), "Hello", TextRole::Title).unwrap();
 let ok = tree.button(Some(root), "OK", ButtonVariant::Primary).unwrap();
 
-let mut screen = fusuma_render_vello_cpu::new(160, 120).unwrap();
+let mut screen = sumie::new(160, 120).unwrap();
 let bounds = Rect::new(0, 0, 160, 120);
 
 // One frame: update, then draw what changed.

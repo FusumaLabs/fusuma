@@ -22,21 +22,16 @@ pub struct Machine {
 /// A renderer backend. Each is a crate of Fusuma and passes the same conformance suite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Backend {
-    /// `fusuma-render-integer`: integer drawing straight into RGB565; the lightest and fastest, and the one for
-    /// chips where Vello has no SIMD (every microcontroller).
+    /// `fusuma-render-integer`: sumie drawing straight into RGB565, in half the memory; the one for chips.
     Integer,
     /// `sumie`, Fusuma's own renderer: the integer renderer's code on premultiplied RGBA8 at the window's full resolution.
-    /// It grows into the one renderer of every machine (`docs/plans/SUMIE.md`); until then it is chosen only by name.
+    /// What the automatic rule picks on every machine with room for its frame (`docs/plans/SUMIE.md`).
     Sumie,
-    /// `fusuma-render-vello-cpu`: the richest CPU backend, for machines where Vello has SIMD.
-    VelloCpu,
-    /// `fusuma-render-vello`: Vello on a GPU through `wgpu`.
-    VelloGpu,
 }
 
 impl Backend {
     /// Every backend, lightest first.
-    pub const ALL: [Self; 4] = [Self::Integer, Self::Sumie, Self::VelloCpu, Self::VelloGpu];
+    pub const ALL: [Self; 2] = [Self::Integer, Self::Sumie];
 
     /// The name used in device files and on command lines.
     #[must_use]
@@ -44,8 +39,6 @@ impl Backend {
         match self {
             Self::Integer => "integer",
             Self::Sumie => "sumie",
-            Self::VelloCpu => "vello-cpu",
-            Self::VelloGpu => "vello-gpu",
         }
     }
 
@@ -61,8 +54,6 @@ impl Backend {
         match self {
             Self::Integer => "Integer",
             Self::Sumie => "Sumie",
-            Self::VelloCpu => "VelloCpu",
-            Self::VelloGpu => "VelloGpu",
         }
     }
 
@@ -72,8 +63,6 @@ impl Backend {
         match self {
             Self::Integer => "fusuma-render-integer",
             Self::Sumie => "sumie",
-            Self::VelloCpu => "fusuma-render-vello-cpu",
-            Self::VelloGpu => "fusuma-render-vello",
         }
     }
 
@@ -82,15 +71,14 @@ impl Backend {
     pub const fn lighter(self) -> Option<Self> {
         match self {
             Self::Integer => None,
-            Self::Sumie | Self::VelloCpu => Some(Self::Integer),
-            Self::VelloGpu => Some(Self::VelloCpu),
+            Self::Sumie => Some(Self::Integer),
         }
     }
 
     /// RAM the backend needs for a surface of `width` x `height`, in bytes. Measured on an ESP32-C6
     /// and an ESP32-S3 (`tools/bench-c6/RESULT.md`, `tools/bench-s3/RESULT.md` in Hibari): the integer
-    /// renderer's frame is 2 bytes per pixel, `vello_cpu` about 4.8 with its working buffers. `sumie` keeps 4 a pixel and
-    /// room for a faded group of a quarter of the picture (counted, not measured). The GPU backend keeps its pixels in video memory, so it needs none here.
+    /// renderer's frame is 2 bytes per pixel. `sumie` keeps 4 a pixel and room for a faded group of a quarter of the
+    /// picture (counted, not measured).
     #[must_use]
     pub const fn memory(self, width: u32, height: u32) -> u64 {
         // u32 x u32 fits in a u64, but the bytes per pixel may not: saturate.
@@ -98,8 +86,6 @@ impl Backend {
         match self {
             Self::Integer => pixels.saturating_mul(2),
             Self::Sumie => pixels.saturating_mul(5),
-            Self::VelloCpu => pixels.saturating_mul(48) / 10,
-            Self::VelloGpu => 0,
         }
     }
 }
@@ -113,11 +99,11 @@ pub struct Hardware {
     pub psram_kb: u32,
     /// Whether the chip has a floating-point unit.
     pub fpu: bool,
-    /// Whether Vello can use SIMD here: x86 and x86_64 (SSE, AVX), aarch64 (NEON) and WebAssembly (`simd128`),
-    /// the levels `fearless_simd` has. Every microcontroller runs Vello's scalar fallback, several times slower
-    /// (an ESP32-S3 has SIMD of its own, which Vello does not use).
+    /// Whether the machine has the SIMD of a computer or a phone: x86 and x86_64 (SSE, AVX), aarch64 (NEON) and
+    /// WebAssembly (`simd128`). No microcontroller has (an ESP32-S3's own SIMD is not that): those are chips, drawn by
+    /// the integer renderer.
     pub simd: bool,
-    /// Whether there is a GPU that `wgpu` can use.
+    /// Whether there is a GPU (sumie's GPU engine is still to come; today a GPU only says the machine is no chip).
     pub gpu: bool,
 }
 
@@ -289,8 +275,8 @@ pub const fn fits(backend: Backend, width: u32, height: u32, budget_bytes: u64) 
     backend.memory(width, height) <= budget_bytes
 }
 
-/// The automatic rule, with a reason: Vello on the GPU when there is one; Vello on the CPU where it has SIMD and
-/// its frame fits; else the integer renderer, which is several times faster than Vello's scalar fallback
+/// The automatic rule, with a reason: sumie on a computer, a phone or the web, where its frame fits; else the integer
+/// renderer (sumie on RGB565), as on every chip
 /// (measured on the S3 watch: a tap 7 ms against 47, a first frame 97 ms against 558). `None` for a device without
 /// a screen.
 #[must_use]
@@ -308,26 +294,28 @@ pub fn automatic(machine: &Machine) -> Option<Choice> {
             "no hardware facts in the board file, so the lightest renderer",
         );
     };
-    if hw.gpu {
-        return auto(Backend::VelloGpu, "the device has a GPU");
-    }
-    if !hw.simd {
+    // sumie is the renderer of every machine with room for an RGBA8 frame (`docs/plans/SUMIE.md`). A chip without SIMD
+    // keeps the integer renderer (sumie on RGB565).
+    if !hw.simd && !hw.gpu {
         return auto(
             Backend::Integer,
-            "Vello has no SIMD on this chip, so the integer renderer is several times faster",
+            "a chip: the integer renderer (sumie on RGB565) draws in half the memory",
         );
     }
     if fits(
-        Backend::VelloCpu,
+        Backend::Sumie,
         w,
         h,
         budget(&hw, machine.render.min_free_kb),
     ) {
-        return auto(Backend::VelloCpu, "Vello has SIMD here and its frame fits");
+        return auto(
+            Backend::Sumie,
+            "sumie, Fusuma's own renderer, and its frame fits",
+        );
     }
     auto(
         Backend::Integer,
-        "Vello's frame does not fit the memory left after the free minimum",
+        "sumie's frame does not fit the memory left after the free minimum",
     )
 }
 
@@ -354,7 +342,7 @@ pub fn choose(machine: &Machine, build: Option<Backend>) -> Option<Choice> {
 /// What the memory check says about a choice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fit {
-    /// The frame fits the memory budget (or there is nothing to check: a GPU, or no hardware facts).
+    /// The frame fits the memory budget (or there is nothing to check: no hardware facts).
     Fits,
     /// It does not fit and the board file did not allow a fallback: use it and warn.
     TooBig {
@@ -380,7 +368,7 @@ pub fn check(machine: &Machine, choice: Choice) -> (Choice, Fit) {
         return (choice, Fit::Fits);
     };
     let budget = budget(&hw, machine.render.min_free_kb);
-    if choice.backend == Backend::VelloGpu || fits(choice.backend, w, h, budget) {
+    if fits(choice.backend, w, h, budget) {
         return (choice, Fit::Fits);
     }
     if machine.render.fallback {
@@ -514,7 +502,7 @@ mod tests {
         simd: true,
         gpu: true,
     };
-    /// A computer or a single-board one with SIMD and no GPU that `wgpu` can use.
+    /// A computer or a single-board one with SIMD and no GPU.
     const NO_GPU: Hardware = Hardware { gpu: false, ..PC };
 
     fn pick(w: u32, h: u32, hw: Hardware) -> Backend {
@@ -537,7 +525,6 @@ mod tests {
             assert_eq!(Backend::from_name(b.name()), Some(b));
         }
         assert_eq!(Backend::from_name("sumie"), Some(Backend::Sumie));
-        assert_eq!(Backend::VelloGpu.lighter(), Some(Backend::VelloCpu));
     }
 
     #[test]
@@ -547,13 +534,12 @@ mod tests {
             110_080,
             "measured: 110080 bytes"
         );
-        // Vello measured 264764 bytes at 172x320; the rule says 264192: within 0.3 percent.
-        let v = Backend::VelloCpu.memory(172, 320);
-        assert!(v.abs_diff(264_764) * 100 / 264_764 <= 1, "{v}");
-        assert_eq!(Backend::VelloGpu.memory(1920, 1080), 0);
+        // sumie: 4 bytes a pixel and a quarter of the picture for a faded group.
+        let v = Backend::Sumie.memory(172, 320);
+        assert_eq!(v, 172 * 320 * 5, "{v}");
         assert_eq!(Backend::Integer.memory(0, 500), 0);
         assert!(
-            Backend::VelloCpu.memory(u32::MAX, u32::MAX) > 0,
+            Backend::Sumie.memory(u32::MAX, u32::MAX) > 0,
             "no overflow at the extremes"
         );
     }
@@ -563,7 +549,7 @@ mod tests {
         assert_eq!(
             pick(410, 502, S3),
             Backend::Integer,
-            "the S3 watch: Vello has no SIMD there; measured, a tap takes 7 ms against Vello's 47"
+            "the S3 watch is a chip: the integer renderer"
         );
         assert_eq!(
             pick(1024, 600, S3),
@@ -573,16 +559,16 @@ mod tests {
         for (w, h) in [(160, 160), (172, 320), (240, 320)] {
             assert_eq!(pick(w, h, C6), Backend::Integer, "a C6 at {w}x{h}");
         }
-        assert_eq!(pick(1920, 1080, PC), Backend::VelloGpu);
+        assert_eq!(pick(1920, 1080, PC), Backend::Sumie);
         assert_eq!(
             pick(1920, 1080, NO_GPU),
-            Backend::VelloCpu,
-            "SIMD and room: Vello"
+            Backend::Sumie,
+            "SIMD and room: sumie"
         );
     }
 
     #[test]
-    fn vello_needs_simd_and_room_and_says_why_it_was_not_picked() {
+    fn sumie_needs_a_computer_and_room_and_says_why_it_was_not_picked() {
         let why = |hw: Hardware| match automatic(&device(800, 480, Some(hw), Render::default())) {
             Some(Choice {
                 backend,
@@ -595,8 +581,8 @@ mod tests {
             ..NO_GPU
         });
         assert_eq!(b, Backend::Integer);
-        assert!(r.contains("no SIMD"), "{r}");
-        // SIMD, but a frame of 800x480 (about 1.8 MB for Vello) in 1 MB.
+        assert!(r.contains("a chip"), "{r}");
+        // SIMD, but a frame of 800x480 (about 1.9 MB for sumie) in 1 MB.
         let (b, r) = why(Hardware {
             ram_kb: 1024,
             psram_kb: 0,
@@ -604,11 +590,11 @@ mod tests {
         });
         assert_eq!(b, Backend::Integer);
         assert!(r.contains("does not fit"), "{r}");
-        assert_eq!(why(NO_GPU).0, Backend::VelloCpu);
+        assert_eq!(why(NO_GPU).0, Backend::Sumie);
         assert_eq!(
             why(Hardware { simd: false, ..PC }).0,
-            Backend::VelloGpu,
-            "a GPU needs no SIMD"
+            Backend::Sumie,
+            "a machine with a GPU is no chip"
         );
     }
 
@@ -616,7 +602,7 @@ mod tests {
     fn no_screen_means_no_renderer_and_no_facts_means_the_lightest() {
         let mut p = device(10, 10, Some(S3), Render::default());
         p.screen = None;
-        assert_eq!(choose(&p, Some(Backend::VelloCpu)), None);
+        assert_eq!(choose(&p, Some(Backend::Sumie)), None);
         assert_eq!(automatic(&p), None);
         let blind = device(410, 502, None, Render::default());
         let c = choose(&blind, None).unwrap();
@@ -627,7 +613,7 @@ mod tests {
     #[test]
     fn the_layers_override_in_order_and_say_why() {
         let board_says = Render {
-            backend: Some(Backend::VelloCpu),
+            backend: Some(Backend::Sumie),
             fallback: false,
             ..Render::default()
         };
@@ -635,7 +621,7 @@ mod tests {
         assert_eq!(
             choose(&p, None),
             Some(Choice {
-                backend: Backend::VelloCpu,
+                backend: Backend::Sumie,
                 reason: Reason::Board
             })
         );
@@ -652,8 +638,8 @@ mod tests {
             Reason::Automatic(_)
         ));
         assert_eq!(
-            choose(&plain, Some(Backend::VelloGpu)).unwrap().backend,
-            Backend::VelloGpu,
+            choose(&plain, Some(Backend::Sumie)).unwrap().backend,
+            Backend::Sumie,
             "an explicit choice is not second-guessed"
         );
         for r in [Reason::Build, Reason::Board, Reason::Automatic("x")] {
@@ -712,20 +698,20 @@ mod tests {
             320,
             Some(C6),
             Render {
-                backend: Some(Backend::VelloCpu),
+                backend: Some(Backend::Sumie),
                 fallback: false,
                 ..Render::default()
             },
         );
         let (c, fit) = check(&strict, choose(&strict, None).unwrap());
-        assert_eq!(c.backend, Backend::VelloCpu, "kept");
+        assert_eq!(c.backend, Backend::Sumie, "kept");
         assert!(matches!(fit, Fit::TooBig { need, budget } if need > budget));
         let relaxed = device(
             240,
             320,
             Some(C6),
             Render {
-                backend: Some(Backend::VelloCpu),
+                backend: Some(Backend::Sumie),
                 fallback: true,
                 ..Render::default()
             },
@@ -734,10 +720,10 @@ mod tests {
         assert_eq!(
             fit,
             Fit::FellBack {
-                from: Backend::VelloCpu,
+                from: Backend::Sumie,
                 to: Backend::Integer
             },
-            "Vello's 360 KB does not fit 220 KB"
+            "sumie's 375 KB does not fit 220 KB"
         );
         assert_eq!(
             (c.backend, c.reason),
@@ -749,7 +735,7 @@ mod tests {
             502,
             Some(S3),
             Render {
-                backend: Some(Backend::VelloCpu),
+                backend: Some(Backend::Sumie),
                 fallback: true,
                 ..Render::default()
             },
@@ -757,7 +743,7 @@ mod tests {
         assert_eq!(
             check(&s3, choose(&s3, None).unwrap()).1,
             Fit::Fits,
-            "a board may pin Vello where it fits, SIMD or not"
+            "a board may pin sumie where it fits, SIMD or not"
         );
         // The floor: nothing lighter than the integer renderer, so it stays and warns.
         let tiny = device(
@@ -823,38 +809,36 @@ mod tests {
     }
 
     #[test]
-    fn a_gpu_choice_needs_no_memory_check() {
+    fn a_gpu_does_not_make_room_for_a_frame() {
+        // A chip with a GPU of its own but the C6's memory: sumie's frame does not fit, the integer one does.
         let p = device(
             1920,
             1080,
             Some(Hardware { gpu: true, ..C6 }),
             Render::default(),
         );
-        let c = choose(&p, None).unwrap();
-        assert_eq!(c.backend, Backend::VelloGpu);
-        assert_eq!(check(&p, c).1, Fit::Fits);
+        assert_eq!(choose(&p, None).unwrap().backend, Backend::Integer);
     }
 
     #[test]
     fn a_backend_that_is_not_built_in_is_replaced_by_the_nearest_lighter_one() {
-        use Backend::{Integer, VelloCpu, VelloGpu};
+        use Backend::{Integer, Sumie};
         assert_eq!(
-            nearest(VelloCpu, &[Integer, VelloGpu]),
+            nearest(Sumie, &[Integer]),
             Some(Integer),
             "down first, it is the safe direction"
         );
-        assert_eq!(nearest(VelloGpu, &[Integer, VelloCpu]), Some(VelloCpu));
         assert_eq!(
-            nearest(VelloCpu, &[Integer, VelloCpu]),
-            Some(VelloCpu),
+            nearest(Sumie, &[Integer, Sumie]),
+            Some(Sumie),
             "built in: as asked"
         );
         assert_eq!(
-            nearest(Integer, &[VelloGpu, VelloCpu]),
-            Some(VelloCpu),
+            nearest(Integer, &[Sumie]),
+            Some(Sumie),
             "nothing lighter: the lightest heavier one"
         );
-        assert_eq!(nearest(VelloCpu, &[]), None);
+        assert_eq!(nearest(Sumie, &[]), None);
     }
 
     #[test]
@@ -864,20 +848,20 @@ mod tests {
         let p = plan(&s3, None, &all).unwrap();
         assert_eq!(
             (p.choice.backend, p.uses, p.fit),
-            (Backend::VelloCpu, Backend::VelloCpu, Fit::Fits)
+            (Backend::Sumie, Backend::Sumie, Fit::Fits)
         );
         assert_eq!(
             std::string::ToString::to_string(&p),
-            "vello-cpu (automatic: Vello has SIMD here and its frame fits)"
+            "sumie (automatic: sumie, Fusuma's own renderer, and its frame fits)"
         );
         let integer_only = plan(&s3, None, &[Backend::Integer]).unwrap();
         assert_eq!(
             (integer_only.choice.backend, integer_only.uses),
-            (Backend::VelloCpu, Backend::Integer)
+            (Backend::Sumie, Backend::Integer)
         );
         let line = std::string::ToString::to_string(&integer_only);
         assert!(
-            line.contains("vello-cpu is not built in, using integer"),
+            line.contains("sumie is not built in, using integer"),
             "{line}"
         );
         assert!(
@@ -896,14 +880,14 @@ mod tests {
             320,
             Some(C6),
             Render {
-                backend: Some(Backend::VelloCpu),
+                backend: Some(Backend::Sumie),
                 fallback: false,
                 ..Render::default()
             },
         );
         let line = std::string::ToString::to_string(&plan(&tight, None, &Backend::ALL).unwrap());
         assert!(
-            line.contains("needs 360 KB")
+            line.contains("needs 375 KB")
                 && line.contains("offers 220 KB")
                 && line.contains("allow a fallback"),
             "{line}"
@@ -913,21 +897,21 @@ mod tests {
             320,
             Some(C6),
             Render {
-                backend: Some(Backend::VelloCpu),
+                backend: Some(Backend::Sumie),
                 fallback: true,
                 ..Render::default()
             },
         );
         let line = std::string::ToString::to_string(&plan(&relaxed, None, &Backend::ALL).unwrap());
         assert!(
-            line.contains("vello-cpu did not fit, fell back to integer"),
+            line.contains("sumie did not fit, fell back to integer"),
             "{line}"
         );
     }
 
     #[test]
     fn a_larger_free_minimum_steps_the_choice_down() {
-        // A single-board computer with SIMD and 2 MB to spare: Vello's 800x480 frame needs about 1.8 MB.
+        // A single-board computer with SIMD and 2 MB to spare: sumie's 800x480 frame needs about 1.9 MB.
         let board = Hardware {
             ram_kb: 2048,
             psram_kb: 0,
@@ -946,8 +930,8 @@ mod tests {
             let (c, fit) = check(&m, choose(&m, None).unwrap());
             (c.backend, fit)
         };
-        assert_eq!(with(0).0, Backend::VelloCpu, "everything fits");
-        assert_eq!(with(100).0, Backend::VelloCpu, "1.8 MB of 1.9 MB");
+        assert_eq!(with(0).0, Backend::Sumie, "everything fits");
+        assert_eq!(with(100).0, Backend::Sumie, "1.8 MB of 1.9 MB");
         assert_eq!(
             with(300).0,
             Backend::Integer,
@@ -982,11 +966,11 @@ mod tests {
             ..RenderLayer::EMPTY
         };
         let build = RenderLayer {
-            backend: Some(BackendSetting::Fixed(Backend::VelloCpu)),
+            backend: Some(BackendSetting::Fixed(Backend::Sumie)),
             ..RenderLayer::EMPTY
         };
         let r = Render::layered(&[project, user, build]);
-        assert_eq!(r.backend, Some(Backend::VelloCpu));
+        assert_eq!(r.backend, Some(Backend::Sumie));
         assert!(r.fallback, "the user layer beat the project");
         assert_eq!(r.min_free_kb, 150, "nobody stronger said anything");
         assert_eq!(Render::layered(&[project]).backend, Some(Backend::Integer));

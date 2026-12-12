@@ -53,7 +53,7 @@ impl Program for P {
 #[test]
 fn a_screen_from_a_file_shows_and_its_widgets_send_their_ids() {
     let mut run = Runner::<P, 32, 16, 0>::new(320, 400);
-    let mut r = fusuma_render_vello_cpu::new(320, 400).unwrap();
+    let mut r = sumie::new(320, 400).unwrap();
     run.frame(&mut r).unwrap();
     let n = run
         .tree()

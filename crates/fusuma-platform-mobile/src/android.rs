@@ -12,7 +12,7 @@ pub const HOST: HostInfo = HostInfo {
         "armv7-linux-androideabi",
         "x86_64-linux-android",
     ],
-    surface: "ANativeWindow through winit (android-activity); Vulkan by wgpu, Vello CPU as the fallback",
+    surface: "ANativeWindow through winit (android-activity); sumie on the CPU",
     text_input: "InputMethodManager and the IME's commit and composing text",
     status: Status::Scaffold,
 };

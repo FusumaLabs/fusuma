@@ -35,26 +35,30 @@ fn session(w: u16, h: u16, page: Page) -> (usize, &'static str) {
         app.frame(&mut r).unwrap();
     }
     let middle = Point::new(i32::from(w) / 2, i32::from(h) / 2);
-    let n = measure(|| {
+    // The same session once before it is measured: what a first use reserves (sumie's room for a clip by a path, the
+    // first time a hover shows one) is not what a running program asks for.
+    let run = |app: &mut Showcase, r: &mut Screen| {
         for k in 0..6 {
             app.pointer(Pointer::Move(Point::new(middle.x + k * 7, middle.y)));
-            App::tick(&mut app, 16);
-            app.frame(&mut r).unwrap();
+            App::tick(app, 16);
+            app.frame(r).unwrap();
         }
-        press(&mut app, middle);
-        App::tick(&mut app, 16);
-        app.frame(&mut r).unwrap();
+        press(app, middle);
+        App::tick(app, 16);
+        app.frame(r).unwrap();
         for _ in 0..4 {
             app.pointer(Pointer::Wheel(middle, 18));
-            App::tick(&mut app, 16);
-            app.frame(&mut r).unwrap();
+            App::tick(app, 16);
+            app.frame(r).unwrap();
         }
         // Time passes with nothing to do.
         for _ in 0..3 {
-            App::tick(&mut app, 100);
-            let _ = app.frame(&mut r).unwrap();
+            App::tick(app, 100);
+            let _ = app.frame(r).unwrap();
         }
-    });
+    };
+    run(&mut app, &mut r);
+    let n = measure(|| run(&mut app, &mut r));
     (n.count_total as usize, page.name())
 }
 

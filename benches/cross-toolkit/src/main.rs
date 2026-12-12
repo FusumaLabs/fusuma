@@ -180,7 +180,7 @@ fn iced_layout(el: &mut El, tree: &mut IcedTree, width: u32) -> iced_core::layou
 }
 
 fn main() {
-    let screen = fusuma_render_vello_cpu::new(8, 8).unwrap();
+    let screen = sumie::new(8, 8).unwrap();
     let theme = Theme::CYBERDECK;
     let bounds = |w: u32| Rect::new(0, 0, w, 20_000);
 

@@ -15,13 +15,13 @@ publish = false
 [workspace]
 
 [features]
-# The integer renderer with smooth text: what the automatic choice picks on every ESP chip (Vello has no SIMD there).
-# `vello-cpu` links Vello for a board that pins it in its `fusuma.toml`; without `fonts` text is the bitmap font.
+# The integer renderer with smooth text: what the automatic choice picks on every ESP chip. `sumie` links sumie on
+# RGBA8 for a board that pins it in its `fusuma.toml`; without `fonts` text is the bitmap font.
 default = ["fonts"]
-# Link the `vello_cpu` renderer next to the integer one, which is always there.
-vello-cpu = ["fusuma/renderer-vello-cpu", "fusuma-platform-embedded/vello-cpu"]
+# Link sumie on RGBA8 next to the integer renderer, which is always there.
+sumie = ["fusuma/renderer-sumie", "fusuma-platform-embedded/sumie"]
 # Smooth text with the default preset (Inter, JetBrains Mono): glyph atlases for the integer renderer (about 125 KB of
-# flash) and, with `vello-cpu`, the font files for Vello. Other families: the firmware turns on `fusuma/fonts-*` or
+# flash). Other families: the firmware turns on `fusuma/fonts-*` or
 # `fusuma-fonts/<family>` and picks them in `[fonts]`. Without it text is the bitmap font.
 fonts = ["fusuma/fonts-fusuma", "fusuma/icons", "fusuma-platform-embedded/fonts"]
 # A scripted run of wheel scrolls and taps, so a board can be measured with nobody touching it (`demo.rs`).

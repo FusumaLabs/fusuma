@@ -2,7 +2,7 @@
 //! screen, and drawing only that area must give the same picture as drawing everything.
 
 use fusuma_render::{Color, Point, Probe, Rect, Renderer};
-use fusuma_render_vello_cpu::VelloCpu;
+use sumie::Rgba;
 
 use crate::event::Pointer;
 use crate::theme::{ButtonVariant, Round, Surface, TextRole, Theme};
@@ -13,11 +13,11 @@ const W: u32 = 160;
 const H: u32 = 120;
 const BOUNDS: Rect = Rect::new(0, 0, W, H);
 
-fn surface(w: u32, h: u32) -> VelloCpu {
-    fusuma_render_vello_cpu::new(w, h).unwrap()
+fn surface(w: u32, h: u32) -> Rgba {
+    sumie::new(w, h).unwrap()
 }
 
-fn pixels(s: &VelloCpu, w: u32, h: u32) -> Vec<Color> {
+fn pixels(s: &Rgba, w: u32, h: u32) -> Vec<Color> {
     (0..h as i32)
         .flat_map(|y| (0..w as i32).map(move |x| (x, y)))
         .map(|(x, y)| s.pixel(x, y).unwrap())

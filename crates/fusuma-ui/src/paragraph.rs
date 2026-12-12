@@ -1,6 +1,6 @@
 //! Wrapped text: a paragraph breaks its text into lines that fit the width it is given, at spaces (a word longer than
 //! the line is cut where it no longer fits) and at a newline, and a text view is a paragraph in a scroll container.
-//! The lines are worked out with the renderer's own measuring, so they fit on Vello (Parley) and on the integer
+//! The lines are worked out with the renderer's own measuring, so they fit on sumie (Parley) and on the integer
 //! renderer (glyph atlases) alike; the same code draws them.
 
 use fusuma_render::{Point, Renderer, Size};
@@ -325,7 +325,7 @@ impl<const N: usize> Tree<N> {
 #[cfg(test)]
 mod tests {
     use fusuma_render::{Color, Probe, Rect, Renderer};
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
     use super::*;
     use crate::event::Pointer;
@@ -423,8 +423,8 @@ mod tests {
         }
     }
 
-    fn screen(w: u32, h: u32) -> VelloCpu {
-        fusuma_render_vello_cpu::new(w, h).unwrap()
+    fn screen(w: u32, h: u32) -> Rgba {
+        sumie::new(w, h).unwrap()
     }
 
     const TEXT: &str =

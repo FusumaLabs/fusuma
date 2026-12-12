@@ -10,7 +10,7 @@ pub const HOST: HostInfo = HostInfo {
         "aarch64-unknown-linux-musl",
         "x86_64-unknown-linux-gnu",
     ],
-    surface: "a Wayland window through winit (the desktop host); Vello on Vulkan or GL, the CPU as the fallback",
+    surface: "a Wayland window through winit (the desktop host); sumie on the CPU",
     text_input: "zwp_text_input_v3 for the on-screen keyboard, through winit's IME events",
     status: Status::Scaffold,
 };

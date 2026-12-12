@@ -86,7 +86,7 @@ jobs:
           name: fusuma-design
           path: dist/design/fusuma.fig
 
-  # The showcase compiles to WebAssembly and gets its JavaScript glue: one canvas, Vello on the CPU.
+  # The showcase compiles to WebAssembly and gets its JavaScript glue: one canvas, drawn by sumie.
   web:
     name: web build (wasm)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}

@@ -255,15 +255,15 @@ fn perform_with(request: &ActionRequest, assist: impl FnOnce(Assist<'_>) -> Assi
 #[cfg(test)]
 mod tests {
     use fusuma_render::Rect as R;
-    use fusuma_render_vello_cpu::VelloCpu;
     use fusuma_ui::{ButtonVariant, CrossAlign, Style, TextRole, Theme};
+    use sumie::Rgba;
 
     use super::*;
 
     const THEME: Theme = Theme::DARK;
 
-    fn screen() -> VelloCpu {
-        fusuma_render_vello_cpu::new(300, 300).unwrap()
+    fn screen() -> Rgba {
+        sumie::new(300, 300).unwrap()
     }
 
     struct Ui {

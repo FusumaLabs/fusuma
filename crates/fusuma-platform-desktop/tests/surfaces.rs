@@ -126,7 +126,6 @@ fn colours(colour: &Cell<u32>, calls: &Cell<u32>) -> Surfaces {
             n.set(n.get() + 1);
             px.fill(c.get());
         })),
-        textures: None,
     }
 }
 
@@ -229,7 +228,6 @@ fn a_surface_nests_in_another(backend: Backend) {
         pixels: Some(Box::new(|id, _, px| {
             px.fill(if id == 5 { 0x00C8_0000 } else { 0x0000_C800 });
         })),
-        textures: None,
     };
     canvas.frame_with(&mut shell, 0, &mut hosts).unwrap();
     let plan = shell.app.tree.layers();
@@ -284,7 +282,6 @@ fn a_surface_in_a_list_stays_in_the_list(backend: Backend) {
             s.set((rect.w, rect.h));
             px.fill(0x00C8_1EC8);
         })),
-        textures: None,
     };
     canvas.frame_with(&mut shell, 0, &mut hosts).unwrap();
     let layer = shell.app.tree.layers().surfaces().next().copied().unwrap();
@@ -295,50 +292,6 @@ fn a_surface_in_a_list_stays_in_the_list(backend: Backend) {
     let below = at(&canvas, 4, layer.visible.bottom() + 2);
     assert!(!near(below, 0xC81EC8), "{below:06x}");
     assert!(near(at(&canvas, 100, layer.visible.y + 10), 0xC81EC8));
-}
-
-/// A GPU texture reaches the window with no pixels from the host.
-#[test]
-fn a_texture_is_shown_with_no_copy_through_the_cpu() {
-    use fusuma::renderers::vello_gpu::wgpu;
-    let Some(mut canvas) = canvas(Backend::VelloGpu) else {
-        return;
-    };
-    let mut shell = Shell::new(Rig::player());
-    let asked = cell(0);
-    let a = asked.clone();
-    let mut hosts = Surfaces {
-        pixels: Some(Box::new(|_, _, _| {
-            panic!("a texture was given: no pixels are asked for")
-        })),
-        textures: Some(Box::new(move |_, _, target| {
-            a.set(a.get() + 1);
-            let texture = target.texture(2, 2);
-            let blue = [0u8, 0, 200, 255].repeat(4);
-            target.queue().write_texture(
-                texture.as_image_copy(),
-                &blue,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(8),
-                    rows_per_image: None,
-                },
-                wgpu::Extent3d {
-                    width: 2,
-                    height: 2,
-                    depth_or_array_layers: 1,
-                },
-            );
-            true
-        })),
-    };
-    canvas.frame_with(&mut shell, 0, &mut hosts).unwrap();
-    assert_eq!(asked.get(), 1);
-    let surface = shell.app.tree.layers().surfaces().next().unwrap().rect;
-    let top = at(&canvas, surface.x + 100, surface.y + 5);
-    assert!(near(top, 0x0000C8), "{top:06x}");
-    // The controls are over it, as with pixels.
-    assert_ne!(at(&canvas, surface.x + 8, surface.bottom() - 14), top);
 }
 
 /// A surface inside an open dialog is above the dialog and the dimmed picture, and above a surface that lies under both.
@@ -370,7 +323,6 @@ fn a_surface_in_a_dialog_is_above_the_dialog(backend: Backend) {
         pixels: Some(Box::new(|id, _, px| {
             px.fill(if id == 1 { 0x00C8_0000 } else { 0x0000_C800 });
         })),
-        textures: None,
     };
     for step in 0..30 {
         shell.app.tick(30);
@@ -402,19 +354,17 @@ fn a_surface_in_a_dialog_is_above_the_dialog(backend: Backend) {
     assert!(near(at(&canvas, inner.x + 50, inner.y + 30), 0x00C800));
 }
 
-macro_rules! on_both {
+macro_rules! on_sumie {
     ($($name:ident),*) => {$(
         mod $name {
             use super::*;
             #[test]
-            fn on_the_cpu() { super::$name(Backend::VelloCpu); }
-            #[test]
-            fn on_the_gpu() { super::$name(Backend::VelloGpu); }
+            fn on_sumie() { super::$name(Backend::Sumie); }
         }
     )*};
 }
 
-on_both!(
+on_sumie!(
     a_surface_shows_the_hosts_picture_with_controls_over_it,
     a_dialog_stays_above_a_surface,
     a_surface_nests_in_another,

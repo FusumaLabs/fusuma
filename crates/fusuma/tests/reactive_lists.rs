@@ -7,10 +7,10 @@ use fusuma::{
     text, text_field,
 };
 use fusuma_render::{Point, Rect};
-use fusuma_render_vello_cpu::VelloCpu;
 use fusuma_ui::{
     Action, ActionKind, CrossAlign, Id, NodeId, Pointer, Style, Swipe, SwipeDir, Theme, Tree,
 };
+use sumie::Rgba;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Msg {
@@ -27,8 +27,8 @@ enum Msg {
 
 const THEME: Theme = Theme::DARK;
 
-fn measure() -> VelloCpu {
-    fusuma_render_vello_cpu::new(8, 8).unwrap()
+fn measure() -> Rgba {
+    sumie::new(8, 8).unwrap()
 }
 
 struct Page {

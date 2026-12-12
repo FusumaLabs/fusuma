@@ -20,8 +20,8 @@ fn sumie(w: u16, h: u16) -> Sumie {
     r
 }
 
-fn vello(w: u16, h: u16) -> fusuma_render_vello_cpu::VelloCpu {
-    fusuma_render_vello_cpu::new(w.into(), h.into()).unwrap()
+fn vello(w: u16, h: u16) -> vello_oracle::VelloCpu {
+    vello_oracle::new(w.into(), h.into()).unwrap()
 }
 
 /// The mean and the largest difference of a channel between two pictures, in 255ths.

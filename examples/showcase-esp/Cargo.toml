@@ -36,7 +36,7 @@ esp-idf-svc = { version = "0.53", features = ["experimental"] }
 # If several are on, the lightest wins.
 render-integer = []
 # Vello is linked only for this one: the automatic choice is the integer renderer on every ESP chip.
-render-vello-cpu = ["fusuma-platform-esp/vello-cpu"]
+render-sumie = ["fusuma-platform-esp/sumie"]
 # A scripted run of scrolls and taps, to measure a board with nobody touching it.
 demo = ["fusuma-platform-esp/demo"]
 # Work that takes time in the app (`Task::perform`): links the `async` part of `fusuma`, to see it builds for the chip.

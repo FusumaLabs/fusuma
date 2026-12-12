@@ -355,7 +355,7 @@ impl<const N: usize> Tree<N> {
 #[cfg(test)]
 mod tests {
     use fusuma_render::{Color, Point, Probe, Rect, Renderer};
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
     use super::*;
     use crate::event::Pointer;
@@ -369,8 +369,8 @@ mod tests {
     const COUNT: usize = 300;
     const VIEW: u32 = 120;
 
-    fn screen() -> VelloCpu {
-        fusuma_render_vello_cpu::new(W, H).unwrap()
+    fn screen() -> Rgba {
+        sumie::new(W, H).unwrap()
     }
 
     fn row_h() -> u32 {
@@ -432,7 +432,7 @@ mod tests {
         }
     }
 
-    fn pixels_of(s: &VelloCpu, r: Rect) -> Vec<Color> {
+    fn pixels_of(s: &Rgba, r: Rect) -> Vec<Color> {
         (r.y..r.bottom())
             .flat_map(|y| (r.x..r.right()).map(move |x| (x, y)))
             .map(|(x, y)| s.pixel(x, y).unwrap())

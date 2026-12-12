@@ -52,7 +52,7 @@ fn exercise(chart: Chart<'static>) {
             .width(Length::Fixed(w))
             .height(Length::Fixed(h));
         let node = t.custom(Some(root), widget, Show::of(0), style).unwrap();
-        let mut r = fusuma_render_vello_cpu::new(w, h).unwrap();
+        let mut r = sumie::new(w, h).unwrap();
         t.update(&r, &Theme::DARK, Rect::new(0, 0, w, h));
         t.paint(&mut r, &Theme::DARK).unwrap();
         let p = fusuma_render::Point::new(w as i32 / 2, h as i32 / 2);

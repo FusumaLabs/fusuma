@@ -3,7 +3,7 @@
 //! The app is `fusuma-gallery`, the same code the host tests draw. Everything else (display, touch, the
 //! frame loop and which renderer to draw with) is `fusuma-platform-esp`. The renderer is automatic; the
 //! project's `fusuma.toml` can pin one, and a cargo feature (`render-integer`,
-//! `render-vello-cpu`) overrides both.
+//! `render-sumie`) overrides both.
 
 use fusuma_platform_esp::{Backend, BackendSetting, Options, RenderLayer, run};
 use fusuma_gallery::Showcase;
@@ -12,8 +12,8 @@ use fusuma_gallery::Showcase;
 const fn requested() -> Option<Backend> {
     if cfg!(feature = "render-integer") {
         Some(Backend::Integer)
-    } else if cfg!(feature = "render-vello-cpu") {
-        Some(Backend::VelloCpu)
+    } else if cfg!(feature = "render-sumie") {
+        Some(Backend::Sumie)
     } else {
         None
     }

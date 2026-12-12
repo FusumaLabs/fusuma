@@ -1,16 +1,13 @@
 //! The drawing surface of the chosen backend and the persistent frame it fills.
 //!
-//! A Vello scene is drawn from nothing every frame, so after a partial redraw only the damaged region of its
-//! pixels is valid. The canvas keeps the whole picture in `frame` and copies just that region into it; the
-//! window then shows `frame`.
+//! The renderer keeps its picture; after a partial redraw the canvas copies just the region that changed into `frame`,
+//! `0x00RRGGBB` pixels the window shows.
 
 use fusuma::fonts::FontSet;
 use fusuma::platform::Backend;
 use fusuma::render::{Point, Rect};
 #[cfg(feature = "integer")]
 use fusuma::renderers::embedded::{Embedded, Frame};
-use fusuma::renderers::vello_cpu::{self, Scene as _, VelloCpu};
-use fusuma::renderers::vello_gpu::{self, VelloGpu};
 use fusuma::{App, Shell};
 
 use crate::Surfaces;
@@ -21,7 +18,6 @@ type Chip = Embedded<Frame<Vec<u16>>, Vec<u16>>;
 
 /// Fusuma's own renderer on the window's picture (premultiplied RGBA8, opaque once cleared), with room for a group that
 /// fades as one.
-#[cfg(feature = "sumie")]
 type Sumie =
     fusuma::renderers::sumie::Embedded<fusuma::renderers::sumie::Frame32<Vec<u32>>, Vec<u32>>;
 
@@ -32,12 +28,7 @@ enum Surface {
     #[cfg(feature = "integer")]
     Integer(Box<Chip>),
     /// Fusuma's own renderer, at full resolution.
-    #[cfg(feature = "sumie")]
     Sumie(Box<Sumie>),
-    /// Boxed, like the GPU one: a surface is made once, and this keeps the enum small.
-    Cpu(Box<VelloCpu>),
-    /// Boxed: a GPU scene is several kilobytes.
-    Gpu(Box<VelloGpu>),
 }
 
 /// A surface and the picture drawn on it, as `0x00RRGGBB` pixels.
@@ -57,12 +48,12 @@ pub struct Canvas {
 
 impl Canvas {
     /// A canvas of `width` x `height` pixels on `backend`, drawing the font roles with `fonts`; `None` if that
-    /// surface cannot be made (no GPU, or a size Vello does not take).
+    /// surface cannot be made (a side of 0 or past `u16::MAX`, or a backend not built in).
     pub fn new(backend: Backend, width: u32, height: u32, fonts: FontSet) -> Option<Self> {
         Self::zoomed(backend, width, height, 1, fonts)
     }
 
-    /// Like [`new`](Self::new), for a screen with `zoom` pixels to a point. Vello draws every pixel of it. The integer
+    /// Like [`new`](Self::new), for a screen with `zoom` pixels to a point. sumie draws every pixel of it. The integer
     /// renderer draws the picture a chip's screen of `width / zoom` x `height / zoom` would show, and each of its pixels is
     /// shown as a square `zoom` across: its text comes from glyph atlases at the sizes a chip uses, and the point is to see
     /// that picture.
@@ -92,38 +83,23 @@ impl Canvas {
                 r.set_fonts(fonts);
                 Surface::Integer(Box::new(r))
             }
-            #[cfg(feature = "sumie")]
             Backend::Sumie => {
                 let (w, h) = (u16::try_from(width).ok()?, u16::try_from(height).ok()?);
+                if w == 0 || h == 0 {
+                    return None;
+                }
                 let pixels = usize::from(w) * usize::from(h);
                 let mut r = fusuma::renderers::sumie::Embedded::with_layers(
                     fusuma::renderers::sumie::Frame32::new(w, h, vec![0u32; pixels])?,
                     vec![0u32; pixels / 4],
                 );
                 r.set_fonts(fonts);
-                // A window has a heap: text laid out and filled at run time, as Vello draws it.
+                // A window has a heap: text laid out and filled at run time.
                 r.set_run_time_text(true);
                 Surface::Sumie(Box::new(r))
             }
-            Backend::VelloCpu => {
-                let mut r = vello_cpu::new(width, height)?;
-                r.set_fonts(fonts);
-                Surface::Cpu(Box::new(r))
-            }
-            Backend::VelloGpu => match vello_gpu::new(width, height) {
-                Ok(mut s) => {
-                    s.set_fonts(fonts);
-                    Surface::Gpu(Box::new(s))
-                }
-                Err(e) => {
-                    log::warn!("no GPU surface: {e}");
-                    return None;
-                }
-            },
             #[cfg(not(feature = "integer"))]
             Backend::Integer => return None,
-            #[cfg(not(feature = "sumie"))]
-            Backend::Sumie => return None,
         };
         Some(Self {
             surface,
@@ -139,7 +115,7 @@ impl Canvas {
 
     /// Shows the integer renderer's picture as a round screen does: what is outside the circle (an ellipse, when the
     /// picture is not square) stays black. The app still draws the whole rectangle, as it does on such a chip. Nothing
-    /// changes on Vello.
+    /// changes on sumie.
     pub const fn set_round(&mut self, round: bool) {
         self.round = round;
     }
@@ -159,7 +135,7 @@ impl Canvas {
         (self.width, self.height)
     }
 
-    /// How many window pixels across one pixel of the app's picture is (1 on Vello).
+    /// How many window pixels across one pixel of the app's picture is (1 on sumie).
     pub const fn zoom(&self) -> u32 {
         self.zoom
     }
@@ -203,8 +179,7 @@ impl Canvas {
     /// under one that was just filled) is filled and put in the picture inside the part of it that can be seen, and what
     /// the app put inside it is drawn over it. Last, dialogs, menus and toasts are drawn again over the places the host
     /// filled, since its pixels covered them. The app is told the host fills its surfaces (`App::host_surfaces`), so what is
-    /// inside a surface is not drawn under the host's pixels. Pixels the host writes are opaque; a texture is stretched over
-    /// the surface (GPU backend only).
+    /// inside a surface is not drawn under the host's pixels. Pixels the host writes are opaque.
     pub fn frame_with<A: App>(
         &mut self,
         shell: &mut Shell<A>,
@@ -241,7 +216,6 @@ impl Canvas {
                 }
                 Some(written)
             }
-            #[cfg(feature = "sumie")]
             Surface::Sumie(r) => {
                 let r: &mut Sumie = r;
                 let drawn = log_err(shell.frame(now_ms, r))?;
@@ -257,72 +231,11 @@ impl Canvas {
                 };
                 Some(copy_rows(r.target().pixels(), width, region, frame))
             }
-            Surface::Cpu(r) => {
-                let r: &mut VelloCpu = r;
-                r.with_scene(vello_cpu::Scene::reset);
-                let drawn = log_err(shell.frame(now_ms, r))?;
-                // Only what changed is rasterised: the toolkit announced each separate rectangle itself, and a
-                // single one is announced here.
-                let single = shell.frame_rects().len() < 2;
-                let region = if hosts.any() {
-                    compose(shell, r, drawn, single, |r, id, rect| {
-                        hosts
-                            .pixels
-                            .as_mut()
-                            .is_some_and(|f| put_pixels(r, bufs, f, id, rect))
-                    })
-                } else {
-                    drawn
-                };
-                r.with_scene(|s| {
-                    if single {
-                        vello_cpu::Scene::set_damage(s, (region.x, region.y, region.w, region.h));
-                    }
-                    blit(s.pixels(), width, region, frame);
-                });
-                Some(region)
-            }
-            Surface::Gpu(r) => {
-                let r: &mut VelloGpu = r;
-                r.with_scene(vello_gpu::Scene::reset);
-                if r.with_scene(|s| s.take_lost()) {
-                    log::error!("the GPU kept failing: drawing everything again");
-                    shell.redraw_all();
-                }
-                let drawn = log_err(shell.frame(now_ms, r))?;
-                // The scene keeps its picture, draws only what changed over it and reads back only that.
-                let single = shell.frame_rects().len() < 2;
-                let region = if hosts.any() {
-                    let Surfaces { pixels, textures } = hosts;
-                    compose(shell, r, drawn, single, |r, id, rect| {
-                        if let Some(t) = textures.as_mut() {
-                            let got =
-                                r.with_scene(|s| s.fill_texture(id, |target| t(id, rect, target)));
-                            if let Some((source, size)) = got {
-                                return r.draw_source(source, size, rect, true).is_ok();
-                            }
-                        }
-                        pixels
-                            .as_mut()
-                            .is_some_and(|f| put_pixels(r, bufs, f, id, rect))
-                    })
-                } else {
-                    drawn
-                };
-                r.with_scene(|s| {
-                    if single {
-                        vello_gpu::Scene::set_damage(s, (region.x, region.y, region.w, region.h));
-                    }
-                    blit(s.pixels(), width, region, frame);
-                });
-                Some(region)
-            }
         }
     }
 }
 
 /// Copies `region` of a picture `width` wide (`0xAARRGGBB`, opaque) into `dst` as `0x00RRGGBB`; returns the part copied.
-#[cfg(any(feature = "sumie", test))]
 fn copy_rows(src: &[u32], width: u32, region: Rect, dst: &mut [u32]) -> Rect {
     let w = width as usize;
     if w == 0 {
@@ -908,8 +821,8 @@ mod tests {
             );
             assert!(r.right() <= 1024 && r.bottom() <= 600, "{r:?}");
         }
-        // On Vello the zoom is not used: it draws every pixel of the window.
-        let v = Canvas::zoomed(Backend::VelloCpu, 64, 48, 2, fonts).unwrap();
+        // On sumie the zoom is not used: it draws every pixel of the window.
+        let v = Canvas::zoomed(Backend::Sumie, 64, 48, 2, fonts).unwrap();
         assert_eq!((v.app_size(), v.zoom()), ((64, 48), 1));
         assert_eq!(v.to_app(Point::new(9, 7)), Point::new(9, 7));
         // A zoom of nothing is one, and a window smaller than a square still has a picture.
@@ -944,10 +857,7 @@ mod tests {
         shell.input(fusuma::Input::Pointer(Pointer::Up(at)));
         // The dropdown opens: only its menu is drawn, over the page.
         let opened = canvas.frame(&mut shell, 32).unwrap();
-        // (A backend that keeps no picture between frames, the GPU, is given the whole screen instead.)
-        if backend == Backend::VelloCpu {
-            assert!(opened.w * opened.h < 1024 * 600 / 2, "{opened:?}");
-        }
+        assert!(opened.w * opened.h < 1024 * 600 / 2, "{opened:?}");
         let light = shell.app.theme_row(1).unwrap();
         let r = shell.app.rect_of(light).unwrap();
         let at = Point::new(r.x + 4, r.y + 4);
@@ -963,26 +873,13 @@ mod tests {
     }
 
     #[test]
-    fn the_cpu_canvas_draws_the_showcase_and_redraws_on_a_click() {
-        first_frame_and_a_click(Backend::VelloCpu);
-    }
-
-    #[test]
-    fn the_gpu_canvas_does_the_same_where_there_is_a_gpu() {
-        first_frame_and_a_click(Backend::VelloGpu);
-    }
-
-    #[cfg(feature = "sumie")]
-    #[test]
     fn sumie_draws_the_showcase_at_full_resolution_and_redraws_on_a_click() {
         first_frame_and_a_click(Backend::Sumie);
         let (c, _) = showcase_canvas(Backend::Sumie).unwrap();
         assert_eq!((c.zoom(), c.app_size()), (1, (1024, 600)), "no squares");
     }
 
-    /// Sumie draws text from atlases, not outlines, so it is held to its own full redraw, not to Vello: after every frame of a
-    /// dialog's fade out, and at the end, the kept picture is what drawing everything again gives.
-    #[cfg(feature = "sumie")]
+    /// After every frame of a dialog's fade out, and at the end, the kept picture is what drawing everything again gives.
     #[test]
     fn closing_a_dialog_leaves_nothing_on_sumie() {
         let (mut c, mut s) = showcase_canvas(Backend::Sumie).unwrap();
@@ -1018,8 +915,8 @@ mod tests {
             now += 16;
             c.frame(&mut s, now);
         }
-        // Only the line at the foot of the page that tells what was last done is new (Vello draws the same); the rest is as
-        // it was before the dialog.
+        // Only the line at the foot of the page that tells what was last done is new; the rest is as it was before the
+        // dialog.
         let line = Rect::new(0, 540, 300, 40);
         let apart = before
             .iter()
@@ -1032,70 +929,10 @@ mod tests {
         assert_eq!(apart, 0, "nothing of the dialog is left");
     }
 
-    #[cfg(feature = "sumie")]
     #[test]
     fn scrolling_the_sidebar_leaves_no_trace_on_sumie() {
         scrolling_the_sidebar_leaves_no_trace(Backend::Sumie, 0);
         scrolling_the_sidebar_leaves_no_trace(Backend::Sumie, 2);
-    }
-
-    #[cfg(feature = "sumie")]
-    #[test]
-    fn sumie_and_the_cpu_draw_the_same_page() {
-        let (mut a, mut sa) = showcase_canvas(Backend::Sumie).unwrap();
-        let (mut b, mut sb) = showcase_canvas(Backend::VelloCpu).unwrap();
-        a.frame(&mut sa, 0).unwrap();
-        b.frame(&mut sb, 0).unwrap();
-        let apart = a
-            .pixels()
-            .iter()
-            .zip(b.pixels())
-            .filter(|(g, c)| {
-                [16, 8, 0]
-                    .iter()
-                    .any(|s| ((**g >> s) & 255).abs_diff((**c >> s) & 255) > 40)
-            })
-            .count();
-        // Text and anti-aliasing differ (atlases against outlines); the page is the same.
-        assert!(apart * 20 < b.pixels().len(), "{apart} pixels apart");
-        assert!(a.pixels().iter().all(|p| p >> 24 == 0), "0x00RRGGBB");
-    }
-
-    /// Draws every gallery page on sumie and on Vello's CPU renderer and writes both as PPM pictures into
-    /// `$FUSUMA_SHOTS` (default the system's temporary folder), to be looked at side by side; checks every page draws.
-    #[cfg(feature = "sumie")]
-    #[test]
-    #[ignore = "writes pictures, run by hand"]
-    fn sumie_pictures_of_every_page() {
-        use std::io::Write as _;
-        let dir = std::env::var("FUSUMA_SHOTS")
-            .map_or_else(|_| std::env::temp_dir(), std::path::PathBuf::from);
-        for backend in [Backend::Sumie, Backend::VelloCpu] {
-            let (mut c, mut s) = showcase_canvas(backend).unwrap();
-            let mut now = 0;
-            c.frame(&mut s, now).unwrap();
-            for (k, page) in fusuma_gallery::Page::ALL.iter().enumerate() {
-                let row = s.app.sidebar_item(*page).unwrap();
-                let r = s.app.rect_of(row).unwrap();
-                let at = Point::new(r.x + 4, r.y + 4);
-                s.input(fusuma::Input::Pointer(Pointer::Down(at)));
-                s.input(fusuma::Input::Pointer(Pointer::Up(at)));
-                s.input(fusuma::Input::Pointer(Pointer::Move(Point::new(1020, 595))));
-                for _ in 0..40 {
-                    now += 50;
-                    c.frame(&mut s, now);
-                }
-                let path = dir.join(format!("{}-{k:02}.ppm", backend.name()));
-                let mut f = std::fs::File::create(&path).unwrap();
-                writeln!(f, "P6 1024 600 255").unwrap();
-                let bytes: Vec<u8> = c
-                    .pixels()
-                    .iter()
-                    .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8])
-                    .collect();
-                f.write_all(&bytes).unwrap();
-            }
-        }
     }
 
     #[test]
@@ -1121,7 +958,7 @@ mod tests {
 
     #[test]
     fn a_partial_redraw_keeps_the_rest_of_the_picture() {
-        let (mut canvas, mut shell) = showcase_canvas(Backend::VelloCpu).unwrap();
+        let (mut canvas, mut shell) = showcase_canvas(Backend::Sumie).unwrap();
         canvas.frame(&mut shell, 0).unwrap();
         let before = canvas.pixels().to_vec();
         let w = shell.app.widgets().click_me.unwrap();
@@ -1159,182 +996,19 @@ mod tests {
     }
 
     #[test]
-    fn sizes_vello_does_not_take_make_no_canvas() {
-        assert!(Canvas::new(Backend::VelloCpu, 0, 10, FontSet::default()).is_none());
-        assert!(Canvas::new(Backend::VelloCpu, 70_000, 10, FontSet::default()).is_none());
+    fn sizes_sumie_does_not_take_make_no_canvas() {
+        assert!(Canvas::new(Backend::Sumie, 0, 10, FontSet::default()).is_none());
+        assert!(Canvas::new(Backend::Sumie, 70_000, 10, FontSet::default()).is_none());
         #[cfg(not(feature = "integer"))]
         assert!(
             Canvas::new(Backend::Integer, 10, 10, FontSet::default()).is_none(),
             "not a desktop backend"
         );
-        let c = Canvas::new(Backend::VelloCpu, 8, 6, FontSet::default()).unwrap();
+        let c = Canvas::new(Backend::Sumie, 8, 6, FontSet::default()).unwrap();
         assert_eq!(
             (c.size(), c.backend(), c.pixels().len()),
-            ((8, 6), Backend::VelloCpu, 48)
+            ((8, 6), Backend::Sumie, 48)
         );
-    }
-
-    /// After clicks that change several separate parts (the old and the new sidebar row, the page), the GPU canvas
-    /// still shows the whole picture, like the CPU one: no black gaps between the redrawn parts.
-    #[test]
-    fn the_gpu_picture_matches_the_cpu_picture_after_clicks() {
-        let Some((mut gpu, mut gs)) = showcase_canvas(Backend::VelloGpu) else {
-            eprintln!("no GPU here, skipped");
-            return;
-        };
-        let (mut cpu, mut cs) = showcase_canvas(Backend::VelloCpu).unwrap();
-        gpu.frame(&mut gs, 0).unwrap();
-        cpu.frame(&mut cs, 0).unwrap();
-        let mut now = 0;
-        for k in [1usize, 3, 2, 5] {
-            let page = fusuma_gallery::Page::ALL[k];
-            for (canvas, shell) in [(&mut gpu, &mut gs), (&mut cpu, &mut cs)] {
-                let row = shell.app.sidebar_item(page).unwrap();
-                let r = shell.app.rect_of(row).unwrap();
-                let at = Point::new(r.x + 4, r.y + 4);
-                shell.input(fusuma::Input::Pointer(Pointer::Down(at)));
-                shell.input(fusuma::Input::Pointer(Pointer::Up(at)));
-                for step in 1..=4 {
-                    canvas.frame(shell, now + step * 100);
-                }
-            }
-            now += 400;
-            let black = gpu
-                .pixels()
-                .iter()
-                .zip(cpu.pixels())
-                .filter(|(g, c)| **g == 0 && **c != 0)
-                .count();
-            assert_eq!(black, 0, "black pixels on the GPU canvas after row {k}");
-            // Reading back only what changed must not leave stale pixels: the pictures agree but for anti-aliasing.
-            let apart = gpu
-                .pixels()
-                .iter()
-                .zip(cpu.pixels())
-                .filter(|(g, c)| {
-                    [16, 8, 0]
-                        .iter()
-                        .any(|s| ((**g >> s) & 255).abs_diff((**c >> s) & 255) > 40)
-                })
-                .count();
-            assert!(
-                apart * 100 < cpu.pixels().len(),
-                "{apart} pixels apart after row {k}"
-            );
-        }
-    }
-
-    /// Closing a dialog: after every frame of the fade the window's picture is what the CPU draws, and at the end nothing of
-    /// the dialog is left.
-    fn closing_a_dialog_leaves_nothing(backend: Backend) {
-        let Some((mut c, mut s)) = showcase_canvas(backend) else {
-            return;
-        };
-        let (mut cpu, mut cs) = showcase_canvas(Backend::VelloCpu).unwrap();
-        for (canvas, shell) in [(&mut c, &mut s), (&mut cpu, &mut cs)] {
-            canvas.frame(shell, 0);
-        }
-        let mut now = 0;
-        let mut step = |c: &mut Canvas,
-                        s: &mut Shell<Showcase>,
-                        cpu: &mut Canvas,
-                        cs: &mut Shell<Showcase>,
-                        n: u32| {
-            for _ in 0..n {
-                now += 16;
-                c.frame(s, now);
-                cpu.frame(cs, now);
-            }
-        };
-        s.app.ask_delete();
-        cs.app.ask_delete();
-        step(&mut c, &mut s, &mut cpu, &mut cs, 30);
-        let cancel = s.app.dialog_nodes()[1].unwrap();
-        let r = s.app.rect_of(cancel).unwrap();
-        let at = Point::new(r.x + 4, r.y + 4);
-        for sh in [&mut s, &mut cs] {
-            sh.input(fusuma::Input::Pointer(Pointer::Down(at)));
-            sh.input(fusuma::Input::Pointer(Pointer::Up(at)));
-        }
-        for n in 0..30 {
-            step(&mut c, &mut s, &mut cpu, &mut cs, 1);
-            let apart = c
-                .pixels()
-                .iter()
-                .zip(cpu.pixels())
-                .filter(|(g, p)| {
-                    [16, 8, 0]
-                        .iter()
-                        .any(|k| ((**g >> k) & 255).abs_diff((**p >> k) & 255) > 40)
-                })
-                .count();
-            assert!(
-                apart * 200 < cpu.pixels().len(),
-                "{apart} pixels apart {n} frames into the close"
-            );
-        }
-    }
-
-    #[test]
-    fn closing_a_dialog_leaves_nothing_on_the_cpu() {
-        closing_a_dialog_leaves_nothing(Backend::VelloCpu);
-    }
-
-    #[test]
-    fn closing_a_dialog_leaves_nothing_on_the_gpu() {
-        closing_a_dialog_leaves_nothing(Backend::VelloGpu);
-    }
-
-    /// Scrolling on the GPU moves the kept picture and draws the strip that came in: the window shows what the CPU shows.
-    #[test]
-    fn scrolling_on_the_gpu_matches_the_cpu() {
-        let Some((mut gpu, mut gs)) = showcase_canvas(Backend::VelloGpu) else {
-            eprintln!("no GPU here, skipped");
-            return;
-        };
-        let (mut cpu, mut cs) = showcase_canvas(Backend::VelloCpu).unwrap();
-        gpu.frame(&mut gs, 0).unwrap();
-        cpu.frame(&mut cs, 0).unwrap();
-        let mut now = 0;
-        for k in [0usize, 3, 5, 8] {
-            let page = fusuma_gallery::Page::ALL[k];
-            for (canvas, shell) in [(&mut gpu, &mut gs), (&mut cpu, &mut cs)] {
-                let row = shell.app.sidebar_item(page).unwrap();
-                let r = shell.app.rect_of(row).unwrap();
-                let at = Point::new(r.x + 4, r.y + 4);
-                shell.input(fusuma::Input::Pointer(Pointer::Down(at)));
-                shell.input(fusuma::Input::Pointer(Pointer::Up(at)));
-                for step in 1..=20 {
-                    canvas.frame(shell, now + step * 50);
-                }
-            }
-            now += 1000;
-            let centre = Point::new(600, 300);
-            for turn in 0..12 {
-                let dy = if turn < 8 { 37 } else { -53 };
-                for (canvas, shell) in [(&mut gpu, &mut gs), (&mut cpu, &mut cs)] {
-                    shell.input(fusuma::Input::Pointer(Pointer::Wheel(centre, dy)));
-                    for step in 1..=3 {
-                        canvas.frame(shell, now + step * 16);
-                    }
-                }
-                now += 100;
-                let apart = gpu
-                    .pixels()
-                    .iter()
-                    .zip(cpu.pixels())
-                    .filter(|(g, c)| {
-                        [16, 8, 0]
-                            .iter()
-                            .any(|s| ((**g >> s) & 255).abs_diff((**c >> s) & 255) > 40)
-                    })
-                    .count();
-                assert!(
-                    apart * 100 < cpu.pixels().len(),
-                    "{apart} pixels apart on page {k}, turn {turn}"
-                );
-            }
-        }
     }
 
     /// Scrolling the sidebar leaves the window as a full redraw would draw it: nothing stale, nothing drawn twice.
@@ -1376,79 +1050,5 @@ mod tests {
                 apart[0] / 1024
             );
         }
-    }
-
-    #[test]
-    fn scrolling_the_sidebar_leaves_no_trace_on_the_cpu() {
-        scrolling_the_sidebar_leaves_no_trace(Backend::VelloCpu, 0);
-    }
-
-    #[test]
-    fn scrolling_the_sidebar_in_glass_leaves_no_trace_on_the_cpu() {
-        scrolling_the_sidebar_leaves_no_trace(Backend::VelloCpu, 2);
-    }
-
-    #[test]
-    fn scrolling_the_sidebar_in_glass_leaves_no_trace_on_the_gpu() {
-        scrolling_the_sidebar_leaves_no_trace(Backend::VelloGpu, 2);
-    }
-
-    #[test]
-    fn scrolling_the_sidebar_leaves_no_trace_on_the_gpu() {
-        scrolling_the_sidebar_leaves_no_trace(Backend::VelloGpu, 0);
-    }
-
-    /// The GPU draws the whole screen for every frame, but hands on only what changed.
-
-    #[test]
-    fn a_gpu_frame_reports_only_what_changed() {
-        let Some((mut gpu, mut gs)) = showcase_canvas(Backend::VelloGpu) else {
-            eprintln!("no GPU here, skipped");
-            return;
-        };
-        let first = gpu.frame(&mut gs, 0).unwrap();
-        assert_eq!(
-            first,
-            Rect::new(0, 0, 1024, 600),
-            "the first picture is whole"
-        );
-        let b = gs.app.sidebar_item(fusuma_gallery::Page::ALL[2]).unwrap();
-        let r = gs.app.rect_of(b).unwrap();
-        let at = Point::new(r.x + 4, r.y + 4);
-        gs.input(fusuma::Input::Pointer(Pointer::Move(at)));
-        let region = gpu.frame(&mut gs, 16).unwrap();
-        assert!(
-            u64::from(region.w) * u64::from(region.h) < 1024 * 600 / 2,
-            "a hover on one row is not the whole screen: {region:?}"
-        );
-    }
-
-    /// The two Vello backends draw the same picture: where they differ it is by anti-aliasing at the edges,
-    /// not by a missing widget or wrong colour. Skipped where there is no GPU.
-    #[test]
-    fn the_gpu_picture_matches_the_cpu_picture() {
-        let Some((mut gpu, mut gs)) = showcase_canvas(Backend::VelloGpu) else {
-            eprintln!("no GPU here, skipped");
-            return;
-        };
-        let (mut cpu, mut cs) = showcase_canvas(Backend::VelloCpu).unwrap();
-        gpu.frame(&mut gs, 0).unwrap();
-        cpu.frame(&mut cs, 0).unwrap();
-        let far = |a: u32, b: u32| {
-            [16, 8, 0]
-                .iter()
-                .any(|&sh| ((a >> sh) & 0xFF).abs_diff((b >> sh) & 0xFF) > 24)
-        };
-        let differing = gpu
-            .pixels()
-            .iter()
-            .zip(cpu.pixels())
-            .filter(|(a, b)| far(**a, **b))
-            .count();
-        let total = 1024 * 600;
-        assert!(
-            differing * 100 < total,
-            "{differing} of {total} pixels differ clearly between the GPU and the CPU"
-        );
     }
 }

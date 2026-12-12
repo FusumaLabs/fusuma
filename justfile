@@ -195,7 +195,7 @@ validate-tag version:
 release-preview: _check-git-cliff
     @print $"Current version: (nu scripts/version.nu)\n"
     @git-cliff --unreleased
-    @echo "Ships: fusuma-render, fusuma-anim, sumie, fusuma-render-integer, fusuma-render-vello-common, fusuma-render-vello-cpu, fusuma-render-vello (crates.io, docs on docs.rs)"
+    @echo "Ships: fusuma-render, fusuma-anim, sumie, fusuma-render-integer (crates.io, docs on docs.rs)"
 
 # Everything in check-all plus a release build and the docs
 check-release: check-all build-release doc
@@ -336,13 +336,9 @@ design:
 
 # ── Showcase (examples/gallery, examples/showcase-esp) ───────────────────────
 
-# Run the showcase in a window, release build (short for showcase-desktop); renderer: auto, vello-cpu or vello-gpu
+# Run the showcase in a window, release build (short for showcase-desktop); renderer: auto, sumie or integer
 showcase renderer="auto":
     cargo run --release -p fusuma-showcase-desktop -- --renderer {{ renderer }}
-
-# Run the showcase in a window on the CPU renderer (what a laptop without a GPU gets)
-showcase-cpu:
-    cargo run --release -p fusuma-showcase-desktop -- --renderer vello-cpu
 
 # Run the showcase in a window as a chip would draw it: the integer renderer, each of its pixels a square of screen pixels.
 # A board's screen: just showcase-integer --size 480x480; a round one: just showcase-integer --size 466x466 --round
@@ -351,7 +347,7 @@ showcase-integer *args:
 
 # Run the showcase on Fusuma's own renderer, sumie, at the window's full resolution
 showcase-sumie *args:
-    FUSUMA_SETTINGS="{{ justfile_directory() }}/examples/showcase-desktop/fusuma.toml" cargo run --release -p fusuma-showcase-desktop --features sumie -- --renderer sumie {{ args }}
+    FUSUMA_SETTINGS="{{ justfile_directory() }}/examples/showcase-desktop/fusuma.toml" cargo run --release -p fusuma-showcase-desktop -- --renderer sumie {{ args }}
 
 # Render every showcase page to PNG on the host (docs/screenshots)
 showcase-shots:
@@ -391,7 +387,7 @@ showcase-esp-restore port="":
 showcase-esp-log port="/dev/ttyACM0" seconds="15":
     nu -c "^stty -F {{ port }} 115200 raw -echo -hupcl; ^timeout {{ seconds }} cat {{ port }}"
 
-# Build the showcase for the browser (wasm + Vello on the CPU, one canvas): needs the wasm32 target and wasm-bindgen
+# Build the showcase for the browser (wasm + sumie, one canvas): needs the wasm32 target and wasm-bindgen
 showcase-web-build *args:
     nu scripts/web.nu build {{ args }}
 
@@ -404,6 +400,6 @@ showcase-web port="8080":
 showcase-tui *args:
     cargo run -q -p fusuma-showcase-tui -- {{ args }}
 
-# Run the components showcase in a window; the renderer is chosen for you, or: just showcase-desktop --renderer vello-cpu
+# Run the components showcase in a window; the renderer is chosen for you, or: just showcase-desktop --renderer integer
 showcase-desktop *args:
     cargo run -q -p fusuma-showcase-desktop -- {{ args }}

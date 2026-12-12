@@ -1,0 +1,39 @@
+[package]
+name = "vello-oracle"
+description = "Vello on the CPU behind Fusuma's Renderer: the reference sumie is tested against (never published)"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[features]
+default = ["std", "png", "text", "icons"]
+std = ["vello_common/std", "vello_cpu/std"]
+libm = ["vello_common/libm", "vello_cpu/libm"]
+multithreading = ["std", "vello_cpu/multithreading"]
+png = ["std", "vello_cpu/png"]
+text = ["vello_cpu/text", "dep:fusuma-text"]
+icons = ["text", "fusuma-text/icons", "dep:fusuma-icons", "fusuma-icons/paths"]
+bitmap-extended = ["fusuma-render/bitmap-extended"]
+
+[dependencies]
+fusuma-render = { workspace = true, features = ["bitmap"] }
+embedded-graphics.workspace = true
+vello_common.workspace = true
+vello_cpu.workspace = true
+fusuma-text = { workspace = true, optional = true }
+fusuma-icons = { workspace = true, optional = true }
+
+[dev-dependencies]
+fusuma = { workspace = true, features = ["std", "renderer-sumie", "fonts-fusuma"] }
+fusuma-gallery = { path = "../../examples/gallery" }
+fusuma-fonts = { workspace = true, features = ["preset-fusuma"] }
+fusuma-icons.workspace = true
+fusuma-render = { workspace = true, features = ["conformance"] }
+fusuma-render-integer = { path = "../fusuma-render-integer" }
+
+[lints]
+workspace = true

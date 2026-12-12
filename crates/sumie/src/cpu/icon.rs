@@ -59,10 +59,11 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         for c in text.chars() {
             if let Some(icon) = Icon::from_glyph(c) {
                 let filled = Icon::is_filled_glyph(c);
-                // A plain stroked icon from its mask, made once (`text` keeps them); a filled one with nothing closed to
-                // fill is the same icon.
+                // A plain stroked icon from its mask, made once and kept (with run-time text, where the heap may be
+                // asked); a filled one with nothing closed to fill is the same icon.
                 #[cfg(feature = "text")]
-                if size <= 512
+                if self.run_time_text
+                    && size <= 512
                     && (!filled || !icon.shapes().is_some_and(|mut s| s.any(|s| s.is_closed())))
                 {
                     self.draw_icon_mask(icon, c, x, i64::from(at.y), size, style.color)?;

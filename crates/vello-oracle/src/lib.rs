@@ -1,16 +1,20 @@
-#![doc = include_str!("../README.md")]
+//! Vello on the CPU behind Fusuma's `Renderer`: the reference sumie's pictures are held to (`crates/sumie/tests`).
+//! Not a renderer of Fusuma's any more and never published: sumie replaced it. Vello's code stays a source of ideas
+//! and of numbers to compare with.
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
 
-use fusuma_render::{BlendMode, Renderer};
-pub use fusuma_render_vello_common::Scene;
-use fusuma_render_vello_common::{
+pub mod common;
+
+pub use crate::common::Scene;
+use crate::common::{
     Backend, MAX_SIDE, PaintType,
     kurbo::{Affine, BezPath, Rect as KRect},
     peniko::Fill,
     stroke,
 };
+use fusuma_render::{BlendMode, Renderer};
 use vello_cpu::{Pixmap, RenderContext, Resources};
 
 /// The most memory a damaged region is rasterised through at once, in bytes: the extra RAM a partial render costs,
@@ -40,7 +44,7 @@ pub struct CpuScene {
     /// The clips pushed and not yet popped, each with the transform it was pushed under: emptying the scene after a render
     /// (`forget_drawn`) drops the context's own clip stack, and a clip still open (the picture was read between a `clip` and
     /// its `restore`) has to be pushed again or the `restore` pops what is not there.
-    open_clips: alloc::vec::Vec<fusuma_render_vello_common::OpenClip>,
+    open_clips: alloc::vec::Vec<crate::common::OpenClip>,
     /// Draw commands in the scene not yet in the picture; for the tests, which check the scene does not grow.
     #[cfg(test)]
     queued: u32,
@@ -171,14 +175,14 @@ impl CpuScene {
         for (rect, at, opacity, edge) in &self.open_clips {
             self.ctx.set_transform(*at);
             match opacity {
-                None => match fusuma_render_vello_common::clip_path_of(rect, edge) {
+                None => match crate::common::clip_path_of(rect, edge) {
                     Some(path) => self.ctx.push_clip_path(&path),
                     None => self.ctx.push_clip_rect(rect),
                 },
                 // A group that was open when the picture was read goes on as a new one.
                 Some(layer) => {
                     let (path, blend, opacity, mask, filter) =
-                        fusuma_render_vello_common::layer_args(rect, layer);
+                        crate::common::layer_args(rect, layer);
                     self.ctx
                         .push_layer(Some(&path), blend, opacity, mask, filter);
                 }
@@ -390,7 +394,7 @@ impl Scene for CpuScene {
             *rect,
             *self.ctx.transform(),
             None,
-            fusuma_render_vello_common::Edge::Square,
+            crate::common::Edge::Square,
         ));
         self.ctx.push_clip_rect(rect);
     }
@@ -400,25 +404,22 @@ impl Scene for CpuScene {
             *rect,
             *self.ctx.transform(),
             None,
-            fusuma_render_vello_common::Edge::Round(radius),
+            crate::common::Edge::Round(radius),
         ));
         self.ctx
-            .push_clip_path(&fusuma_render_vello_common::kurbo::Shape::to_path(
-                &fusuma_render_vello_common::kurbo::RoundedRect::from_rect(*rect, radius),
+            .push_clip_path(&crate::common::kurbo::Shape::to_path(
+                &crate::common::kurbo::RoundedRect::from_rect(*rect, radius),
                 0.1,
             ));
     }
 
-    fn push_path_clip(
-        &mut self,
-        path: &alloc::sync::Arc<fusuma_render_vello_common::kurbo::BezPath>,
-    ) {
-        let rect = fusuma_render_vello_common::kurbo::Shape::bounding_box(&**path);
+    fn push_path_clip(&mut self, path: &alloc::sync::Arc<crate::common::kurbo::BezPath>) {
+        let rect = crate::common::kurbo::Shape::bounding_box(&**path);
         self.open_clips.push((
             rect,
             *self.ctx.transform(),
             None,
-            fusuma_render_vello_common::Edge::Path(path.clone()),
+            crate::common::Edge::Path(path.clone()),
         ));
         self.ctx.push_clip_path(path);
     }
@@ -436,14 +437,12 @@ impl Scene for CpuScene {
         self.open_clips.push((
             *rect,
             *self.ctx.transform(),
-            Some(fusuma_render_vello_common::Layer::Fade(opacity, mode)),
-            fusuma_render_vello_common::Edge::Square,
+            Some(crate::common::Layer::Fade(opacity, mode)),
+            crate::common::Edge::Square,
         ));
         self.ctx.push_layer(
-            Some(&fusuma_render_vello_common::kurbo::Shape::to_path(
-                rect, 0.1,
-            )),
-            Some(fusuma_render_vello_common::peniko_blend(mode)),
+            Some(&crate::common::kurbo::Shape::to_path(rect, 0.1)),
+            Some(crate::common::peniko_blend(mode)),
             Some(opacity),
             None,
             None,
@@ -452,10 +451,10 @@ impl Scene for CpuScene {
         true
     }
 
-    fn push_special(&mut self, rect: &KRect, layer: &fusuma_render_vello_common::Layer) -> bool {
+    fn push_special(&mut self, rect: &KRect, layer: &crate::common::Layer) -> bool {
         // Vello's worker threads cannot run a filter yet (it panics), so a blur layer goes undrawn there, as on a renderer
         // with no blur: the caller draws the group as it is.
-        if matches!(layer, fusuma_render_vello_common::Layer::Blur(_))
+        if matches!(layer, crate::common::Layer::Blur(_))
             && self.ctx.render_settings().num_threads > 0
         {
             return false;
@@ -464,10 +463,9 @@ impl Scene for CpuScene {
             *rect,
             *self.ctx.transform(),
             Some(layer.clone()),
-            fusuma_render_vello_common::Edge::Square,
+            crate::common::Edge::Square,
         ));
-        let (path, blend, opacity, mask, filter) =
-            fusuma_render_vello_common::layer_args(rect, layer);
+        let (path, blend, opacity, mask, filter) = crate::common::layer_args(rect, layer);
         self.ctx
             .push_layer(Some(&path), blend, opacity, mask, filter);
         self.dirty = true;
@@ -488,7 +486,7 @@ impl Scene for CpuScene {
     #[cfg(feature = "text")]
     fn draw_glyphs(
         &mut self,
-        font: &fusuma_render_vello_common::peniko::FontData,
+        font: &crate::common::peniko::FontData,
         size: f32,
         glyphs: &[fusuma_text::Glyph],
         origin: (f64, f64),
@@ -637,7 +635,7 @@ mod tests {
         let mut r = new(64, 64).unwrap();
         assert!(!r.push_layer(Rect::new(0, 0, 40, 40), 255).unwrap());
         assert!(!r.push_layer(Rect::new(100, 100, 40, 40), 9).unwrap());
-        for _ in 2..fusuma_render_vello_common::LAYER_DEPTH {
+        for _ in 2..crate::common::LAYER_DEPTH {
             r.push_layer(Rect::new(0, 0, 4, 4), 9).unwrap();
         }
         assert_eq!(
@@ -700,7 +698,7 @@ mod tests {
 
     #[test]
     fn the_context_is_open_for_what_vello_offers_beyond_the_trait() {
-        use fusuma_render_vello_common::{color::AlphaColor, kurbo::Rect as K};
+        use crate::common::{color::AlphaColor, kurbo::Rect as K};
         let mut r = new(16, 16).unwrap();
         r.clear(Color::BLACK).unwrap();
         r.with_scene(|s| {

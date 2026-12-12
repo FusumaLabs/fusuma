@@ -25,6 +25,8 @@ fonts = ["dep:fusuma-fonts", "fusuma-fonts/atlas"]
 # web. Without it smooth text comes from the atlases of `fonts`.
 text = ["alloc", "fonts", "dep:fusuma-text", "dep:skrifa"]
 # Icons (Lucide) drawn from their shapes, any size, for the icons the toolkit draws and the app names (`[icons] used`).
+# The picture as a PNG file (`sumie::png`): screenshots, golden pictures.
+png = ["alloc", "dep:png"]
 icons = ["dep:fusuma-icons", "fusuma-icons/paths-used"]
 # Every Lucide icon, not only the ones named (a few hundred KB of flash more).
 icons-all = ["icons", "fusuma-icons/paths"]
@@ -36,13 +38,13 @@ fusuma-fonts = { workspace = true, optional = true, default-features = false }
 fusuma-icons = { workspace = true, optional = true }
 fusuma-text = { workspace = true, optional = true }
 skrifa = { workspace = true, optional = true }
+png = { workspace = true, optional = true }
 
 [dev-dependencies]
 fusuma-render = { workspace = true, features = ["conformance"] }
 # The reference smooth text is held to: Vello drawing the same fonts.
-fusuma-render-vello-cpu = { workspace = true, features = ["std", "text", "icons"] }
+vello-oracle.workspace = true
 # The oracle reaches past the adapter for what Vello draws beyond the trait (a blurred rounded box).
-fusuma-render-vello-common.workspace = true
 # Images through Vello's own sampler and extend modes, which the adapter does not reach.
 vello_cpu.workspace = true
 # The tests draw with the default preset.
@@ -53,7 +55,7 @@ fusuma-icons = { workspace = true, features = ["paths"] }
 workspace = true
 
 [[test]]
-name = "vello_oracle"
+name = "against_vello"
 required-features = ["alloc"]
 
 [[test]]

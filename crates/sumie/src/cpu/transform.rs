@@ -5,7 +5,6 @@
 //! are drawn as they are into a scratch picture (premultiplied RGBA8, user pixels), which is then sampled through the
 //! inverse transform, bilinear, inside the clip: sharp under a turn or a scale down, soft under a scale up.
 
-use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Debug;
 
@@ -258,15 +257,50 @@ where
             return Ok(());
         }
         let (w, h) = (i64::from(seen.w).min(MOST), i64::from(seen.h).min(MOST));
-        let frame = Frame32::new(w as u16, h as u16, vec![0u32; (w * h) as usize])
-            .ok_or(Error::TooComplex)?;
-        let mut scratch = Scratch::with_layers(frame, vec![0u32; (w * h) as usize]);
+        // The room kept from the last time, cleared to this size (it grows only for a bigger one).
+        let [mut px, mut room] = core::mem::take(&mut self.scratch);
+        let n = (w * h) as usize;
+        px.clear();
+        px.resize(n, 0);
+        room.clear();
+        room.resize(n, 0);
+        let frame = Frame32::new(w as u16, h as u16, px).ok_or(Error::TooComplex)?;
+        let mut scratch = Scratch::with_layers(frame, room);
         #[cfg(feature = "fonts")]
         scratch.set_fonts(self.fonts);
+        // The text caches are lent, so text under a transform is the same text, and nothing is made again.
+        #[cfg(feature = "text")]
+        {
+            scratch.glyphs = core::mem::take(&mut self.glyphs);
+            scratch.run_time_text = self.run_time_text;
+        }
+        let result = self.scratch_onto(xf, inv, seen, (w, h), edge, &mut scratch, draw);
+        #[cfg(feature = "text")]
+        {
+            self.glyphs = core::mem::take(&mut scratch.glyphs);
+        }
+        let room = core::mem::take(&mut scratch.store);
+        self.scratch = [scratch.into_target().into_pixels(), room];
+        result
+    }
+
+    /// The body of [`through_scratch`](Self::through_scratch): draws into `scratch` and puts it through `xf`.
+    #[allow(clippy::too_many_arguments)]
+    fn scratch_onto(
+        &mut self,
+        xf: Affine,
+        inv: Affine,
+        seen: Rect,
+        (w, h): (i64, i64),
+        edge: Option<Rect>,
+        scratch: &mut Scratch,
+        draw: impl FnOnce(&mut Scratch) -> Result<(), Error<core::convert::Infallible>>,
+    ) -> Result<(), Error<T::Error>> {
+        let clip = self.state.clip;
         scratch
             .translate(-seen.x, -seen.y)
             .map_err(|_| Error::TooComplex)?;
-        match draw(&mut scratch) {
+        match draw(scratch) {
             Ok(()) | Err(Error::TooComplex) => {}
             Err(e) => return Err(map_err(e)),
         }
@@ -289,9 +323,10 @@ where
         let (sx, sy) = (seen.x as f32, seen.y as f32);
         // The box's own coverage of each device pixel, where it has an edge.
         let (dw, dh) = (device.w as usize, device.h as usize);
-        let mut inside = Vec::new();
+        let mut inside = core::mem::take(&mut self.scratch_cover);
+        inside.clear();
         if let Some(e) = edge {
-            inside = vec![0u8; dw * dh];
+            inside.resize(dw * dh, 0);
             let mut o =
                 shape::outline(e, Shape::Rect, (0, 0), None).map_err(|_| Error::TooComplex)?;
             o.map(|p| map_units(xf, p));
@@ -366,11 +401,15 @@ where
                     let un = |v: u32| ((v * 255 + s[3] / 2) / s[3]).min(255) as u8;
                     let color = Color::rgba(un(s[0]), un(s[1]), un(s[2]), 255);
                     let alpha = ((s[3].min(255) * k + 127) / 255) as u8;
-                    self.blend_plain_one(px_x, y, alpha, px(color))?;
+                    if let Err(e) = self.blend_plain_one(px_x, y, alpha, px(color)) {
+                        self.scratch_cover = inside;
+                        return Err(e);
+                    }
                 }
                 x += n as i32;
             }
         }
+        self.scratch_cover = inside;
         Ok(())
     }
 

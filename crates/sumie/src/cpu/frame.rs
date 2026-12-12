@@ -245,6 +245,12 @@ impl<P: Pixel, S: AsRef<[P::Stored]>> Buffer<S, P> {
         })
     }
 
+    /// The pixels given back (to use again).
+    #[must_use]
+    pub fn into_pixels(self) -> S {
+        self.pixels
+    }
+
     /// All pixels, row by row.
     #[must_use]
     pub fn pixels(&self) -> &[P::Stored] {

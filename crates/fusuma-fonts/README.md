@@ -1,7 +1,7 @@
 # fusuma-fonts
 
-The font families Fusuma can bundle, for every renderer and every platform: the Vello renderers (desktop, web,
-phone) draw them from their outlines through Parley, the integer renderer (microcontrollers) from glyph atlases this
+The font families Fusuma can bundle, for every renderer and every platform: sumie (desktop, web, phone) lays them
+out with Parley and fills their outlines, the integer renderer (microcontrollers) from glyph atlases this
 crate makes at build time. `no_std`, data only.
 
 **A family is one cargo feature, opt-in**, so nobody pays flash for a font they do not use. A sans brings Regular
@@ -47,7 +47,7 @@ that is not linked names the feature that links it. With the `fusuma` facade: `f
 
 **Atlases** (feature `atlas`): every glyph of every linked face rasterised to 4-bit coverage at the line heights in
 `[fonts] sizes` of the file `FUSUMA_SETTINGS` names (else 10, 15 and 20), with `fusuma-text`'s em and baseline, about
-40 KB a face. The integer renderer blends them; held to Vello drawing the same fonts.
+40 KB a face. The integer renderer blends them; held to sumie drawing the same fonts at run time.
 
 ## The catalog
 

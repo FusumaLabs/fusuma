@@ -5,10 +5,10 @@
     clippy::cast_possible_wrap
 )]
 //! The S2 gate of `docs/plans/SUMIE.md`: every gallery page, in both designs and both themes, drawn by sumie and by
-//! vello_cpu, how far apart the pictures are and how long each takes. Run on its own:
+//! Vello on the CPU (this crate), how far apart the pictures are and how long each takes. Run on its own:
 //!
 //! ```sh
-//! cargo test --release -p fusuma-platform-desktop --features sumie --test sumie_pages -- --ignored --nocapture
+//! cargo test --release -p vello-oracle --test gallery_pages -- --ignored --nocapture
 //! ```
 //!
 //! `FUSUMA_SUMIE_PPM` names a folder to write each pair side by side into (sumie on the left).
@@ -52,7 +52,8 @@ fn sumie_draws_every_page_as_vello() {
                     vec![0u32; n * 2],
                 );
                 a.set_run_time_text(true);
-                let mut b = fusuma::renderers::vello_cpu::new(w.into(), h.into()).unwrap();
+                let mut b = vello_oracle::new(w.into(), h.into()).unwrap();
+                b.set_fonts(fusuma::fonts::FontSet::default());
                 let ta = time(&mut s, &mut |s| {
                     s.frame(&mut a).unwrap();
                 });

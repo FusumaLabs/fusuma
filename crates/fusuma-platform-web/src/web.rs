@@ -4,8 +4,7 @@ use std::rc::Rc;
 
 use fusuma::platform::Settings;
 use fusuma::render::Point;
-use fusuma::renderers::vello_cpu::{self, Scene as _, VelloCpu};
-use fusuma::renderers::vello_gpu::{self, VelloGpu};
+use fusuma::renderers::sumie::{self, Rgba};
 use fusuma::{App, Edit, Input, InputText, Key, Pointer, Shell};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::{Clamped, JsCast};
@@ -25,26 +24,10 @@ fn focus_quietly(el: &web_sys::HtmlElement) {
 /// Rows of text a wheel notch in lines mode scrolls, in CSS pixels.
 const LINE_PX: f64 = 16.0;
 
-/// What draws and shows the picture.
-enum Gfx {
-    /// Vello on the CPU, copied to a 2D canvas a rectangle at a time.
-    Cpu(Box<Cpu>),
-    /// Vello on WebGPU, shown through the canvas's own surface.
-    Gpu(Box<Gpu>),
-}
-
-/// The CPU side: a Vello surface and the canvas's 2D context.
-struct Cpu {
-    renderer: VelloCpu,
+/// What draws and shows the picture: sumie, copied to a 2D canvas a rectangle at a time.
+struct Gfx {
+    renderer: Box<Rgba>,
     ctx: CanvasRenderingContext2d,
-}
-
-/// The WebGPU side: a renderer on the device, and the canvas surface it presents to.
-struct Gpu {
-    renderer: VelloGpu,
-    surface: wgpu::Surface<'static>,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
 }
 
 struct State<A: App + 'static> {
@@ -186,39 +169,12 @@ fn frame<A: App + 'static>(state: &Shared<A>) {
         s.scheduled = false;
         let (w, h) = s.size;
         let now = now_ms().floor() as u64;
-        match &mut s.gfx {
-            Gfx::Cpu(cpu) => {
-                let Cpu { renderer, ctx } = &mut **cpu;
-                // The scene forgets what it drew before; this frame redraws only the damaged part.
-                renderer.with_scene(vello_cpu::Scene::reset);
-                let drawn = s.shell.frame(now, renderer);
-                if let Ok(Some(r)) = drawn {
-                    let region = r.intersect(&fusuma::render::Rect::new(0, 0, w, h));
-                    if region.w > 0 && region.h > 0 {
-                        renderer.with_scene(|scene| {
-                            vello_cpu::Scene::set_damage(
-                                scene,
-                                (region.x, region.y, region.w, region.h),
-                            );
-                            show(ctx, scene.pixels(), w, region);
-                        });
-                    }
-                }
-            }
-            Gfx::Gpu(gpu) => {
-                // The scene keeps its picture in its own texture and draws only what changed over it; the swap chain needs
-                // no history, because each present copies the whole texture (on the GPU).
-                gpu.renderer.with_scene(vello_gpu::Scene::reset);
-                if matches!(s.shell.frame(now, &mut gpu.renderer), Ok(Some(_))) {
-                    use wgpu::CurrentSurfaceTexture::{Suboptimal, Success};
-                    match gpu.surface.get_current_texture() {
-                        Success(t) | Suboptimal(t) => {
-                            gpu.renderer.with_scene(|scene| scene.present(&t.texture));
-                            gpu.queue.present(t);
-                        }
-                        _ => {}
-                    }
-                }
+        // sumie keeps its picture; only the part this frame redrew is copied to the canvas.
+        let Gfx { renderer, ctx } = &mut s.gfx;
+        if let Ok(Some(r)) = s.shell.frame(now, &mut **renderer) {
+            let region = r.intersect(&fusuma::render::Rect::new(0, 0, w, h));
+            if region.w > 0 && region.h > 0 {
+                show(ctx, renderer.target().pixels(), w, region);
             }
         }
         if let Some((frames, ms)) = &mut s.drawn {
@@ -247,17 +203,33 @@ fn frame<A: App + 'static>(state: &Shared<A>) {
     }
 }
 
-/// Copies `region` of the RGBA picture `rgba` (`width` pixels a row) onto the canvas.
-fn show(ctx: &CanvasRenderingContext2d, rgba: &[u8], width: u32, region: fusuma::render::Rect) {
+/// Copies `region` of the picture `argb` (premultiplied `0xAARRGGBB`, `width` pixels a row) onto the canvas, which takes
+/// straight RGBA.
+fn show(ctx: &CanvasRenderingContext2d, argb: &[u32], width: u32, region: fusuma::render::Rect) {
     let (x, y) = (region.x.max(0) as usize, region.y.max(0) as usize);
     let (w, h) = (region.w as usize, region.h as usize);
-    let stride = width as usize * 4;
+    let stride = width as usize;
     let mut out = Vec::with_capacity(w * h * 4);
     for row in y..y + h {
-        let start = row * stride + x * 4;
-        match rgba.get(start..start + w * 4) {
-            Some(px) => out.extend_from_slice(px),
-            None => return,
+        let start = row * stride + x;
+        let Some(px) = argb.get(start..start + w) else {
+            return;
+        };
+        for &p in px {
+            let a = p >> 24;
+            let straight = |c: u32| {
+                if a == 0 || a == 255 {
+                    c as u8
+                } else {
+                    ((c * 255 + a / 2) / a).min(255) as u8
+                }
+            };
+            out.extend([
+                straight((p >> 16) & 255),
+                straight((p >> 8) & 255),
+                straight(p & 255),
+                a as u8,
+            ]);
         }
     }
     if let Ok(img) = ImageData::new_with_u8_clamped_array_and_sh(Clamped(&out), w as u32, h as u32)
@@ -843,25 +815,11 @@ fn resize<A: App + 'static>(state: &Shared<A>) {
         let s = &mut *guard;
         s.canvas.set_width(size.0);
         s.canvas.set_height(size.1);
-        match &mut s.gfx {
-            Gfx::Cpu(cpu) => {
-                let Some(mut r) = vello_cpu::new(size.0, size.1) else {
-                    return;
-                };
-                r.set_fonts(fonts);
-                cpu.renderer = r;
-            }
-            Gfx::Gpu(gpu) => {
-                configure(&gpu.surface, &gpu.device, size);
-                let Ok(mut r) =
-                    vello_gpu::from_device(gpu.device.clone(), gpu.queue.clone(), size.0, size.1)
-                else {
-                    return;
-                };
-                r.set_fonts(fonts);
-                gpu.renderer = r;
-            }
-        }
+        let Some(mut r) = sumie::new(size.0, size.1) else {
+            return;
+        };
+        r.set_fonts(fonts);
+        *s.gfx.renderer = r;
         s.size = size;
         s.dpr = dpr;
         let _ = s.canvas.style().set_property("width", "100vw");
@@ -877,96 +835,6 @@ fn resize<A: App + 'static>(state: &Shared<A>) {
     );
     // Everything is drawn again on a fresh surface.
     state.borrow_mut().shell.app.redraw_all();
-}
-
-/// Sets up the canvas surface for `size`: the format Vello renders in, so a frame is a copy.
-fn configure(surface: &wgpu::Surface<'_>, device: &wgpu::Device, size: (u32, u32)) {
-    surface.configure(
-        device,
-        &wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_DST,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            width: size.0,
-            height: size.1,
-            present_mode: wgpu::PresentMode::Fifo,
-            alpha_mode: wgpu::CompositeAlphaMode::Opaque,
-            view_formats: vec![],
-            desired_maximum_frame_latency: 2,
-            color_space: wgpu::SurfaceColorSpace::default(),
-        },
-    );
-}
-
-/// Vello on the browser's WebGPU, if the browser has it and can show Vello's format on the canvas.
-async fn try_gpu(
-    canvas: &HtmlCanvasElement,
-    size: (u32, u32),
-    fonts: fusuma::fonts::FontSet,
-) -> Result<Gfx, String> {
-    // No `navigator.gpu`: nothing to ask, and the canvas stays free for the 2D fallback.
-    let has_gpu = js_sys::Reflect::get(&window().navigator(), &JsValue::from_str("gpu"))
-        .map(|g| !g.is_undefined() && !g.is_null())
-        .unwrap_or(false);
-    if !has_gpu {
-        return Err("this browser has no WebGPU".into());
-    }
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::BROWSER_WEBGPU,
-        ..wgpu::InstanceDescriptor::new_without_display_handle()
-    });
-    let surface = instance
-        .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
-        .map_err(|e| format!("no surface: {e}"))?;
-    let adapter = instance
-        .request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
-            ..Default::default()
-        })
-        .await
-        .map_err(|e| format!("no adapter: {e}"))?;
-    let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor {
-            label: Some("fusuma web"),
-            ..Default::default()
-        })
-        .await
-        .map_err(|e| format!("no device: {e}"))?;
-    if !surface
-        .get_capabilities(&adapter)
-        .formats
-        .contains(&wgpu::TextureFormat::Rgba8Unorm)
-    {
-        return Err("the canvas cannot show Rgba8Unorm".into());
-    }
-    configure(&surface, &device, size);
-    let mut renderer = vello_gpu::from_device(device.clone(), queue.clone(), size.0, size.1)
-        .map_err(|e| e.to_string())?;
-    renderer.set_fonts(fonts);
-    Ok(Gfx::Gpu(Box::new(Gpu {
-        renderer,
-        surface,
-        device,
-        queue,
-    })))
-}
-
-/// A new canvas in the place of `old`, with the same id: a canvas that has given a WebGPU context cannot give a 2D
-/// one, so after a failed attempt the page gets a fresh one.
-fn fresh_canvas(old: &HtmlCanvasElement) -> Result<HtmlCanvasElement, JsValue> {
-    let new: HtmlCanvasElement = document().create_element("canvas")?.dyn_into()?;
-    new.set_id(&old.id());
-    new.set_attribute("tabindex", "0")?;
-    if let Some(parent) = old.parent_node() {
-        parent.replace_child(&new, old)?;
-    }
-    Ok(new)
-}
-
-/// Which renderer the address asks for: `?renderer=cpu` or `?renderer=gpu`, else whichever Vello works
-/// (the GPU first).
-fn wanted_renderer() -> Option<String> {
-    asked("renderer")
 }
 
 /// What the address says for `key` (`?key=value`; a bare `?key` is the empty text).
@@ -1098,7 +966,7 @@ async fn run<A: App + 'static>(
 ) -> Result<(), JsValue> {
     BAR.with(|b| b.set(config.bar));
     let doc = document();
-    let mut canvas: HtmlCanvasElement = doc
+    let canvas: HtmlCanvasElement = doc
         .get_element_by_id(config.canvas)
         .ok_or_else(|| {
             JsValue::from_str(&format!("no <canvas id=\"{}\"> on the page", config.canvas))
@@ -1125,41 +993,20 @@ async fn run<A: App + 'static>(
     let _ = canvas.style().set_property("width", "100vw");
     let _ = canvas.style().set_property("height", &canvas_height());
 
-    let wanted = wanted_renderer();
-    let mut gfx = None;
-    if !matches!(wanted.as_deref(), Some("cpu")) {
-        match try_gpu(&canvas, size, fonts).await {
-            Ok(g) => gfx = Some(g),
-            Err(why) => {
-                web_sys::console::log_1(&JsValue::from_str(&format!("Vello on the CPU: {why}")));
-                // The attempt may have taken the canvas for WebGPU.
-                canvas = fresh_canvas(&canvas)?;
-                canvas.set_width(size.0);
-                canvas.set_height(size.1);
-                let _ = canvas.style().set_property("width", "100vw");
-                let _ = canvas.style().set_property("height", &canvas_height());
-            }
-        }
-    }
-    let gfx = match gfx {
-        Some(g) => g,
-        None => {
-            let ctx: CanvasRenderingContext2d = canvas
-                .get_context("2d")?
-                .ok_or("the canvas has no 2d context")?
-                .dyn_into()?;
-            let mut renderer = vello_cpu::new(size.0, size.1).ok_or("cannot make a surface")?;
-            renderer.set_fonts(fonts);
-            Gfx::Cpu(Box::new(Cpu { renderer, ctx }))
-        }
+    let ctx: CanvasRenderingContext2d = canvas
+        .get_context("2d")?
+        .ok_or("the canvas has no 2d context")?
+        .dyn_into()?;
+    let mut renderer = sumie::new(size.0, size.1).ok_or("cannot make a surface")?;
+    renderer.set_fonts(fonts);
+    let gfx = Gfx {
+        renderer: Box::new(renderer),
+        ctx,
     };
-    let which = match &gfx {
-        Gfx::Cpu(_) => "cpu",
-        Gfx::Gpu(_) => "gpu",
-    };
+    let which = "sumie";
     let _ = canvas.set_attribute("data-renderer", which);
     web_sys::console::log_1(&JsValue::from_str(&format!(
-        "renderer: Vello on the {which} (simd128 {})",
+        "renderer: {which} (simd128 {})",
         if cfg!(target_feature = "simd128") {
             "on"
         } else {

@@ -33,7 +33,7 @@ impl Program for P {
 #[test]
 fn a_title_that_becomes_a_caption_changes_its_role_and_keeps_its_node() {
     let mut run = Runner::<P, 16, 4, 0>::new(200, 100);
-    let mut r = fusuma_render_vello_cpu::new(200, 100).unwrap();
+    let mut r = sumie::new(200, 100).unwrap();
     run.frame(&mut r).unwrap();
     let find = |run: &Runner<P, 16, 4, 0>| {
         run.tree()

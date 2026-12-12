@@ -2,7 +2,7 @@
 //! scrollbar, snap and the redraw.
 
 use fusuma_render::{Point, Probe, Rect, Renderer};
-use fusuma_render_vello_cpu::VelloCpu;
+use sumie::Rgba;
 
 use crate::event::Pointer;
 use crate::theme::{ButtonVariant, Theme};
@@ -15,8 +15,8 @@ const H: u32 = 300;
 const VIEW: u32 = 100;
 const MAX: i32 = 10 * 60 + 9 * 4 - VIEW as i32;
 
-fn screen() -> VelloCpu {
-    fusuma_render_vello_cpu::new(W, H).unwrap()
+fn screen() -> Rgba {
+    sumie::new(W, H).unwrap()
 }
 
 struct Ui {
@@ -293,7 +293,7 @@ fn moving_the_focus_to_a_card_out_of_the_window_scrolls_it_into_view() {
     assert_eq!(t.scroll_offset(row), Some(0), "and back");
 }
 
-fn paint(u: &mut Ui, s: &mut VelloCpu) {
+fn paint(u: &mut Ui, s: &mut Rgba) {
     u.t.update(s, &THEME, Rect::new(0, 0, W, H));
     s.clear(THEME.colors.background).unwrap();
     u.t.paint(s, &THEME).unwrap();
@@ -311,7 +311,7 @@ fn nothing_is_drawn_outside_the_window_and_the_scrollbar_lies_along_the_bottom()
         "clipped at the right edge"
     );
     let bar_y = view.bottom() - 4;
-    let bar = |s: &VelloCpu| {
+    let bar = |s: &Rgba| {
         (view.x..view.right())
             .any(|x| s.pixel(x, bar_y).unwrap() == crate::scrollbar::bar_base(&THEME))
     };
@@ -395,7 +395,7 @@ fn the_bar_of_a_row_with_padding_starts_after_it() {
     paint(&mut u, &mut s);
     let view = u.t.rect(u.row).unwrap();
     let bar_y = view.bottom() - 4;
-    let at = |s: &VelloCpu, x| s.pixel(x, bar_y).unwrap() == crate::scrollbar::bar_base(&THEME);
+    let at = |s: &Rgba, x| s.pixel(x, bar_y).unwrap() == crate::scrollbar::bar_base(&THEME);
     assert!(!at(&s, view.x + 8), "not over the padding");
     assert!(at(&s, view.x + 34), "from the padding on");
 }

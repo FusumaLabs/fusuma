@@ -4,8 +4,8 @@
 use fusuma::Env;
 use fusuma::{App, Children, Program, Runner, Task, button, text, virtual_list};
 use fusuma_render::Point;
-use fusuma_render_vello_cpu::VelloCpu;
 use fusuma_ui::{Length, Pointer};
+use sumie::Rgba;
 
 const ROWS: usize = 1000;
 const ROW_H: u32 = 20;
@@ -75,7 +75,7 @@ fn list_point(run: &Run) -> Point {
     Point::new(r.x + 5, r.y + 5)
 }
 
-fn settle(run: &mut Run, r: &mut VelloCpu) {
+fn settle(run: &mut Run, r: &mut Rgba) {
     for _ in 0..200 {
         let more = run.tick(16);
         run.frame(r).unwrap();
@@ -88,7 +88,7 @@ fn settle(run: &mut Run, r: &mut VelloCpu) {
 #[test]
 fn a_thousand_rows_live_in_a_small_tree_and_follow_the_scroll() {
     let mut run = Run::new(240, 300);
-    let mut r = fusuma_render_vello_cpu::new(240, 300).unwrap();
+    let mut r = sumie::new(240, 300).unwrap();
     run.frame(&mut r).unwrap();
     let first = shown(&run);
     assert_eq!(first.first().map(String::as_str), Some("row 0"));
@@ -115,7 +115,7 @@ fn a_thousand_rows_live_in_a_small_tree_and_follow_the_scroll() {
 #[test]
 fn a_tap_on_a_row_sends_its_index_and_the_choice_stays_with_the_row() {
     let mut run = Run::new(240, 300);
-    let mut r = fusuma_render_vello_cpu::new(240, 300).unwrap();
+    let mut r = sumie::new(240, 300).unwrap();
     run.frame(&mut r).unwrap();
     let p = list_point(&run);
     run.pointer(Pointer::Wheel(p, ROW_H as i32 * 40));

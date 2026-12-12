@@ -6,8 +6,8 @@ use runner.nu *
 use ../ci/embedded_matrix.nu [MATRIX build_args missing_targets]
 
 def "test embedded matrix: one cargo build per entry, for the right package target and features" [] {
-    let a = build_args { target: "thumbv7em-none-eabihf", features: "vello-cpu,libm" }
-    assert equal $a ["build" "-p" "fusuma-platform-embedded" "--features" "vello-cpu,libm" "--target" "thumbv7em-none-eabihf"]
+    let a = build_args { target: "thumbv7em-none-eabihf", features: "sumie" }
+    assert equal $a ["build" "-p" "fusuma-platform-embedded" "--features" "sumie" "--target" "thumbv7em-none-eabihf"]
     let i = build_args { target: "thumbv6m-none-eabi", features: "" }
     assert equal $i ["build" "-p" "fusuma-platform-embedded" "--target" "thumbv6m-none-eabi"]
     let c = build_args { target: "thumbv6m-none-eabi", features: "", package: "fusuma-cells" }
@@ -20,10 +20,9 @@ def "test embedded matrix: the text UI cells build for the smallest chips" [] {
     assert ("riscv32imac-unknown-none-elf" in $cells)
 }
 
-def "test embedded matrix: Vello is never built for a Cortex-M0+" [] {
-    let m0 = $MATRIX | where target == "thumbv6m-none-eabi"
-    assert (($m0 | length) > 0)
-    assert ($m0 | all { |e| not ($e.features | str contains "vello") })
+def "test embedded matrix: sumie with its heap is built for a chip and nothing names Vello" [] {
+    assert ($MATRIX | any { |e| ($e.features | str contains "sumie") })
+    assert ($MATRIX | all { |e| not ($e.features | str contains "vello") })
 }
 
 def "test embedded matrix: every claimed architecture family is covered" [] {
@@ -40,7 +39,7 @@ def "test embedded matrix: only the missing targets are installed" [] {
     assert equal (missing_targets [] ["a"]) []
 }
 
-def "test embedded matrix: the facade is built without its defaults, which need std and Vello" [] {
+def "test embedded matrix: the facade is built without its defaults, which need std" [] {
     let a = build_args { target: "thumbv6m-none-eabi", features: "", package: "fusuma", bare: true }
     assert ("--no-default-features" in $a)
     assert equal ($a | first) "build"

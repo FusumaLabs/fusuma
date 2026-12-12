@@ -283,7 +283,7 @@ impl<const N: usize> Tree<N> {
 #[cfg(test)]
 mod tests {
     use fusuma_render::Rect;
-    use fusuma_render_vello_cpu::VelloCpu;
+    use sumie::Rgba;
 
     use super::*;
     use crate::theme::{ButtonVariant, Theme};
@@ -300,7 +300,7 @@ mod tests {
         let root = t.column(None, Style::new().gap(2)).unwrap();
         let ids =
             ["a", "b", "c", "d"].map(|s| t.button(Some(root), s, ButtonVariant::Primary).unwrap());
-        let r: VelloCpu = fusuma_render_vello_cpu::new(8, 8).unwrap();
+        let r: Rgba = sumie::new(8, 8).unwrap();
         t.update(&r, &Theme::DARK, Rect::new(0, 0, 100, 200));
         (t, root, ids)
     }
@@ -338,7 +338,7 @@ mod tests {
             v
         };
         assert_eq!(rev, ["d", "a", "b", "c"]);
-        let r: VelloCpu = fusuma_render_vello_cpu::new(8, 8).unwrap();
+        let r: Rgba = sumie::new(8, 8).unwrap();
         t.update(&r, &Theme::DARK, Rect::new(0, 0, 100, 200));
         let ys: Vec<i32> = t.children(root).map(|n| t.rect(n).unwrap().y).collect();
         assert!(
