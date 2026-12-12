@@ -914,7 +914,7 @@ pub fn code_block<'a, M: Clone + 'a>(source: &'a str) -> impl View<M> + 'a {
 /// Lines of code that live for ever (a constant, or text built into the program), in the mono font in a raised box with a
 /// rounded corner.
 ///
-/// Unlike [`code_block`], which is one line of text, this is a [`paragraph`]: a newline starts a line, the spaces at the
+/// Unlike [`code_block`], which is one line of text, this is a [`paragraph`](super::widgets::paragraph): a newline starts a line, the spaces at the
 /// start of a line are kept, and a line wider than the box wraps at a space. It is one node however long the code is.
 ///
 /// # Example
