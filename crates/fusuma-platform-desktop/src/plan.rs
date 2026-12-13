@@ -1,6 +1,8 @@
 //! Which pixel format the desktop draws into: the shared chooser, fed the facts of a computer.
 
-use fusuma::platform::{Hardware, Machine, PixelFormat, Plan, Render, RenderLayer};
+use fusuma::platform::{
+    Choice, Fit, Hardware, Machine, PixelFormat, Plan, Reason, Render, RenderLayer,
+};
 
 /// The formats this crate links: both (RGB565 shows what a chip would draw), and the GPU engine with `gpu`.
 #[cfg(not(feature = "gpu"))]
@@ -27,14 +29,27 @@ pub fn hardware(gpu: bool) -> Hardware {
 }
 
 /// The plan for a window of `width` x `height`: the settings (`fusuma.toml`, then the build's layer) over the
-/// automatic rule. `None` only for a window of no size.
+/// automatic rule, which on a computer with a GPU and the GPU engine built in is the GPU engine (faster than the CPU
+/// engine on every gallery page, `docs/plans/SUMIE.md` S3). `None` only for a window of no size.
 pub fn plan_for(width: u32, height: u32, gpu: bool, layers: &[RenderLayer]) -> Option<Plan> {
     let machine = Machine {
         screen: (width > 0 && height > 0).then_some((width, height)),
         hardware: Some(hardware(gpu)),
         render: Render::layered(layers),
     };
-    fusuma::platform::plan(&machine, None, LINKED)
+    let plan = fusuma::platform::plan(&machine, None, LINKED)?;
+    let automatic = matches!(plan.choice.reason, Reason::Automatic(_));
+    if automatic && gpu && LINKED.contains(&PixelFormat::Gpu) {
+        return Some(Plan {
+            choice: Choice {
+                pixels: PixelFormat::Gpu,
+                reason: Reason::Automatic("a GPU, and sumie's GPU engine built in"),
+            },
+            fit: Fit::Fits,
+            uses: PixelFormat::Gpu,
+        });
+    }
+    Some(plan)
 }
 
 #[cfg(test)]
@@ -50,10 +65,14 @@ mod tests {
     }
 
     #[test]
-    fn a_computer_draws_with_sumie_with_or_without_a_gpu() {
-        for gpu in [true, false] {
+    fn a_computer_without_a_gpu_or_the_gpu_engine_draws_rgba8() {
+        assert_eq!(
+            plan_for(800, 600, false, &[]).unwrap().uses,
+            PixelFormat::Rgba8
+        );
+        if !cfg!(feature = "gpu") {
             assert_eq!(
-                plan_for(800, 600, gpu, &[]).unwrap().uses,
+                plan_for(800, 600, true, &[]).unwrap().uses,
                 PixelFormat::Rgba8
             );
         }
@@ -67,9 +86,17 @@ mod tests {
     }
 
     #[test]
-    fn the_gpu_engine_is_used_when_asked_for_and_built_in_and_never_chosen() {
+    fn the_gpu_engine_is_chosen_with_a_gpu_when_built_in_and_used_when_asked_for() {
+        let chosen = plan_for(800, 600, true, &[]).unwrap().uses;
+        assert_eq!(chosen == PixelFormat::Gpu, cfg!(feature = "gpu"));
+        assert_ne!(
+            plan_for(800, 600, false, &[]).unwrap().uses,
+            PixelFormat::Gpu
+        );
+        // A setting beats it.
+        let pinned = plan_for(800, 600, true, &[pin(PixelFormat::Rgba8)]).unwrap();
+        assert_eq!(pinned.uses, PixelFormat::Rgba8);
         for gpu in [false, true] {
-            assert_ne!(plan_for(800, 600, gpu, &[]).unwrap().uses, PixelFormat::Gpu);
             let asked = plan_for(800, 600, gpu, &[pin(PixelFormat::Gpu)]).unwrap();
             // Without `gpu` the lighter RGBA8 draws.
             let built = if cfg!(feature = "gpu") {

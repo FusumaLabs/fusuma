@@ -516,9 +516,9 @@ impl<A: App> Handler<A> {
         };
         let size = window.inner_size();
         let (w, h) = (size.width.max(1), size.height.max(1));
-        // Whether a GPU is there does not change the choice yet: sumie's GPU engine is drawn with when asked for
-        // (`pixels = "gpu"`), until it is as fast as the CPU engine everywhere (`docs/plans/SUMIE.md`, S3).
-        let gpu = false;
+        // A GPU is taken to be there when the GPU engine is built in; if no adapter opens, the CPU engine draws
+        // (`canvas_and_out`, which logs it).
+        let gpu = cfg!(feature = "gpu");
         let render = Render::layered(&self.layers);
         let plan = plan::plan_for(w, h, gpu, &self.layers)
             .ok_or_else(|| anyhow::anyhow!("no renderer for a {w}x{h} window"))?;

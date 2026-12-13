@@ -583,6 +583,11 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    what waits drawn first, when less than an eighth is free. Bit-exact, also through an atlas made small so it
    empties many times (`glyphs_kept_on_the_gpu_through_a_full_atlas_are_the_cpu_engines_pixels`); mutants killed.
    Frames in a row: Fusuma 11 ms against the CPU engine's 18, Cyberdeck 16 against 26.
+
+   The automatic choice: a desktop built with `gpu` draws with the GPU engine unless a setting says otherwise, and
+   with RGBA8 when no adapter opens (logged); the shared rule in `fusuma-platform` is unchanged, since a board may say
+   it has a GPU without the engine. This is `Sumie::auto` of the list above, in the host that opens the window. The
+   window was looked at this time (2360x1520, the Fusuma home page): the same picture as the CPU engine's.
 4. **Layers** as textures: opacity, blend and compose modes, masks, filters, blur on the GPU.
 5. **The hosts**: the desktop presents the texture with no read-back; `PixelFormat` gains `Gpu`, chosen when there is
    an adapter; WebGPU.

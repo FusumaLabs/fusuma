@@ -1,8 +1,9 @@
 //! The Fusuma components showcase in a window. The app is `fusuma-gallery`, the same code the tests draw and
 //! the ESP32-P4 firmware runs; the window and the choice of pixel format are `fusuma-platform-desktop`.
 //!
-//! `cargo run -p fusuma-showcase-desktop` picks the format from the hardware (RGBA8 on a computer);
-//! `-- --pixels rgb565` (or `rgba8`, or `auto`) overrides it. `RUST_LOG=info` shows the choice.
+//! `cargo run -p fusuma-showcase-desktop` picks the format from the hardware (RGBA8 on a computer; built with
+//! `--features gpu`, sumie's GPU engine, or RGBA8 when no GPU opens); `-- --pixels rgb565` (or `rgba8`, `gpu`,
+//! `auto`) overrides it. `RUST_LOG=info` shows the choice.
 //!
 //! `just showcase-chip` (`-- --pixels rgb565`) shows the picture a microcontroller draws: a chip's screen in a window,
 //! each of its pixels a square of whole screen pixels. `--size 480x480` makes it the screen of a board, and `--round` a
