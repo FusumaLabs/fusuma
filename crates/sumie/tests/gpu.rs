@@ -696,3 +696,164 @@ fn shapes_are_the_cpu_engines_pixels() {
     eprintln!("shapes: mean {mean:.4}/255, largest {most} at {at:?}");
     assert_eq!(most, 0, "{mean} at {at:?}");
 }
+
+/// Layers: faded ones nested, one at full alpha, one at the picture's edge and one of no area, a blend mode inside a
+/// faded one and a faded one inside a blend mode, a blur and a filter inside one, and in them drawing of every kind
+/// (quads, paths, text, a turned box the CPU engine draws), over a picture partly see-through, inside clips.
+fn layers<R: Renderer>(r: &mut R)
+where
+    R::Error: core::fmt::Debug,
+{
+    use fusuma_render::{Affine, BlendMode, Filter, PathCmd, Point, TextStyle};
+    r.clear(Color::rgba(0, 0, 0, 0)).unwrap();
+    r.fill_rect(Rect::new(0, 0, 200, 240), 0, Color::rgb(240, 236, 228))
+        .unwrap();
+    r.fill_rect(
+        Rect::new(60, 20, 180, 60),
+        12,
+        Color::rgba(20, 110, 200, 160),
+    )
+    .unwrap();
+    let style = TextStyle::new(16, Color::rgb(10, 10, 10)).font(fusuma_render::Font::Sans);
+    // Faded, two deep, with overlapping shapes.
+    r.save().unwrap();
+    assert!(r.push_layer(Rect::new(10, 10, 150, 100), 140).unwrap());
+    r.fill_rect(Rect::new(20, 20, 80, 60), 8, Color::rgb(200, 30, 30))
+        .unwrap();
+    r.fill_rect(Rect::new(60, 40, 80, 60), 0, Color::rgb(30, 160, 60))
+        .unwrap();
+    r.push_layer(Rect::new(30, 30, 100, 60), 90).unwrap();
+    r.fill_circle(Point::new(80, 60), 30, Color::rgba(250, 200, 0, 230))
+        .unwrap();
+    r.draw_text("fade", Point::new(40, 50), &style).unwrap();
+    r.pop_layer().unwrap();
+    r.pop_layer().unwrap();
+    r.restore().unwrap();
+    // Full alpha (nothing to fade) and no area.
+    r.push_layer(Rect::new(0, 120, 100, 40), 255).unwrap();
+    r.fill_rect(Rect::new(5, 125, 60, 20), 4, Color::rgba(0, 0, 0, 120))
+        .unwrap();
+    r.pop_layer().unwrap();
+    r.push_layer(Rect::new(500, 500, 10, 10), 30).unwrap();
+    r.pop_layer().unwrap();
+    // At the edge, moved, clipped by a rounded box, with a path, a turned box and a filter inside.
+    r.save().unwrap();
+    r.translate(230, 110).unwrap();
+    r.clip_rounded(Rect::new(0, 0, 120, 120), 20).unwrap();
+    r.push_layer(Rect::new(-10, -10, 140, 140), 200).unwrap();
+    r.fill_rect(Rect::new(0, 0, 120, 120), 0, Color::rgba(90, 40, 160, 200))
+        .unwrap();
+    let tri = [
+        PathCmd::MoveTo(Point::new(10, 100)),
+        PathCmd::LineTo(Point::new(60, 5)),
+        PathCmd::LineTo(Point::new(110, 100)),
+        PathCmd::Close,
+    ];
+    r.fill_path(&tri, Color::rgba(255, 255, 255, 180)).unwrap();
+    r.save().unwrap();
+    r.transform(Affine([0.9, 0.35, -0.35, 0.9, 40.0, 30.0]))
+        .unwrap();
+    r.fill_rect(Rect::new(0, 0, 50, 30), 6, Color::rgb(250, 120, 0))
+        .unwrap();
+    r.restore().unwrap();
+    r.push_filter_layer(Rect::new(20, 60, 60, 40), Filter::Opacity(400))
+        .unwrap();
+    r.fill_rect(Rect::new(20, 60, 60, 40), 0, Color::rgb(0, 0, 0))
+        .unwrap();
+    r.pop_layer().unwrap();
+    r.pop_layer().unwrap();
+    r.restore().unwrap();
+    // A blend mode inside a faded layer, and a faded layer inside a blend mode.
+    r.push_layer(Rect::new(10, 170, 140, 60), 180).unwrap();
+    r.fill_rect(Rect::new(10, 170, 140, 60), 0, Color::rgb(250, 220, 120))
+        .unwrap();
+    r.push_layer_blend(Rect::new(40, 180, 80, 40), 255, BlendMode::Multiply)
+        .unwrap();
+    r.fill_rect(Rect::new(40, 180, 80, 40), 10, Color::rgb(60, 140, 220))
+        .unwrap();
+    r.pop_layer().unwrap();
+    r.pop_layer().unwrap();
+    r.push_layer_blend(Rect::new(160, 170, 150, 60), 220, BlendMode::Screen)
+        .unwrap();
+    r.fill_rect(Rect::new(160, 170, 150, 60), 0, Color::rgb(30, 60, 90))
+        .unwrap();
+    r.push_layer(Rect::new(170, 180, 100, 40), 120).unwrap();
+    r.fill_rect(Rect::new(170, 180, 100, 40), 6, Color::rgb(240, 40, 120))
+        .unwrap();
+    r.pop_layer().unwrap();
+    r.pop_layer().unwrap();
+    // A faded layer opened under a scale: its area in device pixels is twice the one given.
+    r.save().unwrap();
+    r.transform(Affine([2.0, 0.0, 0.0, 2.0, 100.0, 0.0]))
+        .unwrap();
+    r.push_layer(Rect::new(0, 0, 30, 20), 120).unwrap();
+    r.fill_rect(Rect::new(0, 0, 30, 20), 0, Color::rgb(0, 0, 0))
+        .unwrap();
+    r.pop_layer().unwrap();
+    r.restore().unwrap();
+    // A blur inside a faded layer.
+    r.push_layer(Rect::new(250, 0, 70, 100), 160).unwrap();
+    r.push_blur_layer(Rect::new(260, 10, 50, 50), 3).unwrap();
+    r.fill_rect(Rect::new(270, 20, 30, 30), 0, Color::rgb(0, 90, 40))
+        .unwrap();
+    r.pop_layer().unwrap();
+    r.fill_rect(Rect::new(255, 70, 60, 20), 0, Color::rgb(200, 0, 0))
+        .unwrap();
+    r.pop_layer().unwrap();
+}
+
+#[test]
+fn layers_are_the_cpu_engines_pixels() {
+    let Some(mut g) = gpu(320, 240) else { return };
+    let mut c = cpu_twin(320, 240);
+    layers(&mut g);
+    layers(&mut c);
+    let (mean, most, at) = apart(&g, &c, 320, 240);
+    eprintln!("layers: mean {mean:.4}/255, largest {most} at {at:?}");
+    assert_eq!(most, 0, "{mean} at {at:?}");
+}
+
+/// Layers that open with nothing to keep (no area), inside a faded one and alone, of every kind: when they have all
+/// ended, the GPU's own picture (its texture, read back) is the CPU engine's, the faded one ended where it opened.
+#[test]
+fn layers_of_no_area_end_with_the_picture_on_the_gpu() {
+    use fusuma_render::{BlendMode, Filter};
+    let Some(mut g) = gpu(64, 48) else { return };
+    let mut c = cpu_twin(64, 48);
+    fn draw<R: Renderer>(r: &mut R)
+    where
+        R::Error: core::fmt::Debug,
+    {
+        r.clear(Color::rgb(250, 250, 250)).unwrap();
+        r.push_layer(Rect::new(0, 0, 40, 40), 100).unwrap();
+        r.fill_rect(Rect::new(4, 4, 30, 30), 0, Color::rgb(200, 0, 0))
+            .unwrap();
+        r.push_layer(Rect::new(90, 90, 4, 4), 50).unwrap();
+        r.push_layer_blend(Rect::new(90, 90, 4, 4), 200, BlendMode::Multiply)
+            .unwrap();
+        r.pop_layer().unwrap();
+        r.pop_layer().unwrap();
+        r.fill_rect(Rect::new(10, 10, 30, 30), 0, Color::rgb(0, 0, 200))
+            .unwrap();
+        r.pop_layer().unwrap();
+        r.push_filter_layer(Rect::new(90, 90, 4, 4), Filter::Opacity(500))
+            .unwrap();
+        r.pop_layer().unwrap();
+        r.fill_rect(Rect::new(30, 20, 30, 20), 0, Color::rgba(0, 150, 0, 200))
+            .unwrap();
+    }
+    draw(&mut g);
+    draw(&mut c);
+    let read = g.read();
+    for y in 0..48 {
+        for x in 0..64 {
+            let p = c.pixel(x, y).unwrap();
+            let v = read[(y * 64 + x) as usize];
+            let want = (u32::from(p.a) << 24)
+                | (u32::from(p.r) << 16)
+                | (u32::from(p.g) << 8)
+                | u32::from(p.b);
+            assert_eq!(v, want, "at ({x}, {y})");
+        }
+    }
+}

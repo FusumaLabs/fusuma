@@ -99,6 +99,34 @@ where
         self.state.xf
     }
 
+    /// For the GPU engine, which fades the group itself: opens a plain layer (`push_layer`) that keeps nothing, so that
+    /// it ends with nothing to do here. The area the GPU fades (device pixels), or `None` when there is nothing to fade.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn gpu_push_layer(
+        &mut self,
+        rect: Rect,
+        alpha: u8,
+    ) -> Result<Option<Rect>, Error<T::Error>> {
+        let rect = match self.xf() {
+            Some(xf) => Self::xf_area(xf, rect),
+            None => rect,
+        };
+        let slot = self.layer_depth;
+        if slot >= super::LAYER_DEPTH {
+            return Err(Error::StackFull);
+        }
+        self.layer_depth += 1;
+        let area = rect
+            .translate(self.state.tx, self.state.ty)
+            .intersect(&self.state.clip);
+        self.layers[slot] = super::Layer {
+            area,
+            alpha,
+            ..super::Layer::default()
+        };
+        Ok((alpha < 255 && !area.is_empty()).then_some(area))
+    }
+
     /// Takes `to` after what is set now: always, as a transform of the user space.
     pub(super) fn take_transform(&mut self, to: Affine) -> bool {
         let now = self

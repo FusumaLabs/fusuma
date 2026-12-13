@@ -30,6 +30,7 @@ use crate::cpu::{GlyphSink, RunSink, Spans, SunkGlyph, round_rect, sample};
 use crate::raster::cover;
 
 pub(crate) mod atlas;
+mod fade;
 mod kept;
 mod split;
 mod tracked;
@@ -368,6 +369,20 @@ pub struct Gpu {
     /// The CPU picture is a copy of the target (a layer or a backdrop is being drawn on it), and how many layers are open.
     mirrored: bool,
     layers: u32,
+    /// The layers open, innermost last, and the GPU's fading of those it fades itself.
+    open: Vec<Open>,
+    fade: fade::Fade,
+}
+
+/// An open layer, as the GPU engine holds it.
+#[derive(Clone, Copy, Debug)]
+enum Open {
+    /// Drawn on the copy of the picture by the CPU engine.
+    Mirrored,
+    /// Nothing to do when it ends (nothing to fade, or the CPU engine drew it as it is).
+    Nothing,
+    /// Faded on the GPU: its area and alpha.
+    Faded(Rect, u8),
 }
 
 impl core::fmt::Debug for Gpu {
@@ -489,6 +504,7 @@ impl Gpu {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
+        let fade = fade::Fade::new(&device);
         let pipes = Self::pipes(
             &device,
             &queue,
@@ -548,6 +564,8 @@ impl Gpu {
             seen: RefCell::new(None),
             mirrored: false,
             layers: 0,
+            open: Vec::new(),
+            fade,
         };
         Ok(gpu)
     }
@@ -1155,11 +1173,31 @@ impl Gpu {
         self.mirror();
         *self.seen.get_mut() = None;
         let r = open(self.cpu.get_mut());
-        if matches!(r, Ok(true)) {
-            self.layers += 1;
+        if let Ok(kept) = r {
+            self.layers += u32::from(kept);
+            self.open
+                .push(if kept { Open::Mirrored } else { Open::Nothing });
         }
         self.unmirror();
         r
+    }
+
+    /// Opens a plain layer faded by `alpha`: on the GPU (`fade`) unless the CPU engine draws on a copy already.
+    fn fade_layer(&mut self, rect: Rect, alpha: u8) -> Result<bool, Error<Infallible>> {
+        if self.mirrored {
+            return self.layer(|c| c.push_layer(rect, alpha));
+        }
+        let area = self.cpu.get_mut().gpu_push_layer(rect, alpha)?;
+        let Some(area) = area else {
+            self.open.push(Open::Nothing);
+            return Ok(false);
+        };
+        self.flush();
+        let depth = self.open.len();
+        self.fade
+            .keep(&self.device, &self.queue, &self.target, depth, area);
+        self.open.push(Open::Faded(area, alpha));
+        Ok(true)
     }
 }
 
@@ -2021,7 +2059,7 @@ impl Renderer for Gpu {
     }
 
     fn push_layer(&mut self, rect: Rect, alpha: u8) -> Result<bool, Self::Error> {
-        self.layer(|c| c.push_layer(rect, alpha))
+        self.fade_layer(rect, alpha)
     }
 
     fn push_layer_blend(
@@ -2030,6 +2068,9 @@ impl Renderer for Gpu {
         alpha: u8,
         mode: BlendMode,
     ) -> Result<bool, Self::Error> {
+        if mode == BlendMode::Normal {
+            return self.fade_layer(rect, alpha);
+        }
         self.layer(|c| c.push_layer_blend(rect, alpha, mode))
     }
 
@@ -2060,12 +2101,25 @@ impl Renderer for Gpu {
 
     fn pop_layer(&mut self) -> Result<(), Self::Error> {
         *self.seen.get_mut() = None;
-        let r = self.cpu.get_mut().pop_layer();
-        if r.is_ok() && self.layers > 0 {
-            self.layers -= 1;
-            self.unmirror();
+        self.cpu.get_mut().pop_layer()?;
+        match self.open.pop() {
+            Some(Open::Mirrored) => {
+                self.layers -= 1;
+                self.unmirror();
+            }
+            Some(Open::Faded(area, alpha)) => {
+                self.flush();
+                let depth = self.open.len();
+                self.fade.mix(
+                    &self.device,
+                    &self.queue,
+                    &self.target,
+                    (depth, area, alpha),
+                );
+            }
+            Some(Open::Nothing) | None => {}
         }
-        r
+        Ok(())
     }
 
     fn fill_circle(&mut self, center: Point, radius: u32, color: Color) -> Result<(), Self::Error> {

@@ -592,6 +592,16 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    Squircles and shapes with corners of their own, filled or stroked in one colour, go through the same sink as
    shadows: the CPU engine's coverage, mixed on the GPU. Bit-exact (`shapes_are_the_cpu_engines_pixels`); mutants
    killed (a line that made the sink's colours opaque was removed: a packed pixel is opaque already).
+
+   Faded layers (`push_layer` with an alpha, and `push_layer_blend` in the normal mode) are the first of the layer
+   pipeline: the picture under the group is copied aside on the GPU when it opens, the group is drawn in place with
+   the quad pipeline as anything else, and when it ends one pass (`gpu/fade.rs`, `fade.wgsl`) mixes each pixel of its
+   area back as `Embedded::pop_layer` does, rounding and all. Nothing is read back. The CPU engine opens a layer that
+   keeps nothing (`gpu_push_layer`), so its clips and depth stay right. A layer opened while the CPU engine draws on
+   a copy (a blend mode, a filter) stays there. A frame of eight faded layers of twenty boxes each: 2.0 ms, against
+   8.7 ms through the copy. Bit-exact (`layers_are_the_cpu_engines_pixels`, nested, moved, scaled, clipped, with
+   blend modes, filters and a blur inside and around; `layers_of_no_area_end_with_the_picture_on_the_gpu`). Mutants
+   killed but one, equivalent: a faded layer at alpha 255 mixed anyway gives the same picture, so it is skipped.
 4. **Layers** as textures: opacity, blend and compose modes, masks, filters, blur on the GPU.
 5. **The hosts**: the desktop presents the texture with no read-back; `PixelFormat` gains `Gpu`, chosen when there is
    an adapter; WebGPU.
