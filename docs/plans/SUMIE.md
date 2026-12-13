@@ -556,6 +556,13 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    then an exact comparison; at most 16 MB, all dropped past that). Square borders are four GPU bars; dashes go
    through `stroke_path`. Frames in a row: Fusuma 17 ms, the CPU engine's 17; Cyberdeck 20, under the CPU engine's
    25. Pictures unchanged; mutants killed (a test forces every hash equal to hold the comparison).
+
+   Pictures on the GPU: `draw_image`, `draw_image_in` and `fill_image` (every extend) by nearest and bilinear
+   sampling, in the quad pipeline (paint 3). The CPU engine's plan (`ImagePlan`: axes, sampling, the columns and rows
+   inside the clip) is shared; the picture's pixels and each column's and row's places (bilinear: two pixels and the
+   share in 256ths) go in the masks' buffer, and the shader sums as `cpu/sample.rs` does, in integers. Bicubic stays
+   on the CPU engine. Bit-exact (`pictures_are_the_cpu_engines_pixels`); frames in a row Fusuma 14–17 ms, Cyberdeck
+   19–20. One mutant alive and equivalent (nothing shown either way).
 4. **Layers** as textures: opacity, blend and compose modes, masks, filters, blur on the GPU.
 5. **The hosts**: the desktop presents the texture with no read-back; `PixelFormat` gains `Gpu`, chosen when there is
    an adapter; WebGPU.

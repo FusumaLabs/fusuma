@@ -342,3 +342,93 @@ fn paths_drawn_again_from_what_was_kept_are_the_same_picture() {
     let (mean, most, at) = apart(&g, &c, 320, 240);
     assert_eq!(most, 0, "{mean} at {at:?}");
 }
+
+/// Pictures by every sampling and extend, at their own size, larger and smaller, over the clip's edge, inside a
+/// rounded clip and a clip by a path.
+fn pictures<R: Renderer>(r: &mut R)
+where
+    R::Error: core::fmt::Debug,
+{
+    use fusuma_render::{Extend, Image, PathCmd, Point, Sampling};
+    // 7 by 5, every alpha from clear to opaque, colours that change in each channel.
+    let mut rgba = Vec::new();
+    for y in 0..5u32 {
+        for x in 0..7u32 {
+            let a = [0, 40, 128, 200, 255][((x + 2 * y) % 5) as usize];
+            rgba.extend_from_slice(&[
+                (x * 37) as u8,
+                (y * 61) as u8,
+                ((x * y * 13) % 256) as u8,
+                a,
+            ]);
+        }
+    }
+    let base = Image::new(7, 5, &rgba).unwrap();
+    r.clear(Color::rgb(250, 248, 240)).unwrap();
+    r.fill_rect(Rect::new(0, 0, 320, 40), 0, Color::rgb(20, 30, 40))
+        .unwrap();
+    // A path first: the coverage staged before a picture leaves the bytes not a whole number of words.
+    let tri = [
+        PathCmd::MoveTo(Point::new(300, 50)),
+        PathCmd::LineTo(Point::new(317, 53)),
+        PathCmd::LineTo(Point::new(305, 71)),
+        PathCmd::Close,
+    ];
+    r.fill_path(&tri, Color::rgba(200, 30, 30, 220)).unwrap();
+    let small = fusuma_render::TextStyle::new(13, Color::rgba(200, 30, 30, 220));
+    r.draw_text("ij", Point::new(296, 74), &small).unwrap();
+    let mut x = 4;
+    for sampling in [Sampling::Nearest, Sampling::Bilinear, Sampling::Bicubic] {
+        let image = base.sampling(sampling);
+        r.draw_image(&image, Point::new(x, 4)).unwrap();
+        r.draw_image_in(&image, Rect::new(x, 14, 37, 23)).unwrap();
+        r.draw_image_in(&image, Rect::new(x + 40, 14, 4, 3))
+            .unwrap();
+        r.draw_image_in(&image, Rect::new(x + 50, 4, 51, 75))
+            .unwrap();
+        for (k, extend) in [Extend::Pad, Extend::Repeat, Extend::Reflect]
+            .into_iter()
+            .enumerate()
+        {
+            let y = 90 + 40 * k as i32;
+            r.fill_image(
+                Rect::new(x, y, 90, 34),
+                &image,
+                Rect::new(x + 20, y + 6, 17, 11),
+                extend,
+            )
+            .unwrap();
+        }
+        x += 105;
+    }
+    let image = base.sampling(Sampling::Bilinear);
+    // Over the picture's edge, and moved.
+    r.draw_image_in(&image, Rect::new(-9, 205, 30, 40)).unwrap();
+    r.save().unwrap();
+    r.translate(30, 200).unwrap();
+    r.clip_rounded(Rect::new(0, 0, 60, 36), 14).unwrap();
+    r.draw_image_in(&image, Rect::new(-3, -2, 70, 41)).unwrap();
+    r.restore().unwrap();
+    r.save().unwrap();
+    let wedge = [
+        PathCmd::MoveTo(Point::new(110, 196)),
+        PathCmd::LineTo(Point::new(190, 206)),
+        PathCmd::LineTo(Point::new(130, 238)),
+        PathCmd::Close,
+    ];
+    r.clip_path(&wedge).unwrap();
+    r.draw_image_in(&base, Rect::new(100, 190, 100, 50))
+        .unwrap();
+    r.restore().unwrap();
+}
+
+#[test]
+fn pictures_are_the_cpu_engines_pixels() {
+    let Some(mut g) = gpu(320, 240) else { return };
+    let mut c = cpu_twin(320, 240);
+    pictures(&mut g);
+    pictures(&mut c);
+    let (mean, most, at) = apart(&g, &c, 320, 240);
+    eprintln!("pictures: mean {mean:.4}/255, largest {most} at {at:?}");
+    assert_eq!(most, 0, "{mean} at {at:?}");
+}

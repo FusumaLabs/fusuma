@@ -18,7 +18,7 @@ use core::convert::Infallible;
 
 use fusuma_render::{
     Affine, BlendMode, Border, Capabilities, Color, Gradient, Image, Paint, PathCmd, Point, Probe,
-    Rect, Renderer, Shape, Size, TextStyle,
+    Rect, Renderer, Sampling, Shape, Size, TextStyle,
     effects::{Compose, Filter, Shadow},
     shader::{Shader, Uniforms},
 };
@@ -26,7 +26,7 @@ use fusuma_render::{
 use fusuma_render::Error;
 
 use crate::Embedded;
-use crate::cpu::{GlyphSink, Spans, round_rect};
+use crate::cpu::{GlyphSink, Spans, round_rect, sample};
 use crate::raster::cover;
 
 mod kept;
@@ -99,9 +99,12 @@ struct Quad {
     area: [i32; 4],
     outer: [i32; 4],
     inner: [i32; 4],
-    /// The outer radius, the hole's (below 0 for none), the kind of paint (0 a colour, 1 a gradient down, 2 across).
+    /// The outer radius, the hole's (below 0 for none), the kind of paint (0 a colour, 1 a gradient down, 2 across, 3
+    /// a picture).
     rads: [i32; 4],
-    /// A colour, straight `0xAARRGGBB`; or the atlas's corner of a gradient's colours and the first pixel they are for.
+    /// A colour, straight `0xAARRGGBB`; or the atlas's corner of a gradient's colours and the first pixel they are for;
+    /// or, for a picture, the word its pixels start at in the masks' buffer, where its columns' and rows' places
+    /// start, its width, and 1 when it is bilinear.
     paint: [u32; 4],
     /// The rounded clips (device pixels) and their radii (below 0 for none), as [`clips`] gives them.
     clips: [[i32; 4]; 2],
@@ -331,6 +334,8 @@ pub struct Gpu {
     split: RefCell<split::Split>,
     cut: kept::Cut,
     kept: kept::Kept,
+    /// Room for a picture's pixels and where each column and row reads them.
+    words: Vec<u32>,
     /// Coverage the CPU worked out (of paths and glyphs), each box's bytes one after another, row by row: as it
     /// fills, and on the GPU (read by its byte's place).
     mask_bytes: RefCell<Vec<u8>>,
@@ -507,6 +512,7 @@ impl Gpu {
             split: RefCell::new(split::Split::default()),
             cut: kept::Cut::default(),
             kept: kept::Kept::default(),
+            words: Vec::new(),
             mask_bytes: RefCell::new(Vec::new()),
             masks,
             clip_masks,
@@ -1346,6 +1352,90 @@ impl Gpu {
         true
     }
 
+    /// Draws `image` as `draw_image_in(image, rect)` (`fill` `None`) or `fill_image(rect, image, place, extend)`
+    /// would, each pixel sampled on the GPU as the CPU engine samples it (nearest or bilinear); `false`, with nothing
+    /// done, when the CPU engine has to draw it.
+    fn put_image(
+        &mut self,
+        image: &Image<'_>,
+        rect: Rect,
+        fill: Option<(Rect, fusuma_render::Extend)>,
+    ) -> bool {
+        if !self.quads_ok() {
+            return false;
+        }
+        let plan = match self.cpu.get_mut().gpu_image(image, rect, fill) {
+            None => return false,
+            Some(None) => return true,
+            Some(Some(plan)) => plan,
+        };
+        let linear = match plan.sampling {
+            Sampling::Nearest => false,
+            Sampling::Bilinear => true,
+            Sampling::Bicubic => return false,
+        };
+        let (w, h) = (image.width(), image.height());
+        // Inside the clip, so inside the picture.
+        let area = [plan.x.0, plan.y.0, plan.x.1, plan.y.1].map(|v| v as i32);
+        let (cols, rows) = ((area[2] - area[0]) as usize, (area[3] - area[1]) as usize);
+        let pixels = w as usize * h as usize;
+        let words = pixels + 2 * (cols + rows);
+        // A column's second pixel shares its word with the share, 8 bits above it.
+        if w >= 1 << 24 || h >= 1 << 24 || words * 4 + 4 > self.masks.size() as usize {
+            return false;
+        }
+        let Some(clips) = self.clips_near(area) else {
+            return false;
+        };
+        self.put_drawn();
+        let mut room = core::mem::take(&mut self.words);
+        room.clear();
+        room.extend(
+            image
+                .rgba()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|p| u32::from_le_bytes(*p)),
+        );
+        let entry = |axis: &sample::Axis, d: i64| {
+            if linear {
+                let (a, b, f) = axis.linear(d);
+                [a, b | (f << 24)]
+            } else {
+                [axis.nearest(d), 0]
+            }
+        };
+        room.extend((plan.x.0..plan.x.1).flat_map(|x| entry(&plan.ax, x)));
+        room.extend((plan.y.0..plan.y.1).flat_map(|y| entry(&plan.ay, y)));
+        let at = self.stage_words(&room);
+        self.words = room;
+        self.pending.get_mut().quad(Quad {
+            area,
+            outer: area,
+            inner: [0; 4],
+            rads: [0, -1, 3, 0],
+            paint: [at, at + pixels as u32, w, u32::from(linear)],
+            clips: clips.0,
+            clip_rads: clips.1,
+            masks: self.masks_open,
+        });
+        true
+    }
+
+    /// Stages `words` (no more than the room for masks) in the masks' buffer; the word they start at.
+    fn stage_words(&mut self, words: &[u32]) -> u32 {
+        let n = words.len() * 4;
+        if self.mask_bytes.get_mut().len().next_multiple_of(4) + n > self.masks.size() as usize {
+            self.draw_sprites();
+        }
+        let bytes = self.mask_bytes.get_mut();
+        let from = bytes.len().next_multiple_of(4);
+        bytes.resize(from, 0);
+        bytes.extend_from_slice(bytemuck::cast_slice(words));
+        (from / 4) as u32
+    }
+
     /// The rounded clips, near `area`; `None` when a corner is too large for the GPU.
     fn clips_near(&mut self, area: [i32; 4]) -> Option<Clips> {
         clips(self.cpu.get_mut().rounds(), area.map(i64::from))
@@ -1810,10 +1900,17 @@ impl Renderer for Gpu {
     }
 
     fn draw_image(&mut self, image: &Image<'_>, at: Point) -> Result<(), Self::Error> {
+        let rect = Rect::new(at.x, at.y, image.width(), image.height());
+        if self.put_image(image, rect, None) {
+            return Ok(());
+        }
         self.cpu(|c| c.draw_image(image, at))
     }
 
     fn draw_image_in(&mut self, image: &Image<'_>, rect: Rect) -> Result<(), Self::Error> {
+        if self.put_image(image, rect, None) {
+            return Ok(());
+        }
         self.cpu(|c| c.draw_image_in(image, rect))
     }
 
@@ -1824,6 +1921,9 @@ impl Renderer for Gpu {
         place: Rect,
         extend: fusuma_render::Extend,
     ) -> Result<(), Self::Error> {
+        if self.put_image(image, rect, Some((place, extend))) {
+            return Ok(());
+        }
         self.cpu(|c| c.fill_image(rect, image, place, extend))
     }
 }

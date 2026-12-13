@@ -78,6 +78,42 @@ fn cover(r: vec4<i32>, rad: i32, x: i32, y: i32) -> i32 {
     return (c * 255 + 128) / 256;
 }
 
+// Pixel `at` (a word) of a picture in the masks' buffer, straight `[r, g, b, a]`.
+fn texel(at: u32) -> vec4<u32> {
+    let p = masks[at];
+    return vec4<u32>(p & 255u, (p >> 8u) & 255u, (p >> 16u) & 255u, p >> 24u);
+}
+
+// A picture's colour at (x, y), as the CPU engine samples it (`cpu/sample.rs`): the columns' and rows' places, two
+// words each, after its pixels; nearest the first word, bilinear the two pixels and the share in 256ths of the way
+// to the second. Bilinear colours are weighted by their alpha; the sums stay below `255 × 65536 × 255`, inside 32 bits.
+fn picture(v: Out, x: i32, y: i32) -> vec4<u32> {
+    let w = u32(v.outer.z - v.outer.x);
+    let col = v.paint.y + 2u * u32(x - v.outer.x);
+    let row = v.paint.y + 2u * w + 2u * u32(y - v.outer.y);
+    if v.paint.w == 0u {
+        return texel(v.paint.x + masks[row] * v.paint.z + masks[col]);
+    }
+    let xs = vec2<u32>(masks[col], masks[col + 1u] & 0xffffffu);
+    let ys = vec2<u32>(masks[row], masks[row + 1u] & 0xffffffu);
+    let fx = masks[col + 1u] >> 24u;
+    let fy = masks[row + 1u] >> 24u;
+    let wxs = vec2<u32>(256u - fx, fx);
+    let wys = vec2<u32>(256u - fy, fy);
+    var sum = vec3<u32>(0u);
+    var weight = 0u;
+    for (var j = 0u; j < 2u; j++) {
+        for (var i = 0u; i < 2u; i++) {
+            let p = texel(v.paint.x + ys[j] * v.paint.z + xs[i]);
+            let wa = wys[j] * wxs[i] * p.a;
+            sum += wa * p.rgb;
+            weight += wa;
+        }
+    }
+    // No weight: the sums are 0 too, and an unsigned division by 0 is defined (its dividend), so this is clear.
+    return vec4<u32>((sum + weight / 2u) / weight, (weight + 32768u) >> 16u);
+}
+
 @fragment fn fs(v: Out) -> @location(0) vec4<f32> {
     let x = i32(floor(v.pos.x));
     let y = i32(floor(v.pos.y));
@@ -103,6 +139,9 @@ fn cover(r: vec4<i32>, rad: i32, x: i32, y: i32) -> i32 {
             // Across the box: a row of the atlas from its first column that shows.
             let at = vec2<i32>(i32(v.paint.x) + x - i32(v.paint.z), i32(v.paint.y));
             c = vec4<u32>(round(textureLoad(atlas, at, 0) * 255.0));
+        }
+        case 3: {
+            c = picture(v, x, y);
         }
         default: {
             let p = v.paint.x;

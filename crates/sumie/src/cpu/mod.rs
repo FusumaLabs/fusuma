@@ -10,7 +10,7 @@ mod frame;
 mod icon;
 mod mono;
 mod pixel;
-mod sample;
+pub(crate) mod sample;
 #[cfg(feature = "text")]
 mod text;
 #[cfg(feature = "alloc")]
@@ -57,6 +57,18 @@ enum Alone {
 const COLUMNS: usize = 256;
 
 /// What each column of a picture's run reads, worked out once for all its rows ([`Embedded::image_area`]).
+/// How a picture is drawn: its axes (where it is placed, how large, how it carries on), its sampling, and the device
+/// columns and rows it fills, inside the clip; `inside` when it is at its own size and all of them read it.
+#[derive(Clone, Copy)]
+pub(crate) struct ImagePlan {
+    pub ax: sample::Axis,
+    pub ay: sample::Axis,
+    pub sampling: Sampling,
+    pub x: (i64, i64),
+    pub y: (i64, i64),
+    pub inside: bool,
+}
+
 // On the stack for one picture's run, and no heap without `alloc`: the empty variant's size does not matter.
 #[allow(clippy::large_enum_variant)]
 enum Columns {
@@ -993,6 +1005,43 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
     #[cfg(feature = "gpu")]
     pub(crate) const fn gpu_plain(&self) -> bool {
         self.state.xf.is_none()
+    }
+
+    /// For the GPU engine: how `draw_image_in(image, rect)` (`fill` `None`) or `fill_image(rect, image, place,
+    /// extend)` draws, when nothing but a translation and clips apply (else `None`); `Some(None)` when nothing shows.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn gpu_image(
+        &self,
+        image: &Image<'_>,
+        rect: Rect,
+        fill: Option<(Rect, Extend)>,
+    ) -> Option<Option<ImagePlan>> {
+        if !self.gpu_plain() {
+            return None;
+        }
+        let plan = match fill {
+            None => {
+                let origin = self.shift(Point::new(rect.x, rect.y));
+                if !Self::point_ok(origin) {
+                    return Some(None);
+                }
+                let (ox, oy) = (i64::from(origin.x), i64::from(origin.y));
+                let area = (ox, oy, ox + i64::from(rect.w), oy + i64::from(rect.h));
+                self.image_plan(image, (ox, oy, rect.w, rect.h), area, Extend::Pad)
+            }
+            Some((place, extend)) => {
+                let (rect, place) = (self.device(rect), self.device(place));
+                let area = (
+                    i64::from(rect.x),
+                    i64::from(rect.y),
+                    i64::from(rect.x) + i64::from(rect.w),
+                    i64::from(rect.y) + i64::from(rect.h),
+                );
+                let place = (i64::from(place.x), i64::from(place.y), place.w, place.h);
+                self.image_plan(image, place, area, extend)
+            }
+        };
+        Some(plan)
     }
 
     /// For the GPU engine: the translation and the clip (device pixels) a path is rasterized with now.
@@ -3111,37 +3160,22 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
     fn image_area(
         &mut self,
         image: &Image<'_>,
-        (ox, oy, dw, dh): (i64, i64, u32, u32),
-        (ax0, ay0, ax1, ay1): (i64, i64, i64, i64),
+        place: (i64, i64, u32, u32),
+        area: (i64, i64, i64, i64),
         extend: Extend,
     ) -> Result<(), Error<T::Error>> {
-        let clip = self.state.clip;
-        if clip.is_empty() || image.width() == 0 || image.height() == 0 || dw == 0 || dh == 0 {
+        let Some(plan) = self.image_plan(image, place, area, extend) else {
             return Ok(());
-        }
-        let (cx0, cy0) = (i64::from(clip.x), i64::from(clip.y));
-        let (cx1, cy1) = (cx0 + i64::from(clip.w), cy0 + i64::from(clip.h));
-        let (w, h) = (i64::from(image.width()), i64::from(image.height()));
-        let (x0, x1) = (ax0.max(cx0), ax1.min(cx1));
-        let (y0, y1) = (ay0.max(cy0), ay1.min(cy1));
-        if x0 >= x1 || y0 >= y1 {
-            return Ok(());
-        }
-        // At its own size a pixel is itself, inside the picture: no sum for each.
-        let own = (i64::from(dw), i64::from(dh)) == (w, h);
-        let inside = own && x0 >= ox && x1 <= ox + w && y0 >= oy && y1 <= oy + h;
-        let sampling = if own {
-            Sampling::Nearest
-        } else {
-            image.sampled()
         };
-        let axis = |start, shown, len| sample::Axis {
-            start,
-            shown,
-            len,
-            extend,
-        };
-        let (ax, ay) = (axis(ox, dw, image.width()), axis(oy, dh, image.height()));
+        let ImagePlan {
+            ax,
+            ay,
+            sampling,
+            x: (x0, x1),
+            y: (y0, y1),
+            inside,
+        } = plan;
+        let (ox, oy, w) = (ax.start, ay.start, i64::from(image.width()));
         // Inside the picture at its own size, its rows as they are.
         if inside {
             let rgba = image.rgba();
@@ -3171,6 +3205,51 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
             c0 = c1;
         }
         Ok(())
+    }
+
+    /// What [`image_area`](Self::image_area) draws: the picture's axes, its sampling and the device pixels inside the
+    /// clip; `None` when nothing shows.
+    pub(crate) fn image_plan(
+        &self,
+        image: &Image<'_>,
+        (ox, oy, dw, dh): (i64, i64, u32, u32),
+        (ax0, ay0, ax1, ay1): (i64, i64, i64, i64),
+        extend: Extend,
+    ) -> Option<ImagePlan> {
+        let clip = self.state.clip;
+        if clip.is_empty() || image.width() == 0 || image.height() == 0 || dw == 0 || dh == 0 {
+            return None;
+        }
+        let (cx0, cy0) = (i64::from(clip.x), i64::from(clip.y));
+        let (cx1, cy1) = (cx0 + i64::from(clip.w), cy0 + i64::from(clip.h));
+        let (w, h) = (i64::from(image.width()), i64::from(image.height()));
+        let (x0, x1) = (ax0.max(cx0), ax1.min(cx1));
+        let (y0, y1) = (ay0.max(cy0), ay1.min(cy1));
+        if x0 >= x1 || y0 >= y1 {
+            return None;
+        }
+        // At its own size a pixel is itself, inside the picture: no sum for each.
+        let own = (i64::from(dw), i64::from(dh)) == (w, h);
+        let inside = own && x0 >= ox && x1 <= ox + w && y0 >= oy && y1 <= oy + h;
+        let sampling = if own {
+            Sampling::Nearest
+        } else {
+            image.sampled()
+        };
+        let axis = |start, shown, len| sample::Axis {
+            start,
+            shown,
+            len,
+            extend,
+        };
+        Some(ImagePlan {
+            ax: axis(ox, dw, image.width()),
+            ay: axis(oy, dh, image.height()),
+            sampling,
+            x: (x0, x1),
+            y: (y0, y1),
+            inside,
+        })
     }
 
     /// The columns `c0..c1` (at most [`COLUMNS`]) of [`image_area`](Self::image_area), rows `y0..y1`.
