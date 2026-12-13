@@ -39,6 +39,10 @@ fuzz_target!(|data: &[u8]| {
         vec![0u32; usize::from(W) * usize::from(H) * 3],
     );
     r.clear(Color::BLACK).unwrap();
+    // Google's COLRv1 test font behind the roles: every paint of a colour glyph (its characters from U+F0100).
+    r.add_fallback_font(include_bytes!("../../crates/sumie/tests/fonts/colr_1.ttf"));
+    // Colour glyphs drawn: the picture is no longer grey.
+    let mut coloured = false;
     let clip = Rect::new(
         i32::from(b.u8() % 40),
         i32::from(b.u8() % 30),
@@ -94,8 +98,12 @@ fuzz_target!(|data: &[u8]| {
                 let style = fusuma_render::TextStyle::new(u32::from(b.u8()) * 3, white)
                     .font(fonts[usize::from(b.u8() % 4)])
                     .aligned(aligns[usize::from(b.u8() % 3)]);
-                let texts = ["Ăă fi → ∑", "\u{e000}\u{e001}\u{e0a0}", "", "\n\t", "a\u{0301}\u{200d}b"];
-                let t = texts[usize::from(b.u8() % 5)];
+                let colour: String =
+                    (0..b.u8() % 4).filter_map(|_| char::from_u32(0xF0100 + u32::from(b.u8()) * 32 + u32::from(b.u8() % 32))).collect();
+                let texts = ["Ăă fi → ∑", "\u{e000}\u{e001}\u{e0a0}", "", "\n\t", "a\u{0301}\u{200d}b", &colour];
+                let pick = usize::from(b.u8() % 6);
+                coloured |= pick == 5 && !colour.is_empty();
+                let t = texts[pick];
                 drop(r.draw_text(t, b.point(), &style));
                 let _ = (r.measure_text(t, &style), r.caret_x(t, &style, usize::from(b.u8())), r.index_at(t, &style, b.i32()));
                 r.set_run_time_text(false);
@@ -139,7 +147,7 @@ fuzz_target!(|data: &[u8]| {
     for y in 0..i32::from(H) {
         for x in 0..i32::from(W) {
             let c = r.pixel(x, y).unwrap();
-            assert!(c.r == c.g && c.g == c.b, "one coverage for every channel at {x},{y}: {c:?}");
+            assert!(coloured || (c.r == c.g && c.g == c.b), "one coverage for every channel at {x},{y}: {c:?}");
             let inside = x >= clip.x && y >= clip.y && x < clip.right() && y < clip.bottom();
             if !inside {
                 assert_eq!(c, Color::BLACK, "written outside the clip at {x},{y}");

@@ -16,6 +16,8 @@ of this crate.
   and draws nothing. Coordinates anywhere in `i32` are fuzzed (with overflow checks on).
 - Text: with the `fonts` feature, the families `fusuma-fonts` links from glyph atlases made at build
   time, blended in; otherwise, and for the bitmap font, the built-in mono fonts (6x10, 9x15, 10x20, ASCII).
+  With `text`, laid out at run time and filled from the fonts' outlines at any size; colour glyphs (COLR, as Noto
+  Color Emoji's COLRv1 build) in colour, from a font added behind the roles with `add_fallback_font`.
 - Fills and text blend with their alpha on a target that can (`Blend`; the `Frame` of this crate does), and
   `Capabilities` then report alpha and anti-aliasing. A target that cannot blend gets the pixels at least half
   covered, solid.

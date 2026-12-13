@@ -16,3 +16,5 @@ is swapped. The fonts are registered from their `'static` data and not copied.
 
 Which fonts exist is decided by `fusuma-fonts`' features (a family or a preset each); which of them draw each role is
 a `FontSet` (`set_fonts`), from `[fonts]` in `fusuma.toml`.
+Fonts from elsewhere go behind every role with `add_fallback`: a character the role's family has not (an emoji,
+another script) is looked for in them.

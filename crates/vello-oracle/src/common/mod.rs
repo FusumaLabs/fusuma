@@ -405,6 +405,13 @@ impl<S: Scene> Backend<S> {
         }
     }
 
+    /// Adds the font file `data` behind every font role (see `fusuma_text::TextEngine::add_fallback`); false when it
+    /// holds no font.
+    #[cfg(feature = "text")]
+    pub fn add_fallback_font(&mut self, data: &'static [u8]) -> bool {
+        self.inner.get_mut().engine().add_fallback(data)
+    }
+
     /// Runs `f` on the scene, for what is specific to it: a PNG, a GPU texture, a render setting.
     pub fn with_scene<T>(&self, f: impl FnOnce(&mut S) -> T) -> T {
         f(&mut self.inner.borrow_mut().scene)

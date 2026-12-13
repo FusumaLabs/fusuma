@@ -96,6 +96,10 @@ pub struct Options {
     pub insets: fusuma::InsetsMode,
     /// Open the window full screen. F11 turns it on and off at any time.
     pub fullscreen: bool,
+    /// Font files behind every font role, first first: a character the role's family has not (an emoji, another
+    /// script) is looked for in them. A colour font (COLR, as Noto Color Emoji's COLRv1 build) draws emoji in colour.
+    /// Usually `&[include_bytes!("../fonts/Noto-COLRv1.ttf")]`. Only text laid out at run time (RGBA8) uses them.
+    pub fallback_fonts: &'static [&'static [u8]],
 }
 
 impl Default for Options {
@@ -109,6 +113,7 @@ impl Default for Options {
             round: false,
             insets: fusuma::InsetsMode::Respect,
             fullscreen: false,
+            fallback_fonts: &[],
         }
     }
 }
@@ -253,6 +258,8 @@ type Activity = ();
 struct State<A> {
     /// The font families every canvas draws with.
     fonts: FontSet,
+    /// The fonts behind them ([`Options::fallback_fonts`]).
+    fallbacks: &'static [&'static [u8]],
     window: Arc<Window>,
     surface: softbuffer::Surface<Arc<Window>, Arc<Window>>,
     canvas: Canvas,
@@ -334,14 +341,13 @@ struct Handler<A> {
     error: Option<anyhow::Error>,
 }
 
-/// A canvas for `plan` drawing with `fonts` on a screen of scale `factor`, stepping up to RGBA8 when the surface
-/// cannot be made.
+/// A canvas for `plan` drawing with `fonts` (and the `fallbacks` behind them) on a screen of scale `factor`, stepping up
+/// to RGBA8 when the surface cannot be made.
 fn canvas_for(
     plan: &Plan,
-    w: u32,
-    h: u32,
+    (w, h): (u32, u32),
     factor: f64,
-    fonts: FontSet,
+    (fonts, fallbacks): (FontSet, &'static [&'static [u8]]),
     round: bool,
 ) -> Option<Canvas> {
     let mut canvas = Canvas::zoomed(plan.uses, w, h, input::zoom(factor), fonts).or_else(|| {
@@ -351,6 +357,11 @@ fn canvas_for(
         })?
     })?;
     canvas.set_round(round);
+    for f in fallbacks {
+        if !canvas.add_fallback_font(f) {
+            log::warn!("a fallback font holds no font");
+        }
+    }
     Some(canvas)
 }
 
@@ -454,10 +465,9 @@ impl<A: App> Handler<A> {
         log::info!("renderer: {plan}");
         let canvas = canvas_for(
             &plan,
-            w,
-            h,
+            (w, h),
             window.scale_factor(),
-            self.fonts,
+            (self.fonts, self.options.fallback_fonts),
             self.options.round,
         )
         .ok_or_else(|| anyhow::anyhow!("cannot make a {w}x{h} surface"))?;
@@ -491,6 +501,7 @@ impl<A: App> Handler<A> {
         shell.input(resized(&canvas, window.scale_factor()));
         Ok(State {
             fonts: self.fonts,
+            fallbacks: self.options.fallback_fonts,
             window,
             surface,
             canvas,
@@ -609,7 +620,7 @@ impl<A: App> State<A> {
             return;
         };
         let round = self.canvas.is_round();
-        match canvas_for(&plan, w, h, factor, self.fonts, round) {
+        match canvas_for(&plan, (w, h), factor, (self.fonts, self.fallbacks), round) {
             Some(canvas) => self.canvas = canvas,
             None => {
                 log::warn!("cannot make a {w}x{h} surface, keeping the old one");

@@ -1,6 +1,8 @@
 //! sumie's CPU engine: everything drawn with integers into a target of RGB565 or RGBA8 pixels, `no_std`, no allocator
 //! unless `alloc` gives it a heap.
 
+#[cfg(feature = "text")]
+mod color;
 #[cfg(feature = "alloc")]
 mod filter;
 mod frame;
@@ -620,6 +622,14 @@ impl<P: Pixel, T: DrawTarget<Color = P>, L> Embedded<T, L> {
     #[cfg(feature = "text")]
     pub fn set_run_time_text(&mut self, on: bool) {
         self.run_time_text = on;
+    }
+
+    /// Adds the font file `data` behind every font role, for text laid out at run time: a character the role's family
+    /// has not (an emoji, another script) is looked for in it, the fonts added first first. A colour font (COLR, as
+    /// Noto Color Emoji's COLRv1 build) draws its glyphs in colour on RGBA8. False when `data` holds no font.
+    #[cfg(feature = "text")]
+    pub fn add_fallback_font(&mut self, data: &'static [u8]) -> bool {
+        self.glyphs.add_fallback(data)
     }
 
     /// Gives the target back.
@@ -1664,6 +1674,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
             text,
             style.font,
             style.size,
+            style.color,
             |laid| {
                 let left = left_edge(at.x, laid.size.w, style.align);
                 let (ox, oy) = (i64::from(left) + tx, i64::from(at.y) + ty);
@@ -1699,6 +1710,26 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         let (gx, gy) = (at.0 + i64::from(m.left), at.1 + i64::from(m.top));
         let (x0, x1) = (gx.max(cx0), (gx + i64::from(m.w)).min(cx1));
         let (y0, y1) = (gy.max(cy0), (gy + i64::from(m.h)).min(cy1));
+        if !m.colors.is_empty() {
+            // A colour glyph: each pixel its own colour at its own coverage. The text's colour, its alpha too, is only
+            // in what the glyph paints in the foreground (as CSS draws an emoji in translucent text: not faded).
+            let mut colors = [P::Stored::default(); 256];
+            for y in y0..y1 {
+                let from_row = (y - gy) as usize * m.w as usize;
+                let mut x = x0;
+                while x < x1 {
+                    let n = ((x1 - x) as usize).min(256);
+                    let from = from_row + (x - gx) as usize;
+                    for i in 0..n {
+                        buf[i] = m.alpha[from + i];
+                        colors[i] = P::pack(m.colors[from + i]);
+                    }
+                    self.blend_colors_in(x, y, &buf[..n], &colors[..n]);
+                    x += n as i64;
+                }
+            }
+            return Ok(());
+        }
         for y in y0..y1 {
             let row = &m.alpha[(y - gy) as usize * m.w as usize..][..m.w as usize];
             let mut x = x0;

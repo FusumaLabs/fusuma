@@ -1,6 +1,7 @@
 //! Text at run time (feature `text`): Parley lays it out (`fusuma-text`), `skrifa` gives each glyph's outline, hinted
 //! up and down as `glifo` hints it for Vello, and sumie's own filler turns it into coverage, kept by font, glyph, size
-//! and sixteenth of a pixel across (the baseline on a whole pixel).
+//! and sixteenth of a pixel across (the baseline on a whole pixel). A colour glyph (COLR, an emoji) is worked out by
+//! [`color`](super::color) and kept with its colours.
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -42,9 +43,13 @@ struct Key {
     ppem: u32,
     /// The sixteenth of a pixel across it starts at.
     sub: u8,
+    /// For a font with colour glyphs, the text's colour (a colour glyph may paint in it); 0 for others.
+    fg: u32,
 }
 
-/// A glyph's coverage: `w` by `h` values row by row, its top left `left, top` pixels from where it is placed.
+/// A glyph's coverage: `w` by `h` values row by row, its top left `left, top` pixels from where it is placed. A
+/// colour glyph has a colour for each pixel too (straight, its alpha in `alpha`); a plain one none, it is drawn in the
+/// text's colour.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Mask {
     pub left: i32,
@@ -52,6 +57,7 @@ pub(super) struct Mask {
     pub w: u32,
     pub h: u32,
     pub alpha: Vec<u8>,
+    pub colors: Vec<fusuma_render::Color>,
 }
 
 /// The layout engine and the glyph masks of one renderer.
@@ -62,6 +68,10 @@ pub(super) struct Glyphs {
     masks: BTreeMap<Key, Mask>,
     /// A hinting instance for each font and size (pixels per em in 1/64); `None` where the font cannot be hinted.
     hints: BTreeMap<((u64, u32), u32), Option<HintingInstance>>,
+    /// Whether each font met has colour glyphs.
+    colored: BTreeMap<(u64, u32), bool>,
+    /// The fonts added behind every role ([`TextEngine::add_fallback`]), given to the engine when it is made.
+    fallbacks: Vec<&'static [u8]>,
     /// The masks of plain stroked icons, by icon character and size.
     #[cfg(feature = "icons")]
     icons: BTreeMap<(char, u32), Mask>,
@@ -88,6 +98,8 @@ impl Glyphs {
             fonts,
             masks: BTreeMap::new(),
             hints: BTreeMap::new(),
+            colored: BTreeMap::new(),
+            fallbacks: Vec::new(),
             #[cfg(feature = "icons")]
             icons: BTreeMap::new(),
         }
@@ -101,14 +113,29 @@ impl Glyphs {
         }
     }
 
+    /// Adds a font behind every role (see [`TextEngine::add_fallback`]); false when `data` holds no font.
+    pub(super) fn add_fallback(&mut self, data: &'static [u8]) -> bool {
+        let added = self.with(|e| e.add_fallback(data));
+        if added {
+            self.fallbacks.push(data);
+        }
+        added
+    }
+
+    /// The engine, made on first use with the fonts and fallbacks given so far.
+    fn make(fonts: fusuma_fonts::FontSet, fallbacks: &[&'static [u8]]) -> TextEngine {
+        let mut e = TextEngine::new();
+        e.set_fonts(fonts);
+        for f in fallbacks {
+            e.add_fallback(f);
+        }
+        e
+    }
+
     /// What the engine answers, made on first use.
     pub(super) fn with<R>(&self, ask: impl FnOnce(&mut TextEngine) -> R) -> R {
         let mut slot = self.engine.borrow_mut();
-        let engine = slot.get_or_insert_with(|| {
-            let mut e = TextEngine::new();
-            e.set_fonts(self.fonts);
-            e
-        });
+        let engine = slot.get_or_insert_with(|| Self::make(self.fonts, &self.fallbacks));
         ask(engine)
     }
 
@@ -128,21 +155,22 @@ impl Glyphs {
         text: &str,
         font: fusuma_render::Font,
         size: u32,
+        fg: fusuma_render::Color,
         origin: impl FnOnce(&Laid) -> Option<(f32, f32)>,
         each: impl FnMut(Placed<'_>),
     ) -> bool {
-        let fonts = self.fonts;
         let mut slot = self.engine.borrow_mut();
-        let engine = slot.get_or_insert_with(|| {
-            let mut e = TextEngine::new();
-            e.set_fonts(fonts);
-            e
-        });
+        let engine = slot.get_or_insert_with(|| Self::make(self.fonts, &self.fallbacks));
         let Some(laid) = engine.layout(text, font, size) else {
             return false;
         };
         if let Some(at) = origin(laid) {
-            Self::place(&mut self.masks, &mut self.hints, laid, at, each);
+            let kept = Kept {
+                masks: &mut self.masks,
+                hints: &mut self.hints,
+                colored: &mut self.colored,
+            };
+            Self::place(kept, laid, at, fg, each);
         }
         true
     }
@@ -150,12 +178,17 @@ impl Glyphs {
     /// Each glyph of `laid` placed with its text's top left at `origin` (device pixels), in order: its mask (made
     /// when it is not kept yet) and where it goes.
     fn place(
-        masks: &mut BTreeMap<Key, Mask>,
-        hints: &mut BTreeMap<((u64, u32), u32), Option<HintingInstance>>,
+        kept: Kept<'_>,
         laid: &Laid,
         origin: (f32, f32),
+        fg: fusuma_render::Color,
         mut each: impl FnMut(Placed<'_>),
     ) {
+        let Kept {
+            masks,
+            hints,
+            colored,
+        } = kept;
         if masks.len() > KEPT {
             masks.clear();
             hints.clear();
@@ -163,6 +196,15 @@ impl Glyphs {
         for run in &laid.runs {
             let font = (run.font.data.id(), run.font.index);
             let ppem = (run.size * 64.0 + 0.5) as u32;
+            let color = *colored.entry(font).or_insert_with(|| {
+                skrifa::FontRef::from_index(run.font.data.data(), run.font.index)
+                    .is_ok_and(|f| skrifa::raw::TableProvider::colr(&f).is_ok())
+            });
+            let fg = if color {
+                u32::from_be_bytes([fg.r, fg.g, fg.b, fg.a])
+            } else {
+                0
+            };
             for g in &run.glyphs {
                 let (x, y) = (origin.0 + g.x, origin.1 + g.y);
                 let (px, sub, py) = snap(x, y);
@@ -171,8 +213,12 @@ impl Glyphs {
                     glyph: g.id,
                     ppem,
                     sub,
+                    fg,
                 };
                 let mask = masks.entry(key).or_insert_with(|| {
+                    if color && let Some(m) = paint_color(&run.font, g.id, run.size, sub, fg) {
+                        return m;
+                    }
                     let hint = hints
                         .entry((font, ppem))
                         .or_insert_with(|| hinting(&run.font, run.size));
@@ -184,6 +230,26 @@ impl Glyphs {
             }
         }
     }
+}
+
+/// What [`Glyphs::place`] keeps and adds to.
+struct Kept<'a> {
+    masks: &'a mut BTreeMap<Key, Mask>,
+    hints: &'a mut BTreeMap<((u64, u32), u32), Option<HintingInstance>>,
+    colored: &'a mut BTreeMap<(u64, u32), bool>,
+}
+
+/// Colour glyph `id` of `font` (see [`color::paint`](super::color::paint)), its foreground `fg` (`0xRRGGBBAA`).
+fn paint_color(font: &fusuma_text::FontData, id: u32, size: f32, sub: u8, fg: u32) -> Option<Mask> {
+    let face = skrifa::FontRef::from_index(font.data.data(), font.index).ok()?;
+    let [r, g, b, a] = fg.to_be_bytes();
+    super::color::paint(
+        &face,
+        id,
+        size,
+        f32::from(sub) / STEPS,
+        fusuma_render::Color::rgba(r, g, b, a),
+    )
 }
 
 /// Where a glyph placed at `(x, y)` goes: across, the nearest sixteenth (its whole pixel and the step after it); the
@@ -273,6 +339,7 @@ fn rasterize(
         w,
         h,
         alpha,
+        colors: Vec::new(),
     })
 }
 

@@ -248,3 +248,90 @@ fn timings_of_cyberdeck_drawing() {
     });
     both!("clear", |r| r.clear(Color::BLACK).unwrap());
 }
+
+/// Google's COLRv1 test glyphs (see `tests/fonts/README.md`): every paint on a glyph of its own, from U+F0100.
+static COLR: &[u8] = include_bytes!("fonts/colr_1.ttf");
+
+/// Every character of the test font: gradients of each kind and extend, transforms, clip boxes, the 28 composite
+/// modes, the foreground colour, nested glyphs.
+fn colr_chars() -> Vec<char> {
+    use skrifa::MetadataProvider;
+    let face = skrifa::FontRef::new(COLR).unwrap();
+    face.charmap()
+        .mappings()
+        .filter_map(|(c, _)| char::from_u32(c))
+        .collect()
+}
+
+#[test]
+fn colour_glyphs_are_vellos() {
+    let (w, h) = (72u16, 72u16);
+    let mut s = sumie(w, h);
+    let mut v = vello(w, h);
+    assert!(s.add_fallback_font(COLR));
+    assert!(v.add_fallback_font(COLR));
+    // Opaque text, and translucent: a colour glyph is not faded by it, only what it paints in the foreground is. The
+    // same renderers, so a glyph kept in one colour is not drawn in another.
+    for color in [Color::rgb(30, 90, 200), Color::rgba(200, 40, 30, 100)] {
+        colour_glyphs_in(&mut s, &mut v, color);
+    }
+}
+
+fn colour_glyphs_in(s: &mut Sumie, v: &mut vello_oracle::VelloCpu, color: Color) {
+    let (w, h) = (72u16, 72u16);
+    let style = TextStyle::new(56, color);
+    let (mut worst, mut drawn) = ((0.0f64, 0u8, ' '), 0);
+    let mut sheet: Vec<(Vec<Color>, Vec<Color>)> = Vec::new();
+    let grab = |r: &dyn Probe| -> Vec<Color> {
+        (0..i32::from(h))
+            .flat_map(|y| (0..i32::from(w)).map(move |x| (x, y)))
+            .map(|(x, y)| r.pixel(x, y).unwrap())
+            .collect()
+    };
+    for c in colr_chars() {
+        let text = c.to_string();
+        s.clear(Color::WHITE).unwrap();
+        s.draw_text(&text, Point::new(4, 2), &style).unwrap();
+        v.clear(Color::WHITE).unwrap();
+        v.draw_text(&text, Point::new(4, 2), &style).unwrap();
+        // A character the font has not is drawn by neither (or as the same box): only the glyphs that paint count.
+        let blank = (0..i32::from(h))
+            .all(|y| (0..i32::from(w)).all(|x| v.pixel(x, y) == Some(Color::WHITE)));
+        if blank {
+            continue;
+        }
+        drawn += 1;
+        let (mean, most, _) = apart(s, v, i32::from(w), i32::from(h));
+        if std::env::var_os("SUMIE_SHOTS").is_some() {
+            sheet.push((grab(s), grab(v)));
+        }
+        if mean > worst.0 {
+            worst = (mean, most, c);
+        }
+    }
+    println!(
+        "{drawn} colour glyphs in {color:?}; worst mean {:.2}/255 (largest {}) at U+{:X}",
+        worst.0, worst.1, worst.2 as u32
+    );
+    // `SUMIE_SHOTS=dir`: a sheet to look at, sumie above Vello for each glyph (a PPM file).
+    if let Some(dir) = std::env::var_os("SUMIE_SHOTS") {
+        let (w, h) = (usize::from(w), usize::from(h));
+        let cols = 16;
+        let (sw, sh) = (cols * w, sheet.len().div_ceil(cols) * h * 2);
+        let mut px = vec![255u8; sw * sh * 3];
+        for (k, (a, b)) in sheet.iter().enumerate() {
+            let (cx, cy) = ((k % cols) * w, (k / cols) * h * 2);
+            for (n, pic) in [a, b].into_iter().enumerate() {
+                for (i, c) in pic.iter().enumerate() {
+                    let at = ((cy + n * h + i / w) * sw + cx + i % w) * 3;
+                    px[at..at + 3].copy_from_slice(&[c.r, c.g, c.b]);
+                }
+            }
+        }
+        let mut out = format!("P6 {sw} {sh} 255\n").into_bytes();
+        out.extend_from_slice(&px);
+        std::fs::write(std::path::Path::new(&dir).join("colr.ppm"), out).unwrap();
+    }
+    assert!(drawn >= 200, "{drawn}");
+    assert!(worst.0 < 1.0, "{worst:?}");
+}

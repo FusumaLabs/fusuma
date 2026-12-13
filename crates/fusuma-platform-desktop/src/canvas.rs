@@ -106,6 +106,15 @@ impl Canvas {
         })
     }
 
+    /// Adds a font behind every font role for text laid out at run time (RGBA8); RGB565 draws from its atlases, as a
+    /// chip does, and ignores it. False when `data` holds no font.
+    pub fn add_fallback_font(&mut self, data: &'static [u8]) -> bool {
+        match &mut self.surface {
+            Surface::Rgb565(_) => true,
+            Surface::Rgba8(r) => r.add_fallback_font(data),
+        }
+    }
+
     /// Shows the RGB565 picture as a round screen does: what is outside the circle (an ellipse, when the
     /// picture is not square) stays black. The app still draws the whole rectangle, as it does on such a chip. Nothing
     /// changes in RGBA8.
@@ -816,6 +825,17 @@ mod tests {
         assert_eq!((tiny.zoom(), tiny.app_size()), (1, (3, 3)));
         let tiny = Canvas::zoomed(PixelFormat::Rgb565, 3, 3, 99, fonts).unwrap();
         assert_eq!((tiny.zoom(), tiny.app_size()), (8, (1, 1)));
+    }
+
+    #[test]
+    fn a_fallback_font_goes_to_the_rgba8_text_and_rgb565_draws_from_its_atlases() {
+        static COLR: &[u8] = include_bytes!("../../sumie/tests/fonts/colr_1.ttf");
+        let fonts = FontSet::default();
+        let mut v = Canvas::new(PixelFormat::Rgba8, 64, 48, fonts).unwrap();
+        assert!(v.add_fallback_font(COLR));
+        assert!(!v.add_fallback_font(b"no font"));
+        let mut chip = Canvas::new(PixelFormat::Rgb565, 64, 48, fonts).unwrap();
+        assert!(chip.add_fallback_font(b"no font"), "ignored");
     }
 
     fn first_frame_and_a_click(format: PixelFormat) {

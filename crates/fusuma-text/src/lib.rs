@@ -14,7 +14,8 @@ use parley::editing::{Cursor, Selection};
 use parley::fontique::Blob;
 use parley::layout::Affinity;
 use parley::{
-    FontContext, FontFamily, FontWeight, LayoutContext, PositionedLayoutItem, StyleProperty,
+    FontContext, FontFamily, FontFamilyName, FontWeight, LayoutContext, PositionedLayoutItem,
+    StyleProperty,
 };
 
 pub use parley::FontData;
@@ -106,6 +107,9 @@ pub struct TextEngine {
     layouts: LayoutContext<()>,
     /// Which linked family fills each role.
     set: FontSet,
+    /// The families of the fonts added with [`add_fallback`](Self::add_fallback), in order: what a character the role's
+    /// family has not (an emoji, another script) is drawn with.
+    fallbacks: Vec<String>,
     cache: Vec<(Key, Option<Laid>)>,
     /// Where each entry of `cache` is, by [`key_hash`] (two keys with one hash: the later one is found, the other made
     /// again), and the entry replaced next once it is full.
@@ -156,6 +160,7 @@ impl TextEngine {
             fonts,
             layouts: LayoutContext::new(),
             set: FontSet::default_set(),
+            fallbacks: Vec::new(),
             cache: Vec::new(),
             index: BTreeMap::new(),
             next: 0,
@@ -170,6 +175,30 @@ impl TextEngine {
             self.index.clear();
             self.next = 0;
         }
+    }
+
+    /// Adds the font file `data` (a font or a collection) behind every role: a character the role's family has not is
+    /// looked for in it, the fonts added first first. What an app does for emoji: a colour font (COLR) added here
+    /// draws them in colour where the renderer can. False when the data holds no font.
+    pub fn add_fallback(&mut self, data: &'static [u8]) -> bool {
+        let added = self
+            .fonts
+            .collection
+            .register_fonts(Blob::new(Arc::new(data)), None);
+        let mut any = false;
+        for (family, _) in added {
+            if let Some(name) = self.fonts.collection.family_name(family) {
+                if !self.fallbacks.iter().any(|f| f == name) {
+                    self.fallbacks.push(name.into());
+                }
+                any = true;
+            }
+        }
+        // What was laid out before may now find its characters.
+        self.cache.clear();
+        self.index.clear();
+        self.next = 0;
+        any
     }
 
     /// The families the roles are drawn with.
@@ -264,7 +293,15 @@ impl TextEngine {
             .layouts
             .ranged_builder(&mut self.fonts, text, 1.0, true);
         b.push_default(StyleProperty::FontSize(em));
-        b.push_default(StyleProperty::FontFamily(FontFamily::named(family)));
+        if self.fallbacks.is_empty() {
+            b.push_default(StyleProperty::FontFamily(FontFamily::named(family)));
+        } else {
+            let stack: Vec<FontFamilyName<'_>> = core::iter::once(family)
+                .chain(self.fallbacks.iter().map(String::as_str))
+                .map(FontFamilyName::named)
+                .collect();
+            b.push_default(StyleProperty::FontFamily(FontFamily::List(stack.into())));
+        }
         b.push_default(StyleProperty::FontWeight(FontWeight::new(weight)));
         let mut layout = b.build(text);
         layout.break_all_lines(None);
@@ -391,6 +428,22 @@ mod tests {
 
     fn engine() -> TextEngine {
         TextEngine::new()
+    }
+
+    #[test]
+    fn a_character_the_role_has_not_is_found_in_a_fallback_font() {
+        static COLR: &[u8] = include_bytes!("../../sumie/tests/fonts/colr_1.ttf");
+        let mut e = engine();
+        let text = "a\u{F0100}b";
+        let before = e.layout(text, Font::Sans, 40).unwrap().runs.len();
+        assert_eq!(before, 1, "one run, the missing glyph in the sans");
+        assert!(e.add_fallback(COLR));
+        assert!(!e.add_fallback(b"not a font"));
+        let laid = e.layout(text, Font::Sans, 40).unwrap();
+        assert_eq!(laid.runs.len(), 3, "sans, the fallback, sans");
+        assert_eq!(laid.runs[1].font.data.data(), COLR);
+        assert_ne!(laid.runs[1].glyphs[0].id, 0, "found, not the missing glyph");
+        assert_ne!(laid.runs[0].font.data.data(), COLR);
     }
 
     #[test]
