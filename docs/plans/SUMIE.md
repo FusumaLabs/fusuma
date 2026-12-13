@@ -470,7 +470,13 @@ both designs and both themes at 1024x600, sumie against Vello on the CPU):
 - `conformance::complex_scene` within 1.5x: not measured since the flip;
 - the flip: done, ahead of the gate, at the user's word (S4).
 
-What is left of S2: bitmap emoji (CBDT, sbix); SIMD spans and threaded bands; the filler's per-row work (Cyberdeck's hatch is 20 µs
+SIMD (2026-12-13): measured, the span routines are worked many pixels at a time by the compiler already (RGBA8
+blend 0.6 ns a pixel, RGB565 0.2, a lane-split rewrite no faster); `core::arch` would need `unsafe`, which the
+workspace forbids. Only 16-bit lanes are left, bit for bit with scalar only for valid premultiplied colours, on blends
+that are a seventh of a frame: not done. Threaded bands need a frame recorded first (a page is 0.3 to 1 ms, a thread
+10 to 20 µs to start); they come with S6's chunks.
+
+What is left of S2: bitmap emoji (CBDT, sbix); the filler's per-row work (Cyberdeck's hatch is 20 µs
 for eight lines, the rows' cells worked out one by one where Vello fills whole tiles).
 
 ### S3. The GPU engine: `sumie` replaces `vello_gpu`
@@ -483,6 +489,21 @@ for eight lines, the rows' cells worked out one by one where Vello fills whole t
   case draws a texture filled by another pipeline and counts no copy and no read-back
 - WebGPU in the browser; `present` with no read-back
 - `Sumie::auto`: GPU when an adapter is there, else the CPU, the choice logged
+
+How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in steps each held to the CPU picture:
+
+1. **The frame and the fallback.** `sumie::gpu::Gpu` implements `Renderer` and `Probe` on a `Rgba8Unorm` texture of
+   premultiplied pixels, headless (`Gpu::new`) or on a lent device (`Gpu::with_device`); `pixel` reads back. What a
+   pipeline does not draw yet is drawn by the CPU engine into a transparent picture the size of what it covers and put
+   on as a sprite (source over a transparent picture, then over the target, is the same picture). Clips by a rectangle
+   are the scissor; other clips a coverage texture every pipeline multiplies by. Evidence: the conformance suite.
+2. **Quads.** Boxes, rounded and squircle corners, linear, radial and sweep gradients, borders, both shadows of a level
+   (the closed form of a blurred rounded box) as instances of one pipeline, a batch broken only when the pipeline or
+   texture changes.
+3. **Glyphs and paths as sprites from an atlas** kept between frames by (glyph or path, size, sub-pixel).
+4. **Layers** as textures: opacity, blend and compose modes, masks, filters, blur on the GPU.
+5. **The hosts**: the desktop presents the texture with no read-back; `PixelFormat` gains `Gpu`, chosen when there is
+   an adapter; WebGPU.
 
 **Gate:** conformance on a real GPU and on `lavapipe` in CI; every gallery page equals the CPU picture within the
 tolerance; frame time under Vello GPU on every gallery page, the charts included. If a page with large paths that
