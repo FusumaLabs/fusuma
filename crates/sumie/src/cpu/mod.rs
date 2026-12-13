@@ -964,17 +964,23 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
     }
 
     /// For the GPU engine: `shape` (local pixels) in device pixels with the rows and columns of it inside the clip,
-    /// when nothing but a translation and a plain clip apply (else `None`: the CPU engine draws it); `Some(None)` when
-    /// nothing of it shows.
+    /// when nothing but a translation and a clip by a rectangle, rounded or not, apply (else `None`: the CPU engine
+    /// draws it); `Some(None)` when nothing of it shows.
     #[cfg(feature = "gpu")]
     pub(crate) fn gpu_placed(&self, shape: cover::Shape) -> Option<Option<Placed>> {
         self.gpu_plain().then(|| self.placed(shape))
     }
 
-    /// For the GPU engine: whether nothing but a translation and a plain clip apply.
+    /// For the GPU engine: whether nothing but a translation and a clip by a rectangle, rounded or not, apply.
     #[cfg(feature = "gpu")]
     pub(crate) const fn gpu_plain(&self) -> bool {
-        self.state.xf.is_none() && !self.shaped()
+        self.state.xf.is_none() && self.state.masks == 0
+    }
+
+    /// For the GPU engine: the rounded clips open (device pixels), whose coverage every pixel drawn is multiplied by.
+    #[cfg(feature = "gpu")]
+    pub(crate) const fn rounds(&self) -> [Option<cover::RoundRect>; 2] {
+        self.state.round
     }
 
     /// The disc [`fill_circle`](Renderer::fill_circle) covers (local pixels), or `None` when it draws nothing: the

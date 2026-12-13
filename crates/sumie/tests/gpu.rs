@@ -88,7 +88,14 @@ where
         seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
         (seed >> 8) % m
     };
-    for _ in 0..60 {
+    for i in 0..90 {
+        // The last third inside two rounded clips: every pixel multiplied by both, each rounded.
+        if i == 60 {
+            r.save().unwrap();
+            r.clip_rounded(Rect::new(30, 20, 240, 190), 40).unwrap();
+            // Its corner's arc crosses the first one's (near 263, 193): pixels both clips take from.
+            r.clip_rounded(Rect::new(30, 20, 250, 180), 40).unwrap();
+        }
         let rect = Rect::new(
             next(280) as i32 - 20,
             next(200) as i32 - 20,
@@ -123,6 +130,7 @@ where
                 .unwrap(),
         }
     }
+    r.restore().unwrap();
     // Corners large enough that the root is past what 32 bits square.
     r.fill_rect(
         Rect::new(-30_000, -30_000, 60_200, 60_150),
@@ -215,6 +223,22 @@ where
     r.clip_rounded(Rect::new(150, 120, 120, 70), 20).unwrap();
     r.fill_rect(Rect::new(140, 110, 140, 90), 0, Color::rgb(250, 200, 40))
         .unwrap();
+    r.restore().unwrap();
+    // Text and paths inside two rounded clips.
+    r.save().unwrap();
+    r.clip_rounded(Rect::new(5, 100, 150, 130), 30).unwrap();
+    r.clip_rounded(Rect::new(20, 120, 150, 130), 45).unwrap();
+    r.stroke_path(&knot, 5, Color::rgba(20, 20, 160, 210))
+        .unwrap();
+    let small = TextStyle::new(15, Color::rgba(90, 0, 60, 200)).font(Font::Sans);
+    for k in 0..6 {
+        r.draw_text(
+            "clipped clipped clipped",
+            Point::new(0, 105 + 20 * k),
+            &small,
+        )
+        .unwrap();
+    }
     r.restore().unwrap();
     let white = TextStyle::new(19, Color::WHITE).font(Font::Mono);
     r.draw_text("over the clip", Point::new(160, 150), &white)

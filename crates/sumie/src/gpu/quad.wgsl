@@ -15,6 +15,10 @@ struct Out {
     @location(1) @interpolate(flat) inner: vec4<i32>,
     @location(2) @interpolate(flat) rads: vec4<i32>,
     @location(3) @interpolate(flat) paint: vec4<u32>,
+    // Up to two rounded clips (x0, y0, x1, y1), and their radii (below 0 for none).
+    @location(4) @interpolate(flat) clip0: vec4<i32>,
+    @location(5) @interpolate(flat) clip1: vec4<i32>,
+    @location(6) @interpolate(flat) clip_rads: vec4<i32>,
 };
 
 @vertex fn vs(
@@ -24,12 +28,15 @@ struct Out {
     @location(2) inner: vec4<i32>,
     @location(3) rads: vec4<i32>,
     @location(4) paint: vec4<u32>,
+    @location(5) clip0: vec4<i32>,
+    @location(6) clip1: vec4<i32>,
+    @location(7) clip_rads: vec4<i32>,
 ) -> Out {
     // The four corners of the part that shows: (x0, y0), (x1, y0), (x0, y1), (x1, y1).
     let corner = vec2<u32>(i & 1u, (i >> 1u) & 1u);
     let p = vec2<f32>(f32(select(area.x, area.z, corner.x == 1u)), f32(select(area.y, area.w, corner.y == 1u)));
     let clip = vec2<f32>(p.x / u.size.x * 2.0 - 1.0, 1.0 - p.y / u.size.y * 2.0);
-    return Out(vec4<f32>(clip, 0.0, 1.0), outer, inner, rads, paint);
+    return Out(vec4<f32>(clip, 0.0, 1.0), outer, inner, rads, paint, clip0, clip1, clip_rads);
 }
 
 // The whole square root of `dx² + dy²`, exactly where the sum fits 32 bits and to within one past that.
@@ -102,7 +109,15 @@ fn cover(r: vec4<i32>, rad: i32, x: i32, y: i32) -> i32 {
     }
     // Mixed in as the CPU engine mixes: the opaque colour at `coverage × alpha / 255` (rounded down), which the
     // blending puts on as `src × a + dst × (255 - a)`, to the nearest.
-    let a = u32(cov) * c.a / 255u;
+    var a = u32(cov) * c.a / 255u;
+    // Then what the rounded clips take, each rounded: `clip_cover` and `mask_alpha`.
+    if v.clip_rads.x >= 0 {
+        var k = u32(cover(v.clip0, v.clip_rads.x, x, y));
+        if v.clip_rads.y >= 0 {
+            k = (k * u32(cover(v.clip1, v.clip_rads.y, x, y)) + 127u) / 255u;
+        }
+        a = (a * k + 127u) / 255u;
+    }
     if a == 0u {
         discard;
     }

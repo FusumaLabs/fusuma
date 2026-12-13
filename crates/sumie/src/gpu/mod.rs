@@ -101,10 +101,42 @@ struct Quad {
     rads: [i32; 4],
     /// A colour, straight `0xAARRGGBB`; or the atlas's corner of a gradient's colours and the first pixel they are for.
     paint: [u32; 4],
+    /// The rounded clips (device pixels) and their radii (below 0 for none), as [`clips`] gives them.
+    clips: [[i32; 4]; 2],
+    clip_rads: [i32; 2],
 }
 
 impl Quad {
-    const BYTES: u64 = 80;
+    const BYTES: u64 = 128;
+}
+
+/// The rounded clips near `area` (device pixels): a clip far past the picture brought in to just outside the area,
+/// which leaves what shows the same and the shader's sums inside 32 bits. `None` when a corner is too large for them.
+fn clips(rounds: [Option<cover::RoundRect>; 2], area: [i64; 4]) -> Option<Clips> {
+    let mut out = ([[0; 4]; 2], [-1; 2]);
+    for (k, r) in rounds.iter().enumerate() {
+        let Some(r) = r else { continue };
+        if r.rad > MOST_RAD {
+            return None;
+        }
+        out.0[k] = near(*r, area);
+        out.1[k] = r.rad as i32;
+    }
+    Some(out)
+}
+
+/// Two rounded clips for the quad shader: their boxes and radii (below 0 for none).
+type Clips = ([[i32; 4]; 2], [i32; 2]);
+
+/// `r` brought in to just outside `area` where it reaches past it.
+fn near(r: cover::RoundRect, [x0, y0, x1, y1]: [i64; 4]) -> [i32; 4] {
+    let m = r.rad / 256 + 2;
+    [
+        r.x0.max(x0 - m) as i32,
+        r.y0.max(y0 - m) as i32,
+        r.x1.min(x1 + m) as i32,
+        r.y1.min(y1 + m) as i32,
+    ]
 }
 
 /// What a quad is painted with.
@@ -198,7 +230,7 @@ impl Shelves {
 struct Pending {
     /// The instances as the shaders take them.
     sprites: Vec<[f32; 12]>,
-    quads: Vec<[u32; 20]>,
+    quads: Vec<[u32; 32]>,
     /// Runs of one pipeline, in order: which, and from where to where in its list.
     runs: Vec<(Pipe, u32, u32)>,
     shelves: Shelves,
@@ -223,14 +255,16 @@ impl Pending {
 
     fn quad(&mut self, q: Quad) {
         self.run(Pipe::Quad, self.quads.len());
-        let mut v = [0u32; 20];
-        for (o, i) in v
-            .iter_mut()
-            .zip(q.area.iter().chain(&q.outer).chain(&q.inner).chain(&q.rads))
-        {
+        let mut v = [0u32; 32];
+        let ints = q.area.iter().chain(&q.outer).chain(&q.inner).chain(&q.rads);
+        for (o, i) in v.iter_mut().zip(ints) {
             *o = *i as u32;
         }
-        v[16..].copy_from_slice(&q.paint);
+        v[16..20].copy_from_slice(&q.paint);
+        let clips = q.clips.iter().flatten().chain(&q.clip_rads);
+        for (o, i) in v[20..30].iter_mut().zip(clips) {
+            *o = *i as u32;
+        }
         self.quads.push(v);
     }
 }
@@ -540,7 +574,8 @@ impl Gpu {
             source: wgpu::ShaderSource::Wgsl(QUAD_WGSL.into()),
         });
         let quad_attributes = wgpu::vertex_attr_array![
-            0 => Sint32x4, 1 => Sint32x4, 2 => Sint32x4, 3 => Sint32x4, 4 => Uint32x4
+            0 => Sint32x4, 1 => Sint32x4, 2 => Sint32x4, 3 => Sint32x4, 4 => Uint32x4,
+            5 => Sint32x4, 6 => Sint32x4, 7 => Sint32x4
         ];
         let pipeline = |module: &wgpu::ShaderModule,
                         layout: wgpu::VertexBufferLayout<'_>,
@@ -990,15 +1025,11 @@ impl Gpu {
         }
         // A box far past the picture is brought in to just outside it: what shows is the same, and the shader's
         // sums stay inside 32 bits.
-        let near = |r: cover::RoundRect| {
-            let m = r.rad / 256 + 2;
-            [
-                r.x0.max(x0 - m) as i32,
-                r.y0.max(y0 - m) as i32,
-                r.x1.min(x1 + m) as i32,
-                r.y1.min(y1 + m) as i32,
-            ]
+        let area = [x0, y0, x1, y1];
+        let Some((clips, clip_rads)) = clips(self.cpu.get_mut().rounds(), area) else {
+            return false;
         };
+        let near = |r| near(r, area);
         let (kind, paint) = match fill {
             Fill::Solid(c) => {
                 if c.a == 0 {
@@ -1034,6 +1065,8 @@ impl Gpu {
             inner: hole.map_or([0; 4], near),
             rads: [o.rad as i32, hole.map_or(-1, |i| i.rad as i32), kind, 0],
             paint,
+            clips,
+            clip_rads,
         };
         self.pending.get_mut().quad(q);
         true
@@ -1043,24 +1076,28 @@ impl Gpu {
     /// engine mixes it; `false` when the CPU engine has to draw it.
     fn path_mask(&mut self, path: &[PathCmd], stroke: Option<u32>, color: Color) -> bool {
         let mut spans = core::mem::take(self.spans.get_mut());
-        let ok = self
+        let mut ok = self
             .cpu
             .get_mut()
             .gpu_path_cover(path, stroke, &mut spans)
             .is_some();
         if ok {
-            self.put_mask(&spans, color);
+            ok = self.put_mask(&spans, color);
         }
         *self.spans.get_mut() = spans;
         ok
     }
 
     /// Puts `spans` on as a mask of `color`. They are inside the clip, and so inside the picture.
-    fn put_mask(&mut self, spans: &Spans, color: Color) {
+    /// `false`, with nothing done, when a clip's corner is too large for the GPU.
+    fn put_mask(&mut self, spans: &Spans, color: Color) -> bool {
         let (x0, y0, x1, y1) = spans.area;
         if x0 >= x1 || y0 >= y1 {
-            return;
+            return true;
         }
+        let Some(clips) = self.clips_near([x0, y0, x1, y1]) else {
+            return false;
+        };
         self.put_drawn();
         let (w, h) = ((x1 - x0) as u32, (y1 - y0) as u32);
         let at = self.stage_mask(w, h, |mask, step| {
@@ -1074,17 +1111,26 @@ impl Gpu {
                 }
             }
         });
-        self.mask_quad([x0, y0, x1, y1], at, color);
+        self.mask_quad([x0, y0, x1, y1], at, color, clips);
+        true
     }
 
-    /// A quad mixing `color` at the coverage in the mask atlas at `at` over `area` (device pixels).
-    fn mask_quad(&mut self, area: [i32; 4], at: (u32, u32), color: Color) {
+    /// The rounded clips, near `area`; `None` when a corner is too large for the GPU.
+    fn clips_near(&mut self, area: [i32; 4]) -> Option<Clips> {
+        clips(self.cpu.get_mut().rounds(), area.map(i64::from))
+    }
+
+    /// A quad mixing `color` at the coverage in the mask atlas at `at` over `area` (device pixels), inside the
+    /// rounded clips `clips`.
+    fn mask_quad(&mut self, area: [i32; 4], at: (u32, u32), color: Color, clips: Clips) {
         self.pending.get_mut().quad(Quad {
             area,
             outer: area,
             inner: [0; 4],
             rads: [0, -1, 0, 1],
             paint: [straight(color), at.0, at.1, 0],
+            clips: clips.0,
+            clip_rads: clips.1,
         });
     }
 
@@ -1123,6 +1169,7 @@ impl Gpu {
     /// inside the clip, and so inside the picture, which the atlas is as wide as.
     fn put_glyphs(&mut self, sink: &GlyphSink) {
         let most = self.pending.get_mut().shelves.w;
+        let rounds = self.cpu.get_mut().rounds();
         let glyphs = &sink.glyphs;
         let mut first = 0;
         while first < glyphs.len() {
@@ -1155,7 +1202,9 @@ impl Gpu {
             });
             let mut x = at.0;
             for &(c, _, color) in strip {
-                self.mask_quad(c, (x, at.1), color);
+                // A glyph is inside the clip: its clips are near it already.
+                let clips = clips(rounds, c.map(i64::from)).unwrap_or(([[0; 4]; 2], [-1; 2]));
+                self.mask_quad(c, (x, at.1), color, clips);
                 x += (c[2] - c[0]) as u32;
             }
             first = last;
@@ -1517,7 +1566,13 @@ impl Renderer for Gpu {
     }
 
     fn draw_text(&mut self, text: &str, at: Point, style: &TextStyle) -> Result<(), Self::Error> {
-        if style.color.a == 0 || !self.quads_ok() {
+        let size = self.cpu.get_mut().size();
+        if style.color.a == 0
+            || !self.quads_ok()
+            || self
+                .clips_near([0, 0, size.w as i32, size.h as i32])
+                .is_none()
+        {
             return self.cpu(|c| c.draw_text(text, at, style));
         }
         // Grey glyphs go up as coverage, mixed on the GPU; colour ones the CPU engine draws (and are put on after).
