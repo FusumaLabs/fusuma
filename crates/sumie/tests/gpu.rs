@@ -465,3 +465,90 @@ fn pictures_are_the_cpu_engines_pixels() {
     eprintln!("pictures: mean {mean:.4}/255, largest {most} at {at:?}");
     assert_eq!(most, 0, "{mean} at {at:?}");
 }
+
+/// Shadows, elevations (cut out and not, corners of their own) and inner shadows, over the picture's edge, moved,
+/// inside a rounded clip and a clip by a path.
+fn shadows<R: Renderer>(r: &mut R)
+where
+    R::Error: core::fmt::Debug,
+{
+    use fusuma_render::effects::Shadow;
+    use fusuma_render::{PathCmd, Point, Shape};
+    r.clear(Color::rgb(236, 238, 242)).unwrap();
+    let tint = |a| Color::rgba(20, 30, 90, a);
+    r.draw_shadow(Rect::new(20, 20, 90, 60), 12, Shadow::drop(16, 6, 120))
+        .unwrap();
+    r.draw_shadow(
+        Rect::new(-20, 150, 80, 120),
+        0,
+        Shadow {
+            offset: (5, -4),
+            blur: 9,
+            spread: 4,
+            color: tint(200),
+        },
+    )
+    .unwrap();
+    r.draw_shadow(Rect::new(140, 10, 30, 8), 4, Shadow::drop(30, 2, 255))
+        .unwrap();
+    for (k, (shape, cut)) in [
+        (Shape::rounded(14), true),
+        (Shape::Rounded([0, 20, 6, 30]), false),
+        (Shape::Pill, true),
+        (Shape::Circle, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let rect = Rect::new(130 + 45 * (k as i32 % 2), 40 + 60 * (k as i32 / 2), 40, 44);
+        // The key and the ambient in colours of their own: each is mixed in its own, the ambient first.
+        let key = Shadow {
+            color: Color::rgba(160, 20, 20, 90),
+            ..Shadow::drop(10, 4, 0)
+        };
+        let ambient = Shadow {
+            color: Color::rgba(20, 20, 160, 60),
+            ..Shadow::drop(3, 1, 0)
+        };
+        r.draw_elevation(rect, shape, key, ambient, cut).unwrap();
+    }
+    r.draw_inner_shadow(
+        Rect::new(240, 20, 70, 50),
+        Shape::rounded(10),
+        Shadow {
+            offset: (3, 4),
+            blur: 8,
+            spread: 2,
+            color: tint(180),
+        },
+    )
+    .unwrap();
+    r.save().unwrap();
+    r.translate(200, 120).unwrap();
+    r.clip_rounded(Rect::new(0, 0, 100, 90), 30).unwrap();
+    r.draw_shadow(Rect::new(10, 10, 80, 60), 10, Shadow::drop(20, 8, 160))
+        .unwrap();
+    r.restore().unwrap();
+    r.save().unwrap();
+    let wedge = [
+        PathCmd::MoveTo(Point::new(20, 100)),
+        PathCmd::LineTo(Point::new(120, 120)),
+        PathCmd::LineTo(Point::new(40, 230)),
+        PathCmd::Close,
+    ];
+    r.clip_path(&wedge).unwrap();
+    r.draw_shadow(Rect::new(30, 120, 60, 60), 20, Shadow::drop(12, 0, 220))
+        .unwrap();
+    r.restore().unwrap();
+}
+
+#[test]
+fn shadows_are_the_cpu_engines_pixels() {
+    let Some(mut g) = gpu(320, 240) else { return };
+    let mut c = cpu_twin(320, 240);
+    shadows(&mut g);
+    shadows(&mut c);
+    let (mean, most, at) = apart(&g, &c, 320, 240);
+    eprintln!("shadows: mean {mean:.4}/255, largest {most} at {at:?}");
+    assert_eq!(most, 0, "{mean} at {at:?}");
+}

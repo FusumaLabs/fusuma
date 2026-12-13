@@ -26,7 +26,7 @@ use fusuma_render::{
 use fusuma_render::Error;
 
 use crate::Embedded;
-use crate::cpu::{GlyphSink, Spans, round_rect, sample};
+use crate::cpu::{GlyphSink, RunSink, Spans, round_rect, sample};
 use crate::raster::cover;
 
 mod kept;
@@ -333,6 +333,9 @@ pub struct Gpu {
     kept: kept::Kept,
     /// Room for a picture's pixels and where each column and row reads them.
     words: Vec<u32>,
+    /// Room for the runs of a shadow, and for those of one colour of it.
+    sunk: Option<RunSink>,
+    one: Vec<(i32, i32, u32, u32)>,
     /// Coverage the CPU worked out (of paths and glyphs), each box's bytes one after another, row by row: as it
     /// fills, and on the GPU (read by its byte's place).
     mask_bytes: RefCell<Vec<u8>>,
@@ -510,6 +513,8 @@ impl Gpu {
             cut: kept::Cut::default(),
             kept: kept::Kept::default(),
             words: Vec::new(),
+            sunk: None,
+            one: Vec::new(),
             mask_bytes: RefCell::new(Vec::new()),
             masks,
             clip_masks,
@@ -1337,8 +1342,17 @@ impl Gpu {
         {
             return false;
         }
+        let spans = core::mem::take(self.spans.get_mut());
+        self.cut_runs(&spans.runs, &spans.alpha, cut);
+        *self.spans.get_mut() = spans;
+        true
+    }
+
+    /// Adds `runs` (row, first column, length, where their alphas start in `alpha`, or `u32::MAX` wholly covered)
+    /// to `cut`: rectangles wholly covered, and boxes of the others' bytes.
+    fn cut_runs(&mut self, runs: &[(i32, i32, u32, u32)], alpha: &[u8], cut: &mut kept::Cut) {
         let split = self.split.get_mut();
-        split.of(&spans.runs);
+        split.of(runs);
         cut.solids.extend_from_slice(&split.solids);
         for (k, &(b, _)) in split.boxes.iter().enumerate() {
             let w = (b[2] - b[0]) as usize;
@@ -1346,14 +1360,12 @@ impl Gpu {
             cut.bytes.resize(from + w * (b[3] - b[1]) as usize, 0);
             let room = &mut cut.bytes[from..];
             for &i in &split.order[split.first[k] as usize..split.first[k + 1] as usize] {
-                let (y, x, n, at) = spans.runs[i as usize];
+                let (y, x, n, at) = runs[i as usize];
                 let to = (y - b[1]) as usize * w + (x - b[0]) as usize;
-                room[to..to + n as usize]
-                    .copy_from_slice(&spans.alpha[at as usize..][..n as usize]);
+                room[to..to + n as usize].copy_from_slice(&alpha[at as usize..][..n as usize]);
             }
             cut.boxes.push(b);
         }
-        true
     }
 
     /// Puts `cut` on in `color`; `false`, with nothing done, when a clip's corner is too large for the GPU. It is
@@ -1460,6 +1472,98 @@ impl Gpu {
             masks: self.masks_open,
         });
         true
+    }
+
+    /// Draws with `f` on the CPU engine, its runs of one colour (shadows) caught and mixed on the GPU: those at one
+    /// alpha as quads, the others as masks. Drawn by the CPU engine when the quads cannot draw now.
+    fn sunk(
+        &mut self,
+        f: impl FnOnce(&mut Cpu) -> Result<(), Error<Infallible>>,
+    ) -> Result<(), Error<Infallible>> {
+        let size = self.cpu.get_mut().size();
+        if !self.quads_ok()
+            || self
+                .clips_near([0, 0, size.w as i32, size.h as i32])
+                .is_none()
+        {
+            return self.cpu(f);
+        }
+        self.put_drawn();
+        let mut sink = self.sunk.take().unwrap_or_default();
+        sink.clear();
+        self.cpu.get_mut().run_sink = Some(sink);
+        let r = self.cpu(f);
+        let sink = self.cpu.get_mut().run_sink.take().unwrap_or_default();
+        self.put_runs(&sink);
+        self.sunk = Some(sink);
+        r
+    }
+
+    /// Puts on the runs in `sink`, a colour at a time in the order drawn. They are inside the clip, and so inside the
+    /// picture.
+    fn put_runs(&mut self, sink: &RunSink) {
+        let rounds = self.cpu.get_mut().rounds();
+        let mut one = core::mem::take(&mut self.one);
+        let mut cut = core::mem::take(&mut self.cut);
+        let mut from = 0;
+        while from < sink.runs.len() {
+            let color = sink.runs[from].color;
+            let to = sink.runs[from..]
+                .iter()
+                .position(|r| r.color != color)
+                .map_or(sink.runs.len(), |n| from + n);
+            let c = sink.colors[usize::from(color)];
+            // At one alpha: rows of the same columns and alpha, one under the other, are one quad.
+            let mut flats: Vec<[i32; 5]> = Vec::new();
+            for r in sink.runs[from..to].iter().filter(|r| r.at == u32::MAX) {
+                let (x1, a) = (r.x + r.n as i32, i32::from(r.flat));
+                match flats
+                    .iter_mut()
+                    .rev()
+                    .find(|f| f[0] == r.x && f[2] == x1 && f[3] == r.y)
+                {
+                    Some(f) if f[4] == a => f[3] += 1,
+                    _ => flats.push([r.x, r.y, x1, r.y + 1, a]),
+                }
+            }
+            for f in flats {
+                let area = [f[0], f[1], f[2], f[3]];
+                let clips = clips(rounds, area.map(i64::from)).unwrap_or(([[0; 4]; 2], [-1; 2]));
+                self.pending.get_mut().quad(Quad {
+                    area,
+                    outer: area,
+                    inner: [0; 4],
+                    rads: [0, -1, 0, 0],
+                    paint: [straight(Color { a: f[4] as u8, ..c }), 0, 0, 0],
+                    clips: clips.0,
+                    clip_rads: clips.1,
+                    masks: self.masks_open,
+                });
+            }
+            one.clear();
+            one.extend(
+                sink.runs[from..to]
+                    .iter()
+                    .filter(|r| r.at != u32::MAX)
+                    .map(|r| (r.y, r.x, r.n, r.at)),
+            );
+            cut.clear();
+            self.cut_runs(&one, &sink.alpha, &mut cut);
+            let mut at = 0;
+            for &b in &cut.boxes {
+                let (w, h) = ((b[2] - b[0]) as u32, (b[3] - b[1]) as u32);
+                let n = w as usize * h as usize;
+                let bytes = &cut.bytes[at..at + n];
+                at += n;
+                let staged = self.stage_mask(w, h, |mask| mask.copy_from_slice(bytes));
+                let clips = clips(rounds, b.map(i64::from)).unwrap_or(([[0; 4]; 2], [-1; 2]));
+                // The colours are opaque: the alphas are in the runs.
+                self.mask_quad(b, staged, c, clips);
+            }
+            from = to;
+        }
+        self.one = one;
+        self.cut = cut;
     }
 
     /// Stages `bytes` in the masks' buffer right after what is there, without drawing what waits first; the byte
@@ -1773,7 +1877,7 @@ impl Renderer for Gpu {
     }
 
     fn draw_shadow(&mut self, rect: Rect, radius: u32, shadow: Shadow) -> Result<(), Self::Error> {
-        self.cpu(|c| c.draw_shadow(rect, radius, shadow))
+        self.sunk(|c| c.draw_shadow(rect, radius, shadow))
     }
 
     fn draw_elevation(
@@ -1784,7 +1888,7 @@ impl Renderer for Gpu {
         ambient: Shadow,
         cut: bool,
     ) -> Result<(), Self::Error> {
-        self.cpu(|c| c.draw_elevation(rect, shape, key, ambient, cut))
+        self.sunk(|c| c.draw_elevation(rect, shape, key, ambient, cut))
     }
 
     fn draw_inner_shadow(
@@ -1793,7 +1897,7 @@ impl Renderer for Gpu {
         shape: Shape,
         shadow: Shadow,
     ) -> Result<(), Self::Error> {
-        self.cpu(|c| c.draw_inner_shadow(rect, shape, shadow))
+        self.sunk(|c| c.draw_inner_shadow(rect, shape, shadow))
     }
 
     fn fill_shape(&mut self, rect: Rect, shape: Shape, paint: Paint) -> Result<(), Self::Error> {

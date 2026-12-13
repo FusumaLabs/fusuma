@@ -605,6 +605,47 @@ pub struct Embedded<T, L = [u16; 0]> {
     /// For the GPU engine: where the coverage of grey glyphs goes instead of being mixed in, while it is set.
     #[cfg(feature = "gpu")]
     pub(crate) glyph_sink: Option<GlyphSink>,
+    /// For the GPU engine: where runs of one colour (`blend` and `span`) go instead of being mixed in, while it is set.
+    #[cfg(feature = "gpu")]
+    pub(crate) run_sink: Option<RunSink>,
+}
+
+/// Runs of one colour, before the clips, for the GPU engine to mix: each run's row, first column, length, where its
+/// alphas start in `alpha` (or `u32::MAX` and its one alpha in `flat`), and which of `colors` (opaque) it is in.
+#[cfg(feature = "gpu")]
+#[derive(Debug, Default)]
+pub(crate) struct RunSink {
+    pub runs: alloc::vec::Vec<SinkRun>,
+    pub alpha: alloc::vec::Vec<u8>,
+    pub colors: alloc::vec::Vec<Color>,
+}
+
+/// A run in a [`RunSink`].
+#[cfg(feature = "gpu")]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SinkRun {
+    pub y: i32,
+    pub x: i32,
+    pub n: u32,
+    pub at: u32,
+    pub flat: u8,
+    pub color: u16,
+}
+
+#[cfg(feature = "gpu")]
+impl RunSink {
+    pub fn clear(&mut self) {
+        self.runs.clear();
+        self.alpha.clear();
+        self.colors.clear();
+    }
+
+    fn color(&mut self, c: Color) -> u16 {
+        if self.colors.last() != Some(&c) {
+            self.colors.push(c);
+        }
+        (self.colors.len() - 1) as u16
+    }
 }
 
 /// The coverage of glyphs, within the clip, for the GPU engine to mix: each glyph's box (device pixels), where its rows
@@ -672,6 +713,8 @@ impl<P: Pixel, T: DrawTarget<Color = P>, L> Embedded<T, L> {
             paths: Some(alloc::boxed::Box::new(fill::Scratch::new())),
             #[cfg(feature = "gpu")]
             glyph_sink: None,
+            #[cfg(feature = "gpu")]
+            run_sink: None,
         }
     }
 
@@ -1245,6 +1288,20 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         if x1 <= x0 || alpha == 0 {
             return Ok(());
         }
+        #[cfg(feature = "gpu")]
+        if let Some(sink) = self.run_sink.as_mut() {
+            let color = sink.color(P::unpack(color.into_raw()));
+            // Inside the clip, so these fit.
+            sink.runs.push(SinkRun {
+                y: y as i32,
+                x: x0 as i32,
+                n: (x1 - x0) as u32,
+                at: u32::MAX,
+                flat: alpha,
+                color,
+            });
+            return Ok(());
+        }
         if !self.shaped() {
             return self.span_plain(y, x0, x1, color, alpha);
         }
@@ -1307,6 +1364,20 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
     /// Mixes `alpha` (one entry a pixel from `(x, y)`) of `color` into the target, inside the clips; a target that cannot
     /// blend gets the pixels at least half covered, solid.
     fn blend(&mut self, x: i32, y: i32, alpha: &[u8], color: P) -> Result<(), Error<T::Error>> {
+        #[cfg(feature = "gpu")]
+        if let Some(sink) = self.run_sink.as_mut() {
+            let color = sink.color(P::unpack(color.into_raw()));
+            sink.runs.push(SinkRun {
+                y,
+                x,
+                n: alpha.len() as u32,
+                at: sink.alpha.len() as u32,
+                flat: 0,
+                color,
+            });
+            sink.alpha.extend_from_slice(alpha);
+            return Ok(());
+        }
         if !self.shaped() {
             return self.blend_plain(x, y, alpha, color);
         }
