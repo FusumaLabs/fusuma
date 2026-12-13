@@ -181,6 +181,9 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
   Held to exact areas (300 polygons), to Vello (500 random scenes, mean 0.57/255) and to the true stroke (curves nearer
   it than Vello in every case measured); fuzz target `sumie_cpu`. Faster than the filler it replaced (blob 40 to 35
   us, tick 35 to 20); C6 firmware 19 KB larger
+- [x] **sumie as fast as Vello on Cyberdeck** (`docs/plans/SUMIE.md` S2): 45.6 to 25.8 ms over its 62 gallery pages
+  (Vello 24.6), the Fusuma design 17.8 against 25.1. A path clip skips its mask where it is opaque; the filler's room
+  is kept by the renderer; the hatch strokes only what shows
 - [x] **One renderer under one name**: `fusuma-render-integer` (a `pub use sumie::*`) and the `renderer-*` features
   are gone; `fusuma` has one feature, `sumie` (default), re-exported as `fusuma::sumie`, and sumie's features follow
   `fusuma`'s. `Backend` became `PixelFormat::{Rgb565, Rgba8}` (`pixels = "rgb565"` in `fusuma.toml`, `--pixels`, `just

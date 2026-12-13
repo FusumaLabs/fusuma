@@ -437,7 +437,7 @@ Everything the toolkit draws through `fusuma-render-vello-cpu` today, and what i
   the GPU engine (S3)
 - SIMD spans held to scalar bit for bit; bands across threads
 
-Oracle (`crates/sumie/tests/vello_oracle.rs`, `vello_cpu` as a dev-dependency): every conformance scene and 500 seeded
+Oracle (`crates/sumie/tests/against_vello.rs`, `vello-oracle` as a dev-dependency): every conformance scene and 500 seeded
 random scenes; mean error under 1/255, no pixel off an edge over 8/255. Shadows are compared with
 `fill_blurred_rounded_rect`, not with the adapter's stacked boxes. Fuzz target `sumie_cpu`: no panic, no write outside
 the target, SIMD equals scalar.
@@ -449,16 +449,22 @@ chose `vello_cpu` (desktop without a GPU, the wasm fallback, headless screenshot
 If the 1.5x is not reached: port Vello's `flatten_simd`, `tile`, `strip` as a second filler (`cpu/strips_f32/`,
 `alloc`), keep the integer one for chips, measure again. The flip does not wait for this if the gallery is faster.
 
-Where the S2 gate stands (`crates/fusuma-platform-desktop/tests/sumie_pages.rs`, ignored, run by hand: every gallery
-page in both designs and both themes at 1024x600, sumie against vello_cpu):
+Where the S2 gate stands (`crates/vello-oracle/tests/gallery_pages.rs`, ignored, run by hand: every gallery page in
+both designs and both themes at 1024x600, sumie against Vello on the CPU):
 
 - pictures: all 126 within a mean of 0.27/255, at most 1/255 away from edges: met;
-- speed: the Fusuma design 40.7 ms against 47.9 over 64 pages, faster; Cyberdeck 62.7 against 48.3 over 62 pages, not
-  yet. Cyberdeck draws many paths (cut corners, a hatch of thin diagonal lines): what was done for it so far is rows
-  whose edges are all upright sent again from the row before (a 1 px cut ring 78 → 19 µs), the library's sort for many
-  edges, the icon masks, and the hatch stroked as eight lines a path. A filled 700x500 cut box is 48 µs against
-  Vello's 20 (sumie works out every row's cells where Vello fills whole tiles), and a hatch 104 against 38. Not
-  flipped: `auto` still picks vello_cpu.
+- speed on the gallery: met. The Fusuma design 17.8 ms against 25.1 over 64 pages; Cyberdeck 24.9 against 24.6 over
+  62 pages (2026-12-12, a quiet machine; under load both rise alike). Cyberdeck was 62.7, then 45.6 once the frame
+  outside the damage was no longer redrawn. What it took: rows whose edges are all upright sent again from the row
+  before, the library's sort for many edges, icon masks, the hatch stroked eight lines a path and only where it shows,
+  a path clip that skips its mask where the mask is opaque (an AND over the row, worked 16 at a time) and fills the
+  whole runs between as one, and the outline and row room of the filler kept by the renderer (made per path, 44 KB
+  were zeroed and copied each time);
+- `conformance::complex_scene` within 1.5x: not measured since the flip;
+- the flip: done, ahead of the gate, at the user's word (S4).
+
+What is left of S2: colour emoji; SIMD spans and threaded bands; the filler's per-row work (Cyberdeck's hatch is 20 µs
+for eight lines, the rows' cells worked out one by one where Vello fills whole tiles).
 
 ### S3. The GPU engine: `sumie` replaces `vello_gpu`
 
