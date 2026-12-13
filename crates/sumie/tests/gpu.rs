@@ -51,8 +51,8 @@ fn the_complex_scene_is_the_cpu_engines() {
     conformance::complex_scene(&mut c);
     let (mean, most, at) = apart(&g, &c, 320, 240);
     println!("complex scene: mean {mean:.3}/255, largest {most} at {at:?}");
-    // What the CPU engine draws over a transparent picture and the GPU puts on is rounded twice: within 3.
-    assert!(mean < 0.5 && most <= 3, "{mean} {most} {at:?}");
+    // What the CPU engine draws over a transparent picture and the GPU puts on is rounded twice: within 2.
+    assert!(mean < 0.5 && most <= 2, "{mean} {most} {at:?}");
 }
 
 #[test]

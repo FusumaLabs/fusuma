@@ -3,7 +3,9 @@
 //!
 //! What no pipeline draws yet, the CPU engine draws into a transparent picture of its own and the GPU puts on as a
 //! sprite: source over a transparent picture, then that over the target, is the picture the CPU engine makes on the
-//! target. The CPU picture keeps the box of what it wrote, so the sprite is no larger than what was drawn. A layer, a
+//! target. Commands drawn this way one after another share the picture and go on as one sprite (source over is
+//! associative, and a clear by coverage is a blend towards a colour, which composes with it too); the picture keeps
+//! the box of what was written, so the sprite is no larger than what was drawn. A layer, a
 //! backdrop blur, and anything else that reads the picture, is drawn by the CPU engine on a copy of the picture read
 //! back, and the part it changed is written back (until the GPU draws layers itself).
 //!
@@ -155,7 +157,8 @@ pub struct Gpu {
     target: wgpu::Texture,
     atlas: wgpu::Texture,
     pipes: Pipes,
-    cpu: Cpu,
+    /// In a cell, so that what reads the picture through `&self` can put on what it drew first.
+    cpu: RefCell<Cpu>,
     pending: RefCell<Pending>,
     /// The picture read back, kept until something is drawn.
     seen: RefCell<Option<Vec<u32>>>,
@@ -251,7 +254,7 @@ impl Gpu {
             target,
             atlas,
             pipes,
-            cpu,
+            cpu: RefCell::new(cpu),
             pending: RefCell::new(Pending {
                 sprites: Vec::new(),
                 shelves: Shelves::new(aw, ah),
@@ -391,6 +394,14 @@ impl Gpu {
 
     /// Draws what is waiting.
     pub fn flush(&self) {
+        if !self.mirrored {
+            self.put_drawn();
+        }
+        self.draw_sprites();
+    }
+
+    /// Draws the sprites that are waiting.
+    fn draw_sprites(&self) {
         let mut pending = self.pending.borrow_mut();
         if pending.sprites.is_empty() {
             return;
@@ -455,20 +466,23 @@ impl Gpu {
         self.queue.submit([encoder.finish()]);
         pending.sprites.clear();
         pending.shelves.empty();
+        *self.seen.borrow_mut() = None;
     }
 
     /// The picture, read back from the GPU (premultiplied, `0xAARRGGBB`, row by row).
     pub fn read(&self) -> Vec<u32> {
+        self.flush();
         self.read_back();
         self.seen.borrow().clone().unwrap_or_default()
     }
 
-    /// Reads the picture back into `seen`, unless it is there already.
+    /// Reads the target back into `seen`, unless it is there already. What the CPU engine drew and is not on yet is
+    /// not in it.
     fn read_back(&self) {
         if self.seen.borrow().is_some() {
             return;
         }
-        self.flush();
+        self.draw_sprites();
         let (w, h) = (self.target.width(), self.target.height());
         let row = (w * 4).next_multiple_of(256);
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -518,8 +532,9 @@ impl Gpu {
 
     /// Writes the box `d` of the CPU picture into `texture` at `at`.
     fn upload(&self, texture: &wgpu::Texture, d: Dirty, at: (u32, u32)) {
-        let fw = usize::from(self.cpu.target().frame.width());
-        let pixels = self.cpu.target().frame.pixels();
+        let cpu = self.cpu.borrow();
+        let fw = usize::from(cpu.target().frame.width());
+        let pixels = cpu.target().frame.pixels();
         let (x0, y0) = (d.x0 as usize, d.y0 as usize);
         let (w, h) = ((d.x1 - d.x0) as u32, (d.y1 - d.y0) as u32);
         let from = y0 * fw + x0;
@@ -550,8 +565,8 @@ impl Gpu {
     }
 
     /// Puts on what the CPU engine drew since the last time, as a sprite, and makes its picture transparent again.
-    fn put_drawn(&mut self) {
-        let d = self.cpu.target_mut().take();
+    fn put_drawn(&self) {
+        let d = self.cpu.borrow_mut().target_mut().take();
         if d.is_empty() {
             return;
         }
@@ -560,7 +575,7 @@ impl Gpu {
         let at = match at {
             Some(at) => at,
             None => {
-                self.flush();
+                self.draw_sprites();
                 // An empty atlas holds the whole picture.
                 self.pending
                     .borrow_mut()
@@ -576,17 +591,15 @@ impl Gpu {
             tint: [1.0; 4],
             put: Put::Over,
         });
-        self.cpu.target_mut().wipe(d);
+        self.cpu.borrow_mut().target_mut().wipe(d);
     }
 
     /// Draws with the CPU engine; what it drew goes on as a sprite (or, on the copy of the picture, stays there).
     fn cpu<R>(&mut self, f: impl FnOnce(&mut Cpu) -> R) -> R {
-        *self.seen.get_mut() = None;
-        let r = f(&mut self.cpu);
-        if !self.mirrored {
-            self.put_drawn();
+        if self.mirrored {
+            *self.seen.get_mut() = None;
         }
-        r
+        f(self.cpu.get_mut())
     }
 
     /// The CPU picture made a copy of the target, for what reads the picture.
@@ -594,9 +607,10 @@ impl Gpu {
         if self.mirrored {
             return;
         }
+        self.flush();
         self.read_back();
         let picture = self.seen.get_mut().take().unwrap_or_default();
-        let frame = &mut self.cpu.target_mut().frame;
+        let frame = &mut self.cpu.get_mut().target_mut().frame;
         let w = usize::from(frame.width());
         for (y, line) in picture.chunks_exact(w).enumerate() {
             crate::Blend::put_colors(frame, 0, y as i32, line);
@@ -609,15 +623,15 @@ impl Gpu {
         if !self.mirrored || self.layers > 0 {
             return;
         }
-        let d = self.cpu.target_mut().take();
+        let d = self.cpu.get_mut().target_mut().take();
         if !d.is_empty() {
             self.upload(&self.target, d, (d.x0 as u32, d.y0 as u32));
         }
         let (w, h) = (
-            i32::from(self.cpu.target().frame.width()),
-            i32::from(self.cpu.target().frame.height()),
+            i32::from(self.cpu.get_mut().target().frame.width()),
+            i32::from(self.cpu.get_mut().target().frame.height()),
         );
-        self.cpu.target_mut().wipe(Dirty {
+        self.cpu.get_mut().target_mut().wipe(Dirty {
             x0: 0,
             y0: 0,
             x1: w,
@@ -634,7 +648,7 @@ impl Gpu {
     ) -> Result<bool, Error<Infallible>> {
         self.mirror();
         *self.seen.get_mut() = None;
-        let r = open(&mut self.cpu);
+        let r = open(self.cpu.get_mut());
         if matches!(r, Ok(true)) {
             self.layers += 1;
         }
@@ -657,12 +671,13 @@ fn premultiplied(c: Color) -> [f32; 4] {
 impl Probe for Gpu {
     fn pixel(&self, x: i32, y: i32) -> Option<Color> {
         if self.mirrored {
-            return self.cpu.pixel(x, y);
+            return self.cpu.borrow().pixel(x, y);
         }
         let (w, h) = (self.target.width() as i32, self.target.height() as i32);
         if x < 0 || y < 0 || x >= w || y >= h {
             return None;
         }
+        self.flush();
         self.read_back();
         let v = self.seen.borrow().as_ref()?[(y * w + x) as usize];
         Some(<crate::Rgba8 as crate::Pixel>::unpack(v))
@@ -673,43 +688,43 @@ impl Renderer for Gpu {
     type Error = Error<Infallible>;
 
     fn size(&self) -> Size {
-        self.cpu.size()
+        self.cpu.borrow().size()
     }
 
     fn capabilities(&self) -> Capabilities {
-        self.cpu.capabilities()
+        self.cpu.borrow().capabilities()
     }
 
     fn save(&mut self) -> Result<(), Self::Error> {
-        self.cpu.save()
+        self.cpu.get_mut().save()
     }
 
     fn restore(&mut self) -> Result<(), Self::Error> {
-        self.cpu.restore()
+        self.cpu.get_mut().restore()
     }
 
     fn clip(&mut self, rect: Rect) -> Result<(), Self::Error> {
-        self.cpu.clip(rect)
+        self.cpu.get_mut().clip(rect)
     }
 
     fn will_draw(&mut self, rect: Rect) {
-        self.cpu.will_draw(rect);
+        self.cpu.get_mut().will_draw(rect);
     }
 
     fn translate(&mut self, dx: i32, dy: i32) -> Result<(), Self::Error> {
-        self.cpu.translate(dx, dy)
+        self.cpu.get_mut().translate(dx, dy)
     }
 
     fn clip_rounded(&mut self, rect: Rect, radius: u32) -> Result<(), Self::Error> {
-        self.cpu.clip_rounded(rect, radius)
+        self.cpu.get_mut().clip_rounded(rect, radius)
     }
 
     fn clip_path(&mut self, path: &[PathCmd]) -> Result<bool, Self::Error> {
-        self.cpu.clip_path(path)
+        self.cpu.get_mut().clip_path(path)
     }
 
     fn transform(&mut self, to: Affine) -> Result<bool, Self::Error> {
-        self.cpu.transform(to)
+        self.cpu.get_mut().transform(to)
     }
 
     fn draw_shader(
@@ -727,16 +742,16 @@ impl Renderer for Gpu {
             return self.cpu(|c| c.clear(color));
         }
         // A plain clip is filled in place, as the CPU engine does; a shaped one is drawn over by its coverage.
-        let Some(clip) = self.cpu.plain_clip() else {
+        let Some(clip) = self.cpu.get_mut().plain_clip() else {
             return self.cpu(|c| c.clear(color));
         };
-        let size = self.cpu.size();
+        let size = self.cpu.borrow().size();
         let full = Rect::new(0, 0, size.w, size.h);
         let area = clip.intersect(&full);
         if area.w == 0 || area.h == 0 {
             return Ok(());
         }
-        *self.seen.get_mut() = None;
+        self.put_drawn();
         self.pending.get_mut().sprites.push(Sprite {
             dst: [area.x as f32, area.y as f32, area.w as f32, area.h as f32],
             src: [0.0, 0.0, 1.0, 0.0],
@@ -824,7 +839,7 @@ impl Renderer for Gpu {
         // It reads the picture: drawn on the copy.
         self.mirror();
         *self.seen.get_mut() = None;
-        let r = self.cpu.blur_backdrop(rect, radius, blur);
+        let r = self.cpu.get_mut().blur_backdrop(rect, radius, blur);
         self.unmirror();
         r
     }
@@ -847,7 +862,7 @@ impl Renderer for Gpu {
 
     fn pop_layer(&mut self) -> Result<(), Self::Error> {
         *self.seen.get_mut() = None;
-        let r = self.cpu.pop_layer();
+        let r = self.cpu.get_mut().pop_layer();
         if r.is_ok() && self.layers > 0 {
             self.layers -= 1;
             self.unmirror();
@@ -887,15 +902,15 @@ impl Renderer for Gpu {
     }
 
     fn measure_text(&self, text: &str, style: &TextStyle) -> Size {
-        self.cpu.measure_text(text, style)
+        self.cpu.borrow().measure_text(text, style)
     }
 
     fn caret_x(&self, text: &str, style: &TextStyle, at: usize) -> u32 {
-        self.cpu.caret_x(text, style, at)
+        self.cpu.borrow().caret_x(text, style, at)
     }
 
     fn index_at(&self, text: &str, style: &TextStyle, x: i32) -> usize {
-        self.cpu.index_at(text, style, x)
+        self.cpu.borrow().index_at(text, style, x)
     }
 
     fn selection_spans(
@@ -906,7 +921,7 @@ impl Renderer for Gpu {
         hi: usize,
         out: &mut dyn FnMut(i32, i32),
     ) {
-        self.cpu.selection_spans(text, style, lo, hi, out);
+        self.cpu.borrow().selection_spans(text, style, lo, hi, out);
     }
 
     fn draw_image(&mut self, image: &Image<'_>, at: Point) -> Result<(), Self::Error> {
@@ -931,11 +946,11 @@ impl Renderer for Gpu {
 impl Gpu {
     /// Adds a font behind every font role (see [`Embedded::add_fallback_font`]).
     pub fn add_fallback_font(&mut self, data: &'static [u8]) -> bool {
-        self.cpu.add_fallback_font(data)
+        self.cpu.get_mut().add_fallback_font(data)
     }
 
     /// Draws the font roles with `set`'s families from now on.
     pub fn set_fonts(&mut self, set: fusuma_fonts::FontSet) {
-        self.cpu.set_fonts(set);
+        self.cpu.get_mut().set_fonts(set);
     }
 }

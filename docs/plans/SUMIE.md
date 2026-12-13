@@ -501,8 +501,11 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    wrote; layers and backdrop blur drawn on a copy read back). Evidence: `tests/gpu.rs` (conformance at two sizes,
    `complex_scene` within a mean of 0.11/255 of the CPU engine, largest 3: rounded twice) and the ignored
    `fusuma-platform-desktop/tests/gpu_pages.rs` (every gallery page in both designs and themes, worst mean 0.051/255,
-   largest 3). Slow, as a fallback is: 151 ms against the CPU's 19 over the 64 Fusuma pages (an upload and a draw per
-   command); the pipelines of steps 2 to 4 are what makes it fast.
+   largest 3). Commands the CPU draws one after another then shared one transparent picture and went on as one
+   sprite (source over is associative; a clear by coverage is a blend towards a colour and composes too): every page
+   the same picture as the CPU engine's to the bit, 52 ms against the CPU's 18 over the 64 Fusuma pages (from 151, an
+   upload and a draw per command). What is left is the upload of the picture and the wait for the GPU; the pipelines
+   of steps 2 to 4 are what makes it fast.
 2. **Quads.** Boxes, rounded and squircle corners, linear, radial and sweep gradients, borders, both shadows of a level
    (the closed form of a blurred rounded box) as instances of one pipeline, a batch broken only when the pipeline or
    texture changes.
