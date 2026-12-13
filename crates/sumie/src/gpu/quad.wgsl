@@ -143,6 +143,13 @@ fn picture(v: Out, x: i32, y: i32) -> vec4<u32> {
         case 3: {
             c = picture(v, x, y);
         }
+        case 4: {
+            // A table of 256 colours, straight `0xAARRGGBB`, and each pixel's step in it, a byte a pixel (the
+            // place is wrapped so that adding `y × w + x` brings it to the first).
+            let at = v.paint.y + u32(y) * v.paint.z + u32(x);
+            let p = masks[v.paint.x + ((masks[at >> 2u] >> ((at & 3u) * 8u)) & 255u)];
+            c = vec4<u32>((p >> 16u) & 255u, (p >> 8u) & 255u, p & 255u, p >> 24u);
+        }
         default: {
             let p = v.paint.x;
             c = vec4<u32>((p >> 16u) & 255u, (p >> 8u) & 255u, p & 255u, p >> 24u);

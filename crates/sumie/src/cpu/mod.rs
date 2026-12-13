@@ -1044,6 +1044,52 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         Some(plan)
     }
 
+    /// For the GPU engine: the step of the 256-colour table each pixel of columns `x0..x1`, rows `y0..y1` (device
+    /// pixels) of `g` filling `rect` takes, as `fill_gradient` works it out for a radial gradient (`outer` the placed
+    /// box), an angle or a sweep; row by row into `out`. `false` for a direction that has no table.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn gpu_gradient_steps(
+        &self,
+        rect: Rect,
+        g: &Gradient,
+        outer: cover::RoundRect,
+        (x0, x1): (i64, i64),
+        (y0, y1): (i64, i64),
+        out: &mut alloc::vec::Vec<u8>,
+    ) -> bool {
+        match g.direction {
+            Direction::Radial => {
+                // As `gradient_radial`.
+                let o = outer;
+                let (w, h) = ((o.x1 - o.x0) as u64, (o.y1 - o.y0) as u64);
+                let inv = ((255u64 * 255) << 32) / (w * w + h * h).max(1);
+                let (mx, my) = (o.x0 * 2 + w as i64, o.y0 * 2 + h as i64);
+                for y in y0..y1 {
+                    let dy = (y * 2 + 1 - my).unsigned_abs();
+                    out.extend((x0..x1).map(|x| {
+                        let dx = (x * 2 + 1 - mx).unsigned_abs();
+                        let q = ((dx * dx + dy * dy) * inv) >> 32;
+                        isqrt9(q.min(255 * 255) as u32)
+                    }));
+                }
+                true
+            }
+            Direction::Angle(_) | Direction::Sweep(_) => {
+                // As `gradient_field`.
+                let field = Field::new(g, self.device(rect));
+                for y in y0..y1 {
+                    let fy = y as f32 + 0.5;
+                    out.extend((x0..x1).map(|x| {
+                        let t = field.along(x as f32 + 0.5, fy);
+                        (t * 255.0 + 0.5).clamp(0.0, 255.0) as u8
+                    }));
+                }
+                true
+            }
+            Direction::Vertical | Direction::Horizontal => false,
+        }
+    }
+
     /// For the GPU engine: the translation and the clip (device pixels) a path is rasterized with now.
     #[cfg(feature = "gpu")]
     pub(crate) fn gpu_where(&self) -> ((i64, i64), Rect) {

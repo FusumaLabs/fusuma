@@ -137,12 +137,7 @@ fn clips(rounds: [Option<cover::RoundRect>; 2], area: [i64; 4]) -> Option<Clips>
 
 /// The bytes of coverage a draw holds: the picture's, at the least 64 KiB.
 const fn mask_room(w: u32, h: u32) -> u32 {
-    let n = w * h;
-    if n < 1 << 16 {
-        1 << 16
-    } else {
-        n.next_multiple_of(4)
-    }
+    (w * h).next_multiple_of(4) + (1 << 16)
 }
 
 /// Two rounded clips for the quad shader: their boxes and radii (below 0 for none).
@@ -167,6 +162,8 @@ enum Fill<'a> {
     Down(&'a Gradient, u32),
     /// A gradient across a box this wide.
     Across(&'a Gradient, u32),
+    /// A gradient by a table of 256 colours (radial, at an angle, a sweep) over this box (local pixels).
+    Steps(&'a Gradient, Rect),
 }
 
 /// The bytes on their way into the `drawn` texture, and where each box of them goes.
@@ -1242,6 +1239,48 @@ impl Gpu {
                 };
                 (2, [at.0, at.1, x0 as u32, 0])
             }
+            Fill::Steps(g, rect) => {
+                let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
+                if w * h + 1024 + 4 > self.masks.size() as usize {
+                    return false;
+                }
+                let mut room = core::mem::take(&mut self.words);
+                room.clear();
+                room.extend((0..256).map(|k| straight(g.at(k, 256))));
+                let mut steps = core::mem::take(&mut self.cut.bytes);
+                steps.clear();
+                let ok = self.cpu.get_mut().gpu_gradient_steps(
+                    rect,
+                    g,
+                    o,
+                    (x0, x1),
+                    (y0, y1),
+                    &mut steps,
+                );
+                let paint = if ok {
+                    self.put_drawn();
+                    // Room for the table and the steps together, so that staging the table does not draw what
+                    // waits in between.
+                    let room_now = self.mask_bytes.get_mut().len().next_multiple_of(4);
+                    if room_now + 1024 + steps.len() > self.masks.size() as usize {
+                        self.draw_sprites();
+                    }
+                    let table = self.stage_words(&room);
+                    // The bytes after the table, so the table and they are staged together.
+                    let at = self.stage_bytes(&steps);
+                    // Wrapping: the shader adds `y × w + x` back.
+                    let first = (y0 as u32).wrapping_mul(w as u32).wrapping_add(x0 as u32);
+                    Some([table, at.wrapping_sub(first), w as u32, 0])
+                } else {
+                    None
+                };
+                self.words = room;
+                self.cut.bytes = steps;
+                let Some(paint) = paint else {
+                    return false;
+                };
+                (4, paint)
+            }
         };
         self.put_drawn();
         let q = Quad {
@@ -1421,6 +1460,15 @@ impl Gpu {
             masks: self.masks_open,
         });
         true
+    }
+
+    /// Stages `bytes` in the masks' buffer right after what is there, without drawing what waits first; the byte
+    /// they start at. The caller has made room.
+    fn stage_bytes(&mut self, bytes: &[u8]) -> u32 {
+        let room = self.mask_bytes.get_mut();
+        let from = room.len();
+        room.extend_from_slice(bytes);
+        from as u32
     }
 
     /// Stages `words` (no more than the room for masks) in the masks' buffer; the word they start at.
@@ -1707,6 +1755,8 @@ impl Renderer for Gpu {
         let fill = match gradient.direction {
             fusuma_render::effects::Direction::Vertical => Some(Fill::Down(&gradient, rect.h)),
             fusuma_render::effects::Direction::Horizontal => Some(Fill::Across(&gradient, rect.w)),
+            // Past this the CPU engine's sums leave 64 bits, and it draws rings.
+            _ if rect.w.max(rect.h) <= 1 << 14 => Some(Fill::Steps(&gradient, rect)),
             _ => None,
         };
         let shape = cover::Shape {

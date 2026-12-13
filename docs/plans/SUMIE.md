@@ -563,6 +563,12 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    share in 256ths) go in the masks' buffer, and the shader sums as `cpu/sample.rs` does, in integers. Bicubic stays
    on the CPU engine. Bit-exact (`pictures_are_the_cpu_engines_pixels`); frames in a row Fusuma 14–17 ms, Cyberdeck
    19–20. One mutant alive and equivalent (nothing shown either way).
+
+   Radial, angle and sweep gradients on the GPU (paint 4): the CPU engine works out each pixel's step in the
+   gradient's table of 256 colours as `gradient_radial` and `gradient_field` do (`gpu_gradient_steps`), and the
+   shader looks the colour up; the table and the steps are staged together. Boxes past 16384 px stay on the CPU
+   engine (its rings). Bit-exact; mutants killed. The CPU engine now draws only shaders, shadows, bicubic pictures,
+   colour glyphs and what is inside a layer.
 4. **Layers** as textures: opacity, blend and compose modes, masks, filters, blur on the GPU.
 5. **The hosts**: the desktop presents the texture with no read-back; `PixelFormat` gains `Gpu`, chosen when there is
    an adapter; WebGPU.

@@ -122,16 +122,49 @@ where
                     Gradient::vertical(color, Color::rgb(250, 240, 10)),
                 )
                 .unwrap(),
-            _ => r
-                .fill_gradient(
-                    rect,
-                    next(30),
-                    Gradient::horizontal(Color::rgba(250, 10, 200, 90), color),
-                )
-                .unwrap(),
+            _ => {
+                let (from, to) = (Color::rgba(250, 10, 200, 90), color);
+                let deg = next(400) as u16;
+                let g = match next(4) {
+                    0 => Gradient::horizontal(from, to),
+                    1 => Gradient::radial(from, to).stop(300, Color::rgb(0, 200, 90)),
+                    2 => Gradient::angle(from, to, deg),
+                    _ => Gradient::sweep(from, to, deg).stop(700, Color::rgba(9, 9, 9, 0)),
+                };
+                r.fill_gradient(rect, next(30), g).unwrap();
+            }
         }
     }
     r.restore().unwrap();
+    // Steps by a table over a translated, partly hidden box, and one larger than the picture.
+    r.save().unwrap();
+    r.translate(-40, 15).unwrap();
+    r.fill_gradient(
+        Rect::new(10, 150, 120, 70),
+        25,
+        Gradient::radial(Color::rgb(255, 255, 255), Color::rgba(0, 0, 80, 200)),
+    )
+    .unwrap();
+    r.restore().unwrap();
+    r.fill_gradient(
+        Rect::new(-50, -60, 500, 400),
+        0,
+        Gradient::sweep(Color::rgba(255, 0, 0, 40), Color::rgba(0, 0, 255, 40), 30),
+    )
+    .unwrap();
+    // Steps over most of the picture, many times: the masks' buffer fills and is drawn between them.
+    for k in 0..6 {
+        r.fill_gradient(
+            Rect::new(0, 0, 320, 230 + k),
+            0,
+            Gradient::angle(
+                Color::rgba(255, 255, 0, 20),
+                Color::rgba(0, 255, 255, 20),
+                40 * k as u16,
+            ),
+        )
+        .unwrap();
+    }
     // Corners large enough that the root is past what 32 bits square.
     r.fill_rect(
         Rect::new(-30_000, -30_000, 60_200, 60_150),
