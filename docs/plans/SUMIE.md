@@ -433,8 +433,15 @@ Everything the toolkit draws through `fusuma-render-vello-cpu` today, and what i
   `aligned_and_translucent_text_is_vellos`, `text_aligns_measures_and_answers_carets_as_vello` (exact),
   `a_plain_icon_from_its_mask_is_the_icon_drawn_shape_by_shape` (every seventh icon, three sizes; translucent, an
   overlap counts once as a glyph's does), the allocation tests of `fusuma` and the gallery, fuzz `sumie_cpu`. Speed: 20
-  lines of 14 px text 47 µs against Vello's 250 to 320. Open: colour glyphs (emoji), and the atlas pages shared with
-  the GPU engine (S3)
+  lines of 14 px text 47 µs against Vello's 250 to 320. Colour glyphs (COLR v0 and v1, as Noto Color Emoji's COLRv1
+  build): the paint worked out on the device's pixels (`cpu/color.rs`: clips by glyph and box, solid, linear, two-point
+  radial and sweep gradients with every extend, transforms, the 28 composite modes; the foreground in the text's
+  colour, a colour glyph not faded by translucent text, as CSS), kept with its colours; a font goes behind every role
+  with `TextEngine::add_fallback` (`Embedded::add_fallback_font`, the desktop's `Options::fallback_fonts`). Evidence:
+  `text_oracle::colour_glyphs_are_vellos` (all 201 glyphs of Google's COLRv1 test font, in two colours, one opaque:
+  worst mean 0.76/255 against Vello, which draws them into a picture and samples it), `a_character_the_role_has_not_
+  is_found_in_a_fallback_font`, `color::tests`. Open: bitmap colour glyphs (CBDT, sbix: Apple's), and the atlas pages
+  shared with the GPU engine (S3)
 - SIMD spans held to scalar bit for bit; bands across threads
 
 Oracle (`crates/sumie/tests/against_vello.rs`, `vello-oracle` as a dev-dependency): every conformance scene and 500 seeded
@@ -463,7 +470,7 @@ both designs and both themes at 1024x600, sumie against Vello on the CPU):
 - `conformance::complex_scene` within 1.5x: not measured since the flip;
 - the flip: done, ahead of the gate, at the user's word (S4).
 
-What is left of S2: colour emoji; SIMD spans and threaded bands; the filler's per-row work (Cyberdeck's hatch is 20 µs
+What is left of S2: bitmap emoji (CBDT, sbix); SIMD spans and threaded bands; the filler's per-row work (Cyberdeck's hatch is 20 µs
 for eight lines, the rows' cells worked out one by one where Vello fills whole tiles).
 
 ### S3. The GPU engine: `sumie` replaces `vello_gpu`
