@@ -509,6 +509,18 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
 2. **Quads.** Boxes, rounded and squircle corners, linear, radial and sweep gradients, borders, both shadows of a level
    (the closed form of a blurred rounded box) as instances of one pipeline, a batch broken only when the pipeline or
    texture changes.
+   Done so far: `gpu/quad.wgsl`, boxes, rounded boxes and discs in one colour or a gradient down or across, and rounded
+   borders (the ring less the hole), worked out with the CPU engine's own integer coverage, so the two agree to the
+   bit (`tests/gpu.rs` `quads_are_the_cpu_engines_pixels`: 60 random quads, translucent, corners past 181 px, a rim
+   pixel whose float root rounds up; all mutants of the shader's sums killed). Drawing beside the CPU engine forced
+   one fix: a glyph edge the CPU mixed over a transparent picture and the GPU then put over a quad rounded twice, where
+   the CPU engine rounds once. The CPU picture now keeps each pixel mixed once over nothing as its colour and its
+   coverage, put on as `colour × coverage` and rounded once by the blending (a translucent pixel written twice goes
+   up in 16 bits a channel); every gallery page is again the CPU engine's picture (worst mean 0.000/255, largest 2 on
+   one pixel of Icons). It costs: the CPU writes are tracked by 32-pixel tiles and go up through one staging buffer,
+   and still 83 ms against 52 over the 64 Fusuma pages, because paths (256k tiles a run), boxes under a rounded clip
+   (80k) and text (68k) are still drawn by the CPU, whole pixels at 4 bytes. Step 3 sends their coverage instead, one
+   byte, mixed by the quad formula. Left of step 2: squircles, the radial, angled and sweep gradients, shadows.
 3. **Glyphs and paths as sprites from an atlas** kept between frames by (glyph or path, size, sub-pixel).
 4. **Layers** as textures: opacity, blend and compose modes, masks, filters, blur on the GPU.
 5. **The hosts**: the desktop presents the texture with no read-back; `PixelFormat` gains `Gpu`, chosen when there is

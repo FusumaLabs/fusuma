@@ -74,3 +74,89 @@ fn a_clear_fills_the_plain_clip_in_place_and_a_shaped_one_over() {
     assert!(mean < 0.2 && most <= 3, "{mean} {most} {at:?}");
     assert_eq!(g.pixel(6, 6), c.pixel(6, 6));
 }
+
+/// Boxes, rings and discs drawn by the quad pipeline: translucent, with small and large corners, rings whose hole has
+/// the radius less the width, and a gradient each way, over an opaque picture.
+fn quads<R: Renderer>(r: &mut R)
+where
+    R::Error: core::fmt::Debug,
+{
+    use fusuma_render::effects::Gradient;
+    r.clear(Color::rgb(30, 60, 90)).unwrap();
+    let mut seed = 7u32;
+    let mut next = |m: u32| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        (seed >> 8) % m
+    };
+    for _ in 0..60 {
+        let rect = Rect::new(
+            next(280) as i32 - 20,
+            next(200) as i32 - 20,
+            next(90) + 1,
+            next(90) + 1,
+        );
+        let color = Color::rgba(
+            next(256) as u8,
+            next(256) as u8,
+            next(256) as u8,
+            next(256) as u8,
+        );
+        match next(5) {
+            0 => r.fill_rect(rect, next(60), color).unwrap(),
+            1 => r.stroke_rect(rect, next(60), next(12) + 1, color).unwrap(),
+            2 => r
+                .fill_circle(fusuma_render::Point::new(rect.x, rect.y), next(40), color)
+                .unwrap(),
+            3 => r
+                .fill_gradient(
+                    rect,
+                    next(30),
+                    Gradient::vertical(color, Color::rgb(250, 240, 10)),
+                )
+                .unwrap(),
+            _ => r
+                .fill_gradient(
+                    rect,
+                    next(30),
+                    Gradient::horizontal(Color::rgba(250, 10, 200, 90), color),
+                )
+                .unwrap(),
+        }
+    }
+    // Corners large enough that the root is past what 32 bits square.
+    r.fill_rect(
+        Rect::new(-30_000, -30_000, 60_200, 60_150),
+        30_000,
+        Color::rgba(255, 255, 255, 60),
+    )
+    .unwrap();
+    r.stroke_rect(
+        Rect::new(20, 20, 200, 150),
+        70,
+        9,
+        Color::rgba(0, 0, 0, 200),
+    )
+    .unwrap();
+    // A corner wider than 181 px: its distances square past 32 bits.
+    r.stroke_rect(Rect::new(10, 10, 600, 500), 220, 3, Color::rgb(255, 200, 0))
+        .unwrap();
+    // A rim pixel (1 across, 64 down) whose distance squared, 268 500 992, has a float root one past the whole one.
+    r.fill_circle(
+        fusuma_render::Point::new(150, 100),
+        64,
+        Color::rgb(255, 255, 255),
+    )
+    .unwrap();
+}
+
+#[test]
+fn quads_are_the_cpu_engines_pixels() {
+    let Some(mut g) = gpu(320, 240) else { return };
+    let mut c = sumie::new(320, 240).unwrap();
+    quads(&mut g);
+    quads(&mut c);
+    let (mean, most, at) = apart(&g, &c, 320, 240);
+    println!("quads: mean {mean:.4}/255, largest {most} at {at:?}");
+    // The same integer coverage and the same rounding: the same picture to the bit.
+    assert_eq!(most, 0, "{mean} at {at:?}");
+}

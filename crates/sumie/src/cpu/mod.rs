@@ -488,7 +488,7 @@ struct Layer {
 }
 
 /// A shape in device pixels, with its rows and its columns that are inside the clip.
-type Placed = (cover::Shape, (i64, i64), (i64, i64));
+pub(crate) type Placed = (cover::Shape, (i64, i64), (i64, i64));
 
 /// The Fusuma renderer for an `embedded-graphics` target of RGB565 or premultiplied RGBA8 pixels ([`Pixel`]).
 ///
@@ -903,6 +903,33 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         } else {
             Some(self.state.clip)
         }
+    }
+
+    /// For the GPU engine: `shape` (local pixels) in device pixels with the rows and columns of it inside the clip,
+    /// when nothing but a translation and a plain clip apply (else `None`: the CPU engine draws it); `Some(None)` when
+    /// nothing of it shows.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn gpu_placed(&self, shape: cover::Shape) -> Option<Option<Placed>> {
+        self.gpu_plain().then(|| self.placed(shape))
+    }
+
+    /// For the GPU engine: whether nothing but a translation and a plain clip apply.
+    #[cfg(feature = "gpu")]
+    pub(crate) const fn gpu_plain(&self) -> bool {
+        self.state.xf.is_none() && !self.shaped()
+    }
+
+    /// The disc [`fill_circle`](Renderer::fill_circle) covers (local pixels), or `None` when it draws nothing: the
+    /// pixels within `radius` of the centre pixel, a square of side `2r + 1` with corners of half that, so the edge runs
+    /// half a pixel past the outermost pixel centres.
+    pub(crate) fn circle_shape(&self, center: Point, radius: u32) -> Option<cover::Shape> {
+        if !Self::point_ok(self.shift(center)) || radius > MAX_EXTENT {
+            return None;
+        }
+        let (cx, cy, r) = (i64::from(center.x), i64::from(center.y), i64::from(radius));
+        let outer =
+            cover::RoundRect::new(cx - r, cy - r, cx + r + 1, cy + r + 1, (2 * r + 1) * 128);
+        Some(cover::Shape { outer, inner: None })
     }
 
     /// The clips by a path or a mask that are open.
@@ -1816,7 +1843,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
 }
 
 /// `rect` with corners of `rad` (1/256 px), cut to half its shorter side.
-fn round_rect(rect: Rect, rad: i64) -> cover::RoundRect {
+pub(crate) fn round_rect(rect: Rect, rad: i64) -> cover::RoundRect {
     let (x, y) = (i64::from(rect.x), i64::from(rect.y));
     cover::RoundRect::new(x, y, x + i64::from(rect.w), y + i64::from(rect.h), rad)
 }
@@ -2645,15 +2672,13 @@ where
         if let Some(xf) = self.xf() {
             return self.xf_circle(xf, center, radius, color);
         }
-        if color.a == 0 || !Self::point_ok(self.shift(center)) || radius > MAX_EXTENT {
+        if color.a == 0 {
             return Ok(());
         }
-        // The disc of pixels within `radius` of the centre pixel: a square of side `2r + 1` with corners of half that,
-        // so the edge runs half a pixel past the outermost pixel centres.
-        let (cx, cy, r) = (i64::from(center.x), i64::from(center.y), i64::from(radius));
-        let outer =
-            cover::RoundRect::new(cx - r, cy - r, cx + r + 1, cy + r + 1, (2 * r + 1) * 128);
-        self.cover(cover::Shape { outer, inner: None }, color)
+        match self.circle_shape(center, radius) {
+            Some(shape) => self.cover(shape, color),
+            None => Ok(()),
+        }
     }
 
     fn fill_path(&mut self, path: &[PathCmd], color: Color) -> Result<(), Self::Error> {

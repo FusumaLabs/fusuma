@@ -1,0 +1,101 @@
+// A quad: a rounded box, or the ring between two (a border), in one colour or in a gradient's colours, worked out
+// pixel by pixel with the CPU engine's integer coverage (`raster/cover.rs`), so both draw the same picture.
+struct Size { size: vec2<f32>, pad: vec2<f32> };
+@group(0) @binding(0) var<uniform> u: Size;
+@group(0) @binding(1) var atlas: texture_2d<f32>;
+
+struct Out {
+    @builtin(position) pos: vec4<f32>,
+    // The outer box and the hole (x0, y0, x1, y1, device pixels), their radii in 1/256 px (the hole's below 0 when
+    // there is none), and the paint: a colour, or a row of the atlas holding a gradient's colours.
+    @location(0) @interpolate(flat) outer: vec4<i32>,
+    @location(1) @interpolate(flat) inner: vec4<i32>,
+    @location(2) @interpolate(flat) rads: vec4<i32>,
+    @location(3) @interpolate(flat) paint: vec4<u32>,
+};
+
+@vertex fn vs(
+    @builtin(vertex_index) i: u32,
+    @location(0) area: vec4<i32>,
+    @location(1) outer: vec4<i32>,
+    @location(2) inner: vec4<i32>,
+    @location(3) rads: vec4<i32>,
+    @location(4) paint: vec4<u32>,
+) -> Out {
+    // The four corners of the part that shows: (x0, y0), (x1, y0), (x0, y1), (x1, y1).
+    let corner = vec2<u32>(i & 1u, (i >> 1u) & 1u);
+    let p = vec2<f32>(f32(select(area.x, area.z, corner.x == 1u)), f32(select(area.y, area.w, corner.y == 1u)));
+    let clip = vec2<f32>(p.x / u.size.x * 2.0 - 1.0, 1.0 - p.y / u.size.y * 2.0);
+    return Out(vec4<f32>(clip, 0.0, 1.0), outer, inner, rads, paint);
+}
+
+// The whole square root of `dx² + dy²`, exactly where the sum fits 32 bits and to within one past that.
+fn root(dx: i32, dy: i32) -> i32 {
+    if max(dx, dy) > 46340 {
+        let fx = f32(dx);
+        let fy = f32(dy);
+        return i32(floor(sqrt(fx * fx + fy * fy)));
+    }
+    let n = u32(dx * dx) + u32(dy * dy);
+    var r = u32(sqrt(f32(n)));
+    // The float root is off by one at most: brought to the largest whose square is not past `n`. (Every distance a
+    // box or a disc gives, a whole or a half pixel off the grid, was tried: the root is never one short there, so the
+    // second correction is a guard no test reaches.)
+    if r * r > n {
+        r = r - 1u;
+    }
+    if (r + 1u) * (r + 1u) <= n {
+        r = r + 1u;
+    }
+    return i32(r);
+}
+
+// The share of pixel (x, y) inside the box `r` with corners of `rad` (1/256 px), 0 to 255: `RoundRect::coverage`.
+fn cover(r: vec4<i32>, rad: i32, x: i32, y: i32) -> i32 {
+    if x < r.x || x >= r.z || y < r.y || y >= r.w {
+        return 0;
+    }
+    let px = x * 256 + 128;
+    let py = y * 256 + 128;
+    let dx = max(max(r.x * 256 + rad - px, px - (r.z * 256 - rad)), 0);
+    let dy = max(max(r.y * 256 + rad - py, py - (r.w * 256 - rad)), 0);
+    if dx == 0 || dy == 0 {
+        return 255;
+    }
+    let c = clamp(rad + 128 - root(dx, dy), 0, 256);
+    return (c * 255 + 128) / 256;
+}
+
+@fragment fn fs(v: Out) -> @location(0) vec4<f32> {
+    let x = i32(floor(v.pos.x));
+    let y = i32(floor(v.pos.y));
+    var cov = cover(v.outer, v.rads.x, x, y);
+    if v.rads.y >= 0 {
+        cov = max(cov - cover(v.inner, v.rads.y, x, y), 0);
+    }
+    // The colour, straight, each channel 0 to 255.
+    var c: vec4<u32>;
+    switch v.rads.z {
+        case 1: {
+            // Down the box: a column of the atlas from its first row that shows.
+            let at = vec2<i32>(i32(v.paint.x), i32(v.paint.y) + y - i32(v.paint.z));
+            c = vec4<u32>(round(textureLoad(atlas, at, 0) * 255.0));
+        }
+        case 2: {
+            // Across the box: a row of the atlas from its first column that shows.
+            let at = vec2<i32>(i32(v.paint.x) + x - i32(v.paint.z), i32(v.paint.y));
+            c = vec4<u32>(round(textureLoad(atlas, at, 0) * 255.0));
+        }
+        default: {
+            let p = v.paint.x;
+            c = vec4<u32>((p >> 16u) & 255u, (p >> 8u) & 255u, p & 255u, p >> 24u);
+        }
+    }
+    // Mixed in as the CPU engine mixes: the opaque colour at `coverage × alpha / 255` (rounded down), which the
+    // blending puts on as `src × a + dst × (255 - a)`, to the nearest.
+    let a = u32(cov) * c.a / 255u;
+    if a == 0u {
+        discard;
+    }
+    return vec4<f32>(vec3<f32>(c.rgb * a) / 65025.0, f32(a) / 255.0);
+}
