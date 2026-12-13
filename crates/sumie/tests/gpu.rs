@@ -604,3 +604,95 @@ fn glyphs_kept_on_the_gpu_through_a_full_atlas_are_the_cpu_engines_pixels() {
         assert_eq!(most, 0, "size {size}: {mean} at {at:?}");
     }
 }
+
+/// Shapes that are not one box: squircles of several powers, corners of their own, pills and discs, filled and
+/// stroked, opaque and translucent, in a colour and a gradient, moved, over the picture's edge and inside clips.
+fn shapes<R: Renderer>(r: &mut R)
+where
+    R::Error: core::fmt::Debug,
+{
+    use fusuma_render::{Border, Gradient, Paint, PathCmd, Point, Shape};
+    r.clear(Color::rgb(244, 240, 232)).unwrap();
+    let kinds = [
+        Shape::Squircle {
+            radius: 18,
+            power: 40,
+        },
+        Shape::Squircle {
+            radius: 30,
+            power: 25,
+        },
+        Shape::Squircle {
+            radius: 60,
+            power: 70,
+        },
+        Shape::Rounded([0, 22, 6, 40]),
+        Shape::Pill,
+        Shape::Circle,
+    ];
+    for (k, shape) in kinds.into_iter().enumerate() {
+        let (col, row) = (k as i32 % 3, k as i32 / 3);
+        let rect = Rect::new(-6 + 108 * col, 8 + 70 * row, 96, 58);
+        let a = [255, 170, 90][k % 3];
+        r.fill_shape(rect, shape, Paint::Solid(Color::rgba(30, 90, 200, a)))
+            .unwrap();
+        r.stroke_shape(
+            rect,
+            shape,
+            Border::new(1 + k as u32 % 4, Color::rgba(200, 40, 20, 255 - a / 2)),
+        )
+        .unwrap();
+    }
+    let g = Gradient::vertical(Color::rgba(250, 200, 0, 220), Color::rgba(0, 120, 90, 160));
+    r.fill_shape(
+        Rect::new(10, 150, 90, 60),
+        Shape::Squircle {
+            radius: 24,
+            power: 40,
+        },
+        Paint::Gradient(g),
+    )
+    .unwrap();
+    r.save().unwrap();
+    r.translate(120, 150).unwrap();
+    r.clip_rounded(Rect::new(0, 0, 90, 70), 26).unwrap();
+    r.fill_shape(
+        Rect::new(-10, -5, 100, 70),
+        Shape::Squircle {
+            radius: 30,
+            power: 40,
+        },
+        Paint::Solid(Color::rgba(90, 0, 120, 200)),
+    )
+    .unwrap();
+    r.restore().unwrap();
+    r.save().unwrap();
+    let wedge = [
+        PathCmd::MoveTo(Point::new(220, 150)),
+        PathCmd::LineTo(Point::new(320, 170)),
+        PathCmd::LineTo(Point::new(240, 240)),
+        PathCmd::Close,
+    ];
+    r.clip_path(&wedge).unwrap();
+    r.stroke_shape(
+        Rect::new(220, 150, 90, 80),
+        Shape::Squircle {
+            radius: 30,
+            power: 50,
+        },
+        Border::new(9, Color::rgba(0, 0, 0, 180)),
+    )
+    .unwrap();
+    r.restore().unwrap();
+}
+
+#[test]
+fn shapes_are_the_cpu_engines_pixels() {
+    let Some(mut g) = gpu(320, 240) else { return };
+    let mut c = cpu_twin(320, 240);
+    shapes(&mut g);
+    shapes(&mut c);
+    let (mean, most, at) = apart(&g, &c, 320, 240);
+    eprintln!("shapes: mean {mean:.4}/255, largest {most} at {at:?}");
+    assert_eq!(most, 0, "{mean} at {at:?}");
+}

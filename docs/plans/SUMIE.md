@@ -588,6 +588,10 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    with RGBA8 when no adapter opens (logged); the shared rule in `fusuma-platform` is unchanged, since a board may say
    it has a GPU without the engine. This is `Sumie::auto` of the list above, in the host that opens the window. The
    window was looked at this time (2360x1520, the Fusuma home page): the same picture as the CPU engine's.
+
+   Squircles and shapes with corners of their own, filled or stroked in one colour, go through the same sink as
+   shadows: the CPU engine's coverage, mixed on the GPU. Bit-exact (`shapes_are_the_cpu_engines_pixels`); mutants
+   killed (a line that made the sink's colours opaque was removed: a packed pixel is opaque already).
 4. **Layers** as textures: opacity, blend and compose modes, masks, filters, blur on the GPU.
 5. **The hosts**: the desktop presents the texture with no read-back; `PixelFormat` gains `Gpu`, chosen when there is
    an adapter; WebGPU.

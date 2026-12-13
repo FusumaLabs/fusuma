@@ -1996,6 +1996,10 @@ impl Renderer for Gpu {
         {
             return fusuma_render::shape::fill(self, rect, shape, paint);
         }
+        // Another shape in one colour (a squircle, corners of their own): its coverage, mixed on the GPU.
+        if matches!(paint, Paint::Solid(_)) {
+            return self.sunk(|c| c.fill_shape(rect, shape, paint));
+        }
         self.cpu(|c| c.fill_shape(rect, shape, paint))
     }
 
@@ -2009,6 +2013,9 @@ impl Renderer for Gpu {
         let solid = matches!(border.paint, Paint::Solid(_));
         if self.quads_ok() && ((square && solid) || border.width == 0) {
             return fusuma_render::shape::stroke(self, rect, shape, border);
+        }
+        if solid {
+            return self.sunk(|c| c.stroke_shape(rect, shape, border));
         }
         self.cpu(|c| c.stroke_shape(rect, shape, border))
     }

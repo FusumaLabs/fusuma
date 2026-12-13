@@ -640,6 +640,8 @@ impl RunSink {
         self.colors.clear();
     }
 
+    /// Which of `colors` `c` is, added when it is not the last. It is opaque: a pixel value is packed opaque, and a
+    /// run's alphas are its own.
     fn color(&mut self, c: Color) -> u16 {
         if self.colors.last() != Some(&c) {
             self.colors.push(c);
