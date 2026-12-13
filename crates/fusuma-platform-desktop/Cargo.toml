@@ -19,6 +19,8 @@ fusuma = { workspace = true, features = ["std", "toml", "sumie", "text", "icons"
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 softbuffer = "0.4"
 log = "0.4"
+# Waits for the GPU adapter and device of a window (feature `gpu`).
+pollster = { version = "0.4", optional = true }
 anyhow = "1"
 
 # Linux and BSD desktops: both display servers.
@@ -42,7 +44,7 @@ accesskit_winit = { version = "0.34", optional = true }
 default = []
 accessibility = ["dep:fusuma-access", "dep:accesskit_winit"]
 # Draw on the GPU (sumie's GPU engine) when there is one.
-gpu = ["fusuma/gpu"]
+gpu = ["fusuma/gpu", "dep:pollster"]
 
 [dev-dependencies]
 fusuma-gallery = { path = "../../examples/gallery" }

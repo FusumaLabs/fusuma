@@ -10,11 +10,12 @@
       "additionalProperties": false,
       "properties": {
         "pixels": {
-          "description": "auto (the default) picks by hardware; or name a pixel format: rgb565 (a panel's own, half the memory) or rgba8.",
+          "description": "auto (the default) picks by hardware; or name a pixel format: rgb565 (a panel's own, half the memory), rgba8, or gpu (sumie's GPU engine, on a computer with the desktop host's `gpu` feature; otherwise rgba8 draws).",
           "enum": [
             "auto",
             "rgb565",
-            "rgba8"
+            "rgba8",
+            "gpu"
           ]
         },
         "fallback": {

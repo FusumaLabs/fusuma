@@ -28,11 +28,14 @@ pub enum PixelFormat {
     /// What the automatic rule picks on every computer, phone and browser with room for its frame
     /// (`docs/plans/SUMIE.md`).
     Rgba8,
+    /// RGBA8 drawn by sumie's GPU engine into a texture the window shows as it is: on a computer with a GPU, when
+    /// asked for (`pixels = "gpu"`). The automatic rule does not pick it yet (`docs/plans/SUMIE.md`, S3).
+    Gpu,
 }
 
 impl PixelFormat {
     /// Every pixel format, lightest first.
-    pub const ALL: [Self; 2] = [Self::Rgb565, Self::Rgba8];
+    pub const ALL: [Self; 3] = [Self::Rgb565, Self::Rgba8, Self::Gpu];
 
     /// The name used in device files and on command lines.
     #[must_use]
@@ -40,6 +43,7 @@ impl PixelFormat {
         match self {
             Self::Rgb565 => "rgb565",
             Self::Rgba8 => "rgba8",
+            Self::Gpu => "gpu",
         }
     }
 
@@ -55,6 +59,7 @@ impl PixelFormat {
         match self {
             Self::Rgb565 => "Rgb565",
             Self::Rgba8 => "Rgba8",
+            Self::Gpu => "Gpu",
         }
     }
 
@@ -64,13 +69,15 @@ impl PixelFormat {
         match self {
             Self::Rgb565 => None,
             Self::Rgba8 => Some(Self::Rgb565),
+            Self::Gpu => Some(Self::Rgba8),
         }
     }
 
     /// RAM the pixel format needs for a surface of `width` x `height`, in bytes. Measured on an ESP32-C6
     /// and an ESP32-S3 (`tools/bench-c6/RESULT.md`, `tools/bench-s3/RESULT.md` in Hibari): an RGB565 frame
     /// is 2 bytes per pixel. RGBA8 keeps 4 a pixel and room for a faded group of a quarter of the
-    /// picture (counted, not measured).
+    /// picture (counted, not measured). The GPU engine keeps, beside the GPU's own memory, a picture the CPU draws
+    /// what no pipeline draws yet into, and a finer copy of it: 9 a pixel (counted).
     #[must_use]
     pub const fn memory(self, width: u32, height: u32) -> u64 {
         // u32 x u32 fits in a u64, but the bytes per pixel may not: saturate.
@@ -78,6 +85,7 @@ impl PixelFormat {
         match self {
             Self::Rgb565 => pixels.saturating_mul(2),
             Self::Rgba8 => pixels.saturating_mul(5),
+            Self::Gpu => pixels.saturating_mul(9),
         }
     }
 }

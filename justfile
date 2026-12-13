@@ -338,7 +338,7 @@ design:
 
 # Run the showcase in a window, release build (short for showcase-desktop); pixels: auto, rgba8 or rgb565
 showcase pixels="auto":
-    cargo run --release -p fusuma-showcase-desktop -- --pixels {{ pixels }}
+    cargo run --release -p fusuma-showcase-desktop {{ if pixels == "gpu" { "--features gpu" } else { "" } }} -- --pixels {{ pixels }}
 
 # Run the showcase in a window as a chip would draw it: RGB565, each of its pixels a square of screen pixels.
 # A board's screen: just showcase-chip --size 480x480; a round one: just showcase-chip --size 466x466 --round

@@ -76,6 +76,8 @@ impl Surface {
             }
             #[cfg(not(feature = "rgba8"))]
             PixelFormat::Rgba8 => None,
+            // A chip has no GPU.
+            PixelFormat::Gpu => None,
         }
     }
 

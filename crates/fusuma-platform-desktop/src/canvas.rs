@@ -25,6 +25,9 @@ enum Surface {
     Rgb565(Box<Chip>),
     /// Fusuma's own renderer, at full resolution.
     Rgba8(Box<Window>),
+    /// sumie's GPU engine: the picture is a texture, shown by the GPU (`pixels` is empty).
+    #[cfg(feature = "gpu")]
+    Gpu(Box<fusuma::sumie::gpu::Gpu>),
 }
 
 /// A surface and the picture drawn on it, as `0x00RRGGBB` pixels.
@@ -78,6 +81,15 @@ impl Canvas {
                 r.set_fonts(fonts);
                 Surface::Rgb565(Box::new(r))
             }
+            // A device of its own: a window shows it through `with_gpu`, with the device of its surface.
+            #[cfg(feature = "gpu")]
+            PixelFormat::Gpu => {
+                let mut g = fusuma::sumie::gpu::Gpu::new(width, height).ok()?;
+                g.set_fonts(fonts);
+                Surface::Gpu(Box::new(g))
+            }
+            #[cfg(not(feature = "gpu"))]
+            PixelFormat::Gpu => return None,
             PixelFormat::Rgba8 => {
                 let (w, h) = (u16::try_from(width).ok()?, u16::try_from(height).ok()?);
                 if w == 0 || h == 0 {
@@ -94,16 +106,48 @@ impl Canvas {
                 Surface::Rgba8(Box::new(r))
             }
         };
-        Some(Self {
+        Some(Self::of(surface, format, (width, height), shown))
+    }
+
+    /// A canvas drawing with `gpu` (`width` x `height`, the GPU's picture), showing the font roles with `fonts`.
+    #[cfg(feature = "gpu")]
+    pub fn with_gpu(mut gpu: fusuma::sumie::gpu::Gpu, fonts: FontSet) -> Self {
+        gpu.set_fonts(fonts);
+        let size = fusuma::render::Renderer::size(&gpu);
+        Self::of(
+            Surface::Gpu(Box::new(gpu)),
+            PixelFormat::Gpu,
+            (size.w, size.h),
+            1,
+        )
+    }
+
+    /// The GPU engine, when this canvas draws with it.
+    #[cfg(feature = "gpu")]
+    pub fn gpu(&self) -> Option<&fusuma::sumie::gpu::Gpu> {
+        match &self.surface {
+            Surface::Gpu(g) => Some(g),
+            _ => None,
+        }
+    }
+
+    fn of(surface: Surface, format: PixelFormat, (width, height): (u32, u32), shown: u32) -> Self {
+        // The GPU's picture is on the GPU: no frame in memory.
+        let pixels = if matches!(format, PixelFormat::Gpu) {
+            0
+        } else {
+            (width as usize) * (height as usize)
+        };
+        Self {
             surface,
             width,
             height,
-            frame: vec![0; (width as usize) * (height as usize)],
+            frame: vec![0; pixels],
             bufs: Bufs::default(),
             format,
             zoom: shown,
             round: false,
-        })
+        }
     }
 
     /// Adds a font behind every font role for text laid out at run time (RGBA8); RGB565 draws from its atlases, as a
@@ -112,6 +156,8 @@ impl Canvas {
         match &mut self.surface {
             Surface::Rgb565(_) => true,
             Surface::Rgba8(r) => r.add_fallback_font(data),
+            #[cfg(feature = "gpu")]
+            Surface::Gpu(g) => g.add_fallback_font(data),
         }
     }
 
@@ -165,7 +211,7 @@ impl Canvas {
         )
     }
 
-    /// The whole picture, row by row, `0x00RRGGBB`.
+    /// The whole picture, row by row, `0x00RRGGBB`; empty when the GPU draws it (see [`gpu`](Self::gpu)).
     pub fn pixels(&self) -> &[u32] {
         &self.frame
     }
@@ -231,6 +277,24 @@ impl Canvas {
                     drawn
                 };
                 Some(copy_rows(r.target().pixels(), width, region, frame))
+            }
+            #[cfg(feature = "gpu")]
+            Surface::Gpu(g) => {
+                let g: &mut fusuma::sumie::gpu::Gpu = g;
+                let drawn = log_err(shell.frame(now_ms, g))?;
+                let region = if hosts.any() {
+                    compose(shell, g, drawn, true, |g, id, rect| {
+                        hosts
+                            .pixels
+                            .as_mut()
+                            .is_some_and(|f| put_pixels(g, bufs, f, id, rect))
+                    })
+                } else {
+                    drawn
+                };
+                // Sent to the GPU now, so it draws while the window waits for its next frame.
+                g.flush();
+                Some(region)
             }
         }
     }

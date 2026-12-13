@@ -2,8 +2,12 @@
 
 use fusuma::platform::{Hardware, Machine, PixelFormat, Plan, Render, RenderLayer};
 
-/// The formats this crate links: both (RGB565 shows what a chip would draw).
+/// The formats this crate links: both (RGB565 shows what a chip would draw), and the GPU engine with `gpu`.
+#[cfg(not(feature = "gpu"))]
 pub const LINKED: &[PixelFormat] = &[PixelFormat::Rgb565, PixelFormat::Rgba8];
+/// The formats this crate links: both (RGB565 shows what a chip would draw), and the GPU engine with `gpu`.
+#[cfg(feature = "gpu")]
+pub const LINKED: &[PixelFormat] = &[PixelFormat::Rgb565, PixelFormat::Rgba8, PixelFormat::Gpu];
 
 /// What a computer has, as far as the choice cares: memory is not a constraint (a frame is a few megabytes),
 /// and `gpu` says whether a GPU was found.
@@ -60,6 +64,21 @@ mod tests {
         assert!(plan_for(0, 600, true, &[]).is_none());
         let p = plan_for(16_000, 16_000, false, &[]).unwrap();
         assert_eq!(p.fit, fusuma::platform::Fit::Fits);
+    }
+
+    #[test]
+    fn the_gpu_engine_is_used_when_asked_for_and_built_in_and_never_chosen() {
+        for gpu in [false, true] {
+            assert_ne!(plan_for(800, 600, gpu, &[]).unwrap().uses, PixelFormat::Gpu);
+            let asked = plan_for(800, 600, gpu, &[pin(PixelFormat::Gpu)]).unwrap();
+            // Without `gpu` the lighter RGBA8 draws.
+            let built = if cfg!(feature = "gpu") {
+                PixelFormat::Gpu
+            } else {
+                PixelFormat::Rgba8
+            };
+            assert_eq!(asked.uses, built);
+        }
     }
 
     #[test]

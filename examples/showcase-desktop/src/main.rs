@@ -54,12 +54,14 @@ fn flags(args: impl IntoIterator<Item = String>) -> anyhow::Result<Flags> {
             "--pixels" => {
                 let name = args
                     .next()
-                    .ok_or_else(|| anyhow::anyhow!("--pixels needs auto, rgb565 or rgba8"))?;
+                    .ok_or_else(|| anyhow::anyhow!("--pixels needs auto, rgb565, rgba8 or gpu"))?;
                 flags.build.pixels = Some(match name.as_str() {
                     "auto" => FormatSetting::Auto,
                     other => {
                         FormatSetting::Fixed(PixelFormat::from_name(other).ok_or_else(|| {
-                            anyhow::anyhow!("unknown pixel format '{other}'; auto, rgb565 or rgba8")
+                            anyhow::anyhow!(
+                                "unknown pixel format '{other}'; auto, rgb565, rgba8 or gpu"
+                            )
                         })?)
                     }
                 });

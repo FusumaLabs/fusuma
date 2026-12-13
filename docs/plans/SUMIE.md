@@ -544,6 +544,12 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    their byte's place (a thin tall box made every shelf of the atlas tall, and the rows sent were nearly all of it,
    1.2 MB a frame). In a row: Fusuma 18 ms, the CPU engine's 17; Cyberdeck 30 against 25. (A storage buffer in a
    fragment shader is not in WebGL2: the web host takes WebGPU, step 5, or the CPU engine.)
+5. Begun: the desktop host shows the GPU engine's texture with no read-back. `PixelFormat::Gpu` (`pixels = "gpu"`,
+   `--pixels gpu`, the desktop host's feature `gpu`; a chip has none and steps down to RGBA8) makes the window's own
+   wgpu surface and draws with `Gpu::with_device` on its device; each frame is a GPU copy of the picture into the
+   surface's texture (`fusuma-platform-desktop/src/shown.rs`), no softbuffer. A resize makes the engine again at
+   the new size. The automatic rule does not pick it yet. Run (`just showcase gpu`, built with the feature) for 13 s
+   at 2360x1520 without an error and in 93 MB; the screen was locked, so what it showed was not looked at.
 4. **Layers** as textures: opacity, blend and compose modes, masks, filters, blur on the GPU.
 5. **The hosts**: the desktop presents the texture with no read-back; `PixelFormat` gains `Gpu`, chosen when there is
    an adapter; WebGPU.

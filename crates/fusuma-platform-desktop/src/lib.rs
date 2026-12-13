@@ -5,6 +5,8 @@ mod clip;
 mod input;
 mod plan;
 mod present;
+#[cfg(feature = "gpu")]
+mod shown;
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -261,7 +263,7 @@ struct State<A> {
     /// The fonts behind them ([`Options::fallback_fonts`]).
     fallbacks: &'static [&'static [u8]],
     window: Arc<Window>,
-    surface: softbuffer::Surface<Arc<Window>, Arc<Window>>,
+    out: Out,
     canvas: Canvas,
     shell: Shell<A>,
     started: Instant,
@@ -289,6 +291,24 @@ struct State<A> {
     insets: fusuma::Insets,
     /// The loop was asleep: the time asleep is not time the app lived through.
     idle: bool,
+}
+
+/// Where the picture is shown.
+enum Out {
+    /// A buffer of the window the picture in memory is copied into.
+    Soft(softbuffer::Surface<Arc<Window>, Arc<Window>>),
+    /// The window's GPU surface the GPU engine's picture is copied into on the GPU.
+    #[cfg(feature = "gpu")]
+    Gpu(shown::Shown),
+}
+
+/// The window's buffer for the picture in memory.
+fn soft_out(window: &Arc<Window>) -> anyhow::Result<Out> {
+    let context = softbuffer::Context::new(window.clone())
+        .map_err(|e| anyhow::anyhow!("no display context: {e}"))?;
+    let surface = softbuffer::Surface::new(&context, window.clone())
+        .map_err(|e| anyhow::anyhow!("no window surface: {e}"))?;
+    Ok(Out::Soft(surface))
 }
 
 /// What the event loop is sent from elsewhere.
@@ -363,6 +383,50 @@ fn canvas_for(
         }
     }
     Some(canvas)
+}
+
+/// The canvas for `plan` and where it is shown: the GPU engine on the window's own GPU surface when the plan asks for
+/// it and the window has one, else a picture in memory copied into a window buffer.
+fn canvas_and_out(
+    window: &Arc<Window>,
+    plan: &Plan,
+    (w, h): (u32, u32),
+    fonts: (FontSet, &'static [&'static [u8]]),
+    round: bool,
+) -> anyhow::Result<(Canvas, Out)> {
+    #[cfg(feature = "gpu")]
+    if plan.uses == PixelFormat::Gpu {
+        match shown::Shown::open(window.clone(), w, h) {
+            Ok((shown, gpu)) => return Ok((canvas_with_gpu(gpu, fonts), Out::Gpu(shown))),
+            Err(e) => log::warn!("{e}: drawing on the CPU"),
+        }
+    }
+    let plan = if plan.uses == PixelFormat::Gpu {
+        Plan {
+            uses: PixelFormat::Rgba8,
+            ..*plan
+        }
+    } else {
+        *plan
+    };
+    let canvas = canvas_for(&plan, (w, h), window.scale_factor(), fonts, round)
+        .ok_or_else(|| anyhow::anyhow!("cannot make a {w}x{h} surface"))?;
+    Ok((canvas, soft_out(window)?))
+}
+
+/// A canvas on the GPU engine `gpu`, drawing with `fonts` and the `fallbacks` behind them.
+#[cfg(feature = "gpu")]
+fn canvas_with_gpu(
+    gpu: fusuma::sumie::gpu::Gpu,
+    (fonts, fallbacks): (FontSet, &'static [&'static [u8]]),
+) -> Canvas {
+    let mut canvas = Canvas::with_gpu(gpu, fonts);
+    for f in fallbacks {
+        if !canvas.add_fallback_font(f) {
+            log::warn!("a fallback font holds no font");
+        }
+    }
+    canvas
 }
 
 /// What the app is told of its picture: its size, and how many pixels a point is. RGB565's picture is a
@@ -452,7 +516,8 @@ impl<A: App> Handler<A> {
         };
         let size = window.inner_size();
         let (w, h) = (size.width.max(1), size.height.max(1));
-        // No GPU is used: sumie draws on the CPU (its GPU engine is still to come).
+        // Whether a GPU is there does not change the choice yet: sumie's GPU engine is drawn with when asked for
+        // (`pixels = "gpu"`), until it is as fast as the CPU engine everywhere (`docs/plans/SUMIE.md`, S3).
         let gpu = false;
         let render = Render::layered(&self.layers);
         let plan = plan::plan_for(w, h, gpu, &self.layers)
@@ -463,19 +528,9 @@ impl<A: App> Handler<A> {
             render.min_free_kb
         );
         log::info!("renderer: {plan}");
-        let canvas = canvas_for(
-            &plan,
-            (w, h),
-            window.scale_factor(),
-            (self.fonts, self.options.fallback_fonts),
-            self.options.round,
-        )
-        .ok_or_else(|| anyhow::anyhow!("cannot make a {w}x{h} surface"))?;
+        let fonts = (self.fonts, self.options.fallback_fonts);
+        let (canvas, out) = canvas_and_out(&window, &plan, (w, h), fonts, self.options.round)?;
         log::info!("drawing with {}", canvas.format().name());
-        let context = softbuffer::Context::new(window.clone())
-            .map_err(|e| anyhow::anyhow!("no display context: {e}"))?;
-        let surface = softbuffer::Surface::new(&context, window.clone())
-            .map_err(|e| anyhow::anyhow!("no window surface: {e}"))?;
         let (app_w, app_h) = canvas.app_size();
         let (mut shell, fill) = if let Some(parked) = self.parked.take() {
             parked
@@ -503,7 +558,7 @@ impl<A: App> Handler<A> {
             fonts: self.fonts,
             fallbacks: self.options.fallback_fonts,
             window,
-            surface,
+            out,
             canvas,
             shell,
             started: Instant::now(),
@@ -620,6 +675,19 @@ impl<A: App> State<A> {
             return;
         };
         let round = self.canvas.is_round();
+        #[cfg(feature = "gpu")]
+        if let (Out::Gpu(shown), Some(gpu)) = (&mut self.out, self.canvas.gpu()) {
+            match shown.resize(gpu, w, h) {
+                Ok(next) => {
+                    self.canvas = canvas_with_gpu(next, (self.fonts, self.fallbacks));
+                    self.shell.input(resized(&self.canvas, factor));
+                    self.show = true;
+                    return;
+                }
+                Err(e) => log::warn!("{e}, keeping the old surface"),
+            }
+            return;
+        }
         match canvas_for(&plan, (w, h), factor, (self.fonts, self.fallbacks), round) {
             Some(canvas) => self.canvas = canvas,
             None => {
@@ -659,11 +727,22 @@ impl<A: App> State<A> {
         let (Some(nw), Some(nh)) = (NonZeroU32::new(w), NonZeroU32::new(h)) else {
             return Ok(());
         };
-        self.surface
+        #[cfg(feature = "gpu")]
+        if let Out::Gpu(shown) = &mut self.out {
+            // The whole picture is copied on the GPU: what changed is already in it.
+            return match self.canvas.gpu() {
+                Some(gpu) => shown.present(gpu),
+                None => Ok(()),
+            };
+        }
+        #[allow(irrefutable_let_patterns, reason = "one way to show without `gpu`")]
+        let Out::Soft(surface) = &mut self.out else {
+            return Ok(());
+        };
+        surface
             .resize(nw, nh)
             .map_err(|e| anyhow::anyhow!("cannot resize the window surface: {e}"))?;
-        let mut buffer = self
-            .surface
+        let mut buffer = surface
             .buffer_mut()
             .map_err(|e| anyhow::anyhow!("cannot get the window buffer: {e}"))?;
         // The buffer is given what it lacks (its age says how many presents it missed), and the window system is told
