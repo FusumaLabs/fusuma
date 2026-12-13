@@ -160,3 +160,76 @@ fn quads_are_the_cpu_engines_pixels() {
     // The same integer coverage and the same rounding: the same picture to the bit.
     assert_eq!(most, 0, "{mean} at {at:?}");
 }
+
+/// The CPU engine as the GPU engine runs it: text laid out at run time.
+fn cpu_twin(w: u16, h: u16) -> sumie::Embedded<sumie::Frame32<Vec<u32>>, Vec<u32>> {
+    let n = usize::from(w) * usize::from(h);
+    let frame = sumie::Frame32::new(w, h, vec![0u32; n]).unwrap();
+    let mut r = sumie::Embedded::with_layers(frame, vec![0u32; n]);
+    r.set_run_time_text(true);
+    r
+}
+
+/// Paths and text as coverage the GPU mixes: a stroke that crosses itself (its loop is covered once, not cut out),
+/// paths and text over the picture's edges, text over boxes and over text, a box drawn by the CPU engine (a clip by
+/// a rounded box) just before text.
+fn masks<R: Renderer>(r: &mut R)
+where
+    R::Error: core::fmt::Debug,
+{
+    use fusuma_render::{Font, PathCmd, Point, TextStyle};
+    r.clear(Color::rgb(240, 236, 228)).unwrap();
+    r.fill_rect(Rect::new(10, 10, 140, 60), 12, Color::rgb(30, 60, 200))
+        .unwrap();
+    let knot = [
+        PathCmd::MoveTo(Point::new(20, 150)),
+        PathCmd::CubicTo(
+            Point::new(220, 40),
+            Point::new(220, 260),
+            Point::new(20, 150),
+        ),
+        PathCmd::LineTo(Point::new(-40, 230)),
+    ];
+    r.stroke_path(&knot, 9, Color::rgba(200, 30, 60, 180))
+        .unwrap();
+    let star = [
+        PathCmd::MoveTo(Point::new(260, -30)),
+        PathCmd::LineTo(Point::new(300, 90)),
+        PathCmd::LineTo(Point::new(190, 10)),
+        PathCmd::LineTo(Point::new(330, 10)),
+        PathCmd::LineTo(Point::new(220, 90)),
+        PathCmd::Close,
+    ];
+    r.fill_path(&star, Color::rgba(20, 140, 60, 200)).unwrap();
+    for (i, size) in [11, 14, 17, 23, 31].into_iter().enumerate() {
+        let style =
+            TextStyle::new(size, Color::rgba(10, 10, 20, 230 - 30 * i as u8)).font(Font::Sans);
+        r.draw_text(
+            "Sumie mixes glyphs, Ågå 1/7",
+            Point::new(-12 + 9 * i as i32, 40 + 34 * i as i32),
+            &style,
+        )
+        .unwrap();
+    }
+    r.save().unwrap();
+    r.clip_rounded(Rect::new(150, 120, 120, 70), 20).unwrap();
+    r.fill_rect(Rect::new(140, 110, 140, 90), 0, Color::rgb(250, 200, 40))
+        .unwrap();
+    r.restore().unwrap();
+    let white = TextStyle::new(19, Color::WHITE).font(Font::Mono);
+    r.draw_text("over the clip", Point::new(160, 150), &white)
+        .unwrap();
+    r.draw_text("off the edge", Point::new(250, 225), &white)
+        .unwrap();
+}
+
+#[test]
+fn paths_and_text_as_coverage_are_the_cpu_engines_pixels() {
+    let Some(mut g) = gpu(320, 240) else { return };
+    let mut c = cpu_twin(320, 240);
+    masks(&mut g);
+    masks(&mut c);
+    let (mean, most, at) = apart(&g, &c, 320, 240);
+    println!("masks: mean {mean:.4}/255, largest {most} at {at:?}");
+    assert_eq!(most, 0, "{mean} at {at:?}");
+}

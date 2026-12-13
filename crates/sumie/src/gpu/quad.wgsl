@@ -3,11 +3,14 @@
 struct Size { size: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(0) var<uniform> u: Size;
 @group(0) @binding(1) var atlas: texture_2d<f32>;
+// Coverage the CPU worked out (of a path), a byte a pixel.
+@group(0) @binding(4) var masks: texture_2d<f32>;
 
 struct Out {
     @builtin(position) pos: vec4<f32>,
     // The outer box and the hole (x0, y0, x1, y1, device pixels), their radii in 1/256 px (the hole's below 0 when
-    // there is none), and the paint: a colour, or a row of the atlas holding a gradient's colours.
+    // there is none), the kind of paint and of coverage (1 for a mask, whose box is `outer`), and the paint: a colour
+    // (and the mask's corner in its atlas), or a row of the atlas holding a gradient's colours.
     @location(0) @interpolate(flat) outer: vec4<i32>,
     @location(1) @interpolate(flat) inner: vec4<i32>,
     @location(2) @interpolate(flat) rads: vec4<i32>,
@@ -69,9 +72,15 @@ fn cover(r: vec4<i32>, rad: i32, x: i32, y: i32) -> i32 {
 @fragment fn fs(v: Out) -> @location(0) vec4<f32> {
     let x = i32(floor(v.pos.x));
     let y = i32(floor(v.pos.y));
-    var cov = cover(v.outer, v.rads.x, x, y);
-    if v.rads.y >= 0 {
-        cov = max(cov - cover(v.inner, v.rads.y, x, y), 0);
+    var cov: i32;
+    if v.rads.w == 1 {
+        let at = vec2<i32>(i32(v.paint.y) + x - v.outer.x, i32(v.paint.z) + y - v.outer.y);
+        cov = i32(round(textureLoad(masks, at, 0).r * 255.0));
+    } else {
+        cov = cover(v.outer, v.rads.x, x, y);
+        if v.rads.y >= 0 {
+            cov = max(cov - cover(v.inner, v.rads.y, x, y), 0);
+        }
     }
     // The colour, straight, each channel 0 to 255.
     var c: vec4<u32>;

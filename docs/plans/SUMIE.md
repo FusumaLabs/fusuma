@@ -522,6 +522,13 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    (80k) and text (68k) are still drawn by the CPU, whole pixels at 4 bytes. Step 3 sends their coverage instead, one
    byte, mixed by the quad formula. Left of step 2: squircles, the radial, angled and sweep gradients, shadows.
 3. **Glyphs and paths as sprites from an atlas** kept between frames by (glyph or path, size, sub-pixel).
+   Done so far: paths (filled and stroked) and grey glyphs go up as their coverage, a byte a pixel, mixed by the quad
+   pipeline with the CPU engine's formula (glyphs side by side in strips; colour glyphs the CPU engine still draws),
+   instances in kept buffers. `tests/gpu.rs` `paths_and_text_as_coverage_are_the_cpu_engines_pixels` holds a
+   self-crossing stroke, paths and text over the picture's edges, text over boxes and after a box the CPU engine drew,
+   to the bit; mutants killed (the clamps to the picture went: the clip never reaches past it). The gallery stays the
+   CPU engine's picture; 80 ms over the 64 Fusuma pages (79 Cyberdeck, from 136). The atlas is not kept between
+   frames yet, so every glyph goes up every frame: that, and the wait for the GPU on each page, is what is left.
 4. **Layers** as textures: opacity, blend and compose modes, masks, filters, blur on the GPU.
 5. **The hosts**: the desktop presents the texture with no read-back; `PixelFormat` gains `Gpu`, chosen when there is
    an adapter; WebGPU.

@@ -26,7 +26,7 @@ use fusuma_render::{
 use fusuma_render::Error;
 
 use crate::Embedded;
-use crate::cpu::round_rect;
+use crate::cpu::{GlyphSink, Spans, round_rect};
 use crate::raster::cover;
 
 mod tracked;
@@ -125,7 +125,7 @@ struct Staged {
     boxes: Vec<StagedBox>,
 }
 
-/// Where in the stage a box starts, its row stride, which of `drawn` (1 the wide one) and where in it, and its size.
+/// Where in the stage a box starts, its row stride, which of `drawn` and where in it, and its size.
 type StagedBox = (u64, u32, usize, (u32, u32), (u32, u32));
 
 /// The bytes of a row `w` wide of pixels `bytes` big, padded to 256.
@@ -196,8 +196,9 @@ impl Shelves {
 /// What is waiting to be drawn.
 #[derive(Debug)]
 struct Pending {
-    sprites: Vec<Sprite>,
-    quads: Vec<Quad>,
+    /// The instances as the shaders take them.
+    sprites: Vec<[f32; 12]>,
+    quads: Vec<[u32; 20]>,
     /// Runs of one pipeline, in order: which, and from where to where in its list.
     runs: Vec<(Pipe, u32, u32)>,
     shelves: Shelves,
@@ -214,12 +215,23 @@ impl Pending {
 
     fn sprite(&mut self, s: Sprite) {
         self.run(Pipe::Sprite(s.put), self.sprites.len());
-        self.sprites.push(s);
+        let [d, f, t] = [s.dst, s.src, s.tint];
+        self.sprites.push([
+            d[0], d[1], d[2], d[3], f[0], f[1], f[2], f[3], t[0], t[1], t[2], t[3],
+        ]);
     }
 
     fn quad(&mut self, q: Quad) {
         self.run(Pipe::Quad, self.quads.len());
-        self.quads.push(q);
+        let mut v = [0u32; 20];
+        for (o, i) in v
+            .iter_mut()
+            .zip(q.area.iter().chain(&q.outer).chain(&q.inner).chain(&q.rads))
+        {
+            *o = *i as u32;
+        }
+        v[16..].copy_from_slice(&q.paint);
+        self.quads.push(v);
     }
 }
 
@@ -241,8 +253,15 @@ pub struct Gpu {
     queue: wgpu::Queue,
     target: wgpu::Texture,
     atlas: wgpu::Texture,
-    /// What the CPU engine drew: 8 bits a channel, and 16.
-    drawn: [wgpu::Texture; 2],
+    /// What the CPU engine drew, 8 bits a channel and 16, and coverage it worked out, a byte a pixel.
+    drawn: [wgpu::Texture; 3],
+    /// Room for the coverage of a path, and for its mask.
+    spans: RefCell<Spans>,
+    mask: RefCell<Vec<u8>>,
+    /// Room for the glyphs of a text.
+    glyphs: Option<GlyphSink>,
+    /// The buffers of sprites and of quads.
+    instances: RefCell<[Option<wgpu::Buffer>; 2]>,
     /// What the CPU engine drew, to go into `drawn` at the next draw: the bytes, in rows of 256-byte steps, on their
     /// way through `stage`.
     staged: RefCell<Staged>,
@@ -355,7 +374,15 @@ impl Gpu {
         };
         let narrow = drawn_texture("sumie drawn", FORMAT);
         let wide = drawn_texture("sumie drawn wide", wgpu::TextureFormat::Rgba16Uint);
-        let pipes = Self::pipes(&device, &queue, (&atlas, &narrow, &wide), width, height);
+        // Coverage the CPU worked out (of a path), one byte a pixel.
+        let masks = drawn_texture("sumie masks", wgpu::TextureFormat::R8Unorm);
+        let pipes = Self::pipes(
+            &device,
+            &queue,
+            [&atlas, &narrow, &wide, &masks],
+            width,
+            height,
+        );
         // Room for the whole picture at once (every row padded to 256 bytes).
         let stage = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("sumie stage"),
@@ -373,7 +400,11 @@ impl Gpu {
             queue,
             target,
             atlas,
-            drawn: [narrow, wide],
+            drawn: [narrow, wide, masks],
+            spans: RefCell::new(Spans::default()),
+            glyphs: None,
+            instances: RefCell::new([None, None]),
+            mask: RefCell::new(Vec::new()),
             staged: RefCell::new(Staged::default()),
             stage,
             runs: RefCell::new(Vec::new()),
@@ -395,7 +426,7 @@ impl Gpu {
     fn pipes(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        (atlas, narrow, wide): (&wgpu::Texture, &wgpu::Texture, &wgpu::Texture),
+        [atlas, narrow, wide, masks]: [&wgpu::Texture; 4],
         w: u32,
         h: u32,
     ) -> Pipes {
@@ -456,11 +487,22 @@ impl Gpu {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let view = atlas.create_view(&wgpu::TextureViewDescriptor::default());
         let narrow_view = narrow.create_view(&wgpu::TextureViewDescriptor::default());
         let wide_view = wide.create_view(&wgpu::TextureViewDescriptor::default());
+        let masks_view = masks.create_view(&wgpu::TextureViewDescriptor::default());
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("sumie sprite"),
             layout: &layout,
@@ -480,6 +522,10 @@ impl Gpu {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(&wide_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&masks_view),
                 },
             ],
         });
@@ -582,35 +628,35 @@ impl Gpu {
         if pending.runs.is_empty() {
             return;
         }
-        let buffer = |label, bytes: &[u8]| {
-            (!bytes.is_empty()).then(|| {
-                let b = self.device.create_buffer(&wgpu::BufferDescriptor {
+        // Into buffers kept from draw to draw, made larger when they are too small. (A write to a buffer goes in
+        // before the next submission's commands, after the ones submitted already: using one again is safe.)
+        let mut kept = self.instances.borrow_mut();
+        let mut fill = |slot: usize, label, bytes: &[u8]| {
+            if bytes.is_empty() {
+                return false;
+            }
+            if kept[slot]
+                .as_ref()
+                .is_none_or(|b| b.size() < bytes.len() as u64)
+            {
+                kept[slot] = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some(label),
-                    size: bytes.len() as u64,
+                    size: (bytes.len() as u64).next_power_of_two(),
                     usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
-                });
-                self.queue.write_buffer(&b, 0, bytes);
-                b
-            })
+                }));
+            }
+            if let Some(b) = &kept[slot] {
+                self.queue.write_buffer(b, 0, bytes);
+            }
+            true
         };
-        let mut bytes = Vec::with_capacity(pending.sprites.len() * Sprite::BYTES as usize);
-        for s in &pending.sprites {
-            for v in s.dst.iter().chain(&s.src).chain(&s.tint) {
-                bytes.extend_from_slice(&v.to_le_bytes());
-            }
-        }
-        let sprites = buffer("sumie sprites", &bytes);
-        bytes.clear();
-        for q in &pending.quads {
-            for v in q.area.iter().chain(&q.outer).chain(&q.inner).chain(&q.rads) {
-                bytes.extend_from_slice(&v.to_le_bytes());
-            }
-            for v in &q.paint {
-                bytes.extend_from_slice(&v.to_le_bytes());
-            }
-        }
-        let quads = buffer("sumie quads", &bytes);
+        let has = [
+            fill(0, "sumie sprites", bytemuck::cast_slice(&pending.sprites)),
+            fill(1, "sumie quads", bytemuck::cast_slice(&pending.quads)),
+        ];
+        let sprites = kept[0].as_ref().filter(|_| has[0]);
+        let quads = kept[1].as_ref().filter(|_| has[1]);
         let view = self
             .target
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -675,9 +721,9 @@ impl Gpu {
             pass.set_bind_group(0, &self.pipes.bind, &[]);
             for &(pipe, from, to) in &pending.runs {
                 let (pipeline, instances) = match pipe {
-                    Pipe::Sprite(Put::Over) => (&self.pipes.over, &sprites),
-                    Pipe::Sprite(Put::Replace) => (&self.pipes.replace, &sprites),
-                    Pipe::Quad => (&self.pipes.quad, &quads),
+                    Pipe::Sprite(Put::Over) => (&self.pipes.over, sprites),
+                    Pipe::Sprite(Put::Replace) => (&self.pipes.replace, sprites),
+                    Pipe::Quad => (&self.pipes.quad, quads),
                 };
                 let Some(instances) = instances else { continue };
                 pass.set_pipeline(pipeline);
@@ -991,6 +1037,129 @@ impl Gpu {
         };
         self.pending.get_mut().quad(q);
         true
+    }
+
+    /// Draws the coverage of `path` (filled, or stroked `stroke` wide) in `color` as a mask the GPU mixes, as the CPU
+    /// engine mixes it; `false` when the CPU engine has to draw it.
+    fn path_mask(&mut self, path: &[PathCmd], stroke: Option<u32>, color: Color) -> bool {
+        let mut spans = core::mem::take(self.spans.get_mut());
+        let ok = self
+            .cpu
+            .get_mut()
+            .gpu_path_cover(path, stroke, &mut spans)
+            .is_some();
+        if ok {
+            self.put_mask(&spans, color);
+        }
+        *self.spans.get_mut() = spans;
+        ok
+    }
+
+    /// Puts `spans` on as a mask of `color`. They are inside the clip, and so inside the picture.
+    fn put_mask(&mut self, spans: &Spans, color: Color) {
+        let (x0, y0, x1, y1) = spans.area;
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        self.put_drawn();
+        let (w, h) = ((x1 - x0) as u32, (y1 - y0) as u32);
+        let at = self.stage_mask(w, h, |mask, step| {
+            for &(y, x, n, from) in &spans.runs {
+                let at = (y - y0) as usize * step + (x - x0) as usize;
+                let out = &mut mask[at..at + n as usize];
+                if from == u32::MAX {
+                    out.fill(255);
+                } else {
+                    out.copy_from_slice(&spans.alpha[from as usize..][..n as usize]);
+                }
+            }
+        });
+        self.mask_quad([x0, y0, x1, y1], at, color);
+    }
+
+    /// A quad mixing `color` at the coverage in the mask atlas at `at` over `area` (device pixels).
+    fn mask_quad(&mut self, area: [i32; 4], at: (u32, u32), color: Color) {
+        self.pending.get_mut().quad(Quad {
+            area,
+            outer: area,
+            inner: [0; 4],
+            rads: [0, -1, 0, 1],
+            paint: [straight(color), at.0, at.1, 0],
+        });
+    }
+
+    /// Room in the mask atlas for `w` by `h` (no larger than it), filled by `fill` (the bytes, zeroed, and the row
+    /// stride) and staged; where it is.
+    fn stage_mask(&mut self, w: u32, h: u32, fill: impl FnOnce(&mut [u8], usize)) -> (u32, u32) {
+        let step = stride(w, 1);
+        if self.staged.get_mut().bytes.len() as u64 * 4 + u64::from(step) * u64::from(h)
+            > self.stage.size()
+        {
+            self.draw_sprites();
+        }
+        let mut at = self.pending.get_mut().shelves.place(w, h);
+        if at.is_none() {
+            self.draw_sprites();
+            at = self.pending.get_mut().shelves.place(w, h);
+        }
+        let at = at.unwrap_or((0, 0));
+        let mask = self.mask.get_mut();
+        mask.clear();
+        mask.resize(step as usize * h as usize, 0);
+        fill(mask, step as usize);
+        let staged = self.staged.get_mut();
+        let start = staged.bytes.len();
+        staged.bytes.extend(
+            mask.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| u32::from_le_bytes(*b)),
+        );
+        staged.boxes.push((start as u64 * 4, step, 2, at, (w, h)));
+        at
+    }
+
+    /// Puts on the glyphs in `sink`, a quad each, their coverage side by side in strips of the mask atlas. They are
+    /// inside the clip, and so inside the picture, which the atlas is as wide as.
+    fn put_glyphs(&mut self, sink: &GlyphSink) {
+        let most = self.pending.get_mut().shelves.w;
+        let glyphs = &sink.glyphs;
+        let mut first = 0;
+        while first < glyphs.len() {
+            // As many as fit across.
+            let (mut wide, mut tall, mut last) = (0u32, 0u32, first);
+            while last < glyphs.len() {
+                let c = glyphs[last].0;
+                let w = (c[2] - c[0]) as u32;
+                if wide + w > most {
+                    break;
+                }
+                wide += w;
+                tall = tall.max((c[3] - c[1]) as u32);
+                last += 1;
+            }
+            let strip = &glyphs[first..last];
+            let at = self.stage_mask(wide, tall, |mask, step| {
+                let mut x = 0;
+                for &(c, from, _) in strip {
+                    let n = (c[2] - c[0]) as usize;
+                    for (k, src) in sink.alpha[from..]
+                        .chunks_exact(n)
+                        .take((c[3] - c[1]) as usize)
+                        .enumerate()
+                    {
+                        mask[k * step + x..][..n].copy_from_slice(src);
+                    }
+                    x += n;
+                }
+            });
+            let mut x = at.0;
+            for &(c, _, color) in strip {
+                self.mask_quad(c, (x, at.1), color);
+                x += (c[2] - c[0]) as u32;
+            }
+            first = last;
+        }
     }
 
     /// Puts `colors` (straight `0xAARRGGBB`) in the atlas, in a row (`across`) or a column; where, or `None` when
@@ -1316,6 +1485,9 @@ impl Renderer for Gpu {
     }
 
     fn fill_path(&mut self, path: &[PathCmd], color: Color) -> Result<(), Self::Error> {
+        if color.a == 0 || (self.quads_ok() && self.path_mask(path, None, color)) {
+            return Ok(());
+        }
         self.cpu(|c| c.fill_path(path, color))
     }
 
@@ -1325,6 +1497,12 @@ impl Renderer for Gpu {
         width: u32,
         color: Color,
     ) -> Result<(), Self::Error> {
+        if width == 0
+            || color.a == 0
+            || (self.quads_ok() && self.path_mask(path, Some(width), color))
+        {
+            return Ok(());
+        }
         self.cpu(|c| c.stroke_path(path, width, color))
     }
 
@@ -1339,7 +1517,20 @@ impl Renderer for Gpu {
     }
 
     fn draw_text(&mut self, text: &str, at: Point, style: &TextStyle) -> Result<(), Self::Error> {
-        self.cpu(|c| c.draw_text(text, at, style))
+        if style.color.a == 0 || !self.quads_ok() {
+            return self.cpu(|c| c.draw_text(text, at, style));
+        }
+        // Grey glyphs go up as coverage, mixed on the GPU; colour ones the CPU engine draws (and are put on after).
+        self.put_drawn();
+        let mut sink = self.glyphs.take().unwrap_or_default();
+        sink.glyphs.clear();
+        sink.alpha.clear();
+        self.cpu.get_mut().glyph_sink = Some(sink);
+        let r = self.cpu(|c| c.draw_text(text, at, style));
+        let sink = self.cpu.get_mut().glyph_sink.take().unwrap_or_default();
+        self.put_glyphs(&sink);
+        self.glyphs = Some(sink);
+        r
     }
 
     fn measure_text(&self, text: &str, style: &TextStyle) -> Size {

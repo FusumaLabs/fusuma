@@ -490,6 +490,50 @@ struct Layer {
 /// A shape in device pixels, with its rows and its columns that are inside the clip.
 pub(crate) type Placed = (cover::Shape, (i64, i64), (i64, i64));
 
+/// Coverage as the rasterizer gives it, row by row, and the box around it: what the GPU engine makes a mask of.
+#[cfg(feature = "gpu")]
+#[derive(Debug, Default)]
+pub(crate) struct Spans {
+    /// Each run: its row, its first column, how many pixels, and where its alphas start in `alpha` (`u32::MAX` for
+    /// pixels covered wholly).
+    pub runs: alloc::vec::Vec<(i32, i32, u32, u32)>,
+    pub alpha: alloc::vec::Vec<u8>,
+    /// `x0, y0, x1, y1`; empty when `x0 >= x1`.
+    pub area: (i32, i32, i32, i32),
+}
+
+#[cfg(feature = "gpu")]
+impl Spans {
+    fn clear(&mut self) {
+        self.runs.clear();
+        self.alpha.clear();
+        self.area = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    }
+
+    fn push(&mut self, y: i64, x: i64, run: fill::Run<'_>) {
+        let (y, x) = (y as i32, x as i32);
+        let (n, at) = match run {
+            fill::Run::Solid(n) => (n as u32, u32::MAX),
+            fill::Run::Edge(a) => {
+                let at = self.alpha.len() as u32;
+                self.alpha.extend_from_slice(a);
+                (a.len() as u32, at)
+            }
+        };
+        if n == 0 {
+            return;
+        }
+        let a = &mut self.area;
+        *a = (
+            a.0.min(x),
+            a.1.min(y),
+            a.2.max(x + n as i32),
+            a.3.max(y + 1),
+        );
+        self.runs.push((y, x, n, at));
+    }
+}
+
 /// The Fusuma renderer for an `embedded-graphics` target of RGB565 or premultiplied RGBA8 pixels ([`Pixel`]).
 ///
 /// `L` is the room for layers (groups faded as one): none by default, so nothing is paid for it; give it a buffer with
@@ -540,6 +584,18 @@ pub struct Embedded<T, L = [u16; 0]> {
     /// running program's first path asks the heap for nothing; `None` only while a path is being drawn.
     #[cfg(feature = "alloc")]
     paths: Option<alloc::boxed::Box<fill::Scratch>>,
+    /// For the GPU engine: where the coverage of grey glyphs goes instead of being mixed in, while it is set.
+    #[cfg(feature = "gpu")]
+    pub(crate) glyph_sink: Option<GlyphSink>,
+}
+
+/// The coverage of glyphs, within the clip, for the GPU engine to mix: each glyph's box (device pixels), where its rows
+/// start in `alpha` (tightly packed), and its colour.
+#[cfg(feature = "gpu")]
+#[derive(Debug, Default)]
+pub(crate) struct GlyphSink {
+    pub glyphs: alloc::vec::Vec<([i32; 4], usize, Color)>,
+    pub alpha: alloc::vec::Vec<u8>,
 }
 
 impl<P: Pixel, T: DrawTarget<Color = P>> Embedded<T, [P::Stored; 0]> {
@@ -594,6 +650,8 @@ impl<P: Pixel, T: DrawTarget<Color = P>, L> Embedded<T, L> {
             run_time_text: false,
             #[cfg(feature = "alloc")]
             paths: Some(alloc::boxed::Box::new(fill::Scratch::new())),
+            #[cfg(feature = "gpu")]
+            glyph_sink: None,
         }
     }
 
@@ -1644,6 +1702,46 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         r
     }
 
+    /// For the GPU engine: the coverage [`fill_path`](Renderer::fill_path) (no `stroke`) or
+    /// [`stroke_path`](Renderer::stroke_path) (`stroke` wide) gives `path`, inside the clip, as runs in `out`. `None`
+    /// when the CPU engine has to draw it (a transform, a shaped clip, a path out of range or too complex): it says
+    /// why.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn gpu_path_cover(
+        &mut self,
+        path: &[PathCmd],
+        stroke: Option<u32>,
+        out: &mut Spans,
+    ) -> Option<()> {
+        out.clear();
+        if !self.gpu_plain() || !self.path_ok(path) {
+            return None;
+        }
+        let clip = self.state.clip;
+        let (x0, y0) = (i64::from(clip.x), i64::from(clip.y));
+        let bounds = (x0, y0, x0 + i64::from(clip.w), y0 + i64::from(clip.h));
+        self.with_paths(|r, sc| {
+            let offset = r.offset();
+            let rule = match stroke {
+                Some(w) => {
+                    sc.outline.stroke_in(path, w.min(MAX_STROKE), offset).ok()?;
+                    fill::Rule::NonZero
+                }
+                None => {
+                    sc.outline.fill_in(path, offset).ok()?;
+                    fill::Rule::EvenOdd
+                }
+            };
+            if clip.is_empty() || sc.outline.is_empty() {
+                return Some(());
+            }
+            fill::rasterize_in(&mut sc.rows, &sc.outline, rule, bounds, |y, x, run| {
+                out.push(y, x, run);
+            })
+            .ok()
+        })
+    }
+
     /// `rect` (the current space) in device pixels.
     fn device(&self, rect: Rect) -> Rect {
         rect.translate(self.state.tx, self.state.ty)
@@ -1765,6 +1863,22 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
                     x += n as i64;
                 }
             }
+            return Ok(());
+        }
+        #[cfg(feature = "gpu")]
+        if let Some(sink) = self.glyph_sink.as_mut()
+            && x0 < x1
+            && y0 < y1
+        {
+            let from = sink.alpha.len();
+            for y in y0..y1 {
+                let row = &m.alpha[(y - gy) as usize * m.w as usize..][..m.w as usize];
+                sink.alpha
+                    .extend_from_slice(&row[(x0 - gx) as usize..(x1 - gx) as usize]);
+            }
+            // Inside the clip, so these fit `i32`.
+            sink.glyphs
+                .push(([x0 as i32, y0 as i32, x1 as i32, y1 as i32], from, color));
             return Ok(());
         }
         for y in y0..y1 {
