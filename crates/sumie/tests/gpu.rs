@@ -857,3 +857,82 @@ fn layers_of_no_area_end_with_the_picture_on_the_gpu() {
         }
     }
 }
+
+/// Layers in every blend mode, at full strength and faded, over grounds that give many pairs of backdrop and source:
+/// a gradient across each channel, a strip of grey 128 (where overlay turns), and a hole made see-through by a compose
+/// layer; the group see-through colours and a gradient over a box of its own, part of its area left untouched.
+fn blend_layers<R: Renderer>(r: &mut R)
+where
+    R::Error: core::fmt::Debug,
+{
+    use fusuma_render::{BlendMode, Compose, Gradient};
+    r.clear(Color::rgb(255, 255, 255)).unwrap();
+    let ground = Gradient::horizontal(Color::rgb(0, 255, 40), Color::rgb(255, 0, 220));
+    r.fill_gradient(Rect::new(0, 0, 300, 160), 0, ground)
+        .unwrap();
+    r.fill_rect(Rect::new(0, 60, 300, 12), 0, Color::rgb(128, 128, 128))
+        .unwrap();
+    r.push_compose_layer(Rect::new(0, 100, 300, 30), Compose::DestOut)
+        .unwrap();
+    let hole = Gradient::horizontal(Color::rgba(0, 0, 0, 255), Color::rgba(0, 0, 0, 40));
+    r.fill_gradient(Rect::new(0, 100, 300, 30), 0, hole)
+        .unwrap();
+    r.pop_layer().unwrap();
+    let modes = [
+        BlendMode::Normal,
+        BlendMode::Multiply,
+        BlendMode::Screen,
+        BlendMode::Overlay,
+        BlendMode::Darken,
+        BlendMode::Lighten,
+    ];
+    for (i, mode) in modes.into_iter().enumerate() {
+        for (j, alpha) in [255u8, 150].into_iter().enumerate() {
+            let x = 4 + 49 * i as i32;
+            let rect = Rect::new(x + 22 * j as i32, 4, 22, 150);
+            r.push_layer_blend(rect, alpha, mode).unwrap();
+            r.fill_rect(
+                Rect::new(rect.x, 4, 22, 140),
+                0,
+                Color::rgba(250, 60, 20, 200),
+            )
+            .unwrap();
+            let g = Gradient::vertical(
+                Color::rgba(20, 220, 240, 255),
+                Color::rgba(240, 240, 20, 90),
+            );
+            r.fill_gradient(Rect::new(rect.x + 3, 10, 16, 140), 0, g)
+                .unwrap();
+            r.pop_layer().unwrap();
+        }
+    }
+    // A blend layer opened while the CPU engine draws on a copy (inside a filter): the CPU engine mixes it.
+    r.push_filter_layer(
+        Rect::new(250, 20, 40, 40),
+        fusuma_render::Filter::Opacity(600),
+    )
+    .unwrap();
+    r.fill_rect(Rect::new(250, 20, 40, 40), 0, Color::rgb(30, 30, 160))
+        .unwrap();
+    r.push_layer_blend(Rect::new(255, 25, 30, 30), 200, BlendMode::Screen)
+        .unwrap();
+    r.fill_rect(Rect::new(255, 25, 30, 30), 4, Color::rgb(200, 100, 0))
+        .unwrap();
+    r.pop_layer().unwrap();
+    r.pop_layer().unwrap();
+}
+
+#[test]
+fn blend_layers_are_the_cpu_engines_pixels() {
+    let Some(mut g) = gpu(300, 160) else { return };
+    let mut c = cpu_twin(300, 160);
+    blend_layers(&mut g);
+    blend_layers(&mut c);
+    let (mean, most, at) = apart(&g, &c, 300, 160);
+    eprintln!("blend layers: mean {mean:.4}/255, largest {most} at {at:?}");
+    assert_eq!(most, 0, "{mean} at {at:?}");
+    assert!(
+        c.pixel(200, 120).unwrap().a < 255,
+        "the hole is see-through"
+    );
+}

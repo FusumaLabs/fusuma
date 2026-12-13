@@ -381,8 +381,8 @@ enum Open {
     Mirrored,
     /// Nothing to do when it ends (nothing to fade, or the CPU engine drew it as it is).
     Nothing,
-    /// Faded on the GPU: its area and alpha.
-    Faded(Rect, u8),
+    /// Mixed back on the GPU: its area, alpha and blend mode.
+    Faded(Rect, u8, BlendMode),
 }
 
 impl core::fmt::Debug for Gpu {
@@ -1182,12 +1182,18 @@ impl Gpu {
         r
     }
 
-    /// Opens a plain layer faded by `alpha`: on the GPU (`fade`) unless the CPU engine draws on a copy already.
-    fn fade_layer(&mut self, rect: Rect, alpha: u8) -> Result<bool, Error<Infallible>> {
+    /// Opens a layer mixed back by `alpha` in `mode`: on the GPU (`fade`) unless the CPU engine draws on a copy
+    /// already.
+    fn fade_layer(
+        &mut self,
+        rect: Rect,
+        alpha: u8,
+        mode: BlendMode,
+    ) -> Result<bool, Error<Infallible>> {
         if self.mirrored {
-            return self.layer(|c| c.push_layer(rect, alpha));
+            return self.layer(|c| c.push_layer_blend(rect, alpha, mode));
         }
-        let area = self.cpu.get_mut().gpu_push_layer(rect, alpha)?;
+        let area = self.cpu.get_mut().gpu_push_layer(rect, alpha, mode)?;
         let Some(area) = area else {
             self.open.push(Open::Nothing);
             return Ok(false);
@@ -1196,7 +1202,7 @@ impl Gpu {
         let depth = self.open.len();
         self.fade
             .keep(&self.device, &self.queue, &self.target, depth, area);
-        self.open.push(Open::Faded(area, alpha));
+        self.open.push(Open::Faded(area, alpha, mode));
         Ok(true)
     }
 }
@@ -2059,7 +2065,7 @@ impl Renderer for Gpu {
     }
 
     fn push_layer(&mut self, rect: Rect, alpha: u8) -> Result<bool, Self::Error> {
-        self.fade_layer(rect, alpha)
+        self.fade_layer(rect, alpha, BlendMode::Normal)
     }
 
     fn push_layer_blend(
@@ -2068,10 +2074,7 @@ impl Renderer for Gpu {
         alpha: u8,
         mode: BlendMode,
     ) -> Result<bool, Self::Error> {
-        if mode == BlendMode::Normal {
-            return self.fade_layer(rect, alpha);
-        }
-        self.layer(|c| c.push_layer_blend(rect, alpha, mode))
+        self.fade_layer(rect, alpha, mode)
     }
 
     fn blur_backdrop(&mut self, rect: Rect, radius: u32, blur: u32) -> Result<bool, Self::Error> {
@@ -2107,14 +2110,14 @@ impl Renderer for Gpu {
                 self.layers -= 1;
                 self.unmirror();
             }
-            Some(Open::Faded(area, alpha)) => {
+            Some(Open::Faded(area, alpha, mode)) => {
                 self.flush();
                 let depth = self.open.len();
                 self.fade.mix(
                     &self.device,
                     &self.queue,
                     &self.target,
-                    (depth, area, alpha),
+                    (depth, area, alpha, mode),
                 );
             }
             Some(Open::Nothing) | None => {}

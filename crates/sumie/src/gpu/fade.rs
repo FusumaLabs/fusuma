@@ -4,11 +4,23 @@
 
 use alloc::vec::Vec;
 
-use fusuma_render::Rect;
+use fusuma_render::{BlendMode, Rect};
 
 use super::FORMAT;
 
 const WGSL: &str = include_str!("fade.wgsl");
+
+/// The number `fade.wgsl` knows a blend mode by.
+const fn mode_number(mode: BlendMode) -> u32 {
+    match mode {
+        BlendMode::Normal => 0,
+        BlendMode::Multiply => 1,
+        BlendMode::Screen => 2,
+        BlendMode::Overlay => 3,
+        BlendMode::Darken => 4,
+        BlendMode::Lighten => 5,
+    }
+}
 
 /// The pipeline, and the textures that keep the picture under each open layer (one a depth) and what the group left.
 pub(super) struct Fade {
@@ -179,13 +191,13 @@ impl Fade {
     }
 
     /// Ends the layer opened at `depth` over `area`: `target` there the mix of what was kept and what is there now,
-    /// `alpha`/255 of the way to the latter.
+    /// `alpha`/255 of the way to the latter, in `mode`.
     pub(super) fn mix(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         target: &wgpu::Texture,
-        (depth, area, alpha): (usize, Rect, u8),
+        (depth, area, alpha, mode): (usize, Rect, u8, BlendMode),
     ) {
         let Some(Some(kept)) = self.kept.get(depth) else {
             return;
@@ -206,6 +218,7 @@ impl Fade {
             *out = v.to_le_bytes();
         }
         bytes[32..36].copy_from_slice(&u32::from(alpha).to_le_bytes());
+        bytes[36..40].copy_from_slice(&mode_number(mode).to_le_bytes());
         queue.write_buffer(&self.uniforms, 0, &bytes);
         let view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor::default());
         let (kept_view, now_view, target_view) = (view(kept), view(now), view(target));

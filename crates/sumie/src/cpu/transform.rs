@@ -99,13 +99,15 @@ where
         self.state.xf
     }
 
-    /// For the GPU engine, which fades the group itself: opens a plain layer (`push_layer`) that keeps nothing, so that
-    /// it ends with nothing to do here. The area the GPU fades (device pixels), or `None` when there is nothing to fade.
+    /// For the GPU engine, which mixes the group back itself: opens a layer (`push_layer_blend`) that keeps nothing, so
+    /// that it ends with nothing to do here. The area the GPU mixes (device pixels), or `None` when there is nothing to
+    /// mix (the group at full strength in the normal mode, or no area).
     #[cfg(feature = "gpu")]
     pub(crate) fn gpu_push_layer(
         &mut self,
         rect: Rect,
         alpha: u8,
+        mode: fusuma_render::BlendMode,
     ) -> Result<Option<Rect>, Error<T::Error>> {
         let rect = match self.xf() {
             Some(xf) => Self::xf_area(xf, rect),
@@ -124,7 +126,8 @@ where
             alpha,
             ..super::Layer::default()
         };
-        Ok((alpha < 255 && !area.is_empty()).then_some(area))
+        let plain = alpha == 255 && mode == fusuma_render::BlendMode::Normal;
+        Ok((!plain && !area.is_empty()).then_some(area))
     }
 
     /// Takes `to` after what is set now: always, as a transform of the user space.

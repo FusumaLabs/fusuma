@@ -602,6 +602,12 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    8.7 ms through the copy. Bit-exact (`layers_are_the_cpu_engines_pixels`, nested, moved, scaled, clipped, with
    blend modes, filters and a blur inside and around; `layers_of_no_area_end_with_the_picture_on_the_gpu`). Mutants
    killed but one, equivalent: a faded layer at alpha 255 mixed anyway gives the same picture, so it is skipped.
+
+   Layers in a blend mode (multiply, screen, overlay, darken, lighten) are mixed back by the same pass: a pixel the
+   group left as it was stays, another is the mode's mix channel by channel, faded, put over what the group drew, as
+   `mix_back` does. Bit-exact over grounds that give many pairs, a grey-128 strip where overlay turns and a hole made
+   see-through by a compose layer (`blend_layers_are_the_cpu_engines_pixels`); every mutant killed (a clamp to 255
+   no mode reaches was removed). Left on the copy: blurs, filters, compose and mask layers and `blur_backdrop`.
 4. **Layers** as textures: opacity, blend and compose modes, masks, filters, blur on the GPU.
 5. **The hosts**: the desktop presents the texture with no read-back; `PixelFormat` gains `Gpu`, chosen when there is
    an adapter; WebGPU.
