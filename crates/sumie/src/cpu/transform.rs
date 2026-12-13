@@ -130,6 +130,39 @@ where
         Ok((!plain && !area.is_empty()).then_some(area))
     }
 
+    /// For the GPU engine, which draws a group alone and puts it back itself: opens a layer as `push_alone` does (the
+    /// clip set to its area) that keeps nothing here. Its area and the device box of `rect` (device pixels), or `None`
+    /// when it has no area (a layer that does nothing is open).
+    #[cfg(feature = "gpu")]
+    pub(crate) fn gpu_push_alone(
+        &mut self,
+        rect: Rect,
+        alone: super::Alone,
+    ) -> Result<Option<(Rect, Rect)>, Error<T::Error>> {
+        let rect = match self.xf() {
+            Some(xf) => Self::xf_area(xf, rect),
+            None => rect,
+        };
+        let slot = self.layer_depth;
+        if slot >= super::LAYER_DEPTH {
+            return Err(Error::StackFull);
+        }
+        self.layer_depth += 1;
+        let device = rect.translate(self.state.tx, self.state.ty);
+        let area = device.intersect(&self.state.clip);
+        self.layers[slot] = super::Layer {
+            area,
+            ..super::Layer::default()
+        };
+        if area.is_empty() {
+            return Ok(None);
+        }
+        self.layers[slot].alone = Some(alone);
+        self.layers[slot].clip = self.state.clip;
+        self.state.clip = area;
+        Ok(Some((area, device)))
+    }
+
     /// Takes `to` after what is set now: always, as a transform of the user space.
     pub(super) fn take_transform(&mut self, to: Affine) -> bool {
         let now = self

@@ -154,6 +154,27 @@ pub(super) struct Matrix {
     alpha: i64,
 }
 
+/// For the GPU engine: the rows of a colour filter's matrix in `i32`, when it keeps the alpha and every sum
+/// [`Matrix::apply`] makes fits (`None` for a blur, a shadow, opacity, or one that does not fit; every amount fits,
+/// `every_colour_filter_fits_the_gpu`).
+#[cfg(feature = "gpu")]
+pub(crate) fn gpu_matrix(filter: Filter) -> Option<[[i32; 4]; 3]> {
+    let m = Matrix::of(filter)?;
+    if m.alpha != 1 << 16 {
+        return None;
+    }
+    let mut out = [[0i32; 4]; 3];
+    for (row, from) in out.iter_mut().zip(m.m) {
+        // The largest a row's sum can be: each colour at 255, the constant and the rounding.
+        let most = from[..3].iter().map(|v| v.abs() * 255).sum::<i64>() + from[3].abs() + 32_768;
+        if most > i64::from(i32::MAX) {
+            return None;
+        }
+        *row = from.map(|v| v as i32);
+    }
+    Some(out)
+}
+
 impl Matrix {
     /// The matrix of a colour filter (the Filter Effects specification's shorthands); `None` for a blur or a shadow.
     pub(super) fn of(filter: Filter) -> Option<Self> {
@@ -254,6 +275,34 @@ impl Matrix {
         }
         out[3] = na as u32;
         out
+    }
+}
+
+#[cfg(all(test, feature = "gpu"))]
+mod gpu_tests {
+    use super::*;
+
+    #[test]
+    fn every_colour_filter_fits_the_gpu() {
+        let amounts = (0..=u16::MAX)
+            .step_by(97)
+            .chain([999, 1000, 1001, u16::MAX]);
+        for v in amounts {
+            let all = [
+                Filter::Brightness(v),
+                Filter::Contrast(v),
+                Filter::Grayscale(v),
+                Filter::HueRotate(v),
+                Filter::Invert(v),
+                Filter::Saturate(v),
+                Filter::Sepia(v),
+            ];
+            for f in all {
+                assert!(gpu_matrix(f).is_some(), "{f:?}");
+            }
+            assert_eq!(gpu_matrix(Filter::Opacity(v)).is_some(), v >= 1000);
+        }
+        assert!(gpu_matrix(Filter::Blur(3)).is_none());
     }
 }
 

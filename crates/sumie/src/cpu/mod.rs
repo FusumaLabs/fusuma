@@ -5,6 +5,8 @@
 mod color;
 #[cfg(feature = "alloc")]
 mod filter;
+#[cfg(feature = "gpu")]
+pub(crate) use filter::gpu_matrix;
 mod frame;
 #[cfg(feature = "icons")]
 mod icon;
@@ -45,7 +47,7 @@ const BAND: i64 = 1 << 24;
 
 /// What a layer drawn alone does when it ends ([`Embedded::push_alone`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Alone {
+pub(crate) enum Alone {
     Filter(Filter),
     Compose(Compose),
     /// Masked as a whole by the innermost of `group_masks`.
@@ -2927,6 +2929,10 @@ where
             return self.restore();
         }
         let Some(start) = kept else {
+            // A layer drawn alone that the GPU engine puts back itself (`gpu_push_alone`) kept nothing here.
+            if alone.is_some() {
+                self.state.clip = clip;
+            }
             return Ok(());
         };
         if let Some(alone) = alone {

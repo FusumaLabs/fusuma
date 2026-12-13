@@ -1,10 +1,16 @@
-// The end of a layer: each pixel of its area the mix of what was under the group (`kept`) and what the group left
-// (`now`), `k.x`/255 of the way to the latter, in the blend mode `k.y` (0 normal, then multiply, screen, overlay,
-// darken, lighten), channel by channel and rounded as the CPU engine does (`Embedded::pop_layer`, `mix_back`).
-struct Area { area: vec4<f32>, size: vec4<f32>, k: vec4<u32> };
+// The end of a layer: each pixel of its area what was under the group (`kept`) and what the group left (`now`) put
+// together as the CPU engine does, by the kind `k.z`:
+// 0: `k.x`/255 of the way to the group, in the blend mode `k.y` (0 normal, then multiply, screen, overlay, darken,
+//    lighten), as `Embedded::pop_layer` and `mix_back`;
+// 1: by the Porter-Duff operator `k.w` (`Compose::apply`, in the order of its variants);
+// 2: the group times the mask over the device box `at`, then over what was kept;
+// 3: the group through the colour matrix `m` (`filter::Matrix::apply`; the alpha kept, as every filter but opacity,
+//    which is a faded layer, keeps it), then over what was kept.
+struct Area { area: vec4<f32>, size: vec4<f32>, k: vec4<u32>, at: vec4<i32>, m: array<vec4<i32>, 3> };
 @group(0) @binding(0) var<uniform> u: Area;
 @group(0) @binding(1) var kept: texture_2d<f32>;
 @group(0) @binding(2) var now: texture_2d<f32>;
+@group(0) @binding(3) var mask: texture_2d<f32>;
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     let corner = vec2<f32>(f32(i & 1u), f32((i >> 1u) & 1u));
@@ -43,10 +49,60 @@ fn blend(m: u32, b: vec4<u32>, s: vec4<u32>) -> vec4<u32> {
     return r;
 }
 
+// The group `s` and what was kept `d` by the operator `op`: `s * fa + d * fb`, the factors in 255ths.
+fn compose(op: u32, s: vec4<u32>, d: vec4<u32>) -> vec4<u32> {
+    let sa = s.a;
+    let da = d.a;
+    // Source over (3) is a plain layer and never comes here.
+    var f = vec2<u32>(0u, 0u);
+    switch op {
+        case 1u: { f = vec2<u32>(255u, 0u); }
+        case 2u: { f = vec2<u32>(0u, 255u); }
+        case 4u: { f = vec2<u32>(255u - da, 255u); }
+        case 5u: { f = vec2<u32>(da, 0u); }
+        case 6u: { f = vec2<u32>(0u, sa); }
+        case 7u: { f = vec2<u32>(255u - da, 0u); }
+        case 8u: { f = vec2<u32>(0u, 255u - sa); }
+        case 9u: { f = vec2<u32>(da, 255u - sa); }
+        case 10u: { f = vec2<u32>(255u - da, sa); }
+        case 11u: { f = vec2<u32>(255u - da, 255u - sa); }
+        case 12u: { f = vec2<u32>(255u, 255u); }
+        default: {}
+    }
+    // Plus may pass 255: the picture's format clamps it as `Compose::apply` does.
+    return (s * f.x + d * f.y + vec4<u32>(127u)) / 255u;
+}
+
+// A premultiplied pixel through the colour matrix: its straight colours mapped, the alpha scaled, premultiplied again.
+// A pixel with no alpha comes out clear: its colours are 0, and a division by 0 gives the dividend. A premultiplied
+// colour is at most its alpha, so the straight one is at most 255.
+fn colour(p: vec4<u32>) -> vec4<u32> {
+    let a = i32(p.a);
+    let c = (vec3<i32>(p.rgb) * 255 + vec3<i32>(a / 2)) / a;
+    let na = a;
+    var out = vec4<u32>(0u, 0u, 0u, p.a);
+    for (var i = 0; i < 3; i++) {
+        let row = u.m[i];
+        let v = clamp((row.x * c.r + row.y * c.g + row.z * c.b + row.w + 32768) >> 16u, 0, 255);
+        out[i] = u32((v * na + 127) / 255);
+    }
+    return out;
+}
+
 @fragment fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let at = vec2<i32>(floor(pos.xy - u.area.xy));
     let b = vec4<u32>(round(textureLoad(kept, at, 0) * 255.0));
     let g = vec4<u32>(round(textureLoad(now, at, 0) * 255.0));
+    switch u.k.z {
+        case 1u: { return vec4<f32>(compose(u.k.w, g, b)) / 255.0; }
+        case 2u: {
+            // The area is the mask's box cut by the clip: every pixel of it is in the box.
+            let m = u32(round(textureLoad(mask, vec2<i32>(floor(pos.xy)) - u.at.xy, 0).r * 255.0));
+            return vec4<f32>(over(b, (g * m + vec4<u32>(127u)) / 255u, 255u)) / 255.0;
+        }
+        case 3u: { return vec4<f32>(over(b, colour(g), 255u)) / 255.0; }
+        default: {}
+    }
     let k = u.k.x;
     if u.k.y == 0u {
         return vec4<f32>((b * (255u - k) + g * k + 127u) / 255u) / 255.0;

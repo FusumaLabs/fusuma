@@ -607,7 +607,18 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    group left as it was stays, another is the mode's mix channel by channel, faded, put over what the group drew, as
    `mix_back` does. Bit-exact over grounds that give many pairs, a grey-128 strip where overlay turns and a hole made
    see-through by a compose layer (`blend_layers_are_the_cpu_engines_pixels`); every mutant killed (a clamp to 255
-   no mode reaches was removed). Left on the copy: blurs, filters, compose and mask layers and `blur_backdrop`.
+   no mode reaches was removed).
+
+   Groups drawn alone are put back by the same pass too: compose layers (every Porter-Duff operator), mask layers
+   and the colour filters (brightness, contrast, grayscale, hue, invert, saturate, sepia; opacity is a faded layer).
+   When one opens, its area is copied aside and cleared on the GPU and the CPU engine's clip set to it
+   (`gpu_push_alone`), so the group is drawn on nothing as `push_alone` draws it; when it ends, the pass puts it
+   together with what was kept by the operator, the mask or the matrix (`filter::gpu_matrix`, whose every amount fits
+   in `i32`, tested). Bit-exact (`groups_drawn_alone_are_the_cpu_engines_pixels`: every operator and filter, extreme
+   amounts, masks moved, turned, at the edge, of no area, nested in each other and in faded layers, over a
+   see-through hole); mutants killed (a source-over case no layer reaches, a clamp that was the picture's own, and a
+   zero-alpha branch a division by zero already gave were removed). Left on the copy: blurs, drop shadows and
+   `blur_backdrop`, and any layer opened inside one of them.
 4. **Layers** as textures: opacity, blend and compose modes, masks, filters, blur on the GPU.
 5. **The hosts**: the desktop presents the texture with no read-back; `PixelFormat` gains `Gpu`, chosen when there is
    an adapter; WebGPU.

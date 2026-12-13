@@ -26,7 +26,7 @@ use fusuma_render::{
 use fusuma_render::Error;
 
 use crate::Embedded;
-use crate::cpu::{GlyphSink, RunSink, Spans, SunkGlyph, round_rect, sample};
+use crate::cpu::{Alone, GlyphSink, RunSink, Spans, SunkGlyph, gpu_matrix, round_rect, sample};
 use crate::raster::cover;
 
 pub(crate) mod atlas;
@@ -369,9 +369,11 @@ pub struct Gpu {
     /// The CPU picture is a copy of the target (a layer or a backdrop is being drawn on it), and how many layers are open.
     mirrored: bool,
     layers: u32,
-    /// The layers open, innermost last, and the GPU's fading of those it fades itself.
+    /// The layers open, innermost last, the GPU's putting back of those it puts back itself, and the masks of the mask
+    /// layers among them, innermost last.
     open: Vec<Open>,
     fade: fade::Fade,
+    group_masks: Vec<Vec<u8>>,
 }
 
 /// An open layer, as the GPU engine holds it.
@@ -381,8 +383,8 @@ enum Open {
     Mirrored,
     /// Nothing to do when it ends (nothing to fade, or the CPU engine drew it as it is).
     Nothing,
-    /// Mixed back on the GPU: its area, alpha and blend mode.
-    Faded(Rect, u8, BlendMode),
+    /// Put back on the GPU: its area, and how.
+    Put(Rect, fade::End),
 }
 
 impl core::fmt::Debug for Gpu {
@@ -566,6 +568,7 @@ impl Gpu {
             layers: 0,
             open: Vec::new(),
             fade,
+            group_masks: Vec::new(),
         };
         Ok(gpu)
     }
@@ -1200,9 +1203,34 @@ impl Gpu {
         };
         self.flush();
         let depth = self.open.len();
+        self.fade.keep(
+            &self.device,
+            &self.queue,
+            &self.target,
+            (depth, area, false),
+        );
+        self.open.push(Open::Put(area, fade::End::Mix(alpha, mode)));
+        Ok(true)
+    }
+
+    /// Opens a layer whose group is drawn alone, on a clear area, and put back by `end` on the GPU; with no area, a
+    /// layer that does nothing. The CPU engine's clip is the area meanwhile.
+    fn alone_layer(
+        &mut self,
+        rect: Rect,
+        alone: Alone,
+        end: fade::End,
+    ) -> Result<bool, Error<Infallible>> {
+        let Some((area, _)) = self.cpu.get_mut().gpu_push_alone(rect, alone)? else {
+            self.open.push(Open::Nothing);
+            return Ok(false);
+        };
+        self.flush();
+        *self.seen.get_mut() = None;
+        let depth = self.open.len();
         self.fade
-            .keep(&self.device, &self.queue, &self.target, depth, area);
-        self.open.push(Open::Faded(area, alpha, mode));
+            .keep(&self.device, &self.queue, &self.target, (depth, area, true));
+        self.open.push(Open::Put(area, end));
         Ok(true)
     }
 }
@@ -2091,15 +2119,52 @@ impl Renderer for Gpu {
     }
 
     fn push_compose_layer(&mut self, rect: Rect, compose: Compose) -> Result<bool, Self::Error> {
-        self.layer(|c| c.push_compose_layer(rect, compose))
+        if self.mirrored {
+            return self.layer(|c| c.push_compose_layer(rect, compose));
+        }
+        if compose == Compose::SrcOver {
+            return self.fade_layer(rect, 255, BlendMode::Normal).map(|_| true);
+        }
+        self.alone_layer(rect, Alone::Compose(compose), fade::End::Compose(compose))
     }
 
     fn push_filter_layer(&mut self, rect: Rect, filter: Filter) -> Result<bool, Self::Error> {
-        self.layer(|c| c.push_filter_layer(rect, filter))
+        if self.mirrored {
+            return self.layer(|c| c.push_filter_layer(rect, filter));
+        }
+        if let Filter::Opacity(a) = filter {
+            let alpha = (u32::from(a.min(1000)) * 255 + 500) / 1000;
+            return self.fade_layer(rect, alpha as u8, BlendMode::Normal);
+        }
+        match gpu_matrix(filter) {
+            Some(m) => self.alone_layer(rect, Alone::Filter(filter), fade::End::Color(m)),
+            None => self.layer(|c| c.push_filter_layer(rect, filter)),
+        }
     }
 
     fn push_mask_layer(&mut self, rect: Rect, alpha: &[u8]) -> Result<bool, Self::Error> {
-        self.layer(|c| c.push_mask_layer(rect, alpha))
+        let fits = (rect.w as usize).checked_mul(rect.h as usize) == Some(alpha.len())
+            && !alpha.is_empty();
+        if self.mirrored || !fits || !self.cpu.get_mut().gpu_plain() {
+            return self.layer(|c| c.push_mask_layer(rect, alpha));
+        }
+        match self.cpu.get_mut().gpu_push_alone(rect, Alone::Mask)? {
+            Some((area, device)) => {
+                self.flush();
+                *self.seen.get_mut() = None;
+                let depth = self.open.len();
+                self.fade
+                    .keep(&self.device, &self.queue, &self.target, (depth, area, true));
+                self.open.push(Open::Put(area, fade::End::Mask(device)));
+                self.group_masks.push(alpha.to_vec());
+                Ok(true)
+            }
+            // No area: as the CPU engine, the layer is ended and each thing masked as it is drawn.
+            None => {
+                self.cpu.get_mut().pop_layer()?;
+                self.layer(|c| c.push_mask_layer(rect, alpha))
+            }
+        }
     }
 
     fn pop_layer(&mut self) -> Result<(), Self::Error> {
@@ -2110,14 +2175,18 @@ impl Renderer for Gpu {
                 self.layers -= 1;
                 self.unmirror();
             }
-            Some(Open::Faded(area, alpha, mode)) => {
+            Some(Open::Put(area, end)) => {
                 self.flush();
                 let depth = self.open.len();
-                self.fade.mix(
-                    &self.device,
-                    &self.queue,
-                    &self.target,
-                    (depth, area, alpha, mode),
+                let mask = match end {
+                    fade::End::Mask(_) => self.group_masks.pop().unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                self.fade.end(
+                    (&self.device, &self.queue, &self.target),
+                    (depth, area),
+                    end,
+                    &mask,
                 );
             }
             Some(Open::Nothing) | None => {}

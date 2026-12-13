@@ -936,3 +936,167 @@ fn blend_layers_are_the_cpu_engines_pixels() {
         "the hole is see-through"
     );
 }
+
+/// Groups drawn alone and put back: every Porter-Duff operator, masks (soft, with see-through shapes over each other,
+/// moved, at the picture's edge, of no area, under a turn), every colour filter (extreme amounts too), nested in each
+/// other and in faded layers, inside rounded clips, over a ground with a see-through hole.
+fn alone_layers<R: Renderer>(r: &mut R)
+where
+    R::Error: core::fmt::Debug,
+{
+    use fusuma_render::{Affine, Compose, Filter, Gradient, Point};
+    r.clear(Color::rgb(255, 255, 255)).unwrap();
+    let ground = Gradient::horizontal(Color::rgb(0, 200, 90), Color::rgb(230, 20, 200));
+    r.fill_gradient(Rect::new(0, 0, 320, 240), 0, ground)
+        .unwrap();
+    r.push_compose_layer(Rect::new(0, 0, 320, 20), Compose::DestOut)
+        .unwrap();
+    r.fill_gradient(
+        Rect::new(0, 0, 320, 20),
+        0,
+        Gradient::horizontal(Color::rgb(0, 0, 0), Color::rgba(0, 0, 0, 30)),
+    )
+    .unwrap();
+    r.pop_layer().unwrap();
+    let ops = [
+        Compose::Clear,
+        Compose::Copy,
+        Compose::Dest,
+        Compose::SrcOver,
+        Compose::DestOver,
+        Compose::SrcIn,
+        Compose::DestIn,
+        Compose::SrcOut,
+        Compose::DestOut,
+        Compose::SrcAtop,
+        Compose::DestAtop,
+        Compose::Xor,
+        Compose::Plus,
+    ];
+    for (i, op) in ops.into_iter().enumerate() {
+        let x = 2 + 24 * i as i32;
+        assert!(
+            r.push_compose_layer(Rect::new(x, 4, 22, 40), op).unwrap(),
+            "{op:?}"
+        );
+        r.fill_rect(
+            Rect::new(x + 2, 4, 16, 30),
+            5,
+            Color::rgba(240, 120, 0, 190),
+        )
+        .unwrap();
+        r.pop_layer().unwrap();
+    }
+    // Masks: a soft ramp over two see-through discs over each other, then moved and inside a rounded clip and a fade.
+    let (mw, mh) = (60u32, 40u32);
+    let ramp: Vec<u8> = (0..mw * mh)
+        .map(|i| ((i % mw) * 255 / (mw - 1)) as u8 ^ ((i / mw) as u8 * 3))
+        .collect();
+    r.push_mask_layer(Rect::new(10, 50, mw, mh), &ramp).unwrap();
+    r.fill_circle(Point::new(30, 70), 18, Color::rgba(0, 0, 200, 160))
+        .unwrap();
+    r.fill_circle(Point::new(48, 70), 18, Color::rgba(200, 0, 0, 160))
+        .unwrap();
+    r.pop_layer().unwrap();
+    r.save().unwrap();
+    r.translate(80, 40).unwrap();
+    r.clip_rounded(Rect::new(0, 10, 60, 40), 14).unwrap();
+    r.push_layer(Rect::new(0, 0, 80, 60), 170).unwrap();
+    r.push_mask_layer(Rect::new(0, 10, mw, mh), &ramp).unwrap();
+    r.fill_rect(Rect::new(0, 0, 70, 60), 0, Color::rgba(250, 250, 0, 220))
+        .unwrap();
+    r.draw_text(
+        "mask",
+        Point::new(4, 30),
+        &fusuma_render::TextStyle::new(16, Color::rgb(0, 0, 0)).font(fusuma_render::Font::Sans),
+    )
+    .unwrap();
+    r.pop_layer().unwrap();
+    r.pop_layer().unwrap();
+    r.restore().unwrap();
+    r.push_mask_layer(Rect::new(290, 220, mw, mh), &ramp)
+        .unwrap();
+    r.fill_rect(Rect::new(280, 210, 60, 40), 0, Color::rgb(0, 0, 0))
+        .unwrap();
+    r.pop_layer().unwrap();
+    r.push_mask_layer(Rect::new(400, 400, mw, mh), &ramp)
+        .unwrap();
+    r.fill_rect(Rect::new(0, 0, 320, 240), 0, Color::rgba(0, 0, 0, 1))
+        .unwrap();
+    r.pop_layer().unwrap();
+    r.save().unwrap();
+    r.transform(Affine([0.95, 0.3, -0.3, 0.95, 160.0, 40.0]))
+        .unwrap();
+    r.push_mask_layer(Rect::new(0, 0, mw, mh), &ramp).unwrap();
+    r.fill_rect(Rect::new(0, 0, 60, 40), 0, Color::rgb(20, 20, 20))
+        .unwrap();
+    r.pop_layer().unwrap();
+    r.restore().unwrap();
+    // Every colour filter, over a group of see-through colours, a gradient and text.
+    let filters = [
+        Filter::Brightness(1700),
+        Filter::Brightness(65535),
+        Filter::Contrast(0),
+        Filter::Contrast(2500),
+        Filter::Grayscale(700),
+        Filter::HueRotate(200),
+        Filter::Invert(1000),
+        Filter::Opacity(450),
+        Filter::Saturate(65535),
+        Filter::Saturate(300),
+        Filter::Sepia(1000),
+    ];
+    for (i, f) in filters.into_iter().enumerate() {
+        let (x, y) = (2 + 29 * i as i32, 110);
+        r.push_filter_layer(Rect::new(x, y, 27, 60), f).unwrap();
+        r.fill_rect(Rect::new(x, y, 27, 30), 0, Color::rgba(200, 90, 30, 170))
+            .unwrap();
+        let g = Gradient::vertical(Color::rgb(20, 120, 250), Color::rgba(250, 250, 250, 60));
+        r.fill_gradient(Rect::new(x + 4, y + 20, 20, 40), 6, g)
+            .unwrap();
+        r.pop_layer().unwrap();
+    }
+    // Nested: a filter in a compose layer, a compose layer in a mask, inside a rounded clip; a filter of no area.
+    r.save().unwrap();
+    r.clip_rounded(Rect::new(10, 180, 200, 56), 20).unwrap();
+    r.push_compose_layer(Rect::new(10, 180, 200, 56), Compose::Xor)
+        .unwrap();
+    r.push_filter_layer(Rect::new(20, 185, 120, 40), Filter::Grayscale(1000))
+        .unwrap();
+    r.fill_rect(
+        Rect::new(20, 185, 120, 40),
+        8,
+        Color::rgba(220, 30, 60, 230),
+    )
+    .unwrap();
+    r.pop_layer().unwrap();
+    r.push_mask_layer(Rect::new(120, 190, mw, mh), &ramp)
+        .unwrap();
+    r.push_compose_layer(Rect::new(120, 190, 60, 40), Compose::SrcIn)
+        .unwrap();
+    r.fill_circle(Point::new(150, 210), 20, Color::rgb(0, 160, 255))
+        .unwrap();
+    r.pop_layer().unwrap();
+    r.pop_layer().unwrap();
+    r.pop_layer().unwrap();
+    r.restore().unwrap();
+    r.push_filter_layer(Rect::new(-50, -50, 10, 10), Filter::Sepia(500))
+        .unwrap();
+    r.fill_rect(Rect::new(0, 0, 320, 240), 0, Color::rgba(0, 0, 0, 2))
+        .unwrap();
+    r.pop_layer().unwrap();
+    r.push_compose_layer(Rect::new(-50, -50, 10, 10), Compose::Copy)
+        .unwrap();
+    r.pop_layer().unwrap();
+}
+
+#[test]
+fn groups_drawn_alone_are_the_cpu_engines_pixels() {
+    let Some(mut g) = gpu(320, 240) else { return };
+    let mut c = cpu_twin(320, 240);
+    alone_layers(&mut g);
+    alone_layers(&mut c);
+    let (mean, most, at) = apart(&g, &c, 320, 240);
+    eprintln!("alone layers: mean {mean:.4}/255, largest {most} at {at:?}");
+    assert_eq!(most, 0, "{mean} at {at:?}");
+}
