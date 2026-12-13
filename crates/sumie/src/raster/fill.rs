@@ -142,6 +142,13 @@ impl<T: Copy + Default, const N: usize> Store<T, N> {
         &mut self.fixed[..self.n]
     }
 
+    /// Empties it, keeping its room.
+    fn clear(&mut self) {
+        self.n = 0;
+        #[cfg(feature = "alloc")]
+        self.spill.clear();
+    }
+
     /// Keeps the first `n` items.
     fn truncate(&mut self, n: usize) {
         #[cfg(feature = "alloc")]
@@ -322,6 +329,11 @@ impl Outline {
         Self { list: Store::new() }
     }
 
+    /// Empties it, keeping its room (to be filled again in place: an outline is too big to make for every path).
+    pub(crate) fn clear(&mut self) {
+        self.list.clear();
+    }
+
     /// Moves every point by `f` (units of [`SUB`]).
     #[cfg(feature = "alloc")]
     pub(crate) fn map(&mut self, f: impl Fn((i64, i64)) -> (i64, i64)) {
@@ -364,20 +376,31 @@ impl Outline {
 
     /// The outline of filling `path` moved by `(tx, ty)` pixels: every sub-path closed.
     pub(crate) fn fill(path: &[PathCmd], t: (i64, i64)) -> Result<Self, TooComplex> {
+        let mut o = Self::new();
+        o.fill_in(path, t)?;
+        Ok(o)
+    }
+
+    /// [`fill`](Self::fill) into this outline, in place of what it held.
+    pub(crate) fn fill_in(&mut self, path: &[PathCmd], t: (i64, i64)) -> Result<(), TooComplex> {
         let p = || path.iter().copied();
         #[cfg(feature = "alloc")]
-        return Self::fill_with(p(), t, ADAPTIVE, SUB);
+        return self.fill_with(p(), t, ADAPTIVE, SUB);
         #[cfg(not(feature = "alloc"))]
-        Self::fill_with(p(), t, FINE, SUB).or_else(|_| Self::fill_with(p(), t, COARSE, SUB))
+        self.fill_with(p(), t, FINE, SUB)
+            .or_else(|_| self.fill_with(p(), t, COARSE, SUB))
     }
 
     /// The outline of filling `path`, whose points are already in units of [`SUB`] and placed.
     pub(crate) fn fill_units(path: &[PathCmd]) -> Result<Self, TooComplex> {
         let p = || path.iter().copied();
+        let mut o = Self::new();
         #[cfg(feature = "alloc")]
-        return Self::fill_with(p(), (0, 0), ADAPTIVE, 1);
+        o.fill_with(p(), (0, 0), ADAPTIVE, 1)?;
         #[cfg(not(feature = "alloc"))]
-        Self::fill_with(p(), (0, 0), FINE, 1).or_else(|_| Self::fill_with(p(), (0, 0), COARSE, 1))
+        o.fill_with(p(), (0, 0), FINE, 1)
+            .or_else(|_| o.fill_with(p(), (0, 0), COARSE, 1))?;
+        Ok(o)
     }
 
     /// The outline of filling a path of an icon: its points are in 1/16 px, moved by `t` (1/16 px), curves cut into
@@ -388,18 +411,22 @@ impl Outline {
         t: (i64, i64),
         steps: (i64, i64),
     ) -> Result<Self, TooComplex> {
-        Self::fill_with(path.clone(), t, steps, ICON)
-            .or_else(|_| Self::fill_with(path.clone(), t, COARSE, ICON))
-            .or_else(|_| Self::fill_with(path, t, COARSEST, ICON))
+        let mut o = Self::new();
+        o.fill_with(path.clone(), t, steps, ICON)
+            .or_else(|_| o.fill_with(path.clone(), t, COARSE, ICON))
+            .or_else(|_| o.fill_with(path, t, COARSEST, ICON))?;
+        Ok(o)
     }
 
     fn fill_with(
+        &mut self,
         path: impl Iterator<Item = PathCmd>,
         t: (i64, i64),
         steps: (i64, i64),
         unit: i64,
-    ) -> Result<Self, TooComplex> {
-        let mut o = Self::new();
+    ) -> Result<(), TooComplex> {
+        self.clear();
+        let o = self;
         let (mut start, mut cur, mut open) = ((0, 0), (0, 0), false);
         walk(path, t, 0, steps, unit, &mut |ev| {
             match ev {
@@ -425,12 +452,24 @@ impl Outline {
         if open {
             o.edge(cur, start)?;
         }
-        Ok(o)
+        Ok(())
     }
 
     /// The outline of stroking `path` `width` px wide, moved by `(tx, ty)` pixels, through pixel centres (as Vello
     /// does): miter joins, round caps.
     pub(crate) fn stroke(path: &[PathCmd], width: u32, t: (i64, i64)) -> Result<Self, TooComplex> {
+        let mut o = Self::new();
+        o.stroke_in(path, width, t)?;
+        Ok(o)
+    }
+
+    /// [`stroke`](Self::stroke) into this outline, in place of what it held.
+    pub(crate) fn stroke_in(
+        &mut self,
+        path: &[PathCmd],
+        width: u32,
+        t: (i64, i64),
+    ) -> Result<(), TooComplex> {
         let p = || path.iter().copied();
         let hw = i64::from(width) * SUB / 2;
         let at = Place {
@@ -439,10 +478,10 @@ impl Outline {
             unit: SUB,
         };
         #[cfg(feature = "alloc")]
-        return Self::stroke_with(p(), hw, at, ADAPTIVE, false);
+        return self.stroke_with(p(), hw, at, ADAPTIVE, false);
         #[cfg(not(feature = "alloc"))]
-        Self::stroke_with(p(), hw, at, (10, 14), false)
-            .or_else(|_| Self::stroke_with(p(), hw, at, COARSE, false))
+        self.stroke_with(p(), hw, at, (10, 14), false)
+            .or_else(|_| self.stroke_with(p(), hw, at, COARSE, false))
     }
 
     /// The outline of stroking a path of an icon `width` sixteenths of a pixel wide: its points are in 1/16 px, moved by
@@ -461,19 +500,23 @@ impl Outline {
             unit: ICON,
         };
         let hw = width * ICON / 2;
-        Self::stroke_with(path.clone(), hw, at, steps, true)
-            .or_else(|_| Self::stroke_with(path, hw, at, COARSE, true))
+        let mut o = Self::new();
+        o.stroke_with(path.clone(), hw, at, steps, true)
+            .or_else(|_| o.stroke_with(path, hw, at, COARSE, true))?;
+        Ok(o)
     }
 
     fn stroke_with(
+        &mut self,
         path: impl Iterator<Item = PathCmd>,
         hw: i64,
         at: Place,
         steps: (i64, i64),
         round: bool,
-    ) -> Result<Self, TooComplex> {
+    ) -> Result<(), TooComplex> {
+        self.clear();
         let mut s = Stroker {
-            o: Self::new(),
+            o: self,
             round,
             dot: false,
             hw,
@@ -501,7 +544,7 @@ impl Outline {
             Ev::Close => s.close(),
         })?;
         s.finish()?;
-        Ok(s.o)
+        Ok(())
     }
 }
 
@@ -513,8 +556,8 @@ struct Place {
     unit: i64,
 }
 
-struct Stroker {
-    o: Outline,
+struct Stroker<'o> {
+    o: &'o mut Outline,
     /// Round joins (an icon's), else mitred ones up to Vello's limit.
     round: bool,
     /// The sub-path so far went nowhere (a dot: `M12 20h.01`), which a round cap still draws.
@@ -591,7 +634,7 @@ impl Offsets {
     }
 }
 
-impl Stroker {
+impl Stroker<'_> {
     /// The left normal of `a -> b`, of length `hw`.
     fn normal(&self, a: P, b: P) -> P {
         let (dx, dy) = (i128::from(b.0 - a.0), i128::from(b.1 - a.1));
@@ -1137,6 +1180,61 @@ impl Cells {
 pub(crate) fn rasterize(
     outline: &Outline,
     rule: Rule,
+    bounds: (i64, i64, i64, i64),
+    emit: impl FnMut(i64, i64, Run<'_>),
+) -> Result<(), TooComplex> {
+    let list = outline.segs();
+    if list.is_empty() || bounds.2 <= bounds.0 || bounds.3 <= bounds.1 {
+        return Ok(());
+    }
+    rasterize_in(&mut Rows::new(), outline, rule, bounds, emit)
+}
+
+/// The room [`rasterize`] works in: the edges in the order they begin and those a row reaches. Kept and given again
+/// ([`rasterize_in`]), it is not made (zeroed) for every path.
+pub(crate) struct Rows {
+    order: Indices,
+    active: Live,
+}
+
+impl Rows {
+    pub(crate) fn new() -> Self {
+        Self {
+            order: Indices::new(),
+            active: Live::new(),
+        }
+    }
+}
+
+/// An outline and the room to fill it, kept by a renderer with a heap and used again for every path.
+#[cfg(feature = "alloc")]
+pub(crate) struct Scratch {
+    pub(crate) outline: Outline,
+    pub(crate) rows: Rows,
+}
+
+#[cfg(feature = "alloc")]
+impl core::fmt::Debug for Scratch {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Scratch")
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl Scratch {
+    pub(crate) fn new() -> Self {
+        Self {
+            outline: Outline::new(),
+            rows: Rows::new(),
+        }
+    }
+}
+
+/// [`rasterize`] in the room `rows`, whatever it held.
+pub(crate) fn rasterize_in(
+    rows: &mut Rows,
+    outline: &Outline,
+    rule: Rule,
     (cx0, cy0, cx1, cy1): (i64, i64, i64, i64),
     mut emit: impl FnMut(i64, i64, Run<'_>),
 ) -> Result<(), TooComplex> {
@@ -1147,12 +1245,13 @@ pub(crate) fn rasterize(
     let top_of = |e: &Seg| i64::from(e.ay.min(e.by));
     let bottom_of = |e: &Seg| i64::from(e.ay.max(e.by));
     // The edges by where they begin, and those the row at hand reaches.
-    let mut order = Indices::new();
+    let Rows { order, active } = rows;
+    order.v.clear();
+    active.v.clear();
     for i in 0..list.len() {
         order.push(i)?;
     }
     order.sort_by_key(|i| top_of(&list[i]));
-    let mut active = Live::new();
     let mut next = 0;
     let y_hi = list.iter().map(bottom_of).max().unwrap_or(0);
     let y_lo = top_of(&list[order.get(0)]);

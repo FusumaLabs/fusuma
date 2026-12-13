@@ -292,6 +292,17 @@ impl ClipMask {
             .unwrap_or(0)
     }
 
+    /// Row `y` of it from the arena `data` (empty outside its area).
+    fn row<'d>(&self, data: &'d [u8], y: i64) -> &'d [u8] {
+        let a = self.area;
+        let dy = y - i64::from(a.y);
+        if dy < 0 || dy >= i64::from(a.h) {
+            return &[];
+        }
+        let start = self.from + dy as usize * a.w as usize;
+        data.get(start..start + a.w as usize).unwrap_or(&[])
+    }
+
     /// Where it ends in the arena.
     fn end(&self) -> usize {
         self.from + self.area.w as usize * self.area.h as usize
@@ -522,6 +533,11 @@ pub struct Embedded<T, L = [u16; 0]> {
     glyphs: text::Glyphs,
     #[cfg(feature = "text")]
     run_time_text: bool,
+    /// The outline of a path and the room to fill it, used again for every path: made for each, they would be tens
+    /// of kilobytes zeroed and copied (with a heap a path holds 1024 edges in place). Made with the renderer, so a
+    /// running program's first path asks the heap for nothing; `None` only while a path is being drawn.
+    #[cfg(feature = "alloc")]
+    paths: Option<alloc::boxed::Box<fill::Scratch>>,
 }
 
 impl<P: Pixel, T: DrawTarget<Color = P>> Embedded<T, [P::Stored; 0]> {
@@ -574,6 +590,8 @@ impl<P: Pixel, T: DrawTarget<Color = P>, L> Embedded<T, L> {
             glyphs: text::Glyphs::new(fusuma_fonts::FontSet::default_set()),
             #[cfg(feature = "text")]
             run_time_text: false,
+            #[cfg(feature = "alloc")]
+            paths: Some(alloc::boxed::Box::new(fill::Scratch::new())),
         }
     }
 
@@ -886,12 +904,33 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
             {
                 return Cover::Nothing;
             }
+            // The row of the mask under the run: where it is all of the run and fully opaque (inside the path, most of
+            // it), it takes nothing.
+            let row = m.row(&self.mask_data, y);
+            let (from, to) = (
+                (i64::from(a.x).max(x) - x) as usize,
+                (i64::from(a.right()).min(x + n) - x) as usize,
+            );
+            let at = (x + from as i64 - i64::from(a.x)) as usize;
+            let under = row.get(at..at + (to - from)).unwrap_or(&[]);
+            // (All of them 255: their AND, which has no early way out and so is worked 16 at a time.)
+            if from == 0
+                && to == buf.len()
+                && under.len() == buf.len()
+                && under.iter().fold(255u8, |m, &v| m & v) == 255
+            {
+                continue;
+            }
             if cover == Cover::Full {
                 buf.fill(255);
             }
-            for (i, b) in buf.iter_mut().enumerate() {
-                let v = m.at(&self.mask_data, x + i as i64, y);
+            buf[..from].fill(0);
+            buf[to..].fill(0);
+            for (b, &v) in buf[from..to].iter_mut().zip(under) {
                 *b = ((u32::from(*b) * u32::from(v) + 127) / 255) as u8;
+            }
+            if under.len() < to - from {
+                buf[from + under.len()..to].fill(0);
             }
             cover = Cover::Part;
         }
@@ -969,15 +1008,22 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         if !self.shaped() {
             return self.span_plain(y, x0, x1, color, alpha);
         }
-        let mut buf = [0u8; 64];
+        let mut buf = [0u8; 256];
         let mut x = x0;
+        // Where the pieces the clip leaves whole began: they are filled as one run (most of a row inside a clip).
+        let mut whole = x0;
         while x < x1 {
-            let n = (x1 - x).min(64);
+            let n = (x1 - x).min(256);
             let cov = &mut buf[..n as usize];
             match self.clip_cover(y, x, cov) {
-                Cover::Full => self.span_plain(y, x, x + n, color, alpha)?,
-                Cover::Nothing => {}
+                Cover::Full => {}
+                Cover::Nothing => {
+                    self.span_plain(y, whole, x, color, alpha)?;
+                    whole = x + n;
+                }
                 Cover::Part => {
+                    self.span_plain(y, whole, x, color, alpha)?;
+                    whole = x + n;
                     for c in cov.iter_mut() {
                         *c = ((u32::from(*c) * u32::from(alpha) + 127) / 255) as u8;
                     }
@@ -986,7 +1032,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
             }
             x += n;
         }
-        Ok(())
+        self.span_plain(y, whole, x1, color, alpha)
     }
 
     /// [`span`](Self::span) with no rounded clip to look at.
@@ -998,6 +1044,9 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         color: P,
         alpha: u8,
     ) -> Result<(), Error<T::Error>> {
+        if x1 <= x0 {
+            return Ok(());
+        }
         // Inside the clip, which is inside the target: these fit `i32`.
         let (x, y) = (x0 as i32, y as i32);
         if alpha == 255 {
@@ -1492,6 +1541,17 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         rule: fill::Rule,
         color: Color,
     ) -> Result<(), Error<T::Error>> {
+        self.coverage_in(&mut fill::Rows::new(), outline, rule, color)
+    }
+
+    /// [`coverage`](Self::coverage) in the room `rows`.
+    fn coverage_in(
+        &mut self,
+        rows: &mut fill::Rows,
+        outline: &fill::Outline,
+        rule: fill::Rule,
+        color: Color,
+    ) -> Result<(), Error<T::Error>> {
         let clip = self.state.clip;
         if clip.is_empty() || outline.is_empty() {
             return Ok(());
@@ -1502,7 +1562,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         let opacity = u32::from(color.a);
         let mut result = Ok(());
         let mut buf = [0u8; 256];
-        fill::rasterize(outline, rule, bounds, |y, x, run| {
+        fill::rasterize_in(rows, outline, rule, bounds, |y, x, run| {
             if result.is_err() {
                 return;
             }
@@ -1523,6 +1583,18 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         })
         .map_err(|_| Error::TooComplex)?;
         result
+    }
+
+    /// Runs `f` with the outline and room kept for paths, taken out of the renderer while it runs.
+    #[cfg(feature = "alloc")]
+    fn with_paths<R>(&mut self, f: impl FnOnce(&mut Self, &mut fill::Scratch) -> R) -> R {
+        let mut sc = self
+            .paths
+            .take()
+            .unwrap_or_else(|| alloc::boxed::Box::new(fill::Scratch::new()));
+        let r = f(self, &mut sc);
+        self.paths = Some(sc);
+        r
     }
 
     /// `rect` (the current space) in device pixels.
@@ -1859,20 +1931,27 @@ where
         }
         #[cfg(feature = "alloc")]
         {
-            let outline =
-                fill::Outline::fill(path, self.offset()).map_err(|_| Error::TooComplex)?;
-            self.clip_by(|bounds, put| {
-                fill::rasterize(
-                    &outline,
-                    fill::Rule::EvenOdd,
-                    bounds,
-                    |y, x, run| match run {
-                        fill::Run::Solid(n) => put(y, x, &[255; 1][..], n),
-                        fill::Run::Edge(a) => put(y, x, a, 0),
-                    },
-                )
-                .map_err(|_| Error::TooComplex)
-            })?;
+            let mut sc = self
+                .paths
+                .take()
+                .unwrap_or_else(|| alloc::boxed::Box::new(fill::Scratch::new()));
+            if sc.outline.fill_in(path, self.offset()).is_err() {
+                self.paths = Some(sc);
+                return Err(Error::TooComplex);
+            }
+            let fill::Scratch { outline, rows } = &mut *sc;
+            let clipped =
+                self.clip_by(|bounds, put| {
+                    fill::rasterize_in(rows, outline, fill::Rule::EvenOdd, bounds, |y, x, run| {
+                        match run {
+                            fill::Run::Solid(n) => put(y, x, &[255; 1][..], n),
+                            fill::Run::Edge(a) => put(y, x, a, 0),
+                        }
+                    })
+                    .map_err(|_| Error::TooComplex)
+                });
+            self.paths = Some(sc);
+            clipped?;
             return Ok(true);
         }
         #[allow(unreachable_code)]
@@ -2544,8 +2623,19 @@ where
         if color.a == 0 || !self.path_ok(path) {
             return Ok(());
         }
-        let outline = fill::Outline::fill(path, self.offset()).map_err(|_| Error::TooComplex)?;
-        self.coverage(&outline, fill::Rule::EvenOdd, color)
+        #[cfg(feature = "alloc")]
+        return self.with_paths(|r, sc| {
+            sc.outline
+                .fill_in(path, r.offset())
+                .map_err(|_| Error::TooComplex)?;
+            r.coverage_in(&mut sc.rows, &sc.outline, fill::Rule::EvenOdd, color)
+        });
+        #[cfg(not(feature = "alloc"))]
+        {
+            let outline =
+                fill::Outline::fill(path, self.offset()).map_err(|_| Error::TooComplex)?;
+            self.coverage(&outline, fill::Rule::EvenOdd, color)
+        }
     }
 
     fn stroke_path(
@@ -2562,9 +2652,19 @@ where
             return Ok(());
         }
         let width = width.min(MAX_STROKE);
-        let outline =
-            fill::Outline::stroke(path, width, self.offset()).map_err(|_| Error::TooComplex)?;
-        self.coverage(&outline, fill::Rule::NonZero, color)
+        #[cfg(feature = "alloc")]
+        return self.with_paths(|r, sc| {
+            sc.outline
+                .stroke_in(path, width, r.offset())
+                .map_err(|_| Error::TooComplex)?;
+            r.coverage_in(&mut sc.rows, &sc.outline, fill::Rule::NonZero, color)
+        });
+        #[cfg(not(feature = "alloc"))]
+        {
+            let outline =
+                fill::Outline::stroke(path, width, self.offset()).map_err(|_| Error::TooComplex)?;
+            self.coverage(&outline, fill::Rule::NonZero, color)
+        }
     }
 
     fn draw_text(&mut self, text: &str, at: Point, style: &TextStyle) -> Result<(), Self::Error> {
@@ -3212,6 +3312,33 @@ mod tests {
             })
             .chain([PathCmd::Close])
             .collect()
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn a_row_wider_than_a_chunk_through_a_path_clip_is_filled_whole() {
+        // A wide box with a slanted right side: a row's first 256 columns are wholly inside and its last chunk only
+        // partly; the whole ones are filled together, and must be filled before the part.
+        let mut r = wide(700, 20, 0);
+        r.clear(Color::BLACK).unwrap();
+        r.save().unwrap();
+        let cut = [
+            PathCmd::MoveTo(Point::new(0, 0)),
+            PathCmd::LineTo(Point::new(600, 0)),
+            PathCmd::LineTo(Point::new(640, 20)),
+            PathCmd::LineTo(Point::new(0, 20)),
+            PathCmd::Close,
+        ];
+        assert!(r.clip_path(&cut).unwrap());
+        r.fill_rect(Rect::new(0, 0, 700, 20), 0, Color::WHITE)
+            .unwrap();
+        r.restore().unwrap();
+        for x in [0, 100, 255, 256, 400, 599] {
+            assert_eq!(r.pixel(x, 10), Some(Color::WHITE), "{x}");
+        }
+        assert_eq!(r.pixel(650, 10), Some(Color::BLACK));
+        let edge = r.pixel(620, 10).unwrap();
+        assert!(edge.r > 0 && edge.r < 255, "{edge:?}");
     }
 
     #[test]

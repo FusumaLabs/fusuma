@@ -194,9 +194,11 @@ pub(crate) fn hatch<R: Renderer>(
     }
     let (w, h) = (rect.w as i32, rect.h as i32);
     let step = step as i32;
-    // Each line runs from the bottom-left towards the top-right and is cut to the rectangle by the clip: inside one clip,
-    // up to `LINES` of them stroked as one path (they never touch, so it is the same picture as one at a time). Eight
-    // fit the fixed storage of a renderer on a chip; a path that does not fit is drawn a line at a time.
+    // Each line runs from the bottom-left towards the top-right, `x + k - t, y + t`. Only its part inside the rectangle
+    // is stroked, a pixel longer at each end so its ends fall outside, where the clip cuts them: the same picture as
+    // the whole line cut by the clip, without filling rows the clip hides. Inside one clip, up to `LINES` of them
+    // stroked as one path (they never touch, so it is the same picture as one at a time). Eight fit the fixed storage
+    // of a renderer on a chip; a path that does not fit is drawn a line at a time.
     const LINES: usize = 8;
     let mut path = [PathCmd::Close; 2 * LINES];
     r.save()?;
@@ -206,8 +208,10 @@ pub(crate) fn hatch<R: Renderer>(
         while k < w + h {
             let mut n = 0;
             while n < LINES && k < w + h {
-                path[2 * n] = PathCmd::MoveTo(Point::new(rect.x + k, rect.y));
-                path[2 * n + 1] = PathCmd::LineTo(Point::new(rect.x + k - h, rect.y + h));
+                // Inside the rectangle while `0 <= k - t < w` and `0 <= t <= h`.
+                let (t0, t1) = ((k - w).max(0) - 1, k.min(h) + 1);
+                path[2 * n] = PathCmd::MoveTo(Point::new(rect.x + k - t0, rect.y + t0));
+                path[2 * n + 1] = PathCmd::LineTo(Point::new(rect.x + k - t1, rect.y + t1));
                 n += 1;
                 k += step;
             }
@@ -286,4 +290,53 @@ pub(crate) fn frame_progress<R: Renderer>(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fusuma_render::Probe;
+
+    /// The hatch as meant: each line running far past the rectangle, cut by the clip. (It used to end on the
+    /// rectangle's sides, and its ends left a notch in the pixels along them.)
+    fn whole_lines(r: &mut sumie::Rgba, rect: Rect, step: i32, color: Color) {
+        r.save().unwrap();
+        r.clip(rect).unwrap();
+        let (w, h) = (rect.w as i32, rect.h as i32);
+        let mut k = 0;
+        while k < w + h {
+            let line = [
+                PathCmd::MoveTo(Point::new(rect.x + k + h, rect.y - h)),
+                PathCmd::LineTo(Point::new(rect.x + k - 2 * h, rect.y + 2 * h)),
+            ];
+            r.stroke_path(&line, 1, color).unwrap();
+            k += step;
+        }
+        r.restore().unwrap();
+    }
+
+    #[test]
+    fn the_hatch_strokes_only_what_shows_and_draws_the_same_picture() {
+        let color = Color::rgb(200, 40, 90);
+        for (rect, step) in [
+            (Rect::new(3, 5, 40, 17), 6),
+            (Rect::new(0, 0, 17, 40), 4),
+            (Rect::new(-4, 2, 30, 30), 5),
+            (Rect::new(10, 1, 1, 50), 3),
+        ] {
+            let mut a = sumie::new(64, 64).unwrap();
+            let mut b = sumie::new(64, 64).unwrap();
+            hatch(&mut a, rect, step, color).unwrap();
+            whole_lines(&mut b, rect, step as i32, color);
+            for y in 0..64 {
+                for x in 0..64 {
+                    assert_eq!(
+                        a.pixel(x, y),
+                        b.pixel(x, y),
+                        "{rect:?} step {step} at {x},{y}"
+                    );
+                }
+            }
+        }
+    }
 }
