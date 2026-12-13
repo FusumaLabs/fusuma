@@ -104,7 +104,12 @@ struct Quad {
     /// The rounded clips (device pixels) and their radii (below 0 for none), as [`clips`] gives them.
     clips: [[i32; 4]; 2],
     clip_rads: [i32; 2],
+    /// How many clips by a mask apply (`Gpu::clip_masks`, the first that many layers).
+    masks: i32,
 }
+
+/// How many clips by a mask, one inside the other, the GPU takes; deeper, the CPU engine draws.
+const MASK_LAYERS: u32 = 4;
 
 impl Quad {
     const BYTES: u64 = 128;
@@ -123,6 +128,24 @@ fn clips(rounds: [Option<cover::RoundRect>; 2], area: [i64; 4]) -> Option<Clips>
         out.1[k] = r.rad as i32;
     }
     Some(out)
+}
+
+/// The rows of a page of the atlas used since it last went up.
+#[derive(Clone, Copy, Debug)]
+struct Rows(u32, u32);
+
+impl Rows {
+    const NONE: Self = Self(u32::MAX, 0);
+
+    fn add(&mut self, y: u32, h: u32) {
+        *self = Self(self.0.min(y), self.1.max(y + h));
+    }
+
+    /// The first and how many, when any; none after.
+    fn take(&mut self) -> Option<(u32, u32)> {
+        let r = core::mem::replace(self, Self::NONE);
+        (r.0 < r.1).then_some((r.0, r.1 - r.0))
+    }
 }
 
 /// Two rounded clips for the quad shader: their boxes and radii (below 0 for none).
@@ -157,6 +180,18 @@ struct Staged {
     boxes: Vec<StagedBox>,
 }
 
+impl Staged {
+    /// `h` rows of `step` bytes (a multiple of 4) at the end, zeroed: where they start in the stage, and them.
+    fn room(&mut self, step: usize, h: usize) -> (u64, &mut [u8]) {
+        let from = self.bytes.len();
+        self.bytes.resize(from + step / 4 * h, 0);
+        (
+            from as u64 * 4,
+            bytemuck::cast_slice_mut(&mut self.bytes[from..]),
+        )
+    }
+}
+
 /// Where in the stage a box starts, its row stride, which of `drawn` and where in it, and its size.
 type StagedBox = (u64, u32, usize, (u32, u32), (u32, u32));
 
@@ -170,11 +205,13 @@ fn stage_size(w: u32, h: u32) -> u64 {
     u64::from(stride(w, 8)) * u64::from(h)
 }
 
-/// A pipeline, in the order things are drawn.
+/// A pipeline, in the order things are drawn; or a clip by a mask put into its layer between two of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pipe {
     Sprite(Put),
     Quad,
+    /// The upload at this place in `Pending::uploads`.
+    Mask(u32),
 }
 
 /// The largest corner radius drawn on the GPU (1/256 px): the shader's sums stay inside 32 bits.
@@ -233,7 +270,12 @@ struct Pending {
     quads: Vec<[u32; 32]>,
     /// Runs of one pipeline, in order: which, and from where to where in its list.
     runs: Vec<(Pipe, u32, u32)>,
+    /// Clips by a mask to put into their layers, in the order of the runs: the layer, the box, and where in the stage
+    /// its rows (256-byte steps) begin.
+    uploads: Vec<(u32, Rect, u64)>,
     shelves: Shelves,
+    /// Places in the mask atlas, which fills apart from the others: it goes up by the rows its masks use.
+    mask_shelves: Shelves,
 }
 
 impl Pending {
@@ -265,6 +307,7 @@ impl Pending {
         for (o, i) in v[20..30].iter_mut().zip(clips) {
             *o = *i as u32;
         }
+        v[30] = q.masks as u32;
         self.quads.push(v);
     }
 }
@@ -291,9 +334,16 @@ pub struct Gpu {
     drawn: [wgpu::Texture; 3],
     /// Room for the coverage of a path, and for its mask.
     spans: RefCell<Spans>,
-    mask: RefCell<Vec<u8>>,
     /// Room for the glyphs of a text.
     glyphs: Option<GlyphSink>,
+    /// The mask atlas as it is filled before it goes up (as wide as the atlas, row after row), and how many of its rows
+    /// are used: masks lie in it tightly, where the stage would pad each row of each to 256 bytes.
+    mask_page: RefCell<(Vec<u8>, Rows)>,
+    /// The clips by a mask, a layer each: which clip each layer holds (its serial, once what waits is drawn), and
+    /// how many are open.
+    clip_masks: wgpu::Texture,
+    mask_layers: [Option<u32>; MASK_LAYERS as usize],
+    masks_open: i32,
     /// The buffers of sprites and of quads.
     instances: RefCell<[Option<wgpu::Buffer>; 2]>,
     /// What the CPU engine drew, to go into `drawn` at the next draw: the bytes, in rows of 256-byte steps, on their
@@ -410,10 +460,25 @@ impl Gpu {
         let wide = drawn_texture("sumie drawn wide", wgpu::TextureFormat::Rgba16Uint);
         // Coverage the CPU worked out (of a path), one byte a pixel.
         let masks = drawn_texture("sumie masks", wgpu::TextureFormat::R8Unorm);
+        // The clips by a mask, each at its place in a layer as large as the picture.
+        let clip_masks = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sumie clip masks"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: MASK_LAYERS,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
         let pipes = Self::pipes(
             &device,
             &queue,
-            [&atlas, &narrow, &wide, &masks],
+            [&atlas, &narrow, &wide, &masks, &clip_masks],
             width,
             height,
         );
@@ -437,8 +502,11 @@ impl Gpu {
             drawn: [narrow, wide, masks],
             spans: RefCell::new(Spans::default()),
             glyphs: None,
+            mask_page: RefCell::new((alloc::vec![0; aw as usize * ah as usize], Rows::NONE)),
+            clip_masks,
+            mask_layers: [None; MASK_LAYERS as usize],
+            masks_open: 0,
             instances: RefCell::new([None, None]),
-            mask: RefCell::new(Vec::new()),
             staged: RefCell::new(Staged::default()),
             stage,
             runs: RefCell::new(Vec::new()),
@@ -448,7 +516,9 @@ impl Gpu {
                 sprites: Vec::new(),
                 quads: Vec::new(),
                 runs: Vec::new(),
+                uploads: Vec::new(),
                 shelves: Shelves::new(aw, ah),
+                mask_shelves: Shelves::new(aw, ah),
             }),
             seen: RefCell::new(None),
             mirrored: false,
@@ -460,7 +530,7 @@ impl Gpu {
     fn pipes(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        [atlas, narrow, wide, masks]: [&wgpu::Texture; 4],
+        [atlas, narrow, wide, masks, clip_masks]: [&wgpu::Texture; 5],
         w: u32,
         h: u32,
     ) -> Pipes {
@@ -531,12 +601,26 @@ impl Gpu {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let view = atlas.create_view(&wgpu::TextureViewDescriptor::default());
         let narrow_view = narrow.create_view(&wgpu::TextureViewDescriptor::default());
         let wide_view = wide.create_view(&wgpu::TextureViewDescriptor::default());
         let masks_view = masks.create_view(&wgpu::TextureViewDescriptor::default());
+        let clip_view = clip_masks.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("sumie sprite"),
             layout: &layout,
@@ -560,6 +644,10 @@ impl Gpu {
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: wgpu::BindingResource::TextureView(&masks_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&clip_view),
                 },
             ],
         });
@@ -736,7 +824,39 @@ impl Gpu {
             staged.boxes.clear();
         }
         drop(staged);
-        {
+        // A pass for each stretch of draws, a clip by a mask put into its layer between two.
+        let mut at = 0;
+        while at < pending.runs.len() {
+            if let (Pipe::Mask(k), ..) = pending.runs[at] {
+                let (layer, area, offset) = pending.uploads[k as usize];
+                encoder.copy_buffer_to_texture(
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &self.stage,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset,
+                            bytes_per_row: Some(stride(area.w, 1)),
+                            rows_per_image: None,
+                        },
+                    },
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.clip_masks,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d {
+                            x: area.x as u32,
+                            y: area.y as u32,
+                            z: layer,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::Extent3d {
+                        width: area.w,
+                        height: area.h,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                at += 1;
+                continue;
+            }
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("sumie draw"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -754,23 +874,55 @@ impl Gpu {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &self.pipes.bind, &[]);
-            for &(pipe, from, to) in &pending.runs {
+            while let Some(&(pipe, from, to)) = pending.runs.get(at) {
                 let (pipeline, instances) = match pipe {
                     Pipe::Sprite(Put::Over) => (&self.pipes.over, sprites),
                     Pipe::Sprite(Put::Replace) => (&self.pipes.replace, sprites),
                     Pipe::Quad => (&self.pipes.quad, quads),
+                    Pipe::Mask(_) => break,
                 };
+                at += 1;
                 let Some(instances) = instances else { continue };
                 pass.set_pipeline(pipeline);
                 pass.set_vertex_buffer(0, instances.slice(..));
                 pass.draw(0..4, from..to);
             }
         }
+        // The pages of the atlas, the rows used: they go in before what this submission draws.
+        let wide = pending.mask_shelves.w;
+        let put = |texture: &wgpu::Texture, bytes: &[u8], px: u32, (y, h): (u32, u32)| {
+            let row = (wide * px) as usize;
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d { x: 0, y, z: 0 },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &bytes[y as usize * row..(y + h) as usize * row],
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(wide * px),
+                    rows_per_image: None,
+                },
+                wgpu::Extent3d {
+                    width: wide,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+        };
+        let (page, rows) = &mut *self.mask_page.borrow_mut();
+        if let Some(r) = rows.take() {
+            put(&self.drawn[2], page, 1, r);
+        }
         self.queue.submit([encoder.finish()]);
         pending.sprites.clear();
         pending.quads.clear();
         pending.runs.clear();
+        pending.uploads.clear();
         pending.shelves.empty();
+        pending.mask_shelves.empty();
         *self.seen.borrow_mut() = None;
     }
 
@@ -900,26 +1052,26 @@ impl Gpu {
                     .unwrap_or((0, 0))
             }
         };
+        // Through the stage (each row padded to 256 bytes: a run of tiles is 128 bytes a row at the least).
         let wide = {
-            let mut staged = self.staged.borrow_mut();
-            let from = staged.bytes.len();
             let cpu = self.cpu.borrow();
+            let mut staged = self.staged.borrow_mut();
             let narrow = stride(w, 4);
-            let wide = !cpu
+            let (offset, room) = staged.room(narrow as usize, h as usize);
+            if cpu
                 .target()
-                .fine_narrow(d, &mut staged.bytes, narrow as usize / 4);
-            let step = if wide {
+                .fine_narrow(d, bytemuck::cast_slice_mut(room), narrow as usize / 4)
+            {
+                staged.boxes.push((offset, narrow, 0, at, (w, h)));
+                false
+            } else {
+                staged.bytes.truncate(offset as usize / 4);
                 let step = stride(w, 8);
                 cpu.target()
                     .fine_wide(d, &mut staged.bytes, step as usize / 4);
-                step
-            } else {
-                narrow
-            };
-            staged
-                .boxes
-                .push((from as u64 * 4, step, usize::from(wide), at, (w, h)));
-            wide
+                staged.boxes.push((offset, step, 1, at, (w, h)));
+                true
+            }
         };
         self.pending.borrow_mut().sprite(Sprite {
             dst: [d.x0 as f32, d.y0 as f32, w as f32, h as f32],
@@ -996,15 +1148,57 @@ impl Gpu {
 }
 
 impl Gpu {
-    /// Whether the quad pipeline can draw now: no layer open, nothing but a translation and a plain clip.
+    /// Whether the quad pipeline can draw now: no layer open, nothing but a translation and clips, the clips by a
+    /// mask no more than the GPU takes and on it.
     fn quads_ok(&mut self) -> bool {
-        !self.mirrored && self.cpu.get_mut().gpu_plain()
+        !self.mirrored && self.cpu.get_mut().gpu_plain() && self.sync_masks()
+    }
+
+    /// Puts the open clips by a mask the GPU does not have yet into their layers, in order with what is drawn (what
+    /// waits is drawn with what the layers held); `false` when more are open than it takes.
+    fn sync_masks(&mut self) -> bool {
+        let mut open = 0;
+        let mut stale = [None; MASK_LAYERS as usize];
+        for (k, (serial, area, _)) in self.cpu.get_mut().gpu_masks().enumerate() {
+            if k as u32 >= MASK_LAYERS {
+                return false;
+            }
+            open = k + 1;
+            if self.mask_layers[k] != Some(serial) && !area.is_empty() {
+                stale[k] = Some(area);
+            }
+        }
+        self.masks_open = open as i32;
+        for (k, area) in stale.into_iter().enumerate() {
+            let Some(area) = area else { continue };
+            let step = stride(area.w, 1) as usize;
+            let more = (step * area.h as usize) as u64;
+            if self.staged.get_mut().bytes.len() as u64 * 4 + more > self.stage.size() {
+                self.draw_sprites();
+            }
+            let Some((serial, _, alpha)) = self.cpu.get_mut().gpu_masks().nth(k) else {
+                continue;
+            };
+            let (offset, room) = self.staged.get_mut().room(step, area.h as usize);
+            for (out, row) in room
+                .chunks_exact_mut(step)
+                .zip(alpha.chunks_exact(area.w as usize))
+            {
+                out[..row.len()].copy_from_slice(row);
+            }
+            self.mask_layers[k] = Some(serial);
+            let pending = self.pending.get_mut();
+            let u = pending.uploads.len();
+            pending.uploads.push((k as u32, area, offset));
+            pending.runs.push((Pipe::Mask(u as u32), 0, 0));
+        }
+        true
     }
 
     /// Draws `shape` (local pixels) in `fill` on the GPU, as the CPU engine would; `false` when it cannot and the
     /// CPU engine has to.
     fn quad(&mut self, shape: cover::Shape, fill: Fill<'_>) -> bool {
-        if self.mirrored {
+        if !self.quads_ok() {
             return false;
         }
         let Some(placed) = self.cpu.get_mut().gpu_placed(shape) else {
@@ -1067,6 +1261,7 @@ impl Gpu {
             paint,
             clips,
             clip_rads,
+            masks: self.masks_open,
         };
         self.pending.get_mut().quad(q);
         true
@@ -1131,44 +1326,36 @@ impl Gpu {
             paint: [straight(color), at.0, at.1, 0],
             clips: clips.0,
             clip_rads: clips.1,
+            masks: self.masks_open,
         });
     }
 
     /// Room in the mask atlas for `w` by `h` (no larger than it), filled by `fill` (the bytes, zeroed, and the row
     /// stride) and staged; where it is.
     fn stage_mask(&mut self, w: u32, h: u32, fill: impl FnOnce(&mut [u8], usize)) -> (u32, u32) {
-        let step = stride(w, 1);
-        if self.staged.get_mut().bytes.len() as u64 * 4 + u64::from(step) * u64::from(h)
-            > self.stage.size()
-        {
-            self.draw_sprites();
-        }
-        let mut at = self.pending.get_mut().shelves.place(w, h);
+        let mut at = self.pending.get_mut().mask_shelves.place(w, h);
         if at.is_none() {
             self.draw_sprites();
-            at = self.pending.get_mut().shelves.place(w, h);
+            at = self.pending.get_mut().mask_shelves.place(w, h);
         }
         let at = at.unwrap_or((0, 0));
-        let mask = self.mask.get_mut();
-        mask.clear();
-        mask.resize(step as usize * h as usize, 0);
-        fill(mask, step as usize);
-        let staged = self.staged.get_mut();
-        let start = staged.bytes.len();
-        staged.bytes.extend(
-            mask.as_chunks::<4>()
-                .0
-                .iter()
-                .map(|b| u32::from_le_bytes(*b)),
-        );
-        staged.boxes.push((start as u64 * 4, step, 2, at, (w, h)));
+        let wide = self.pending.get_mut().mask_shelves.w as usize;
+        let (page, rows) = self.mask_page.get_mut();
+        rows.add(at.1, h);
+        // The box, zeroed (what lay there was for a draw gone up), then filled: a row every `wide` bytes.
+        let from = at.1 as usize * wide + at.0 as usize;
+        let room = &mut page[from..from + (h as usize - 1) * wide + w as usize];
+        for row in room.chunks_mut(wide) {
+            row[..w as usize].fill(0);
+        }
+        fill(room, wide);
         at
     }
 
     /// Puts on the glyphs in `sink`, a quad each, their coverage side by side in strips of the mask atlas. They are
     /// inside the clip, and so inside the picture, which the atlas is as wide as.
     fn put_glyphs(&mut self, sink: &GlyphSink) {
-        let most = self.pending.get_mut().shelves.w;
+        let most = self.pending.get_mut().mask_shelves.w;
         let rounds = self.cpu.get_mut().rounds();
         let glyphs = &sink.glyphs;
         let mut first = 0;

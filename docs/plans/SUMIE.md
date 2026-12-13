@@ -529,6 +529,13 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    to the bit; mutants killed (the clamps to the picture went: the clip never reaches past it). The gallery stays the
    CPU engine's picture; 80 ms over the 64 Fusuma pages (79 Cyberdeck, from 136). The atlas is not kept between
    frames yet, so every glyph goes up every frame: that, and the wait for the GPU on each page, is what is left.
+   Then clips: up to two rounded clips ride on every quad, and clips by a path (up to four deep) are layers of a
+   texture array the quad shader multiplies by, masks first and rounded clips after, each rounded as `clip_cover`
+   rounds (tests with crossing arcs, nested masks and a mask put where another was while its drawing still waited;
+   mutants killed). A mask goes up as a copy between two render passes, in order with what is drawn, not as a submit.
+   Masks lie tightly in a page of the atlas sent as the rows used (a stage pads every row to 256 bytes: ten times a
+   small icon). Gallery: still the CPU engine's picture to within 1 on a pixel; 53 ms (Fusuma) and 76 (Cyberdeck)
+   over 64 pages, against 18 and 25 for the CPU engine, ±5 from run to run.
 4. **Layers** as textures: opacity, blend and compose modes, masks, filters, blur on the GPU.
 5. **The hosts**: the desktop presents the texture with no read-back; `PixelFormat` gains `Gpu`, chosen when there is
    an adapter; WebGPU.

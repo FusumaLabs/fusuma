@@ -5,6 +5,8 @@ struct Size { size: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(1) var atlas: texture_2d<f32>;
 // Coverage the CPU worked out (of a path), a byte a pixel.
 @group(0) @binding(4) var masks: texture_2d<f32>;
+// The clips by a mask, each at its place in its layer.
+@group(0) @binding(5) var clip_masks: texture_2d_array<f32>;
 
 struct Out {
     @builtin(position) pos: vec4<f32>,
@@ -15,7 +17,7 @@ struct Out {
     @location(1) @interpolate(flat) inner: vec4<i32>,
     @location(2) @interpolate(flat) rads: vec4<i32>,
     @location(3) @interpolate(flat) paint: vec4<u32>,
-    // Up to two rounded clips (x0, y0, x1, y1), and their radii (below 0 for none).
+    // Up to two rounded clips (x0, y0, x1, y1), their radii (below 0 for none), and how many clips by a mask.
     @location(4) @interpolate(flat) clip0: vec4<i32>,
     @location(5) @interpolate(flat) clip1: vec4<i32>,
     @location(6) @interpolate(flat) clip_rads: vec4<i32>,
@@ -110,14 +112,20 @@ fn cover(r: vec4<i32>, rad: i32, x: i32, y: i32) -> i32 {
     // Mixed in as the CPU engine mixes: the opaque colour at `coverage × alpha / 255` (rounded down), which the
     // blending puts on as `src × a + dst × (255 - a)`, to the nearest.
     var a = u32(cov) * c.a / 255u;
-    // Then what the rounded clips take, each rounded: `clip_cover` and `mask_alpha`.
-    if v.clip_rads.x >= 0 {
-        var k = u32(cover(v.clip0, v.clip_rads.x, x, y));
-        if v.clip_rads.y >= 0 {
-            k = (k * u32(cover(v.clip1, v.clip_rads.y, x, y)) + 127u) / 255u;
-        }
-        a = (a * k + 127u) / 255u;
+    // Then what the clips take, the masks first and the rounded ones after, each rounded: `clip_cover` and
+    // `mask_alpha`. (255 first: the first clip is its own coverage, and no clip takes nothing.)
+    var k = 255u;
+    for (var i = 0; i < v.clip_rads.z; i++) {
+        let m = u32(round(textureLoad(clip_masks, vec2<i32>(x, y), i, 0).r * 255.0));
+        k = (k * m + 127u) / 255u;
     }
+    if v.clip_rads.x >= 0 {
+        k = (k * u32(cover(v.clip0, v.clip_rads.x, x, y)) + 127u) / 255u;
+    }
+    if v.clip_rads.y >= 0 {
+        k = (k * u32(cover(v.clip1, v.clip_rads.y, x, y)) + 127u) / 255u;
+    }
+    a = (a * k + 127u) / 255u;
     if a == 0u {
         discard;
     }

@@ -240,6 +240,54 @@ where
         .unwrap();
     }
     r.restore().unwrap();
+    // Inside a clip by a path, a second one inside that, and a rounded clip inside both: each takes its share.
+    r.save().unwrap();
+    let cut = [
+        PathCmd::MoveTo(Point::new(170, 5)),
+        PathCmd::LineTo(Point::new(318, 30)),
+        PathCmd::LineTo(Point::new(300, 140)),
+        PathCmd::LineTo(Point::new(160, 110)),
+        PathCmd::Close,
+    ];
+    assert!(r.clip_path(&cut).unwrap());
+    r.fill_rect(
+        Rect::new(150, 0, 170, 150),
+        0,
+        Color::rgba(250, 120, 0, 160),
+    )
+    .unwrap();
+    let lens = [
+        PathCmd::MoveTo(Point::new(190, 20)),
+        PathCmd::CubicTo(
+            Point::new(330, -10),
+            Point::new(330, 150),
+            Point::new(190, 120),
+        ),
+        PathCmd::Close,
+    ];
+    assert!(r.clip_path(&lens).unwrap());
+    r.fill_path(&star, Color::rgba(0, 80, 200, 220)).unwrap();
+    let mid = TextStyle::new(18, Color::rgba(255, 255, 240, 240)).font(Font::Sans);
+    r.draw_text("masked twice over", Point::new(185, 60), &mid)
+        .unwrap();
+    r.clip_rounded(Rect::new(200, 40, 100, 80), 30).unwrap();
+    r.fill_rect(
+        Rect::new(150, 0, 170, 150),
+        8,
+        Color::rgba(30, 200, 90, 120),
+    )
+    .unwrap();
+    r.restore().unwrap();
+    // Another clip where the first was, while what was drawn inside the first still waits to go on.
+    r.save().unwrap();
+    assert!(r.clip_path(&lens).unwrap());
+    r.fill_rect(
+        Rect::new(150, 0, 170, 150),
+        0,
+        Color::rgba(120, 0, 160, 140),
+    )
+    .unwrap();
+    r.restore().unwrap();
     let white = TextStyle::new(19, Color::WHITE).font(Font::Mono);
     r.draw_text("over the clip", Point::new(160, 150), &white)
         .unwrap();

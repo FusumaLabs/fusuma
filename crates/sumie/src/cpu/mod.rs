@@ -278,6 +278,9 @@ struct State {
 struct ClipMask {
     area: Rect,
     from: usize,
+    /// Which clip this is, of all the renderer made: what the GPU engine knows it has (or not) by.
+    #[cfg(feature = "gpu")]
+    serial: u32,
 }
 
 #[cfg(feature = "alloc")]
@@ -561,6 +564,9 @@ pub struct Embedded<T, L = [u16; 0]> {
     /// Room a clip by a path is worked out in, kept from one clip to the next.
     #[cfg(feature = "alloc")]
     mask_room: alloc::vec::Vec<u8>,
+    /// How many clips by a mask were made (the last one's serial).
+    #[cfg(feature = "gpu")]
+    mask_serial: u32,
     /// The room of what is drawn under a transform (`transform::through_scratch`): its picture, its layers and the box's
     /// coverage, kept from one drawing to the next.
     #[cfg(feature = "alloc")]
@@ -634,6 +640,8 @@ impl<P: Pixel, T: DrawTarget<Color = P>, L> Embedded<T, L> {
             masks: alloc::vec::Vec::new(),
             #[cfg(feature = "alloc")]
             mask_room: alloc::vec::Vec::new(),
+            #[cfg(feature = "gpu")]
+            mask_serial: 0,
             #[cfg(feature = "alloc")]
             scratch: [alloc::vec::Vec::new(), alloc::vec::Vec::new()],
             #[cfg(feature = "alloc")]
@@ -941,7 +949,16 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
             self.mask_data.extend_from_slice(&alpha[from..from + aw]);
         }
         self.masks.truncate(open);
-        self.masks.push(ClipMask { area, from: start });
+        #[cfg(feature = "gpu")]
+        {
+            self.mask_serial = self.mask_serial.wrapping_add(1);
+        }
+        self.masks.push(ClipMask {
+            area,
+            from: start,
+            #[cfg(feature = "gpu")]
+            serial: self.mask_serial,
+        });
         self.mask_room = alpha;
         self.state.masks = self.state.masks.saturating_add(1);
         self.state.clip = area;
@@ -971,10 +988,21 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         self.gpu_plain().then(|| self.placed(shape))
     }
 
-    /// For the GPU engine: whether nothing but a translation and a clip by a rectangle, rounded or not, apply.
+    /// For the GPU engine: whether nothing but a translation and clips apply (by a rectangle, rounded or not, or by
+    /// a mask: [`gpu_masks`](Self::gpu_masks)).
     #[cfg(feature = "gpu")]
     pub(crate) const fn gpu_plain(&self) -> bool {
-        self.state.xf.is_none() && self.state.masks == 0
+        self.state.xf.is_none()
+    }
+
+    /// For the GPU engine: the clips by a mask that are open, in order (each its serial, its area in device pixels and
+    /// its coverage, row by row). The clip lies inside every one's area: it only narrows while they are open.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn gpu_masks(&self) -> impl Iterator<Item = (u32, Rect, &[u8])> {
+        self.open_masks().iter().map(|m| {
+            let n = m.area.w as usize * m.area.h as usize;
+            (m.serial, m.area, &self.mask_data[m.from..m.from + n])
+        })
     }
 
     /// For the GPU engine: the rounded clips open (device pixels), whose coverage every pixel drawn is multiplied by.

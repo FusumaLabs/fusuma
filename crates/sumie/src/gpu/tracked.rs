@@ -148,11 +148,11 @@ impl Tracked {
         }
     }
 
-    /// The box `d` (inside the picture) appended to `out` as each pixel's colour straight with its alpha
-    /// (`0xAARRGGBB`), every row padded to `stride` words: put on as `colour × alpha`, rounded once. `false`, and
-    /// nothing appended, when a pixel of it is translucent and written more than once: it is only its premultiplied
-    /// 8 bits, which [`fine_wide`](Self::fine_wide) sends.
-    pub fn fine_narrow(&self, d: Dirty, out: &mut Vec<u32>, stride: usize) -> bool {
+    /// The box `d` (inside the picture) written into `out` as each pixel's colour straight with its alpha
+    /// (`0xAARRGGBB`), a row every `stride` words: put on as `colour × alpha`, rounded once. `false`, and nothing
+    /// written, when a pixel of it is translucent and written more than once: it is only its premultiplied 8 bits,
+    /// which [`fine_wide`](Self::fine_wide) sends.
+    pub fn fine_narrow(&self, d: Dirty, out: &mut [u32], stride: usize) -> bool {
         let w = usize::from(self.frame.width());
         let pixels = self.frame.pixels();
         let n = (d.x1 - d.x0) as usize;
@@ -169,17 +169,15 @@ impl Tracked {
         if !straight {
             return false;
         }
-        out.reserve(stride * (d.y1 - d.y0) as usize);
-        for y in d.y0..d.y1 {
+        for (k, y) in (d.y0..d.y1).enumerate() {
             let at = y as usize * w + d.x0 as usize;
-            let from = out.len();
-            out.extend_from_slice(&pixels[at..at + n]);
-            for (o, f) in out[from..].iter_mut().zip(&self.fine[at..at + n]) {
+            let row = &mut out[k * stride..k * stride + n];
+            row.copy_from_slice(&pixels[at..at + n]);
+            for (o, f) in row.iter_mut().zip(&self.fine[at..at + n]) {
                 if *f != 0 {
                     *o = *f;
                 }
             }
-            out.resize(from + stride, 0);
         }
         true
     }
