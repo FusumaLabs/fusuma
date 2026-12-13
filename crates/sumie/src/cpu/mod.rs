@@ -995,6 +995,12 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         self.state.xf.is_none()
     }
 
+    /// For the GPU engine: the translation and the clip (device pixels) a path is rasterized with now.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn gpu_where(&self) -> ((i64, i64), Rect) {
+        (self.offset(), self.state.clip)
+    }
+
     /// For the GPU engine: the clips by a mask that are open, in order (each its serial, its area in device pixels and
     /// its coverage, row by row). The clip lies inside every one's area: it only narrows while they are open.
     #[cfg(feature = "gpu")]

@@ -108,9 +108,10 @@ where
             next(256) as u8,
             next(256) as u8,
         );
-        match next(5) {
+        match next(6) {
             0 => r.fill_rect(rect, next(60), color).unwrap(),
             1 => r.stroke_rect(rect, next(60), next(12) + 1, color).unwrap(),
+            5 => r.stroke_rect(rect, 0, next(9) + 1, color).unwrap(),
             2 => r
                 .fill_circle(fusuma_render::Point::new(rect.x, rect.y), next(40), color)
                 .unwrap(),
@@ -209,6 +210,13 @@ where
         PathCmd::Close,
     ];
     r.fill_path(&star, Color::rgba(20, 140, 60, 200)).unwrap();
+    r.stroke_path_dashed(
+        &knot,
+        3,
+        fusuma_render::dash::Dash::new(9, 5),
+        Color::rgba(0, 0, 0, 160),
+    )
+    .unwrap();
     for (i, size) in [11, 14, 17, 23, 31].into_iter().enumerate() {
         let style =
             TextStyle::new(size, Color::rgba(10, 10, 20, 230 - 30 * i as u8)).font(Font::Sans);
@@ -303,5 +311,34 @@ fn paths_and_text_as_coverage_are_the_cpu_engines_pixels() {
     masks(&mut c);
     let (mean, most, at) = apart(&g, &c, 320, 240);
     println!("masks: mean {mean:.4}/255, largest {most} at {at:?}");
+    assert_eq!(most, 0, "{mean} at {at:?}");
+}
+
+#[test]
+fn paths_drawn_again_from_what_was_kept_are_the_same_picture() {
+    use fusuma_render::{PathCmd, Point};
+    let Some(mut g) = gpu(320, 240) else { return };
+    let mut c = cpu_twin(320, 240);
+    // The whole scene twice: the second time every path is the one kept from the first.
+    for _ in 0..2 {
+        masks(&mut g);
+        masks(&mut c);
+    }
+    // The same path moved: not the kept one.
+    let wedge = [
+        PathCmd::MoveTo(Point::new(0, 0)),
+        PathCmd::LineTo(Point::new(40, 6)),
+        PathCmd::LineTo(Point::new(9, 37)),
+        PathCmd::Close,
+    ];
+    for r in [&mut g as &mut dyn Renderer<Error = _>, &mut c] {
+        for k in 0..4 {
+            r.save().unwrap();
+            r.translate(30 + 50 * k, 180).unwrap();
+            r.fill_path(&wedge, Color::rgba(90, 20, 200, 200)).unwrap();
+            r.restore().unwrap();
+        }
+    }
+    let (mean, most, at) = apart(&g, &c, 320, 240);
     assert_eq!(most, 0, "{mean} at {at:?}");
 }

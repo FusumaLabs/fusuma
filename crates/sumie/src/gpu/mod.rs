@@ -29,6 +29,7 @@ use crate::Embedded;
 use crate::cpu::{GlyphSink, Spans, round_rect};
 use crate::raster::cover;
 
+mod kept;
 mod split;
 mod tracked;
 
@@ -325,9 +326,11 @@ pub struct Gpu {
     drawn: [wgpu::Texture; 2],
     /// Room for the coverage of a path, and for its mask.
     spans: RefCell<Spans>,
-    /// Room for the glyphs of a text, and for a path's coverage split.
+    /// Room for the glyphs of a text, for a path's coverage split and cut, and the paths kept between frames.
     glyphs: Option<GlyphSink>,
     split: RefCell<split::Split>,
+    cut: kept::Cut,
+    kept: kept::Kept,
     /// Coverage the CPU worked out (of paths and glyphs), each box's bytes one after another, row by row: as it
     /// fills, and on the GPU (read by its byte's place).
     mask_bytes: RefCell<Vec<u8>>,
@@ -502,6 +505,8 @@ impl Gpu {
             spans: RefCell::new(Spans::default()),
             glyphs: None,
             split: RefCell::new(split::Split::default()),
+            cut: kept::Cut::default(),
+            kept: kept::Kept::default(),
             mask_bytes: RefCell::new(Vec::new()),
             masks,
             clip_masks,
@@ -1247,37 +1252,77 @@ impl Gpu {
         true
     }
 
-    /// Draws the coverage of `path` (filled, or stroked `stroke` wide) in `color` as a mask the GPU mixes, as the CPU
-    /// engine mixes it; `false` when the CPU engine has to draw it.
+    /// Draws the coverage of `path` (filled, or stroked `stroke` wide) in `color`: what it covers wholly as plain
+    /// quads, its edges as masks the GPU mixes as the CPU engine mixes them; kept for the next time it is drawn at
+    /// the same place. `false` when the CPU engine has to draw it.
     fn path_mask(&mut self, path: &[PathCmd], stroke: Option<u32>, color: Color) -> bool {
-        let mut spans = core::mem::take(self.spans.get_mut());
-        let mut ok = self
-            .cpu
-            .get_mut()
-            .gpu_path_cover(path, stroke, &mut spans)
-            .is_some();
-        if ok {
-            ok = self.put_mask(&spans, color);
+        if !self.cpu.get_mut().gpu_plain() {
+            return false;
         }
-        *self.spans.get_mut() = spans;
+        let (offset, clip) = self.cpu.get_mut().gpu_where();
+        let place = kept::Place { offset, clip };
+        // Lent out while the engine draws with what it holds.
+        let mut kept = core::mem::take(&mut self.kept);
+        let ok = match kept.get(path, stroke, place) {
+            Some(cut) => self.put_cut(cut, color),
+            None => {
+                let mut cut = core::mem::take(&mut self.cut);
+                let ok = self.cut_path(path, stroke, &mut cut) && self.put_cut(&cut, color);
+                if ok {
+                    kept.keep(path, stroke, place, &cut);
+                }
+                self.cut = cut;
+                ok
+            }
+        };
+        self.kept = kept;
         ok
     }
 
-    /// Puts `spans` on as a mask of `color`. They are inside the clip, and so inside the picture.
-    /// `false`, with nothing done, when a clip's corner is too large for the GPU.
-    fn put_mask(&mut self, spans: &Spans, color: Color) -> bool {
-        let (x0, y0, x1, y1) = spans.area;
-        if x0 >= x1 || y0 >= y1 {
+    /// Rasterizes `path` into `cut`: its wholly covered rectangles, and its edges box by box. `false` when the CPU
+    /// engine has to draw it.
+    fn cut_path(&mut self, path: &[PathCmd], stroke: Option<u32>, cut: &mut kept::Cut) -> bool {
+        cut.clear();
+        let spans = self.spans.get_mut();
+        if self
+            .cpu
+            .get_mut()
+            .gpu_path_cover(path, stroke, spans)
+            .is_none()
+        {
+            return false;
+        }
+        let split = self.split.get_mut();
+        split.of(&spans.runs);
+        cut.solids.extend_from_slice(&split.solids);
+        for (k, &(b, _)) in split.boxes.iter().enumerate() {
+            let w = (b[2] - b[0]) as usize;
+            let from = cut.bytes.len();
+            cut.bytes.resize(from + w * (b[3] - b[1]) as usize, 0);
+            let room = &mut cut.bytes[from..];
+            for &i in &split.order[split.first[k] as usize..split.first[k + 1] as usize] {
+                let (y, x, n, at) = spans.runs[i as usize];
+                let to = (y - b[1]) as usize * w + (x - b[0]) as usize;
+                room[to..to + n as usize]
+                    .copy_from_slice(&spans.alpha[at as usize..][..n as usize]);
+            }
+            cut.boxes.push(b);
+        }
+        true
+    }
+
+    /// Puts `cut` on in `color`; `false`, with nothing done, when a clip's corner is too large for the GPU. It is
+    /// inside the clip, and so inside the picture.
+    fn put_cut(&mut self, cut: &kept::Cut, color: Color) -> bool {
+        let area = cut.area();
+        if area[0] >= area[2] || area[1] >= area[3] {
             return true;
         }
-        let Some(clips) = self.clips_near([x0, y0, x1, y1]) else {
+        let Some(clips) = self.clips_near(area) else {
             return false;
         };
         self.put_drawn();
-        // What it covers wholly as plain quads; its edges, box by box, as masks.
-        let mut split = core::mem::take(self.split.get_mut());
-        split.of(&spans.runs);
-        for &area in &split.solids {
+        for &area in &cut.solids {
             self.pending.get_mut().quad(Quad {
                 area,
                 outer: area,
@@ -1289,20 +1334,15 @@ impl Gpu {
                 masks: self.masks_open,
             });
         }
-        for (k, &(b, _)) in split.boxes.iter().enumerate() {
-            let runs = &split.order[split.first[k] as usize..split.first[k + 1] as usize];
+        let mut from = 0;
+        for &b in &cut.boxes {
             let (w, h) = ((b[2] - b[0]) as u32, (b[3] - b[1]) as u32);
-            let at = self.stage_mask(w, h, |mask| {
-                for &i in runs {
-                    let (y, x, n, from) = spans.runs[i as usize];
-                    let at = (y - b[1]) as usize * w as usize + (x - b[0]) as usize;
-                    mask[at..at + n as usize]
-                        .copy_from_slice(&spans.alpha[from as usize..][..n as usize]);
-                }
-            });
+            let n = w as usize * h as usize;
+            let bytes = &cut.bytes[from..from + n];
+            from += n;
+            let at = self.stage_mask(w, h, |mask| mask.copy_from_slice(bytes));
             self.mask_quad(b, at, color, clips);
         }
-        *self.split.get_mut() = split;
         true
     }
 
@@ -1527,6 +1567,30 @@ impl Renderer for Gpu {
             if width.saturating_mul(2) >= rect.w.min(rect.h) {
                 return self.fill_rect(rect, radius, color);
             }
+            if radius.min(rect.w / 2).min(rect.h / 2) == 0 {
+                // Four bars: top and bottom full width, left and right between them.
+                let side = rect.h - 2 * width;
+                let bars = [
+                    Rect::new(rect.x, rect.y, rect.w, width),
+                    Rect::new(
+                        rect.x,
+                        rect.bottom().saturating_sub(width as i32),
+                        rect.w,
+                        width,
+                    ),
+                    Rect::new(rect.x, rect.y.saturating_add(width as i32), width, side),
+                    Rect::new(
+                        rect.right().saturating_sub(width as i32),
+                        rect.y.saturating_add(width as i32),
+                        width,
+                        side,
+                    ),
+                ];
+                for bar in bars {
+                    self.fill_rect(bar, 0, color)?;
+                }
+                return Ok(());
+            }
             if radius.min(rect.w / 2).min(rect.h / 2) > 0 {
                 let outer = i64::from(radius) * 256;
                 let ring = cover::Shape {
@@ -1697,16 +1761,6 @@ impl Renderer for Gpu {
             return Ok(());
         }
         self.cpu(|c| c.stroke_path(path, width, color))
-    }
-
-    fn stroke_path_dashed(
-        &mut self,
-        path: &[PathCmd],
-        width: u32,
-        dash: fusuma_render::dash::Dash,
-        color: Color,
-    ) -> Result<(), Self::Error> {
-        self.cpu(|c| c.stroke_path_dashed(path, width, dash, color))
     }
 
     fn draw_text(&mut self, text: &str, at: Point, style: &TextStyle) -> Result<(), Self::Error> {
