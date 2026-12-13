@@ -29,6 +29,7 @@ use crate::Embedded;
 use crate::cpu::{GlyphSink, Spans, round_rect};
 use crate::raster::cover;
 
+mod split;
 mod tracked;
 
 use tracked::{Dirty, Tracked};
@@ -334,8 +335,9 @@ pub struct Gpu {
     drawn: [wgpu::Texture; 3],
     /// Room for the coverage of a path, and for its mask.
     spans: RefCell<Spans>,
-    /// Room for the glyphs of a text.
+    /// Room for the glyphs of a text, and for a path's coverage split.
     glyphs: Option<GlyphSink>,
+    split: RefCell<split::Split>,
     /// The mask atlas as it is filled before it goes up (as wide as the atlas, row after row), and how many of its rows
     /// are used: masks lie in it tightly, where the stage would pad each row of each to 256 bytes.
     mask_page: RefCell<(Vec<u8>, Rows)>,
@@ -502,6 +504,7 @@ impl Gpu {
             drawn: [narrow, wide, masks],
             spans: RefCell::new(Spans::default()),
             glyphs: None,
+            split: RefCell::new(split::Split::default()),
             mask_page: RefCell::new((alloc::vec![0; aw as usize * ah as usize], Rows::NONE)),
             clip_masks,
             mask_layers: [None; MASK_LAYERS as usize],
@@ -1294,19 +1297,35 @@ impl Gpu {
             return false;
         };
         self.put_drawn();
-        let (w, h) = ((x1 - x0) as u32, (y1 - y0) as u32);
-        let at = self.stage_mask(w, h, |mask, step| {
-            for &(y, x, n, from) in &spans.runs {
-                let at = (y - y0) as usize * step + (x - x0) as usize;
-                let out = &mut mask[at..at + n as usize];
-                if from == u32::MAX {
-                    out.fill(255);
-                } else {
-                    out.copy_from_slice(&spans.alpha[from as usize..][..n as usize]);
+        // What it covers wholly as plain quads; its edges, box by box, as masks.
+        let mut split = core::mem::take(self.split.get_mut());
+        split.of(&spans.runs);
+        for &area in &split.solids {
+            self.pending.get_mut().quad(Quad {
+                area,
+                outer: area,
+                inner: [0; 4],
+                rads: [0, -1, 0, 0],
+                paint: [straight(color), 0, 0, 0],
+                clips: clips.0,
+                clip_rads: clips.1,
+                masks: self.masks_open,
+            });
+        }
+        for (k, &(b, _)) in split.boxes.iter().enumerate() {
+            let runs = &split.order[split.first[k] as usize..split.first[k + 1] as usize];
+            let (w, h) = ((b[2] - b[0]) as u32, (b[3] - b[1]) as u32);
+            let at = self.stage_mask(w, h, |mask, step| {
+                for &i in runs {
+                    let (y, x, n, from) = spans.runs[i as usize];
+                    let at = (y - b[1]) as usize * step + (x - b[0]) as usize;
+                    mask[at..at + n as usize]
+                        .copy_from_slice(&spans.alpha[from as usize..][..n as usize]);
                 }
-            }
-        });
-        self.mask_quad([x0, y0, x1, y1], at, color, clips);
+            });
+            self.mask_quad(b, at, color, clips);
+        }
+        *self.split.get_mut() = split;
         true
     }
 

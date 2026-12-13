@@ -5,7 +5,9 @@
     clippy::cast_possible_wrap
 )]
 //! The S3 gate of `docs/plans/SUMIE.md`: every gallery page, in both designs and both themes, drawn by sumie's GPU
-//! engine and its CPU engine, how far apart the pictures are and how long each takes. Run on its own:
+//! engine and its CPU engine, how far apart the pictures are and how long each takes: the GPU's frame waited for
+//! (its latency) and frames one after another, waited for at the end (what a window drawing each frame gets). Run on
+//! its own:
 //!
 //! ```sh
 //! cargo test --release -p fusuma-platform-desktop --features gpu --test gpu_pages -- --ignored --nocapture
@@ -38,7 +40,7 @@ fn the_gpu_draws_every_page_as_the_cpu() {
         return;
     };
     let (mut worst, mut most_off) = ((0.0f64, String::new()), 0u8);
-    let mut times = [(0.0f64, 0.0f64); 2];
+    let mut times = [(0.0f64, 0.0f64, 0.0f64); 2];
     for design in [0u8, 1] {
         for dark in [true, false] {
             for page in Showcase::page_names() {
@@ -54,10 +56,20 @@ fn the_gpu_draws_every_page_as_the_cpu() {
                     g.texture();
                     g.device().poll(wgpu_wait()).ok();
                 });
+                // Twenty frames in a row, the GPU drawing one while the next is made.
+                let t = std::time::Instant::now();
+                for _ in 0..20 {
+                    s.invalidate();
+                    s.frame(&mut g).unwrap();
+                    g.texture();
+                }
+                g.device().poll(wgpu_wait()).ok();
+                let tr = t.elapsed().as_secs_f64() * 1e3 / 20.0;
                 let tc = time(&mut s, &mut |s| {
                     s.frame(&mut c).unwrap();
                 });
                 times[usize::from(design)].0 += tg;
+                times[usize::from(design)].2 += tr;
                 times[usize::from(design)].1 += tc;
                 let px = |r: &dyn Probe, x: i32, y: i32| r.pixel(x, y).unwrap();
                 let (mut sum, mut most, mut at) = (0u64, 0u8, (0, 0));
@@ -107,9 +119,9 @@ fn the_gpu_draws_every_page_as_the_cpu() {
         "worst mean {:.3} on {}; largest {most_off}",
         worst.0, worst.1
     );
-    for (k, (a, b)) in times.iter().enumerate() {
+    for (k, (a, b, r)) in times.iter().enumerate() {
         eprintln!(
-            "{}: gpu {a:.1} ms, cpu {b:.1} ms",
+            "{}: gpu {a:.1} ms (in a row {r:.1}), cpu {b:.1} ms",
             ["fusuma", "cyberdeck"][k]
         );
     }

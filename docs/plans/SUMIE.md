@@ -536,6 +536,10 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    Masks lie tightly in a page of the atlas sent as the rows used (a stage pads every row to 256 bytes: ten times a
    small icon). Gallery: still the CPU engine's picture to within 1 on a pixel; 53 ms (Fusuma) and 76 (Cyberdeck)
    over 64 pages, against 18 and 25 for the CPU engine, ±5 from run to run.
+   A path's coverage is split (`gpu/split.rs`): what it covers wholly goes as plain quads, rectangles merged down
+   the rows, its edges in narrow boxes as masks, so a panel is a few thin strips of bytes, not its box. The gate now
+   also times twenty frames in a row, the GPU drawing one while the next is made (what a window gets): Fusuma 19 ms
+   against the CPU engine's 17, Cyberdeck 39 against 25; one frame waited for, 37 and 53.
 4. **Layers** as textures: opacity, blend and compose modes, masks, filters, blur on the GPU.
 5. **The hosts**: the desktop presents the texture with no read-back; `PixelFormat` gains `Gpu`, chosen when there is
    an adapter; WebGPU.
