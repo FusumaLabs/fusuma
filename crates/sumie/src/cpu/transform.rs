@@ -133,6 +133,12 @@ where
     /// For the GPU engine, which draws a group alone and puts it back itself: opens a layer as `push_alone` does (the
     /// clip set to its area) that keeps nothing here. Its area and the device box of `rect` (device pixels), or `None`
     /// when it has no area (a layer that does nothing is open).
+    /// For the GPU engine: the clip's box and the move from user space to device pixels.
+    #[cfg(feature = "gpu")]
+    pub(crate) const fn gpu_clip(&self) -> (Rect, (i32, i32)) {
+        (self.state.clip, (self.state.tx, self.state.ty))
+    }
+
     #[cfg(feature = "gpu")]
     pub(crate) fn gpu_push_alone(
         &mut self,

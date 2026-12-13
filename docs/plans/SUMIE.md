@@ -628,7 +628,17 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    see-through hole; a full opaque layer first leaves the spare textures holding something past each box, so a read
    outside it shows). Mutants killed; the bounds of the shadow's move are one unsigned comparison, and a zero-sigma
    branch, a clamp `Boxes` already keeps and a clear-alpha branch were removed. Four shadows and four blurs of
-   200 px boxes: 6.1 ms a frame, against 20.8 through the copy. Left on the copy: `blur_backdrop`.
+   200 px boxes: 6.1 ms a frame, against 20.8 through the copy.
+
+   `blur_backdrop` (frosted glass) closes the layer pipeline: the area inside the rounded clip is kept and cleared, an
+   opaque white box drawn through every clip leaves their coverage in its alpha, and the kept picture, blurred by the
+   same passes as the CPU engine's (`blur_passes`), is put over itself by that coverage. Bit-exact
+   (`backdrop_blurs_are_the_cpu_engines_pixels`: radii of one pass and many, rounded and square, moved, at the edge,
+   in a clip by a path, a faded layer and a mask layer, over a see-through hole). A mask layer under a transform or of
+   the wrong size, which the CPU engine turns into a plain layer or a clip by the mask, now keeps nothing on the GPU
+   either. So no layer reads the picture back any more; the copy is left only for a backdrop blur the GPU cannot clip
+   (under a turn, or inside more clips by a path than `MASK_LAYERS`), and the code that kept layers on the copy was
+   removed. Mutants killed but one, equivalent (a check that skips a pass over a box of no size).
 4. **Layers** as textures: opacity, blend and compose modes, masks, filters, blur on the GPU.
 5. **The hosts**: the desktop presents the texture with no read-back; `PixelFormat` gains `Gpu`, chosen when there is
    an adapter; WebGPU.

@@ -5,6 +5,7 @@
 // 1: by the Porter-Duff operator `k.w` (`Compose::apply`, in the order of its variants);
 // 2: the group times the mask over the device box `at`, then over what was kept;
 // 4: the group (blurred, for a blur) over the shadow in `mask` when `k.w` is 1 (a drop shadow), over what was kept;
+// 5: the blurred backdrop in `mask` over what was kept, by the coverage of the clip in the group's alpha;
 // 3: the group through the colour matrix `m` (`filter::Matrix::apply`; the alpha kept, as every filter but opacity,
 //    which is a faded layer, keeps it), then over what was kept.
 struct Area { area: vec4<f32>, size: vec4<f32>, k: vec4<u32>, at: vec4<i32>, m: array<vec4<i32>, 3> };
@@ -108,6 +109,10 @@ fn colour(p: vec4<u32>) -> vec4<u32> {
                 under = over(b, vec4<u32>(round(textureLoad(mask, at, 0) * 255.0)), 255u);
             }
             return vec4<f32>(over(under, g, 255u)) / 255.0;
+        }
+        case 5u: {
+            let blurred = vec4<u32>(round(textureLoad(mask, at, 0) * 255.0));
+            return vec4<f32>(over(b, blurred, g.a)) / 255.0;
         }
         default: {}
     }

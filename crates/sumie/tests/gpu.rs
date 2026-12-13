@@ -1249,3 +1249,121 @@ fn blurs_and_drop_shadows_are_the_cpu_engines_pixels() {
     eprintln!("blur layers: mean {mean:.4}/255, largest {most} at {at:?}");
     assert_eq!(most, 0, "{mean} at {at:?}");
 }
+
+/// Frosted glass: backdrop blurs of several radii (one pass and many), rounded and square, moved, at the picture's
+/// edge, inside a clip by a path and a rounded clip, inside a faded layer, over a busy ground with a see-through hole;
+/// and some of no area.
+fn backdrops<R: Renderer>(r: &mut R)
+where
+    R::Error: core::fmt::Debug,
+{
+    use fusuma_render::{Compose, Gradient, PathCmd, Point};
+    r.clear(Color::rgb(255, 255, 255)).unwrap();
+    for i in 0..16 {
+        let c = Color::rgb((i * 16) as u8, (255 - i * 13) as u8, ((i * 71) % 255) as u8);
+        r.fill_rect(Rect::new(i * 20, 0, 10, 240), 0, c).unwrap();
+    }
+    r.fill_gradient(
+        Rect::new(0, 100, 320, 40),
+        0,
+        Gradient::horizontal(Color::rgba(0, 0, 0, 200), Color::rgba(250, 250, 0, 120)),
+    )
+    .unwrap();
+    r.push_compose_layer(Rect::new(0, 200, 320, 40), Compose::DestOut)
+        .unwrap();
+    r.fill_rect(Rect::new(0, 200, 320, 40), 0, Color::rgba(0, 0, 0, 180))
+        .unwrap();
+    r.pop_layer().unwrap();
+    for (i, (blur, radius)) in [(1u32, 0u32), (3, 8), (8, 16), (20, 30)]
+        .into_iter()
+        .enumerate()
+    {
+        assert!(
+            r.blur_backdrop(Rect::new(8 + 78 * i as i32, 10, 70, 80), radius, blur)
+                .unwrap()
+        );
+    }
+    r.save().unwrap();
+    r.translate(-20, 150).unwrap();
+    r.blur_backdrop(Rect::new(0, 0, 90, 80), 12, 5).unwrap();
+    r.restore().unwrap();
+    r.save().unwrap();
+    let wedge = [
+        PathCmd::MoveTo(Point::new(100, 120)),
+        PathCmd::LineTo(Point::new(220, 140)),
+        PathCmd::LineTo(Point::new(140, 235)),
+        PathCmd::Close,
+    ];
+    r.clip_path(&wedge).unwrap();
+    r.clip_rounded(Rect::new(90, 110, 120, 120), 30).unwrap();
+    r.blur_backdrop(Rect::new(100, 120, 120, 110), 20, 6)
+        .unwrap();
+    r.restore().unwrap();
+    r.push_layer(Rect::new(220, 120, 100, 120), 160).unwrap();
+    r.blur_backdrop(Rect::new(230, 130, 100, 100), 10, 9)
+        .unwrap();
+    r.fill_rect(
+        Rect::new(240, 140, 40, 40),
+        8,
+        Color::rgba(255, 255, 255, 120),
+    )
+    .unwrap();
+    r.pop_layer().unwrap();
+    // Inside a mask layer under a turn (the CPU engine draws on a copy), inside more clips by a path than the GPU
+    // takes, and under a turn (the CPU engine draws them).
+    r.save().unwrap();
+    r.transform(fusuma_render::Affine([1.0, 0.1, -0.1, 1.0, 150.0, 10.0]))
+        .unwrap();
+    r.push_mask_layer(Rect::new(0, 0, 4, 4), &[200; 16])
+        .unwrap();
+    r.restore().unwrap();
+    r.blur_backdrop(Rect::new(150, 10, 60, 60), 6, 7).unwrap();
+    r.pop_layer().unwrap();
+    // A mask of the wrong size inside a faded layer, with drawing after it ends: a clip by its box, each thing masked
+    // as drawn, and the faded layer still open after it.
+    r.push_layer(Rect::new(140, 60, 80, 70), 120).unwrap();
+    r.push_mask_layer(Rect::new(150, 70, 60, 50), &[180; 30])
+        .unwrap();
+    r.blur_backdrop(Rect::new(150, 70, 60, 50), 6, 7).unwrap();
+    r.pop_layer().unwrap();
+    r.fill_rect(Rect::new(140, 60, 80, 70), 0, Color::rgb(0, 0, 0))
+        .unwrap();
+    r.pop_layer().unwrap();
+    // A mask layer of no area, which the CPU engine turns into a clip by the mask.
+    r.push_mask_layer(Rect::new(400, 70, 6, 5), &[180; 30])
+        .unwrap();
+    r.pop_layer().unwrap();
+    r.save().unwrap();
+    for k in 0..6 {
+        let d = [
+            PathCmd::MoveTo(Point::new(250 - k, 10)),
+            PathCmd::LineTo(Point::new(320, 20 + k)),
+            PathCmd::LineTo(Point::new(260, 90)),
+            PathCmd::Close,
+        ];
+        r.clip_path(&d).unwrap();
+    }
+    r.blur_backdrop(Rect::new(240, 0, 80, 100), 4, 3).unwrap();
+    r.restore().unwrap();
+    r.save().unwrap();
+    r.transform(fusuma_render::Affine([0.9, 0.4, -0.4, 0.9, 60.0, 120.0]))
+        .unwrap();
+    r.blur_backdrop(Rect::new(0, 0, 60, 40), 8, 5).unwrap();
+    r.restore().unwrap();
+    assert!(r.blur_backdrop(Rect::new(-90, -90, 20, 20), 4, 4).unwrap());
+    assert!(r.blur_backdrop(Rect::new(10, 10, 0, 20), 4, 4).unwrap());
+    assert!(r.blur_backdrop(Rect::new(10, 10, 20, 20), 4, 0).unwrap());
+    // Every layer ended: one more end is an error.
+    assert!(r.pop_layer().is_err());
+}
+
+#[test]
+fn backdrop_blurs_are_the_cpu_engines_pixels() {
+    let Some(mut g) = gpu(320, 240) else { return };
+    let mut c = cpu_twin(320, 240);
+    backdrops(&mut g);
+    backdrops(&mut c);
+    let (mean, most, at) = apart(&g, &c, 320, 240);
+    eprintln!("backdrops: mean {mean:.4}/255, largest {most} at {at:?}");
+    assert_eq!(most, 0, "{mean} at {at:?}");
+}

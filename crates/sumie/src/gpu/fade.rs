@@ -24,6 +24,9 @@ pub(super) enum End {
     Color([[i32; 4]; 3]),
     /// The group (drawn alone) blurred by a Gaussian of this deviation, then over what was kept.
     Blur(u32),
+    /// What was kept blurred `passes` times by a box of half width `reach` (a backdrop blur), put over it by the
+    /// coverage of the clip the group left in its alpha.
+    Backdrop { passes: u32, reach: u32 },
     /// The group (drawn alone) over its shadow, moved and blurred, over what was kept.
     Shadow {
         offset: (i32, i32),
@@ -335,14 +338,19 @@ impl Fade {
         run((device, queue), &self.blur, &group, to, |_| {});
     }
 
-    /// Blurs the `w` x `h` box of `scratch[0]` by `sigma`, back and forth between the two scratch textures: the one it
-    /// ends in.
-    fn blur(&self, gpu: (&wgpu::Device, &wgpu::Queue), size: (u32, u32), sigma: u32) -> usize {
+    /// Blurs the `w` x `h` box of `scratch[0]` by boxes of these half widths, back and forth between the two scratch
+    /// textures: the one it ends in.
+    fn blur(
+        &self,
+        gpu: (&wgpu::Device, &wgpu::Queue),
+        size: (u32, u32),
+        halves: impl IntoIterator<Item = u32>,
+    ) -> usize {
         let [Some(a), Some(b)] = &self.scratch else {
             return 0;
         };
         let mut at = 0;
-        for half in crate::cpu::gpu_boxes(sigma) {
+        for half in halves {
             for kind in [0, 1] {
                 let (from, to) = if at == 0 { (a, b) } else { (b, a) };
                 self.blur_pass(gpu, (from, to), size, (kind, half, (0, 0), [0; 4]));
@@ -393,7 +401,10 @@ impl Fade {
             End::Mask(at) => at,
             _ => Rect::new(0, 0, 1, 1),
         };
-        let blurs = matches!(end, End::Blur(_) | End::Shadow { .. });
+        let blurs = matches!(
+            end,
+            End::Blur(_) | End::Shadow { .. } | End::Backdrop { .. }
+        );
         let made = self.kept.get(depth).is_some_and(Option::is_some)
             && room(device, &mut self.now, size, FORMAT).is_some()
             && room(
@@ -452,11 +463,24 @@ impl Fade {
                 size,
             );
         }
+        if let (End::Backdrop { .. }, Some(first)) = (end, &self.scratch[0]) {
+            copy(&mut encoder, (kept, 0, 0), (first, 0, 0), size);
+        }
         queue.submit([encoder.finish()]);
         let gpu = (device, queue);
         // The group and what goes under it.
         let (group, under) = match end {
-            End::Blur(sigma) => (self.scratch[self.blur(gpu, size, sigma)].as_ref(), None),
+            End::Blur(sigma) => {
+                let halves = crate::cpu::gpu_boxes(sigma);
+                (self.scratch[self.blur(gpu, size, halves)].as_ref(), None)
+            }
+            End::Backdrop { passes, reach } => {
+                let halves = (0..passes).map(|_| reach);
+                (
+                    Some(now),
+                    self.scratch[self.blur(gpu, size, halves)].as_ref(),
+                )
+            }
             End::Shadow {
                 offset,
                 sigma,
@@ -470,7 +494,7 @@ impl Fade {
                 }
                 (
                     Some(now),
-                    self.scratch[self.blur(gpu, size, sigma)].as_ref(),
+                    self.scratch[self.blur(gpu, size, crate::cpu::gpu_boxes(sigma))].as_ref(),
                 )
             }
             _ => (Some(now), None),
@@ -517,6 +541,7 @@ fn uniforms(target: &wgpu::Texture, area: Rect, end: End, shadow: bool) -> [u8; 
         End::Blur(_) | End::Shadow { .. } => {
             ([0, 0, 4, u32::from(shadow)], Rect::default(), [[0; 4]; 3])
         }
+        End::Backdrop { .. } => ([0, 0, 5, 0], Rect::default(), [[0; 4]; 3]),
     };
     let words = floats
         .iter()

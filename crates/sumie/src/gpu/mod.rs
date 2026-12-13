@@ -5,9 +5,11 @@
 //! sprite: source over a transparent picture, then that over the target, is the picture the CPU engine makes on the
 //! target. Commands drawn this way one after another share the picture and go on as one sprite (source over is
 //! associative, and a clear by coverage is a blend towards a colour, which composes with it too); the picture keeps
-//! the box of what was written, so the sprite is no larger than what was drawn. A layer, a
-//! backdrop blur, and anything else that reads the picture, is drawn by the CPU engine on a copy of the picture read
-//! back, and the part it changed is written back (until the GPU draws layers itself).
+//! the box of what was written, so the sprite is no larger than what was drawn.
+//!
+//! Layers are the GPU's (`fade`): the picture under a group is copied aside on the GPU, the group drawn in place, and
+//! one pass puts it back. A backdrop blur the GPU cannot clip (under a transform, inside more clips by a path than it
+//! takes) is drawn by the CPU engine on a copy of the picture read back, and the part it changed written back.
 //!
 //! The state (saves, clips, translations, transforms) is the CPU engine's, so both draw in the same place.
 
@@ -368,7 +370,6 @@ pub struct Gpu {
     seen: RefCell<Option<Vec<u32>>>,
     /// The CPU picture is a copy of the target (a layer or a backdrop is being drawn on it), and how many layers are open.
     mirrored: bool,
-    layers: u32,
     /// The layers open, innermost last, the GPU's putting back of those it puts back itself, and the masks of the mask
     /// layers among them, innermost last.
     open: Vec<Open>,
@@ -379,8 +380,6 @@ pub struct Gpu {
 /// An open layer, as the GPU engine holds it.
 #[derive(Clone, Copy, Debug)]
 enum Open {
-    /// Drawn on the copy of the picture by the CPU engine.
-    Mirrored,
     /// Nothing to do when it ends (nothing to fade, or the CPU engine drew it as it is).
     Nothing,
     /// Put back on the GPU: its area, and how.
@@ -565,7 +564,6 @@ impl Gpu {
             }),
             seen: RefCell::new(None),
             mirrored: false,
-            layers: 0,
             open: Vec::new(),
             fade,
             group_masks: Vec::new(),
@@ -796,9 +794,7 @@ impl Gpu {
 
     /// Draws what is waiting.
     pub fn flush(&self) {
-        if !self.mirrored {
-            self.put_drawn();
-        }
+        self.put_drawn();
         self.draw_sprites();
     }
 
@@ -1119,11 +1115,8 @@ impl Gpu {
         self.cpu.borrow_mut().target_mut().wipe(d);
     }
 
-    /// Draws with the CPU engine; what it drew goes on as a sprite (or, on the copy of the picture, stays there).
+    /// Draws with the CPU engine; what it drew goes on as a sprite.
     fn cpu<R>(&mut self, f: impl FnOnce(&mut Cpu) -> R) -> R {
-        if self.mirrored {
-            *self.seen.get_mut() = None;
-        }
         f(self.cpu.get_mut())
     }
 
@@ -1146,7 +1139,7 @@ impl Gpu {
 
     /// Writes what was drawn on the copy back to the target, and makes the CPU picture transparent again.
     fn unmirror(&mut self) {
-        if !self.mirrored || self.layers > 0 {
+        if !self.mirrored {
             return;
         }
         let d = self.cpu.get_mut().target_mut().take();
@@ -1168,23 +1161,6 @@ impl Gpu {
         *self.seen.get_mut() = None;
     }
 
-    /// Opens a layer, on a copy of the picture.
-    fn layer(
-        &mut self,
-        open: impl FnOnce(&mut Cpu) -> Result<bool, Error<Infallible>>,
-    ) -> Result<bool, Error<Infallible>> {
-        self.mirror();
-        *self.seen.get_mut() = None;
-        let r = open(self.cpu.get_mut());
-        if let Ok(kept) = r {
-            self.layers += u32::from(kept);
-            self.open
-                .push(if kept { Open::Mirrored } else { Open::Nothing });
-        }
-        self.unmirror();
-        r
-    }
-
     /// Opens a layer mixed back by `alpha` in `mode`: on the GPU (`fade`) unless the CPU engine draws on a copy
     /// already.
     fn fade_layer(
@@ -1193,9 +1169,6 @@ impl Gpu {
         alpha: u8,
         mode: BlendMode,
     ) -> Result<bool, Error<Infallible>> {
-        if self.mirrored {
-            return self.layer(|c| c.push_layer_blend(rect, alpha, mode));
-        }
         let area = self.cpu.get_mut().gpu_push_layer(rect, alpha, mode)?;
         let Some(area) = area else {
             self.open.push(Open::Nothing);
@@ -1239,7 +1212,7 @@ impl Gpu {
     /// Whether the quad pipeline can draw now: no layer open, nothing but a translation and clips, the clips by a
     /// mask no more than the GPU takes and on it.
     fn quads_ok(&mut self) -> bool {
-        !self.mirrored && self.cpu.get_mut().gpu_plain() && self.sync_masks()
+        self.cpu.get_mut().gpu_plain() && self.sync_masks()
     }
 
     /// Puts the open clips by a mask the GPU does not have yet into their layers, in order with what is drawn (what
@@ -1853,9 +1826,6 @@ fn premultiplied(c: Color) -> [f32; 4] {
 
 impl Probe for Gpu {
     fn pixel(&self, x: i32, y: i32) -> Option<Color> {
-        if self.mirrored {
-            return self.cpu.borrow().pixel(x, y);
-        }
         let (w, h) = (self.target.width() as i32, self.target.height() as i32);
         if x < 0 || y < 0 || x >= w || y >= h {
             return None;
@@ -1921,9 +1891,6 @@ impl Renderer for Gpu {
     }
 
     fn clear(&mut self, color: Color) -> Result<(), Self::Error> {
-        if self.mirrored {
-            return self.cpu(|c| c.clear(color));
-        }
         // A plain clip is filled in place, as the CPU engine does; a shaped one is drawn over by its coverage.
         let Some(clip) = self.cpu.get_mut().plain_clip() else {
             return self.cpu(|c| c.clear(color));
@@ -2106,6 +2073,34 @@ impl Renderer for Gpu {
     }
 
     fn blur_backdrop(&mut self, rect: Rect, radius: u32, blur: u32) -> Result<bool, Self::Error> {
+        // On the GPU: the area kept and cleared, an opaque white box drawn through the clips (which leaves their
+        // coverage in its alpha), and the kept picture blurred and put over itself by that coverage. A blur of 0 is
+        // one box of one pixel, the picture as it is, and an empty box has no area: both leave it as it is.
+        self.save()?;
+        self.clip_rounded(rect, radius)?;
+        if self.quads_ok() {
+            let (area, (tx, ty)) = self.cpu.get_mut().gpu_clip();
+            {
+                if !area.is_empty() {
+                    self.flush();
+                    let depth = self.open.len();
+                    self.fade
+                        .keep(&self.device, &self.queue, &self.target, (depth, area, true));
+                    let user = Rect::new(area.x - tx, area.y - ty, area.w, area.h);
+                    self.fill_rect(user, 0, Color::rgb(255, 255, 255))?;
+                    self.flush();
+                    let (passes, reach) = fusuma_render::blur_passes(blur);
+                    self.fade.end(
+                        (&self.device, &self.queue, &self.target),
+                        (depth, area),
+                        fade::End::Backdrop { passes, reach },
+                        &[],
+                    );
+                }
+                return self.restore().map(|()| true);
+            }
+        }
+        self.restore()?;
         // It reads the picture: drawn on the copy.
         self.mirror();
         *self.seen.get_mut() = None;
@@ -2119,9 +2114,6 @@ impl Renderer for Gpu {
     }
 
     fn push_compose_layer(&mut self, rect: Rect, compose: Compose) -> Result<bool, Self::Error> {
-        if self.mirrored {
-            return self.layer(|c| c.push_compose_layer(rect, compose));
-        }
         if compose == Compose::SrcOver {
             return self.fade_layer(rect, 255, BlendMode::Normal).map(|_| true);
         }
@@ -2129,9 +2121,6 @@ impl Renderer for Gpu {
     }
 
     fn push_filter_layer(&mut self, rect: Rect, filter: Filter) -> Result<bool, Self::Error> {
-        if self.mirrored {
-            return self.layer(|c| c.push_filter_layer(rect, filter));
-        }
         if let Filter::Opacity(a) = filter {
             let alpha = (u32::from(a.min(1000)) * 255 + 500) / 1000;
             return self.fade_layer(rect, alpha as u8, BlendMode::Normal);
@@ -2151,7 +2140,9 @@ impl Renderer for Gpu {
             },
             _ => match gpu_matrix(filter) {
                 Some(m) => fade::End::Color(m),
-                None => return self.layer(|c| c.push_filter_layer(rect, filter)),
+                // Every colour filter has a matrix that fits (`every_colour_filter_fits_the_gpu`): not reached; the
+                // group would be drawn as it is, as a backend that cannot filter draws it.
+                None => return self.fade_layer(rect, 255, BlendMode::Normal).map(|_| false),
             },
         };
         self.alone_layer(rect, Alone::Filter(filter), end)
@@ -2160,8 +2151,14 @@ impl Renderer for Gpu {
     fn push_mask_layer(&mut self, rect: Rect, alpha: &[u8]) -> Result<bool, Self::Error> {
         let fits = (rect.w as usize).checked_mul(rect.h as usize) == Some(alpha.len())
             && !alpha.is_empty();
-        if self.mirrored || !fits || !self.cpu.get_mut().gpu_plain() {
-            return self.layer(|c| c.push_mask_layer(rect, alpha));
+        // Under a transform or with a mask of the wrong size the CPU engine opens a plain layer or a clip by the mask,
+        // which keep nothing and which the GPU draws through: no copy.
+        if !fits || !self.cpu.get_mut().gpu_plain() {
+            let r = self.cpu.get_mut().push_mask_layer(rect, alpha);
+            if r.is_ok() {
+                self.open.push(Open::Nothing);
+            }
+            return r;
         }
         match self.cpu.get_mut().gpu_push_alone(rect, Alone::Mask)? {
             Some((area, device)) => {
@@ -2174,10 +2171,14 @@ impl Renderer for Gpu {
                 self.group_masks.push(alpha.to_vec());
                 Ok(true)
             }
-            // No area: as the CPU engine, the layer is ended and each thing masked as it is drawn.
+            // No area: as the CPU engine, the layer is ended and each thing masked as it is drawn (a clip by the mask).
             None => {
                 self.cpu.get_mut().pop_layer()?;
-                self.layer(|c| c.push_mask_layer(rect, alpha))
+                let r = self.cpu.get_mut().push_mask_layer(rect, alpha);
+                if r.is_ok() {
+                    self.open.push(Open::Nothing);
+                }
+                r
             }
         }
     }
@@ -2186,10 +2187,6 @@ impl Renderer for Gpu {
         *self.seen.get_mut() = None;
         self.cpu.get_mut().pop_layer()?;
         match self.open.pop() {
-            Some(Open::Mirrored) => {
-                self.layers -= 1;
-                self.unmirror();
-            }
             Some(Open::Put(area, end)) => {
                 self.flush();
                 let depth = self.open.len();
