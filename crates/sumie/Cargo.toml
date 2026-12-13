@@ -30,6 +30,9 @@ png = ["alloc", "dep:png"]
 icons = ["dep:fusuma-icons", "fusuma-icons/paths-used"]
 # Every Lucide icon, not only the ones named (a few hundred KB of flash more).
 icons-all = ["icons", "fusuma-icons/paths"]
+# The GPU engine (`sumie::gpu`): the picture in a texture, drawn by pipelines on any adapter wgpu reaches (Metal,
+# Vulkan, DirectX 12, GL); what no pipeline draws yet the CPU engine draws and the GPU puts on. Not on a chip.
+gpu = ["text", "dep:wgpu", "dep:pollster", "dep:bytemuck"]
 
 [dependencies]
 fusuma-render = { workspace = true, features = ["bitmap"] }
@@ -39,6 +42,9 @@ fusuma-icons = { workspace = true, optional = true }
 fusuma-text = { workspace = true, optional = true }
 skrifa = { workspace = true, optional = true }
 png = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+bytemuck = { version = "1", optional = true }
 
 [dev-dependencies]
 fusuma-render = { workspace = true, features = ["conformance"] }
@@ -61,3 +67,7 @@ required-features = ["alloc"]
 [[test]]
 name = "text_oracle"
 required-features = ["text"]
+
+[[test]]
+name = "gpu"
+required-features = ["gpu"]

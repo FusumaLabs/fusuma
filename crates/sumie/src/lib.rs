@@ -4,10 +4,12 @@
 #[cfg(feature = "alloc")]
 extern crate alloc;
 
-#[cfg(feature = "png")]
+#[cfg(any(feature = "png", feature = "gpu"))]
 extern crate std;
 
 mod cpu;
+#[cfg(feature = "gpu")]
+pub mod gpu;
 pub mod raster;
 #[cfg(feature = "alloc")]
 mod window;

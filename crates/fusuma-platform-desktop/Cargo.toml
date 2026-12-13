@@ -1,6 +1,6 @@
 [package]
 name = "fusuma-platform-desktop"
-description = "Fusuma on Linux, macOS and Windows: a window with mouse, touch and keyboard, Vello on the GPU when there is one and on the CPU otherwise, chosen for you"
+description = "Fusuma on Linux, macOS and Windows: a window with mouse, touch and keyboard, drawn by sumie"
 readme = "README.md"
 documentation = "https://docs.rs/fusuma-platform-desktop"
 version.workspace = true
@@ -41,6 +41,8 @@ accesskit_winit = { version = "0.34", optional = true }
 [features]
 default = []
 accessibility = ["dep:fusuma-access", "dep:accesskit_winit"]
+# Draw on the GPU (sumie's GPU engine) when there is one.
+gpu = ["fusuma/gpu"]
 
 [dev-dependencies]
 fusuma-gallery = { path = "../../examples/gallery" }
@@ -48,3 +50,6 @@ fusuma-gallery = { path = "../../examples/gallery" }
 [lints]
 workspace = true
 
+[[test]]
+name = "gpu_pages"
+required-features = ["gpu"]

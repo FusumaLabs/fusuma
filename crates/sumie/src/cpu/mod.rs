@@ -895,6 +895,16 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         self.state.round[0].is_some() || self.state.masks > 0
     }
 
+    /// The clip, in device pixels, when it is that rectangle alone (not rounded, not by a path or a mask): drawing
+    /// is kept inside it and nothing else. What another engine drawing beside this one (the GPU's) needs to know.
+    pub const fn plain_clip(&self) -> Option<Rect> {
+        if self.shaped() {
+            None
+        } else {
+            Some(self.state.clip)
+        }
+    }
+
     /// The clips by a path or a mask that are open.
     #[cfg(feature = "alloc")]
     fn open_masks(&self) -> &[ClipMask] {

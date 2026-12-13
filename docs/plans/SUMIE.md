@@ -497,6 +497,12 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    pipeline does not draw yet is drawn by the CPU engine into a transparent picture the size of what it covers and put
    on as a sprite (source over a transparent picture, then over the target, is the same picture). Clips by a rectangle
    are the scissor; other clips a coverage texture every pipeline multiplies by. Evidence: the conformance suite.
+   Done: `crates/sumie/src/gpu/` (`Gpu`, the sprite pipeline, the CPU engine on a target that keeps the box of what it
+   wrote; layers and backdrop blur drawn on a copy read back). Evidence: `tests/gpu.rs` (conformance at two sizes,
+   `complex_scene` within a mean of 0.11/255 of the CPU engine, largest 3: rounded twice) and the ignored
+   `fusuma-platform-desktop/tests/gpu_pages.rs` (every gallery page in both designs and themes, worst mean 0.051/255,
+   largest 3). Slow, as a fallback is: 151 ms against the CPU's 19 over the 64 Fusuma pages (an upload and a draw per
+   command); the pipelines of steps 2 to 4 are what makes it fast.
 2. **Quads.** Boxes, rounded and squircle corners, linear, radial and sweep gradients, borders, both shadows of a level
    (the closed form of a blurred rounded box) as instances of one pipeline, a batch broken only when the pipeline or
    texture changes.

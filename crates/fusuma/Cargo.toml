@@ -36,6 +36,8 @@ sumie = ["dep:sumie"]
 # its outline at any size. Needs a heap; a desktop, a phone, the web, a chip with PSRAM. Without it sumie draws the
 # families from glyph atlases made at build time (`fonts`).
 text = ["alloc", "dep:fusuma-text", "fonts", "sumie?/text"]
+# sumie's GPU engine (`fusuma::sumie::gpu`): the picture in a texture, for a window with a GPU.
+gpu = ["std", "sumie", "text", "sumie/gpu"]
 # Smooth text (`fusuma::fonts`): which families, a `fonts-*` preset below or `fusuma-fonts`' own features for single
 # families; which of the linked ones draw, `[fonts]` in `fusuma.toml`. sumie draws them from glyph atlases, or at run
 # time with `text`.
