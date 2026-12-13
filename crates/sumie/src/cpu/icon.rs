@@ -302,6 +302,7 @@ fn icon_mask(icon: Icon, size: u32) -> super::text::Mask {
         h: side,
         alpha,
         colors: alloc::vec::Vec::new(),
+        serial: 0,
     }
 }
 

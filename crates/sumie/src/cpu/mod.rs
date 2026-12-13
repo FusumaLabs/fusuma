@@ -648,13 +648,26 @@ impl RunSink {
     }
 }
 
-/// The coverage of glyphs, within the clip, for the GPU engine to mix: each glyph's box (device pixels), where its rows
-/// start in `alpha` (tightly packed), and its colour.
+/// The coverage of glyphs, within the clip, for the GPU engine to mix. A kept glyph's mask goes in `atlas` once and
+/// is read from there; another's part inside the clip is copied into `alpha`, its rows tightly packed.
 #[cfg(feature = "gpu")]
 #[derive(Debug, Default)]
 pub(crate) struct GlyphSink {
-    pub glyphs: alloc::vec::Vec<([i32; 4], usize, Color)>,
+    pub glyphs: alloc::vec::Vec<SunkGlyph>,
     pub alpha: alloc::vec::Vec<u8>,
+    pub atlas: crate::gpu::atlas::Atlas,
+}
+
+/// A glyph in a [`GlyphSink`]: its box (device pixels, inside the clip), its colour, and where its first row starts
+/// and how far apart its rows are: in the masks' buffer when `kept`, else in the sink's `alpha`.
+#[cfg(feature = "gpu")]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SunkGlyph {
+    pub area: [i32; 4],
+    pub color: Color,
+    pub at: u32,
+    pub stride: u32,
+    pub kept: bool,
 }
 
 impl<P: Pixel, T: DrawTarget<Color = P>> Embedded<T, [P::Stored; 0]> {
@@ -2076,15 +2089,46 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
             && x0 < x1
             && y0 < y1
         {
-            let from = sink.alpha.len();
-            for y in y0..y1 {
-                let row = &m.alpha[(y - gy) as usize * m.w as usize..][..m.w as usize];
-                sink.alpha
-                    .extend_from_slice(&row[(x0 - gx) as usize..(x1 - gx) as usize]);
-            }
             // Inside the clip, so these fit `i32`.
-            sink.glyphs
-                .push(([x0 as i32, y0 as i32, x1 as i32, y1 as i32], from, color));
+            let area = [x0 as i32, y0 as i32, x1 as i32, y1 as i32];
+            let first = (y0 - gy) as u32 * m.w + (x0 - gx) as u32;
+            let atlas = &mut sink.atlas;
+            let kept = match atlas.glyphs.get(&m.serial) {
+                Some(&at) => Some(at),
+                None if m.serial != 0 => {
+                    let at = atlas.put(&m.alpha);
+                    if let Some(at) = at {
+                        atlas.glyphs.insert(m.serial, at);
+                    }
+                    at
+                }
+                None => None,
+            };
+            let glyph = match kept {
+                Some(at) => SunkGlyph {
+                    area,
+                    color,
+                    at: at + first,
+                    stride: m.w,
+                    kept: true,
+                },
+                None => {
+                    let from = sink.alpha.len();
+                    for y in y0..y1 {
+                        let row = &m.alpha[(y - gy) as usize * m.w as usize..][..m.w as usize];
+                        sink.alpha
+                            .extend_from_slice(&row[(x0 - gx) as usize..(x1 - gx) as usize]);
+                    }
+                    SunkGlyph {
+                        area,
+                        color,
+                        at: from as u32,
+                        stride: (x1 - x0) as u32,
+                        kept: false,
+                    }
+                }
+            };
+            sink.glyphs.push(glyph);
             return Ok(());
         }
         for y in y0..y1 {

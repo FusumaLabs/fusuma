@@ -17,6 +17,8 @@ pub(super) struct Cut {
     pub solids: Vec<[i32; 4]>,
     pub boxes: Vec<[i32; 4]>,
     pub bytes: Vec<u8>,
+    /// Where `bytes` are in the atlas, and in which of its generations.
+    pub atlas: Option<(u32, u32)>,
 }
 
 impl Cut {
@@ -24,6 +26,7 @@ impl Cut {
         self.solids.clear();
         self.boxes.clear();
         self.bytes.clear();
+        self.atlas = None;
     }
 
     /// The box around every piece; empty (`x0 >= x1`) when there are none.
@@ -73,11 +76,12 @@ pub(super) struct Kept {
 
 impl Kept {
     /// The coverage kept for `path` (stroked `stroke` wide, or filled) at `place`.
-    pub fn get(&self, path: &[PathCmd], stroke: Option<u32>, place: Place) -> Option<&Cut> {
+    pub fn get(&mut self, path: &[PathCmd], stroke: Option<u32>, place: Place) -> Option<&mut Cut> {
+        let key = self.key(path, stroke, place);
         self.map
-            .get(&self.key(path, stroke, place))
+            .get_mut(&key)
             .filter(|e| e.stroke == stroke && e.place == place && e.path == path)
-            .map(|e| &e.cut)
+            .map(|e| &mut e.cut)
     }
 
     /// Keeps `cut` for `path` at `place`, in place of what had its hash. When the kept paths grow past [`MOST`],
@@ -183,6 +187,7 @@ mod tests {
             solids: alloc::vec![[0, 0, 1, 1]],
             boxes: alloc::vec![[0, 0, 4, 4]],
             bytes: alloc::vec![7; n],
+            atlas: None,
         }
     }
 
@@ -258,6 +263,7 @@ mod tests {
             solids: alloc::vec![[5, 6, 9, 9]],
             boxes: alloc::vec![[1, 8, 3, 12]],
             bytes: Vec::new(),
+            atlas: None,
         };
         assert_eq!(c.area(), [1, 6, 9, 12]);
         assert!(Cut::default().area()[0] >= Cut::default().area()[2]);

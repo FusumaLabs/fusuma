@@ -213,6 +213,7 @@ pub(super) fn paint(face: &FontRef<'_>, id: u32, size: f32, sub: f32, fg: Color)
         h,
         alpha,
         colors,
+        serial: 0,
     })
 }
 

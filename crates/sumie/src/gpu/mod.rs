@@ -26,9 +26,10 @@ use fusuma_render::{
 use fusuma_render::Error;
 
 use crate::Embedded;
-use crate::cpu::{GlyphSink, RunSink, Spans, round_rect, sample};
+use crate::cpu::{GlyphSink, RunSink, Spans, SunkGlyph, round_rect, sample};
 use crate::raster::cover;
 
+pub(crate) mod atlas;
 mod kept;
 mod split;
 mod tracked;
@@ -136,6 +137,9 @@ fn clips(rounds: [Option<cover::RoundRect>; 2], area: [i64; 4]) -> Option<Clips>
 }
 
 /// The bytes of coverage a draw holds: the picture's, at the least 64 KiB.
+/// How many bytes of coverage are kept on the GPU from frame to frame (glyphs, paths drawn again).
+const ATLAS: u32 = 8 << 20;
+
 const fn mask_room(w: u32, h: u32) -> u32 {
     (w * h).next_multiple_of(4) + (1 << 16)
 }
@@ -340,6 +344,8 @@ pub struct Gpu {
     /// fills, and on the GPU (read by its byte's place).
     mask_bytes: RefCell<Vec<u8>>,
     masks: wgpu::Buffer,
+    /// How much of `masks` each frame's coverage may take; the atlas is after it.
+    room: usize,
     /// The clips by a mask, a layer each: which clip each layer holds (its serial, once what waits is drawn), and
     /// how many are open.
     clip_masks: wgpu::Texture,
@@ -459,10 +465,12 @@ impl Gpu {
         };
         let narrow = drawn_texture("sumie drawn", FORMAT);
         let wide = drawn_texture("sumie drawn wide", wgpu::TextureFormat::Rgba16Uint);
-        // Coverage the CPU worked out, a byte a pixel: as much as the picture, and a little.
+        // Coverage the CPU worked out, a byte a pixel: as much as the picture and a little for each frame, then
+        // what is kept from frame to frame.
+        let room = mask_room(width, height);
         let masks = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("sumie masks"),
-            size: mask_room(width, height) as u64,
+            size: u64::from(room) + u64::from(ATLAS),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -508,7 +516,11 @@ impl Gpu {
             atlas,
             drawn: [narrow, wide],
             spans: RefCell::new(Spans::default()),
-            glyphs: None,
+            glyphs: Some(GlyphSink {
+                atlas: atlas::Atlas::new(room, ATLAS),
+                ..GlyphSink::default()
+            }),
+            room: room as usize,
             split: RefCell::new(split::Split::default()),
             cut: kept::Cut::default(),
             kept: kept::Kept::default(),
@@ -730,6 +742,17 @@ impl Gpu {
             ),
             bind,
         }
+    }
+
+    /// For tests: keeps no more than `bytes` of coverage on the GPU from frame to frame (at most what it was made
+    /// with), what was kept forgotten.
+    #[doc(hidden)]
+    pub fn keep_at_most(&mut self, bytes: u32) {
+        self.draw_sprites();
+        self.glyphs = Some(GlyphSink {
+            atlas: atlas::Atlas::new(self.room as u32, bytes.min(ATLAS)),
+            ..GlyphSink::default()
+        });
     }
 
     /// The device, lent: a texture the host fills on it can be drawn here, and the picture used there.
@@ -1246,7 +1269,7 @@ impl Gpu {
             }
             Fill::Steps(g, rect) => {
                 let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
-                if w * h + 1024 + 4 > self.masks.size() as usize {
+                if w * h + 1024 + 4 > self.room {
                     return false;
                 }
                 let mut room = core::mem::take(&mut self.words);
@@ -1267,7 +1290,7 @@ impl Gpu {
                     // Room for the table and the steps together, so that staging the table does not draw what
                     // waits in between.
                     let room_now = self.mask_bytes.get_mut().len().next_multiple_of(4);
-                    if room_now + 1024 + steps.len() > self.masks.size() as usize {
+                    if room_now + 1024 + steps.len() > self.room {
                         self.draw_sprites();
                     }
                     let table = self.stage_words(&room);
@@ -1311,10 +1334,26 @@ impl Gpu {
         }
         let (offset, clip) = self.cpu.get_mut().gpu_where();
         let place = kept::Place { offset, clip };
+        self.atlas_room();
         // Lent out while the engine draws with what it holds.
         let mut kept = core::mem::take(&mut self.kept);
         let ok = match kept.get(path, stroke, place) {
-            Some(cut) => self.put_cut(cut, color),
+            Some(cut) => {
+                // Drawn again: its edges go in the atlas, once.
+                if let Some(g) = self.glyphs.as_mut()
+                    && cut
+                        .atlas
+                        .is_none_or(|(generation, _)| generation != g.atlas.generation)
+                {
+                    cut.atlas = g.atlas.put(&cut.bytes).map(|at| (g.atlas.generation, at));
+                    let mut atlas = core::mem::take(&mut g.atlas);
+                    self.upload_atlas(&mut atlas);
+                    if let Some(g) = self.glyphs.as_mut() {
+                        g.atlas = atlas;
+                    }
+                }
+                self.put_cut(cut, color)
+            }
             None => {
                 let mut cut = core::mem::take(&mut self.cut);
                 let ok = self.cut_path(path, stroke, &mut cut) && self.put_cut(&cut, color);
@@ -1391,13 +1430,20 @@ impl Gpu {
                 masks: self.masks_open,
             });
         }
+        // In the atlas's present generation: `path_mask` placed it again if it was older.
+        let kept = cut.atlas.map(|(_, at)| at);
         let mut from = 0;
         for &b in &cut.boxes {
             let (w, h) = ((b[2] - b[0]) as u32, (b[3] - b[1]) as u32);
             let n = w as usize * h as usize;
-            let bytes = &cut.bytes[from..from + n];
+            let at = match kept {
+                Some(at) => at + from as u32,
+                None => {
+                    let bytes = &cut.bytes[from..from + n];
+                    self.stage_mask(w, h, |mask| mask.copy_from_slice(bytes))
+                }
+            };
             from += n;
-            let at = self.stage_mask(w, h, |mask| mask.copy_from_slice(bytes));
             self.mask_quad(b, at, color, clips);
         }
         true
@@ -1432,7 +1478,7 @@ impl Gpu {
         let pixels = w as usize * h as usize;
         let words = pixels + 2 * (cols + rows);
         // A column's second pixel shares its word with the share, 8 bits above it.
-        if w >= 1 << 24 || h >= 1 << 24 || words * 4 + 4 > self.masks.size() as usize {
+        if w >= 1 << 24 || h >= 1 << 24 || words * 4 + 4 > self.room {
             return false;
         }
         let Some(clips) = self.clips_near(area) else {
@@ -1578,7 +1624,7 @@ impl Gpu {
     /// Stages `words` (no more than the room for masks) in the masks' buffer; the word they start at.
     fn stage_words(&mut self, words: &[u32]) -> u32 {
         let n = words.len() * 4;
-        if self.mask_bytes.get_mut().len().next_multiple_of(4) + n > self.masks.size() as usize {
+        if self.mask_bytes.get_mut().len().next_multiple_of(4) + n > self.room {
             self.draw_sprites();
         }
         let bytes = self.mask_bytes.get_mut();
@@ -1596,12 +1642,23 @@ impl Gpu {
     /// A quad mixing `color` at the coverage staged at `at` (`stage_mask`) over `area` (device pixels), inside the
     /// rounded clips `clips`.
     fn mask_quad(&mut self, area: [i32; 4], at: u32, color: Color, clips: Clips) {
+        self.mask_quad_by(area, (at, (area[2] - area[0]) as u32), color, clips);
+    }
+
+    /// [`mask_quad`](Self::mask_quad) with the coverage's rows `stride` bytes apart from `at`.
+    fn mask_quad_by(
+        &mut self,
+        area: [i32; 4],
+        (at, stride): (u32, u32),
+        color: Color,
+        clips: Clips,
+    ) {
         self.pending.get_mut().quad(Quad {
             area,
             outer: area,
             inner: [0; 4],
             rads: [0, -1, 0, 1],
-            paint: [straight(color), at, (area[2] - area[0]) as u32, 0],
+            paint: [straight(color), at, stride, 0],
             clips: clips.0,
             clip_rads: clips.1,
             masks: self.masks_open,
@@ -1612,7 +1669,7 @@ impl Gpu {
     /// every `w` bytes); where it starts.
     fn stage_mask(&mut self, w: u32, h: u32, fill: impl FnOnce(&mut [u8])) -> u32 {
         let n = w as usize * h as usize;
-        if self.mask_bytes.get_mut().len() + n > self.masks.size() as usize {
+        if self.mask_bytes.get_mut().len() + n > self.room {
             self.draw_sprites();
         }
         let bytes = self.mask_bytes.get_mut();
@@ -1623,17 +1680,48 @@ impl Gpu {
     }
 
     /// Puts on the glyphs in `sink`, a quad each. They are inside the clip, and so inside the picture.
-    fn put_glyphs(&mut self, sink: &GlyphSink) {
+    fn put_glyphs(&mut self, sink: &mut GlyphSink) {
+        self.upload_atlas(&mut sink.atlas);
         let rounds = self.cpu.get_mut().rounds();
-        for &(c, from, color) in &sink.glyphs {
-            let (w, h) = ((c[2] - c[0]) as u32, (c[3] - c[1]) as u32);
-            // The sink holds its rows tightly already.
-            let at = self.stage_mask(w, h, |mask| {
-                mask.copy_from_slice(&sink.alpha[from..from + mask.len()]);
-            });
+        for &SunkGlyph {
+            area,
+            color,
+            at,
+            stride,
+            kept,
+        } in &sink.glyphs
+        {
+            let at = if kept {
+                at
+            } else {
+                let (w, h) = ((area[2] - area[0]) as u32, (area[3] - area[1]) as u32);
+                // The sink holds its rows tightly already.
+                let from = at as usize;
+                self.stage_mask(w, h, |mask| {
+                    mask.copy_from_slice(&sink.alpha[from..from + mask.len()]);
+                })
+            };
             // A glyph is inside the clip: its clips are near it already.
-            let clips = clips(rounds, c.map(i64::from)).unwrap_or(([[0; 4]; 2], [-1; 2]));
-            self.mask_quad(c, at, color, clips);
+            let clips = clips(rounds, area.map(i64::from)).unwrap_or(([[0; 4]; 2], [-1; 2]));
+            self.mask_quad_by(area, (at, stride), color, clips);
+        }
+    }
+
+    /// Sends what was placed in `atlas` to the GPU: it is there before the next submission's commands.
+    fn upload_atlas(&self, atlas: &mut atlas::Atlas) {
+        if let Some((at, bytes)) = atlas.upload() {
+            self.queue.write_buffer(&self.masks, u64::from(at), bytes);
+            atlas.uploaded();
+        }
+    }
+
+    /// Empties the atlas when it is nearly full, what waits drawn first. Only between draws.
+    fn atlas_room(&mut self) {
+        if self.glyphs.as_ref().is_some_and(|g| g.atlas.nearly_full()) {
+            self.draw_sprites();
+            if let Some(g) = self.glyphs.as_mut() {
+                g.atlas.empty();
+            }
         }
     }
 
@@ -2019,13 +2107,14 @@ impl Renderer for Gpu {
         }
         // Grey glyphs go up as coverage, mixed on the GPU; colour ones the CPU engine draws (and are put on after).
         self.put_drawn();
+        self.atlas_room();
         let mut sink = self.glyphs.take().unwrap_or_default();
         sink.glyphs.clear();
         sink.alpha.clear();
         self.cpu.get_mut().glyph_sink = Some(sink);
         let r = self.cpu(|c| c.draw_text(text, at, style));
-        let sink = self.cpu.get_mut().glyph_sink.take().unwrap_or_default();
-        self.put_glyphs(&sink);
+        let mut sink = self.cpu.get_mut().glyph_sink.take().unwrap_or_default();
+        self.put_glyphs(&mut sink);
         self.glyphs = Some(sink);
         r
     }

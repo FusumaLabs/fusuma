@@ -575,6 +575,14 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    the clips on the GPU. Bit-exact (`shadows_are_the_cpu_engines_pixels`); mutants killed. Frames in a row: Fusuma
    12 ms against the CPU engine's 18, Cyberdeck 18 against 26. The CPU engine still draws shaders, bicubic
    pictures, colour glyphs and what is inside a layer.
+
+   Glyphs and paths kept on the GPU (`gpu/atlas.rs`): an 8 MB region after the frame's own in the masks' buffer.
+   A glyph mask kept by the CPU engine's cache has a serial; its whole mask goes in the atlas once and each glyph
+   reads it with its own row stride, so text is no longer copied up each frame. A path drawn again puts its edge
+   bytes there too (with the atlas's generation). The atlas is emptied all at once, only between draws and with
+   what waits drawn first, when less than an eighth is free. Bit-exact, also through an atlas made small so it
+   empties many times (`glyphs_kept_on_the_gpu_through_a_full_atlas_are_the_cpu_engines_pixels`); mutants killed.
+   Frames in a row: Fusuma 11 ms against the CPU engine's 18, Cyberdeck 16 against 26.
 4. **Layers** as textures: opacity, blend and compose modes, masks, filters, blur on the GPU.
 5. **The hosts**: the desktop presents the texture with no read-back; `PixelFormat` gains `Gpu`, chosen when there is
    an adapter; WebGPU.

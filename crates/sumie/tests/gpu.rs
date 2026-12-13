@@ -552,3 +552,55 @@ fn shadows_are_the_cpu_engines_pixels() {
     eprintln!("shadows: mean {mean:.4}/255, largest {most} at {at:?}");
     assert_eq!(most, 0, "{mean} at {at:?}");
 }
+
+#[test]
+fn glyphs_kept_on_the_gpu_through_a_full_atlas_are_the_cpu_engines_pixels() {
+    use fusuma_render::{Font, PathCmd, Point, TextStyle};
+    let Some(mut g) = gpu(320, 240) else { return };
+    g.keep_at_most(96 << 10);
+    let mut c = cpu_twin(320, 240);
+    let text = "Wag 0123456789 &%@ Qjy";
+    let ring = [
+        PathCmd::MoveTo(Point::new(160, 20)),
+        PathCmd::CubicTo(
+            Point::new(320, 20),
+            Point::new(320, 220),
+            Point::new(160, 220),
+        ),
+        PathCmd::CubicTo(Point::new(0, 220), Point::new(0, 20), Point::new(160, 20)),
+        PathCmd::Close,
+        PathCmd::MoveTo(Point::new(160, 50)),
+        PathCmd::CubicTo(
+            Point::new(40, 50),
+            Point::new(40, 190),
+            Point::new(160, 190),
+        ),
+        PathCmd::CubicTo(
+            Point::new(280, 190),
+            Point::new(280, 50),
+            Point::new(160, 50),
+        ),
+        PathCmd::Close,
+    ];
+    // Large glyphs at many sizes: more than the (small) atlas holds, so it is emptied and filled again; each size twice,
+    // the second time from the atlas, the first glyph of a line cut by the picture's left edge and the last by its
+    // right.
+    for size in (60..=300).step_by(6) {
+        for r in [&mut g as &mut dyn Renderer<Error = _>, &mut c] {
+            r.clear(Color::rgb(250, 250, 245)).unwrap();
+            let style = TextStyle::new(size, Color::rgba(30, 20, 90, 230)).font(Font::Sans);
+            r.draw_text(text, Point::new(-17, -(size as i32) / 5), &style)
+                .unwrap();
+            let style = TextStyle::new(size, Color::rgba(160, 20, 20, 200)).font(Font::Sans);
+            r.draw_text(text, Point::new(-23, 240 - size as i32 / 2), &style)
+                .unwrap();
+            r.draw_text(text, Point::new(-17, 120 - size as i32 / 2), &style)
+                .unwrap();
+            // The same path every time: kept, in the atlas when drawn again, put there again after it is emptied.
+            // Drawn before any text of the next frame, so that its own upload is the one that counts.
+            r.fill_path(&ring, Color::rgba(0, 120, 60, 180)).unwrap();
+        }
+        let (mean, most, at) = apart(&g, &c, 320, 240);
+        assert_eq!(most, 0, "size {size}: {mean} at {at:?}");
+    }
+}

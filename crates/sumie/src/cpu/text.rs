@@ -58,6 +58,9 @@ pub(super) struct Mask {
     pub h: u32,
     pub alpha: Vec<u8>,
     pub colors: Vec<fusuma_render::Color>,
+    /// Which mask this is, from 1 up, while it is kept; 0 for one not kept. (The GPU engine keeps masks by it.)
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    pub serial: u64,
 }
 
 /// The layout engine and the glyph masks of one renderer.
@@ -75,6 +78,8 @@ pub(super) struct Glyphs {
     /// The masks of plain stroked icons, by icon character and size.
     #[cfg(feature = "icons")]
     icons: BTreeMap<(char, u32), Mask>,
+    /// The serial the last mask kept was given.
+    serial: u64,
 }
 
 impl core::fmt::Debug for Glyphs {
@@ -102,6 +107,7 @@ impl Glyphs {
             fallbacks: Vec::new(),
             #[cfg(feature = "icons")]
             icons: BTreeMap::new(),
+            serial: 0,
         }
     }
 
@@ -145,7 +151,14 @@ impl Glyphs {
         if self.icons.len() > KEPT {
             self.icons.clear();
         }
-        self.icons.entry((c, size)).or_insert_with(make)
+        let serial = &mut self.serial;
+        self.icons.entry((c, size)).or_insert_with(|| {
+            *serial += 1;
+            Mask {
+                serial: *serial,
+                ..make()
+            }
+        })
     }
 
     /// `text` laid out in `font` at `size` (from the engine's cache, not copied), when the engine has that font: `origin`
@@ -169,6 +182,7 @@ impl Glyphs {
                 masks: &mut self.masks,
                 hints: &mut self.hints,
                 colored: &mut self.colored,
+                serial: &mut self.serial,
             };
             Self::place(kept, laid, at, fg, each);
         }
@@ -188,6 +202,7 @@ impl Glyphs {
             masks,
             hints,
             colored,
+            serial,
         } = kept;
         if masks.len() > KEPT {
             masks.clear();
@@ -216,13 +231,21 @@ impl Glyphs {
                     fg,
                 };
                 let mask = masks.entry(key).or_insert_with(|| {
-                    if color && let Some(m) = paint_color(&run.font, g.id, run.size, sub, fg) {
-                        return m;
+                    *serial += 1;
+                    let made = if color
+                        && let Some(m) = paint_color(&run.font, g.id, run.size, sub, fg)
+                    {
+                        m
+                    } else {
+                        let hint = hints
+                            .entry((font, ppem))
+                            .or_insert_with(|| hinting(&run.font, run.size));
+                        rasterize(&run.font, g.id, run.size, sub, hint.as_ref()).unwrap_or_default()
+                    };
+                    Mask {
+                        serial: *serial,
+                        ..made
                     }
-                    let hint = hints
-                        .entry((font, ppem))
-                        .or_insert_with(|| hinting(&run.font, run.size));
-                    rasterize(&run.font, g.id, run.size, sub, hint.as_ref()).unwrap_or_default()
                 });
                 if mask.w > 0 {
                     each(Placed { at: (px, py), mask });
@@ -237,6 +260,7 @@ struct Kept<'a> {
     masks: &'a mut BTreeMap<Key, Mask>,
     hints: &'a mut BTreeMap<((u64, u32), u32), Option<HintingInstance>>,
     colored: &'a mut BTreeMap<(u64, u32), bool>,
+    serial: &'a mut u64,
 }
 
 /// Colour glyph `id` of `font` (see [`color::paint`](super::color::paint)), its foreground `fg` (`0xRRGGBBAA`).
@@ -340,6 +364,7 @@ fn rasterize(
         h,
         alpha,
         colors: Vec::new(),
+        serial: 0,
     })
 }
 
