@@ -540,6 +540,10 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    the rows, its edges in narrow boxes as masks, so a panel is a few thin strips of bytes, not its box. The gate now
    also times twenty frames in a row, the GPU drawing one while the next is made (what a window gets): Fusuma 19 ms
    against the CPU engine's 17, Cyberdeck 39 against 25; one frame waited for, 37 and 53.
+   Coverage then left the atlas: the boxes of paths and glyphs lie one after another in a storage buffer, read by
+   their byte's place (a thin tall box made every shelf of the atlas tall, and the rows sent were nearly all of it,
+   1.2 MB a frame). In a row: Fusuma 18 ms, the CPU engine's 17; Cyberdeck 30 against 25. (A storage buffer in a
+   fragment shader is not in WebGL2: the web host takes WebGPU, step 5, or the CPU engine.)
 4. **Layers** as textures: opacity, blend and compose modes, masks, filters, blur on the GPU.
 5. **The hosts**: the desktop presents the texture with no read-back; `PixelFormat` gains `Gpu`, chosen when there is
    an adapter; WebGPU.
