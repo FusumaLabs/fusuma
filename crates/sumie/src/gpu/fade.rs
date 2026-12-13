@@ -4,11 +4,12 @@
 
 use alloc::vec::Vec;
 
-use fusuma_render::{BlendMode, Compose, Rect};
+use fusuma_render::{BlendMode, Color, Compose, Rect};
 
 use super::FORMAT;
 
 const WGSL: &str = include_str!("fade.wgsl");
+const BLUR: &str = include_str!("blur.wgsl");
 
 /// How a layer is put back when it ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +22,14 @@ pub(super) enum End {
     Mask(Rect),
     /// The group (drawn alone) through a colour matrix ([`crate::cpu::gpu_matrix`]), then over what was kept.
     Color([[i32; 4]; 3]),
+    /// The group (drawn alone) blurred by a Gaussian of this deviation, then over what was kept.
+    Blur(u32),
+    /// The group (drawn alone) over its shadow, moved and blurred, over what was kept.
+    Shadow {
+        offset: (i32, i32),
+        sigma: u32,
+        color: Color,
+    },
 }
 
 /// The number `fade.wgsl` knows a blend mode by.
@@ -64,6 +73,10 @@ pub(super) struct Fade {
     now: Option<wgpu::Texture>,
     clear: Option<wgpu::Texture>,
     mask: Option<wgpu::Texture>,
+    blur: wgpu::RenderPipeline,
+    blur_layout: wgpu::BindGroupLayout,
+    blur_uniforms: wgpu::Buffer,
+    scratch: [Option<wgpu::Texture>; 2],
 }
 
 /// A texture of `format` at least `w` x `h` in `slot`, made (larger) when there is none that big. A new texture is
@@ -92,7 +105,8 @@ fn room<'a>(
             format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_DST
-                | wgpu::TextureUsages::COPY_SRC,
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
         }));
     }
@@ -123,73 +137,159 @@ fn copy(
     );
 }
 
+/// A pipeline of one fragment shader over a box, drawing into `FORMAT` without blending, bound by `layout`.
+fn pipeline(
+    device: &wgpu::Device,
+    source: &str,
+    layout: &wgpu::BindGroupLayout,
+) -> wgpu::RenderPipeline {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("sumie layer"),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("sumie layer"),
+        bind_group_layouts: &[Some(layout)],
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("sumie layer"),
+        layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: FORMAT,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// A bind group layout of a uniform buffer and `textures` textures after it.
+fn bind_layout(device: &wgpu::Device, textures: u32) -> wgpu::BindGroupLayout {
+    let mut entries = alloc::vec![wgpu::BindGroupLayoutEntry {
+        binding: 0,
+        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }];
+    entries.extend((1..=textures).map(|binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }));
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("sumie layer"),
+        entries: &entries,
+    })
+}
+
+/// A bind group of `uniforms` and `textures`, for `layout`.
+fn bind(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    uniforms: &wgpu::Buffer,
+    textures: &[&wgpu::Texture],
+) -> wgpu::BindGroup {
+    let views: Vec<_> = textures
+        .iter()
+        .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()))
+        .collect();
+    let mut entries = alloc::vec![wgpu::BindGroupEntry {
+        binding: 0,
+        resource: uniforms.as_entire_binding(),
+    }];
+    entries.extend(
+        views
+            .iter()
+            .zip(1..)
+            .map(|(view, binding)| wgpu::BindGroupEntry {
+                binding,
+                resource: wgpu::BindingResource::TextureView(view),
+            }),
+    );
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("sumie layer"),
+        layout,
+        entries: &entries,
+    })
+}
+
+/// Draws `pipeline` bound to `group` into `to` and submits it, after `copy` (if any) is done.
+fn run(
+    (device, queue): (&wgpu::Device, &wgpu::Queue),
+    pipeline: &wgpu::RenderPipeline,
+    group: &wgpu::BindGroup,
+    to: &wgpu::Texture,
+    before: impl FnOnce(&mut wgpu::CommandEncoder),
+) {
+    let view = to.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("sumie layer"),
+    });
+    before(&mut encoder);
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("sumie layer"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, group, &[]);
+        pass.draw(0..4, 0..1);
+    }
+    queue.submit([encoder.finish()]);
+}
+
 impl Fade {
     pub(super) fn new(device: &wgpu::Device) -> Self {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("sumie fade"),
-            source: wgpu::ShaderSource::Wgsl(WGSL.into()),
+        let blur_layout = bind_layout(device, 1);
+        let blur = pipeline(device, BLUR, &blur_layout);
+        let blur_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sumie blur"),
+            size: 64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
-        let texture = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("sumie fade"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                texture(1),
-                texture(2),
-                texture(3),
-            ],
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("sumie fade"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("sumie fade"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vs"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fs"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: FORMAT,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let layout = bind_layout(device, 3);
+        let pipeline = pipeline(device, WGSL, &layout);
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("sumie fade"),
             size: UNIFORMS as u64,
@@ -204,7 +304,52 @@ impl Fade {
             now: None,
             clear: None,
             mask: None,
+            blur,
+            blur_layout,
+            blur_uniforms,
+            scratch: [None, None],
         }
+    }
+
+    /// Runs one blur pass (`kind`, `reach` and `shift`/`color` as `blur.wgsl` reads them) over a `w` x `h` box from
+    /// `from` into `to`.
+    fn blur_pass(
+        &self,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        (from, to): (&wgpu::Texture, &wgpu::Texture),
+        (w, h): (u32, u32),
+        (kind, reach, shift, color): (u32, u32, (i32, i32), [u32; 4]),
+    ) {
+        let mut bytes = [0u8; 64];
+        let words = [to.width() as f32, to.height() as f32, 0.0, 0.0]
+            .map(f32::to_le_bytes)
+            .into_iter()
+            .chain([kind, reach, w, h].map(u32::to_le_bytes))
+            .chain([shift.0, shift.1, 0, 0].map(i32::to_le_bytes))
+            .chain(color.map(u32::to_le_bytes));
+        for (out, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+            *out = word;
+        }
+        queue.write_buffer(&self.blur_uniforms, 0, &bytes);
+        let group = bind(device, &self.blur_layout, &self.blur_uniforms, &[from]);
+        run((device, queue), &self.blur, &group, to, |_| {});
+    }
+
+    /// Blurs the `w` x `h` box of `scratch[0]` by `sigma`, back and forth between the two scratch textures: the one it
+    /// ends in.
+    fn blur(&self, gpu: (&wgpu::Device, &wgpu::Queue), size: (u32, u32), sigma: u32) -> usize {
+        let [Some(a), Some(b)] = &self.scratch else {
+            return 0;
+        };
+        let mut at = 0;
+        for half in crate::cpu::gpu_boxes(sigma) {
+            for kind in [0, 1] {
+                let (from, to) = if at == 0 { (a, b) } else { (b, a) };
+                self.blur_pass(gpu, (from, to), size, (kind, half, (0, 0), [0; 4]));
+                at = 1 - at;
+            }
+        }
+        at
     }
 
     /// Keeps `area` of `target`, the picture under the layer opened at `depth`; `alone`, clears it there for the
@@ -243,23 +388,29 @@ impl Fade {
         end: End,
         mask: &[u8],
     ) {
-        let Some(Some(kept)) = self.kept.get(depth) else {
-            return;
-        };
         let size = (area.w, area.h);
-        let Some(now) = room(device, &mut self.now, size, FORMAT) else {
-            return;
-        };
         let at = match end {
             End::Mask(at) => at,
             _ => Rect::new(0, 0, 1, 1),
         };
-        let Some(mask_texture) = room(
-            device,
-            &mut self.mask,
-            (at.w, at.h),
-            wgpu::TextureFormat::R8Unorm,
-        ) else {
+        let blurs = matches!(end, End::Blur(_) | End::Shadow { .. });
+        let made = self.kept.get(depth).is_some_and(Option::is_some)
+            && room(device, &mut self.now, size, FORMAT).is_some()
+            && room(
+                device,
+                &mut self.mask,
+                (at.w, at.h),
+                wgpu::TextureFormat::R8Unorm,
+            )
+            .is_some()
+            && (!blurs
+                || self
+                    .scratch
+                    .iter_mut()
+                    .all(|slot| room(device, slot, size, FORMAT).is_some()));
+        let (Some(Some(kept)), Some(now), Some(mask_texture), true) =
+            (self.kept.get(depth), &self.now, &self.mask, made)
+        else {
             return;
         };
         if let End::Mask(at) = end {
@@ -283,32 +434,7 @@ impl Fade {
                 },
             );
         }
-        queue.write_buffer(&self.uniforms, 0, &uniforms(target, area, end));
-        let view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor::default());
-        let views = [view(kept), view(now), view(mask_texture)];
-        let target_view = view(target);
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("sumie fade"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.uniforms.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&views[0]),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&views[1]),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&views[2]),
-                },
-            ],
-        });
+        // What the group left, set aside; for a blur, into the first scratch texture as well.
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("sumie layer"),
         });
@@ -318,28 +444,49 @@ impl Fade {
             (now, 0, 0),
             size,
         );
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("sumie fade"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &target_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &bind, &[]);
-            pass.draw(0..4, 0..1);
+        if let (End::Blur(_), Some(first)) = (end, &self.scratch[0]) {
+            copy(
+                &mut encoder,
+                (target, area.x as u32, area.y as u32),
+                (first, 0, 0),
+                size,
+            );
         }
         queue.submit([encoder.finish()]);
+        let gpu = (device, queue);
+        // The group and what goes under it.
+        let (group, under) = match end {
+            End::Blur(sigma) => (self.scratch[self.blur(gpu, size, sigma)].as_ref(), None),
+            End::Shadow {
+                offset,
+                sigma,
+                color,
+            } => {
+                let ca = u32::from(color.a);
+                let tint = [color.r, color.g, color.b].map(|c| u32::from(c) * ca);
+                let tint = [tint[0], tint[1], tint[2], ca * 255];
+                if let Some(first) = &self.scratch[0] {
+                    self.blur_pass(gpu, (now, first), size, (2, 0, offset, tint));
+                }
+                (
+                    Some(now),
+                    self.scratch[self.blur(gpu, size, sigma)].as_ref(),
+                )
+            }
+            _ => (Some(now), None),
+        };
+        let Some(group) = group else {
+            return;
+        };
+        let shadow = under.unwrap_or(mask_texture);
+        queue.write_buffer(
+            &self.uniforms,
+            0,
+            &uniforms(target, area, end, under.is_some()),
+        );
+        let third = if blurs { shadow } else { mask_texture };
+        let bound = bind(device, &self.layout, &self.uniforms, &[kept, group, third]);
+        run(gpu, &self.pipeline, &bound, target, |_| {});
     }
 }
 
@@ -348,7 +495,7 @@ const UNIFORMS: usize = 128;
 
 /// The uniforms of a pass over `area` of `target` that ends a layer as `end` says: the area and the picture's size
 /// (floats), then `alpha, mode, kind, operator`, the mask's box, and the colour matrix.
-fn uniforms(target: &wgpu::Texture, area: Rect, end: End) -> [u8; UNIFORMS] {
+fn uniforms(target: &wgpu::Texture, area: Rect, end: End, shadow: bool) -> [u8; UNIFORMS] {
     let mut bytes = [0u8; UNIFORMS];
     let floats = [
         area.x as f32,
@@ -367,6 +514,9 @@ fn uniforms(target: &wgpu::Texture, area: Rect, end: End) -> [u8; UNIFORMS] {
         End::Compose(op) => ([0, 0, 1, compose_number(op)], Rect::default(), [[0; 4]; 3]),
         End::Mask(at) => ([0, 0, 2, 0], at, [[0; 4]; 3]),
         End::Color(m) => ([0, 0, 3, 0], Rect::default(), m),
+        End::Blur(_) | End::Shadow { .. } => {
+            ([0, 0, 4, u32::from(shadow)], Rect::default(), [[0; 4]; 3])
+        }
     };
     let words = floats
         .iter()

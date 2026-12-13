@@ -278,6 +278,21 @@ impl Matrix {
     }
 }
 
+/// For the GPU engine: the half widths of the box passes of a blur of `sigma`, in order (each a pass along the rows,
+/// then one down the columns, as [`blur`] makes them). Each is at most [`super::BOX_MOST`]; at `sigma` 0 all are 0,
+/// which leave the picture as it is.
+#[cfg(feature = "gpu")]
+pub(crate) fn gpu_boxes(sigma: u32) -> Vec<u32> {
+    let boxes = Boxes::of(sigma);
+    (0..boxes.passes).map(|k| boxes.half(k) as u32).collect()
+}
+
+/// For the GPU engine: how far a filter reaches past its group ([`reach`]).
+#[cfg(feature = "gpu")]
+pub(crate) fn gpu_reach(filter: Filter) -> u32 {
+    reach(filter)
+}
+
 #[cfg(all(test, feature = "gpu"))]
 mod gpu_tests {
     use super::*;

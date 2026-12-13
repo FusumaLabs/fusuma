@@ -149,7 +149,18 @@ where
         }
         self.layer_depth += 1;
         let device = rect.translate(self.state.tx, self.state.ty);
-        let area = device.intersect(&self.state.clip);
+        // A filter's group is drawn on an area as wide as the filter reaches past it, as `push_alone` draws it.
+        let grow = match alone {
+            super::Alone::Filter(f) => super::filter::gpu_reach(f).min(i32::MAX as u32 / 4) as i32,
+            super::Alone::Compose(_) | super::Alone::Mask => 0,
+        };
+        let wide = Rect::new(
+            device.x.saturating_sub(grow),
+            device.y.saturating_sub(grow),
+            device.w.saturating_add(2 * grow as u32),
+            device.h.saturating_add(2 * grow as u32),
+        );
+        let area = wide.intersect(&self.state.clip);
         self.layers[slot] = super::Layer {
             area,
             ..super::Layer::default()

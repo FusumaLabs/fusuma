@@ -6,7 +6,7 @@ mod color;
 #[cfg(feature = "alloc")]
 mod filter;
 #[cfg(feature = "gpu")]
-pub(crate) use filter::gpu_matrix;
+pub(crate) use filter::{gpu_boxes, gpu_matrix};
 mod frame;
 #[cfg(feature = "icons")]
 mod icon;

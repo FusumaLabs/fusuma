@@ -617,8 +617,18 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    in `i32`, tested). Bit-exact (`groups_drawn_alone_are_the_cpu_engines_pixels`: every operator and filter, extreme
    amounts, masks moved, turned, at the edge, of no area, nested in each other and in faded layers, over a
    see-through hole); mutants killed (a source-over case no layer reaches, a clamp that was the picture's own, and a
-   zero-alpha branch a division by zero already gave were removed). Left on the copy: blurs, drop shadows and
-   `blur_backdrop`, and any layer opened inside one of them.
+   zero-alpha branch a division by zero already gave were removed).
+
+   Blur layers and drop shadows follow. The group is drawn alone on an area as wide as the filter reaches; when it
+   ends, `blur.wgsl` makes the CPU engine's box passes (`filter::gpu_boxes`, from the same `Boxes::of`), along the rows
+   then down the columns, each pixel the rounded mean of its window with the ends repeated, between two spare
+   textures. A shadow first moves the group's alpha and tints it, then blurs that, and the fade pass puts the group
+   over it over what was kept. Bit-exact (`blurs_and_drop_shadows_are_the_cpu_engines_pixels`: blurs of 1 to 40, so
+   more passes than four, shadows moved every way and from the picture's edges, nested, turned, clipped, over a
+   see-through hole; a full opaque layer first leaves the spare textures holding something past each box, so a read
+   outside it shows). Mutants killed; the bounds of the shadow's move are one unsigned comparison, and a zero-sigma
+   branch, a clamp `Boxes` already keeps and a clear-alpha branch were removed. Four shadows and four blurs of
+   200 px boxes: 6.1 ms a frame, against 20.8 through the copy. Left on the copy: `blur_backdrop`.
 4. **Layers** as textures: opacity, blend and compose modes, masks, filters, blur on the GPU.
 5. **The hosts**: the desktop presents the texture with no read-back; `PixelFormat` gains `Gpu`, chosen when there is
    an adapter; WebGPU.

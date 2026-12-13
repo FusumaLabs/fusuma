@@ -1100,3 +1100,152 @@ fn groups_drawn_alone_are_the_cpu_engines_pixels() {
     eprintln!("alone layers: mean {mean:.4}/255, largest {most} at {at:?}");
     assert_eq!(most, 0, "{mean} at {at:?}");
 }
+
+/// Blurs and drop shadows as layers: small and wide blurs (more box passes than four), shadows moved every way, past
+/// the picture's edge, nested in each other and in faded and compose layers, under a turn, inside a rounded clip, over
+/// a ground with a see-through hole; and a blur of nothing.
+fn blur_layers<R: Renderer>(r: &mut R)
+where
+    R::Error: core::fmt::Debug,
+{
+    use fusuma_render::{Affine, Compose, Filter, Gradient, Point};
+    r.clear(Color::rgb(250, 248, 240)).unwrap();
+    r.fill_gradient(
+        Rect::new(0, 0, 320, 240),
+        0,
+        Gradient::vertical(Color::rgb(40, 90, 160), Color::rgb(240, 200, 120)),
+    )
+    .unwrap();
+    r.push_compose_layer(Rect::new(0, 200, 320, 40), Compose::DestOut)
+        .unwrap();
+    r.fill_rect(Rect::new(0, 200, 320, 40), 0, Color::rgba(0, 0, 0, 160))
+        .unwrap();
+    r.pop_layer().unwrap();
+    for (i, sigma) in [1u32, 3, 8, 40].into_iter().enumerate() {
+        let x = 10 + 75 * i as i32;
+        r.push_blur_layer(Rect::new(x, 10, 50, 50), sigma).unwrap();
+        r.fill_rect(
+            Rect::new(x + 10, 20, 30, 30),
+            4,
+            Color::rgba(200, 20, 40, 220),
+        )
+        .unwrap();
+        r.fill_circle(Point::new(x + 35, 45), 10, Color::rgba(0, 160, 60, 160))
+            .unwrap();
+        r.pop_layer().unwrap();
+    }
+    // A layer over the whole picture, opaque, so that the GPU's spare textures hold something past each later box.
+    r.push_compose_layer(Rect::new(0, 0, 320, 240), Compose::Copy)
+        .unwrap();
+    r.fill_rect(Rect::new(0, 0, 320, 240), 0, Color::rgb(120, 140, 170))
+        .unwrap();
+    r.pop_layer().unwrap();
+    let shadows = [
+        ((4, 6), 3u32, Color::rgba(0, 0, 0, 160)),
+        ((-6, 2), 6, Color::rgba(200, 0, 80, 200)),
+        ((0, -5), 0, Color::rgba(20, 20, 200, 255)),
+        ((12, 12), 12, Color::rgba(0, 0, 0, 90)),
+    ];
+    for (i, (offset, sigma, color)) in shadows.into_iter().enumerate() {
+        let x = 20 + 75 * i as i32;
+        r.push_filter_layer(
+            Rect::new(x, 80, 40, 40),
+            Filter::DropShadow {
+                offset,
+                sigma,
+                color,
+            },
+        )
+        .unwrap();
+        r.fill_rect(
+            Rect::new(x, 80, 40, 40),
+            10,
+            Color::rgba(250, 250, 250, 230),
+        )
+        .unwrap();
+        r.draw_text(
+            "Aa",
+            Point::new(x + 8, 88),
+            &fusuma_render::TextStyle::new(18, Color::rgb(10, 10, 10))
+                .font(fusuma_render::Font::Sans),
+        )
+        .unwrap();
+        r.pop_layer().unwrap();
+    }
+    // Past the edge, nested in a faded layer, a blur in a shadow, inside a rounded clip.
+    r.push_layer(Rect::new(250, 140, 70, 100), 170).unwrap();
+    r.push_blur_layer(Rect::new(290, 150, 40, 40), 5).unwrap();
+    r.fill_rect(Rect::new(295, 155, 40, 30), 0, Color::rgb(0, 0, 0))
+        .unwrap();
+    r.pop_layer().unwrap();
+    r.pop_layer().unwrap();
+    r.save().unwrap();
+    r.clip_rounded(Rect::new(10, 140, 120, 80), 24).unwrap();
+    r.push_filter_layer(
+        Rect::new(20, 150, 80, 50),
+        Filter::DropShadow {
+            offset: (5, 5),
+            sigma: 4,
+            color: Color::rgba(0, 0, 0, 200),
+        },
+    )
+    .unwrap();
+    r.push_blur_layer(Rect::new(20, 150, 80, 50), 2).unwrap();
+    r.fill_rect(Rect::new(30, 160, 60, 30), 6, Color::rgb(250, 200, 0))
+        .unwrap();
+    r.pop_layer().unwrap();
+    r.pop_layer().unwrap();
+    r.restore().unwrap();
+    // At the picture's left and top edges, the shadow moved right and down from them.
+    r.push_filter_layer(
+        Rect::new(-10, 60, 30, 30),
+        Filter::DropShadow {
+            offset: (6, 3),
+            sigma: 1,
+            color: Color::rgba(0, 0, 0, 255),
+        },
+    )
+    .unwrap();
+    r.fill_rect(Rect::new(-10, 60, 30, 30), 0, Color::rgb(255, 255, 255))
+        .unwrap();
+    r.pop_layer().unwrap();
+    r.push_filter_layer(
+        Rect::new(160, -10, 30, 30),
+        Filter::DropShadow {
+            offset: (3, 6),
+            sigma: 1,
+            color: Color::rgba(0, 0, 0, 255),
+        },
+    )
+    .unwrap();
+    r.fill_rect(Rect::new(160, -10, 30, 30), 0, Color::rgb(255, 255, 255))
+        .unwrap();
+    r.pop_layer().unwrap();
+    // Under a turn.
+    r.save().unwrap();
+    r.transform(Affine([0.9, 0.4, -0.4, 0.9, 170.0, 130.0]))
+        .unwrap();
+    r.push_blur_layer(Rect::new(0, 0, 40, 30), 3).unwrap();
+    r.fill_rect(Rect::new(0, 0, 40, 30), 0, Color::rgb(90, 0, 140))
+        .unwrap();
+    r.pop_layer().unwrap();
+    r.restore().unwrap();
+    // A blur of nothing, and one at zero.
+    r.push_blur_layer(Rect::new(-90, -90, 10, 10), 6).unwrap();
+    r.pop_layer().unwrap();
+    assert!(!r.push_blur_layer(Rect::new(140, 140, 20, 20), 0).unwrap());
+    r.fill_rect(Rect::new(140, 140, 20, 20), 0, Color::rgb(0, 200, 200))
+        .unwrap();
+    r.pop_layer().unwrap();
+}
+
+#[test]
+fn blurs_and_drop_shadows_are_the_cpu_engines_pixels() {
+    let Some(mut g) = gpu(320, 240) else { return };
+    let mut c = cpu_twin(320, 240);
+    blur_layers(&mut g);
+    blur_layers(&mut c);
+    let (mean, most, at) = apart(&g, &c, 320, 240);
+    eprintln!("blur layers: mean {mean:.4}/255, largest {most} at {at:?}");
+    assert_eq!(most, 0, "{mean} at {at:?}");
+}

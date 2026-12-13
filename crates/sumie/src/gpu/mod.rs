@@ -2115,7 +2115,7 @@ impl Renderer for Gpu {
     }
 
     fn push_blur_layer(&mut self, rect: Rect, sigma: u32) -> Result<bool, Self::Error> {
-        self.layer(|c| c.push_blur_layer(rect, sigma))
+        self.push_filter_layer(rect, Filter::Blur(sigma))
     }
 
     fn push_compose_layer(&mut self, rect: Rect, compose: Compose) -> Result<bool, Self::Error> {
@@ -2136,10 +2136,25 @@ impl Renderer for Gpu {
             let alpha = (u32::from(a.min(1000)) * 255 + 500) / 1000;
             return self.fade_layer(rect, alpha as u8, BlendMode::Normal);
         }
-        match gpu_matrix(filter) {
-            Some(m) => self.alone_layer(rect, Alone::Filter(filter), fade::End::Color(m)),
-            None => self.layer(|c| c.push_filter_layer(rect, filter)),
-        }
+        let end = match filter {
+            // A plain layer at full strength: it reports that it does nothing, as the CPU engine's.
+            Filter::Blur(0) => return self.fade_layer(rect, 255, BlendMode::Normal),
+            Filter::Blur(sigma) => fade::End::Blur(sigma),
+            Filter::DropShadow {
+                offset,
+                sigma,
+                color,
+            } => fade::End::Shadow {
+                offset,
+                sigma,
+                color,
+            },
+            _ => match gpu_matrix(filter) {
+                Some(m) => fade::End::Color(m),
+                None => return self.layer(|c| c.push_filter_layer(rect, filter)),
+            },
+        };
+        self.alone_layer(rect, Alone::Filter(filter), end)
     }
 
     fn push_mask_layer(&mut self, rect: Rect, alpha: &[u8]) -> Result<bool, Self::Error> {

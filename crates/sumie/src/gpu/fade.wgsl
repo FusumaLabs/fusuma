@@ -4,6 +4,7 @@
 //    lighten), as `Embedded::pop_layer` and `mix_back`;
 // 1: by the Porter-Duff operator `k.w` (`Compose::apply`, in the order of its variants);
 // 2: the group times the mask over the device box `at`, then over what was kept;
+// 4: the group (blurred, for a blur) over the shadow in `mask` when `k.w` is 1 (a drop shadow), over what was kept;
 // 3: the group through the colour matrix `m` (`filter::Matrix::apply`; the alpha kept, as every filter but opacity,
 //    which is a faded layer, keeps it), then over what was kept.
 struct Area { area: vec4<f32>, size: vec4<f32>, k: vec4<u32>, at: vec4<i32>, m: array<vec4<i32>, 3> };
@@ -101,6 +102,13 @@ fn colour(p: vec4<u32>) -> vec4<u32> {
             return vec4<f32>(over(b, (g * m + vec4<u32>(127u)) / 255u, 255u)) / 255.0;
         }
         case 3u: { return vec4<f32>(over(b, colour(g), 255u)) / 255.0; }
+        case 4u: {
+            var under = b;
+            if u.k.w == 1u {
+                under = over(b, vec4<u32>(round(textureLoad(mask, at, 0) * 255.0)), 255u);
+            }
+            return vec4<f32>(over(under, g, 255u)) / 255.0;
+        }
         default: {}
     }
     let k = u.k.x;
