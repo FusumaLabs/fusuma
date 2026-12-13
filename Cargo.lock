@@ -1403,6 +1403,7 @@ dependencies = [
  "fusuma-access",
  "fusuma-gallery",
  "log",
+ "pollster",
  "softbuffer",
  "winit",
 ]

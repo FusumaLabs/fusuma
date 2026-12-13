@@ -20,7 +20,7 @@ winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 softbuffer = "0.4"
 log = "0.4"
 # Waits for the GPU adapter and device of a window (feature `gpu`).
-pollster = { version = "0.4", optional = true }
+pollster = { workspace = true, optional = true }
 anyhow = "1"
 
 # Linux and BSD desktops: both display servers.
