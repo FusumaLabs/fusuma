@@ -114,7 +114,8 @@ impl<'a> Image<'a> {
 
     /// The same picture with a name the backend may keep what it made of it under (a texture on a GPU, a converted copy)
     /// from one frame to the next. The caller promises that the same id always comes with the same pixels: a picture that
-    /// changes takes a new id. Without one, nothing is kept.
+    /// changes takes a new id. Without one, nothing is kept. Ids with the top bit set are fusuma-ui's (its static
+    /// pictures, by where they are).
     #[must_use]
     pub const fn keep(mut self, id: u64) -> Self {
         self.id = Some(id);

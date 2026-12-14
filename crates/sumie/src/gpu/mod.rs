@@ -1521,7 +1521,9 @@ impl Gpu {
         let area = [plan.x.0, plan.y.0, plan.x.1, plan.y.1].map(|v| v as i32);
         let (cols, rows) = ((area[2] - area[0]) as usize, (area[3] - area[1]) as usize);
         let pixels = w as usize * h as usize;
-        let words = pixels + 2 * (cols + rows);
+        // A picture with an id is kept in the atlas: its pixels go up once, and only its columns and rows each draw.
+        let kept = image.id().and_then(|id| self.keep_picture(id, image));
+        let words = kept.map_or(pixels, |_| 0) + 2 * (cols + rows);
         // A column's second pixel shares its word with the share, 8 bits above it.
         if w >= 1 << 24 || h >= 1 << 24 || words * 4 + 4 > self.room {
             return false;
@@ -1532,14 +1534,16 @@ impl Gpu {
         self.put_drawn();
         let mut room = core::mem::take(&mut self.words);
         room.clear();
-        room.extend(
-            image
-                .rgba()
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|p| u32::from_le_bytes(*p)),
-        );
+        if kept.is_none() {
+            room.extend(
+                image
+                    .rgba()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|p| u32::from_le_bytes(*p)),
+            );
+        }
         let entry = |axis: &sample::Axis, d: i64| {
             if linear {
                 let (a, b, f) = axis.linear(d);
@@ -1552,17 +1556,45 @@ impl Gpu {
         room.extend((plan.y.0..plan.y.1).flat_map(|y| entry(&plan.ay, y)));
         let at = self.stage_words(&room);
         self.words = room;
+        let (from, axes) = kept.map_or((at, at + pixels as u32), |k| (k, at));
         self.pending.get_mut().quad(Quad {
             area,
             outer: area,
             inner: [0; 4],
             rads: [0, -1, 3, 0],
-            paint: [at, at + pixels as u32, w, u32::from(linear)],
+            paint: [from, axes, w, u32::from(linear)],
             clips: clips.0,
             clip_rads: clips.1,
             masks: self.masks_open,
         });
         true
+    }
+
+    /// The word in the masks' buffer where the pixels of the picture kept as `id` start, placed in the atlas the first
+    /// time; `None` when it is too large to keep or the atlas is lent out. Only between draws (it may empty the atlas).
+    fn keep_picture(&mut self, id: u64, image: &Image<'_>) -> Option<u32> {
+        let (w, h) = (image.width(), image.height());
+        let bytes = image.rgba();
+        if !self.glyphs.as_ref()?.atlas.keeps(bytes.len()) {
+            return None;
+        }
+        let g = self.glyphs.as_mut()?;
+        // The same id with another size is another picture (a promise broken): placed again.
+        if let Some(&(at, kw, kh)) = g.atlas.pictures.get(&id)
+            && (kw, kh) == (w, h)
+        {
+            return Some(at / 4);
+        }
+        self.atlas_room();
+        let g = self.glyphs.as_mut()?;
+        let at = g.atlas.put(bytes)?;
+        g.atlas.pictures.insert(id, (at, w, h));
+        let mut atlas = core::mem::take(&mut g.atlas);
+        self.upload_atlas(&mut atlas);
+        if let Some(g) = self.glyphs.as_mut() {
+            g.atlas = atlas;
+        }
+        Some(at / 4)
     }
 
     /// Draws with `f` on the CPU engine, its runs of one colour (shadows) caught and mixed on the GPU: those at one

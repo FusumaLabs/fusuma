@@ -639,6 +639,14 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    either. So no layer reads the picture back any more; the copy is left only for a backdrop blur the GPU cannot clip
    (under a turn, or inside more clips by a path than `MASK_LAYERS`), and the code that kept layers on the copy was
    removed. Mutants killed but one, equivalent (a check that skips a pass over a box of no size).
+
+   Pictures with an id (`Image::keep`) are kept in the atlas from frame to frame: their pixels go up once, and each
+   draw stages only its columns and rows. A picture larger than a quarter of the atlas is not kept (a few large ones
+   would empty it each frame); the same id at another size is another picture; an atlas emptied between draws forgets
+   them with the glyphs. fusuma-ui names its static pictures by where their bytes are (the top bit set, so they never
+   meet an app's ids). Bit-exact over three frames with ids that move and large pictures that empty the atlas
+   (`kept_pictures_are_the_cpu_engines_pixels`, `kept_pictures_are_placed_again_by_size_and_after_the_atlas_empties`);
+   mutants killed. Twelve 256 px pictures a frame: 1.19 ms kept against 1.54 uploaded, the read-back included.
 4. **Layers** as textures: opacity, blend and compose modes, masks, filters, blur on the GPU.
 5. **The hosts**: the desktop presents the texture with no read-back; `PixelFormat` gains `Gpu`, chosen when there is
    an adapter; WebGPU.

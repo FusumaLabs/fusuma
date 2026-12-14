@@ -927,7 +927,11 @@ impl<const N: usize> Tree<N> {
                 let Some(img) = fusuma_render::Image::new(u32::from(w), u32::from(h), rgba) else {
                     return Ok(());
                 };
-                let img = img.smooth(smooth);
+                // The pixels are static and never change, and the size fixes how many there are: where they are names
+                // them, so a GPU keeps them from frame to frame. The top bit keeps these names apart from an app's.
+                let img = img
+                    .smooth(smooth)
+                    .keep(1 << 63 | rgba.as_ptr().addr() as u64);
                 let to = fit.place_at(u32::from(w), u32::from(h), rect, at);
                 Self::in_clip(r, rect, |r| {
                     if (to.w, to.h) == (u32::from(w), u32::from(h)) {
@@ -2037,6 +2041,128 @@ mod tests {
         assert!(!t.needs_frame());
         t.set_image_fit(img, Fit::Cover);
         assert!(t.needs_frame());
+    }
+
+    /// Draws on an `Rgba` and notes the id of each picture drawn.
+    struct Ids(Rgba, Vec<Option<u64>>);
+
+    impl fusuma_render::Renderer for Ids {
+        type Error = <Rgba as fusuma_render::Renderer>::Error;
+        fn size(&self) -> fusuma_render::Size {
+            self.0.size()
+        }
+        fn capabilities(&self) -> fusuma_render::Capabilities {
+            self.0.capabilities()
+        }
+        fn save(&mut self) -> Result<(), Self::Error> {
+            self.0.save()
+        }
+        fn restore(&mut self) -> Result<(), Self::Error> {
+            self.0.restore()
+        }
+        fn clip(&mut self, r: Rect) -> Result<(), Self::Error> {
+            self.0.clip(r)
+        }
+        fn translate(&mut self, dx: i32, dy: i32) -> Result<(), Self::Error> {
+            self.0.translate(dx, dy)
+        }
+        fn clear(&mut self, c: fusuma_render::Color) -> Result<(), Self::Error> {
+            self.0.clear(c)
+        }
+        fn fill_rect(
+            &mut self,
+            r: Rect,
+            rad: u32,
+            c: fusuma_render::Color,
+        ) -> Result<(), Self::Error> {
+            self.0.fill_rect(r, rad, c)
+        }
+        fn stroke_rect(
+            &mut self,
+            r: Rect,
+            rad: u32,
+            w: u32,
+            c: fusuma_render::Color,
+        ) -> Result<(), Self::Error> {
+            self.0.stroke_rect(r, rad, w, c)
+        }
+        fn fill_circle(
+            &mut self,
+            p: Point,
+            rad: u32,
+            c: fusuma_render::Color,
+        ) -> Result<(), Self::Error> {
+            self.0.fill_circle(p, rad, c)
+        }
+        fn fill_path(
+            &mut self,
+            p: &[fusuma_render::PathCmd],
+            c: fusuma_render::Color,
+        ) -> Result<(), Self::Error> {
+            self.0.fill_path(p, c)
+        }
+        fn stroke_path(
+            &mut self,
+            p: &[fusuma_render::PathCmd],
+            w: u32,
+            c: fusuma_render::Color,
+        ) -> Result<(), Self::Error> {
+            self.0.stroke_path(p, w, c)
+        }
+        fn draw_text(
+            &mut self,
+            t: &str,
+            p: Point,
+            s: &fusuma_render::TextStyle,
+        ) -> Result<(), Self::Error> {
+            self.0.draw_text(t, p, s)
+        }
+        fn measure_text(&self, t: &str, s: &fusuma_render::TextStyle) -> fusuma_render::Size {
+            self.0.measure_text(t, s)
+        }
+        fn draw_image(
+            &mut self,
+            i: &fusuma_render::Image<'_>,
+            p: Point,
+        ) -> Result<(), Self::Error> {
+            self.1.push(i.id());
+            self.0.draw_image(i, p)
+        }
+        fn draw_image_in(
+            &mut self,
+            i: &fusuma_render::Image<'_>,
+            r: Rect,
+        ) -> Result<(), Self::Error> {
+            self.1.push(i.id());
+            self.0.draw_image_in(i, r)
+        }
+    }
+
+    #[test]
+    fn a_static_picture_is_named_by_where_it_is_so_a_gpu_keeps_it() {
+        static ONE: [u8; 16] = [9; 16];
+        static TWO: [u8; 16] = [9; 16];
+        let mut t = Tree::<8>::new();
+        let root = t.row(None, Style::new()).unwrap();
+        t.image(Some(root), 2, 2, &ONE).unwrap();
+        let b = t.image(Some(root), 2, 2, &TWO).unwrap();
+        t.set_image_fit(b, fusuma_render::Fit::Fill);
+        t.set_style(
+            b,
+            Style::new()
+                .width(crate::tree::Length::Fixed(5))
+                .height(crate::tree::Length::Fixed(5)),
+        );
+        let mut r = Ids(screen(), Vec::new());
+        t.update(&r, &THEME, Rect::new(0, 0, 100, 100));
+        t.paint(&mut r, &THEME).unwrap();
+        t.paint(&mut r, &THEME).unwrap();
+        let (one, two) = (
+            1 << 63 | ONE.as_ptr().addr() as u64,
+            1 << 63 | TWO.as_ptr().addr() as u64,
+        );
+        assert_ne!(one, two);
+        assert_eq!(r.1, [Some(one), Some(two), Some(one), Some(two)]);
     }
 
     #[test]

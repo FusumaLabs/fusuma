@@ -1,4 +1,5 @@
-//! Coverage kept on the GPU from one frame to the next: glyph masks and paths drawn again, in a region of the masks'
+//! Coverage and pictures kept on the GPU from one frame to the next: glyph masks, paths drawn again and pictures
+//! with an id (`Image::keep`), in a region of the masks'
 //! buffer after the one each frame's coverage is staged in. Filled from its start; emptied, all at once, only between
 //! two draws (what waits is drawn first), so nothing drawn reads a place that is written again.
 
@@ -17,6 +18,8 @@ pub(crate) struct Atlas {
     pub generation: u32,
     /// Where each glyph mask, by its serial, is in the buffer.
     pub glyphs: HashMap<u64, u32>,
+    /// Where each picture's pixels, by its id, are in the buffer, with its width and height.
+    pub pictures: HashMap<u64, (u32, u32, u32)>,
     /// What was placed and is not on the GPU yet, and where in the region it starts.
     upload: Vec<u8>,
     upload_from: u32,
@@ -48,6 +51,12 @@ impl Atlas {
         Some(at)
     }
 
+    /// Whether `bytes` are few enough to keep: no more than a quarter of the region, so a few large pictures do not
+    /// push everything else out each frame.
+    pub fn keeps(&self, bytes: usize) -> bool {
+        bytes <= self.size as usize / 4
+    }
+
     /// Whether less than an eighth of it is free.
     pub fn nearly_full(&self) -> bool {
         self.size - self.next < self.size / 8
@@ -58,6 +67,7 @@ impl Atlas {
         self.next = 0;
         self.generation = self.generation.wrapping_add(1);
         self.glyphs.clear();
+        self.pictures.clear();
         self.upload.clear();
     }
 

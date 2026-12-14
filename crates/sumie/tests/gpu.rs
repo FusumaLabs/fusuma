@@ -3,7 +3,7 @@
 //!
 //! A machine without a GPU (or a driver wgpu can use) skips these, saying so.
 
-use fusuma_render::{Color, Probe, Rect, Renderer, conformance};
+use fusuma_render::{Color, Point, Probe, Rect, Renderer, conformance};
 use sumie::gpu::Gpu;
 
 fn gpu(w: u32, h: u32) -> Option<Gpu> {
@@ -464,6 +464,140 @@ fn pictures_are_the_cpu_engines_pixels() {
     let (mean, most, at) = apart(&g, &c, 320, 240);
     eprintln!("pictures: mean {mean:.4}/255, largest {most} at {at:?}");
     assert_eq!(most, 0, "{mean} at {at:?}");
+}
+
+/// A picture of `w` by `h` whose pixels depend on `seed`.
+fn made(w: u32, h: u32, seed: u32) -> Vec<u8> {
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let v = x.wrapping_mul(31) ^ y.wrapping_mul(17) ^ seed.wrapping_mul(97);
+            rgba.extend_from_slice(&[
+                v as u8,
+                (v >> 3) as u8,
+                (v >> 6) as u8,
+                [255, 128, 40][(v % 3) as usize],
+            ]);
+        }
+    }
+    rgba
+}
+
+/// Pictures with an id, over three frames: drawn again, an id that comes back at another size, and many large ones
+/// that fill the atlas so it is emptied between them.
+fn kept_pictures<R: Renderer>(r: &mut R, frame: u32)
+where
+    R::Error: core::fmt::Debug,
+{
+    use fusuma_render::{Image, Sampling};
+    r.clear(Color::rgb(240, 240, 240)).unwrap();
+    let small = made(9, 6, 1);
+    let image = Image::new(9, 6, &small).unwrap().keep(1);
+    for i in 0..4 {
+        r.draw_image_in(
+            &image.sampling(Sampling::Bilinear),
+            Rect::new(4 + 40 * i as i32, 4, 30 + 3 * i, 20),
+        )
+        .unwrap();
+    }
+    r.draw_image(&image, Point::new(200, 4)).unwrap();
+    // The same id at another size: another picture.
+    let other = made(5, 8 + frame, 2);
+    r.draw_image_in(
+        &Image::new(5, 8 + frame, &other).unwrap().keep(1),
+        Rect::new(220, 4, 40, 40),
+    )
+    .unwrap();
+    // Large pictures, more than the atlas holds together.
+    for k in 0..10u32 {
+        // Each id with its own pixels; every other frame they move along by one.
+        let id = k + frame % 2;
+        let rgba = made(600, 600, 10 + id);
+        let large = Image::new(600, 600, &rgba)
+            .unwrap()
+            .keep(100 + u64::from(id));
+        let (x, y) = (4 + 31 * k as i32, 60 + 20 * (k % 3) as i32);
+        r.draw_image_in(
+            &large.sampling(Sampling::Bilinear),
+            Rect::new(x, y, 29, 120),
+        )
+        .unwrap();
+    }
+    r.draw_image_in(&image, Rect::new(10, 200, 300, 30))
+        .unwrap();
+}
+
+#[test]
+fn kept_pictures_are_the_cpu_engines_pixels() {
+    let Some(mut g) = gpu(320, 240) else { return };
+    let mut c = cpu_twin(320, 240);
+    for frame in 0..3 {
+        kept_pictures(&mut g, frame);
+        kept_pictures(&mut c, frame);
+        let (mean, most, at) = apart(&g, &c, 320, 240);
+        eprintln!("kept pictures {frame}: mean {mean:.4}/255, largest {most} at {at:?}");
+        assert_eq!(most, 0, "{mean} at {at:?}");
+        let _ = g.read();
+    }
+}
+
+#[test]
+fn a_kept_picture_is_not_read_again() {
+    use fusuma_render::Image;
+    let Some(mut g) = gpu(20, 10) else { return };
+    let (red, blue) = ([255, 0, 0, 255].repeat(4), [0, 0, 255, 255].repeat(4));
+    g.draw_image(&Image::new(2, 2, &red).unwrap().keep(7), Point::new(0, 0))
+        .unwrap();
+    let _ = g.read();
+    // Other pixels under the same id (a promise broken): the kept ones are drawn.
+    g.draw_image(&Image::new(2, 2, &blue).unwrap().keep(7), Point::new(5, 0))
+        .unwrap();
+    g.draw_image(&Image::new(2, 2, &blue).unwrap(), Point::new(10, 0))
+        .unwrap();
+    assert_eq!(g.pixel(5, 0), Some(Color::rgb(255, 0, 0)));
+    assert_eq!(g.pixel(10, 0), Some(Color::rgb(0, 0, 255)));
+}
+
+/// What `g` draws at `(x, 0)` for a picture of one colour under `id` drawn there, `w` by `h` (into 2 by 2).
+fn kept_colour(g: &mut Gpu, id: u64, (w, h): (u32, u32), rgb: [u8; 3], x: i32) -> Option<Color> {
+    let rgba = [rgb[0], rgb[1], rgb[2], 255].repeat((w * h) as usize);
+    let image = fusuma_render::Image::new(w, h, &rgba).unwrap().keep(id);
+    g.draw_image_in(&image, Rect::new(x, 0, 2, 2)).unwrap();
+    g.pixel(x, 0)
+}
+
+/// The atlas is seen from outside by a promise broken: other pixels under a kept id show the kept ones while they are
+/// kept, and the new ones once they are not.
+#[test]
+fn kept_pictures_are_placed_again_by_size_and_after_the_atlas_empties() {
+    let (red, blue, green) = ([255, 0, 0], [0, 0, 255], [0, 255, 0]);
+    let (r, b, gr) = (
+        Color::rgb(255, 0, 0),
+        Color::rgb(0, 0, 255),
+        Color::rgb(0, 255, 0),
+    );
+    let Some(mut g) = gpu(40, 10) else { return };
+    assert_eq!(kept_colour(&mut g, 7, (2, 2), red, 0), Some(r));
+    assert_eq!(kept_colour(&mut g, 7, (2, 2), blue, 3), Some(r));
+    // Another height, then another width: another picture.
+    assert_eq!(kept_colour(&mut g, 7, (2, 3), blue, 6), Some(b));
+    assert_eq!(kept_colour(&mut g, 7, (3, 3), green, 9), Some(gr));
+    // Larger than the room a frame stages in: kept, and drawn from what was kept.
+    assert_eq!(kept_colour(&mut g, 8, (200, 200), red, 12), Some(r));
+    assert_eq!(kept_colour(&mut g, 8, (200, 200), blue, 15), Some(r));
+
+    // An atlas of 1 MB keeps pictures of no more than a quarter of it: four of 336 kB would fill it.
+    g.keep_at_most(1 << 20);
+    assert_eq!(kept_colour(&mut g, 7, (2, 2), red, 0), Some(r));
+    for k in 0..4 {
+        kept_colour(&mut g, 30 + k, (290, 290), green, 20);
+    }
+    assert_eq!(kept_colour(&mut g, 7, (2, 2), blue, 3), Some(r));
+    // Four of 250 kB nearly fill it: the fifth empties it first, and what was kept is forgotten.
+    for k in 0..5 {
+        kept_colour(&mut g, 40 + k, (250, 250), green, 20);
+    }
+    assert_eq!(kept_colour(&mut g, 7, (2, 2), blue, 6), Some(b));
 }
 
 /// Shadows, elevations (cut out and not, corners of their own) and inner shadows, over the picture's edge, moved,
