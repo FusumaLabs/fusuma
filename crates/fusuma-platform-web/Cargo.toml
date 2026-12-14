@@ -1,6 +1,6 @@
 [package]
 name = "fusuma-platform-web"
-description = "Fusuma in a web page: an app on one canvas, drawn by Vello on WebGPU or the CPU, with touch, keys, an input method, the clipboard and a screen-reader copy"
+description = "Fusuma in a web page: an app on one canvas, drawn by sumie on WebGPU or the CPU, with touch, keys, an input method, the clipboard and a screen-reader copy"
 readme = "README.md"
 documentation = "https://docs.rs/fusuma-platform-web"
 version.workspace = true
@@ -14,6 +14,11 @@ categories = ["gui", "wasm"]
 
 [package.metadata.docs.rs]
 targets = ["wasm32-unknown-unknown"]
+
+[features]
+# Draws with sumie's GPU engine on the browser's WebGPU when it has it (`?renderer=cpu` asks for the CPU); without
+# WebGPU, on the CPU as before. Adds wgpu to the WebAssembly.
+gpu = ["fusuma/webgpu"]
 
 # WebAssembly only: the crate is empty on any other target.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

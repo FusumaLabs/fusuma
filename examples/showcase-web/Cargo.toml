@@ -12,6 +12,8 @@ publish = false
 # `--features program`: the page runs `fusuma-showcase` (a `Program`) instead of the hand-driven showcase.
 [features]
 program = ["dep:fusuma-showcase"]
+# `--features gpu`: drawn by sumie's GPU engine on the browser's WebGPU when it has it (`?renderer=cpu` for the CPU).
+gpu = ["fusuma-platform-web/gpu"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]

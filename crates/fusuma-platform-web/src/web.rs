@@ -24,10 +24,19 @@ fn focus_quietly(el: &web_sys::HtmlElement) {
 /// Rows of text a wheel notch in lines mode scrolls, in CSS pixels.
 const LINE_PX: f64 = 16.0;
 
-/// What draws and shows the picture: sumie, copied to a 2D canvas a rectangle at a time.
-struct Gfx {
-    renderer: Box<Rgba>,
-    ctx: CanvasRenderingContext2d,
+/// What draws and shows the picture.
+enum Gfx {
+    /// sumie on the CPU, copied to a 2D canvas a rectangle at a time.
+    Soft {
+        renderer: Box<Rgba>,
+        ctx: CanvasRenderingContext2d,
+    },
+    /// sumie's GPU engine on WebGPU, the picture copied into the canvas on the GPU.
+    #[cfg(feature = "gpu")]
+    Gpu {
+        renderer: Box<fusuma::sumie::gpu::Gpu>,
+        shown: crate::gpu::Shown,
+    },
 }
 
 struct State<A: App + 'static> {
@@ -170,11 +179,21 @@ fn frame<A: App + 'static>(state: &Shared<A>) {
         let (w, h) = s.size;
         let now = now_ms().floor() as u64;
         // sumie keeps its picture; only the part this frame redrew is copied to the canvas.
-        let Gfx { renderer, ctx } = &mut s.gfx;
-        if let Ok(Some(r)) = s.shell.frame(now, &mut **renderer) {
-            let region = r.intersect(&fusuma::render::Rect::new(0, 0, w, h));
-            if region.w > 0 && region.h > 0 {
-                show(ctx, renderer.target().pixels(), w, region);
+        match &mut s.gfx {
+            Gfx::Soft { renderer, ctx } => {
+                if let Ok(Some(r)) = s.shell.frame(now, &mut **renderer) {
+                    let region = r.intersect(&fusuma::render::Rect::new(0, 0, w, h));
+                    if region.w > 0 && region.h > 0 {
+                        show(ctx, renderer.target().pixels(), w, region);
+                    }
+                }
+            }
+            // The picture is kept on the GPU: what changed is already in it, and the whole is copied there.
+            #[cfg(feature = "gpu")]
+            Gfx::Gpu { renderer, shown } => {
+                if let Ok(Some(_)) = s.shell.frame(now, &mut **renderer) {
+                    shown.present(renderer);
+                }
             }
         }
         if let Some((frames, ms)) = &mut s.drawn {
@@ -815,11 +834,26 @@ fn resize<A: App + 'static>(state: &Shared<A>) {
         let s = &mut *guard;
         s.canvas.set_width(size.0);
         s.canvas.set_height(size.1);
-        let Some(mut r) = sumie::new(size.0, size.1) else {
-            return;
-        };
-        r.set_fonts(fonts);
-        *s.gfx.renderer = r;
+        match &mut s.gfx {
+            Gfx::Soft { renderer, .. } => {
+                let Some(mut r) = sumie::new(size.0, size.1) else {
+                    return;
+                };
+                r.set_fonts(fonts);
+                **renderer = r;
+            }
+            #[cfg(feature = "gpu")]
+            Gfx::Gpu { renderer, shown } => match shown.resize(renderer, size.0, size.1) {
+                Ok(mut r) => {
+                    r.set_fonts(fonts);
+                    **renderer = r;
+                }
+                Err(e) => {
+                    web_sys::console::warn_1(&JsValue::from_str(&e));
+                    return;
+                }
+            },
+        }
         s.size = size;
         s.dpr = dpr;
         let _ = s.canvas.style().set_property("width", "100vw");
@@ -835,6 +869,34 @@ fn resize<A: App + 'static>(state: &Shared<A>) {
     );
     // Everything is drawn again on a fresh surface.
     state.borrow_mut().shell.app.redraw_all();
+}
+
+/// What draws on `canvas` of `size`: sumie's GPU engine on WebGPU when it is built in, the browser has it and the address
+/// does not ask for the CPU (`?renderer=cpu`); else sumie on the CPU. With its name.
+async fn gfx(
+    canvas: &HtmlCanvasElement,
+    size: (u32, u32),
+    fonts: fusuma::fonts::FontSet,
+) -> Result<(Gfx, &'static str), JsValue> {
+    #[cfg(feature = "gpu")]
+    if asked("renderer").as_deref() != Some("cpu") {
+        match crate::gpu::Shown::open(canvas, size.0, size.1).await {
+            Ok((shown, mut renderer)) => {
+                renderer.set_fonts(fonts);
+                let renderer = Box::new(renderer);
+                return Ok((Gfx::Gpu { renderer, shown }, "sumie-gpu"));
+            }
+            Err(e) => web_sys::console::log_1(&JsValue::from_str(&format!("{e}: on the CPU"))),
+        }
+    }
+    let ctx: CanvasRenderingContext2d = canvas
+        .get_context("2d")?
+        .ok_or("the canvas has no 2d context")?
+        .dyn_into()?;
+    let mut renderer = sumie::new(size.0, size.1).ok_or("cannot make a surface")?;
+    renderer.set_fonts(fonts);
+    let renderer = Box::new(renderer);
+    Ok((Gfx::Soft { renderer, ctx }, "sumie"))
 }
 
 /// What the address says for `key` (`?key=value`; a bare `?key` is the empty text).
@@ -993,17 +1055,7 @@ async fn run<A: App + 'static>(
     let _ = canvas.style().set_property("width", "100vw");
     let _ = canvas.style().set_property("height", &canvas_height());
 
-    let ctx: CanvasRenderingContext2d = canvas
-        .get_context("2d")?
-        .ok_or("the canvas has no 2d context")?
-        .dyn_into()?;
-    let mut renderer = sumie::new(size.0, size.1).ok_or("cannot make a surface")?;
-    renderer.set_fonts(fonts);
-    let gfx = Gfx {
-        renderer: Box::new(renderer),
-        ctx,
-    };
-    let which = "sumie";
+    let (gfx, which) = gfx(&canvas, size, fonts).await?;
     let _ = canvas.set_attribute("data-renderer", which);
     web_sys::console::log_1(&JsValue::from_str(&format!(
         "renderer: {which} (simd128 {})",

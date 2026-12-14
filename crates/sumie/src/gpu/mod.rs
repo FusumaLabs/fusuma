@@ -396,28 +396,51 @@ impl core::fmt::Debug for Gpu {
 }
 
 impl Gpu {
-    /// The engine on the best adapter there is, without a window. Not on the web, where a device comes from an
-    /// asynchronous request: make it there and use [`with_device`](Self::with_device).
+    /// The engine on the best adapter there is, without a window. Not on the web, where nothing can wait: use
+    /// [`request`](Self::request) there.
     ///
     /// # Errors
     /// [`GpuError`] when the size is bad or there is no GPU.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn new(width: u32, height: u32) -> Result<Self, GpuError> {
+        pollster::block_on(Self::request(
+            &wgpu::Instance::default(),
+            None,
+            width,
+            height,
+        ))
+    }
+
+    /// The engine on the best adapter of `instance` there is (one that can show on `surface`, when given), asked for
+    /// and waited for: the way on the web, where an adapter and a device come from asynchronous requests.
+    ///
+    /// # Errors
+    /// [`GpuError`] when the size is bad or there is no GPU (in a browser: no WebGPU).
+    pub async fn request(
+        instance: &wgpu::Instance,
+        surface: Option<&wgpu::Surface<'_>>,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, GpuError> {
         if width == 0 || height == 0 || width > u32::from(u16::MAX) || height > u32::from(u16::MAX)
         {
             return Err(GpuError::BadSize);
         }
-        let instance = wgpu::Instance::default();
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            ..Default::default()
-        }))
-        .map_err(|_| GpuError::NoAdapter)?;
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("sumie"),
-            ..Default::default()
-        }))
-        .map_err(|e| GpuError::NoDevice(alloc::string::ToString::to_string(&e)))?;
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: surface,
+                ..Default::default()
+            })
+            .await
+            .map_err(|_| GpuError::NoAdapter)?;
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("sumie"),
+                ..Default::default()
+            })
+            .await
+            .map_err(|e| GpuError::NoDevice(alloc::string::ToString::to_string(&e)))?;
         Self::with_device(device, queue, width, height)
     }
 
@@ -959,7 +982,8 @@ impl Gpu {
         *self.seen.borrow_mut() = None;
     }
 
-    /// The picture, read back from the GPU (premultiplied, `0xAARRGGBB`, row by row).
+    /// The picture, read back from the GPU (premultiplied, `0xAARRGGBB`, row by row). Empty in a browser, which
+    /// cannot wait for it (and so is [`Probe::pixel`] there: `None`).
     pub fn read(&self) -> Vec<u32> {
         self.flush();
         self.read_back();
@@ -1004,8 +1028,16 @@ impl Gpu {
             let _ = tx.send(r);
         });
         let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        // A browser maps the buffer only once this call has returned: nothing to read now.
+        #[cfg(target_arch = "wasm32")]
+        let mapped = rx.try_recv();
+        #[cfg(not(target_arch = "wasm32"))]
+        let mapped = rx.recv();
+        if cfg!(target_arch = "wasm32") && mapped.is_err() {
+            return;
+        }
         let mut out = alloc::vec![0u32; w as usize * h as usize];
-        if matches!(rx.recv(), Ok(Ok(()))) {
+        if matches!(mapped, Ok(Ok(()))) {
             if let Ok(mapped) = buffer.slice(..).get_mapped_range() {
                 for (y, line) in out.chunks_exact_mut(w as usize).enumerate() {
                     let from = y * row as usize;
@@ -2133,6 +2165,10 @@ impl Renderer for Gpu {
             }
         }
         self.restore()?;
+        // A browser cannot read the picture back while it waits: not drawn, as by a backend without the effect.
+        if cfg!(target_arch = "wasm32") {
+            return Ok(false);
+        }
         // It reads the picture: drawn on the copy.
         self.mirror();
         *self.seen.get_mut() = None;

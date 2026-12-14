@@ -647,6 +647,16 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    meet an app's ids). Bit-exact over three frames with ids that move and large pictures that empty the atlas
    (`kept_pictures_are_the_cpu_engines_pixels`, `kept_pictures_are_placed_again_by_size_and_after_the_atlas_empties`);
    mutants killed. Twelve 256 px pictures a frame: 1.19 ms kept against 1.54 uploaded, the read-back included.
+
+   **WebGPU.** `Gpu::request` asks for an adapter and a device and waits on them, so the browser can use it (`Gpu::new`
+   is that, blocked on, on a computer). `fusuma-platform-web` with the feature `gpu` (`nu scripts/web.nu build --gpu`)
+   draws with the GPU engine on the browser's WebGPU and copies the picture into the canvas's texture on the GPU, so
+   nothing is read back. It asks for the adapter before it touches the canvas. Without WebGPU, or with
+   `?renderer=cpu`, it draws on the CPU as before. A browser cannot wait for a read-back: `read` is empty there, and a
+   backdrop blur the GPU cannot clip is not drawn (`Ok(false)`, as a backend without the effect). In Chrome on Metal,
+   the home page, Typography, Effects and Elevation pages are pixel-identical between `?renderer=cpu` and WebGPU
+   (`magick compare` AE 0). Scrolling the home page takes 0.68 ms a frame on WebGPU against 1.11 on the CPU. The wasm
+   grows from 5.9 to 6.6 MB, so the feature is off by default; CI builds both.
 4. **Layers** as textures: opacity, blend and compose modes, masks, filters, blur on the GPU.
 5. **The hosts**: the desktop presents the texture with no read-back; `PixelFormat` gains `Gpu`, chosen when there is
    an adapter; WebGPU.

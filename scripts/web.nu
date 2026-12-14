@@ -71,14 +71,15 @@ def "main install" [] {
     }
 }
 
-def "main build" [--debug, --no-simd] {
+# `--gpu`: sumie's GPU engine on WebGPU too (the CPU when the browser has none, or with `?renderer=cpu`).
+def "main build" [--debug, --no-simd, --gpu] {
     cd $ROOT
     with-env { PATH: (cargo_path $env.HOME $env.PATH) } {
         let installed = rustup target list --installed | lines | str trim
         let problem = missing $installed (which wasm-bindgen | is-not-empty)
         if $problem != "" { error make { msg: $problem } }
         with-env { CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS: (rustflags (not $no_simd)) } {
-            ^cargo ...(cargo_args $debug)
+            ^cargo ...(cargo_args $debug) ...(if $gpu { ["--features" "gpu"] } else { [] })
         }
         ^wasm-bindgen ...(bindgen_args (wasm_path $debug))
     }

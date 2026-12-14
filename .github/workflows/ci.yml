@@ -103,6 +103,8 @@ jobs:
         run: nu scripts/web.nu install
       - name: Build the web showcase
         run: nu scripts/web.nu build
+      - name: Build the web showcase with sumie's GPU engine on WebGPU
+        run: nu scripts/web.nu build --gpu
 
   msrv:
     name: MSRV (1.90)
