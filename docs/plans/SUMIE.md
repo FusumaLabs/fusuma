@@ -690,7 +690,12 @@ page (mean apart at most 0.27 of 255). Summed over the pages of a design, frames
 Vello's 32, cyberdeck 20–22 ms against 32; one frame waited for: 28–32 ms against 43–47 and 37–40 against 45–47. A
 page is 0.2–0.5 ms in a row for sumie and 0.4–1.0 for Vello; the pages where sumie comes out slower change from run
 to run (one Charts page at 0.68 against 0.55 once), within the noise of frames this short, so no page needs the strip
-pipeline of S6 now. Not run yet: CI on lavapipe itself (the first push runs it). If a page with large paths that
+pipeline of S6 now. Not run yet: CI on lavapipe itself (the first push runs it).
+
+Windows CI has an adapter (WARP, through Direct3D 12 and its FXC compiler), so the GPU tests ran there and failed:
+FXC gave up on the colour matrix of `fade.wgsl` (signed divisions in a loop writing a vector by index). It is now
+unsigned and without the loop, the same pixels. The engine is made inside an error scope: a device that will not make
+its pipelines is `GpuError::Shaders`, so a host draws on the CPU instead of failing at the first draw. If a page with large paths that
 change each frame is slower: build the strip pipeline of S6 now, before the flip. Then `auto` chooses `sumie`
 everywhere.
 

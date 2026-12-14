@@ -45,6 +45,15 @@ pub use wgpu::PollType;
 /// The CPU engine the GPU leans on: a picture the size of the target, with room for layers as big.
 type Cpu = Embedded<Tracked, Vec<u32>>;
 
+/// The engine, unless the device reported an error while it was made (a shader its compiler would not take): then
+/// the error, so the host draws on the CPU instead of the device failing at the first draw.
+fn checked(gpu: Result<Gpu, GpuError>, error: Option<wgpu::Error>) -> Result<Gpu, GpuError> {
+    match error {
+        Some(e) => Err(GpuError::Shaders(alloc::string::ToString::to_string(&e))),
+        None => gpu,
+    }
+}
+
 /// The pixel format of the target and of the sprites: premultiplied, stored as `0xAARRGGBB` (`B, G, R, A` in memory),
 /// as the CPU engine's RGBA8 and a window's framebuffer hold them.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
@@ -58,6 +67,8 @@ pub enum GpuError {
     NoAdapter,
     /// The adapter would not give a device.
     NoDevice(String),
+    /// The device would not make the engine's pipelines: a driver that cannot compile its shaders.
+    Shaders(String),
 }
 
 impl core::fmt::Display for GpuError {
@@ -66,6 +77,7 @@ impl core::fmt::Display for GpuError {
             Self::BadSize => f.write_str("a side is zero or larger than the GPU's textures"),
             Self::NoAdapter => f.write_str("no GPU adapter"),
             Self::NoDevice(e) => write!(f, "no GPU device: {e}"),
+            Self::Shaders(e) => write!(f, "the GPU would not make sumie's pipelines: {e}"),
         }
     }
 }
@@ -497,14 +509,34 @@ impl Gpu {
             })
             .await
             .map_err(|e| GpuError::NoDevice(alloc::string::ToString::to_string(&e)))?;
-        Self::with_device(device, queue, width, height)
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let gpu = Self::build(device, queue, width, height);
+        checked(gpu, scope.pop().await)
     }
 
     /// The engine on a device the host already has, so the picture can go to the host's own pipelines.
     ///
     /// # Errors
-    /// [`GpuError::BadSize`] when a side is zero or larger than the device's textures.
+    /// [`GpuError::BadSize`] when a side is zero or larger than the device's textures; [`GpuError::Shaders`] when
+    /// the device cannot make the engine's pipelines (on the web, where that is known only later, it is not
+    /// checked: use [`request`](Self::request) there).
     pub fn with_device(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, GpuError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let gpu = Self::build(device, queue, width, height);
+            checked(gpu, pollster::block_on(scope.pop()))
+        }
+        #[cfg(target_arch = "wasm32")]
+        Self::build(device, queue, width, height)
+    }
+
+    fn build(
         device: wgpu::Device,
         queue: wgpu::Queue,
         width: u32,
@@ -2543,5 +2575,32 @@ impl Gpu {
     /// Draws the font roles with `set`'s families from now on.
     pub fn set_fonts(&mut self, set: fusuma_fonts::FontSet) {
         self.cpu.get_mut().set_fonts(set);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An error the device reported while the engine was made is the engine's error, whatever was made.
+    #[test]
+    fn an_error_while_the_engine_is_made_is_a_shaders_error() {
+        let error = || wgpu::Error::Validation {
+            source: alloc::boxed::Box::new(core::fmt::Error),
+            description: "FXC gave up".into(),
+        };
+        let made = checked(Err(GpuError::BadSize), Some(error()));
+        assert!(
+            matches!(made, Err(GpuError::Shaders(ref e)) if e.contains("FXC gave up")),
+            "{made:?}"
+        );
+        assert!(
+            alloc::string::ToString::to_string(&made.unwrap_err())
+                .starts_with("the GPU would not make sumie's pipelines")
+        );
+        assert_eq!(
+            checked(Err(GpuError::NoAdapter), None).err(),
+            Some(GpuError::NoAdapter)
+        );
     }
 }

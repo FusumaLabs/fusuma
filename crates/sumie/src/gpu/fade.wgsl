@@ -76,19 +76,15 @@ fn compose(op: u32, s: vec4<u32>, d: vec4<u32>) -> vec4<u32> {
 }
 
 // A premultiplied pixel through the colour matrix: its straight colours mapped, the alpha scaled, premultiplied again.
-// A pixel with no alpha comes out clear: its colours are 0, and a division by 0 gives the dividend. A premultiplied
-// colour is at most its alpha, so the straight one is at most 255.
+// A pixel with no alpha comes out clear: its colours are 0, so dividing them by 1 gives 0. A premultiplied colour is
+// at most its alpha, so the straight one is at most 255. Unsigned divisions and no loop: Direct3D's older shader
+// compiler (FXC) gave up on the signed ones in a loop that wrote a vector's parts by index.
 fn colour(p: vec4<u32>) -> vec4<u32> {
-    let a = i32(p.a);
-    let c = (vec3<i32>(p.rgb) * 255 + vec3<i32>(a / 2)) / a;
-    let na = a;
-    var out = vec4<u32>(0u, 0u, 0u, p.a);
-    for (var i = 0; i < 3; i++) {
-        let row = u.m[i];
-        let v = clamp((row.x * c.r + row.y * c.g + row.z * c.b + row.w + 32768) >> 16u, 0, 255);
-        out[i] = u32((v * na + 127) / 255);
-    }
-    return out;
+    let c = vec3<i32>((p.rgb * 255u + vec3<u32>(p.a / 2u)) / max(p.a, 1u));
+    let sum = vec3<i32>(dot(u.m[0].xyz, c), dot(u.m[1].xyz, c), dot(u.m[2].xyz, c))
+        + vec3<i32>(u.m[0].w, u.m[1].w, u.m[2].w) + vec3<i32>(32768);
+    let v = vec3<u32>(clamp(sum >> vec3<u32>(16u), vec3<i32>(0), vec3<i32>(255)));
+    return vec4<u32>((v * p.a + vec3<u32>(127u)) / 255u, p.a);
 }
 
 @fragment fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
