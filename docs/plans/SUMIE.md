@@ -488,7 +488,9 @@ for eight lines, the rows' cells worked out one by one where Vello fills whole t
 - a texture from outside by id, and the device and queue lent to the host (decision 6 and "Shaders"): a conformance
   case draws a texture filled by another pipeline and counts no copy and no read-back
 - WebGPU in the browser; `present` with no read-back
-- `Sumie::auto`: GPU when an adapter is there, else the CPU, the choice logged
+- [x] `Sumie::auto`: with `gpu`, asynchronously try the adapter, device and pipelines, then fall back to CPU RGBA8;
+  log the choice and any fallback reason at INFO. Tests in `crates/sumie/src/auto.rs` require a working GPU on the
+  GPU test machine, force no adapter independently of the machine, and reject invalid sizes.
 
 How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in steps each held to the CPU picture:
 
@@ -586,7 +588,7 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
 
    The automatic choice: a desktop built with `gpu` draws with the GPU engine unless a setting says otherwise, and
    with RGBA8 when no adapter opens (logged); the shared rule in `fusuma-platform` is unchanged, since a board may say
-   it has a GPU without the engine. This is `Sumie::auto` of the list above, in the host that opens the window. The
+   it has a GPU without the engine. Desktop and browser hosts keep their own surface setup and fallback. The
    window was looked at this time (2360x1520, the Fusuma home page): the same picture as the CPU engine's.
 
    Squircles and shapes with corners of their own, filled or stroked in one colour, go through the same sink as

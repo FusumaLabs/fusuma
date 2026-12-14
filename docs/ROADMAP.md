@@ -23,8 +23,7 @@ evidence of what is done.
 - [ ] **sumie S2 leftovers:** text at run time not ticked in the plan (done on the desktop; bitmap emoji CBDT and sbix
   missing, atlas pages not shared with the GPU engine); a shape whose corners differ casts the shadow of its largest
   radius; a backdrop blur under a transform reports false; the filler's cost per row; `complex_scene` re-measured
-- [ ] **sumie S3, the GPU engine:** `Sumie::auto` (GPU when there is an adapter, else the CPU, the choice logged);
-  pipelines for what still goes through the CPU engine (`draw_shader`, bicubic pictures, colour emoji, squircles
+- [ ] **sumie S3, the GPU engine:** pipelines for what still goes through the CPU engine (`draw_shader`, bicubic pictures, colour emoji, squircles
   painted with a gradient, a backdrop blur under a rotation or inside more than 4 path clips); the cost of
   `Queue::write_buffer` uploads; a frame with a small change timed (the damage path); the Effects page on WebGPU
   checked against the CPU picture (claimed in SUMIE.md, not verified); exact on lavapipe and WARP too (the blend in
@@ -252,7 +251,10 @@ crates use it on its own).
   dispatch-only `GPU probe` workflow, and `Gpu::blends_exactly` tells which device is which: there the tests hold
   the engine to a mean under half a level (worst 0.25). `Gpu::new` reads `WGPU_BACKEND`, so lavapipe runs on a Mac
   too (SUMIE.md). Open: exact on every device (the blend in the shader); `draw_shader`, bicubic pictures, colour
-  emoji and gradient squircles still go through the CPU engine; `Sumie::auto`
+  emoji and gradient squircles still go through the CPU engine.
+- [x] **`Sumie::auto` (S3):** `sumie` exposes an async GPU-first constructor with `gpu`, falling back to CPU RGBA8
+  when GPU setup fails. Logs the chosen engine and any fallback reason at INFO; presentation stays with the host.
+  Tests cover Metal selection, forced no-adapter fallback with a real CPU draw, and invalid dimensions.
 - [x] **`sumie` S2, clips, transforms, shapes, gradients** (`docs/plans/SUMIE.md`): clips by a path and mask layers
   (`alloc`), blur layers on RGBA8; affine transforms (outlines mapped exactly, pictures through the inverse, held to the
   true polygon); squircles and boxes whose corners differ from a 1/256 px outline (held to the true superellipse), and

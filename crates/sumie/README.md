@@ -28,6 +28,9 @@ It passes the shared `fusuma_render::conformance` suite.
 memory LCDs: 48 KB for an 800x480 picture where RGB565 is 768 KB. Colours become black or white as they are drawn, by a threshold
 (crisp) or an ordered dither (gray as dots); smooth edges are mixed with what is there first, then turned.
 
-**What comes.** This crate grows into the one renderer of Fusuma, from a chip to a desktop: a CPU engine with smooth paths,
-blends, real shadows and text, then a GPU engine, each chosen at start by what the machine has
-([plan](https://github.com/FusumaLabs/fusuma/blob/main/docs/plans/SUMIE.md)).
+**Automatic GPU selection.** With `gpu` (`webgpu` in a browser), await
+`Sumie::auto(&instance, None, width, height)` for an offscreen renderer. It returns `Sumie::Gpu` when GPU setup
+works or `Sumie::Cpu` with an RGBA8 framebuffer otherwise. Pass a surface instead of `None` to require a compatible
+adapter; configuring and presenting it remain the host's job. With an INFO logger installed, the choice and any
+fallback reason go to `log`. With `alloc` but no `gpu`, use `sumie::new` to draw directly on the CPU.
+See the [renderer plan](https://github.com/FusumaLabs/fusuma/blob/main/docs/plans/SUMIE.md).

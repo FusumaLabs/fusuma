@@ -32,7 +32,7 @@ icons = ["dep:fusuma-icons", "fusuma-icons/paths-used"]
 icons-all = ["icons", "fusuma-icons/paths"]
 # The GPU engine (`sumie::gpu`): the picture in a texture, drawn by pipelines on any adapter wgpu reaches (Metal,
 # Vulkan, DirectX 12, GL); what no pipeline draws yet the CPU engine draws and the GPU puts on. Not on a chip.
-gpu = ["text", "dep:wgpu", "dep:pollster", "dep:bytemuck"]
+gpu = ["text", "dep:wgpu", "dep:pollster", "dep:bytemuck", "dep:log"]
 # The GPU engine in a browser, on WebGPU (`Gpu::request`). WebGL2 has no storage buffers, so the web needs this.
 webgpu = ["gpu", "wgpu/webgpu"]
 
@@ -45,6 +45,7 @@ fusuma-text = { workspace = true, optional = true }
 skrifa = { workspace = true, optional = true }
 png = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
+log = { workspace = true, optional = true }
 bytemuck = { version = "1", optional = true }
 
 # Waits for the adapter on a computer; a browser has no way to wait.

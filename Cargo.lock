@@ -3788,6 +3788,7 @@ dependencies = [
  "fusuma-icons",
  "fusuma-render",
  "fusuma-text",
+ "log",
  "png",
  "pollster",
  "skrifa",
