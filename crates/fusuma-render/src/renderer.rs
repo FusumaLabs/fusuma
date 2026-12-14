@@ -581,8 +581,9 @@ pub trait Renderer {
     /// [`draw_image_in`](Self::draw_image_in)) and carried on past it by `extend`: a tiled background, a stretched edge.
     /// Its sampling is the image's own ([`Image::sampling`]).
     ///
-    /// The default cuts to `rect` and draws the picture over `place`, then: [`Extend::Pad`] its edge pixels as strips
-    /// and its corners as boxes, [`Extend::Repeat`] and [`Extend::Reflect`] a picture for each tile that `rect` touches,
+    /// The default cuts to `rect` and draws the picture over `place`, then: [`Extend::Pad`](crate::Extend::Pad) its edge pixels as strips
+    /// and its corners as boxes, [`Extend::Repeat`](crate::Extend::Repeat) and
+    /// [`Extend::Reflect`](crate::Extend::Reflect) a picture for each tile that `rect` touches,
     /// a mirrored one pixel by pixel. It draws at most 64 tiles along each side from the first one in `rect`.
     ///
     /// # Errors

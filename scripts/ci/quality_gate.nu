@@ -45,11 +45,12 @@ def main [--skip-fmt, --skip-test, --skip-nu] {
     $ok = (run_step "cargo clippy --lib --no-default-features -- -D warnings" {
         cargo clippy --lib --no-default-features --workspace --exclude vello-oracle -- -D warnings
     }) and $ok
-    $ok = (run_step "sumie with each of its features alone" {
-        for f in ["" "alloc" "fonts" "alloc,icons,fonts" "text" "text,icons,png"] {
+    # One step each: `complete` takes one external command, not a loop of them.
+    for f in ["" "alloc" "fonts" "alloc,icons,fonts" "text" "text,icons,png" "gpu,png"] {
+        $ok = (run_step $"sumie with the features '($f)' alone" {
             cargo clippy -p sumie --all-targets --no-default-features --features $f -- -D warnings
-        }
-    }) and $ok
+        }) and $ok
+    }
     $ok = (run_step "embedded platform on other architectures (RISC-V, Cortex-M0+/M4F, bare-metal ARM64)" {
         nu scripts/ci/embedded_matrix.nu
     }) and $ok

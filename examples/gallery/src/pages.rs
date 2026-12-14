@@ -309,7 +309,7 @@ pub enum PageMsg {
     SideRelease,
     /// The landing page's preferences.
     Animate(bool),
-    /// The animation speed, an index of [`SPEEDS`].
+    /// The animation speed, an index of `SPEEDS`.
     Speed(u8),
     /// The layout direction: right to left or not.
     Rtl(bool),

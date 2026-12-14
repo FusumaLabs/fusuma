@@ -647,7 +647,15 @@ impl<A: App, P: Panel> EinkDriver<A, P> {
         let bytes = MonoFrame::<Vec<u8>>::stride_of(w16).checked_mul(usize::from(h16))?;
         // Paper: every bit set, and the bits past the right edge stay so.
         let frame = MonoFrame::new(w16, h16, vec![0xFF; bytes], policy.dither)?;
-        let canvas = Canvas::Mono(Box::new(Embedded::new(frame)));
+        #[cfg_attr(
+            not(feature = "text"),
+            expect(unused_mut, reason = "set only with text")
+        )]
+        let mut r = Embedded::new(frame);
+        // With `text`, text is laid out and filled at run time, as on the colour surface (`surface.rs`).
+        #[cfg(feature = "text")]
+        r.set_run_time_text(true);
+        let canvas = Canvas::Mono(Box::new(r));
         Some(Self::with_canvas(app, panel, canvas, policy))
     }
 

@@ -9,6 +9,8 @@
     dead_code,
     unused_variables,
     clippy::needless_pass_by_value,
+    // `Msg` carries an `InputText`, as an app's does; it grows with the workspace's features.
+    clippy::large_enum_variant,
     reason = "the functions are shown as text, and built by the tests"
 )]
 

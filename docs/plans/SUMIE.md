@@ -677,7 +677,20 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    an adapter; WebGPU.
 
 **Gate:** conformance on a real GPU and on `lavapipe` in CI; every gallery page equals the CPU picture within the
-tolerance; frame time under Vello GPU on every gallery page, the charts included. If a page with large paths that
+tolerance; frame time under Vello GPU on every gallery page, the charts included.
+
+**Where the gate stands (2026-12-14).** CI's job `GPU engine (lavapipe)` (`nu scripts/ci/gpu.nu`, on both hosts)
+installs Mesa's lavapipe and runs the GPU engine's tests (the shared conformance suite, every scene against the CPU
+engine, bit-exact) and every gallery page against the CPU picture; `SUMIE_GPU_REQUIRED` turns a missing adapter from a
+skip into a failure there. Every gallery page equals the CPU picture (worst mean 0.000, largest 1, on Metal). Vello on
+the GPU is back as `vello-oracle`'s feature `gpu` (the removed `fusuma-render-vello`, without its WGSL hook), and
+`vello-oracle/tests/gpu_pages.rs` times both engines on every page, in both designs and themes, at 1024 by 600 on
+an M-series Mac, neither reading back (Vello's picture copied into a texture as a window's), and checks both drew the
+page (mean apart at most 0.27 of 255). Summed over the pages of a design, frames in a row: fusuma 13–15 ms against
+Vello's 32, cyberdeck 20–22 ms against 32; one frame waited for: 28–32 ms against 43–47 and 37–40 against 45–47. A
+page is 0.2–0.5 ms in a row for sumie and 0.4–1.0 for Vello; the pages where sumie comes out slower change from run
+to run (one Charts page at 0.68 against 0.55 once), within the noise of frames this short, so no page needs the strip
+pipeline of S6 now. Not run yet: CI on lavapipe itself (the first push runs it). If a page with large paths that
 change each frame is slower: build the strip pipeline of S6 now, before the flip. Then `auto` chooses `sumie`
 everywhere.
 

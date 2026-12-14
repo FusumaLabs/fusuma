@@ -6,6 +6,10 @@
 extern crate alloc;
 
 pub mod common;
+#[cfg(feature = "gpu")]
+extern crate std;
+#[cfg(feature = "gpu")]
+pub mod gpu;
 
 pub use crate::common::Scene;
 use crate::common::{
@@ -55,33 +59,32 @@ impl CpuScene {
     /// `u16::MAX`.
     #[must_use]
     pub fn new(width: u32, height: u32) -> Option<Self> {
-        Self::build(width, height, None)
+        // On one thread even with `multithreading`, whose default is many: Vello's worker threads have no filter
+        // effects, and the reference draws all of them.
+        Self::build(width, height, 0)
     }
 
     /// Like [`new`](Self::new), with `threads` worker threads for the rasterizer (0: the thread that renders does all of it).
     /// Only has an effect with the `multithreading` feature; without it the answer is the same single-threaded scene.
     #[must_use]
     pub fn with_threads(width: u32, height: u32, threads: u16) -> Option<Self> {
-        Self::build(width, height, Some(threads))
+        Self::build(width, height, threads)
     }
 
-    fn build(width: u32, height: u32, threads: Option<u16>) -> Option<Self> {
+    fn build(width: u32, height: u32, num_threads: u16) -> Option<Self> {
         if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
             return None;
         }
         let (w, h) = (u16::try_from(width).ok()?, u16::try_from(height).ok()?);
         Some(Self {
-            ctx: match threads {
-                Some(num_threads) => RenderContext::new_with(
-                    w,
-                    h,
-                    vello_cpu::RenderSettings {
-                        num_threads,
-                        ..vello_cpu::RenderSettings::default()
-                    },
-                ),
-                None => RenderContext::new(w, h),
-            },
+            ctx: RenderContext::new_with(
+                w,
+                h,
+                vello_cpu::RenderSettings {
+                    num_threads,
+                    ..vello_cpu::RenderSettings::default()
+                },
+            ),
             resources: Resources::new(),
             target: Pixmap::new(w, h),
             size: (w, h),

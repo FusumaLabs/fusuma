@@ -86,6 +86,22 @@ jobs:
           name: fusuma-design
           path: dist/design/fusuma.fig
 
+  # sumie's GPU engine on Mesa's lavapipe: its tests and every gallery page, bit-exact against the CPU engine.
+  gpu:
+    name: GPU engine (lavapipe)
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: "0.116.1"
+      - name: Install system packages and lavapipe
+        run: nu scripts/ci/apt.nu mesa-vulkan-drivers
+      - name: The GPU engine against the CPU engine
+        run: nu scripts/ci/gpu.nu
+
   # The showcase compiles to WebAssembly and gets its JavaScript glue: one canvas, drawn by sumie.
   web:
     name: web build (wasm)

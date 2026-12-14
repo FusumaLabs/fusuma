@@ -35,9 +35,14 @@ fn time(s: &mut Showcase, draw: &mut dyn FnMut(&mut Showcase)) -> f64 {
 #[ignore = "the S3 gate's measure: run on its own"]
 fn the_gpu_draws_every_page_as_the_cpu() {
     let (w, h) = (1024u32, 600u32);
-    let Ok(mut g) = Gpu::new(w, h) else {
-        eprintln!("no GPU, skipped");
-        return;
+    let mut g = match Gpu::new(w, h) {
+        Ok(g) => g,
+        // CI sets `SUMIE_GPU_REQUIRED` where it gave the machine an adapter (lavapipe).
+        Err(e) if std::env::var_os("SUMIE_GPU_REQUIRED").is_some() => panic!("no GPU: {e}"),
+        Err(_) => {
+            eprintln!("no GPU, skipped");
+            return;
+        }
     };
     let (mut worst, mut most_off) = ((0.0f64, String::new()), 0u8);
     let mut times = [(0.0f64, 0.0f64, 0.0f64); 2];

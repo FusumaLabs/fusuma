@@ -9,6 +9,8 @@ use sumie::gpu::Gpu;
 fn gpu(w: u32, h: u32) -> Option<Gpu> {
     match Gpu::new(w, h) {
         Ok(g) => Some(g),
+        // CI sets `SUMIE_GPU_REQUIRED` where it gave the machine an adapter (lavapipe): a skip there would hide it.
+        Err(e) if std::env::var_os("SUMIE_GPU_REQUIRED").is_some() => panic!("no GPU engine: {e}"),
         Err(e) => {
             eprintln!("no GPU engine, skipped: {e}");
             None
