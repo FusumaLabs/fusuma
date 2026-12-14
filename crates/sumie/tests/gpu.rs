@@ -1,46 +1,20 @@
 #![allow(clippy::unwrap_used, clippy::cast_precision_loss)]
 //! The GPU engine against the CPU engine: the shared conformance suite, and the same scenes drawn by both.
 //!
-//! A machine without a GPU (or a driver wgpu can use) skips these, saying so. A device whose blend is not exact
-//! (lavapipe, WARP) is held to a level or so (`LOOSE`) instead of the bit.
+//! A machine without a GPU (or a driver wgpu can use) skips these, saying so.
 
 use fusuma_render::{Color, Point, Probe, Rect, Renderer, conformance};
 use sumie::gpu::Gpu;
 
-/// Whether the device's blend rounds as the CPU engine's (`Gpu::blends_exactly`), asked once: the pictures are the CPU
-/// engine's to the bit on such a device (Metal), and a level or so off, never more than `LOOSE`, on one that turns the
-/// source into 8 bits before it blends (lavapipe, WARP).
-static EXACT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-
-/// The largest difference of a channel from the CPU engine's that a device without the exact blend may have.
-const LOOSE: u8 = 4;
-
-fn exact() -> bool {
-    EXACT.get().copied().unwrap_or(true)
-}
-
-/// Two pictures the same: to the bit where the blend is exact, else within `LOOSE` and a mean under half a level.
+/// Two pictures the same, to the bit.
 #[track_caller]
 fn same(most: u8, mean: f64, at: (i32, i32)) {
-    same_within(most, mean, at, LOOSE);
-}
-
-/// `same`, with room for the levels that layers stacked on one another carry further.
-#[track_caller]
-fn same_within(most: u8, mean: f64, at: (i32, i32), loose: u8) {
-    if exact() {
-        assert_eq!(most, 0, "{mean} at {at:?}");
-    } else {
-        assert!(mean < 0.5 && most <= loose, "{mean} {most} at {at:?}");
-    }
+    assert_eq!(most, 0, "{mean} at {at:?}");
 }
 
 fn gpu(w: u32, h: u32) -> Option<Gpu> {
     match Gpu::new(w, h) {
-        Ok(g) => {
-            let _ = EXACT.get_or_init(|| g.blends_exactly() == Some(true));
-            Some(g)
-        }
+        Ok(g) => Some(g),
         // CI sets `SUMIE_GPU_REQUIRED` where it gave the machine an adapter (lavapipe): a skip there would hide it.
         Err(e) if std::env::var_os("SUMIE_GPU_REQUIRED").is_some() => panic!("no GPU engine: {e}"),
         Err(e) => {
@@ -53,9 +27,13 @@ fn gpu(w: u32, h: u32) -> Option<Gpu> {
 /// The mean and largest difference of the two pictures, per channel (0 to 255), and where the largest is.
 fn apart(a: &dyn Probe, b: &dyn Probe, w: i32, h: i32) -> (f64, u8, (i32, i32)) {
     let (mut sum, mut most, mut at) = (0u64, 0u8, (0, 0));
+    let shown = std::sync::atomic::AtomicUsize::new(0);
     for y in 0..h {
         for x in 0..w {
             let (p, q) = (a.pixel(x, y).unwrap(), b.pixel(x, y).unwrap());
+            if p != q && shown.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 12 {
+                eprintln!("  differs at ({x}, {y}): {p:?} against {q:?}");
+            }
             for (u, v) in [(p.r, q.r), (p.g, q.g), (p.b, q.b), (p.a, q.a)] {
                 let d = u.abs_diff(v);
                 sum += u64::from(d);
@@ -1021,16 +999,7 @@ fn layers_of_no_area_end_with_the_picture_on_the_gpu() {
                 | (u32::from(p.r) << 16)
                 | (u32::from(p.g) << 8)
                 | u32::from(p.b);
-            let off = |s: u32| ((v >> s) & 255).abs_diff((want >> s) & 255);
-            let most = [0, 8, 16, 24].map(off).into_iter().max().unwrap_or(0);
-            assert!(
-                if exact() {
-                    v == want
-                } else {
-                    most <= u32::from(LOOSE)
-                },
-                "at ({x}, {y}): {v:08x} for {want:08x}"
-            );
+            assert_eq!(v, want, "at ({x}, {y})");
         }
     }
 }
@@ -1275,7 +1244,7 @@ fn groups_drawn_alone_are_the_cpu_engines_pixels() {
     alone_layers(&mut c);
     let (mean, most, at) = apart(&g, &c, 320, 240);
     eprintln!("alone layers: mean {mean:.4}/255, largest {most} at {at:?}");
-    same_within(most, mean, at, 40);
+    same(most, mean, at);
 }
 
 /// Blurs and drop shadows as layers: small and wide blurs (more box passes than four), shadows moved every way, past
