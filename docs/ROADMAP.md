@@ -44,8 +44,9 @@ evidence of what is done.
   checked in CI, the palette as the source of colours
 - [ ] **SHADERS H4:** the glue (`fusuma-pixshade`) moves to pixshade (H1 and H2 done; H3 is part of S5)
 - [ ] **REVIEW:** the five small API items, text (bidirectional, IME), release 0.3.0
-- CI: the repository is public, so every job runs on GitHub's runners (no `CI_RUNNER` variable); the self-hosted
-  `proxmox-ci` runners are offline and stay for private repositories
+- CI: the repository is public, so every job runs on GitHub's runners (no `CI_RUNNER` variable). The self-hosted
+  runners (`proxmox-microlab-de`, `-2`; the old `proxmox-ci` names are left offline) are for private repositories:
+  their runner group does not take public ones, so a job labelled `proxmox` here waits forever
 
 ## Where it stands (2026-12-08, from a CodeGraph and project pass)
 
