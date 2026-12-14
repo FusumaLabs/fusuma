@@ -21,8 +21,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: lavapipe
-        if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: "0.116.1"
+      - name: Install system packages and lavapipe
+        run: nu scripts/ci/apt.nu mesa-vulkan-drivers
       - name: probe
         run: cargo test --release -p sumie --features gpu --test gpu_probe -- --ignored --nocapture

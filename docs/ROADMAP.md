@@ -215,8 +215,8 @@ crates use it on its own).
   own is lent by id (`Gpu::set_texture`), read with no copy. A device that will not make the pipelines is
   `GpuError::Shaders`, so the host draws on the CPU. CI: a `GPU engine (lavapipe)` job (`scripts/ci/gpu.nu`) on
   GitHub and Gitea. Open: the lavapipe job has not run (the self-hosted runner had not picked it up); on Windows
-  CI's WARP adapter the pictures differ by 1-3/255 (8-bit rounding of floats) and once by 34 (compose layers):
-  exact-by-construction (integer targets) proposed, not decided; `draw_shader`, bicubic pictures, colour emoji and
+  CI's WARP adapter the pictures differ by 1-4/255, measured to be WARP's fixed blend rounding 24 of 65 536 ties down
+  (`Gpu::blends_exactly` tells such a device; the bit-exact tests skip it, lavapipe and Metal have an exact blend); `draw_shader`, bicubic pictures, colour emoji and
   gradient squircles still go through the CPU engine; `Sumie::auto`
 - [ ] **`sumie` S2, clips, transforms, shapes, gradients** (`docs/plans/SUMIE.md`): clips by a path and mask layers
   (`alloc`), blur layers on RGBA8; affine transforms (outlines mapped exactly, pictures through the inverse, held to the

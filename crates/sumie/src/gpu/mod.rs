@@ -34,6 +34,8 @@ use crate::raster::cover;
 pub(crate) mod atlas;
 mod fade;
 mod kept;
+#[cfg(not(target_arch = "wasm32"))]
+mod probe;
 mod split;
 mod tracked;
 
@@ -960,6 +962,17 @@ impl Gpu {
     #[must_use]
     pub const fn queue(&self) -> &wgpu::Queue {
         &self.queue
+    }
+
+    /// Whether the device's fixed blend rounds every premultiplied colour over every level as the CPU engine does,
+    /// so the pictures are the CPU engine's to the bit; `None` when the probe could not be read back. Metal
+    /// does; Direct3D's WARP does not (24 blends of whole levels low) nor lavapipe (it rounds a colour that is no whole
+    /// level to 8 bits before it blends), and their pictures are a level or so off. It draws and reads back a 256 × 256 picture: ask once, not every frame. Not on the web, where a read-back
+    /// cannot be waited for.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn blends_exactly(&self) -> Option<bool> {
+        probe::blended(&self.device, &self.queue).map(|p| probe::wrong(&p) == 0)
     }
 
     /// The picture, with everything drawn so far on it.
