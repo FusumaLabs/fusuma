@@ -44,11 +44,15 @@ fn under(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
     return vec4<f32>(y, y, y, y);
 }
 
+// Added to what is blended, in 8-bit levels: below half a 255th of a level it moves no exact answer (an exact blend
+// lies at least that far from a rounding boundary), and it may lift a GPU that blends a little low back over.
+override nudge: f32 = 0.0;
+
 // What is blended over it: alpha the column, colour half of it (premultiplied), green the whole alpha.
 @fragment
 fn over(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
     let a = u32(p.x);
-    return vec4<f32>(f32(a / 2u) / 255.0, f32(a) / 255.0, 0.0, f32(a) / 255.0);
+    return (vec4<f32>(f32(a / 2u), f32(a), 0.0, f32(a)) + nudge) / 255.0;
 }
 ";
 
@@ -94,7 +98,12 @@ impl Probe {
         })
     }
 
-    fn draw(&self, entry: &str, blend: Option<wgpu::BlendState>) {
+    fn draw(&self, entry: &str, blend: Option<wgpu::BlendState>, nudge: f64) {
+        let constants = [("nudge", nudge)];
+        let options = wgpu::PipelineCompilationOptions {
+            constants: if entry == "over" { &constants } else { &[] },
+            ..wgpu::PipelineCompilationOptions::default()
+        };
         let pipeline = self
             .device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -109,7 +118,7 @@ impl Probe {
                 fragment: Some(wgpu::FragmentState {
                     module: &self.module,
                     entry_point: Some(entry),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    compilation_options: options,
                     targets: &[Some(wgpu::ColorTargetState {
                         format: wgpu::TextureFormat::Rgba8Unorm,
                         blend,
@@ -184,6 +193,23 @@ impl Probe {
     }
 }
 
+/// Where the exact blend of the wrong pixels lies between two levels, in 255ths (the CPU engine rounds 128 and up).
+fn fractions(
+    picture: &[[u8; 4]],
+    want: impl Fn(u32, u32) -> u32,
+    exact255: impl Fn(u32, u32) -> u32,
+) {
+    let mut seen: BTreeMap<u32, u32> = BTreeMap::new();
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            if u32::from(picture[(y * SIDE + x) as usize][1]) != want(x, y) {
+                *seen.entry(exact255(x, y) % 255).or_default() += 1;
+            }
+        }
+    }
+    println!("  the wrong ones' fraction (255ths, count): {seen:?}");
+}
+
 /// How often each difference from the exact answer came, and the first pixel of each.
 fn tally(name: &str, picture: &[[u8; 4]], channel: usize, want: impl Fn(u32, u32) -> u32) {
     let mut seen: BTreeMap<i32, (u32, (u32, u32))> = BTreeMap::new();
@@ -217,29 +243,38 @@ fn what_this_gpu_does_with_8_bit_colours() {
         println!("no GPU adapter");
         return;
     };
-    probe.draw("exact", None);
+    probe.draw("exact", None, 0.0);
     let p = probe.read();
     tally("v / 255 to 8 bits", &p, 0, |x, _| x);
     tally("(v + 0.25) / 255 to 8 bits", &p, 2, |x, _| x);
 
-    probe.draw("product", None);
+    probe.draw("product", None, 0.0);
     let p = probe.read();
     tally("x*y / 65025 to 8 bits", &p, 0, nearest);
     tally("x*(255-y) / 65025 to 8 bits", &p, 1, |x, y| {
         nearest(x, 255 - y)
     });
 
-    probe.draw("under", None);
-    probe.draw("over", Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING));
-    let p = probe.read();
-    // The exact blend, rounded once: source plus the target times what the source leaves.
-    tally("blend: a/2 over row (a = column)", &p, 0, |a, d| {
-        a / 2 + nearest(d, 255 - a)
-    });
-    tally("blend: a over row (a = column)", &p, 1, |a, d| {
-        a + nearest(d, 255 - a)
-    });
-    tally("blend alpha: a over row", &p, 3, |a, d| {
-        a + nearest(d, 255 - a)
-    });
+    // In levels; an exact GPU stays exact below 0.5 / 255 = 0.00196.
+    for nudge in [0.0, 0.0005, 0.001, 0.0015, 0.0019] {
+        probe.draw("under", None, 0.0);
+        probe.draw(
+            "over",
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            nudge,
+        );
+        let p = probe.read();
+        println!("nudge {nudge} of a level:");
+        // The exact blend, rounded once: source plus the target times what the source leaves.
+        tally("  blend: a/2 over row (a = column)", &p, 0, |a, d| {
+            a / 2 + nearest(d, 255 - a)
+        });
+        tally("  blend: a over row (a = column)", &p, 1, |a, d| {
+            a + nearest(d, 255 - a)
+        });
+        tally("  blend alpha: a over row", &p, 3, |a, d| {
+            a + nearest(d, 255 - a)
+        });
+        fractions(&p, |a, d| a + nearest(d, 255 - a), |a, d| d * (255 - a));
+    }
 }
