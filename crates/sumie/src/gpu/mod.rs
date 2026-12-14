@@ -211,8 +211,44 @@ fn stage_size(w: u32, h: u32) -> u64 {
 enum Pipe {
     Sprite(Put),
     Quad,
+    /// Quads that read the texture from outside lent under this id.
+    Outside(u64),
     /// The upload at this place in `Pending::uploads`.
     Mask(u32),
+}
+
+/// The bind group of the sprite and quad pipelines, with `outside` at binding 6.
+fn bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    uniforms: &wgpu::Buffer,
+    masks: &wgpu::Buffer,
+    [atlas, narrow, wide, clip]: &[wgpu::TextureView; 4],
+    outside: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    let view = |binding, v| wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::TextureView(v),
+    };
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("sumie sprite"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniforms.as_entire_binding(),
+            },
+            view(1, atlas),
+            view(2, narrow),
+            view(3, wide),
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: masks.as_entire_binding(),
+            },
+            view(5, clip),
+            view(6, outside),
+        ],
+    })
 }
 
 /// The largest corner radius drawn on the GPU (1/256 px): the shader's sums stay inside 32 bits.
@@ -295,7 +331,11 @@ impl Pending {
     }
 
     fn quad(&mut self, q: Quad) {
-        self.run(Pipe::Quad, self.quads.len());
+        self.quad_in(Pipe::Quad, q);
+    }
+
+    fn quad_in(&mut self, pipe: Pipe, q: Quad) {
+        self.run(pipe, self.quads.len());
         let mut v = [0u32; 32];
         let ints = q.area.iter().chain(&q.outer).chain(&q.inner).chain(&q.rads);
         for (o, i) in v.iter_mut().zip(ints) {
@@ -318,6 +358,18 @@ struct Pipes {
     replace: wgpu::RenderPipeline,
     quad: wgpu::RenderPipeline,
     bind: wgpu::BindGroup,
+    /// What a bind group with another texture from outside is made of: the layout, the size, and the views of
+    /// bindings 1, 2, 3 and 5.
+    layout: wgpu::BindGroupLayout,
+    uniforms: wgpu::Buffer,
+    views: [wgpu::TextureView; 4],
+}
+
+/// A texture from outside, lent by id: the bind group that reads it (a view kept in it) and its size.
+#[derive(Debug)]
+struct Outside {
+    bind: wgpu::BindGroup,
+    size: (u32, u32),
 }
 
 const SPRITE_WGSL: &str = include_str!("sprite.wgsl");
@@ -375,6 +427,10 @@ pub struct Gpu {
     open: Vec<Open>,
     fade: fade::Fade,
     group_masks: Vec<Vec<u8>>,
+    /// The textures from outside, by id.
+    outside: std::collections::HashMap<u64, Outside>,
+    /// The bytes sent to the GPU so far.
+    sent: core::cell::Cell<u64>,
 }
 
 /// An open layer, as the GPU engine holds it.
@@ -590,6 +646,8 @@ impl Gpu {
             open: Vec::new(),
             fade,
             group_masks: Vec::new(),
+            outside: std::collections::HashMap::new(),
+            sent: core::cell::Cell::new(0),
         };
         Ok(gpu)
     }
@@ -679,6 +737,17 @@ impl Gpu {
                     },
                     count: None,
                 },
+                // A texture from outside (`set_texture`); a pixel of nothing in the bind group of every other draw.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let view = atlas.create_view(&wgpu::TextureViewDescriptor::default());
@@ -688,36 +757,24 @@ impl Gpu {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
         });
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("sumie sprite"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniforms.as_entire_binding(),
+        let views = [view, narrow_view, wide_view, clip_view];
+        let none = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("sumie no texture"),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
                 },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&narrow_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&wide_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: masks.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: wgpu::BindingResource::TextureView(&clip_view),
-                },
-            ],
-        });
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: FORMAT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let bind = bind_group(device, &layout, &uniforms, masks, &views, &none);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sumie sprite"),
             bind_group_layouts: &[Some(&layout)],
@@ -783,7 +840,71 @@ impl Gpu {
                 over,
             ),
             bind,
+            layout,
+            uniforms,
+            views,
         }
+    }
+
+    /// Lends the engine `texture`, filled by the caller on the [`device`](Self::device), under `id`: a picture
+    /// drawn with that id (`draw_image`, `draw_image_in`, `fill_image`, `Image::keep(id)`, of the texture's size) is
+    /// then read from the texture on the GPU, sampled as any picture, with no copy and nothing read back. What the
+    /// caller draws into it before the next draw that reads it shows. The picture's own pixels are what the CPU
+    /// engine draws where the GPU cannot (bicubic sampling, inside a group the CPU engine draws): a still of it, or
+    /// nothing. The engine keeps a view, not the texture; [`remove_texture`](Self::remove_texture) lets it go.
+    ///
+    /// `false`, with nothing lent, unless the texture is a plain 2D `Rgba8Unorm` or `Bgra8Unorm` one (straight
+    /// colours, as a picture's) that can be bound (`TEXTURE_BINDING`), of one sample and one layer.
+    pub fn set_texture(&mut self, id: u64, texture: &wgpu::Texture) -> bool {
+        if !matches!(
+            texture.format(),
+            wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
+        ) || texture.dimension() != wgpu::TextureDimension::D2
+            || texture.sample_count() != 1
+            || texture.depth_or_array_layers() != 1
+            || !texture
+                .usage()
+                .contains(wgpu::TextureUsages::TEXTURE_BINDING)
+        {
+            return false;
+        }
+        // What waits may read the texture lent under this id before.
+        self.flush();
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let p = &self.pipes;
+        let bind = bind_group(
+            &self.device,
+            &p.layout,
+            &p.uniforms,
+            &self.masks,
+            &p.views,
+            &view,
+        );
+        self.outside.insert(
+            id,
+            Outside {
+                bind,
+                size: (texture.width(), texture.height()),
+            },
+        );
+        true
+    }
+
+    /// Lets go of the texture lent under `id` (what waits to read it is drawn first); `false` when none was.
+    pub fn remove_texture(&mut self, id: u64) -> bool {
+        self.flush();
+        self.outside.remove(&id).is_some()
+    }
+
+    /// The bytes sent to the GPU since the engine was made, with what waits drawn: pictures, coverage, colours and
+    /// instances (a few uniforms aside). What a frame costs the bus is the difference across it.
+    pub fn sent(&self) -> u64 {
+        self.flush();
+        self.sent.get()
+    }
+
+    fn send(&self, bytes: usize) {
+        self.sent.set(self.sent.get() + bytes as u64);
     }
 
     /// For tests: keeps no more than `bytes` of coverage on the GPU from frame to frame (at most what it was made
@@ -847,6 +968,7 @@ impl Gpu {
             }
             if let Some(b) = &kept[slot] {
                 self.queue.write_buffer(b, 0, bytes);
+                self.send(bytes.len());
             }
             true
         };
@@ -869,6 +991,7 @@ impl Gpu {
         if !staged.bytes.is_empty() {
             self.queue
                 .write_buffer(&self.stage, 0, bytemuck::cast_slice(&staged.bytes));
+            self.send(staged.bytes.len() * 4);
             for &(offset, step, which, at, (w, h)) in &staged.boxes {
                 encoder.copy_buffer_to_texture(
                     wgpu::TexelCopyBufferInfo {
@@ -954,11 +1077,18 @@ impl Gpu {
                 let (pipeline, instances) = match pipe {
                     Pipe::Sprite(Put::Over) => (&self.pipes.over, sprites),
                     Pipe::Sprite(Put::Replace) => (&self.pipes.replace, sprites),
-                    Pipe::Quad => (&self.pipes.quad, quads),
+                    Pipe::Quad | Pipe::Outside(_) => (&self.pipes.quad, quads),
                     Pipe::Mask(_) => break,
                 };
                 at += 1;
                 let Some(instances) = instances else { continue };
+                // A texture from outside is read through its own bind group. It differs from the engine's only at
+                // binding 6, which no other draw reads, so it may stay bound for the draws after.
+                if let Pipe::Outside(id) = pipe
+                    && let Some(o) = self.outside.get(&id)
+                {
+                    pass.set_bind_group(0, &o.bind, &[]);
+                }
                 pass.set_pipeline(pipeline);
                 pass.set_vertex_buffer(0, instances.slice(..));
                 pass.draw(0..4, from..to);
@@ -970,6 +1100,7 @@ impl Gpu {
             let n = bytes.len().next_multiple_of(4);
             bytes.resize(n, 0);
             self.queue.write_buffer(&self.masks, 0, &bytes);
+            self.send(n);
             bytes.clear();
         }
         drop(bytes);
@@ -1061,6 +1192,7 @@ impl Gpu {
         let (w, h) = ((d.x1 - d.x0) as u32, (d.y1 - d.y0) as u32);
         let from = y0 * fw + x0;
         let to = (d.y1 as usize - 1) * fw + d.x1 as usize;
+        self.send((to - from) * 4);
         self.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture,
@@ -1553,8 +1685,15 @@ impl Gpu {
         let area = [plan.x.0, plan.y.0, plan.x.1, plan.y.1].map(|v| v as i32);
         let (cols, rows) = ((area[2] - area[0]) as usize, (area[3] - area[1]) as usize);
         let pixels = w as usize * h as usize;
-        // A picture with an id is kept in the atlas: its pixels go up once, and only its columns and rows each draw.
-        let kept = image.id().and_then(|id| self.keep_picture(id, image));
+        // A texture lent under the picture's id is read where it is; a picture with an id is kept in the atlas: its
+        // pixels go up once. Either way only its columns and rows go up each draw.
+        let outside = image
+            .id()
+            .filter(|id| self.outside.get(id).is_some_and(|o| o.size == (w, h)));
+        let kept = match outside {
+            Some(_) => Some(0),
+            None => image.id().and_then(|id| self.keep_picture(id, image)),
+        };
         let words = kept.map_or(pixels, |_| 0) + 2 * (cols + rows);
         // A column's second pixel shares its word with the share, 8 bits above it.
         if w >= 1 << 24 || h >= 1 << 24 || words * 4 + 4 > self.room {
@@ -1589,16 +1728,25 @@ impl Gpu {
         let at = self.stage_words(&room);
         self.words = room;
         let (from, axes) = kept.map_or((at, at + pixels as u32), |k| (k, at));
-        self.pending.get_mut().quad(Quad {
-            area,
-            outer: area,
-            inner: [0; 4],
-            rads: [0, -1, 3, 0],
-            paint: [from, axes, w, u32::from(linear)],
-            clips: clips.0,
-            clip_rads: clips.1,
-            masks: self.masks_open,
-        });
+        let pipe = outside.map_or(Pipe::Quad, Pipe::Outside);
+        self.pending.get_mut().quad_in(
+            pipe,
+            Quad {
+                area,
+                outer: area,
+                inner: [0; 4],
+                rads: [0, -1, 3, 0],
+                paint: [
+                    from,
+                    axes,
+                    w,
+                    u32::from(linear) | u32::from(outside.is_some()) << 1,
+                ],
+                clips: clips.0,
+                clip_rads: clips.1,
+                masks: self.masks_open,
+            },
+        );
         true
     }
 
@@ -1820,6 +1968,7 @@ impl Gpu {
     fn upload_atlas(&self, atlas: &mut atlas::Atlas) {
         if let Some((at, bytes)) = atlas.upload() {
             self.queue.write_buffer(&self.masks, u64::from(at), bytes);
+            self.send(bytes.len());
             atlas.uploaded();
         }
     }
@@ -1845,6 +1994,7 @@ impl Gpu {
             at = self.pending.borrow_mut().shelves.place(w, h);
         }
         let at = at?;
+        self.send(colors.len() * 4);
         self.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.atlas,

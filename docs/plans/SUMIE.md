@@ -657,6 +657,21 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    the home page, Typography, Effects and Elevation pages are pixel-identical between `?renderer=cpu` and WebGPU
    (`magick compare` AE 0). Scrolling the home page takes 0.68 ms a frame on WebGPU against 1.11 on the CPU. The wasm
    grows from 5.9 to 6.6 MB, so the feature is off by default; CI builds both.
+
+   **Textures from outside.** `Gpu::set_texture(id, &texture)` lends the engine a texture the app fills on the
+   engine's device (video, a camera, a 3D view, another pipeline's picture): a picture drawn with that id
+   (`Image::keep(id)`, the texture's size) is read from the texture on the GPU, every way a picture is drawn (at its
+   size, scaled nearest and bilinear, `fill_image` padded, repeated and mirrored, moved, clipped by rounded boxes and
+   paths, in layers), so the trait needs nothing new. The quad shader's picture paint reads binding 6 when the paint
+   says so; each lent texture has its own bind group, the engine's with the texture at 6. Plain 2D `Rgba8Unorm` or
+   `Bgra8Unorm` textures that can be bound, of one sample and layer; others are refused. What waits is drawn before
+   a texture is lent again or let go. The picture's own pixels are what the CPU engine draws where the GPU cannot.
+   `Gpu::sent` counts the bytes sent to the GPU: a 40 px picture drawn at 32 px sends 640 bytes from a texture
+   against 7040 without. Tests: every way of drawing against the CPU engine with the pixels (bit-exact), a texture
+   redrawn between draws, lent again and let go while draws wait, a picture of another size, every refused kind.
+   Mutants killed but three equivalent ones: the engine's bind group set back after a lent one (they differ only at
+   binding 6, which no other draw reads, so the line went), nearest sampling through the bilinear sum (its share is
+   0), and the rounding of the 8-bit read (whole already on Metal; kept as the atlas's reads are).
 4. **Layers** as textures: opacity, blend and compose modes, masks, filters, blur on the GPU.
 5. **The hosts**: the desktop presents the texture with no read-back; `PixelFormat` gains `Gpu`, chosen when there is
    an adapter; WebGPU.

@@ -1501,3 +1501,305 @@ fn backdrop_blurs_are_the_cpu_engines_pixels() {
     eprintln!("backdrops: mean {mean:.4}/255, largest {most} at {at:?}");
     assert_eq!(most, 0, "{mean} at {at:?}");
 }
+
+/// Pictures under the ids 1 and 2 (37 by 23 and 8 by 8, translucent pixels among them), drawn every way a picture is:
+/// at their size, scaled nearest and bilinear, filling a box padded, repeated and mirrored, moved, under a rounded
+/// clip and a clip by a path, in a faded layer, between a kept picture and a plain one. `own` is what the pictures
+/// themselves hold: their pixels on the CPU engine, nothing on the GPU, which reads the textures lent under the ids.
+fn outside<R: Renderer>(r: &mut R, own: bool)
+where
+    R::Error: core::fmt::Debug,
+{
+    use fusuma_render::{Extend, Image, PathCmd, Sampling};
+    let (a, b) = (made(37, 23, 5), made(8, 8, 6));
+    let none = (vec![0u8; a.len()], vec![0u8; b.len()]);
+    let (a, b) = if own { (&a, &b) } else { (&none.0, &none.1) };
+    let one = Image::new(37, 23, a).unwrap().keep(1);
+    let two = Image::new(8, 8, b).unwrap().keep(2);
+    r.clear(Color::rgb(30, 90, 60)).unwrap();
+    r.draw_image(&one, Point::new(3, 3)).unwrap();
+    r.draw_image(&two, Point::new(-3, 200)).unwrap();
+    r.draw_image_in(&one, Rect::new(50, 3, 90, 51)).unwrap();
+    r.draw_image_in(&one.sampling(Sampling::Bilinear), Rect::new(150, 3, 70, 80))
+        .unwrap();
+    r.draw_image_in(&two.sampling(Sampling::Bilinear), Rect::new(230, 3, 80, 13))
+        .unwrap();
+    let kept = made(6, 6, 7);
+    r.draw_image_in(
+        &Image::new(6, 6, &kept).unwrap().keep(3),
+        Rect::new(230, 20, 30, 30),
+    )
+    .unwrap();
+    for (k, extend) in [Extend::Pad, Extend::Repeat, Extend::Reflect]
+        .into_iter()
+        .enumerate()
+    {
+        let x = 3 + 70 * k as i32;
+        r.fill_image(
+            Rect::new(x, 90, 64, 50),
+            &two,
+            Rect::new(x + 5, 97, 11, 9),
+            extend,
+        )
+        .unwrap();
+    }
+    let plain = made(5, 5, 8);
+    r.draw_image_in(
+        &Image::new(5, 5, &plain).unwrap(),
+        Rect::new(270, 20, 20, 20),
+    )
+    .unwrap();
+    r.save().unwrap();
+    r.translate(17, 9).unwrap();
+    r.clip_rounded(Rect::new(0, 140, 90, 70), 25).unwrap();
+    r.draw_image_in(
+        &one.sampling(Sampling::Bilinear),
+        Rect::new(-10, 135, 120, 80),
+    )
+    .unwrap();
+    r.restore().unwrap();
+    r.save().unwrap();
+    r.clip_path(&[
+        PathCmd::MoveTo(Point::new(130, 150)),
+        PathCmd::LineTo(Point::new(220, 140)),
+        PathCmd::LineTo(Point::new(180, 235)),
+        PathCmd::Close,
+    ])
+    .unwrap();
+    r.fill_image(
+        Rect::new(120, 140, 110, 100),
+        &one,
+        Rect::new(121, 141, 20, 30),
+        Extend::Reflect,
+    )
+    .unwrap();
+    r.restore().unwrap();
+    r.push_layer(Rect::new(230, 140, 80, 90), 150).unwrap();
+    r.draw_image_in(&two, Rect::new(235, 145, 70, 80)).unwrap();
+    r.pop_layer().unwrap();
+}
+
+/// A texture of `w` by `h` on `g`'s device holding `rgba` (straight, row by row), in `format`.
+fn lent(
+    g: &Gpu,
+    (w, h): (u32, u32),
+    rgba: &[u8],
+    format: sumie::gpu::wgpu::TextureFormat,
+) -> sumie::gpu::wgpu::Texture {
+    use sumie::gpu::wgpu;
+    let t = g.device().create_texture(&wgpu::TextureDescriptor {
+        label: Some("lent"),
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let mut bytes = rgba.to_vec();
+    if format == wgpu::TextureFormat::Bgra8Unorm {
+        for p in bytes.as_chunks_mut::<4>().0 {
+            p.swap(0, 2);
+        }
+    }
+    g.queue().write_texture(
+        t.as_image_copy(),
+        &bytes,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4 * w),
+            rows_per_image: None,
+        },
+        t.size(),
+    );
+    t
+}
+
+#[test]
+fn textures_from_outside_are_the_cpu_engines_pixels() {
+    use sumie::gpu::wgpu::TextureFormat;
+    let Some(mut g) = gpu(320, 240) else { return };
+    let one = lent(&g, (37, 23), &made(37, 23, 5), TextureFormat::Rgba8Unorm);
+    let two = lent(&g, (8, 8), &made(8, 8, 6), TextureFormat::Bgra8Unorm);
+    assert!(g.set_texture(1, &one));
+    assert!(g.set_texture(2, &two));
+    let mut c = cpu_twin(320, 240);
+    outside(&mut g, false);
+    outside(&mut c, true);
+    let (mean, most, at) = apart(&g, &c, 320, 240);
+    eprintln!("textures from outside: mean {mean:.4}/255, largest {most} at {at:?}");
+    assert_eq!(most, 0, "{mean} at {at:?}");
+}
+
+/// Clears `t` to `color` in a render pass of its own: a texture another pipeline fills.
+fn fill(g: &Gpu, t: &sumie::gpu::wgpu::Texture, [r, gr, b]: [u8; 3]) {
+    use sumie::gpu::wgpu;
+    let view = t.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut encoder = g
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let c = |v: u8| f64::from(v) / 255.0;
+    drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: None,
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: &view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color {
+                    r: c(r),
+                    g: c(gr),
+                    b: c(b),
+                    a: 1.0,
+                }),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    }));
+    g.queue().submit([encoder.finish()]);
+}
+
+/// The texture is read where it is, each draw: what another pipeline drew into it last shows, the picture's own
+/// pixels (none) do not, and a texture lent again or let go is so only for what is drawn after.
+#[test]
+fn a_texture_from_outside_shows_what_was_drawn_into_it_last() {
+    use fusuma_render::Image;
+    use sumie::gpu::wgpu::TextureFormat;
+    let Some(mut g) = gpu(40, 10) else { return };
+    let none = [0u8; 4 * 4];
+    let image = Image::new(2, 2, &none).unwrap().keep(9);
+    let t = lent(&g, (2, 2), &none, TextureFormat::Rgba8Unorm);
+    assert!(g.set_texture(9, &t));
+    fill(&g, &t, [200, 10, 30]);
+    g.draw_image(&image, Point::new(0, 0)).unwrap();
+    assert_eq!(g.pixel(0, 0), Some(Color::rgb(200, 10, 30)));
+    fill(&g, &t, [5, 250, 60]);
+    g.draw_image(&image, Point::new(3, 0)).unwrap();
+    assert_eq!(g.pixel(3, 0), Some(Color::rgb(5, 250, 60)));
+    assert_eq!(g.pixel(0, 0), Some(Color::rgb(200, 10, 30)));
+    // Lent again under the same id while a draw of the first waits: that draw still reads the first.
+    let u = lent(
+        &g,
+        (2, 2),
+        &[9, 8, 7, 255].repeat(4),
+        TextureFormat::Rgba8Unorm,
+    );
+    g.draw_image(&image, Point::new(6, 0)).unwrap();
+    assert!(g.set_texture(9, &u));
+    g.draw_image(&image, Point::new(9, 0)).unwrap();
+    assert_eq!(g.pixel(6, 0), Some(Color::rgb(5, 250, 60)));
+    assert_eq!(g.pixel(9, 0), Some(Color::rgb(9, 8, 7)));
+    // Let go while a draw waits: that draw still reads it; after, the picture's own pixels show.
+    g.draw_image(&image, Point::new(12, 0)).unwrap();
+    assert!(g.remove_texture(9));
+    assert!(!g.remove_texture(9));
+    let red = [255, 0, 0, 255].repeat(4);
+    g.draw_image(&Image::new(2, 2, &red).unwrap().keep(10), Point::new(15, 0))
+        .unwrap();
+    assert_eq!(g.pixel(12, 0), Some(Color::rgb(9, 8, 7)));
+    assert_eq!(g.pixel(15, 0), Some(Color::rgb(255, 0, 0)));
+    // A picture of another size than the texture is its own pixels.
+    assert!(g.set_texture(10, &u));
+    let red3 = [255, 0, 0, 255].repeat(6);
+    g.draw_image(
+        &Image::new(3, 2, &red3).unwrap().keep(10),
+        Point::new(18, 0),
+    )
+    .unwrap();
+    assert_eq!(g.pixel(18, 0), Some(Color::rgb(255, 0, 0)));
+    g.draw_image(&Image::new(2, 2, &red).unwrap().keep(10), Point::new(22, 0))
+        .unwrap();
+    assert_eq!(g.pixel(22, 0), Some(Color::rgb(9, 8, 7)));
+}
+
+#[test]
+fn only_a_plain_texture_of_8_bit_colours_is_lent() {
+    use sumie::gpu::wgpu;
+    let Some(mut g) = gpu(8, 8) else { return };
+    let make = |format, usage, layers, samples| {
+        g.device().create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: 4,
+                height: 4,
+                depth_or_array_layers: layers,
+            },
+            mip_level_count: 1,
+            sample_count: samples,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage,
+            view_formats: &[],
+        })
+    };
+    let bind = wgpu::TextureUsages::TEXTURE_BINDING;
+    let draw = wgpu::TextureUsages::RENDER_ATTACHMENT;
+    let ok = make(wgpu::TextureFormat::Rgba8Unorm, bind, 1, 1);
+    let srgb = make(wgpu::TextureFormat::Rgba8UnormSrgb, bind, 1, 1);
+    let wide = make(wgpu::TextureFormat::Rgba16Float, bind, 1, 1);
+    let unbound = make(
+        wgpu::TextureFormat::Rgba8Unorm,
+        wgpu::TextureUsages::COPY_DST,
+        1,
+        1,
+    );
+    let layers = make(wgpu::TextureFormat::Rgba8Unorm, bind, 2, 1);
+    let samples = make(wgpu::TextureFormat::Rgba8Unorm, bind | draw, 1, 4);
+    let flat = g.device().create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: 4,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D1,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: bind,
+        view_formats: &[],
+    });
+    for t in [&srgb, &wide, &unbound, &layers, &samples, &flat] {
+        assert!(!g.set_texture(1, t), "{:?}", t.format());
+    }
+    assert!(!g.remove_texture(1));
+    assert!(g.set_texture(1, &ok));
+}
+
+/// A picture read from a texture sends its columns and rows, not its pixels: a 40 px one drawn smaller sends less than a
+/// kilobyte, where the same picture without the texture sends its 6400 bytes of pixels too.
+#[test]
+fn a_texture_from_outside_is_not_sent() {
+    use fusuma_render::Image;
+    use sumie::gpu::wgpu::TextureFormat;
+    let Some(mut g) = gpu(64, 64) else { return };
+    let rgba = made(40, 40, 3);
+    let t = lent(&g, (40, 40), &rgba, TextureFormat::Rgba8Unorm);
+    assert!(g.set_texture(4, &t));
+    let image = Image::new(40, 40, &rgba).unwrap();
+    let at = g.sent();
+    g.draw_image_in(&image.keep(4), Rect::new(0, 0, 32, 32))
+        .unwrap();
+    let lent_cost = g.sent() - at;
+    let at = g.sent();
+    g.draw_image_in(&image, Rect::new(32, 0, 32, 32)).unwrap();
+    let plain_cost = g.sent() - at;
+    eprintln!("sent: {lent_cost} bytes from a texture, {plain_cost} for the picture");
+    assert!(lent_cost < 1024, "{lent_cost}");
+    assert!(plain_cost >= 40 * 40 * 4, "{plain_cost}");
+    let mut c = cpu_twin(64, 64);
+    c.draw_image_in(&image, Rect::new(0, 0, 32, 32)).unwrap();
+    c.draw_image_in(&image, Rect::new(32, 0, 32, 32)).unwrap();
+    assert_eq!(apart(&g, &c, 64, 64).1, 0);
+}

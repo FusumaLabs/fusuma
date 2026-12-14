@@ -7,6 +7,8 @@ struct Size { size: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(4) var<storage, read> masks: array<u32>;
 // The clips by a mask, each at its place in its layer.
 @group(0) @binding(5) var clip_masks: texture_2d_array<f32>;
+// A texture from outside, lent by id (a pixel of nothing for every other draw).
+@group(0) @binding(6) var outside: texture_2d<f32>;
 
 struct Out {
     @builtin(position) pos: vec4<f32>,
@@ -84,6 +86,15 @@ fn texel(at: u32) -> vec4<u32> {
     return vec4<u32>(p & 255u, (p >> 8u) & 255u, (p >> 16u) & 255u, p >> 24u);
 }
 
+// Pixel (px, py) of the picture: from the texture from outside when the paint says so (its 8-bit channels exact),
+// else from the masks' buffer, its rows `paint.z` wide from word `paint.x`.
+fn pixel(v: Out, px: u32, py: u32) -> vec4<u32> {
+    if (v.paint.w & 2u) != 0u {
+        return vec4<u32>(round(textureLoad(outside, vec2<u32>(px, py), 0) * 255.0));
+    }
+    return texel(v.paint.x + py * v.paint.z + px);
+}
+
 // A picture's colour at (x, y), as the CPU engine samples it (`cpu/sample.rs`): the columns' and rows' places, two
 // words each, after its pixels; nearest the first word, bilinear the two pixels and the share in 256ths of the way
 // to the second. Bilinear colours are weighted by their alpha; the sums stay below `255 × 65536 × 255`, inside 32 bits.
@@ -91,8 +102,8 @@ fn picture(v: Out, x: i32, y: i32) -> vec4<u32> {
     let w = u32(v.outer.z - v.outer.x);
     let col = v.paint.y + 2u * u32(x - v.outer.x);
     let row = v.paint.y + 2u * w + 2u * u32(y - v.outer.y);
-    if v.paint.w == 0u {
-        return texel(v.paint.x + masks[row] * v.paint.z + masks[col]);
+    if (v.paint.w & 1u) == 0u {
+        return pixel(v, masks[col], masks[row]);
     }
     let xs = vec2<u32>(masks[col], masks[col + 1u] & 0xffffffu);
     let ys = vec2<u32>(masks[row], masks[row + 1u] & 0xffffffu);
@@ -104,7 +115,7 @@ fn picture(v: Out, x: i32, y: i32) -> vec4<u32> {
     var weight = 0u;
     for (var j = 0u; j < 2u; j++) {
         for (var i = 0u; i < 2u; i++) {
-            let p = texel(v.paint.x + ys[j] * v.paint.z + xs[i]);
+            let p = pixel(v, xs[i], ys[j]);
             let wa = wys[j] * wxs[i] * p.a;
             sum += wa * p.rgb;
             weight += wa;
