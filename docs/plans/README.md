@@ -58,9 +58,9 @@ share files are not worked on at the same time.
 | Package | Plan | Needs | Shares files with |
 |---|---|---|---|
 | [x] **The `sumie` crate on the integer renderer; `Backend::Sumie`; the `Renderer` contract** (`6ec94b3`) | SUMIE S1 | none | `fusuma-render/src/renderer.rs`, `fusuma-platform` |
-| **The CPU engine, real shadows, text: replaces `vello_cpu`** | SUMIE S2, ELEVATION 1 | S1 | |
-| **The GPU engine: replaces `vello_gpu`** | SUMIE S3 | S2 | |
-| **Vello removed** | SUMIE S4 | S3 | |
+| **The CPU engine, real shadows, text: replaces `vello_cpu`** (done but run-time text's leftovers) | SUMIE S2, ELEVATION 1 | S1 | |
+| **The GPU engine: replaces `vello_gpu`** (in progress: pipelines, layers, WebGPU, CI done; `Sumie::auto` open) | SUMIE S3 | S2 | |
+| [x] **Vello removed** (`S4`, ahead of S3) | SUMIE S4 | S3 | |
 | **Effects** | SUMIE S5 | S3 | |
 | **Retained chunks and GPU strips** | SUMIE S6 | S5 | |
 | Layout benchmark and `bench.json` | TSUBO T0 | none | |
@@ -80,8 +80,8 @@ share files are not worked on at the same time.
 | The other merges | CRATES C2 | the SUMIE phase each row names | |
 | Phones by target | CRATES C3 | S3 | `fusuma-platform-mobile`, `-desktop` |
 | The layers hold, checked in CI | CRATES C4 | none | manifests |
-| pixshade's host side finished | SHADERS H1 | none | the pixshade repository |
-| A texture from outside | SHADERS H2 | inside S3 | `crates/sumie` |
+| [x] pixshade's host side finished | SHADERS H1 | none | the pixshade repository |
+| [x] A texture from outside (`c42f6cf`) | SHADERS H2 | inside S3 | `crates/sumie` |
 | The fragment shader door | SHADERS H3 | inside S5 | `crates/sumie` |
 | The glue moves to pixshade | SHADERS H4 | H2, H3, `fusuma-render` in `sumie` | `crates/fusuma-pixshade`, gallery |
 | Palette as the source of colours | CRATES C5 | none | `design/` |
@@ -111,4 +111,4 @@ share files are not worked on at the same time.
 - Which slot of a node holds the level it shows while a level animates (ELEVATION, "State and motion").
 - Whether `dialog.rs` already draws a scrim (ELEVATION, "Scrim").
 - Whether IME exists (REVIEW, "Text").
-- Whether Windows is built or tested anywhere in CI.
+- ~~Whether Windows is built or tested anywhere in CI.~~ Settled: `test (windows-latest)` runs the GPU tests on WARP.

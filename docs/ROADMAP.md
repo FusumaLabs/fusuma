@@ -6,7 +6,7 @@ Waveshare ESP32-S3-Touch-AMOLED-2.06 (410x502), the P4 the Waveshare ESP32-P4 7"
 
 ## Order of work
 
-1. **GUI renderers** (done): the integer renderer has Vello's look at its own speed on microcontrollers.
+1. **GUI renderers**: one renderer, sumie, on the CPU (done: chips, desktop, web) and on the GPU (in progress, S3).
 2. **UI components and logic** (done, see [Toolkit](#toolkit)).
 3. **TUI** (done, see [Text UI](#text-ui)): the showcase runs in a terminal, over a serial console and on a panel.
 4. **Web** (done, see [Boards and platforms](#boards-and-platforms)).
@@ -14,6 +14,38 @@ Waveshare ESP32-S3-Touch-AMOLED-2.06 (410x502), the P4 the Waveshare ESP32-P4 7"
    web, declarative, with no allocation on the chip.
 6. **One screen description, phones and e-paper** (built, not run on hardware; see [Screens](#screens-one-description-on-every-platform),
    [E-paper](#e-paper-reflective-panels) and [Mobile](#mobile)): the Sticky and the phone hosts are next to test.
+
+## Open now (2026-12-14, from `docs/plans/`)
+
+The plans' packages in their order (`docs/plans/README.md`); each line names what is left, the entries below have the
+evidence of what is done.
+
+- [ ] **sumie S2 leftovers:** text at run time not ticked in the plan (done on the desktop; bitmap emoji CBDT and sbix
+  missing, atlas pages not shared with the GPU engine); a shape whose corners differ casts the shadow of its largest
+  radius; a backdrop blur under a transform reports false; the filler's cost per row; `complex_scene` re-measured
+- [ ] **sumie S3, the GPU engine:** `Sumie::auto` (GPU when there is an adapter, else the CPU, the choice logged);
+  pipelines for what still goes through the CPU engine (`draw_shader`, bicubic pictures, colour emoji, squircles
+  painted with a gradient, a backdrop blur under a rotation or inside more than 4 path clips); the cost of
+  `Queue::write_buffer` uploads; a frame with a small change timed (the damage path); the Effects page on WebGPU
+  checked against the CPU picture (claimed in SUMIE.md, not verified); exact on lavapipe and WARP too (the blend in
+  the shader), only if wanted
+- [ ] **sumie S5, effects:** Kawase backdrop with the full `BackdropFx`, `Paint::Shader`, `Filter::Shader`, the screen
+  shader (SHADERS H3, the fragment shader door), turning borders, glow, kept layers with transforms; a Compositor
+  gallery section and a Hyprland-like showcase
+- [ ] **sumie S6:** retained chunks by node, instance buffers written in part, GPU strips for large paths, CPU threads;
+  measured in instructions for "one label changed"
+- [ ] **TSUBO T0-T6:** a layout benchmark and `bench.json`, Taffy's fixtures as a score, `Style` in two parts, one
+  algorithm under two walks, CSS coverage and oracles (nothing started)
+- [ ] **ELEVATION 2-7:** six levels and the spec as data, no room taken (ink rectangles in damage), tone, state and
+  motion of levels, roles, scrim, gallery (level 1, `draw_elevation`, is done)
+- [ ] **MOTION M1-M6:** motion tokens, enter/exit/stagger, scale and rotate, two axes, kept layers in motion, the Motion
+  page (nothing started)
+- [ ] **CRATES C1-C5:** the half release yanked and made impossible, small crates merged, phones by target, the layers
+  checked in CI, the palette as the source of colours
+- [ ] **SHADERS H4:** the glue (`fusuma-pixshade`) moves to pixshade (H1 and H2 done; H3 is part of S5)
+- [ ] **REVIEW:** the five small API items, text (bidirectional, IME), release 0.3.0
+- CI: the repository is public, so every job runs on GitHub's runners (no `CI_RUNNER` variable); the self-hosted
+  `proxmox-ci` runners are offline and stay for private repositories
 
 ## Where it stands (2026-12-08, from a CodeGraph and project pass)
 
@@ -168,7 +200,7 @@ crates use it on its own).
   `Backend::Sumie` (`backend = "sumie"`, `--renderer sumie`, `just showcase-sumie`) draws the desktop window at full
   resolution, held to its own full redraw and to Vello's page. Same pixels and speed on chips (a blur 4 % slower, a
   multiplied group 41 % faster), firmware 448 bytes smaller; CI builds it for thumbv6m, riscv32imc, riscv32imac, wasm32
-- [ ] **`sumie` S2, shadows** (`docs/plans/SUMIE.md`, ELEVATION 1): `draw_elevation` drawn natively (each shadow one
+- [x] **`sumie` S2, shadows** (`docs/plans/SUMIE.md`, ELEVATION 1): `draw_elevation` drawn natively (each shadow one
   pass, the box cut out of its own shadow by its coverage, no path clip), `draw_inner_shadow` (a default from four slabs
   of page; sumie in one pass), conformance `smooth_shadows` (fall-off monotonic, no step over 2/255; stacked boxes fail
   it), glow and inset cases; fuzzed. The fall-off is Vello's closed form in integers (`erf` table, superellipse
@@ -177,7 +209,7 @@ crates use it on its own).
   out in `f64` (as near as Vello, within 0.1/255). The rows' ends are worked out once a shadow, so it is faster than
   before (300x200 blur 24: 51 to 44 us). A shadow reaches its blur past the box (was half), which is what
   `shadow_reach` already redraws. Open: a shape whose corners differ casts the box of its largest radius
-- [ ] **`sumie` S2, the filler** (`docs/plans/SUMIE.md`): exact area coverage (FreeType's and Vello's cells, in 1/256
+- [x] **`sumie` S2, the filler** (`docs/plans/SUMIE.md`): exact area coverage (FreeType's and Vello's cells, in 1/256
   px), both fill rules, any number of edges with `alloc` (curves to 1/16 px, Wang's formula), strokes as one outline.
   Held to exact areas (300 polygons), to Vello (500 random scenes, mean 0.57/255) and to the true stroke (curves nearer
   it than Vello in every case measured); fuzz target `sumie_cpu`. Faster than the filler it replaced (blob 40 to 35
@@ -220,7 +252,7 @@ crates use it on its own).
   the engine to a mean under half a level (worst 0.25). `Gpu::new` reads `WGPU_BACKEND`, so lavapipe runs on a Mac
   too (SUMIE.md). Open: exact on every device (the blend in the shader); `draw_shader`, bicubic pictures, colour
   emoji and gradient squircles still go through the CPU engine; `Sumie::auto`
-- [ ] **`sumie` S2, clips, transforms, shapes, gradients** (`docs/plans/SUMIE.md`): clips by a path and mask layers
+- [x] **`sumie` S2, clips, transforms, shapes, gradients** (`docs/plans/SUMIE.md`): clips by a path and mask layers
   (`alloc`), blur layers on RGBA8; affine transforms (outlines mapped exactly, pictures through the inverse, held to the
   true polygon); squircles and boxes whose corners differ from a 1/256 px outline (held to the true superellipse), and
   their shadows per corner; `Direction::Angle` and `Direction::Sweep` gradients in the trait, drawn by sumie and Vello
