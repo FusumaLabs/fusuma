@@ -11,8 +11,9 @@ def main [] {
         return
     }
     let sha = $env.SHA? | default ""
-    http post --content-type application/json
+    # In parentheses: a Nushell command ends at the end of its line otherwise.
+    (http post --content-type application/json
         --headers [Authorization $"Bearer ($token)" Accept "application/vnd.github+json"]
         https://api.github.com/repos/FusumaLabs/fusuma-website/dispatches
-        { event_type: "fusuma-updated", client_payload: { sha: $sha } } | ignore
+        { event_type: "fusuma-updated", client_payload: { sha: $sha } }) | ignore
 }
