@@ -1,0 +1,28 @@
+name: GPU probe
+
+# What each CI machine's GPU does with 8-bit colours and the fixed blend, against the exact integer answer
+# (crates/sumie/tests/gpu_probe.rs): Windows has WARP (Direct3D 12), Linux lavapipe (Vulkan). Run by hand when the GPU
+# engine's pictures differ on one of them.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: GPU probe (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: lavapipe
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers
+      - name: probe
+        run: cargo test --release -p sumie --features gpu --test gpu_probe -- --ignored --nocapture

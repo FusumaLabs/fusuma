@@ -76,3 +76,7 @@ required-features = ["text"]
 [[test]]
 name = "gpu"
 required-features = ["gpu"]
+
+[[test]]
+name = "gpu_probe"
+required-features = ["gpu"]
