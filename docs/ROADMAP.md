@@ -214,10 +214,12 @@ crates use it on its own).
   Typography and Elevation pages equal the CPU picture, a scroll frame 0.68 ms against 1.11). A texture of the app's
   own is lent by id (`Gpu::set_texture`), read with no copy. A device that will not make the pipelines is
   `GpuError::Shaders`, so the host draws on the CPU. CI: a `GPU engine (lavapipe)` job (`scripts/ci/gpu.nu`) on
-  GitHub and Gitea. Open: the lavapipe job has not run (the self-hosted runner had not picked it up); on Windows
-  CI's WARP adapter the pictures differ by 1-4/255, measured to be WARP's fixed blend rounding 24 of 65 536 ties down
-  (`Gpu::blends_exactly` tells such a device; the bit-exact tests skip it, lavapipe and Metal have an exact blend); `draw_shader`, bicubic pictures, colour emoji and
-  gradient squircles still go through the CPU engine; `Sumie::auto`
+  GitHub and Gitea, green, and the Windows tests (WARP) green. Bit-exact needs a fixed blend that keeps a source of no
+  whole level (Metal); lavapipe and WARP turn it into 8 bits first, measured by `tests/gpu_probe.rs` and the
+  dispatch-only `GPU probe` workflow, and `Gpu::blends_exactly` tells which device is which: there the tests hold
+  the engine to a mean under half a level (worst 0.25). `Gpu::new` reads `WGPU_BACKEND`, so lavapipe runs on a Mac
+  too (SUMIE.md). Open: exact on every device (the blend in the shader); `draw_shader`, bicubic pictures, colour
+  emoji and gradient squircles still go through the CPU engine; `Sumie::auto`
 - [ ] **`sumie` S2, clips, transforms, shapes, gradients** (`docs/plans/SUMIE.md`): clips by a path and mask layers
   (`alloc`), blur layers on RGBA8; affine transforms (outlines mapped exactly, pictures through the inverse, held to the
   true polygon); squircles and boxes whose corners differ from a 1/256 px outline (held to the true superellipse), and

@@ -18,7 +18,8 @@ paper.
 A UI toolkit that runs smoothly on many platforms, from an ESP32 board to a desktop window, a phone and a browser: the same widgets, layout, focus, scrolling, dialogs and animation,
 laid out by screen size. Everything is drawn by Fusuma's own renderer, sumie: on RGBA8 on a desktop, a phone and in a
 browser, and on a panel's RGB565 on a microcontroller, with smooth text and shapes on both. Where there is a GPU (a
-desktop window, WebGPU in a browser), sumie's GPU engine draws the same picture to the bit. Vello is its reference and
+desktop window, WebGPU in a browser), sumie's GPU engine draws the same picture: to the bit where the
+GPU's blend allows it (Metal), within half a level on average elsewhere (Vulkan's lavapipe, Direct3D's WARP). Vello is its reference and
 a source of ideas, not a dependency. Fonts, icons, colours and boards are
 data (`fusuma.toml`, a font catalog, `board.toml`), not code.
 
