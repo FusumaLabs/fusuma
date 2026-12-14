@@ -336,7 +336,7 @@ design:
 
 # ── Showcase (examples/gallery, examples/showcase-esp) ───────────────────────
 
-# Run the showcase in a window, release build (short for showcase-desktop); pixels: auto, rgba8 or rgb565
+# Run the showcase in a window, release build (short for showcase-desktop); pixels: auto, rgba8, rgb565 or gpu
 showcase pixels="auto":
     cargo run --release -p fusuma-showcase-desktop {{ if pixels == "gpu" { "--features gpu" } else { "" } }} -- --pixels {{ pixels }}
 

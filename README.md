@@ -17,8 +17,9 @@ paper.
 
 A UI toolkit that runs smoothly on many platforms, from an ESP32 board to a desktop window, a phone and a browser: the same widgets, layout, focus, scrolling, dialogs and animation,
 laid out by screen size. Everything is drawn by Fusuma's own renderer, sumie: on RGBA8 on a desktop, a phone and in a
-browser, and on a panel's RGB565 on a microcontroller, with smooth text and shapes on both. Vello is its
-reference and a source of ideas, not a dependency. Fonts, icons, colours and boards are
+browser, and on a panel's RGB565 on a microcontroller, with smooth text and shapes on both. Where there is a GPU (a
+desktop window, WebGPU in a browser), sumie's GPU engine draws the same picture to the bit. Vello is its reference and
+a source of ideas, not a dependency. Fonts, icons, colours and boards are
 data (`fusuma.toml`, a font catalog, `board.toml`), not code.
 
 Not published yet: breaking changes are fine.
@@ -58,6 +59,7 @@ mono text, outlines, ticks and hatch). The showcase switches both at run time. D
 
 ```
 just showcase-desktop          # in a window
+just showcase gpu              # in a window, drawn by sumie's GPU engine
 just showcase-esp /dev/ttyACM0 # on the connected board (detected), flashed to an OTA slot
 just showcase-esp-restore      # boot the board's factory app again
 ```
@@ -71,8 +73,9 @@ just showcase-esp-restore      # boot the board's factory app again
 | [`tsubo`](crates/tsubo) | the integer layout vocabulary and flex solver; checked against Taffy | yes, no allocator |
 | [`fusuma-anim`](crates/fusuma-anim) | easing, tweens, keyframes, springs, fling decay, clips, in fixed point | yes |
 | [`fusuma-render`](crates/fusuma-render) | the `Renderer` trait, geometry, colours, paths, the conformance suite every backend passes | yes |
-| [`sumie`](crates/sumie) | Fusuma's renderer: exact-area anti-aliasing, shadows, gradients, images, filters, transforms, text laid out at run time; RGBA8 and RGB565 | yes (more with `alloc`) |
-| [`vello-oracle`](crates/vello-oracle) | Vello on the CPU behind the trait, only to test sumie against (never published) | no |
+| [`sumie`](crates/sumie) | Fusuma's renderer: exact-area anti-aliasing, shadows, gradients, images, filters, layers, transforms, text laid out at run time; RGBA8 and RGB565 on the CPU, and a GPU engine on `wgpu` (feature `gpu`, `webgpu` in a browser) | yes (more with `alloc`; not the GPU engine) |
+| [`vello-oracle`](crates/vello-oracle) | Vello on the CPU (and the GPU with `gpu`) behind the trait, only to test sumie against (never published) | no |
+| [`fusuma-platform-web`](crates/fusuma-platform-web) | the browser host: canvas, touch, IME, ARIA; sumie on the CPU, or on WebGPU with `gpu` | no |
 | [`fusuma-text`](crates/fusuma-text) | Parley layout over the linked fonts | with alloc |
 | [`fusuma-icons`](crates/fusuma-icons) | every [Lucide](https://lucide.dev/icons/) icon (2431) as a typed `Icon` enum, with the font in three formats, each as SVG, and as Bézier shapes | yes |
 | [`fusuma-atlas`](crates/fusuma-atlas) | the glyph atlas types the fonts and icons crates generate | yes |

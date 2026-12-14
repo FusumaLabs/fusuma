@@ -36,11 +36,12 @@ Where the watch stands, the same showcase on the S3 with ESP-IDF at 240 MHz:
 
 * **Apps add one crate, `fusuma`**, a facade over the toolkit, the renderer choice and the backends (cargo features).
   The renderer crates stay separate: each is useful alone, and a firmware that only draws needs no toolkit.
-* **Two renderers, chosen by whether Vello has SIMD.** Vello where it has SIMD (x86, x86_64, aarch64, WebAssembly: the
-  levels `fearless_simd` has), on the GPU when there is one, else `vello_cpu`, else the integer renderer if Vello's
-  frame does not fit. The integer renderer on every microcontroller (S3, C6, P4, Cortex-M), where Vello runs a scalar
-  fallback; its look (smooth text and edges) comes from its own code, held to Vello by tests. A board can still pin
-  Vello in `fusuma.toml`. Replaced: "Vello only", then "the richest backend that fits in memory", and `tiny-skia`.
+* **One renderer, sumie, from a chip to a GPU** (`docs/plans/SUMIE.md`). Its CPU engine draws RGB565 on every
+  microcontroller and premultiplied RGBA8 on a desktop, a phone and the web; its GPU engine (feature `gpu`, `wgpu`)
+  draws the same picture to the bit in a texture, on a desktop window and on WebGPU in a browser (`webgpu`). The GPU
+  engine leans on the CPU one for whatever is not yet a pipeline. Vello is the reference sumie's tests compare with
+  (`crates/vello-oracle`, never published), not a dependency. Replaced: "Vello only", "the richest backend that fits
+  in memory", `tiny-skia`, then "Vello where it has SIMD, the integer renderer elsewhere".
 * **Configuration is data.** `fusuma.toml` (`[render]`, `[fonts]`, `[theme]`), board files (`board.toml`) and the
   font catalog (`catalog.toml`), each checked on load with an error that names the key, and a committed JSON schema.
 * **A component exists once.** Devices differ in layout (size classes) and theme, never in forked widgets. A platform
@@ -108,20 +109,20 @@ apps use, the toolkit sits below it, and every host and every heavy dependency h
 fusuma                       the front door: the Elm API (Program, views, Task, Sub); the toolkit as fusuma::ui; feature switches
   fusuma-ui                  the complete toolkit: engine (tree, layout, damage, events), every widget, themes, hooks
     fusuma-render            the contract: the Renderer trait, geometry, colour, text types, conformance suite (no_std, no deps)
-      fusuma-render-integer  the integer engine for chips (no_std, no allocator)
-      fusuma-render-vello*   Vello on the CPU and the GPU
+      sumie                  the renderer: the CPU engine (no_std, RGB565 and RGBA8) and the GPU engine (feature gpu)
+      vello-oracle           Vello on the CPU and the GPU, only for tests (never published)
   fusuma-text, -fonts        shaping and bundled fonts (optional, by feature)
   fusuma-platform-*          hosts: desktop (winit), embedded (Board) + esp + eink, mobile (features android, ios, linux), tui (crossterm), console (any writer)
   fusuma-cells, -cells-panel the text UI
   fusuma-test, -palette      the simulator, palette generation
 ```
 
-A crate is split from its neighbour only for one of three reasons: a heavy dependency (Vello, `winit`, `crossterm`,
+A crate is split from its neighbour only for one of three reasons: a heavy dependency (`wgpu`, `winit`, `crossterm`,
 `esp-idf-svc`) that a chip must never link, a different target (`no_std` against `std`), or a different audience (backend
-authors, app authors, platform authors). Features choose what an app gets: `renderer-integer`, `renderer-vello-cpu`,
-`renderer-vello-gpu`, `fonts-*`, `icons`; **a desktop app does not compile the integer renderer unless it asks to look at a
-chip's picture (`fusuma-platform-desktop`'s `integer` feature), and a chip never compiles Vello.** Not done: presets (`desktop`, `web`, `embedded`), a CI `cargo tree` check that proves those opt-outs, merging the
-three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build script and the board crates use it on its own).
+authors, app authors, platform authors). Features choose what an app gets: `sumie` (default), `gpu`, `webgpu`, `text`,
+`fonts-*`, `icons`; **a chip never compiles `wgpu`** (`scripts/ci/embedded_matrix.nu` checks the ESP tree). Not done:
+presets (`desktop`, `web`, `embedded`), folding `fusuma-platform` into `fusuma` (the ESP build script and the board
+crates use it on its own).
 
 | Crate | What | `no_std` |
 |---|---|---|
@@ -133,15 +134,15 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
 | `fusuma-avatars` | avatars from any seed (robots, creatures, identicons, glyphs, orbits) at 8, 16 or 32 cells; `no_std`, no dependencies | yes |
 | `fusuma-anim` | fixed-point easing, tweens, keyframes, springs, fling decay, clips, an animator, drag helpers | yes |
 | `fusuma-render` | the `Renderer` trait, geometry, colours, paths, text styles, the conformance suite | yes |
-| `fusuma-render-integer` | the integer renderer: RGB565, kerned smooth text from glyph atlases, smooth shapes, strokes, paths and images with alpha in integer maths, pixel-shift scrolling | yes |
-| `fusuma-render-vello-common`, `-vello-cpu`, `-vello` | the `Renderer` on Vello, on the CPU and on the GPU (`wgpu`) | CPU with `libm` |
+| `sumie` | the renderer: exact-area coverage, shadows, gradients, pictures, filters, layers, transforms, text from atlases or laid out at run time, in RGB565 and RGBA8 (`cpu/`), and the GPU engine on `wgpu` (`gpu/`, feature `gpu`; `webgpu` in a browser), the same picture to the bit | yes (more with `alloc`) |
+| `vello-oracle` | Vello on the CPU (and on the GPU with `gpu`) behind the trait, only to hold sumie to (never published) | no |
 | `fusuma-text` | Parley layout over the linked font families, cached | with alloc |
 | `fusuma-fonts` | the font catalog (families, presets), `FontSet`, glyph atlases made at build time | yes |
 | `fusuma-platform` | the renderer choice, settings (`fusuma.toml`) and board files (`board.toml`) | yes (`toml` needs `std`) |
 | `fusuma-platform-embedded` | what every board shares: `Board`, `Driver`, the renderer surface, touch tracking, timing | yes |
 | `fusuma-platform-embedded::eink` | e-paper, a module of the embedded crate: one-bit packing, batched refresh, SSD1680, SSD1677, SSD2677, the Sticky's panel detection (unpublished, not run on a panel) | yes |
 | `fusuma-platform-esp` | ESP-IDF runtime and drivers per controller; boards are files (not a workspace member) | no |
-| `fusuma-platform-desktop` | a `winit` window, GPU Vello else CPU | no |
+| `fusuma-platform-desktop` | a `winit` window, sumie on the GPU (feature `gpu`, no read-back) else the CPU | no |
 | `fusuma-cells` | the text UI's cells: grid, diff, ANSI encoder, key and mouse decoder, wide characters | yes |
 | `fusuma-platform-tui`, `fusuma-platform-console` | the text UI in a terminal (`crossterm`) and over a serial console (any `fmt::Write`) | no / yes |
 | `fusuma-cells-panel` | the text UI on a pixel panel through any renderer, one region a frame | yes |
@@ -199,6 +200,24 @@ three Vello crates, folding `fusuma-platform` into `fusuma` (the ESP build scrip
   sumie (paths and clips kept in place or in reused room). The gallery in the Cyberdeck design is slower than it was on
   Vello (44 ms against 25 over 62 pages at 1024x600, measured on a busy machine); the Fusuma design is faster (19
   against 25)
+- [ ] **`sumie` S3, the GPU engine** (`docs/plans/SUMIE.md`, `crates/sumie/src/gpu/`, feature `gpu`): `Gpu`
+  implements `Renderer` on a `wgpu` texture, drawing what has a pipeline itself and the rest through the CPU engine
+  (its coverage sent a byte a pixel, mixed on the GPU). On the GPU: boxes, rounded boxes, squircles, borders, every
+  gradient, both shadows of a level, paths and glyphs as kept coverage, pictures (kept by id), clips by rounded boxes
+  and by paths, and every layer (fade, blend, compose, mask, colour filter, blur, drop shadow, backdrop blur) with no
+  read-back. Held to the CPU engine to the bit: `crates/sumie/tests/gpu.rs` (23 tests, conformance at two sizes) and
+  every gallery page in both designs and themes (`fusuma-platform-desktop/tests/gpu_pages.rs`, worst mean 0.000/255,
+  largest 1); new logic mutation-checked. Frames in a row over the gallery: Fusuma 19 ms against the CPU engine's 17,
+  Cyberdeck 20 against 25; against Vello on the GPU (`vello-oracle/tests/gpu_pages.rs`) 13-15 against 32 and 20-22
+  against 32. The desktop window draws on it with no read-back (`PixelFormat::Gpu`, picked by itself when built with
+  `gpu`), the browser on WebGPU (`fusuma-platform-web` feature `gpu`, `nu scripts/web.nu build --gpu`; the home,
+  Typography and Elevation pages equal the CPU picture, a scroll frame 0.68 ms against 1.11). A texture of the app's
+  own is lent by id (`Gpu::set_texture`), read with no copy. A device that will not make the pipelines is
+  `GpuError::Shaders`, so the host draws on the CPU. CI: a `GPU engine (lavapipe)` job (`scripts/ci/gpu.nu`) on
+  GitHub and Gitea. Open: the lavapipe job has not run (the self-hosted runner had not picked it up); on Windows
+  CI's WARP adapter the pictures differ by 1-3/255 (8-bit rounding of floats) and once by 34 (compose layers):
+  exact-by-construction (integer targets) proposed, not decided; `draw_shader`, bicubic pictures, colour emoji and
+  gradient squircles still go through the CPU engine; `Sumie::auto`
 - [ ] **`sumie` S2, clips, transforms, shapes, gradients** (`docs/plans/SUMIE.md`): clips by a path and mask layers
   (`alloc`), blur layers on RGBA8; affine transforms (outlines mapped exactly, pictures through the inverse, held to the
   true polygon); squircles and boxes whose corners differ from a 1/256 px outline (held to the true superellipse), and
@@ -1298,14 +1317,14 @@ Done (each measured before and after; what was tried and not kept is said):
 
 ### Renderers: what to make better
 
-- [ ] **Vello on the GPU draws the whole scene each frame**; damage only narrows what is read back.
-- [ ] **An image is copied for each draw** (`to_vec`), and on the GPU a texture is made and filled for it each frame. Keep them by image.
+- [x] ~~Vello on the GPU draws the whole scene each frame~~: Vello is gone; sumie's GPU engine keeps its target and draws only the damage.
+- [x] ~~An image is copied for each draw~~: on the GPU a picture with an id is kept between frames (`Gpu::keep_picture`, `85ad93e`), and an app's own texture is read with no copy (`Gpu::set_texture`, `c42f6cf`).
 - [ ] The scene is recorded again each frame; nothing is kept for a node or a layer that did not change.
 - [ ] The text cache holds 48 entries in a `Vec` (a linear search, `remove(0)` to forget); labels are measured and shortened at every paint.
 - [ ] Beyond 8 nested scroll or fade levels a node loses its clip or its layer without a word (`OPEN` in `paint.rs`).
-- [ ] The integer renderer: no path clip and no mask; blur and mask layers fall back to a plain layer; blends and radial gradients go pixel by pixel.
+- [x] ~~The integer renderer: no path clip and no mask~~: sumie has path clips, mask, blur and blend layers on the CPU and the GPU.
 - [ ] No scale and no rotation in `Renderer`; a screen's density goes through the theme, so nothing sits between two pixels.
-- [ ] The CPU and GPU Vello adapters each write `shift_picture`, `forget_drawn`, the glyph and the group code.
+- [x] ~~The CPU and GPU Vello adapters each write the same code twice~~: both adapters are gone.
 
 ## Layout against Taffy (`crates/fusuma-ui/tests/taffy_bench.rs`, run by hand with `--ignored`)
 
