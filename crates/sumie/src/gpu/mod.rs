@@ -474,7 +474,7 @@ impl Gpu {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn new(width: u32, height: u32) -> Result<Self, GpuError> {
         pollster::block_on(Self::request(
-            &wgpu::Instance::default(),
+            &wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle().with_env()),
             None,
             width,
             height,

@@ -27,7 +27,7 @@ fn under(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
 
 // Blended over it: alpha the column; red half of it, green all of it (premultiplied, whole levels), blue the colour
 // `255 - row` at that alpha, `c × a / 65025`, which is no whole level: a device that turns the source into 8 bits
-// before it blends (lavapipe does) rounds twice there, as the shaders' colours need it not to.
+// before it blends (lavapipe does) is a level off there, where Metal keeps it as a float and is exact.
 @fragment
 fn over(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
     let a = u32(p.x);

@@ -44,11 +44,12 @@ fn under(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
     return vec4<f32>(y, y, y, y);
 }
 
-// What is blended over it: alpha the column, colour half of it (premultiplied), green the whole alpha.
+// What is blended over it: alpha the column, colour half of it (premultiplied), green the whole alpha, blue `255 - row` at that alpha.
 @fragment
 fn over(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
     let a = u32(p.x);
-    return vec4<f32>(f32(a / 2u), f32(a), 0.0, f32(a)) / 255.0;
+    let c = 255u - u32(p.y);
+    return vec4<f32>(f32(a / 2u) / 255.0, f32(a) / 255.0, f32(c * a) / 65025.0, f32(a) / 255.0);
 }
 ";
 
@@ -61,7 +62,8 @@ struct Probe {
 
 impl Probe {
     fn new() -> Option<Self> {
-        let instance = wgpu::Instance::default();
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle().with_env());
         let adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
                 .ok()?;
@@ -257,6 +259,11 @@ fn what_this_gpu_does_with_8_bit_colours() {
     });
     tally("blend: a over row (a = column)", &p, 1, |a, d| {
         a + nearest(d, 255 - a)
+    });
+    // Blue is the colour `255 - row` at alpha a, `c × a / 65025`: no whole level, so a device that turns the source into
+    // 8 bits before it blends (lavapipe) is a level off here, while Metal keeps it as a float and is exact.
+    tally("blend: (255-row) at a, no whole level", &p, 2, |a, d| {
+        ((255 - d) * a + d * (255 - a) + 127) / 255
     });
     tally("blend alpha: a over row", &p, 3, |a, d| {
         a + nearest(d, 255 - a)

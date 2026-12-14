@@ -1,20 +1,49 @@
 #![allow(clippy::unwrap_used, clippy::cast_precision_loss)]
 //! The GPU engine against the CPU engine: the shared conformance suite, and the same scenes drawn by both.
 //!
-//! A machine without a GPU (or a driver wgpu can use) skips these, saying so.
+//! A machine without a GPU (or a driver wgpu can use) skips these, saying so. A device whose blend keeps no source of
+//! no whole level (lavapipe) is held to a mean difference instead of the bit (`EXACT`).
 
 use fusuma_render::{Color, Point, Probe, Rect, Renderer, conformance};
 use sumie::gpu::Gpu;
 
-/// Two pictures the same, to the bit.
+/// Whether the device's fixed blend keeps a source that is no whole level (`Gpu::blends_exactly`), asked once. Metal
+/// does and the pictures are the CPU engine's to the bit. Lavapipe turns the source into 8 bits before it blends, so
+/// a quad's `colour × alpha / 65025` is rounded twice there: a level off, either way, on about half the see-through
+/// pixels, and a colour filter that amplifies (saturate 65535) turns that into a few tens at a pixel. No engine bug:
+/// the neighbours are exact, and a blend of whole levels is exact on lavapipe too.
+static EXACT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// The most the mean difference of a channel may be on a device without that blend (the worst test: 0.25).
+const MEAN_OFF_DEVICE: f64 = 0.5;
+
+fn exact() -> bool {
+    EXACT.get().copied().unwrap_or(true)
+}
+
+/// Two pictures the same: to the bit where the blend is exact, else with a mean difference under `MEAN_OFF_DEVICE`
+/// (a wrong shader gives a mean of many levels; the largest difference says nothing there, filters amplify it).
 #[track_caller]
 fn same(most: u8, mean: f64, at: (i32, i32)) {
-    assert_eq!(most, 0, "{mean} at {at:?}");
+    if exact() {
+        assert_eq!(most, 0, "{mean} at {at:?}");
+    } else {
+        assert!(mean < MEAN_OFF_DEVICE, "{mean} (largest {most} at {at:?})");
+    }
 }
 
 fn gpu(w: u32, h: u32) -> Option<Gpu> {
     match Gpu::new(w, h) {
-        Ok(g) => Some(g),
+        Ok(g) => {
+            let _ = EXACT.get_or_init(|| {
+                let exact = g.blends_exactly() == Some(true);
+                if !exact {
+                    eprintln!("this device's blend is not exact on a source of no whole level: a mean bound, not the bit");
+                }
+                exact
+            });
+            Some(g)
+        }
         // CI sets `SUMIE_GPU_REQUIRED` where it gave the machine an adapter (lavapipe): a skip there would hide it.
         Err(e) if std::env::var_os("SUMIE_GPU_REQUIRED").is_some() => panic!("no GPU engine: {e}"),
         Err(e) => {
@@ -64,7 +93,10 @@ fn the_complex_scene_is_the_cpu_engines() {
     let (mean, most, at) = apart(&g, &c, 320, 240);
     println!("complex scene: mean {mean:.3}/255, largest {most} at {at:?}");
     // What the CPU engine draws over a transparent picture and the GPU puts on is rounded twice: within 2.
-    assert!(mean < 0.5 && most <= 2, "{mean} {most} {at:?}");
+    assert!(
+        mean < 0.5 && (most <= 2 || !exact()),
+        "{mean} {most} {at:?}"
+    );
 }
 
 #[test]
@@ -991,6 +1023,7 @@ fn layers_of_no_area_end_with_the_picture_on_the_gpu() {
     draw(&mut g);
     draw(&mut c);
     let read = g.read();
+    let mut off = 0u64;
     for y in 0..48 {
         for x in 0..64 {
             let p = c.pixel(x, y).unwrap();
@@ -999,9 +1032,16 @@ fn layers_of_no_area_end_with_the_picture_on_the_gpu() {
                 | (u32::from(p.r) << 16)
                 | (u32::from(p.g) << 8)
                 | u32::from(p.b);
-            assert_eq!(v, want, "at ({x}, {y})");
+            if exact() {
+                assert_eq!(v, want, "at ({x}, {y})");
+            } else {
+                off += (0..4)
+                    .map(|i| u64::from(((v >> (8 * i)) & 255).abs_diff((want >> (8 * i)) & 255)))
+                    .sum::<u64>();
+            }
         }
     }
+    assert!(off as f64 / (64.0 * 48.0 * 4.0) < MEAN_OFF_DEVICE, "{off}");
 }
 
 /// Layers in every blend mode, at full strength and faded, over grounds that give many pairs of backdrop and source:

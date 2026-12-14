@@ -697,16 +697,19 @@ FXC gave up on the colour matrix of `fade.wgsl` (signed divisions in a loop writ
 unsigned and without the loop, the same pixels. The engine is made inside an error scope: a device that will not make
 its pipelines is `GpuError::Shaders`, so a host draws on the CPU instead of failing at the first draw.
 
-Why WARP's pictures are 1-4 off, measured (`tests/gpu_probe.rs`, the `GPU probe` workflow on CI's machines): turning a
-float colour into 8 bits is exact on Metal, lavapipe and WARP, and so is a product over 65025; the fixed blend of a
-premultiplied colour over the target is exact on Metal for all 65 536 alpha and level pairs, and on WARP
-24 of them come out a level low, every one an exact answer of a whole level and 128/255 (a tie WARP rounds down). A
-nudge under half a 255th of a level to the source changes none of them: WARP turns the source into 8 bits before it
-blends. Layers stack those levels, hence the one 34 in a compose layer. So the engine's rule is a blend that rounds
-as the CPU engine's: `Gpu::blends_exactly` draws that probe once and says whether the device has one. Lavapipe
-fails it too, on colours that are no whole level (CI's first lavapipe run: 1-4 off, one 34 in stacked layers): it
-turns the source into 8 bits before it blends. The tests hold a device with the exact blend to the bit and any other
-to a level or so (`LOOSE`), so CI on lavapipe still catches a wrong shader. Doing the blend in the shader instead (reading the target,
+Why WARP's and lavapipe's pictures are 1-4 off, measured (`tests/gpu_probe.rs`, the `GPU probe` workflow; run on
+lavapipe locally with `brew install mesa vulkan-loader`, wgpu's `vulkan-portability` feature, `VK_DRIVER_FILES` set to
+Mesa's `lvp_icd.*.json` and `WGPU_BACKEND=vulkan`, which `Gpu::new` now reads). Turning a float colour into 8 bits is
+exact on Metal, lavapipe and WARP, and so is a product over 65025. The fixed blend of a premultiplied colour over the
+target is exact on Metal for every alpha and level, whole-level source or not. On WARP 24 of 65 536 whole-level pairs
+come out a level low (a tie of 128/255 rounded down). On lavapipe whole-level sources are exact, but a source that is
+no whole level (`colour × alpha / 65025`, what every quad sends) is turned into 8 bits before it blends: a level off,
+either way, on about half of those pixels. Layers stack those levels, and a colour filter amplifies them: the one 34
+at a pixel of CI's first lavapipe run is `Saturate(65535)` over a pixel a level off (its neighbours are exact). No
+engine bug (the first reading, out-of-bounds or uninitialised reads, was wrong: it reproduces on no scene without
+a see-through quad). `Gpu::blends_exactly` draws that probe once. The tests hold a device with the exact blend to the
+bit, and any other to a mean difference under half a level (`MEAN_OFF_DEVICE`; the largest says nothing, filters
+amplify it; the worst scene is 0.25), which a wrong shader exceeds by far. Doing the blend in the shader instead (reading the target,
 as the layers do) would make WARP exact too, at the cost of a copy of what is under every draw; not done, nothing
 ships on WARP. If a page with large paths that
 change each frame is slower: build the strip pipeline of S6 now, before the flip. Then `auto` chooses `sumie`
