@@ -26,6 +26,8 @@ jobs:
     name: Rebuild fusuma.org
     runs-on: ubuntu-latest
     steps:
+      # The dispatch script lives in this repository.
+      - uses: actions/checkout@v7
       - uses: hustcer/setup-nu@v3
         with:
           version: "0.116.1"
