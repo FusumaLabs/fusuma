@@ -328,7 +328,8 @@ pub trait Renderer {
     /// end a group between the same `save` and `restore`.
     ///
     /// Returns false when this backend cannot (the default), or has no room for this area: the group is then drawn as it is, at
-    /// full strength, and the caller may fade each colour itself instead. Call `pop_layer` either way.
+    /// full strength, and the caller may fade each colour itself instead. Call `pop_layer` either way: `true` and `false`
+    /// both open a group (only an error opens none), so every push that returned `Ok` is ended by exactly one pop.
     ///
     /// # Errors
     /// [`Error::StackFull`] when layers are nested deeper than the backend allows.

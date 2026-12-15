@@ -1983,3 +1983,101 @@ fn a_texture_from_outside_is_not_sent() {
     c.draw_image_in(&image, Rect::new(32, 0, 32, 32)).unwrap();
     assert_eq!(apart(&g, &c, 64, 64).1, 0);
 }
+
+/// Every kind of layer, under clips that miss it, cut it, hold it or are empty, plain and turned, each ended by one
+/// `pop_layer` whether it said true or false, many more times than layers nest: the stack ends where it began, on the
+/// GPU and on the CPU engine with room for layers, with none, with too little, and on RGB565. (A review read
+/// `Ok(false)` as "nothing to end" and saw the stack fill; following the doc, it does not.)
+#[test]
+fn every_layer_ends_with_one_pop_on_every_target() {
+    use fusuma_render::{Affine, BlendMode, Compose, Filter};
+    fn run<R: Renderer>(r: &mut R, name: &str)
+    where
+        R::Error: core::fmt::Debug,
+    {
+        let mask = vec![128u8; 30 * 30];
+        for round in 0..20 {
+            // Inside a faded group: a layer that ended the wrong one would end it early.
+            r.push_layer(Rect::new(0, 0, 100, 100), 200).unwrap();
+            for clip in [
+                Rect::new(200, 200, 10, 10),
+                Rect::new(0, 0, 7, 7),
+                Rect::new(0, 0, 100, 100),
+                Rect::new(0, 0, 0, 0),
+            ] {
+                for turned in [false, true] {
+                    for kind in 0..9 {
+                        r.save().unwrap();
+                        r.clip(clip).unwrap();
+                        if turned {
+                            r.transform(Affine([0.9, 0.35, -0.35, 0.9, 10.0, 5.0]))
+                                .unwrap();
+                        }
+                        let at = Rect::new(20, 20, 30, 30);
+                        let pushed = match kind {
+                            0 => r.push_layer(at, 128),
+                            1 => r.push_layer(at, 255),
+                            2 => r.push_layer_blend(at, 200, BlendMode::Multiply),
+                            3 => r.push_blur_layer(at, 3),
+                            4 => r.push_blur_layer(at, 0),
+                            5 => r.push_filter_layer(at, Filter::Grayscale(1000)),
+                            6 => r.push_compose_layer(at, Compose::DestOut),
+                            7 => r.push_mask_layer(at, &mask),
+                            _ => r.push_filter_layer(
+                                at,
+                                Filter::DropShadow {
+                                    offset: (2, 2),
+                                    sigma: 2,
+                                    color: Color::rgb(0, 0, 0),
+                                },
+                            ),
+                        };
+                        if let Err(e) = pushed {
+                            panic!(
+                                "{name}: round {round} clip {clip:?} turned {turned} kind {kind}: {e:?}"
+                            );
+                        }
+                        r.fill_rect(Rect::new(25, 25, 10, 10), 0, Color::rgba(200, 0, 0, 160))
+                            .unwrap();
+                        r.pop_layer()
+                            .unwrap_or_else(|e| panic!("{name}: pop kind {kind}: {e:?}"));
+                        r.restore().unwrap_or_else(|e| {
+                            panic!(
+                                "{name}: restore kind {kind} clip {clip:?} turned {turned}: {e:?}"
+                            )
+                        });
+                    }
+                }
+            }
+            r.fill_rect(Rect::new(0, 0, 100, 100), 0, Color::rgba(0, 0, 200, 20))
+                .unwrap();
+            r.pop_layer().unwrap();
+        }
+        assert!(r.restore().is_err(), "{name}: a save left over");
+    }
+    let mut c = cpu_twin(100, 100);
+    run(&mut c, "cpu");
+    let mut c = sumie::Embedded::new(sumie::Frame32::new(100, 100, vec![0u32; 10_000]).unwrap());
+    run(&mut c, "cpu no store");
+    let mut c = sumie::Embedded::with_layers(
+        sumie::Frame::new(100, 100, vec![0u16; 10_000]).unwrap(),
+        vec![0u16; 10_000],
+    );
+    run(&mut c, "565");
+    let mut c = sumie::Embedded::with_layers(
+        sumie::Frame32::new(100, 100, vec![0u32; 10_000]).unwrap(),
+        vec![0u32; 100],
+    );
+    run(&mut c, "cpu small store");
+    let Some(mut g) = gpu(100, 100) else { return };
+    run(&mut g, "gpu");
+    // Room for the outer group and one inside it (the twin's one screen leaves the inner none: drawn as it is).
+    let mut c = sumie::Embedded::with_layers(
+        sumie::Frame32::new(100, 100, vec![0u32; 10_000]).unwrap(),
+        vec![0u32; 20_000],
+    );
+    c.set_run_time_text(true);
+    run(&mut c, "cpu");
+    let (mean, most, at) = apart(&g, &c, 100, 100);
+    same(most, mean, at);
+}
