@@ -452,8 +452,9 @@ pub struct Gpu {
 enum Open {
     /// Nothing to do when it ends (nothing to fade, or the CPU engine drew it as it is).
     Nothing,
-    /// Put back on the GPU: its area, and how.
-    Put(Rect, fade::End),
+    /// Put back on the GPU: its area, the part of it inside the clip (past it what was kept is put back as it was),
+    /// and how.
+    Put(Rect, Rect, fade::End),
 }
 
 impl core::fmt::Debug for Gpu {
@@ -1391,7 +1392,8 @@ impl Gpu {
             &self.target,
             (depth, area, false),
         );
-        self.open.push(Open::Put(area, fade::End::Mix(alpha, mode)));
+        self.open
+            .push(Open::Put(area, area, fade::End::Mix(alpha, mode)));
         Ok(true)
     }
 
@@ -1403,7 +1405,9 @@ impl Gpu {
         alone: Alone,
         end: fade::End,
     ) -> Result<bool, Error<Infallible>> {
-        let Some((area, _)) = self.cpu.get_mut().gpu_push_alone(rect, alone)? else {
+        let Some(crate::cpu::AloneArea { area, put, .. }) =
+            self.cpu.get_mut().gpu_push_alone(rect, alone)?
+        else {
             self.open.push(Open::Nothing);
             return Ok(false);
         };
@@ -1412,7 +1416,7 @@ impl Gpu {
         let depth = self.open.len();
         self.fade
             .keep(&self.device, &self.queue, &self.target, (depth, area, true));
-        self.open.push(Open::Put(area, end));
+        self.open.push(Open::Put(area, put, end));
         Ok(true)
     }
 }
@@ -2365,7 +2369,7 @@ impl Renderer for Gpu {
                     let (passes, reach) = fusuma_render::blur_passes(blur);
                     self.fade.end(
                         (&self.device, &self.queue, &self.target),
-                        (depth, area),
+                        (depth, area, area),
                         fade::End::Backdrop { passes, reach },
                         &[],
                     );
@@ -2438,13 +2442,14 @@ impl Renderer for Gpu {
             return r;
         }
         match self.cpu.get_mut().gpu_push_alone(rect, Alone::Mask)? {
-            Some((area, device)) => {
+            Some(crate::cpu::AloneArea { area, device, put }) => {
                 self.flush();
                 *self.seen.get_mut() = None;
                 let depth = self.open.len();
                 self.fade
                     .keep(&self.device, &self.queue, &self.target, (depth, area, true));
-                self.open.push(Open::Put(area, fade::End::Mask(device)));
+                self.open
+                    .push(Open::Put(area, put, fade::End::Mask(device)));
                 self.group_masks.push(alpha.to_vec());
                 Ok(true)
             }
@@ -2464,7 +2469,7 @@ impl Renderer for Gpu {
         *self.seen.get_mut() = None;
         self.cpu.get_mut().pop_layer()?;
         match self.open.pop() {
-            Some(Open::Put(area, end)) => {
+            Some(Open::Put(area, put, end)) => {
                 self.flush();
                 let depth = self.open.len();
                 let mask = match end {
@@ -2473,7 +2478,7 @@ impl Renderer for Gpu {
                 };
                 self.fade.end(
                     (&self.device, &self.queue, &self.target),
-                    (depth, area),
+                    (depth, area, put),
                     end,
                     &mask,
                 );

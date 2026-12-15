@@ -8,7 +8,10 @@
 // 5: the blurred backdrop in `mask` over what was kept, by the coverage of the clip in the group's alpha;
 // 3: the group through the colour matrix `m` (`filter::Matrix::apply`; the alpha kept, as every filter but opacity,
 //    which is a faded layer, keeps it), then over what was kept.
-struct Area { area: vec4<f32>, size: vec4<f32>, k: vec4<u32>, at: vec4<i32>, m: array<vec4<i32>, 3> };
+// Only inside `put` (the clip, for a group drawn past it to be read): past it, what was kept.
+struct Area {
+    area: vec4<f32>, size: vec4<f32>, k: vec4<u32>, at: vec4<i32>, m: array<vec4<i32>, 3>, put: vec4<i32>,
+};
 @group(0) @binding(0) var<uniform> u: Area;
 @group(0) @binding(1) var kept: texture_2d<f32>;
 @group(0) @binding(2) var now: texture_2d<f32>;
@@ -91,6 +94,10 @@ fn colour(p: vec4<u32>) -> vec4<u32> {
     let at = vec2<i32>(floor(pos.xy - u.area.xy));
     let b = vec4<u32>(round(textureLoad(kept, at, 0) * 255.0));
     let g = vec4<u32>(round(textureLoad(now, at, 0) * 255.0));
+    let p = vec2<i32>(floor(pos.xy));
+    if any(p < u.put.xy) || any(p >= u.put.xy + u.put.zw) {
+        return vec4<f32>(b) / 255.0;
+    }
     switch u.k.z {
         case 1u: { return vec4<f32>(compose(u.k.w, g, b)) / 255.0; }
         case 2u: {

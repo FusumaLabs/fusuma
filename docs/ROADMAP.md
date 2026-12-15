@@ -1390,6 +1390,15 @@ shrink share that overflowed, moving a box that sits at the edge of what an `i32
 half of a group before finding it could not be moved, and a page shown again after it changed while it was hidden (nothing under a
 hidden node is placed, so none of it can be taken as it was).
 
+A blur layer, a drop shadow and a backdrop blur depended on the clip (a review, 2026-12-15): drawn in 7-pixel strips,
+as a damaged repaint does, they were up to 67, 153 and 96 off the picture drawn whole, on both engines. Now a filter
+layer's group is drawn as far past the clip as the filter reaches (`clip_grown`; the CPU engine's `push_alone` and the
+GPU's `gpu_push_alone`), and only the part inside the clip is put back (`alone_back` on the CPU, `put` in `fade.wgsl`).
+`effects_drawn_in_strips_are_the_picture_drawn_whole` draws blur, shadow, colour filter, cut, mask and fade layers in
+strips across and down, in a rounded clip or not: bit-exact on both. A backdrop blur reads the picture, which past a
+repaint's clip is not drawn yet; it stays a contract (`blur_backdrop`'s doc): a repaint takes the frosted box whole, as
+the toolkit's `grown_for_frost` does.
+
 Baselines (a review found the first, 2026-12-15): a child that fills across a row lined up by the baseline was lined up
 by its height before it filled and stood at -50, above the row; now its baseline (its bottom, without text) is where
 `place` puts it, as CSS's `height: 100%`. Measuring a row as tall as its children took no baseline from boxes without

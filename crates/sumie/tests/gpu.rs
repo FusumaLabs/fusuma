@@ -2081,3 +2081,111 @@ fn every_layer_ends_with_one_pop_on_every_target() {
     let (mean, most, at) = apart(&g, &c, 100, 100);
     same(most, mean, at);
 }
+
+/// Every layer whose group reaches past it (a blur, a drop shadow) and the ones that do not (a colour filter, a cut, a
+/// mask, a fade), over a striped picture, inside a rounded clip or not; `cut` is the clip the whole is drawn in (a
+/// strip a damaged repaint draws). Not a backdrop blur: it reads the picture, which past a repaint's clip is not drawn
+/// yet, so a repaint must take its whole box.
+fn reaching<R: Renderer>(r: &mut R, cut: Rect, rounded: bool)
+where
+    R::Error: core::fmt::Debug,
+{
+    use fusuma_render::{Compose, Filter};
+    r.save().unwrap();
+    r.clip(cut).unwrap();
+    for k in 0..14 {
+        let c = if k % 2 == 0 {
+            Color::rgb(230, 200, 40)
+        } else {
+            Color::rgb(30, 60, 160)
+        };
+        r.fill_rect(Rect::new(k * 9, 0, 9, 120), 0, c).unwrap();
+    }
+    if rounded {
+        r.clip_rounded(Rect::new(4, 6, 112, 108), 14).unwrap();
+    }
+    let blob = |r: &mut R, x: i32, y: i32| {
+        r.fill_rect(Rect::new(x, y, 14, 10), 3, Color::rgba(200, 20, 90, 220))
+            .unwrap();
+        r.fill_rect(
+            Rect::new(x + 6, y + 5, 10, 12),
+            0,
+            Color::rgba(20, 180, 90, 160),
+        )
+        .unwrap();
+    };
+    let layers: [(Rect, Option<Filter>); 3] = [
+        (Rect::new(8, 8, 30, 28), Some(Filter::Blur(4))),
+        (
+            Rect::new(50, 10, 30, 28),
+            Some(Filter::DropShadow {
+                offset: (3, 4),
+                sigma: 3,
+                color: Color::rgba(0, 0, 0, 180),
+            }),
+        ),
+        (Rect::new(84, 8, 28, 28), Some(Filter::Sepia(800))),
+    ];
+    for (at, f) in layers {
+        r.push_filter_layer(at, f.unwrap()).unwrap();
+        blob(r, at.x + 4, at.y + 4);
+        r.pop_layer().unwrap();
+    }
+    r.push_compose_layer(Rect::new(8, 82, 30, 30), Compose::Xor)
+        .unwrap();
+    blob(r, 12, 86);
+    r.pop_layer().unwrap();
+    let mask: Vec<u8> = (0..30 * 30).map(|i| (i % 30 * 8) as u8).collect();
+    r.push_mask_layer(Rect::new(46, 82, 30, 30), &mask).unwrap();
+    blob(r, 50, 86);
+    r.pop_layer().unwrap();
+    r.push_layer(Rect::new(84, 82, 30, 30), 150).unwrap();
+    blob(r, 88, 86);
+    r.pop_layer().unwrap();
+    r.restore().unwrap();
+}
+
+/// A picture drawn whole and drawn again in strips of 7 (rows, then columns), each strip clipped, is the same picture:
+/// what a repaint of damaged parts draws is what a whole frame draws. On the CPU engine and the GPU's.
+#[test]
+fn effects_drawn_in_strips_are_the_picture_drawn_whole() {
+    fn check<R: Renderer + Probe>(make: &dyn Fn() -> R, name: &str)
+    where
+        R::Error: core::fmt::Debug,
+    {
+        for rounded in [false, true] {
+            let mut whole = make();
+            reaching(&mut whole, Rect::new(0, 0, 120, 120), rounded);
+            for across in [false, true] {
+                let mut parts = make();
+                for k in 0..(120 / 7 + 1) {
+                    let cut = if across {
+                        Rect::new(k * 7, 0, 7, 120)
+                    } else {
+                        Rect::new(0, k * 7, 120, 7)
+                    };
+                    reaching(&mut parts, cut, rounded);
+                }
+                let (mean, most, at) = apart(&whole, &parts, 120, 120);
+                assert!(
+                    most == 0,
+                    "{name} rounded {rounded} across {across}: most {most} mean {mean} at {at:?}"
+                );
+            }
+        }
+    }
+    check(
+        &|| {
+            let mut c = sumie::Embedded::with_layers(
+                sumie::Frame32::new(120, 120, vec![0u32; 14_400]).unwrap(),
+                vec![0u32; 14_400],
+            );
+            c.set_run_time_text(true);
+            c
+        },
+        "cpu",
+    );
+    if gpu(120, 120).is_some() {
+        check(&|| gpu(120, 120).unwrap(), "gpu");
+    }
+}

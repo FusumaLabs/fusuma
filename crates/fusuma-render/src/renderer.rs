@@ -366,6 +366,11 @@ pub trait Renderer {
     /// `blur` is the radius in pixels (a backend may cap it; 0 does nothing). Colour is averaged over a square window, so the
     /// result is soft but not a true Gaussian.
     ///
+    /// Only what is inside the clip is read: a repaint of a part (damage) clipped through the frosted box blurs less of the
+    /// picture than the whole frame does, so it must take the box and the blur's reach around it whole (the toolkit's
+    /// `grown_for_frost`). Layers that blur or cast a shadow (`push_blur_layer`, `push_filter_layer`) need nothing: their
+    /// group is drawn as far past the clip as it reaches.
+    ///
     /// Returns false, and changes nothing, when this backend cannot (the default), or has no room or no way to read the
     /// pixels back (sumie needs room for a layer to keep the picture under it): the caller draws its panel a little more
     /// opaque instead.

@@ -17,6 +17,8 @@ pub(crate) mod sample;
 mod text;
 #[cfg(feature = "alloc")]
 mod transform;
+#[cfg(feature = "gpu")]
+pub(crate) use transform::AloneArea;
 
 use crate::raster::{self, cover, fill, soft};
 
@@ -803,6 +805,24 @@ impl<P: Pixel, T: DrawTarget<Color = P>, L> Embedded<T, L> {
 impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L: AsRef<[P::Stored]> + AsMut<[P::Stored]>>
     Embedded<T, L>
 {
+    /// The clip's box grown by `by` pixels on each side, inside the picture (nothing for no clip): where a filter's group
+    /// is drawn and a backdrop read, so that the pixels inside the clip are the ones the whole picture has there. The
+    /// clip cuts what an effect makes, not what it reads: a picture repainted in parts is the picture drawn whole.
+    pub(crate) fn clip_grown(&self, by: u32) -> Rect {
+        let c = self.state.clip;
+        if c.is_empty() {
+            return c;
+        }
+        let by = by.min(i32::MAX as u32 / 4);
+        let grown = Rect::new(
+            c.x.saturating_sub(by as i32),
+            c.y.saturating_sub(by as i32),
+            c.w.saturating_add(2 * by),
+            c.h.saturating_add(2 * by),
+        );
+        grown.intersect(&Rect::new(0, 0, self.size.w, self.size.h))
+    }
+
     /// Ends a blended layer: each pixel the group changed in `area` is mixed with the picture that was under it (kept in the store
     /// from `start`) the way `mode` says, then faded by `alpha` back toward that picture. Pixels it left alone are not touched.
     /// Opens a layer over `rect` at `alpha` mixed by `mode`, keeping the picture under it when it must be mixed back (or
@@ -857,7 +877,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L: AsRef<[P::Stored]> + AsMu
     /// Ends a layer whose group was drawn alone over `area`: through its filter ([`filter::apply`]) and over the picture
     /// kept from `start` in the store, or put together with that picture by its operator.
     #[cfg(feature = "alloc")]
-    fn alone_back(&mut self, area: Rect, alone: Alone, start: usize) {
+    fn alone_back(&mut self, area: Rect, alone: Alone, start: usize, clip: Rect) {
         let (w, h) = (area.w as usize, area.h as usize);
         let mut group = alloc::vec![P::Stored::default(); w * h];
         for (k, row) in group.chunks_exact_mut(w).enumerate() {
@@ -899,18 +919,28 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L: AsRef<[P::Stored]> + AsMu
         let under = filter.and_then(|f| filter::apply::<P>(&mut group, w, h, f));
         let opaque = [255u8; 128];
         let kept = &self.store.as_ref()[start..start + w * h];
+        // The filtered group goes over what was kept inside the clip only; past it the area was drawn on to be read.
+        let put = area.intersect(&clip);
+        let cols = (put.x - area.x) as usize..(put.right() - area.x) as usize;
         for (k, (back, over)) in kept.chunks_exact(w).zip(group.chunks_exact(w)).enumerate() {
             let y = area.y + k as i32;
-            for (i, (b, o)) in back.chunks(128).zip(over.chunks(128)).enumerate() {
-                let x = area.x + (i * 128) as i32;
-                // What was under, the shadow (if any), then the group over them (premultiplied: source over).
-                self.target.put_colors(x, y, b);
+            for (i, b) in back.chunks(128).enumerate() {
+                self.target.put_colors(area.x + (i * 128) as i32, y, b);
+            }
+            if put.is_empty() || y < put.y || y >= put.bottom() {
+                continue;
+            }
+            for i in cols.clone().step_by(128) {
+                let n = (cols.end - i).min(128);
+                let x = area.x + i as i32;
+                // The shadow (if any), then the group over it and what was under (premultiplied: source over).
                 if let Some(s) = &under {
-                    let from = k * w + i * 128;
+                    let from = k * w + i;
                     self.target
-                        .blend_colors(x, y, &opaque[..o.len()], &s[from..from + o.len()]);
+                        .blend_colors(x, y, &opaque[..n], &s[from..from + n]);
                 }
-                self.target.blend_colors(x, y, &opaque[..o.len()], o);
+                self.target
+                    .blend_colors(x, y, &opaque[..n], &over[i..i + n]);
             }
         }
     }
@@ -2260,12 +2290,17 @@ where
             rect.h.saturating_add(2 * grow as u32),
         );
         let slot = self.layer_depth;
-        if !self.push_layer_kept(wide, 255, BlendMode::Normal, true)? {
-            return Ok(false);
+        // The group is drawn as far past the clip as the filter reaches, the clip cutting only what it makes.
+        let clip = self.state.clip;
+        self.state.clip = self.clip_grown(grow as u32);
+        let kept = self.push_layer_kept(wide, 255, BlendMode::Normal, true);
+        if !matches!(kept, Ok(true)) {
+            self.state.clip = clip;
+            return kept;
         }
         // The group is drawn inside the area only, on nothing.
         let area = self.layers[slot].area;
-        self.layers[slot].clip = self.state.clip;
+        self.layers[slot].clip = clip;
         self.state.clip = area;
         let clear = [P::Stored::default(); 128];
         for y in area.y..area.bottom() {
@@ -2865,7 +2900,10 @@ where
             return Ok(true);
         }
         self.save()?;
+        let (passes, reach) = fusuma_render::blur_passes(blur);
         let done = (|| -> Result<bool, Self::Error> {
+            // Only inside the clip: past it the picture may not be drawn yet (a repaint of a part), so a repaint takes the
+            // whole box (`grown_for_frost` in the toolkit).
             self.clip_rounded(rect, radius)?;
             let area = self.state.clip;
             if area.is_empty() {
@@ -2883,7 +2921,6 @@ where
                     return Ok(false);
                 }
             }
-            let (passes, reach) = fusuma_render::blur_passes(blur);
             let reach = reach as usize;
             for _ in 0..passes {
                 for row in 0..h {
@@ -2937,7 +2974,7 @@ where
         };
         if let Some(alone) = alone {
             #[cfg(feature = "alloc")]
-            self.alone_back(area, alone, start);
+            self.alone_back(area, alone, start, clip);
             #[cfg(not(feature = "alloc"))]
             let _ = alone;
             self.stored = start;

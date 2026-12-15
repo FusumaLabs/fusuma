@@ -388,11 +388,11 @@ impl Fade {
     }
 
     /// Ends the layer opened at `depth` over `area`: `target` there what was kept and what is there now put together as
-    /// `end` says (`mask`, the bytes of a mask's box).
+    /// `end` says (`mask`, the bytes of a mask's box), inside `put`; the rest of the area what was kept.
     pub(super) fn end(
         &mut self,
         (device, queue, target): (&wgpu::Device, &wgpu::Queue, &wgpu::Texture),
-        (depth, area): (usize, Rect),
+        (depth, area, put): (usize, Rect, Rect),
         end: End,
         mask: &[u8],
     ) {
@@ -506,7 +506,7 @@ impl Fade {
         queue.write_buffer(
             &self.uniforms,
             0,
-            &uniforms(target, area, end, under.is_some()),
+            &uniforms(target, (area, put), end, under.is_some()),
         );
         let third = if blurs { shadow } else { mask_texture };
         let bound = bind(device, &self.layout, &self.uniforms, &[kept, group, third]);
@@ -518,8 +518,13 @@ impl Fade {
 const UNIFORMS: usize = 128;
 
 /// The uniforms of a pass over `area` of `target` that ends a layer as `end` says: the area and the picture's size
-/// (floats), then `alpha, mode, kind, operator`, the mask's box, and the colour matrix.
-fn uniforms(target: &wgpu::Texture, area: Rect, end: End, shadow: bool) -> [u8; UNIFORMS] {
+/// (floats), then `alpha, mode, kind, operator`, the mask's box, the colour matrix, and `put`, where it is put back.
+fn uniforms(
+    target: &wgpu::Texture,
+    (area, put): (Rect, Rect),
+    end: End,
+    shadow: bool,
+) -> [u8; UNIFORMS] {
     let mut bytes = [0u8; UNIFORMS];
     let floats = [
         area.x as f32,
@@ -549,7 +554,8 @@ fn uniforms(target: &wgpu::Texture, area: Rect, end: End, shadow: bool) -> [u8; 
         .chain([[0; 4]; 2])
         .chain(k.map(u32::to_le_bytes))
         .chain([at.x, at.y, at.w as i32, at.h as i32].map(i32::to_le_bytes))
-        .chain(m.iter().flatten().map(|v| v.to_le_bytes()));
+        .chain(m.iter().flatten().map(|v| v.to_le_bytes()))
+        .chain([put.x, put.y, put.w as i32, put.h as i32].map(i32::to_le_bytes));
     for (out, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(words) {
         *out = word;
     }

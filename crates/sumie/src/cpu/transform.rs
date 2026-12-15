@@ -89,6 +89,17 @@ fn reach(s: Shadow) -> u32 {
         .saturating_add(1)
 }
 
+/// Where a layer the GPU engine draws alone lies, in device pixels: its area (the group is drawn there, as far past the
+/// clip as it reaches), the device box of what was pushed, and the part of the area inside the clip, where it is put
+/// back.
+#[cfg(feature = "gpu")]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AloneArea {
+    pub(crate) area: Rect,
+    pub(crate) device: Rect,
+    pub(crate) put: Rect,
+}
+
 impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L: AsRef<[P::Stored]> + AsMut<[P::Stored]>>
     Embedded<T, L>
 where
@@ -131,8 +142,9 @@ where
     }
 
     /// For the GPU engine, which draws a group alone and puts it back itself: opens a layer as `push_alone` does (the
-    /// clip set to its area) that keeps nothing here. Its area and the device box of `rect` (device pixels), or `None`
-    /// when it has no area (a layer that does nothing is open).
+    /// clip set to its area) that keeps nothing here. Its area, the device box of `rect` and the part of the area inside
+    /// the clip, where the group is put back (device pixels), or `None` when it has no area (a layer that does nothing
+    /// is open).
     /// For the GPU engine: the clip's box and the move from user space to device pixels.
     #[cfg(feature = "gpu")]
     pub(crate) const fn gpu_clip(&self) -> (Rect, (i32, i32)) {
@@ -144,7 +156,7 @@ where
         &mut self,
         rect: Rect,
         alone: super::Alone,
-    ) -> Result<Option<(Rect, Rect)>, Error<T::Error>> {
+    ) -> Result<Option<AloneArea>, Error<T::Error>> {
         let rect = match self.xf() {
             Some(xf) => Self::xf_area(xf, rect),
             None => rect,
@@ -166,7 +178,8 @@ where
             device.w.saturating_add(2 * grow as u32),
             device.h.saturating_add(2 * grow as u32),
         );
-        let area = wide.intersect(&self.state.clip);
+        // Drawn as far past the clip as the filter reaches, the clip cutting only what it makes (`push_alone`).
+        let area = wide.intersect(&self.clip_grown(grow as u32));
         self.layers[slot] = super::Layer {
             area,
             ..super::Layer::default()
@@ -176,8 +189,9 @@ where
         }
         self.layers[slot].alone = Some(alone);
         self.layers[slot].clip = self.state.clip;
+        let put = area.intersect(&self.state.clip);
         self.state.clip = area;
-        Ok(Some((area, device)))
+        Ok(Some(AloneArea { area, device, put }))
     }
 
     /// Takes `to` after what is set now: always, as a transform of the user space.
