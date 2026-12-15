@@ -1390,6 +1390,17 @@ shrink share that overflowed, moving a box that sits at the edge of what an `i32
 half of a group before finding it could not be moved, and a page shown again after it changed while it was hidden (nothing under a
 hidden node is placed, so none of it can be taken as it was).
 
+Baselines (a review found the first, 2026-12-15): a child that fills across a row lined up by the baseline was lined up
+by its height before it filled and stood at -50, above the row; now its baseline (its bottom, without text) is where
+`place` puts it, as CSS's `height: 100%`. Measuring a row as tall as its children took no baseline from boxes without
+text, and counted children with an auto margin across, which `place` puts by the margin: the row was not as tall as
+what it placed. `tsubo::flex::lined` is the one rule both walks and `place` ask. The Taffy oracle now lines rows of
+leaves up by the baseline (a row or one child, a quarter of rows): 0 trees differ over five seeds of 100 000; tests
+`regression_a_child_filling_across_a_baseline_row_stands_in_it`, `regression_a_baseline_row_of_boxes_is_as_tall_as_it_places_them`,
+`regression_an_auto_margin_across_takes_the_child_out_of_the_baseline`, `a_column_has_no_baseline`, and the toolkit's
+`an_auto_margin_across_takes_a_child_out_of_the_baseline_when_measuring`. Rows lined up around text (nested baselines,
+Taffy's first child) still have no oracle.
+
 Large weights and shrink factors (a review found them, 2026-12-15): the flex solver's level had 8 fraction bits for
 growing and 16 for shrinking, looked for shrinking only up to `1 << 24`, and multiplied in 64 bits. Two `Fill(60000)` in
 a row of 100, the first held to 10, gave the second 50 (CSS: 90); a shrink factor over about 10^5 moved boxes by up to 173

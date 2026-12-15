@@ -717,8 +717,10 @@ impl<const N: usize> Tree<N> {
                         continue;
                     }
                     // Children lined up by baseline take what is above it and what is below it, not the tallest of them.
-                    let lined = axis == Axis::Row
-                        && child.style.align_in(n.style.align) == CrossAlign::Baseline;
+                    let row = axis == Axis::Row;
+                    let (_, across) = child.style.autos(row, false);
+                    let lined =
+                        tsubo::flex::lined(row, child.style.align_in(n.style.align), across);
                     all.add(
                         axis,
                         child.size,
@@ -3251,6 +3253,34 @@ mod tests {
         t.update(&screen(), &THEME, Rect::new(0, 0, 300, 100));
         assert_eq!((rect(&t, a).y, rect(&t, b).y), (0, 0));
         assert_eq!(rect(&t, row).h, line + 9);
+    }
+
+    /// A row lined up by the baseline and as tall as its children: a box of 50 with 10 below it and one of 80 with an
+    /// auto margin above. The second is placed by its margin, not by the baseline, so the row is 80, not 90.
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn an_auto_margin_across_takes_a_child_out_of_the_baseline_when_measuring() {
+        let mut t = Tree::<8>::new();
+        let root = t
+            .column(None, Style::new().align(CrossAlign::Start))
+            .unwrap();
+        let row = t
+            .row(Some(root), Style::new().align(CrossAlign::Baseline))
+            .unwrap();
+        let fixed = |h| {
+            Style::new()
+                .width(Length::Fixed(20))
+                .height(Length::Fixed(h))
+        };
+        let a = t
+            .spacer(Some(row), fixed(50).margin_sides(0, 0, 0, 10))
+            .unwrap();
+        let b = t
+            .spacer(Some(row), fixed(80).margin_auto(false, true, false, false))
+            .unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 300, 300));
+        assert_eq!(rect(&t, row).h, 80);
+        assert_eq!((rect(&t, a).y, rect(&t, b).y), (0, 0));
     }
 
     #[cfg(feature = "box-model")]

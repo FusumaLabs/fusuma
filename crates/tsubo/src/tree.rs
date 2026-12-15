@@ -1089,10 +1089,14 @@ fn measure_one<T: Nodes>(
             if cs.pin != Pin::Flow {
                 continue;
             }
-            let lined =
-                st.axis == Axis::Row && align_of(cs.align_self, st.align) == CrossAlign::Baseline;
-            let base = if lined { tree.baseline(ci) } else { None };
-            all.add(st.axis, tree.measured(ci), cs.margin, base);
+            let row = st.axis == Axis::Row;
+            // Across a row: the top and bottom margins (only a row lines up).
+            let across = (cs.auto_margin[1], cs.auto_margin[3]);
+            let lined = crate::flex::lined(row, align_of(cs.align_self, st.align), across);
+            let size = tree.measured(ci);
+            // Without text its bottom edge is its baseline, as where it is placed.
+            let base = lined.then(|| tree.baseline(ci).unwrap_or(size.h));
+            all.add(st.axis, size, cs.margin, base);
         }
         all.size(st.axis, st.gap)
     };

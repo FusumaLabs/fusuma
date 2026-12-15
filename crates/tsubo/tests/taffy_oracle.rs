@@ -225,7 +225,25 @@ fn case(r: &mut Rng) -> Tree {
         },
     );
     grow(r, &mut tree, root, 2);
+    lined(r, &mut tree);
     tree
+}
+
+/// Some rows of leaves line up by the baseline, the whole row or one child. Only leaves: a box without text has its
+/// bottom edge as its baseline, and so has a leaf in Taffy, but Taffy takes a box's first child's.
+fn lined(r: &mut Rng, tree: &mut Tree) {
+    for i in 0..tree.0.len() {
+        let kids = tree.0[i].kids.clone();
+        let leaves = kids.iter().all(|&k| tree.0[k].kids.is_empty());
+        if tree.0[i].style.axis != Axis::Row || !leaves || r.next(4) != 0 {
+            continue;
+        }
+        if r.next(2) == 0 {
+            tree.0[i].style.align = CrossAlign::Baseline;
+        } else if let Some(&k) = kids.get(r.next(4) as usize) {
+            tree.0[k].style.align_self = SelfAlign::Baseline;
+        }
+    }
 }
 
 fn build_taffy(tree: &Tree) -> (t::TaffyTree<()>, Vec<Option<t::NodeId>>) {
@@ -656,6 +674,222 @@ fn children_past_u32_that_shrink_do_not_overflow() {
         );
     }
     layout(&mut tree, 0, Rect::new(0, 0, 300, 20));
+}
+
+/// A row lined up by the baseline, a box of 50 and one of `second` beside it; ours and Taffy's places, the second with
+/// `Fill` across given to Taffy as `percent` (what `Fill` across is).
+fn lined_up(second: Style, percent: bool) -> (Vec<Rect>, Vec<Rect>) {
+    let mut tree = Tree::default();
+    let root = tree.add(
+        None,
+        Style {
+            axis: Axis::Row,
+            width: Length::Fixed(100),
+            height: Length::Fixed(100),
+            align: CrossAlign::Baseline,
+            ..Style::DEFAULT
+        },
+    );
+    let first = Style {
+        width: Length::Fixed(20),
+        height: Length::Fixed(50),
+        ..Style::DEFAULT
+    };
+    tree.add(Some(root), first);
+    tree.add(Some(root), second);
+    let mut theirs_tree = Tree(tree.0.clone());
+    if percent {
+        theirs_tree.0[2].style.height = Length::Percent(100);
+    }
+    let (want, _) = theirs(&theirs_tree);
+    layout(&mut tree, 0, Rect::new(0, 0, 100, 100));
+    (tree.0.iter().map(|n| n.rect).collect(), want)
+}
+
+/// A child that fills across a row lined up by the baseline is as tall as the row and its bottom is its baseline, as
+/// CSS's `height: 100%`: the other child hangs from it. It once lined up by its height before it filled and stood at
+/// -50, above the row.
+#[test]
+fn regression_a_child_filling_across_a_baseline_row_stands_in_it() {
+    let (ours, want) = lined_up(
+        Style {
+            width: Length::Fixed(20),
+            height: Length::Fill(1),
+            ..Style::DEFAULT
+        },
+        true,
+    );
+    assert_eq!(ours[2], Rect::new(20, 0, 20, 100));
+    assert_eq!(ours[1], Rect::new(0, 50, 20, 50));
+    assert_eq!(
+        (ours[1].y, ours[2].y, ours[2].h),
+        (want[1].y, want[2].y, want[2].h)
+    );
+}
+
+/// A child that fills across with a margin above is as tall as the row less the margin, and stands under the margin.
+/// The other child hangs from its bottom.
+#[test]
+fn a_child_filling_across_a_baseline_row_keeps_its_margin() {
+    let (ours, want) = lined_up(
+        Style {
+            width: Length::Fixed(20),
+            height: Length::Fill(1),
+            margin: [0, 10, 0, 0],
+            ..Style::DEFAULT
+        },
+        true,
+    );
+    // Taffy's `100%` does not leave room for the margin: it is 100 tall and runs out of the row.
+    assert_eq!(want[2].h, 100);
+    assert_eq!(ours[2], Rect::new(20, 10, 20, 90));
+    assert_eq!(ours[1], Rect::new(0, 50, 20, 50));
+}
+
+/// A child whose content is taller than the row is cut to it, and its bottom (its baseline, without text) is the
+/// row's: it stands in the row, not above it.
+#[test]
+fn a_child_taller_than_a_baseline_row_is_cut_and_stands_in_it() {
+    let mut tree = Tree::default();
+    let root = tree.add(
+        None,
+        Style {
+            axis: Axis::Row,
+            width: Length::Fixed(100),
+            height: Length::Fixed(100),
+            align: CrossAlign::Baseline,
+            ..Style::DEFAULT
+        },
+    );
+    let tall = tree.add(
+        Some(root),
+        Style {
+            axis: Axis::Column,
+            width: Length::Fixed(20),
+            height: Length::Content,
+            ..Style::DEFAULT
+        },
+    );
+    tree.add(
+        Some(tall),
+        Style {
+            width: Length::Fixed(20),
+            height: Length::Fixed(150),
+            ..Style::DEFAULT
+        },
+    );
+    layout(&mut tree, 0, Rect::new(0, 0, 100, 100));
+    assert_eq!(tree.0[tall].rect, Rect::new(0, 0, 20, 100));
+}
+
+/// A row lined up by the baseline and as tall as its children: boxes without text line up by their bottom edges, so
+/// one of 50 with a margin of 10 below beside one of 80 makes a row of 90, the margin hanging under the line. With an
+/// auto margin above the 80, it is out of the baseline and the row is 80, the 50 at the top. (Measuring once took no
+/// baseline from boxes without text, or counted the one placed by its margin, and the row was not what it placed.)
+#[test]
+fn regression_a_baseline_row_of_boxes_is_as_tall_as_it_places_them() {
+    for (auto, h, want) in [(false, 90, [30, 0]), (true, 80, [0, 0])] {
+        let mut tree = Tree::default();
+        let root = tree.add(
+            None,
+            Style {
+                axis: Axis::Column,
+                width: Length::Fixed(100),
+                height: Length::Fixed(300),
+                align: CrossAlign::Start,
+                ..Style::DEFAULT
+            },
+        );
+        let row = tree.add(
+            Some(root),
+            Style {
+                axis: Axis::Row,
+                width: Length::Content,
+                height: Length::Content,
+                align: CrossAlign::Baseline,
+                ..Style::DEFAULT
+            },
+        );
+        let fixed = |h| Style {
+            width: Length::Fixed(20),
+            height: Length::Fixed(h),
+            ..Style::DEFAULT
+        };
+        let a = tree.add(
+            Some(row),
+            Style {
+                margin: [0, 0, 0, 10],
+                ..fixed(50)
+            },
+        );
+        let b = tree.add(
+            Some(row),
+            Style {
+                auto_margin: [false, auto, false, false],
+                ..fixed(80)
+            },
+        );
+        let (theirs_rects, _) = theirs(&tree);
+        layout(&mut tree, 0, Rect::new(0, 0, 100, 300));
+        assert_eq!(tree.0[row].rect.h, h, "auto margin {auto}");
+        assert_eq!(
+            [tree.0[a].rect.y, tree.0[b].rect.y],
+            want,
+            "auto margin {auto}"
+        );
+        assert_eq!(tree.0[row].rect, theirs_rects[row]);
+    }
+}
+
+/// In a column nothing lines up by the baseline: children that ask for it stand at the start across, as Taffy puts
+/// them, and the column is as tall as they are.
+#[test]
+fn a_column_has_no_baseline() {
+    let mut tree = Tree::default();
+    let col = tree.add(
+        None,
+        Style {
+            axis: Axis::Column,
+            width: Length::Content,
+            height: Length::Content,
+            align: CrossAlign::Baseline,
+            ..Style::DEFAULT
+        },
+    );
+    for h in [50, 80] {
+        tree.add(
+            Some(col),
+            Style {
+                width: Length::Fixed(20 + h / 10),
+                height: Length::Fixed(h),
+                margin: [0, 0, 0, 10],
+                ..Style::DEFAULT
+            },
+        );
+    }
+    let (want, _) = theirs(&tree);
+    layout(&mut tree, 0, Rect::new(0, 0, 300, 300));
+    let ours: Vec<Rect> = tree.0.iter().map(|n| n.rect).collect();
+    assert_eq!(ours, want);
+    assert_eq!(ours[0].h, 150);
+}
+
+/// A child with an auto margin across is placed by its margins and does not line up by the baseline (CSS): the other
+/// child stays at the top. It once pushed the line's baseline down to its own height.
+#[test]
+fn regression_an_auto_margin_across_takes_the_child_out_of_the_baseline() {
+    let (ours, want) = lined_up(
+        Style {
+            width: Length::Fixed(20),
+            height: Length::Fixed(80),
+            auto_margin: [false, true, false, false],
+            ..Style::DEFAULT
+        },
+        false,
+    );
+    assert_eq!(ours[1], Rect::new(0, 0, 20, 50));
+    assert_eq!(ours[2], Rect::new(20, 20, 20, 80));
+    assert_eq!(ours[1..], want[1..]);
 }
 
 #[test]

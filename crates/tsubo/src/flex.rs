@@ -243,6 +243,13 @@ impl Plan {
     }
 }
 
+/// Whether a child of a line lines up by the baseline: in a row, aligned so, and with no auto margin across (that
+/// places it, as CSS). Measuring a line and placing it both ask this.
+#[must_use]
+pub const fn lined(row: bool, align: CrossAlign, auto_cross: (bool, bool)) -> bool {
+    row && matches!(align, CrossAlign::Baseline) && !auto_cross.0 && !auto_cross.1
+}
+
 /// The bits `v` takes (0 for 0).
 const fn bits(v: u64) -> u32 {
     u64::BITS - v.leading_zeros()
@@ -454,10 +461,21 @@ impl Sums {
     pub fn add(&mut self, line: &Line, child: &Child) {
         self.count += 1;
         self.slots += u32::from(child.auto_main.0) + u32::from(child.auto_main.1);
-        if line.axis == Axis::Row && child.align == CrossAlign::Baseline {
-            let base = child
-                .baseline
-                .unwrap_or_else(|| hold(child.cross_natural, child.cross_bounds));
+        if lined(line.axis == Axis::Row, child.align, child.auto_cross) {
+            // Without text its bottom edge is its baseline: where `place` will put it, so the size it will give.
+            let base = child.baseline.unwrap_or_else(|| {
+                let room = line
+                    .cross
+                    .saturating_sub(child.cross_margin.0.saturating_add(child.cross_margin.1));
+                let natural = match child.cross {
+                    Cross::Fill => room,
+                    Cross::Fixed(f) => f,
+                    // Only a column has children that keep a natural size past the room (`uncut`), and a column
+                    // has no baseline.
+                    Cross::Natural | Cross::Content { .. } => child.cross_natural.min(room),
+                };
+                hold(natural, child.cross_bounds)
+            });
             self.line_base = self
                 .line_base
                 .max(i64::from(child.cross_margin.0) + i64::from(base));
