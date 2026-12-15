@@ -176,7 +176,8 @@ impl Bytes<'_> {
 
     fn length(&mut self) -> Length {
         match self.byte() % 6 {
-            0 => Length::Fill(u16::from(self.byte())),
+            // Weights up to the largest: the solver's level is as fine as the largest weight needs.
+            0 => Length::Fill(u16::from(self.byte()) << (self.byte() % 9)),
             1 => Length::Percent(self.byte()),
             2 | 3 => Length::Content,
             _ => Length::Fixed(self.px()),
@@ -221,7 +222,7 @@ impl Bytes<'_> {
             st.max = Size::new(self.px(), self.px());
         }
         if more & 16 != 0 {
-            st.shrink = u32::from(self.byte() % 4);
+            st.shrink = u32::from(self.byte() % 4) << (self.byte() % 31);
             st.basis = self.px();
             st.ratio = u16::from(self.byte()) * 64;
         }

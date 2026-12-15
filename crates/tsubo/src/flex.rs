@@ -58,7 +58,10 @@ pub struct Plan {
     pub bounded: bool,
     /// Whether the children give way (nothing fills and they do not fit).
     pub shrinks: bool,
-    lambda: u64,
+    lambda: u128,
+    /// The fraction bits of `lambda`: 8 more than the largest weight (grow) or shrink factor times soft size (shrink)
+    /// has bits, so one step of the level moves no child by more than 1/256 of a pixel, whatever the weights.
+    frac: u32,
     /// For the children that are not frozen: the room to share (grow) and the sum of weights.
     pub room: u32,
     /// The sum of the weights of the children that are not frozen.
@@ -77,7 +80,7 @@ impl Plan {
             return None;
         }
         let w = item.fill.unwrap_or(0);
-        let v = u64::from(item.basis) + ((u64::from(w) * self.lambda) >> 8);
+        let v = u64::from(item.basis) + grown(w, self.lambda, self.frac);
         // The least wins over the most, as in CSS.
         let held = v.min(u64::from(item.hi)).max(u64::from(item.lo));
         (held != v).then_some(held as u32)
@@ -92,9 +95,9 @@ impl Plan {
             // It does not give way, but its bounds hold it all the same.
             return Some(base.min(item.hi).max(item.lo));
         }
-        let v = i64::from(base)
-            - i64::try_from((u64::from(item.soft()) * s * self.lambda) >> 16).unwrap_or(i64::MAX);
-        (v < i64::from(item.lo)).then_some(item.lo.min(base))
+        // `base - taken < lo`, without going below nothing.
+        let taken = taken(item, self.lambda, self.frac);
+        (u128::from(base) < u128::from(item.lo) + taken).then(|| item.lo.min(base))
     }
 
     /// Settles `total` between the children. `each` calls its argument for every child; `used` is the gaps and what every child
@@ -118,13 +121,21 @@ impl Plan {
         // - whether any child gives way;
         // - whether any fill has bounds.
         let (mut least, mut held_by, mut any, mut bounded) = (0u32, 0i64, false, false);
+        // The largest weight, and the largest shrink factor times soft size and base of those that give way: they set
+        // how fine the level is and how far it is looked for.
+        let (mut most_w, mut most_s, mut most_base) = (0u32, 0u64, 0u32);
         each(&mut |s| {
-            if s.fill.is_some() {
+            if let Some(w) = s.fill {
+                most_w = most_w.max(w);
                 least = least.saturating_add(s.lo.saturating_sub(s.basis));
                 held_by += i64::from(s.basis.min(s.hi).max(s.lo)) - i64::from(s.basis.max(s.lo));
                 bounded |= s.lo > 0 || s.hi < u32::MAX;
             }
             any |= s.shrink > 0 && (s.fill.is_none() || s.basis > 0);
+            if s.shrink > 0 {
+                most_s = most_s.max(u64::from(s.shrink) * u64::from(s.soft()));
+                most_base = most_base.max(s.base());
+            }
         });
         let used_base = used;
         let used = used.saturating_add(least);
@@ -133,14 +144,16 @@ impl Plan {
             if !bounded {
                 return plan;
             }
-            // The most `lambda` (a fixed-point share of room per weight, 8 bits) at which the bounded fills fit in the room.
-            let sum = |lambda: u64| {
+            // The most `lambda` (a fixed-point share of room per weight, `frac` bits) at which the bounded fills fit in the
+            // room.
+            let frac = 8 + bits(u64::from(most_w));
+            let sum = |lambda: u128| {
                 // What the fills take beyond their bases (less, when a most holds one under its base).
                 let mut t = 0i64;
                 each(&mut |s| {
                     if let Some(w) = s.fill {
                         let base = u64::from(s.basis);
-                        let v = (base + ((u64::from(w) * lambda) >> 8))
+                        let v = (base + grown(w, lambda, frac))
                             .min(u64::from(s.hi))
                             .max(u64::from(s.lo));
                         t += v as i64 - base as i64;
@@ -150,7 +163,7 @@ impl Plan {
             };
             // The room can be below nothing when the bases are more than there is: a fill held under its base gives it back.
             let room_signed = i64::from(total) - i64::from(used_base);
-            let (mut lo, mut hi) = (0u64, u64::from(total) << 8);
+            let (mut lo, mut hi) = (0u128, u128::from(total) << frac);
             while lo < hi {
                 let mid = (lo + hi).div_ceil(2);
                 if sum(mid) <= room_signed {
@@ -161,6 +174,7 @@ impl Plan {
             }
             plan.bounded = true;
             plan.lambda = lo;
+            plan.frac = frac;
             let (mut frozen, mut weights) = (0i64, 0u64);
             each(&mut |s| {
                 if let Some(w) = s.fill {
@@ -180,22 +194,27 @@ impl Plan {
             return plan;
         }
         let over = u64::from(used - total);
-        // The least `lambda` (a fraction of the size, 16 bits) at which what is left of the children fits.
-        let kept = |lambda: u64| {
+        // The least `lambda` (a fraction of the size per shrink factor, `frac` bits) at which what is left of the children
+        // fits. At `most_base` whole every child that gives way has given all it has (its soft size times its shrink
+        // factor is at least 1).
+        let frac = 8 + bits(most_s);
+        let kept = |lambda: u128| {
             let mut t = 0u64;
-            let at = Self { lambda, ..plan };
+            let at = Self {
+                lambda,
+                frac,
+                ..plan
+            };
             each(&mut |s| {
                 let base = s.base();
                 let v = at.frozen_shrink(s).unwrap_or_else(|| {
-                    base.saturating_sub(
-                        ((u64::from(s.soft()) * u64::from(s.shrink) * lambda) >> 16) as u32,
-                    )
+                    base.saturating_sub(u32::try_from(taken(s, lambda, frac)).unwrap_or(u32::MAX))
                 });
                 t += u64::from(base) - u64::from(v.min(base));
             });
             t
         };
-        let (mut lo, mut hi) = (0u64, 1u64 << 24);
+        let (mut lo, mut hi) = (0u128, u128::from(most_base) << frac);
         while lo < hi {
             let mid = (lo + hi) / 2;
             if kept(mid) >= over {
@@ -207,12 +226,13 @@ impl Plan {
         plan.shrinks = true;
         plan.bounded = true;
         plan.lambda = lo;
+        plan.frac = frac;
         let (mut taken_back, mut weights) = (0u64, 0u64);
         each(&mut |s| {
             let base = s.base();
             match plan.frozen_shrink(s) {
                 Some(v) => taken_back += u64::from(base - v.min(base)),
-                None => weights += u64::from(s.shrink) * u64::from(s.soft()),
+                None => weights = weights.saturating_add(u64::from(s.shrink) * u64::from(s.soft())),
             }
         });
         plan.cut = u32::try_from(over.saturating_sub(taken_back)).unwrap_or(u32::MAX);
@@ -221,6 +241,21 @@ impl Plan {
         plan.left = 0;
         plan
     }
+}
+
+/// The bits `v` takes (0 for 0).
+const fn bits(v: u64) -> u32 {
+    u64::BITS - v.leading_zeros()
+}
+
+/// What a fill of weight `w` takes beyond its basis at the level `lambda` of `frac` fraction bits.
+fn grown(w: u32, lambda: u128, frac: u32) -> u64 {
+    u64::try_from((u128::from(w) * lambda) >> frac).unwrap_or(u64::MAX)
+}
+
+/// What a child gives up at the level `lambda` of `frac` fraction bits (as much as there is, past `u128`).
+fn taken(item: &Item, lambda: u128, frac: u32) -> u128 {
+    (u128::from(item.soft()) * u128::from(item.shrink)).saturating_mul(lambda) >> frac
 }
 
 /// How a child is sized across the line.

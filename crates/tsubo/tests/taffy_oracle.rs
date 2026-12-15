@@ -36,7 +36,7 @@ impl Rng {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Node {
     style: Style,
     kids: Vec<usize>,
@@ -451,6 +451,211 @@ fn nested_rows_and_columns_agree_with_taffys_flexbox() {
         bad.len(),
         &bad[..bad.len().min(10)]
     );
+}
+
+/// CSS shares room by the ratios of the weights and shrink factors, not their size: the same trees with every weight
+/// and every shrink factor scaled up must give every box the same place. (Large weights once found a level too coarse
+/// for them, and large shrink factors one that overflowed and searched too short a range.)
+#[test]
+fn large_weights_and_shrink_factors_give_the_same_layout() {
+    let (seed, cases) = plan();
+    let mut rng = Rng(seed);
+    let scales: [(u16, u32); 5] = [
+        (1000, 1000),
+        (20_000, 1),
+        (1, 100_000),
+        (21_845, 10_000_000),
+        (1, 1 << 30),
+    ];
+    let mut bad = Vec::new();
+    for n in 0..cases {
+        let mut tree = case(&mut rng);
+        let bounds = Rect::new(0, 0, 2000, 2000);
+        layout(&mut tree, 0, bounds);
+        for (k, &(w, sh)) in scales.iter().enumerate() {
+            let mut big = Tree(tree.0.clone());
+            for node in &mut big.0 {
+                let st = &mut node.style;
+                for l in [&mut st.width, &mut st.height] {
+                    if let Length::Fill(x) = l {
+                        *x = x.saturating_mul(w);
+                    }
+                }
+                st.shrink = st.shrink.saturating_mul(sh);
+            }
+            layout(&mut big, 0, bounds);
+            if tree.0.iter().zip(&big.0).any(|(a, b)| a.rect != b.rect) {
+                bad.push((n, k));
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "{} scaled trees differ (seed {seed}, (case, scale)): {:?}",
+        bad.len(),
+        &bad[..bad.len().min(10)]
+    );
+}
+
+/// A row of 100 and two children of its height; `main` says what each asks along the row.
+fn row_of_two(first: Style, second: Style) -> Tree {
+    let mut tree = Tree::default();
+    let root = tree.add(
+        None,
+        Style {
+            axis: Axis::Row,
+            width: Length::Fixed(100),
+            height: Length::Fixed(20),
+            ..Style::DEFAULT
+        },
+    );
+    tree.add(Some(root), first);
+    tree.add(Some(root), second);
+    layout(&mut tree, 0, Rect::new(0, 0, 100, 20));
+    tree
+}
+
+/// Two fills of weight 60 000, the first held to 10: the second takes the other 90 (it once took 50, the level too
+/// coarse to see the first held).
+#[test]
+fn regression_large_fill_weights_share_by_their_ratio() {
+    let fill = Style {
+        width: Length::Fill(60_000),
+        height: Length::Fixed(20),
+        ..Style::DEFAULT
+    };
+    let tree = row_of_two(
+        Style {
+            max: Size::new(10, u32::MAX),
+            ..fill
+        },
+        fill,
+    );
+    assert_eq!((tree.0[1].rect.w, tree.0[2].rect.w), (10, 90));
+}
+
+/// A shrink factor as large as there is: it gives up all that is over and the other nothing (it once overflowed: a
+/// panic where overflow is checked, and a child cut to nothing where it is not).
+#[test]
+fn regression_the_largest_shrink_factor_does_not_overflow() {
+    let fixed = Style {
+        width: Length::Fixed(80),
+        height: Length::Fixed(20),
+        shrink: 1,
+        ..Style::DEFAULT
+    };
+    let tree = row_of_two(
+        Style {
+            shrink: u32::MAX,
+            ..fixed
+        },
+        fixed,
+    );
+    // Each share is floored and what is left goes to the last: CSS's 20 and 80, give or take that pixel.
+    let (a, b) = (tree.0[1].rect.w, tree.0[2].rect.w);
+    assert_eq!(a + b, 100);
+    assert!((20..=21).contains(&a), "{a} and {b}");
+}
+
+/// Two children of 150 in a row of 100, one with a shrink factor of 2^30: it gives all it has and the other the 50 still
+/// over. The level for the second is far past what the first needs (once looked for only up to 2^24).
+#[test]
+fn regression_a_small_shrink_factor_beside_a_large_one_still_gives_way() {
+    let fixed = Style {
+        width: Length::Fixed(150),
+        height: Length::Fixed(20),
+        shrink: 1,
+        ..Style::DEFAULT
+    };
+    let tree = row_of_two(
+        Style {
+            shrink: 1 << 30,
+            ..fixed
+        },
+        fixed,
+    );
+    assert_eq!((tree.0[1].rect.w, tree.0[2].rect.w), (0, 100));
+}
+
+/// Three children of a billion pixels that shrink by the largest factor: their weights (size times factor) add up past
+/// 64 bits and their products with the level past 128, and they still share the cut evenly.
+#[test]
+fn regression_weights_past_64_bits_share_the_cut_evenly() {
+    let mut tree = Tree::default();
+    let root = tree.add(
+        None,
+        Style {
+            axis: Axis::Row,
+            width: Length::Fixed(300),
+            height: Length::Fixed(20),
+            ..Style::DEFAULT
+        },
+    );
+    for _ in 0..3 {
+        tree.add(
+            Some(root),
+            Style {
+                width: Length::Fixed(1_000_000_000),
+                height: Length::Fixed(20),
+                shrink: u32::MAX,
+                ..Style::DEFAULT
+            },
+        );
+    }
+    layout(&mut tree, 0, Rect::new(0, 0, 300, 20));
+    let w: Vec<u32> = tree.0[1..].iter().map(|n| n.rect.w).collect();
+    assert!(w.iter().all(|&w| w.abs_diff(100) <= 1), "{w:?}");
+}
+
+/// A billion pixels with the largest shrink factor beside 150 that may give only 30: the first gives all it has, the
+/// second is held at its least. The second freezes only at a level far past the first's, where the first's size
+/// times its factor times the level is past 128 bits.
+#[test]
+fn regression_a_small_shrinker_freezes_beside_a_huge_one() {
+    let tree = row_of_two(
+        Style {
+            width: Length::Fixed(1_000_000_000),
+            height: Length::Fixed(20),
+            shrink: u32::MAX,
+            ..Style::DEFAULT
+        },
+        Style {
+            width: Length::Fixed(150),
+            height: Length::Fixed(20),
+            min: Size::new(120, 0),
+            shrink: 1,
+            ..Style::DEFAULT
+        },
+    );
+    assert_eq!((tree.0[1].rect.w, tree.0[2].rect.w), (0, 120));
+}
+
+/// Five billion pixels of children that shrink by the largest factor: more than `u32` holds, so the layout is not
+/// exact (what the children take is summed in 32 bits, saturating), but nothing overflows, also where that panics.
+#[test]
+fn children_past_u32_that_shrink_do_not_overflow() {
+    let mut tree = Tree::default();
+    let root = tree.add(
+        None,
+        Style {
+            axis: Axis::Row,
+            width: Length::Fixed(300),
+            height: Length::Fixed(20),
+            ..Style::DEFAULT
+        },
+    );
+    for _ in 0..5 {
+        tree.add(
+            Some(root),
+            Style {
+                width: Length::Fixed(1_000_000_000),
+                height: Length::Fixed(20),
+                shrink: u32::MAX,
+                ..Style::DEFAULT
+            },
+        );
+    }
+    layout(&mut tree, 0, Rect::new(0, 0, 300, 20));
 }
 
 #[test]

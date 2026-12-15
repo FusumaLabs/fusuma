@@ -1390,6 +1390,16 @@ shrink share that overflowed, moving a box that sits at the edge of what an `i32
 half of a group before finding it could not be moved, and a page shown again after it changed while it was hidden (nothing under a
 hidden node is placed, so none of it can be taken as it was).
 
+Large weights and shrink factors (a review found them, 2026-12-15): the flex solver's level had 8 fraction bits for
+growing and 16 for shrinking, looked for shrinking only up to `1 << 24`, and multiplied in 64 bits. Two `Fill(60000)` in
+a row of 100, the first held to 10, gave the second 50 (CSS: 90); a shrink factor over about 10^5 moved boxes by up to 173
+px; `u32::MAX` overflowed (a panic in a debug build, a child cut to nothing in release). Now the level has 8 bits more than
+the largest weight (or shrink factor times soft size) has, it is looked for up to the largest base, and the products are
+128 bits, saturating. `large_weights_and_shrink_factors_give_the_same_layout` scales every weight and shrink factor of the
+oracle's trees (up to `2^30`) and wants every box where it was (3615 differed before), with four `regression_` tests; the
+`tree` fuzz target draws weights and factors up to the largest. Benches unchanged within noise. Children whose sizes add up
+past `u32` still do not lay out exactly (what they take is summed in 32 bits), but do not overflow.
+
 Quality pass: the flex oracle now allows what it found at 1 case in 100 000 (a pixel or three when several children are held by a least
 or a most while the rest shrink) instead of skipping nothing and failing the weekly run now and then; it fails above `cases / 50 000 + 1`.
 Ten seeds of 200 000 cases on both oracles pass, the `ui` fuzz target ran 400 000 more inputs with the percent bounds, `min_content` and
