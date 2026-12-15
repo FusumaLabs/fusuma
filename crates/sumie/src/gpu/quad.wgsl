@@ -95,13 +95,47 @@ fn pixel(v: Out, px: u32, py: u32) -> vec4<u32> {
     return texel(v.paint.x + py * v.paint.z + px);
 }
 
-// A picture's colour at (x, y), as the CPU engine samples it (`cpu/sample.rs`): the columns' and rows' places, two
-// words each, after its pixels; nearest the first word, bilinear the two pixels and the share in 256ths of the way
-// to the second. Bilinear colours are weighted by their alpha; the sums stay below `255 × 65536 × 255`, inside 32 bits.
+// Bicubic, as `sample::sample`: the column's four pixels from word `col`, their weights (65536ths, signed) after them,
+// the same for the row. The CPU sums `wx × wy × p` in 64 bits; here each row's `Σ wx × p` (below 2^25) is split at bit
+// 14, so `wy` times either part stays inside 31 bits, and the sum is kept as `hi × 2^14 + lo` with `lo` in [0, 2^14):
+// the same whole number. `(sum + 2^31) >> 32` is then `(hi + 2^17) >> 18`.
+fn cubic(v: Out, col: u32, row: u32) -> vec4<u32> {
+    var hi = vec4<i32>(0);
+    var lo = vec4<i32>(0);
+    for (var j = 0u; j < 4u; j++) {
+        let py = masks[row + j];
+        let wy = bitcast<i32>(masks[row + 4u + j]);
+        var across = vec4<i32>(0);
+        for (var i = 0u; i < 4u; i++) {
+            let p = pixel(v, masks[col + i], py);
+            // Premultiplied as `premultiplied` does.
+            let pm = vec4<i32>(vec4<u32>((p.rgb * p.a + 127u) / 255u, p.a));
+            across += bitcast<i32>(masks[col + 4u + i]) * pm;
+        }
+        lo += wy * (across & vec4<i32>(16383));
+        hi += wy * (across >> vec4<u32>(14u));
+        hi += lo >> vec4<u32>(14u);
+        lo = lo & vec4<i32>(16383);
+    }
+    // The cubic can overshoot: each colour stays within the alpha.
+    let ch = vec4<u32>(clamp((hi + vec4<i32>(131072)) >> vec4<u32>(18u), vec4<i32>(0), vec4<i32>(255)));
+    // At alpha 0 the division is by 0 (its dividend, defined), and the pixel is not drawn.
+    let a = ch.a;
+    return vec4<u32>((min(ch.rgb, vec3<u32>(a)) * 255u + a / 2u) / a, a);
+}
+
+// A picture's colour at (x, y), as the CPU engine samples it (`cpu/sample.rs`): the columns' and rows' places after its
+// pixels, two words each (eight bicubic); nearest the first word, bilinear the two pixels and the share in 256ths of
+// the way to the second. Bilinear colours are weighted by their alpha; the sums stay below `255 × 65536 × 255`, inside
+// 32 bits.
 fn picture(v: Out, x: i32, y: i32) -> vec4<u32> {
     let w = u32(v.outer.z - v.outer.x);
-    let col = v.paint.y + 2u * u32(x - v.outer.x);
-    let row = v.paint.y + 2u * w + 2u * u32(y - v.outer.y);
+    let s = select(2u, 8u, (v.paint.w & 4u) != 0u);
+    let col = v.paint.y + s * u32(x - v.outer.x);
+    let row = v.paint.y + s * w + s * u32(y - v.outer.y);
+    if s == 8u {
+        return cubic(v, col, row);
+    }
     if (v.paint.w & 1u) == 0u {
         return pixel(v, masks[col], masks[row]);
     }

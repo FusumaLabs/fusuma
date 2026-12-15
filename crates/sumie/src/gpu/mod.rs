@@ -884,7 +884,7 @@ impl Gpu {
     /// drawn with that id (`draw_image`, `draw_image_in`, `fill_image`, `Image::keep(id)`, of the texture's size) is
     /// then read from the texture on the GPU, sampled as any picture, with no copy and nothing read back. What the
     /// caller draws into it before the next draw that reads it shows. The picture's own pixels are what the CPU
-    /// engine draws where the GPU cannot (bicubic sampling, inside a group the CPU engine draws): a still of it, or
+    /// engine draws where the GPU cannot (inside a group the CPU engine draws): a still of it, or
     /// nothing. The engine keeps a view, not the texture; [`remove_texture`](Self::remove_texture) lets it go.
     ///
     /// `false`, with nothing lent, unless the texture is a plain 2D `Rgba8Unorm` or `Bgra8Unorm` one (straight
@@ -1704,8 +1704,8 @@ impl Gpu {
     }
 
     /// Draws `image` as `draw_image_in(image, rect)` (`fill` `None`) or `fill_image(rect, image, place, extend)`
-    /// would, each pixel sampled on the GPU as the CPU engine samples it (nearest or bilinear); `false`, with nothing
-    /// done, when the CPU engine has to draw it.
+    /// would, each pixel sampled on the GPU as the CPU engine samples it (nearest, bilinear or bicubic); `false`, with
+    /// nothing done, when the CPU engine has to draw it.
     fn put_image(
         &mut self,
         image: &Image<'_>,
@@ -1720,10 +1720,11 @@ impl Gpu {
             Some(None) => return true,
             Some(Some(plan)) => plan,
         };
-        let linear = match plan.sampling {
-            Sampling::Nearest => false,
-            Sampling::Bilinear => true,
-            Sampling::Bicubic => return false,
+        let sampling = plan.sampling;
+        // Words a column or row takes: nearest and bilinear two, bicubic its four pixels and their four weights.
+        let stride = match sampling {
+            Sampling::Bicubic => 8,
+            _ => 2,
         };
         let (w, h) = (image.width(), image.height());
         // Inside the clip, so inside the picture.
@@ -1739,7 +1740,7 @@ impl Gpu {
             Some(_) => Some(0),
             None => image.id().and_then(|id| self.keep_picture(id, image)),
         };
-        let words = kept.map_or(pixels, |_| 0) + 2 * (cols + rows);
+        let words = kept.map_or(pixels, |_| 0) + stride * (cols + rows);
         // A column's second pixel shares its word with the share, 8 bits above it.
         if w >= 1 << 24 || h >= 1 << 24 || words * 4 + 4 > self.room {
             return false;
@@ -1760,16 +1761,27 @@ impl Gpu {
                     .map(|p| u32::from_le_bytes(*p)),
             );
         }
-        let entry = |axis: &sample::Axis, d: i64| {
-            if linear {
+        let entry = |room: &mut Vec<u32>, axis: &sample::Axis, d: i64| match sampling {
+            Sampling::Nearest => room.extend([axis.nearest(d), 0]),
+            Sampling::Bilinear => {
                 let (a, b, f) = axis.linear(d);
-                [a, b | (f << 24)]
-            } else {
-                [axis.nearest(d), 0]
+                room.extend([a, b | (f << 24)]);
+            }
+            Sampling::Bicubic => {
+                // As `sample::sample`: the pixels before, at, after and two after the place, by Mitchell's weights
+                // in 65536ths (signed, as their bits).
+                let u = axis.place(d);
+                let (i, w) = (u >> 8, sample::cubic((u & 255) as u32));
+                room.extend((-1..3).map(|k| axis.index(i + k)));
+                room.extend(w.map(|w| w as i32 as u32));
             }
         };
-        room.extend((plan.x.0..plan.x.1).flat_map(|x| entry(&plan.ax, x)));
-        room.extend((plan.y.0..plan.y.1).flat_map(|y| entry(&plan.ay, y)));
+        for x in plan.x.0..plan.x.1 {
+            entry(&mut room, &plan.ax, x);
+        }
+        for y in plan.y.0..plan.y.1 {
+            entry(&mut room, &plan.ay, y);
+        }
         let at = self.stage_words(&room);
         self.words = room;
         let (from, axes) = kept.map_or((at, at + pixels as u32), |k| (k, at));
@@ -1785,7 +1797,9 @@ impl Gpu {
                     from,
                     axes,
                     w,
-                    u32::from(linear) | u32::from(outside.is_some()) << 1,
+                    u32::from(sampling == Sampling::Bilinear)
+                        | u32::from(outside.is_some()) << 1
+                        | u32::from(sampling == Sampling::Bicubic) << 2,
                 ],
                 clips: clips.0,
                 clip_rads: clips.1,

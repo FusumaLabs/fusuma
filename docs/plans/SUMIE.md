@@ -562,8 +562,8 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    Pictures on the GPU: `draw_image`, `draw_image_in` and `fill_image` (every extend) by nearest and bilinear
    sampling, in the quad pipeline (paint 3). The CPU engine's plan (`ImagePlan`: axes, sampling, the columns and rows
    inside the clip) is shared; the picture's pixels and each column's and row's places (bilinear: two pixels and the
-   share in 256ths) go in the masks' buffer, and the shader sums as `cpu/sample.rs` does, in integers. Bicubic stays
-   on the CPU engine. Bit-exact (`pictures_are_the_cpu_engines_pixels`); frames in a row Fusuma 14–17 ms, Cyberdeck
+   share in 256ths) go in the masks' buffer, and the shader sums as `cpu/sample.rs` does, in integers. Bicubic (later,
+   below) went on the GPU too. Bit-exact (`pictures_are_the_cpu_engines_pixels`); frames in a row Fusuma 14–17 ms, Cyberdeck
    19–20. One mutant alive and equivalent (nothing shown either way).
 
    Radial, angle and sweep gradients on the GPU (paint 4): the CPU engine works out each pixel's step in the
@@ -575,8 +575,18 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    `span` hand the runs to a sink (`RunSink`) instead of mixing; the GPU puts the runs at one alpha on as quads
    (rows of the same columns and alpha joined) and the others as masks, a colour at a time in the order drawn, with
    the clips on the GPU. Bit-exact (`shadows_are_the_cpu_engines_pixels`); mutants killed. Frames in a row: Fusuma
-   12 ms against the CPU engine's 18, Cyberdeck 18 against 26. The CPU engine still draws shaders, bicubic
-   pictures, colour glyphs and what is inside a layer.
+   12 ms against the CPU engine's 18, Cyberdeck 18 against 26. The CPU engine still draws shaders, colour glyphs and
+   what is inside a layer.
+
+   Bicubic pictures on the GPU (paint 3, bit 4 of `paint.w`): each column and row stages its four pixels and Mitchell's
+   four weights (`sample::cubic`, 65536ths, signed), eight words, and the shader sums the premultiplied pixels as
+   `sample::sample` does. The CPU sums `wx × wy × p` in 64 bits; WGSL has no 64-bit integers, so each row's
+   `Σ wx × p` is split at bit 14 and the two parts times `wy` kept as `hi × 2^14 + lo`: the same whole number, the same
+   rounding. Kept and lent textures read the same way. Bit-exact (`bicubic_pictures_are_the_cpu_engines_pixels`: hard
+   alpha and colour edges where the cubic overshoots, every extend, clipped, in a faded layer; gallery worst 0.000);
+   `a_bicubic_picture_is_drawn_on_the_gpu` holds a kept one to its columns and rows sent (under 5 KB against 21 600
+   bytes of pixels); `a_bicubic_picture_past_the_room_is_drawn_by_the_cpu` holds the room check. Mutants killed; the
+   shader's alpha-0 return was dead (a pixel of no alpha is not drawn) and is gone.
 
    Glyphs and paths kept on the GPU (`gpu/atlas.rs`): an 8 MB region after the frame's own in the masks' buffer.
    A glyph mask kept by the CPU engine's cache has a serial; its whole mask goes in the atlas once and each glyph

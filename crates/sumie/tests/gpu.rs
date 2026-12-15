@@ -510,6 +510,134 @@ fn pictures_are_the_cpu_engines_pixels() {
     same(most, mean, at);
 }
 
+/// Bicubic pictures with hard edges (opaque beside clear, black beside white: the cubic overshoots most there),
+/// larger and smaller than themselves, by every extend, moved, under a rounded clip and in a faded layer.
+fn bicubic<R: Renderer>(r: &mut R)
+where
+    R::Error: core::fmt::Debug,
+{
+    use fusuma_render::{Extend, Image, Sampling};
+    let mut hard = Vec::new();
+    for y in 0..6u32 {
+        for x in 0..6u32 {
+            let on = (x + y) % 2 == 0;
+            let a = if x == 5 {
+                0
+            } else {
+                [255, 255, 3, 128][(y % 4) as usize]
+            };
+            let v = if on { 255 } else { 0 };
+            hard.extend_from_slice(&[v, 255 - v, (x * 50) as u8, a]);
+        }
+    }
+    let hard = Image::new(6, 6, &hard).unwrap().sampling(Sampling::Bicubic);
+    let soft = made(23, 17, 5);
+    let soft = Image::new(23, 17, &soft)
+        .unwrap()
+        .sampling(Sampling::Bicubic);
+    r.clear(Color::rgb(30, 90, 160)).unwrap();
+    let mut x = 2;
+    for (w, h) in [(6, 6), (7, 5), (13, 29), (40, 40), (3, 2), (61, 9)] {
+        r.draw_image_in(&hard, Rect::new(x, 2, w, h)).unwrap();
+        r.draw_image_in(&soft, Rect::new(x, 50, w, h)).unwrap();
+        x += w as i32 + 3;
+    }
+    r.draw_image_in(&soft, Rect::new(2, 100, 11, 8)).unwrap();
+    r.draw_image_in(&soft, Rect::new(20, 100, 97, 71)).unwrap();
+    for (k, extend) in [Extend::Pad, Extend::Repeat, Extend::Reflect]
+        .into_iter()
+        .enumerate()
+    {
+        let x = 125 + 65 * k as i32;
+        r.fill_image(
+            Rect::new(x, 100, 60, 70),
+            &hard,
+            Rect::new(x + 9, 110, 19, 13),
+            extend,
+        )
+        .unwrap();
+    }
+    r.save().unwrap();
+    r.translate(-7, 175).unwrap();
+    r.clip_rounded(Rect::new(10, 0, 120, 60), 20).unwrap();
+    r.draw_image_in(&hard, Rect::new(0, -5, 150, 70)).unwrap();
+    r.restore().unwrap();
+    r.push_layer(Rect::new(140, 175, 170, 60), 140).unwrap();
+    r.draw_image_in(&soft, Rect::new(140, 175, 170, 60))
+        .unwrap();
+    r.pop_layer().unwrap();
+}
+
+#[test]
+fn bicubic_pictures_are_the_cpu_engines_pixels() {
+    let Some(mut g) = gpu(320, 240) else { return };
+    let mut c = cpu_twin(320, 240);
+    bicubic(&mut g);
+    bicubic(&mut c);
+    let (mean, most, at) = apart(&g, &c, 320, 240);
+    eprintln!("bicubic: mean {mean:.4}/255, largest {most} at {at:?}");
+    same(most, mean, at);
+}
+
+/// A bicubic picture is sampled on the GPU: kept, it sends only its columns and rows (eight words each), not the
+/// pixels the CPU engine would draw (21 600 bytes here); from a lent texture the same, and the same picture. 256 bytes\n/// are left for what a draw sends besides (the lent texture's own uniforms).
+#[test]
+fn a_bicubic_picture_is_drawn_on_the_gpu() {
+    use fusuma_render::{Image, Sampling};
+    use sumie::gpu::wgpu::TextureFormat;
+    let Some(mut g) = gpu(200, 100) else { return };
+    let rgba = made(30, 20, 9);
+    let image = Image::new(30, 20, &rgba)
+        .unwrap()
+        .sampling(Sampling::Bicubic);
+    g.draw_image_in(&image.keep(3), Rect::new(0, 0, 90, 60))
+        .unwrap();
+    let at = g.sent();
+    g.draw_image_in(&image.keep(3), Rect::new(0, 0, 90, 60))
+        .unwrap();
+    let kept = g.sent() - at;
+    assert!(kept <= 4 * 8 * (90 + 60) + 256, "{kept}");
+    let t = lent(&g, (30, 20), &rgba, TextureFormat::Rgba8Unorm);
+    assert!(g.set_texture(4, &t));
+    let at = g.sent();
+    g.draw_image_in(&image.keep(4), Rect::new(100, 0, 90, 60))
+        .unwrap();
+    let from_texture = g.sent() - at;
+    assert!(from_texture <= 4 * 8 * (90 + 60) + 256, "{from_texture}");
+    let mut c = cpu_twin(200, 100);
+    c.draw_image_in(&image, Rect::new(0, 0, 90, 60)).unwrap();
+    c.draw_image_in(&image, Rect::new(0, 0, 90, 60)).unwrap();
+    c.draw_image_in(&image, Rect::new(100, 0, 90, 60)).unwrap();
+    let (mean, most, at) = apart(&g, &c, 200, 100);
+    same(most, mean, at);
+}
+
+/// A picture whose pixels and two words a column and row fit the room a 20 by 20 target stages in, and whose eight
+/// words for bicubic do not: drawn by the CPU engine, the same picture. Staged past the room it would spill into the
+/// atlas after it, over the kept picture drawn on top.
+#[test]
+fn a_bicubic_picture_past_the_room_is_drawn_by_the_cpu() {
+    use fusuma_render::{Image, Sampling};
+    // Room: 20 × 20 + 65 536 bytes; 128 × 127 pixels and 2 × 40 words fit it, 8 × 40 do not.
+    let (w, h) = (128, 127);
+    assert!((w * h + 2 * 40) * 4 + 4 <= 20 * 20 + 65_536);
+    assert!((w * h + 8 * 40) * 4 + 4 > 20 * 20 + 65_536);
+    let Some(mut g) = gpu(20, 20) else { return };
+    let rgba = made(w, h, 4);
+    let image = Image::new(w, h, &rgba).unwrap().sampling(Sampling::Bicubic);
+    let kept = made(16, 16, 8);
+    let kept = Image::new(16, 16, &kept).unwrap();
+    g.draw_image(&kept.keep(5), Point::new(2, 2)).unwrap();
+    g.draw_image_in(&image, Rect::new(0, 0, 20, 20)).unwrap();
+    g.draw_image(&kept.keep(5), Point::new(2, 2)).unwrap();
+    let mut c = cpu_twin(20, 20);
+    c.draw_image(&kept, Point::new(2, 2)).unwrap();
+    c.draw_image_in(&image, Rect::new(0, 0, 20, 20)).unwrap();
+    c.draw_image(&kept, Point::new(2, 2)).unwrap();
+    let (mean, most, at) = apart(&g, &c, 20, 20);
+    same(most, mean, at);
+}
+
 /// A picture of `w` by `h` whose pixels depend on `seed`.
 fn made(w: u32, h: u32, seed: u32) -> Vec<u8> {
     let mut rgba = Vec::with_capacity((w * h * 4) as usize);
