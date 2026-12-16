@@ -6,7 +6,8 @@
 //! place in the box, the size of the box and [`Uniforms`]: the time and a few numbers the caller sets.
 //!
 //! A closure `Fn(u32, u32, &ShaderCx) -> Color` is a shader. A shader may also give its GPU side, the same function in WGSL
-//! ([`Shader::wgsl`]): a backend with a GPU runs that instead, and every other backend the Rust.
+//! ([`Shader::wgsl`]) or as a compute kernel ([`Shader::kernel`]): a backend with a GPU runs that instead, and every
+//! other backend the Rust.
 
 use crate::{Color, Point, Rect};
 
@@ -96,6 +97,31 @@ pub struct Wgsl {
     pub function: &'static str,
 }
 
+/// A shader's GPU side as a compute kernel that draws its whole box at once (pixshade's kernels are these): an entry
+/// point of a WGSL module, run in groups of 8 by 8 threads over the box, `w` by `h` ([`ShaderCx`]), with group 0 bound
+/// as
+///
+/// ```wgsl
+/// @group(0) @binding(0) var<storage> params: Params;                 // `Kernel::params`, 128 bytes
+/// @group(0) @binding(1) var<storage> source: array<vec4<f32>>;       // nothing (a post effect's picture)
+/// @group(0) @binding(2) var<storage, read_write> colours: array<vec4<f32>>;
+/// @group(0) @binding(3) var<storage, read_write> packed: array<u32>; // nothing
+/// ```
+///
+/// It writes the colour of pixel `(x, y)` to `colours[y * w + x]`, straight, each channel from 0 to 1, and nothing past
+/// `w * h`; a channel `v` becomes `(clamp(v, 0, 1) * 255 + 0.5)` truncated, so a Rust side that rounds so gives the
+/// same picture as far as the two compute the same floats. The module is compiled once however many entry points
+/// are drawn from it, each entry point's pipeline the first time it is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kernel {
+    /// The WGSL source.
+    pub module: &'static str,
+    /// The name of the entry point.
+    pub entry: &'static str,
+    /// What binding 0 holds, as words.
+    pub params: [u32; 32],
+}
+
 /// A colour for every pixel of a box. `x` and `y` count from the top left corner of the box.
 pub trait Shader {
     /// The colour of the pixel at `x`, `y` (0 to `frame.w` and `frame.h`, exclusive).
@@ -111,6 +137,13 @@ pub trait Shader {
 
     /// The same shader in WGSL, for a backend with a GPU ([`Wgsl`]); `None` (the default) when it has none.
     fn wgsl(&self) -> Option<Wgsl> {
+        None
+    }
+
+    /// The same shader as a compute kernel drawing its box `frame` describes ([`Kernel`]), for a backend with a GPU
+    /// when it has no [`Shader::wgsl`]; `None` (the default) when it has none.
+    fn kernel(&self, frame: &ShaderCx) -> Option<Kernel> {
+        let _ = frame;
         None
     }
 }

@@ -2789,3 +2789,268 @@ fn shaders_larger_than_their_buffer_are_drawn_in_bands() {
     eprintln!("shaders in bands: mean {mean:.4}/255, largest {most} at {at:?}");
     same(most, mean, at);
 }
+
+/// Kernels laid out as pixshade's: params at binding 0, the colours at 2. Their arithmetic is exact in `f32` (sums and
+/// products of small integers and powers of two), so the GPU's floats are the Rust's.
+const KERNELS: &str = "
+struct Params { res: vec2<f32>, time: f32, tint: f32 }
+@group(0) @binding(0) var<storage> params: Params;
+@group(0) @binding(1) var<storage> source: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> colours: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> packed: array<u32>;
+
+@compute @workgroup_size(8, 8, 1)
+fn stripes(@builtin(global_invocation_id) id: vec3<u32>) {
+    let w = u32(params.res.x);
+    let h = u32(params.res.y);
+    if id.x >= w || id.y >= h {
+        return;
+    }
+    let t = u32(params.time);
+    let r = f32((id.x * 3u + t) & 255u) / 256.0;
+    let g = f32((id.y * 5u) & 255u) / 256.0;
+    colours[id.y * w + id.x] = vec4<f32>(r, g, params.tint, 1.0);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn rings(@builtin(global_invocation_id) id: vec3<u32>) {
+    let w = u32(params.res.x);
+    let h = u32(params.res.y);
+    if id.x >= w || id.y >= h {
+        return;
+    }
+    let dx = f32(id.x) - params.res.x * 0.5;
+    let dy = f32(id.y) - params.res.y * 0.5;
+    let d = u32(dx * dx + dy * dy) / 64u;
+    let v = f32(d & 7u) / 8.0;
+    colours[id.y * w + id.x] = vec4<f32>(v * 2.0 - 0.25, params.tint, 1.0 - v, select(0.5, 1.0, (d & 1u) == 0u));
+}
+";
+
+/// A pixshade-like shader drawn by one of `KERNELS`' entry points, and its Rust.
+struct Kernelled {
+    entry: &'static str,
+    tint: f32,
+}
+
+/// A kernel whose module does not compile: the CPU engine draws it.
+struct BrokenKernel;
+
+impl fusuma_render::Shader for BrokenKernel {
+    fn shade(&self, x: u32, y: u32, cx: &fusuma_render::ShaderCx) -> Color {
+        let rings = Kernelled {
+            entry: "rings",
+            tint: 0.5,
+        };
+        fusuma_render::Shader::shade(&rings, x, y, cx)
+    }
+
+    fn kernel(&self, _: &fusuma_render::ShaderCx) -> Option<fusuma_render::Kernel> {
+        Some(fusuma_render::Kernel {
+            module: "@compute @workgroup_size(8, 8, 1) fn rings() { let x: u32 = 1.5; }",
+            entry: "rings",
+            params: [0; 32],
+        })
+    }
+}
+
+impl fusuma_render::Shader for Kernelled {
+    fn shade(&self, x: u32, y: u32, cx: &fusuma_render::ShaderCx) -> Color {
+        let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        if self.entry == "stripes" {
+            let r = ((x * 3 + cx.time_ms) & 255) as f32 / 256.0;
+            let g = ((y * 5) & 255) as f32 / 256.0;
+            Color::rgba(q(r), q(g), q(self.tint), 255)
+        } else {
+            let dx = x as f32 - cx.w as f32 * 0.5;
+            let dy = y as f32 - cx.h as f32 * 0.5;
+            let d = (dx * dx + dy * dy) as u32 / 64;
+            let v = (d & 7) as f32 / 8.0;
+            let a = if d & 1 == 0 { 1.0 } else { 0.5 };
+            Color::rgba(q(v * 2.0 - 0.25), q(self.tint), q(1.0 - v), q(a))
+        }
+    }
+
+    fn kernel(&self, cx: &fusuma_render::ShaderCx) -> Option<fusuma_render::Kernel> {
+        let mut params = [0u32; 32];
+        params[..4].copy_from_slice(&[
+            (cx.w as f32).to_bits(),
+            (cx.h as f32).to_bits(),
+            (cx.time_ms as f32).to_bits(),
+            self.tint.to_bits(),
+        ]);
+        Some(fusuma_render::Kernel {
+            module: KERNELS,
+            entry: self.entry,
+            params,
+        })
+    }
+}
+
+/// Kernels over stripes as `shaders` draws functions: plain, rounded, half off the picture, inside a rounded clip,
+/// a path clip and a faded layer, two entry points of one module, one entry point that is not in it, and a module
+/// that does not compile.
+fn kernels<R: Renderer>(r: &mut R)
+where
+    R::Error: core::fmt::Debug,
+{
+    use fusuma_render::{PathCmd, Point, Uniforms};
+    r.clear(Color::rgba(0, 0, 0, 0)).unwrap();
+    for k in 0..16 {
+        r.fill_rect(
+            Rect::new(k * 20, 0, 10, 240),
+            0,
+            Color::rgb(40, 120 + k as u8 * 8, 230),
+        )
+        .unwrap();
+    }
+    let stripes = Kernelled {
+        entry: "stripes",
+        tint: 0.75,
+    };
+    let rings = Kernelled {
+        entry: "rings",
+        tint: 0.25,
+    };
+    let u = Uniforms::at(40);
+    r.draw_shader(Rect::new(4, 4, 90, 60), 0, &stripes, u)
+        .unwrap();
+    r.draw_shader(Rect::new(100, 4, 90, 60), 22, &rings, u)
+        .unwrap();
+    r.draw_shader(Rect::new(-40, 70, 100, 50), 18, &stripes, Uniforms::at(7))
+        .unwrap();
+    r.draw_shader(Rect::new(280, 200, 90, 60), 9, &rings, u)
+        .unwrap();
+    r.save().unwrap();
+    r.translate(200, 10).unwrap();
+    r.clip_rounded(Rect::new(0, 0, 100, 70), 30).unwrap();
+    r.draw_shader(Rect::new(-10, -5, 130, 90), 12, &rings, u)
+        .unwrap();
+    r.restore().unwrap();
+    r.save().unwrap();
+    let wedge = [
+        PathCmd::MoveTo(Point::new(70, 80)),
+        PathCmd::LineTo(Point::new(250, 100)),
+        PathCmd::LineTo(Point::new(90, 180)),
+        PathCmd::Close,
+    ];
+    r.clip_path(&wedge).unwrap();
+    r.push_layer(Rect::new(60, 80, 200, 100), 170).unwrap();
+    r.draw_shader(Rect::new(70, 80, 170, 100), 30, &stripes, u)
+        .unwrap();
+    r.pop_layer().unwrap();
+    r.restore().unwrap();
+    let missing = Kernelled {
+        entry: "missing",
+        tint: 0.5,
+    };
+    r.draw_shader(Rect::new(160, 190, 100, 46), 8, &missing, u)
+        .unwrap();
+    r.draw_shader(Rect::new(10, 150, 60, 80), 14, &BrokenKernel, u)
+        .unwrap();
+}
+
+#[test]
+fn kernels_are_the_cpu_engines_pixels_and_their_module_is_compiled_once() {
+    let Some(mut g) = gpu(320, 240) else { return };
+    let mut c = cpu_twin(320, 240);
+    kernels(&mut g);
+    kernels(&mut c);
+    let (mean, most, at) = apart(&g, &c, 320, 240);
+    eprintln!("kernels: mean {mean:.4}/255, largest {most} at {at:?}");
+    same(most, mean, at);
+    assert_eq!(g.kernel_modules(), 1);
+}
+
+/// A kernel goes up as its params and a quad, and a kernel larger than the words a frame holds (a million) is drawn in
+/// bands, its box drawn again after each run of the jobs it outlives.
+#[test]
+fn kernels_send_no_pixels_and_are_drawn_in_bands() {
+    use fusuma_render::Uniforms;
+    let (w, h) = (1200, 1000);
+    let Some(mut g) = gpu(w, h) else { return };
+    let mut c = cpu_twin(w as u16, h as u16);
+    let stripes = Kernelled {
+        entry: "stripes",
+        tint: 0.5,
+    };
+    let rings = Kernelled {
+        entry: "rings",
+        tint: 1.0,
+    };
+    g.clear(Color::rgb(20, 40, 60)).unwrap();
+    g.flush();
+    let at = g.sent();
+    g.draw_shader(Rect::new(10, 10, 300, 200), 16, &rings, Uniforms::at(5))
+        .unwrap();
+    g.flush();
+    let sent = g.sent() - at;
+    assert!(sent < 1024, "{sent}");
+    c.clear(Color::rgb(20, 40, 60)).unwrap();
+    c.draw_shader(Rect::new(10, 10, 300, 200), 16, &rings, Uniforms::at(5))
+        .unwrap();
+    g.draw_shader(Rect::new(0, 0, 1200, 1000), 0, &stripes, Uniforms::at(9))
+        .unwrap();
+    g.draw_shader(Rect::new(30, 40, 1100, 900), 200, &rings, Uniforms::at(0))
+        .unwrap();
+    c.draw_shader(Rect::new(0, 0, 1200, 1000), 0, &stripes, Uniforms::at(9))
+        .unwrap();
+    c.draw_shader(Rect::new(30, 40, 1100, 900), 200, &rings, Uniforms::at(0))
+        .unwrap();
+    let (mean, most, at) = apart(&g, &c, w as i32, h as i32);
+    eprintln!("kernels in bands: mean {mean:.4}/255, largest {most} at {at:?}");
+    same(most, mean, at);
+}
+
+/// Kernels over frames send their params and uniforms, no more: what one frame's jobs wrote is not written again.
+#[test]
+fn kernels_frame_after_frame_send_the_same() {
+    use fusuma_render::Uniforms;
+    let Some(mut g) = gpu(640, 480) else { return };
+    let rings = Kernelled {
+        entry: "rings",
+        tint: 0.5,
+    };
+    let mut sent = Vec::new();
+    for k in 0..40 {
+        let at = g.sent();
+        g.draw_shader(Rect::new(0, 0, 640, 480), 0, &rings, Uniforms::at(k))
+            .unwrap();
+        g.flush();
+        sent.push(g.sent() - at);
+    }
+    assert!(sent.iter().all(|&s| s == sent[0] && s < 1024), "{sent:?}");
+}
+
+/// A kernel larger than a binding holds (8 Mi colours by the limits wgpu asks for) goes through the CPU engine, and
+/// two that together do not fit draw the first before the second is queued: still the CPU engine's picture.
+#[test]
+fn kernels_past_a_binding_are_drawn_by_the_cpu_engine_or_one_at_a_time() {
+    use fusuma_render::Uniforms;
+    let (w, h) = (2900u32, 2900u32);
+    let Some(mut g) = gpu(w, h) else { return };
+    let mut c = cpu_twin(w as u16, h as u16);
+    let stripes = Kernelled {
+        entry: "stripes",
+        tint: 0.25,
+    };
+    let rings = Kernelled {
+        entry: "rings",
+        tint: 0.75,
+    };
+    let draw = |r: &mut dyn FnMut(Rect, &Kernelled)| {
+        r(Rect::new(0, 0, w, h), &stripes);
+        r(Rect::new(10, 10, 2400, 2000), &rings);
+        r(Rect::new(400, 700, 2400, 2000), &stripes);
+    };
+    let u = Uniforms::at(3);
+    let at = g.sent();
+    draw(&mut |rect, s| g.draw_shader(rect, 40, s, u).unwrap());
+    g.flush();
+    let sent = g.sent() - at;
+    assert!(sent > u64::from(w * h * 2), "{sent}");
+    draw(&mut |rect, s| c.draw_shader(rect, 40, s, u).unwrap());
+    let (mean, most, at) = apart(&g, &c, w as i32, h as i32);
+    eprintln!("kernels past a binding: mean {mean:.4}/255, largest {most} at {at:?}");
+    same(most, mean, at);
+}

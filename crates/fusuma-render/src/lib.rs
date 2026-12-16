@@ -40,7 +40,7 @@ pub use image::{Along, Anchor, Extend, Fit, Image, Sampling, shown_at, source_of
 pub use measure::Measure;
 pub use path::{PathCmd, as_rect, triangle};
 pub use renderer::{Capabilities, Error, MIN_STATE_DEPTH, Probe, Renderer};
-pub use shader::{PARAMS, Shader, ShaderCx, Uniforms, Wgsl};
+pub use shader::{Kernel, PARAMS, Shader, ShaderCx, Uniforms, Wgsl};
 pub use shader_text::{ParseError, TextShader};
 pub use shape::{Affine, Border, Paint, Shape};
 pub use text::{Align, Font, TextStyle, left_edge};

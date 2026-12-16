@@ -826,10 +826,22 @@ clip and a faded layer, a turn, broken WGSL, colours past 255: to the bit on Met
 `shaders_larger_than_their_buffer_are_drawn_in_bands`. Mutants killed, all 15. A shader is the same picture only when
 its WGSL computes what its Rust does: integer arithmetic is exact, floating point as far as the two agree.
 
-Open: each function is compiled with its module, so pixshade's 11 MB `kernels.wgsl` would be compiled once for each
-shader drawn. Its kernels also take their own `Params` and a whole picture a dispatch, in floating point, so each needs a
-small WGSL adapter to this contract and a check against its Rust before `PixShader::wgsl` gives it. `TextShader` could
-give WGSL translated from its text.
+Kernels (2026-12-16): `Shader::kernel(&ShaderCx)` gives a `Kernel { module, entry, params }` for pixshade's shape
+(params at binding 0, colours at 2, a whole box a dispatch, floats 0..1). The module is compiled once however many
+entry points are drawn from it (`Gpu::kernel_modules`), each entry's pipeline on first use; params are written once per
+draw (128 bytes) and the colours stay on the GPU: a pass of ours rounds the rows a quad shows into words as the Rust
+side rounds (`clamp * 255 + 0.5`). A kernel box larger than a storage binding goes to the CPU engine. Tests:
+`kernels_are_the_cpu_engines_pixels_and_their_module_is_compiled_once`, `kernels_send_no_pixels_and_are_drawn_in_bands`,
+`kernels_frame_after_frame_send_the_same`, `kernels_past_a_binding_are_drawn_by_the_cpu_engine_or_one_at_a_time`; the
+mutants are killed except the room check of two kernels in one run, which needs a device whose binding is smaller than
+two boxes (this Metal's is not).
+
+Tried with pixshade's real kernels (a throwaway test, 145 generators, 160 x 120, dark theme): the shader's `Params`
+fit the contract (res, time, intensity, five palette vec4s), 142 are within a level of the Rust, `dmt_metatron` and
+`lunar_petals_back` about a level off in mean, `matrix_flight` (chaotic, as in pixshade's own test) 8, and each sends
+128 bytes. pixshade's own CPU/GPU gate allows 6 (12 for `matrix_flight`), so `PixShader::kernel` can give them; it
+needs the 11 MB module as a `&'static str` (the `kernels.wgsl` of pixshade made public) and the `Params` layout, both
+in pixshade. Open: that change in pixshade and `PixShader::kernel`; `TextShader` to WGSL.
 
 **Gate:** each effect has a conformance case on CPU and GPU; a kept layer that only moves redraws nothing inside it
 (counted, not timed).

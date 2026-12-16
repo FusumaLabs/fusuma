@@ -22,7 +22,7 @@ use fusuma_render::{
     Affine, BlendMode, Border, Capabilities, Color, Gradient, Image, Paint, PathCmd, Point, Probe,
     Rect, Renderer, Sampling, Shape, Size, TextStyle,
     effects::{Compose, Filter, Shadow},
-    shader::{Shader, ShaderCx, Uniforms, Wgsl},
+    shader::{Shader, ShaderCx, Uniforms},
 };
 
 use fusuma_render::Error;
@@ -182,8 +182,8 @@ enum Fill<'a> {
     Solid(Color),
     /// A gradient over this box (local pixels).
     Gradient(&'a Gradient, Rect),
-    /// A shader's WGSL, with its uniforms.
-    Shader(Wgsl, Uniforms),
+    /// A shader's GPU side, with its uniforms.
+    Shader(shade::Src, Uniforms),
 }
 
 /// The bytes on their way into the `drawn` texture, and where each box of them goes.
@@ -967,6 +967,12 @@ impl Gpu {
         self.reads.get()
     }
 
+    /// How many WGSL modules of kernels ([`fusuma_render::Kernel`]) are compiled: one however many of their entry
+    /// points are drawn.
+    pub fn kernel_modules(&self) -> usize {
+        self.shade.borrow().modules()
+    }
+
     fn send(&self, bytes: usize) {
         self.sent.set(self.sent.get() + bytes as u64);
     }
@@ -1062,9 +1068,11 @@ impl Gpu {
                 label: Some("sumie frame"),
             });
         // The shaders' colours, before the draws that read them.
-        self.shade
+        let jobs = self
+            .shade
             .borrow_mut()
             .run(&self.device, &self.queue, &mut encoder);
+        self.send(jobs);
         // What the CPU engine drew, into `drawn` first.
         let mut staged = self.staged.borrow_mut();
         if !staged.bytes.is_empty() {
@@ -1489,21 +1497,26 @@ impl Gpu {
         true
     }
 
-    /// Draws shader `w` with `u` over `o` (placed; `outer`, it brought near the area) on columns `x0..x1` and rows
+    /// Draws shader `src` with `u` over `o` (placed; `outer`, it brought near the area) on columns `x0..x1` and rows
     /// `y0..y1` of the picture, inside the rounded clips: a job for its colours and a quad reading them, in bands of
-    /// rows as many as the colours' buffer holds. `false` when its WGSL does not compile (the CPU engine draws it).
+    /// rows as many as the colours' buffer holds. `false` when its WGSL does not compile or a kernel's box is larger
+    /// than a binding holds (the CPU engine draws it).
     fn shaded_quads(
         &mut self,
-        w: Wgsl,
+        src: shade::Src,
         u: &Uniforms,
         (o, outer): (cover::RoundRect, [i32; 4]),
         [x0, y0, x1, y1]: [i64; 4],
         (clips, clip_rads): Clips,
     ) -> bool {
-        if !self.shade.get_mut().ready(&self.device, w) {
+        let cx = ShaderCx::new((o.x1 - o.x0) as u32, (o.y1 - o.y0) as u32, u);
+        let pixels = u64::from(cx.w) * u64::from(cx.h);
+        if !self.shade.get_mut().ready(&self.device, src, pixels) {
             return false;
         }
-        let cx = ShaderCx::new((o.x1 - o.x0) as u32, (o.y1 - o.y0) as u32, u);
+        // A kernel draws its whole box once: where its colours are. They stay there when the jobs run between bands,
+        // for nothing else is queued meanwhile.
+        let mut queued = None;
         // The width is no more than the picture's, and the buffer holds the picture or a million colours.
         let width = (x1 - x0) as u32;
         let band = (self.shade.get_mut().words() / width).max(1);
@@ -1512,14 +1525,8 @@ impl Gpu {
         while y < y1 {
             let h = band.min((y1 - y) as u32);
             let from = ((x0 - o.x0) as u32, (y - o.y0) as u32);
-            let at = if let Some(at) = self.shade.get_mut().job(w, &cx, from, (width, h)) {
-                at
-            } else {
-                self.draw_sprites();
-                let Some(at) = self.shade.get_mut().job(w, &cx, from, (width, h)) else {
-                    return true;
-                };
-                at
+            let Some(at) = self.shaded_band(src, &cx, from, (width, h), &mut queued) else {
+                return true;
             };
             // Where the quad shader finds the colour of a pixel: from the word of the outer box's corner, which is
             // wrapped so that adding `(y - top) × width + (x - left)` brings it to the band's first.
@@ -1539,6 +1546,36 @@ impl Gpu {
             y += i64::from(h);
         }
         true
+    }
+
+    /// The jobs for a band of a shader: `size` of its box from `from`, the word its colours start at. A kernel's whole
+    /// box is queued first unless it was (`queued`). What waits is drawn when there is no room; `None` when there is
+    /// none after that either.
+    fn shaded_band(
+        &mut self,
+        src: shade::Src,
+        cx: &ShaderCx,
+        from: (u32, u32),
+        size: (u32, u32),
+        queued: &mut Option<u32>,
+    ) -> Option<u32> {
+        for _ in 0..2 {
+            let s = self.shade.get_mut();
+            let at = match src {
+                shade::Src::Function(w) => s.job(w, cx, from, size),
+                shade::Src::Kernel(k) => {
+                    if queued.is_none() {
+                        *queued = s.kernel(&k, cx);
+                    }
+                    queued.and_then(|base| s.convert(base, cx, from, size))
+                }
+            };
+            if at.is_some() {
+                return at;
+            }
+            self.draw_sprites();
+        }
+        None
     }
 
     /// The paint of gradient `g` filling `rect` (the current space; `o`, it placed) over columns `x0..x1` and rows
@@ -2281,13 +2318,19 @@ impl Renderer for Gpu {
         shader: &dyn Shader,
         uniforms: Uniforms,
     ) -> Result<(), Self::Error> {
-        // Its WGSL on the GPU when it has some, else the Rust on the CPU engine, drawn as a sprite.
-        if let Some(w) = shader.wgsl() {
+        // Its WGSL or its kernel on the GPU when it has one, else the Rust on the CPU engine, drawn as a sprite.
+        let src = shader.wgsl().map(shade::Src::Function).or_else(|| {
+            let (w, h) = (rect.w, rect.h);
+            shader
+                .kernel(&ShaderCx::new(w, h, &uniforms))
+                .map(shade::Src::Kernel)
+        });
+        if let Some(src) = src {
             let shape = cover::Shape {
                 outer: round_rect(rect, i64::from(radius) * 256),
                 inner: None,
             };
-            if self.quad(shape, Fill::Shader(w, uniforms)) {
+            if self.quad(shape, Fill::Shader(src, uniforms)) {
                 return Ok(());
             }
         }
