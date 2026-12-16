@@ -665,7 +665,9 @@ pub(crate) struct GlyphSink {
 }
 
 /// A glyph in a [`GlyphSink`]: its box (device pixels, inside the clip), its colour, and where its first row starts
-/// and how far apart its rows are: in the masks' buffer when `kept`, else in the sink's `alpha`.
+/// and how far apart its rows are: in the masks' buffer when `kept`, else in the sink's `alpha`. A colour glyph
+/// (`colored`) is always kept, a word a pixel (its coverage, then its opaque colour: `0xAARRGGBB`), `at` and
+/// `stride` in words.
 #[cfg(feature = "gpu")]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SunkGlyph {
@@ -674,6 +676,7 @@ pub(crate) struct SunkGlyph {
     pub at: u32,
     pub stride: u32,
     pub kept: bool,
+    pub colored: bool,
 }
 
 impl<P: Pixel, T: DrawTarget<Color = P>> Embedded<T, [P::Stored; 0]> {
@@ -2139,6 +2142,47 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         let (gx, gy) = (at.0 + i64::from(m.left), at.1 + i64::from(m.top));
         let (x0, x1) = (gx.max(cx0), (gx + i64::from(m.w)).min(cx1));
         let (y0, y1) = (gy.max(cy0), (gy + i64::from(m.h)).min(cy1));
+        #[cfg(feature = "gpu")]
+        if !m.colors.is_empty()
+            && let Some(sink) = self.glyph_sink.as_mut()
+            && x0 < x1
+            && y0 < y1
+        {
+            // A colour glyph kept in the atlas, a word a pixel, for the GPU to mix; one that does not fit is mixed
+            // here (and goes up with what the CPU engine drew).
+            let atlas = &mut sink.atlas;
+            let kept = match atlas.glyphs.get(&m.serial) {
+                Some(&at) => Some(at),
+                // Every colour mask is kept by the CPU engine, so has a serial.
+                None if atlas.keeps(m.alpha.len() * 4) => {
+                    let words: alloc::vec::Vec<u8> = m
+                        .alpha
+                        .iter()
+                        .zip(&m.colors)
+                        .flat_map(|(&a, c)| [c.b, c.g, c.r, a])
+                        .collect();
+                    let at = atlas.put(&words);
+                    if let Some(at) = at {
+                        atlas.glyphs.insert(m.serial, at);
+                    }
+                    at
+                }
+                None => None,
+            };
+            if let Some(at) = kept {
+                let first = (y0 - gy) as u32 * m.w + (x0 - gx) as u32;
+                sink.glyphs.push(SunkGlyph {
+                    // Inside the clip, so these fit `i32`.
+                    area: [x0 as i32, y0 as i32, x1 as i32, y1 as i32],
+                    color,
+                    at: at / 4 + first,
+                    stride: m.w,
+                    kept: true,
+                    colored: true,
+                });
+                return Ok(());
+            }
+        }
         if !m.colors.is_empty() {
             // A colour glyph: each pixel its own colour at its own coverage. The text's colour, its alpha too, is only
             // in what the glyph paints in the foreground (as CSS draws an emoji in translucent text: not faded).
@@ -2186,6 +2230,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
                     at: at + first,
                     stride: m.w,
                     kept: true,
+                    colored: false,
                 },
                 None => {
                     let from = sink.alpha.len();
@@ -2200,6 +2245,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
                         at: from as u32,
                         stride: (x1 - x0) as u32,
                         kept: false,
+                        colored: false,
                     }
                 }
             };

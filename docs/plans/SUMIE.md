@@ -602,6 +602,14 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    gradient was a level off where it rounded twice. The old 2^14 limit on tables was dead: the steps are the CPU
    engine's, rings and all.
 
+   Colour glyphs on the GPU (paint 5): the CPU engine works a COLR glyph out as before (its cache, a serial), and the
+   GPU engine keeps it in the atlas a word a pixel, `0xAARRGGBB` with the coverage as the alpha and the opaque colour
+   the CPU engine mixes with (`text_mask`), so the shader's source is exactly the pixel the CPU engine blends. Bit-exact
+   (`colour_glyphs_are_the_cpu_engines_pixels`: every glyph of Google's COLRv1 test font, opaque and translucent text,
+   among grey glyphs, cut by the edges, in a rounded clip, a path clip and a faded layer, two frames); drawn again, a
+   quad each (`colour_glyphs_drawn_again_send_nothing_more`, also clipped away to the side and above);
+   `colour_glyphs_too_large_to_keep_leave_the_kept_ones` holds the quarter-of-the-atlas rule.
+
    Glyphs and paths kept on the GPU (`gpu/atlas.rs`): an 8 MB region after the frame's own in the masks' buffer.
    A glyph mask kept by the CPU engine's cache has a serial; its whole mask goes in the atlas once and each glyph
    reads it with its own row stride, so text is no longer copied up each frame. A path drawn again puts its edge

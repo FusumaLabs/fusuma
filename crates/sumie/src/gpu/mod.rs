@@ -2096,8 +2096,25 @@ impl Gpu {
             at,
             stride,
             kept,
+            colored,
         } in &sink.glyphs
         {
+            // A glyph is inside the clip: its clips are near it already.
+            let clips = clips(rounds, area.map(i64::from)).unwrap_or(([[0; 4]; 2], [-1; 2]));
+            if colored {
+                // Each pixel its word: its coverage as the alpha of its colour.
+                self.pending.get_mut().quad(Quad {
+                    area,
+                    outer: area,
+                    inner: [0; 4],
+                    rads: [0, -1, 5, 0],
+                    paint: [0, at, stride, 0],
+                    clips: clips.0,
+                    clip_rads: clips.1,
+                    masks: self.masks_open,
+                });
+                continue;
+            }
             let at = if kept {
                 at
             } else {
@@ -2108,8 +2125,6 @@ impl Gpu {
                     mask.copy_from_slice(&sink.alpha[from..from + mask.len()]);
                 })
             };
-            // A glyph is inside the clip: its clips are near it already.
-            let clips = clips(rounds, area.map(i64::from)).unwrap_or(([[0; 4]; 2], [-1; 2]));
             self.mask_quad_by(area, (at, stride), color, clips);
         }
     }
@@ -2614,7 +2629,8 @@ impl Renderer for Gpu {
         {
             return self.cpu(|c| c.draw_text(text, at, style));
         }
-        // Grey glyphs go up as coverage, mixed on the GPU; colour ones the CPU engine draws (and are put on after).
+        // Glyphs go up as coverage, colour ones as a word a pixel, kept in the atlas and mixed on the GPU (a colour one
+        // that does not fit the CPU engine draws, and it is put on after).
         self.put_drawn();
         self.atlas_room();
         let mut sink = self.glyphs.take().unwrap_or_default();

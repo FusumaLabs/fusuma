@@ -196,6 +196,11 @@ fn picture(v: Out, x: i32, y: i32) -> vec4<u32> {
             let p = masks[v.paint.x + ((masks[at >> 2u] >> ((at & 3u) * 8u)) & 255u)];
             c = vec4<u32>((p >> 16u) & 255u, (p >> 8u) & 255u, p & 255u, p >> 24u);
         }
+        case 5: {
+            // A colour glyph: a word a pixel from `paint.y`, rows `paint.z` apart, its coverage as its alpha.
+            let p = masks[v.paint.y + u32(y - v.outer.y) * v.paint.z + u32(x - v.outer.x)];
+            c = vec4<u32>((p >> 16u) & 255u, (p >> 8u) & 255u, p & 255u, p >> 24u);
+        }
         default: {
             let p = v.paint.x;
             c = vec4<u32>((p >> 16u) & 255u, (p >> 8u) & 255u, p & 255u, p >> 24u);

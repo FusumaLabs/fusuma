@@ -2429,3 +2429,169 @@ fn gradient_shapes_past_the_room_spill_nothing() {
     let (mean, most, at) = apart(&g, &c, w as i32, h as i32);
     same(most, mean, at);
 }
+
+/// Google's COLRv1 test glyphs (`tests/fonts/README.md`): every paint on a glyph of its own, from U+F0100.
+static COLR: &[u8] = include_bytes!("fonts/colr_1.ttf");
+
+/// The characters of the test font, in order.
+fn colr_chars() -> Vec<char> {
+    use skrifa::MetadataProvider;
+    let face = skrifa::FontRef::new(COLR).unwrap();
+    face.charmap()
+        .mappings()
+        .filter_map(|(c, _)| char::from_u32(c))
+        .collect()
+}
+
+/// Every colour glyph of the test font in rows, in opaque and translucent text, among grey glyphs, moved by a part of
+/// a pixel, cut by the picture's edges, in a rounded clip, a clip by a path and a faded layer, drawn twice (kept).
+fn colour_text<R: Renderer>(r: &mut R, frame: u32)
+where
+    R::Error: core::fmt::Debug,
+{
+    use fusuma_render::{PathCmd, Point, TextStyle};
+    let chars = colr_chars();
+    r.clear(Color::rgb(240, 236, 228)).unwrap();
+    for (k, line) in chars.chunks(12).enumerate() {
+        let mut s: String = line.iter().collect();
+        s.insert_str(s.len() / 2, "Ag");
+        let color = if k % 2 == 0 {
+            Color::rgb(30, 90, 200)
+        } else {
+            Color::rgba(200, 40, 30, 110)
+        };
+        let y = -6 + k as i32 * 22 + (frame as i32 % 2);
+        match k % 4 {
+            1 => {
+                r.save().unwrap();
+                r.clip_rounded(Rect::new(20, y + 2, 300, 18), 9).unwrap();
+                r.draw_text(&s, Point::new(-5 + k as i32, y), &TextStyle::new(20, color))
+                    .unwrap();
+                r.restore().unwrap();
+            }
+            2 => {
+                r.save().unwrap();
+                let wedge = [
+                    PathCmd::MoveTo(Point::new(0, y)),
+                    PathCmd::LineTo(Point::new(320, y + 4)),
+                    PathCmd::LineTo(Point::new(40, y + 24)),
+                    PathCmd::Close,
+                ];
+                r.clip_path(&wedge).unwrap();
+                r.draw_text(&s, Point::new(3, y), &TextStyle::new(20, color))
+                    .unwrap();
+                r.restore().unwrap();
+            }
+            3 => {
+                r.push_layer(Rect::new(0, y, 320, 24), 160).unwrap();
+                r.draw_text(&s, Point::new(1, y), &TextStyle::new(20, color))
+                    .unwrap();
+                r.pop_layer().unwrap();
+            }
+            _ => r
+                .draw_text(
+                    &s,
+                    Point::new(-8 + k as i32 * 3, y),
+                    &TextStyle::new(20, color),
+                )
+                .unwrap(),
+        }
+    }
+}
+
+#[test]
+fn colour_glyphs_are_the_cpu_engines_pixels() {
+    let Some(mut g) = gpu(320, 240) else { return };
+    let mut c = cpu_twin(320, 240);
+    assert!(g.add_fallback_font(COLR));
+    assert!(c.add_fallback_font(COLR));
+    for frame in 0..2 {
+        colour_text(&mut g, frame);
+        colour_text(&mut c, frame);
+        let (mean, most, at) = apart(&g, &c, 320, 240);
+        eprintln!("colour glyphs, frame {frame}: mean {mean:.4}/255, largest {most} at {at:?}");
+        same(most, mean, at);
+    }
+}
+
+/// Colour glyphs drawn again go up as nothing: kept in the atlas, a word a pixel, not drawn by the CPU engine again.
+#[test]
+fn colour_glyphs_drawn_again_send_nothing_more() {
+    use fusuma_render::{Point, TextStyle};
+    let Some(mut g) = gpu(320, 80) else { return };
+    assert!(g.add_fallback_font(COLR));
+    let s: String = colr_chars()[..8].iter().collect();
+    let style = TextStyle::new(32, Color::rgb(30, 90, 200));
+    g.draw_text(&s, Point::new(4, 10), &style).unwrap();
+    g.flush();
+    let at = g.sent();
+    g.draw_text(&s, Point::new(4, 10), &style).unwrap();
+    g.flush();
+    let sent = g.sent() - at;
+    // A quad each (128 bytes). Drawn by the CPU engine they were every pixel of the glyphs' boxes again, 4 bytes each.
+    assert!(sent <= 8 * 128, "{sent}");
+    // Others past the clip's columns, or above its rows, are not kept: nothing goes up but the first's part inside.
+    let others: String = colr_chars()[8..16].iter().collect();
+    let at = g.sent();
+    g.save().unwrap();
+    g.clip(Rect::new(0, 0, 14, 80)).unwrap();
+    g.draw_text(&others, Point::new(4, 4), &style).unwrap();
+    g.flush();
+    g.restore().unwrap();
+    let sent = g.sent() - at;
+    assert!(sent < 40 * 40 * 4, "{sent}");
+    g.save().unwrap();
+    g.clip(Rect::new(0, 41, 320, 20)).unwrap();
+    let at = g.sent();
+    g.draw_text(&others, Point::new(4, 4), &style).unwrap();
+    g.flush();
+    g.restore().unwrap();
+    assert_eq!(g.sent(), at);
+}
+
+/// Colour glyphs too large to keep (more than a quarter of the atlas) are drawn by the CPU engine, the same pixels,
+/// and do not push the small ones kept out: drawn again after four of them, the small ones send only their quads.
+#[test]
+fn colour_glyphs_too_large_to_keep_leave_the_kept_ones() {
+    use fusuma_render::{Point, TextStyle};
+    let (w, h) = (1000u16, 1000u16);
+    let Some(mut g) = gpu(w.into(), h.into()) else {
+        return;
+    };
+    let mut c = cpu_twin(w, h);
+    assert!(g.add_fallback_font(COLR));
+    assert!(c.add_fallback_font(COLR));
+    let small: String = colr_chars()[..6].iter().collect();
+    let small = |r: &mut dyn FnMut(&str, Point, &TextStyle)| {
+        r(
+            &small,
+            Point::new(4, 4),
+            &TextStyle::new(28, Color::rgb(30, 90, 200)),
+        )
+    };
+    // About 780 pixels square, 2.4 MB a word a pixel, in an atlas of 3.2 times that: three, kept, would leave it
+    // nearly full, to be emptied.
+    let big = TextStyle::new(1340, Color::rgba(200, 40, 30, 120));
+    g.keep_at_most(7_760_000);
+    let mut draw_g = |s: &str, at: Point, style: &TextStyle| g.draw_text(s, at, style).unwrap();
+    small(&mut draw_g);
+    let mut draw_c = |s: &str, at: Point, style: &TextStyle| c.draw_text(s, at, style).unwrap();
+    small(&mut draw_c);
+    for &ch in &colr_chars()[20..24] {
+        g.draw_text(&ch.to_string(), Point::new(-40, 20), &big)
+            .unwrap();
+        c.draw_text(&ch.to_string(), Point::new(-40, 20), &big)
+            .unwrap();
+    }
+    g.flush();
+    let at = g.sent();
+    let mut draw_g = |s: &str, at: Point, style: &TextStyle| g.draw_text(s, at, style).unwrap();
+    small(&mut draw_g);
+    g.flush();
+    let sent = g.sent() - at;
+    assert!(sent < 1024, "{sent}");
+    let mut draw_c = |s: &str, at: Point, style: &TextStyle| c.draw_text(s, at, style).unwrap();
+    small(&mut draw_c);
+    let (mean, most, at) = apart(&g, &c, w.into(), h.into());
+    same(most, mean, at);
+}
