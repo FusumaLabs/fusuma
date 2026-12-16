@@ -125,7 +125,11 @@ impl<const N: usize> Tree<N> {
             }
             sibling = self.nodes[s].next.map(usize::from);
         }
+        let was = self.nodes[i].kind.flag_mut().is_some_and(|f| *f);
         self.set_flag(i, true);
+        if !was && matches!(self.nodes[i].kind, Kind::ListItem { .. } | Kind::Tab { .. }) {
+            self.start_burst(i);
+        }
     }
 
     /// Whether a checkbox is checked, or a radio button or list item chosen.
@@ -1196,6 +1200,16 @@ impl<const N: usize> Tree<N> {
         theme: &Theme,
         radius: u32,
     ) -> Result<(), R::Error> {
+        if let Some(age) = self.burst_age(i) {
+            crate::select_fx::paint(
+                r,
+                theme,
+                theme.decor.select_fx,
+                self.nodes[i].rect,
+                radius,
+                age,
+            )?;
+        }
         if self.focus_ring_shown(i) {
             theme
                 .corners(radius)

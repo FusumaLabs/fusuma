@@ -30,6 +30,9 @@ pub struct Decor {
     pub frost_tint: u8,
     /// Whether a loading placeholder (`FxKind::Loading`) is the chase around the border (true) or the shimmer band (false).
     pub chase_loading: bool,
+    /// What the item just chosen (a list row, a tab) does for a third of a second; `SelectFx::None` (every design's default)
+    /// leaves it still.
+    pub select_fx: crate::select_fx::SelectFx,
 }
 
 impl Decor {
@@ -45,6 +48,7 @@ impl Decor {
         frost_blur: 6,
         frost_tint: 140,
         chase_loading: false,
+        select_fx: crate::select_fx::SelectFx::None,
     };
 
     /// This decoration for a glass that shows no greys (e-paper, a memory LCD): what is made of lines (ticks, the frame)

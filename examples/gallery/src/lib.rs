@@ -830,6 +830,7 @@ impl Model {
             self.x.frost_blur as u8,
             (u32::from(self.x.frost_tint) * 255 / 1000) as u8,
         );
+        t = t.with_select_fx(fusuma::SelectFx::ALL[usize::from(self.x.select_fx.min(4))]);
         t = match self.x.corner_lines {
             1 => t.with_ticks(0),
             2 => t.with_ticks(5),
@@ -1043,6 +1044,7 @@ impl Model {
             P::ShimmerWay(i) => self.x.shimmer_way = i.min(3),
             P::ShimmerTenths(t) => self.x.shimmer_tenths = t.min(30),
             P::LiveEffects(on) => self.x.live_effects = on,
+            P::SelectFx(i) => self.x.select_fx = i.min(4),
             #[cfg(feature = "code")]
             P::Code => self.x.code.open = !self.x.code.open,
             #[cfg(feature = "code")]

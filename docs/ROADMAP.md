@@ -23,6 +23,9 @@ evidence of what is done.
 - [ ] **sumie S2 leftovers:** text at run time not ticked in the plan (done on the desktop; bitmap emoji CBDT and sbix
   missing, atlas pages not shared with the GPU engine); a shape whose corners differ casts the shadow of its largest
   radius; the filler's cost per row; `complex_scene` re-measured
+- [x] **Select effects (2026-12-16):** `Decor::select_fx` (`SelectFx`: Glitch, Flicker, Scan, Split; None by default, each design
+  can set it, `Theme::with_select_fx`, the gallery's Effects page has a picker) plays a 360 ms burst on the list row or tab just
+  chosen; none on a theme without motion. Next: more kinds for Cyberdeck (decrypt text, hologram, chromatic split on the text).
 - [ ] **sumie S3, the GPU engine:** `TextShader` to WGSL; exact on lavapipe and WARP too (the blend in the shader),
   only if wanted
 - [ ] **sumie S5, effects:** Kawase backdrop with the full `BackdropFx`, `Paint::Shader`, `Filter::Shader`, the screen

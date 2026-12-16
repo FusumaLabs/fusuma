@@ -40,7 +40,7 @@ export def rgb [hex: string]: nothing -> string {
 
 # The Rust source of every palette in design/palettes: one `Palette` constant each, from the dark and the light token file.
 export def palettes_rs [dir: string]: nothing -> string {
-    mut out = "//! The palettes, made from `design/palettes/<name>/*.tokens.json` by `nu scripts/design.nu generate`. Do not edit: change the\n//! tokens and generate again.\n\nuse fusuma_render::{Color, CornerKind, CornerSet, CornerStyle, Font};\n\nuse crate::decor::Decor;\nuse crate::elevation::ElevationStyle;\nuse crate::theme::{Colors, Fonts, Hooks, MotionTimes, Palette, Radii, Spacing, TextSizes, Theme};\n"
+    mut out = "//! The palettes, made from `design/palettes/<name>/*.tokens.json` by `nu scripts/design.nu generate`. Do not edit: change the\n//! tokens and generate again.\n\nuse fusuma_render::{Color, CornerKind, CornerSet, CornerStyle, Font};\n\nuse crate::decor::Decor;\nuse crate::elevation::ElevationStyle;\nuse crate::select_fx::SelectFx;\nuse crate::theme::{Colors, Fonts, Hooks, MotionTimes, Palette, Radii, Spacing, TextSizes, Theme};\n"
     let roles = [background surface surface-raised border border-strong text text-muted text-disabled primary primary-hover primary-active on-primary danger success warning info]
     for entry in (ls $dir | where type == dir | sort-by name) {
         let name = ($entry.name | path basename)
@@ -84,7 +84,7 @@ export def themes_rs [dir: string]: nothing -> string {
         $out += $"    border_width: ($t.size.border),\n    indicator: ($t.size.indicator),\n    track_height: ($t.size.track_height),\n"
         $out += $"    motion: MotionTimes { fast_ms: ($t.motion.fast), normal_ms: ($t.motion.normal), slow_ms: ($t.motion.slow), bar_hold_ms: ($t.motion.bar_hold), bar_fade_ms: ($t.motion.bar_fade) },\n"
         $out += $"    hooks: Hooks::NONE,\n    cells: ($t.cells),\n"
-        $out += $"    decor: Decor { ticks: ($t.decor.ticks), hatch: ($t.decor.hatch), dots: ($t.decor.dots), frame: ($t.decor.frame), lattice: ($t.decor.lattice), bar: ($t.decor.bar), outline: ($t.decor.outline), frost_blur: ($t.decor | get -o frost_blur | default 6), frost_tint: ($t.decor | get -o frost_tint | default 140), chase_loading: ($t.decor | get -o chase_loading | default false) },\n"
+        $out += $"    decor: Decor { ticks: ($t.decor.ticks), hatch: ($t.decor.hatch), dots: ($t.decor.dots), frame: ($t.decor.frame), lattice: ($t.decor.lattice), bar: ($t.decor.bar), outline: ($t.decor.outline), frost_blur: ($t.decor | get -o frost_blur | default 6), frost_tint: ($t.decor | get -o frost_tint | default 140), chase_loading: ($t.decor | get -o chase_loading | default false), select_fx: SelectFx::($t.decor | get -o select_fx | default 'None') },\n"
         # The corners: a kind and the list of corners it is applied to (all of them when the list is left out).
         let kind = ($t | get -o corner.kind | default "round")
         let set = ($t | get -o corner.set | default [top-left top-right bottom-right bottom-left])

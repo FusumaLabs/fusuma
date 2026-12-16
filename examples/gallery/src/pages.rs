@@ -201,6 +201,8 @@ pub enum PageMsg {
     ShimmerTenths(u16),
     /// Live effects (moving light, shaders, radiance) on or off. Off until asked: they cost CPU every frame.
     LiveEffects(bool),
+    /// What the chosen item does when chosen (an index in `SelectFx::ALL`).
+    SelectFx(u8),
     /// How far the frosted glass blurs, in pixels.
     FrostBlur(u16),
     /// How much of the card colour lies over the frosted glass, 0 to 1000.
@@ -458,6 +460,8 @@ pub struct Extra {
     pub live_effects: bool,
     pub frost_blur: u16,
     pub frost_tint: u16,
+    /// What the item just chosen does (an index in `SelectFx::ALL`, 0 is nothing).
+    pub select_fx: u8,
     /// The size of the radii: 0 to 1000, 250 as the design says (see [`PageMsg::Roundness`]).
     pub roundness: u16,
     /// The row of the long list that was picked.
@@ -536,6 +540,7 @@ impl Extra {
         shimmer_way: 0,
         shimmer_tenths: 14,
         live_effects: false,
+        select_fx: 0,
         frost_blur: 6,
         frost_tint: 550,
         roundness: 250,
@@ -1781,6 +1786,14 @@ pub fn effects<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         }),
         column((
             (!look.micro).then(|| section("Light that moves")),
+            (!look.micro).then(|| section("On choosing")),
+            (!look.micro).then(|| text("A burst on the tab or row you choose").caption()),
+            segmented(
+                &["None", "Glitch", "Flicker", "Scan", "Split"],
+                usize::from(s.x.select_fx),
+                |i| PageMsg::SelectFx(i as u8),
+            ),
+            (!look.micro).then(|| section("Moving light")),
             switch("Live effects: moving light, shadows", s.x.live_effects)
                 .on_toggle(PageMsg::LiveEffects),
             (!look.micro && !s.x.live_effects)

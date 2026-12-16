@@ -22,7 +22,7 @@ impl<const N: usize> Tree<N> {
         let toasts = self.advance_toasts(theme, dt_ms) | self.advance_dialogs(theme, dt_ms);
         let fading = self.advance_buttons(theme, dt_ms);
         let spinning = self.advance_spinners(theme, dt_ms) | self.advance_customs(dt_ms);
-        let hovering = self.advance_hovers(dt_ms);
+        let hovering = self.advance_hovers(dt_ms) | self.advance_bursts(theme, dt_ms);
         let held = self.advance_gesture(dt_ms)
             | self.advance_slides(theme, dt_ms)
             | self.advance_springs(theme, dt_ms)

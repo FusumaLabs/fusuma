@@ -125,6 +125,7 @@ impl<const N: usize> Tree<N> {
     /// A paragraph or flow whose width came out other than the one it was measured at settles in a second, full pass.
     pub fn update<M: fusuma_render::Measure>(&mut self, renderer: &M, theme: &Theme, bounds: Rect) {
         self.update_disabled();
+        self.select_fx = theme.decor.select_fx;
         self.shadow_reach = theme.elevation.saturating_mul(2).max(
             if theme.elevation_style == crate::elevation::ElevationStyle::Off {
                 0

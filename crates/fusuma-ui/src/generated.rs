@@ -5,6 +5,7 @@ use fusuma_render::{Color, CornerKind, CornerSet, CornerStyle, Font};
 
 use crate::decor::Decor;
 use crate::elevation::ElevationStyle;
+use crate::select_fx::SelectFx;
 use crate::theme::{Colors, Fonts, Hooks, MotionTimes, Palette, Radii, Spacing, TextSizes, Theme};
 
 /// The `amber` palette, from design/palettes/amber.
@@ -1208,6 +1209,7 @@ pub(crate) const CYBERDECK_THEME: Theme = Theme {
         frost_blur: 6,
         frost_tint: 140,
         chase_loading: true,
+        select_fx: SelectFx::None,
     },
     corner_style: CornerStyle {
         kind: CornerKind::Chamfer,
@@ -1268,6 +1270,7 @@ pub(crate) const FUSUMA_THEME: Theme = Theme {
         frost_blur: 6,
         frost_tint: 140,
         chase_loading: false,
+        select_fx: SelectFx::None,
     },
     corner_style: CornerStyle {
         kind: CornerKind::Round,
@@ -1328,6 +1331,7 @@ pub(crate) const GLASS_THEME: Theme = Theme {
         frost_blur: 14,
         frost_tint: 110,
         chase_loading: false,
+        select_fx: SelectFx::None,
     },
     corner_style: CornerStyle {
         kind: CornerKind::Round,

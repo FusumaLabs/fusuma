@@ -45,6 +45,7 @@ mod screen;
 #[cfg(test)]
 mod scroll;
 mod scrollbar;
+mod select_fx;
 pub use scrollbar::{Cue, SnapAlign};
 mod scrollphys;
 mod scrollshift;
@@ -91,6 +92,7 @@ pub use screen::{
     Class, DisplayKind, FormFactor, Inputs, MICRO_BELOW, Metrics, PHONE_BELOW, PHONE_SHORT_SIDE_MM,
     Screen, SizeClass, TABLET_BELOW, WATCH_BELOW, WATCH_SHORT_SIDE_MM,
 };
+pub use select_fx::{BURST_MS, SelectFx};
 pub use semantic::{Assist, Assisted, Role, Semantic};
 pub use shader_box::{ShaderBox, ShaderProps};
 pub use shape::{Edges, Insets, InsetsMode, Shape};
