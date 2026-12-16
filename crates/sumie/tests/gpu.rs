@@ -2189,3 +2189,243 @@ fn effects_drawn_in_strips_are_the_picture_drawn_whole() {
         check(&|| gpu(120, 120).unwrap(), "gpu");
     }
 }
+
+/// Squircles, corners of their own, pills and circles filled and stroked in gradients of every direction, with stops
+/// and see-through ends: moved, at and past the picture's edges, in a rounded clip, a clip by a path and a faded layer,
+/// and four large radial ones in a row, whose steps and edges fill the room the masks are staged in.
+fn gradient_shapes<R: Renderer>(r: &mut R)
+where
+    R::Error: core::fmt::Debug,
+{
+    use fusuma_render::{Border, Gradient, Paint, PathCmd, Point, Shape};
+    r.clear(Color::rgba(0, 0, 0, 0)).unwrap();
+    r.fill_rect(Rect::new(0, 0, 160, 240), 0, Color::rgb(236, 232, 224))
+        .unwrap();
+    let (a, b) = (Color::rgba(250, 200, 0, 230), Color::rgba(0, 90, 200, 150));
+    let gradients = [
+        Gradient::vertical(a, b).stop(400, Color::rgb(200, 20, 60)),
+        Gradient::horizontal(b, a),
+        Gradient::radial(a, b),
+        Gradient::angle(a, b, 30).stop(500, Color::rgba(20, 200, 90, 90)),
+        Gradient::angle(b, a, 200),
+        Gradient::sweep(a, b, 90),
+    ];
+    let shapes = [
+        Shape::Squircle {
+            radius: 24,
+            power: 40,
+        },
+        Shape::Rounded([0, 22, 6, 40]),
+        Shape::Pill,
+        Shape::Circle,
+        Shape::Squircle {
+            radius: 40,
+            power: 70,
+        },
+        Shape::Rect,
+    ];
+    for (k, (g, shape)) in gradients.into_iter().zip(shapes).enumerate() {
+        let (col, row) = (k as i32 % 3, k as i32 / 3);
+        let rect = Rect::new(-8 + 112 * col, -6 + 74 * row, 100, 64);
+        r.fill_shape(rect, shape, Paint::Gradient(g)).unwrap();
+        r.stroke_shape(
+            rect.inset(6),
+            shape,
+            Border::painted(3 + k as u32 % 5, Paint::Gradient(g.straight())),
+        )
+        .unwrap();
+    }
+    // Squarish corners stroked in a gradient across: their edges reach a pixel past the box, left and above.
+    r.stroke_shape(
+        Rect::new(250, 150, 60, 80),
+        Shape::Squircle {
+            radius: 20,
+            power: 70,
+        },
+        Border::painted(5, Paint::Gradient(Gradient::horizontal(a, b))),
+    )
+    .unwrap();
+    let g = Gradient::sweep(a, b, 300).stop(250, Color::rgb(0, 0, 0));
+    r.save().unwrap();
+    r.translate(30, 150).unwrap();
+    r.clip_rounded(Rect::new(0, 0, 90, 70), 26).unwrap();
+    r.fill_shape(
+        Rect::new(-10, -5, 100, 80),
+        Shape::Squircle {
+            radius: 30,
+            power: 40,
+        },
+        Paint::Gradient(g),
+    )
+    .unwrap();
+    r.restore().unwrap();
+    r.save().unwrap();
+    let wedge = [
+        PathCmd::MoveTo(Point::new(130, 150)),
+        PathCmd::LineTo(Point::new(330, 170)),
+        PathCmd::LineTo(Point::new(150, 240)),
+        PathCmd::Close,
+    ];
+    r.clip_path(&wedge).unwrap();
+    r.push_layer(Rect::new(120, 140, 200, 100), 170).unwrap();
+    r.stroke_shape(
+        Rect::new(130, 150, 120, 80),
+        Shape::Squircle {
+            radius: 30,
+            power: 50,
+        },
+        Border::painted(11, Paint::Gradient(Gradient::radial(b, a))),
+    )
+    .unwrap();
+    r.pop_layer().unwrap();
+    r.restore().unwrap();
+    // Five clips by a path, one more than the GPU takes: the CPU engine draws inside them, exactly as it does.
+    r.save().unwrap();
+    for k in 0..5 {
+        let tri = [
+            PathCmd::MoveTo(Point::new(150 + k, 2)),
+            PathCmd::LineTo(Point::new(318, 10 + k)),
+            PathCmd::LineTo(Point::new(200 - k, 140)),
+            PathCmd::Close,
+        ];
+        r.clip_path(&tri).unwrap();
+    }
+    r.fill_shape(
+        Rect::new(160, 10, 140, 120),
+        Shape::Squircle {
+            radius: 40,
+            power: 40,
+        },
+        Paint::Gradient(g),
+    )
+    .unwrap();
+    r.restore().unwrap();
+    // Longer than 2^14 at an angle, where the CPU engine's sums leave 64 bits and it draws rings: the same rings.
+    let long = Gradient::angle(a, b, 10).stop(500, Color::rgb(40, 40, 40));
+    r.fill_shape(
+        Rect::new(-30_000, 120, 60_000, 26),
+        Shape::Squircle {
+            radius: 12,
+            power: 40,
+        },
+        Paint::Gradient(long),
+    )
+    .unwrap();
+    r.fill_gradient(Rect::new(-30_000, 200, 60_000, 20), 0, long)
+        .unwrap();
+    for k in 0..4 {
+        let g = Gradient::radial(
+            Color::rgba(255, 0, 0, 40 + k * 20),
+            Color::rgba(0, 0, 255, 60),
+        );
+        r.fill_shape(
+            Rect::new(-2, -3, 324, 246),
+            Shape::Squircle {
+                radius: 90,
+                power: 40,
+            },
+            Paint::Gradient(g),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn gradient_shapes_are_the_cpu_engines_pixels() {
+    let Some(mut g) = gpu(320, 240) else { return };
+    let mut c = cpu_twin(320, 240);
+    gradient_shapes(&mut g);
+    gradient_shapes(&mut c);
+    let (mean, most, at) = apart(&g, &c, 320, 240);
+    eprintln!("gradient shapes: mean {mean:.4}/255, largest {most} at {at:?}");
+    same(most, mean, at);
+}
+
+/// A squircle filled and stroked in a gradient goes up as its edges and the gradient's colours, not as pixels the CPU
+/// engine drew.
+#[test]
+fn a_gradient_squircle_is_drawn_on_the_gpu() {
+    use fusuma_render::{Border, Gradient, Paint, Shape};
+    let Some(mut g) = gpu(200, 120) else { return };
+    let shape = Shape::Squircle {
+        radius: 30,
+        power: 40,
+    };
+    let paint = Paint::Gradient(Gradient::vertical(
+        Color::rgb(250, 200, 0),
+        Color::rgb(0, 90, 200),
+    ));
+    let at = g.sent();
+    g.fill_shape(Rect::new(10, 10, 160, 100), shape, paint)
+        .unwrap();
+    g.stroke_shape(
+        Rect::new(10, 10, 160, 100),
+        shape,
+        Border::painted(6, paint),
+    )
+    .unwrap();
+    g.flush();
+    let sent = g.sent() - at;
+    // Drawn by the CPU engine it was 184 512 bytes: every pixel of the box, twice.
+    assert!(sent < 2 * 160 * 100, "{sent}");
+    // Clipped to inside the ring's hole, it covers nothing there: nothing goes up, not even the gradient's colours.
+    for gradient in [
+        Gradient::vertical(Color::rgb(250, 200, 0), Color::rgb(0, 90, 200)),
+        Gradient::radial(Color::rgb(250, 200, 0), Color::rgb(0, 90, 200)),
+    ] {
+        g.save().unwrap();
+        g.clip(Rect::new(50, 40, 60, 40)).unwrap();
+        let at = g.sent();
+        g.stroke_shape(
+            Rect::new(10, 10, 160, 100),
+            shape,
+            Border::painted(6, Paint::Gradient(gradient)),
+        )
+        .unwrap();
+        g.flush();
+        g.restore().unwrap();
+        assert_eq!(g.sent(), at);
+    }
+}
+
+/// Gradient shapes that fill the room a frame stages its masks in, with a kept picture (in the atlas after that room)
+/// drawn before and after each: two large radial fills that fit it each but not together (what waits is drawn
+/// between them), and a wide ring whose steps and edges together do not fit it (the CPU engine draws it). Staged past
+/// the room, they would spill over the kept picture.
+#[test]
+fn gradient_shapes_past_the_room_spill_nothing() {
+    use fusuma_render::{Border, Gradient, Image, Paint, Point, Shape};
+    let (w, h) = (1200, 1000);
+    let Some(mut g) = gpu(w, h) else { return };
+    let mut c = cpu_twin(w as u16, h as u16);
+    let kept = made(16, 16, 8);
+    let kept = Image::new(16, 16, &kept).unwrap();
+    let shape = Shape::Squircle {
+        radius: 500,
+        power: 20,
+    };
+    let radial = |k: u8| {
+        Paint::Gradient(Gradient::radial(
+            Color::rgba(250, 0, 0, 90 + k),
+            Color::rgba(0, 0, 250, 120),
+        ))
+    };
+    let full = Rect::new(0, 0, w, h);
+    for k in 0..3u8 {
+        g.draw_image(&kept.keep(5), Point::new(2, 2)).unwrap();
+        c.draw_image(&kept, Point::new(2, 2)).unwrap();
+        if k < 2 {
+            g.fill_shape(full, shape, radial(k * 60)).unwrap();
+            c.fill_shape(full, shape, radial(k * 60)).unwrap();
+        } else {
+            g.stroke_shape(full, shape, Border::painted(300, radial(30)))
+                .unwrap();
+            c.stroke_shape(full, shape, Border::painted(300, radial(30)))
+                .unwrap();
+        }
+    }
+    g.draw_image(&kept.keep(5), Point::new(2, 2)).unwrap();
+    c.draw_image(&kept, Point::new(2, 2)).unwrap();
+    let (mean, most, at) = apart(&g, &c, w as i32, h as i32);
+    same(most, mean, at);
+}

@@ -588,6 +588,20 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    bytes of pixels); `a_bicubic_picture_past_the_room_is_drawn_by_the_cpu` holds the room check. Mutants killed; the
    shader's alpha-0 return was dead (a pixel of no alpha is not drawn) and is gone.
 
+   Shapes in a gradient on the GPU (`shape_gradient`): a squircle, corners of their own, a pill or a circle filled or
+   stroked in a gradient is rasterized by the CPU engine as runs (`gpu_shape_cover`, the outline and rule
+   `fill_shape` and `stroke_shape` use), cut into wholly covered quads and edge masks (`cut_runs`), and each piece
+   painted with the gradient: down and across from a ramp in the atlas, radial, at an angle and sweep from a table of
+   256 colours and each pixel's step, staged together with the edges (`gradient_paint`, shared with `fill_gradient`).
+   A mask's start and width moved to `inner`, so a mask quad takes any paint. Bit-exact
+   (`gradient_shapes_are_the_cpu_engines_pixels`: every direction, stops, see-through ends, moved, past the edges, in a
+   rounded clip, a path clip and a faded layer, five path clips, a gradient past 2^14 whose steps wrap as the CPU
+   engine's do); a filled and stroked squircle sends 17 KB against 185 KB
+   (`a_gradient_squircle_is_drawn_on_the_gpu`, and nothing for a ring clipped inside its hole);
+   `gradient_shapes_past_the_room_spill_nothing` holds the room. Drawn by the CPU engine as a sprite, a translucent
+   gradient was a level off where it rounded twice. The old 2^14 limit on tables was dead: the steps are the CPU
+   engine's, rings and all.
+
    Glyphs and paths kept on the GPU (`gpu/atlas.rs`): an 8 MB region after the frame's own in the masks' buffer.
    A glyph mask kept by the CPU engine's cache has a serial; its whole mask goes in the atlas once and each glyph
    reads it with its own row stride, so text is no longer copied up each frame. A path drawn again puts its edge

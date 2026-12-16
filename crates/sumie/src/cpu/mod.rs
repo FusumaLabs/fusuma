@@ -1995,6 +1995,47 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         })
     }
 
+    /// The outline of filling `shape` in `rect` (no `stroke`) or of its ring `stroke` wide, moved to the device, and
+    /// the rule it is filled by: what `fill_shape` and `stroke_shape` cover when they do not draw a box.
+    fn shape_outline(
+        &self,
+        rect: Rect,
+        shape: fusuma_render::Shape,
+        stroke: Option<u32>,
+    ) -> Result<(fill::Outline, fill::Rule), Error<T::Error>> {
+        let outline = raster::shape::outline(rect, shape, self.offset(), stroke)
+            .map_err(|_| Error::TooComplex)?;
+        let rule = if stroke.is_some() {
+            fill::Rule::EvenOdd
+        } else {
+            fill::Rule::NonZero
+        };
+        Ok((outline, rule))
+    }
+
+    /// For the GPU engine: the coverage [`fill_shape`](Renderer::fill_shape) (no `stroke`) or
+    /// [`stroke_shape`](Renderer::stroke_shape) (`stroke` wide) gives `shape` in `rect` where it is not a box, inside
+    /// the clip, as runs in `out` (nothing but a translation and clips apply: [`gpu_plain`](Self::gpu_plain)).
+    ///
+    /// # Errors
+    /// [`Error::TooComplex`] as those give it.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn gpu_shape_cover(
+        &mut self,
+        rect: Rect,
+        shape: fusuma_render::Shape,
+        stroke: Option<u32>,
+        out: &mut Spans,
+    ) -> Result<(), Error<T::Error>> {
+        out.clear();
+        let (outline, rule) = self.shape_outline(rect, shape, stroke)?;
+        let clip = self.state.clip;
+        let (x0, y0) = (i64::from(clip.x), i64::from(clip.y));
+        let bounds = (x0, y0, x0 + i64::from(clip.w), y0 + i64::from(clip.h));
+        fill::rasterize(&outline, rule, bounds, |y, x, run| out.push(y, x, run))
+            .map_err(|_| Error::TooComplex)
+    }
+
     /// `rect` (the current space) in device pixels.
     fn device(&self, rect: Rect) -> Rect {
         rect.translate(self.state.tx, self.state.ty)
@@ -2500,9 +2541,8 @@ where
         if square || (gradient && !self.target.can_blend()) {
             return fusuma_render::shape::fill(self, rect, shape, paint);
         }
-        let outline = raster::shape::outline(rect, shape, self.offset(), None)
-            .map_err(|_| Error::TooComplex)?;
-        self.paint_coverage(&outline, fill::Rule::NonZero, paint, rect)
+        let (outline, rule) = self.shape_outline(rect, shape, None)?;
+        self.paint_coverage(&outline, rule, paint, rect)
     }
 
     fn stroke_shape(
@@ -2522,9 +2562,8 @@ where
         if (square && !gradient) || (gradient && !self.target.can_blend()) || border.width == 0 {
             return fusuma_render::shape::stroke(self, rect, shape, border);
         }
-        let outline = raster::shape::outline(rect, shape, self.offset(), Some(border.width))
-            .map_err(|_| Error::TooComplex)?;
-        self.paint_coverage(&outline, fill::Rule::EvenOdd, border.paint, rect)
+        let (outline, rule) = self.shape_outline(rect, shape, Some(border.width))?;
+        self.paint_coverage(&outline, rule, border.paint, rect)
     }
 
     fn fill_rect(&mut self, rect: Rect, radius: u32, color: Color) -> Result<(), Self::Error> {

@@ -179,12 +179,8 @@ fn near(r: cover::RoundRect, [x0, y0, x1, y1]: [i64; 4]) -> [i32; 4] {
 #[derive(Clone, Copy, Debug)]
 enum Fill<'a> {
     Solid(Color),
-    /// A gradient down a box this tall.
-    Down(&'a Gradient, u32),
-    /// A gradient across a box this wide.
-    Across(&'a Gradient, u32),
-    /// A gradient by a table of 256 colours (radial, at an angle, a sweep) over this box (local pixels).
-    Steps(&'a Gradient, Rect),
+    /// A gradient over this box (local pixels).
+    Gradient(&'a Gradient, Rect),
 }
 
 /// The bytes on their way into the `drawn` texture, and where each box of them goes.
@@ -404,8 +400,10 @@ pub struct Gpu {
     split: RefCell<split::Split>,
     cut: kept::Cut,
     kept: kept::Kept,
-    /// Room for a picture's pixels and where each column and row reads them.
+    /// Room for a picture's pixels and where each column and row reads them, and for a gradient's table.
     words: Vec<u32>,
+    /// Room for the step each pixel of a gradient takes in its table.
+    steps: Vec<u8>,
     /// Room for the runs of a shadow, and for those of one colour of it.
     sunk: Option<RunSink>,
     one: Vec<(i32, i32, u32, u32)>,
@@ -656,6 +654,7 @@ impl Gpu {
             cut: kept::Cut::default(),
             kept: kept::Kept::default(),
             words: Vec::new(),
+            steps: Vec::new(),
             sunk: None,
             one: Vec::new(),
             mask_bytes: RefCell::new(Vec::new()),
@@ -1505,67 +1504,11 @@ impl Gpu {
                 }
                 (0, [straight(c), 0, 0, 0])
             }
-            Fill::Down(g, tall) => {
-                self.put_drawn();
-                let colors: Vec<u32> = (y0..y1)
-                    .map(|y| straight(g.at((y - o.y0) as u32, tall)))
-                    .collect();
-                let Some(at) = self.ramp(&colors, false) else {
+            Fill::Gradient(g, rect) => {
+                let Some(paint) = self.gradient_paint(g, (rect, o), (x0, x1), (y0, y1), 0) else {
                     return false;
                 };
-                (1, [at.0, at.1, y0 as u32, 0])
-            }
-            Fill::Across(g, wide) => {
-                self.put_drawn();
-                let colors: Vec<u32> = (x0..x1)
-                    .map(|x| straight(g.at((x - o.x0) as u32, wide)))
-                    .collect();
-                let Some(at) = self.ramp(&colors, true) else {
-                    return false;
-                };
-                (2, [at.0, at.1, x0 as u32, 0])
-            }
-            Fill::Steps(g, rect) => {
-                let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
-                if w * h + 1024 + 4 > self.room {
-                    return false;
-                }
-                let mut room = core::mem::take(&mut self.words);
-                room.clear();
-                room.extend((0..256).map(|k| straight(g.at(k, 256))));
-                let mut steps = core::mem::take(&mut self.cut.bytes);
-                steps.clear();
-                let ok = self.cpu.get_mut().gpu_gradient_steps(
-                    rect,
-                    g,
-                    o,
-                    (x0, x1),
-                    (y0, y1),
-                    &mut steps,
-                );
-                let paint = if ok {
-                    self.put_drawn();
-                    // Room for the table and the steps together, so that staging the table does not draw what
-                    // waits in between.
-                    let room_now = self.mask_bytes.get_mut().len().next_multiple_of(4);
-                    if room_now + 1024 + steps.len() > self.room {
-                        self.draw_sprites();
-                    }
-                    let table = self.stage_words(&room);
-                    // The bytes after the table, so the table and they are staged together.
-                    let at = self.stage_bytes(&steps);
-                    // Wrapping: the shader adds `y × w + x` back.
-                    let first = (y0 as u32).wrapping_mul(w as u32).wrapping_add(x0 as u32);
-                    Some([table, at.wrapping_sub(first), w as u32, 0])
-                } else {
-                    None
-                };
-                self.words = room;
-                self.cut.bytes = steps;
-                let Some(paint) = paint else {
-                    return false;
-                };
-                (4, paint)
+                paint
             }
         };
         self.put_drawn();
@@ -1581,6 +1524,65 @@ impl Gpu {
         };
         self.pending.get_mut().quad(q);
         true
+    }
+
+    /// The paint of gradient `g` filling `rect` (the current space; `o`, it placed) over columns `x0..x1` and rows
+    /// `y0..y1` (device pixels, inside the picture), as the quad shader reads it: its kind and words. Its colours go up
+    /// first: a ramp in the atlas (down, across), or a table of 256 and each pixel's step in it, staged (radial, at an
+    /// angle, a sweep), with room after them for `extra` bytes more staged with no draw between. `None` when there is
+    /// no room. (Past 2^14 the CPU engine's sums leave 64 bits and it draws rings: the steps are its, rings and all.)
+    fn gradient_paint(
+        &mut self,
+        g: &Gradient,
+        (rect, o): (Rect, cover::RoundRect),
+        (x0, x1): (i64, i64),
+        (y0, y1): (i64, i64),
+        extra: usize,
+    ) -> Option<(i32, [u32; 4])> {
+        use fusuma_render::effects::Direction;
+        let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
+        let tables = !matches!(g.direction, Direction::Vertical | Direction::Horizontal);
+        let need = extra + if tables { w * h + 1024 + 4 } else { 0 };
+        if need > self.room {
+            return None;
+        }
+        self.put_drawn();
+        if self.mask_bytes.get_mut().len().next_multiple_of(4) + need > self.room {
+            self.draw_sprites();
+        }
+        match g.direction {
+            Direction::Vertical => {
+                let colors: Vec<u32> = (y0..y1)
+                    .map(|y| straight(g.at((y - o.y0).clamp(0, i64::from(rect.h)) as u32, rect.h)))
+                    .collect();
+                let at = self.ramp(&colors, false)?;
+                return Some((1, [at.0, at.1, y0 as u32, 0]));
+            }
+            Direction::Horizontal => {
+                let colors: Vec<u32> = (x0..x1)
+                    .map(|x| straight(g.at((x - o.x0).clamp(0, i64::from(rect.w)) as u32, rect.w)))
+                    .collect();
+                let at = self.ramp(&colors, true)?;
+                return Some((2, [at.0, at.1, x0 as u32, 0]));
+            }
+            _ => {}
+        }
+        let mut table = core::mem::take(&mut self.words);
+        table.clear();
+        table.extend((0..256).map(|k| straight(g.at(k, 256))));
+        let mut steps = core::mem::take(&mut self.steps);
+        steps.clear();
+        self.cpu
+            .get_mut()
+            .gpu_gradient_steps(rect, g, o, (x0, x1), (y0, y1), &mut steps);
+        // The table and the steps after it, staged together (the room was made above).
+        let at = self.stage_words(&table);
+        let from = self.stage_bytes(&steps);
+        self.words = table;
+        self.steps = steps;
+        // Wrapping: the shader adds `y × w + x` back.
+        let first = (y0 as u32).wrapping_mul(w as u32).wrapping_add(x0 as u32);
+        Some((4, [at, from.wrapping_sub(first), w as u32, 0]))
     }
 
     /// Draws the coverage of `path` (filled, or stroked `stroke` wide) in `color`: what it covers wholly as plain
@@ -1703,6 +1705,91 @@ impl Gpu {
             };
             from += n;
             self.mask_quad(b, at, color, clips);
+        }
+        true
+    }
+
+    /// Fills `shape` in `rect` (or strokes it `stroke` wide) in `g` as the CPU engine paints a coverage in a gradient:
+    /// what it covers wholly as quads and its edges as masks, each pixel the colour `fill_gradient` of `rect` gives
+    /// it. `false`, with nothing done, when the CPU engine has to draw it (or nothing of it shows).
+    ///
+    /// # Errors
+    /// [`Error::TooComplex`] as the CPU engine gives it.
+    fn shape_gradient(
+        &mut self,
+        rect: Rect,
+        shape: Shape,
+        stroke: Option<u32>,
+        g: &Gradient,
+    ) -> Result<bool, Error<Infallible>> {
+        if !self.quads_ok() {
+            return Ok(false);
+        }
+        let whole = cover::Shape {
+            outer: round_rect(rect, 0),
+            inner: None,
+        };
+        let Some(Some((placed, _, _))) = self.cpu.get_mut().gpu_placed(whole) else {
+            return Ok(false);
+        };
+        let mut spans = core::mem::take(self.spans.get_mut());
+        let covered = self
+            .cpu
+            .get_mut()
+            .gpu_shape_cover(rect, shape, stroke, &mut spans);
+        let mut cut = core::mem::take(&mut self.cut);
+        cut.clear();
+        self.cut_runs(&spans.runs, &spans.alpha, &mut cut);
+        *self.spans.get_mut() = spans;
+        let ok = covered.map(|()| self.put_gradient_cut(&cut, (rect, placed.outer), g));
+        self.cut = cut;
+        ok
+    }
+
+    /// Puts `cut` on in `g` over `rect` (`o`, it placed); `false`, with nothing done, when the GPU cannot.
+    fn put_gradient_cut(
+        &mut self,
+        cut: &kept::Cut,
+        (rect, o): (Rect, cover::RoundRect),
+        g: &Gradient,
+    ) -> bool {
+        let area = cut.area();
+        if area[0] >= area[2] || area[1] >= area[3] {
+            return true;
+        }
+        let Some(clips) = self.clips_near(area) else {
+            return false;
+        };
+        let (xs, ys) = (
+            (i64::from(area[0]), i64::from(area[2])),
+            (i64::from(area[1]), i64::from(area[3])),
+        );
+        let Some((kind, paint)) = self.gradient_paint(g, (rect, o), xs, ys, cut.bytes.len()) else {
+            return false;
+        };
+        let masks = self.masks_open;
+        let quad = |area: [i32; 4], inner: [i32; 4], mask: i32| Quad {
+            area,
+            outer: area,
+            inner,
+            rads: [0, -1, kind, mask],
+            paint,
+            clips: clips.0,
+            clip_rads: clips.1,
+            masks,
+        };
+        for &a in &cut.solids {
+            let q = quad(a, [0; 4], 0);
+            self.pending.get_mut().quad(q);
+        }
+        let mut from = 0;
+        for &b in &cut.boxes {
+            let (w, h) = ((b[2] - b[0]) as usize, (b[3] - b[1]) as usize);
+            // Inside the room `gradient_paint` made: no draw between.
+            let at = self.stage_bytes(&cut.bytes[from..from + w * h]);
+            from += w * h;
+            let q = quad(b, [at as i32, w as i32, 0, 0], 1);
+            self.pending.get_mut().quad(q);
         }
         true
     }
@@ -1976,9 +2063,9 @@ impl Gpu {
         self.pending.get_mut().quad(Quad {
             area,
             outer: area,
-            inner: [0; 4],
+            inner: [at as i32, stride as i32, 0, 0],
             rads: [0, -1, 0, 1],
-            paint: [straight(color), at, stride, 0],
+            paint: [straight(color), 0, 0, 0],
             clips: clips.0,
             clip_rads: clips.1,
             masks: self.masks_open,
@@ -2260,21 +2347,11 @@ impl Renderer for Gpu {
         radius: u32,
         gradient: Gradient,
     ) -> Result<(), Self::Error> {
-        let fill = match gradient.direction {
-            fusuma_render::effects::Direction::Vertical => Some(Fill::Down(&gradient, rect.h)),
-            fusuma_render::effects::Direction::Horizontal => Some(Fill::Across(&gradient, rect.w)),
-            // Past this the CPU engine's sums leave 64 bits, and it draws rings.
-            _ if rect.w.max(rect.h) <= 1 << 14 => Some(Fill::Steps(&gradient, rect)),
-            _ => None,
-        };
         let shape = cover::Shape {
             outer: round_rect(rect, i64::from(radius) * 256),
             inner: None,
         };
-        if let Some(fill) = fill
-            && !rect.is_empty()
-            && self.quad(shape, fill)
-        {
+        if !rect.is_empty() && self.quad(shape, Fill::Gradient(&gradient, rect)) {
             return Ok(());
         }
         self.cpu(|c| c.fill_gradient(rect, radius, gradient))
@@ -2312,11 +2389,13 @@ impl Renderer for Gpu {
         {
             return fusuma_render::shape::fill(self, rect, shape, paint);
         }
-        // Another shape in one colour (a squircle, corners of their own): its coverage, mixed on the GPU.
-        if matches!(paint, Paint::Solid(_)) {
-            return self.sunk(|c| c.fill_shape(rect, shape, paint));
+        // Another shape (a squircle, corners of their own): its coverage, mixed on the GPU in one colour or each
+        // pixel's of a gradient.
+        match paint {
+            Paint::Solid(_) => self.sunk(|c| c.fill_shape(rect, shape, paint)),
+            Paint::Gradient(g) if self.shape_gradient(rect, shape, None, &g)? => Ok(()),
+            Paint::Gradient(_) => self.cpu(|c| c.fill_shape(rect, shape, paint)),
         }
-        self.cpu(|c| c.fill_shape(rect, shape, paint))
     }
 
     fn stroke_shape(
@@ -2330,10 +2409,13 @@ impl Renderer for Gpu {
         if self.quads_ok() && ((square && solid) || border.width == 0) {
             return fusuma_render::shape::stroke(self, rect, shape, border);
         }
-        if solid {
-            return self.sunk(|c| c.stroke_shape(rect, shape, border));
+        match border.paint {
+            Paint::Solid(_) => self.sunk(|c| c.stroke_shape(rect, shape, border)),
+            Paint::Gradient(g) if self.shape_gradient(rect, shape, Some(border.width), &g)? => {
+                Ok(())
+            }
+            Paint::Gradient(_) => self.cpu(|c| c.stroke_shape(rect, shape, border)),
         }
-        self.cpu(|c| c.stroke_shape(rect, shape, border))
     }
 
     fn push_layer(&mut self, rect: Rect, alpha: u8) -> Result<bool, Self::Error> {

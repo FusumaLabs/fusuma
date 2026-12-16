@@ -13,8 +13,9 @@ struct Size { size: vec2<f32>, pad: vec2<f32> };
 struct Out {
     @builtin(position) pos: vec4<f32>,
     // The outer box and the hole (x0, y0, x1, y1, device pixels), their radii in 1/256 px (the hole's below 0 when
-    // there is none), the kind of paint and of coverage (1 for a mask, whose box is `outer`), and the paint: a colour
-    // (and where the mask's bytes start, and its width), or a row of the atlas holding a gradient's colours.
+    // there is none), the kind of paint and of coverage (1 for a mask, whose box is `outer` and whose bytes start at
+    // `inner.x`, rows `inner.y` apart), and the paint: a colour, a row of the atlas holding a gradient's colours, a
+    // gradient's table and steps, or a picture.
     @location(0) @interpolate(flat) outer: vec4<i32>,
     @location(1) @interpolate(flat) inner: vec4<i32>,
     @location(2) @interpolate(flat) rads: vec4<i32>,
@@ -164,7 +165,7 @@ fn picture(v: Out, x: i32, y: i32) -> vec4<u32> {
     let y = i32(floor(v.pos.y));
     var cov: i32;
     if v.rads.w == 1 {
-        let at = v.paint.y + u32(y - v.outer.y) * v.paint.z + u32(x - v.outer.x);
+        let at = u32(v.inner.x) + u32(y - v.outer.y) * u32(v.inner.y) + u32(x - v.outer.x);
         cov = i32((masks[at >> 2u] >> ((at & 3u) * 8u)) & 255u);
     } else {
         cov = cover(v.outer, v.rads.x, x, y);
