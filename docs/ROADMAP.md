@@ -22,8 +22,8 @@ evidence of what is done.
 
 - [ ] **sumie S2 leftovers:** text at run time not ticked in the plan (done on the desktop; bitmap emoji CBDT and sbix
   missing, atlas pages not shared with the GPU engine); a shape whose corners differ casts the shadow of its largest
-  radius; a backdrop blur under a transform reports false; the filler's cost per row; `complex_scene` re-measured
-- [ ] **sumie S3, the GPU engine:** pipelines for what still goes through the CPU engine (`draw_shader`, a backdrop blur under a rotation or inside more than 4 path clips); exact on lavapipe and
+  radius; the filler's cost per row; `complex_scene` re-measured
+- [ ] **sumie S3, the GPU engine:** pipelines for what still goes through the CPU engine (`draw_shader`); exact on lavapipe and
   WARP too (the blend in the shader), only if wanted
 - [ ] **sumie S5, effects:** Kawase backdrop with the full `BackdropFx`, `Paint::Shader`, `Filter::Shader`, the screen
   shader (SHADERS H3, the fragment shader door), turning borders, glow, kept layers with transforms; a Compositor

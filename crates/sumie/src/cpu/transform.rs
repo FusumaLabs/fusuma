@@ -141,16 +141,23 @@ where
         Ok((!plain && !area.is_empty()).then_some(area))
     }
 
-    /// For the GPU engine, which draws a group alone and puts it back itself: opens a layer as `push_alone` does (the
-    /// clip set to its area) that keeps nothing here. Its area, the device box of `rect` and the part of the area inside
-    /// the clip, where the group is put back (device pixels), or `None` when it has no area (a layer that does nothing
-    /// is open).
     /// For the GPU engine: the clip's box and the move from user space to device pixels.
     #[cfg(feature = "gpu")]
     pub(crate) const fn gpu_clip(&self) -> (Rect, (i32, i32)) {
         (self.state.clip, (self.state.tx, self.state.ty))
     }
 
+    /// For the GPU engine: drops the transform past the translation, until the state is restored. The clips stay:
+    /// they are in device pixels.
+    #[cfg(feature = "gpu")]
+    pub(crate) const fn gpu_untransform(&mut self) {
+        self.state.xf = None;
+    }
+
+    /// For the GPU engine, which draws a group alone and puts it back itself: opens a layer as `push_alone` does (the
+    /// clip set to its area) that keeps nothing here. Its area, the device box of `rect` and the part of the area inside
+    /// the clip, where the group is put back (device pixels), or `None` when it has no area (a layer that does nothing
+    /// is open).
     #[cfg(feature = "gpu")]
     pub(crate) fn gpu_push_alone(
         &mut self,

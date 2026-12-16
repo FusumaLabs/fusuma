@@ -59,7 +59,7 @@ impl Dirty {
     }
 }
 
-/// An RGBA8 picture and the box written to it since [`take`](Self::take).
+/// An RGBA8 picture and the box written to it since [`take_runs`](Self::take_runs).
 #[derive(Debug)]
 pub(super) struct Tracked {
     pub frame: Frame32<Vec<u32>>,
@@ -67,8 +67,6 @@ pub(super) struct Tracked {
     /// Each pixel mixed once over nothing with an opaque colour: that colour (straight `0xAARRGGBB`) with the
     /// coverage for alpha. Naught when the pixel is its 8 bits (`frame`).
     fine: Vec<u32>,
-    /// Whether `fine` is kept up (not while the picture is a copy of the GPU's: that goes back in 8 bits).
-    pub keep_fine: bool,
     /// Which tiles (`TILE` pixels square, row by row) were written.
     tiles: Vec<bool>,
     /// How many tiles across.
@@ -85,7 +83,6 @@ impl Tracked {
             frame: Frame32::new(w, h, alloc::vec![0u32; n])?,
             dirty: Dirty::NONE,
             fine: alloc::vec![0; n],
-            keep_fine: true,
             tiles: alloc::vec![false; tiles(w) * tiles(h)],
             across: tiles(w),
         })
@@ -209,7 +206,7 @@ impl Tracked {
             i32::from(self.frame.width()),
             i32::from(self.frame.height()),
         );
-        if !self.keep_fine || !(0..h).contains(&y) {
+        if !(0..h).contains(&y) {
             return;
         }
         let row = (y * w) as usize;
@@ -232,9 +229,6 @@ impl Tracked {
 
     /// Forgets the fine values of `x0..x1` by `y0..y1`: what is written there is its 8 bits.
     fn coarse(&mut self, x0: i32, y0: i32, x1: i32, y1: i32) {
-        if !self.keep_fine {
-            return;
-        }
         let (w, h) = (
             i32::from(self.frame.width()),
             i32::from(self.frame.height()),
@@ -246,16 +240,6 @@ impl Tracked {
         }
     }
 
-    /// The box written since the last call, within the picture; it starts again empty.
-    pub fn take(&mut self) -> Dirty {
-        let (w, h) = (
-            i32::from(self.frame.width()),
-            i32::from(self.frame.height()),
-        );
-        self.tiles.fill(false);
-        core::mem::replace(&mut self.dirty, Dirty::NONE).within(w, h)
-    }
-
     /// Makes the box `d` transparent again, without counting it as written.
     pub fn wipe(&mut self, d: Dirty) {
         let area = Rectangle::new(
@@ -263,9 +247,7 @@ impl Tracked {
             Size::new((d.x1 - d.x0).max(0) as u32, (d.y1 - d.y0).max(0) as u32),
         );
         let _ = self.frame.fill_solid(&area, Rgba8(0));
-        let keep = core::mem::replace(&mut self.keep_fine, true);
         self.coarse(d.x0, d.y0, d.x1, d.y1);
-        self.keep_fine = keep;
     }
 
     fn row(&mut self, x: i32, y: i32, n: usize) {
@@ -295,7 +277,7 @@ impl DrawTarget for Tracked {
         pixels: I,
     ) -> Result<(), Infallible> {
         let mut d = self.dirty;
-        let (frame, fine, keep) = (&mut self.frame, &mut self.fine, self.keep_fine);
+        let (frame, fine) = (&mut self.frame, &mut self.fine);
         let (w, h) = (i32::from(frame.width()), i32::from(frame.height()));
         let (tiles, across) = (&mut self.tiles, self.across);
         let res = frame.draw_iter(pixels.into_iter().inspect(|p| {
@@ -303,9 +285,7 @@ impl DrawTarget for Tracked {
             d.add(x, y, x.saturating_add(1), y.saturating_add(1));
             if (0..w).contains(&x) && (0..h).contains(&y) {
                 tiles[(y / TILE) as usize * across + (x / TILE) as usize] = true;
-                if keep {
-                    fine[(y * w + x) as usize] = 0;
-                }
+                fine[(y * w + x) as usize] = 0;
             }
         }));
         self.dirty = d;
@@ -374,5 +354,28 @@ impl Blend<Rgba8> for Tracked {
         self.mark(x, y, x1, y1);
         self.coarse(x, y, x1, y1);
         self.frame.shift_rows(x, y, w, h, dy)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The engine clips its rows to the picture before it blends them, but a row above or below it, blended
+    /// straight, must change nothing and not fail (its fine values are not looked up).
+    #[test]
+    fn rows_outside_the_picture_blend_nothing() {
+        let mut t = Tracked::new(4, 4).unwrap();
+        let red = Rgba8(0xffff_0000);
+        for y in [-1, 4, i32::MIN, i32::MAX] {
+            t.blend_row(0, y, &[255; 4], red);
+            t.blend_span(-2, y, 8, 128, red);
+            t.blend_colors(1, y, &[200, 200], &[0xff00_ff00, 0xff00_00ff]);
+        }
+        assert!(t.frame.pixels().iter().all(|&p| p == 0));
+        // Inside, the same calls write and keep the fine value of an opaque colour mixed once.
+        t.blend_row(0, 1, &[255, 128, 0, 0], red);
+        assert_eq!(t.frame.pixels()[4], 0xffff_0000);
+        assert_eq!(t.fine[5], (128 << 24) | 0x00ff_0000);
     }
 }

@@ -418,7 +418,8 @@ Everything the toolkit draws through `fusuma-render-vello-cpu` today, and what i
   `a_scale_by_two_draws_what_twice_the_size_draws`, `text_and_images_are_drawn_through_the_transform`,
   `a_clip_under_a_turn_is_turned_and_moves_compose`, `transforms_compose_in_user_space_and_pictures_turn_with_them`,
   conformance `transforms`, fuzz `sumie_cpu` and `draw` (which found a group's box overflowing after a far move,
-  fixed). Open: a backdrop blur under a transform reports false (the caller draws its fallback)
+  fixed). A backdrop blur under a transform is drawn too (in device pixels, through the turned clip):
+  `backdrop_blurs_are_the_cpu_engines_pixels` asks that it reports true
 - [ ] text at run time: `skrifa` outlines through our filler into the atlas, sub-pixel positions, colour glyphs and
   hinting from the ported glyph code. Done (feature `text`, on for the desktop through `fusuma`'s `fonts`): Parley lays
   text out (`fusuma-text`, the same engine Vello's adapter uses, so measures, carets, hit tests and selections are
@@ -686,6 +687,16 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    (under a turn, or inside more clips by a path than `MASK_LAYERS`), and the code that kept layers on the copy was
    removed. Mutants killed but one, equivalent (a check that skips a pass over a box of no size).
 
+   Then the copy went too (2026-12-16). The white box a backdrop blur draws for its coverage covers the clip's box in
+   device pixels, so it is drawn with the transform dropped (the clips are device pixels already, a turned one a
+   mask), and inside more clips by a path than the quads take the CPU engine draws it and it goes on as a sprite: the
+   same coverage either way, and the same pass blurs. `Gpu::read_backs` counts the read-backs;
+   `backdrop_blurs_are_the_cpu_engines_pixels` draws its turned and six-path backdrops with none, and to the bit
+   (Metal and lavapipe). The copy's code (`mirror`, `unmirror`, `upload`, `Tracked::take`, the fine values switched
+   off) was removed, and a browser draws these blurs instead of reporting false. Mutants killed but one, equivalent
+   (the check that skips the passes for a backdrop clipped to nothing); `rows_outside_the_picture_blend_nothing`
+   holds the row guard the fine values kept.
+
    Pictures with an id (`Image::keep`) are kept in the atlas from frame to frame: their pixels go up once, and each
    draw stages only its columns and rows. A picture larger than a quarter of the atlas is not kept (a few large ones
    would empty it each frame); the same id at another size is another picture; an atlas emptied between draws forgets
@@ -699,7 +710,7 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    draws with the GPU engine on the browser's WebGPU and copies the picture into the canvas's texture on the GPU, so
    nothing is read back. It asks for the adapter before it touches the canvas. Without WebGPU, or with
    `?renderer=cpu`, it draws on the CPU as before. A browser cannot wait for a read-back: `read` is empty there, and a
-   backdrop blur the GPU cannot clip is not drawn (`Ok(false)`, as a backend without the effect). In Chrome on Metal,
+   backdrop blur is drawn as on the desktop, since none reads back any more (below). In Chrome on Metal,
    the home page, Typography, Effects and Elevation pages are pixel-identical between `?renderer=cpu` and WebGPU
    (`magick compare` AE 0). Scrolling the home page takes 0.68 ms a frame on WebGPU against 1.11 on the CPU. The wasm
    grows from 5.9 to 6.6 MB, so the feature is off by default; CI builds both.

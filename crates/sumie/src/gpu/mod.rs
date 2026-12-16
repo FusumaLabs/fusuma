@@ -8,8 +8,8 @@
 //! the box of what was written, so the sprite is no larger than what was drawn.
 //!
 //! Layers are the GPU's (`fade`): the picture under a group is copied aside on the GPU, the group drawn in place, and
-//! one pass puts it back. A backdrop blur the GPU cannot clip (under a transform, inside more clips by a path than it
-//! takes) is drawn by the CPU engine on a copy of the picture read back, and the part it changed written back.
+//! one pass puts it back. A backdrop blur is the same: the picture under it kept, the coverage of its clips drawn in
+//! its place, and the picture kept blurred and put back by that coverage. Drawing never reads the picture back.
 //!
 //! The state (saves, clips, translations, transforms) is the CPU engine's, so both draw in the same place.
 
@@ -432,8 +432,6 @@ pub struct Gpu {
     pending: RefCell<Pending>,
     /// The picture read back, kept until something is drawn.
     seen: RefCell<Option<Vec<u32>>>,
-    /// The CPU picture is a copy of the target (a layer or a backdrop is being drawn on it), and how many layers are open.
-    mirrored: bool,
     /// The layers open, innermost last, the GPU's putting back of those it puts back itself, and the masks of the mask
     /// layers among them, innermost last.
     open: Vec<Open>,
@@ -443,6 +441,8 @@ pub struct Gpu {
     outside: std::collections::HashMap<u64, Outside>,
     /// The bytes sent to the GPU so far.
     sent: core::cell::Cell<u64>,
+    /// How many times the picture was read back.
+    reads: core::cell::Cell<u64>,
 }
 
 /// An open layer, as the GPU engine holds it.
@@ -459,7 +459,6 @@ impl core::fmt::Debug for Gpu {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Gpu")
             .field("size", &(self.target.width(), self.target.height()))
-            .field("mirrored", &self.mirrored)
             .finish_non_exhaustive()
     }
 }
@@ -676,12 +675,12 @@ impl Gpu {
                 shelves: Shelves::new(aw, ah),
             }),
             seen: RefCell::new(None),
-            mirrored: false,
             open: Vec::new(),
             fade,
             group_masks: Vec::new(),
             outside: std::collections::HashMap::new(),
             sent: core::cell::Cell::new(0),
+            reads: core::cell::Cell::new(0),
         };
         Ok(gpu)
     }
@@ -937,6 +936,12 @@ impl Gpu {
         self.sent.get()
     }
 
+    /// How many times the picture was read back from the GPU since the engine was made (`pixel`, `read`):
+    /// each waits for the GPU. Drawing never reads it back.
+    pub fn read_backs(&self) -> u64 {
+        self.reads.get()
+    }
+
     fn send(&self, bytes: usize) {
         self.sent.set(self.sent.get() + bytes as u64);
     }
@@ -1173,6 +1178,7 @@ impl Gpu {
             return;
         }
         self.draw_sprites();
+        self.reads.set(self.reads.get() + 1);
         let (w, h) = (self.target.width(), self.target.height());
         let row = (w * 4).next_multiple_of(256);
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -1226,41 +1232,6 @@ impl Gpu {
             buffer.unmap();
         }
         *self.seen.borrow_mut() = Some(out);
-    }
-
-    /// Writes the box `d` of the CPU picture into `texture` at `at`.
-    fn upload(&self, texture: &wgpu::Texture, d: Dirty, at: (u32, u32)) {
-        let cpu = self.cpu.borrow();
-        let fw = usize::from(cpu.target().frame.width());
-        let pixels = cpu.target().frame.pixels();
-        let (x0, y0) = (d.x0 as usize, d.y0 as usize);
-        let (w, h) = ((d.x1 - d.x0) as u32, (d.y1 - d.y0) as u32);
-        let from = y0 * fw + x0;
-        let to = (d.y1 as usize - 1) * fw + d.x1 as usize;
-        self.send((to - from) * 4);
-        self.queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d {
-                    x: at.0,
-                    y: at.1,
-                    z: 0,
-                },
-                aspect: wgpu::TextureAspect::All,
-            },
-            bytemuck::cast_slice(&pixels[from..to]),
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(fw as u32 * 4),
-                rows_per_image: None,
-            },
-            wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-        );
     }
 
     /// Puts on what the CPU engine drew since the last time, a sprite for each run of tiles written, and makes its
@@ -1327,47 +1298,6 @@ impl Gpu {
     /// Draws with the CPU engine; what it drew goes on as a sprite.
     fn cpu<R>(&mut self, f: impl FnOnce(&mut Cpu) -> R) -> R {
         f(self.cpu.get_mut())
-    }
-
-    /// The CPU picture made a copy of the target, for what reads the picture.
-    fn mirror(&mut self) {
-        if self.mirrored {
-            return;
-        }
-        self.flush();
-        self.read_back();
-        let picture = self.seen.get_mut().take().unwrap_or_default();
-        self.cpu.get_mut().target_mut().keep_fine = false;
-        let frame = &mut self.cpu.get_mut().target_mut().frame;
-        let w = usize::from(frame.width());
-        for (y, line) in picture.chunks_exact(w).enumerate() {
-            crate::Blend::put_colors(frame, 0, y as i32, line);
-        }
-        self.mirrored = true;
-    }
-
-    /// Writes what was drawn on the copy back to the target, and makes the CPU picture transparent again.
-    fn unmirror(&mut self) {
-        if !self.mirrored {
-            return;
-        }
-        let d = self.cpu.get_mut().target_mut().take();
-        if !d.is_empty() {
-            self.upload(&self.target, d, (d.x0 as u32, d.y0 as u32));
-        }
-        let (w, h) = (
-            i32::from(self.cpu.get_mut().target().frame.width()),
-            i32::from(self.cpu.get_mut().target().frame.height()),
-        );
-        self.cpu.get_mut().target_mut().wipe(Dirty {
-            x0: 0,
-            y0: 0,
-            x1: w,
-            y1: h,
-        });
-        self.cpu.get_mut().target_mut().keep_fine = true;
-        self.mirrored = false;
-        *self.seen.get_mut() = None;
     }
 
     /// Opens a layer mixed back by `alpha` in `mode`: on the GPU (`fade`) unless the CPU engine draws on a copy
@@ -2450,41 +2380,32 @@ impl Renderer for Gpu {
         // On the GPU: the area kept and cleared, an opaque white box drawn through the clips (which leaves their
         // coverage in its alpha), and the kept picture blurred and put over itself by that coverage. A blur of 0 is
         // one box of one pixel, the picture as it is, and an empty box has no area: both leave it as it is.
+        //
+        // The box covers the clip's box in device pixels, so it is drawn with no transform (the clips are in device
+        // pixels already, a turned rectangle among them as a mask); inside more clips by a path than the quads take,
+        // the CPU engine draws it and it goes on as a sprite, the same coverage. Nothing is read back.
         self.save()?;
         self.clip_rounded(rect, radius)?;
-        if self.quads_ok() {
-            let (area, (tx, ty)) = self.cpu.get_mut().gpu_clip();
-            {
-                if !area.is_empty() {
-                    self.flush();
-                    let depth = self.open.len();
-                    self.fade
-                        .keep(&self.device, &self.queue, &self.target, (depth, area, true));
-                    let user = Rect::new(area.x - tx, area.y - ty, area.w, area.h);
-                    self.fill_rect(user, 0, Color::rgb(255, 255, 255))?;
-                    self.flush();
-                    let (passes, reach) = fusuma_render::blur_passes(blur);
-                    self.fade.end(
-                        (&self.device, &self.queue, &self.target),
-                        (depth, area, area),
-                        fade::End::Backdrop { passes, reach },
-                        &[],
-                    );
-                }
-                return self.restore().map(|()| true);
-            }
+        let (area, (tx, ty)) = self.cpu.get_mut().gpu_clip();
+        if !area.is_empty() {
+            self.flush();
+            let depth = self.open.len();
+            self.fade
+                .keep(&self.device, &self.queue, &self.target, (depth, area, true));
+            let user = Rect::new(area.x - tx, area.y - ty, area.w, area.h);
+            // The transform is back with the `restore` below.
+            self.cpu.get_mut().gpu_untransform();
+            self.fill_rect(user, 0, Color::rgb(255, 255, 255))?;
+            self.flush();
+            let (passes, reach) = fusuma_render::blur_passes(blur);
+            self.fade.end(
+                (&self.device, &self.queue, &self.target),
+                (depth, area, area),
+                fade::End::Backdrop { passes, reach },
+                &[],
+            );
         }
-        self.restore()?;
-        // A browser cannot read the picture back while it waits: not drawn, as by a backend without the effect.
-        if cfg!(target_arch = "wasm32") {
-            return Ok(false);
-        }
-        // It reads the picture: drawn on the copy.
-        self.mirror();
-        *self.seen.get_mut() = None;
-        let r = self.cpu.get_mut().blur_backdrop(rect, radius, blur);
-        self.unmirror();
-        r
+        self.restore().map(|()| true)
     }
 
     fn push_blur_layer(&mut self, rect: Rect, sigma: u32) -> Result<bool, Self::Error> {

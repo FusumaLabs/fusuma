@@ -1623,8 +1623,7 @@ where
     )
     .unwrap();
     r.pop_layer().unwrap();
-    // Inside a mask layer under a turn (the CPU engine draws on a copy), inside more clips by a path than the GPU
-    // takes, and under a turn (the CPU engine draws them).
+    // Inside a mask layer under a turn, inside more clips by a path than the GPU's quads take, and under a turn.
     r.save().unwrap();
     r.transform(fusuma_render::Affine([1.0, 0.1, -0.1, 1.0, 150.0, 10.0]))
         .unwrap();
@@ -1657,12 +1656,12 @@ where
         ];
         r.clip_path(&d).unwrap();
     }
-    r.blur_backdrop(Rect::new(240, 0, 80, 100), 4, 3).unwrap();
+    assert!(r.blur_backdrop(Rect::new(240, 0, 80, 100), 4, 3).unwrap());
     r.restore().unwrap();
     r.save().unwrap();
     r.transform(fusuma_render::Affine([0.9, 0.4, -0.4, 0.9, 60.0, 120.0]))
         .unwrap();
-    r.blur_backdrop(Rect::new(0, 0, 60, 40), 8, 5).unwrap();
+    assert!(r.blur_backdrop(Rect::new(0, 0, 60, 40), 8, 5).unwrap());
     r.restore().unwrap();
     assert!(r.blur_backdrop(Rect::new(-90, -90, 20, 20), 4, 4).unwrap());
     assert!(r.blur_backdrop(Rect::new(10, 10, 0, 20), 4, 4).unwrap());
@@ -1676,8 +1675,11 @@ fn backdrop_blurs_are_the_cpu_engines_pixels() {
     let Some(mut g) = gpu(320, 240) else { return };
     let mut c = cpu_twin(320, 240);
     backdrops(&mut g);
+    // Under a turn and inside more clips by a path than the quads take too: the GPU's, nothing read back.
+    assert_eq!(g.read_backs(), 0);
     backdrops(&mut c);
     let (mean, most, at) = apart(&g, &c, 320, 240);
+    assert_eq!(g.read_backs(), 1);
     eprintln!("backdrops: mean {mean:.4}/255, largest {most} at {at:?}");
     same(most, mean, at);
 }
