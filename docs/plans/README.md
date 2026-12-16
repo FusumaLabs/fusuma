@@ -51,6 +51,8 @@ them.
 
 ## Order
 
+`NEXT.md` is the short end of this: where each part stands and the small packages a worker agent takes now.
+
 **`sumie` is first.** The S packages are the main line and are never left waiting; the others are taken beside them,
 by other agents or when an S package is blocked. Take the topmost package whose "needs" are ticked. Packages that
 share files are not worked on at the same time.

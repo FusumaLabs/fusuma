@@ -15,10 +15,11 @@ Waveshare ESP32-S3-Touch-AMOLED-2.06 (410x502), the P4 the Waveshare ESP32-P4 7"
 6. **One screen description, phones and e-paper** (built, not run on hardware; see [Screens](#screens-one-description-on-every-platform),
    [E-paper](#e-paper-reflective-panels) and [Mobile](#mobile)): the Sticky and the phone hosts are next to test.
 
-## Open now (2026-12-14, from `docs/plans/`)
+## Open now (2026-12-16, from `docs/plans/`)
 
 The plans' packages in their order (`docs/plans/README.md`); each line names what is left, the entries below have the
-evidence of what is done.
+evidence of what is done. `docs/plans/NEXT.md` holds the evaluation of 2026-12-16 and the queue of small packages
+(W1 to W7) a worker agent takes one at a time.
 
 - [ ] **sumie S2 leftovers:** text at run time not ticked in the plan (done on the desktop; bitmap emoji CBDT and sbix
   missing, atlas pages not shared with the GPU engine); a shape whose corners differ casts the shadow of its largest
@@ -34,7 +35,10 @@ evidence of what is done.
 - [ ] **sumie S6:** retained chunks by node, instance buffers written in part, GPU strips for large paths, CPU threads;
   measured in instructions for "one label changed"
 - [ ] **TSUBO T0-T6:** a layout benchmark and `bench.json`, Taffy's fixtures as a score, `Style` in two parts, one
-  algorithm under two walks, CSS coverage and oracles (nothing started)
+  algorithm under two walks, CSS coverage and oracles (no phase ticked; the review's four flex bugs are fixed and the
+  baseline rule is one function, `flex::lined`)
+- [ ] **Thin tests** (by reading, measured with `cargo mutants` in NEXT W1 and W2): tsubo `anchor::place`, `Run::place`
+  with sticky, `flex::hold`; sumie `cpu/transform.rs`, `cpu/icon.rs`, `paint_color`
 - [ ] **ELEVATION 2-7:** six levels and the spec as data, no room taken (ink rectangles in damage), tone, state and
   motion of levels, roles, scrim, gallery (level 1, `draw_elevation`, is done)
 - [ ] **MOTION M1-M6:** motion tokens, enter/exit/stagger, scale and rotate, two axes, kept layers in motion, the Motion
@@ -42,6 +46,7 @@ evidence of what is done.
 - [ ] **CRATES C1-C5:** the half release yanked and made impossible, small crates merged, phones by target, the layers
   checked in CI, the palette as the source of colours
 - [ ] **REVIEW:** the five small API items, text (bidirectional, IME), release 0.3.0
+- CI: `test (macos-latest)` is cancelled at about 15 minutes with no log on every run (not diagnosed)
 - CI: the repository is public, so every job runs on GitHub's runners (no `CI_RUNNER` variable). The self-hosted
   runners (`proxmox-microlab-de`, `-2`; the old `proxmox-ci` names are left offline) are for private repositories:
   their runner group does not take public ones, so a job labelled `proxmox` here waits forever
