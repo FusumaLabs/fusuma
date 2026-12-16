@@ -610,6 +610,18 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    quad each (`colour_glyphs_drawn_again_send_nothing_more`, also clipped away to the side and above);
    `colour_glyphs_too_large_to_keep_leave_the_kept_ones` holds the quarter-of-the-atlas rule.
 
+   The damage path timed (`gpu_pages::a_small_change_is_drawn_as_the_cpu_and_timed`, M-series Mac, Metal): a click on
+   the Buttons page redraws its button and count, 9 789 pixels (Fusuma) and 9 997 (Cyberdeck), the same picture as
+   the CPU engine. The GPU engine takes 0.39 to 0.45 ms waited for, of which 0.17 to 0.20 on the CPU's side (the
+   commands made and `Queue::write_buffer`), sending 6 KB (Fusuma) and 26 KB (Cyberdeck, whose hatch the CPU engine
+   still draws); one pixel drawn and waited for is 0.19 to 0.24 ms, the floor of a submission. The CPU engine takes
+   0.11 to 0.16 ms. So a small change costs the GPU engine its submission, not its uploads: 26 KB through
+   `write_buffer` is far under the floor, and a window that does not wait for the GPU (it presents) pays only the
+   CPU's side. A staging belt would not pay; drawing a small damage on the CPU and putting it on as a sprite would
+   save under 0.3 ms a frame, not worth a second path. Whole pages on the same day: Fusuma 16.4 ms in a row against
+   the CPU engine's 16.5, Cyberdeck 19.8 against 23.9 (the machine slower than on the day of the 11.7 above; the
+   commit before the gradient shapes measures the same).
+
    Glyphs and paths kept on the GPU (`gpu/atlas.rs`): an 8 MB region after the frame's own in the masks' buffer.
    A glyph mask kept by the CPU engine's cache has a serial; its whole mask goes in the atlas once and each glyph
    reads it with its own row stride, so text is no longer copied up each frame. A path drawn again puts its edge

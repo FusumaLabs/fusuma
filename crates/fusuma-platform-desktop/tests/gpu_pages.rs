@@ -136,3 +136,102 @@ fn the_gpu_draws_every_page_as_the_cpu() {
 fn wgpu_wait() -> fusuma::sumie::gpu::PollType {
     fusuma::sumie::gpu::PollType::wait_indefinitely()
 }
+
+/// The damage path: a frame where one label changes (the Buttons page's count, after a click), drawn by the GPU
+/// engine and the CPU engine from what the last frame left. The rectangle redrawn, the bytes the GPU engine sent for
+/// it, how long each took (the GPU's waited for), and the pictures still the same.
+#[test]
+#[ignore = "the S3 gate's measure: run on its own"]
+fn a_small_change_is_drawn_as_the_cpu_and_timed() {
+    use fusuma::render::Point;
+    use fusuma::{App, Pointer};
+    let (w, h) = (1024u32, 600u32);
+    let Ok(mut g) = Gpu::new(w, h) else {
+        eprintln!("no GPU, skipped");
+        return;
+    };
+    let mut c = fusuma::sumie::new(w, h).unwrap();
+    let start = |design| {
+        let mut s = Showcase::new(w, h);
+        s.set_design(design);
+        s.set_start(Some("Buttons"), Some(true), None, true, false);
+        s
+    };
+    for design in [0u8, 1] {
+        let (mut sg, mut sc) = (start(design), start(design));
+        sg.frame(&mut g).unwrap();
+        sc.frame(&mut c).unwrap();
+        let mut button = None;
+        sg.semantics(&mut |n| {
+            if n.name == "Click me" {
+                button = Some(n.rect);
+            }
+        });
+        let b = button.expect("the Buttons page has a Click me button");
+        let at = Point::new(b.x + b.w as i32 / 2, b.y + b.h as i32 / 2);
+        let (mut tg, mut tc, mut sent, mut area) = (f64::MAX, f64::MAX, u64::MAX, 0u64);
+        let mut side = f64::MAX;
+        for _ in 0..12 {
+            for s in [&mut sg, &mut sc] {
+                s.pointer(Pointer::Down(at));
+                s.pointer(Pointer::Up(at));
+                // Past the press's fade: the frame timed is the label alone.
+                App::tick(s, 1000);
+            }
+            let before = g.sent();
+            let t = std::time::Instant::now();
+            let drawn = sg.frame(&mut g).unwrap();
+            g.texture();
+            side = side.min(t.elapsed().as_secs_f64() * 1e3);
+            g.device().poll(wgpu_wait()).ok();
+            tg = tg.min(t.elapsed().as_secs_f64() * 1e3);
+            sent = sent.min(g.sent() - before);
+            let t = std::time::Instant::now();
+            sc.frame(&mut c).unwrap();
+            tc = tc.min(t.elapsed().as_secs_f64() * 1e3);
+            // The parts redrawn (the button's and the label's), not the box around them.
+            let parts: u64 = sg
+                .frame_rects()
+                .iter()
+                .map(|r| u64::from(r.w) * u64::from(r.h))
+                .sum();
+            area = if parts > 0 {
+                parts
+            } else {
+                drawn.map_or(0, |r| u64::from(r.w) * u64::from(r.h))
+            };
+        }
+        // The floor: one pixel drawn, its submission waited for (the pixel is put back as it was).
+        let mut floor = f64::MAX;
+        for _ in 0..12 {
+            let p = g.pixel(0, 0).unwrap();
+            let t = std::time::Instant::now();
+            fusuma::render::Renderer::fill_rect(
+                &mut g,
+                fusuma::render::Rect::new(0, 0, 1, 1),
+                0,
+                p,
+            )
+            .unwrap();
+            g.texture();
+            g.device().poll(wgpu_wait()).ok();
+            floor = floor.min(t.elapsed().as_secs_f64() * 1e3);
+        }
+        let (mut sum, mut most) = (0u64, 0u8);
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                let (p, q) = (g.pixel(x, y).unwrap(), c.pixel(x, y).unwrap());
+                let d = [p.r.abs_diff(q.r), p.g.abs_diff(q.g), p.b.abs_diff(q.b)];
+                sum += d.iter().map(|&v| u64::from(v)).sum::<u64>();
+                most = most.max(d.into_iter().max().unwrap_or(0));
+            }
+        }
+        let mean = sum as f64 / f64::from(3 * w * h);
+        eprintln!(
+            "{}: a click redraws {area} px; gpu {tg:.3} ms (one pixel: {floor:.3}; on the CPU's side, not waited for: {side:.3}) sending {sent} bytes, cpu {tc:.3} ms; mean {mean:.3} largest {most}",
+            ["fusuma", "cyberdeck"][usize::from(design)]
+        );
+        assert!(area > 0 && area < u64::from(w * h) / 3, "{area}");
+        assert!(mean < 0.01 && most <= 1, "{mean} {most}");
+    }
+}
