@@ -152,6 +152,44 @@ mod tests {
     }
 
     #[test]
+    fn the_gap_counts_in_whether_a_panel_fits() {
+        // One pixel too far over with its gap: it flips to the other side, which fits. (Without the gap it would fit.)
+        assert_eq!(
+            put(Rect::new(80, 67, 20, 10), Side::Below, Align::Start).y,
+            43
+        );
+        assert_eq!(
+            put(Rect::new(80, 23, 20, 10), Side::Above, Align::Start).y,
+            37
+        );
+        assert_eq!(
+            put(Rect::new(137, 40, 20, 10), Side::Right, Align::Start).x,
+            93
+        );
+        assert_eq!(
+            put(Rect::new(43, 40, 20, 10), Side::Left, Align::Start).x,
+            67
+        );
+    }
+
+    #[test]
+    fn a_panel_beside_its_anchor_is_held_inside_on_both_axes() {
+        // A screen 60 wide: neither side of the anchor has room for 40 and a gap, so the panel stays on its side and is
+        // pushed back from the right edge, or from the left one.
+        let narrow = Rect::new(0, 0, 60, 100);
+        let anchor = Rect::new(20, 40, 20, 10);
+        let on = |side| place(anchor, PANEL, narrow, side, Align::Start, 4);
+        assert_eq!(on(Side::Right).x, 20);
+        assert_eq!(on(Side::Left).x, 0);
+        // Along the side it is pushed up from the bottom edge, and down from the top one.
+        let low = Rect::new(80, 90, 20, 10);
+        assert_eq!(put(low, Side::Right, Align::Start).y, 80);
+        assert_eq!(put(low, Side::Left, Align::Center).y, 80);
+        let high = Rect::new(80, -30, 20, 10);
+        assert_eq!(put(high, Side::Right, Align::Start).y, 0);
+    }
+
+    #[test]
     fn a_panel_that_fits_on_neither_side_stays_and_is_held_inside() {
         // 100 px tall screen, a 90 px panel: neither side of a mid anchor fits.
         let tall = place(

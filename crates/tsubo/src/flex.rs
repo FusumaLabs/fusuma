@@ -121,8 +121,8 @@ impl Plan {
         // - whether any child gives way;
         // - whether any fill has bounds.
         let (mut least, mut held_by, mut any, mut bounded) = (0u32, 0i64, false, false);
-        // The largest weight, and the largest shrink factor times soft size and base of those that give way: they set
-        // how fine the level is and how far it is looked for.
+        // The largest weight, the largest shrink factor times soft size (0 for a child that does not give way) and the
+        // largest base: they set how fine the level is and how far it is looked for.
         let (mut most_w, mut most_s, mut most_base) = (0u32, 0u64, 0u32);
         each(&mut |s| {
             if let Some(w) = s.fill {
@@ -132,15 +132,14 @@ impl Plan {
                 bounded |= s.lo > 0 || s.hi < u32::MAX;
             }
             any |= s.shrink > 0 && (s.fill.is_none() || s.basis > 0);
-            if s.shrink > 0 {
-                most_s = most_s.max(u64::from(s.shrink) * u64::from(s.soft()));
-                most_base = most_base.max(s.base());
-            }
+            most_s = most_s.max(u64::from(s.shrink) * u64::from(s.soft()));
+            most_base = most_base.max(s.base());
         });
         let used_base = used;
         let used = used.saturating_add(least);
         let held = i64::from(used) + held_by;
-        if fills > 0 && !(any && held > i64::from(total)) {
+        // Without a fill nothing is bounded, so this also settles a line in which no child gives way, or all fit.
+        if !(any && held > i64::from(total)) {
             if !bounded {
                 return plan;
             }
@@ -189,10 +188,8 @@ impl Plan {
             plan.left = if weights == 0 { plan.room } else { 0 };
             return plan;
         }
-        // Nothing fills. When the children do not fit, those that shrink give way, in proportion to their size.
-        if used <= total || !any {
-            return plan;
-        }
+        // The children do not fit and some give way, in proportion to their size (`held` is not above `used`, so `used` is
+        // above `total`).
         let over = u64::from(used - total);
         // The least `lambda` (a fraction of the size per shrink factor, `frac` bits) at which what is left of the children
         // fits. At `most_base` whole every child that gives way has given all it has (its soft size times its shrink
@@ -351,9 +348,8 @@ impl Default for Child {
 }
 
 /// `v` held between `lo` and `hi`; the least wins over the most, as in CSS.
-const fn hold(v: u32, (lo, hi): (u32, u32)) -> u32 {
-    let v = if v > hi { hi } else { v };
-    if v < lo { lo } else { v }
+fn hold(v: u32, (lo, hi): (u32, u32)) -> u32 {
+    v.min(hi).max(lo)
 }
 
 /// The other side of a box by its ratio (width over height times 1024): `from_width` says which side is `known`.
@@ -920,5 +916,214 @@ mod tests {
         // 2:1
         assert_eq!(by_ratio(2048, 100, true), Some(50));
         assert_eq!(by_ratio(2048, 50, false), Some(100));
+    }
+
+    #[test]
+    fn the_ratio_rounds_to_the_nearest_pixel_with_halves_up() {
+        // 2:1, from the width: 1.5 and 2.5 go up, 1.25 and 1.75 to the nearest.
+        assert_eq!(by_ratio(2048, 3, true), Some(2));
+        assert_eq!(by_ratio(2048, 5, true), Some(3));
+        assert_eq!(by_ratio(4096, 5, true), Some(1));
+        assert_eq!(by_ratio(4096, 7, true), Some(2));
+        // 3:1, from the width: 1.33 down, 1.67 up.
+        assert_eq!(by_ratio(3072, 4, true), Some(1));
+        assert_eq!(by_ratio(3072, 5, true), Some(2));
+        // From the height, 2:1: 1 high is 2 wide, and 3:2 (1536) of 1 is 1.5, up to 2.
+        assert_eq!(by_ratio(2048, 1, false), Some(2));
+        assert_eq!(by_ratio(1536, 1, false), Some(2));
+    }
+
+    /// A child of `px` along the line that gives way (shrink 1) but not below `lo`.
+    fn gives_way(px: u32, lo: u32) -> Child {
+        Child {
+            item: Item {
+                shrink: 1,
+                lo,
+                ..fixed(px).item
+            },
+            main_bounds: (lo, u32::MAX),
+            ..fixed(px)
+        }
+    }
+
+    /// A fill that starts from `basis` and is held to `hi` at most.
+    fn capped(basis: u32, hi: u32) -> Child {
+        Child {
+            item: Item {
+                basis,
+                hi,
+                ..fill(1).item
+            },
+            main_bounds: (0, hi),
+            ..fill(1)
+        }
+    }
+
+    fn sizes(p: &[Placed; 4]) -> [u32; 4] {
+        [p[0].main, p[1].main, p[2].main, p[3].main]
+    }
+
+    #[test]
+    fn a_fill_held_under_its_basis_by_its_most_gives_the_room_back() {
+        let end = Line {
+            justify: Justify::End,
+            ..row(100)
+        };
+        // 30 + 20 held: 50 of 100 are left, and `justify` has them (the fill does not take them).
+        let p = place(&end, &[gives_way(30, 0), capped(60, 20)], 0);
+        assert_eq!(
+            [(p[0].at, p[0].main), (p[1].at, p[1].main)],
+            [(50, 30), (80, 20)]
+        );
+        // The bases add up to 120, more than the line, but held they fit: the child that gives way does not, and 20 are left.
+        let p = place(&end, &[gives_way(60, 0), capped(60, 20)], 0);
+        assert_eq!(
+            [(p[0].at, p[0].main), (p[1].at, p[1].main)],
+            [(20, 60), (80, 20)]
+        );
+    }
+
+    #[test]
+    fn a_fill_with_a_basis_gives_way_when_even_its_most_leaves_the_line_too_long() {
+        // Held to 14 it would still be 24 with its margins in a line of 20: it gives way from its basis of 40, to 10.
+        let kid = Child {
+            item: Item {
+                shrink: 1,
+                ..capped(40, 14).item
+            },
+            main_margin: (5, 5),
+            ..capped(40, 14)
+        };
+        let p = place(&row(20), &[kid], 0);
+        assert_eq!((p[0].at, p[0].main), (5, 10));
+    }
+
+    #[test]
+    fn a_fill_that_starts_from_nothing_has_nothing_to_give_up() {
+        // It takes its least, 30, though the line is 20; the other side follows that size by the ratio (2:1).
+        let kid = Child {
+            item: Item {
+                shrink: 1,
+                lo: 30,
+                ..fill(1).item
+            },
+            main_bounds: (30, u32::MAX),
+            ratio: 2048,
+            cross: Cross::Content {
+                stretches: false,
+                uncut: false,
+            },
+            ..fill(1)
+        };
+        let p = place(&row(20), &[kid], 0);
+        assert_eq!((p[0].main, p[0].cross), (30, 15));
+    }
+
+    #[test]
+    fn a_child_that_does_not_shrink_finds_its_other_side_by_the_size_it_asked() {
+        // KNOWN: CSS holds the width to its most first and gives 10; here the ratio reads the 60 asked and its most (20)
+        // holds only the size along the line. Nothing gives way here, so this is also what a line that does not fit does.
+        let kid = Child {
+            item: Item {
+                natural: 60,
+                hi: 20,
+                ..Item::default()
+            },
+            main_bounds: (0, 20),
+            ratio: 2048,
+            cross: Cross::Content {
+                stretches: false,
+                uncut: false,
+            },
+            ..Child::default()
+        };
+        let p = place(&row(50), &[kid], 0);
+        assert_eq!((p[0].main, p[0].cross), (20, 30));
+        // Also when a child that can give way is there and the line is just full (60 and 40 of 100): nobody gives way.
+        let p = place(&row(100), &[kid, gives_way(40, 0)], 0);
+        assert_eq!((p[0].main, p[0].cross), (20, 30));
+        assert_eq!(p[1].main, 40);
+    }
+
+    #[test]
+    fn a_plan_that_shares_nothing_freezes_no_fill() {
+        let held = Item {
+            fill: Some(1),
+            basis: 60,
+            hi: 20,
+            ..Item::default()
+        };
+        // Nothing is bounded in a plan that was not made.
+        assert_eq!(Plan::default().frozen_grow(&held), None);
+        // And a plan in which the children give way shares no room to grow in.
+        let kids = [gives_way(60, 0).item, gives_way(60, 0).item];
+        let each = |f: &mut dyn FnMut(&Item)| kids.iter().for_each(f);
+        let plan = Plan::solve(&each, 100, 120, 0, false);
+        assert!(plan.shrinks);
+        assert_eq!(plan.frozen_grow(&held), None);
+    }
+
+    #[test]
+    fn children_that_reach_their_least_hand_the_rest_to_the_others() {
+        // Over by 70: the first can give 10 and the second 25, the third gives 35. The level that would split 70 three ways
+        // (23) would not freeze the second, and it would be left 5 over.
+        let p = place(
+            &row(230),
+            &[gives_way(100, 90), gives_way(100, 75), gives_way(100, 0)],
+            0,
+        );
+        assert_eq!(sizes(&p), [90, 75, 65, 0]);
+    }
+
+    #[test]
+    fn a_child_that_just_reaches_its_least_is_cut_by_its_share_like_the_rest() {
+        // Over by 99, shared 101 : 899. The first's share is 9.999 and the level that gives 99 whole gives it 10, which is
+        // its room: it is not frozen, so it is cut by its share rounded down (9) and the last takes the rest.
+        // (CSS: 91.001 and 809.999, which Taffy rounds to 91 and 810.)
+        let p = place(&row(901), &[gives_way(101, 91), gives_way(899, 0)], 0);
+        assert_eq!(sizes(&p), [92, 809, 0, 0]);
+    }
+
+    #[test]
+    fn huge_shrink_factors_are_shared_to_the_pixel() {
+        // Both weigh 4000 x 4000. Over by 1: the first can give 2, its share is half a pixel, so it gives none and the
+        // second gives the one. A level too coarse to see half a pixel would freeze the first at its least.
+        let huge = |lo| Child {
+            item: Item {
+                shrink: 4000,
+                ..gives_way(4000, lo).item
+            },
+            ..gives_way(4000, lo)
+        };
+        let p = place(&row(7999), &[huge(3998), huge(0)], 0);
+        assert_eq!(sizes(&p), [4000, 3999, 0, 0]);
+    }
+
+    #[test]
+    fn a_sticky_child_keeps_its_margin_inside_the_window() {
+        let line = Line {
+            axis: Axis::Column,
+            main: 100,
+            cross: 50,
+            scrolls: true,
+            ..row(0)
+        };
+        // At the end: the margin after it counts, so the box stands 5 above the window's end.
+        let foot = Child {
+            stick: Stick::End,
+            main_margin: (0, 5),
+            ..fixed(20)
+        };
+        let p = place(&line, &[fixed(200), foot], 0);
+        assert_eq!(p[1].at, 75);
+        // At the start, when the end of the content has come up to the window's top: the content ends 15 under it, the
+        // head with its margin is pushed up to end there, and stands 10 above.
+        let head = Child {
+            stick: Stick::Start,
+            main_margin: (0, 5),
+            ..fixed(20)
+        };
+        let p = place(&line, &[fixed(100), head], -110);
+        assert_eq!(p[1].at, -10);
     }
 }
