@@ -5,8 +5,8 @@
 //! corners) and puts the colours it returns on the picture, blended where the colour has alpha. What a shader may read is its
 //! place in the box, the size of the box and [`Uniforms`]: the time and a few numbers the caller sets.
 //!
-//! A closure `Fn(u32, u32, &ShaderCx) -> Color` is a shader. A backend with a GPU may take a shader's WGSL (later: this contract is
-//! the part every backend has).
+//! A closure `Fn(u32, u32, &ShaderCx) -> Color` is a shader. A shader may also give its GPU side, the same function in WGSL
+//! ([`Shader::wgsl`]): a backend with a GPU runs that instead, and every other backend the Rust.
 
 use crate::{Color, Point, Rect};
 
@@ -72,6 +72,30 @@ impl ShaderCx {
     }
 }
 
+/// A shader's GPU side: a WGSL module and the name of a function in it that is the shader,
+///
+/// ```wgsl
+/// fn name(x: u32, y: u32, cx: ShaderCx) -> vec4<u32>
+/// ```
+///
+/// returning the colour straight, each of `r`, `g`, `b` and `a` from 0 to 255 (more is 255). `ShaderCx` is given to the
+/// module; it must not declare it, nor anything whose name starts with `sumie_`:
+///
+/// ```wgsl
+/// struct ShaderCx { w: u32, h: u32, time_ms: u32, params: vec4<i32> }
+/// ```
+///
+/// It has to give the colours [`Shader::shade`] gives, or the picture depends on the backend: integer arithmetic gives
+/// the same on both, floating point as far as the two agree. A module is compiled once for each function used from it,
+/// and a backend that cannot compile it draws the Rust.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wgsl {
+    /// The WGSL source.
+    pub module: &'static str,
+    /// The name of the shader's function in it.
+    pub function: &'static str,
+}
+
 /// A colour for every pixel of a box. `x` and `y` count from the top left corner of the box.
 pub trait Shader {
     /// The colour of the pixel at `x`, `y` (0 to `frame.w` and `frame.h`, exclusive).
@@ -83,6 +107,11 @@ pub trait Shader {
         for (i, c) in out.iter_mut().enumerate() {
             *c = self.shade(x.saturating_add(i as u32), y, frame);
         }
+    }
+
+    /// The same shader in WGSL, for a backend with a GPU ([`Wgsl`]); `None` (the default) when it has none.
+    fn wgsl(&self) -> Option<Wgsl> {
+        None
     }
 }
 

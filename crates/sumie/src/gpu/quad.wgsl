@@ -9,6 +9,8 @@ struct Size { size: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(5) var clip_masks: texture_2d_array<f32>;
 // A texture from outside, lent by id (a pixel of nothing for every other draw).
 @group(0) @binding(6) var outside: texture_2d<f32>;
+// The colours of the shaders drawn on the GPU, a word a pixel, straight `0xAARRGGBB` (`shade.rs`).
+@group(0) @binding(7) var<storage, read> shaded: array<u32>;
 
 struct Out {
     @builtin(position) pos: vec4<f32>,
@@ -199,6 +201,11 @@ fn picture(v: Out, x: i32, y: i32) -> vec4<u32> {
         case 5: {
             // A colour glyph: a word a pixel from `paint.y`, rows `paint.z` apart, its coverage as its alpha.
             let p = masks[v.paint.y + u32(y - v.outer.y) * v.paint.z + u32(x - v.outer.x)];
+            c = vec4<u32>((p >> 16u) & 255u, (p >> 8u) & 255u, p & 255u, p >> 24u);
+        }
+        case 6: {
+            // A shader's colours: a word a pixel, rows `paint.z` apart, the outer box's corner at `paint.y`.
+            let p = shaded[v.paint.y + u32(y - v.outer.y) * v.paint.z + u32(x - v.outer.x)];
             c = vec4<u32>((p >> 16u) & 255u, (p >> 8u) & 255u, p & 255u, p >> 24u);
         }
         default: {

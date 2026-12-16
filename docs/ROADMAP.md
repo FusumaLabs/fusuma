@@ -23,7 +23,9 @@ evidence of what is done.
 - [ ] **sumie S2 leftovers:** text at run time not ticked in the plan (done on the desktop; bitmap emoji CBDT and sbix
   missing, atlas pages not shared with the GPU engine); a shape whose corners differ casts the shadow of its largest
   radius; the filler's cost per row; `complex_scene` re-measured
-- [ ] **sumie S3, the GPU engine:** pipelines for what still goes through the CPU engine (`draw_shader`); exact on lavapipe and
+- [ ] **sumie S3, the GPU engine:** pixshade's kernels behind `Shader::wgsl` (an adapter a shader,
+  checked against its Rust; the 11 MB module compiled once, not once a function); `TextShader` to WGSL; exact on
+  lavapipe and
   WARP too (the blend in the shader), only if wanted
 - [ ] **sumie S5, effects:** Kawase backdrop with the full `BackdropFx`, `Paint::Shader`, `Filter::Shader`, the screen
   shader (SHADERS H3, the fragment shader door), turning borders, glow, kept layers with transforms; a Compositor
@@ -252,7 +254,7 @@ crates use it on its own).
   in a gradient go up as their edges and the gradient's colours, a tenth of the bytes, bit-exact: their coverage cut
   into wholly covered quads and edge masks, painted with the gradient's ramp or its table and steps (`shape_gradient`;
   a translucent gradient drawn by the CPU engine as a sprite was a level off where it rounded twice). Open: exact on
-  every device (the blend in the shader); `draw_shader` still goes through the CPU engine. Colour glyphs (COLR) go up
+  every device (the blend in the shader); `draw_shader` runs a shader's WGSL (`Shader::wgsl`) when it has some. Colour glyphs (COLR) go up
   once, a word a pixel (coverage and opaque colour), kept in the atlas and mixed by the quad shader (paint 5):
   bit-exact on Google's COLRv1 test font in every clip and a faded layer, and drawn again they send a quad each
   instead of every pixel; one larger than a quarter of the atlas is mixed by the CPU engine. Bitmap emoji (CBDT, sbix)

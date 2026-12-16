@@ -2597,3 +2597,195 @@ fn colour_glyphs_too_large_to_keep_leave_the_kept_ones() {
     let (mean, most, at) = apart(&g, &c, w.into(), h.into());
     same(most, mean, at);
 }
+
+/// A shader in integer arithmetic, its Rust and its WGSL the same: a ramp across and down, a pattern that moves with
+/// the time, and an alpha by cells (opaque, half, clear, and the first parameter's).
+struct Ink;
+
+const INK: &str = "
+fn ink(x: u32, y: u32, cx: ShaderCx) -> vec4<u32> {
+    let t = cx.time_ms / 16u;
+    var a = 255u;
+    switch (x / 7u + y / 5u) % 4u {
+        case 1u: { a = 128u; }
+        case 2u: { a = 0u; }
+        case 3u: { a = u32(cx.params.x) & 255u; }
+        default: {}
+    }
+    return vec4<u32>(x * 255u / max(cx.w, 1u), y * 255u / max(cx.h, 1u), ((x ^ y) + t) & 255u, a);
+}
+";
+
+impl fusuma_render::Shader for Ink {
+    fn shade(&self, x: u32, y: u32, cx: &fusuma_render::ShaderCx) -> Color {
+        let t = cx.time_ms / 16;
+        let a = match (x / 7 + y / 5) % 4 {
+            0 => 255,
+            1 => 128,
+            2 => 0,
+            _ => (cx.params[0] & 255) as u8,
+        };
+        Color::rgba(
+            (x * 255 / cx.w.max(1)) as u8,
+            (y * 255 / cx.h.max(1)) as u8,
+            ((x ^ y).wrapping_add(t) & 255) as u8,
+            a,
+        )
+    }
+
+    fn wgsl(&self) -> Option<fusuma_render::Wgsl> {
+        Some(fusuma_render::Wgsl {
+            module: INK,
+            function: "ink",
+        })
+    }
+}
+
+/// `Ink` whose WGSL does not compile: the CPU engine draws it.
+struct Broken;
+
+impl fusuma_render::Shader for Broken {
+    fn shade(&self, x: u32, y: u32, cx: &fusuma_render::ShaderCx) -> Color {
+        fusuma_render::Shader::shade(&Ink, x, y, cx)
+    }
+
+    fn wgsl(&self) -> Option<fusuma_render::Wgsl> {
+        Some(fusuma_render::Wgsl {
+            module: "fn broken(x: u32) -> vec4<u32> { return x; }",
+            function: "broken",
+        })
+    }
+}
+
+/// A shader whose WGSL gives more than 255, which is 255, as its Rust gives.
+struct Loud;
+
+impl fusuma_render::Shader for Loud {
+    fn shade(&self, x: u32, _: u32, _: &fusuma_render::ShaderCx) -> Color {
+        Color::rgba(255, (x * 2).min(255) as u8, 255, 200)
+    }
+
+    fn wgsl(&self) -> Option<fusuma_render::Wgsl> {
+        Some(fusuma_render::Wgsl {
+            module: "fn loud(x: u32, y: u32, cx: ShaderCx) -> vec4<u32> { return vec4<u32>(300u, x * 2u, 70000u, 200u); }",
+            function: "loud",
+        })
+    }
+}
+
+/// Shaders over stripes: plain, with round corners, half off the picture, moved, inside a rounded clip, inside a clip
+/// by a path and a faded layer, under a turn (the CPU engine draws it), with WGSL that does not compile, and one whose
+/// WGSL gives more than 255.
+fn shaders<R: Renderer>(r: &mut R)
+where
+    R::Error: core::fmt::Debug,
+{
+    use fusuma_render::{Affine, PathCmd, Point, Uniforms};
+    r.clear(Color::rgba(0, 0, 0, 0)).unwrap();
+    for k in 0..16 {
+        r.fill_rect(
+            Rect::new(k * 20, 0, 10, 240),
+            0,
+            Color::rgb(230, 120 + k as u8 * 8, 40),
+        )
+        .unwrap();
+    }
+    let u = Uniforms::at(1234).param(0, 77);
+    r.draw_shader(Rect::new(4, 4, 90, 60), 0, &Ink, u).unwrap();
+    r.draw_shader(Rect::new(100, 4, 90, 60), 22, &Ink, u.param(0, 200))
+        .unwrap();
+    r.draw_shader(Rect::new(-40, 70, 100, 50), 18, &Ink, u)
+        .unwrap();
+    r.draw_shader(Rect::new(280, 200, 90, 60), 9, &Ink, u)
+        .unwrap();
+    r.save().unwrap();
+    r.translate(200, 10).unwrap();
+    r.clip_rounded(Rect::new(0, 0, 100, 70), 30).unwrap();
+    r.draw_shader(Rect::new(-10, -5, 130, 90), 12, &Ink, Uniforms::at(99))
+        .unwrap();
+    r.restore().unwrap();
+    r.save().unwrap();
+    let wedge = [
+        PathCmd::MoveTo(Point::new(70, 80)),
+        PathCmd::LineTo(Point::new(250, 100)),
+        PathCmd::LineTo(Point::new(90, 180)),
+        PathCmd::Close,
+    ];
+    r.clip_path(&wedge).unwrap();
+    r.push_layer(Rect::new(60, 80, 200, 100), 170).unwrap();
+    r.draw_shader(Rect::new(70, 80, 170, 100), 30, &Ink, u)
+        .unwrap();
+    r.pop_layer().unwrap();
+    r.restore().unwrap();
+    r.save().unwrap();
+    r.translate(60, 190).unwrap();
+    r.transform(Affine::rotate(0.2079, 0.9781)).unwrap();
+    r.draw_shader(Rect::new(0, 0, 80, 40), 10, &Ink, u).unwrap();
+    r.restore().unwrap();
+    r.draw_shader(Rect::new(160, 190, 100, 46), 8, &Broken, u)
+        .unwrap();
+    r.draw_shader(Rect::new(0, 125, 320, 20), 0, &Loud, u)
+        .unwrap();
+}
+
+#[test]
+fn shaders_with_wgsl_are_the_cpu_engines_pixels() {
+    let Some(mut g) = gpu(320, 240) else { return };
+    let mut c = cpu_twin(320, 240);
+    shaders(&mut g);
+    shaders(&mut c);
+    let (mean, most, at) = apart(&g, &c, 320, 240);
+    eprintln!("shaders: mean {mean:.4}/255, largest {most} at {at:?}");
+    same(most, mean, at);
+}
+
+/// A shader with WGSL is drawn on the GPU: what goes up is its job and its quad, not its pixels; the same shader
+/// without it (the closure) goes up as the CPU engine drew it.
+#[test]
+fn a_shader_with_wgsl_sends_no_pixels() {
+    use fusuma_render::{ShaderCx, Uniforms};
+    let Some(mut g) = gpu(320, 240) else { return };
+    let at = g.sent();
+    g.draw_shader(Rect::new(10, 10, 300, 200), 16, &Ink, Uniforms::at(5))
+        .unwrap();
+    g.flush();
+    let gpu = g.sent() - at;
+    assert!(gpu < 1024, "{gpu}");
+    use fusuma_render::Shader;
+    let rust = |x: u32, y: u32, cx: &ShaderCx| Ink.shade(x, y, cx);
+    let at = g.sent();
+    g.draw_shader(Rect::new(10, 10, 300, 200), 16, &rust, Uniforms::at(5))
+        .unwrap();
+    g.flush();
+    let cpu = g.sent() - at;
+    assert!(cpu > 300 * 200 * 2, "{cpu}");
+}
+
+/// A shader over more pixels than the buffer of colours holds (a million) is drawn in bands, and two that together
+/// do not fit draw what waits between them: still the CPU engine's picture.
+#[test]
+fn shaders_larger_than_their_buffer_are_drawn_in_bands() {
+    use fusuma_render::Uniforms;
+    let (w, h) = (1200, 1000);
+    let Some(mut g) = gpu(w, h) else { return };
+    let mut c = cpu_twin(w as u16, h as u16);
+    let draw = |r: &mut dyn FnMut(Rect, u32, Uniforms)| {
+        r(
+            Rect::new(0, 0, 1200, 1000),
+            0,
+            Uniforms::at(7).param(0, 150),
+        );
+        r(
+            Rect::new(30, 40, 1100, 900),
+            200,
+            Uniforms::at(900).param(0, 30),
+        );
+    };
+    g.clear(Color::rgb(20, 40, 60)).unwrap();
+    c.clear(Color::rgb(20, 40, 60)).unwrap();
+    draw(&mut |rect, rad, u| g.draw_shader(rect, rad, &Ink, u).unwrap());
+    draw(&mut |rect, rad, u| c.draw_shader(rect, rad, &Ink, u).unwrap());
+    let (mean, most, at) = apart(&g, &c, w as i32, h as i32);
+    eprintln!("shaders in bands: mean {mean:.4}/255, largest {most} at {at:?}");
+    same(most, mean, at);
+}

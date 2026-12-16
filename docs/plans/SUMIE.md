@@ -812,6 +812,25 @@ The GPU side of a `Shader` is a WGSL **module and an entry point**, and the modu
 Pipelines are keyed by module and entry point and built on first use; the CPU side stays the Rust function
 (`fusuma_render::shader::Shader`, `shade` and `shade_row`).
 
+Done for the GPU engine (2026-12-16): `Shader::wgsl` gives a `Wgsl { module, function }`, a function
+`fn(x: u32, y: u32, cx: ShaderCx) -> vec4<u32>` returning the straight colour in 0..255 (more is 255), `ShaderCx`
+declared for it. `gpu/shade.rs` wraps it in a compute pass (a pixel a thread, 8 x 8 groups) writing a word a pixel
+into a buffer; the jobs of a frame run in its submission before its draws, and a quad (paint 6 in `quad.wgsl`) reads
+the colours and mixes them in through the corners, the clips and the layers as any quad. The buffer holds the picture
+or a million colours, whichever is less; a larger shader is drawn in bands of rows, and when the jobs waiting fill it
+what waits is drawn first. WGSL that does not compile is kept as failed and the CPU engine draws the Rust (on the
+desktop; a browser cannot wait for the error). A shader without WGSL, or under a turn, goes through the CPU engine as
+before. Tests: `shaders_with_wgsl_are_the_cpu_engines_pixels` (corners, half off the picture, a rounded clip, a path
+clip and a faded layer, a turn, broken WGSL, colours past 255: to the bit on Metal and lavapipe),
+`a_shader_with_wgsl_sends_no_pixels` (a 300 x 200 shader sends under 1 KB; without WGSL, its pixels),
+`shaders_larger_than_their_buffer_are_drawn_in_bands`. Mutants killed, all 15. A shader is the same picture only when
+its WGSL computes what its Rust does: integer arithmetic is exact, floating point as far as the two agree.
+
+Open: each function is compiled with its module, so pixshade's 11 MB `kernels.wgsl` would be compiled once for each
+shader drawn. Its kernels also take their own `Params` and a whole picture a dispatch, in floating point, so each needs a
+small WGSL adapter to this contract and a check against its Rust before `PixShader::wgsl` gives it. `TextShader` could
+give WGSL translated from its text.
+
 **Gate:** each effect has a conformance case on CPU and GPU; a kept layer that only moves redraws nothing inside it
 (counted, not timed).
 

@@ -22,7 +22,7 @@ use fusuma_render::{
     Affine, BlendMode, Border, Capabilities, Color, Gradient, Image, Paint, PathCmd, Point, Probe,
     Rect, Renderer, Sampling, Shape, Size, TextStyle,
     effects::{Compose, Filter, Shadow},
-    shader::{Shader, Uniforms},
+    shader::{Shader, ShaderCx, Uniforms, Wgsl},
 };
 
 use fusuma_render::Error;
@@ -36,6 +36,7 @@ mod fade;
 mod kept;
 #[cfg(not(target_arch = "wasm32"))]
 mod probe;
+mod shade;
 mod split;
 mod tracked;
 
@@ -181,6 +182,8 @@ enum Fill<'a> {
     Solid(Color),
     /// A gradient over this box (local pixels).
     Gradient(&'a Gradient, Rect),
+    /// A shader's WGSL, with its uniforms.
+    Shader(Wgsl, Uniforms),
 }
 
 /// The bytes on their way into the `drawn` texture, and where each box of them goes.
@@ -235,6 +238,7 @@ fn bind_group(
     masks: &wgpu::Buffer,
     [atlas, narrow, wide, clip]: &[wgpu::TextureView; 4],
     outside: &wgpu::TextureView,
+    shaded: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
     let view = |binding, v| wgpu::BindGroupEntry {
         binding,
@@ -257,6 +261,10 @@ fn bind_group(
             },
             view(5, clip),
             view(6, outside),
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: shaded.as_entire_binding(),
+            },
         ],
     })
 }
@@ -436,6 +444,8 @@ pub struct Gpu {
     /// layers among them, innermost last.
     open: Vec<Open>,
     fade: fade::Fade,
+    /// The shaders drawn on the GPU (their WGSL), and their colours.
+    shade: RefCell<shade::Shade>,
     group_masks: Vec<Vec<u8>>,
     /// The textures from outside, by id.
     outside: std::collections::HashMap<u64, Outside>,
@@ -617,11 +627,13 @@ impl Gpu {
             view_formats: &[],
         });
         let fade = fade::Fade::new(&device);
+        // A shader's colours, a word a pixel: the picture's, up to 4 MiB (larger, it is drawn in bands).
+        let shade = shade::Shade::new(&device, (width * height).min(1 << 20));
         let pipes = Self::pipes(
             &device,
             &queue,
             [&atlas, &narrow, &wide, &clip_masks],
-            &masks,
+            [&masks, &shade.out],
             width,
             height,
         );
@@ -677,6 +689,7 @@ impl Gpu {
             seen: RefCell::new(None),
             open: Vec::new(),
             fade,
+            shade: RefCell::new(shade),
             group_masks: Vec::new(),
             outside: std::collections::HashMap::new(),
             sent: core::cell::Cell::new(0),
@@ -689,7 +702,7 @@ impl Gpu {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         [atlas, narrow, wide, clip_masks]: [&wgpu::Texture; 4],
-        masks: &wgpu::Buffer,
+        [masks, shaded]: [&wgpu::Buffer; 2],
         w: u32,
         h: u32,
     ) -> Pipes {
@@ -781,6 +794,17 @@ impl Gpu {
                     },
                     count: None,
                 },
+                // The colours of the shaders drawn on the GPU (`shade`).
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let view = atlas.create_view(&wgpu::TextureViewDescriptor::default());
@@ -807,7 +831,7 @@ impl Gpu {
                 view_formats: &[],
             })
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let bind = bind_group(device, &layout, &uniforms, masks, &views, &none);
+        let bind = bind_group(device, &layout, &uniforms, masks, &views, &none, shaded);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sumie sprite"),
             bind_group_layouts: &[Some(&layout)],
@@ -912,6 +936,7 @@ impl Gpu {
             &self.masks,
             &p.views,
             &view,
+            &self.shade.borrow().out,
         );
         self.outside.insert(
             id,
@@ -1036,6 +1061,10 @@ impl Gpu {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("sumie frame"),
             });
+        // The shaders' colours, before the draws that read them.
+        self.shade
+            .borrow_mut()
+            .run(&self.device, &self.queue, &mut encoder);
         // What the CPU engine drew, into `drawn` first.
         let mut staged = self.staged.borrow_mut();
         if !staged.bytes.is_empty() {
@@ -1427,6 +1456,9 @@ impl Gpu {
             return false;
         };
         let near = |r| near(r, area);
+        if let Fill::Shader(w, u) = fill {
+            return self.shaded_quads(w, &u, (o, near(o)), area, (clips, clip_rads));
+        }
         let (kind, paint) = match fill {
             Fill::Solid(c) => {
                 if c.a == 0 {
@@ -1440,6 +1472,7 @@ impl Gpu {
                 };
                 paint
             }
+            Fill::Shader(..) => return false,
         };
         self.put_drawn();
         let q = Quad {
@@ -1453,6 +1486,58 @@ impl Gpu {
             masks: self.masks_open,
         };
         self.pending.get_mut().quad(q);
+        true
+    }
+
+    /// Draws shader `w` with `u` over `o` (placed; `outer`, it brought near the area) on columns `x0..x1` and rows
+    /// `y0..y1` of the picture, inside the rounded clips: a job for its colours and a quad reading them, in bands of
+    /// rows as many as the colours' buffer holds. `false` when its WGSL does not compile (the CPU engine draws it).
+    fn shaded_quads(
+        &mut self,
+        w: Wgsl,
+        u: &Uniforms,
+        (o, outer): (cover::RoundRect, [i32; 4]),
+        [x0, y0, x1, y1]: [i64; 4],
+        (clips, clip_rads): Clips,
+    ) -> bool {
+        if !self.shade.get_mut().ready(&self.device, w) {
+            return false;
+        }
+        let cx = ShaderCx::new((o.x1 - o.x0) as u32, (o.y1 - o.y0) as u32, u);
+        // The width is no more than the picture's, and the buffer holds the picture or a million colours.
+        let width = (x1 - x0) as u32;
+        let band = (self.shade.get_mut().words() / width).max(1);
+        self.put_drawn();
+        let mut y = y0;
+        while y < y1 {
+            let h = band.min((y1 - y) as u32);
+            let from = ((x0 - o.x0) as u32, (y - o.y0) as u32);
+            let at = if let Some(at) = self.shade.get_mut().job(w, &cx, from, (width, h)) {
+                at
+            } else {
+                self.draw_sprites();
+                let Some(at) = self.shade.get_mut().job(w, &cx, from, (width, h)) else {
+                    return true;
+                };
+                at
+            };
+            // Where the quad shader finds the colour of a pixel: from the word of the outer box's corner, which is
+            // wrapped so that adding `(y - top) × width + (x - left)` brings it to the band's first.
+            let first = at
+                .wrapping_sub((y as i32 - outer[1]) as u32 * width)
+                .wrapping_sub((x0 as i32 - outer[0]) as u32);
+            self.pending.get_mut().quad(Quad {
+                area: [x0 as i32, y as i32, x1 as i32, y as i32 + h as i32],
+                outer,
+                inner: [0; 4],
+                rads: [o.rad as i32, -1, 6, 0],
+                paint: [0, first, width, 0],
+                clips,
+                clip_rads,
+                masks: self.masks_open,
+            });
+            y += i64::from(h);
+        }
         true
     }
 
@@ -2196,6 +2281,16 @@ impl Renderer for Gpu {
         shader: &dyn Shader,
         uniforms: Uniforms,
     ) -> Result<(), Self::Error> {
+        // Its WGSL on the GPU when it has some, else the Rust on the CPU engine, drawn as a sprite.
+        if let Some(w) = shader.wgsl() {
+            let shape = cover::Shape {
+                outer: round_rect(rect, i64::from(radius) * 256),
+                inner: None,
+            };
+            if self.quad(shape, Fill::Shader(w, uniforms)) {
+                return Ok(());
+            }
+        }
         self.cpu(|c| c.draw_shader(rect, radius, shader, uniforms))
     }
 
