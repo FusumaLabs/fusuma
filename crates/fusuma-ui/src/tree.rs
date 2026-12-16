@@ -1875,6 +1875,8 @@ pub struct Tree<const N: usize> {
     /// The bursts of effect on items just chosen, and the effect the theme last seen asks for (`Decor::select_fx`).
     pub(crate) bursts: [Option<crate::select_fx::Burst>; crate::select_fx::MAX_BURSTS],
     pub(crate) select_fx: crate::select_fx::SelectFx,
+    /// Containers that turned the effect on or off for what is chosen inside them.
+    pub(crate) says: [Option<(NodeId, bool)>; crate::select_fx::MAX_SAYS],
     /// The virtual lists (see `virtual_list`).
     pub(crate) virts: [Option<crate::virtual_list::Virt>; crate::virtual_list::MAX_LISTS],
     /// The names the app gave to nodes (see `ids`).
@@ -2008,6 +2010,7 @@ impl<const N: usize> Tree<N> {
             fades: [None; crate::fade::MAX_FADES],
             bursts: [None; crate::select_fx::MAX_BURSTS],
             select_fx: crate::select_fx::SelectFx::None,
+            says: [None; crate::select_fx::MAX_SAYS],
             flip_pending: None,
             virts: [None; crate::virtual_list::MAX_LISTS],
             names: crate::ids::Names::new(),

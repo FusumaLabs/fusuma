@@ -15,6 +15,12 @@ pub const BURST_MS: u32 = 360;
 /// How many bursts can run at once (a quick hand on a tab bar moves faster than the eye).
 pub const MAX_BURSTS: usize = 4;
 
+/// How many containers can have their own say (on or off) about the effect.
+pub const MAX_SAYS: usize = 4;
+
+/// The effect a container turned on gets when its theme has none.
+const WHEN_ASKED: SelectFx = SelectFx::Glitch;
+
 /// What the chosen item does when it is chosen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SelectFx {
@@ -58,17 +64,23 @@ impl SelectFx {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Burst {
     node: NodeId,
+    fx: SelectFx,
     age_ms: u32,
 }
 
 impl<const N: usize> Tree<N> {
     /// Starts a burst on node `i` that has just been chosen, when the theme asks for one and has motion.
     pub(crate) fn start_burst(&mut self, i: usize) {
-        if self.select_fx == SelectFx::None {
+        let fx = self.fx_for(i);
+        if fx == SelectFx::None {
             return;
         }
         let node = self.id_of(i);
-        let entry = Some(Burst { node, age_ms: 0 });
+        let entry = Some(Burst {
+            node,
+            fx,
+            age_ms: 0,
+        });
         let at = self
             .bursts
             .iter()
@@ -79,20 +91,64 @@ impl<const N: usize> Tree<N> {
         self.request(i, crate::tree::Flags::PAINT);
     }
 
-    /// How long ago node `i` was chosen, while its burst runs.
-    pub(crate) fn burst_age(&self, i: usize) -> Option<u32> {
+    /// Turns the effect for everything chosen inside `container` on or off, whatever the theme says (`None`: back to the
+    /// theme). On with a theme that has no effect plays a glitch. The nearest container above an item has the say.
+    /// Returns false when the node is gone or all [`MAX_SAYS`] places are taken.
+    pub fn set_select_fx(&mut self, container: NodeId, on: Option<bool>) -> bool {
+        let Some(i) = self.slot(container) else {
+            return false;
+        };
+        let id = self.id_of(i);
+        let at = self
+            .says
+            .iter()
+            .position(|s| s.is_some_and(|s| s.0 == id))
+            .or_else(|| self.says.iter().position(Option::is_none));
+        let Some(at) = at else {
+            return false;
+        };
+        self.says[at] = on.map(|on| (id, on));
+        true
+    }
+
+    /// The effect for item `i`: the say of its nearest container, else the theme's.
+    fn fx_for(&self, i: usize) -> SelectFx {
+        let mut up = self.nodes[i].parent;
+        while let Some(p) = up {
+            let p = usize::from(p);
+            let id = self.id_of(p);
+            if let Some((_, on)) = self.says.iter().flatten().find(|s| s.0 == id) {
+                return match (on, self.select_fx) {
+                    (false, _) => SelectFx::None,
+                    (true, SelectFx::None) => WHEN_ASKED,
+                    (true, fx) => fx,
+                };
+            }
+            up = self.nodes[p].parent;
+        }
+        self.select_fx
+    }
+
+    /// How long ago node `i` was chosen and with which effect, while its burst runs.
+    pub(crate) fn burst_of(&self, i: usize) -> Option<(SelectFx, u32)> {
         let id = self.id_of(i);
         self.bursts
             .iter()
             .flatten()
             .find(|b| b.node == id)
-            .map(|b| b.age_ms)
+            .map(|b| (b.fx, b.age_ms))
+    }
+
+    /// How long ago node `i` was chosen, while its burst runs.
+    #[cfg(test)]
+    pub(crate) fn burst_age(&self, i: usize) -> Option<u32> {
+        self.burst_of(i).map(|b| b.1)
     }
 
     /// Moves the bursts on by `dt_ms` and draws their next frame. True while one runs.
     pub(crate) fn advance_bursts(&mut self, theme: &Theme, dt_ms: u32) -> bool {
         self.select_fx = theme.decor.select_fx;
-        let on = self.select_fx != SelectFx::None && theme.motion.normal_ms != 0;
+        let on = theme.motion.normal_ms != 0;
         let mut any = false;
         for k in 0..MAX_BURSTS {
             let Some(mut b) = self.bursts[k] else {
@@ -410,14 +466,108 @@ mod tests {
         }
     }
 
+    /// A tab bar of three tabs inside a column, the bar being the container that can have a say.
+    fn bar(th: &Theme) -> (Tree<8>, NodeId, [NodeId; 3]) {
+        let mut t = Tree::<8>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let bar = t.row(Some(root), Style::new().padding(8)).unwrap();
+        let ids = ["One", "Two", "Three"].map(|s| t.tab(Some(bar), None, s, false).unwrap());
+        t.update(&screen(), th, BOUNDS);
+        t.set_checked(ids[0], true);
+        (t, bar, ids)
+    }
+
+    fn fx_of<const N: usize>(t: &Tree<N>, id: NodeId) -> Option<SelectFx> {
+        t.burst_of(t.slot(id).unwrap()).map(|b| b.0)
+    }
+
     #[test]
-    fn a_design_that_stops_the_effect_ends_a_running_burst() {
+    fn a_container_turns_the_effect_off_where_the_theme_has_it() {
+        let th = theme(SelectFx::Scan);
+        let (mut t, bar, ids) = bar(&th);
+        t.set_checked(ids[1], true);
+        assert_eq!(fx_of(&t, ids[1]), Some(SelectFx::Scan), "the theme's");
+        assert!(t.set_select_fx(bar, Some(false)));
+        t.set_checked(ids[2], true);
+        assert_eq!(fx_of(&t, ids[2]), None, "off for this bar");
+        assert!(t.set_select_fx(bar, None));
+        t.set_checked(ids[0], true);
+        assert_eq!(fx_of(&t, ids[0]), Some(SelectFx::Scan), "back to the theme");
+    }
+
+    #[test]
+    fn a_container_turns_the_effect_on_where_the_theme_has_none() {
+        let th = theme(SelectFx::None);
+        let (mut t, bar, ids) = bar(&th);
+        assert!(t.set_select_fx(bar, Some(true)));
+        t.set_checked(ids[1], true);
+        assert_eq!(fx_of(&t, ids[1]), Some(SelectFx::Glitch));
+        let th = theme(SelectFx::Split);
+        let (mut t, bar, ids) = self::bar(&th);
+        t.set_select_fx(bar, Some(true));
+        t.set_checked(ids[1], true);
+        assert_eq!(
+            fx_of(&t, ids[1]),
+            Some(SelectFx::Split),
+            "the theme's own when it has one"
+        );
+    }
+
+    #[test]
+    fn the_nearest_container_has_the_say_and_a_gone_one_has_none() {
+        let th = theme(SelectFx::Flicker);
+        let (mut t, bar, ids) = bar(&th);
+        let root = t.root().unwrap();
+        t.set_select_fx(root, Some(false));
+        t.set_select_fx(bar, Some(true));
+        t.set_checked(ids[1], true);
+        assert_eq!(
+            fx_of(&t, ids[1]),
+            Some(SelectFx::Flicker),
+            "the bar, not the root"
+        );
+        let mut gone = Tree::<8>::new();
+        let c = gone.column(None, Style::new()).unwrap();
+        gone.remove(c);
+        assert!(!gone.set_select_fx(c, Some(true)));
+    }
+
+    #[test]
+    fn a_container_higher_up_has_the_say_when_the_near_ones_have_none() {
+        let th = theme(SelectFx::None);
+        let (mut t, _, ids) = bar(&th);
+        let root = t.root().unwrap();
+        t.set_select_fx(root, Some(true));
+        t.set_checked(ids[1], true);
+        assert_eq!(fx_of(&t, ids[1]), Some(SelectFx::Glitch));
+    }
+
+    #[test]
+    fn only_a_few_containers_can_have_a_say() {
+        let th = theme(SelectFx::None);
+        let mut t = Tree::<8>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let cols: Vec<_> = (0..MAX_SAYS)
+            .map(|_| t.column(Some(root), Style::new()).unwrap())
+            .collect();
+        t.update(&screen(), &th, BOUNDS);
+        assert!(cols.iter().all(|&c| t.set_select_fx(c, Some(true))));
+        assert!(!t.set_select_fx(root, Some(true)), "no place left");
+        assert!(
+            t.set_select_fx(cols[0], None),
+            "one that has a place can go"
+        );
+        assert!(t.set_select_fx(root, Some(true)), "and the place is free");
+    }
+
+    #[test]
+    fn a_burst_in_the_air_keeps_the_effect_it_began_with() {
         let th = theme(SelectFx::Glitch);
         let (mut t, ids) = tabs(&th);
         t.set_checked(ids[1], true);
-        let none = theme(SelectFx::None);
-        t.advance(&none, 16);
-        assert!(!t.bursting());
+        t.advance(&theme(SelectFx::None), 16);
+        assert!(t.bursting());
+        assert_eq!(fx_of(&t, ids[1]), Some(SelectFx::Glitch));
     }
 
     #[test]

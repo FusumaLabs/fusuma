@@ -1200,15 +1200,8 @@ impl<const N: usize> Tree<N> {
         theme: &Theme,
         radius: u32,
     ) -> Result<(), R::Error> {
-        if let Some(age) = self.burst_age(i) {
-            crate::select_fx::paint(
-                r,
-                theme,
-                theme.decor.select_fx,
-                self.nodes[i].rect,
-                radius,
-                age,
-            )?;
+        if let Some((fx, age)) = self.burst_of(i) {
+            crate::select_fx::paint(r, theme, fx, self.nodes[i].rect, radius, age)?;
         }
         if self.focus_ring_shown(i) {
             theme
