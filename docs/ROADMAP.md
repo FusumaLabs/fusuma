@@ -25,7 +25,7 @@ evidence of what is done.
   radius; the filler's cost per row; `complex_scene` re-measured
 - [x] **Select effects (2026-12-16):** `Decor::select_fx` (`SelectFx`: Glitch, Flicker, Scan, Split; None by default, each design
   can set it, `Theme::with_select_fx`, the gallery's Effects page has a picker) plays a 360 ms burst on the list row or tab just
-  chosen; none on a theme without motion. `Tree::set_select_fx(container, Some(true|false)|None)` overrides it per container (nearest one wins; on without a theme effect plays Glitch; 4 places). Not yet in the reactive views. Next: more kinds for Cyberdeck (decrypt text, hologram, chromatic split on the text).
+  chosen; none on a theme without motion. A design names it in its TOML (`decor.select_fx`, a typo stops the generator); a container overrides it, typed: `Tree::set_select_fx(container, Some(SelectFx::Scan))`, `Some(SelectFx::None)` for still, `None` for the design's; in views `column(..).select_fx(SelectFx::Scan)` (nearest container wins, 4 places per tree; `Tree::select_fx_of(item)` says what would play). Next: more kinds for Cyberdeck (decrypt text, hologram, chromatic split on the text).
 - [ ] **sumie S3, the GPU engine:** `TextShader` to WGSL; exact on lavapipe and WARP too (the blend in the shader),
   only if wanted
 - [ ] **sumie S5, effects:** Kawase backdrop with the full `BackdropFx`, `Paint::Shader`, `Filter::Shader`, the screen

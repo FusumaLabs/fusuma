@@ -84,7 +84,7 @@ export def themes_rs [dir: string]: nothing -> string {
         $out += $"    border_width: ($t.size.border),\n    indicator: ($t.size.indicator),\n    track_height: ($t.size.track_height),\n"
         $out += $"    motion: MotionTimes { fast_ms: ($t.motion.fast), normal_ms: ($t.motion.normal), slow_ms: ($t.motion.slow), bar_hold_ms: ($t.motion.bar_hold), bar_fade_ms: ($t.motion.bar_fade) },\n"
         $out += $"    hooks: Hooks::NONE,\n    cells: ($t.cells),\n"
-        $out += $"    decor: Decor { ticks: ($t.decor.ticks), hatch: ($t.decor.hatch), dots: ($t.decor.dots), frame: ($t.decor.frame), lattice: ($t.decor.lattice), bar: ($t.decor.bar), outline: ($t.decor.outline), frost_blur: ($t.decor | get -o frost_blur | default 6), frost_tint: ($t.decor | get -o frost_tint | default 140), chase_loading: ($t.decor | get -o chase_loading | default false), select_fx: SelectFx::($t.decor | get -o select_fx | default 'None') },\n"
+        $out += $"    decor: Decor { ticks: ($t.decor.ticks), hatch: ($t.decor.hatch), dots: ($t.decor.dots), frame: ($t.decor.frame), lattice: ($t.decor.lattice), bar: ($t.decor.bar), outline: ($t.decor.outline), frost_blur: ($t.decor | get -o frost_blur | default 6), frost_tint: ($t.decor | get -o frost_tint | default 140), chase_loading: ($t.decor | get -o chase_loading | default false), select_fx: SelectFx::(select-fx $t.decor) },\n"
         # The corners: a kind and the list of corners it is applied to (all of them when the list is left out).
         let kind = ($t | get -o corner.kind | default "round")
         let set = ($t | get -o corner.set | default [top-left top-right bottom-right bottom-left])
@@ -289,4 +289,14 @@ def "main verify" [--fig: string = "dist/design/fusuma.fig"] {
 
 def main [] {
     print "usage: nu scripts/design.nu tokens | build | verify | check"
+}
+
+# The select effect a design names, checked: a typo stops the generator, it does not become a compile error far away.
+def select-fx [decor: record] {
+    let name = ($decor | get -o select_fx | default 'None')
+    let known = [None Glitch Flicker Scan Split]
+    if $name not-in $known {
+        error make { msg: $"decor.select_fx '($name)' is not one of ($known | str join ', ')" }
+    }
+    $name
 }

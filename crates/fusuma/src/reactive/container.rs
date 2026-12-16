@@ -22,6 +22,7 @@ pub struct Container<C> {
     shape: Shape,
     style: Style,
     lines: u8,
+    select_fx: Option<fusuma_ui::SelectFx>,
     children: C,
 }
 
@@ -49,6 +50,7 @@ pub const fn column<C>(children: C) -> Column<C> {
         shape: Shape::Column,
         style: Style::DEFAULT,
         lines: 0,
+        select_fx: None,
         children,
     }
 }
@@ -72,6 +74,7 @@ pub const fn row<C>(children: C) -> Row<C> {
         shape: Shape::Row,
         style: Style::DEFAULT,
         lines: 0,
+        select_fx: None,
         children,
     }
 }
@@ -96,6 +99,7 @@ pub const fn wrap<C>(children: C) -> Row<C> {
         shape: Shape::Wrap,
         style: Style::DEFAULT,
         lines: 0,
+        select_fx: None,
         children,
     }
 }
@@ -120,6 +124,7 @@ pub const fn grid<C>(cols: u8, children: C) -> Row<C> {
         shape: Shape::Grid(cols),
         style: Style::DEFAULT,
         lines: 0,
+        select_fx: None,
         children,
     }
 }
@@ -152,6 +157,7 @@ pub const fn grid_tracks<C>(tracks: &[Track], children: C) -> Row<C> {
         shape: Shape::Tracks(t, if n == 0 { 1 } else { n as u8 }),
         style: Style::DEFAULT,
         lines: 0,
+        select_fx: None,
         children,
     }
 }
@@ -208,6 +214,7 @@ pub fn area<C>(template: &'static str, name: &str, children: C) -> Column<C> {
         shape: Shape::Column,
         style: Style::DEFAULT.span(cols).row_span(rows),
         lines: 0,
+        select_fx: None,
         children,
     }
 }
@@ -231,6 +238,7 @@ pub const fn card<C>(children: C) -> Container<C> {
         shape: Shape::Card,
         style: Style::DEFAULT,
         lines: 0,
+        select_fx: None,
         children,
     }
 }
@@ -258,11 +266,20 @@ pub fn elevated<C>(level: fusuma_ui::Elevation, children: C) -> Container<C> {
             .elevation(level)
             .padding(12),
         lines: 0,
+        select_fx: None,
         children,
     }
 }
 
 impl<C> Container<C> {
+    /// What happens to a tab or list row chosen inside this, whatever the design says: `SelectFx::None` is still. Left
+    /// out, the design decides.
+    #[must_use]
+    pub const fn select_fx(mut self, fx: fusuma_ui::SelectFx) -> Self {
+        self.select_fx = Some(fx);
+        self
+    }
+
     /// How far this lifts off the page (see [`elevated`]).
     #[must_use]
     pub fn elevation(mut self, level: fusuma_ui::Elevation) -> Self {
@@ -621,12 +638,14 @@ impl<M: Clone, C: Children<M>> View<M> for Container<C> {
             }
             Shape::Column | Shape::Card => cx.tree.column(parent, self.style())?,
         };
+        cx.tree.set_select_fx(node, self.select_fx);
         self.children.build_all(cx, node)?;
         Ok(node)
     }
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
         cx.tree.set_style(node, self.style());
+        cx.tree.set_select_fx(node, self.select_fx);
         if self.shape == Shape::Wrap {
             cx.tree.set_flow_lines(node, self.lines);
         }

@@ -18,9 +18,6 @@ pub const MAX_BURSTS: usize = 4;
 /// How many containers can have their own say (on or off) about the effect.
 pub const MAX_SAYS: usize = 4;
 
-/// The effect a container turned on gets when its theme has none.
-const WHEN_ASKED: SelectFx = SelectFx::Glitch;
-
 /// What the chosen item does when it is chosen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SelectFx {
@@ -91,14 +88,18 @@ impl<const N: usize> Tree<N> {
         self.request(i, crate::tree::Flags::PAINT);
     }
 
-    /// Turns the effect for everything chosen inside `container` on or off, whatever the theme says (`None`: back to the
-    /// theme). On with a theme that has no effect plays a glitch. The nearest container above an item has the say.
-    /// Returns false when the node is gone or all [`MAX_SAYS`] places are taken.
-    pub fn set_select_fx(&mut self, container: NodeId, on: Option<bool>) -> bool {
+    /// Sets the effect for everything chosen inside `container`, whatever the theme says: `Some(fx)` plays `fx`
+    /// (`Some(SelectFx::None)` plays nothing), `None` goes back to the theme. The nearest container above an item has the say.
+    /// Returns false when the node is gone or all 4 places are taken.
+    pub fn set_select_fx(&mut self, container: NodeId, fx: Option<SelectFx>) -> bool {
         let Some(i) = self.slot(container) else {
             return false;
         };
         let id = self.id_of(i);
+        let had = self.says.iter().flatten().any(|s| s.0 == id);
+        if fx.is_none() && !had {
+            return true;
+        }
         let at = self
             .says
             .iter()
@@ -107,8 +108,14 @@ impl<const N: usize> Tree<N> {
         let Some(at) = at else {
             return false;
         };
-        self.says[at] = on.map(|on| (id, on));
+        self.says[at] = fx.map(|fx| (id, fx));
         true
+    }
+
+    /// The effect that would play for `item` when chosen: the nearest container's, else the theme's (as of the last layout).
+    #[must_use]
+    pub fn select_fx_of(&self, item: NodeId) -> SelectFx {
+        self.slot(item).map_or(SelectFx::None, |i| self.fx_for(i))
     }
 
     /// The effect for item `i`: the say of its nearest container, else the theme's.
@@ -117,12 +124,8 @@ impl<const N: usize> Tree<N> {
         while let Some(p) = up {
             let p = usize::from(p);
             let id = self.id_of(p);
-            if let Some((_, on)) = self.says.iter().flatten().find(|s| s.0 == id) {
-                return match (on, self.select_fx) {
-                    (false, _) => SelectFx::None,
-                    (true, SelectFx::None) => WHEN_ASKED,
-                    (true, fx) => fx,
-                };
+            if let Some((_, fx)) = self.says.iter().flatten().find(|s| s.0 == id) {
+                return *fx;
             }
             up = self.nodes[p].parent;
         }
@@ -487,7 +490,7 @@ mod tests {
         let (mut t, bar, ids) = bar(&th);
         t.set_checked(ids[1], true);
         assert_eq!(fx_of(&t, ids[1]), Some(SelectFx::Scan), "the theme's");
-        assert!(t.set_select_fx(bar, Some(false)));
+        assert!(t.set_select_fx(bar, Some(SelectFx::None)));
         t.set_checked(ids[2], true);
         assert_eq!(fx_of(&t, ids[2]), None, "off for this bar");
         assert!(t.set_select_fx(bar, None));
@@ -496,20 +499,20 @@ mod tests {
     }
 
     #[test]
-    fn a_container_turns_the_effect_on_where_the_theme_has_none() {
+    fn a_container_names_its_own_effect() {
         let th = theme(SelectFx::None);
         let (mut t, bar, ids) = bar(&th);
-        assert!(t.set_select_fx(bar, Some(true)));
+        assert!(t.set_select_fx(bar, Some(SelectFx::Glitch)));
         t.set_checked(ids[1], true);
         assert_eq!(fx_of(&t, ids[1]), Some(SelectFx::Glitch));
         let th = theme(SelectFx::Split);
         let (mut t, bar, ids) = self::bar(&th);
-        t.set_select_fx(bar, Some(true));
+        t.set_select_fx(bar, Some(SelectFx::Flicker));
         t.set_checked(ids[1], true);
         assert_eq!(
             fx_of(&t, ids[1]),
-            Some(SelectFx::Split),
-            "the theme's own when it has one"
+            Some(SelectFx::Flicker),
+            "the container's, not the theme's"
         );
     }
 
@@ -518,18 +521,18 @@ mod tests {
         let th = theme(SelectFx::Flicker);
         let (mut t, bar, ids) = bar(&th);
         let root = t.root().unwrap();
-        t.set_select_fx(root, Some(false));
-        t.set_select_fx(bar, Some(true));
+        t.set_select_fx(root, Some(SelectFx::None));
+        t.set_select_fx(bar, Some(SelectFx::Scan));
         t.set_checked(ids[1], true);
         assert_eq!(
             fx_of(&t, ids[1]),
-            Some(SelectFx::Flicker),
+            Some(SelectFx::Scan),
             "the bar, not the root"
         );
         let mut gone = Tree::<8>::new();
         let c = gone.column(None, Style::new()).unwrap();
         gone.remove(c);
-        assert!(!gone.set_select_fx(c, Some(true)));
+        assert!(!gone.set_select_fx(c, Some(SelectFx::Glitch)));
     }
 
     #[test]
@@ -537,7 +540,7 @@ mod tests {
         let th = theme(SelectFx::None);
         let (mut t, _, ids) = bar(&th);
         let root = t.root().unwrap();
-        t.set_select_fx(root, Some(true));
+        t.set_select_fx(root, Some(SelectFx::Glitch));
         t.set_checked(ids[1], true);
         assert_eq!(fx_of(&t, ids[1]), Some(SelectFx::Glitch));
     }
@@ -551,13 +554,22 @@ mod tests {
             .map(|_| t.column(Some(root), Style::new()).unwrap())
             .collect();
         t.update(&screen(), &th, BOUNDS);
-        assert!(cols.iter().all(|&c| t.set_select_fx(c, Some(true))));
-        assert!(!t.set_select_fx(root, Some(true)), "no place left");
+        assert!(
+            cols.iter()
+                .all(|&c| t.set_select_fx(c, Some(SelectFx::Glitch)))
+        );
+        assert!(
+            !t.set_select_fx(root, Some(SelectFx::Glitch)),
+            "no place left"
+        );
         assert!(
             t.set_select_fx(cols[0], None),
             "one that has a place can go"
         );
-        assert!(t.set_select_fx(root, Some(true)), "and the place is free");
+        assert!(
+            t.set_select_fx(root, Some(SelectFx::Glitch)),
+            "and the place is free"
+        );
     }
 
     #[test]
