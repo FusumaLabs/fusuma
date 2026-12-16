@@ -2882,9 +2882,9 @@ impl Showcase {
         if let Some(p) = palette.and_then(Palette::named) {
             self.use_palette(*p);
         }
-        if let Some(d) = dark
-            && d != self.is_dark()
-        {
+        // Always dark or always light, even when it already is: the system's appearance, told after the start (a
+        // browser's `prefers-color-scheme`), must not undo what the address asked for.
+        if let Some(d) = dark {
             self.send(Msg::UseDark(d));
         }
         if let Some(p) =
@@ -5296,6 +5296,19 @@ mod tests {
     }
 
     #[test]
+    fn regression_a_start_in_the_look_it_has_is_kept_when_the_system_turns() {
+        // A browser in a light scheme took the web screenshots asking for `dark=1`: the start was dark already, so it
+        // stayed on the system's look, and the light appearance told after it turned the page light.
+        for dark in [true, false] {
+            let (mut s, _) = app();
+            App::appearance(&mut s, dark);
+            s.set_start(Some("Buttons"), Some(dark), None, true, false);
+            App::appearance(&mut s, !dark);
+            assert_eq!(s.is_dark(), dark);
+        }
+    }
+
+    #[test]
     fn the_parts_made_only_when_what_they_show_changes_follow_everything_they_show() {
         // The sidebar, the dropdown and a watch's tiles are skipped on a pass where their key is as it was, so the key has
         // to name all they show: the page, the mode, the palette, the design.
@@ -6602,37 +6615,74 @@ mod tests {
         .unwrap();
     }
 
-    /// The pictures the web build must draw: the same start as its address asks for (`set_start`), on sumie at
-    /// 1024 x 600. `scripts/web_shots.nu` compares a browser's screenshots with them.
+    /// What the web build draws at 1024 x 600 on a computer for the start `start` (`set_start`'s arguments), made as
+    /// `fusuma-platform-web` makes it: its `fusuma.toml` (fonts, palette), then the palette, a desktop screen with a
+    /// pointer and keys, the size, the start, the system's appearance, and frames. (The `text` feature, run-time
+    /// glyphs at every size, is on as the web host has it: without it a heading is drawn from the nearest smaller
+    /// atlas, and every page differed.)
+    fn as_on_the_web(start: (Option<&str>, Option<bool>, bool)) -> fusuma::sumie::Rgba {
+        use fusuma::{Input, Shell};
+        let settings =
+            fusuma::platform::Settings::from_toml(include_str!("../../showcase-web/fusuma.toml"))
+                .unwrap();
+        let fonts = fusuma::fonts::FontSet::choose(
+            settings.fonts.preset.as_deref(),
+            settings.fonts.sans.as_deref(),
+            settings.fonts.mono.as_deref(),
+        )
+        .unwrap();
+        let palette = fusuma::Palette::choose(
+            settings.theme.palette.as_deref(),
+            settings.theme.accent.as_deref(),
+        )
+        .unwrap();
+        let mut r = fusuma::sumie::new(1024, 600).unwrap();
+        r.set_fonts(fonts);
+        let mut shell = Shell::new(Showcase::new(1024, 600));
+        shell.input(Input::Palette(palette));
+        shell.input(Input::Screen(
+            fusuma::Screen::new(0, 0)
+                .with_form_factor(fusuma::FormFactor::Desktop)
+                .with_inputs(fusuma::Inputs::POINTER.with(fusuma::Inputs::KEYS)),
+        ));
+        shell.input(Input::Resize {
+            width: 1024,
+            height: 600,
+            scale_percent: 100,
+        });
+        let (page, dark, menu) = start;
+        shell.app.set_start(page, dark, None, true, menu);
+        // A headless browser's scheme is light: what the address asks for wins over it.
+        shell.input(Input::Appearance(false));
+        for now in [0, 2000] {
+            shell.frame(now, &mut r).unwrap();
+        }
+        r
+    }
+
+    /// The pictures the web build must draw, as it makes them (`as_on_the_web`). `scripts/web_shots.nu` compares a
+    /// browser's screenshots with them.
     #[test]
     fn the_web_reference_pictures_are_written_when_asked() {
         let Ok(dir) = std::env::var("FUSUMA_WEB_REFERENCE") else {
             return;
         };
+        let write = |name: std::string::String, r: fusuma::sumie::Rgba| {
+            std::fs::write(
+                std::format!("{dir}/{name}.png"),
+                fusuma::sumie::png(&r).unwrap(),
+            )
+            .unwrap();
+        };
         for (dark, mode) in [(true, "dark"), (false, "light")] {
             for p in Page::ALL {
-                let mut s = Showcase::new(1024, 600);
-                s.set_start(Some(p.name()), Some(dark), None, true, false);
-                let mut r = fusuma::sumie::new(1024, 600).unwrap();
-                App::tick(&mut s, 2000);
-                s.frame(&mut r).unwrap();
-                std::fs::write(
-                    std::format!("{dir}/{mode}-{}.png", p.name()),
-                    fusuma::sumie::png(&r).unwrap(),
-                )
-                .unwrap();
+                write(
+                    std::format!("{mode}-{}", p.name()),
+                    as_on_the_web((Some(p.name()), Some(dark), false)),
+                );
             }
         }
         // The dropdown open, over the first page.
-        let mut s = Showcase::new(1024, 600);
-        s.set_start(None, None, None, true, true);
-        let mut r = fusuma::sumie::new(1024, 600).unwrap();
-        App::tick(&mut s, 2000);
-        s.frame(&mut r).unwrap();
-        std::fs::write(
-            std::format!("{dir}/dark-menu.png"),
-            fusuma::sumie::png(&r).unwrap(),
-        )
-        .unwrap();
+        write("dark-menu".into(), as_on_the_web((None, Some(true), true)));
     }
 }

@@ -12,6 +12,8 @@ def "test web shots: every page in both modes, and the open dropdown" [] {
     assert equal ($s | first | get query) "renderer=cpu&still=1&page=Buttons&dark=1"
     assert equal ($s | get 2 | get query) "renderer=cpu&still=1&page=Buttons&dark=0"
     assert ($s | last | get query | str contains "menu=1")
+    # Dark asked for, so the browser's own scheme does not choose it.
+    assert ($s | last | get query | str contains "dark=1")
 }
 
 def "test web shots: the browser is headless, the size is the references and the picture goes where asked" [] {

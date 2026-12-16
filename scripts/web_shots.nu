@@ -30,7 +30,7 @@ export def shots [pages: list<string>]: nothing -> list<record<name: string, que
     let pictures = $looks | each { |l|
         $pages | each { |p| { name: $"($l.mode)-($p)", query: $"renderer=cpu&still=1&page=($p)&dark=($l.dark)" } }
     } | flatten
-    $pictures | append { name: "dark-menu", query: "renderer=cpu&still=1&menu=1" }
+    $pictures | append { name: "dark-menu", query: "renderer=cpu&still=1&dark=1&menu=1" }
 }
 
 # The browser's arguments to take one screenshot of `url` into `file`.

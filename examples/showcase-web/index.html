@@ -94,7 +94,11 @@
 <h1 class="sr">Fusuma components, running live</h1>
 <div id="stage"><div class="dev"><iframe id="devframe" title="Fusuma on a device" tabindex="0"></iframe></div></div>
 <canvas id="fusuma" tabindex="0" aria-label="The Fusuma gallery"></canvas>
-<script>if (window.parent === window) document.body.classList.add("top");</script>
+<script>
+  // A still picture (`?still=1`, the screenshot tests) is the app alone, the size of the window, as the reference
+  // drawn natively is.
+  if (window.parent === window && !new URLSearchParams(location.search).has("still")) document.body.classList.add("top");
+</script>
 <script>
   // Like the desktop showcase: a button and Ctrl+Cmd+F toggle full screen (a browser asks for a click or a key first).
   (function () {

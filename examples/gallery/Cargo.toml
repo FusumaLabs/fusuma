@@ -34,7 +34,8 @@ fusuma-pixshade = { workspace = true, optional = true }
 
 [dev-dependencies]
 allocation-counter = "0.8.1"
-fusuma = { workspace = true, features = ["std", "png", "sumie"] }
+# The web reference pictures are drawn as the web host draws: run-time text, settings from `fusuma.toml`.
+fusuma = { workspace = true, features = ["std", "png", "sumie", "toml", "text"] }
 
 [lints]
 workspace = true
