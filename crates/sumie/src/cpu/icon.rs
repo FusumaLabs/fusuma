@@ -308,6 +308,377 @@ fn icon_mask(icon: Icon, size: u32) -> super::text::Mask {
 
 #[cfg(all(test, feature = "text"))]
 mod tests {
+    extern crate std;
+    use std::vec;
+    use std::vec::Vec;
+
+    use fusuma_icons::{GRID, Icon};
+    use fusuma_render::{Color, Font, Point, Probe, Rect, Renderer, TextStyle};
+
+    use super::*;
+    use crate::cpu::Frame32;
+    use crate::cpu::text::Mask;
+
+    type Wide = Embedded<Frame32<Vec<u32>>, Vec<u32>>;
+
+    /// A `w x h` RGBA8 picture of black, drawing icons from their masks when `run_time_text`.
+    fn wide(w: u16, h: u16, run_time_text: bool) -> Wide {
+        let frame = Frame32::new(w, h, vec![0u32; usize::from(w) * usize::from(h)]).unwrap();
+        let mut r = Embedded::with_layers(frame, Vec::new());
+        r.set_run_time_text(run_time_text);
+        r.clear(Color::BLACK).unwrap();
+        r
+    }
+
+    fn at(r: &Wide, x: i32, y: i32) -> Color {
+        r.pixel(x, y).unwrap()
+    }
+
+    /// `text` in the icon font at `size`, white unless `color`, its top left at `(2, 2)`.
+    fn icons(r: &mut Wide, text: &str, size: u32, color: Color) {
+        let style = TextStyle::new(size, color).font(Font::Icons);
+        r.draw_text(text, Point::new(2, 2), &style).unwrap();
+    }
+
+    fn glyph(icon: Icon) -> std::string::String {
+        std::string::String::from(icon.glyph())
+    }
+
+    #[test]
+    fn a_point_of_an_icon_lands_on_the_nearest_sixteenth_of_a_pixel() {
+        // `v` is in sixtyfourths of a grid unit: the point is at `v / GRID` of the size, that is `v * size * 16 / GRID`
+        // sixteenths of a pixel, rounded to the nearest, a half up.
+        for v in (-100i16..=1700).step_by(7) {
+            for size in 1i64..=64 {
+                let exact = f64::from(v) * size as f64 * 16.0 / f64::from(GRID);
+                assert_eq!(
+                    i64::from(sixteenths(v, size)),
+                    (exact + 0.5).floor() as i64,
+                    "{v} at {size} px"
+                );
+            }
+        }
+        // The whole grid is the size, in sixteenths.
+        assert_eq!(sixteenths(GRID, 10), 160);
+        // At 1 px a sixteenth is 96 of `v`: 47 is a little under a half of it, 48 a half, -48 minus a half.
+        assert_eq!(sixteenths(47, 1), 0);
+        assert_eq!(sixteenths(48, 1), 1);
+        assert_eq!(sixteenths(-48, 1), 0);
+        assert_eq!(sixteenths(-49, 1), -1);
+        assert_eq!(sixteenths(32, 3), 1);
+    }
+
+    #[test]
+    fn a_curve_is_cut_into_more_pieces_the_bigger_the_icon() {
+        for (size, pieces) in [
+            (0, 4),
+            (1, 4),
+            (16, 4),
+            (17, 6),
+            (32, 6),
+            (33, 8),
+            (512, 8),
+            (u32::MAX, 8),
+        ] {
+            assert_eq!(steps(size), (pieces, pieces), "at {size} px");
+        }
+    }
+
+    #[test]
+    fn every_character_takes_a_square_of_the_size_after_the_last_icon_or_not() {
+        // Three characters of 24 px from x = 2: an icon, a letter that draws nothing, an icon. A minus is a line across
+        // the middle of its square, units 5 to 19, rows 11 to 13.
+        let text = std::format!("{}a{}", glyph(Icon::Minus), glyph(Icon::Minus));
+        for run_time_text in [true, false] {
+            let mut r = wide(80, 30, run_time_text);
+            icons(&mut r, &text, 24, Color::WHITE);
+            for (x, y, want) in [
+                (14, 13, Color::WHITE),
+                (14, 14, Color::WHITE),
+                (38, 13, Color::BLACK),
+                (38, 14, Color::BLACK),
+                (62, 13, Color::WHITE),
+                (62, 14, Color::WHITE),
+                (62, 12, Color::BLACK),
+                (62, 15, Color::BLACK),
+            ] {
+                assert_eq!(
+                    at(&r, x, y),
+                    want,
+                    "({x}, {y}), run-time text {run_time_text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn from_its_mask_two_strokes_crossing_are_covered_once_and_a_translucent_icon_is_as_light_there()
+     {
+        // A plus: two lines crossing in units 11 to 13, so at 24 px from (2, 2) the pixels 13 and 14. In half-clear white on
+        // black every pixel of ink is 255 * 128 / 255 = 128, crossing or not, when the icon is one coverage.
+        let half = Color::rgba(255, 255, 255, 128);
+        let mut r = wide(32, 32, true);
+        icons(&mut r, &glyph(Icon::Plus), 24, half);
+        let (arm, cross) = (at(&r, 9, 13), at(&r, 13, 13));
+        assert!((127..=129).contains(&arm.r), "{arm:?}");
+        assert_eq!(
+            (cross.r, cross.g, cross.b),
+            (arm.r, arm.g, arm.b),
+            "{cross:?}"
+        );
+    }
+
+    #[test]
+    fn drawn_shape_by_shape_a_translucent_crossing_is_blended_twice() {
+        // KNOWN: without run-time text each shape of an icon is blended on its own, so where two strokes cross a
+        // translucent icon is darker or lighter than along its arms (the mask of run-time text counts the overlap once, as
+        // a font's glyph does). Half-clear white on black: 128 along an arm, 128 + (255 - 128) * 128 / 255 = 191.75 at the
+        // crossing. A fix makes this test fail: then it says once, as above.
+        let half = Color::rgba(255, 255, 255, 128);
+        let mut r = wide(32, 32, false);
+        icons(&mut r, &glyph(Icon::Plus), 24, half);
+        let (arm, cross) = (at(&r, 9, 13), at(&r, 13, 13));
+        assert!((127..=129).contains(&arm.r), "{arm:?}");
+        assert!((190..=193).contains(&cross.r), "{cross:?}");
+    }
+
+    #[test]
+    fn a_filled_icon_is_filled_in_whatever_draws_it_and_a_plain_one_is_not() {
+        // A circle of radius 10 units: at 24 px from (2, 2) its centre is the pixel (14, 14), the stroke 9 to 11 units out.
+        for run_time_text in [true, false] {
+            let mut r = wide(32, 32, run_time_text);
+            icons(&mut r, &glyph(Icon::Circle), 24, Color::WHITE);
+            assert_eq!(at(&r, 14, 14), Color::BLACK, "plain, {run_time_text}");
+            assert_eq!(at(&r, 14, 4), Color::WHITE, "its stroke, {run_time_text}");
+            let mut r = wide(32, 32, run_time_text);
+            let filled = std::string::String::from(Icon::Circle.glyph_filled());
+            icons(&mut r, &filled, 24, Color::WHITE);
+            assert_eq!(at(&r, 14, 14), Color::WHITE, "filled, {run_time_text}");
+        }
+    }
+
+    #[test]
+    fn an_icon_is_drawn_where_the_translation_puts_it() {
+        // A minus at 24 px from (2, 2) has ink in the rows 13 and 14 and the middle at the pixel 14; moved by (10, 4)
+        // the rows are 17 and 18 and the middle 24.
+        for run_time_text in [true, false] {
+            let mut r = wide(48, 32, run_time_text);
+            r.translate(10, 4).unwrap();
+            icons(&mut r, &glyph(Icon::Minus), 24, Color::WHITE);
+            for (x, y, want) in [
+                (24, 17, Color::WHITE),
+                (24, 18, Color::WHITE),
+                (24, 16, Color::BLACK),
+                (24, 19, Color::BLACK),
+                (14, 13, Color::BLACK),
+                (14, 17, Color::BLACK),
+                (24, 13, Color::BLACK),
+            ] {
+                assert_eq!(
+                    at(&r, x, y),
+                    want,
+                    "({x}, {y}), run-time text {run_time_text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_filled_icon_has_its_details_cut_out_in_the_knockout_colour() {
+        // Info at 48 px from (4, 4): a circle of radius 20 px round (28, 28), a line below its middle (x 26 to 30, y 28 to 36)
+        // and a dot above it (round (28, 20)). The details are cut out of the fill in the knockout colour, or, with none,
+        // drawn in the icon's colour and the circle not filled (it has details inside).
+        let (bg, ink, knock) = (Color::BLACK, Color::WHITE, Color::rgb(200, 0, 0));
+        let mut r = wide(64, 64, false);
+        r.draw_icon(Icon::Info, Some(Some(knock)), 4, 4, 48, ink)
+            .unwrap();
+        assert_eq!(at(&r, 38, 28), ink, "the fill");
+        assert_eq!(at(&r, 28, 32), knock, "the line, cut out");
+        assert_eq!(at(&r, 28, 19), knock, "the dot, cut out");
+        assert_eq!(at(&r, 6, 6), bg, "outside the circle");
+        let mut r = wide(64, 64, false);
+        r.draw_icon(Icon::Info, Some(None), 4, 4, 48, ink).unwrap();
+        assert_eq!(at(&r, 38, 28), bg, "a circle with details is not filled");
+        assert_eq!(at(&r, 28, 32), ink, "the line");
+        assert_eq!(at(&r, 47, 28), ink, "the circle's stroke");
+        // A closed shape with nothing inside it is filled, knockout or not.
+        let mut r = wide(64, 64, false);
+        r.draw_icon(Icon::Circle, Some(None), 4, 4, 48, ink)
+            .unwrap();
+        assert_eq!(at(&r, 28, 28), ink);
+        let mut r = wide(64, 64, false);
+        r.draw_icon(Icon::Circle, None, 4, 4, 48, ink).unwrap();
+        assert_eq!(at(&r, 28, 28), bg, "not asked to fill");
+    }
+
+    #[test]
+    fn a_clear_icon_draws_nothing_not_even_the_details_it_would_cut_out() {
+        let mut r = wide(64, 64, false);
+        let clear = Color::rgba(255, 255, 255, 0);
+        r.draw_icon(
+            Icon::Info,
+            Some(Some(Color::rgb(200, 0, 0))),
+            4,
+            4,
+            48,
+            clear,
+        )
+        .unwrap();
+        for y in 0..64 {
+            for x in 0..64 {
+                assert_eq!(at(&r, x, y), Color::BLACK, "({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn an_icon_of_no_size_draws_nothing() {
+        let mut r = wide(16, 16, false);
+        r.draw_icon(Icon::Plus, Some(Some(Color::WHITE)), 4, 4, 0, Color::WHITE)
+            .unwrap();
+        r.draw_icon(Icon::Info, Some(Some(Color::WHITE)), 4, 4, 0, Color::WHITE)
+            .unwrap();
+        for y in 0..16 {
+            for x in 0..16 {
+                assert_eq!(at(&r, x, y), Color::BLACK, "({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn an_icon_is_drawn_while_its_box_lies_in_the_band_and_not_when_it_leaves_it() {
+        let band = 1i64 << 24;
+        let everywhere = |r: &Wide, want: Color| {
+            for y in 0..8 {
+                for x in 0..8 {
+                    assert_eq!(at(r, x, y), want, "({x}, {y})");
+                }
+            }
+        };
+        // A plus 12 million px across with its middle at the pixel (0, 0): its strokes, a million px wide, cover the
+        // corner of the picture. Its box, from -6 million to 6 million, is in the band.
+        let mut r = wide(8, 8, false);
+        r.draw_icon(
+            Icon::Plus,
+            None,
+            -6_000_000,
+            -6_000_000,
+            12_000_000,
+            Color::WHITE,
+        )
+        .unwrap();
+        everywhere(&r, Color::WHITE);
+        // The box from -band to band (twice the band across) is in it, edges included; the middle is at (0, 0) again.
+        let mut r = wide(8, 8, false);
+        r.draw_icon(Icon::Plus, None, -band, -band, 1 << 25, Color::WHITE)
+            .unwrap();
+        everywhere(&r, Color::WHITE);
+        // One pixel more to the left, or one more across, or one pixel higher: past the band, nothing is drawn.
+        for (x, y, size) in [
+            (-band - 1, -band, 1u32 << 25),
+            (-band, -band, (1 << 25) + 2),
+            (-band, -band - 1, 1 << 25),
+        ] {
+            let mut r = wide(8, 8, false);
+            r.draw_icon(Icon::Plus, None, x, y, size, Color::WHITE)
+                .unwrap();
+            everywhere(&r, Color::BLACK);
+        }
+    }
+
+    #[test]
+    fn an_icon_that_cannot_be_seen_makes_no_mask() {
+        let (icon, c, size) = (Icon::Plus, Icon::Plus.glyph(), 24);
+        let band = 1i64 << 24;
+        // Whether the mask of the icon is kept after drawing it so.
+        let kept = |draw: &dyn Fn(&mut Wide)| {
+            let mut r = wide(32, 32, true);
+            draw(&mut r);
+            let mut made = false;
+            r.glyphs.icon(c, size, || {
+                made = true;
+                Mask::default()
+            });
+            !made
+        };
+        let white = Color::WHITE;
+        let seen = |r: &mut Wide| r.draw_icon_mask(icon, c, 2, 2, size, white).unwrap();
+        assert!(kept(&seen), "an icon in view is made");
+        let nothing: [(&str, &dyn Fn(&mut Wide)); 6] = [
+            ("no size", &|r| {
+                r.draw_icon_mask(icon, c, 2, 2, 0, white).unwrap();
+                // The mask looked for is the one of this size.
+                r.glyphs.icon(c, 0, || Mask::default());
+            }),
+            ("clear", &|r| {
+                r.draw_icon_mask(icon, c, 2, 2, size, Color::rgba(255, 255, 255, 0))
+                    .unwrap();
+            }),
+            ("too far across", &|r| {
+                r.draw_icon_mask(icon, c, band + 1, 2, size, white).unwrap();
+            }),
+            ("too far down", &|r| {
+                r.draw_icon_mask(icon, c, 2, band + 1, size, white).unwrap();
+            }),
+            ("too far left", &|r| {
+                r.draw_icon_mask(icon, c, -band - 1, 2, size, white)
+                    .unwrap();
+            }),
+            ("no clip", &|r| {
+                r.clip(Rect::new(0, 0, 0, 0)).unwrap();
+                r.draw_icon_mask(icon, c, 2, 2, size, white).unwrap();
+            }),
+        ];
+        for (what, draw) in nothing {
+            assert!(!kept(draw), "{what}: a mask was made");
+        }
+    }
+
+    #[test]
+    fn a_shape_stroked_piece_by_piece_is_what_stroked_whole_is() {
+        // The way out for a stroke too complex for one outline. A plus is two single lines: the same pixels exactly. An
+        // arrow's head has a join: inside the stroke and outside it the same, only the edge differs.
+        let size = 24u32;
+        let n = i64::from(size);
+        let width =
+            (i64::from(STROKE) * n * 16 * 2 + i64::from(GRID)).div_euclid(2 * i64::from(GRID));
+        for (icon, exact) in [(Icon::Plus, true), (Icon::ArrowRight, false)] {
+            let mut whole = wide(32, 32, false);
+            whole
+                .draw_icon(icon, None, 2, 2, size, Color::WHITE)
+                .unwrap();
+            let mut pieces = wide(32, 32, false);
+            for shape in icon.shapes().unwrap() {
+                pieces
+                    .stroke_pieces(shape, n, width, (2 * 16, 2 * 16), size, Color::WHITE)
+                    .unwrap();
+            }
+            let mut ink = 0;
+            for y in 0..32 {
+                for x in 0..32 {
+                    let (a, b) = (at(&whole, x, y).g, at(&pieces, x, y).g);
+                    ink += u32::from(a);
+                    if exact || a == 0 || a == 255 {
+                        assert_eq!(a, b, "{icon:?} at ({x}, {y})");
+                    }
+                }
+            }
+            assert!(ink > 255 * 20, "{icon:?}: {ink}");
+        }
+    }
+
+    #[test]
+    fn the_mask_of_an_icon_has_a_margin_of_an_eighth_of_its_size_and_a_pixel() {
+        // Room for the round caps, which reach a unit (size / 24) past the grid; the mask starts that far before it.
+        for size in [1u32, 7, 8, 16, 24, 100] {
+            let m = (size / 8 + 1) as i32;
+            let mask = icon_mask(Icon::Plus, size);
+            assert_eq!((mask.left, mask.top), (-m, -m), "at {size}");
+            assert_eq!((mask.w, mask.h), (size + 2 * m as u32, size + 2 * m as u32));
+            assert_eq!(mask.alpha.len(), (mask.w * mask.h) as usize);
+        }
+    }
+
     #[test]
     fn coverage_over_coverage_is_rounded_to_the_nearest() {
         for a in 0..=255u8 {
