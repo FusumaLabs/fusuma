@@ -16,6 +16,12 @@ def "test web shots: every page in both modes, and the open dropdown" [] {
     assert ($s | last | get query | str contains "dark=1")
 }
 
+def "test web shots: on WebGPU every picture asks for the GPU engine" [] {
+    let s = shots ["Buttons"] "gpu"
+    assert equal ($s | length) 3
+    assert ($s | all { |p| $p.query | str starts-with "renderer=gpu&" })
+}
+
 def "test web shots: the browser is headless, the size is the references and the picture goes where asked" [] {
     let a = browser_args "http://x/" "/tmp/o.png"
     assert ("--headless=new" in $a)
@@ -23,6 +29,8 @@ def "test web shots: the browser is headless, the size is the references and the
     assert ("--screenshot=/tmp/o.png" in $a)
     assert equal ($a | last) "http://x/"
     assert ("--force-device-scale-factor=1" in $a)
+    # WebGPU on, for `--gpu` (headless Chromium hides it otherwise).
+    assert ("--enable-unsafe-webgpu" in $a)
 }
 
 def "test web shots: the comparison counts pixels and writes the difference" [] {

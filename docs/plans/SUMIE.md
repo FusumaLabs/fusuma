@@ -704,6 +704,12 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    (`magick compare` AE 0). Scrolling the home page takes 0.68 ms a frame on WebGPU against 1.11 on the CPU. The wasm
    grows from 5.9 to 6.6 MB, so the feature is off by default; CI builds both.
 
+   Checked again, and kept checkable (2026-12-16): `nu scripts/web_shots.nu --gpu` builds with the GPU engine and
+   shoots every screenshot page on headless Chromium's WebGPU (`--enable-unsafe-webgpu`, Brave on Metal here) against
+   the references sumie draws natively: all 19 pictures 0 pixels apart. The Effects page, not in that list because of
+   its animated shader tile, is 0 apart between `?renderer=cpu` and WebGPU with that one tile (120 x 64, its time)
+   masked. CI's Linux runner has no WebGPU, so the leg is run by hand; the CPU leg runs nightly.
+
    **Textures from outside.** `Gpu::set_texture(id, &texture)` lends the engine a texture the app fills on the
    engine's device (video, a camera, a 3D view, another pipeline's picture): a picture drawn with that id
    (`Image::keep(id)`, the texture's size) is read from the texture on the GPU, every way a picture is drawn (at its
