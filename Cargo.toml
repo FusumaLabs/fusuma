@@ -24,7 +24,6 @@ members = [
     "crates/fusuma-test",
     "crates/fusuma-doctor",
     "crates/fusuma-palette",
-    "crates/fusuma-pixshade",
     "crates/fusuma-avatars",
     "crates/fusuma-vector",
     "crates/fusuma-charts",
@@ -81,7 +80,6 @@ fusuma-access = { path = "crates/fusuma-access", version = "0.2.0" }
 fusuma-platform-web = { path = "crates/fusuma-platform-web", version = "0.2.0" }
 fusuma-platform-desktop = { path = "crates/fusuma-platform-desktop", version = "0.2.0" }
 fusuma-anim = { path = "crates/fusuma-anim", version = "0.2.0" }
-fusuma-pixshade = { path = "crates/fusuma-pixshade", version = "0.2.0" }
 fusuma-cells = { path = "crates/fusuma-cells", version = "0.2.0" }
 fusuma-platform-mobile = { path = "crates/fusuma-platform-mobile", version = "0.2.0" }
 # Vello: only the oracle sumie is tested against (`crates/vello-oracle`), and a source of ideas.

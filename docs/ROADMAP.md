@@ -23,10 +23,8 @@ evidence of what is done.
 - [ ] **sumie S2 leftovers:** text at run time not ticked in the plan (done on the desktop; bitmap emoji CBDT and sbix
   missing, atlas pages not shared with the GPU engine); a shape whose corners differ casts the shadow of its largest
   radius; the filler's cost per row; `complex_scene` re-measured
-- [ ] **sumie S3, the GPU engine:** pixshade's kernels behind `Shader::wgsl` (an adapter a shader,
-  checked against its Rust; the 11 MB module compiled once, not once a function); `TextShader` to WGSL; exact on
-  lavapipe and
-  WARP too (the blend in the shader), only if wanted
+- [ ] **sumie S3, the GPU engine:** `TextShader` to WGSL; exact on lavapipe and WARP too (the blend in the shader),
+  only if wanted
 - [ ] **sumie S5, effects:** Kawase backdrop with the full `BackdropFx`, `Paint::Shader`, `Filter::Shader`, the screen
   shader (SHADERS H3, the fragment shader door), turning borders, glow, kept layers with transforms; a Compositor
   gallery section and a Hyprland-like showcase
@@ -40,7 +38,6 @@ evidence of what is done.
   page (nothing started)
 - [ ] **CRATES C1-C5:** the half release yanked and made impossible, small crates merged, phones by target, the layers
   checked in CI, the palette as the source of colours
-- [ ] **SHADERS H4:** the glue (`fusuma-pixshade`) moves to pixshade (H1 and H2 done; H3 is part of S5)
 - [ ] **REVIEW:** the five small API items, text (bidirectional, IME), release 0.3.0
 - CI: the repository is public, so every job runs on GitHub's runners (no `CI_RUNNER` variable). The self-hosted
   runners (`proxmox-microlab-de`, `-2`; the old `proxmox-ci` names are left offline) are for private repositories:
@@ -177,7 +174,6 @@ crates use it on its own).
 | `fusuma-cells` | the text UI's cells: grid, diff, ANSI encoder, key and mouse decoder, wide characters | yes |
 | `fusuma-platform-tui`, `fusuma-platform-console` | the text UI in a terminal (`crossterm`) and over a serial console (any `fmt::Write`) | no / yes |
 | `fusuma-cells-panel` | the text UI on a pixel panel through any renderer, one region a frame | yes |
-| `fusuma-pixshade` | [pixshade](https://crates.io/crates/pixshade)'s generators (`plasma`, `neon_grid`, `tv_snow`, `bars`) as `Shader`s, coloured by a theme; pixshade is a standalone crate (one Rust source for the CPU and, through rust-gpu, WGSL) that knows neither Fusuma nor Dodai | no |
 | `fusuma-platform-mobile` | what every phone host shares: the surface lifecycle (a surface is made only with a window and the app in front, dropped the moment the system takes it), safe areas with the soft keyboard as an inset, the keyboard's show and hide once per change, back as cancel | yes |
 | `fusuma-platform-mobile` | **scaffold** (not published): the shared phone lifecycle, insets and back, and per OS, behind the features `android`, `ios` and `linux`, touch and key translation, the shell and output rotation of Linux phones, and the `display(..)` conversions; no activity, view or window runs an app yet | yes |
 | `fusuma-platform-web` | the generic browser host (canvas, rAF, touch, IME, ARIA through `fusuma-access`); apps are on it | no |

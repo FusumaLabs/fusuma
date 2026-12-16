@@ -1,5 +1,8 @@
 # Shaders: the mechanism here, the shaders in pixshade (plan, 2026-12-11)
 
+> **2026-12-16:** the glue (H4) is not moved but dropped: there is no Fusuma adapter for pixshade and Fusuma does not depend on it. pixshade stays a plain shader library; an app that wants both writes the glue itself. What follows is the history of the plan.
+
+
 **Decision.** Fusuma has a shader mechanism and no shaders. `sumie` owns the mechanism. pixshade
 (`~/Projects/fusuma-labs/pixshade`, its own repository) owns the shaders and a small runner of its own. The glue
 between them, `fusuma-pixshade`, moves to the pixshade repository. Nothing in this workspace depends on pixshade

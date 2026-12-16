@@ -144,7 +144,7 @@ pub(super) struct Shade {
     pipeline_layout: wgpu::PipelineLayout,
     pipelines: std::collections::HashMap<Key, Option<wgpu::ComputePipeline>>,
     convert: wgpu::ComputePipeline,
-    /// Kernels: the layout of pixshade's, their modules (by where the source is) and pipelines.
+    /// Kernels: the layout of a shader library's (params 0, colours 2), their modules (by where the source is) and pipelines.
     kernel_layout: wgpu::BindGroupLayout,
     kernel_pipeline_layout: wgpu::PipelineLayout,
     modules: std::collections::HashMap<(usize, usize), Option<wgpu::ShaderModule>>,

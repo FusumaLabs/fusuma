@@ -97,7 +97,7 @@ pub struct Wgsl {
     pub function: &'static str,
 }
 
-/// A shader's GPU side as a compute kernel that draws its whole box at once (pixshade's kernels are these): an entry
+/// A shader's GPU side as a compute kernel that draws its whole box at once (a rust-gpu library's kernels are these): an entry
 /// point of a WGSL module, run in groups of 8 by 8 threads over the box, `w` by `h` ([`ShaderCx`]), with group 0 bound
 /// as
 ///

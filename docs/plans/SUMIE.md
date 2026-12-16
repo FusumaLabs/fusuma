@@ -836,12 +836,9 @@ side rounds (`clamp * 255 + 0.5`). A kernel box larger than a storage binding go
 mutants are killed except the room check of two kernels in one run, which needs a device whose binding is smaller than
 two boxes (this Metal's is not).
 
-Tried with pixshade's real kernels (a throwaway test, 145 generators, 160 x 120, dark theme): the shader's `Params`
-fit the contract (res, time, intensity, five palette vec4s), 142 are within a level of the Rust, `dmt_metatron` and
-`lunar_petals_back` about a level off in mean, `matrix_flight` (chaotic, as in pixshade's own test) 8, and each sends
-128 bytes. pixshade's own CPU/GPU gate allows 6 (12 for `matrix_flight`), so `PixShader::kernel` can give them; it
-needs the 11 MB module as a `&'static str` (the `kernels.wgsl` of pixshade made public) and the `Params` layout, both
-in pixshade. Open: that change in pixshade and `PixShader::kernel`; `TextShader` to WGSL.
+Tried with pixshade's real kernels (a throwaway test, 145 generators, 160 x 120): 142 within a level of the Rust, each
+draw 128 bytes. Fusuma does not depend on pixshade and has no adapter for it (2026-12-16): an app that wants both
+writes the glue, `Shader::kernel` being its door. Open: `TextShader` to WGSL.
 
 **Gate:** each effect has a conformance case on CPU and GPU; a kept layer that only moves redraws nothing inside it
 (counted, not timed).

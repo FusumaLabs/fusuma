@@ -1437,7 +1437,6 @@ version = "0.2.0"
 dependencies = [
  "allocation-counter",
  "fusuma",
- "fusuma-pixshade",
 ]
 
 [[package]]
@@ -1454,15 +1453,6 @@ version = "0.2.0"
 dependencies = [
  "fusuma-render",
  "fusuma-ui",
-]
-
-[[package]]
-name = "fusuma-pixshade"
-version = "0.2.0"
-dependencies = [
- "fusuma-render",
- "fusuma-ui",
- "pixshade",
 ]
 
 [[package]]
@@ -3151,31 +3141,6 @@ dependencies = [
  "atomic-waker",
  "fastrand",
  "futures-io",
-]
-
-[[package]]
-name = "pixshade"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f33871e6499da63f337870b56bcf96438d02f722b6f75d0955e3d901f45743d"
-dependencies = [
- "pixshade-math",
- "pixshade-radiance",
-]
-
-[[package]]
-name = "pixshade-math"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad0a43d1d7de713390ac32152f5ecec1648699d200426611ead71a944e3ce7ac"
-
-[[package]]
-name = "pixshade-radiance"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "52d69488eb64a78e94d7d7b0793fecdf3026b987ce618a4978abcde3fa9599b0"
-dependencies = [
- "pixshade-math",
 ]
 
 [[package]]

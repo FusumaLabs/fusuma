@@ -2790,7 +2790,7 @@ fn shaders_larger_than_their_buffer_are_drawn_in_bands() {
     same(most, mean, at);
 }
 
-/// Kernels laid out as pixshade's: params at binding 0, the colours at 2. Their arithmetic is exact in `f32` (sums and
+/// Kernels laid out as a shader library's (pixshade's): params at binding 0, the colours at 2. Their arithmetic is exact in `f32` (sums and
 /// products of small integers and powers of two), so the GPU's floats are the Rust's.
 const KERNELS: &str = "
 struct Params { res: vec2<f32>, time: f32, tint: f32 }
@@ -2827,7 +2827,7 @@ fn rings(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 ";
 
-/// A pixshade-like shader drawn by one of `KERNELS`' entry points, and its Rust.
+/// A kernel-drawn shader drawn by one of `KERNELS`' entry points, and its Rust.
 struct Kernelled {
     entry: &'static str,
     tint: f32,

@@ -54,10 +54,10 @@ About 23 crates. An app names `fusuma` and one host; nothing else.
 `Paint::Shader`, `Filter::Shader`, the screen shader. It does not depend on `pixshade`, and nothing in this workspace
 does.
 
-`fusuma-pixshade` (three widgets, `PixBox`, `LightBox`, `ChainBox`, over `fusuma-ui`, a theme-to-palette mapping, and
-the `pixshade` dependency) leaves the workspace: it moves to the pixshade repository (`~/Projects/pixshade`) as that
-project's Fusuma adapter, with its history. The gallery, its only user here, shows the mechanism with two or three
-small shaders written in the gallery itself.
+`fusuma-pixshade` (three widgets over `fusuma-ui`, a theme-to-palette mapping and the `pixshade` dependency) is gone
+(2026-12-16): there is no adapter on either side. pixshade is a shader library that knows nothing of Fusuma; an app
+that wants both writes the few lines of glue itself (a `Shader` is one function, `Shader::wgsl` and `Shader::kernel`
+give the GPU side). Fusuma's own effects are `Fx` and `ShaderBox`.
 
 ### What breaks the layers today (checked in the manifests, dev-dependencies included)
 
@@ -107,7 +107,6 @@ Each is one commit or a few, through the gate; every example and the embedded CI
 | `fusuma-platform-console` | 300 | none | `fusuma-cells`, feature `console` | any time |
 | `fusuma-cells-panel` | 497 | none | `fusuma-cells`, feature `panel` | any time |
 | `fusuma-text` | 612 | 4 crates | `sumie`'s text module, only if Parley then stays out of every chip build | with SUMIE S2 text; else it stays |
-| `fusuma-pixshade` | 1 190 | the gallery | out: to the pixshade repository | after SUMIE S5 (the mechanism is final then) |
 | `fusuma-render-integer` | 4 | 8 crates | removed; its users name `sumie` | SUMIE S4 |
 | the three `fusuma-render-vello*` | | | removed | SUMIE S4 |
 | `fusuma-render` | 6 540 | 21 crates | `sumie` (see "Organisation") | after SUMIE S4 |

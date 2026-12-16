@@ -5895,8 +5895,8 @@ mod tests {
         s.frame(&mut r).unwrap();
         assert!(s.model().x.live_effects);
         assert!(
-            s.tree().len() > off + 100,
-            "the moving light and the shaders are built only when on"
+            s.tree().len() > off + 20,
+            "the moving light is built only when on"
         );
         s.send(pages::PageMsg::LiveEffects(false));
         settle(&mut s);

@@ -1781,106 +1781,14 @@ pub fn effects<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         }),
         column((
             (!look.micro).then(|| section("Light that moves")),
-            switch(
-                "Live effects: moving light, shaders, shadows",
-                s.x.live_effects,
-            )
-            .on_toggle(PageMsg::LiveEffects),
+            switch("Live effects: moving light, shadows", s.x.live_effects)
+                .on_toggle(PageMsg::LiveEffects),
             (!look.micro && !s.x.live_effects)
                 .then(|| text("Off by default: they redraw every frame and cost CPU.").caption()),
             s.x.live_effects.then(|| motion_demo(look, s)),
-            #[cfg(feature = "pixshade")]
-            (!look.micro && s.x.live_effects).then(|| section("Light and shaders")),
-            #[cfg(feature = "pixshade")]
-            (!look.micro && s.x.live_effects).then(|| pixshade_demo(look)),
         ))
         .gap(look.sm),
     )
-}
-
-/// pixshade in the colours of the theme on screen: light with shadows, generators, and whole chains with post effects. One
-/// source that also runs on the GPU.
-#[cfg(feature = "pixshade")]
-fn pixshade_demo<'a>(look: Look) -> impl fusuma::View<PageMsg> + 'a {
-    use fusuma_pixshade::{ChainBox, LightBox, PixBox, generator_index};
-    static PIX: PixBox = PixBox;
-    static LIGHT: LightBox = LightBox;
-    static CHAIN: ChainBox = ChainBox;
-    let wide = Length::Fixed(if look.compact { 150 } else { 320 });
-    // A generator by its id: an id pixshade drops shows the first generator, not a hole.
-    let tile = move |id: &'static str, name: &'static str, note: &'static str| {
-        column((
-            widget::<PixBox, PageMsg>(&PIX, generator_index(id).unwrap_or(0))
-                .width(Length::Fill(1))
-                .height(Length::Fixed(104)),
-            text(name).title(),
-            text(note).caption(),
-        ))
-        .width(wide)
-        .padding(look.sm)
-        .gap(look.sm)
-        .round(Round::Medium)
-        .background(Surface::Raised)
-    };
-    let lit = move |n: u16, name: &'static str, note: &'static str| {
-        column((
-            widget::<LightBox, PageMsg>(&LIGHT, n)
-                .width(Length::Fill(1))
-                .height(Length::Fixed(140)),
-            text(name).title(),
-            text(note).caption(),
-        ))
-        .width(wide)
-        .padding(look.sm)
-        .gap(look.sm)
-        .round(Round::Medium)
-        .background(Surface::Raised)
-    };
-    // A whole chain by its text: one that does not parse paints nothing.
-    let chained = move |chain: &'static str, name: &'static str, note: &'static str| {
-        column((
-            widget::<ChainBox, PageMsg>(&CHAIN, ChainBox::parse(chain).unwrap_or_default())
-                .width(Length::Fill(1))
-                .height(Length::Fixed(140)),
-            text(name).title(),
-            text(note).caption(),
-        ))
-        .width(wide)
-        .padding(look.sm)
-        .gap(look.sm)
-        .round(Round::Medium)
-        .background(Surface::Raised)
-    };
-    column((
-        wrap((
-            lit(0, "Shadows", "a lamp circles blocks"),
-            lit(1, "Two lamps", "a wall between them"),
-            lit(2, "Smoke", "glow dims and tints"),
-        ))
-        .gap(look.sm),
-        wrap((
-            tile("plasma", "Plasma", "drifting colour"),
-            tile("neon_grid", "Neon grid", "perspective floor"),
-            tile("tv_snow", "TV snow", "static"),
-            tile("bars", "Bars", "colour bars"),
-        ))
-        .gap(look.sm),
-        wrap((
-            chained(
-                "neon_grid|crt|vignette",
-                "Neon grid on a CRT",
-                "a generator, then two effects",
-            ),
-            chained("digital_rain|bloom", "Digital rain", "with bloom"),
-            chained(
-                "gh_meadow|film_grain",
-                "Meadow",
-                "hand-painted, with film grain",
-            ),
-        ))
-        .gap(look.sm),
-    ))
-    .gap(look.sm)
 }
 
 /// The moving effects with the shimmer's way and speed chosen by the controls under them.
