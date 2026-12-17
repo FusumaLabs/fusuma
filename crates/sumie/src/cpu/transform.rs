@@ -652,3 +652,602 @@ fn map_err<E>(e: Error<core::convert::Infallible>) -> Error<E> {
         Error::Target(never) => match never {},
     }
 }
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use std::vec;
+    use std::vec::Vec;
+
+    use fusuma_render::{Extend, Paint, Probe, ShaderCx};
+
+    use super::*;
+
+    type Wide = Embedded<Frame32<Vec<u32>>, Vec<u32>>;
+
+    /// A `w x h` RGBA8 picture of `bg`.
+    fn wide(w: u16, h: u16, bg: Color) -> Wide {
+        let frame = Frame32::new(w, h, vec![0u32; usize::from(w) * usize::from(h)]).unwrap();
+        let mut r = Embedded::with_layers(frame, Vec::new());
+        r.clear(bg).unwrap();
+        r
+    }
+
+    fn at(r: &Wide, x: i32, y: i32) -> Color {
+        r.pixel(x, y).unwrap()
+    }
+
+    const RED: Color = Color::rgb(255, 0, 0);
+    const BLACK: Color = Color::BLACK;
+    const WHITE: Color = Color::WHITE;
+
+    /// Every pixel of the picture is `inside` in the device box `[x0, x1) x [y0, y1)` and `outside` elsewhere.
+    fn only_in_box(
+        r: &Wide,
+        (w, h): (i32, i32),
+        (x0, y0, x1, y1): (i32, i32, i32, i32),
+        inside: Color,
+    ) {
+        let outside = Color::BLACK;
+        for y in 0..h {
+            for x in 0..w {
+                let want = if (x0..x1).contains(&x) && (y0..y1).contains(&y) {
+                    inside
+                } else {
+                    outside
+                };
+                assert_eq!(at(r, x, y), want, "({x}, {y})");
+            }
+        }
+    }
+
+    /// A way of drawing, by name.
+    type Draw<'a> = (&'a str, &'a dyn Fn(&mut Wide));
+
+    /// A shader of one colour.
+    struct Flat(Color);
+
+    impl Shader for Flat {
+        fn shade(&self, _x: u32, _y: u32, _frame: &ShaderCx) -> Color {
+            self.0
+        }
+    }
+
+    #[test]
+    fn the_inverse_of_a_transform_undoes_it_and_one_that_flattens_or_is_not_a_number_has_none() {
+        // [1 2 3 4 5 6]: x' = x + 3y + 5, y' = 2x + 4y + 6. Its determinant is -2, so the inverse is
+        // [-2 1 1.5 -0.5] with the move (1, -2): from the formulas, every number a half or a whole.
+        let inv = inverse(Affine([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])).unwrap();
+        assert_eq!(inv.0, [-2.0, 1.0, 1.5, -0.5, 1.0, -2.0]);
+        // A point goes there and back.
+        let xf = Affine([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        assert_eq!(inv.apply(xf.apply((7.0, -3.0))), (7.0, -3.0));
+        // Scale by (2, 4) and move by (10, 20): back by (0.5, 0.25) and (-5, -5).
+        let inv = inverse(Affine([2.0, 0.0, 0.0, 4.0, 10.0, 20.0])).unwrap();
+        assert_eq!(inv.0, [0.5, 0.0, 0.0, 0.25, -5.0, -5.0]);
+        // No inverse: nothing, a flat one, a determinant under a billionth, one that is not a number.
+        assert!(inverse(Affine([0.0; 6])).is_none());
+        assert!(inverse(Affine([1.0, 2.0, 2.0, 4.0, 0.0, 0.0])).is_none());
+        assert!(inverse(Affine([1e-5, 0.0, 0.0, 1e-5, 0.0, 0.0])).is_none());
+        assert!(inverse(Affine([f32::INFINITY, 0.0, 0.0, 1.0, 0.0, 0.0])).is_none());
+        assert!(inverse(Affine([f32::NAN, 0.0, 0.0, 1.0, 0.0, 0.0])).is_none());
+        // Exactly a billionth is still one (the other side of the limit).
+        assert!(inverse(Affine([1e-9, 0.0, 0.0, 1.0, 0.0, 0.0])).is_some());
+        assert!(inverse(Affine([-1e-9, 0.0, 0.0, 1.0, 0.0, 0.0])).is_some());
+    }
+
+    #[test]
+    fn the_box_of_a_rect_under_a_transform_has_every_pixel_it_can_touch_and_one_over() {
+        // A pixel less on the left and top than the box's least point (cut to a whole number), two more on the right and
+        // bottom than its greatest.
+        let r = Rect::new(2, 3, 4, 5);
+        assert_eq!(bounds(Affine::IDENTITY, r), Rect::new(1, 2, 7, 8));
+        assert_eq!(
+            bounds(Affine::translate(10.0, 20.0), Rect::new(0, 0, 5, 5)),
+            Rect::new(9, 19, 8, 8)
+        );
+        // A quarter turn about the origin sends (x, y) to (-y, x): the box 4 by 2 at (0, 0) is x -2 to 0, y 0 to 4.
+        assert_eq!(
+            bounds(Affine::rotate(1.0, 0.0), Rect::new(0, 0, 4, 2)),
+            Rect::new(-3, -1, 5, 7)
+        );
+        // 1.5 times (1, 1) to (3, 3) is 1.5 to 4.5: cut to 1 and 4.
+        assert_eq!(
+            bounds(Affine::scale(1.5, 1.5), Rect::new(1, 1, 2, 2)),
+            Rect::new(0, 0, 6, 6)
+        );
+        // Far out: no number past half of what a whole number can hold, so the box can still be told.
+        let half = 1i64 << 30;
+        let big = bounds(Affine::scale(1e6, 1e6), Rect::new(0, 0, 3000, 3000));
+        assert_eq!((i64::from(big.x), i64::from(big.w)), (-1, half + 3));
+        let big = bounds(Affine::scale(-1e6, -1e6), Rect::new(0, 0, 3000, 3000));
+        assert_eq!((i64::from(big.x), i64::from(big.w)), (-half - 1, half + 3));
+    }
+
+    #[test]
+    fn a_rect_grown_has_the_margin_on_every_side_and_no_margin_past_a_million_pixels() {
+        assert_eq!(grown(Rect::new(10, 10, 20, 20), 5), Rect::new(5, 5, 30, 30));
+        let most = 1i32 << 20;
+        assert_eq!(
+            grown(Rect::new(0, 0, 10, 10), 1 << 21),
+            Rect::new(-most, -most, 10 + 2 * most as u32, 10 + 2 * most as u32)
+        );
+    }
+
+    #[test]
+    fn a_shadow_reaches_its_blur_its_spread_and_its_greatest_move_and_a_pixel_more() {
+        let shadow = |offset, blur, spread| Shadow {
+            offset,
+            blur,
+            spread,
+            color: BLACK,
+        };
+        assert_eq!(reach(shadow((4, -7), 3, -2)), 3 + 2 + 7 + 1);
+        assert_eq!(reach(shadow((-9, 2), 0, 5)), 5 + 9 + 1);
+        assert_eq!(reach(shadow((0, 0), 0, 0)), 1);
+    }
+
+    #[test]
+    fn a_picture_through_a_transform_is_read_between_four_pixels_in_256ths() {
+        // Two white pixels in a clear scratch, at (0, 0) and (3, 3), put through a move of (0.25, 0.5). A device pixel
+        // (x, y) reads the scratch at (x - 0.25, y - 0.5) from the centres of the pixels: between the columns x - 1 and
+        // x with weights 64 and 192 (256ths), between the rows y - 1 and y with 128 and 128. A white pixel alone has
+        // alpha (255 * w + 32768) >> 16 in 65536ths: 96 where its weights are 192 and 128, 32 where 64 and 128.
+        let mut r = wide(12, 12, BLACK);
+        let xf = Affine::translate(0.25, 0.5);
+        r.through_scratch(xf, Rect::new(0, 0, 8, 8), None, |s| {
+            s.fill_rect(Rect::new(0, 0, 1, 1), 0, WHITE)?;
+            s.fill_rect(Rect::new(3, 3, 1, 1), 0, WHITE)
+        })
+        .unwrap();
+        let lit = [
+            ((0, 0), 96),
+            ((0, 1), 96),
+            ((1, 0), 32),
+            ((1, 1), 32),
+            ((3, 3), 96),
+            ((3, 4), 96),
+            ((4, 3), 32),
+            ((4, 4), 32),
+        ];
+        for y in 0..12 {
+            for x in 0..12 {
+                let want = lit.iter().find(|l| l.0 == (x, y)).map_or(0, |l| l.1);
+                assert_eq!(at(&r, x, y), Color::rgb(want, want, want), "({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_through_a_transform_keeps_its_colour_where_it_is_half_clear() {
+        // A colour pixel (200, 100, 50) read at the quarter of the way from one column to the next: the same colour at a
+        // lower alpha (the scratch holds premultiplied values, the colour is made straight again, to the nearest), so
+        // over black the pixel is the colour times alpha / 255 to the nearest, give or take the roundings of the steps.
+        let mut r = wide(12, 12, BLACK);
+        let xf = Affine::translate(0.25, 0.0);
+        let color = Color::rgb(200, 100, 50);
+        r.through_scratch(xf, Rect::new(0, 0, 8, 8), None, |s| {
+            s.fill_rect(Rect::new(3, 0, 1, 8), 0, color)
+        })
+        .unwrap();
+        // Column 3 reads columns 2 and 3 at 64 and 192: alpha 191.25; column 4 reads 3 and 4: alpha 63.75.
+        for (x, alpha) in [(3, 191.25f64), (4, 63.75)] {
+            let p = at(&r, x, 2);
+            for (got, c) in [(p.r, 200.0), (p.g, 100.0), (p.b, 50.0)] {
+                let want = c * alpha / 255.0;
+                assert!(
+                    (f64::from(got) - want).abs() <= 1.0,
+                    "{x}: {got} for {want}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_colour_read_between_pixels_is_made_straight_again_to_the_nearest() {
+        // KNOWN: the scratch holds whole premultiplied numbers, so a colour read at 240/256 of a column comes back a level
+        // too bright (not the 200 it was). Red 200 read there: its premultiplied value is 200 * 240 / 256 = 187.5, 188 by
+        // the weights, and its alpha 255 * 240 / 256 = 239.06, 239. Straight again, to the nearest, that is 188 * 255 / 239
+        // = 200.6, so 201, and over black at alpha 239 it is 201 * 239 / 255 = 188.4, so 188. (Rounded down it would be
+        // 200 and 187.) Pinned so that the rounding is to the nearest.
+        let mut r = wide(12, 12, BLACK);
+        let xf = Affine::translate(0.0625, 0.0);
+        r.through_scratch(xf, Rect::new(0, 0, 8, 8), None, |s| {
+            s.fill_rect(Rect::new(3, 0, 1, 8), 0, Color::rgb(200, 0, 0))
+        })
+        .unwrap();
+        assert_eq!(at(&r, 3, 2), Color::rgb(188, 0, 0));
+    }
+
+    #[test]
+    fn a_box_wider_or_taller_than_the_scratch_of_4096_is_put_as_far_as_the_scratch_reaches() {
+        // The scratch is cut to 4096 pixels: read one pixel past its edge still (clamped, so red), two past not. The
+        // scale is by one across (the pixel x reads the scratch at x) and by two down, or the other way.
+        let data = [255u8, 0, 0, 255];
+        let img = Image::new(1, 1, &data).unwrap();
+        let mut r = wide(5200, 6, BLACK);
+        assert!(r.transform(Affine::scale(1.0, 2.0)).unwrap());
+        r.draw_image_in(&img, Rect::new(0, 0, 5000, 2)).unwrap();
+        for (x, y, want) in [
+            (0, 0, RED),
+            (4095, 0, RED),
+            (4096, 3, RED),
+            (4097, 0, BLACK),
+            (4097, 3, BLACK),
+            (4999, 0, BLACK),
+            (100, 4, BLACK),
+        ] {
+            assert_eq!(at(&r, x, y), want, "({x}, {y})");
+        }
+        let mut r = wide(6, 5200, BLACK);
+        assert!(r.transform(Affine::scale(2.0, 1.0)).unwrap());
+        r.draw_image_in(&img, Rect::new(0, 0, 2, 5000)).unwrap();
+        for (x, y, want) in [
+            (0, 0, RED),
+            (0, 4095, RED),
+            (3, 4096, RED),
+            (0, 4097, BLACK),
+            (3, 4097, BLACK),
+            (0, 4999, BLACK),
+            (4, 100, BLACK),
+        ] {
+            assert_eq!(at(&r, x, y), want, "({x}, {y})");
+        }
+    }
+
+    #[test]
+    fn a_box_filled_under_a_scale_has_the_exact_edge_of_the_box_scaled() {
+        // The box (1, 1) 3 by 2 under a scale by two is the device box [2, 8) x [2, 6): all of it the colour and no pixel
+        // beside it touched, a picture, a gradient or a shader alike.
+        let data = [255u8, 0, 0, 255];
+        let img = Image::new(1, 1, &data).unwrap();
+        let rect = Rect::new(1, 1, 3, 2);
+        let red = Gradient::vertical(RED, RED);
+        let draws: [Draw; 4] = [
+            ("picture", &|r| r.draw_image_in(&img, rect).unwrap()),
+            ("filled picture", &|r| {
+                r.fill_image(rect, &img, rect, Extend::Pad).unwrap()
+            }),
+            ("gradient", &|r| r.fill_gradient(rect, 0, red).unwrap()),
+            ("shader", &|r| {
+                r.draw_shader(rect, 0, &Flat(RED), Uniforms::at(0)).unwrap()
+            }),
+        ];
+        for (what, draw) in draws {
+            let mut r = wide(14, 10, BLACK);
+            assert!(r.transform(Affine::scale(2.0, 2.0)).unwrap());
+            draw(&mut r);
+            assert_eq!(at(&r, 5, 4), RED, "{what}");
+            only_in_box(&r, (14, 10), (2, 2, 8, 6), RED);
+        }
+    }
+
+    #[test]
+    fn a_rounded_box_filled_under_a_scale_is_read_soft_at_its_edge() {
+        // A box 40 by 16 with corners of 4 has a straight left side from y 4 to 12; scaled by two, the device pixel
+        // (0, 16) has its centre at (0.25, 8.25) of the user space: a quarter of a pixel and a half past the middle of
+        // the first column of the scratch, so a column of clear and a column of colour at 64 and 192, rows at 64 and 192
+        // too: alpha 255 * 192 * 256 / 65536 = 191.25, and 191 after the rounding of the weights.
+        let rect = Rect::new(0, 0, 40, 16);
+        let red = Gradient::vertical(RED, RED);
+        let draws: [Draw; 2] = [
+            ("gradient", &|r| r.fill_gradient(rect, 4, red).unwrap()),
+            ("shader", &|r| {
+                r.draw_shader(rect, 4, &Flat(RED), Uniforms::at(0)).unwrap()
+            }),
+        ];
+        for (what, draw) in draws {
+            let mut r = wide(90, 40, BLACK);
+            assert!(r.transform(Affine::scale(2.0, 2.0)).unwrap());
+            draw(&mut r);
+            assert_eq!(at(&r, 0, 16), Color::rgb(191, 0, 0), "{what}: the edge");
+            assert_eq!(at(&r, 20, 16), RED, "{what}: inside");
+        }
+    }
+
+    #[test]
+    fn a_wide_box_under_a_scale_is_whole_across_the_chunks_it_is_put_in() {
+        // 200 device pixels across, in chunks of 128; from x = 3 so that a chunk does not start at the box's edge.
+        let data = [255u8, 0, 0, 255];
+        let img = Image::new(1, 1, &data).unwrap();
+        let mut r = wide(210, 12, BLACK);
+        assert!(r.transform(Affine::scale(2.0, 2.0)).unwrap());
+        r.draw_image_in(&img, Rect::new(1, 1, 100, 3)).unwrap();
+        only_in_box(&r, (210, 12), (2, 2, 202, 8), RED);
+    }
+
+    #[test]
+    fn under_a_scale_a_picture_is_put_only_where_the_clip_covers() {
+        // A round clip 300 across (device pixels, set before the scale): the corners, wider than a chunk of 128 each, stay
+        // as they were.
+        let data = [255u8, 0, 0, 255];
+        let img = Image::new(1, 1, &data).unwrap();
+        let mut r = wide(300, 300, BLACK);
+        r.clip_rounded(Rect::new(0, 0, 300, 300), 150).unwrap();
+        assert!(r.transform(Affine::scale(2.0, 2.0)).unwrap());
+        r.draw_image_in(&img, Rect::new(0, 0, 150, 150)).unwrap();
+        for (x, y, want) in [
+            (150, 150, RED),
+            (290, 150, RED),
+            (150, 5, RED),
+            (5, 150, RED),
+            (5, 5, BLACK),
+            (294, 5, BLACK),
+            (5, 294, BLACK),
+            (294, 294, BLACK),
+            (120, 0, BLACK),
+        ] {
+            assert_eq!(at(&r, x, y), want, "({x}, {y})");
+        }
+    }
+
+    #[test]
+    fn paths_are_filled_stroked_and_clipped_through_a_scale() {
+        let square = [
+            PathCmd::MoveTo(Point::new(1, 1)),
+            PathCmd::LineTo(Point::new(4, 1)),
+            PathCmd::LineTo(Point::new(4, 3)),
+            PathCmd::LineTo(Point::new(1, 3)),
+            PathCmd::Close,
+        ];
+        let mut r = wide(14, 10, BLACK);
+        assert!(r.transform(Affine::scale(2.0, 2.0)).unwrap());
+        r.fill_path(&square, RED).unwrap();
+        only_in_box(&r, (14, 10), (2, 2, 8, 6), RED);
+        // A line from (1, 2) to (5, 2), 2 wide: in the device from y 2 to 6 (centre 4), the middle of it at x 6.
+        let line = [
+            PathCmd::MoveTo(Point::new(1, 2)),
+            PathCmd::LineTo(Point::new(5, 2)),
+        ];
+        let mut r = wide(14, 10, BLACK);
+        assert!(r.transform(Affine::scale(2.0, 2.0)).unwrap());
+        r.stroke_path(&line, 2, RED).unwrap();
+        assert_eq!(at(&r, 6, 3), RED);
+        assert_eq!(at(&r, 6, 4), RED);
+        assert_eq!(at(&r, 6, 1), BLACK);
+        assert_eq!(at(&r, 6, 7), BLACK);
+        // No width, no line.
+        let mut r = wide(14, 10, BLACK);
+        assert!(r.transform(Affine::scale(2.0, 2.0)).unwrap());
+        r.stroke_path(&line, 0, RED).unwrap();
+        only_in_box(&r, (14, 10), (0, 0, 0, 0), RED);
+        // A clip by the square, then everything filled: only the square's device box.
+        let mut r = wide(14, 10, BLACK);
+        assert!(r.transform(Affine::scale(2.0, 2.0)).unwrap());
+        assert!(r.clip_path(&square).unwrap());
+        r.fill_rect(Rect::new(0, 0, 7, 5), 0, RED).unwrap();
+        only_in_box(&r, (14, 10), (2, 2, 8, 6), RED);
+    }
+
+    #[test]
+    fn shadows_shapes_and_borders_with_a_gradient_are_drawn_through_a_scale() {
+        let hard = Shadow {
+            offset: (0, 0),
+            blur: 0,
+            spread: 0,
+            color: BLACK,
+        };
+        let red = Gradient::vertical(RED, RED);
+        // An elevation under a scale: the shadow of the box (2, 2) 4 by 4 is black at its device box [4, 12) squared.
+        let mut r = wide(20, 20, WHITE);
+        assert!(r.transform(Affine::scale(2.0, 2.0)).unwrap());
+        r.draw_elevation(Rect::new(2, 2, 4, 4), Shape::Rect, hard, hard, false)
+            .unwrap();
+        assert_eq!(at(&r, 7, 7), BLACK);
+        assert_eq!(at(&r, 1, 1), WHITE);
+        assert_eq!(at(&r, 14, 14), WHITE);
+        // An inner shadow: something inside the box [4, 20) squared, and nothing a pixel past it.
+        let mut r = wide(40, 40, WHITE);
+        assert!(r.transform(Affine::scale(2.0, 2.0)).unwrap());
+        let shadow = Shadow {
+            offset: (2, 0),
+            ..hard
+        };
+        r.draw_inner_shadow(Rect::new(2, 2, 8, 8), Shape::Rect, shadow)
+            .unwrap();
+        let mut inside = 0;
+        for y in 0..40 {
+            for x in 0..40 {
+                let moved = at(&r, x, y) != WHITE;
+                let in_box = (4..20).contains(&x) && (4..20).contains(&y);
+                // A device pixel beside the box can have a part of the pixel at its edge (the scratch is read soft).
+                let near = (3..21).contains(&x) && (3..21).contains(&y);
+                assert!(near || !moved, "({x}, {y}) is beside the box");
+                inside += i32::from(in_box && moved);
+            }
+        }
+        assert!(inside > 0, "the inner shadow is there");
+        // A box of a gradient: the colour in it and not beside it.
+        let mut r = wide(20, 20, WHITE);
+        assert!(r.transform(Affine::scale(2.0, 2.0)).unwrap());
+        r.fill_shape(Rect::new(2, 2, 4, 4), Shape::Rect, Paint::Gradient(red))
+            .unwrap();
+        assert_eq!(at(&r, 7, 7), RED);
+        assert_eq!(at(&r, 1, 1), WHITE);
+        // A border of a gradient, 2 wide (4 device pixels): at the left edge of the box [4, 20), not in its middle.
+        let mut r = wide(30, 30, WHITE);
+        assert!(r.transform(Affine::scale(2.0, 2.0)).unwrap());
+        let border = Border::painted(2, Paint::Gradient(red));
+        r.stroke_shape(Rect::new(2, 2, 8, 8), Shape::Rect, border)
+            .unwrap();
+        assert_eq!(at(&r, 5, 12), RED);
+        assert_eq!(at(&r, 12, 12), WHITE);
+        assert_eq!(at(&r, 1, 12), WHITE);
+    }
+
+    #[cfg(feature = "text")]
+    #[test]
+    fn text_under_a_scale_is_drawn_in_a_scratch_with_half_its_size_and_two_pixels_round_it() {
+        let style = TextStyle::new(20, WHITE);
+        let mut r = wide(400, 300, BLACK);
+        r.set_run_time_text(true);
+        let size = r.measure_text("Hi", &style);
+        assert!(r.transform(Affine::scale(2.0, 2.0)).unwrap());
+        r.draw_text("Hi", Point::new(20, 20), &style).unwrap();
+        // The line (as wide as the text, as high as the text or the size) and 12 pixels on every side.
+        let (w, h) = (size.w + 24, size.h.max(20) + 24);
+        assert_eq!(r.scratch[0].len(), (w * h) as usize);
+        assert!(r.scratch[1].len() >= (w * h) as usize);
+    }
+
+    #[cfg(feature = "text")]
+    #[test]
+    fn nothing_is_laid_out_for_a_clip_that_shows_nothing() {
+        let style = TextStyle::new(20, WHITE);
+        let masks = |clipped: bool| {
+            let mut r = wide(100, 60, BLACK);
+            r.set_run_time_text(true);
+            if clipped {
+                r.clip(Rect::new(0, 0, 0, 0)).unwrap();
+            }
+            assert!(r.transform(Affine::scale(2.0, 2.0)).unwrap());
+            r.draw_text("Hi", Point::new(0, 0), &style).unwrap();
+            std::format!("{:?}", r.glyphs)
+        };
+        assert_eq!(masks(false), "Glyphs { masks: 2, .. }");
+        assert_eq!(masks(true), "Glyphs { masks: 0, .. }");
+    }
+
+    #[cfg(feature = "gpu")]
+    mod gpu {
+        use fusuma_render::BlendMode;
+
+        use super::*;
+
+        fn full(e: Result<Option<Rect>, Error<core::convert::Infallible>>) -> Option<Rect> {
+            e.unwrap()
+        }
+
+        #[test]
+        fn a_layer_the_gpu_mixes_is_kept_by_its_device_area_and_alpha() {
+            let mut r = wide(50, 40, BLACK);
+            r.translate(5, 3).unwrap();
+            // Moved by (5, 3): the area is the box moved, cut by the clip, and what is to mix when it is not all.
+            let got = full(r.gpu_push_layer(Rect::new(10, 10, 20, 20), 128, BlendMode::Normal));
+            assert_eq!(got, Some(Rect::new(15, 13, 20, 20)));
+            assert_eq!(r.layer_depth, 1);
+            assert_eq!(r.layers[0].area, Rect::new(15, 13, 20, 20));
+            assert_eq!(r.layers[0].alpha, 128);
+            // At full strength in the normal mode there is nothing to mix; in another mode there is.
+            let got = full(r.gpu_push_layer(Rect::new(10, 10, 20, 20), 255, BlendMode::Normal));
+            assert_eq!(got, None);
+            assert_eq!((r.layer_depth, r.layers[1].alpha), (2, 255));
+            let got = full(r.gpu_push_layer(Rect::new(10, 10, 20, 20), 255, BlendMode::Multiply));
+            assert_eq!(got, Some(Rect::new(15, 13, 20, 20)));
+            // Nothing in view: nothing to mix.
+            let got = full(r.gpu_push_layer(Rect::new(100, 100, 5, 5), 128, BlendMode::Normal));
+            assert_eq!(got, None);
+            assert_eq!(r.layer_depth, 4);
+            // The stack holds four.
+            let more = r.gpu_push_layer(Rect::new(10, 10, 20, 20), 128, BlendMode::Normal);
+            assert!(matches!(more, Err(Error::StackFull)));
+            assert_eq!(r.layer_depth, 4);
+        }
+
+        #[test]
+        fn a_layer_the_gpu_mixes_is_cut_by_the_clip_and_follows_a_transform() {
+            let mut r = wide(50, 40, BLACK);
+            r.clip(Rect::new(0, 0, 20, 20)).unwrap();
+            let got = full(r.gpu_push_layer(Rect::new(10, 10, 20, 20), 128, BlendMode::Normal));
+            assert_eq!(got, Some(Rect::new(10, 10, 10, 10)));
+            // Under a scale by two the box (5, 5) 4 by 4 is the device box [10, 18) and one pixel less and two more round it.
+            let mut r = wide(50, 40, BLACK);
+            assert!(r.transform(Affine::scale(2.0, 2.0)).unwrap());
+            let got = full(r.gpu_push_layer(Rect::new(5, 5, 4, 4), 128, BlendMode::Normal));
+            assert_eq!(got, Some(Rect::new(9, 9, 11, 11)));
+        }
+
+        #[test]
+        fn the_gpu_reads_the_clip_and_the_move_and_can_drop_the_transform() {
+            let mut r = wide(50, 40, BLACK);
+            assert_eq!(r.gpu_clip(), (Rect::new(0, 0, 50, 40), (0, 0)));
+            r.translate(5, 3).unwrap();
+            r.clip(Rect::new(2, 2, 10, 10)).unwrap();
+            assert_eq!(r.gpu_clip(), (Rect::new(7, 5, 10, 10), (5, 3)));
+            assert!(r.transform(Affine::scale(2.0, 2.0)).unwrap());
+            assert!(r.xf().is_some());
+            r.gpu_untransform();
+            assert!(r.xf().is_none());
+        }
+
+        #[test]
+        fn a_group_the_gpu_draws_alone_has_the_area_it_reaches_and_the_clip_is_set_to_it() {
+            use super::super::super::Alone;
+            let mut r = wide(50, 40, BLACK);
+            r.translate(5, 3).unwrap();
+            r.clip(Rect::new(0, 0, 30, 30)).unwrap();
+            let got = r
+                .gpu_push_alone(Rect::new(10, 10, 20, 20), Alone::Mask)
+                .unwrap()
+                .unwrap();
+            // The box moved is (15, 13) 20 by 20; the clip (5, 3) 30 by 30 cuts it to 20 by 20: (15, 13) to (35, 33).
+            assert_eq!(got.device, Rect::new(15, 13, 20, 20));
+            assert_eq!(got.area, Rect::new(15, 13, 20, 20));
+            assert_eq!(got.put, Rect::new(15, 13, 20, 20));
+            assert_eq!(r.layer_depth, 1);
+            assert_eq!(r.layers[0].area, got.area);
+            assert!(r.layers[0].alone.is_some());
+            assert_eq!(r.layers[0].clip, Rect::new(5, 3, 30, 30));
+            assert_eq!(r.state.clip, got.area);
+            // A second one is the next layer's.
+            let second = r
+                .gpu_push_alone(Rect::new(10, 10, 4, 4), Alone::Mask)
+                .unwrap()
+                .unwrap();
+            assert_eq!(r.layer_depth, 2);
+            assert_eq!(r.layers[1].area, second.area);
+            // Out of view: no area, nothing kept alone, a layer open all the same.
+            let mut r = wide(50, 40, BLACK);
+            let none = r
+                .gpu_push_alone(Rect::new(100, 100, 5, 5), Alone::Mask)
+                .unwrap();
+            assert!(none.is_none());
+            assert_eq!(r.layer_depth, 1);
+            assert!(r.layers[0].alone.is_none());
+            assert_eq!(r.state.clip, Rect::new(0, 0, 50, 40));
+            // Four open: no more.
+            for _ in 1..4 {
+                r.gpu_push_alone(Rect::new(1, 1, 4, 4), Alone::Mask)
+                    .unwrap();
+            }
+            let more = r.gpu_push_alone(Rect::new(1, 1, 4, 4), Alone::Mask);
+            assert!(matches!(more, Err(Error::StackFull)));
+        }
+
+        #[test]
+        fn a_filter_group_the_gpu_draws_alone_is_drawn_as_far_past_the_clip_as_the_filter_reaches()
+        {
+            use fusuma_render::effects::Filter;
+
+            use super::super::super::Alone;
+            // A drop shadow moved 9 reaches 9 pixels: the box (15, 13) 20 by 20 is drawn on (6, 4) 38 by 38, cut by the
+            // picture.
+            let mut r = wide(50, 40, BLACK);
+            r.translate(5, 3).unwrap();
+            let filter = Filter::DropShadow {
+                offset: (7, -9),
+                sigma: 0,
+                color: BLACK,
+            };
+            let got = r
+                .gpu_push_alone(Rect::new(10, 10, 20, 20), Alone::Filter(filter))
+                .unwrap()
+                .unwrap();
+            assert_eq!(got.device, Rect::new(15, 13, 20, 20));
+            assert_eq!(got.area, Rect::new(6, 4, 38, 36));
+            assert_eq!(got.put, Rect::new(6, 4, 38, 36));
+            // A reach beyond any picture is held to a quarter of what a pixel count can hold: the whole picture.
+            let mut r = wide(50, 40, BLACK);
+            let filter = Filter::DropShadow {
+                offset: (i32::MIN, 0),
+                sigma: 0,
+                color: BLACK,
+            };
+            let got = r
+                .gpu_push_alone(Rect::new(10, 10, 20, 20), Alone::Filter(filter))
+                .unwrap()
+                .unwrap();
+            assert_eq!(got.area, Rect::new(0, 0, 50, 40));
+        }
+    }
+}
