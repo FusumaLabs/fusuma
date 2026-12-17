@@ -779,6 +779,19 @@ impl Model {
         (self.fill_ms.min(FILL_MS) * 1000 / FILL_MS) as u16
     }
 
+    /// The values shown by the Effects controls, taking the Glass design's defaults until explicitly changed.
+    fn frost_values(&self) -> (u16, u16) {
+        if !self.cells && self.palette.design() == Design::Glass && !self.x.frost_custom {
+            let d = Theme::GLASS.decor;
+            (
+                u16::from(d.frost_blur),
+                (u32::from(d.frost_tint) * 1000).div_ceil(255) as u16,
+            )
+        } else {
+            (self.x.frost_blur, self.x.frost_tint)
+        }
+    }
+
     /// The theme for the colours, the scale and the class: a watch redraws slowly, so it gets half the motion.
     fn theme(&self, env: &Env) -> Theme {
         if self.cells {
@@ -819,16 +832,8 @@ impl Model {
         if let Some(style) = self.corner_style() {
             t = t.with_corner_style(style);
         }
-        // Leave the design's own frost in place until the Effects controls are changed.
-        if self.palette.design() != Design::Glass
-            || self.x.frost_blur != 6
-            || self.x.frost_tint != 550
-        {
-            t = t.with_frost(
-                self.x.frost_blur as u8,
-                (u32::from(self.x.frost_tint) * 255 / 1000) as u8,
-            );
-        }
+        let (blur, tint) = self.frost_values();
+        t = t.with_frost(blur as u8, (u32::from(tint) * 255 / 1000) as u8);
         t = t.with_select_fx(fusuma::SelectFx::ALL[usize::from(self.x.select_fx.min(4))]);
         t = match self.x.corner_lines {
             1 => t.with_ticks(0),
@@ -1052,8 +1057,18 @@ impl Model {
             P::CodeTab(tab) => self.x.code.tab = tab,
             #[cfg(not(feature = "code"))]
             P::Code | P::CodePart(_) | P::CodeTab(_) => {}
-            P::FrostBlur(b) => self.x.frost_blur = b.min(24),
-            P::FrostTint(t) => self.x.frost_tint = t.min(1000),
+            P::FrostBlur(b) => {
+                let (_, tint) = self.frost_values();
+                self.x.frost_blur = b.min(24);
+                self.x.frost_tint = tint;
+                self.x.frost_custom = true;
+            }
+            P::FrostTint(t) => {
+                let (blur, _) = self.frost_values();
+                self.x.frost_blur = blur;
+                self.x.frost_tint = t.min(1000);
+                self.x.frost_custom = true;
+            }
             P::Roundness(v) => self.x.roundness = v.min(1000),
             P::IconPick(i) => {
                 self.x.icon_pick = i;
@@ -2394,6 +2409,7 @@ fn page_look(
         control: theme.control(),
         columns: if cells { 1 } else { rsp.columns },
         fusuma_panels,
+        frost_floor: theme.decor.frost_floor != 0,
         panel_padding,
         panel_gap,
         gutter,
@@ -2485,6 +2501,8 @@ impl PageView<'_> {
         at: At,
     ) -> Result<NodeId, fusuma::BuildError> {
         let (m, look) = (self.m, self.look);
+        let mut extra = m.x;
+        (extra.frost_blur, extra.frost_tint) = m.frost_values();
         let tag_names = m.x.tags.each_ref().map(fusuma::InputText::as_str);
         let s = pages::State {
             clicks: m.clicks,
@@ -2517,7 +2535,7 @@ impl PageView<'_> {
             page_no: m.page_no,
             step: m.step,
             chips: m.chips,
-            x: m.x,
+            x: extra,
         };
         match m.page {
             Page::Home => self.put(cx, at, pages::home(look, s)),
@@ -6168,6 +6186,73 @@ mod tests {
         settle(&mut s);
         s.frame(&mut r).unwrap();
         assert_eq!(s.tree().len(), off, "and gone again when off");
+    }
+
+    /// When screenshots are requested, show the Effects controls below the first viewport as well.
+    #[test]
+    fn the_glass_frost_controls_are_written_when_asked() {
+        let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") else { return };
+        for dark in [true, false] {
+            let (mut s, mut r) = app();
+            choose_design(&mut s, Design::Glass);
+            if !dark { toggle_theme(&mut s); }
+            go(&mut s, Page::Effects);
+            s.frame(&mut r).unwrap();
+            s.pointer(Pointer::Wheel(Point::new(700, 400), 400));
+            s.frame(&mut r).unwrap();
+            std::fs::write(
+                std::format!("{dir}/glass-{}-Effects-scrolled.png", if dark { "dark" } else { "light" }),
+                fusuma::sumie::png(&r).unwrap(),
+            ).unwrap();
+        }
+    }
+
+    #[test]
+    fn regression_glass_frost_controls_keep_explicit_values_and_the_other_default() {
+        let (mut s, mut r) = app();
+        choose_design(&mut s, Design::Glass);
+        go(&mut s, Page::Effects);
+        s.frame(&mut r).unwrap();
+        assert_eq!(
+            (s.theme().decor.frost_blur, s.theme().decor.frost_tint),
+            (14, 232)
+        );
+        assert_eq!(
+            s.model().frost_values(),
+            (14, 910),
+            "the sliders show the design defaults"
+        );
+        assert!(s.tree().semantics().any(|n| n.name == "Tint may be raised to keep text readable."));
+        s.send(pages::PageMsg::FrostTint(400));
+        s.frame(&mut r).unwrap();
+        assert_eq!(
+            (s.theme().decor.frost_blur, s.theme().decor.frost_tint),
+            (14, 102)
+        );
+        s.send(pages::PageMsg::FrostBlur(6));
+        s.send(pages::PageMsg::FrostTint(550));
+        s.frame(&mut r).unwrap();
+        assert_eq!(
+            (s.theme().decor.frost_blur, s.theme().decor.frost_tint),
+            (6, 140)
+        );
+        assert_eq!(
+            s.model().frost_values(),
+            (6, 550),
+            "returning to the old values stays explicit"
+        );
+        let (mut second, mut second_renderer) = app();
+        choose_design(&mut second, Design::Glass);
+        second.send(pages::PageMsg::FrostBlur(9));
+        second.frame(&mut second_renderer).unwrap();
+        assert_eq!(
+            (
+                second.theme().decor.frost_blur,
+                second.theme().decor.frost_tint
+            ),
+            (9, 232),
+            "changing blur keeps the design tint"
+        );
     }
 
     #[test]

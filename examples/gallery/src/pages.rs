@@ -462,6 +462,8 @@ pub struct Extra {
     pub live_effects: bool,
     pub frost_blur: u16,
     pub frost_tint: u16,
+    /// Whether the Effects controls override the design's frost settings.
+    pub frost_custom: bool,
     /// What the item just chosen does (an index in `SelectFx::ALL`, 0 is nothing).
     pub select_fx: u8,
     /// The size of the radii: 0 to 1000, 250 as the design says (see [`PageMsg::Roundness`]).
@@ -545,6 +547,7 @@ impl Extra {
         select_fx: 0,
         frost_blur: 6,
         frost_tint: 550,
+        frost_custom: false,
         roundness: 250,
         long_pick: 0,
         load: 0,
@@ -612,6 +615,8 @@ pub struct Look {
     pub columns: u8,
     /// Fusuma's pixel gallery policy (not the cell UI).
     pub fusuma_panels: bool,
+    /// Whether this design enforces a minimum readable frost tint.
+    pub frost_floor: bool,
     /// Inset inside a page card.
     pub panel_padding: u32,
     /// Gap inside a page card.
@@ -725,7 +730,7 @@ fn swatch<'a>(
     fill: Surface,
     round: Round,
 ) -> impl fusuma::View<PageMsg> + 'a {
-    let side = if look.lite { 28 } else { 44 };
+    let side = if look.lite { 28 } else { 44 }; // px: fixed foundation swatch sizes
     column((
         row(())
             .background(fill)
@@ -744,8 +749,8 @@ fn gap_bar<'a>(look: Look, name: &'a str, px: u32) -> impl fusuma::View<PageMsg>
         row(())
             .background(Surface::Primary)
             .round(Round::Small)
-            .width(Length::Fixed(px.max(2)))
-            .height(Length::Fixed(12)),
+            .width(Length::Fixed(px.max(2))) // px: visible minimum of the spacing diagram
+            .height(Length::Fixed(12)), // px: fixed diagram bar height
         text_fmt(format_args!("{name} {px}")).caption(),
     ))
     .gap(look.xs)
@@ -954,7 +959,7 @@ pub fn home<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     .width(Length::Fill(1));
     let label = |t: &'static str| {
         styled(
-            Style::new().width(Length::Fixed(look.lg.saturating_mul(4))),
+            Style::new().width(Length::Fixed(look.lg.saturating_mul(4))), // px: four token units, not a pixel literal
             text(t).caption(),
         )
     };
@@ -1129,11 +1134,11 @@ pub fn shape_page<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
 /// One box at one level, as wide to look at as the others (a lifted box reserves room for its shadow) and in a slot as wide as
 /// the others, so the gaps between the three are the same.
 fn slot(level: Elevation, name: &'static str, what: &'static str) -> impl fusuma::View<PageMsg> {
-    let room = level.margin() * 2;
+    let room = level.margin() * 2; // px: reserve the shadow margin on both sides
     column((elevated(level, (text(name), text(what).caption()))
-        .gap(4)
-        .width(Length::Fixed(116 + room)),))
-    .width(Length::Fixed(146))
+        .gap(4) // px: legacy elevation comparison spacing
+        .width(Length::Fixed(116 + room)),)) // px: fixed elevation sample width
+    .width(Length::Fixed(146)) // px: equal comparison slots
     .align(CrossAlign::Center)
 }
 
@@ -1411,7 +1416,7 @@ pub fn agent_grid<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                     name,
                     state,
                     hot,
-                    Length::Fixed(if look.lite { 104 } else { 148 }),
+                    Length::Fixed(if look.lite { 104 } else { 148 }), // px: agent grid example tiles
                 )
             },
         ),))
@@ -1488,7 +1493,7 @@ pub fn agent_watch<'a>(look: Look, _: State<'a>) -> impl Children<PageMsg> + 'a 
             Elevation::Raised,
             (
                 row((
-                    sprite(CRAB).boxed(30, 24),
+                    sprite(CRAB).boxed(30, 24), // px: pixel-art sample aspect
                     text("CMM server"),
                     tag(Tone::Success, "running 3m"),
                 ))
@@ -1530,7 +1535,7 @@ pub fn agent_watch<'a>(look: Look, _: State<'a>) -> impl Children<PageMsg> + 'a 
         .align(CrossAlign::Stretch)
         // At most a watch's width, centred in a wide page; a narrow page narrows it.
         .width(Length::Fill(1))
-        .max_size(if look.lite { 200 } else { 320 }, 0)
+        .max_size(if look.lite { 200 } else { 320 }, 0) // px: watch example width, unbounded height
         .margin_auto(true, false, true, false),
     )
 }
@@ -1561,9 +1566,9 @@ pub fn components<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     let who = || {
         // Fit both matching tiles in a card at either density; on a narrow card they still wrap.
         let tile_width = if look.fusuma_panels {
-            156_u32.min(look.card_w.saturating_sub(look.md) / 2)
+            156_u32.min(look.card_w.saturating_sub(look.md) / 2) // px: legacy tile cap, two tiles
         } else {
-            156
+            156 // px: legacy non-Fusuma tile width
         };
         wrap((
             (!look.fusuma_panels).then(|| sprite(CRAB)),
@@ -1601,12 +1606,12 @@ pub fn components<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                 u16::try_from(s.page_no * 1000 / PAGES).unwrap_or(1000),
                 shown.as_str(),
             )
-            .size(if look.micro { 48 } else { 72 }),
+            .size(if look.micro { 48 } else { 72 }), // px: gauge comparison sizes
             column((
                 text("Gauge").caption(),
                 text("The page number below").caption(),
             ))
-            .gap(2),
+            .gap(2), // px: legacy gauge caption spacing
         ))
         .gap(look.md)
         .align(CrossAlign::Center)
@@ -1687,13 +1692,13 @@ pub fn components<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
 /// The Data page: numbers and how they change.
 pub fn data<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     let h = if look.micro {
-        48
+        48 // px: micro chart sample height
     } else if look.lite {
-        70
+        70 // px: watch chart sample height
     } else if look.card_w > 0 {
-        look.card_w.clamp(120, 420) * 3 / 8
+        look.card_w.clamp(120, 420) * 3 / 8 // px: chart sample width limits and aspect
     } else {
-        90
+        90 // px: fallback chart sample height
     };
     let stat = || stat_card("Steps today", "8,412", "+12%", Tone::Success);
     let charts = || {
@@ -1714,7 +1719,7 @@ pub fn data<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         )
     };
     let rating_ = || {
-        row((rating(s.x.rating, PageMsg::Rate), spinner().size(24)))
+        row((rating(s.x.rating, PageMsg::Rate), spinner().size(24))) // px: sample spinner size
             .gap(look.md)
             .align(CrossAlign::Center)
     };
@@ -1778,12 +1783,12 @@ pub fn effects<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                 widget(
                     &BANDS,
                     fusuma::ui::ShaderProps::new()
-                        .radius(12)
+                        .radius(12) // px: shader example radius
                         .animated()
                         .param(0, 40),
                 )
-                .width(Length::Fixed(120))
-                .height(Length::Fixed(64)),
+                .width(Length::Fixed(120)) // px: shader sample canvas
+                .height(Length::Fixed(64)), // px: shader sample canvas
                 text("Shader, animated").caption(),
             ))
             .gap(look.sm),
@@ -1813,6 +1818,8 @@ pub fn effects<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         .gap(look.sm),
         (!look.micro).then(|| section("Frosted glass")),
         (!look.micro).then(|| text("The page behind it, blurred").caption()),
+        (look.frost_floor && !look.micro)
+            .then(|| text("Tint may be raised to keep text readable.").caption()),
         #[cfg(feature = "box-model")]
         frost_demo(look),
         (!look.micro).then(|| {
@@ -1857,11 +1864,11 @@ fn motion_demo<'a>(look: Look, s: State<'a>) -> impl fusuma::View<PageMsg> + 'a 
         column((
             effect(spec)
                 .width(Length::Fill(1))
-                .height(Length::Fixed(if look.micro { 40 } else { 104 })),
+                .height(Length::Fixed(if look.micro { 40 } else { 104 })), // px: effect demo canvas
             text(name).title(),
             (!look.micro).then(|| text(note).caption()),
         ))
-        .width(Length::Fixed(if look.micro { 120 } else { 320 }))
+        .width(Length::Fixed(if look.micro { 120 } else { 320 })) // px: effect demo canvas
         .padding(look.sm)
         .gap(look.sm)
         .round(Round::Medium)
@@ -1872,16 +1879,16 @@ fn motion_demo<'a>(look: Look, s: State<'a>) -> impl fusuma::View<PageMsg> + 'a 
             tile("Shimmer", "band of light", shimmer),
             column((
                 column((
-                    loading(Length::Fill(1), 28),
-                    loading(Length::Fixed(if look.micro { 70 } else { 200 }), 28),
-                    loading(Length::Fixed(if look.micro { 40 } else { 120 }), 28),
+                    loading(Length::Fill(1), 28), // px: loading effect sample height
+                    loading(Length::Fixed(if look.micro { 70 } else { 200 }), 28), // px: loading sample geometry
+                    loading(Length::Fixed(if look.micro { 40 } else { 120 }), 28), // px: loading sample geometry
                 ))
                 .gap(look.xs)
-                .height(Length::Fixed(if look.micro { 40 } else { 104 })),
+                .height(Length::Fixed(if look.micro { 40 } else { 104 })), // px: loading demo canvas
                 text("Loading").title(),
                 (!look.micro).then(|| text("chase here, shimmer elsewhere").caption()),
             ))
-            .width(Length::Fixed(if look.micro { 120 } else { 320 }))
+            .width(Length::Fixed(if look.micro { 120 } else { 320 })) // px: loading demo canvas
             .padding(look.sm)
             .gap(look.sm)
             .round(Round::Medium)
@@ -1889,7 +1896,7 @@ fn motion_demo<'a>(look: Look, s: State<'a>) -> impl fusuma::View<PageMsg> + 'a 
             tile("Scanlines", "CRT lines, roll", FxSpec::scanlines()),
             tile("Glow", "lit edge, breathing", FxSpec::glow()),
             tile("Aurora", "drifting colour", FxSpec::aurora()),
-            tile("Chase", "spot on the border", FxSpec::chase().round(6)),
+            tile("Chase", "spot on the border", FxSpec::chase().round(6)), // px: chase example radius
             tile("Glint", "slanted clear coat", FxSpec::glint()),
             tile("Sheen", "crosses, then rests", FxSpec::sheen()),
             tile("Glitch", "split colour bursts", FxSpec::glitch()),
@@ -1898,9 +1905,9 @@ fn motion_demo<'a>(look: Look, s: State<'a>) -> impl fusuma::View<PageMsg> + 'a 
         .gap(look.md),
         (!look.micro).then(|| {
             column((
-                loading(Length::Fill(1), 14),
-                loading(Length::Fixed(220), 14),
-                loading(Length::Fixed(140), 14),
+                loading(Length::Fill(1), 14),    // px: loading effect sample height
+                loading(Length::Fixed(220), 14), // px: loading sample geometry
+                loading(Length::Fixed(140), 14), // px: loading sample geometry
             ))
             .gap(look.sm)
         }),
@@ -1953,7 +1960,7 @@ fn motion_demo<'a>(look: Look, s: State<'a>) -> impl fusuma::View<PageMsg> + 'a 
 fn fade_card<'a>(look: Look, name: &'a str, fade: Fade) -> impl fusuma::View<PageMsg> + 'a {
     column((text(name),))
         .width(Length::Fill(1))
-        .height(Length::Fixed(64))
+        .height(Length::Fixed(64)) // px: gradient sample height
         .padding(look.sm)
         .round(Round::Medium)
         .background(Surface::Gradient(fade))
@@ -1972,7 +1979,7 @@ fn picture<'a>(
         named(
             Id::new(wid::IMAGE0.0 + n),
             fusuma::image(PICTURE_W, PICTURE_H, &PICTURE)
-                .boxed(56, 56)
+                .boxed(56, 56) // px: fixed image-fit demonstration
                 .fit(fit)
                 .anchor(at),
         ),
@@ -2019,7 +2026,7 @@ pub fn vector<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
     use crate::vector::{BADGE, BOUNCE, SPINNER, STAR};
     use fusuma::Play;
     let big = |w: fusuma::Hosted<fusuma::LottieBox, PageMsg>| {
-        w.width(Length::Fixed(96)).height(Length::Fixed(96))
+        w.width(Length::Fixed(96)).height(Length::Fixed(96)) // px: vector example canvas
     };
     let small = |w: fusuma::Hosted<fusuma::SvgBox, PageMsg>, px: u32| {
         w.width(Length::Fixed(px)).height(Length::Fixed(px))
@@ -2092,16 +2099,16 @@ pub fn charts<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
     };
     let gauge = |id: u16| {
         widget::<ChartBox, PageMsg>(&BOX, Show::of(id))
-            .width(Length::Fixed(if look.micro { 96 } else { 150 }))
-            .height(Length::Fixed(if look.micro { 84 } else { 130 }))
+            .width(Length::Fixed(if look.micro { 96 } else { 150 })) // px: chart sample width
+            .height(Length::Fixed(if look.micro { 84 } else { 130 })) // px: chart sample height
     };
-    let tall = if look.compact { 200 } else { 230 };
+    let tall = if look.compact { 200 } else { 230 }; // px: chart sample heights
     // A tiny panel has no room for cards: a trend and a gauge.
     let plain = look.lite.then(|| {
         column((
             widget::<ChartBox, PageMsg>(&BOX, Show::of(c::SPARK))
                 .width(Length::Fill(1))
-                .height(Length::Fixed(32)),
+                .height(Length::Fixed(32)), // px: compact sparkline sample
             gauge(c::GAUGE_LOAD),
         ))
         .gap(look.sm)
@@ -2113,7 +2120,7 @@ pub fn charts<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
             boxed(
                 look,
                 "Area: solar generation against use, tap a month",
-                chart(c::ENERGY, tall + 20),
+                chart(c::ENERGY, tall + 20), // px: energy chart sample height
             ),
             grid(
                 two,
@@ -2142,11 +2149,11 @@ pub fn charts<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
                         "Stacked: the parts of each quarter",
                         chart(c::STACKED, tall),
                     ),
-                    boxed(look, "Ranking: who did most", chart(c::RANKING, tall - 20)),
+                    boxed(look, "Ranking: who did most", chart(c::RANKING, tall - 20)), // px: ranking chart height
                     boxed(
                         look,
                         "Histogram: how response times spread",
-                        chart(c::HISTOGRAM, tall - 20),
+                        chart(c::HISTOGRAM, tall - 20), // px: histogram sample height
                     ),
                 ),
             )
@@ -2159,12 +2166,12 @@ pub fn charts<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
                     boxed(
                         look,
                         "Donut: shares, the total in the middle",
-                        chart(c::SHARES_ID, 190),
+                        chart(c::SHARES_ID, 190), // px: donut sample height
                     ),
                     boxed(
                         look,
                         "Pie: the share written in each slice",
-                        chart(c::PIE, 190),
+                        chart(c::PIE, 190), // px: pie sample height
                     ),
                 ),
             )
@@ -2177,12 +2184,12 @@ pub fn charts<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
                     boxed(
                         look,
                         "Radar: two models on six measures",
-                        chart(c::RADAR, tall + 80),
+                        chart(c::RADAR, tall + 80), // px: radar sample height
                     ),
                     boxed(
                         look,
                         "Scatter: two numbers per point",
-                        chart(c::GROWTH, tall + 80),
+                        chart(c::GROWTH, tall + 80), // px: scatter sample height
                     ),
                 ),
             )
@@ -2191,7 +2198,7 @@ pub fn charts<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
             boxed(
                 look,
                 "Heat map: a grid shaded by value",
-                chart(c::ACTIVITY, 150),
+                chart(c::ACTIVITY, 150), // px: heat-map sample height
             ),
             text("One value: the first gauge turns amber from 70 and red from 90").caption(),
             boxed(
@@ -2205,8 +2212,8 @@ pub fn charts<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
                         text("Visits").caption(),
                         text("13").title(),
                         widget::<ChartBox, PageMsg>(&BOX, Show::of(c::SPARK))
-                            .width(Length::Fixed(140))
-                            .height(Length::Fixed(40)),
+                            .width(Length::Fixed(140)) // px: sparkline sample width
+                            .height(Length::Fixed(40)), // px: sparkline sample height
                     ))
                     .gap(look.sm),
                 ))
@@ -2236,13 +2243,13 @@ fn frost_demo<'a>(look: Look) -> impl fusuma::View<PageMsg> + 'a {
     let band = |surface| {
         column(())
             .width(Length::Fill(1))
-            .height(Length::Fixed(150))
+            .height(Length::Fixed(150)) // px: frost demonstration backdrop
             .background(surface)
     };
     let card = |title, note, x, y| {
         column((text(title).title(), text(note).caption()))
-            .width(Length::Fixed(if look.compact { 150 } else { 250 }))
-            .height(Length::Fixed(88))
+            .width(Length::Fixed(if look.compact { 150 } else { 250 })) // px: frost demonstration pane
+            .height(Length::Fixed(88)) // px: frost demonstration pane
             .padding(look.sm)
             .round(Round::Medium)
             .background(Surface::Frost)
@@ -2253,8 +2260,8 @@ fn frost_demo<'a>(look: Look) -> impl fusuma::View<PageMsg> + 'a {
         band(Surface::Tone(Tone::Info)),
         band(Surface::Tone(Tone::Success)),
         band(Surface::Tone(Tone::Danger)),
-        card("Frost", "blurred", 40, 14),
-        (look.columns >= 3).then(|| card("Seam", "blended", 330, 48)),
+        card("Frost", "blurred", 40, 14), // px: frost sample position
+        (look.columns >= 3).then(|| card("Seam", "blended", 330, 48)), // px: frost sample position
     ))
 }
 
@@ -2297,7 +2304,7 @@ pub fn long_list<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                 wid::LOAD,
                 button(if s.x.load == 1 { "Loading..." } else { "Load" }).on_press(PageMsg::Load),
             ),
-            show(s.x.load == 1, spinner().size(24)),
+            show(s.x.load == 1, spinner().size(24)), // px: legacy loading spinner size
             show(
                 s.x.load == 2,
                 text_fmt(format_args!("Answered {} time(s)", s.x.loaded)).caption(),
@@ -2577,7 +2584,7 @@ const NAMES: [&str; 40] = [
 /// panes with bars to drag, a layout named in areas, a panel that slides, and a long list.
 pub fn interaction<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     let x = s.x;
-    let moved = i32::from(x.shifted) * 56;
+    let moved = i32::from(x.shifted) * 56; // px: movement demonstration distance
     let lane = move |l: u8| {
         drop_target(
             column((
@@ -2597,7 +2604,7 @@ pub fn interaction<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a 
             ))
             .gap(look.sm)
             .width(Length::Fill(1))
-            .height(Length::Fixed(look.row_h * 4 + 24))
+            .height(Length::Fixed(look.row_h * 4 + 24)) // px: four rows plus example lane header
             .padding(look.sm)
             .background(Surface::Raised),
             PageMsg::DropIn(l),
@@ -2658,12 +2665,12 @@ pub fn interaction<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a 
                     column((
                         column((fusuma::tiling(s.tiles, PageMsg::TileResize, |pane| {
                             card((text(PANES[usize::from(pane).min(4)]),))
-                                .padding(8)
+                                .padding(8) // px: legacy tiling callback cannot capture the theme
                                 .width(Length::Fill(1))
                                 .height(Length::Fill(1))
                         }),))
                         .width(Length::Fill(1))
-                        .height(Length::Fixed(look.row_h * 4))
+                        .height(Length::Fixed(look.row_h * 4)) // px: four row units, not fixed pixels
                         .align(CrossAlign::Stretch),
                         button(if x.tiles.panes() < 4 {
                             "Cut a pane"
@@ -2684,12 +2691,12 @@ pub fn interaction<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a 
                             .on_press(PageMsg::Shift),
                         fusuma::animate(
                             tag(Tone::Info, "Glides on a spring"),
-                            (moved, 0),
+                            (moved, 0), // px: horizontal animation, no vertical offset
                             fusuma::anim::SpringConfig::SPATIAL,
                         ),
                         fusuma::present(
                             x.shifted,
-                            (0, 12),
+                            (0, 12), // px: vertical transition demonstration
                             fusuma::anim::SpringConfig::SPATIAL,
                             alert(Tone::Success, "Slides in", "and out, on the same spring"),
                         ),
@@ -2710,7 +2717,7 @@ pub fn interaction<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a 
                     look,
                     "Virtual list: forty names, a few rows built",
                     fusuma::virtual_list(NAMES.len(), look.row_h, 6, |i| NAMES[i])
-                        .height(Length::Fixed(look.row_h * 4)),
+                        .height(Length::Fixed(look.row_h * 4)), // px: four row units, not fixed pixels
                 ),
             ),
         )
@@ -2746,7 +2753,7 @@ pub fn date_time<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             text_fmt(format_args!("{} {month} {}", x.day, x.year)).title(),
             text_fmt(format_args!("at {:02}:{:02}", x.hour, x.minute)),
         ))
-        .gap(2)
+        .gap(2) // px: legacy date summary spacing
     };
     (
         (!look.lite).then(|| text("Date and time").title()),
@@ -2780,11 +2787,11 @@ pub fn patterns<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         column((
             empty_state("No messages", "New ones will show up here."),
             column((
-                skeleton(Length::Fixed(240), 14),
-                skeleton(Length::Fixed(160), 14),
-                skeleton(Length::Fixed(200), 14),
+                skeleton(Length::Fixed(240), 14), // px: skeleton example geometry
+                skeleton(Length::Fixed(160), 14), // px: skeleton example geometry
+                skeleton(Length::Fixed(200), 14), // px: skeleton example geometry
             ))
-            .gap(8),
+            .gap(8), // px: legacy skeleton example spacing
         ))
         .gap(look.md)
         .align(CrossAlign::Center)
@@ -2812,7 +2819,7 @@ pub fn patterns<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                 ),
                 button("Open the sheet").on_press(PageMsg::Sheet(true)),
             ))
-            .gap(8)
+            .gap(8) // px: legacy hover-card example spacing
             .align(CrossAlign::Center),
         ))
         .gap(look.sm)
@@ -2831,7 +2838,7 @@ pub fn patterns<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                 button("Seven"),
                 button("Eight"),
             ))
-            .width(Length::Fixed(if look.lite { 260 } else { 240 })),
+            .width(Length::Fixed(if look.lite { 260 } else { 240 })), // px: horizontal scrolling example viewport
         ))
         .gap(look.sm)
         .align(CrossAlign::Stretch)
@@ -2839,7 +2846,7 @@ pub fn patterns<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     let split = || {
         column((
             styled(
-                Style::new().height(Length::Fixed(120)),
+                Style::new().height(Length::Fixed(120)), // px: split-view demonstration height
                 split_view_vertical(
                     x.vsplit,
                     PageMsg::VSplit,
@@ -2849,7 +2856,7 @@ pub fn patterns<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             ),
             // Columns by their widths: a fixed label column, the rest for the value.
             fusuma::grid_tracks(
-                &[fusuma::Track::fixed(80), fusuma::Track::fill(1)],
+                &[fusuma::Track::fixed(80), fusuma::Track::fill(1)], // px: grid-track demonstration width
                 (
                     text("Name").caption(),
                     text("Grace Hopper"),
@@ -2936,8 +2943,8 @@ pub fn bars<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             people(),
             nav_bar(),
         ))
-        .padding(8)
-        .gap(8)
+        .padding(8) // px: legacy watch example spacing
+        .gap(8) // px: legacy watch example spacing
         .align(CrossAlign::Center)
         .width(Length::Fill(1))
         .background(Surface::Surface)
@@ -3192,15 +3199,15 @@ fn heading<'a>(look: Look, title: &'a str) -> impl fusuma::View<PageMsg> + 'a {
             row(())
                 .background(Surface::Primary)
                 .round(Round::Small)
-                .width(Length::Fixed(3))
-                .height(Length::Fixed(12))
+                .width(Length::Fixed(3)) // px: legacy heading seal mark
+                .height(Length::Fixed(12)) // px: legacy heading seal mark
         }),
         // In a column that takes what is left, so a long title is cut to the card and not the card to the title.
         column((section(title),))
             .width(Length::Fill(1))
             .align(CrossAlign::Start),
     ))
-    .gap(6)
+    .gap(6) // px: legacy heading mark-to-label spacing
     .width(Length::Fill(1))
     .align(CrossAlign::Center)
 }
@@ -3374,8 +3381,8 @@ pub fn progress_page<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + '
                     look,
                     "Gauge and spinner",
                     row((
-                        gauge(s.permille, label_text.as_str()).size(72),
-                        spinner().size(32),
+                        gauge(s.permille, label_text.as_str()).size(72), // px: progress demonstration gauge
+                        spinner().size(32), // px: progress demonstration spinner
                     ))
                     .gap(look.md)
                     .align(CrossAlign::Center),
@@ -3780,10 +3787,10 @@ pub fn motion<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
                 column((
                     widget::<MotionBox, PageMsg>(&MOTION, *i)
                         .width(Length::Fill(1))
-                        .height(Length::Fixed(if look.micro { 64 } else { 120 })),
+                        .height(Length::Fixed(if look.micro { 64 } else { 120 })), // px: motion illustration height
                     text(name(usize::from(*i))).caption(),
                 ))
-                .width(Length::Fixed(if look.compact { 150 } else { 220 }))
+                .width(Length::Fixed(if look.compact { 150 } else { 220 })) // px: motion illustration width
                 .gap(look.xs)
             },
         ),))
