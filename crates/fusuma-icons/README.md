@@ -3,6 +3,12 @@
 Every [Lucide](https://lucide.dev/icons/) icon (lucide-static 1.80.0, 2431 names) as one typed enum, `Icon`, offered four
 ways: **typed**, as a **font**, as **SVG**, and as **Rust shapes**. `no_std`, no dependencies.
 
+```toml
+fusuma-icons = "0.3"
+```
+
+No features are on by default; `svg`, `paths` and `paths-used` add the optional forms below.
+
 ```rust
 use fusuma_icons::Icon;
 

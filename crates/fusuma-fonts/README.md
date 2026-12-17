@@ -4,6 +4,18 @@ The font families Fusuma can bundle, for every renderer and every platform: sumi
 out with Parley and fills their outlines, and on a microcontroller from glyph atlases this
 crate makes at build time. `no_std`, data only.
 
+```toml
+fusuma-fonts = "0.3"
+```
+
+```rust
+use fusuma_fonts::{family, FontSet};
+
+let fonts = FontSet::default_set();
+let inter = family("inter"); // Some with the default preset, else None
+assert_eq!(FontSet::NONE.sans, None);
+```
+
 **A family is one cargo feature, opt-in**, so nobody pays flash for a font they do not use. A sans brings Regular
 and Bold, a mono one face. Sizes are of the Latin subsets:
 
