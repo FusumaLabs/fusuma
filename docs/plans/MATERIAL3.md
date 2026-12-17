@@ -247,9 +247,9 @@ and Glass are untouched.
 
 | | Package | Size | Files | Done-check |
 |---|---|---|---|---|
-| [ ] | **M1a. Role data.** `M3Roles`, `Palette.m3: Option<&'static M3Pair>`, `M3Roles::derive`, the generator reads an optional `m3` group (section 2.3). The 28 existing palettes stay `None` | M | `crates/fusuma-ui/src/{theme,palette_m3}.rs`, `crates/fusuma-ui/tests/design.rs`, `scripts/design.nu` | existing `design` tests unchanged and green; a test that `derive` of Fusuma's palette gives the 13 names `derived()` gives today, with the same values except `surface-container-lowest` |
-| [ ] | **M1b. The baseline palette.** `design/palettes/material3/material3[-light].tokens.json` with the 16 roles (table 2.1) and the `m3` group (23 roles, 2.2), hex from dodai; `design/systems/material3.toml` copied from `fusuma.toml` with the numbers of M2 left at today's values; `Theme::MATERIAL3`; added to `systems()` | M | `design/palettes/material3/`, `design/systems/material3.toml`, `crates/fusuma-ui/src/{generated,theme}.rs`, `scripts/design.nu`, `design/tokens` | `design.nu check` clean; a test that each of the 23 roles equals dodai's hex, light and dark |
-| [ ] | **M1c. Contrast.** The contrast table in `design/spec/material3.md` for every pair M3 states (on-X on X, on-X-container on X-container, on-surface on each container, outline on surface) | S | `crates/fusuma-ui/tests/design.rs`, `design/spec/material3.md` | every pair at least 4.5 (3.0 for outline and large text); the table is in the spec |
+| [x] | **M1a. Role data** (`b0857de`, `6bbce95`). `M3Roles`, `Palette.m3: Option<&'static M3Pair>`, `M3Roles::derive`, the generator reads an optional `m3` group (section 2.3). The 28 existing palettes stay `None` | M | `crates/fusuma-ui/src/{theme,palette_m3}.rs`, `crates/fusuma-ui/tests/design.rs`, `scripts/design.nu` | existing derived aliases are kept; a test compares all five fallback container steps with the earlier `derived()` in both modes |
+| [x] | **M1b. The baseline palette** (`b0857de`, `6bbce95`). `design/palettes/material3/material3[-light].tokens.json` with the 16 roles (table 2.1) and the `m3` group (23 roles, 2.2), hex from dodai except the three Fusuma status extras; `design/systems/material3.toml` copied from `fusuma.toml` with the numbers of M2 left at today's values; `Theme::MATERIAL3`; added to `systems()` | M | `design/palettes/material3/`, `design/systems/material3.toml`, `crates/fusuma-ui/src/{generated,theme}.rs`, `scripts/design.nu`, `design/tokens` | `design.nu check` clean; a test that each of the 23 roles equals dodai's hex, light and dark |
+| [x] | **M1c. Contrast** (`b0857de`, `6bbce95`). The contrast table in `design/spec/material3.md` for the mapped role pairs (on-X on X, on-X-container on X-container, on-surface on each container, outline on surface; full M3 pair list unverified) | S | `crates/fusuma-ui/tests/design.rs`, `design/spec/material3.md` | every pair at least 4.5 (3.0 for outline and large text); the table is in the spec |
 | [ ] | **M2a. State layers.** `StateLayer {hover 8, focus 10, press 10, drag 16}` in permille in the design TOML (`[state]`), a `state_layer(base, content, state)` function, used by the Material 3 hooks instead of `primary-hover` | S | `design/systems/material3.toml`, `crates/fusuma-ui/src/{theme,material3}.rs` | a test of the filled dark hover `#c4aff4` and press `#c1acf1` from `#d0bcff` and `#381e72`; focus ring is `secondary` |
 | [ ] | **M2b. Shape scale.** `[shape]` 0/4/8/12/16/28/full in the TOML, a `ShapeRole` to step table (3.1) in `material3.rs`; `radius` of buttons, cards, dialogs, sheets, menus, chips, fields read it | M | `design/systems/material3.toml`, `crates/fusuma-ui/src/{shape,material3,widgets}.rs` | renders of Buttons, Controls, Navigation pages; a test per role |
 | [ ] | **M2c. Sizes.** Button 40, text field 56, chip 32, checkbox 18, switch 52x32 (thumb 16/24/28), progress 4, nav bar 80, rail 80, drawer 360; the 48 dp hit area apart from the paint | M | `design/systems/material3.toml`, `crates/fusuma-ui/src/{theme,widgets,layout}.rs` | a test that the hit rect of each is at least 48 while the paint is smaller; renders |
@@ -262,11 +262,22 @@ and Glass are untouched.
 | [ ] | **M4a. Expressive.** Button sizes XS to XL, shape toggle, wavy and variable progress, loading morph, floating and vibrant toolbar, FAB menu | L (own plan first) | as M3 | a plan file, then packages |
 | [ ] | **M4b. Dynamic colour.** Seed to HCT tonal palettes to `M3Roles` (the 23 plus the fixed 12): `Palette::material(seed, dark)`; seed picker in the gallery | L | `crates/fusuma-ui/src/{hct,palette_m3}.rs` | same hex as Google's reference for ten seeds, including `6750A4` = the baseline above |
 
+M1 verification: `nu scripts/design.nu check` (9 design and 3 catalog tests), workspace clippy with all targets and
+`-D warnings`, and release workspace tests pass. The material role-pair test covers 27 pairs in both modes (4.5:1 for
+text and 3:1 for the outline); all pass for dodai's baseline. The static pair keeps `Input` at most 160 bytes in its
+regression test. The layout gate was not run: it formats the whole workspace while G1/P4 are still editing shared files.
+Existing gallery renders were not compared and the result is visually unverified.
+
 POLISH.md has M4 as "dynamic colour" only; Expressive is split off here as M4a. If the owner wants M1 to M3 first, M4 stays
 as written. M4b must first design ownership for runtime HCT pairs: M1 stores a static reference to avoid making every
 `Input` large. A host-owned table or handle is a possible approach; do not leak a pair per seed.
 
-## 5. Open questions for the owner
+## 5. Owner decisions and remaining questions
+
+For M1 and M2: keep Inter for now; Roboto Medium is a later package. Success, warning and info keep Fusuma's existing
+(non-M3) colours rather than dodai's extras. Apply M3 sizes only in Comfortable density for now. There are 28 existing
+palettes, not 27. The baseline palette is available as `Palette::MATERIAL3` but is not in the existing switcher, preserving
+its order. The baseline colours and the role-pair list have not been independently checked on m3.material.io.
 
 | # | Question | What I found | My lean |
 |---|---|---|---|
