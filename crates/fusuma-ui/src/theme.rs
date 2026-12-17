@@ -237,6 +237,8 @@ pub type ItemHook = fn(&Theme, Class, ButtonState, bool) -> ItemStyle;
 pub type TabHook = fn(&Theme, Class, ButtonState, bool) -> TabStyle;
 /// A function that decides how a floating panel looks.
 pub type PanelHook = fn(&Theme, Class, PanelKind) -> PanelStyle;
+/// A function that decides the outline of an idle text field.
+pub type FieldBorderHook = fn(&Theme, Class) -> Color;
 
 /// Where a design system plugs in. Tokens (colours, radii, sizes) restyle most of what a theme says; a hook is a
 /// function that decides one kind of widget's look itself, in every state, and takes the place of the default. A hook
@@ -253,6 +255,8 @@ pub struct Hooks {
     pub tab: Option<TabHook>,
     /// How a dialog, a menu or a toast panel looks.
     pub panel: Option<PanelHook>,
+    /// Idle text field outline; focus and hover remain distinct.
+    pub field_border: Option<FieldBorderHook>,
 }
 
 impl Hooks {
@@ -263,6 +267,7 @@ impl Hooks {
         item: None,
         tab: None,
         panel: None,
+        field_border: None,
     };
 }
 
@@ -274,6 +279,7 @@ impl PartialEq for Hooks {
             && self.item.map(|f| f as usize) == other.item.map(|f| f as usize)
             && self.tab.map(|f| f as usize) == other.tab.map(|f| f as usize)
             && self.panel.map(|f| f as usize) == other.panel.map(|f| f as usize)
+            && self.field_border.map(|f| f as usize) == other.field_border.map(|f| f as usize)
     }
 }
 
@@ -2392,6 +2398,7 @@ mod hook_tests {
             item: Some(item),
             tab: Some(tab),
             panel: Some(panel),
+            field_border: None,
         };
         t
     }

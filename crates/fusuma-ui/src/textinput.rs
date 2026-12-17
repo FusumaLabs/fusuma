@@ -798,7 +798,13 @@ impl<const N: usize> Tree<N> {
         } else if n.hovered() {
             (c.primary, theme.border_width)
         } else {
-            (c.border_strong, theme.border_width)
+            (
+                theme
+                    .hooks
+                    .field_border
+                    .map_or(c.border_strong, |look| look(theme, n.class)),
+                theme.border_width,
+            )
         };
         corners.stroke(r, rect, width, border)?;
         if rows > 0 {
@@ -1268,6 +1274,26 @@ mod tests {
             Some(THEME.colors.primary),
             "an unfocused border"
         );
+    }
+
+    #[test]
+    fn regression_fusuma_field_has_a_quiet_rest_edge_and_visible_focus() {
+        let mut u = ui("abc");
+        let mut s = screen();
+        for colors in [crate::Palette::WASHI.dark, crate::Palette::WASHI.light] {
+            let theme = Theme::FUSUMA.with_colors(colors);
+            for (focus, expected) in [(u.other, colors.border), (u.field, colors.primary)] {
+                assert!(u.t.focus(focus));
+                u.t.update(&s, &theme, Rect::new(0, 0, 300, 120));
+                let rect = u.t.rect(u.field).unwrap();
+                s.clear(colors.background).unwrap();
+                u.t.paint(&mut s, &theme).unwrap();
+                assert_eq!(
+                    s.pixel(rect.x + (rect.w / 2) as i32, rect.y),
+                    Some(expected)
+                );
+            }
+        }
     }
 
     #[test]

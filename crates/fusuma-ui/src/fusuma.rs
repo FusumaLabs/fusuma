@@ -30,6 +30,7 @@ pub(crate) const HOOKS: Hooks = Hooks {
     item: Some(item),
     tab: Some(tab),
     panel: Some(panel),
+    field_border: Some(field_border),
     ..Hooks::NONE
 };
 
@@ -45,7 +46,7 @@ fn button(t: &Theme, _: Class, variant: ButtonVariant, state: ButtonState) -> Bu
     match (state, variant) {
         (ButtonState::Disabled, _) => ButtonStyle {
             background: c.surface,
-            border: Some(c.border),
+            border: None,
             text: c.text_disabled,
             radius,
         },
@@ -65,7 +66,7 @@ fn button(t: &Theme, _: Class, variant: ButtonVariant, state: ButtonState) -> Bu
                 ButtonState::Pressed => c.border,
                 _ => c.surface,
             },
-            border: Some(c.border_strong),
+            border: None,
             text: c.text,
             radius,
         },
@@ -81,6 +82,11 @@ fn button(t: &Theme, _: Class, variant: ButtonVariant, state: ButtonState) -> Bu
         },
         (s, v) => t.tinted_button(v, s, radius),
     }
+}
+
+/// A field keeps a quiet edge at rest; the accent is reserved for hover and focus.
+fn field_border(t: &Theme, _: Class) -> fusuma_render::Color {
+    t.colors.border
 }
 
 /// The chosen row is a step lighter than the page with the bar of [`Decor::bar`] on its edge.
@@ -190,6 +196,53 @@ mod tests {
                 assert!(
                     contrast(c.border_strong, c.surface) >= 3.0,
                     "{} {mode} outline",
+                    p.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn regression_secondary_and_disabled_buttons_have_no_outline() {
+        for colors in [PALETTE.dark, PALETTE.light] {
+            let t = THEME.with_colors(colors);
+            for state in [
+                ButtonState::Idle,
+                ButtonState::Hovered,
+                ButtonState::Pressed,
+            ] {
+                let look = t.button(ButtonVariant::Secondary, state);
+                assert_eq!(look.border, None);
+                assert_eq!(look.text, colors.text);
+            }
+            for variant in [
+                ButtonVariant::Primary,
+                ButtonVariant::Secondary,
+                ButtonVariant::Ghost,
+            ] {
+                let look = t.button(variant, ButtonState::Disabled);
+                assert_eq!(look.border, None);
+                assert_eq!(look.text, colors.text_disabled);
+            }
+            assert_ne!(
+                t.button(ButtonVariant::Secondary, ButtonState::Idle)
+                    .background,
+                t.button(ButtonVariant::Secondary, ButtonState::Hovered)
+                    .background
+            );
+        }
+    }
+
+    #[test]
+    fn regression_focus_ink_contrasts_with_surfaces() {
+        for p in [PALETTE, INDIGO, MATCHA, KINCHA, SAKURA] {
+            for colors in [p.dark, p.light] {
+                for bg in [colors.background, colors.surface, colors.surface_raised] {
+                    assert!(contrast(colors.text, bg) >= 3.0, "{} focus ring", p.name);
+                }
+                assert!(
+                    contrast(colors.primary, colors.background) >= 3.0,
+                    "{} field focus",
                     p.name
                 );
             }
