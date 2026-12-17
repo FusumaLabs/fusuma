@@ -145,8 +145,17 @@ impl<const N: usize> Tree<N> {
         else {
             return None;
         };
-        // Cards that let the page show through lie over a backdrop that does not move with them: the rows are drawn anew.
-        if !theme.colors.surface.is_opaque() {
+        // A shifted picture would move a stationary backdrop along with its translucent or frosted panes. An explicit
+        // frost can also be an ancestor of the scroll, so test every overlapping pane, not only descendants.
+        if !theme.colors.surface.is_opaque()
+            || self.backdrop != crate::Backdrop::None
+            || theme.decor.frost_panels
+            || self.nodes.iter().any(|other| {
+                other.alive()
+                    && other.style.background == crate::theme::Surface::Frost
+                    && overlaps(&other.rect, &n.rect)
+            })
+        {
             return None;
         }
         // A fade lies over the rows at the cut ends: moved with them it would be left in the middle of the list, and
@@ -529,6 +538,79 @@ mod tests {
         let reference = full(&mut u);
         same(&r, &reference, &format!("dy {dy}"));
         (r, shown)
+    }
+
+    #[test]
+    fn regression_scroll_does_not_shift_frost_over_a_stationary_backdrop() {
+        let mut u = ui::<Rgba>(10, plain());
+        let shift = super::ShiftState {
+            scroll: u.sc,
+            from: 6,
+        };
+        assert!(
+            u.t.shift_plan(shift, &THEME).is_some(),
+            "plain opaque scroll can shift"
+        );
+        u.t.set_backdrop(crate::Backdrop::Blobs);
+        assert!(
+            u.t.shift_plan(shift, &THEME).is_none(),
+            "a stationary scene cannot be shifted"
+        );
+        u.t.set_backdrop(crate::Backdrop::None);
+        let mut glass = THEME;
+        glass.decor.frost_panels = true;
+        assert!(
+            u.t.shift_plan(shift, &glass).is_none(),
+            "frosted cards cannot move the scene's pixels"
+        );
+        u.t.set_style(u.sc, plain().background(Surface::Frost));
+        u.t.update(&Spy::<Rgba>::new(true), &THEME, Rect::new(0, 0, W, H));
+        assert!(
+            u.t.shift_plan(shift, &THEME).is_none(),
+            "an explicitly frosted scroll cannot shift either"
+        );
+        let mut u = ui::<Rgba>(10, plain());
+        u.t.set_backdrop(crate::Backdrop::Blobs);
+        let mut r = Spy::<Rgba>::new(true);
+        frame(&mut u, &mut r).unwrap();
+        let window = u.t.rect(u.sc).unwrap();
+        u.t.pointer(Pointer::Wheel(Point::new(window.x + 20, window.y + 20), 13));
+        frame(&mut u, &mut r).unwrap();
+        assert!(r.shifts.is_empty(), "the scene must remain stationary");
+        same(&r, &full::<Rgba>(&mut u), "scroll over backdrop");
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn regression_scroll_finds_frost_in_a_sparse_live_slot() {
+        let mut u = ui::<Rgba>(10, plain());
+        let old: Vec<_> = u.t.children(u.sc).collect();
+        let pane =
+            u.t.column(
+                Some(u.sc),
+                Style::new()
+                    .height(Length::Fixed(20))
+                    .background(Surface::Frost),
+            )
+            .unwrap();
+        for id in old.iter().take(8) {
+            assert!(u.t.remove(*id));
+        }
+        u.t.update(&Spy::<Rgba>::new(true), &THEME, Rect::new(0, 0, W, H));
+        let shift = super::ShiftState {
+            scroll: u.sc,
+            from: 6,
+        };
+        assert!(
+            u.t.shift_plan(shift, &THEME).is_none(),
+            "a live frost past deleted slots prevents shifting"
+        );
+        assert!(u.t.remove(pane));
+        u.t.update(&Spy::<Rgba>::new(true), &THEME, Rect::new(0, 0, W, H));
+        assert!(
+            u.t.shift_plan(shift, &THEME).is_some(),
+            "a deleted pane must not disable shifting"
+        );
     }
 
     fn a_scroll_moves_the_pixels_and_redraws_only_the_strip_and_the_scrollbar<B: Back>() {

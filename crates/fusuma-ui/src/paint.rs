@@ -430,7 +430,7 @@ impl<const N: usize> Tree<N> {
         // Each round that grows the region adds at least one node, so this also handles long chains of overlapping panes.
         for _ in 0..self.len() {
             let mut grew = false;
-            for n in &self.nodes[..self.len()] {
+            for n in self.nodes.iter().filter(|n| n.alive()) {
                 if is_frost(n.style.background, theme) {
                     let o = n.rect.intersect(&part);
                     if o.w > 0 && o.h > 0 && !contains(&part, &n.rect) {
@@ -1377,6 +1377,49 @@ mod tests {
                 assert_eq!(s.pixel(x, y), whole.pixel(x, y), "at {x},{y}");
             }
         }
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn regression_frost_damage_finds_a_live_pane_after_earlier_slots_are_removed() {
+        let mut tree = Tree::<16>::new();
+        let root = tree
+            .row(
+                None,
+                Style::new()
+                    .width(Length::Fixed(100))
+                    .height(Length::Fixed(40)),
+            )
+            .unwrap();
+        let mut spare = [root; 6];
+        for id in &mut spare {
+            *id = tree.column(Some(root), Style::new()).unwrap();
+        }
+        let pane = tree
+            .column(
+                Some(root),
+                Style::new()
+                    .width(Length::Fixed(30))
+                    .height(Length::Fixed(20))
+                    .background(Surface::Frost)
+                    .pin(crate::Pin::TopLeft, 20, 10),
+            )
+            .unwrap();
+        for id in spare {
+            assert!(tree.remove(id));
+        }
+        tree.update(&screen(), &THEME, Rect::new(0, 0, 100, 40));
+        let damage = Rect::new(25, 15, 2, 2);
+        assert_eq!(
+            tree.grown_for_frost(damage, &THEME),
+            Rect::new(20, 10, 30, 20)
+        );
+        assert!(tree.remove(pane));
+        assert_eq!(
+            tree.grown_for_frost(damage, &THEME),
+            damage,
+            "a deleted pane contributes nothing"
+        );
     }
 
     #[cfg(feature = "box-model")]
