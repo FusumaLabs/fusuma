@@ -26,6 +26,7 @@ pub(crate) const PALETTE: Palette = Palette {
     name: crate::generated::GLASS.name,
     dark: glassy(crate::generated::GLASS.dark, 110, 150),
     light: glassy(crate::generated::GLASS.light, 150, 200),
+    m3: None,
 };
 
 /// The hooks that shape the widgets.

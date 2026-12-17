@@ -38,21 +38,64 @@ export def rgb [hex: string]: nothing -> string {
     $"Color::rgb\(($r), ($g), ($b)\)"
 }
 
+# All roles must be present in both modes; misspellings must not disappear silently.
+const M3_ROLES = [primary-container on-primary-container secondary on-secondary secondary-container on-secondary-container tertiary on-tertiary tertiary-container on-tertiary-container on-error error-container on-error-container inverse-surface inverse-on-surface inverse-primary surface-dim surface-bright surface-container-lowest surface-container-low surface-container surface-container-high surface-container-highest]
+
+export def m3-checked [group: record, name: string]: nothing -> record {
+    if ($group | columns | sort) != ($M3_ROLES | sort) {
+        error make { msg: $"($name): m3 requires exactly the 23 Material role names; check for missing or unknown keys" }
+    }
+    for r in $M3_ROLES {
+        let token = ($group | get $r)
+        if ($token | describe) !~ '^record' or ($token | columns | sort) != ['$type' '$value'] or ($token | get '$type') != 'color' or ($token | get '$value' | describe) != 'string' or ($token | get '$value') !~ '^#[0-9a-fA-F]{6}$' {
+            error make { msg: $"($name): m3.($r) must be a color token with a #rrggbb value" }
+        }
+    }
+    $group
+}
+
+# Refuse a partial pair before generating either mode.
+export def m3-pair-checked [dark: any, light: any, name: string]: nothing -> nothing {
+    if ($dark == null) != ($light == null) {
+        error make { msg: $"($name): m3 must be present in both dark and light modes" }
+    }
+}
+
 # The Rust source of every palette in design/palettes: one `Palette` constant each, from the dark and the light token file.
 export def palettes_rs [dir: string]: nothing -> string {
-    mut out = "//! The palettes, made from `design/palettes/<name>/*.tokens.json` by `nu scripts/design.nu generate`. Do not edit: change the\n//! tokens and generate again.\n\nuse fusuma_render::{Color, CornerKind, CornerSet, CornerStyle, Font};\n\nuse crate::decor::Decor;\nuse crate::elevation::ElevationStyle;\nuse crate::select_fx::SelectFx;\nuse crate::theme::{Colors, CompactDensity, Density, Fonts, Hooks, MotionTimes, Palette, Radii, Spacing, TextSizes, Theme};\n"
+    mut out = "//! The palettes, made from `design/palettes/<name>/*.tokens.json` by `nu scripts/design.nu generate`. Do not edit: change the\n//! tokens and generate again.\n\nuse fusuma_render::{Color, CornerKind, CornerSet, CornerStyle, Font};\n\nuse crate::decor::{Backdrop, Decor};\nuse crate::elevation::ElevationStyle;\nuse crate::select_fx::SelectFx;\nuse crate::theme::{Colors, CompactDensity, Density, Fonts, Hooks, MotionTimes, Palette, Radii, Spacing, TextSizes, Theme};\n"
     let roles = [background surface surface-raised border border-strong text text-muted text-disabled primary primary-hover primary-active on-primary danger success warning info]
+    $out += "use crate::palette_m3::{M3Pair, M3Roles};\n"
     for entry in (ls $dir | where type == dir | sort-by name) {
         let name = ($entry.name | path basename)
         let const_name = ($name | str replace --all '-' '_' | str uppercase)
         $out += $"\n/// The `($name)` palette, from design/palettes/($name).\npub\(crate\) const ($const_name): Palette = Palette {\n    name: \"($name)\",\n"
-        for mode in [[field file]; [dark $"($name).tokens.json"] [light $"($name)-light.tokens.json"]] {
-            let colors = (open $"($entry.name)/($mode.file)" | get color)
+        let dark = (open $"($entry.name)/($name).tokens.json")
+        let light = (open $"($entry.name)/($name)-light.tokens.json")
+        let dm = ($dark | get -o m3)
+        let lm = ($light | get -o m3)
+        m3-pair-checked $dm $lm $name
+        for mode in [[field data]; [dark $dark] [light $light]] {
+            let colors = $mode.data.color
             $out += $"    ($mode.field): Colors {\n"
             for r in $roles {
                 $out += $"        ($r | str replace --all '-' '_'): (rgb ($colors | get $r | get '$value')),\n"
             }
             $out += "    },\n"
+        }
+        if $dm == null {
+            $out += "    m3: None,\n"
+        } else {
+            $out += "    m3: Some(M3Pair {\n"
+            for mode in [[field data]; [dark $dm] [light $lm]] {
+                let m = (m3-checked $mode.data $"($name) ($mode.field)")
+                $out += $"        ($mode.field): M3Roles {\n"
+                for r in $M3_ROLES {
+                    $out += $"            ($r | str replace --all '-' '_'): (rgb ($m | get $r | get '$value')),\n"
+                }
+                $out += "        },\n"
+            }
+            $out += "    }),\n"
         }
         $out += "};\n"
     }
@@ -84,6 +127,27 @@ export def flat-cards [decor: record, name: string]: nothing -> bool {
     $value
 }
 
+# Validate the optional scene and frost tokens before generating Rust.
+export def glass-decor [decor: record, name: string]: nothing -> record {
+    let backdrop = ($decor | get -o backdrop | default 'none')
+    if ($backdrop | describe) != 'string' or $backdrop not-in [none blobs] {
+        error make { msg: $"($name): decor.backdrop must be none or blobs" }
+    }
+    let panels = ($decor | get -o frost_panels | default false)
+    if ($panels | describe) != 'bool' {
+        error make { msg: $"($name): decor.frost_panels must be a boolean" }
+    }
+    mut result = {backdrop: (if $backdrop == 'blobs' { 'Blobs' } else { 'None' }), panels: $panels}
+    for spec in [[key fallback max]; [frost_floor 0 255] [frost_saturation 1000 65535] [edge_light 0 255]] {
+        let value = ($decor | get -o $spec.key | default $spec.fallback)
+        if ($value | describe) != 'int' or $value < 0 or $value > $spec.max {
+            error make { msg: $"($name): decor.($spec.key) must be an integer in 0..($spec.max)" }
+        }
+        $result = ($result | upsert $spec.key $value)
+    }
+    $result
+}
+
 # The Rust of each design system's `Theme` without its hooks, from design/systems/<id>.toml: `pub(crate) const <ID>_THEME`.
 export def themes_rs [dir: string]: nothing -> string {
     mut out = ""
@@ -91,6 +155,7 @@ export def themes_rs [dir: string]: nothing -> string {
         let id = ($f.name | path parse | get stem)
         let t = (open $f.name)
         let compact = (compact-checked $t.density.compact $f.name)
+        let glass = (glass-decor $t.decor $f.name)
         let c = ($id | str replace --all '-' '_' | str uppercase)
         let pal = ($t.palette | str replace --all '-' '_' | str uppercase)
         let font = { |k| $FONTS | get ($t.font | get $k) }
@@ -105,7 +170,7 @@ export def themes_rs [dir: string]: nothing -> string {
         $out += $"    border_width: ($t.size.border),\n    indicator: ($t.size.indicator),\n    track_height: ($t.size.track_height),\n"
         $out += $"    motion: MotionTimes { fast_ms: ($t.motion.fast), normal_ms: ($t.motion.normal), slow_ms: ($t.motion.slow), bar_hold_ms: ($t.motion.bar_hold), bar_fade_ms: ($t.motion.bar_fade) },\n"
         $out += $"    hooks: Hooks::NONE,\n    cells: ($t.cells),\n"
-        $out += $"    decor: Decor { ticks: ($t.decor.ticks), hatch: ($t.decor.hatch), dots: ($t.decor.dots), frame: ($t.decor.frame), lattice: ($t.decor.lattice), bar: ($t.decor.bar), outline: ($t.decor.outline), quiet_splitter: ($t.decor | get -o quiet_splitter | default false), flat_cards: (flat-cards $t.decor $f.name), frost_blur: ($t.decor | get -o frost_blur | default 6), frost_tint: ($t.decor | get -o frost_tint | default 140), chase_loading: ($t.decor | get -o chase_loading | default false), select_fx: SelectFx::(select-fx $t.decor) },\n"
+        $out += $"    decor: Decor { ticks: ($t.decor.ticks), hatch: ($t.decor.hatch), dots: ($t.decor.dots), frame: ($t.decor.frame), lattice: ($t.decor.lattice), bar: ($t.decor.bar), outline: ($t.decor.outline), quiet_splitter: ($t.decor | get -o quiet_splitter | default false), flat_cards: (flat-cards $t.decor $f.name), backdrop: Backdrop::($glass.backdrop), frost_panels: ($glass.panels), frost_floor: ($glass.frost_floor), frost_saturation: ($glass.frost_saturation), edge_light: ($glass.edge_light), frost_blur: ($t.decor | get -o frost_blur | default 6), frost_tint: ($t.decor | get -o frost_tint | default 140), chase_loading: ($t.decor | get -o chase_loading | default false), select_fx: SelectFx::(select-fx $t.decor) },\n"
         # The corners: a kind and the list of corners it is applied to (all of them when the list is left out).
         let kind = ($t | get -o corner.kind | default "round")
         let set = ($t | get -o corner.set | default [top-left top-right bottom-right bottom-left])

@@ -13,6 +13,47 @@ fn contains(outer: &Rect, inner: &Rect) -> bool {
         && inner.bottom() <= outer.bottom()
 }
 
+/// Paint the same scene on every repaint, including a clipped damage repaint.
+fn backdrop<R: Renderer>(r: &mut R, rect: Rect, theme: &Theme) -> Result<(), R::Error> {
+    use fusuma_render::effects::Gradient;
+    if theme.decor.backdrop == crate::Backdrop::None || rect.is_empty() {
+        return Ok(());
+    }
+    let c = &theme.colors;
+    r.fill_rect(rect, 0, c.background)?;
+    let blobs = [
+        (0u32, 0u32, 78u32, 92u32, c.primary),
+        (48, 10, 70, 90, c.info),
+        (15, 54, 80, 72, c.success),
+    ];
+    for (x, y, w, h, color) in blobs {
+        let dim =
+            |v: u32, p: u32| ((u64::from(v) * u64::from(p)) / 100).min(u64::from(u32::MAX)) as u32;
+        let area = Rect::new(
+            rect.x
+                .saturating_add(dim(rect.w, x).min(i32::MAX as u32) as i32),
+            rect.y
+                .saturating_add(dim(rect.h, y).min(i32::MAX as u32) as i32),
+            dim(rect.w, w),
+            dim(rect.h, h),
+        );
+        let glow = color.with_alpha(150);
+        r.fill_gradient(
+            area,
+            0,
+            Gradient::radial(glow, glow.with_alpha(0)).stop(650, glow.with_alpha(0)),
+        )?;
+    }
+    Ok(())
+}
+
+/// Whether this design draws the surface as glass, including its ordinary page cards.
+fn is_frost(surface: crate::theme::Surface, theme: &Theme) -> bool {
+    use crate::theme::Surface;
+    surface == Surface::Frost
+        || (theme.decor.frost_panels && matches!(surface, Surface::Surface | Surface::Raised))
+}
+
 /// The same where nothing can be blurred: nearly solid, so the text on it is as easy to read.
 const FROST_SOLID: u8 = 245;
 
@@ -65,6 +106,7 @@ impl<const N: usize> Tree<N> {
         };
         // Everything is drawn: nothing is left of a shift to make.
         self.shift = None;
+        backdrop(renderer, self.nodes[root].rect, theme)?;
         self.paint_walk(root, renderer, theme, None)?;
         self.paint_dialogs(renderer, theme, None)?;
         self.paint_toasts(renderer, theme, None)?;
@@ -322,6 +364,9 @@ impl<const N: usize> Tree<N> {
         renderer.save()?;
         let mut result = renderer.clip(region);
         if result.is_ok() {
+            result = backdrop(renderer, self.nodes[root].rect, theme);
+        }
+        if result.is_ok() {
             result = self.paint_walk(root, renderer, theme, Some(region));
         }
         if result.is_ok() {
@@ -375,13 +420,13 @@ impl<const N: usize> Tree<N> {
     /// `part` grown to take in every frosted box it touches, whole: the blur of such a box reads the picture under it, which
     /// has to be the page and not the box's own earlier picture, so the page under all of it is drawn again. A box that
     /// the growth then reaches is taken in too.
-    pub(crate) fn grown_for_frost(&self, part: Rect) -> Rect {
+    pub(crate) fn grown_for_frost(&self, part: Rect, theme: &Theme) -> Rect {
         let mut part = part;
-        // Each round can only add boxes, and there are fewer boxes than nodes; a few rounds settle any real screen.
-        for _ in 0..4 {
+        // Each round that grows the region adds at least one node, so this also handles long chains of overlapping panes.
+        for _ in 0..self.len() {
             let mut grew = false;
             for n in &self.nodes[..self.len()] {
-                if n.style.background == crate::theme::Surface::Frost {
+                if is_frost(n.style.background, theme) {
                     let o = n.rect.intersect(&part);
                     if o.w > 0 && o.h > 0 && !contains(&part, &n.rect) {
                         part = part.union(&n.rect);
@@ -427,21 +472,57 @@ impl<const N: usize> Tree<N> {
                     }
                     let radius = theme.radius(n.style.round);
                     let corners = theme.corners(radius);
+                    let frost = is_frost(n.style.background, theme);
                     match theme.gradient(n.style.background) {
                         Some(g) => {
                             corners.within(r, rect, |r, radius| r.fill_gradient(rect, radius, g))?
                         }
-                        None if n.style.background == crate::theme::Surface::Frost => {
-                            let blurred = theme.decor.frost_blur != 0
-                                && corners.within(r, rect, |r, radius| {
+                        None if frost => {
+                            let saturated = corners.within(r, rect, |r, radius| {
+                                r.saturate_backdrop(rect, radius, theme.decor.frost_saturation)
+                            })?;
+                            let blurred = theme.decor.frost_blur == 0
+                                || corners.within(r, rect, |r, radius| {
                                     r.blur_backdrop(rect, radius, u32::from(theme.decor.frost_blur))
                                 })?;
-                            let a = if blurred || theme.decor.frost_blur == 0 {
-                                theme.decor.frost_tint
+                            let tint = theme.decor.frost_tint.max(theme.decor.frost_floor);
+                            let a = if blurred && saturated {
+                                tint
                             } else {
-                                FROST_SOLID.max(theme.decor.frost_tint)
+                                FROST_SOLID.max(tint)
                             };
                             corners.fill(r, rect, color.with_alpha(a))?;
+                            if theme.decor.edge_light != 0 {
+                                use fusuma_render::{
+                                    Border, Paint, Shape,
+                                    effects::{Gradient, Shadow},
+                                };
+                                let alpha = theme.decor.edge_light;
+                                let high = Color::WHITE.with_alpha(alpha);
+                                let low = Color::WHITE.with_alpha(alpha / 4);
+                                corners.within(r, rect, |r, radius| {
+                                    let shape =
+                                        Shape::rounded(radius.min(u32::from(u16::MAX)) as u16);
+                                    r.draw_inner_shadow(
+                                        rect,
+                                        shape,
+                                        Shadow {
+                                            offset: (0, 0),
+                                            blur: 4,
+                                            spread: 0,
+                                            color: high.with_alpha(alpha / 8),
+                                        },
+                                    )?;
+                                    r.stroke_shape(
+                                        rect,
+                                        shape,
+                                        Border::painted(
+                                            1,
+                                            Paint::Gradient(Gradient::angle(high, low, 135)),
+                                        ),
+                                    )
+                                })?;
+                            }
                         }
                         None => corners.fill(r, rect, color)?,
                     }
@@ -450,6 +531,7 @@ impl<const N: usize> Tree<N> {
                         || theme.decor.lattice != 0
                         || theme.decor.outline
                         || lifted)
+                        && !frost
                         && matches!(
                             n.style.background,
                             crate::theme::Surface::Surface | crate::theme::Surface::Raised
@@ -1109,14 +1191,14 @@ mod tests {
         t.update(&s, &THEME, screen);
         let glass = Rect::new(25, 12, 50, 36);
         let hit = Rect::new(60, 20, 10, 10);
-        assert_eq!(t.grown_for_frost(hit), hit.union(&glass));
+        assert_eq!(t.grown_for_frost(hit, &THEME), hit.union(&glass));
         assert_eq!(
-            t.grown_for_frost(glass),
+            t.grown_for_frost(glass, &THEME),
             glass,
             "a part that holds it already"
         );
         let miss = Rect::new(80, 50, 5, 5);
-        assert_eq!(t.grown_for_frost(miss), miss);
+        assert_eq!(t.grown_for_frost(miss, &THEME), miss);
         // A second pane that only the first one's growth reaches is taken in too.
         let mut two: Tree<16> = Tree::new();
         let root = two
@@ -1142,12 +1224,16 @@ mod tests {
         two.update(&s, &THEME, screen);
         let poke = Rect::new(2, 12, 4, 4);
         assert_eq!(
-            two.grown_for_frost(poke),
+            two.grown_for_frost(poke, &THEME),
             Rect::new(0, 10, 80, 20),
             "the pane the poke touches, and the ones that touch it, and theirs"
         );
         let (mut plain, _) = frosted_page(Surface::Surface);
         plain.update(&s, &THEME, screen);
-        assert_eq!(plain.grown_for_frost(hit), hit, "a card is no glass");
+        assert_eq!(
+            plain.grown_for_frost(hit, &THEME),
+            hit,
+            "a card is no glass"
+        );
     }
 }

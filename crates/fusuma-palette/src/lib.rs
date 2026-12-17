@@ -291,7 +291,12 @@ pub fn generate(seed: Color, tint: f64) -> (Colors, Colors) {
 #[must_use]
 pub fn palette(name: &'static str, seed: Color, tint: f64) -> Palette {
     let (dark, light) = generate(seed, tint);
-    Palette { name, dark, light }
+    Palette {
+        name,
+        dark,
+        light,
+        m3: None,
+    }
 }
 
 fn rgb(c: Color) -> String {
@@ -328,7 +333,7 @@ pub fn rust_source(name: &str, seed: Color, tint: f64) -> String {
     let (dark, light) = generate(seed, tint);
     let upper = name.to_uppercase();
     format!(
-        "    pub const {upper}: Self = Self {{\n        name: \"{name}\",\n        dark: Colors {{\n{}        }},\n        light: Colors {{\n{}        }},\n    }};\n",
+        "    pub const {upper}: Self = Self {{\n        name: \"{name}\",\n        dark: Colors {{\n{}        }},\n        light: Colors {{\n{}        }},\n        m3: None,\n    }};\n",
         colors_source(&dark, "            "),
         colors_source(&light, "            "),
     )

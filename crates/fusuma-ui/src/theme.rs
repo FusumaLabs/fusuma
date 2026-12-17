@@ -637,11 +637,16 @@ pub struct Palette {
     pub dark: Colors,
     /// The light theme's colours.
     pub light: Colors,
+    /// Optional explicit Material roles. Palettes without them can use [`crate::M3Roles::derive`].
+    pub m3: Option<crate::M3Pair>,
 }
 
 impl Palette {
     /// Fusuma's neutral blue-grey with a blue main action: the colours of [`Theme::DARK`] and [`Theme::LIGHT`].
     pub const FUSUMA: Self = crate::generated::FUSUMA;
+
+    /// Baseline Material 3 palette. Not in the existing palette switcher until its design hooks are ready.
+    pub const MATERIAL3: Self = crate::generated::MATERIAL3;
 
     /// Black on white for a panel that shows no grays well (e-ink, a memory LCD): every surface is plain white (or black in
     /// the dark theme), edges and text are black (white), and the greys left are dark enough to stay ink after a
@@ -649,6 +654,7 @@ impl Palette {
     /// ([`Screen::palette`](crate::Screen::palette)), nobody picks it from a switcher.
     pub const PAPER: Self = Self {
         name: "paper",
+        m3: None,
         dark: Colors {
             background: Color::rgb(0, 0, 0),
             surface: Color::rgb(0, 0, 0),
@@ -881,9 +887,18 @@ impl Palette {
         }
     }
 
-    /// This palette with `accent`'s main action instead of its own.
+    /// This palette with `accent`'s main action instead of its own. Changing it clears explicit M3 roles.
     #[must_use]
     pub const fn with_accent(self, accent: &Accent) -> Self {
+        const fn same(a: Color, b: Color) -> bool {
+            a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a
+        }
+        const fn matches(c: &Colors, a: &AccentColors) -> bool {
+            same(c.primary, a.primary)
+                && same(c.primary_hover, a.hover)
+                && same(c.primary_active, a.active)
+                && same(c.on_primary, a.on)
+        }
         const fn put(mut c: Colors, a: &AccentColors) -> Colors {
             c.primary = a.primary;
             c.primary_hover = a.hover;
@@ -895,6 +910,12 @@ impl Palette {
             name: self.name,
             dark: put(self.dark, &accent.dark),
             light: put(self.light, &accent.light),
+            // Explicit tonal roles would no longer describe a changed accent.
+            m3: if matches(&self.dark, &accent.dark) && matches(&self.light, &accent.light) {
+                self.m3
+            } else {
+                None
+            },
         }
     }
 }
@@ -1274,6 +1295,9 @@ impl Theme {
     /// inside cards and a bar on the chosen item. Colours are [`Palette::WASHI`]'s dark ones; use
     /// [`with_colors`](Self::with_colors) for the light.
     pub const FUSUMA: Self = crate::fusuma::THEME;
+
+    /// Material 3 baseline colours with the current Fusuma numbers; Material hooks arrive later.
+    pub const MATERIAL3: Self = crate::generated::MATERIAL3_THEME;
 
     /// The dark default: a neutral blue-grey with a blue main action.
     pub const DARK: Self = Self {

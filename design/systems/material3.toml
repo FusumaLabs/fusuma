@@ -1,0 +1,60 @@
+# Baseline Material colours. M2 shape, type, size and hooks are deliberately not implemented yet.
+# Inter remains the linked body face; a Roboto Medium face is a later package.
+palette = "material3"
+elevation_style = "sheets"
+elevation_blur = 1000
+cells = false
+
+[space]
+xs = 2
+sm = 6
+md = 12
+lg = 20
+
+[radius]
+sm = 2
+md = 3
+lg = 4
+
+[text]
+caption = 11
+body = 15
+title = 21
+icon = 20
+
+[font]
+body = "sans"
+title = "sans-bold"
+mono = "mono"
+icons = "icons"
+
+[size]
+control_height = 44
+elevation = 0
+border = 1
+indicator = 20
+track_height = 6
+
+[density.compact]
+control_height = 32
+row_height = 36
+min_target = 24
+padding_step = 1
+
+[motion]
+fast = 100
+normal = 240
+slow = 420
+bar_hold = 300
+bar_fade = 250
+
+[decor]
+ticks = 0
+hatch = 0
+dots = 0
+frame = false
+lattice = 0
+bar = 4
+outline = false
+quiet_splitter = true
+flat_cards = true

@@ -315,6 +315,10 @@ impl Blend<Rgba8> for Tracked {
         true
     }
 
+    fn can_replace_colors(&self) -> bool {
+        true
+    }
+
     fn blend_row(&mut self, x: i32, y: i32, alpha: &[u8], color: Rgba8) -> bool {
         self.row(x, y, alpha.len());
         self.mixing(x, y, alpha.iter().map(|a| (*a, color.0)));

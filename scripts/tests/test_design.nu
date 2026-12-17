@@ -4,7 +4,7 @@
 
 use std/assert
 use runner.nu *
-use ../design.nu [leaves system_files flat compact-checked flat-cards]
+use ../design.nu [leaves system_files flat compact-checked flat-cards m3-checked m3-pair-checked]
 
 def "test design: a token leaf is a node with a value, groups are counted through" [] {
     assert equal (leaves { color: { a: { "$type": "color", "$value": "#000000" }, b: { "$type": "color", "$value": "#ffffff" } }, size: { x: { "$type": "number", "$value": 1 } } }) 3
@@ -46,6 +46,21 @@ def "test design: flat cards requires a boolean" [] {
     assert equal (flat-cards {flat_cards: false} "test") false
     let err = (try { flat-cards {flat_cards: "true"} "test"; "" } catch { |e| $e.msg })
     assert ($err | str contains "decor.flat_cards must be a boolean")
+}
+
+def "test design: material roles reject misspellings and invalid values" [] {
+    let good = (open design/palettes/material3/material3.tokens.json | get m3)
+    assert equal (m3-checked $good 'test') $good
+    m3-pair-checked null null 'test'
+    m3-pair-checked $good $good 'test'
+    let missing = (try { m3-pair-checked $good null 'test'; '' } catch { |e| $e.msg })
+    assert equal $missing 'test: m3 must be present in both dark and light modes'
+    let typo = ($good | reject secondary | insert secodnary ($good | get secondary))
+    let err = (try { m3-checked $typo 'test'; '' } catch { |e| $e.msg })
+    assert equal $err 'test: m3 requires exactly the 23 Material role names; check for missing or unknown keys'
+    let bad = ($good | update secondary.'$value' '#xyzxyz')
+    let err = (try { m3-checked $bad 'test'; '' } catch { |e| $e.msg })
+    assert equal $err 'test: m3.secondary must be a color token with a #rrggbb value'
 }
 
 def main [] { run-tests }

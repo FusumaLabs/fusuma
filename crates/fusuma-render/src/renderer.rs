@@ -386,6 +386,23 @@ pub trait Renderer {
         Ok(false)
     }
 
+    /// Changes the saturation of what is already drawn inside `rect`, clipped to its rounded corners and the current
+    /// clip. `amount` is in thousandths (1000 leaves the picture unchanged), as in [`effects::Filter::Saturate`].
+    /// Alpha is preserved; partially covered pixels interpolate between the original and the filtered picture.
+    ///
+    /// Returns false without changing the picture when the backend cannot do this. The default does nothing.
+    ///
+    /// # Errors
+    /// Returns the backend's error.
+    fn saturate_backdrop(
+        &mut self,
+        _rect: Rect,
+        _radius: u32,
+        amount: u16,
+    ) -> Result<bool, Self::Error> {
+        Ok(amount == 1000)
+    }
+
     /// Begins a group that is blurred as one (a Gaussian of standard deviation `sigma` pixels) when it ends: a glow, a frosted
     /// icon, a focus pull. Ended by [`pop_layer`](Self::pop_layer), called either way. Returns false when this backend cannot (the
     /// default, and sumie on a chip): the group is then drawn sharp, in place.

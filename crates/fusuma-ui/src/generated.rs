@@ -3,8 +3,9 @@
 
 use fusuma_render::{Color, CornerKind, CornerSet, CornerStyle, Font};
 
-use crate::decor::Decor;
+use crate::decor::{Backdrop, Decor};
 use crate::elevation::ElevationStyle;
+use crate::palette_m3::{M3Pair, M3Roles};
 use crate::select_fx::SelectFx;
 use crate::theme::{
     Colors, CompactDensity, Density, Fonts, Hooks, MotionTimes, Palette, Radii, Spacing, TextSizes,
@@ -50,6 +51,7 @@ pub(crate) const AMBER: Palette = Palette {
         warning: Color::rgb(139, 98, 3),
         info: Color::rgb(0, 108, 186),
     },
+    m3: None,
 };
 
 /// The `crimson` palette, from design/palettes/crimson.
@@ -91,6 +93,7 @@ pub(crate) const CRIMSON: Palette = Palette {
         warning: Color::rgb(139, 98, 3),
         info: Color::rgb(0, 108, 186),
     },
+    m3: None,
 };
 
 /// The `cyberdeck` palette, from design/palettes/cyberdeck.
@@ -132,6 +135,7 @@ pub(crate) const CYBERDECK: Palette = Palette {
         warning: Color::rgb(134, 92, 0),
         info: Color::rgb(0, 92, 196),
     },
+    m3: None,
 };
 
 /// The `cyberdeck-amber` palette, from design/palettes/cyberdeck-amber.
@@ -173,6 +177,7 @@ pub(crate) const CYBERDECK_AMBER: Palette = Palette {
         warning: Color::rgb(134, 92, 0),
         info: Color::rgb(0, 92, 196),
     },
+    m3: None,
 };
 
 /// The `cyberdeck-cyan` palette, from design/palettes/cyberdeck-cyan.
@@ -214,6 +219,7 @@ pub(crate) const CYBERDECK_CYAN: Palette = Palette {
         warning: Color::rgb(134, 92, 0),
         info: Color::rgb(0, 92, 196),
     },
+    m3: None,
 };
 
 /// The `cyberdeck-lime` palette, from design/palettes/cyberdeck-lime.
@@ -255,6 +261,7 @@ pub(crate) const CYBERDECK_LIME: Palette = Palette {
         warning: Color::rgb(134, 92, 0),
         info: Color::rgb(0, 92, 196),
     },
+    m3: None,
 };
 
 /// The `cyberdeck-magenta` palette, from design/palettes/cyberdeck-magenta.
@@ -296,6 +303,7 @@ pub(crate) const CYBERDECK_MAGENTA: Palette = Palette {
         warning: Color::rgb(134, 92, 0),
         info: Color::rgb(0, 92, 196),
     },
+    m3: None,
 };
 
 /// The `cyberdeck-orange` palette, from design/palettes/cyberdeck-orange.
@@ -337,6 +345,7 @@ pub(crate) const CYBERDECK_ORANGE: Palette = Palette {
         warning: Color::rgb(134, 92, 0),
         info: Color::rgb(0, 92, 196),
     },
+    m3: None,
 };
 
 /// The `cyberdeck-violet` palette, from design/palettes/cyberdeck-violet.
@@ -378,6 +387,7 @@ pub(crate) const CYBERDECK_VIOLET: Palette = Palette {
         warning: Color::rgb(134, 92, 0),
         info: Color::rgb(0, 92, 196),
     },
+    m3: None,
 };
 
 /// The `ember` palette, from design/palettes/ember.
@@ -419,6 +429,7 @@ pub(crate) const EMBER: Palette = Palette {
         warning: Color::rgb(142, 100, 2),
         info: Color::rgb(0, 110, 190),
     },
+    m3: None,
 };
 
 /// The `forest` palette, from design/palettes/forest.
@@ -460,6 +471,7 @@ pub(crate) const FOREST: Palette = Palette {
         warning: Color::rgb(143, 102, 5),
         info: Color::rgb(3, 111, 191),
     },
+    m3: None,
 };
 
 /// The `fusuma` palette, from design/palettes/fusuma.
@@ -501,6 +513,7 @@ pub(crate) const FUSUMA: Palette = Palette {
         warning: Color::rgb(142, 100, 2),
         info: Color::rgb(0, 110, 190),
     },
+    m3: None,
 };
 
 /// The `glass` palette, from design/palettes/glass.
@@ -542,6 +555,7 @@ pub(crate) const GLASS: Palette = Palette {
         warning: Color::rgb(138, 98, 0),
         info: Color::rgb(31, 95, 184),
     },
+    m3: None,
 };
 
 /// The `graphite` palette, from design/palettes/graphite.
@@ -583,6 +597,7 @@ pub(crate) const GRAPHITE: Palette = Palette {
         warning: Color::rgb(141, 99, 0),
         info: Color::rgb(2, 109, 188),
     },
+    m3: None,
 };
 
 /// The `indigo` palette, from design/palettes/indigo.
@@ -624,6 +639,7 @@ pub(crate) const INDIGO: Palette = Palette {
         warning: Color::rgb(141, 99, 0),
         info: Color::rgb(2, 109, 188),
     },
+    m3: None,
 };
 
 /// The `lime` palette, from design/palettes/lime.
@@ -665,6 +681,100 @@ pub(crate) const LIME: Palette = Palette {
         warning: Color::rgb(141, 99, 0),
         info: Color::rgb(2, 109, 188),
     },
+    m3: None,
+};
+
+/// The `material3` palette, from design/palettes/material3.
+pub(crate) const MATERIAL3: Palette = Palette {
+    name: "material3",
+    dark: Colors {
+        background: Color::rgb(20, 18, 24),
+        surface: Color::rgb(29, 27, 32),
+        surface_raised: Color::rgb(43, 41, 48),
+        border: Color::rgb(73, 69, 79),
+        border_strong: Color::rgb(147, 143, 153),
+        text: Color::rgb(230, 224, 233),
+        text_muted: Color::rgb(202, 196, 208),
+        text_disabled: Color::rgb(121, 116, 126),
+        primary: Color::rgb(208, 188, 255),
+        primary_hover: Color::rgb(224, 210, 255),
+        primary_active: Color::rgb(171, 154, 209),
+        on_primary: Color::rgb(56, 30, 114),
+        danger: Color::rgb(242, 184, 181),
+        success: Color::rgb(90, 197, 118),
+        warning: Color::rgb(240, 177, 53),
+        info: Color::rgb(97, 176, 254),
+    },
+    light: Colors {
+        background: Color::rgb(254, 247, 255),
+        surface: Color::rgb(247, 242, 250),
+        surface_raised: Color::rgb(236, 230, 240),
+        border: Color::rgb(202, 196, 208),
+        border_strong: Color::rgb(121, 116, 126),
+        text: Color::rgb(29, 27, 32),
+        text_muted: Color::rgb(73, 69, 79),
+        text_disabled: Color::rgb(147, 143, 153),
+        primary: Color::rgb(103, 80, 164),
+        primary_hover: Color::rgb(91, 69, 153),
+        primary_active: Color::rgb(91, 70, 144),
+        on_primary: Color::rgb(255, 255, 255),
+        danger: Color::rgb(179, 38, 30),
+        success: Color::rgb(0, 125, 55),
+        warning: Color::rgb(142, 100, 2),
+        info: Color::rgb(0, 110, 190),
+    },
+    m3: Some(M3Pair {
+        dark: M3Roles {
+            primary_container: Color::rgb(79, 55, 139),
+            on_primary_container: Color::rgb(234, 221, 255),
+            secondary: Color::rgb(204, 194, 220),
+            on_secondary: Color::rgb(51, 45, 65),
+            secondary_container: Color::rgb(74, 68, 88),
+            on_secondary_container: Color::rgb(232, 222, 248),
+            tertiary: Color::rgb(239, 184, 200),
+            on_tertiary: Color::rgb(73, 37, 50),
+            tertiary_container: Color::rgb(99, 59, 72),
+            on_tertiary_container: Color::rgb(255, 216, 228),
+            on_error: Color::rgb(96, 20, 16),
+            error_container: Color::rgb(140, 29, 24),
+            on_error_container: Color::rgb(249, 222, 220),
+            inverse_surface: Color::rgb(230, 224, 233),
+            inverse_on_surface: Color::rgb(50, 47, 53),
+            inverse_primary: Color::rgb(103, 80, 164),
+            surface_dim: Color::rgb(20, 18, 24),
+            surface_bright: Color::rgb(59, 56, 62),
+            surface_container_lowest: Color::rgb(15, 13, 19),
+            surface_container_low: Color::rgb(29, 27, 32),
+            surface_container: Color::rgb(33, 31, 38),
+            surface_container_high: Color::rgb(43, 41, 48),
+            surface_container_highest: Color::rgb(54, 52, 59),
+        },
+        light: M3Roles {
+            primary_container: Color::rgb(234, 221, 255),
+            on_primary_container: Color::rgb(33, 0, 93),
+            secondary: Color::rgb(98, 91, 113),
+            on_secondary: Color::rgb(255, 255, 255),
+            secondary_container: Color::rgb(232, 222, 248),
+            on_secondary_container: Color::rgb(29, 25, 43),
+            tertiary: Color::rgb(125, 82, 96),
+            on_tertiary: Color::rgb(255, 255, 255),
+            tertiary_container: Color::rgb(255, 216, 228),
+            on_tertiary_container: Color::rgb(49, 17, 29),
+            on_error: Color::rgb(255, 255, 255),
+            error_container: Color::rgb(249, 222, 220),
+            on_error_container: Color::rgb(65, 14, 11),
+            inverse_surface: Color::rgb(50, 47, 53),
+            inverse_on_surface: Color::rgb(245, 239, 247),
+            inverse_primary: Color::rgb(208, 188, 255),
+            surface_dim: Color::rgb(222, 216, 225),
+            surface_bright: Color::rgb(254, 247, 255),
+            surface_container_lowest: Color::rgb(255, 255, 255),
+            surface_container_low: Color::rgb(247, 242, 250),
+            surface_container: Color::rgb(243, 237, 247),
+            surface_container_high: Color::rgb(236, 230, 240),
+            surface_container_highest: Color::rgb(230, 224, 233),
+        },
+    }),
 };
 
 /// The `mint` palette, from design/palettes/mint.
@@ -706,6 +816,7 @@ pub(crate) const MINT: Palette = Palette {
         warning: Color::rgb(141, 99, 0),
         info: Color::rgb(2, 109, 188),
     },
+    m3: None,
 };
 
 /// The `ocean` palette, from design/palettes/ocean.
@@ -747,6 +858,7 @@ pub(crate) const OCEAN: Palette = Palette {
         warning: Color::rgb(142, 100, 2),
         info: Color::rgb(0, 110, 190),
     },
+    m3: None,
 };
 
 /// The `petrol` palette, from design/palettes/petrol.
@@ -788,6 +900,7 @@ pub(crate) const PETROL: Palette = Palette {
         warning: Color::rgb(141, 99, 0),
         info: Color::rgb(2, 109, 188),
     },
+    m3: None,
 };
 
 /// The `rose` palette, from design/palettes/rose.
@@ -829,6 +942,7 @@ pub(crate) const ROSE: Palette = Palette {
         warning: Color::rgb(139, 98, 3),
         info: Color::rgb(0, 108, 186),
     },
+    m3: None,
 };
 
 /// The `sky` palette, from design/palettes/sky.
@@ -870,6 +984,7 @@ pub(crate) const SKY: Palette = Palette {
         warning: Color::rgb(139, 98, 3),
         info: Color::rgb(0, 108, 186),
     },
+    m3: None,
 };
 
 /// The `slate` palette, from design/palettes/slate.
@@ -911,6 +1026,7 @@ pub(crate) const SLATE: Palette = Palette {
         warning: Color::rgb(139, 98, 3),
         info: Color::rgb(0, 108, 186),
     },
+    m3: None,
 };
 
 /// The `violet` palette, from design/palettes/violet.
@@ -952,6 +1068,7 @@ pub(crate) const VIOLET: Palette = Palette {
         warning: Color::rgb(141, 99, 0),
         info: Color::rgb(2, 109, 188),
     },
+    m3: None,
 };
 
 /// The `washi` palette, from design/palettes/washi.
@@ -993,6 +1110,7 @@ pub(crate) const WASHI: Palette = Palette {
         warning: Color::rgb(132, 92, 8),
         info: Color::rgb(52, 70, 150),
     },
+    m3: None,
 };
 
 /// The `washi-indigo` palette, from design/palettes/washi-indigo.
@@ -1034,6 +1152,7 @@ pub(crate) const WASHI_INDIGO: Palette = Palette {
         warning: Color::rgb(132, 92, 8),
         info: Color::rgb(52, 70, 150),
     },
+    m3: None,
 };
 
 /// The `washi-kincha` palette, from design/palettes/washi-kincha.
@@ -1075,6 +1194,7 @@ pub(crate) const WASHI_KINCHA: Palette = Palette {
         warning: Color::rgb(132, 92, 8),
         info: Color::rgb(52, 70, 150),
     },
+    m3: None,
 };
 
 /// The `washi-matcha` palette, from design/palettes/washi-matcha.
@@ -1116,6 +1236,7 @@ pub(crate) const WASHI_MATCHA: Palette = Palette {
         warning: Color::rgb(132, 92, 8),
         info: Color::rgb(52, 70, 150),
     },
+    m3: None,
 };
 
 /// The `washi-sakura` palette, from design/palettes/washi-sakura.
@@ -1157,6 +1278,7 @@ pub(crate) const WASHI_SAKURA: Palette = Palette {
         warning: Color::rgb(132, 92, 8),
         info: Color::rgb(52, 70, 150),
     },
+    m3: None,
 };
 
 /// The `cyberdeck` design without its hooks, from design/systems/cyberdeck.toml.
@@ -1218,6 +1340,11 @@ pub(crate) const CYBERDECK_THEME: Theme = Theme {
         outline: false,
         quiet_splitter: false,
         flat_cards: false,
+        backdrop: Backdrop::None,
+        frost_panels: false,
+        frost_floor: 0,
+        frost_saturation: 1000,
+        edge_light: 0,
         frost_blur: 6,
         frost_tint: 140,
         chase_loading: true,
@@ -1288,6 +1415,11 @@ pub(crate) const FUSUMA_THEME: Theme = Theme {
         outline: false,
         quiet_splitter: true,
         flat_cards: true,
+        backdrop: Backdrop::None,
+        frost_panels: false,
+        frost_floor: 0,
+        frost_saturation: 1000,
+        edge_light: 0,
         frost_blur: 6,
         frost_tint: 140,
         chase_loading: false,
@@ -1358,8 +1490,88 @@ pub(crate) const GLASS_THEME: Theme = Theme {
         outline: true,
         quiet_splitter: false,
         flat_cards: false,
+        backdrop: Backdrop::Blobs,
+        frost_panels: true,
+        frost_floor: 208,
+        frost_saturation: 1400,
+        edge_light: 90,
         frost_blur: 14,
-        frost_tint: 110,
+        frost_tint: 210,
+        chase_loading: false,
+        select_fx: SelectFx::None,
+    },
+    corner_style: CornerStyle {
+        kind: CornerKind::Round,
+        set: CornerSet::from_bits(15),
+    },
+};
+
+/// The `material3` design without its hooks, from design/systems/material3.toml.
+pub(crate) const MATERIAL3_THEME: Theme = Theme {
+    colors: MATERIAL3.dark,
+    spacing: Spacing {
+        xs: 2,
+        sm: 6,
+        md: 12,
+        lg: 20,
+    },
+    radii: Radii {
+        sm: 2,
+        md: 3,
+        lg: 4,
+    },
+    text: TextSizes {
+        caption: 11,
+        body: 15,
+        title: 21,
+        icon: 20,
+    },
+    fonts: Fonts {
+        body: Font::Sans,
+        title: Font::SansBold,
+        mono: Font::Mono,
+        icons: Font::Icons,
+    },
+    control_height: 44,
+    density: Density::Comfortable,
+    compact: CompactDensity {
+        control_height: 32,
+        row_height: 36,
+        min_target: 24,
+        padding_step: 1,
+    },
+    elevation: 0,
+    elevation_style: ElevationStyle::Sheets,
+    elevation_blur: 1000,
+    border_width: 1,
+    indicator: 20,
+    track_height: 6,
+    motion: MotionTimes {
+        fast_ms: 100,
+        normal_ms: 240,
+        slow_ms: 420,
+        bar_hold_ms: 300,
+        bar_fade_ms: 250,
+    },
+    hooks: Hooks::NONE,
+    cells: false,
+    decor: Decor {
+        ticks: 0,
+        hatch: 0,
+        dots: 0,
+        frame: false,
+        lattice: 0,
+        bar: 4,
+        outline: false,
+        quiet_splitter: true,
+        flat_cards: true,
+        backdrop: Backdrop::None,
+        frost_panels: false,
+        frost_floor: 0,
+        frost_saturation: 1000,
+        edge_light: 0,
+        frost_blur: 6,
+        frost_tint: 140,
         chase_loading: false,
         select_fx: SelectFx::None,
     },

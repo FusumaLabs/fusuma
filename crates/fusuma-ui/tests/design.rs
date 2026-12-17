@@ -16,7 +16,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use fusuma_render::{Color, Font};
-use fusuma_ui::{Colors, Palette, Theme};
+use fusuma_ui::{Colors, M3Roles, Palette, Theme};
 
 /// A design system: its name, what it is for, its theme tokens and its colours.
 struct System {
@@ -27,7 +27,7 @@ struct System {
     palette: Palette,
 }
 
-fn systems() -> [System; 3] {
+fn systems() -> [System; 4] {
     [
         System {
             id: "cyberdeck",
@@ -42,6 +42,13 @@ fn systems() -> [System; 3] {
             about: "A deep indigo page with a glow, cards of tinted glass that let it show through, a periwinkle accent, pill-shaped controls, large corners and a soft shadow under what floats.",
             theme: Theme::GLASS,
             palette: Palette::GLASS,
+        },
+        System {
+            id: "material3",
+            title: "Material 3 baseline",
+            about: "Baseline colours from dodai; Inter and Fusuma sizes remain until M2. Roboto Medium is a later package. These colours have not been verified against m3.material.io.",
+            theme: Theme::MATERIAL3,
+            palette: Palette::MATERIAL3,
         },
         System {
             id: "fusuma",
@@ -87,6 +94,34 @@ fn derived(c: &Colors) -> Vec<(&'static str, Color)> {
             "surface-container-highest",
             mix(c.surface_raised, c.border, 500),
         ),
+    ]
+}
+
+fn m3_roles(m: &M3Roles) -> [(&'static str, Color); 23] {
+    [
+        ("primary-container", m.primary_container),
+        ("on-primary-container", m.on_primary_container),
+        ("secondary", m.secondary),
+        ("on-secondary", m.on_secondary),
+        ("secondary-container", m.secondary_container),
+        ("on-secondary-container", m.on_secondary_container),
+        ("tertiary", m.tertiary),
+        ("on-tertiary", m.on_tertiary),
+        ("tertiary-container", m.tertiary_container),
+        ("on-tertiary-container", m.on_tertiary_container),
+        ("on-error", m.on_error),
+        ("error-container", m.error_container),
+        ("on-error-container", m.on_error_container),
+        ("inverse-surface", m.inverse_surface),
+        ("inverse-on-surface", m.inverse_on_surface),
+        ("inverse-primary", m.inverse_primary),
+        ("surface-dim", m.surface_dim),
+        ("surface-bright", m.surface_bright),
+        ("surface-container-lowest", m.surface_container_lowest),
+        ("surface-container-low", m.surface_container_low),
+        ("surface-container", m.surface_container),
+        ("surface-container-high", m.surface_container_high),
+        ("surface-container-highest", m.surface_container_highest),
     ]
 }
 
@@ -163,7 +198,7 @@ fn numbers(t: &Theme) -> Vec<(String, u32)> {
 }
 
 /// The tokens of one mode as W3C design-token JSON, groups nested by the first path segment.
-fn tokens(t: &Theme, colors: &Colors) -> String {
+fn tokens(t: &Theme, colors: &Colors, m3: Option<&M3Roles>) -> String {
     let mut groups: Vec<(String, Vec<String>)> = Vec::new();
     let mut add = |group: &str, name: &str, ty: &str, value: String| {
         let leaf = format!("\"{name}\":{{\"$type\":\"{ty}\",\"$value\":{value}}}");
@@ -175,8 +210,31 @@ fn tokens(t: &Theme, colors: &Colors) -> String {
     for (name, c) in roles(colors) {
         add("color", name, "color", format!("\"{}\"", hex(c)));
     }
+    // M3 calls Fusuma's danger role error; retain both token names.
+    add(
+        "color",
+        "error",
+        "color",
+        format!("\"{}\"", hex(colors.danger)),
+    );
+    let fallback = M3Roles::derive(colors);
+    let extra = m3_roles(m3.unwrap_or(&fallback));
     for (name, c) in derived(colors) {
+        let c = match (m3, name) {
+            (Some(m), "focus-ring" | "link") => m.secondary,
+            (Some(_), "selection") => colors.primary.with_alpha(71),
+            (Some(_), "scrim") => Color::BLACK,
+            _ => extra
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map_or(c, |(_, c)| *c),
+        };
         add("color", name, "color", format!("\"{}\"", hex8(c)));
+    }
+    for (name, c) in extra {
+        if !name.starts_with("surface-container") {
+            add("color", name, "color", format!("\"{}\"", hex(c)));
+        }
     }
     // What a button and a list row look like in each state, as the theme's own hooks say.
     {
@@ -279,12 +337,19 @@ fn tokens(t: &Theme, colors: &Colors) -> String {
 }
 
 /// The colours of one palette mode as design-token JSON: the 16 roles under `color`, nothing else.
-fn palette_tokens(colors: &Colors) -> String {
+fn palette_tokens(colors: &Colors, m3: Option<&M3Roles>) -> String {
     let leaves: Vec<String> = roles(colors)
         .iter()
         .map(|(n, c)| format!("\"{n}\":{{\"$type\":\"color\",\"$value\":\"{}\"}}", hex(*c)))
         .collect();
-    format!("{{\"color\":{{{}}}}}\n", leaves.join(","))
+    let extra = m3.map_or_else(String::new, |m| {
+        let leaves: Vec<_> = m3_roles(m)
+            .iter()
+            .map(|(n, c)| format!("\"{n}\":{{\"$type\":\"color\",\"$value\":\"{}\"}}", hex(*c)))
+            .collect();
+        format!(",\"m3\":{{{}}}", leaves.join(","))
+    });
+    format!("{{\"color\":{{{}}}{extra}}}\n", leaves.join(","))
 }
 
 fn lum(c: Color) -> f64 {
@@ -302,6 +367,134 @@ fn lum(c: Color) -> f64 {
 fn contrast(a: Color, b: Color) -> f64 {
     let (x, y) = (lum(a), lum(b));
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// The baseline role pairs: text at 4.5:1 and the functional outline at 3:1.
+fn material_pairs(c: &Colors, m: &M3Roles) -> Vec<(&'static str, Color, Color, f64)> {
+    vec![
+        ("on-primary / primary", c.on_primary, c.primary, 4.5),
+        (
+            "on-primary-container / primary-container",
+            m.on_primary_container,
+            m.primary_container,
+            4.5,
+        ),
+        ("on-secondary / secondary", m.on_secondary, m.secondary, 4.5),
+        (
+            "on-secondary-container / secondary-container",
+            m.on_secondary_container,
+            m.secondary_container,
+            4.5,
+        ),
+        ("on-tertiary / tertiary", m.on_tertiary, m.tertiary, 4.5),
+        (
+            "on-tertiary-container / tertiary-container",
+            m.on_tertiary_container,
+            m.tertiary_container,
+            4.5,
+        ),
+        ("on-error / error", m.on_error, c.danger, 4.5),
+        (
+            "on-error-container / error-container",
+            m.on_error_container,
+            m.error_container,
+            4.5,
+        ),
+        (
+            "inverse-on-surface / inverse-surface",
+            m.inverse_on_surface,
+            m.inverse_surface,
+            4.5,
+        ),
+        (
+            "inverse-primary / inverse-surface",
+            m.inverse_primary,
+            m.inverse_surface,
+            4.5,
+        ),
+        ("on-surface / surface", c.text, c.background, 4.5),
+        (
+            "on-surface-variant / surface",
+            c.text_muted,
+            c.background,
+            4.5,
+        ),
+        ("on-surface / surface-dim", c.text, m.surface_dim, 4.5),
+        ("on-surface / surface-bright", c.text, m.surface_bright, 4.5),
+        (
+            "on-surface / surface-container-lowest",
+            c.text,
+            m.surface_container_lowest,
+            4.5,
+        ),
+        (
+            "on-surface / surface-container-low",
+            c.text,
+            m.surface_container_low,
+            4.5,
+        ),
+        (
+            "on-surface / surface-container",
+            c.text,
+            m.surface_container,
+            4.5,
+        ),
+        (
+            "on-surface / surface-container-high",
+            c.text,
+            m.surface_container_high,
+            4.5,
+        ),
+        (
+            "on-surface / surface-container-highest",
+            c.text,
+            m.surface_container_highest,
+            4.5,
+        ),
+        (
+            "on-surface-variant / surface-dim",
+            c.text_muted,
+            m.surface_dim,
+            4.5,
+        ),
+        (
+            "on-surface-variant / surface-bright",
+            c.text_muted,
+            m.surface_bright,
+            4.5,
+        ),
+        (
+            "on-surface-variant / surface-container-lowest",
+            c.text_muted,
+            m.surface_container_lowest,
+            4.5,
+        ),
+        (
+            "on-surface-variant / surface-container-low",
+            c.text_muted,
+            m.surface_container_low,
+            4.5,
+        ),
+        (
+            "on-surface-variant / surface-container",
+            c.text_muted,
+            m.surface_container,
+            4.5,
+        ),
+        (
+            "on-surface-variant / surface-container-high",
+            c.text_muted,
+            m.surface_container_high,
+            4.5,
+        ),
+        (
+            "on-surface-variant / surface-container-highest",
+            c.text_muted,
+            m.surface_container_highest,
+            4.5,
+        ),
+        ("outline / surface", c.border_strong, c.background, 3.0),
+    ]
 }
 
 /// The written spec of one system.
@@ -343,6 +536,24 @@ fn spec(s: &System) -> String {
         .unwrap();
     }
     writeln!(o, "\nContrast is the WCAG ratio of the colour against the surface it is read on (`on-primary` on `primary`, outlines and fills against the page).\n").unwrap();
+    if let Some(m) = p.m3 {
+        writeln!(o, "## Material role-pair contrast\n\nWCAG sRGB contrast, before rounding; 4.5:1 for text, 3:1 for functional outlines. Baseline values are from dodai; the role list was not checked on m3.material.io.\n\n| pair | minimum | dark | light |\n| --- | ---: | ---: | ---: |").unwrap();
+        for (d, l) in material_pairs(&p.dark, &m.dark)
+            .iter()
+            .zip(material_pairs(&p.light, &m.light))
+        {
+            writeln!(
+                o,
+                "| {} | {:.1} | {:.3} | {:.3} |",
+                d.0,
+                d.3,
+                contrast(d.1, d.2),
+                contrast(l.1, l.2)
+            )
+            .unwrap();
+        }
+        writeln!(o).unwrap();
+    }
     writeln!(o, "## Typography\n").unwrap();
     writeln!(o, "| role | font | size |\n| --- | --- | --- |").unwrap();
     writeln!(
@@ -439,6 +650,7 @@ fn spec(s: &System) -> String {
         match s.id {
             "cyberdeck" => "cyberdeck.rs",
             "glass" => "glass.rs",
+            "material3" => "generated.rs` (no Material hooks yet), derived from `design/systems/material3.toml",
             _ => "fusuma.rs",
         }
     )
@@ -584,24 +796,32 @@ fn files() -> Vec<(String, String)> {
     for s in systems() {
         out.push((
             format!("design/tokens/{}/{}.tokens.json", s.id, s.id),
-            tokens(&s.theme, &s.palette.dark),
+            tokens(
+                &s.theme,
+                &s.palette.dark,
+                s.palette.m3.as_ref().map(|m| &m.dark),
+            ),
         ));
         out.push((
             format!("design/tokens/{}/{}-light.tokens.json", s.id, s.id),
-            tokens(&s.theme, &s.palette.light),
+            tokens(
+                &s.theme,
+                &s.palette.light,
+                s.palette.m3.as_ref().map(|m| &m.light),
+            ),
         ));
         out.push((format!("design/spec/{}.md", s.id), spec(&s)));
     }
     // Every palette, colours only: a collection of its own with a dark and a light mode.
-    for p in Palette::ALL {
+    for p in Palette::ALL.into_iter().chain([Palette::MATERIAL3]) {
         let n = p.name;
         out.push((
             format!("design/palettes/{n}/{n}.tokens.json"),
-            palette_tokens(&p.dark),
+            palette_tokens(&p.dark, p.m3.as_ref().map(|m| &m.dark)),
         ));
         out.push((
             format!("design/palettes/{n}/{n}-light.tokens.json"),
-            palette_tokens(&p.light),
+            palette_tokens(&p.light, p.m3.as_ref().map(|m| &m.light)),
         ));
     }
     out
@@ -609,6 +829,101 @@ fn files() -> Vec<(String, String)> {
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+// The 23 baseline roles, copied independently from dodai's two material token files.
+const MATERIAL_BASELINE: &str = "\
+primary-container 4f378b eaddff\non-primary-container eaddff 21005d\nsecondary ccc2dc 625b71\non-secondary 332d41 ffffff\nsecondary-container 4a4458 e8def8\non-secondary-container e8def8 1d192b\ntertiary efb8c8 7d5260\non-tertiary 492532 ffffff\ntertiary-container 633b48 ffd8e4\non-tertiary-container ffd8e4 31111d\non-error 601410 ffffff\nerror-container 8c1d18 f9dedc\non-error-container f9dedc 410e0b\ninverse-surface e6e0e9 322f35\ninverse-on-surface 322f35 f5eff7\ninverse-primary 6750a4 d0bcff\nsurface-dim 141218 ded8e1\nsurface-bright 3b383e fef7ff\nsurface-container-lowest 0f0d13 ffffff\nsurface-container-low 1d1b20 f7f2fa\nsurface-container 211f26 f3edf7\nsurface-container-high 2b2930 ece6f0\nsurface-container-highest 36343b e6e0e9";
+
+#[test]
+fn material_roles_equal_dodai_baseline_in_both_modes() {
+    let pair = Palette::MATERIAL3.m3.unwrap();
+    let dark = m3_roles(&pair.dark);
+    let light = m3_roles(&pair.light);
+    let rows: Vec<_> = MATERIAL_BASELINE.lines().collect();
+    assert_eq!(rows.len(), 23);
+    for (i, row) in rows.iter().enumerate() {
+        let fields: Vec<_> = row.split_whitespace().collect();
+        assert_eq!(fields.len(), 3);
+        assert_eq!(dark[i].0, fields[0]);
+        assert_eq!(light[i].0, fields[0]);
+        assert_eq!(
+            hex(dark[i].1),
+            format!("#{}", fields[1]),
+            "{} dark",
+            fields[0]
+        );
+        assert_eq!(
+            hex(light[i].1),
+            format!("#{}", fields[2]),
+            "{} light",
+            fields[0]
+        );
+    }
+    // All sixteen existing roles too; the three Fusuma-only status colours deliberately differ from dodai.
+    let colors = "\
+background 141218 fef7ff\nsurface 1d1b20 f7f2fa\nsurface-raised 2b2930 ece6f0\nborder 49454f cac4d0\nborder-strong 938f99 79747e\ntext e6e0e9 1d1b20\ntext-muted cac4d0 49454f\ntext-disabled 79747e 938f99\nprimary d0bcff 6750a4\nprimary-hover e0d2ff 5b4599\nprimary-active ab9ad1 5b4690\non-primary 381e72 ffffff\ndanger f2b8b5 b3261e\nsuccess 5ac576 007d37\nwarning f0b135 8e6402\ninfo 61b0fe 006ebe";
+    for (i, row) in colors.lines().enumerate() {
+        let fields: Vec<_> = row.split_whitespace().collect();
+        let dark = roles(&Palette::MATERIAL3.dark)[i];
+        let light = roles(&Palette::MATERIAL3.light)[i];
+        assert_eq!(dark.0, fields[0]);
+        assert_eq!(light.0, fields[0]);
+        assert_eq!(hex(dark.1), format!("#{}", fields[1]), "{} dark", fields[0]);
+        assert_eq!(
+            hex(light.1),
+            format!("#{}", fields[2]),
+            "{} light",
+            fields[0]
+        );
+    }
+    assert_eq!(
+        Palette::MATERIAL3.with_accent(&Palette::MATERIAL3.accent()),
+        Palette::MATERIAL3
+    );
+    assert!(Palette::ALL.iter().all(|p| p.m3.is_none()));
+    assert!(
+        Palette::MATERIAL3
+            .with_accent(&Palette::FUSUMA.accent())
+            .m3
+            .is_none()
+    );
+}
+
+#[test]
+fn derived_surface_steps_reproduce_existing_exports() {
+    for c in [Palette::FUSUMA.dark, Palette::FUSUMA.light] {
+        let m = M3Roles::derive(&c);
+        let existing = derived(&c);
+        for (name, value) in m3_roles(&m)
+            .into_iter()
+            .filter(|(n, _)| n.starts_with("surface-container"))
+        {
+            assert_eq!(
+                existing.iter().find(|(n, _)| *n == name).unwrap().1,
+                value,
+                "{name}"
+            );
+        }
+        assert_eq!(m.secondary, c.text_muted);
+        assert_eq!(m.tertiary, c.info);
+        assert_eq!(
+            m.primary_container,
+            fusuma_ui::mix(c.surface, c.primary, 200)
+        );
+    }
+}
+
+#[test]
+fn material_role_pairs_meet_contrast() {
+    let p = Palette::MATERIAL3;
+    let m = p.m3.unwrap();
+    for (mode, c, r) in [("dark", p.dark, m.dark), ("light", p.light, m.light)] {
+        for (name, foreground, background, minimum) in material_pairs(&c, &r) {
+            let ratio = contrast(foreground, background);
+            assert!(ratio >= minimum, "{mode} {name}: {ratio:.4} < {minimum}");
+        }
+    }
 }
 
 #[test]
@@ -648,10 +963,14 @@ fn every_palette_has_its_colour_tokens_in_both_modes() {
 #[test]
 fn the_tokens_are_valid_and_carry_every_role_and_number() {
     for s in systems() {
-        let t = tokens(&s.theme, &s.palette.dark);
+        let t = tokens(
+            &s.theme,
+            &s.palette.dark,
+            s.palette.m3.as_ref().map(|m| &m.dark),
+        );
         // 16 roles, the roles under other names, and a fill, an outline and a text colour for each of the 3 buttons in 4
         // states and a fill and a text colour for each of the 4 list rows.
-        let colors = 16 + derived(&s.palette.dark).len() + 3 * 4 * 3 + 4 * 2;
+        let colors = 16 + derived(&s.palette.dark).len() + 19 + 3 * 4 * 3 + 4 * 2;
         assert_eq!(t.matches("\"$type\":\"color\"").count(), colors, "{}", s.id);
         assert!(t.contains("\"ticks\":{\"$type\":\"number\",\"$value\":"));
         assert_eq!(
@@ -664,12 +983,12 @@ fn the_tokens_are_valid_and_carry_every_role_and_number() {
     let c = Theme::CYBERDECK;
     let strip = |s: String| s.split("\"space\"").nth(1).unwrap().to_string();
     assert_eq!(
-        strip(tokens(&c, &Palette::CYBERDECK.dark)),
-        strip(tokens(&c, &Palette::CYBERDECK.light))
+        strip(tokens(&c, &Palette::CYBERDECK.dark, None)),
+        strip(tokens(&c, &Palette::CYBERDECK.light, None))
     );
     assert_ne!(
-        tokens(&c, &Palette::CYBERDECK.dark),
-        tokens(&c, &Palette::CYBERDECK.light)
+        tokens(&c, &Palette::CYBERDECK.dark, None),
+        tokens(&c, &Palette::CYBERDECK.light, None)
     );
 }
 

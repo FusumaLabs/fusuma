@@ -40,8 +40,14 @@ pub trait Blend<P: Pixel = Rgb565> {
         false
     }
 
-    /// Puts `colors` (stored values) on row `y` from column `x` as they are: [`blend_colors`](Self::blend_colors) with
-    /// every alpha at 255, which is what the default does. A target overrides it to copy the row.
+    /// Whether `put_colors` replaces stored pixels exactly, including their alpha, and succeeds for every row inside
+    /// the target. The default source-over implementation does not make that promise.
+    fn can_replace_colors(&self) -> bool {
+        false
+    }
+
+    /// Puts `colors` (stored values) on row `y` from column `x` as they are. The default uses source-over blending at
+    /// full coverage, which is equivalent only for opaque colors; targets that copy must advertise `can_replace_colors`.
     fn put_colors(&mut self, x: i32, y: i32, colors: &[P::Stored]) -> bool {
         let full = [255u8; 64];
         let mut at = x;
@@ -125,6 +131,10 @@ impl<P: Pixel, S: AsRef<[P::Stored]> + AsMut<[P::Stored]>> Buffer<S, P> {
 
 impl<P: Pixel, S: AsRef<[P::Stored]> + AsMut<[P::Stored]>> Blend<P> for Buffer<S, P> {
     fn can_blend(&self) -> bool {
+        true
+    }
+
+    fn can_replace_colors(&self) -> bool {
         true
     }
 

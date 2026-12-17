@@ -1684,6 +1684,69 @@ fn backdrop_blurs_are_the_cpu_engines_pixels() {
     same(most, mean, at);
 }
 
+/// Saturation of the picture behind a rounded panel, including transparent pixels and nested clips.
+fn saturated_backdrops<R: Renderer>(r: &mut R)
+where
+    R::Error: core::fmt::Debug,
+{
+    use fusuma_render::{Affine, PathCmd};
+    r.fill_rect(Rect::new(0, 0, 120, 100), 0, Color::rgb(120, 80, 40))
+        .unwrap();
+    r.fill_rect(
+        Rect::new(120, 0, 100, 100),
+        0,
+        Color::rgba(90, 150, 210, 128),
+    )
+    .unwrap();
+    assert!(
+        r.saturate_backdrop(Rect::new(10, 10, 190, 80), 18, 1750)
+            .unwrap()
+    );
+    r.save().unwrap();
+    r.clip_path(&[
+        PathCmd::MoveTo(Point::new(20, 100)),
+        PathCmd::LineTo(Point::new(190, 115)),
+        PathCmd::LineTo(Point::new(95, 220)),
+        PathCmd::Close,
+    ])
+    .unwrap();
+    r.fill_rect(Rect::new(0, 100, 220, 130), 0, Color::rgb(130, 120, 80))
+        .unwrap();
+    assert!(
+        r.saturate_backdrop(Rect::new(0, 110, 200, 100), 14, 0)
+            .unwrap()
+    );
+    r.restore().unwrap();
+    r.save().unwrap();
+    r.transform(Affine([0.9, 0.4, -0.4, 0.9, 220.0, 100.0]))
+        .unwrap();
+    assert!(
+        r.saturate_backdrop(Rect::new(0, 0, 80, 60), 10, 3000)
+            .unwrap()
+    );
+    r.restore().unwrap();
+    assert!(
+        r.saturate_backdrop(Rect::new(0, 0, 100, 100), 0, 1000)
+            .unwrap()
+    );
+    assert!(
+        r.saturate_backdrop(Rect::new(0, 0, 0, 100), 0, 3000)
+            .unwrap()
+    );
+}
+
+#[test]
+fn regression_backdrop_saturation_is_the_cpu_engines_pixels() {
+    let Some(mut g) = gpu(320, 240) else { return };
+    let mut c = cpu_twin(320, 240);
+    saturated_backdrops(&mut g);
+    assert_eq!(g.read_backs(), 0);
+    saturated_backdrops(&mut c);
+    let (mean, most, at) = apart(&g, &c, 320, 240);
+    eprintln!("saturated backdrops: mean {mean:.4}/255, largest {most} at {at:?}");
+    same(most, mean, at);
+}
+
 /// Pictures under the ids 1 and 2 (37 by 23 and 8 by 8, translucent pixels among them), drawn every way a picture is:
 /// at their size, scaled nearest and bilinear, filling a box padded, repeated and mirrored, moved, under a rounded
 /// clip and a clip by a path, in a faded layer, between a kept picture and a plain one. `own` is what the pictures

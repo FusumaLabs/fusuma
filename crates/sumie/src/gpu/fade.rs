@@ -27,6 +27,8 @@ pub(super) enum End {
     /// What was kept blurred `passes` times by a box of half width `reach` (a backdrop blur), put over it by the
     /// coverage of the clip the group left in its alpha.
     Backdrop { passes: u32, reach: u32 },
+    /// The kept backdrop through a colour matrix, interpolated by the clip coverage in the group's alpha.
+    SaturateBackdrop([[i32; 4]; 3]),
     /// The group (drawn alone) over its shadow, moved and blurred, over what was kept.
     Shadow {
         offset: (i32, i32),
@@ -547,6 +549,7 @@ fn uniforms(
             ([0, 0, 4, u32::from(shadow)], Rect::default(), [[0; 4]; 3])
         }
         End::Backdrop { .. } => ([0, 0, 5, 0], Rect::default(), [[0; 4]; 3]),
+        End::SaturateBackdrop(m) => ([0, 0, 6, 0], Rect::default(), m),
     };
     let words = floats
         .iter()

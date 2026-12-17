@@ -6,6 +6,7 @@
 // 2: the group times the mask over the device box `at`, then over what was kept;
 // 4: the group (blurred, for a blur) over the shadow in `mask` when `k.w` is 1 (a drop shadow), over what was kept;
 // 5: the blurred backdrop in `mask` over what was kept, by the coverage of the clip in the group's alpha;
+// 6: the backdrop through the colour matrix, interpolated by the clip coverage in the group's alpha;
 // 3: the group through the colour matrix `m` (`filter::Matrix::apply`; the alpha kept, as every filter but opacity,
 //    which is a faded layer, keeps it), then over what was kept.
 // Only inside `put` (the clip, for a group drawn past it to be read): past it, what was kept.
@@ -116,6 +117,9 @@ fn colour(p: vec4<u32>) -> vec4<u32> {
         case 5u: {
             let blurred = vec4<u32>(round(textureLoad(mask, at, 0) * 255.0));
             return vec4<f32>(over(b, blurred, g.a)) / 255.0;
+        }
+        case 6u: {
+            return vec4<f32>((b * (255u - g.a) + colour(b) * g.a + vec4<u32>(127u)) / 255u) / 255.0;
         }
         default: {}
     }

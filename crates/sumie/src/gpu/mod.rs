@@ -2546,6 +2546,40 @@ impl Renderer for Gpu {
         self.restore().map(|()| true)
     }
 
+    fn saturate_backdrop(
+        &mut self,
+        rect: Rect,
+        radius: u32,
+        amount: u16,
+    ) -> Result<bool, Self::Error> {
+        if amount == 1000 || rect.is_empty() {
+            return Ok(true);
+        }
+        let Some(matrix) = gpu_matrix(Filter::Saturate(amount)) else {
+            return Ok(false);
+        };
+        self.save()?;
+        self.clip_rounded(rect, radius)?;
+        let (area, (tx, ty)) = self.cpu.get_mut().gpu_clip();
+        if !area.is_empty() {
+            self.flush();
+            let depth = self.open.len();
+            self.fade
+                .keep(&self.device, &self.queue, &self.target, (depth, area, true));
+            let user = Rect::new(area.x - tx, area.y - ty, area.w, area.h);
+            self.cpu.get_mut().gpu_untransform();
+            self.fill_rect(user, 0, Color::WHITE)?;
+            self.flush();
+            self.fade.end(
+                (&self.device, &self.queue, &self.target),
+                (depth, area, area),
+                fade::End::SaturateBackdrop(matrix),
+                &[],
+            );
+        }
+        self.restore().map(|()| true)
+    }
+
     fn push_blur_layer(&mut self, rect: Rect, sigma: u32) -> Result<bool, Self::Error> {
         self.push_filter_layer(rect, Filter::Blur(sigma))
     }

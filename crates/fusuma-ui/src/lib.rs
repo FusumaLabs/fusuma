@@ -38,6 +38,7 @@ mod layout;
 mod menu;
 mod order;
 mod paint;
+mod palette_m3;
 mod paragraph;
 mod pieces;
 mod responsive;
@@ -76,7 +77,7 @@ pub use custom::{
     Canvas, CellCanvas, CellCx, Description, EventCx, Handle, Ink, MeasureCx, PROPS_WORDS, Pack,
     PaintCx, PointerEvent, STATE_WORDS, Widget,
 };
-pub use decor::Decor;
+pub use decor::{Backdrop, Decor};
 pub use elevation::{Elevation, ElevationStyle, paint_elevation};
 pub use event::Pointer;
 pub use fade::MAX_FADES;
@@ -86,6 +87,7 @@ pub use fx::{FX, Fx, FxKind, FxSpec, Light, Sweep, breathe, sweep_start};
 pub use gesture::{LONG_PRESS_MS, SWIPE_PX, Swipe, SwipeDir};
 pub use ids::Id;
 pub use layers::{Layer, LayerKind, LayerPlan, MAX_SURFACES};
+pub use palette_m3::{M3Pair, M3Roles};
 pub use pieces::{MAX_PIECES, Pieces};
 pub use responsive::{HeightClass, Nav, Responsive};
 pub use screen::{

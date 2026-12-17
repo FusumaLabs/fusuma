@@ -3036,6 +3036,73 @@ where
         done
     }
 
+    fn saturate_backdrop(
+        &mut self,
+        rect: Rect,
+        radius: u32,
+        amount: u16,
+    ) -> Result<bool, Self::Error> {
+        if amount == 1000 || rect.is_empty() {
+            return Ok(true);
+        }
+        #[cfg(not(feature = "alloc"))]
+        {
+            let _ = radius;
+            Ok(false)
+        }
+        #[cfg(feature = "alloc")]
+        {
+            if P::BITS != [8, 8, 8, 8] || !self.target.can_replace_colors() {
+                return Ok(false);
+            }
+            let Some(matrix) = filter::Matrix::of(Filter::Saturate(amount)) else {
+                return Ok(false);
+            };
+            self.save()?;
+            let done = (|| {
+                self.clip_rounded(rect, radius)?;
+                let area = self.state.clip;
+                let (w, h) = (area.w as usize, area.h as usize);
+                let start = self.stored;
+                let store = self.store.as_mut();
+                if w.saturating_mul(h) > store.len().saturating_sub(start) {
+                    return Ok(false);
+                }
+                let pixels = &mut store[start..start + w * h];
+                if w != 0 {
+                    for (row, pixels) in pixels.chunks_exact_mut(w).enumerate() {
+                        if !self.target.read_row(area.x, area.y + row as i32, pixels) {
+                            return Ok(false);
+                        }
+                    }
+                }
+                let mut out = [P::Stored::default(); 64];
+                let mut coverage = [255u8; 64];
+                for y in 0..h {
+                    for x in (0..w).step_by(64) {
+                        let n = (w - x).min(64);
+                        let (px, py) = (area.x + x as i32, area.y + y as i32);
+                        coverage[..n].fill(255);
+                        self.mask_alpha(i64::from(py), i64::from(px), &mut coverage[..n]);
+                        for k in 0..n {
+                            let original = P::parts(self.store.as_ref()[start + y * w + x + k]);
+                            let filtered = matrix.apply(original);
+                            let a = u32::from(coverage[k]);
+                            out[k] = P::join(core::array::from_fn(|c| {
+                                (original[c] * (255 - a) + filtered[c] * a + 127) / 255
+                            }));
+                        }
+                        // `can_replace_colors` promises success for every row inside the target.
+                        let _ = self.target.put_colors(px, py, &out[..n]);
+                    }
+                }
+                Ok(true)
+            })();
+            self.restore()?;
+            done
+        }
+    }
+
     fn pop_layer(&mut self) -> Result<(), Self::Error> {
         self.layer_depth = self.layer_depth.checked_sub(1).ok_or(Error::StackEmpty)?;
         let Layer {

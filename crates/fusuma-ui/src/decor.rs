@@ -4,6 +4,16 @@
 
 use fusuma_render::{Color, PathCmd, Point, Rect, Renderer};
 
+/// A deterministic scene behind the page. A host may leave it absent or opt into the design's soft colour blobs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Backdrop {
+    /// No scene is painted.
+    #[default]
+    None,
+    /// Soft blobs derived from the theme's colours.
+    Blobs,
+}
+
 /// Which decorations a theme draws. A length of 0 switches that one off, so [`Decor::NONE`] draws nothing and every
 /// other theme is unchanged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +38,16 @@ pub struct Decor {
     pub quiet_splitter: bool,
     /// Flatten raised page cards while retaining elevation on floating panels.
     pub flat_cards: bool,
+    /// Optional scene painted behind the page.
+    pub backdrop: Backdrop,
+    /// Treat ordinary page cards as frosted surfaces.
+    pub frost_panels: bool,
+    /// Minimum tint opacity on frosted surfaces, in 255ths.
+    pub frost_floor: u8,
+    /// Saturation of the backdrop in thousandths (1000 is unchanged).
+    pub frost_saturation: u16,
+    /// Opacity of the 1 px upper-left edge light; zero switches it and the inner glow off.
+    pub edge_light: u8,
     /// How far frosted glass blurs what is behind it, in pixels (`Surface::Frost`); 0 is clear glass.
     pub frost_blur: u8,
     /// How much of the card colour lies over the blur, 0 to 255 (255 is solid, no glass).
@@ -51,6 +71,11 @@ impl Decor {
         outline: false,
         quiet_splitter: false,
         flat_cards: false,
+        backdrop: Backdrop::None,
+        frost_panels: false,
+        frost_floor: 0,
+        frost_saturation: 1000,
+        edge_light: 0,
         frost_blur: 6,
         frost_tint: 140,
         chase_loading: false,
