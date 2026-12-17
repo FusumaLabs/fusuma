@@ -50,5 +50,15 @@ One package, one worker, one build at a time. Each is done when its done-check g
 | [ ] | **W6. CRATES C4**: the layers hold, checked in CI | manifests, `scripts/ci/layers.nu` | as `CRATES.md` says |
 | [ ] | **W7. `TextShader` to WGSL** (S3) | `crates/fusuma-render/src/shader_text.rs`, `crates/sumie/src/gpu/`, `crates/sumie/tests/gpu.rs` | shaded text on the GPU equal to the CPU engine to the bit on Metal, and it sends no pixels |
 
+## Release 0.3.0 (the whole project; asked 2026-12-17)
+
+Taken after W2 and W8, before W3. S5 and S6 do not hold it: the API may still move in 0.x.
+
+| | Package | Done-check |
+|---|---|---|
+| [ ] | **R1. Ready to publish.** Every crate in `PUBLISH` (`scripts/project.nu`) has a description and a README that say what it is today; the crates left out of `PUBLISH` (`fusuma-platform-tui`, `-console`, `-embedded`, `-esp`, `-mobile`, `fusuma-cells-panel`) are each put in or the reason they stay out is written in `project.nu`; CHANGELOG has 0.3.0 | `nu scripts/test_project.nu` passes; in a throwaway worktree at 0.3.0, `nu scripts/ci/publish_crate.nu --dry-run` passes for all; `RUSTDOCFLAGS="--cfg docsrs" cargo +nightly doc --no-deps` builds for each |
+| [ ] | **R2. CI green on the commit to tag**, the macOS `test` job among them (cancelled at about 15 minutes today: diagnosed, or split so it ends) | `gh run list` shows CI success on that commit |
+| [ ] | **R3. `just release 0.3.0`**: the owner's step (the crates.io token; a published version cannot be taken back, only yanked) | the crates are on crates.io at 0.3.0 and docs.rs has built them |
+
 After these: S5 in the plan's order, then S6. Bitmap emoji and shared atlas pages wait for a font to test with and for
 S6's atlas work.

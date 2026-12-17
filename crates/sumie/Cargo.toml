@@ -1,6 +1,6 @@
 [package]
 name = "sumie"
-description = "Fusuma's renderer: integer drawing on any RGB565 target with no allocator, the base every other tier builds on (no_std)"
+description = "Fusuma's 2D renderer: an integer CPU engine for RGB565 and RGBA8 from a microcontroller up (no_std, no allocator at its base) and a GPU engine on wgpu and WebGPU held to it to the bit"
 readme = "README.md"
 documentation = "https://docs.rs/sumie"
 version.workspace = true
