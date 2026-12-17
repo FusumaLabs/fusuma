@@ -1371,9 +1371,9 @@ pub(crate) const FUSUMA_THEME: Theme = Theme {
         lg: 4,
     },
     text: TextSizes {
-        caption: 11,
+        caption: 12,
         body: 15,
-        title: 21,
+        title: 20,
         icon: 20,
     },
     fonts: Fonts {

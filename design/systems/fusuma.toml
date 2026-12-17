@@ -19,9 +19,9 @@ md = 3
 lg = 4
 
 [text]
-caption = 11
+caption = 12
 body = 15
-title = 21
+title = 20
 icon = 20
 
 [font]               # sans | sans-bold | mono | bitmap | icons
