@@ -164,37 +164,50 @@ fn unmarked(source: &str) -> Vec<(usize, String)> {
     let lines: Vec<_> = source.lines().collect();
     let clean: Vec<_> = lines.iter().map(|line| code_only(line)).collect();
     let mut dimensions = Vec::new();
-    for line in &clean {
+    for (line_no, line) in clean.iter().enumerate() {
         for &(call, first) in PIXEL_CALLS {
             for (at, _) in line.match_indices(call) {
-                let rest = &line[at + call.len()..];
-                let Some((args, _)) = rest.split_once(')') else {
-                    continue;
-                };
-                for arg in args.split(',').skip(first) {
-                    let bytes = arg.as_bytes();
-                    let mut at = 0;
-                    while at < bytes.len() {
-                        if bytes[at].is_ascii_alphabetic() || bytes[at] == b'_' {
-                            let start = at;
-                            while at < bytes.len()
-                                && (bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_')
-                            {
-                                at += 1;
+                let mut depth = 1_i32;
+                let mut argument = 0;
+                'call: for (n, code) in clean.iter().enumerate().skip(line_no) {
+                    let bytes = code.as_bytes();
+                    let mut i = if n == line_no { at + call.len() } else { 0 };
+                    while i < bytes.len() {
+                        match bytes[i] {
+                            b'(' => depth += 1,
+                            b',' if depth == 1 => argument += 1,
+                            b')' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    break 'call;
+                                }
                             }
-                            let word = &arg[start..at];
-                            let path_or_field =
-                                start > 0 && matches!(bytes[start - 1], b'.' | b':');
-                            let call_or_path = at < bytes.len() && matches!(bytes[at], b'(' | b':');
-                            if !path_or_field
-                                && !call_or_path
-                                && !matches!(word, "if" | "else" | "true" | "false")
+                            c if (c.is_ascii_alphabetic() || c == b'_')
+                                && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) =>
                             {
-                                dimensions.push(word.to_owned());
+                                let start = i;
+                                while i < bytes.len()
+                                    && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_')
+                                {
+                                    i += 1;
+                                }
+                                let word = &code[start..i];
+                                let path_or_field =
+                                    start > 0 && matches!(bytes[start - 1], b'.' | b':');
+                                let call_or_path =
+                                    i < bytes.len() && matches!(bytes[i], b'(' | b':');
+                                if argument >= first
+                                    && !path_or_field
+                                    && !call_or_path
+                                    && !matches!(word, "if" | "else" | "true" | "false")
+                                {
+                                    dimensions.push(word.to_owned());
+                                }
+                                continue;
                             }
-                        } else {
-                            at += 1;
+                            _ => {}
                         }
+                        i += 1;
                     }
                 }
             }
@@ -254,6 +267,10 @@ fn detector_rejects_an_unmarked_literal_and_accepts_explained_examples() {
     );
     assert_eq!(
         unmarked("let side = 37;\nrow(()).gap(side + look.sm);").len(),
+        1
+    );
+    assert_eq!(
+        unmarked("let side = 37;\nrow(()).width(Length::Fixed(\nside + look.sm\n));").len(),
         1
     );
     assert!(unmarked("row(()).padding(37); // px: fixed demonstration").is_empty());
