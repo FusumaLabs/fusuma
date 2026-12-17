@@ -59,3 +59,4 @@ lattice = 0
 bar = 4
 outline = false
 quiet_splitter = true
+flat_cards = true

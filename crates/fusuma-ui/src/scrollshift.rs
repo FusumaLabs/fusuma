@@ -151,7 +151,7 @@ impl<const N: usize> Tree<N> {
         }
         // A fade lies over the rows at the cut ends: moved with them it would be left in the middle of the list, and
         // drawn only in the strip that came in, the ends would not follow. The container is drawn anew.
-        if cue.fade() && i64::from(content) > i64::from(n.style.inner(n.rect).h) {
+        if cue.fade() && i64::from(content) > i64::from(self.effective_style(n).inner(n.rect).h) {
             return None;
         }
         let moved = i64::from(offset) + i64::from(over) - i64::from(s.from);

@@ -2019,6 +2019,50 @@ fn a_lifted_box_keeps_room_for_its_shadow_and_draws_it_as_the_theme_says() {
 }
 
 #[test]
+fn regression_tile_elevation_and_margin_follow_theme_switches() {
+    static ART: [&str; 2] = ["ww", "ww"];
+    let mut tree = Tree::<16>::new();
+    let mut host = Host::<Msg, 8>::new();
+    let root = tree.column(None, Style::new().padding(12)).unwrap();
+    host.sync(
+        &mut tree,
+        Some(root),
+        &fusuma::tile(&ART, "Lamp", "On", false, Length::Fixed(120)),
+    )
+    .unwrap();
+    let tile = tree.first_child(root).unwrap();
+    let picture = tree.first_child(tile).unwrap();
+    let mut r = sumie::new(220, 180).unwrap();
+    let mut flat_rect = None;
+    for theme in [
+        Theme::FUSUMA,
+        Theme::GLASS,
+        Theme::FUSUMA,
+        Theme::CYBERDECK,
+        Theme::FUSUMA,
+    ] {
+        tree.update(&r, &theme, Rect::new(0, 0, 220, 180));
+        r.clear(theme.colors.background).unwrap();
+        tree.paint(&mut r, &theme).unwrap();
+        let tile_rect = tree.rect(tile).unwrap();
+        let art_rect = tree.rect(picture).unwrap();
+        let margin = if theme.decor.flat_cards { 0 } else { 5 };
+        assert_eq!(art_rect.y, tile_rect.y + 8 + margin, "{theme:?}");
+        if theme.decor.flat_cards {
+            assert_eq!(
+                r.pixel(tile_rect.x + tile_rect.w as i32 / 2, tile_rect.bottom()),
+                Some(theme.colors.background),
+                "no sheet"
+            );
+            if let Some(was) = flat_rect {
+                assert_eq!(tile_rect, was, "switching back restores the flat layout");
+            }
+            flat_rect = Some(tile_rect);
+        }
+    }
+}
+
+#[test]
 fn a_filled_chart_is_as_wide_as_its_room_and_a_sized_one_is_not() {
     for (chart, wide) in [
         (fusuma::line_chart(&[1, 3, 2]).fill(40), true),

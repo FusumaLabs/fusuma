@@ -1139,6 +1139,12 @@ impl Style {
         Self { elevation, ..self }
     }
 
+    /// A temporary effective style; the requested elevation on the node is never changed.
+    pub(crate) const fn resolved_elevation(mut self, flat_cards: bool, floating: bool) -> Self {
+        self.elevation = crate::Theme::resolve_elevation(self.elevation, floating, flat_cards);
+        self
+    }
+
     /// The room between the edge and the content on all sides: the padding and what the elevation keeps for its shadow (the
     /// padding of each side is [`pads`](Self::pads)).
     #[must_use]
@@ -1860,6 +1866,8 @@ pub struct Tree<const N: usize> {
     pub(crate) last_press: Option<(NodeId, i32, u32)>,
     /// How far the shadow of a floating panel reaches past it, from the theme last laid out with: what a toast's damage adds.
     pub(crate) shadow_reach: u32,
+    /// The last layout's card policy, not the resolved levels; nodes retain the requested levels.
+    pub(crate) flat_cards: bool,
     /// The drag in progress (see `dnd`).
     pub(crate) dragging: Option<crate::dnd::DragState>,
     /// The press that may become a long press or a swipe.
@@ -1936,6 +1944,14 @@ pub(crate) type Slots<const N: usize> = [Node; N];
 pub(crate) type Slots<const N: usize> = alloc::vec::Vec<Node>;
 
 impl<const N: usize> Tree<N> {
+    /// Resolves a node's requested elevation using the policy of the last layout.
+    pub(crate) fn effective_style(&self, n: &Node) -> Style {
+        n.style.resolved_elevation(
+            self.flat_cards,
+            matches!(n.kind, Kind::Dialog { .. } | Kind::Toast { .. }),
+        )
+    }
+
     #[cfg(not(feature = "alloc"))]
     fn slots() -> Slots<N> {
         [Node::EMPTY; N]
@@ -1996,6 +2012,7 @@ impl<const N: usize> Tree<N> {
             pending_y: 0,
             dragging: None,
             shadow_reach: 0,
+            flat_cards: false,
             rtl: false,
             hovers: [None; crate::anchor::MAX_HOVERS],
             #[cfg(all(feature = "alloc", feature = "box-model"))]

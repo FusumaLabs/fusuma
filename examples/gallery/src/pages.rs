@@ -1149,7 +1149,7 @@ pub fn elevation<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         .width(Length::Fill(1))
         .gap(look.sm)
         .align(CrossAlign::Center),
-        paragraph("How high a box sits is the app's; how that looks is the theme's.").caption(),
+        paragraph("The app requests a level; the theme can keep page cards flat and chooses how floats look.").caption(),
     ))
     .padding(look.md)
     .gap(look.sm)
@@ -1160,7 +1160,7 @@ pub fn elevation<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             Elevation::Raised,
             (
                 text("A card").title(),
-                text("Raised: it sits just above the page.").caption(),
+                text("Raised: this design keeps page cards flat.").caption(),
                 divider(),
                 row((text("Status"), fusuma::spacer(), tag(Tone::Success, "ok")))
                     .width(Length::Fill(1))

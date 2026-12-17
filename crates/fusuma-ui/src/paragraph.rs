@@ -274,7 +274,7 @@ impl<const N: usize> Tree<N> {
         else {
             return Ok(());
         };
-        let inner = n.style.inner(n.rect);
+        let inner = self.effective_style(n).inner(n.rect);
         let style = theme.text_style(role);
         let (h, gap) = Self::line_metrics(r, theme, role);
         let text = text.as_str();

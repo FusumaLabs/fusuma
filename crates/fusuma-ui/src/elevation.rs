@@ -2,9 +2,10 @@
 //!
 //! The level ([`Elevation`]) is the box's; how it is shown is the theme's ([`ElevationStyle`]): stacked sheets of paper (hard
 //! one-pixel edges under the box, drawn by every renderer, e-paper too), a soft blurred shadow, or nothing. So an app picks
-//! how high things sit, and the user (or the design) picks how that looks.
+//! how high things sit, and the user (or the design) picks how that looks. A design may resolve a raised page card to flat
+//! while leaving floating panels raised (see [`Theme::resolve_elevation`](crate::Theme::resolve_elevation)).
 //!
-//! A box that is lifted keeps room for what is drawn under it: [`Elevation::margin`] on every side. The box is drawn inside
+//! A box that is lifted keeps room for what is drawn under it: [`Elevation::margin`] on every side of its effective level. The box is drawn inside
 //! that room, so the room is part of its place in the layout and a redraw of the box repaints its shadow too.
 
 use fusuma_render::{Color, Rect, Renderer, Shadow};
@@ -17,7 +18,7 @@ pub enum Elevation {
     /// On the page: nothing under it.
     #[default]
     Flat,
-    /// A card or a tile: one sheet over the page.
+    /// A card or a tile: one sheet over the page, unless the design makes page cards flat.
     Raised,
     /// Something that floats over the rest, like a menu or a dialog.
     Lifted,
@@ -168,6 +169,27 @@ fn sheets<R: Renderer>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regression_flat_card_policy_preserves_floating_levels() {
+        use crate::Theme;
+        for flat_cards in [false, true] {
+            for level in [Elevation::Flat, Elevation::Raised, Elevation::Lifted] {
+                assert_eq!(Theme::resolve_elevation(level, true, flat_cards), level);
+                assert_eq!(
+                    Theme::resolve_elevation(level, false, flat_cards),
+                    if flat_cards && level == Elevation::Raised {
+                        Elevation::Flat
+                    } else {
+                        level
+                    }
+                );
+            }
+        }
+        const { assert!(Theme::FUSUMA.decor.flat_cards) };
+        const { assert!(!Theme::GLASS.decor.flat_cards) };
+        const { assert!(!Theme::CYBERDECK.decor.flat_cards) };
+    }
 
     #[test]
     fn a_level_keeps_room_for_everything_drawn_under_it() {

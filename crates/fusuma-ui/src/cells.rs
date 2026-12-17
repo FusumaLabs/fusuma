@@ -633,7 +633,7 @@ impl<const N: usize> Tree<N> {
                 pen.clip = outer.intersect(&rect);
                 self.cells_children(i, pen, look);
                 // The scrollbar: always there when there is more than fits (nothing fades in a text UI).
-                let inner = rect.inset(n.style.pad());
+                let inner = rect.inset(self.effective_style(n).pad());
                 let view = if sideways { inner.w } else { inner.h };
                 if sideways {
                     if content > view && rect.h > 0 && view > 0 {
@@ -705,7 +705,7 @@ impl<const N: usize> Tree<N> {
                     }
                 } else {
                     // What does not fit ends in the ellipsis glyph.
-                    let room = rect.inset(n.style.pad()).w;
+                    let room = rect.inset(self.effective_style(n).pad()).w;
                     let mut dots = [0; 4];
                     let mut short = [0; crate::ellipsis::ROOM];
                     let s = crate::ellipsis::shortened(
@@ -715,7 +715,12 @@ impl<const N: usize> Tree<N> {
                         |s| u32::try_from(fusuma_cells::str_width(s)).unwrap_or(u32::MAX),
                         &mut short,
                     );
-                    pen.text(rect.x.saturating_add(n.style.pad() as i32), row, s, st);
+                    pen.text(
+                        rect.x.saturating_add(self.effective_style(n).pad() as i32),
+                        row,
+                        s,
+                        st,
+                    );
                 }
             }
             Kind::Paragraph {
@@ -724,7 +729,7 @@ impl<const N: usize> Tree<N> {
                 max_lines,
                 ..
             } => {
-                let inner = rect.inset(n.style.pad());
+                let inner = rect.inset(self.effective_style(n).pad());
                 let st = match role {
                     TextRole::Title => look.text(look.cells.emphasis.title),
                     TextRole::Caption => {

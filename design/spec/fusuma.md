@@ -66,6 +66,8 @@ Contrast is the WCAG ratio of the colour against the surface it is read on (`on-
 
 In Comfortable density a control is at least 44 px tall (the smallest touch target). Compact density uses 32 px controls and 36 px rows, with padding reduced by 1 spacing step and a 24 px minimum for intrinsic interactive targets. Shadows: none.
 
+Raised page cards resolve to flat with no elevation margin; floating panels keep their requested elevation style.
+
 ## Motion
 
 fast 100 ms, normal 240 ms, slow 420 ms.

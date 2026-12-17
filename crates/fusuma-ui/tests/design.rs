@@ -390,6 +390,9 @@ fn spec(s: &System) -> String {
         }
     )
     .unwrap();
+    if t.decor.flat_cards {
+        writeln!(o, "Raised page cards resolve to flat with no elevation margin; floating panels keep their requested elevation style.\n").unwrap();
+    }
     writeln!(o, "## Motion\n").unwrap();
     writeln!(
         o,
@@ -699,9 +702,9 @@ fn regression_fusuma_flat_card_floating_sheets_and_seal() {
     assert_eq!(s.pixel(r.x + 1, mid), Some(c.surface_raised));
     assert_eq!(s.pixel(r.x + 4, mid), Some(c.surface_raised), "no lattice");
 
-    // Explicitly raised and lifted boxes still show sheets; Off suppresses them.
+    // Raised page boxes are flat; floating Lifted boxes show sheets unless Off suppresses them.
     for (level, style, sheet) in [
-        (Elevation::Raised, ElevationStyle::Sheets, true),
+        (Elevation::Raised, ElevationStyle::Sheets, false),
         (Elevation::Raised, ElevationStyle::Off, false),
         (Elevation::Lifted, ElevationStyle::Sheets, true),
         (Elevation::Lifted, ElevationStyle::Off, false),
@@ -711,9 +714,10 @@ fn regression_fusuma_flat_card_floating_sheets_and_seal() {
             ..Theme::FUSUMA
         };
         let mut tree = Tree::<8>::new();
+        let root = tree.column(None, Style::new().padding(8)).unwrap();
         let lifted = tree
             .column(
-                None,
+                Some(root),
                 Style::new()
                     .padding(12)
                     .background(fusuma_ui::Surface::Surface)
@@ -728,7 +732,8 @@ fn regression_fusuma_flat_card_floating_sheets_and_seal() {
         tree.paint(&mut s, &t).unwrap();
         let r = tree.rect(lifted).unwrap();
         // The body ends `margin` above the bottom of its place; the first sheet is the row under it.
-        let body_bottom = r.y + r.h as i32 - level.margin() as i32;
+        let effective = Theme::resolve_elevation(level, false, t.decor.flat_cards);
+        let body_bottom = r.y + r.h as i32 - effective.margin() as i32;
         let x = r.x + (r.w / 2) as i32;
         assert_eq!(
             s.pixel(x, body_bottom) != Some(c.background),

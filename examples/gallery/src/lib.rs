@@ -4238,7 +4238,7 @@ mod tests {
     }
 
     #[test]
-    fn the_elevation_is_drawn_as_the_theme_says_and_differs_between_the_styles() {
+    fn regression_page_tiles_stay_flat_for_every_shadow_style() {
         let (mut s, mut r) = app();
         go(&mut s, Page::AgentGrid);
         let mut seen = std::vec::Vec::new();
@@ -4252,11 +4252,10 @@ mod tests {
             }
             seen.push(png);
         }
-        // The design's own is the sheets (washi), so those two are the same picture; blur and off differ from it and each other.
-        assert_eq!(seen[0], seen[1], "washi draws sheets");
-        assert_ne!(seen[1], seen[2], "a blur is not sheets");
-        assert_ne!(seen[1], seen[3], "off draws nothing under the tiles");
-        assert_ne!(seen[2], seen[3]);
+        // Page tiles remain flat even when a floating panel's shadow style is changed.
+        assert_eq!(seen[0], seen[1]);
+        assert_eq!(seen[1], seen[2]);
+        assert_eq!(seen[2], seen[3]);
         // The card that shows them all, scrolled into view.
         if let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") {
             go(&mut s, Page::Elevation);

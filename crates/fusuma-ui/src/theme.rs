@@ -429,6 +429,21 @@ impl Theme {
         }
     }
 
+    /// Resolves a requested elevation for the design's card policy. Floating panels retain their requested level.
+    /// `flat_cards` is the current theme's [`Decor::flat_cards`](crate::Decor::flat_cards) setting.
+    #[must_use]
+    pub const fn resolve_elevation(
+        requested: crate::Elevation,
+        floating: bool,
+        flat_cards: bool,
+    ) -> crate::Elevation {
+        if flat_cards && !floating && matches!(requested, crate::Elevation::Raised) {
+            crate::Elevation::Flat
+        } else {
+            requested
+        }
+    }
+
     /// This theme with a blurred elevation `permille` thousandths as soft as the full blur.
     #[must_use]
     pub const fn with_elevation_blur(self, permille: u16) -> Self {

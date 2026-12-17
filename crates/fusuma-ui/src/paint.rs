@@ -228,7 +228,8 @@ impl<const N: usize> Tree<N> {
         } = n.kind
         {
             let sideways = n.kind.scrolls_x();
-            let inner = n.style.inner(n.rect);
+            let style = self.effective_style(n);
+            let inner = style.inner(n.rect);
             let view = if sideways { inner.w } else { inner.h };
             if cue.fade() && content > view && view > 0 && r.capabilities().alpha {
                 let back = theme
@@ -278,13 +279,13 @@ impl<const N: usize> Tree<N> {
                 result = if sideways {
                     let y = track.bottom().saturating_sub(gap);
                     let x = track.x.saturating_add(
-                        i32::try_from(n.style.pads()[0].saturating_add(at)).unwrap_or(i32::MAX),
+                        i32::try_from(style.pads()[0].saturating_add(at)).unwrap_or(i32::MAX),
                     );
                     r.fill_rect(Rect::new(x, y, thumb, bar), bar / 2, color)
                 } else {
                     let x = track.right().saturating_sub(gap);
                     let y = track.y.saturating_add(
-                        i32::try_from(n.style.pads()[1].saturating_add(at)).unwrap_or(i32::MAX),
+                        i32::try_from(style.pads()[1].saturating_add(at)).unwrap_or(i32::MAX),
                     );
                     r.fill_rect(Rect::new(x, y, bar, thumb), bar / 2, color)
                 };
@@ -405,15 +406,20 @@ impl<const N: usize> Tree<N> {
             Kind::Stack(_) | Kind::Flow { .. } | Kind::Scroll { .. } => {
                 if let Some(color) = theme.surface_in(n.class, n.style.background) {
                     // A lifted box is drawn inside the room it keeps for what is under it.
-                    let lifted = n.style.elevation != crate::Elevation::Flat
+                    let level = crate::Theme::resolve_elevation(
+                        n.style.elevation,
+                        false,
+                        theme.decor.flat_cards,
+                    );
+                    let lifted = level != crate::Elevation::Flat
                         && theme.elevation_style != crate::ElevationStyle::Off;
-                    let rect = rect.inset(n.style.elevation.margin());
+                    let rect = rect.inset(level.margin());
                     if lifted {
                         crate::paint_elevation(
                             r,
                             rect,
                             theme.radius(n.style.round),
-                            n.style.elevation,
+                            level,
                             theme.elevation_style,
                             theme.elevation_blur,
                             &theme.colors,
@@ -505,7 +511,7 @@ impl<const N: usize> Tree<N> {
                     style.knockout = Some(self.behind(i, theme));
                 }
                 // A label is one line: what does not fit ends in an ellipsis (an icon is never shortened).
-                let inner = n.style.inner(rect);
+                let inner = self.effective_style(n).inner(rect);
                 let mut short = [0; crate::ellipsis::ROOM];
                 let shown = if role == crate::TextRole::Icon {
                     text.as_str()

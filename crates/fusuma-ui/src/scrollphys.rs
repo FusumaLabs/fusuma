@@ -42,7 +42,9 @@ fn px(v: i32) -> Fx {
 impl<const N: usize> Tree<N> {
     /// The visible extent of container `s` along its scroll (its height, or its width for a row), in pixels.
     fn view_h(&self, s: usize) -> i32 {
-        let inner = self.nodes[s].rect.inset(self.nodes[s].style.pad());
+        let inner = self.nodes[s]
+            .rect
+            .inset(self.effective_style(&self.nodes[s]).pad());
         i32::try_from(if self.nodes[s].kind.scrolls_x() {
             inner.w
         } else {

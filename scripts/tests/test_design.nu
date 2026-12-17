@@ -4,7 +4,7 @@
 
 use std/assert
 use runner.nu *
-use ../design.nu [leaves system_files flat compact-checked]
+use ../design.nu [leaves system_files flat compact-checked flat-cards]
 
 def "test design: a token leaf is a node with a value, groups are counted through" [] {
     assert equal (leaves { color: { a: { "$type": "color", "$value": "#000000" }, b: { "$type": "color", "$value": "#ffffff" } }, size: { x: { "$type": "number", "$value": 1 } } }) 3
@@ -38,6 +38,14 @@ def "test design: compact density rejects a typo and an unsupported padding step
     assert ($err | str contains "density.compact requires exactly control_height, min_target, padding_step, row_height")
     let err = (try { compact-checked ($good | upsert padding_step 2) "test"; "" } catch { |e| $e.msg })
     assert ($err | str contains "density.compact.padding_step must be 1")
+}
+
+def "test design: flat cards requires a boolean" [] {
+    assert equal (flat-cards {} "test") false
+    assert equal (flat-cards {flat_cards: true} "test") true
+    assert equal (flat-cards {flat_cards: false} "test") false
+    let err = (try { flat-cards {flat_cards: "true"} "test"; "" } catch { |e| $e.msg })
+    assert ($err | str contains "decor.flat_cards must be a boolean")
 }
 
 def main [] { run-tests }

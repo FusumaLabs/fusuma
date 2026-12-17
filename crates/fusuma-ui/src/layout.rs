@@ -125,6 +125,10 @@ impl<const N: usize> Tree<N> {
     /// A paragraph or flow whose width came out other than the one it was measured at settles in a second, full pass.
     pub fn update<M: fusuma_render::Measure>(&mut self, renderer: &M, theme: &Theme, bounds: Rect) {
         self.update_disabled();
+        if self.flat_cards != theme.decor.flat_cards {
+            self.flat_cards = theme.decor.flat_cards;
+            self.invalidate();
+        }
         self.select_fx = theme.decor.select_fx;
         self.shadow_reach = theme.elevation.saturating_mul(2).max(
             if theme.elevation_style == crate::elevation::ElevationStyle::Off {
@@ -409,7 +413,7 @@ impl<const N: usize> Tree<N> {
     /// ([`Self::room_above`]); a fit-content one is held to its limit. A wrapping row never stands past the room it
     /// has unless it is asked to be as wide as it can be ([`Intrinsic::MaxContent`]).
     fn wrap_at(&self, n: &Node, wrap_w: u32) -> u32 {
-        let pad = n.style.pad_w();
+        let pad = self.effective_style(n).pad_w();
         if let Length::Fixed(w) = n.style.width {
             return w.saturating_sub(pad);
         }
@@ -440,7 +444,7 @@ impl<const N: usize> Tree<N> {
                 less = less.saturating_add(self.taken_beside(p));
             }
             let [l, _, r, _] = p.style.margins();
-            let pad = p.style.pad_w();
+            let pad = self.effective_style(p).pad_w();
             if let Length::Fixed(w) = p.style.width {
                 return w.saturating_sub(pad).saturating_sub(less);
             }
@@ -484,7 +488,7 @@ impl<const N: usize> Tree<N> {
             else {
                 continue;
             };
-            let width = n.rect.w.saturating_sub(n.style.pad_w());
+            let width = n.rect.w.saturating_sub(self.effective_style(n).pad_w());
             if !n.alive() || was == width {
                 continue;
             }
@@ -612,12 +616,14 @@ impl<const N: usize> Tree<N> {
         theme: &Theme,
     ) -> u32 {
         let n = &self.nodes[i];
-        let top = n.style.pads()[1];
+        let top = self.effective_style(n).pads()[1];
         match n.kind {
             // The height measured already, less what is around it: no second measuring of the text.
-            Kind::Label { .. } => {
-                top.saturating_add(share(size.h.saturating_sub(n.style.pad_h()), 4, 5))
-            }
+            Kind::Label { .. } => top.saturating_add(share(
+                size.h.saturating_sub(self.effective_style(n).pad_h()),
+                4,
+                5,
+            )),
             Kind::Paragraph { role, .. } => {
                 top.saturating_add(share(Self::line_metrics(renderer, theme, role).0, 4, 5))
             }
@@ -644,7 +650,8 @@ impl<const N: usize> Tree<N> {
     /// The size node `i` wants, from its content and its style.
     fn measure<M: fusuma_render::Measure>(&self, i: usize, renderer: &M, theme: &Theme) -> Size {
         let n = &self.nodes[i];
-        let (pad_w, pad_h) = (n.style.pad_w(), n.style.pad_h());
+        let style = self.effective_style(n);
+        let (pad_w, pad_h) = (style.pad_w(), style.pad_h());
         let content = match n.kind {
             Kind::Label { text, role } => {
                 renderer.measure_text(text.as_str(), &theme.text_style(role))
@@ -689,7 +696,7 @@ impl<const N: usize> Tree<N> {
                 // tall its rows are does not hang on that, and what is above it counts with what it asks for.
                 if cols > 0 && !matches!(n.style.width, Length::Fixed(_)) {
                     let most = n.style.bounds(Axis::Row).1;
-                    self.flow_size(i, most.saturating_sub(n.style.pad_w()), true)
+                    self.flow_size(i, most.saturating_sub(style.pad_w()), true)
                 } else {
                     // Wrapped to its own width if that is fixed, else the one it was last placed at, else the screen's.
                     // (The grid that gets here has a width of its own, and its columns share that.)
@@ -835,7 +842,7 @@ impl<const N: usize> Tree<N> {
 
     /// Puts the children of a flow inside it, line by line.
     fn place_flow(&mut self, i: usize) {
-        let st = self.nodes[i].style;
+        let st = self.effective_style(&self.nodes[i]);
         let inner = st.inner(self.nodes[i].rect);
         let mut c = self.nodes[i].first;
         while let Some(ci) = c {
@@ -1067,7 +1074,9 @@ impl<const N: usize> Tree<N> {
         ) {
             return;
         }
-        let area = self.nodes[i].style.inner(self.nodes[i].rect);
+        let area = self
+            .effective_style(&self.nodes[i])
+            .inner(self.nodes[i].rect);
         let mut c = self.nodes[i].first;
         while let Some(ci) = c {
             let ci = usize::from(ci);
@@ -1101,7 +1110,7 @@ impl<const N: usize> Tree<N> {
             Kind::Dialog { .. } | Kind::Surface { .. } => (Axis::Column, false),
             _ => return,
         };
-        let st = self.nodes[i].style;
+        let st = self.effective_style(&self.nodes[i]);
         let inner = st.inner(self.nodes[i].rect);
         let (main_total, cross_total) = match axis {
             Axis::Column => (inner.h, inner.w),
@@ -1138,7 +1147,14 @@ impl<const N: usize> Tree<N> {
         while let Some(ci) = c {
             let child = &self.nodes[usize::from(ci)];
             if !child.skipped() {
-                let asks = Self::flex_child(child, &line, st.align, flip, room_main);
+                let asks = Self::flex_child(
+                    child,
+                    self.effective_style(child),
+                    &line,
+                    st.align,
+                    flip,
+                    room_main,
+                );
                 sums.add(&line, &asks);
                 if let Some(slot) = kept.get_mut(count) {
                     *slot = Some(asks);
@@ -1181,8 +1197,13 @@ impl<const N: usize> Tree<N> {
                 while let Some(ci) = c {
                     let child = &nodes[usize::from(ci)];
                     if !child.skipped() {
-                        let (style, size) =
-                            Self::resolve_percent(child, axis, room_main, cross_total);
+                        let (style, size) = Self::resolve_percent(
+                            child,
+                            self.effective_style(child),
+                            axis,
+                            room_main,
+                            cross_total,
+                        );
                         f(&Self::flex_item(axis, &style, size));
                     }
                     c = child.next;
@@ -1206,7 +1227,14 @@ impl<const N: usize> Tree<N> {
             }
             let child = match kept.get(at).copied().flatten() {
                 Some(child) if count <= KEPT => child,
-                _ => Self::flex_child(&self.nodes[ci], &line, st.align, flip, room_main),
+                _ => Self::flex_child(
+                    &self.nodes[ci],
+                    self.effective_style(&self.nodes[ci]),
+                    &line,
+                    st.align,
+                    flip,
+                    room_main,
+                ),
             };
             at += 1;
             let rect = run.place(&child).rect(inner, axis, flip);
@@ -1221,26 +1249,33 @@ impl<const N: usize> Tree<N> {
     /// A child's style and size with its percent lengths turned into pixels of the room in its parent (`main` is `None` where the
     /// parent has no room along its direction to measure against).
     #[inline(always)]
-    fn resolve_percent(child: &Node, axis: Axis, main: Option<u32>, cross: u32) -> (Style, Size) {
+    fn resolve_percent(
+        child: &Node,
+        style: Style,
+        axis: Axis,
+        main: Option<u32>,
+        cross: u32,
+    ) -> (Style, Size) {
         // Most children have no percent: they are what they are.
         if !matches!(child.style.width, Length::Percent(_))
             && !matches!(child.style.height, Length::Percent(_))
             && !child.style.has_percent_bounds()
         {
-            return (child.style, child.size);
+            return (style, child.size);
         }
-        Self::resolve_percent_of(child, axis, main, cross)
+        Self::resolve_percent_of(child, style, axis, main, cross)
     }
 
     /// [`resolve_percent`](Self::resolve_percent) for a child that has a percent.
     #[inline(never)]
     fn resolve_percent_of(
         child: &Node,
+        style: Style,
         axis: Axis,
         main: Option<u32>,
         cross: u32,
     ) -> (Style, Size) {
-        let (mut st, mut size) = (child.style, child.size);
+        let (mut st, mut size) = (style, child.size);
         // Never under its padding, as a box with a width of its own is not: else it is counted narrower than it is placed.
         let part = |len: Length, total: Option<u32>, own: u32, pad: u32| match (len, total) {
             (Length::Percent(p), Some(t)) => {
@@ -1299,6 +1334,7 @@ impl<const N: usize> Tree<N> {
     #[inline(always)]
     fn flex_child(
         child: &Node,
+        style: Style,
         line: &Line,
         align: CrossAlign,
         flip: bool,
@@ -1306,7 +1342,7 @@ impl<const N: usize> Tree<N> {
     ) -> Child {
         let axis = line.axis;
         let row = axis == Axis::Row;
-        let (style, size) = Self::resolve_percent(child, axis, room_main, line.cross);
+        let (style, size) = Self::resolve_percent(child, style, axis, room_main, line.cross);
         let mut item = Self::flex_item(axis, &style, size);
         // In a scroll container a fill is its natural size.
         if line.scrolls {
@@ -1389,6 +1425,30 @@ mod tests {
         Style::new()
             .width(Length::Fixed(w))
             .height(Length::Fixed(h))
+    }
+
+    #[test]
+    fn regression_flat_card_policy_resolves_flow_and_scroll_padding_after_theme_switch() {
+        let mut t = Tree::<16>::new();
+        let root = t.column(None, Style::new().gap(4)).unwrap();
+        let style = fixed(100, 60)
+            .padding(8)
+            .elevation(crate::Elevation::Raised);
+        let flow = t.flow(Some(root), style).unwrap();
+        let scroll = t.scroll(Some(root), style).unwrap();
+        let a = t.spacer(Some(flow), fixed(20, 20)).unwrap();
+        let b = t.spacer(Some(scroll), fixed(20, 20)).unwrap();
+        for (theme, margin) in [(Theme::FUSUMA, 0), (Theme::GLASS, 5), (Theme::FUSUMA, 0)] {
+            t.update(&screen(), &theme, Rect::new(0, 0, 200, 200));
+            for (parent, child) in [(flow, a), (scroll, b)] {
+                let (p, c) = (rect(&t, parent), rect(&t, child));
+                assert_eq!((c.x - p.x, c.y - p.y), (8 + margin, 8 + margin));
+                assert_eq!(
+                    t.nodes[t.slot(parent).unwrap()].style.elevation,
+                    crate::Elevation::Raised
+                );
+            }
+        }
     }
 
     /// A flow of `n` boxes of `w` x `h` (heights `h + i % 3` when `ragged`) under a root of `room` wide.
