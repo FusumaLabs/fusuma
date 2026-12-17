@@ -3,6 +3,12 @@
 Integer, `no_std`, allocation-free box layout for user interfaces. It is the layout engine of
 [Fusuma](https://github.com/FusumaLabs/fusuma) and can be used on its own, the way Taffy is.
 
+```toml
+tsubo = "0.3"
+```
+
+There are no cargo features; the library needs no dependencies.
+
 ## The name
 
 *Tsubo* has two meanings in Japanese, and both fit:
@@ -42,9 +48,9 @@ bisection and no list of frozen children, so it needs no memory.
 
 ## What is not in it
 
-Scrolling, sticky offsets while a list moves, scroll snap, hidden nodes, text that wraps (a leaf says what its content asks
-for, at one size) and overlays live in `fusuma-ui`'s own tree walk, which is built on the same `flex::Line`, `wrap::Wrap`,
-`dense::Packer`, `areas::Areas`, `pin` and `anchor::place`. `tsubo` knows nothing about widgets or drawing.
+Scrolling, scroll snap, hidden nodes and overlays live in `fusuma-ui`'s own tree walk, which is built on the same
+`flex::Line`, `wrap::Wrap`, `dense::Packer`, `areas::Areas`, `pin` and `anchor::place`. The caller measures text;
+`tree::Nodes::content_at` lets a leaf give its height at a width for wrapping. `tsubo` knows nothing about widgets or drawing.
 
 ## Only what changed
 
@@ -123,3 +129,7 @@ columns, wrapping rows, grids, pinned boxes) at random and demands, after every 
 and lays out a tree 200 000 boxes deep on a 64 KB stack. Speed: a dashboard of 838 boxes from scratch takes
 `tree::layout` about a third of Taffy's time, with no allocation (`speed_against_taffy`, run by hand); `fusuma-ui` is compared
 in `taffy_bench.rs` and, against iced, in `benches/cross-toolkit`.
+
+## Licence
+
+MIT.
