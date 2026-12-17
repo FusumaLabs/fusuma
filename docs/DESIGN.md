@@ -34,7 +34,7 @@ files describe only what the toolkit draws.
 
 ## Material baseline roles
 
-`Palette::MATERIAL3` supplies the seed 6750A4 baseline light and dark colours and an explicit `M3Pair`; it is not yet in the existing palette switcher. Other palettes have `m3: None`: `M3Roles::derive` supplies a Fusuma fallback, not an M3 tonal scheme. Each mode with explicit roles must provide all 23 in an `m3` group. `Colors` stays at 16 roles; token export adds the missing roles and preserves the existing derived aliases. Changing an accent clears explicit M3 roles, since they would no longer describe the changed colours.
+`Palette::MATERIAL3` supplies the seed 6750A4 baseline light and dark colours and a shared `&'static M3Pair`; it is not yet in the existing palette switcher. Runtime colour generation needs a separate ownership design (M4b). Other palettes have `m3: None`: `M3Roles::derive` supplies a Fusuma fallback, not an M3 tonal scheme. Each mode with explicit roles must provide all 23 in an `m3` group. `Colors` stays at 16 roles; token export adds the missing roles and preserves the existing derived aliases. Changing an accent clears explicit M3 roles, since they would no longer describe the changed colours.
 
 The baseline uses dodai's colour tokens except the Fusuma success, warning and info colours, which are not M3 roles. Inter remains in use; Roboto Medium is a later package. The system keeps Fusuma's current sizes and has no Material hooks yet. M3 sizes are planned only for Comfortable density. The colour list and values have not been independently verified on m3.material.io.
 

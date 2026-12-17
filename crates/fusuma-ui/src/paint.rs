@@ -14,9 +14,14 @@ fn contains(outer: &Rect, inner: &Rect) -> bool {
 }
 
 /// Paint the same scene on every repaint, including a clipped damage repaint.
-fn backdrop<R: Renderer>(r: &mut R, rect: Rect, theme: &Theme) -> Result<(), R::Error> {
+fn backdrop<R: Renderer>(
+    r: &mut R,
+    rect: Rect,
+    theme: &Theme,
+    scene: crate::Backdrop,
+) -> Result<(), R::Error> {
     use fusuma_render::effects::Gradient;
-    if theme.decor.backdrop == crate::Backdrop::None || rect.is_empty() {
+    if scene == crate::Backdrop::None || rect.is_empty() {
         return Ok(());
     }
     let c = &theme.colors;
@@ -106,7 +111,7 @@ impl<const N: usize> Tree<N> {
         };
         // Everything is drawn: nothing is left of a shift to make.
         self.shift = None;
-        backdrop(renderer, self.nodes[root].rect, theme)?;
+        backdrop(renderer, self.nodes[root].rect, theme, self.backdrop)?;
         self.paint_walk(root, renderer, theme, None)?;
         self.paint_dialogs(renderer, theme, None)?;
         self.paint_toasts(renderer, theme, None)?;
@@ -364,7 +369,7 @@ impl<const N: usize> Tree<N> {
         renderer.save()?;
         let mut result = renderer.clip(region);
         if result.is_ok() {
-            result = backdrop(renderer, self.nodes[root].rect, theme);
+            result = backdrop(renderer, self.nodes[root].rect, theme, self.backdrop);
         }
         if result.is_ok() {
             result = self.paint_walk(root, renderer, theme, Some(region));
@@ -508,9 +513,9 @@ impl<const N: usize> Tree<N> {
                                         shape,
                                         Shadow {
                                             offset: (0, 0),
-                                            blur: 4,
-                                            spread: 0,
-                                            color: high.with_alpha(alpha / 8),
+                                            blur: 8,
+                                            spread: 1,
+                                            color: high.with_alpha(alpha / 4),
                                         },
                                     )?;
                                     r.stroke_shape(
@@ -994,6 +999,155 @@ mod tests {
         Tree::<2>::new().invalidate();
     }
 
+    fn contrast(a: Color, b: Color) -> f64 {
+        let linear = |v: u8| {
+            let v = f64::from(v) / 255.0;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let lum = |c: Color| 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b);
+        let (a, b) = (lum(a), lum(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn regression_glass_text_and_controls_contrast_over_extreme_backdrops() {
+        let bounds = Rect::new(0, 0, 80, 60);
+        let (mut worst_body, mut worst_control) = (f64::INFINITY, f64::INFINITY);
+        for dark in [true, false] {
+            let mut theme = Theme::GLASS
+                .with_colors(crate::Palette::GLASS.colors(dark))
+                .with_frost(14, 0);
+            theme.decor.edge_light = 0;
+            for ground in [Color::BLACK, Color::WHITE] {
+                for surface in [Surface::Frost, Surface::Surface, Surface::Raised] {
+                    let mut tree = Tree::<4>::new();
+                    tree.column(
+                        None,
+                        Style::new()
+                            .width(Length::Fixed(80))
+                            .height(Length::Fixed(60))
+                            .background(surface),
+                    )
+                    .unwrap();
+                    let mut r = sumie::new(80, 60).unwrap();
+                    tree.update(&r, &theme, bounds);
+                    r.clear(ground).unwrap();
+                    tree.paint(&mut r, &theme).unwrap();
+                    let fill = r.pixel(40, 30).unwrap();
+                    let body = contrast(theme.colors.text, fill);
+                    worst_body = worst_body.min(body);
+                    assert!(body >= 4.5, "{dark} {ground:?} {surface:?}: body {body}");
+                    for ink in [theme.colors.border_strong, theme.colors.primary] {
+                        let control = contrast(ink, fill);
+                        worst_control = worst_control.min(control);
+                        assert!(
+                            control >= 3.0,
+                            "{dark} {ground:?} {surface:?}: {ink:?} control {control}"
+                        );
+                    }
+                }
+            }
+        }
+        std::println!("glass worst body {worst_body:.3}:1, controls {worst_control:.3}:1");
+    }
+
+    #[test]
+    fn regression_glass_edge_is_brighter_at_the_top_and_left() {
+        let bounds = Rect::new(0, 0, 80, 60);
+        let mut tree = Tree::<4>::new();
+        tree.column(
+            None,
+            Style::new()
+                .width(Length::Fixed(80))
+                .height(Length::Fixed(60))
+                .background(Surface::Frost),
+        )
+        .unwrap();
+        let mut plain_theme = Theme::GLASS.with_frost(0, 255);
+        plain_theme.decor.edge_light = 0;
+        let mut lit_theme = plain_theme;
+        lit_theme.decor.edge_light = 180;
+        let mut plain = sumie::new(80, 60).unwrap();
+        let mut lit = sumie::new(80, 60).unwrap();
+        tree.update(&plain, &plain_theme, bounds);
+        plain.clear(Color::BLACK).unwrap();
+        tree.paint(&mut plain, &plain_theme).unwrap();
+        lit.clear(Color::BLACK).unwrap();
+        tree.paint(&mut lit, &lit_theme).unwrap();
+        let lift =
+            |x, y| i32::from(lit.pixel(x, y).unwrap().r) - i32::from(plain.pixel(x, y).unwrap().r);
+        assert!(
+            lift(40, 0) > lift(40, 59),
+            "top {} bottom {}",
+            lift(40, 0),
+            lift(40, 59)
+        );
+        assert!(
+            lift(0, 30) > lift(79, 30),
+            "left {} right {}",
+            lift(0, 30),
+            lift(79, 30)
+        );
+        assert!(
+            lift(40, 2) > lift(40, 30),
+            "inner glow reaches inside: edge {} inner {} middle {}",
+            lift(40, 0),
+            lift(40, 2),
+            lift(40, 30)
+        );
+    }
+
+    #[test]
+    fn regression_opt_in_scene_is_redrawn_under_damaged_glass() {
+        let bounds = Rect::new(0, 0, 100, 60);
+        let theme = Theme::GLASS;
+        let mut tree = Tree::<8>::new();
+        let root = tree
+            .column(
+                None,
+                Style::new()
+                    .width(Length::Fixed(100))
+                    .height(Length::Fixed(60)),
+            )
+            .unwrap();
+        let pane = tree
+            .column(
+                Some(root),
+                Style::new()
+                    .width(Length::Fixed(80))
+                    .height(Length::Fixed(50))
+                    .background(Surface::Surface)
+                    .round(Round::Medium),
+            )
+            .unwrap();
+        let label = tree.label(Some(pane), "Old", TextRole::Body).unwrap();
+        let mut partial = sumie::new(100, 60).unwrap();
+        tree.update(&partial, &theme, bounds);
+        tree.paint_frame(&mut partial, &theme, bounds).unwrap();
+        assert_eq!(tree.backdrop(), crate::Backdrop::None);
+        let before = partial.pixel(90, 20).unwrap();
+        tree.set_backdrop(theme.decor.backdrop);
+        assert!(tree.needs_frame());
+        tree.update(&partial, &theme, bounds);
+        tree.paint_frame(&mut partial, &theme, bounds).unwrap();
+        assert_ne!(before, partial.pixel(90, 20).unwrap());
+        tree.set_text(label, "New text");
+        tree.update(&partial, &theme, bounds);
+        tree.paint_frame(&mut partial, &theme, bounds).unwrap();
+        let mut full = sumie::new(100, 60).unwrap();
+        full.clear(theme.colors.background).unwrap();
+        tree.paint(&mut full, &theme).unwrap();
+        for y in 0..60 {
+            for x in 0..100 {
+                assert_eq!(partial.pixel(x, y), full.pixel(x, y), "at {x},{y}");
+            }
+        }
+    }
+
     /// A page of two colour halves with a frosted box over the seam, and the text node under its left corner.
     #[cfg(feature = "box-model")]
     fn frosted_page(frost: Surface) -> (Tree<16>, NodeId) {
@@ -1180,6 +1334,37 @@ mod tests {
                 assert_eq!(s.pixel(x, y), whole.pixel(x, y), "at {x},{y}");
             }
         }
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn regression_frost_damage_grows_through_long_reverse_order_chains() {
+        let mut tree = Tree::<16>::new();
+        let root = tree
+            .row(
+                None,
+                Style::new()
+                    .width(Length::Fixed(100))
+                    .height(Length::Fixed(40)),
+            )
+            .unwrap();
+        for x in [60, 50, 40, 30, 20, 10, 0] {
+            tree.column(
+                Some(root),
+                Style::new()
+                    .width(Length::Fixed(20))
+                    .height(Length::Fixed(20))
+                    .background(Surface::Frost)
+                    .pin(crate::Pin::TopLeft, x, 0),
+            )
+            .unwrap();
+        }
+        let r = screen();
+        tree.update(&r, &THEME, Rect::new(0, 0, 100, 40));
+        assert_eq!(
+            tree.grown_for_frost(Rect::new(1, 1, 1, 1), &THEME),
+            Rect::new(0, 0, 80, 20)
+        );
     }
 
     #[cfg(feature = "box-model")]

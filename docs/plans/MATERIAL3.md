@@ -122,8 +122,8 @@ danger are the page colour, not M3 roles; ignore them.
 
 1. Do **not** widen `Colors` (16 fields, 27 palettes, every host, every `const`). Add one new `Copy` struct
    `M3Roles` of 23 `Color` fields (the 18 missing roles and the five container steps; fixed roles left to M4), in `crates/fusuma-ui/src/palette_m3.rs`.
-2. `Palette` gets `pub m3: Option<M3Pair>` where `M3Pair { dark: M3Roles, light: M3Roles }`. `None` for the 27 existing
-   palettes.
+2. `Palette` gets `pub m3: Option<&'static M3Pair>` where `M3Pair { dark: M3Roles, light: M3Roles }`. `None` for the 28 existing
+   palettes. The shared pair keeps `Input::Palette` small and `Copy` without allocation; dynamic ownership is deferred to M4b.
 3. `M3Roles::derive(&Colors)` fills any palette that has none. It is today's `derived()` moved into code and extended:
    `secondary = text_muted`, `tertiary = info`, containers by `mix(surface, role, n)`, `inverse-surface = text`. Cyberdeck and
    Glass never call it for painting; only the token export and M2 hooks do. The derive rule is a stated proposal, not M3.
@@ -247,7 +247,7 @@ and Glass are untouched.
 
 | | Package | Size | Files | Done-check |
 |---|---|---|---|---|
-| [ ] | **M1a. Role data.** `M3Roles`, `Palette.m3: Option<M3Pair>`, `M3Roles::derive`, the generator reads an optional `m3` group (section 2.3). The 27 palettes stay `None` | M | `crates/fusuma-ui/src/{theme,palette_m3}.rs`, `crates/fusuma-ui/tests/design.rs`, `scripts/design.nu` | existing `design` tests unchanged and green; a test that `derive` of Fusuma's palette gives the 13 names `derived()` gives today, with the same values except `surface-container-lowest` |
+| [ ] | **M1a. Role data.** `M3Roles`, `Palette.m3: Option<&'static M3Pair>`, `M3Roles::derive`, the generator reads an optional `m3` group (section 2.3). The 28 existing palettes stay `None` | M | `crates/fusuma-ui/src/{theme,palette_m3}.rs`, `crates/fusuma-ui/tests/design.rs`, `scripts/design.nu` | existing `design` tests unchanged and green; a test that `derive` of Fusuma's palette gives the 13 names `derived()` gives today, with the same values except `surface-container-lowest` |
 | [ ] | **M1b. The baseline palette.** `design/palettes/material3/material3[-light].tokens.json` with the 16 roles (table 2.1) and the `m3` group (23 roles, 2.2), hex from dodai; `design/systems/material3.toml` copied from `fusuma.toml` with the numbers of M2 left at today's values; `Theme::MATERIAL3`; added to `systems()` | M | `design/palettes/material3/`, `design/systems/material3.toml`, `crates/fusuma-ui/src/{generated,theme}.rs`, `scripts/design.nu`, `design/tokens` | `design.nu check` clean; a test that each of the 23 roles equals dodai's hex, light and dark |
 | [ ] | **M1c. Contrast.** The contrast table in `design/spec/material3.md` for every pair M3 states (on-X on X, on-X-container on X-container, on-surface on each container, outline on surface) | S | `crates/fusuma-ui/tests/design.rs`, `design/spec/material3.md` | every pair at least 4.5 (3.0 for outline and large text); the table is in the spec |
 | [ ] | **M2a. State layers.** `StateLayer {hover 8, focus 10, press 10, drag 16}` in permille in the design TOML (`[state]`), a `state_layer(base, content, state)` function, used by the Material 3 hooks instead of `primary-hover` | S | `design/systems/material3.toml`, `crates/fusuma-ui/src/{theme,material3}.rs` | a test of the filled dark hover `#c4aff4` and press `#c1acf1` from `#d0bcff` and `#381e72`; focus ring is `secondary` |
@@ -263,7 +263,8 @@ and Glass are untouched.
 | [ ] | **M4b. Dynamic colour.** Seed to HCT tonal palettes to `M3Roles` (the 23 plus the fixed 12): `Palette::material(seed, dark)`; seed picker in the gallery | L | `crates/fusuma-ui/src/{hct,palette_m3}.rs` | same hex as Google's reference for ten seeds, including `6750A4` = the baseline above |
 
 POLISH.md has M4 as "dynamic colour" only; Expressive is split off here as M4a. If the owner wants M1 to M3 first, M4 stays
-as written.
+as written. M4b must first design ownership for runtime HCT pairs: M1 stores a static reference to avoid making every
+`Input` large. A host-owned table or handle is a possible approach; do not leak a pair per seed.
 
 ## 5. Open questions for the owner
 

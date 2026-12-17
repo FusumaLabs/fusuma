@@ -1828,6 +1828,8 @@ pub struct Tree<const N: usize> {
     /// Every slot before this one is in use: where the search for a free slot starts, so building many nodes is not quadratic.
     pub(crate) free_from: usize,
     pub(crate) root: Option<u16>,
+    /// Optional host-selected scene behind the page.
+    pub(crate) backdrop: crate::Backdrop,
     /// The last place the pointer was, if it is over the tree.
     pub(crate) pointer: Option<Point>,
     /// The widget that gets the release of a press.
@@ -2000,6 +2002,7 @@ impl<const N: usize> Tree<N> {
             spin_rest: 0,
             free_from: 0,
             root: None,
+            backdrop: crate::Backdrop::None,
             pointer: None,
             captured: None,
             drag: None,
@@ -3322,6 +3325,21 @@ impl<const N: usize> Tree<N> {
         self.pieces.clear();
         let clipped = self.damage.take()?.intersect(&limit);
         (!clipped.is_empty()).then_some(clipped)
+    }
+
+    /// Chooses the optional scene behind the page. A new tree has no backdrop; a host can use
+    /// `theme.decor.backdrop` to opt into the scene suggested by its design. A change redraws the page.
+    pub fn set_backdrop(&mut self, backdrop: crate::Backdrop) {
+        if self.backdrop != backdrop {
+            self.backdrop = backdrop;
+            self.invalidate();
+        }
+    }
+
+    /// The host-selected scene behind the page.
+    #[must_use]
+    pub const fn backdrop(&self) -> crate::Backdrop {
+        self.backdrop
     }
 
     /// Asks for everything to be painted again, for a change the tree cannot see: another theme.

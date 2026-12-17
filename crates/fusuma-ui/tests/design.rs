@@ -796,19 +796,11 @@ fn files() -> Vec<(String, String)> {
     for s in systems() {
         out.push((
             format!("design/tokens/{}/{}.tokens.json", s.id, s.id),
-            tokens(
-                &s.theme,
-                &s.palette.dark,
-                s.palette.m3.as_ref().map(|m| &m.dark),
-            ),
+            tokens(&s.theme, &s.palette.dark, s.palette.m3.map(|m| &m.dark)),
         ));
         out.push((
             format!("design/tokens/{}/{}-light.tokens.json", s.id, s.id),
-            tokens(
-                &s.theme,
-                &s.palette.light,
-                s.palette.m3.as_ref().map(|m| &m.light),
-            ),
+            tokens(&s.theme, &s.palette.light, s.palette.m3.map(|m| &m.light)),
         ));
         out.push((format!("design/spec/{}.md", s.id), spec(&s)));
     }
@@ -817,11 +809,11 @@ fn files() -> Vec<(String, String)> {
         let n = p.name;
         out.push((
             format!("design/palettes/{n}/{n}.tokens.json"),
-            palette_tokens(&p.dark, p.m3.as_ref().map(|m| &m.dark)),
+            palette_tokens(&p.dark, p.m3.map(|m| &m.dark)),
         ));
         out.push((
             format!("design/palettes/{n}/{n}-light.tokens.json"),
-            palette_tokens(&p.light, p.m3.as_ref().map(|m| &m.light)),
+            palette_tokens(&p.light, p.m3.map(|m| &m.light)),
         ));
     }
     out
@@ -888,6 +880,18 @@ background 141218 fef7ff\nsurface 1d1b20 f7f2fa\nsurface-raised 2b2930 ece6f0\nb
             .m3
             .is_none()
     );
+}
+
+#[test]
+fn material_roles_do_not_make_every_input_large() {
+    use fusuma_ui::Input;
+    assert!(core::mem::size_of::<Input>() <= 160);
+    let input = Input::Palette(Palette::MATERIAL3);
+    let Input::Palette(p) = input else {
+        panic!("expected palette input")
+    };
+    assert_eq!(p, Palette::MATERIAL3);
+    assert_eq!(p.m3.unwrap().dark, Palette::MATERIAL3.m3.unwrap().dark);
 }
 
 #[test]
@@ -963,11 +967,7 @@ fn every_palette_has_its_colour_tokens_in_both_modes() {
 #[test]
 fn the_tokens_are_valid_and_carry_every_role_and_number() {
     for s in systems() {
-        let t = tokens(
-            &s.theme,
-            &s.palette.dark,
-            s.palette.m3.as_ref().map(|m| &m.dark),
-        );
+        let t = tokens(&s.theme, &s.palette.dark, s.palette.m3.map(|m| &m.dark));
         // 16 roles, the roles under other names, and a fill, an outline and a text colour for each of the 3 buttons in 4
         // states and a fill and a text colour for each of the 4 list rows.
         let colors = 16 + derived(&s.palette.dark).len() + 19 + 3 * 4 * 3 + 4 * 2;

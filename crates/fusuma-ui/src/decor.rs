@@ -38,7 +38,7 @@ pub struct Decor {
     pub quiet_splitter: bool,
     /// Flatten raised page cards while retaining elevation on floating panels.
     pub flat_cards: bool,
-    /// Optional scene painted behind the page.
+    /// Scene suggested to a host; the tree paints none until the host opts in with `Tree::set_backdrop`.
     pub backdrop: Backdrop,
     /// Treat ordinary page cards as frosted surfaces.
     pub frost_panels: bool,

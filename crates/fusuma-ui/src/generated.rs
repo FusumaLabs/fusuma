@@ -723,7 +723,7 @@ pub(crate) const MATERIAL3: Palette = Palette {
         warning: Color::rgb(142, 100, 2),
         info: Color::rgb(0, 110, 190),
     },
-    m3: Some(M3Pair {
+    m3: Some(&M3Pair {
         dark: M3Roles {
             primary_container: Color::rgb(79, 55, 139),
             on_primary_container: Color::rgb(234, 221, 255),
@@ -1492,11 +1492,11 @@ pub(crate) const GLASS_THEME: Theme = Theme {
         flat_cards: false,
         backdrop: Backdrop::Blobs,
         frost_panels: true,
-        frost_floor: 208,
+        frost_floor: 232,
         frost_saturation: 1400,
         edge_light: 90,
         frost_blur: 14,
-        frost_tint: 210,
+        frost_tint: 232,
         chase_loading: false,
         select_fx: SelectFx::None,
     },

@@ -643,8 +643,9 @@ pub struct Palette {
     pub dark: Colors,
     /// The light theme's colours.
     pub light: Colors,
-    /// Optional explicit Material roles. Palettes without them can use [`crate::M3Roles::derive`].
-    pub m3: Option<crate::M3Pair>,
+    /// Optional static Material roles. Palettes without them can use [`crate::M3Roles::derive`].
+    /// A shared pair keeps this value small enough to pass as an input without allocation.
+    pub m3: Option<&'static crate::M3Pair>,
 }
 
 impl Palette {

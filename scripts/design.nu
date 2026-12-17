@@ -86,7 +86,7 @@ export def palettes_rs [dir: string]: nothing -> string {
         if $dm == null {
             $out += "    m3: None,\n"
         } else {
-            $out += "    m3: Some(M3Pair {\n"
+            $out += "    m3: Some(&M3Pair {\n"
             for mode in [[field data]; [dark $dm] [light $lm]] {
                 let m = (m3-checked $mode.data $"($name) ($mode.field)")
                 $out += $"        ($mode.field): M3Roles {\n"
@@ -129,6 +129,11 @@ export def flat-cards [decor: record, name: string]: nothing -> bool {
 
 # Validate the optional scene and frost tokens before generating Rust.
 export def glass-decor [decor: record, name: string]: nothing -> record {
+    let allowed = [ticks hatch dots frame lattice bar outline quiet_splitter flat_cards backdrop frost_panels frost_floor frost_saturation edge_light frost_blur frost_tint chase_loading select_fx]
+    let unknown = ($decor | columns | where { $in not-in $allowed })
+    if not ($unknown | is-empty) {
+        error make { msg: $"($name): unknown decor keys: ($unknown | str join ', ')" }
+    }
     let backdrop = ($decor | get -o backdrop | default 'none')
     if ($backdrop | describe) != 'string' or $backdrop not-in [none blobs] {
         error make { msg: $"($name): decor.backdrop must be none or blobs" }
@@ -138,7 +143,7 @@ export def glass-decor [decor: record, name: string]: nothing -> record {
         error make { msg: $"($name): decor.frost_panels must be a boolean" }
     }
     mut result = {backdrop: (if $backdrop == 'blobs' { 'Blobs' } else { 'None' }), panels: $panels}
-    for spec in [[key fallback max]; [frost_floor 0 255] [frost_saturation 1000 65535] [edge_light 0 255]] {
+    for spec in [[key fallback max]; [frost_floor 0 255] [frost_saturation 1000 65535] [edge_light 0 255] [frost_blur 6 255] [frost_tint 140 255]] {
         let value = ($decor | get -o $spec.key | default $spec.fallback)
         if ($value | describe) != 'int' or $value < 0 or $value > $spec.max {
             error make { msg: $"($name): decor.($spec.key) must be an integer in 0..($spec.max)" }
@@ -188,7 +193,7 @@ export def generated_rs []: nothing -> string {
 
 def "main generate" [] {
     generated_rs | save --force crates/fusuma-ui/src/generated.rs
-    ^cargo fmt -p fusuma-ui
+    ^rustfmt --edition 2024 crates/fusuma-ui/src/generated.rs
     print "wrote crates/fusuma-ui/src/generated.rs"
 }
 

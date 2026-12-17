@@ -4,7 +4,7 @@
 
 use std/assert
 use runner.nu *
-use ../design.nu [leaves system_files flat compact-checked flat-cards m3-checked m3-pair-checked]
+use ../design.nu [leaves system_files flat compact-checked flat-cards glass-decor m3-checked m3-pair-checked]
 
 def "test design: a token leaf is a node with a value, groups are counted through" [] {
     assert equal (leaves { color: { a: { "$type": "color", "$value": "#000000" }, b: { "$type": "color", "$value": "#ffffff" } }, size: { x: { "$type": "number", "$value": 1 } } }) 3
@@ -46,6 +46,17 @@ def "test design: flat cards requires a boolean" [] {
     assert equal (flat-cards {flat_cards: false} "test") false
     let err = (try { flat-cards {flat_cards: "true"} "test"; "" } catch { |e| $e.msg })
     assert ($err | str contains "decor.flat_cards must be a boolean")
+}
+
+def "test design: glass decor is typed and bounded" [] {
+    let defaults = (glass-decor {} 'test')
+    assert equal $defaults {backdrop: 'None', panels: false, frost_floor: 0, frost_saturation: 1000, edge_light: 0, frost_blur: 6, frost_tint: 140}
+    let good = (glass-decor {backdrop: 'blobs', frost_panels: true, frost_floor: 208, frost_saturation: 1400, edge_light: 90} 'test')
+    assert equal $good {backdrop: 'Blobs', panels: true, frost_floor: 208, frost_saturation: 1400, edge_light: 90, frost_blur: 6, frost_tint: 140}
+    for bad in [{backdrop: 'blob'} {frost_panels: 'yes'} {frost_floor: -1} {frost_floor: 256} {frost_saturation: 65536} {edge_light: 256} {edge_light: '90'} {frost_saturaton: 1400} {frost_blur: 256}] {
+        let err = (try { glass-decor $bad 'test'; '' } catch { |e| $e.msg })
+        assert (($err | str contains 'decor.') or ($err | str contains 'unknown decor keys'))
+    }
 }
 
 def "test design: material roles reject misspellings and invalid values" [] {
