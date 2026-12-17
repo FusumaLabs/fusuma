@@ -3193,7 +3193,7 @@ fn boxed_wide<'a, V: fusuma::View<PageMsg> + 'a>(
 
 /// The title of a card: a small bar in the brand colour (the tick of the cyberdeck, the seal of the washi) and the name.
 fn heading<'a>(look: Look, title: &'a str) -> impl fusuma::View<PageMsg> + 'a {
-    row((
+    let title_row = row((
         // A grid of text cells has no room for a 3 px mark.
         (look.card_w > 0).then(|| {
             row(())
@@ -3209,7 +3209,19 @@ fn heading<'a>(look: Look, title: &'a str) -> impl fusuma::View<PageMsg> + 'a {
     ))
     .gap(6) // px: legacy heading mark-to-label spacing
     .width(Length::Fill(1))
-    .align(CrossAlign::Center)
+    .align(CrossAlign::Center);
+    // Extra room above the heading distinguishes it from the content below without changing the card inset.
+    #[cfg(feature = "box-model")]
+    let title_row = {
+        let none = 0; // px: no additional inset on other sides
+        let top = if look.fusuma_panels {
+            u8::try_from(look.xs).unwrap_or(u8::MAX)
+        } else {
+            none
+        };
+        title_row.padding_sides(none, top, none, none)
+    };
+    title_row
 }
 
 /// The List page.

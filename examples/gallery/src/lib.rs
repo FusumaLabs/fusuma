@@ -3974,6 +3974,10 @@ mod tests {
             let card = tree.parent(content).unwrap();
             let heading = tree.first_child(card).unwrap();
             let label = tree.find(pages::wid::LIST_LABEL).unwrap();
+            #[cfg(feature = "box-model")]
+            let title = tree
+                .rect(tree.find_text(heading, "Items").unwrap())
+                .unwrap();
             let (card, heading, list, label) = (
                 tree.rect(card).unwrap(),
                 tree.rect(heading).unwrap(),
@@ -3985,6 +3989,8 @@ mod tests {
             assert_eq!(heading.y - card.y, space, "{density:?}");
             assert_eq!(list.y - heading.bottom(), space, "{density:?}");
             assert_eq!(label.y - list.bottom(), space, "{density:?}");
+            #[cfg(feature = "box-model")]
+            assert!(title.y - card.y > list.y - heading.bottom(), "{density:?}");
         }
     }
 
@@ -6191,19 +6197,27 @@ mod tests {
     /// When screenshots are requested, show the Effects controls below the first viewport as well.
     #[test]
     fn the_glass_frost_controls_are_written_when_asked() {
-        let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") else { return };
+        let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") else {
+            return;
+        };
         for dark in [true, false] {
             let (mut s, mut r) = app();
             choose_design(&mut s, Design::Glass);
-            if !dark { toggle_theme(&mut s); }
+            if !dark {
+                toggle_theme(&mut s);
+            }
             go(&mut s, Page::Effects);
             s.frame(&mut r).unwrap();
             s.pointer(Pointer::Wheel(Point::new(700, 400), 400));
             s.frame(&mut r).unwrap();
             std::fs::write(
-                std::format!("{dir}/glass-{}-Effects-scrolled.png", if dark { "dark" } else { "light" }),
+                std::format!(
+                    "{dir}/glass-{}-Effects-scrolled.png",
+                    if dark { "dark" } else { "light" }
+                ),
                 fusuma::sumie::png(&r).unwrap(),
-            ).unwrap();
+            )
+            .unwrap();
         }
     }
 
@@ -6222,7 +6236,11 @@ mod tests {
             (14, 910),
             "the sliders show the design defaults"
         );
-        assert!(s.tree().semantics().any(|n| n.name == "Tint may be raised to keep text readable."));
+        assert!(
+            s.tree()
+                .semantics()
+                .any(|n| n.name == "Tint may be raised to keep text readable.")
+        );
         s.send(pages::PageMsg::FrostTint(400));
         s.frame(&mut r).unwrap();
         assert_eq!(
