@@ -330,42 +330,50 @@ fn rasterize(
         None => DrawSettings::unhinted(Ppem::new(size), LocationRef::default()),
     };
     glyph.draw(settings, &mut pen).ok()?;
-    if pen.cmds.is_empty() || pen.lo.0 > pen.hi.0 {
-        return Some(Mask::default());
+    pen.mask()
+}
+
+impl Pen {
+    /// The coverage of the outline collected: empty when it has no point.
+    fn mask(&self) -> Option<Mask> {
+        // No command has no point, and a command that is not a point (a close) leaves the box as it was.
+        if self.lo.0 > self.hi.0 {
+            return Some(Mask::default());
+        }
+        // The box of whole pixels round the outline (its points bound its curves).
+        let sub = fill::SUB as i32;
+        let (left, top) = (self.lo.0.div_euclid(sub), self.lo.1.div_euclid(sub));
+        let (right, bottom) = (self.hi.0.div_euclid(sub) + 1, self.hi.1.div_euclid(sub) + 1);
+        let (w, h) = ((right - left) as u32, (bottom - top) as u32);
+        if w > 2048 || h > 2048 {
+            return None;
+        }
+        let outline = fill::Outline::fill_units(&self.cmds).ok()?;
+        let mut alpha = alloc::vec![0u8; w as usize * h as usize];
+        let (x0, y0) = (i64::from(left), i64::from(top));
+        fill::rasterize(
+            &outline,
+            fill::Rule::NonZero,
+            (x0, y0, i64::from(right), i64::from(bottom)),
+            |y, x, run| {
+                let at = (y - y0) as usize * w as usize + (x - x0) as usize;
+                match run {
+                    fill::Run::Solid(n) => alpha[at..at + n].fill(255),
+                    fill::Run::Edge(a) => alpha[at..at + a.len()].copy_from_slice(a),
+                }
+            },
+        )
+        .ok()?;
+        Some(Mask {
+            left,
+            top,
+            w,
+            h,
+            alpha,
+            colors: Vec::new(),
+            serial: 0,
+        })
     }
-    // The box of whole pixels round the outline (its points bound its curves).
-    let sub = fill::SUB as i32;
-    let (left, top) = (pen.lo.0.div_euclid(sub), pen.lo.1.div_euclid(sub));
-    let (right, bottom) = (pen.hi.0.div_euclid(sub) + 1, pen.hi.1.div_euclid(sub) + 1);
-    let (w, h) = ((right - left) as u32, (bottom - top) as u32);
-    if w > 2048 || h > 2048 {
-        return None;
-    }
-    let outline = fill::Outline::fill_units(&pen.cmds).ok()?;
-    let mut alpha = alloc::vec![0u8; w as usize * h as usize];
-    let (x0, y0) = (i64::from(left), i64::from(top));
-    fill::rasterize(
-        &outline,
-        fill::Rule::NonZero,
-        (x0, y0, i64::from(right), i64::from(bottom)),
-        |y, x, run| {
-            let at = (y - y0) as usize * w as usize + (x - x0) as usize;
-            match run {
-                fill::Run::Solid(n) => alpha[at..at + n].fill(255),
-                fill::Run::Edge(a) => alpha[at..at + a.len()].copy_from_slice(a),
-            }
-        },
-    )
-    .ok()?;
-    Some(Mask {
-        left,
-        top,
-        w,
-        h,
-        alpha,
-        colors: Vec::new(),
-        serial: 0,
-    })
 }
 
 /// Collects an outline in 1/256 px, `y` down, moved by `off`, and the box of its points.
@@ -411,7 +419,475 @@ impl OutlinePen for Pen {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
+    use fusuma_fonts::FontSet;
+    use fusuma_render::{Color, Font};
+
     use super::*;
+
+    /// Google's COLRv1 test glyphs (`tests/fonts/README.md`), from U+F0100.
+    static COLR: &[u8] = include_bytes!("../../tests/fonts/colr_1.ttf");
+
+    /// A glyph given to the caller: where, and its mask.
+    type Drawn = ((i64, i64), Mask);
+
+    /// `text` laid out in the sans at `size` and placed with its top left at `origin`: whether the font was there, and
+    /// each glyph drawn (where, and its mask).
+    fn lay(g: &mut Glyphs, text: &str, size: u32, origin: (f32, f32)) -> (bool, Vec<Drawn>) {
+        let mut got = Vec::new();
+        let found = g.draw_layout(
+            text,
+            Font::Sans,
+            size,
+            Color::WHITE,
+            |_| Some(origin),
+            |p| got.push((p.at, p.mask.clone())),
+        );
+        (found, got)
+    }
+
+    #[test]
+    fn the_text_engine_has_the_fonts_the_glyphs_were_given() {
+        // No family at all: nothing to lay out in, and nothing placed. Given one later, with the engine made or not yet.
+        let mut g = Glyphs::new(FontSet::NONE);
+        assert!(!g.with(|e| e.has(Font::Sans)));
+        assert!(!lay(&mut g, "Hi", 20, (0.0, 0.0)).0);
+        g.set_fonts(FontSet::default());
+        assert_eq!(g.fonts, FontSet::default());
+        assert!(g.with(|e| e.has(Font::Sans)));
+        let (found, got) = lay(&mut g, "Hi", 20, (0.0, 0.0));
+        assert!(found && got.len() == 2);
+        let mut g = Glyphs::new(FontSet::NONE);
+        g.set_fonts(FontSet::default());
+        assert!(g.with(|e| e.has(Font::Sans)), "before the engine is made");
+    }
+
+    #[test]
+    fn a_fallback_font_is_kept_and_the_engine_made_later_has_it() {
+        let mut g = Glyphs::new(FontSet::default());
+        assert!(!g.add_fallback(b"not a font"));
+        assert!(g.fallbacks.is_empty());
+        assert!(g.add_fallback(COLR));
+        assert_eq!(g.fallbacks.len(), 1);
+        // A new set of glyphs given a fallback before its engine exists: the character the sans has not comes from it.
+        let mut g = Glyphs::new(FontSet::default());
+        g.fallbacks.push(COLR);
+        let from_colr = g.with(|e| {
+            let laid = e.layout("\u{F0100}", Font::Sans, 40).unwrap();
+            laid.runs.iter().any(|r| r.font.data.data() == COLR)
+        });
+        assert!(from_colr);
+    }
+
+    #[test]
+    fn glyphs_say_how_many_masks_they_keep() {
+        let mut g = Glyphs::default();
+        assert_eq!(std::format!("{g:?}"), "Glyphs { masks: 0, .. }");
+        lay(&mut g, "Hi", 20, (0.0, 0.0));
+        assert_eq!(std::format!("{g:?}"), "Glyphs { masks: 2, .. }");
+    }
+
+    #[test]
+    fn each_mask_made_has_the_next_serial_from_one_and_is_kept() {
+        let mut g = Glyphs::default();
+        let (_, got) = lay(&mut g, "Hi", 20, (0.0, 0.0));
+        assert_eq!(got.iter().map(|g| g.1.serial).collect::<Vec<_>>(), [1, 2]);
+        // The same glyphs again: the masks kept, not made again.
+        let (_, again) = lay(&mut g, "Hi", 20, (0.0, 0.0));
+        assert_eq!(again.iter().map(|g| g.1.serial).collect::<Vec<_>>(), [1, 2]);
+        let (_, more) = lay(&mut g, "o", 20, (0.0, 0.0));
+        assert_eq!(more[0].1.serial, 3);
+    }
+
+    #[test]
+    fn a_mask_is_kept_by_the_size_in_sixtyfourths_of_a_pixel_of_the_em() {
+        // A 20 px line is an em of 20 * 100 / 121 = 16.5289 px, which is 1057.85 sixtyfourths: 1058.
+        let mut g = Glyphs::default();
+        lay(&mut g, "Hi", 20, (0.0, 0.0));
+        assert!(
+            g.masks.keys().all(|k| k.ppem == 1058),
+            "{:?}",
+            g.masks.keys()
+        );
+        assert_eq!(g.hints.keys().map(|k| k.1).collect::<Vec<_>>(), [1058]);
+    }
+
+    #[test]
+    fn each_glyph_goes_where_the_origin_and_its_own_place_in_the_line_put_it() {
+        let mut g = Glyphs::default();
+        let mut own = Vec::new();
+        let mut got = Vec::new();
+        let found = g.draw_layout(
+            "Hi",
+            Font::Sans,
+            20,
+            Color::WHITE,
+            |l| {
+                own = l.runs[0].glyphs.clone();
+                Some((10.0, 20.0))
+            },
+            |p| got.push(p.at),
+        );
+        assert!(found);
+        assert_eq!(got.len(), 2);
+        // The second glyph is a letter's width from the first, the baseline well below the top of the line.
+        assert!(own[1].x > 5.0 && own[0].y > 8.0, "{own:?}");
+        for (glyph, at) in own.iter().zip(&got) {
+            let (px, _, py) = snap(10.0 + glyph.x, 20.0 + glyph.y);
+            assert_eq!(*at, (px, py));
+        }
+        // Placed by an origin that is not there: nothing, though the font was found.
+        let mut n = 0;
+        let found = g.draw_layout("Hi", Font::Sans, 20, Color::WHITE, |_| None, |_| n += 1);
+        assert!(found && n == 0);
+    }
+
+    #[test]
+    fn a_glyph_with_nothing_to_draw_is_not_given_to_the_caller() {
+        let mut g = Glyphs::default();
+        assert_eq!(lay(&mut g, "a b", 20, (0.0, 0.0)).1.len(), 2, "the space");
+        assert_eq!(lay(&mut g, "   ", 20, (0.0, 0.0)).1.len(), 0);
+    }
+
+    #[test]
+    fn the_masks_kept_are_emptied_only_when_there_are_more_than_the_most() {
+        let dummy = |glyph| Key {
+            font: (0, 0),
+            glyph,
+            ppem: 0,
+            sub: 0,
+            fg: 0,
+        };
+        let mut g = Glyphs::default();
+        for i in 0..KEPT as u32 {
+            g.masks.insert(dummy(i), Mask::default());
+        }
+        // As many as the most: none goes. One more: they all go before the next is made.
+        lay(&mut g, "H", 20, (0.0, 0.0));
+        assert_eq!(g.masks.len(), KEPT + 1);
+        lay(&mut g, "e", 20, (0.0, 0.0));
+        assert_eq!(g.masks.len(), 1);
+        // Few: kept (the same mask, the same serial).
+        let (_, a) = lay(&mut g, "e", 20, (0.0, 0.0));
+        let (_, b) = lay(&mut g, "e", 20, (0.0, 0.0));
+        assert_eq!(a[0].1.serial, b[0].1.serial);
+        assert_eq!(g.masks.len(), 1);
+    }
+
+    #[cfg(feature = "icons")]
+    #[test]
+    fn the_icon_masks_kept_are_emptied_only_when_there_are_more_than_the_most() {
+        let mut g = Glyphs::default();
+        let mut made = 0;
+        let mut ask = |g: &mut Glyphs, c: char, size: u32| {
+            let mut fresh = false;
+            let serial = g
+                .icon(c, size, || {
+                    fresh = true;
+                    Mask::default()
+                })
+                .serial;
+            made += u32::from(fresh);
+            (fresh, serial)
+        };
+        // Serials count the masks made, from one.
+        assert_eq!(ask(&mut g, 'a', 1), (true, 1));
+        assert_eq!(ask(&mut g, 'a', 2), (true, 2));
+        assert_eq!(ask(&mut g, 'a', 1), (false, 1), "kept");
+        for size in 3..=KEPT as u32 {
+            ask(&mut g, 'a', size);
+        }
+        assert_eq!(g.icons.len(), KEPT);
+        // As many as the most: none goes. One more: they all go before the next is made.
+        assert!(!ask(&mut g, 'a', 1).0);
+        assert!(ask(&mut g, 'b', 1).0);
+        assert_eq!(g.icons.len(), KEPT + 1);
+        assert!(ask(&mut g, 'a', 1).0, "gone");
+        assert_eq!(g.icons.len(), 1);
+        assert_eq!(made as usize, KEPT + 2);
+    }
+
+    #[test]
+    fn a_point_of_a_glyph_is_rounded_to_a_256th_of_a_pixel_with_y_down_and_clamped() {
+        let mut pen = Pen {
+            cmds: Vec::new(),
+            off: (0.0, 0.0),
+            lo: (i32::MAX, i32::MAX),
+            hi: (i32::MIN, i32::MIN),
+        };
+        // One pixel is 256: x to the right, y up in the font and down here.
+        assert_eq!(pen.pt(1.0, 2.0), Point::new(256, -512));
+        // Rounded to the nearest, a half up: 1.5 256ths (exact in binary) is 2, -1.5 is -1; the font's y -1.5 is 1.5 down.
+        let q = 1.0 / 256.0;
+        assert_eq!(pen.pt(1.5 * q, 0.0), Point::new(2, 0));
+        assert_eq!(pen.pt(1.4 * q, 0.0), Point::new(1, 0));
+        assert_eq!(pen.pt(-1.5 * q, 0.0), Point::new(-1, 0));
+        assert_eq!(pen.pt(-1.6 * q, 0.0), Point::new(-2, 0));
+        assert_eq!(pen.pt(0.0, -1.5 * q), Point::new(0, 2));
+        assert_eq!(pen.pt(0.0, 1.5 * q), Point::new(0, -1));
+        // Far outside: 2^28 and -2^28 at most.
+        assert_eq!(pen.pt(1e9, 1e9), Point::new(1 << 28, -(1 << 28)));
+        assert_eq!(pen.pt(-1e9, -1e9), Point::new(-(1 << 28), 1 << 28));
+        // The box of the points seen.
+        assert_eq!(
+            (pen.lo, pen.hi),
+            ((-(1 << 28), -(1 << 28)), (1 << 28, 1 << 28))
+        );
+        // Moved by `off` (in 256ths) before it is rounded.
+        let mut pen = Pen {
+            cmds: Vec::new(),
+            off: (128.0, 64.0),
+            lo: (i32::MAX, i32::MAX),
+            hi: (i32::MIN, i32::MIN),
+        };
+        assert_eq!(pen.pt(1.0, 2.0), Point::new(384, -448));
+        assert_eq!((pen.lo, pen.hi), ((384, -448), (384, -448)));
+    }
+
+    #[test]
+    fn the_pen_keeps_each_command_of_the_outline_in_order() {
+        let mut pen = Pen {
+            cmds: Vec::new(),
+            off: (0.0, 0.0),
+            lo: (i32::MAX, i32::MAX),
+            hi: (i32::MIN, i32::MIN),
+        };
+        pen.move_to(1.0, 1.0);
+        pen.line_to(2.0, 1.0);
+        pen.quad_to(3.0, 1.0, 3.0, 2.0);
+        pen.curve_to(3.0, 3.0, 2.0, 3.0, 1.0, 3.0);
+        pen.close();
+        let p = |x: i32, y: i32| Point::new(x * 256, -y * 256);
+        assert_eq!(
+            pen.cmds,
+            [
+                PathCmd::MoveTo(p(1, 1)),
+                PathCmd::LineTo(p(2, 1)),
+                PathCmd::QuadTo(p(3, 1), p(3, 2)),
+                PathCmd::CubicTo(p(3, 3), p(2, 3), p(1, 3)),
+                PathCmd::Close,
+            ]
+        );
+        assert_eq!((pen.lo, pen.hi), ((256, -3 * 256), (3 * 256, -256)));
+    }
+
+    #[test]
+    fn a_font_with_outlines_can_be_hinted_at_a_size() {
+        let g = Glyphs::default();
+        let font = g.with(|e| e.layout("H", Font::Sans, 20).unwrap().runs[0].font.clone());
+        assert!(hinting(&font, 16.5).is_some());
+    }
+
+    /// The font and glyph of `c` in the sans, as the engine lays it out.
+    fn sans_glyph(c: char) -> (fusuma_text::FontData, u32) {
+        let g = Glyphs::default();
+        g.with(|e| {
+            let laid = e
+                .layout(c.encode_utf8(&mut [0; 4]), Font::Sans, 20)
+                .unwrap();
+            (laid.runs[0].font.clone(), laid.runs[0].glyphs[0].id)
+        })
+    }
+
+    /// The box of the points of an outline, in the font's y up.
+    struct Extent([f32; 4]);
+
+    impl Extent {
+        fn add(&mut self, x: f32, y: f32) {
+            let [x0, x1, y0, y1] = self.0;
+            self.0 = [x0.min(x), x1.max(x), y0.min(y), y1.max(y)];
+        }
+    }
+
+    impl OutlinePen for Extent {
+        fn move_to(&mut self, x: f32, y: f32) {
+            self.add(x, y);
+        }
+        fn line_to(&mut self, x: f32, y: f32) {
+            self.add(x, y);
+        }
+        fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+            self.add(cx, cy);
+            self.add(x, y);
+        }
+        fn curve_to(&mut self, ax: f32, ay: f32, bx: f32, by: f32, x: f32, y: f32) {
+            self.add(ax, ay);
+            self.add(bx, by);
+            self.add(x, y);
+        }
+        fn close(&mut self) {}
+    }
+
+    /// The box of glyph `id`'s unhinted outline at `size` px per em, moved `sub` sixteenths across, drawn here by the
+    /// font's own outline (not by the pen of `rasterize`): left, right, top and bottom in pixels, y down.
+    fn ink_box(font: &fusuma_text::FontData, id: u32, size: f32, sub: u8) -> (f32, f32, f32, f32) {
+        let face = skrifa::FontRef::from_index(font.data.data(), font.index).unwrap();
+        let glyph = face.outline_glyphs().get(skrifa::GlyphId::new(id)).unwrap();
+        let mut extent = Extent([f32::MAX, f32::MIN, f32::MAX, f32::MIN]);
+        let settings = DrawSettings::unhinted(Ppem::new(size), LocationRef::default());
+        glyph.draw(settings, &mut extent).unwrap();
+        let [x0, x1, y0, y1] = extent.0;
+        let s = f32::from(sub) / 16.0;
+        (x0 + s, x1 + s, -y1, -y0)
+    }
+
+    #[test]
+    fn the_mask_of_a_bar_is_the_area_it_covers_in_the_box_of_the_pixels_it_touches() {
+        // The sans's I is a plain bar (a rectangle): the coverage of a pixel is the area of the bar in it. Moved across by
+        // `sub` sixteenths of a pixel, the box and the coverage move with it.
+        let (font, id) = sans_glyph('I');
+        for sub in [0u8, 4, 8, 15] {
+            let m = rasterize(&font, id, 40.0, sub, None).unwrap();
+            let (x0, x1, y0, y1) = ink_box(&font, id, 40.0, sub);
+            let (left, top) = (x0.floor() as i32, y0.floor() as i32);
+            let (right, bottom) = (x1.floor() as i32 + 1, y1.floor() as i32 + 1);
+            assert_eq!(
+                (m.left, m.top, m.w, m.h),
+                (left, top, (right - left) as u32, (bottom - top) as u32),
+                "sub {sub}"
+            );
+            assert_eq!(m.alpha.len(), (m.w * m.h) as usize);
+            let overlap =
+                |a: f32, b: f32, p: i32| (b.min(p as f32 + 1.0) - a.max(p as f32)).max(0.0);
+            for r in 0..m.h {
+                for c in 0..m.w {
+                    let (px, py) = (left + c as i32, top + r as i32);
+                    let want = 255.0 * overlap(x0, x1, px) * overlap(y0, y1, py);
+                    let got = f32::from(m.alpha[(r * m.w + c) as usize]);
+                    assert!(
+                        (got - want).abs() <= 1.0,
+                        "sub {sub} at ({c}, {r}): {got} for {want}"
+                    );
+                }
+            }
+            assert!(m.alpha.contains(&255));
+        }
+    }
+
+    fn new_pen() -> Pen {
+        Pen {
+            cmds: Vec::new(),
+            off: (0.0, 0.0),
+            lo: (i32::MAX, i32::MAX),
+            hi: (i32::MIN, i32::MIN),
+        }
+    }
+
+    #[test]
+    fn an_outline_with_no_point_has_an_empty_mask_even_with_a_close() {
+        // Nothing collected, and a close alone (a command with no point): no box to compute, no panic (debug builds trap
+        // an overflow of the box of nothing).
+        let none = new_pen().mask().unwrap();
+        assert_eq!((none.w, none.h, none.alpha.len()), (0, 0, 0));
+        let mut pen = new_pen();
+        pen.close();
+        assert_eq!(pen.cmds, [PathCmd::Close]);
+        let closed = pen.mask().unwrap();
+        assert_eq!((closed.w, closed.h, closed.alpha.len()), (0, 0, 0));
+    }
+
+    #[test]
+    fn an_outline_as_thin_as_a_line_still_has_a_mask_of_the_pixels_it_touches() {
+        // All its points on x = 3 (the 256ths 768): the box is the one pixel column 3 and the rows -2 to 0, with nothing
+        // covered (it has no area). It is a mask all the same, as it always was.
+        let mut pen = new_pen();
+        pen.move_to(3.0, 0.0);
+        pen.line_to(3.0, 2.0);
+        pen.close();
+        let m = pen.mask().unwrap();
+        assert_eq!((m.left, m.top, m.w, m.h), (3, -2, 1, 3));
+        assert_eq!(m.alpha, [0, 0, 0]);
+    }
+
+    #[test]
+    fn a_glyph_with_no_outline_has_an_empty_mask() {
+        let (font, id) = sans_glyph(' ');
+        let m = rasterize(&font, id, 40.0, 0, None).unwrap();
+        assert_eq!((m.w, m.h, m.alpha.len()), (0, 0, 0));
+    }
+
+    /// The boxes `rasterize` makes for glyph `id` at ems from `from` up by a quarter pixel, `n` of them: `None` where it
+    /// makes none.
+    fn boxes(font: &fusuma_text::FontData, id: u32, from: f32, n: u32) -> Vec<Option<(u32, u32)>> {
+        (0..n)
+            .map(|k| rasterize(font, id, from + k as f32 * 0.25, 0, None).map(|m| (m.w, m.h)))
+            .collect()
+    }
+
+    /// Whole boxes up to a `side` of 2048 pixels, then none: the last made is exactly 2048.
+    fn made_up_to_2048(got: &[Option<(u32, u32)>], side: fn((u32, u32)) -> u32) {
+        let first_none = got
+            .iter()
+            .position(Option::is_none)
+            .expect("a size too big");
+        assert!(first_none > 0, "{got:?}");
+        assert!(got[first_none..].iter().all(Option::is_none), "{got:?}");
+        assert_eq!(side(got[first_none - 1].unwrap()), 2048, "{got:?}");
+        assert!(got[..first_none].iter().all(|b| side(b.unwrap()) <= 2048));
+    }
+
+    #[test]
+    fn a_glyph_box_taller_or_wider_than_2048_pixels_is_not_made() {
+        // A bar's box is a pixel taller than the bar, and narrow: 2048 high at an em of about 2812. A dash is wide and low.
+        let (font, bar) = sans_glyph('I');
+        made_up_to_2048(&boxes(&font, bar, 2800.0, 120), |b| b.1);
+        let (font, dash) = sans_glyph('\u{2014}');
+        let (x0, x1, _, _) = ink_box(&font, dash, 100.0, 0);
+        // Its width a hundredth of its em at 100 px, so 2040 px across at an em of 2040 / that.
+        let from = 2040.0 / ((x1 - x0) / 100.0);
+        made_up_to_2048(&boxes(&font, dash, from, 120), |b| b.0);
+    }
+
+    /// The font and glyph of the colour test font's U+F0100.
+    fn colour_glyph() -> (fusuma_text::FontData, u32) {
+        let mut e = TextEngine::new();
+        assert!(e.add_fallback(COLR));
+        let laid = e.layout("\u{F0100}", Font::Sans, 40).unwrap();
+        let run = laid
+            .runs
+            .iter()
+            .find(|r| r.font.data.data() == COLR)
+            .unwrap();
+        (run.font.clone(), run.glyphs[0].id)
+    }
+
+    #[test]
+    fn a_colour_glyph_is_painted_and_moved_across_by_its_sixteenths() {
+        let (font, id) = colour_glyph();
+        let fg = 0x0a14_1eff;
+        let at = |sub| paint_color(&font, id, 40.0, sub, fg).unwrap();
+        let (a, b) = (at(0), at(8));
+        assert!(a.w > 0 && !a.colors.is_empty() && a.colors.len() == a.alpha.len());
+        // Half a pixel to the right: the same ink, its middle half a pixel further.
+        let weigh = |m: &Mask| {
+            let (mut sum, mut across) = (0.0f64, 0.0f64);
+            for (i, &v) in m.alpha.iter().enumerate() {
+                let x = f64::from(m.left) + (i as u32 % m.w) as f64 + 0.5;
+                sum += f64::from(v);
+                across += f64::from(v) * x;
+            }
+            (sum, across / sum)
+        };
+        let ((ink_a, mid_a), (ink_b, mid_b)) = (weigh(&a), weigh(&b));
+        assert!((ink_b / ink_a - 1.0).abs() < 0.03, "{ink_a} {ink_b}");
+        assert!((mid_b - mid_a - 0.5).abs() < 0.03, "{mid_a} {mid_b}");
+    }
+
+    #[test]
+    fn a_glyph_of_a_colour_font_is_given_with_its_colours() {
+        let mut g = Glyphs::default();
+        assert!(g.add_fallback(COLR));
+        let (_, got) = lay(&mut g, "\u{F0100}", 40, (0.0, 0.0));
+        assert_eq!(got.len(), 1);
+        let m = &got[0].1;
+        assert!(
+            m.w > 0 && m.colors.len() == m.alpha.len(),
+            "{} {}",
+            m.w,
+            m.colors.len()
+        );
+    }
 
     #[test]
     fn a_glyph_snaps_to_the_nearest_sixteenth_and_whole_baseline() {
