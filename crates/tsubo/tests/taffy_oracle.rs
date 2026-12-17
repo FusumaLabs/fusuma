@@ -533,6 +533,100 @@ fn row_of_two(first: Style, second: Style) -> Tree {
     tree
 }
 
+/// A non-shrinking item asks for 60px, has a maximum width of 20px and a 2:1 aspect ratio.
+#[test]
+fn a_capped_non_shrinking_items_ratio_against_taffy() {
+    let mut taffy: t::TaffyTree<()> = t::TaffyTree::new();
+    let child = taffy
+        .new_leaf(t::Style {
+            size: t::Size {
+                width: t::Dimension::length(60.0),
+                height: t::Dimension::AUTO,
+            },
+            max_size: t::Size {
+                width: t::LengthPercentageAuto::length(20.0),
+                height: t::LengthPercentageAuto::AUTO,
+            },
+            aspect_ratio: Some(2.0),
+            flex_shrink: 0.0,
+            ..Default::default()
+        })
+        .unwrap();
+    let root = taffy
+        .new_with_children(
+            t::Style {
+                size: t::Size {
+                    width: t::Dimension::length(50.0),
+                    height: t::Dimension::length(40.0),
+                },
+                align_items: t::AlignItems::FLEX_START,
+                ..Default::default()
+            },
+            &[child],
+        )
+        .unwrap();
+    taffy.compute_layout(root, t::Size::MAX_CONTENT).unwrap();
+    let size = taffy.layout(child).unwrap().size;
+    assert_eq!((size.width, size.height), (20.0, 10.0));
+
+    let line = tsubo::flex::Line {
+        axis: Axis::Row,
+        main: 50,
+        cross: 40,
+        gap: 0,
+        justify: Justify::Start,
+        safe: false,
+        scrolls: false,
+    };
+    let kid = tsubo::flex::Child {
+        item: tsubo::flex::Item {
+            natural: 60,
+            hi: 20,
+            ..Default::default()
+        },
+        main_bounds: (0, 20),
+        ratio: 2048,
+        cross: tsubo::flex::Cross::Content {
+            stretches: false,
+            uncut: false,
+        },
+        ..Default::default()
+    };
+    let mut sums = tsubo::flex::Sums::default();
+    sums.add(&line, &kid);
+    let mut run = line.run(&sums, &|f| f(&kid.item), 0);
+    let ours = run.place(&kid);
+    assert_eq!(
+        (ours.main, ours.cross),
+        (size.width as u32, size.height as u32)
+    );
+
+    // A percentage of the 50px row reaches the same unclamped 60px base through the public tree walk.
+    let mut tree = Tree::default();
+    let root = tree.add(
+        None,
+        Style {
+            axis: Axis::Row,
+            width: Length::Fixed(50),
+            height: Length::Fixed(40),
+            align: CrossAlign::Start,
+            ..Style::DEFAULT
+        },
+    );
+    let child = tree.add(
+        Some(root),
+        Style {
+            width: Length::Percent(120),
+            height: Length::Content,
+            max: Size::new(20, u32::MAX),
+            ratio: 2048,
+            ..Style::DEFAULT
+        },
+    );
+    layout(&mut tree, root, Rect::new(0, 0, 50, 40));
+    assert_eq!((tree.0[child].rect.w, tree.0[child].rect.h), (20, 10));
+}
+
 /// Two fills of weight 60 000, the first held to 10: the second takes the other 90 (it once took 50, the level too
 /// coarse to see the first held).
 #[test]

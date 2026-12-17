@@ -658,6 +658,8 @@ impl Run {
         } else {
             base
         };
+        // The ratio-dependent side follows the final main size, after its bounds are applied.
+        let main_px = hold(main_px, child.main_bounds);
         let (cross_a, cross_b) = child.auto_cross;
         let align = match child.align {
             // A column has no baseline to line up on.
@@ -686,7 +688,6 @@ impl Run {
             }
         };
         // Held between the least and the most the child asks for.
-        let main_px = hold(main_px, child.main_bounds);
         let cross_px = hold(cross_px, child.cross_bounds);
         let free = i64::from(line.cross) - i64::from(cross_px.saturating_add(m2));
         let cross_free = free.max(0);
@@ -1020,9 +1021,9 @@ mod tests {
     }
 
     #[test]
-    fn a_child_that_does_not_shrink_finds_its_other_side_by_the_size_it_asked() {
-        // KNOWN: CSS holds the width to its most first and gives 10; here the ratio reads the 60 asked and its most (20)
-        // holds only the size along the line. Nothing gives way here, so this is also what a line that does not fit does.
+    fn regression_a_non_shrinking_childs_ratio_follows_its_clamped_main_size() {
+        // CSS Flexbox resolves the used main size first; CSS Sizing derives an auto side from that size by the ratio.
+        // 60px capped to 20px at 2:1 yields 20px wide and 20 / 2 = 10px high, even without shrink.
         let kid = Child {
             item: Item {
                 natural: 60,
@@ -1038,11 +1039,54 @@ mod tests {
             ..Child::default()
         };
         let p = place(&row(50), &[kid], 0);
-        assert_eq!((p[0].main, p[0].cross), (20, 30));
+        assert_eq!((p[0].main, p[0].cross), (20, 10));
         // Also when a child that can give way is there and the line is just full (60 and 40 of 100): nobody gives way.
         let p = place(&row(100), &[kid, gives_way(40, 0)], 0);
-        assert_eq!((p[0].main, p[0].cross), (20, 30));
+        assert_eq!((p[0].main, p[0].cross), (20, 10));
         assert_eq!(p[1].main, 40);
+    }
+
+    #[test]
+    fn a_plan_only_shrinks_when_something_can_give_way_and_the_line_is_overfull() {
+        let no_shrink = [fixed(60).item];
+        let each = |f: &mut dyn FnMut(&Item)| no_shrink.iter().for_each(f);
+        let plan = Plan::solve(&each, 50, 60, 0, false);
+        assert!(!plan.shrinks);
+        assert!(!plan.bounded);
+
+        let exactly_full = [fixed(60).item, gives_way(40, 0).item];
+        let each = |f: &mut dyn FnMut(&Item)| exactly_full.iter().for_each(f);
+        let plan = Plan::solve(&each, 100, 100, 0, false);
+        assert!(!plan.shrinks);
+        assert!(!plan.bounded);
+    }
+
+    #[test]
+    fn a_zero_basis_fill_does_not_make_an_overfull_line_shrink() {
+        let item = Item {
+            fill: Some(1),
+            lo: 30,
+            hi: u32::MAX,
+            shrink: 1,
+            ..Item::default()
+        };
+        let plan = Plan::solve(&|f| f(&item), 20, 0, 1, false);
+        assert!(plan.bounded);
+        assert!(!plan.shrinks);
+    }
+
+    #[test]
+    fn shrink_level_precision_counts_the_product_of_factor_and_soft_size() {
+        let item = Item {
+            natural: 4000,
+            hi: u32::MAX,
+            shrink: 4000,
+            ..Item::default()
+        };
+        let plan = Plan::solve(&|f| f(&item), 3999, 4000, 0, false);
+        assert!(plan.shrinks);
+        // 4000 × 4000 takes 24 bits; the level keeps another 8 fraction bits.
+        assert_eq!(plan.frac, 32);
     }
 
     #[test]
