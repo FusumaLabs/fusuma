@@ -978,6 +978,12 @@ impl<const N: usize> Tree<N> {
                         rect.h
                     },
                 );
+                if theme.decor.quiet_splitter {
+                    if !n.disabled_eff && (n.active || n.hovered()) {
+                        r.fill_rect(line, 0, accent)?;
+                    }
+                    return self.ring(i, r, theme, theme.radii.sm);
+                }
                 r.fill_rect(line, 0, c.border)?;
                 let grip = if vertical {
                     let w = rect.w.min(theme.control());

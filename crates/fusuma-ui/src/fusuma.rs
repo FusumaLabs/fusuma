@@ -183,6 +183,11 @@ mod tests {
                     assert!(k >= 4.5, "{} {mode}: {what} {k:.2}", p.name);
                 }
                 assert!(
+                    contrast(c.background, c.surface) >= 1.1,
+                    "{} {mode} panel surface",
+                    p.name
+                );
+                assert!(
                     contrast(c.border_strong, c.surface) >= 3.0,
                     "{} {mode} outline",
                     p.name
@@ -215,7 +220,7 @@ mod tests {
         assert_eq!((THEME.elevation, THEME.border_width), (0, 1));
         const { assert!(THEME.control_height >= 44) };
         assert_eq!((THEME.decor.lattice, THEME.decor.bar), (0, 4));
-        const { assert!(THEME.decor.outline) };
+        const { assert!(!THEME.decor.outline && THEME.decor.quiet_splitter) };
         assert_eq!(THEME.elevation_style, ElevationStyle::Sheets);
         assert_eq!((THEME.decor.ticks, THEME.decor.hatch), (0, 0));
         assert!(

@@ -3275,6 +3275,19 @@ mod tests {
     }
 
     #[test]
+    fn regression_sidebar_gap_has_no_line_at_rest() {
+        let (mut s, mut r) = app();
+        let gap = Point::new(277, 200);
+        assert_eq!(r.pixel(gap.x, gap.y), Some(s.theme().colors.background));
+        s.pointer(Pointer::Move(gap));
+        s.frame(&mut r).unwrap();
+        assert_eq!(r.pixel(gap.x, gap.y), Some(s.theme().colors.primary_hover));
+        s.pointer(Pointer::Leave);
+        s.frame(&mut r).unwrap();
+        assert_eq!(r.pixel(gap.x, gap.y), Some(s.theme().colors.background));
+    }
+
+    #[test]
     fn the_whole_app_fits_in_the_tree_on_every_page() {
         let (mut s, mut r) = app();
         for p in Page::ALL {
@@ -4608,7 +4621,7 @@ mod tests {
                 );
                 assert_eq!(
                     (t.decor.lattice, t.decor.bar, t.decor.outline),
-                    (0, 4, true)
+                    (0, 4, false)
                 );
                 assert_eq!(t.elevation_style, fusuma::ElevationStyle::Sheets);
                 assert_eq!(

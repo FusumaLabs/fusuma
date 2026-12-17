@@ -9,21 +9,21 @@ Generated from `Theme` and `Palette` by `crates/fusuma-ui/tests/design.rs`; do n
 | role | dark | light | contrast dark | contrast light |
 | --- | --- | --- | --- | --- |
 | `background` | `#14110f` | `#f4eee2` | 1.0 | 1.0 |
-| `surface` | `#1c1815` | `#fbf7ee` | 1.1 | 1.1 |
+| `surface` | `#211c19` | `#fffaf1` | 1.1 | 1.1 |
 | `surface-raised` | `#28221e` | `#eee6d7` | 1.2 | 1.1 |
 | `border` | `#423a33` | `#d8cdb8` | 1.7 | 1.4 |
 | `border-strong` | `#82766a` | `#887a64` | 4.3 | 3.6 |
-| `text` | `#efe8dd` | `#2a2420` | 14.5 | 14.3 |
-| `text-muted` | `#a89c8f` | `#685e54` | 6.6 | 5.9 |
-| `text-disabled` | `#70675e` | `#a09688` | 3.2 | 2.7 |
-| `primary` | `#ec5444` | `#c8372d` | 5.0 | 4.9 |
+| `text` | `#efe8dd` | `#2a2420` | 13.9 | 14.7 |
+| `text-muted` | `#a89c8f` | `#685e54` | 6.3 | 6.1 |
+| `text-disabled` | `#70675e` | `#a09688` | 3.0 | 2.8 |
+| `primary` | `#ec5444` | `#c8372d` | 4.8 | 5.0 |
 | `primary-hover` | `#f47060` | `#b02c24` | 6.6 | 5.6 |
 | `primary-active` | `#e04c3c` | `#94221c` | 4.7 | 7.3 |
 | `on-primary` | `#100c0a` | `#ffffff` | 5.5 | 5.2 |
-| `danger` | `#ff6888` | `#a81440` | 6.4 | 6.9 |
-| `success` | `#8abe68` | `#3a6c2c` | 8.1 | 5.8 |
-| `warning` | `#e2b248` | `#845c08` | 9.0 | 5.6 |
-| `info` | `#8296da` | `#344696` | 6.2 | 8.0 |
+| `danger` | `#ff6888` | `#a81440` | 6.1 | 7.1 |
+| `success` | `#8abe68` | `#3a6c2c` | 7.7 | 6.0 |
+| `warning` | `#e2b248` | `#845c08` | 8.6 | 5.7 |
+| `info` | `#8296da` | `#344696` | 5.9 | 8.2 |
 
 Contrast is the WCAG ratio of the colour against the surface it is read on (`on-primary` on `primary`, outlines and fills against the page).
 

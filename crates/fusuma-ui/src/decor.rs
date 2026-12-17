@@ -24,6 +24,8 @@ pub struct Decor {
     pub bar: u32,
     /// Cards (a surface or a raised surface) get a thin outline even without ticks or a lattice.
     pub outline: bool,
+    /// Hide splitter lines at rest; hover, drag and keyboard focus still reveal the handle.
+    pub quiet_splitter: bool,
     /// How far frosted glass blurs what is behind it, in pixels (`Surface::Frost`); 0 is clear glass.
     pub frost_blur: u8,
     /// How much of the card colour lies over the blur, 0 to 255 (255 is solid, no glass).
@@ -45,6 +47,7 @@ impl Decor {
         lattice: 0,
         bar: 0,
         outline: false,
+        quiet_splitter: false,
         frost_blur: 6,
         frost_tint: 140,
         chase_loading: false,

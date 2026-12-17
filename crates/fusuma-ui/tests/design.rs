@@ -670,24 +670,17 @@ fn the_tokens_are_valid_and_carry_every_role_and_number() {
     );
 }
 
-/// The fusuma design on the real renderer: a card has an outline, a lifted one has sheets under it that a blur or `Off`
-/// replaces, and the seal bar is `bar` px wide on the chosen row, as the tokens say.
+/// A flat Fusuma card has no edge or sheet; a floating panel has sheets, and a chosen row has the seal bar.
 #[test]
-fn the_fusuma_card_sheets_and_bar_are_where_the_tokens_say() {
+fn regression_fusuma_flat_card_floating_sheets_and_seal() {
     use fusuma_render::{Probe, Rect, Renderer};
     use fusuma_ui::{Elevation, ElevationStyle, Style, Tree};
     let t = Theme::FUSUMA;
     let c = t.colors;
     let d = t.decor;
     let mut tree = Tree::<8>::new();
-    let card = tree
-        .column(
-            None,
-            Style::new()
-                .padding(12)
-                .background(fusuma_ui::Surface::Surface),
-        )
-        .unwrap();
+    let root = tree.column(None, Style::new().padding(8)).unwrap();
+    let card = tree.card(Some(root), Style::new().padding(12)).unwrap();
     tree.label(Some(card), "x", fusuma_ui::TextRole::Body)
         .unwrap();
     let mut s = sumie::new(120, 80).unwrap();
@@ -696,13 +689,23 @@ fn the_fusuma_card_sheets_and_bar_are_where_the_tokens_say() {
     tree.paint(&mut s, &t).unwrap();
     let r = tree.rect(card).unwrap();
     let mid = r.y + (r.h / 2) as i32;
-    // Scanning in from the left edge: the outline, then the fill, and no second line inside it.
-    assert_eq!(s.pixel(r.x, mid), Some(c.border), "the outline");
-    assert_eq!(s.pixel(r.x + 1, mid), Some(c.surface));
-    assert_eq!(s.pixel(r.x + 4, mid), Some(c.surface), "no lattice");
+    // The card is a surface step, without an outline or a sheet below it.
+    assert_eq!(s.pixel(r.x, mid), Some(c.surface_raised), "no outline");
+    assert_eq!(
+        s.pixel(r.x + (r.w / 2) as i32, r.bottom()),
+        Some(c.background),
+        "no sheet"
+    );
+    assert_eq!(s.pixel(r.x + 1, mid), Some(c.surface_raised));
+    assert_eq!(s.pixel(r.x + 4, mid), Some(c.surface_raised), "no lattice");
 
-    // Lifted: the edge of a sheet under the box, and nothing there when the theme says Off.
-    for (style, sheet) in [(ElevationStyle::Sheets, true), (ElevationStyle::Off, false)] {
+    // Explicitly raised and lifted boxes still show sheets; Off suppresses them.
+    for (level, style, sheet) in [
+        (Elevation::Raised, ElevationStyle::Sheets, true),
+        (Elevation::Raised, ElevationStyle::Off, false),
+        (Elevation::Lifted, ElevationStyle::Sheets, true),
+        (Elevation::Lifted, ElevationStyle::Off, false),
+    ] {
         let t = Theme {
             elevation_style: style,
             ..Theme::FUSUMA
@@ -714,7 +717,7 @@ fn the_fusuma_card_sheets_and_bar_are_where_the_tokens_say() {
                 Style::new()
                     .padding(12)
                     .background(fusuma_ui::Surface::Surface)
-                    .elevation(Elevation::Raised),
+                    .elevation(level),
             )
             .unwrap();
         tree.label(Some(lifted), "x", fusuma_ui::TextRole::Body)
@@ -725,12 +728,12 @@ fn the_fusuma_card_sheets_and_bar_are_where_the_tokens_say() {
         tree.paint(&mut s, &t).unwrap();
         let r = tree.rect(lifted).unwrap();
         // The body ends `margin` above the bottom of its place; the first sheet is the row under it.
-        let body_bottom = r.y + r.h as i32 - Elevation::Raised.margin() as i32;
+        let body_bottom = r.y + r.h as i32 - level.margin() as i32;
         let x = r.x + (r.w / 2) as i32;
         assert_eq!(
             s.pixel(x, body_bottom) != Some(c.background),
             sheet,
-            "{style:?}"
+            "{level:?} {style:?}"
         );
     }
 

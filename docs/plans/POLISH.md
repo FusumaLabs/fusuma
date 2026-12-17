@@ -40,6 +40,29 @@ proportion, too many lines, "pseudo shadows". Audit of the gallery renders (`FUS
 | [ ] | **P4. Spacing.** Rules 4 to 6: one panel padding and gap everywhere; icon buttons sized by their icon; the type steps. Sweep every gallery page for numbers that are not tokens | gallery `pages.rs`, `widgets.rs` | a test that fails on a literal pixel number in the gallery pages outside a short allowed list; renders |
 | [ ] | **P5. Page by page.** One page at a time (Buttons, Controls, List, Navigation, Pickers, Data, Progress, Text, Components, Account, Climate, charts), each rendered in dark and light and in Compact and Comfortable, a list of what is still off, fixed, the render checked against the rules | the page and the widgets it shows | the worker's before/after pictures; the manager decides if it is ready |
 
+### P2 audit — Buttons, Fusuma dark, 1024×600
+
+Structural vertical strokes at rest, from `p1shots/fusuma-dark-Buttons.png` (coordinates are pixels from the left;
+separate strokes at the same x on different cards are counted separately). Controls' outlines and the selected-row seal
+are listed separately: they convey interaction rather than panel boundaries.
+
+| Element | Before x | Before strokes | After strokes |
+| --- | --- | ---: | ---: |
+| Sidebar outline | 32, 271 | 2 | 0 |
+| Sidebar scrollbar thumb | 262–265 | 1 | 1 |
+| Splitter line / central grip | 277 / 274–278 | 1 | 0 at rest; thin accent on hover or drag |
+| Content panel outline | 282, 991 | 2 | 0 |
+| Variants card outline | 292, 628 | 2 | 0 |
+| With an icon card outline | 645, 981 | 2 | 0 |
+| Groups card outline | 292, 628 | 2 | 0 |
+| **Structural total** | | **12** | **1** |
+
+The filter outline (x 36, 267), button outlines and the chosen-row seal (x 56–59) remain; they are not structural
+panel lines. Panel edges remain visible as surface steps rather than painted outlines. Glass retains its outlines,
+splitter and blur; Cyberdeck retains its outlines and splitter. The four Buttons PNGs of Glass and Cyberdeck are unchanged
+against `p1shots` in the checked dark/light modes. The unrounded Washi surface/page contrast was only 1.066 dark and
+1.081 light despite the spec rounding both to 1.1; the updated surface gives 1.115 dark and 1.111 light.
+
 ## Glass and Material 3 (asked 2026-12-17)
 
 Glass today is a gradient with tinted rounded panels. It has a backdrop blur (`decor.frost_blur`, `frost_tint`, drawn by

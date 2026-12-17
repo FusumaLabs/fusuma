@@ -959,7 +959,7 @@ pub(crate) const WASHI: Palette = Palette {
     name: "washi",
     dark: Colors {
         background: Color::rgb(20, 17, 15),
-        surface: Color::rgb(28, 24, 21),
+        surface: Color::rgb(33, 28, 25),
         surface_raised: Color::rgb(40, 34, 30),
         border: Color::rgb(66, 58, 51),
         border_strong: Color::rgb(130, 118, 106),
@@ -977,7 +977,7 @@ pub(crate) const WASHI: Palette = Palette {
     },
     light: Colors {
         background: Color::rgb(244, 238, 226),
-        surface: Color::rgb(251, 247, 238),
+        surface: Color::rgb(255, 250, 241),
         surface_raised: Color::rgb(238, 230, 215),
         border: Color::rgb(216, 205, 184),
         border_strong: Color::rgb(136, 122, 100),
@@ -1000,7 +1000,7 @@ pub(crate) const WASHI_INDIGO: Palette = Palette {
     name: "washi-indigo",
     dark: Colors {
         background: Color::rgb(20, 17, 15),
-        surface: Color::rgb(28, 24, 21),
+        surface: Color::rgb(33, 28, 25),
         surface_raised: Color::rgb(40, 34, 30),
         border: Color::rgb(66, 58, 51),
         border_strong: Color::rgb(130, 118, 106),
@@ -1018,7 +1018,7 @@ pub(crate) const WASHI_INDIGO: Palette = Palette {
     },
     light: Colors {
         background: Color::rgb(244, 238, 226),
-        surface: Color::rgb(251, 247, 238),
+        surface: Color::rgb(255, 250, 241),
         surface_raised: Color::rgb(238, 230, 215),
         border: Color::rgb(216, 205, 184),
         border_strong: Color::rgb(136, 122, 100),
@@ -1041,7 +1041,7 @@ pub(crate) const WASHI_KINCHA: Palette = Palette {
     name: "washi-kincha",
     dark: Colors {
         background: Color::rgb(20, 17, 15),
-        surface: Color::rgb(28, 24, 21),
+        surface: Color::rgb(33, 28, 25),
         surface_raised: Color::rgb(40, 34, 30),
         border: Color::rgb(66, 58, 51),
         border_strong: Color::rgb(130, 118, 106),
@@ -1059,7 +1059,7 @@ pub(crate) const WASHI_KINCHA: Palette = Palette {
     },
     light: Colors {
         background: Color::rgb(244, 238, 226),
-        surface: Color::rgb(251, 247, 238),
+        surface: Color::rgb(255, 250, 241),
         surface_raised: Color::rgb(238, 230, 215),
         border: Color::rgb(216, 205, 184),
         border_strong: Color::rgb(136, 122, 100),
@@ -1082,7 +1082,7 @@ pub(crate) const WASHI_MATCHA: Palette = Palette {
     name: "washi-matcha",
     dark: Colors {
         background: Color::rgb(20, 17, 15),
-        surface: Color::rgb(28, 24, 21),
+        surface: Color::rgb(33, 28, 25),
         surface_raised: Color::rgb(40, 34, 30),
         border: Color::rgb(66, 58, 51),
         border_strong: Color::rgb(130, 118, 106),
@@ -1100,7 +1100,7 @@ pub(crate) const WASHI_MATCHA: Palette = Palette {
     },
     light: Colors {
         background: Color::rgb(244, 238, 226),
-        surface: Color::rgb(251, 247, 238),
+        surface: Color::rgb(255, 250, 241),
         surface_raised: Color::rgb(238, 230, 215),
         border: Color::rgb(216, 205, 184),
         border_strong: Color::rgb(136, 122, 100),
@@ -1123,7 +1123,7 @@ pub(crate) const WASHI_SAKURA: Palette = Palette {
     name: "washi-sakura",
     dark: Colors {
         background: Color::rgb(20, 17, 15),
-        surface: Color::rgb(28, 24, 21),
+        surface: Color::rgb(33, 28, 25),
         surface_raised: Color::rgb(40, 34, 30),
         border: Color::rgb(66, 58, 51),
         border_strong: Color::rgb(130, 118, 106),
@@ -1141,7 +1141,7 @@ pub(crate) const WASHI_SAKURA: Palette = Palette {
     },
     light: Colors {
         background: Color::rgb(244, 238, 226),
-        surface: Color::rgb(251, 247, 238),
+        surface: Color::rgb(255, 250, 241),
         surface_raised: Color::rgb(238, 230, 215),
         border: Color::rgb(216, 205, 184),
         border_strong: Color::rgb(136, 122, 100),
@@ -1216,6 +1216,7 @@ pub(crate) const CYBERDECK_THEME: Theme = Theme {
         lattice: 0,
         bar: 0,
         outline: false,
+        quiet_splitter: false,
         frost_blur: 6,
         frost_tint: 140,
         chase_loading: true,
@@ -1283,7 +1284,8 @@ pub(crate) const FUSUMA_THEME: Theme = Theme {
         frame: false,
         lattice: 0,
         bar: 4,
-        outline: true,
+        outline: false,
+        quiet_splitter: true,
         frost_blur: 6,
         frost_tint: 140,
         chase_loading: false,
@@ -1352,6 +1354,7 @@ pub(crate) const GLASS_THEME: Theme = Theme {
         lattice: 0,
         bar: 0,
         outline: true,
+        quiet_splitter: false,
         frost_blur: 14,
         frost_tint: 110,
         chase_loading: false,

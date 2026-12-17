@@ -57,4 +57,5 @@ dots = 0
 frame = false
 lattice = 0
 bar = 4
-outline = true
+outline = false
+quiet_splitter = true
