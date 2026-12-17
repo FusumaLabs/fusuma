@@ -1,0 +1,22 @@
+# External audit queue (2026-12-17)
+
+External findings, not all independently reproduced. Work in the order below; each package needs focused tests, the project gate and evidence. A1/A2 are being investigated in the tsubo worktree; do not mark done until their gates pass.
+
+| | Package | Scope |
+|---|---|---|
+| [ ] | A1. Grid overlap | Equal-column grids past eight columns lose row-span occupancy; reproduce, compare with Taffy, fix allocation-free through the declared column bound. |
+| [ ] | A2. Skip bisection | Trial fill shares before bisection, preserving the existing integer result; measure child passes, compare walks and Taffy. |
+| [ ] | A3. Chip testing | Run sumie no-alloc tests in CI; fuzz RGB565. |
+| [ ] | A4. Raster API | Hide or remove the unused public raster API after checking callers. |
+| [ ] | A5. GPU shift | Implement GPU `shift_area`. |
+| [ ] | A6. GPU lifecycle | `Gpu::resize` without rebuilding the engine and device-lost handling. |
+| [ ] | A7. CPU coverage and blur | u64 corner coverage and division-free box blur, bit-equal to `blur.wgsl`. |
+| [ ] | A8. Buffer reuse | Reuse transform scratch, `alone_back` buffers and `with_paths` storage. |
+| [ ] | A9. Path cache | Make the GPU path cache independent of translation. |
+| [ ] | A10. Layout and strokes | Wrapped-line grow/shrink/justify and `StrokeStyle` (caps, joins, dashes). |
+
+## Findings to triage
+
+- **tsubo:** missing wrapped-line grow/shrink/justify; whole-only Percent; `tree::Style` lacks Intrinsic, sticky, scroll and hide; TSUBO's claim that the tree returns content extent is wrong; `u128` in solve is software arithmetic on 32-bit; full Style copies in `in_flow`, `Kids::cell` and `width_in`, including rebuilt children on lines over eight. The A1 candidate clamps equal grids above 16 to 16, preserving row-span occupancy through the bound. On the 64-bit development host, `Cursor<u16>` is 432 bytes and `Cursor<usize>` 968, against the original eight-column cursor's 240 and 520. The `speed_of_a_long_grid` release bench, with forced rebuilds in alternating worktrees, measured 47–48 ns/child on ≤8-column row spans before and 47–49 after (within 5%; one busy-host comparison). The earlier 64-column prototype missed both budgets and was not shipped.
+- **sumie CPU:** chip tier not in CI (no-alloc tests, fuzz RGB565); dead public raster API (`flatten`, `fill_spans`, `stroke_quad`, `clip_segment`); off-clip edges count toward the 160-edge limit; coordinates past 2^23; `box_blur` 48 divisions/pixel; u128 sqrt per corner pixel; shadows blur four channels; transform scratch about 44 KB per draw; `with_paths` only for fill/stroke_path; `alone_back` allocates; no opaque image path; glyph cache flushes whole; no stroke caps/joins/dashes; fill_path even-odd only; no RGB565 dither; gradient straight alpha; no variable axes; transformed text at 1x; blend layers not isolated.
+- **sumie GPU:** no `shift_area`; resize rebuilds engine; no device-lost handling; non-translation transforms fall to CPU; path cache keyed by offset; five submits per faded layer and eight or more per blur; shadows, squircles and radial gradients re-uploaded per draw; large un-kept pictures fall to CPU; 8192 texture limit; `quad.wgsl` `root()` f32 sqrt past 181 px; `Sumie::auto` unused; no GPU benchmark/counters.

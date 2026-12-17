@@ -627,6 +627,48 @@ fn a_capped_non_shrinking_items_ratio_against_taffy() {
     assert_eq!((tree.0[child].rect.w, tree.0[child].rect.h), (20, 10));
 }
 
+#[test]
+fn padded_fill_shares_agree_with_taffy() {
+    let mut tree = Tree::default();
+    let root = tree.add(
+        None,
+        Style {
+            axis: Axis::Row,
+            width: Length::Fixed(300),
+            height: Length::Fixed(40),
+            ..Style::DEFAULT
+        },
+    );
+    for _ in 0..3 {
+        tree.add(
+            Some(root),
+            Style {
+                width: Length::Fill(1),
+                padding: [5; 4],
+                ..Style::DEFAULT
+            },
+        );
+    }
+    let (mut taffy, ids) = build_taffy(&tree);
+    taffy
+        .compute_layout(ids[root].unwrap(), t::Size::MAX_CONTENT)
+        .unwrap();
+    layout(&mut tree, root, Rect::new(0, 0, 300, 40));
+    for i in 1..=3 {
+        let ours = tree.0[i].rect;
+        let theirs = taffy.layout(ids[i].unwrap()).unwrap();
+        assert_eq!(
+            (ours.x, ours.y, ours.w, ours.h),
+            (
+                theirs.location.x as i32,
+                theirs.location.y as i32,
+                theirs.size.width as u32,
+                theirs.size.height as u32
+            )
+        );
+    }
+}
+
 /// Two fills of weight 60 000, the first held to 10: the second takes the other 90 (it once took 50, the level too
 /// coarse to see the first held).
 #[test]

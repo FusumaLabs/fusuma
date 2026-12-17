@@ -464,6 +464,84 @@ fn grids_agree_with_taffys_css_grid() {
 }
 
 #[test]
+fn regression_wide_grid_row_span_agrees_with_taffy() {
+    let mut ours = Flat::new(Style {
+        cols: 10,
+        width: Length::Fixed(100),
+        rows: Track::fixed(10),
+        ..Style::DEFAULT
+    });
+    let mut taffy: t::TaffyTree<()> = t::TaffyTree::new();
+    let mut ids = Vec::new();
+    for i in 0..20 {
+        let rows = if i == 8 { 2 } else { 1 };
+        ours.add(
+            Style {
+                row_span: rows,
+                height: Length::Fixed(10),
+                ..Style::DEFAULT
+            },
+            Size::default(),
+        );
+        ids.push(
+            taffy
+                .new_leaf(t::Style {
+                    size: t::Size {
+                        width: t::Dimension::AUTO,
+                        height: t::Dimension::from_length(10.0),
+                    },
+                    grid_row: t::span(u16::from(rows)),
+                    ..Default::default()
+                })
+                .unwrap(),
+        );
+    }
+    let root = taffy
+        .new_with_children(
+            t::Style {
+                display: t::Display::Grid,
+                size: t::Size {
+                    width: t::Dimension::from_length(100.0),
+                    height: t::Dimension::AUTO,
+                },
+                grid_template_columns: vec![t::fr(1.0); 10],
+                grid_auto_rows: vec![t::length(10.0)],
+                ..Default::default()
+            },
+            &ids,
+        )
+        .unwrap();
+    taffy.compute_layout(root, t::Size::MAX_CONTENT).unwrap();
+    assert_eq!(ours.run(), read(&taffy, &ids));
+}
+
+#[test]
+fn grid_style_clamps_seventeen_columns_without_row_span_overlap() {
+    for columns in [16, 17] {
+        let mut ours = Flat::new(Style {
+            cols: columns,
+            width: Length::Fixed(160),
+            rows: Track::fixed(10),
+            ..Style::DEFAULT
+        });
+        for i in 0..32 {
+            ours.add(
+                Style {
+                    row_span: if i == 15 { 2 } else { 1 },
+                    height: Length::Fixed(10),
+                    ..Style::DEFAULT
+                },
+                Size::default(),
+            );
+        }
+        let rects = ours.run();
+        assert_eq!(rects[15], Rect::new(150, 0, 10, 10));
+        assert_eq!(rects[30], Rect::new(140, 10, 10, 10));
+        assert_eq!(rects[31], Rect::new(0, 20, 10, 10));
+    }
+}
+
+#[test]
 fn a_stretched_child_over_two_rows_reaches_down_to_the_bottom_of_the_second() {
     let cell = |h: u32| Style {
         height: Length::Fixed(h),

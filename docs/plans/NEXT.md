@@ -36,6 +36,8 @@ gate failed on `b65b513` and `f8eaf0b` (a doc link to a private item), fixed in 
 
 ## Queue
 
+The external audit's A1–A10 queue is in [AUDIT.md](AUDIT.md); A1 and A2 are under verification, not yet ticked.
+
 One package, one worker, one build at a time. Each is done when its done-check gives what it says, the project gate
 (`nu scripts/ci/quality_gate.nu`) passes, and it is pushed.
 

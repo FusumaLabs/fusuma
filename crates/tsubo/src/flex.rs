@@ -51,10 +51,11 @@ impl Item {
 /// CSS freezes a child that the share would push out of its bounds and shares again among the rest. This finds the same
 /// outcome without remembering which children are frozen: `lambda` is the one level (room per weight, or the fraction taken
 /// back) at which the bounded sizes add up to the room, found by bisection, and a child is frozen when its own size at that
-/// level is out of bounds. No allocation, and nothing at all when no child has bounds or shrinks.
+/// level is out of bounds. A trial skips bisection when bounds cannot freeze anything; it conservatively retains it when
+/// rounding could change the result. No allocation.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Plan {
-    /// Whether the level applies (some child has bounds, or the children shrink).
+    /// Whether the level applies (bounds may freeze a child, or the children shrink).
     pub bounded: bool,
     /// Whether the children give way (nothing fills and they do not fit).
     pub shrinks: bool,
@@ -103,6 +104,16 @@ impl Plan {
     /// Settles `total` between the children. `each` calls its argument for every child; `used` is the gaps and what every child
     /// that is not a fill takes, `fills` the sum of the fills' weights, and `scrolls` says the container has no room to share.
     pub fn solve(each: &Each<'_>, total: u32, used: u32, fills: u32, scrolls: bool) -> Self {
+        Self::solve_inner::<true>(each, total, used, fills, scrolls)
+    }
+
+    fn solve_inner<const TRIAL: bool>(
+        each: &Each<'_>,
+        total: u32,
+        used: u32,
+        fills: u32,
+        scrolls: bool,
+    ) -> Self {
         let room = total.saturating_sub(used);
         let mut plan = Self {
             room,
@@ -124,8 +135,30 @@ impl Plan {
         // The largest weight, the largest shrink factor times soft size (0 for a child that does not give way) and the
         // largest base: they set how fine the level is and how far it is looked for.
         let (mut most_w, mut most_s, mut most_base) = (0u32, 0u64, 0u32);
+        let (mut trial_room, mut trial_weights) = (room, u64::from(fills));
+        let (mut actual_weights, mut safe) = (0u64, true);
         each(&mut |s| {
             if let Some(w) = s.fill {
+                if TRIAL {
+                    actual_weights = actual_weights.saturating_add(u64::from(w));
+                    let share = (u64::from(trial_room) * u64::from(w))
+                        .checked_div(trial_weights)
+                        .unwrap_or(0);
+                    trial_room = trial_room.saturating_sub(share as u32);
+                    trial_weights = trial_weights.saturating_sub(u64::from(w));
+                    let lower = (u64::from(room) * u64::from(w))
+                        .checked_div(u64::from(fills))
+                        .unwrap_or(0);
+                    // The old fixed-point solver may freeze a bound even when the rounded trial fits. Its unbounded
+                    // level is at least room/weights and less than (room + number of fills)/weights. Each nonzero
+                    // weight is at least one, so adding w+1 bounds that rounding error without another walk.
+                    let upper = lower + u64::from(w) + 1;
+                    let base = u64::from(s.basis);
+                    safe &= base + share >= u64::from(s.lo)
+                        && base + share <= u64::from(s.hi)
+                        && base + lower >= u64::from(s.lo)
+                        && base.saturating_add(upper) <= u64::from(s.hi);
+                }
                 most_w = most_w.max(w);
                 least = least.saturating_add(s.lo.saturating_sub(s.basis));
                 held_by += i64::from(s.basis.min(s.hi).max(s.lo)) - i64::from(s.basis.max(s.lo));
@@ -140,7 +173,7 @@ impl Plan {
         let held = i64::from(used) + held_by;
         // Without a fill nothing is bounded, so this also settles a line in which no child gives way, or all fit.
         if !(any && held > i64::from(total)) {
-            if !bounded {
+            if !bounded || (TRIAL && fills > 0 && actual_weights == u64::from(fills) && safe) {
                 return plan;
             }
             // The most `lambda` (a fixed-point share of room per weight, `frac` bits) at which the bounded fills fit in the
@@ -1059,6 +1092,152 @@ mod tests {
         let plan = Plan::solve(&each, 100, 100, 0, false);
         assert!(!plan.shrinks);
         assert!(!plan.bounded);
+    }
+
+    #[test]
+    fn padded_fills_take_one_solver_pass_when_bounds_cannot_bite() {
+        let count = core::cell::Cell::new(0);
+        let kids = [Item {
+            fill: Some(1),
+            lo: 10,
+            hi: u32::MAX,
+            ..Item::default()
+        }; 3];
+        let each = |f: &mut dyn FnMut(&Item)| {
+            count.set(count.get() + 1);
+            kids.iter().for_each(f);
+        };
+        let old = Plan::solve_inner::<false>(&each, 300, 0, 3, false);
+        assert!(old.bounded);
+        assert_eq!(count.get(), 20);
+        count.set(0);
+        let plan = Plan::solve(&each, 300, 0, 3, false);
+        assert_eq!(count.get(), 1);
+        assert_eq!((plan.room, plan.weights), (300, 3));
+        assert!(!plan.bounded);
+    }
+
+    #[test]
+    fn trial_uses_the_weight_when_a_fill_exactly_meets_its_minimum() {
+        let item = Item {
+            fill: Some(3),
+            lo: 2,
+            hi: u32::MAX,
+            ..Item::default()
+        };
+        let plan = Plan::solve(&|f| f(&item), 2, 0, 3, false);
+        assert!(!plan.bounded);
+        assert_eq!((plan.room, plan.weights), (2, 3));
+    }
+
+    #[test]
+    fn trial_defers_when_the_supplied_weight_sum_saturates_or_is_zero() {
+        let kids = [
+            Item {
+                fill: Some(1 << 31),
+                lo: 1,
+                hi: u32::MAX,
+                ..Item::default()
+            },
+            Item {
+                fill: Some(1 << 31),
+                hi: u32::MAX,
+                ..Item::default()
+            },
+        ];
+        let each = |f: &mut dyn FnMut(&Item)| kids.iter().for_each(f);
+        let plan = Plan::solve(&each, 100, 0, u32::MAX, false);
+        assert!(plan.bounded);
+        assert_eq!(plan.weights, 1u64 << 32);
+        let zero = Item {
+            fill: Some(0),
+            hi: 1,
+            ..Item::default()
+        };
+        let plan = Plan::solve(&|f| f(&zero), 10, 0, 0, false);
+        assert!(plan.bounded);
+        assert_eq!((plan.weights, plan.left), (0, 10));
+        // A caller can supply a saturated or inconsistent weight sum; the trial must not overflow before it defers.
+        let huge = Item {
+            fill: Some(u32::MAX),
+            basis: u32::MAX,
+            hi: u32::MAX,
+            ..Item::default()
+        };
+        let plan = Plan::solve(&|f| f(&huge), u32::MAX, 0, 1, false);
+        assert_eq!((plan.room, plan.weights), (u32::MAX, 1));
+    }
+
+    #[test]
+    fn trial_keeps_bisection_when_the_fixed_point_rounding_envelope_touches_a_maximum() {
+        let kids = [
+            Item {
+                fill: Some(1),
+                hi: 51,
+                ..Item::default()
+            },
+            Item {
+                fill: Some(1),
+                hi: u32::MAX,
+                ..Item::default()
+            },
+        ];
+        let each = |f: &mut dyn FnMut(&Item)| kids.iter().for_each(f);
+        let plan = Plan::solve(&each, 100, 0, 2, false);
+        // Both actual trial shares are 50, but the conservative upper envelope is 52.
+        assert!(plan.bounded);
+        assert_eq!((plan.room, plan.weights), (100, 2));
+    }
+
+    #[test]
+    fn trial_matches_bisection_for_varied_bounds_and_bases() {
+        let mut seed = 7u64;
+        let mut next = |n: u32| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            ((seed >> 32) as u32) % n
+        };
+        for _ in 0..20_000 {
+            let line = row(next(200));
+            let mut kids = [fill(1); 4];
+            for k in &mut kids {
+                k.item.fill = Some(1 + next(5));
+                k.item.basis = next(30);
+                k.item.lo = next(40);
+                k.item.hi = if next(2) == 0 { u32::MAX } else { next(100) };
+                k.item.shrink = next(2);
+                k.main_bounds = (k.item.lo, k.item.hi);
+            }
+            let mut sums = Sums::default();
+            kids.iter().for_each(|k| sums.add(&line, k));
+            let each = |f: &mut dyn FnMut(&Item)| kids.iter().for_each(|k| f(&k.item));
+            let mut actual = line.run(&sums, &each, 0);
+            let old = Plan::solve_inner::<false>(&each, line.main, sums.taken, sums.weights, false);
+            let mut reference = actual;
+            reference.plan = old;
+            reference.room = old.room;
+            reference.weights_left = old.weights;
+            reference.cut_left = old.cut;
+            reference.left = old.left;
+            for k in &kids {
+                assert_eq!(
+                    actual.place(k),
+                    reference.place(k),
+                    "line {line:?}, kids {kids:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn regression_plain_shares_can_fit_when_the_old_solver_freezes_a_child() {
+        let mut a = fill(2);
+        a.item.lo = 0;
+        let b = fill(1);
+        let mut c = fill(1);
+        c.item.lo = 1;
+        c.main_bounds.0 = 1;
+        let p = place(&row(2), &[a, b, c], 0);
+        assert_eq!(sizes(&p), [0, 1, 1, 0]);
     }
 
     #[test]

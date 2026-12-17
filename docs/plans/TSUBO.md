@@ -36,7 +36,7 @@ Keep these as the first lines of the README.
 
 **Against CSS and Taffy:**
 
-- grid: at most 8 columns; no `minmax`, no `auto-fill` or `auto-fit`, no placement by line, no named lines; rows are
+- grid: equal columns are clamped to 16, with at most 8 explicitly sized tracks and dense packing columns; no `minmax`, no `auto-fill` or `auto-fit`, no placement by line, no named lines; rows are
   one `Track` for all plus `first_row`
 - flex: no wrapping column, no `order`; `shrink` is 0 by default where CSS has 1
 - position: four corner pins and `at`; no insets on four sides
@@ -52,6 +52,7 @@ Keep these as the first lines of the README.
 - a soft-wrapped row is measured again (`Dirty::SOFT`, settling capped at two rounds)
 - a paragraph is measured twice; the toolkit does not use `content_at`
 - `Node` in `fusuma-ui` is 224 bytes against an aim of 128 (`a_node_does_not_grow`)
+- lines over eight children rebuild a `Child` including its full Style on each pass; see [AUDIT.md](AUDIT.md)
 
 ## Decision: two walks, one algorithm
 
@@ -121,7 +122,7 @@ from 2 px to 1 px, and each case that needs the 1 px is of a named kind (pixels 
 
 For `sumie` and for damage, `layout` also reports, at no extra walk:
 
-- a box's **content extent** (what a scroll container scrolls over), already there;
+- a box's **content extent** (what a scroll container scrolls over): not exposed by `tree::layout` today; `flex::Sums::content` alone is not a tree-wide extent;
 - which boxes **moved** and which were **sized** (`Dirty` after layout), so the tree maps them to damage and, later, to
   chunk generations: a box that only moved keeps its chunk and gets a new offset;
 - nothing about ink: shadows and transforms are not layout ([ELEVATION.md](ELEVATION.md), [MOTION.md](MOTION.md)).

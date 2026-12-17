@@ -253,7 +253,8 @@ impl Bytes<'_> {
         }
         let kind = self.byte();
         if kind.is_multiple_of(5) {
-            st.cols = kind / 5 % 10;
+            // Exercise the 16-column bound and the explicit clamp at 17.
+            st.cols = kind / 5 % 18;
             st.span = self.byte() % 5;
             st.row_span = self.byte() % 5;
             for t in &mut st.tracks {

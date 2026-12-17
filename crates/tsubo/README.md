@@ -35,8 +35,8 @@ There are no cargo features; the library needs no dependencies.
 | `flex::Item`, `flex::Plan` | the flex solver: given what each child asks for along the axis, it says what each one takes |
 | `flex::Extent` | what the children of a row or a column come to: the size a container asks for by its content |
 | `flex::Line`, `flex::Child`, `flex::Run` | a whole row or column over plain values: every child gets its place along and across the line (margins and auto margins, `justify`, `align` and `align_self`, baselines, ratio, least and most, sticky children of a scrolling line) |
-| `wrap::Wrap`, `wrap::Cells`, `wrap::Cursor` | rows that wrap and grids over any list of children: up to eight column tracks (fixed, as wide as the widest cell, a share), children over several columns and rows, rows that are fixed, equal or as tall as their cells, `align-content`; each child is handed out with its place and nothing is allocated |
-| `tree::Nodes`, `tree::Style`, `tree::layout` | nested rows, columns, wrapping rows and grids over **your** tree: implement the trait (parent, children, a size and a rectangle per node), call `layout`. No recursion, so any depth of tree on the same stack; with a flag per node, only what changed is laid out |
+| `wrap::Wrap`, `wrap::Cells`, `wrap::Cursor` | rows that wrap and grids over any list of children: up to 16 equal columns (larger counts clamp to 16), or eight explicit column tracks (fixed, as wide as the widest cell, a share); children over several columns and rows, rows that are fixed, equal or as tall as their cells, `align-content`; each child is handed out with its place and nothing is allocated |
+| `tree::Nodes`, `tree::Style`, `tree::layout` | nested rows, columns, wrapping rows and grids over **your** tree: implement the trait (parent, children, a size and a rectangle per node), call `layout`. `tree::Style::cols` above 16 is clamped to 16. No recursion, so any depth of tree on the same stack; with a flag per node, only what changed is laid out |
 | `dense::Packer` | dense grid placement (`grid-auto-flow: row dense`): where each child goes, over bytes the caller lends |
 | `areas::Areas` | named grid areas (`grid-template-areas`): a template of up to 8 by 8 cells, and for each name the columns and rows it covers and the empty cells to fill before it |
 | `pin` | children out of the flow, at a corner, an edge or the middle of their container (`position: absolute`; `Pin::{TopLeft, TopRight, BottomLeft, BottomRight, Top, Bottom, Left, Right, Center}`) |
@@ -44,7 +44,7 @@ There are no cargo features; the library needs no dependencies.
 
 `Plan::solve` shares the room among `Fill` children, holds each between its least and most size, and takes room back from
 children that shrink when nothing fits. It finds the result CSS reaches by repeatedly freezing children, but with one
-bisection and no list of frozen children, so it needs no memory.
+bisection when bounds can bite, and no list of frozen children, so it needs no allocation. A trial skips bisection when the bounds cannot affect the result.
 
 ## What is not in it
 
