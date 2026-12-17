@@ -11,6 +11,7 @@ For an agent that starts with no memory of how these were written. Four plans an
 | [ELEVATION.md](ELEVATION.md) | six levels, two shadows, tone, no room taken, state |
 | [MOTION.md](MOTION.md) | motion as design data; enter, exit, scale, rotate; two axes |
 | [TSUBO.md](TSUBO.md) | the layout engine: a score against Taffy's fixtures, one algorithm under two walks, CSS coverage |
+| [MATERIAL3.md](MATERIAL3.md) | Material 3 mapped: components against Fusuma, the token map, where dodai and m3.material.io differ, packages M1 to M4 |
 
 ## What these plans are, and are not
 
