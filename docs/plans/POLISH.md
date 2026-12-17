@@ -1,0 +1,63 @@
+# Polish: the components and the Fusuma design
+
+Asked 2026-12-17: the components do not look ready; the Fusuma design needs care: paddings and parts too big or out of
+proportion, too many lines, "pseudo shadows". Audit of the gallery renders (`FUSUMA_SHOWCASE_PNG=<dir> cargo test
+--release -p fusuma-gallery`, Fusuma design, dark and light, 1024x600):
+
+- **Too big.** A control is 44 px (`size.control_height`, the touch minimum) on every host, so a desktop with a pointer gets
+  56 px buttons, a 56 px filter field, 60 px sidebar rows for 15 px text, and 56 px square header buttons. There is no
+  density: one number serves a thumb and a mouse.
+- **Too many lines.** Panel in card in panel, each with its own 1 px outline; every secondary button, every field and every
+  card outlined at once; scroll fades and a seal bar on top of that. The eye finds no rest.
+- **Pseudo shadows.** `elevation_style = "sheets"` draws stacked hard-edged sheets under every raised card (the light cards
+  have a hard line below them). It was a choice of the design; it reads as a bug.
+- **Out of proportion.** Icon buttons and the collapse button are squares much bigger than their icon; padding differs from
+  card to card (12, 18, 20 px); title and caption sizes (21, 15, 11) leave no step between body and caption.
+
+## Rules (what "polished" means here; every package is checked against them)
+
+1. One level of outline per area: a page holds panels by a change of surface colour, not by a line; an outline is for what
+   can be typed into or chosen (fields, secondary buttons) and for focus. A box inside a box has no second line.
+2. A shadow, or a sheet, only for what floats (dialog, menu, popover, toast), never for a card in the page. The default of
+   the Fusuma design is `off` for cards.
+3. Density is a theme setting, not a number in every widget: `Density::Comfortable` (touch: controls 44, rows 56) and
+   `Density::Compact` (pointer: controls 32, rows 36, paddings one step less). A host picks it from its input (touch, phone,
+   e-paper, embedded: comfortable; desktop and web with a pointer: compact), the user can override it in settings.
+   The 44 px touch target stays where there is a finger.
+4. Paddings come from the `space` tokens only (xs 2, sm 6, md 12, lg 20), and a panel has one padding for all its sides and
+   the same gap between children; no widget has its own number.
+5. An icon button is as large as its icon plus `space.sm` on each side, not a control-height square, unless it is in a row
+   of controls.
+6. Text steps: caption 12, body 14 (compact) or 15, title 20; a heading has more room above than below.
+
+## Packages (a worker takes one at a time; the manager looks at the renders before ticking)
+
+| | Package | Files | Done-check |
+|---|---|---|---|
+| [ ] | **P1. Density.** `Density {Comfortable, Compact}` on `Theme` (typed, default Comfortable so nothing changes for an existing host), a `with_density` builder, the desktop and web hosts and the gallery start Compact, settings key `density`. `control_height`, list and tab rows, field height and the paddings of the components read it. Tests that say 44 keep passing for Comfortable; Compact has its own tests. Design-file spec and ROADMAP updated | `crates/fusuma-ui/src/{theme,widgets,layout}.rs`, hosts, `design/systems/*.toml`, `scripts/design.nu` | gallery renders Compact vs Comfortable side by side for the Fusuma design (before and after, both themes); all tests; quality gate |
+| [ ] | **P2. Lines.** Rule 1 in the Fusuma design (and Glass; Cyberdeck keeps its outlines, they are its look): panels by surface step, no box-in-box outline, outline only for fields, secondary buttons and focus. A `decor.panel_outline` (typed, from the design TOML) if it needs a switch | `crates/fusuma-ui/src/fusuma.rs`, `decor.rs`, `design/systems/fusuma.toml` | renders; the contrast table in `design/spec/fusuma.md` still passes (a panel against the page is at least 1.1) |
+| [ ] | **P3. Shadows.** Rule 2: the Fusuma design's cards are flat (`elevation` of a card is 0; `sheets` stays for floating things only); check Glass keeps its blur | `design/systems/fusuma.toml`, `elevation.rs`, gallery pages that set a level on cards | renders; `regression_` test that a card has no sheet under it |
+| [ ] | **P4. Spacing.** Rules 4 to 6: one panel padding and gap everywhere; icon buttons sized by their icon; the type steps. Sweep every gallery page for numbers that are not tokens | gallery `pages.rs`, `widgets.rs` | a test that fails on a literal pixel number in the gallery pages outside a short allowed list; renders |
+| [ ] | **P5. Page by page.** One page at a time (Buttons, Controls, List, Navigation, Pickers, Data, Progress, Text, Components, Account, Climate, charts), each rendered in dark and light and in Compact and Comfortable, a list of what is still off, fixed, the render checked against the rules | the page and the widgets it shows | the worker's before/after pictures; the manager decides if it is ready |
+
+## Glass and Material 3 (asked 2026-12-17)
+
+Glass today is a gradient with tinted rounded panels. It has a backdrop blur (`decor.frost_blur`, `frost_tint`, drawn by
+`blur_backdrop`, on the CPU and the GPU) but the gallery puts nothing behind the panels, so no frost shows, and nothing else
+makes it glass (no edge light, no saturation, no depth). Material 3 does not exist as a design yet (the Bars page took some
+of its components only). Both are new designs in the sense of `design/systems/*.toml` plus code hooks; both are measured by
+the rules above.
+
+| | Package | Files | Done-check |
+|---|---|---|---|
+| [ ] | **G1. Real frosted glass.** (a) A scene behind the Glass pages (soft colour blobs or a photo that moves with the page; a `Backdrop` the host or the gallery sets, typed, none by default). (b) A glass panel is: backdrop blur, a tint that keeps the text contrast over any scene (a floor on the tint, checked against a bright and a dark scene), a saturation lift of what is behind, a 1 px light edge brighter on the top and left than on the bottom and right, and a faint inner glow. All as `[decor]` data (`frost_blur`, `frost_tint`, new `frost_saturation`, `edge_light`), typed in code. (c) A cost budget: the frame time of the Glass gallery page on the CPU and on the GPU, written down; the blur is cached while nothing behind moves | `crates/fusuma-ui/src/{decor,paint,fusuma}.rs`, `design/systems/glass.toml`, gallery, sumie only if a pass is missing (saturation) | renders over a bright and a dark scene; contrast of body text over the frost at least 4.5; GPU equals CPU bit for any new pass; timings in the report |
+| [ ] | **G2. Glass lens (optional, GPU first).** The iOS-style lens at a control's edge (a small refraction of what is behind, as a `Shader::wgsl` with the CPU Rust twin), for the chosen tab, the switch thumb and the slider thumb only | `crates/fusuma-render/src/shader_*.rs`, glass hooks | bit-exact CPU and GPU; off by default; a cost number |
+| [ ] | **M1. Material 3 palette.** `design/systems/material3.toml` and a palette: the baseline scheme (seed 6750A4) light and dark with the M3 roles (`primary`, `on-primary`, `primary-container`, `on-primary-container`, `secondary-*`, `tertiary-*`, `surface`, `surface-container-lowest` to `-highest`, `outline`, `outline-variant`, `error`), mapped to the 16 Fusuma roles plus the extra roles of DESIGN.md. A seed colour to a scheme (the HCT tonal palette) comes after, as M4 | `design/tokens`, `scripts/design.nu`, `crates/fusuma-ui/src/palette*.rs` | the contrast table of the spec passes for every role pair M3 states |
+| [ ] | **M2. Material 3 shape, size, type, state.** Corners 4/8/12/16/28 and full; buttons 40 high (touch target 48 kept by the hit area, not the paint), filled, tonal, outlined, text, elevated; state layers (hover 8 %, focus and press 10 %, drag 16 %) instead of the fade colours; elevation as a tonal surface tint (a new `ElevationStyle::Tonal`, the level 0 to 5 mixes `primary` into the surface; a shadow only on the levels the spec gives one); the type scale (display, headline, title, body, label) on the fonts we link (Roboto if it is linked, else Inter, said in the spec) | `crates/fusuma-ui/src/{theme,elevation,widgets}.rs`, hooks in a new `material3.rs` | renders of every Buttons, Controls, List, Navigation page; the state layer values are tested |
+| [ ] | **M3. Material 3 components.** Switch with a thumb icon, checkbox, radio, chips (assist, filter, input, suggestion), text field (filled and outlined, with a floating label), navigation bar, rail, drawer, top app bar (small, medium, large), FAB and extended FAB, segmented button, dialog, bottom sheet, snackbar, search bar | `crates/fusuma/src/reactive/`, `crates/fusuma-ui/src/` | each in the gallery in the new design, dark and light |
+| [ ] | **M4. Dynamic colour.** A seed colour to a full scheme (HCT), `Palette::material(seed, dark)`; the gallery gets a seed picker | `crates/fusuma-ui/src/palette*.rs` | the same scheme as Google's reference for ten seeds |
+
+Order: after P1 and P3 (density and flat cards first, they change what the new designs build on), then G1, M1, M2, M3, then G2 and M4.
+
+Order: P1 first (everything else is measured in the new density), then P3 (the cheapest), P2, P4, P5.
+Cyberdeck and Glass are checked against the rules but keep their own looks; any change to them is named in the report.
