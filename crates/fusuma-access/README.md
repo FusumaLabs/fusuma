@@ -2,7 +2,23 @@
 
 Fusuma for assistive technology. The toolkit already describes every widget on the screen with no pixels in it (`Tree::semantics`:
 a role, a name, a state, a value, a rectangle). This crate turns that into an [AccessKit](https://accesskit.dev) tree and turns
-what a screen reader asks for back into calls on the tree:
+what a screen reader asks for back into calls on the tree. The crate has no cargo features.
+
+```toml
+fusuma-access = "0.3"
+fusuma-ui = "0.3"
+```
+
+```rust
+use fusuma_access::{tree_update, WINDOW};
+use fusuma_ui::Tree;
+
+let tree = Tree::<8>::new();
+let update = tree_update(&tree, "Example");
+assert_eq!(update.focus, WINDOW);
+```
+
+The two main calls are:
 
 - `tree_update(&tree, window_name)` is a full `accesskit::TreeUpdate`: a window, and under it every widget with its role, name,
   checked/selected/disabled state, slider value and range, text field content and placeholder, bounds and children, and the
@@ -25,4 +41,8 @@ keep next to it: HTML with ARIA for every widget (`<button>`, `<input>`, `role="
 `listbox`/`option` for list rows, `tablist`/`tab`, `dialog` with `aria-modal`), nested like the tree, each at the widget's own
 rectangle (so touch exploration finds it), with every name escaped. It also says which widget has the focus, what a toast
 says (for a live region that always exists). It is plain strings and is tested on every host; the glue that sets the HTML,
-listens to the clicks and moves the focus is in `examples/showcase-web`, which patches the elements instead of replacing them, so the focus and the reader's place stay.
+listens to the clicks and moves the focus is in `fusuma-platform-web`, which patches the elements instead of replacing them, so the focus and the reader's place stay.
+
+## Licence
+
+MIT.

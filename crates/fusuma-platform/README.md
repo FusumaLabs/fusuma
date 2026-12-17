@@ -7,7 +7,20 @@ linked is replaced by the nearest lighter one.
 
 The automatic rule: **RGBA8** on a computer, a phone or the web (SIMD, or a GPU) where its frame fits; else **RGB565**,
 a panel's own format in half the memory, as on every microcontroller. Both are sumie. `no_std`, no
-dependencies, so a platform crate, a build script and a flashing wizard share one answer.
+dependencies at its base, so a platform crate, a build script and a flashing wizard share one answer.
+
+```toml
+fusuma-platform = "0.3"
+```
+
+No features are on by default. `toml` adds settings and board-file parsing with `std`.
+
+```rust
+use fusuma_platform::PixelFormat;
+
+assert_eq!(PixelFormat::from_name("rgb565"), Some(PixelFormat::Rgb565));
+assert_eq!(PixelFormat::Gpu.lighter(), Some(PixelFormat::Rgba8));
+```
 
 ## Settings
 
@@ -17,7 +30,7 @@ says nothing, so the layer below decides; `pixels = "auto"` written out undoes a
 
 ```toml
 [render]
-pixels = "auto"       # auto (the default), rgb565 or rgba8
+pixels = "auto"       # auto (the default), rgb565, rgba8 or gpu
 fallback = true       # step down to a lighter format if the chosen one does not fit; default true
 min_free_kb = 100     # internal RAM that must stay free after the frame; default 100
 ```
@@ -66,3 +79,7 @@ boot_limit_mb = 16    # the bootloader boots no app past this
 defaults), and an error names the file and the key. `BOARD_SCHEMA` is the JSON schema (`board.schema.json`).
 `fusuma-platform-esp` builds a firmware from these files, `scripts/showcase.nu` recognises and flashes boards from
 them, and Hibari OS reads the same format.
+
+## Licence
+
+MIT.

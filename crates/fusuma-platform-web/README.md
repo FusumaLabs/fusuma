@@ -1,6 +1,6 @@
 # fusuma-platform-web
 
-Fusuma in a web page. One `<canvas>`; the app is drawn by sumie and copied to the canvas a changed rectangle at a time.
+Fusuma in a web page. One `<canvas>`; sumie draws on the CPU or, with `gpu`, on WebGPU, falling back to the CPU.
 Pointer, touch, wheel, keys, the clipboard and an input method (a hidden `<textarea>` follows the focused field) come from the
 page. A hidden copy of the widgets with ARIA goes to a screen reader (via `fusuma-access`).
 
@@ -10,6 +10,9 @@ fusuma = { version = "0.3", features = ["fonts-fusuma"] }
 fusuma-platform-web = "0.3"
 wasm-bindgen = "0.2"
 ```
+
+No features are on by default. `gpu` enables WebGPU; without it the CPU picture is copied to the canvas a changed
+rectangle at a time.
 
 ```rust,ignore
 use fusuma_platform_web::{Config, Page};
@@ -37,3 +40,7 @@ plain arithmetic and tested natively. Screen-reader support has not been tried w
 `Config::on_start(|app, page| ..)` runs once, after the host has given the app the palette of its settings, the screen and
 the size. Choose a palette or a page from the address there: in the function that builds the app, the host's palette
 would be put over it.
+
+## Licence
+
+MIT.

@@ -1,8 +1,13 @@
 # fusuma-platform-desktop
 
-Runs a Fusuma `App` in a window on Linux, macOS and Windows, with mouse, touch and keyboard. **The app never
-names a renderer:** at start it asks `fusuma-platform` which backend suits the machine (sumie, on the CPU), and logs
-which one and why.
+Runs a Fusuma `App` in a window on Linux, macOS and Windows, with mouse, touch and keyboard. At start it asks
+`fusuma-platform` which format suits the machine and logs the choice; sumie draws on the CPU or, with `gpu`, on the GPU.
+
+```toml
+fusuma-platform-desktop = "0.3"
+```
+
+No features are on by default. `gpu` enables sumie's GPU engine; `accessibility` adds the AccessKit window adapter.
 
 ```rust,ignore
 fusuma_platform_desktop::run(|w, h| MyApp::new(w, h), fusuma_platform_desktop::Options::default())
@@ -11,8 +16,8 @@ fusuma_platform_desktop::run(|w, h| MyApp::new(w, h), fusuma_platform_desktop::O
 Overrides, strongest first: `Options::build`, the project's `fusuma.toml` (`Options::settings`), then the
 automatic rule; see `fusuma-platform` for the keys.
 
-The window is `winit`, shown through `softbuffer`. Both backends hand over CPU pixels (the GPU one reads its
-texture back), so one path presents either; drawing straight from the GPU to the window is not done yet.
+The window is `winit`. The CPU picture is shown through `softbuffer`; the GPU engine copies its texture to the
+window's GPU surface without a read-back, falling back to the CPU if it cannot set up the surface.
 
 ## What it translates
 
@@ -38,10 +43,8 @@ reports an animation.
 
 ## Limits
 
-- Text is Inter, Inter Bold and JetBrains Mono (Latin subsets: no Greek, Cyrillic, CJK or emoji, and no system fonts
-  yet) laid out by Parley and filled by sumie. It is a single line per label; nothing wraps yet.
-- Text input is a single line of at most 64 bytes, with no mouse-drag selection, no double-click word selection, no
-  caret blink and no undo.
+- The default fonts are Inter, Inter Bold and JetBrains Mono (Latin subsets); an app can add fallback fonts.
+  Paragraphs wrap, and text fields include selection and undo. Fields use fixed storage (64 bytes by default).
 - Typing, edit keys, IME and clipboard are tested through the translation functions and the app, not with real
   keystrokes in a window: I could not drive the window's keyboard here. Try the Text page of the showcase.
 - On Wayland the clipboard needs a compositor with a data-control protocol or falls back to X11.
@@ -58,3 +61,7 @@ glyph atlases made at build time, so name the settings file when building (`FUSU
 Components, layout, theme, focus, scrolling, the frame clock and the turning of samples into pointer events are in
 `fusuma-ui`, shared by every platform. This crate has only the window, the translation of its events, and showing
 pixels. CI fails if a `fusuma-platform-*` crate builds a widget tree or implements a renderer.
+
+## Licence
+
+MIT.
