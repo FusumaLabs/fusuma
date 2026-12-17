@@ -1,6 +1,6 @@
 [package]
 name = "fusuma-platform"
-description = "Fusuma's out-of-the-box choice of pixels: which format sumie draws into on a machine, from its hardware, with overrides and a memory check (no_std, no dependencies)"
+description = "Fusuma's choice of pixels: which format sumie draws into on a machine, from its hardware, with overrides and a memory check (no_std at its base)"
 readme = "README.md"
 documentation = "https://docs.rs/fusuma-platform"
 version.workspace = true

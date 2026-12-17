@@ -1,6 +1,6 @@
 [package]
 name = "fusuma-icons"
-description = "Every Lucide icon for Fusuma as a typed enum, with the icon font and, for microcontrollers, glyph atlases of the icons an app uses"
+description = "Lucide icons as a typed enum, with icon fonts, SVG and optional vector shapes for the icons an app uses"
 readme = "README.md"
 documentation = "https://docs.rs/fusuma-icons"
 version.workspace = true
