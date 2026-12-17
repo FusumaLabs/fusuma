@@ -37,10 +37,13 @@ evidence of what is done. `docs/plans/NEXT.md` holds the evaluation of 2026-12-1
 - [ ] **TSUBO T0-T6:** a layout benchmark and `bench.json`, Taffy's fixtures as a score, `Style` in two parts, one
   algorithm under two walks, CSS coverage and oracles (no phase ticked; the review's four flex bugs are fixed and the
   baseline rule is one function, `flex::lined`)
-- [ ] **Thin tests** (measured with `cargo mutants` in NEXT W1 and W2): tsubo done (W1, `abb4f60`: `anchor.rs` and
+- [x] **Thin tests** (measured with `cargo mutants` in NEXT W1 and W2): tsubo done (W1, `abb4f60`: `anchor.rs` and
   `flex.rs` 311 mutants, 0 missed; 29 had lived, among them the gap in `anchor::place`'s fit, sticky margins, `hold`,
-  `by_ratio` rounding and `Plan::solve`; three conditions no input reached are gone); sumie `cpu/transform.rs`,
-  `cpu/icon.rs`, `paint_color` open (W2)
+  `by_ratio` rounding and `Plan::solve`; three conditions no input reached are gone); sumie done (W2, `6ab21e8`,
+  `e67214a`, `9c19eba`: `cpu/icon.rs` 43 missed to 0, `cpu/text.rs` 91 to 0, `cpu/transform.rs` 106 to 3 that sit on a
+  float boundary no pixel reaches; measured with `--features text,icons -- --lib`, since the default features compile
+  none of the three files; two `KNOWN` pins: a translucent icon drawn shape by shape is blended twice where strokes
+  cross, and a colour read between scratch pixels comes back a level too bright)
 - [ ] **ELEVATION 2-7:** six levels and the spec as data, no room taken (ink rectangles in damage), tone, state and
   motion of levels, roles, scrim, gallery (level 1, `draw_elevation`, is done)
 - [ ] **MOTION M1-M6:** motion tokens, enter/exit/stagger, scale and rotate, two axes, kept layers in motion, the Motion
