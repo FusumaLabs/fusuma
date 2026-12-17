@@ -606,8 +606,16 @@ pub struct Look {
     pub reading_h: u32,
     /// How high a row of the long list is: as high as its button, so it follows the screen's scale and the text size.
     pub row_h: u32,
+    /// Control height at this density, used for the one-time-code boxes.
+    pub control: u32,
     /// How many columns of cards the page holds (1 on a phone).
     pub columns: u8,
+    /// Fusuma's pixel gallery policy (not the cell UI).
+    pub fusuma_panels: bool,
+    /// Inset inside a page card.
+    pub panel_padding: u32,
+    /// Gap inside a page card.
+    pub panel_gap: u32,
     /// The room between two cards.
     pub gutter: u32,
     /// How wide what is inside one card can be (0 where cards do not apply).
@@ -770,8 +778,8 @@ pub fn foundations<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a 
             .gap(look.md)
         }),
     ))
-    .padding(look.md)
-    .gap(look.sm)
+    .padding(look.panel_padding)
+    .gap(look.panel_gap)
     .width(Length::Fill(1));
     let shape = card((
         section("Corners"),
@@ -785,8 +793,8 @@ pub fn foundations<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a 
         .width(Length::Fill(1))
         .gap(look.md),
     ))
-    .padding(look.md)
-    .gap(look.sm)
+    .padding(look.panel_padding)
+    .gap(look.panel_gap)
     .width(Length::Fill(1));
     let type_scale = card((
         section("Type"),
@@ -795,8 +803,12 @@ pub fn foundations<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a 
         text("Caption: the quiet text under things").caption(),
         text("Code: let x = 42;").code(),
     ))
-    .padding(look.md)
-    .gap(look.xs)
+    .padding(look.panel_padding)
+    .gap(if look.fusuma_panels {
+        look.panel_gap
+    } else {
+        look.xs
+    })
     .width(Length::Fill(1));
     let space = card((
         section("Spacing"),
@@ -809,8 +821,8 @@ pub fn foundations<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a 
         .gap(look.md)
         .align(CrossAlign::End),
     ))
-    .padding(look.md)
-    .gap(look.sm)
+    .padding(look.panel_padding)
+    .gap(look.panel_gap)
     .width(Length::Fill(1));
     let edges = card((
         section("Screen edges"),
@@ -820,8 +832,8 @@ pub fn foundations<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a 
         paragraph("What to keep clear of: the status and gesture bars, a notch, rounded corners.")
             .caption(),
     ))
-    .padding(look.md)
-    .gap(look.sm)
+    .padding(look.panel_padding)
+    .gap(look.panel_gap)
     .width(Length::Fill(1));
     let icon_card = card((
         section("Icons"),
@@ -829,8 +841,8 @@ pub fn foundations<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a 
         IconRow(ICON_ROW, look.md, true),
         paragraph("Lucide: one colour, any size. Outline above, filled below.").caption(),
     ))
-    .padding(look.md)
-    .gap(look.sm)
+    .padding(look.panel_padding)
+    .gap(look.panel_gap)
     .width(Length::Fill(1));
     (
         (!look.lite).then(|| text("Foundations").title()),
@@ -937,8 +949,8 @@ pub fn home<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         .width(Length::Fill(1))
         .gap(look.md),
     ))
-    .padding(look.md)
-    .gap(look.md)
+    .padding(look.panel_padding)
+    .gap(if look.fusuma_panels { look.panel_gap } else { look.md })
     .width(Length::Fill(1));
     let label = |t: &'static str| {
         styled(
@@ -981,8 +993,8 @@ pub fn home<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         .gap(look.md)
         .align(CrossAlign::Center),
     ))
-    .padding(look.md)
-    .gap(look.sm)
+    .padding(look.panel_padding)
+    .gap(look.panel_gap)
     .width(Length::Fill(1));
     let category = |i: usize| {
         let name = crate::Page::SECTIONS[i];
@@ -1009,8 +1021,8 @@ pub fn home<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                     .on_press(PageMsg::Go(first)),
             ),
         ))
-        .padding(look.md)
-        .gap(look.sm)
+        .padding(look.panel_padding)
+        .gap(look.panel_gap)
         .width(Length::Fill(1))
     };
     (
@@ -1067,8 +1079,8 @@ pub fn shape_page<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         paragraph("Every box takes its corners from the design. Cyberdeck cuts two of them, Fusuma rounds all four; here you choose.")
             .caption(),
     ))
-    .padding(look.md)
-    .gap(look.sm)
+    .padding(look.panel_padding)
+    .gap(look.panel_gap)
     .width(Length::Fill(1));
     let sizes = card((
         section("Sizes"),
@@ -1082,8 +1094,8 @@ pub fn shape_page<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         .width(Length::Fill(1))
         .gap(look.md),
     ))
-    .padding(look.md)
-    .gap(look.sm)
+    .padding(look.panel_padding)
+    .gap(look.panel_gap)
     .width(Length::Fill(1));
     let widgets = card((
         section("On widgets"),
@@ -1098,8 +1110,8 @@ pub fn shape_page<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         (!look.lite).then(|| checkbox("A checkbox", s.notify).on_toggle(PageMsg::Notify)),
         (!look.lite).then(|| slider(s.volume).on_change(PageMsg::Volume)),
     ))
-    .padding(look.md)
-    .gap(look.sm)
+    .padding(look.panel_padding)
+    .gap(look.panel_gap)
     .width(Length::Fill(1));
     (
         (!look.lite).then(|| text("Shape").title()),
@@ -1151,8 +1163,8 @@ pub fn elevation<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         .align(CrossAlign::Center),
         paragraph("The app requests a level; the theme can keep page cards flat and chooses how floats look.").caption(),
     ))
-    .padding(look.md)
-    .gap(look.sm)
+    .padding(look.panel_padding)
+    .gap(look.panel_gap)
     .width(Length::Fill(1));
     let stack = column((
         section("On components"),
@@ -1219,8 +1231,16 @@ pub fn climate<'a>(look: Look, _s: State<'a>) -> impl Children<PageMsg> + 'a {
         item("Garden", false),
         item("Entrance", false),
     ))
-    .padding(look.xs)
-    .gap(look.xs)
+    .padding(if look.fusuma_panels {
+        look.panel_padding
+    } else {
+        look.xs
+    })
+    .gap(if look.fusuma_panels {
+        look.panel_gap
+    } else {
+        look.xs
+    })
     .width(Length::Fill(1));
     (
         (!look.lite).then(|| text("Fusuma").title()),
@@ -1258,8 +1278,8 @@ pub fn overview<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         ))
         .gap(look.sm),
     ))
-    .padding(look.md)
-    .gap(look.sm)
+    .padding(look.panel_padding)
+    .gap(look.panel_gap)
     .width(Length::Fill(1));
     let plan = card((
         section("Plan"),
@@ -1276,14 +1296,19 @@ pub fn overview<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         (!look.lite).then(|| progress(640)),
         (!look.lite).then(|| text("6.4 of 10 GB used").caption()),
     ))
-    .padding(look.md)
-    .gap(look.sm)
+    .padding(look.panel_padding)
+    .gap(look.panel_gap)
     .width(Length::Fill(1));
     let body = (profile, plan);
-    let cards = if look.compact {
-        column(body).gap(look.md)
+    let gap = if look.fusuma_panels {
+        look.gutter
     } else {
-        row(body).gap(look.md).align(CrossAlign::Stretch)
+        look.md
+    };
+    let cards = if look.compact {
+        column(body).gap(gap)
+    } else {
+        row(body).gap(gap).align(CrossAlign::Stretch)
     };
     (
         (!look.lite).then(|| text("Account").title()),
@@ -1448,8 +1473,8 @@ pub fn agent_detail<'a>(look: Look, _: State<'a>) -> impl Children<PageMsg> + 'a
             .gap(look.sm),
         ),
         )
-        .padding(look.md)
-        .gap(look.sm)
+        .padding(look.panel_padding)
+        .gap(look.panel_gap)
         .align(CrossAlign::Stretch)
         .width(Length::Fill(1)),
     )
@@ -1492,8 +1517,16 @@ pub fn agent_watch<'a>(look: Look, _: State<'a>) -> impl Children<PageMsg> + 'a 
                 .gap(look.md),
             ),
         )
-        .padding(look.sm)
-        .gap(look.xs)
+        .padding(if look.fusuma_panels {
+            look.panel_padding
+        } else {
+            look.sm
+        })
+        .gap(if look.fusuma_panels {
+            look.panel_gap
+        } else {
+            look.xs
+        })
         .align(CrossAlign::Stretch)
         // At most a watch's width, centred in a wide page; a narrow page narrows it.
         .width(Length::Fill(1))
@@ -1526,21 +1559,27 @@ pub fn components<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         )
     };
     let who = || {
+        // Fit both matching tiles in a card at either density; on a narrow card they still wrap.
+        let tile_width = if look.fusuma_panels {
+            156_u32.min(look.card_w.saturating_sub(look.md) / 2)
+        } else {
+            156
+        };
         wrap((
-            sprite(CRAB),
+            (!look.fusuma_panels).then(|| sprite(CRAB)),
             tile(
                 BOT_INFO,
                 "Wall Panel",
                 "done · 4mo ago",
                 false,
-                Length::Fixed(156),
+                Length::Fixed(tile_width),
             ),
             tile(
                 CRAB,
                 "Agents Deck",
                 "hungry · feed me",
-                true,
-                Length::Fixed(156),
+                !look.fusuma_panels,
+                Length::Fixed(tile_width),
             ),
         ))
         .width(Length::Fill(1))
@@ -2334,7 +2373,14 @@ pub fn pickers<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             |t| PageMsg::TagRemove(fusuma::InputText::new(t)),
         )
     };
-    let code = || fusuma::otp_input(s.otp, 4, |t| PageMsg::OtpInput(fusuma::InputText::new(t)));
+    let code = || {
+        let input = fusuma::otp_input(s.otp, 4, |t| PageMsg::OtpInput(fusuma::InputText::new(t)));
+        if look.fusuma_panels {
+            input.cell_size(look.control).gap(look.sm)
+        } else {
+            input
+        }
+    };
     let range = || {
         column((
             fusuma::range_slider(x.range.0, x.range.1, PageMsg::RangeLow, PageMsg::RangeHigh),
@@ -2968,8 +3014,8 @@ pub fn buttons<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             counter(),
             paragraph("Primary is the one action of a page; tonal and secondary are the others. Hover or press to see the fade. Tab and Enter work too.").caption(),
         ))
-        .padding(look.md)
-        .gap(look.sm)
+        .padding(look.panel_padding)
+        .gap(look.panel_gap)
         .width(Length::Fill(1))
     });
     let icons = (!look.lite).then(|| {
@@ -3007,8 +3053,8 @@ pub fn buttons<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             paragraph("An icon goes before the label; with no label it is an icon button.")
                 .caption(),
         ))
-        .padding(look.md)
-        .gap(look.sm)
+        .padding(look.panel_padding)
+        .gap(look.panel_gap)
         .width(Length::Fill(1))
     });
     let groups = (!look.lite).then(|| {
@@ -3031,8 +3077,8 @@ pub fn buttons<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                 ),
             ),
         ))
-        .padding(look.md)
-        .gap(look.sm)
+        .padding(look.panel_padding)
+        .gap(look.panel_gap)
         .width(Length::Fill(1))
     });
     (
@@ -3122,8 +3168,8 @@ fn boxed<'a, V: fusuma::View<PageMsg> + 'a>(
     content: V,
 ) -> impl fusuma::View<PageMsg> + 'a {
     card((heading(look, title), content))
-        .padding(look.md)
-        .gap(look.sm)
+        .padding(look.panel_padding)
+        .gap(look.panel_gap)
         .width(Length::Fill(1))
         .align(CrossAlign::Stretch)
         .align_self(fusuma::SelfAlign::Stretch)
@@ -3204,7 +3250,7 @@ pub fn list<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                 label(),
                 paragraph("Press a row, or move with the arrow keys and press Enter.").caption(),
             ))
-            .gap(look.sm),
+            .gap(look.panel_gap),
         )
     });
     ((!look.lite).then(|| text("List").title()), plain, cards)

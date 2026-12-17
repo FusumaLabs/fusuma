@@ -63,6 +63,22 @@ splitter and blur; Cyberdeck retains its outlines and splitter. The four Buttons
 against `p1shots` in the checked dark/light modes. The unrounded Washi surface/page contrast was only 1.066 dark and
 1.081 light despite the spec rounding both to 1.1; the updated surface gives 1.115 dark and 1.111 light.
 
+**KNOWN: theme-switch paragraph layout.** With the P4 gallery token-size changes, render Buttons, switch from Fusuma to
+Cyberdeck, then go to Controls and back to Buttons: the description paragraph's rectangle changes from 306 to 320 px wide
+(at x 296, y 238, height 51). Cyberdeck Buttons differs from the `b0857de` baseline in paragraph wrapping and the cards
+below it. `Tree::invalidate` requests full remeasurement but the full-layout reset clears `Flow::wrap_w` only, not the
+paragraph's cached width; investigate this before treating a switch as equivalent to a fresh build. The baseline regression
+build timed out, so whether the defect predates P4 is not yet established. Glass also differs from that baseline because G1
+is changing its backdrop and frost.
+
+**P4 inspection, in progress.** `p2shots-{compact,comfortable}`: all twelve requested pages inspected in dark and light.
+The shared boxed cards have 12 px inset, child gap and gutter in Fusuma; the Components tiles now share a surface and a row.
+The type data is changed to 12 px captions and 20 px titles (15 px body in both densities). The Fusuma gallery now passes
+its control-height and gap tokens to OTP boxes; the generic OTP view keeps its earlier defaults unless the caller supplies
+a size. Still to resolve: not every direct card or nested group uses the same spacing. The Data page extends below the
+viewport because its chart demonstrations stack vertically; the page scrolls. A pixel-literal guard is still missing.
+P4 remains open.
+
 ## Glass and Material 3 (asked 2026-12-17)
 
 Glass today is a gradient with tinted rounded panels. It has a backdrop blur (`decor.frost_blur`, `frost_tint`, drawn by
@@ -73,8 +89,21 @@ the rules above.
 
 | | Package | Files | Done-check |
 |---|---|---|---|
-| [ ] | **G1. Real frosted glass.** (a) A scene behind the Glass pages (soft colour blobs or a photo that moves with the page; a `Backdrop` the host or the gallery sets, typed, none by default). (b) A glass panel is: backdrop blur, a tint that keeps the text contrast over any scene (a floor on the tint, checked against a bright and a dark scene), a saturation lift of what is behind, a 1 px light edge brighter on the top and left than on the bottom and right, and a faint inner glow. All as `[decor]` data (`frost_blur`, `frost_tint`, new `frost_saturation`, `edge_light`), typed in code. (c) A cost budget: the frame time of the Glass gallery page on the CPU and on the GPU, written down; the blur is cached while nothing behind moves | `crates/fusuma-ui/src/{decor,paint,fusuma}.rs`, `design/systems/glass.toml`, gallery, sumie only if a pass is missing (saturation) | renders over a bright and a dark scene; contrast of body text over the frost at least 4.5; GPU equals CPU bit for any new pass; timings in the report |
+| [ ] | **G1. Real frosted glass.** (a) A scene behind the Glass pages (soft colour blobs or a photo that moves with the page; a `Backdrop` the host or the gallery sets, typed, none by default). (b) A glass panel is: backdrop blur, a tint that keeps the text contrast over any scene (a floor on the tint, checked against a bright and a dark scene), a saturation lift of what is behind, a 1 px light edge brighter on the top and left than on the bottom and right, and a faint inner glow. All as `[decor]` data (`frost_blur`, `frost_tint`, new `frost_saturation`, `edge_light`), typed in code. (c) Full frames at 1024×600, CPU / Metal GPU ms: Buttons dark 19.90 / 6.84, light 20.16 / 6.83; Components dark 24.60 / 10.74, light 24.50 / 9.63. Idle frames retain the final picture; damaged panes reblur (no separate pane cache). | `crates/fusuma-ui/src/{decor,paint,fusuma}.rs`, `design/systems/glass.toml`, gallery, sumie only if a pass is missing (saturation) | renders over a bright and a dark scene; contrast of body text over the frost at least 4.5; GPU equals CPU bit for any new pass; timings in the report |
 | [ ] | **G2. Glass lens (optional, GPU first).** The iOS-style lens at a control's edge (a small refraction of what is behind, as a `Shader::wgsl` with the CPU Rust twin), for the chosen tab, the switch thumb and the slider thumb only | `crates/fusuma-render/src/shader_*.rs`, glass hooks | bit-exact CPU and GPU; off by default; a cost number |
+**G1 evidence (in progress).** At 1024×600 on an M-series Mac, ten full frames in a row (CPU / Metal GPU, ms):
+Buttons dark 19.90 / 6.84, light 20.16 / 6.83; Components dark 24.60 / 10.74, light 24.50 / 9.63. CPU/GPU
+pictures are identical in all four cases. Body text and active control ink over black and white underneath the frost reach
+at least 9.000:1 and 3.087:1 respectively. Nine manual mutants (floor, saturation, blur, scene opt-in, damage growth,
+edge direction, inner glow, ordinary-card frost and the replacement-capability guard) were killed by the regressions. The
+232/255 floor keeps that contrast, at the cost of a subtle backdrop through
+nested cards. No separate per-pane blur cache: it would need invalidation by the actual scene and overlapping ancestors;
+the retained final frame is reused while idle, and a damaged pane is reblurred. Buttons, Controls, Components and Navigation
+were inspected in dark and light; the outer edge/glow shows in dark, the light panels are quieter and Components scrolls
+below the viewport. Fusuma and Cyberdeck Buttons, Controls, Components and Navigation in both modes are byte-identical
+to the shared compact P2 and P1 references respectively (8/8 each). The workspace/layout gates are being rerun after the
+scroll-shift safeguard; the gallery wiring still shares files with P4.
+
 **Sources for Material 3** (read these before any M package; nothing is rebuilt from memory):
 - The spec: https://m3.material.io (JS-rendered; dodai-ui keeps text snapshots of the pages it follows, so read those first).
 - dodai-ui, `/Users/EBEMXC4/Projects/dodai-tech/dodai-ui`: `docs/designs/material.md` (the look: 1 px border, 12 px radius, 40 px

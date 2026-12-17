@@ -62,26 +62,6 @@ pub const fn theme(dark: bool, palette: &Palette) -> Theme {
             ..Theme::CYBERDECK
         },
         Design::Fusuma => Theme {
-            spacing: fusuma::Spacing {
-                xs: 4,
-                sm: 10,
-                md: 18,
-                lg: 28,
-            },
-            radii: fusuma::Radii {
-                sm: 3,
-                md: 5,
-                lg: 8,
-            },
-            text: fusuma::TextSizes {
-                caption: 15,
-                body: 20,
-                title: 30,
-                icon: 24,
-            },
-            control_height: 56,
-            indicator: 28,
-            track_height: 8,
             colors: palette.colors(dark),
             ..Theme::FUSUMA
         },
@@ -839,10 +819,16 @@ impl Model {
         if let Some(style) = self.corner_style() {
             t = t.with_corner_style(style);
         }
-        t = t.with_frost(
-            self.x.frost_blur as u8,
-            (u32::from(self.x.frost_tint) * 255 / 1000) as u8,
-        );
+        // Leave the design's own frost in place until the Effects controls are changed.
+        if self.palette.design() != Design::Glass
+            || self.x.frost_blur != 6
+            || self.x.frost_tint != 550
+        {
+            t = t.with_frost(
+                self.x.frost_blur as u8,
+                (u32::from(self.x.frost_tint) * 255 / 1000) as u8,
+            );
+        }
         t = t.with_select_fx(fusuma::SelectFx::ALL[usize::from(self.x.select_fx.min(4))]);
         t = match self.x.corner_lines {
             1 => t.with_ticks(0),
@@ -2080,9 +2066,9 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
         ))
     };
 
-    // The glass design lies over a glow; the others over their plain page colour.
+    // The Glass theme paints its scene behind the transparent page; other designs keep their plain background.
     let backdrop = if design == Design::Glass {
-        Surface::Gradient(fusuma::Fade::Glow)
+        Surface::None
     } else {
         Surface::Background
     };
@@ -2373,6 +2359,21 @@ fn page_look(
     } else {
         list_h
     };
+    // Page cards keep their breathing room in compact Fusuma; controls still use component spacing.
+    let fusuma_panels = !cells && m.palette.design() == Design::Fusuma;
+    let panel_padding = if fusuma_panels {
+        theme.spacing.md
+    } else {
+        sp.md
+    };
+    let panel_gap = if fusuma_panels { panel_padding } else { sp.sm };
+    let gutter = if cells {
+        sp.sm
+    } else if fusuma_panels {
+        panel_padding
+    } else {
+        rsp.gutter
+    };
     pages::Look {
         compact,
         lite,
@@ -2390,14 +2391,18 @@ fn page_look(
         } else {
             theme.row() + sp.sm
         },
+        control: theme.control(),
         columns: if cells { 1 } else { rsp.columns },
-        gutter: if cells { sp.sm } else { rsp.gutter },
+        fusuma_panels,
+        panel_padding,
+        panel_gap,
+        gutter,
         card_w: if cells {
             0
         } else {
             let cols = u32::from(rsp.columns.min(2));
-            let one = (rsp.content.saturating_sub(rsp.gutter * (cols - 1))) / cols;
-            one.saturating_sub(3 * sp.md + 4)
+            let one = (rsp.content.saturating_sub(gutter * (cols - 1))) / cols;
+            one.saturating_sub(2 * panel_padding + sp.md + 4)
         },
     }
 }
@@ -2624,7 +2629,9 @@ impl Showcase {
     fn settle(&mut self) {
         self.app.settle();
         let rtl = self.model().rtl;
+        let backdrop = self.app.theme().decor.backdrop;
         self.app.tree_mut().set_rtl(rtl);
+        self.app.tree_mut().set_backdrop(backdrop);
     }
 
     /// Asks for the colours `palette`: one of [`Palette::ALL`], as it is or with the main action of another (what
@@ -3277,7 +3284,10 @@ mod tests {
     #[test]
     fn regression_sidebar_gap_has_no_line_at_rest() {
         let (mut s, mut r) = app();
-        let gap = Point::new(277, 200);
+        let sidebar = s.tree().parent(s.find(wid::SIDE_FILTER).unwrap()).unwrap();
+        let splitter = s.tree().next_sibling(sidebar).unwrap();
+        let rect = s.rect_of(splitter).unwrap();
+        let gap = Point::new(rect.x + (rect.w / 2) as i32, rect.y + (rect.h / 2) as i32);
         assert_eq!(r.pixel(gap.x, gap.y), Some(s.theme().colors.background));
         s.pointer(Pointer::Move(gap));
         s.frame(&mut r).unwrap();
@@ -3872,6 +3882,95 @@ mod tests {
     }
 
     #[test]
+    fn regression_otp_boxes_follow_density_after_a_theme_update() {
+        let (mut s, mut r) = app();
+        go(&mut s, Page::Pickers);
+        for density in [fusuma::Density::Compact, fusuma::Density::Comfortable] {
+            App::density(&mut s, density);
+            s.frame(&mut r).unwrap();
+            let title = s
+                .tree()
+                .find_text(s.find(wid::CONTENT).unwrap(), "One-time code")
+                .unwrap();
+            let heading = s.tree().parent(s.tree().parent(title).unwrap()).unwrap();
+            let card = s.tree().parent(heading).unwrap();
+            let digit = s
+                .tree()
+                .semantics()
+                .find(|n| {
+                    if n.name != "4" {
+                        return false;
+                    }
+                    let mut ancestor = s.tree().parent(n.id);
+                    while let Some(node) = ancestor {
+                        if node == card {
+                            return true;
+                        }
+                        ancestor = s.tree().parent(node);
+                    }
+                    false
+                })
+                .unwrap()
+                .id;
+            let cell = s.tree().parent(digit).unwrap();
+            let rect = s.rect_of(cell).unwrap();
+            assert_eq!(
+                (rect.w, rect.h),
+                (s.theme().control(), s.theme().control()),
+                "{density:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn regression_component_tiles_share_a_row_and_size_at_both_densities() {
+        for density in [fusuma::Density::Compact, fusuma::Density::Comfortable] {
+            let (mut s, mut r) = app();
+            App::density(&mut s, density);
+            go(&mut s, Page::Components);
+            s.frame(&mut r).unwrap();
+            let tile = |name| {
+                let title = s.tree().semantics().find(|n| n.name == name).unwrap().id;
+                s.rect_of(s.tree().parent(title).unwrap()).unwrap()
+            };
+            let (wall, agents) = (tile("Wall Panel"), tile("Agents Deck"));
+            assert_eq!(
+                (wall.y, wall.w, wall.h),
+                (agents.y, agents.w, agents.h),
+                "{density:?}"
+            );
+            assert!(agents.x >= wall.right(), "{density:?}: {wall:?} {agents:?}");
+        }
+    }
+
+    #[test]
+    fn regression_panel_padding_and_gap_follow_the_same_token() {
+        for density in [fusuma::Density::Compact, fusuma::Density::Comfortable] {
+            let (mut s, mut r) = app();
+            App::density(&mut s, density);
+            go(&mut s, Page::List);
+            s.frame(&mut r).unwrap();
+            let tree = s.tree();
+            let list = tree.find(pages::wid::LIST).unwrap();
+            let content = tree.parent(list).unwrap();
+            let card = tree.parent(content).unwrap();
+            let heading = tree.first_child(card).unwrap();
+            let label = tree.find(pages::wid::LIST_LABEL).unwrap();
+            let (card, heading, list, label) = (
+                tree.rect(card).unwrap(),
+                tree.rect(heading).unwrap(),
+                tree.rect(list).unwrap(),
+                tree.rect(label).unwrap(),
+            );
+            let space = s.theme().spacing.md as i32;
+            assert_eq!(heading.x - card.x, space, "{density:?}");
+            assert_eq!(heading.y - card.y, space, "{density:?}");
+            assert_eq!(list.y - heading.bottom(), space, "{density:?}");
+            assert_eq!(label.y - list.bottom(), space, "{density:?}");
+        }
+    }
+
+    #[test]
     fn compact_list_does_not_cut_a_visible_row() {
         let (mut s, mut r) = app();
         go(&mut s, Page::List);
@@ -3939,6 +4038,15 @@ mod tests {
                     (arrow.y, arrow.h),
                     "{design:?} {density:?}"
                 );
+                if design == Design::Fusuma && density == fusuma::Density::Compact {
+                    assert_eq!(
+                        main.h,
+                        s.theme().control(),
+                        "split button exceeds its neighbours: icon {}, sm {}",
+                        s.theme().text.icon,
+                        s.theme().spacing.sm
+                    );
+                }
             }
         }
     }
@@ -4098,6 +4206,7 @@ mod tests {
     #[test]
     fn the_same_scale_again_does_not_rebuild_and_the_light_theme_keeps_the_scale() {
         let (mut s, mut r) = app();
+        let base_height = s.theme().control_height;
         App::resized(&mut s, 1024, 600, 150);
         s.frame(&mut r).unwrap();
         let t = s.theme_button().unwrap();
@@ -4107,8 +4216,8 @@ mod tests {
         assert!(!s.is_dark());
         assert_eq!(
             s.theme().control_height,
-            84,
-            "switching the theme keeps the 150% scale (56 x 1.5)"
+            base_height * 3 / 2,
+            "switching the theme keeps the 150% scale"
         );
     }
 
@@ -4616,7 +4725,7 @@ mod tests {
                 let t = s.theme();
                 assert_eq!(
                     (t.radii.sm, t.elevation, t.fonts.body),
-                    (3, 0, Theme::FUSUMA.fonts.body)
+                    (Theme::FUSUMA.radii.sm, 0, Theme::FUSUMA.fonts.body)
                 );
                 assert_eq!(
                     (t.decor.lattice, t.decor.bar, t.decor.outline),
@@ -4698,6 +4807,20 @@ mod tests {
                     std::fs::write(name, fusuma::sumie::png(&r).unwrap()).unwrap();
                 }
             }
+        }
+    }
+
+    #[test]
+    fn regression_only_glass_opts_into_the_backdrop_scene() {
+        let (mut s, mut r) = app();
+        assert_eq!(s.tree().backdrop(), fusuma::Backdrop::None);
+        choose_design(&mut s, Design::Glass);
+        s.frame(&mut r).unwrap();
+        assert_eq!(s.tree().backdrop(), fusuma::Backdrop::Blobs);
+        for design in [Design::Cyberdeck, Design::Fusuma] {
+            choose_design(&mut s, design);
+            s.frame(&mut r).unwrap();
+            assert_eq!(s.tree().backdrop(), fusuma::Backdrop::None, "{design:?}");
         }
     }
 
