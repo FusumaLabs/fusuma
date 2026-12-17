@@ -1,6 +1,6 @@
 [package]
 name = "fusuma-vector"
-description = "Vector pictures for Fusuma: a subset of SVG and of Lottie animations, parsed and drawn through the Renderer trait (std, no dependencies)"
+description = "Vector pictures for Fusuma: a subset of SVG and of Lottie animations, parsed and drawn through the Renderer trait (std)"
 readme = "README.md"
 documentation = "https://docs.rs/fusuma-vector"
 version.workspace = true

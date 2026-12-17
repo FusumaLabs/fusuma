@@ -2,7 +2,12 @@
 
 Vector pictures for [Fusuma](https://github.com/FusumaLabs/fusuma): a subset of **SVG** and of **Lottie**, parsed here and
 drawn through the `Renderer` trait, so any backend that fills and strokes paths shows them (sumie on a chip
-included, where the picture is small enough to afford).
+included, where the picture is small enough to afford). The crate uses `std` and has no cargo features.
+
+```toml
+fusuma-vector = "0.3"
+fusuma-render = "0.3"
+```
 
 ```rust,ignore
 use fusuma_render::{Color, Rect};
@@ -28,3 +33,7 @@ text, solids, masks, mattes, trim paths, gradients, repeaters, effects, expressi
 
 Coordinates become whole pixels in the end (the renderers' paths are integer), so a picture drawn very small loses detail.
 `std` only: the parsers allocate.
+
+## Licence
+
+MIT.
