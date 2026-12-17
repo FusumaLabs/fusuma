@@ -622,7 +622,7 @@ impl<const N: usize> Tree<N> {
                 top.saturating_add(share(Self::line_metrics(renderer, theme, role).0, 4, 5))
             }
             Kind::Button { .. } => {
-                let text = size.h.saturating_sub(theme.spacing.sm.saturating_mul(2));
+                let text = size.h.saturating_sub(theme.pad_sm().saturating_mul(2));
                 (size.h / 2).saturating_add(share(text, 3, 10))
             }
             Kind::Stack(_)
@@ -651,14 +651,27 @@ impl<const N: usize> Tree<N> {
             }
             Kind::Button { text, icon, .. } => {
                 let t = Self::measure_icon_text(renderer, theme, icon, false, text.as_str()).size();
-                // In cells a button has brackets and a space inside each.
-                let extra = if theme.cells { 2 } else { 0 };
-                Size::new(
-                    t.w.saturating_add(theme.spacing.md.saturating_mul(2))
-                        .saturating_add(extra),
-                    t.h.saturating_add(theme.spacing.sm.saturating_mul(2))
-                        .max(theme.control_height),
-                )
+                if theme.density == crate::Density::Compact
+                    && icon.is_some()
+                    && text.as_str().is_empty()
+                {
+                    let side = theme
+                        .text
+                        .icon
+                        .saturating_add(theme.spacing.sm.saturating_mul(2))
+                        .max(theme.compact_min_target());
+                    Size::new(side, side)
+                } else {
+                    // In cells a button has brackets and a space inside each.
+                    let extra = if theme.cells { 2 } else { 0 };
+                    Size::new(
+                        t.w.saturating_add(theme.pad_md().saturating_mul(2))
+                            .saturating_add(extra)
+                            .max(theme.compact_min_target()),
+                        t.h.saturating_add(theme.pad_sm().saturating_mul(2))
+                            .max(theme.control()),
+                    )
+                }
             }
             Kind::Paragraph {
                 text,

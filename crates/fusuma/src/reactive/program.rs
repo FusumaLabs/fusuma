@@ -159,6 +159,8 @@ pub struct Runner<P: Program, const N: usize, const K: usize, const L: usize = 0
     palette: Option<Palette>,
     /// A whole theme set by the program: it wins over the palette and the appearance.
     chosen: Option<Theme>,
+    /// A host's density choice, when it has sent one.
+    density: Option<fusuma_ui::Density>,
     screen: Screen,
     text_scale: u16,
     locale: Locale,
@@ -218,6 +220,7 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
             dark: true,
             palette: None,
             chosen: None,
+            density: None,
             screen: Screen::new(width, height),
             text_scale: 100,
             locale: Locale::NONE,
@@ -422,14 +425,16 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
     /// The theme for the base theme, the text size and the display.
     fn retheme(&mut self) {
         let themed = self.base.with_text_scale(u32::from(self.text_scale));
-        self.theme =
+        let theme =
             P::theme(&self.state, &self.env()).unwrap_or_else(|| self.screen.theme(&themed));
+        self.theme = self.density.map_or(theme, |d| theme.with_density(d));
         self.tree.invalidate();
     }
 
     /// After the state changed: the program's own theme may be another one now.
     fn theme_of_state(&mut self) {
         if let Some(theme) = P::theme(&self.state, &self.env())
+            .map(|theme| self.density.map_or(theme, |d| theme.with_density(d)))
             && theme != self.theme
         {
             self.theme = theme;
@@ -757,6 +762,14 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> App for Runner<
 
     fn palette(&mut self, palette: Palette) {
         self.set_palette(palette);
+    }
+
+    fn density(&mut self, density: fusuma_ui::Density) {
+        if self.density != Some(density) {
+            self.density = Some(density);
+            self.retheme();
+            self.dirty = true;
+        }
     }
 
     fn appearance(&mut self, dark: bool) {

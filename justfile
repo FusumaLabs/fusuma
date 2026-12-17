@@ -105,7 +105,7 @@ fuzz-all secs="30":
 
 # The checks before a layout or toolkit commit: silence (and the Node line) is a pass
 layout-gate:
-    nu scripts/ci/layout_gate.nu
+    @nu scripts/ci/layout_gate.nu
 
 # List the fuzz targets
 fuzz-list:

@@ -75,6 +75,10 @@
       "description": "The colours the app starts with (fusuma-ui's Palette and Accent). Every key is optional.",
       "additionalProperties": false,
       "properties": {
+        "density": {
+          "enum": ["comfortable", "compact"],
+          "description": "Control density; defaults to the host's choice."
+        },
         "palette": {
           "enum": [
             "fusuma",

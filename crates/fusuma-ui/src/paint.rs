@@ -537,7 +537,15 @@ impl<const N: usize> Tree<N> {
                 }
                 // A button in a box narrower than its text ends in an ellipsis.
                 let mut short = [0; crate::ellipsis::ROOM];
-                let room = rect.w.saturating_sub(theme.spacing.md.saturating_mul(2));
+                let pad = if theme.density == crate::Density::Compact
+                    && icon.is_some()
+                    && text.as_str().is_empty()
+                {
+                    theme.spacing.sm
+                } else {
+                    theme.pad_md()
+                };
+                let room = rect.w.saturating_sub(pad.saturating_mul(2));
                 let (m, shown) =
                     Self::fit_icon_text(r, theme, icon, filled, text.as_str(), room, &mut short);
                 let x = centred(rect, m.size()).x;

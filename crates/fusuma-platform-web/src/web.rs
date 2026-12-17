@@ -1124,6 +1124,11 @@ async fn run<A: App + 'static>(
     let app = build(&page);
     let mut shell = Shell::new(app);
     shell.input(Input::Palette(palette));
+    let density = match settings.theme.density.as_deref() {
+        Some("comfortable") => fusuma::Density::Comfortable,
+        _ => fusuma::Density::Compact,
+    };
+    shell.app.density(density);
     // A page knows its pixel ratio and, from the browser, whether there is a touch screen; it cannot know the glass's size in
     // millimetres (CSS says so itself, 96 to the inch, whatever the screen), so a phone is told from a watch by its width.
     let touch = window().navigator().max_touch_points() > 0;

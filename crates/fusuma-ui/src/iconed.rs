@@ -279,7 +279,7 @@ impl<const N: usize> Tree<N> {
         }
         // A tab in a box narrower than its text ends in an ellipsis.
         let mut short = [0; crate::ellipsis::ROOM];
-        let room = rect.w.saturating_sub(theme.spacing.md.saturating_mul(2));
+        let room = rect.w.saturating_sub(theme.pad_md().saturating_mul(2));
         let (m, shown) =
             Self::fit_icon_text(r, theme, icon, selected, text.as_str(), room, &mut short);
         let size = m.size();

@@ -40,7 +40,7 @@ export def rgb [hex: string]: nothing -> string {
 
 # The Rust source of every palette in design/palettes: one `Palette` constant each, from the dark and the light token file.
 export def palettes_rs [dir: string]: nothing -> string {
-    mut out = "//! The palettes, made from `design/palettes/<name>/*.tokens.json` by `nu scripts/design.nu generate`. Do not edit: change the\n//! tokens and generate again.\n\nuse fusuma_render::{Color, CornerKind, CornerSet, CornerStyle, Font};\n\nuse crate::decor::Decor;\nuse crate::elevation::ElevationStyle;\nuse crate::select_fx::SelectFx;\nuse crate::theme::{Colors, Fonts, Hooks, MotionTimes, Palette, Radii, Spacing, TextSizes, Theme};\n"
+    mut out = "//! The palettes, made from `design/palettes/<name>/*.tokens.json` by `nu scripts/design.nu generate`. Do not edit: change the\n//! tokens and generate again.\n\nuse fusuma_render::{Color, CornerKind, CornerSet, CornerStyle, Font};\n\nuse crate::decor::Decor;\nuse crate::elevation::ElevationStyle;\nuse crate::select_fx::SelectFx;\nuse crate::theme::{Colors, CompactDensity, Density, Fonts, Hooks, MotionTimes, Palette, Radii, Spacing, TextSizes, Theme};\n"
     let roles = [background surface surface-raised border border-strong text text-muted text-disabled primary primary-hover primary-active on-primary danger success warning info]
     for entry in (ls $dir | where type == dir | sort-by name) {
         let name = ($entry.name | path basename)
@@ -64,12 +64,24 @@ const CORNER_KINDS = {round: "Round", chamfer: "Chamfer", scoop: "Scoop"}
 const CORNER_BITS = {top-left: 1, top-right: 2, bottom-right: 4, bottom-left: 8}
 const ELEVATIONS = {off: "Off", sheets: "Sheets", blur: "Blur"}
 
+# Reject misspelled compact keys rather than silently ignoring them.
+export def compact-checked [compact: record, name: string]: nothing -> record {
+    if ($compact | columns | sort) != [control_height min_target padding_step row_height] {
+        error make { msg: $"($name): density.compact requires exactly control_height, min_target, padding_step, row_height" }
+    }
+    if $compact.padding_step != 1 {
+        error make { msg: $"($name): density.compact.padding_step must be 1" }
+    }
+    $compact
+}
+
 # The Rust of each design system's `Theme` without its hooks, from design/systems/<id>.toml: `pub(crate) const <ID>_THEME`.
 export def themes_rs [dir: string]: nothing -> string {
     mut out = ""
     for f in (ls $dir | where name =~ '\.toml$' | sort-by name) {
         let id = ($f.name | path parse | get stem)
         let t = (open $f.name)
+        let compact = (compact-checked $t.density.compact $f.name)
         let c = ($id | str replace --all '-' '_' | str uppercase)
         let pal = ($t.palette | str replace --all '-' '_' | str uppercase)
         let font = { |k| $FONTS | get ($t.font | get $k) }
@@ -79,7 +91,7 @@ export def themes_rs [dir: string]: nothing -> string {
         $out += $"    radii: Radii { sm: ($t.radius.sm), md: ($t.radius.md), lg: ($t.radius.lg) },\n"
         $out += $"    text: TextSizes { caption: ($t.text.caption), body: ($t.text.body), title: ($t.text.title), icon: ($t.text.icon) },\n"
         $out += $"    fonts: Fonts { body: Font::(do $font body), title: Font::(do $font title), mono: Font::(do $font mono), icons: Font::(do $font icons) },\n"
-        $out += $"    control_height: ($t.size.control_height),\n    elevation: ($t.size.elevation),\n"
+        $out += $"    control_height: ($t.size.control_height),\n    density: Density::Comfortable,\n    compact: CompactDensity { control_height: ($compact.control_height), row_height: ($compact.row_height), min_target: ($compact.min_target), padding_step: ($compact.padding_step) },\n    elevation: ($t.size.elevation),\n"
         $out += $"    elevation_style: ElevationStyle::($ELEVATIONS | get $t.elevation_style),\n    elevation_blur: ($t.elevation_blur),\n"
         $out += $"    border_width: ($t.size.border),\n    indicator: ($t.size.indicator),\n    track_height: ($t.size.track_height),\n"
         $out += $"    motion: MotionTimes { fast_ms: ($t.motion.fast), normal_ms: ($t.motion.normal), slow_ms: ($t.motion.slow), bar_hold_ms: ($t.motion.bar_hold), bar_fade_ms: ($t.motion.bar_fade) },\n"

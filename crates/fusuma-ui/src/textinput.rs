@@ -509,11 +509,11 @@ impl<const N: usize> Tree<N> {
     /// The inner area of a field: the rectangle less the padding.
     fn input_inner(&self, i: usize, theme: &Theme) -> Rect {
         let r = self.nodes[i].rect;
-        let pad = i32::try_from(theme.spacing.sm).unwrap_or(0);
+        let pad = i32::try_from(theme.pad_sm()).unwrap_or(0);
         Rect::new(
             r.x.saturating_add(pad),
             r.y,
-            r.w.saturating_sub(theme.spacing.sm.saturating_mul(2)),
+            r.w.saturating_sub(theme.pad_sm().saturating_mul(2)),
             r.h,
         )
     }

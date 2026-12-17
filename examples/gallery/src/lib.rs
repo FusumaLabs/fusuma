@@ -643,6 +643,8 @@ pub struct Model {
     system_dark: bool,
     /// The colours: the settings' palette at start, then whatever the dropdown or the watch's tile chose.
     pub palette: Palette,
+    /// The host's density override, if it has sent one.
+    density: Option<fusuma::Density>,
     /// Only the page: no header, sidebar or status line, one scrolling column (a page that frames the gallery).
     pub embed: bool,
     /// A text UI: every length is in character cells (see [`Showcase::new_cells`]).
@@ -716,6 +718,7 @@ impl Model {
             mode: Mode::System,
             system_dark: true,
             palette: Palette::WASHI,
+            density: None,
             embed: false,
             cells: false,
             slide: true,
@@ -809,7 +812,17 @@ impl Model {
         } else {
             fusuma::MotionBudget::Full
         };
-        let mut t = theme(self.dark, &self.palette);
+        let density = self.density.unwrap_or_else(|| {
+            if env.is_reflective()
+                || matches!(env.screen.form, Some(form) if form != fusuma::FormFactor::Desktop)
+                || (env.screen.form.is_none() && self.class(env).is_compact())
+            {
+                fusuma::Density::Comfortable
+            } else {
+                fusuma::Density::Compact
+            }
+        });
+        let mut t = theme(self.dark, &self.palette).with_density(density);
         // A shadow is a dozen translucent layers over the page: more than a watch's chip should do for a dialog, and nothing a
         // reflective glass can show.
         if watch || env.is_reflective() {
@@ -1380,6 +1393,7 @@ impl Model {
                 self.dialog_open = false;
                 self.status = Buf::fmt(format_args!("Deleted"));
             }
+            P::Density(density) => self.density = Some(density),
             P::Device(screen) => {
                 // Black ink on white paper where the glass has too few levels for colour (and no dark mode: ink is dark).
                 let palette = screen.palette(self.palette);
@@ -1526,7 +1540,7 @@ const fn nth(base: Id, i: usize) -> Id {
 #[allow(clippy::too_many_lines)]
 fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
     let theme = m.theme(&env);
-    let sp = theme.spacing;
+    let sp = theme.component_spacing();
     let class = m.class(&env);
     let micro = m.micro(&env);
     let watch = class == Class::Watch;
@@ -1609,7 +1623,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
     //
     // The big parts of the screen (these, the sidebar, a watch's tiles) are made only when what they show changes: on any
     // other pass they are skipped, and the views of all three are never on the stack at once.
-    let menu_height = theme.control_height.saturating_mul(5);
+    let menu_height = theme.row().saturating_mul(5);
     let theme_menu = (!micro).then(|| {
         let key = (
             m.theme_open,
@@ -1704,7 +1718,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
         .saturating_sub(rsp.margin.saturating_mul(2));
     let span = fusuma::NavSpan {
         total,
-        rail: theme.control_height.saturating_mul(2),
+        rail: theme.control().saturating_mul(2),
         full: side,
     };
     // On a phone the pane has no rail: it is out of sight until pulled from the edge or opened by the menu button.
@@ -1959,7 +1973,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                 Either::First(page())
             } else {
                 // The home screen: big tiles, two to a row, in a window that scrolls.
-                let tile_h = theme.control_height.saturating_mul(3) / 2;
+                let tile_h = theme.control().saturating_mul(3) / 2;
                 let tile_of = move |p: Page| {
                     let i = Page::ALL.iter().position(|x| *x == p).unwrap_or(0);
                     tile(nth(wid::TILE0, i), p.name(), false, tile_h, Msg::Open(p))
@@ -1968,7 +1982,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                 let key = (
                     micro,
                     tile_h,
-                    theme.control_height,
+                    theme.control(),
                     gap,
                     count,
                     m.palette.design().title(),
@@ -1985,7 +1999,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                                         nth(wid::TILE0, i),
                                         p.name(),
                                         false,
-                                        theme.control_height,
+                                        theme.control(),
                                         Msg::Open(p),
                                     )
                                 })
@@ -2338,7 +2352,7 @@ fn page_look(
     scale: u32,
     rsp: fusuma::Responsive,
 ) -> pages::Look {
-    let sp = theme.spacing;
+    let sp = theme.component_spacing();
     let cells = m.cells;
     let wide = |px: u32| {
         if cells {
@@ -2350,6 +2364,15 @@ fn page_look(
     let tall = |px: u32| if cells { px / 20 } else { scaled(px, scale) };
     // A watch shows a few things at a time: the header names the page, and the extras are left out.
     let lite = class == Class::Watch;
+    let list_h = tall(if lite { 150 } else { 260 });
+    // In compact density keep the last visible row whole rather than clipping its label.
+    let list_h = if theme.density == fusuma::Density::Compact {
+        let pitch = theme.row().saturating_add(sp.xs).max(1);
+        let rows = (list_h.saturating_add(sp.xs) / pitch).max(1);
+        rows.saturating_mul(pitch).saturating_sub(sp.xs)
+    } else {
+        list_h
+    };
     pages::Look {
         compact,
         lite,
@@ -2359,10 +2382,14 @@ fn page_look(
         md: sp.md,
         lg: sp.lg,
         list_w: wide(360),
-        list_h: tall(if lite { 150 } else { 260 }),
+        list_h,
         avatar: if cells { 3 } else { scaled(44, scale) },
         reading_h: tall(if lite { 150 } else { 120 }),
-        row_h: theme.control_height + sp.sm,
+        row_h: if theme.density == fusuma::Density::Compact {
+            theme.row()
+        } else {
+            theme.row() + sp.sm
+        },
         columns: if cells { 1 } else { rsp.columns },
         gutter: if cells { sp.sm } else { rsp.gutter },
         card_w: if cells {
@@ -3109,6 +3136,12 @@ impl App for Showcase {
         self.use_palette(palette);
     }
 
+    fn density(&mut self, density: fusuma::Density) {
+        self.send(Msg::Density(density));
+        App::density(&mut self.app, density);
+        self.settle();
+    }
+
     fn screen(&mut self, screen: fusuma::Screen) {
         App::screen(&mut self.app, screen);
         self.settle();
@@ -3188,6 +3221,13 @@ mod tests {
         let mut r = fusuma::sumie::new(1024, 600).unwrap();
         assert!(s.frame(&mut r).unwrap().is_some());
         (s, r)
+    }
+
+    // Only the three full-design render tests use this comparison flag; ordinary tests keep the gallery default.
+    fn comparison_density(s: &mut Showcase) {
+        if std::env::var_os("FUSUMA_SHOWCASE_COMFORTABLE").is_some() {
+            App::density(s, fusuma::Density::Comfortable);
+        }
     }
 
     /// The first widget that shows `icon`: an arrow with no letter in it is found by what it draws.
@@ -3819,13 +3859,74 @@ mod tests {
     }
 
     #[test]
+    fn compact_list_does_not_cut_a_visible_row() {
+        let (mut s, mut r) = app();
+        go(&mut s, Page::List);
+        s.frame(&mut r).unwrap();
+        assert_eq!(s.theme().density, fusuma::Density::Compact);
+        let widgets = s.widgets();
+        let window = s.rect_of(widgets.list.unwrap()).unwrap();
+        for id in widgets.items.into_iter().flatten() {
+            let row = s.rect_of(id).unwrap();
+            if row.y < window.bottom() && row.bottom() > window.y {
+                assert!(
+                    row.y >= window.y && row.bottom() <= window.bottom(),
+                    "{row:?} in {window:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn host_density_survives_theme_and_page_changes() {
+        let (mut s, _) = app();
+        assert_eq!(s.theme().density, fusuma::Density::Compact);
+        App::density(&mut s, fusuma::Density::Comfortable);
+        assert_eq!(s.theme().density, fusuma::Density::Comfortable);
+        go(&mut s, Page::Controls);
+        toggle_theme(&mut s);
+        assert_eq!(s.theme().density, fusuma::Density::Comfortable);
+        App::density(&mut s, fusuma::Density::Compact);
+        assert_eq!(s.theme().control(), 32);
+        assert_eq!(s.theme().row(), 36);
+    }
+
+    #[test]
+    fn gallery_keeps_touch_devices_comfortable_without_a_host_override() {
+        for form in [
+            fusuma::FormFactor::Micro,
+            fusuma::FormFactor::Panel,
+            fusuma::FormFactor::Watch,
+            fusuma::FormFactor::Phone,
+            fusuma::FormFactor::Tablet,
+        ] {
+            let mut s = Showcase::new(1024, 600);
+            App::screen(
+                &mut s,
+                fusuma::Screen::new(1024, 600).with_form_factor(form),
+            );
+            assert_eq!(s.theme().density, fusuma::Density::Comfortable, "{form:?}");
+        }
+    }
+
+    #[test]
     fn joined_buttons_keep_the_width_of_their_labels() {
         // Sharing one width they were squeezed and cut ("Und...", "Co...").
         let (_, bold) = on_desktop(Page::Bars, "Bold");
         let (_, underline) = on_desktop(Page::Bars, "Underline");
-        let (_, copy) = on_desktop(Page::Bars, "Copy");
+        let (s, copy) = on_desktop(Page::Bars, "Copy");
         assert!(underline.w > bold.w + 20, "{underline:?} {bold:?}");
-        assert!(copy.w >= 70, "{copy:?}");
+        use fusuma::render::Measure;
+        let measure = fusuma::sumie::new(8, 8).unwrap();
+        let text = Measure::measure_text(
+            &measure,
+            "Copy",
+            &s.theme().text_style(fusuma::TextRole::Body),
+        );
+        assert!(
+            copy.w >= text.w + 2 * s.theme().pad_md(),
+            "{copy:?} {text:?}"
+        );
     }
 
     #[test]
@@ -3941,6 +4042,7 @@ mod tests {
         tap(&mut s, w);
         go(&mut s, Page::Controls);
         let (base_h, base_text) = (s.theme().control_height, s.theme().text.body);
+        let base_row = s.theme().row();
         App::resized(&mut s, 2048, 1200, 200);
         assert_eq!(s.theme().control_height, base_h * 2);
         assert_eq!(s.theme().text.body, base_text * 2);
@@ -3950,7 +4052,10 @@ mod tests {
         s.frame(&mut big).unwrap();
         let side = s.rect_of(s.sidebar_item(Page::Buttons).unwrap()).unwrap();
         assert!(side.w > 2 * 200, "the sidebar is twice as wide: {side:?}");
-        assert!(side.h >= 2 * 44 - 2, "and a row twice as tall: {side:?}");
+        assert!(
+            side.h >= 2 * base_row - 2,
+            "and a row twice as tall: {side:?}"
+        );
         // Back to 1x restores the original sizes.
         App::resized(&mut s, 1024, 600, 100);
         assert_eq!(s.theme().control_height, base_h);
@@ -4469,6 +4574,7 @@ mod tests {
         for dark in [true, false] {
             for p in Page::ALL {
                 let (mut s, mut r) = app();
+                comparison_density(&mut s);
                 if !dark {
                     toggle_theme(&mut s);
                 }
@@ -4528,6 +4634,7 @@ mod tests {
         for dark in [true, false] {
             for p in Page::ALL.into_iter().filter(|&p| p != Page::Elevation) {
                 let (mut s, mut r) = app();
+                comparison_density(&mut s);
                 choose_design(&mut s, Design::Cyberdeck);
                 if !dark {
                     toggle_theme(&mut s);
@@ -4568,6 +4675,7 @@ mod tests {
         for dark in [true, false] {
             for p in Page::ALL.into_iter().filter(|&p| p != Page::Elevation) {
                 let (mut s, mut r) = app();
+                comparison_density(&mut s);
                 choose_design(&mut s, Design::Glass);
                 if !dark {
                     toggle_theme(&mut s);

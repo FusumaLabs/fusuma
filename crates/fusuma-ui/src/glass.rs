@@ -51,7 +51,7 @@ fn at_least(c: Color, a: u8) -> Color {
 
 /// A pill: round to the half of the height of a control.
 fn pill(t: &Theme) -> u32 {
-    t.control_height / 2
+    t.control() / 2
 }
 
 fn button(t: &Theme, _: Class, variant: ButtonVariant, state: ButtonState) -> ButtonStyle {

@@ -136,6 +136,13 @@ fn numbers(t: &Theme) -> Vec<(String, u32)> {
         ("text/title", t.text.title),
         ("text/icon", t.text.icon),
         ("size/control-height", t.control_height),
+        ("density/compact-control-height", t.compact.control_height),
+        ("density/compact-row-height", t.compact.row_height),
+        ("density/compact-min-target", t.compact.min_target),
+        (
+            "density/compact-padding-step",
+            u32::from(t.compact.padding_step),
+        ),
         ("size/border", t.border_width),
         ("size/indicator", t.indicator),
         ("size/track-height", t.track_height),
@@ -363,16 +370,19 @@ fn spec(s: &System) -> String {
     .unwrap();
     writeln!(o, "## Spacing, shape and size\n").unwrap();
     writeln!(o, "| token | px |\n| --- | --- |").unwrap();
-    for (k, n) in numbers(t)
-        .iter()
-        .filter(|(k, _)| !k.starts_with("motion") && !k.starts_with("text"))
-    {
+    for (k, n) in numbers(t).iter().filter(|(k, _)| {
+        !k.starts_with("motion") && !k.starts_with("text") && k != "density/compact-padding-step"
+    }) {
         writeln!(o, "| `{k}` | {n} |").unwrap();
     }
     writeln!(
         o,
-        "\nA control is at least {} px tall (the smallest touch target). Shadows: {}.\n",
-        t.control_height,
+        "\nIn Comfortable density a control is at least {} px tall (the smallest touch target). Compact density uses {} px controls and {} px rows, with padding reduced by {} spacing step and a {} px minimum for intrinsic interactive targets. Shadows: {}.\n",
+        t.control(),
+        t.compact.control_height,
+        t.compact.row_height,
+        t.compact.padding_step,
+        t.compact.min_target,
         if t.elevation == 0 {
             "none".to_string()
         } else {

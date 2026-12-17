@@ -175,10 +175,11 @@ pub fn run_with_hosts<A: App + 'static>(
     };
     let fonts = font_set(&settings.fonts)?;
     let palette = palette_for(&settings.theme)?;
+    let density = density_for(&settings.theme, fusuma::Density::Compact);
     let layers = [settings.render, options.build];
     let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
     run_loop(
-        event_loop, None, make, options, surfaces, layers, fonts, palette,
+        event_loop, None, make, options, surfaces, layers, fonts, palette, density,
     )
 }
 
@@ -206,6 +207,7 @@ pub fn run_android<A: App + 'static>(
     };
     let fonts = font_set(&settings.fonts)?;
     let palette = palette_for(&settings.theme)?;
+    let density = density_for(&settings.theme, fusuma::Density::Comfortable);
     let layers = [settings.render, options.build];
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .with_android_app(android.clone())
@@ -219,6 +221,7 @@ pub fn run_android<A: App + 'static>(
         layers,
         fonts,
         palette,
+        density,
     )
 }
 
@@ -232,6 +235,7 @@ fn run_loop<A: App + 'static>(
     layers: [RenderLayer; 2],
     fonts: FontSet,
     palette: fusuma::Palette,
+    density: fusuma::Density,
 ) -> anyhow::Result<()> {
     let mut handler = Handler {
         proxy: event_loop.create_proxy(),
@@ -240,6 +244,7 @@ fn run_loop<A: App + 'static>(
         layers,
         fonts,
         palette,
+        density,
         fill: surfaces,
         state: None,
         parked: None,
@@ -350,6 +355,7 @@ struct Handler<A> {
     fonts: FontSet,
     /// The colours `[theme]` asks for, sent to the app before its first frame.
     palette: fusuma::Palette,
+    density: fusuma::Density,
     fill: Surfaces,
     state: Option<State<A>>,
     /// The app while its window is gone: a phone destroys the window when the app goes to the background and makes
@@ -441,6 +447,15 @@ fn resized(canvas: &Canvas, factor: f64) -> Input {
         } else {
             input::scale_percent(factor)
         },
+    }
+}
+
+/// The host default or the density explicitly requested in `[theme]`.
+fn density_for(choice: &ThemeChoice, default: fusuma::Density) -> fusuma::Density {
+    match choice.density.as_deref() {
+        Some("compact") => fusuma::Density::Compact,
+        Some("comfortable") => fusuma::Density::Comfortable,
+        _ => default,
     }
 }
 
@@ -546,6 +561,7 @@ impl<A: App> Handler<A> {
             (shell, std::mem::take(&mut self.fill))
         };
         shell.input(Input::Palette(self.palette));
+        shell.app.density(self.density);
         // The system's appearance, when the platform tells (some do not).
         if let Some(theme) = window.theme() {
             shell.input(Input::Appearance(theme == winit::window::Theme::Dark));
@@ -1052,14 +1068,40 @@ mod tests {
         let forest = ThemeChoice {
             palette: Some("forest".into()),
             accent: None,
+            density: None,
         };
         assert_eq!(palette_for(&forest).unwrap(), fusuma::Palette::FOREST);
         let bad = ThemeChoice {
             palette: None,
             accent: Some("red".into()),
+            density: None,
         };
         let e = palette_for(&bad).unwrap_err().to_string();
         assert!(e.contains("[theme]") && e.contains("'red'"), "{e}");
+    }
+
+    #[test]
+    fn desktop_and_android_density_defaults_can_be_overridden() {
+        let empty = ThemeChoice::default();
+        assert_eq!(
+            density_for(&empty, fusuma::Density::Compact),
+            fusuma::Density::Compact
+        );
+        assert_eq!(
+            density_for(&empty, fusuma::Density::Comfortable),
+            fusuma::Density::Comfortable
+        );
+        for (name, density) in [
+            ("compact", fusuma::Density::Compact),
+            ("comfortable", fusuma::Density::Comfortable),
+        ] {
+            let choice = ThemeChoice {
+                density: Some(name.into()),
+                ..ThemeChoice::default()
+            };
+            assert_eq!(density_for(&choice, fusuma::Density::Compact), density);
+            assert_eq!(density_for(&choice, fusuma::Density::Comfortable), density);
+        }
     }
 
     #[test]

@@ -21,6 +21,7 @@ The plans' packages in their order (`docs/plans/README.md`); each line names wha
 evidence of what is done. `docs/plans/NEXT.md` holds the evaluation of 2026-12-16 and the queue of small packages
 (W1 to W7) a worker agent takes one at a time.
 
+- [x] **Density (P1):** `Theme::with_density` keeps Comfortable as the default and selects Compact pointer controls, rows and padding from design data. Desktop and web send Compact; Android and other touch/embedded hosts keep Comfortable. `[theme] density` overrides the host, without switching on desktop touch. Gallery pictures compare both densities in Fusuma, Glass and Cyberdeck; real touch hardware remains untested.
 - [ ] **sumie S2 leftovers:** text at run time not ticked in the plan (done on the desktop; bitmap emoji CBDT and sbix
   missing, atlas pages not shared with the GPU engine); a shape whose corners differ casts the shadow of its largest
   radius; the filler's cost per row; `complex_scene` re-measured

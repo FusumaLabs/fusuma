@@ -81,6 +81,11 @@ pub trait App {
         let _ = palette;
     }
 
+    /// The host's control density, sent before the first frame. Apps that do not use themes may ignore it.
+    fn density(&mut self, density: crate::Density) {
+        let _ = density;
+    }
+
     /// The system (or the person) asks for the dark (`true`) or the light appearance. A host that knows sends it at start
     /// and when it changes; a board with one theme never does, so the default does nothing.
     fn appearance(&mut self, dark: bool) {

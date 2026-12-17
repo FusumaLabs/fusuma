@@ -360,6 +360,8 @@ pub enum PageMsg {
     Tick(u32),
     /// The device or its window changed in a way a layout cares about.
     Device(fusuma::Screen),
+    /// The host's control-density choice.
+    Density(fusuma::Density),
     /// Dark or light, as a host's settings say it (nothing is said in the status line).
     UseDark(bool),
     /// Whether a page that is chosen slides in (not for a host that takes pictures).

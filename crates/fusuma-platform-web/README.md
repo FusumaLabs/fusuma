@@ -37,6 +37,9 @@ plain arithmetic and tested natively. Screen-reader support has not been tried w
 
 ## Start-up choices
 
+The web host sends Compact density at startup. Set `[theme] density = "comfortable"` in `fusuma.toml` for larger
+touch controls; touch events do not change this choice.
+
 `Config::on_start(|app, page| ..)` runs once, after the host has given the app the palette of its settings, the screen and
 the size. Choose a palette or a page from the address there: in the function that builds the app, the host's palette
 would be put over it.

@@ -153,6 +153,29 @@ pub enum MotionBudget {
     Off,
 }
 
+/// The size of controls for touch or pointer input.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Density {
+    /// Larger targets for touch.
+    #[default]
+    Comfortable,
+    /// Smaller controls for a pointer.
+    Compact,
+}
+
+/// The pointer-density numbers of a design system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompactDensity {
+    /// Minimum height of controls.
+    pub control_height: u32,
+    /// Minimum height of list, tab and menu rows.
+    pub row_height: u32,
+    /// Minimum natural side of an interactive control.
+    pub min_target: u32,
+    /// Whether to reduce padding by one spacing step (0 or 1).
+    pub padding_step: u8,
+}
+
 /// A complete theme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Theme {
@@ -166,8 +189,12 @@ pub struct Theme {
     pub text: TextSizes,
     /// Which font each kind of text uses.
     pub fonts: Fonts,
-    /// Height of a button or an input, in pixels; also the smallest touch target.
+    /// Comfortable height of a button or input, in pixels; also the smallest touch target.
     pub control_height: u32,
+    /// The current density; existing themes default to comfortable.
+    pub density: Density,
+    /// Compact-density values from the design system.
+    pub compact: CompactDensity,
     /// How far a floating panel (a dialog, a menu, a toast) lifts off the page, in pixels: the blur of its shadow, 0 for none.
     /// A reflective screen (e-paper) takes it away, a shadow of grays is not a thing it can show.
     pub elevation: u32,
@@ -479,6 +506,19 @@ impl Theme {
             } else {
                 self.control_height
             },
+            compact: CompactDensity {
+                control_height: if p > 100 {
+                    s(self.compact.control_height, p)
+                } else {
+                    self.compact.control_height
+                },
+                row_height: if p > 100 {
+                    s(self.compact.row_height, p)
+                } else {
+                    self.compact.row_height
+                },
+                ..self.compact
+            },
             ..self
         }
     }
@@ -528,6 +568,11 @@ impl Theme {
                 icon: s(self.text.icon, p, 1),
             },
             control_height: s(self.control_height, p, 1),
+            compact: CompactDensity {
+                control_height: s(self.compact.control_height, p, 1),
+                row_height: s(self.compact.row_height, p, 1),
+                ..self.compact
+            },
             elevation: s(self.elevation, p, 0),
             elevation_style: self.elevation_style,
             elevation_blur: self.elevation_blur,
@@ -1145,6 +1190,71 @@ pub struct ButtonStyle {
 }
 
 impl Theme {
+    /// This theme with the requested density.
+    #[must_use]
+    pub const fn with_density(self, density: Density) -> Self {
+        Self { density, ..self }
+    }
+
+    /// The minimum height of a control at this density.
+    #[must_use]
+    pub const fn control(&self) -> u32 {
+        match self.density {
+            Density::Comfortable => self.control_height,
+            Density::Compact => self.compact.control_height,
+        }
+    }
+
+    /// The minimum height of a list, tab or menu row at this density.
+    #[must_use]
+    pub const fn row(&self) -> u32 {
+        match self.density {
+            Density::Comfortable => self.control_height,
+            Density::Compact => self.compact.row_height,
+        }
+    }
+
+    /// The minimum natural side of an interactive control (zero in Comfortable).
+    #[must_use]
+    pub const fn compact_min_target(&self) -> u32 {
+        match self.density {
+            Density::Comfortable => 0,
+            Density::Compact => self.compact.min_target,
+        }
+    }
+
+    /// A medium component padding, reduced by the compact padding step.
+    #[must_use]
+    pub const fn pad_md(&self) -> u32 {
+        match (self.density, self.compact.padding_step) {
+            (Density::Compact, 1..) => self.spacing.sm,
+            _ => self.spacing.md,
+        }
+    }
+
+    /// A small component padding, reduced by the compact padding step.
+    #[must_use]
+    pub const fn pad_sm(&self) -> u32 {
+        match (self.density, self.compact.padding_step) {
+            (Density::Compact, 1..) => self.spacing.xs,
+            _ => self.spacing.sm,
+        }
+    }
+
+    /// Spacing tokens as component padding at this density.
+    #[must_use]
+    pub const fn component_spacing(&self) -> Spacing {
+        match (self.density, self.compact.padding_step) {
+            (Density::Compact, 1..) => Spacing {
+                xs: self.spacing.xs,
+                sm: self.spacing.xs,
+                md: self.spacing.sm,
+                lg: self.spacing.md,
+            },
+            _ => self.spacing,
+        }
+    }
+
     /// The fusuma design: sumi ink and washi paper, a vermilion main action, small corners, no shadow, a lattice line
     /// inside cards and a bar on the chosen item. Colours are [`Palette::WASHI`]'s dark ones; use
     /// [`with_colors`](Self::with_colors) for the light.
@@ -1172,6 +1282,8 @@ impl Theme {
         },
         fonts: Fonts::DEFAULT,
         control_height: 44,
+        density: Density::Comfortable,
+        compact: crate::generated::FUSUMA_THEME.compact,
         elevation: 8,
         elevation_style: crate::elevation::ElevationStyle::Off,
         elevation_blur: 1000,

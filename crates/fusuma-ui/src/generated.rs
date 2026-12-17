@@ -6,7 +6,10 @@ use fusuma_render::{Color, CornerKind, CornerSet, CornerStyle, Font};
 use crate::decor::Decor;
 use crate::elevation::ElevationStyle;
 use crate::select_fx::SelectFx;
-use crate::theme::{Colors, Fonts, Hooks, MotionTimes, Palette, Radii, Spacing, TextSizes, Theme};
+use crate::theme::{
+    Colors, CompactDensity, Density, Fonts, Hooks, MotionTimes, Palette, Radii, Spacing, TextSizes,
+    Theme,
+};
 
 /// The `amber` palette, from design/palettes/amber.
 pub(crate) const AMBER: Palette = Palette {
@@ -1183,6 +1186,13 @@ pub(crate) const CYBERDECK_THEME: Theme = Theme {
         icons: Font::Icons,
     },
     control_height: 44,
+    density: Density::Comfortable,
+    compact: CompactDensity {
+        control_height: 32,
+        row_height: 36,
+        min_target: 24,
+        padding_step: 1,
+    },
     elevation: 0,
     elevation_style: ElevationStyle::Off,
     elevation_blur: 1000,
@@ -1244,6 +1254,13 @@ pub(crate) const FUSUMA_THEME: Theme = Theme {
         icons: Font::Icons,
     },
     control_height: 44,
+    density: Density::Comfortable,
+    compact: CompactDensity {
+        control_height: 32,
+        row_height: 36,
+        min_target: 24,
+        padding_step: 1,
+    },
     elevation: 0,
     elevation_style: ElevationStyle::Sheets,
     elevation_blur: 1000,
@@ -1305,6 +1322,13 @@ pub(crate) const GLASS_THEME: Theme = Theme {
         icons: Font::Icons,
     },
     control_height: 44,
+    density: Density::Comfortable,
+    compact: CompactDensity {
+        control_height: 32,
+        row_height: 36,
+        min_target: 24,
+        padding_step: 1,
+    },
     elevation: 16,
     elevation_style: ElevationStyle::Blur,
     elevation_blur: 1000,

@@ -542,37 +542,31 @@ impl<const N: usize> Tree<N> {
                 } else {
                     theme.indicator
                 };
-                let w = box_w.saturating_add(theme.spacing.md).saturating_add(t.w);
+                let w = box_w.saturating_add(theme.pad_md()).saturating_add(t.w);
                 // A box is as high as it is wide, except in cells, where it is a word of the line.
                 let box_h = if theme.cells { 0 } else { theme.indicator };
-                Size::new(w, t.h.max(box_h).max(theme.control_height))
-            }
-            Kind::Tab { text: t, icon, .. } => {
-                let t = Self::measure_icon_text(r, theme, icon, false, t.as_str()).size();
-                // In cells a tab has a space inside its brackets.
-                let extra = if theme.cells { 2 } else { 0 };
                 Size::new(
-                    t.w.saturating_add(theme.spacing.md.saturating_mul(2))
-                        .saturating_add(extra),
-                    t.h.max(theme.control_height),
+                    w.max(theme.compact_min_target()),
+                    t.h.max(box_h).max(theme.control()),
                 )
             }
-            Kind::ListItem { text: t, icon, .. } => {
+            Kind::Tab { text: t, icon, .. } | Kind::ListItem { text: t, icon, .. } => {
                 let t = Self::measure_icon_text(r, theme, icon, false, t.as_str()).size();
-                // In cells a row has a marker in front of its text.
+                // In cells a tab has brackets and a row has a marker.
                 let extra = if theme.cells { 2 } else { 0 };
                 Size::new(
-                    t.w.saturating_add(theme.spacing.md.saturating_mul(2))
-                        .saturating_add(extra),
-                    t.h.max(theme.control_height),
+                    t.w.saturating_add(theme.pad_md().saturating_mul(2))
+                        .saturating_add(extra)
+                        .max(theme.compact_min_target()),
+                    t.h.max(theme.row()),
                 )
             }
             Kind::Toast { text: t, .. } => {
                 let t = text(t.as_str());
                 Size::new(
-                    t.w.saturating_add(theme.spacing.md.saturating_mul(2)),
-                    t.h.saturating_add(theme.spacing.sm.saturating_mul(2))
-                        .max(theme.control_height),
+                    t.w.saturating_add(theme.pad_md().saturating_mul(2)),
+                    t.h.saturating_add(theme.pad_sm().saturating_mul(2))
+                        .max(theme.control()),
                 )
             }
             Kind::Progress { .. } => Size::new(0, theme.track_height),
@@ -588,12 +582,12 @@ impl<const N: usize> Tree<N> {
             }
             Kind::Spinner { .. } if theme.cells => Size::new(1, 1),
             Kind::Spinner { .. } => {
-                let side = theme.control_height;
+                let side = theme.control();
                 Size::new(side, side)
             }
             Kind::Gauge { .. } if theme.cells => Size::new(theme.indicator.saturating_mul(4), 1),
             Kind::Gauge { .. } => {
-                let side = theme.control_height.saturating_mul(2);
+                let side = theme.control().saturating_mul(2);
                 Size::new(side, side)
             }
             Kind::TextInput { rows, .. } if theme.cells => Size::new(24, u32::from(rows.max(1))),
@@ -601,18 +595,16 @@ impl<const N: usize> Tree<N> {
                 // A text area is as tall as its lines.
                 let line = r.measure_text("M", &body).h.max(1);
                 Size::new(
-                    theme.control_height.saturating_mul(6),
+                    theme.control().saturating_mul(6),
                     line.saturating_mul(u32::from(rows))
                         .saturating_add(theme.spacing.xs.saturating_mul(2)),
                 )
             }
-            Kind::TextInput { .. } => {
-                Size::new(theme.control_height.saturating_mul(6), theme.control_height)
-            }
+            Kind::TextInput { .. } => Size::new(theme.control().saturating_mul(6), theme.control()),
             Kind::Chart { .. } if theme.cells => Size::new(24, 4),
             Kind::Chart { .. } => Size::new(
-                theme.control_height.saturating_mul(6),
-                theme.control_height.saturating_mul(3),
+                theme.control().saturating_mul(6),
+                theme.control().saturating_mul(3),
             ),
             Kind::Image { w, h, .. } if theme.cells => {
                 // In cells a picture is as many cells as fit about 8 pixels each across and 16 down.
@@ -634,7 +626,10 @@ impl<const N: usize> Tree<N> {
             Kind::Slider { .. } if theme.cells => Size::new(theme.indicator.saturating_mul(6), 1),
             Kind::Slider { .. } => Size::new(
                 theme.indicator.saturating_mul(6),
-                theme.indicator.max(theme.track_height),
+                theme
+                    .indicator
+                    .max(theme.track_height)
+                    .max(theme.compact_min_target()),
             ),
             _ => Size::new(0, 0),
         }
@@ -746,7 +741,7 @@ impl<const N: usize> Tree<N> {
                 let style = TextStyle::new(theme.text.body, look.text).font(theme.fonts.body);
                 let size = r.measure_text(text.as_str(), &style);
                 let at = Point::new(
-                    px(rect.x, ind.saturating_add(theme.spacing.md)),
+                    px(rect.x, ind.saturating_add(theme.pad_md())),
                     centred(rect, size).y,
                 );
                 Self::in_clip(r, rect, |r| r.draw_text(text.as_str(), at, &style))?;
@@ -786,7 +781,7 @@ impl<const N: usize> Tree<N> {
                 let label = look.text;
                 // A row in a box narrower than its text ends in an ellipsis.
                 let mut short = [0; crate::ellipsis::ROOM];
-                let side = if segment { 0 } else { theme.spacing.md };
+                let side = if segment { 0 } else { theme.pad_md() };
                 let room = rect.w.saturating_sub(side.saturating_mul(2));
                 let (m, shown) =
                     Self::fit_icon_text(r, theme, icon, selected, text.as_str(), room, &mut short);
@@ -794,7 +789,7 @@ impl<const N: usize> Tree<N> {
                     let w = i32::try_from(m.size().w).unwrap_or(0);
                     px(rect.x, 0).saturating_add((rect.w as i32 - w) / 2)
                 } else {
-                    px(rect.x, theme.spacing.md)
+                    px(rect.x, theme.pad_md())
                 };
                 let behind = look.fill.unwrap_or_else(|| self.behind(i, theme));
                 Self::paint_icon_text(r, theme, rect, x, m, shown, (label, behind))?;
@@ -828,7 +823,7 @@ impl<const N: usize> Tree<N> {
                 let style = TextStyle::new(theme.text.body, look.text).font(theme.fonts.body);
                 let size = r.measure_text(text.as_str(), &style);
                 let at = Point::new(
-                    px(rect.x, w.saturating_add(theme.spacing.md)),
+                    px(rect.x, w.saturating_add(theme.pad_md())),
                     centred(rect, size).y,
                 );
                 Self::in_clip(r, rect, |r| r.draw_text(text.as_str(), at, &style))?;
@@ -985,7 +980,7 @@ impl<const N: usize> Tree<N> {
                 );
                 r.fill_rect(line, 0, c.border)?;
                 let grip = if vertical {
-                    let w = rect.w.min(theme.control_height);
+                    let w = rect.w.min(theme.control());
                     Rect::new(
                         px(rect.x, (rect.w - w) / 2),
                         px(rect.y, rect.h / 4),
@@ -993,7 +988,7 @@ impl<const N: usize> Tree<N> {
                         rect.h.saturating_sub(rect.h / 2).max(2),
                     )
                 } else {
-                    let h = rect.h.min(theme.control_height);
+                    let h = rect.h.min(theme.control());
                     Rect::new(
                         px(rect.x, rect.w / 4),
                         px(rect.y, (rect.h - h) / 2),
@@ -1174,7 +1169,7 @@ impl<const N: usize> Tree<N> {
                 crate::gauge::stroke_arc(r, sq, stroke, sweep, color)?;
                 if !text.as_str().is_empty() {
                     // The number sits inside the ring: body size, a title on a big gauge.
-                    let role = if side > theme.control_height.saturating_mul(4) {
+                    let role = if side > theme.control().saturating_mul(4) {
                         crate::theme::TextRole::Title
                     } else {
                         crate::theme::TextRole::Body
@@ -1246,6 +1241,137 @@ mod tests {
     use sumie::Rgba;
 
     const THEME: Theme = crate::theme::BITMAP_TEST;
+
+    #[test]
+    fn regression_default_is_comfortable_with_a_44_pixel_control() {
+        let t = Theme::default();
+        assert_eq!(t.density, crate::Density::Comfortable);
+        assert_eq!(t.control_height, 44);
+        assert_eq!(t.control(), 44);
+    }
+
+    #[test]
+    fn compact_intrinsic_interactive_controls_and_icon_floor() {
+        for theme in [Theme::FUSUMA, Theme::CYBERDECK, Theme::GLASS] {
+            let theme = theme.with_density(crate::Density::Compact);
+            assert_eq!((theme.control(), theme.row()), (32, 36));
+            assert_eq!(
+                (theme.pad_sm(), theme.pad_md()),
+                (theme.spacing.xs, theme.spacing.sm)
+            );
+            assert_eq!(
+                (theme.scaled(200).control(), theme.scaled(200).row()),
+                (64, 72)
+            );
+            assert_eq!(
+                (
+                    theme.with_text_scale(200).control(),
+                    theme.with_text_scale(200).row()
+                ),
+                (64, 72)
+            );
+            assert_eq!(
+                (
+                    theme.with_text_scale(50).control(),
+                    theme.with_text_scale(50).row()
+                ),
+                (32, 36)
+            );
+            let pads = theme.component_spacing();
+            assert_eq!(
+                (pads.xs, pads.sm, pads.md, pads.lg),
+                (
+                    theme.spacing.xs,
+                    theme.spacing.xs,
+                    theme.spacing.sm,
+                    theme.spacing.md
+                )
+            );
+            let mut unpadded = theme;
+            unpadded.compact.padding_step = 0;
+            assert_eq!(
+                (
+                    unpadded.pad_sm(),
+                    unpadded.pad_md(),
+                    unpadded.component_spacing()
+                ),
+                (theme.spacing.sm, theme.spacing.md, theme.spacing)
+            );
+            let mut t = Tree::<20>::new();
+            let root = t
+                .column(None, Style::new().align(CrossAlign::Start))
+                .unwrap();
+            let button = t
+                .button(Some(root), "A", crate::ButtonVariant::Primary)
+                .unwrap();
+            let icon = t
+                .button_with_icon(
+                    Some(root),
+                    fusuma_icons::Icon::Copy,
+                    "",
+                    crate::ButtonVariant::Primary,
+                )
+                .unwrap();
+            let controls = [
+                t.text_input(Some(root), "").unwrap(),
+                t.switch(Some(root), "", false).unwrap(),
+                t.checkbox(Some(root), "", false).unwrap(),
+                t.radio(Some(root), "", false).unwrap(),
+                t.slider(Some(root), 0).unwrap(),
+                t.list_item(Some(root), "", false).unwrap(),
+                t.tab(Some(root), None, "", false).unwrap(),
+                // Menu entries use the same list-item kind.
+                t.list_item(Some(root), "menu", false).unwrap(),
+            ];
+            let r = sumie::new(500, 700).unwrap();
+            t.update(&r, &theme, Rect::new(0, 0, 500, 700));
+            for id in controls {
+                let size = t.measure_widget(t.slot(id).unwrap(), &r, &theme);
+                assert!(size.w >= 24 && size.h >= 24, "{id:?}: {size:?}");
+            }
+            for id in [button, icon] {
+                let size = t.rect(id).unwrap();
+                assert!(size.w >= 24 && size.h >= 24, "{id:?}: {size:?}");
+            }
+            for id in [button, controls[0], controls[1], controls[2], controls[3]] {
+                assert_eq!(t.rect(id).unwrap().h, 32, "control {id:?}");
+            }
+            for id in [controls[5], controls[6], controls[7]] {
+                assert_eq!(t.rect(id).unwrap().h, 36, "row {id:?}");
+            }
+            let side = (theme.text.icon + 2 * theme.spacing.sm).max(24);
+            let rect = t.rect(icon).unwrap();
+            assert_eq!((rect.w, rect.h), (side, side));
+            let small = theme.with_text_scale(50);
+            t.invalidate();
+            t.update(&r, &small, Rect::new(0, 0, 500, 700));
+            let side = (small.text.icon + 2 * small.spacing.sm).max(24);
+            let rect = t.rect(icon).unwrap();
+            assert_eq!((rect.w, rect.h), (side, side));
+        }
+    }
+
+    #[test]
+    fn component_height_reads_use_theme_accessors() {
+        for (name, source) in [
+            ("layout", include_str!("layout.rs")),
+            ("widgets", include_str!("widgets.rs")),
+            ("glass", include_str!("glass.rs")),
+            ("paint", include_str!("paint.rs")),
+            ("iconed", include_str!("iconed.rs")),
+            ("textinput", include_str!("textinput.rs")),
+            (
+                "gallery",
+                include_str!("../../../examples/gallery/src/lib.rs"),
+            ),
+        ] {
+            let production = source.split("#[cfg(test)]").next().unwrap();
+            assert!(
+                !production.contains(concat!(".control", "_height")),
+                "{name}"
+            );
+        }
+    }
 
     fn screen() -> Rgba {
         sumie::new(240, 320).unwrap()

@@ -48,6 +48,9 @@ Contrast is the WCAG ratio of the colour against the surface it is read on (`on-
 | `decor/hatch` | 0 |
 | `decor/lattice` | 0 |
 | `decor/ticks` | 0 |
+| `density/compact-control-height` | 32 |
+| `density/compact-min-target` | 24 |
+| `density/compact-row-height` | 36 |
 | `radius/lg` | 24 |
 | `radius/md` | 16 |
 | `radius/sm` | 10 |
@@ -61,7 +64,7 @@ Contrast is the WCAG ratio of the colour against the surface it is read on (`on-
 | `space/sm` | 8 |
 | `space/xs` | 4 |
 
-A control is at least 44 px tall (the smallest touch target). Shadows: 16 px blur under floating panels.
+In Comfortable density a control is at least 44 px tall (the smallest touch target). Compact density uses 32 px controls and 36 px rows, with padding reduced by 1 spacing step and a 24 px minimum for intrinsic interactive targets. Shadows: 16 px blur under floating panels.
 
 ## Motion
 

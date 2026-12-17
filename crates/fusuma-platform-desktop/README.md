@@ -14,7 +14,8 @@ fusuma_platform_desktop::run(|w, h| MyApp::new(w, h), fusuma_platform_desktop::O
 ```
 
 Overrides, strongest first: `Options::build`, the project's `fusuma.toml` (`Options::settings`), then the
-automatic rule; see `fusuma-platform` for the keys.
+automatic rule; see `fusuma-platform` for the keys. The desktop sends Compact density at startup; `[theme] density`
+can override it. Touching a desktop window does not switch density.
 
 The window is `winit`. The CPU picture is shown through `softbuffer`; the GPU engine copies its texture to the
 window's GPU surface without a read-back, falling back to the CPU if it cannot set up the surface.

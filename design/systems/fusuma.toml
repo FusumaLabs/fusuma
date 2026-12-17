@@ -37,6 +37,12 @@ border = 1
 indicator = 20
 track_height = 6
 
+[density.compact]
+control_height = 32
+row_height = 36
+min_target = 24
+padding_step = 1
+
 [motion]
 fast = 100
 normal = 240

@@ -32,6 +32,21 @@ The tokens of a system hold, besides the 16 colour roles and the numbers: the ro
 A host surface (`Kind::Surface`, the `host_surface` view) has no design: it draws nothing, and the host fills it. The design
 files describe only what the toolkit draws.
 
+## Density
+
+`Theme::with_density(Density::Comfortable)` keeps the original touch-sized controls (44 px in the standard designs).
+`Density::Compact` is for pointers: controls are 32 px, list/tab/menu rows 36 px, and component padding moves down one
+spacing step. An icon-only button is its icon plus `space.sm` on each side, at least 24 px. The compact numbers live in
+`[density.compact]` in each design TOML; `Theme::control()` and `Theme::row()` select them. Explicit sizes, images,
+progress tracks and static content are not subject to the 24 px interactive-target minimum.
+
+Desktop and web send Compact at startup; Android sends Comfortable. A `[theme] density = "comfortable"` or `"compact"`
+in `fusuma.toml` overrides the host. A desktop window does not switch density when touch is detected. Other hosts keep
+Comfortable; an `App` can accept the host's `density` hook (the default ignores it).
+
+For gallery comparisons, set `FUSUMA_SHOWCASE_PNG=<directory>` and optionally `FUSUMA_SHOWCASE_COMFORTABLE=1` when
+running `cargo test --release -p fusuma-gallery`. The latter changes only the full-design render tests.
+
 ## The design file
 
 One variable collection per system (a folder), one mode per theme (a file): colours (`color/*`), spacing, radii, text sizes,

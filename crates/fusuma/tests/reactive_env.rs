@@ -91,6 +91,35 @@ fn the_language_changes_the_words_and_nothing_else() {
 }
 
 #[test]
+fn host_density_changes_natural_controls_and_survives_rebasing() {
+    let (mut run, mut r) = started();
+    let id = run
+        .tree()
+        .semantics()
+        .find(|s| s.name == "Save")
+        .unwrap()
+        .id;
+    assert_eq!(run.theme().density, fusuma::Density::Comfortable);
+    assert_eq!(run.tree().rect(id).unwrap().h, 44);
+    App::density(&mut run, fusuma::Density::Compact);
+    run.frame(&mut r).unwrap();
+    assert_eq!(run.tree().rect(id).unwrap().h, 32);
+    App::density(&mut run, fusuma::Density::Compact);
+    assert!(
+        run.frame(&mut r).unwrap().is_none(),
+        "the same density does no work"
+    );
+    run.set_dark(false);
+    run.set_palette(fusuma::Palette::CYBERDECK);
+    run.frame(&mut r).unwrap();
+    assert_eq!(run.theme().density, fusuma::Density::Compact);
+    assert_eq!(run.theme().control(), 32);
+    App::density(&mut run, fusuma::Density::Comfortable);
+    run.frame(&mut r).unwrap();
+    assert_eq!(run.tree().rect(id).unwrap().h, 44);
+}
+
+#[test]
 fn a_missing_key_is_a_gap_not_a_crash() {
     assert_eq!(EN.get(99), "");
     assert_eq!(Locale::NONE.get(0), "");

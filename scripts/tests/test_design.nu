@@ -4,7 +4,7 @@
 
 use std/assert
 use runner.nu *
-use ../design.nu [leaves system_files flat]
+use ../design.nu [leaves system_files flat compact-checked]
 
 def "test design: a token leaf is a node with a value, groups are counted through" [] {
     assert equal (leaves { color: { a: { "$type": "color", "$value": "#000000" }, b: { "$type": "color", "$value": "#ffffff" } }, size: { x: { "$type": "number", "$value": 1 } } }) 3
@@ -28,6 +28,16 @@ def "test design: the checked-in tokens carry the same number of leaves in every
 def "test design: flat names a token group/name with its value" [] {
     let got = (flat { color: { a: { "$type": "color", "$value": "#000000" } }, size: { x: { "$type": "number", "$value": 1 } } })
     assert equal $got [{ name: "color/a", value: "#000000" } { name: "size/x", value: 1 }]
+}
+
+def "test design: compact density rejects a typo and an unsupported padding step" [] {
+    let good = {control_height: 32, row_height: 36, min_target: 24, padding_step: 1}
+    assert equal (compact-checked $good "test") $good
+    let typo = ($good | reject row_height | insert row_heigth 36)
+    let err = (try { compact-checked $typo "test"; "" } catch { |e| $e.msg })
+    assert ($err | str contains "density.compact requires exactly control_height, min_target, padding_step, row_height")
+    let err = (try { compact-checked ($good | upsert padding_step 2) "test"; "" } catch { |e| $e.msg })
+    assert ($err | str contains "density.compact.padding_step must be 1")
 }
 
 def main [] { run-tests }

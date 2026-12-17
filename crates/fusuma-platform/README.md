@@ -33,6 +33,9 @@ says nothing, so the layer below decides; `pixels = "auto"` written out undoes a
 pixels = "auto"       # auto (the default), rgb565, rgba8 or gpu
 fallback = true       # step down to a lighter format if the chosen one does not fit; default true
 min_free_kb = 100     # internal RAM that must stay free after the frame; default 100
+
+[theme]
+density = "compact"   # compact or comfortable; omitted uses the host's choice
 ```
 
 `min_free_kb` is the minimum internal RAM left over once the frame is placed (a frame in PSRAM costs internal RAM

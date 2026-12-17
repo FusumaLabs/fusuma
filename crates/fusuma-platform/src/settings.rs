@@ -18,6 +18,7 @@
 //! [theme]
 //! palette = "forest"    # fusuma (default), forest, ocean, petrol or violet; the app can switch at run time
 //! accent = "violet"     # another palette's main-action colour on it
+//! density = "compact"   # comfortable or compact; host default when omitted
 //!
 //! [cells]               # a text UI's look (a terminal, a serial console, a character panel)
 //! preset = "ascii"      # unicode (the default), ascii or mono (unicode, no colour)
@@ -113,6 +114,8 @@ pub struct ThemeChoice {
     pub palette: Option<std::string::String>,
     /// An accent's name (`violet`), put on the palette.
     pub accent: Option<std::string::String>,
+    /// A control density: `comfortable` or `compact`.
+    pub density: Option<std::string::String>,
 }
 
 /// The `[cells]` table: how a text UI looks. Names are checked by the platform against `fusuma::CellTheme`
@@ -184,13 +187,21 @@ impl Settings {
                 "fonts.sizes: {bad} is not a line height of 6 to 96"
             )));
         }
+        let theme = file.theme.unwrap_or_default();
+        if let Some(name) = theme.density.as_deref()
+            && !matches!(name, "comfortable" | "compact")
+        {
+            return Err(SettingsError(std::format!(
+                "unknown density '{name}'; known: comfortable, compact"
+            )));
+        }
         Ok(Self {
             render: file
                 .render
                 .map_or(Ok(RenderLayer::EMPTY), RawRender::into_layer)?,
             fonts,
             icons: file.icons.unwrap_or_default(),
-            theme: file.theme.unwrap_or_default(),
+            theme,
             cells: file.cells.unwrap_or_default(),
         })
     }
@@ -284,6 +295,7 @@ mod tests {
             ThemeChoice {
                 palette: Some("forest".into()),
                 accent: Some("violet".into()),
+                density: None,
             }
         );
         assert_eq!(
@@ -294,7 +306,15 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("colour"), "{e}");
-        for key in ["\"theme\"", "\"palette\"", "\"accent\""] {
+        for name in ["comfortable", "compact"] {
+            let s = Settings::from_toml(&std::format!("[theme]\ndensity = \"{name}\"")).unwrap();
+            assert_eq!(s.theme.density.as_deref(), Some(name));
+        }
+        let e = Settings::from_toml("[theme]\ndensity = \"comapct\"")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("unknown density 'comapct'"), "{e}");
+        for key in ["\"theme\"", "\"palette\"", "\"accent\"", "\"density\""] {
             assert!(SETTINGS_SCHEMA.contains(key), "the schema has {key}");
         }
     }
@@ -345,7 +365,14 @@ mod tests {
     #[test]
     fn the_schema_names_exactly_the_keys_and_formats_the_parser_takes() {
         let v: serde_json_free::Names = serde_json_free::names(SETTINGS_SCHEMA);
-        for key in ["pixels", "fallback", "min_free_kb"] {
+        for key in [
+            "pixels",
+            "fallback",
+            "min_free_kb",
+            "density",
+            "comfortable",
+            "compact",
+        ] {
             assert!(v.has(key), "the schema lacks {key}");
         }
         for b in PixelFormat::ALL {
