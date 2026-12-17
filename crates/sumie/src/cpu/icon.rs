@@ -306,7 +306,8 @@ fn icon_mask(icon: Icon, size: u32) -> super::text::Mask {
     }
 }
 
-#[cfg(all(test, feature = "text"))]
+#[cfg(test)]
+#[cfg(feature = "text")]
 mod tests {
     extern crate std;
     use std::vec;
@@ -604,11 +605,12 @@ mod tests {
         let white = Color::WHITE;
         let seen = |r: &mut Wide| r.draw_icon_mask(icon, c, 2, 2, size, white).unwrap();
         assert!(kept(&seen), "an icon in view is made");
-        let nothing: [(&str, &dyn Fn(&mut Wide)); 6] = [
+        type Case<'a> = (&'a str, &'a dyn Fn(&mut Wide));
+        let nothing: [Case; 6] = [
             ("no size", &|r| {
                 r.draw_icon_mask(icon, c, 2, 2, 0, white).unwrap();
                 // The mask looked for is the one of this size.
-                r.glyphs.icon(c, 0, || Mask::default());
+                r.glyphs.icon(c, 0, Mask::default);
             }),
             ("clear", &|r| {
                 r.draw_icon_mask(icon, c, 2, 2, size, Color::rgba(255, 255, 255, 0))
