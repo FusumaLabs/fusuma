@@ -2,20 +2,55 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/FusumaLabs/fusuma/blob/main/LICENSE)
 
-Fusuma's renderer (墨絵, ink picture). Its CPU engine draws with integers only, in `no_std` and without an
-allocator, on any [`embedded-graphics`](https://crates.io/crates/embedded-graphics) `DrawTarget`
-with `Rgb565` pixels: an SPI or QSPI display driver, a framebuffer in PSRAM, or the `Frame` type
-of this crate.
+Fusuma's 2D renderer (墨絵, ink picture) has two engines. The integer CPU engine draws RGB565, RGBA8 and one-bit
+frames, starting at `no_std` without an allocator. The GPU engine draws on wgpu and WebGPU, held to the CPU engine to
+the bit where device blending permits it; lavapipe and WARP differ by less than half a level on average. It draws blur,
+shadows, gradients and colour glyphs, and shaders through `Shader::wgsl` and `Shader::kernel` (CPU fallback where needed).
+
+The CPU engine can draw to an [`embedded-graphics`](https://crates.io/crates/embedded-graphics) RGB565 `DrawTarget`,
+such as an SPI or QSPI display driver, or to this crate's framebuffers.
+
+```toml
+sumie = "0.3"
+fusuma-render = "0.3"
+```
+
+A small RGB565 picture, using fixed storage (as in `tests/look.rs`):
+
+```rust
+use fusuma_render::{Color, Rect, Renderer};
+use sumie::{Embedded, Frame};
+
+let frame = Frame::new(16, 16, [0u16; 256]).unwrap();
+let mut renderer = Embedded::new(frame);
+renderer.fill_rect(Rect::new(2, 2, 8, 8), 0, Color::rgb(220, 50, 50)).unwrap();
+```
+
+## Features
+
+No features are on by default.
+
+| Feature | What it adds |
+|---|---|
+| `alloc` | Heap storage for paths and RGBA8 pictures (`sumie::new`) |
+| `fonts` | Build-time glyph atlases for linked font families |
+| `text` | Run-time layout and outline/colour glyphs; includes `alloc` and `fonts` |
+| `icons` | Shapes for the toolkit's and app's selected Lucide icons |
+| `icons-all` | Shapes for every Lucide icon |
+| `bitmap-extended` | Central European, Cyrillic and Greek bitmap glyphs |
+| `png` | PNG encoding; includes `alloc` |
+| `gpu` | wgpu engine; includes `text` |
+| `webgpu` | Browser WebGPU support; includes `gpu` |
 
 - Rounded rectangles, circles, rounded borders, filled paths and strokes (miter joins to Vello's limit of 4, round caps)
   are drawn from their coverage in integer maths, with smooth edges; images with alpha are mixed pixel by pixel; plain
   rectangles are exact. Everything is clipped to the current clip, and a scrolled area can be moved instead of redrawn
   (`Blend::shift_rows`).
-- Paths (lines, quadratic and cubic curves) are flattened and filled by a four-samples-a-row scanline fill in integers,
-  with no allocation. A path may have up to 160 edges (about 20 stroked segments); a bigger one is an `Error::TooComplex`
+- Paths (lines, quadratic and cubic curves) are flattened and filled with exact-area coverage in integers. Without
+  `alloc` a path may have up to 160 edges (about 20 stroked segments); a bigger one is an `Error::TooComplex`
   and draws nothing. Coordinates anywhere in `i32` are fuzzed (with overflow checks on).
 - Text: with the `fonts` feature, the families `fusuma-fonts` links from glyph atlases made at build
-  time, blended in; otherwise, and for the bitmap font, the built-in mono fonts (6x10, 9x15, 10x20, ASCII).
+  time, blended in; otherwise the built-in mono fonts (6x10, 9x15, 10x20, Latin-1).
   With `text`, laid out at run time and filled from the fonts' outlines at any size; colour glyphs (COLR, as Noto
   Color Emoji's COLRv1 build) in colour, from a font added behind the roles with `add_fallback_font`.
 - Fills and text blend with their alpha on a target that can (`Blend`; the `Frame` of this crate does), and
@@ -34,3 +69,7 @@ works or `Sumie::Cpu` with an RGBA8 framebuffer otherwise. Pass a surface instea
 adapter; configuring and presenting it remain the host's job. With an INFO logger installed, the choice and any
 fallback reason go to `log`. With `alloc` but no `gpu`, use `sumie::new` to draw directly on the CPU.
 See the [renderer plan](https://github.com/FusumaLabs/fusuma/blob/main/docs/plans/SUMIE.md).
+
+## Licence
+
+MIT.
