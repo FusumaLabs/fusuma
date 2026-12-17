@@ -50,14 +50,16 @@ One package, one worker, one build at a time. Each is done when its done-check g
 | [ ] | **W6. CRATES C4**: the layers hold, checked in CI | manifests, `scripts/ci/layers.nu` | as `CRATES.md` says |
 | [ ] | **W7. `TextShader` to WGSL** (S3) | `crates/fusuma-render/src/shader_text.rs`, `crates/sumie/src/gpu/`, `crates/sumie/tests/gpu.rs` | shaded text on the GPU equal to the CPU engine to the bit on Metal, and it sends no pixels |
 
+| [ ] | **W9. Two pinned oddities in sumie** (`KNOWN` in `cpu/icon.rs` and `cpu/transform.rs`): without run-time text a translucent icon is blended once per shape, so crossing strokes come darker (`drawn_shape_by_shape_a_translucent_crossing_is_blended_twice`); a colour read between scratch pixels comes back a level too bright (`a_colour_read_between_pixels_is_made_straight_again_to_the_nearest`). Decide each against Vello and the GPU engine, fix or keep with the reason written | `crates/sumie/src/cpu/` | the `KNOWN` tests turn into `regression_` tests or lose the mark with the reason; GPU test and `against_vello` pass |
+
 ## Release 0.3.0 (the whole project; asked 2026-12-17)
 
 Taken after W2 and W8, before W3. S5 and S6 do not hold it: the API may still move in 0.x.
 
 | | Package | Done-check |
 |---|---|---|
-| [ ] | **R1. Ready to publish.** Every crate in `PUBLISH` (`scripts/project.nu`) has a description and a README that say what it is today; the crates left out of `PUBLISH` (`fusuma-platform-tui`, `-console`, `-embedded`, `-esp`, `-mobile`, `fusuma-cells-panel`) are each put in or the reason they stay out is written in `project.nu`; CHANGELOG has 0.3.0 | `nu scripts/test_project.nu` passes; in a throwaway worktree at 0.3.0, `nu scripts/ci/publish_crate.nu --dry-run` passes for all; `RUSTDOCFLAGS="--cfg docsrs" cargo +nightly doc --no-deps` builds for each |
-| [ ] | **R2. CI green on the commit to tag**, the macOS `test` job among them (cancelled at about 15 minutes today: diagnosed, or split so it ends) | `gh run list` shows CI success on that commit |
+| [x] | **R1. Ready to publish.** Done 2026-12-17 (`f5b9c1d`..`7d70b22`): READMEs and descriptions of the 21 crates brought up to date; at 0.3.0 in a throwaway worktree the dry-run passes for all 21 and the README examples pass as doctests (17 crates). The six crates outside `PUBLISH` stay out (unpublishable scaffolds or path-only). Was: Every crate in `PUBLISH` (`scripts/project.nu`) has a description and a README that say what it is today; the crates left out of `PUBLISH` (`fusuma-platform-tui`, `-console`, `-embedded`, `-esp`, `-mobile`, `fusuma-cells-panel`) are each put in or the reason they stay out is written in `project.nu`; CHANGELOG has 0.3.0 | `nu scripts/test_project.nu` passes; in a throwaway worktree at 0.3.0, `nu scripts/ci/publish_crate.nu --dry-run` passes for all; `RUSTDOCFLAGS="--cfg docsrs" cargo +nightly doc --no-deps` builds for each |
+| [x] | **R2. CI green on the commit to tag.** Done: CI on `0fa4bd5` is green, macOS included (the cancelled runs were replaced by newer pushes, not hung). Was: **CI green on the commit to tag**, the macOS `test` job among them (cancelled at about 15 minutes today: diagnosed, or split so it ends) | `gh run list` shows CI success on that commit |
 | [ ] | **R3. `just release 0.3.0`**: the owner's step (the crates.io token; a published version cannot be taken back, only yanked) | the crates are on crates.io at 0.3.0 and docs.rs has built them |
 
 After these: S5 in the plan's order, then S6. Bitmap emoji and shared atlas pages wait for a font to test with and for
