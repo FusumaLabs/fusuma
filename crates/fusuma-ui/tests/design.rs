@@ -39,7 +39,7 @@ fn systems() -> [System; 4] {
         System {
             id: "glass",
             title: "Glass",
-            about: "A deep indigo page with a glow, cards of tinted glass that let it show through, a periwinkle accent, pill-shaped controls, large corners and a soft shadow under what floats.",
+            about: "Frosted cards over an optional soft colour-blob scene, with directional edge light, a periwinkle accent, pill-shaped controls and large corners.",
             theme: Theme::GLASS,
             palette: Palette::GLASS,
         },
@@ -306,6 +306,22 @@ fn tokens(t: &Theme, colors: &Colors, m3: Option<&M3Roles>) -> String {
         // Durations are plain numbers of milliseconds: a design tool has no duration variable.
         let (ty, value) = ("number", n.to_string());
         add(group, name, ty, value);
+    }
+    if t.decor.frost_panels {
+        for (name, value) in [
+            ("frost-blur", u32::from(t.decor.frost_blur)),
+            ("frost-tint", u32::from(t.decor.frost_tint)),
+            ("frost-floor", u32::from(t.decor.frost_floor)),
+            ("frost-saturation", u32::from(t.decor.frost_saturation)),
+            ("edge-light", u32::from(t.decor.edge_light)),
+        ] {
+            add("decor", name, "number", value.to_string());
+        }
+        let scene = match t.decor.backdrop {
+            fusuma_ui::Backdrop::None => "none",
+            fusuma_ui::Backdrop::Blobs => "blobs",
+        };
+        add("decor", "backdrop", "string", format!("\"{scene}\""));
     }
     add(
         "font",
@@ -613,7 +629,15 @@ fn spec(s: &System) -> String {
     .unwrap();
     writeln!(o, "## Decoration\n").unwrap();
     let d = t.decor;
-    if d.ticks == 0 && d.hatch == 0 && d.dots == 0 && !d.frame && d.lattice == 0 && d.bar == 0 {
+    if d.frost_panels {
+        writeln!(o, "Page cards blur the backdrop by {} px and raise its saturation to {} thousandths, then apply the surface tint at {} of 255 (floor {}); a 1 px directional edge at {} of 255 and a faint inner glow finish the panel. The design suggests soft colour blobs, but the host opts in to the scene; a new tree has none. Where the backdrop cannot be processed the tint is nearly solid.\n", d.frost_blur, d.frost_saturation, d.frost_tint, d.frost_floor, d.edge_light).unwrap();
+    } else if d.ticks == 0
+        && d.hatch == 0
+        && d.dots == 0
+        && !d.frame
+        && d.lattice == 0
+        && d.bar == 0
+    {
         writeln!(o, "None: every widget is as the tokens say.\n").unwrap();
     } else {
         writeln!(
@@ -973,6 +997,10 @@ fn the_tokens_are_valid_and_carry_every_role_and_number() {
         let colors = 16 + derived(&s.palette.dark).len() + 19 + 3 * 4 * 3 + 4 * 2;
         assert_eq!(t.matches("\"$type\":\"color\"").count(), colors, "{}", s.id);
         assert!(t.contains("\"ticks\":{\"$type\":\"number\",\"$value\":"));
+        if s.id == "glass" {
+            assert!(t.contains("\"frost-saturation\":{\"$type\":\"number\",\"$value\":1400}"));
+            assert!(t.contains("\"backdrop\":{\"$type\":\"string\",\"$value\":\"blobs\"}"));
+        }
         assert_eq!(
             t.matches('{').count(),
             t.matches('}').count(),

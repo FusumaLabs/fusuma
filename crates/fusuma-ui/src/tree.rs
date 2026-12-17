@@ -3328,7 +3328,8 @@ impl<const N: usize> Tree<N> {
     }
 
     /// Chooses the optional scene behind the page. A new tree has no backdrop; a host can use
-    /// `theme.decor.backdrop` to opt into the scene suggested by its design. A change redraws the page.
+    /// `theme.decor.backdrop` to opt into the scene suggested by its design. Use a transparent root background
+    /// to show it. A change redraws the page.
     pub fn set_backdrop(&mut self, backdrop: crate::Backdrop) {
         if self.backdrop != backdrop {
             self.backdrop = backdrop;

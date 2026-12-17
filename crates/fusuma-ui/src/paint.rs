@@ -1130,11 +1130,23 @@ mod tests {
         tree.paint_frame(&mut partial, &theme, bounds).unwrap();
         assert_eq!(tree.backdrop(), crate::Backdrop::None);
         let before = partial.pixel(90, 20).unwrap();
+        assert_eq!(
+            before, theme.colors.background,
+            "no scene is painted by default"
+        );
         tree.set_backdrop(theme.decor.backdrop);
         assert!(tree.needs_frame());
         tree.update(&partial, &theme, bounds);
         tree.paint_frame(&mut partial, &theme, bounds).unwrap();
         assert_ne!(before, partial.pixel(90, 20).unwrap());
+        tree.set_backdrop(theme.decor.backdrop);
+        assert!(!tree.needs_frame());
+        assert!(
+            tree.paint_frame(&mut partial, &theme, bounds)
+                .unwrap()
+                .is_none(),
+            "a still page reuses its picture"
+        );
         tree.set_text(label, "New text");
         tree.update(&partial, &theme, bounds);
         tree.paint_frame(&mut partial, &theme, bounds).unwrap();
@@ -1189,6 +1201,37 @@ mod tests {
         )
         .unwrap();
         (t, note)
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn regression_glass_uses_blur_and_saturation_of_the_backdrop() {
+        let draw = |blur: u8, saturation: u16| {
+            let (mut tree, _) = frosted_page(Surface::Frost);
+            let mut theme = Theme::GLASS.with_frost(blur, 0);
+            theme.decor.frost_panels = false;
+            theme.decor.frost_saturation = saturation;
+            theme.decor.edge_light = 0;
+            let mut r = sumie::new(100, 60).unwrap();
+            tree.update(&r, &theme, Rect::new(0, 0, 100, 60));
+            r.clear(theme.colors.background).unwrap();
+            tree.paint(&mut r, &theme).unwrap();
+            r
+        };
+        let plain = draw(0, 1000);
+        let blur = draw(14, 1000);
+        let saturated = draw(0, 2000);
+        let different = |a: &sumie::Rgba, b: &sumie::Rgba| {
+            (12..48).any(|y| (25..75).any(|x| a.pixel(x, y) != b.pixel(x, y)))
+        };
+        assert!(
+            different(&plain, &blur),
+            "the seam is blurred through the panel"
+        );
+        assert!(
+            different(&plain, &saturated),
+            "the background colour is saturated through the panel"
+        );
     }
 
     #[cfg(feature = "box-model")]
@@ -1418,7 +1461,12 @@ mod tests {
         assert_eq!(
             plain.grown_for_frost(hit, &THEME),
             hit,
-            "a card is no glass"
+            "a card is no glass in a plain theme"
+        );
+        assert_eq!(
+            plain.grown_for_frost(hit, &Theme::GLASS),
+            hit.union(&glass),
+            "the same card is frosted in Glass"
         );
     }
 }

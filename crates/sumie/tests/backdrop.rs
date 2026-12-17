@@ -72,7 +72,7 @@ fn regression_saturation_refuses_non_replacement_and_is_atomic_on_read_failure()
 fn regression_backdrop_saturation_matches_the_filter_and_preserves_alpha() {
     let rect = Rect::new(0, 0, 20, 20);
     for color in [Color::rgb(120, 80, 40), Color::rgba(120, 80, 40, 128)] {
-        for amount in [0, 1000, 1750, 3000] {
+        for amount in [0, 1000, 1750, 3000, u16::MAX] {
             let mut backdrop = sumie::new(20, 20).unwrap();
             backdrop.fill_rect(rect, 0, color).unwrap();
             assert!(backdrop.saturate_backdrop(rect, 0, amount).unwrap());

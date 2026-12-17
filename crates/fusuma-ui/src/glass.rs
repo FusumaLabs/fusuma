@@ -1,5 +1,5 @@
-//! The `glass` design: a deep indigo page with a glow, cards of tinted glass that let it show through, pill-shaped controls,
-//! large corners and a soft shadow under what floats.
+//! The `glass` design: frosted, softly lit cards over an optional colour-blob scene, pill-shaped controls, large corners
+//! and a soft shadow under what floats.
 //!
 //! The colours (`design/palettes/glass`) and the numbers (`design/systems/glass.toml`) are the design's source; `nu
 //! scripts/design.nu generate` writes them to `generated.rs`. Here are [`PALETTE`], which lets the surfaces through (they have

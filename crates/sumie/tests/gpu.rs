@@ -1725,6 +1725,33 @@ where
             .unwrap()
     );
     r.restore().unwrap();
+    r.push_layer(Rect::new(210, 150, 100, 80), 160).unwrap();
+    r.fill_rect(Rect::new(210, 150, 100, 80), 0, Color::rgb(120, 60, 180))
+        .unwrap();
+    assert!(
+        r.saturate_backdrop(Rect::new(220, 160, 80, 60), 10, 1600)
+            .unwrap()
+    );
+    r.pop_layer().unwrap();
+    r.save().unwrap();
+    for k in 0..6 {
+        let path = [
+            PathCmd::MoveTo(Point::new(10 + k, 10)),
+            PathCmd::LineTo(Point::new(110, 15 + k)),
+            PathCmd::LineTo(Point::new(30, 95)),
+            PathCmd::Close,
+        ];
+        r.clip_path(&path).unwrap();
+    }
+    assert!(
+        r.saturate_backdrop(Rect::new(10, 10, 100, 85), 7, 1800)
+            .unwrap()
+    );
+    r.restore().unwrap();
+    assert!(
+        r.saturate_backdrop(Rect::new(15, 15, 40, 35), 9, u16::MAX)
+            .unwrap()
+    );
     assert!(
         r.saturate_backdrop(Rect::new(0, 0, 100, 100), 0, 1000)
             .unwrap()

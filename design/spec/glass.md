@@ -1,6 +1,6 @@
 # Glass design spec
 
-A deep indigo page with a glow, cards of tinted glass that let it show through, a periwinkle accent, pill-shaped controls, large corners and a soft shadow under what floats.
+Frosted cards over an optional soft colour-blob scene, with directional edge light, a periwinkle accent, pill-shaped controls and large corners.
 
 Generated from `Theme` and `Palette` by `crates/fusuma-ui/tests/design.rs`; do not edit. The tokens are in `design/tokens/glass/`, the design file is built with `nu scripts/design.nu build`.
 
@@ -72,7 +72,7 @@ fast 120 ms, normal 260 ms, slow 450 ms.
 
 ## Decoration
 
-None: every widget is as the tokens say.
+Page cards blur the backdrop by 14 px and raise its saturation to 1400 thousandths, then apply the surface tint at 232 of 255 (floor 232); a 1 px directional edge at 90 of 255 and a faint inner glow finish the panel. The design suggests soft colour blobs, but the host opts in to the scene; a new tree has none. Where the backdrop cannot be processed the tint is nearly solid.
 
 ## Widgets
 

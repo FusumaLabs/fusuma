@@ -1,6 +1,6 @@
 # The glass design: the numbers and choices that are not colours. SOURCE: `nu scripts/design.nu generate` makes
 # crates/fusuma-ui/src/generated.rs from this file and the palette tokens; the toolkit paints with that.
-# The look is code too (crates/fusuma-ui/src/glass.rs: translucent cards over a gradient, pill controls), written down in
+# The look is code too (crates/fusuma-ui/src/glass.rs: frosted cards, optional scene, pill controls), written down in
 # design/spec/glass.md.
 palette = "glass"
 elevation_style = "blur"
