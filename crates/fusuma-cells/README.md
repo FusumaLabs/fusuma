@@ -2,6 +2,19 @@
 
 Fusuma's text-cell output, for a terminal, an SSH session, the serial console of a chip or a pixel panel showing a
 grid of characters. `no_std`, **no allocator** and no dependencies, so it runs on a Cortex-M0 as well as a desktop.
+There are no cargo features.
+
+```toml
+fusuma-cells = "0.3"
+```
+
+```rust
+use fusuma_cells::{Cell, Grid, Style};
+
+let mut grid = Grid::new(4, 1, [Cell::BLANK; 4]).unwrap();
+assert_eq!(grid.put_str(0, 0, "Hi", Style::default()), 2);
+assert_eq!(grid.get(0, 0).unwrap().ch, 'H');
+```
 
 - **`Cell`, `Style`, `Color`, `Attrs`**: a character with a foreground, a background and bold, dim, italic, underline
   or reverse.
@@ -23,3 +36,7 @@ reports (SGR).
 This is the bottom of Fusuma's text UI. The toolkit draws into it with `Tree::paint_cells` (`fusuma-ui`); the outputs are
 `fusuma-platform-tui` (a terminal), `fusuma-platform-console` (a serial console) and `fusuma-cells-panel` (a pixel
 panel).
+
+## Licence
+
+MIT.

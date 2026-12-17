@@ -69,7 +69,7 @@ just showcase-esp-restore      # boot the board's factory app again
 
 | Crate | What | `no_std` |
 |---|---|---|
-| [`fusuma`](crates/fusuma) | **the crate to add**: the toolkit, the renderer choice and the backends behind features (`renderer-*`, `fonts-*`, `icons`, `toml`) | with `default-features = false` |
+| [`fusuma`](crates/fusuma) | **the crate to add**: the toolkit, the renderer choice and sumie behind features (`sumie`, `gpu`, `webgpu`, `fonts-*`, `icons`, `toml`) | with `default-features = false` |
 | [`fusuma-ui`](crates/fusuma-ui) | the toolkit: widget tree, layout, theme and palettes, events, focus, scrolling, dialogs, text input, paint | yes, no allocator |
 | [`tsubo`](crates/tsubo) | the integer layout vocabulary and flex solver; checked against Taffy | yes, no allocator |
 | [`fusuma-anim`](crates/fusuma-anim) | easing, tweens, keyframes, springs, fling decay, clips, in fixed point | yes |

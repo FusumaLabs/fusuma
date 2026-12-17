@@ -4,7 +4,11 @@
 
 Animation for [Fusuma](https://github.com/FusumaLabs/fusuma), in fixed-point maths so that it runs
 the same on a microcontroller without an FPU as on a desktop. `no_std`, no allocator, no `unsafe`,
-no dependencies.
+no dependencies. The crate has no cargo features.
+
+```toml
+fusuma-anim = "0.3"
+```
 
 | Module | What |
 |---|---|
@@ -50,4 +54,8 @@ assert_eq!(spring.position(), Fx::from_int(100));
   closures, so it works on a chip. Presets: `fade`, `slide`, `pop` (overshoots) and `shake`. Read it with
   `value(t_ms)` and `is_done(t_ms)`. A clip longer than 8 pieces drops the extras; to move two properties together,
   read two clips at the same time. Arbitrary closures and `map`/`zip` are left out on purpose.
+
+## Licence
+
+MIT.
 

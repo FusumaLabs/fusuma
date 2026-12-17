@@ -5,6 +5,15 @@
 The core of the [Fusuma](https://github.com/FusumaLabs/fusuma) toolkit, designed for the smallest
 target first: `no_std`, no allocator, no floating point. If it runs on an ESP32 it runs everywhere.
 
+```toml
+fusuma-ui = "0.3"
+fusuma-render = "0.3"
+sumie = { version = "0.3", features = ["alloc"] } # for the example below
+```
+
+No features are on by default. `box-model` adds layout rules, `alloc` lets the tree grow, `long-text` makes text
+fields larger, and `check-layout` compares incremental layout with a full pass for debugging.
+
 **A retained tree.** `Tree<N>` is a fixed-size arena of at most `N` nodes (rows, columns, labels,
 buttons, checkboxes, radio buttons, list items, progress bars, spacers). Nodes keep their state between frames: text (inline, up to 32 bytes), hover,
 pressed, an animation. The application changes them through methods (`set_text`, `set_enabled`,
@@ -84,3 +93,7 @@ for e in [Pointer::Down(tap), Pointer::Up(tap), Pointer::Leave] {
 let action = tree.pop_action().unwrap();
 assert_eq!(action.source, ok);
 ```
+
+## Licence
+
+MIT.

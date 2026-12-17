@@ -8,12 +8,19 @@ A small renderer abstraction for 2D user interfaces. A toolkit draws through one
 | Crate | Backend | For |
 |---|---|---|
 | `fusuma-render` | the trait, geometry, colors, paths, the conformance suite (`no_std`, no allocator) | everyone |
-| `sumie` | Fusuma's renderer: exact-area anti-aliasing on RGBA8 and RGB565 (`no_std`, more with `alloc`) | every device; screenshots |
+| `sumie` | Fusuma's renderer: CPU RGB565, RGBA8 and one-bit, or GPU with wgpu and WebGPU | every device; screenshots |
 
 The renderer layer of [Fusuma](https://github.com/FusumaLabs/fusuma). It knows nothing about any
 operating system and nothing about the toolkit above it.
 
 ## Use
+
+```toml
+fusuma-render = "0.3"
+```
+
+No features are on by default. `bitmap` adds the built-in bitmap fonts, `bitmap-extended` adds more scripts, and
+`conformance` exposes the backend test suite.
 
 ```rust
 use fusuma_render::{Color, Rect, Renderer};
