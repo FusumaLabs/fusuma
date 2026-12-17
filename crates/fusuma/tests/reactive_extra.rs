@@ -148,6 +148,26 @@ fn a_one_time_code_shows_what_is_typed_in_its_boxes_and_never_more_than_it_has()
 }
 
 #[test]
+fn regression_otp_boxes_follow_the_supplied_control_size_on_rebuild() {
+    let mut p = Page::new(&otp_input("12", 4, |_| E::Input).cell_size(32).gap(2));
+    p.frame();
+    let col = p.tree.children(p.tree.root_id().unwrap()).next().unwrap();
+    let row = p.tree.children(col).next().unwrap();
+    let first = p.tree.children(row).next().unwrap();
+    let rect = p.tree.rect(first).unwrap();
+    let next = p.tree.next_sibling(first).unwrap();
+    assert_eq!((rect.w, rect.h), (32, 32));
+    assert_eq!(p.tree.rect(next).unwrap().x - rect.right(), 2);
+    p.show(&otp_input("12", 4, |_| E::Input).cell_size(44).gap(6));
+    p.frame();
+    let again = p.tree.children(row).next().unwrap();
+    assert_eq!(again, first, "resizing keeps the keyed box");
+    let rect = p.tree.rect(again).unwrap();
+    assert_eq!((rect.w, rect.h), (44, 44));
+    assert_eq!(p.tree.rect(next).unwrap().x - rect.right(), 6);
+}
+
+#[test]
 fn a_range_has_its_ends_in_order_and_two_sliders() {
     assert_eq!(range_ordered(900, 100), (100, 900));
     assert_eq!(range_ordered(5, 5), (5, 5));

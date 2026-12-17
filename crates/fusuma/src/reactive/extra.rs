@@ -11,8 +11,9 @@ use fusuma_ui::{BuildError, CrossAlign, Length, NodeId, Round, Style, Surface, T
 
 use super::widgets::{Special, hover_card};
 use super::{
-    Cx, Imperative, View, button, chip_group, column, dialog, drop_target, each, icon, imperative,
-    navigation_rail, row, search_bar, side_sheet, slider, stamp, stepper, text, text_field, wrap,
+    Cx, Imperative, View, ViewMarker, button, chip_group, column, dialog, drop_target, each, icon,
+    imperative, navigation_rail, row, search_bar, side_sheet, slider, stamp, stepper, text,
+    text_field, wrap,
 };
 use fusuma_ui::FxSpec;
 
@@ -90,35 +91,108 @@ pub fn otp_input<'a, M: Clone + 'a>(
     value: &'a str,
     len: usize,
     on_input: fn(&str) -> M,
-) -> impl View<M> + 'a {
-    let len = len.min(OTP_MAX);
-    let typed = value.chars().count();
-    column((
-        row((each(
-            &SLOTS[..len],
-            |i| u32::from(*i),
-            move |i| {
-                let i = usize::from(*i);
-                let cell = row((text(nth_char(value, i)),))
-                    .width(Length::Fixed(36))
-                    .height(Length::Fixed(44))
-                    .align(CrossAlign::Center);
-                #[cfg(feature = "box-model")]
-                let cell = cell.justify(Justify::Center);
-                cell.background(if i == typed {
-                    Surface::Border
-                } else if i < typed {
-                    Surface::Raised
-                } else {
-                    Surface::Surface
-                })
-                .round(Round::Small)
-            },
-        ),))
-        .gap(6),
-        text_field(value).placeholder("Code").on_input(on_input),
-    ))
-    .gap(6)
+) -> OtpInput<'a, M> {
+    let theme = fusuma_ui::Theme::FUSUMA;
+    OtpInput {
+        value,
+        len,
+        on_input,
+        width: theme
+            .control_height
+            .saturating_sub(theme.spacing.sm + theme.spacing.xs),
+        height: theme.control_height,
+        gap: theme.spacing.sm,
+    }
+}
+
+/// A one-time-code view. Use [`OtpInput::cell_size`] to follow the current theme's control height.
+#[derive(Clone, Copy, Debug)]
+pub struct OtpInput<'a, M> {
+    value: &'a str,
+    len: usize,
+    on_input: fn(&str) -> M,
+    width: u32,
+    height: u32,
+    gap: u32,
+}
+
+impl<'a, M: Clone + 'a> OtpInput<'a, M> {
+    /// Sets the size of each code box; the caller can pass its theme's current control height.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// let view = fusuma::otp_input("12", 4, |_| 0).cell_size(fusuma::Theme::FUSUMA.control());
+    /// assert_eq!(fusuma::doc::built::<i32, _>(&view).texts()[..2], ["1", "2"]);
+    /// ```
+    #[must_use]
+    pub const fn cell_size(mut self, side: u32) -> Self {
+        self.width = side;
+        self.height = side;
+        self
+    }
+
+    /// Sets the gap between boxes and above the input field.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// let view = fusuma::otp_input("12", 4, |_| 0).gap(fusuma::Theme::FUSUMA.spacing.sm);
+    /// assert_eq!(fusuma::doc::built::<i32, _>(&view).texts()[..2], ["1", "2"]);
+    /// ```
+    #[must_use]
+    pub const fn gap(mut self, gap: u32) -> Self {
+        self.gap = gap;
+        self
+    }
+
+    fn view(&self) -> impl View<M> + '_ {
+        let (value, len, on_input) = (self.value, self.len.min(OTP_MAX), self.on_input);
+        let (width, height, gap) = (self.width, self.height, self.gap);
+        let typed = value.chars().count();
+        column((
+            row((each(
+                &SLOTS[..len],
+                |i| u32::from(*i),
+                move |i| {
+                    let i = usize::from(*i);
+                    let cell = row((text(nth_char(value, i)),))
+                        .width(Length::Fixed(width))
+                        .height(Length::Fixed(height))
+                        .align(CrossAlign::Center);
+                    #[cfg(feature = "box-model")]
+                    let cell = cell.justify(Justify::Center);
+                    cell.background(if i == typed {
+                        Surface::Border
+                    } else if i < typed {
+                        Surface::Raised
+                    } else {
+                        Surface::Surface
+                    })
+                    .round(Round::Small)
+                },
+            ),))
+            .gap(gap),
+            text_field(value).placeholder("Code").on_input(on_input),
+        ))
+        .gap(gap)
+    }
+}
+
+impl<M> ViewMarker for OtpInput<'_, M> {}
+
+impl<M: Clone> View<M> for OtpInput<'_, M> {
+    fn build<const N: usize, const K: usize>(
+        &self,
+        cx: &mut Cx<'_, M, N, K>,
+        parent: Option<NodeId>,
+    ) -> Result<NodeId, BuildError> {
+        self.view().build(cx, parent)
+    }
+
+    fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        self.view().rebuild(cx, node);
+    }
 }
 
 /// The two ends in thousandths put in order: a range whose ends were dragged past each other is the same range.
