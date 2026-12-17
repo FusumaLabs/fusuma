@@ -16,8 +16,8 @@ proportion, too many lines, "pseudo shadows". Audit of the gallery renders (`FUS
 
 ## Rules (what "polished" means here; every package is checked against them)
 
-1. One level of outline per area: a page holds panels by a change of surface colour, not by a line; an outline is for what
-   can be typed into or chosen (fields, secondary buttons) and for focus. A box inside a box has no second line.
+1. One level of outline per area: a page holds panels by a change of surface colour, not by a line. In Fusuma, outlines are
+   for text fields and focus; secondary buttons are quiet tonal surfaces. A box inside a box has no second line.
 2. A shadow, or a sheet, only for what floats (dialog, menu, popover, toast), never for a card in the page. The default of
    the Fusuma design is `off` for cards.
 3. Density is a theme setting, not a number in every widget: `Density::Comfortable` (touch: controls 44, rows 56) and
@@ -35,10 +35,11 @@ proportion, too many lines, "pseudo shadows". Audit of the gallery renders (`FUS
 | | Package | Files | Done-check |
 |---|---|---|---|
 | [x] | **P1. Density** (`426ca94`, `c3839b1`). `Density {Comfortable, Compact}` on `Theme` (default Comfortable), a `with_density` builder, desktop/web and the gallery start Compact, settings key `density`. Controls, list and tab rows, fields and component padding follow the theme; specs and ROADMAP updated. | `crates/fusuma-ui/src/{theme,widgets,layout}.rs`, hosts, `design/systems/*.toml`, `scripts/design.nu` | Compact and Comfortable gallery renders inspected for Fusuma, Glass and Cyberdeck in both modes; release workspace tests, clippy, design checks and layout gate pass. |
-| [ ] | **P2. Lines.** Rule 1 in the Fusuma design (and Glass; Cyberdeck keeps its outlines, they are its look): panels by surface step, no box-in-box outline, outline only for fields, secondary buttons and focus. A `decor.panel_outline` (typed, from the design TOML) if it needs a switch | `crates/fusuma-ui/src/fusuma.rs`, `decor.rs`, `design/systems/fusuma.toml` | renders; the contrast table in `design/spec/fusuma.md` still passes (a panel against the page is at least 1.1) |
+| [x] | **P2. Lines** (`55de487`, `aa2c1e3`). Fusuma panels use surface steps; secondary and disabled buttons have no outline, idle fields have a quiet edge, and focus remains distinct. Glass and Cyberdeck keep their designs. | `crates/fusuma-ui/src/{fusuma,textinput,theme}.rs`, gallery | 48 Fusuma renders inspected; outline and focus regressions pass; Washi panel/page ≥1.1 and focus ≥3:1 in both modes. Release workspace, clippy, design check and layout gate pass. |
 | [x] | **P3. Shadows** (`ca8c068`). Fusuma resolves requested Raised page cards to Flat for both layout and paint; floating sheets remain. Glass keeps its blur and Cyberdeck its look. | `design/systems/fusuma.toml`, `theme.rs`, `tree.rs`, layout, paint | dark/light Buttons, Controls, List and Components renders inspected; Glass/Cyberdeck Buttons and Components byte-identical to P1; tile margin, theme-switch and floating regressions pass (three resolver mutants killed); release workspace, clippy and layout gate pass. |
-| [ ] | **P4. Spacing.** Rules 4 to 6: one panel padding and gap everywhere; icon buttons sized by their icon; the type steps. Sweep every gallery page for numbers that are not tokens | gallery `pages.rs`, `widgets.rs` | a test that fails on a literal pixel number in the gallery pages outside a short allowed list; renders |
-| [ ] | **P5. Page by page.** One page at a time (Buttons, Controls, List, Navigation, Pickers, Data, Progress, Text, Components, Account, Climate, charts), each rendered in dark and light and in Compact and Comfortable, a list of what is still off, fixed, the render checked against the rules | the page and the widgets it shows | the worker's before/after pictures; the manager decides if it is ready |
+| [x] | **P4. Spacing** (`dcc7de6`, `26e501a`, `1e0dad6`, `219be9a`, `c5b5e5e`, `7153217`). Done for the gallery and shell: 12 px Fusuma panel padding and gap, type steps, matching tiles and token-sized OTP boxes. Library components see P5. | gallery `pages.rs`, design tokens, reactive OTP | 48 Fusuma renders inspected; panel, tile and OTP regressions pass; the annotated pixel guard rejects direct and local-bound mutants. Release workspace, clippy, design check and layout gate pass. |
+| [ ] | **P5. Theme-aware nested component sizing.** `stat_card` still uses padding 8/gap 4; `Cx` has no active theme, so generic OTP needs an explicit size and no-box-model headings lack the extra top inset. Give composed components theme-derived dimensions without growing `Node` or losing no-std support; remove the OTP opt-in and make the heading inset work without box-model. | reactive component sizing and gallery | Theme/density switch and scale regressions for nested cards and OTP, both feature sets and no-std; heading inset verified without box-model. |
+| [ ] | **P6. Page by page.** One page at a time (Buttons, Controls, List, Navigation, Pickers, Data, Progress, Text, Components, Account, Climate, charts), each rendered in dark and light and in Compact and Comfortable, a list of what is still off, fixed, the render checked against the rules | the page and the widgets it shows | the worker's before/after pictures; the manager decides if it is ready |
 
 ### P2 audit — Buttons, Fusuma dark, 1024×600
 
@@ -57,11 +58,11 @@ are listed separately: they convey interaction rather than panel boundaries.
 | Groups card outline | 292, 628 | 2 | 0 |
 | **Structural total** | | **12** | **1** |
 
-The filter outline (x 36, 267), button outlines and the chosen-row seal (x 56–59) remain; they are not structural
-panel lines. Panel edges remain visible as surface steps rather than painted outlines. Glass retains its outlines,
-splitter and blur; Cyberdeck retains its outlines and splitter. The four Buttons PNGs of Glass and Cyberdeck are unchanged
-against `p1shots` in the checked dark/light modes. The unrounded Washi surface/page contrast was only 1.066 dark and
-1.081 light despite the spec rounding both to 1.1; the updated surface gives 1.115 dark and 1.111 light.
+At this audit the filter outline (x 36, 267), button outlines and chosen-row seal (x 56–59) remained as interactive
+marks. Subsequent P2 work makes Fusuma secondary and disabled buttons unoutlined and quiets the idle text-field edge;
+focus remains distinct. Panel edges remain surface steps. The four Glass and Cyberdeck Buttons PNGs were unchanged against
+`p1shots` at this audit; later G1/P4 differences are described below. The unrounded Washi surface/page contrast was only
+1.066 dark and 1.081 light despite the spec rounding both to 1.1; the updated surface gives 1.115 dark and 1.111 light.
 
 **KNOWN: theme-switch paragraph layout.** With the P4 gallery token-size changes, render Buttons, switch from Fusuma to
 Cyberdeck, then go to Controls and back to Buttons: the description paragraph's rectangle changes from 306 to 320 px wide
@@ -71,27 +72,29 @@ paragraph's cached width; investigate this before treating a switch as equivalen
 build timed out, so whether the defect predates P4 is not yet established. Glass also differs from that baseline because G1
 is changing its backdrop and frost.
 
-**P4 inspection, in progress.** `p2shots-{compact,comfortable}`: all twelve requested pages inspected in dark and light.
+**P4 gallery inspection.** `p2shots-{compact,comfortable}`: all twelve requested pages inspected in dark and light.
 The shared boxed cards have 12 px inset, child gap and gutter in Fusuma; the Components tiles now share a surface and a row.
 The type data is changed to 12 px captions and 20 px titles (15 px body in both densities). The Fusuma gallery now passes
 its control-height and gap tokens to OTP boxes; the generic OTP view keeps its earlier defaults unless the caller supplies
-a size. Still to resolve: not every direct card or nested group uses the same spacing. The Data page extends below the
-viewport because its chart demonstrations stack vertically; the page scrolls. A pixel-literal guard is still missing.
-P4 remains open.
+a size. The pixel-literal guard requires a reason on intentionally fixed demo dimensions; direct and local-bound mutants
+were rejected. The nested-component and no-box-model heading limitations are in P5. The Data page extends below the viewport
+because its chart demonstrations stack vertically; the page scrolls.
+
+**KNOWN: no-default-features gallery build.** `cargo check -p fusuma-gallery --no-default-features` fails on four ungated
+box-model-only `shrink`, `max_size` and `align_self` calls. All four were already present in `97a3917`; gate those calls or
+supply featureless equivalents before claiming this build works.
 
 ## Glass and Material 3 (asked 2026-12-17)
 
-Glass today is a gradient with tinted rounded panels. It has a backdrop blur (`decor.frost_blur`, `frost_tint`, drawn by
-`blur_backdrop`, on the CPU and the GPU) but the gallery puts nothing behind the panels, so no frost shows, and nothing else
-makes it glass (no edge light, no saturation, no depth). Material 3 does not exist as a design yet (the Bars page took some
-of its components only). Both are new designs in the sense of `design/systems/*.toml` plus code hooks; both are measured by
-the rules above.
+Before G1, Glass was a gradient with tinted panels: `blur_backdrop` existed, but there was no scene behind the panels,
+edge light, saturation or depth. Material 3 now has baseline palette roles; its design hooks remain future work. Both designs
+are measured by the rules above.
 
 | | Package | Files | Done-check |
 |---|---|---|---|
-| [ ] | **G1. Real frosted glass.** (a) A scene behind the Glass pages (soft colour blobs or a photo that moves with the page; a `Backdrop` the host or the gallery sets, typed, none by default). (b) A glass panel is: backdrop blur, a tint that keeps the text contrast over any scene (a floor on the tint, checked against a bright and a dark scene), a saturation lift of what is behind, a 1 px light edge brighter on the top and left than on the bottom and right, and a faint inner glow. All as `[decor]` data (`frost_blur`, `frost_tint`, new `frost_saturation`, `edge_light`), typed in code. (c) Full frames at 1024×600, CPU / Metal GPU ms (under concurrent load): Buttons dark 26.05 / 15.42, light 26.47 / 18.87; Components dark 48.67 / 20.40, light 31.14 / 20.53. Idle frames retain the final picture; damaged panes reblur (no separate pane cache). | `crates/fusuma-ui/src/{decor,paint,fusuma}.rs`, `design/systems/glass.toml`, gallery, sumie only if a pass is missing (saturation) | renders over a bright and a dark scene; contrast of body text over the frost at least 4.5; GPU equals CPU bit for any new pass; timings in the report |
+| [x] | **G1. Real frosted glass** (`b0857de`, `6bbce95`, `ce6ca35`, `1e0dad6`, `219be9a`, `c4868c8`). (a) A scene behind the Glass pages (soft colour blobs or a photo that moves with the page; a `Backdrop` the host or the gallery sets, typed, none by default). (b) A glass panel is: backdrop blur, a tint that keeps the text contrast over any scene (a floor on the tint, checked against a bright and a dark scene), a saturation lift of what is behind, a 1 px light edge brighter on the top and left than on the bottom and right, and a faint inner glow. All as `[decor]` data (`frost_blur`, `frost_tint`, new `frost_saturation`, `edge_light`), typed in code. (c) Full frames at 1024×600, CPU / Metal GPU ms (under concurrent load): Buttons dark 26.05 / 15.42, light 26.47 / 18.87; Components dark 48.67 / 20.40, light 31.14 / 20.53. Idle frames retain the final picture; damaged panes reblur (no separate pane cache). | `crates/fusuma-ui/src/{decor,paint,fusuma}.rs`, `design/systems/glass.toml`, gallery, sumie only if a pass is missing (saturation) | renders over a bright and a dark scene; contrast of body text over the frost at least 4.5; GPU equals CPU bit for any new pass; timings in the report |
 | [ ] | **G2. Glass lens (optional, GPU first).** The iOS-style lens at a control's edge (a small refraction of what is behind, as a `Shader::wgsl` with the CPU Rust twin), for the chosen tab, the switch thumb and the slider thumb only | `crates/fusuma-render/src/shader_*.rs`, glass hooks | bit-exact CPU and GPU; off by default; a cost number |
-**G1 evidence (in progress).** At 1024×600 on an M-series Mac, ten full frames in a row (CPU / Metal GPU, ms):
+**G1 evidence.** At 1024×600 on an M-series Mac, ten full frames in a row (CPU / Metal GPU, ms):
 Buttons dark 26.05 / 15.42, light 26.47 / 18.87; Components dark 48.67 / 20.40, light 31.14 / 20.53. This run
 had concurrent CPU-heavy mutation testing; an earlier run was 19.90–24.60 CPU / 6.83–10.74 GPU, so the numbers are noisy.
 CPU/GPU pictures are identical in all four cases. Body text and active control ink over black and white underneath the frost reach
@@ -101,9 +104,11 @@ edge direction, inner glow, ordinary-card frost and the replacement-capability g
 nested cards. No separate per-pane blur cache: it would need invalidation by the actual scene and overlapping ancestors;
 the retained final frame is reused while idle, and a damaged pane is reblurred. Buttons, Controls, Components and Navigation
 were inspected in dark and light; the outer edge/glow shows in dark, the light panels are quieter and Components scrolls
-below the viewport. Fusuma and Cyberdeck Buttons, Controls, Components and Navigation in both modes are byte-identical
-to the shared compact P2 and P1 references respectively (8/8 each). The workspace/layout gates are being rerun after the
-scroll-shift safeguard; the gallery wiring still shares files with P4.
+below the viewport. An isolated worktree with the pre-G1 frost/damage/scroll policies and the same settled P4 gallery
+produced byte-identical PNGs for every Fusuma page (64/64) and Cyberdeck page (62/62), in both modes. `cargo fmt --all`,
+`cargo clippy --workspace --all-targets -- -D warnings`, GPU-feature clippy, `cargo test --release --workspace -- --test-threads 1`,
+`just layout-gate` (Node 224, `GATE DONE`), `nu scripts/design.nu check`, and the 42 Metal GPU tests passed. No browser,
+mobile hardware or screen-reader pass was run.
 
 **Sources for Material 3** (read these before any M package; nothing is rebuilt from memory):
 - The spec: https://m3.material.io (JS-rendered; dodai-ui keeps text snapshots of the pages it follows, so read those first).
@@ -126,5 +131,5 @@ scroll-shift safeguard; the gallery wiring still shares files with P4.
 
 Order: after P1 and P3 (density and flat cards first, they change what the new designs build on), then G1, M1, M2, M3, then G2 and M4.
 
-Order: P1 first (everything else is measured in the new density), then P3 (the cheapest), P2, P4, P5.
+Order: P1 first (everything else is measured in the new density), then P3 (the cheapest), P2, P4, P5, P6.
 Cyberdeck and Glass are checked against the rules but keep their own looks; any change to them is named in the report.
