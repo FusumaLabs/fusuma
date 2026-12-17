@@ -3910,6 +3910,27 @@ mod tests {
     }
 
     #[test]
+    fn regression_split_button_halves_stay_aligned_in_both_densities() {
+        for design in [Design::Fusuma, Design::Glass, Design::Cyberdeck] {
+            for density in [fusuma::Density::Comfortable, fusuma::Density::Compact] {
+                let (mut s, mut r) = app();
+                choose_design(&mut s, design);
+                App::density(&mut s, density);
+                s.frame(&mut r).unwrap();
+                let main = s.tree().semantics().find(|n| n.name == "Send").unwrap().id;
+                let arrow = s.tree().next_sibling(main).unwrap();
+                let main = s.rect_of(main).unwrap();
+                let arrow = s.rect_of(arrow).unwrap();
+                assert_eq!(
+                    (main.y, main.h),
+                    (arrow.y, arrow.h),
+                    "{design:?} {density:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn joined_buttons_keep_the_width_of_their_labels() {
         // Sharing one width they were squeezed and cut ("Und...", "Co...").
         let (_, bold) = on_desktop(Page::Bars, "Bold");

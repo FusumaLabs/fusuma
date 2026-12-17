@@ -251,6 +251,7 @@ pub fn split_button<'a, M: Clone + 'a>(
             .on_press(on_more),
     ))
     .gap(1)
+    .align(CrossAlign::Stretch)
 }
 
 /// A search field in a pill with the icon before it (usually [`Icon::Search`]) and `on_submit` for Enter.
