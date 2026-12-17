@@ -22,6 +22,7 @@ evidence of what is done. `docs/plans/NEXT.md` holds the evaluation of 2026-12-1
 (W1 to W7) a worker agent takes one at a time.
 
 - [x] **Density (P1):** `Theme::with_density` keeps Comfortable as the default and selects Compact pointer controls, rows and padding from design data. Desktop and web send Compact; Android and other touch/embedded hosts keep Comfortable. `[theme] density` overrides the host, without switching on desktop touch. Gallery pictures compare both densities in Fusuma, Glass and Cyberdeck; real touch hardware remains untested.
+- [x] **Flat page cards (P3, `ca8c068`):** the design's typed card policy resolves a requested Raised level for layout and paint without changing the node's request; Fusuma cards are flat, floating sheets stay, and Glass/Cyberdeck renders are unchanged. Regressions cover theme switches, margins and floating levels; release workspace, clippy and layout gate pass. The P2 line audit and its scoped shell reduction are in `docs/plans/POLISH.md`; the rest of P2 remains open.
 - [ ] **sumie S2 leftovers:** text at run time not ticked in the plan (done on the desktop; bitmap emoji CBDT and sbix
   missing, atlas pages not shared with the GPU engine); a shape whose corners differ casts the shadow of its largest
   radius; the filler's cost per row; `complex_scene` re-measured
