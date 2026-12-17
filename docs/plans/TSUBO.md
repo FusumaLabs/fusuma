@@ -54,6 +54,10 @@ Keep these as the first lines of the README.
 - `Node` in `fusuma-ui` is 224 bytes against an aim of 128 (`a_node_does_not_grow`)
 - lines over eight children rebuild a `Child` including its full Style on each pass; see [AUDIT.md](AUDIT.md)
 
+## External audit A1 and A2 (`ce96c13`)
+
+Equal grids clamp above 16 columns; row spans occupy all 16 without allocation. The 16/17 edge and column-9 Taffy regression are tested. On the 64-bit development host `Cursor<u16>` is 432 bytes (was 240) and `Cursor<usize>` 968 (was 520); a same-sitting ≤8-column span benchmark measured 47–48 ns/child before and 47–49 after. A padded-fill counter measures 20 solver passes before and 1 after. A trial alone can change rounding, so the solver conservatively keeps bisection where the old fixed-point level might freeze a bound; randomized comparison holds its placed results to the old solver. `flex.rs` and `wrap.rs`: 561 mutants, 0 missed, 18 unviable and 26 timeouts. `walks_agree` passed 40,000 cases on seeds 7, 1, 99, 1234 and 31337 in both `box-model` and `box-model,alloc`; the release workspace and `just layout-gate` pass. The tree fuzz target ran 741,784 cases in 41 seconds without a crash. Lines over eight children still rebuild the full `Child` on each pass.
+
 ## Decision: two walks, one algorithm
 
 The walks are not merged. The toolkit's walk knows things `tsubo` must not (text that settles, scroll extents, hidden
