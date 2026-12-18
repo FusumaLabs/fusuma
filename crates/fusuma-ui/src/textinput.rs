@@ -780,7 +780,9 @@ impl<const N: usize> Tree<N> {
         let c = &theme.colors;
         let rect = n.rect;
         let focused = self.focus == Some(self.id_of(i));
-        let radius = theme.radii.md;
+        let radius = theme
+            .m3
+            .map_or(theme.radii.md, |m| theme.m3_px(m.shape.extra_small));
         let corners = theme.corners(radius);
         corners.fill(
             r,

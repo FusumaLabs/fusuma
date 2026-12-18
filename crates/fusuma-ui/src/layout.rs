@@ -168,6 +168,11 @@ impl<const N: usize> Tree<N> {
             self.invalidate();
         }
         self.select_fx = theme.decor.select_fx;
+        self.hit_min = if theme.density == crate::Density::Comfortable {
+            theme.m3.map_or(0, |m| theme.m3_px(m.size.touch_target))
+        } else {
+            0
+        };
         self.shadow_reach = theme.elevation.saturating_mul(2).max(
             if theme.elevation_style == crate::elevation::ElevationStyle::Off {
                 0
@@ -175,6 +180,17 @@ impl<const N: usize> Tree<N> {
                 crate::elevation::Elevation::Lifted.margin()
             },
         );
+        if let Some(m) = theme.m3 {
+            let max_reach = m
+                .elevation
+                .blur
+                .iter()
+                .zip(m.elevation.offset.iter())
+                .map(|(&blur, &offset)| blur.div_ceil(2).saturating_add(offset))
+                .max()
+                .unwrap_or(0);
+            self.shadow_reach = self.shadow_reach.max(theme.m3_px(max_reach));
+        }
         self.layout(renderer, theme, bounds);
         // A flip armed before this change slides what moved; the shifts it sets are laid out in a second pass.
         if self.flip_apply() {
@@ -709,8 +725,11 @@ impl<const N: usize> Tree<N> {
                 } else {
                     // In cells a button has brackets and a space inside each.
                     let extra = if theme.cells { 2 } else { 0 };
+                    let side = theme
+                        .m3
+                        .map_or(theme.pad_md(), |m| theme.m3_px(m.size.button_padding));
                     Size::new(
-                        t.w.saturating_add(theme.pad_md().saturating_mul(2))
+                        t.w.saturating_add(side.saturating_mul(2))
                             .saturating_add(extra)
                             .max(theme.compact_min_target()),
                         t.h.saturating_add(theme.pad_sm().saturating_mul(2))

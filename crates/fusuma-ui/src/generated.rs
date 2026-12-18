@@ -1284,6 +1284,8 @@ pub(crate) const WASHI_SAKURA: Palette = Palette {
 /// The `cyberdeck` design without its hooks, from design/systems/cyberdeck.toml.
 pub(crate) const CYBERDECK_THEME: Theme = Theme {
     colors: CYBERDECK.dark,
+    m3: None,
+    m3_scale: 100,
     spacing: Spacing {
         xs: 2,
         sm: 4,
@@ -1359,6 +1361,8 @@ pub(crate) const CYBERDECK_THEME: Theme = Theme {
 /// The `fusuma` design without its hooks, from design/systems/fusuma.toml.
 pub(crate) const FUSUMA_THEME: Theme = Theme {
     colors: WASHI.dark,
+    m3: None,
+    m3_scale: 100,
     spacing: Spacing {
         xs: 2,
         sm: 6,
@@ -1434,6 +1438,8 @@ pub(crate) const FUSUMA_THEME: Theme = Theme {
 /// The `glass` design without its hooks, from design/systems/glass.toml.
 pub(crate) const GLASS_THEME: Theme = Theme {
     colors: GLASS.dark,
+    m3: None,
+    m3_scale: 100,
     spacing: Spacing {
         xs: 4,
         sm: 8,
@@ -1506,9 +1512,66 @@ pub(crate) const GLASS_THEME: Theme = Theme {
     },
 };
 
+/// Material 3 dimensions and interaction tokens from design/systems/material3.toml.
+pub(crate) const MATERIAL3_TOKENS: crate::M3Tokens = crate::M3Tokens {
+    shape: crate::M3Shape {
+        none: 0,
+        extra_small: 4,
+        small: 8,
+        medium: 12,
+        large: 16,
+        extra_large: 28,
+        full: 4096,
+    },
+    state: crate::M3States {
+        hover: 80,
+        focus: 100,
+        press: 100,
+        drag: 160,
+        disabled_container: 120,
+        disabled_content: 380,
+    },
+    size: crate::M3Sizes {
+        field_height: 56,
+        touch_target: 48,
+        button_padding: 24,
+        checkbox: 18,
+        checkbox_radius: 2,
+        radio: 20,
+        switch_width: 52,
+        switch_height: 32,
+        switch_thumb_off: 16,
+        switch_thumb_on: 24,
+        switch_thumb_pressed: 28,
+        chip_height: 32,
+        navigation_bar: 80,
+        navigation_rail: 80,
+        drawer: 360,
+    },
+    elevation: crate::M3Elevation {
+        levels: [0, 1, 3, 6, 8, 12],
+        blur: [0, 2, 6, 8, 12, 16],
+        offset: [0, 1, 2, 4, 6, 8],
+        shadow_alpha: 60,
+        flat_level: 0,
+        raised_level: 1,
+        lifted_level: 3,
+        dialog_level: 3,
+        menu_level: 2,
+        toast_level: 3,
+    },
+    surface: crate::M3Surfaces {
+        dialog: crate::M3Surface::ContainerHigh,
+        menu: crate::M3Surface::Container,
+        toast: crate::M3Surface::Inverse,
+    },
+};
+
 /// The `material3` design without its hooks, from design/systems/material3.toml.
 pub(crate) const MATERIAL3_THEME: Theme = Theme {
     colors: MATERIAL3.dark,
+    m3: None,
+    m3_scale: 100,
     spacing: Spacing {
         xs: 2,
         sm: 6,
@@ -1516,23 +1579,23 @@ pub(crate) const MATERIAL3_THEME: Theme = Theme {
         lg: 20,
     },
     radii: Radii {
-        sm: 2,
-        md: 3,
-        lg: 4,
+        sm: 4,
+        md: 12,
+        lg: 28,
     },
     text: TextSizes {
-        caption: 11,
-        body: 15,
-        title: 21,
+        caption: 16,
+        body: 20,
+        title: 28,
         icon: 20,
     },
     fonts: Fonts {
         body: Font::Sans,
-        title: Font::SansBold,
+        title: Font::Sans,
         mono: Font::Mono,
         icons: Font::Icons,
     },
-    control_height: 44,
+    control_height: 40,
     density: Density::Comfortable,
     compact: CompactDensity {
         control_height: 32,
@@ -1541,11 +1604,11 @@ pub(crate) const MATERIAL3_THEME: Theme = Theme {
         padding_step: 1,
     },
     elevation: 0,
-    elevation_style: ElevationStyle::Sheets,
+    elevation_style: ElevationStyle::Off,
     elevation_blur: 1000,
     border_width: 1,
-    indicator: 20,
-    track_height: 6,
+    indicator: 18,
+    track_height: 4,
     motion: MotionTimes {
         fast_ms: 100,
         normal_ms: 240,
@@ -1561,7 +1624,7 @@ pub(crate) const MATERIAL3_THEME: Theme = Theme {
         dots: 0,
         frame: false,
         lattice: 0,
-        bar: 4,
+        bar: 0,
         outline: false,
         quiet_splitter: true,
         flat_cards: true,

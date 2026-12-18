@@ -164,8 +164,18 @@ export def themes_rs [dir: string]: nothing -> string {
         let c = ($id | str replace --all '-' '_' | str uppercase)
         let pal = ($t.palette | str replace --all '-' '_' | str uppercase)
         let font = { |k| $FONTS | get ($t.font | get $k) }
+        if $id == 'material3' {
+            let m = $t.m3
+            $out += $"\n/// Material 3 dimensions and interaction tokens from design/systems/material3.toml.\npub\(crate\) const MATERIAL3_TOKENS: crate::M3Tokens = crate::M3Tokens {\n"
+            $out += $"    shape: crate::M3Shape { none: ($m.shape.none), extra_small: ($m.shape.extra_small), small: ($m.shape.small), medium: ($m.shape.medium), large: ($m.shape.large), extra_large: ($m.shape.extra_large), full: ($m.shape.full) },\n"
+            $out += $"    state: crate::M3States { hover: ($m.state.hover), focus: ($m.state.focus), press: ($m.state.press), drag: ($m.state.drag), disabled_container: ($m.state.disabled_container), disabled_content: ($m.state.disabled_content) },\n"
+            $out += $"    size: crate::M3Sizes { field_height: ($m.size.field_height), touch_target: ($m.size.touch_target), button_padding: ($m.size.button_padding), checkbox: ($m.size.checkbox), checkbox_radius: ($m.size.checkbox_radius), radio: ($m.size.radio), switch_width: ($m.size.switch_width), switch_height: ($m.size.switch_height), switch_thumb_off: ($m.size.switch_thumb_off), switch_thumb_on: ($m.size.switch_thumb_on), switch_thumb_pressed: ($m.size.switch_thumb_pressed), chip_height: ($m.size.chip_height), navigation_bar: ($m.size.navigation_bar), navigation_rail: ($m.size.navigation_rail), drawer: ($m.size.drawer) },\n"
+            $out += $"    elevation: crate::M3Elevation { levels: [($m.elevation.levels | str join ', ')], blur: [($m.elevation.blur | str join ', ')], offset: [($m.elevation.offset | str join ', ')], shadow_alpha: ($m.elevation.shadow_alpha), flat_level: ($m.elevation.flat_level), raised_level: ($m.elevation.raised_level), lifted_level: ($m.elevation.lifted_level), dialog_level: ($m.elevation.dialog_level), menu_level: ($m.elevation.menu_level), toast_level: ($m.elevation.toast_level) },\n"
+            let roles = {container: Container, container_high: ContainerHigh, inverse: Inverse}
+            $out += $"    surface: crate::M3Surfaces { dialog: crate::M3Surface::($roles | get $m.surface.dialog), menu: crate::M3Surface::($roles | get $m.surface.menu), toast: crate::M3Surface::($roles | get $m.surface.toast) },\n};\n"
+        }
         $out += $"\n/// The `($id)` design without its hooks, from design/systems/($id).toml.\npub\(crate\) const ($c)_THEME: Theme = Theme {\n"
-        $out += $"    colors: ($pal).dark,\n"
+        $out += $"    colors: ($pal).dark,\n    m3: None,\n    m3_scale: 100,\n"
         $out += $"    spacing: Spacing { xs: ($t.space.xs), sm: ($t.space.sm), md: ($t.space.md), lg: ($t.space.lg) },\n"
         $out += $"    radii: Radii { sm: ($t.radius.sm), md: ($t.radius.md), lg: ($t.radius.lg) },\n"
         $out += $"    text: TextSizes { caption: ($t.text.caption), body: ($t.text.body), title: ($t.text.title), icon: ($t.text.icon) },\n"

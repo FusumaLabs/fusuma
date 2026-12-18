@@ -406,9 +406,13 @@ impl<const N: usize> Tree<N> {
         let class = n.class;
         Some(if n.disabled_eff {
             theme.button_in(class, variant, ButtonState::Disabled)
+        } else if let Some(m) = theme.m3.filter(|_| self.dragging() == Some(self.id_of(i))) {
+            crate::material3::button_layer(theme, variant, m.state.drag)
         } else if n.active {
             // A press shows at once; only the hover fades.
             theme.button_in(class, variant, ButtonState::Pressed)
+        } else if let Some(m) = theme.m3.filter(|_| self.focus_ring_shown(i)) {
+            crate::material3::button_layer(theme, variant, m.state.focus)
         } else {
             let rest = theme.button_in(class, variant, ButtonState::Idle);
             let hover = theme.button_in(class, variant, ButtonState::Hovered);
@@ -636,7 +640,9 @@ impl<const N: usize> Tree<N> {
                 {
                     theme.spacing.sm
                 } else {
-                    theme.pad_md()
+                    theme
+                        .m3
+                        .map_or(theme.pad_md(), |m| theme.m3_px(m.size.button_padding))
                 };
                 let room = rect.w.saturating_sub(pad.saturating_mul(2));
                 let (m, shown) =
@@ -711,6 +717,36 @@ mod tests {
     fn edge_of(t: &Tree<8>, id: NodeId) -> (i32, i32) {
         let r = t.rect(id).unwrap();
         (r.x + 8, r.y + (r.h / 2) as i32)
+    }
+
+    #[test]
+    fn regression_material3_focus_and_drag_use_content_state_layers() {
+        let mut tree = Tree::<8>::new();
+        let root = tree.column(None, Style::new().padding(10)).unwrap();
+        let id = tree
+            .button(Some(root), "OK", ButtonVariant::Primary)
+            .unwrap();
+        let screen = screen();
+        let theme = Theme::MATERIAL3;
+        tree.update(&screen, &theme, Rect::new(0, 0, W, H));
+        let i = tree.slot(id).unwrap();
+        tree.key(crate::Key::Next);
+        assert_eq!(
+            tree.button_look(i, &theme).unwrap().background,
+            crate::state_layer(theme.colors.primary, theme.colors.on_primary, 100)
+        );
+        let r = tree.rect(id).unwrap();
+        let p = Point::new(r.x + 1, r.y + 1);
+        tree.drag_begin(i, p, p);
+        assert_eq!(
+            tree.button_look(i, &theme).unwrap().background,
+            crate::state_layer(theme.colors.primary, theme.colors.on_primary, 160)
+        );
+        tree.drag_end(None);
+        assert_eq!(
+            tree.button_look(i, &theme).unwrap().background,
+            crate::state_layer(theme.colors.primary, theme.colors.on_primary, 100)
+        );
     }
 
     #[test]

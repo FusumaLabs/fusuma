@@ -46,7 +46,7 @@ fn systems() -> [System; 4] {
         System {
             id: "material3",
             title: "Material 3 baseline",
-            about: "Baseline colours from dodai; Inter and Fusuma sizes remain until M2. Roboto Medium is a later package. These colours have not been verified against m3.material.io.",
+            about: "Material 3 baseline sizes, shape and state tokens; Inter line-height approximations. The 15 reference type tuples are not painted; full typography metrics and Roboto Medium are deferred.",
             theme: Theme::MATERIAL3,
             palette: Palette::MATERIAL3,
         },
@@ -193,12 +193,81 @@ fn numbers(t: &Theme) -> Vec<(String, u32)> {
         ("motion/normal", t.motion.normal_ms),
         ("motion/slow", t.motion.slow_ms),
     ];
-    v.sort_by_key(|(k, _)| *k);
-    v.into_iter().map(|(k, n)| (k.to_string(), n)).collect()
+    let mut out: Vec<_> = v.drain(..).map(|(k, n)| (k.to_string(), n)).collect();
+    if let Some(m) = t.m3 {
+        for (name, value) in [
+            ("shape/none", m.shape.none),
+            ("shape/extra-small", m.shape.extra_small),
+            ("shape/small", m.shape.small),
+            ("shape/medium", m.shape.medium),
+            ("shape/large", m.shape.large),
+            ("shape/extra-large", m.shape.extra_large),
+            ("shape/full", m.shape.full),
+            ("state/hover", m.state.hover),
+            ("state/focus", m.state.focus),
+            ("state/press", m.state.press),
+            ("state/drag", m.state.drag),
+            ("state/disabled-container", m.state.disabled_container),
+            ("state/disabled-content", m.state.disabled_content),
+            ("m3-size/field-height", m.size.field_height),
+            ("m3-size/touch-target", m.size.touch_target),
+            ("m3-size/button-padding", m.size.button_padding),
+            ("m3-size/checkbox", m.size.checkbox),
+            ("m3-size/checkbox-radius", m.size.checkbox_radius),
+            ("m3-size/radio", m.size.radio),
+            ("m3-size/switch-width", m.size.switch_width),
+            ("m3-size/switch-height", m.size.switch_height),
+            ("m3-size/switch-thumb-off", m.size.switch_thumb_off),
+            ("m3-size/switch-thumb-on", m.size.switch_thumb_on),
+            ("m3-size/switch-thumb-pressed", m.size.switch_thumb_pressed),
+            ("m3-size/chip-height", m.size.chip_height),
+            ("m3-size/navigation-bar", m.size.navigation_bar),
+            ("m3-size/navigation-rail", m.size.navigation_rail),
+            ("m3-size/drawer", m.size.drawer),
+        ] {
+            out.push((name.to_owned(), value));
+        }
+        for level in 0..6 {
+            out.push((
+                format!("m3-elevation/level-{level}"),
+                m.elevation.levels[level],
+            ));
+            out.push((
+                format!("m3-elevation/blur-{level}"),
+                m.elevation.blur[level],
+            ));
+            out.push((
+                format!("m3-elevation/offset-{level}"),
+                m.elevation.offset[level],
+            ));
+        }
+        out.push((
+            "m3-elevation/shadow-alpha".to_owned(),
+            u32::from(m.elevation.shadow_alpha),
+        ));
+        for (name, level) in [
+            ("m3-elevation/flat-level", m.elevation.flat_level),
+            ("m3-elevation/raised-level", m.elevation.raised_level),
+            ("m3-elevation/lifted-level", m.elevation.lifted_level),
+            ("m3-elevation/dialog-level", m.elevation.dialog_level),
+            ("m3-elevation/menu-level", m.elevation.menu_level),
+            ("m3-elevation/toast-level", m.elevation.toast_level),
+        ] {
+            out.push((name.to_owned(), level as u32));
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
 }
 
 /// The tokens of one mode as W3C design-token JSON, groups nested by the first path segment.
 fn tokens(t: &Theme, colors: &Colors, m3: Option<&M3Roles>) -> String {
+    let t = if t.m3.is_some() {
+        t.with_colors(*colors)
+    } else {
+        *t
+    };
+    let t = &t;
     let mut groups: Vec<(String, Vec<String>)> = Vec::new();
     let mut add = |group: &str, name: &str, ty: &str, value: String| {
         let leaf = format!("\"{name}\":{{\"$type\":\"{ty}\",\"$value\":{value}}}");
@@ -306,6 +375,25 @@ fn tokens(t: &Theme, colors: &Colors, m3: Option<&M3Roles>) -> String {
         // Durations are plain numbers of milliseconds: a design tool has no duration variable.
         let (ty, value) = ("number", n.to_string());
         add(group, name, ty, value);
+    }
+    if let Some(m) = t.m3 {
+        let role = |s| match s {
+            fusuma_ui::M3Surface::Container => "container",
+            fusuma_ui::M3Surface::ContainerHigh => "container-high",
+            fusuma_ui::M3Surface::Inverse => "inverse",
+        };
+        for (name, surface) in [
+            ("dialog", m.surface.dialog),
+            ("menu", m.surface.menu),
+            ("toast", m.surface.toast),
+        ] {
+            add(
+                "m3-surface",
+                name,
+                "string",
+                format!("\"{}\"", role(surface)),
+            );
+        }
     }
     if t.decor.frost_panels {
         for (name, value) in [
@@ -829,7 +917,7 @@ fn files() -> Vec<(String, String)> {
         out.push((format!("design/spec/{}.md", s.id), spec(&s)));
     }
     // Every palette, colours only: a collection of its own with a dark and a light mode.
-    for p in Palette::ALL.into_iter().chain([Palette::MATERIAL3]) {
+    for p in Palette::ALL {
         let n = p.name;
         out.push((
             format!("design/palettes/{n}/{n}.tokens.json"),
@@ -897,7 +985,12 @@ background 141218 fef7ff\nsurface 1d1b20 f7f2fa\nsurface-raised 2b2930 ece6f0\nb
         Palette::MATERIAL3.with_accent(&Palette::MATERIAL3.accent()),
         Palette::MATERIAL3
     );
-    assert!(Palette::ALL.iter().all(|p| p.m3.is_none()));
+    assert!(
+        Palette::ALL
+            .iter()
+            .filter(|p| p.name != "material3")
+            .all(|p| p.m3.is_none())
+    );
     assert!(
         Palette::MATERIAL3
             .with_accent(&Palette::FUSUMA.accent())
@@ -985,7 +1078,12 @@ fn every_palette_has_its_colour_tokens_in_both_modes() {
         for suffix in [".tokens.json", "-light.tokens.json"] {
             let path = format!("design/palettes/{0}/{0}{suffix}", p.name);
             let text = &all.iter().find(|(f, _)| *f == path).expect(&path).1;
-            assert_eq!(text.matches("\"$type\":\"color\"").count(), 16, "{path}");
+            let expected = 16 + p.m3.map_or(0, |_| 23);
+            assert_eq!(
+                text.matches("\"$type\":\"color\"").count(),
+                expected,
+                "{path}"
+            );
         }
     }
 }

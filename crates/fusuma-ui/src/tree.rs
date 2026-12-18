@@ -1869,6 +1869,8 @@ pub struct Tree<const N: usize> {
     pub(crate) last_press: Option<(NodeId, i32, u32)>,
     /// How far the shadow of a floating panel reaches past it, from the theme last laid out with: what a toast's damage adds.
     pub(crate) shadow_reach: u32,
+    /// The current design's minimum interactive target, outside the paint rectangle.
+    pub(crate) hit_min: u32,
     /// The last layout's card policy, not the resolved levels; nodes retain the requested levels.
     pub(crate) flat_cards: bool,
     /// The drag in progress (see `dnd`).
@@ -2016,6 +2018,7 @@ impl<const N: usize> Tree<N> {
             pending_y: 0,
             dragging: None,
             shadow_reach: 0,
+            hit_min: 0,
             flat_cards: false,
             rtl: false,
             hovers: [None; crate::anchor::MAX_HOVERS],

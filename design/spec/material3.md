@@ -1,6 +1,6 @@
 # Material 3 baseline design spec
 
-Baseline colours from dodai; Inter and Fusuma sizes remain until M2. Roboto Medium is a later package. These colours have not been verified against m3.material.io.
+Material 3 baseline sizes, shape and state tokens; Inter line-height approximations. The 15 reference type tuples are not painted; full typography metrics and Roboto Medium are deferred.
 
 Generated from `Theme` and `Palette` by `crates/fusuma-ui/tests/design.rs`; do not edit. The tokens are in `design/tokens/material3/`, the design file is built with `nu scripts/design.nu build`.
 
@@ -65,10 +65,10 @@ WCAG sRGB contrast, before rounding; 4.5:1 for text, 3:1 for functional outlines
 
 | role | font | size |
 | --- | --- | --- |
-| title | Inter | 21 |
-| body | Inter | 15 |
-| caption | Inter | 11 |
-| code | JetBrains Mono | 15 |
+| title | Inter | 28 |
+| body | Inter | 20 |
+| caption | Inter | 16 |
+| code | JetBrains Mono | 20 |
 | icon | Lucide | 20 |
 
 ## Spacing, shape and size
@@ -77,7 +77,7 @@ WCAG sRGB contrast, before rounding; 4.5:1 for text, 3:1 for functional outlines
 | --- | --- |
 | `corner/kind` | 0 |
 | `corner/set` | 15 |
-| `decor/bar` | 4 |
+| `decor/bar` | 0 |
 | `decor/dots` | 0 |
 | `decor/hatch` | 0 |
 | `decor/lattice` | 0 |
@@ -85,20 +85,73 @@ WCAG sRGB contrast, before rounding; 4.5:1 for text, 3:1 for functional outlines
 | `density/compact-control-height` | 32 |
 | `density/compact-min-target` | 24 |
 | `density/compact-row-height` | 36 |
-| `radius/lg` | 4 |
-| `radius/md` | 3 |
-| `radius/sm` | 2 |
+| `m3-elevation/blur-0` | 0 |
+| `m3-elevation/blur-1` | 2 |
+| `m3-elevation/blur-2` | 6 |
+| `m3-elevation/blur-3` | 8 |
+| `m3-elevation/blur-4` | 12 |
+| `m3-elevation/blur-5` | 16 |
+| `m3-elevation/dialog-level` | 3 |
+| `m3-elevation/flat-level` | 0 |
+| `m3-elevation/level-0` | 0 |
+| `m3-elevation/level-1` | 1 |
+| `m3-elevation/level-2` | 3 |
+| `m3-elevation/level-3` | 6 |
+| `m3-elevation/level-4` | 8 |
+| `m3-elevation/level-5` | 12 |
+| `m3-elevation/lifted-level` | 3 |
+| `m3-elevation/menu-level` | 2 |
+| `m3-elevation/offset-0` | 0 |
+| `m3-elevation/offset-1` | 1 |
+| `m3-elevation/offset-2` | 2 |
+| `m3-elevation/offset-3` | 4 |
+| `m3-elevation/offset-4` | 6 |
+| `m3-elevation/offset-5` | 8 |
+| `m3-elevation/raised-level` | 1 |
+| `m3-elevation/shadow-alpha` | 60 |
+| `m3-elevation/toast-level` | 3 |
+| `m3-size/button-padding` | 24 |
+| `m3-size/checkbox` | 18 |
+| `m3-size/checkbox-radius` | 2 |
+| `m3-size/chip-height` | 32 |
+| `m3-size/drawer` | 360 |
+| `m3-size/field-height` | 56 |
+| `m3-size/navigation-bar` | 80 |
+| `m3-size/navigation-rail` | 80 |
+| `m3-size/radio` | 20 |
+| `m3-size/switch-height` | 32 |
+| `m3-size/switch-thumb-off` | 16 |
+| `m3-size/switch-thumb-on` | 24 |
+| `m3-size/switch-thumb-pressed` | 28 |
+| `m3-size/switch-width` | 52 |
+| `m3-size/touch-target` | 48 |
+| `radius/lg` | 28 |
+| `radius/md` | 12 |
+| `radius/sm` | 4 |
+| `shape/extra-large` | 28 |
+| `shape/extra-small` | 4 |
+| `shape/full` | 4096 |
+| `shape/large` | 16 |
+| `shape/medium` | 12 |
+| `shape/none` | 0 |
+| `shape/small` | 8 |
 | `size/border` | 1 |
-| `size/control-height` | 44 |
+| `size/control-height` | 40 |
 | `size/elevation` | 0 |
-| `size/indicator` | 20 |
-| `size/track-height` | 6 |
+| `size/indicator` | 18 |
+| `size/track-height` | 4 |
 | `space/lg` | 20 |
 | `space/md` | 12 |
 | `space/sm` | 6 |
 | `space/xs` | 2 |
+| `state/disabled-container` | 120 |
+| `state/disabled-content` | 380 |
+| `state/drag` | 160 |
+| `state/focus` | 100 |
+| `state/hover` | 80 |
+| `state/press` | 100 |
 
-In Comfortable density a control is at least 44 px tall (the smallest touch target). Compact density uses 32 px controls and 36 px rows, with padding reduced by 1 spacing step and a 24 px minimum for intrinsic interactive targets. Shadows: none.
+In Comfortable density a control is at least 40 px tall (the smallest touch target). Compact density uses 32 px controls and 36 px rows, with padding reduced by 1 spacing step and a 24 px minimum for intrinsic interactive targets. Shadows: none.
 
 Raised page cards resolve to flat with no elevation margin; floating panels keep their requested elevation style.
 
@@ -108,14 +161,33 @@ fast 100 ms, normal 240 ms, slow 420 ms.
 
 ## Decoration
 
-| piece | rule | on a glass without greys |
-| --- | --- | --- |
-| seal bar | a `4` px bar in `primary` on the left edge of the chosen list row, inset a sixth of the height top and bottom | kept |
+None: every widget is as the tokens say.
 
 ## Widgets
 
 | widget | look |
 | --- | --- |
-| every widget | the tokens above, no hooks |
+| primary button, idle | `primary` fill, no outline, `on-primary` text, radius 4096 |
+| primary button, hover | #c4aff4 fill, no outline, `on-primary` text, radius 4096 |
+| primary button, pressed | #c1acf1 fill, no outline, `on-primary` text, radius 4096 |
+| primary button, disabled | #2d2b31 fill, no outline, #646067 text, radius 4096 |
+| secondary button, idle | #d0bcff fill, `border-strong` outline, `primary` text, radius 4096 |
+| secondary button, hover | #d0bcff fill, `border-strong` outline, `primary` text, radius 4096 |
+| secondary button, pressed | #d0bcff fill, `border-strong` outline, `primary` text, radius 4096 |
+| secondary button, disabled | #2d2b31 fill, no outline, #646067 text, radius 4096 |
+| ghost button, idle | #d0bcff fill, no outline, `primary` text, radius 4096 |
+| ghost button, hover | #d0bcff fill, no outline, `primary` text, radius 4096 |
+| ghost button, pressed | #d0bcff fill, no outline, `primary` text, radius 4096 |
+| ghost button, disabled | #2d2b31 fill, no outline, #646067 text, radius 4096 |
+| list item, chosen | #4a4458 fill, #e8def8 text |
+| list item, idle | no fill, `text` text |
+| list item, hover | #e6e0e9 fill, `text` text |
+| list item, pressed | #e6e0e9 fill, `text` text |
+| tab, chosen | no fill, `primary` text, `primary` bar under it |
+| tab, idle | no fill, `text-muted` text |
+| tab, hover | #cac4d0 fill, `text-muted` text |
+| dialog | `surface-raised` fill, no outline, radius 28, soft shadow |
+| menu | #211f26 fill, no outline, radius 4, soft shadow |
+| toast | `text` fill, no outline, radius 4, soft shadow |
 
 Source of the look: `crates/fusuma-ui/src/generated.rs` (no Material hooks yet), derived from `design/systems/material3.toml`.

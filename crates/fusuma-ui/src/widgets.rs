@@ -540,14 +540,23 @@ impl<const N: usize> Tree<N> {
             | Kind::Radio { text: t, .. }
             | Kind::Switch { text: t, .. } => {
                 let t = text(t.as_str());
-                let box_w = if matches!(self.nodes[i].kind, Kind::Switch { .. }) {
-                    theme.indicator.saturating_mul(2)
-                } else {
-                    theme.indicator
+                let (box_w, box_h) = match (theme.m3, self.nodes[i].kind) {
+                    (Some(m), Kind::Switch { .. }) => (
+                        theme.m3_px(m.size.switch_width),
+                        theme.m3_px(m.size.switch_height),
+                    ),
+                    (Some(m), Kind::Radio { .. }) => {
+                        (theme.m3_px(m.size.radio), theme.m3_px(m.size.radio))
+                    }
+                    (Some(m), _) => (theme.m3_px(m.size.checkbox), theme.m3_px(m.size.checkbox)),
+                    (None, Kind::Switch { .. }) => {
+                        (theme.indicator.saturating_mul(2), theme.indicator)
+                    }
+                    (None, _) => (theme.indicator, theme.indicator),
                 };
                 let w = box_w.saturating_add(theme.pad_md()).saturating_add(t.w);
                 // A box is as high as it is wide, except in cells, where it is a word of the line.
-                let box_h = if theme.cells { 0 } else { theme.indicator };
+                let box_h = if theme.cells { 0 } else { box_h };
                 Size::new(
                     w.max(theme.compact_min_target()),
                     t.h.max(box_h).max(theme.control()),
@@ -603,7 +612,12 @@ impl<const N: usize> Tree<N> {
                         .saturating_add(theme.spacing.xs.saturating_mul(2)),
                 )
             }
-            Kind::TextInput { .. } => Size::new(theme.control().saturating_mul(6), theme.control()),
+            Kind::TextInput { .. } => Size::new(
+                theme.control().saturating_mul(6),
+                theme.m3.map_or(theme.control(), |m| {
+                    theme.m3_px(m.size.field_height).max(theme.control())
+                }),
+            ),
             Kind::Chart { .. } if theme.cells => Size::new(24, 4),
             Kind::Chart { .. } => Size::new(
                 theme.control().saturating_mul(6),
@@ -653,13 +667,43 @@ impl<const N: usize> Tree<N> {
         }
     }
 
-    fn focus_ring_shown(&self, i: usize) -> bool {
+    pub(crate) fn focus_ring_shown(&self, i: usize) -> bool {
         self.focus_visible && self.focus == Some(self.id_of(i))
     }
 
     fn mark_look(&self, i: usize, theme: &Theme, checked: bool) -> Mark {
         let c = &theme.colors;
         let n = &self.nodes[i];
+        if let Some(m) = theme.m3 {
+            if n.disabled_eff {
+                return Mark {
+                    fill: crate::state_layer(c.background, c.text, m.state.disabled_container),
+                    border: crate::state_layer(c.background, c.text, m.state.disabled_content),
+                    glyph: c.background,
+                    text: crate::state_layer(c.background, c.text, m.state.disabled_content),
+                };
+            }
+            let opacity = if self.dragging() == Some(self.id_of(i)) {
+                m.state.drag
+            } else if n.active {
+                m.state.press
+            } else if self.focus_ring_shown(i) {
+                m.state.focus
+            } else if n.hovered() {
+                m.state.hover
+            } else {
+                0
+            };
+            let base = if checked { c.primary } else { c.surface };
+            let ink = if checked { c.on_primary } else { c.text };
+            let fill = crate::state_layer(base, ink, opacity);
+            return Mark {
+                fill,
+                border: if checked { fill } else { c.border_strong },
+                glyph: c.on_primary,
+                text: c.text,
+            };
+        }
         if n.disabled_eff {
             Mark {
                 fill: if checked { c.border } else { c.surface },
@@ -712,7 +756,9 @@ impl<const N: usize> Tree<N> {
             Kind::Checkbox { text, checked } | Kind::Radio { text, checked } => {
                 let round = matches!(n.kind, Kind::Radio { .. });
                 let look = self.mark_look(i, theme, checked);
-                let ind = theme.indicator;
+                let ind = theme.m3.map_or(theme.indicator, |m| {
+                    theme.m3_px(if round { m.size.radio } else { m.size.checkbox })
+                });
                 let top = px(rect.y, rect.h.saturating_sub(ind) / 2);
                 let bx = Rect::new(rect.x, top, ind, ind);
                 let bw = theme.border_width;
@@ -724,8 +770,11 @@ impl<const N: usize> Tree<N> {
                         r.fill_circle(centre, (ind / 5).max(2), look.glyph)?;
                     }
                 } else {
-                    r.fill_rect(bx, theme.radii.sm, look.fill)?;
-                    r.stroke_rect(bx, theme.radii.sm, bw, look.border)?;
+                    let radius = theme
+                        .m3
+                        .map_or(theme.radii.sm, |m| theme.m3_px(m.size.checkbox_radius));
+                    r.fill_rect(bx, radius, look.fill)?;
+                    r.stroke_rect(bx, radius, bw, look.border)?;
                     if checked {
                         let at = |fx: i32, fy: i32| {
                             Point::new(
@@ -800,11 +849,17 @@ impl<const N: usize> Tree<N> {
             }
             Kind::Switch { text, on } => {
                 let look = self.mark_look(i, theme, on);
-                let h = theme.indicator;
-                let w = h.saturating_mul(2);
+                let h = theme
+                    .m3
+                    .map_or(theme.indicator, |m| theme.m3_px(m.size.switch_height));
+                let w = theme
+                    .m3
+                    .map_or_else(|| h.saturating_mul(2), |m| theme.m3_px(m.size.switch_width));
                 let top = px(rect.y, rect.h.saturating_sub(h) / 2);
                 let track = Rect::new(rect.x, top, w, h);
-                let off_fill = if n.disabled_eff {
+                let off_fill = if theme.m3.is_some() {
+                    look.fill
+                } else if n.disabled_eff {
                     c.surface
                 } else {
                     c.surface_raised
@@ -813,8 +868,20 @@ impl<const N: usize> Tree<N> {
                 if !on {
                     r.stroke_rect(track, h / 2, theme.border_width, look.border)?;
                 }
-                let pad = (h / 6).max(2);
-                let d = h.saturating_sub(pad.saturating_mul(2));
+                let (pad, d) = if let Some(m) = theme.m3 {
+                    let d = if n.active {
+                        m.size.switch_thumb_pressed
+                    } else if on {
+                        m.size.switch_thumb_on
+                    } else {
+                        m.size.switch_thumb_off
+                    };
+                    let d = theme.m3_px(d);
+                    ((h.saturating_sub(d)) / 2, d)
+                } else {
+                    let pad = (h / 6).max(2);
+                    (pad, h.saturating_sub(pad.saturating_mul(2)))
+                };
                 let knob_x = if on {
                     px(track.x, w.saturating_sub(pad).saturating_sub(d))
                 } else {
@@ -1208,9 +1275,14 @@ impl<const N: usize> Tree<N> {
             crate::select_fx::paint(r, theme, fx, self.nodes[i].rect, radius, age)?;
         }
         if self.focus_ring_shown(i) {
+            let color = if theme.m3.is_some() {
+                crate::material3::roles(theme).secondary
+            } else {
+                theme.colors.text
+            };
             theme
                 .corners(radius)
-                .stroke(r, self.nodes[i].rect, 2, theme.colors.text)?;
+                .stroke(r, self.nodes[i].rect, 2, color)?;
         }
         Ok(())
     }
@@ -1250,6 +1322,102 @@ mod tests {
     use sumie::Rgba;
 
     const THEME: Theme = crate::theme::BITMAP_TEST;
+
+    #[test]
+    fn regression_material3_selection_states_use_content_layers() {
+        let mut tree = Tree::<8>::new();
+        let root = tree.column(None, Style::new().padding(10)).unwrap();
+        let check = tree.checkbox(Some(root), "A", true).unwrap();
+        let screen = sumie::new(200, 200).unwrap();
+        let t = Theme::MATERIAL3;
+        tree.update(&screen, &t, Rect::new(0, 0, 200, 200));
+        let i = tree.slot(check).unwrap();
+        let rect = tree.rect(check).unwrap();
+        let p = Point::new(rect.x + 2, rect.y + 2);
+        tree.pointer(Pointer::Move(p));
+        assert_eq!(
+            tree.mark_look(i, &t, true).fill,
+            crate::state_layer(t.colors.primary, t.colors.on_primary, 80)
+        );
+        tree.pointer(Pointer::Down(p));
+        assert_eq!(
+            tree.mark_look(i, &t, true).fill,
+            crate::state_layer(t.colors.primary, t.colors.on_primary, 100)
+        );
+        tree.pointer(Pointer::Up(p));
+        tree.pointer(Pointer::Leave);
+        assert_eq!(tree.mark_look(i, &t, true).fill, t.colors.primary);
+        assert_eq!(tree.mark_look(i, &t, false).fill, t.colors.surface);
+        tree.key(Key::Next);
+        assert_eq!(
+            tree.mark_look(i, &t, true).fill,
+            crate::state_layer(t.colors.primary, t.colors.on_primary, 100)
+        );
+        tree.drag_begin(i, p, p);
+        assert_eq!(
+            tree.mark_look(i, &t, true).fill,
+            crate::state_layer(t.colors.primary, t.colors.on_primary, 160)
+        );
+        tree.drag_end(None);
+        tree.set_enabled(check, false);
+        tree.update(&screen, &t, Rect::new(0, 0, 200, 200));
+        assert_eq!(
+            tree.mark_look(i, &t, true).text,
+            crate::state_layer(t.colors.background, t.colors.text, 380)
+        );
+    }
+
+    #[test]
+    fn regression_material3_switch_thumb_changes_size_and_stays_centered() {
+        let mut tree = Tree::<8>::new();
+        let root = tree.column(None, Style::new().padding(10)).unwrap();
+        let id = tree.switch(Some(root), "", false).unwrap();
+        let mut screen = sumie::new(200, 200).unwrap();
+        let theme = Theme::MATERIAL3;
+        let bounds = Rect::new(0, 0, 200, 200);
+        tree.update(&screen, &theme, bounds);
+        let rect = tree.rect(id).unwrap();
+        let y = rect.y + rect.h as i32 / 2;
+        let sample = (rect.x + 26, y);
+        screen.clear(theme.colors.background).unwrap();
+        tree.paint(&mut screen, &theme).unwrap();
+        assert_ne!(
+            screen.pixel(sample.0, sample.1),
+            Some(theme.colors.border_strong)
+        );
+        assert_eq!(
+            screen.pixel(rect.x + 21, y),
+            Some(theme.colors.border_strong),
+            "idle thumb is centered in its slot"
+        );
+        let p = Point::new(rect.x + 10, y);
+        tree.pointer(Pointer::Down(p));
+        screen.clear(theme.colors.background).unwrap();
+        tree.paint(&mut screen, &theme).unwrap();
+        assert_eq!(
+            screen.pixel(sample.0, sample.1),
+            Some(theme.colors.border_strong)
+        );
+    }
+
+    #[test]
+    fn regression_non_material_switch_thumb_keeps_its_original_geometry() {
+        let mut tree = Tree::<8>::new();
+        let root = tree.column(None, Style::new().padding(10)).unwrap();
+        let id = tree.switch(Some(root), "", false).unwrap();
+        let mut screen = sumie::new(200, 200).unwrap();
+        let theme = Theme::FUSUMA;
+        let bounds = Rect::new(0, 0, 200, 200);
+        tree.update(&screen, &theme, bounds);
+        let rect = tree.rect(id).unwrap();
+        let y = rect.y + rect.h as i32 / 2;
+        screen.clear(theme.colors.background).unwrap();
+        tree.paint(&mut screen, &theme).unwrap();
+        assert_eq!(
+            screen.pixel(rect.x + (theme.indicator / 2) as i32, y),
+            Some(theme.colors.border_strong)
+        );
+    }
 
     #[test]
     fn regression_default_is_comfortable_with_a_44_pixel_control() {

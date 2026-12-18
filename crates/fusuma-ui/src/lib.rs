@@ -35,6 +35,7 @@ mod iconed;
 mod ids;
 mod layers;
 mod layout;
+mod material3;
 mod menu;
 mod order;
 mod paint;
@@ -87,6 +88,9 @@ pub use fx::{FX, Fx, FxKind, FxSpec, Light, Sweep, breathe, sweep_start};
 pub use gesture::{LONG_PRESS_MS, SWIPE_PX, Swipe, SwipeDir};
 pub use ids::Id;
 pub use layers::{Layer, LayerKind, LayerPlan, MAX_SURFACES};
+pub use material3::{
+    M3Elevation, M3Shape, M3Sizes, M3States, M3Surface, M3Surfaces, M3Tokens, state_layer,
+};
 pub use palette_m3::{M3Pair, M3Roles};
 pub use pieces::{MAX_PIECES, Pieces};
 pub use responsive::{HeightClass, Nav, Responsive};

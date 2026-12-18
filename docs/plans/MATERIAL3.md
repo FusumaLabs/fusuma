@@ -191,7 +191,9 @@ must compute states from the layer, not from the `primary-hover` role.
 | Tabs | not a token | 48 (primary 64 with icon) | check |
 | Toolbar | pad 8x4 | 64 high | check |
 
-### 3.4 Type scale (dodai `type_style`, "the M3 type scale, exactly"; not on the snapshots, *unverified* against the site)
+### 3.4 Type scale (reference only; not painted)
+
+Owner decision for 0.3.0: the TOML's 15 tuples are reference data, not consumed by the theme. Existing roles use the closest Inter Regular/Bold line-height approximation. Fusuma does not implement independent font size, line height, weight 500 or tracking; full metrics and optional Roboto Medium are deferred to POLISH M2b (0.4). The values below come from dodai and remain unverified against the live site's token table.
 
 | Role | Size / line (sp) | Weight | Tracking |
 |---|---|---|---|
@@ -214,10 +216,7 @@ and **Regular and Bold only**; M3 asks for weight 500 on 7 of 15 roles (see ques
 | Tone | none: a card is a container colour (`#1d1b20`, `#36343b`) | M3 now uses container steps, not an overlay tint | consistent |
 | Shadows only on | not stated | not stated | open |
 
-Fusuma's plan (`ELEVATION.md`) has 3 levels and no tonal mode; M2 adds `ElevationStyle::Tonal` as POLISH says. Since M3
-uses the container steps for height, the first Tonal version should map level 0 to 5 to
-`background`, `container-low`, `container`, `container-high`, `container-highest`, `container-highest` and add a shadow only
-for what floats. That is a proposal.
+**Owner decision:** use the [current M3 elevation specification](https://m3.material.io/styles/elevation/tokens): surface tint is deprecated, elevation levels 0–5 are tokens, and surface-container roles are chosen independently for each component rather than mapped from its elevation. Keep Fusuma's public three-level `Elevation` API and map Flat/Raised/Lifted to M3 levels 0/1/3; add level data without breaking it. Use shadows where the component needs separation.
 
 ### 3.6 Every place dodai and m3.material.io differ (summary)
 
@@ -254,7 +253,7 @@ and Glass are untouched.
 | [ ] | **M2b. Shape scale.** `[shape]` 0/4/8/12/16/28/full in the TOML, a `ShapeRole` to step table (3.1) in `material3.rs`; `radius` of buttons, cards, dialogs, sheets, menus, chips, fields read it | M | `design/systems/material3.toml`, `crates/fusuma-ui/src/{shape,material3,widgets}.rs` | renders of Buttons, Controls, Navigation pages; a test per role |
 | [ ] | **M2c. Sizes.** Button 40, text field 56, chip 32, checkbox 18, switch 52x32 (thumb 16/24/28), progress 4, nav bar 80, rail 80, drawer 360; the 48 dp hit area apart from the paint | M | `design/systems/material3.toml`, `crates/fusuma-ui/src/{theme,widgets,layout}.rs` | a test that the hit rect of each is at least 48 while the paint is smaller; renders |
 | [ ] | **M2d. Type scale.** 15 roles (3.4) in the TOML, `Theme::type_role(role)`, the font answer of question 2 | M | `design/systems/material3.toml`, `crates/fusuma-ui/src/{theme,generated}.rs`, `crates/fusuma-text`, `crates/fusuma-fonts` | a test of the table; Text page render in dark and light |
-| [ ] | **M2e. Tonal elevation.** `ElevationStyle::Tonal`: level to container step (3.5), shadow for floating only | M | `crates/fusuma-ui/src/{elevation,theme}.rs`, `design/systems/material3.toml` | renders; a regression test that a card has no shadow |
+| [ ] | **M2e. Tonal elevation.** Levels 0–5 as data; choose surface roles per component independently, without deprecated primary tint. Map the existing three levels to 0/1/3 (3.5). | M | `crates/fusuma-ui/src/{elevation,theme}.rs`, `design/systems/material3.toml` | renders; level and component-role regressions |
 | [ ] | **M3a. Buttons and selection.** Five buttons, icon buttons (four looks, toggle), switch with thumb icon, checkbox, radio, chips (four), FAB and extended | L (split in two) | `crates/fusuma/src/reactive/{widgets,more,components}.rs`, `crates/fusuma-ui/src/{material3,widgets}.rs` | each in the gallery, dark and light, Compact and Comfortable |
 | [ ] | **M3b. Inputs.** Text field (filled, outlined, floating label, supporting text), search bar and view, slider (discrete, centred, range) | M | `reactive/{widgets,leaf}.rs`, `textinput.rs`, `crates/fusuma-ui/src/material3.rs` | gallery pages, dark and light; the label floats on focus and on text |
 | [ ] | **M3c. Navigation.** Navigation bar (pill indicator), rail, drawer, top app bar (small, medium, large), bottom app bar, tabs (primary, secondary) | L (split in two) | `reactive/{navpane,components,more}.rs`, `crates/fusuma-ui/src/material3.rs` | gallery Navigation page, both modes |

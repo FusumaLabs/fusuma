@@ -57,7 +57,7 @@ impl<const N: usize> Tree<N> {
                         found = Some(i);
                         on_top |= sticky;
                     }
-                } else if Self::hit_rect(&n.kind, n.rect).contains(p) {
+                } else if self.hit_rect(&n.kind, n.rect).contains(p) {
                     grip = Some(i);
                 }
             }
@@ -68,9 +68,19 @@ impl<const N: usize> Tree<N> {
 
     /// The area that takes a press: the node's own, except a splitter, whose thin bar gets a hold of at least
     /// [`SPLITTER_HIT`] pixels across so a finger can find it.
-    fn hit_rect(kind: &Kind, r: fusuma_render::Rect) -> fusuma_render::Rect {
+    fn hit_rect(&self, kind: &Kind, r: fusuma_render::Rect) -> fusuma_render::Rect {
         if !matches!(kind, Kind::Splitter { .. }) {
-            return r;
+            if self.hit_min == 0 {
+                return r;
+            }
+            let dx = self.hit_min.saturating_sub(r.w);
+            let dy = self.hit_min.saturating_sub(r.h);
+            return fusuma_render::Rect::new(
+                r.x.saturating_sub((dx / 2) as i32),
+                r.y.saturating_sub((dy / 2) as i32),
+                r.w.saturating_add(dx),
+                r.h.saturating_add(dy),
+            );
         }
         let grow = |len: u32| SPLITTER_HIT.saturating_sub(len) / 2;
         // The bar is thin across and long along: widen the thin side.
@@ -429,15 +439,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn regression_expanded_targets_are_centered_on_both_axes() {
+        let mut tree = Tree::<4>::new();
+        let root = tree.column(None, Style::new()).unwrap();
+        let button = tree
+            .button(Some(root), "A", ButtonVariant::Primary)
+            .unwrap();
+        let i = tree.slot(button).unwrap();
+        let kind = tree.nodes[i].kind;
+        let original = fusuma_render::Rect::new(100, 100, 30, 31);
+        assert_eq!(tree.hit_rect(&kind, original), original);
+        tree.hit_min = 48;
+        assert_eq!(
+            tree.hit_rect(&kind, original),
+            fusuma_render::Rect::new(91, 92, 48, 48)
+        );
+    }
+
+    #[test]
     fn a_splitter_at_the_end_of_the_coordinates_grows_without_overflow() {
         // Found by the `ui` fuzz target: a bar at the very left or top of `i32`.
         let k = Kind::Splitter { permille: 500 };
-        let r = Tree::<4>::hit_rect(&k, fusuma_render::Rect::new(i32::MIN, 0, 1, 40));
+        let tree = Tree::<4>::new();
+        let r = tree.hit_rect(&k, fusuma_render::Rect::new(i32::MIN, 0, 1, 40));
         assert_eq!(
             (r.x, r.w),
             (i32::MIN, 1 + 2 * (SPLITTER_HIT.saturating_sub(1) / 2))
         );
-        let r = Tree::<4>::hit_rect(&k, fusuma_render::Rect::new(0, i32::MIN, 40, 1));
+        let r = tree.hit_rect(&k, fusuma_render::Rect::new(0, i32::MIN, 40, 1));
         assert_eq!(r.y, i32::MIN);
     }
     use crate::theme::{ButtonVariant, TextRole, Theme};

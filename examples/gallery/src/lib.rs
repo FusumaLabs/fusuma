@@ -65,6 +65,10 @@ pub const fn theme(dark: bool, palette: &Palette) -> Theme {
             colors: palette.colors(dark),
             ..Theme::FUSUMA
         },
+        Design::Material3 => Theme {
+            colors: palette.colors(dark),
+            ..Theme::MATERIAL3
+        },
         Design::Glass => Theme {
             text: fusuma::TextSizes {
                 caption: 15,
@@ -127,6 +131,7 @@ fn palette_button_text(palette: &Palette) -> &'static str {
         "washi-kincha" => "Washi Kincha",
         "washi-sakura" => "Washi Sakura",
         "glass" => "Glass",
+        "material3" => "Material 3",
         _ => "Colours",
     }
 }
@@ -195,7 +200,7 @@ fn theme_button_text(palette: &Palette, mode: Mode, watch: bool) -> Buf {
 /// The most palettes one design has (the rows a watch's dropdown makes room for after the two designs).
 const MAX_PALETTES: usize = 20;
 
-const PALETTE_NAMES: [&str; 28] = [
+const PALETTE_NAMES: [&str; 29] = [
     "Blue",
     "Forest",
     "Ocean",
@@ -224,6 +229,7 @@ const PALETTE_NAMES: [&str; 28] = [
     "Kincha",
     "Sakura",
     "Glass",
+    "Material 3",
 ];
 
 /// The rows of a design's palettes in the dropdown, as indexes into [`Palette::ALL`]: the fusuma design starts with its
@@ -4789,6 +4795,33 @@ mod tests {
                         "{dir}/fusuma-{}-{}.png",
                         if dark { "dark" } else { "light" },
                         p.name()
+                    );
+                    std::fs::write(name, fusuma::sumie::png(&r).unwrap()).unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn regression_material3_design_is_selectable_and_draws_the_baseline_pages() {
+        for dark in [true, false] {
+            for page in [Page::Buttons, Page::Controls, Page::List, Page::Navigation] {
+                let (mut s, mut r) = app();
+                comparison_density(&mut s);
+                choose_design(&mut s, Design::Material3);
+                if !dark {
+                    toggle_theme(&mut s);
+                }
+                go(&mut s, page);
+                s.frame(&mut r).unwrap();
+                assert_eq!(s.palette().design(), Design::Material3);
+                assert_eq!(s.theme().colors, Palette::MATERIAL3.colors(dark));
+                assert!(s.theme().m3.is_some());
+                if let Ok(dir) = std::env::var("FUSUMA_SHOWCASE_PNG") {
+                    let name = std::format!(
+                        "{dir}/material3-{}-{}.png",
+                        if dark { "dark" } else { "light" },
+                        page.name()
                     );
                     std::fs::write(name, fusuma::sumie::png(&r).unwrap()).unwrap();
                 }

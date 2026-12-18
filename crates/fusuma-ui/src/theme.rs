@@ -181,6 +181,10 @@ pub struct CompactDensity {
 pub struct Theme {
     /// Colour roles.
     pub colors: Colors,
+    /// Material-only tokens; other designs leave this unset.
+    pub m3: Option<&'static crate::M3Tokens>,
+    /// Display scale in percent for Material-only dimensions; text scaling does not change it.
+    pub m3_scale: u32,
     /// Spacing scale.
     pub spacing: Spacing,
     /// Corner radii.
@@ -589,6 +593,7 @@ impl Theme {
                 icon: s(self.text.icon, p, 1),
             },
             control_height: s(self.control_height, p, 1),
+            m3_scale: s(self.m3_scale, p, 1),
             compact: CompactDensity {
                 control_height: s(self.compact.control_height, p, 1),
                 row_height: s(self.compact.row_height, p, 1),
@@ -652,7 +657,7 @@ impl Palette {
     /// Fusuma's neutral blue-grey with a blue main action: the colours of [`Theme::DARK`] and [`Theme::LIGHT`].
     pub const FUSUMA: Self = crate::generated::FUSUMA;
 
-    /// Baseline Material 3 palette. Not in the existing palette switcher until its design hooks are ready.
+    /// Baseline Material 3 palette.
     pub const MATERIAL3: Self = crate::generated::MATERIAL3;
 
     /// Black on white for a panel that shows no grays well (e-ink, a memory LCD): every surface is plain white (or black in
@@ -761,7 +766,7 @@ impl Palette {
     pub const GLASS: Self = crate::glass::PALETTE;
 
     /// Every palette, the blue one first and the cyberdeck and washi families last: the order a switcher steps through.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::FUSUMA,
         Self::FOREST,
         Self::OCEAN,
@@ -790,6 +795,7 @@ impl Palette {
         Self::WASHI_KINCHA,
         Self::WASHI_SAKURA,
         Self::GLASS,
+        Self::MATERIAL3,
     ];
     /// The palette called `name`.
     #[must_use]
@@ -847,11 +853,30 @@ impl Palette {
         true
     }
 
+    /// Whether this palette uses the Material 3 design.
+    #[must_use]
+    pub const fn is_material3(&self) -> bool {
+        let (a, b) = (self.name.as_bytes(), Self::MATERIAL3.name.as_bytes());
+        if a.len() != b.len() {
+            return false;
+        }
+        let mut i = 0;
+        while i < b.len() {
+            if a[i] != b[i] {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+
     /// The design this palette belongs to: the cyberdeck palettes have the cyberdeck design, every other one the fusuma
     /// design (its shapes with that palette's colours).
     #[must_use]
     pub const fn design(&self) -> Design {
-        if self.is_glass() {
+        if self.is_material3() {
+            Design::Material3
+        } else if self.is_glass() {
             Design::Glass
         } else if self.is_cyberdeck() {
             Design::Cyberdeck
@@ -982,11 +1007,13 @@ pub enum Design {
     Cyberdeck,
     /// Deep indigo, tinted glass over a glow, pill controls, large corners ([`Theme::GLASS`]).
     Glass,
+    /// Material 3 baseline shapes, states and colors ([`Theme::MATERIAL3`]).
+    Material3,
 }
 
 impl Design {
     /// Every design.
-    pub const ALL: [Self; 3] = [Self::Fusuma, Self::Cyberdeck, Self::Glass];
+    pub const ALL: [Self; 4] = [Self::Fusuma, Self::Cyberdeck, Self::Glass, Self::Material3];
 
     /// The name settings use.
     #[must_use]
@@ -995,6 +1022,7 @@ impl Design {
             Self::Fusuma => "fusuma",
             Self::Cyberdeck => "cyberdeck",
             Self::Glass => "glass",
+            Self::Material3 => "material3",
         }
     }
 
@@ -1005,6 +1033,7 @@ impl Design {
             Self::Fusuma => "Fusuma",
             Self::Cyberdeck => "Cyberdeck",
             Self::Glass => "Glass",
+            Self::Material3 => "Material 3",
         }
     }
 
@@ -1020,7 +1049,8 @@ impl Design {
         match self {
             Self::Fusuma => Self::Cyberdeck,
             Self::Cyberdeck => Self::Glass,
-            Self::Glass => Self::Fusuma,
+            Self::Glass => Self::Material3,
+            Self::Material3 => Self::Fusuma,
         }
     }
 
@@ -1031,6 +1061,7 @@ impl Design {
             Self::Fusuma => Theme::FUSUMA,
             Self::Cyberdeck => Theme::CYBERDECK,
             Self::Glass => Theme::GLASS,
+            Self::Material3 => Theme::MATERIAL3,
         }
     }
 
@@ -1041,6 +1072,7 @@ impl Design {
             Self::Fusuma => Palette::WASHI,
             Self::Cyberdeck => Palette::CYBERDECK,
             Self::Glass => Palette::GLASS,
+            Self::Material3 => Palette::MATERIAL3,
         }
     }
 
@@ -1233,6 +1265,16 @@ pub struct ButtonStyle {
 }
 
 impl Theme {
+    /// Apply the theme's display scale to a Material dimension from the system data.
+    pub(crate) const fn m3_px(&self, value: u32) -> u32 {
+        let scaled = (value as u64 * self.m3_scale as u64 + 50) / 100;
+        if scaled > u32::MAX as u64 {
+            u32::MAX
+        } else {
+            scaled as u32
+        }
+    }
+
     /// This theme with the requested density.
     #[must_use]
     pub const fn with_density(self, density: Density) -> Self {
@@ -1304,7 +1346,7 @@ impl Theme {
     pub const FUSUMA: Self = crate::fusuma::THEME;
 
     /// Material 3 baseline colours with the current Fusuma numbers; Material hooks arrive later.
-    pub const MATERIAL3: Self = crate::generated::MATERIAL3_THEME;
+    pub const MATERIAL3: Self = crate::material3::THEME;
 
     /// The dark default: a neutral blue-grey with a blue main action.
     pub const DARK: Self = Self {
@@ -1327,6 +1369,8 @@ impl Theme {
             icon: 20,
         },
         fonts: Fonts::DEFAULT,
+        m3: None,
+        m3_scale: 100,
         control_height: 44,
         density: Density::Comfortable,
         compact: crate::generated::FUSUMA_THEME.compact,
@@ -1986,7 +2030,7 @@ mod tests {
         let e = std::format!("{}", ThemeError::UnknownPalette("green"));
         assert_eq!(
             e,
-            "no palette 'green'; there are fusuma, forest, ocean, petrol, violet, ember, graphite, rose, amber, mint, sky, indigo, slate, crimson, lime, cyberdeck, cyberdeck-orange, cyberdeck-cyan, cyberdeck-lime, cyberdeck-magenta, cyberdeck-amber, cyberdeck-violet, washi, washi-indigo, washi-matcha, washi-kincha, washi-sakura, glass"
+            "no palette 'green'; there are fusuma, forest, ocean, petrol, violet, ember, graphite, rose, amber, mint, sky, indigo, slate, crimson, lime, cyberdeck, cyberdeck-orange, cyberdeck-cyan, cyberdeck-lime, cyberdeck-magenta, cyberdeck-amber, cyberdeck-violet, washi, washi-indigo, washi-matcha, washi-kincha, washi-sakura, glass, material3"
         );
     }
 
@@ -2028,7 +2072,8 @@ mod tests {
                 "washi-matcha",
                 "washi-kincha",
                 "washi-sakura",
-                "glass"
+                "glass",
+                "material3"
             ]
         );
         let mut p = &Palette::ALL[0];
@@ -2060,6 +2105,7 @@ mod tests {
             "washi-kincha",
             "washi-sakura",
             "glass",
+            "material3",
             "fusuma",
         ] {
             p = p.next();
@@ -2083,7 +2129,10 @@ mod tests {
         assert_eq!(Palette::CYBERDECK_CYAN.design(), Design::Cyberdeck);
         assert_eq!(Design::Cyberdeck.palettes().count(), 7);
         assert_eq!(Design::Fusuma.palettes().count(), 20);
-        assert_eq!(Design::Fusuma.other().other().other(), Design::Fusuma);
+        assert_eq!(
+            Design::Fusuma.other().other().other().other(),
+            Design::Fusuma
+        );
         assert_eq!(Palette::GLASS.design(), Design::Glass);
         assert_eq!(Design::Glass.palettes().count(), 1);
         assert!(

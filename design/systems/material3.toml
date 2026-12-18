@@ -1,7 +1,6 @@
-# Baseline Material colours. M2 shape, type, size and hooks are deliberately not implemented yet.
-# Inter remains the linked body face; a Roboto Medium face is a later package.
+# Material 3 baseline; Inter remains the linked face. Reference type metrics below are not painted.
 palette = "material3"
-elevation_style = "sheets"
+elevation_style = "off"
 elevation_blur = 1000
 cells = false
 
@@ -12,28 +11,28 @@ md = 12
 lg = 20
 
 [radius]
-sm = 2
-md = 3
-lg = 4
+sm = 4
+md = 12
+lg = 28
 
 [text]
-caption = 11
-body = 15
-title = 21
+caption = 16
+body = 20
+title = 28
 icon = 20
 
 [font]
 body = "sans"
-title = "sans-bold"
+title = "sans"
 mono = "mono"
 icons = "icons"
 
 [size]
-control_height = 44
+control_height = 40
 elevation = 0
 border = 1
-indicator = 20
-track_height = 6
+indicator = 18
+track_height = 4
 
 [density.compact]
 control_height = 32
@@ -54,7 +53,79 @@ hatch = 0
 dots = 0
 frame = false
 lattice = 0
-bar = 4
+bar = 0
 outline = false
 quiet_splitter = true
 flat_cards = true
+
+[m3.shape]
+none = 0
+extra_small = 4
+small = 8
+medium = 12
+large = 16
+extra_large = 28
+full = 4096
+
+[m3.state]
+hover = 80
+focus = 100
+press = 100
+drag = 160
+disabled_container = 120
+disabled_content = 380
+
+[m3.size]
+field_height = 56
+touch_target = 48
+button_padding = 24
+checkbox = 18
+checkbox_radius = 2
+radio = 20
+switch_width = 52
+switch_height = 32
+switch_thumb_off = 16
+switch_thumb_on = 24
+switch_thumb_pressed = 28
+chip_height = 32
+navigation_bar = 80
+navigation_rail = 80
+drawer = 360
+
+# Elevation is independent of surface role: these are dp/blur/y-offset for levels 0–5.
+[m3.elevation]
+levels = [0, 1, 3, 6, 8, 12]
+blur = [0, 2, 6, 8, 12, 16]
+offset = [0, 1, 2, 4, 6, 8]
+shadow_alpha = 60
+flat_level = 0
+raised_level = 1
+lifted_level = 3
+dialog_level = 3
+menu_level = 2
+toast_level = 3
+
+# Surface roles are selected by component, independently of elevation.
+[m3.surface]
+dialog = "container_high"
+menu = "container"
+toast = "inverse"
+
+# Reference only, not painted: [font size, line height, weight, tracking in hundredths of a pixel].
+# Fusuma's renderer currently uses one line-height size and Regular/Bold without tracking.
+[reference_type_scale]
+display_large = [57, 64, 400, -25]
+display_medium = [45, 52, 400, 0]
+display_small = [36, 44, 400, 0]
+headline_large = [32, 40, 400, 0]
+headline_medium = [28, 36, 400, 0]
+headline_small = [24, 32, 400, 0]
+title_large = [22, 28, 400, 0]
+title_medium = [16, 24, 500, 15]
+title_small = [14, 20, 500, 10]
+body_large = [16, 24, 400, 50]
+body_medium = [14, 20, 400, 25]
+body_small = [12, 16, 400, 40]
+label_large = [14, 20, 500, 10]
+label_medium = [12, 16, 500, 50]
+label_small = [11, 16, 500, 50]
