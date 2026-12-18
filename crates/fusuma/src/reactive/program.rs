@@ -429,6 +429,7 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
             P::theme(&self.state, &self.env()).unwrap_or_else(|| self.screen.theme(&themed));
         self.theme = self.density.map_or(theme, |d| theme.with_density(d));
         self.tree.invalidate();
+        self.dirty = true;
     }
 
     /// After the state changed: the program's own theme may be another one now.
@@ -649,7 +650,7 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> Runner<P, N, K,
         // The tree has room for the program (a program is checked to fit), so a failure leaves a smaller page.
         let _ = self
             .host
-            .sync_children(&mut self.tree, self.root, &children);
+            .sync_children_themed(&mut self.tree, self.root, &children, &self.theme);
         let refused = self.tree.refused();
         if refused > self.lost.nodes {
             self.lost.nodes = refused;

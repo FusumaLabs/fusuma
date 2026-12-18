@@ -256,6 +256,25 @@ fn gallery_page_pixel_literals_are_explained() {
 }
 
 #[test]
+fn regression_theme_aware_composed_components_have_no_pixel_literals() {
+    let source = include_str!("../../../crates/fusuma/src/reactive/components.rs");
+    for name in [
+        "alert",
+        "banner",
+        "tag",
+        "stat_card",
+        "empty_state",
+        "snackbar",
+    ] {
+        let marker = format!("pub fn {name}");
+        let body = source.split_once(&marker).expect("component exists").1;
+        let body = body.split_once("\n///").map_or(body, |(body, _)| body);
+        let problems = unmarked(body);
+        assert!(problems.is_empty(), "{name}: {problems:#?}");
+    }
+}
+
+#[test]
 fn detector_rejects_an_unmarked_literal_and_accepts_explained_examples() {
     assert_eq!(unmarked("row(()).padding(37);").len(), 1);
     assert_eq!(unmarked("sprite(ART).boxed(37, 40);").len(), 1);

@@ -1,5 +1,8 @@
 //! The Elm architecture: `Program` (state, message, `update`, `view`, `subscription`), `Runner`, `Task`, `Sub`, and the
 //! views that describe the screen. Re-exported at the top of `fusuma`.
+//!
+//! [`Host::sync_themed`] and [`Host::sync_children_themed`] pass the active theme to composed views. A change to that
+//! theme, including density or scale, visits [`lazy`] and [`memo`] subtrees once; unchanged keys and themes still skip them.
 
 mod blocks;
 mod calendar;
@@ -102,6 +105,10 @@ pub struct Cx<'a, M, const N: usize, const K: usize> {
     pub tree: &'a mut Tree<N>,
     /// The messages of the widgets, filled in as the views are visited.
     pub msgs: &'a mut Msgs<M, K>,
+    /// The theme used to build or rebuild the view.
+    pub theme: &'a fusuma_ui::Theme,
+    /// This pass crosses the host's theme epoch, so cached subtrees must be visited.
+    pub(crate) theme_changed: bool,
     /// The node a view put in place of the one it was asked to rebuild (see [`Cx::rebuild`]).
     replaced: Option<NodeId>,
     /// Where in a node's branch tag the next [`Either`] writes: 0 for the first, 3 more for each one inside it, so two
@@ -112,11 +119,22 @@ pub struct Cx<'a, M, const N: usize, const K: usize> {
 }
 
 impl<'a, M, const N: usize, const K: usize> Cx<'a, M, N, K> {
-    /// A context over `tree` and `msgs`.
+    /// A context over `tree` and `msgs`, using [`fusuma_ui::Theme::DARK`].
     pub fn new(tree: &'a mut Tree<N>, msgs: &'a mut Msgs<M, K>) -> Self {
+        Self::with_theme(tree, msgs, &fusuma_ui::Theme::DARK)
+    }
+
+    /// A context over `tree` and `msgs` using the active theme.
+    pub fn with_theme(
+        tree: &'a mut Tree<N>,
+        msgs: &'a mut Msgs<M, K>,
+        theme: &'a fusuma_ui::Theme,
+    ) -> Self {
         Self {
             tree,
             msgs,
+            theme,
+            theme_changed: false,
             replaced: None,
             branch_shift: 0,
             parts: 0,
@@ -163,6 +181,28 @@ impl<'a, M, const N: usize, const K: usize> Cx<'a, M, N, K> {
     /// Says that the view being rebuilt (which was given `old`) left `now` in its place. Does nothing when they are the same.
     pub fn publish(&mut self, old: NodeId, now: NodeId) {
         self.replaced = (old != now).then_some(now);
+    }
+}
+
+/// A composed view made again with the theme on every build or rebuild.
+struct Themed<F>(F);
+
+impl<F> ViewMarker for Themed<F> {}
+
+impl<M: Clone, F, V: View<M>> View<M> for Themed<F>
+where
+    F: Fn(&fusuma_ui::Theme) -> V,
+{
+    fn build<const N: usize, const K: usize>(
+        &self,
+        cx: &mut Cx<'_, M, N, K>,
+        parent: Option<NodeId>,
+    ) -> Result<NodeId, fusuma_ui::BuildError> {
+        (self.0)(cx.theme).build(cx, parent)
+    }
+
+    fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        (self.0)(cx.theme).rebuild(cx, node);
     }
 }
 

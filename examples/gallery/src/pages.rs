@@ -609,8 +609,6 @@ pub struct Look {
     pub reading_h: u32,
     /// How high a row of the long list is: as high as its button, so it follows the screen's scale and the text size.
     pub row_h: u32,
-    /// Control height at this density, used for the one-time-code boxes.
-    pub control: u32,
     /// How many columns of cards the page holds (1 on a phone).
     pub columns: u8,
     /// Fusuma's pixel gallery policy (not the cell UI).
@@ -1436,6 +1434,12 @@ pub fn agent_detail<'a>(look: Look, _: State<'a>) -> impl Children<PageMsg> + 'a
     ))
     .width(Length::Fill(1))
     .gap(look.md);
+    let session_title = column((
+        text("Agents Deck 2").title(),
+        text("personal · hungry · 2m").caption(),
+    ));
+    #[cfg(feature = "box-model")]
+    let session_title = session_title.shrink(1);
     (
         (!look.lite).then(|| text("Agent detail").title()),
         elevated(
@@ -1443,7 +1447,7 @@ pub fn agent_detail<'a>(look: Look, _: State<'a>) -> impl Children<PageMsg> + 'a
             (
             row((
                 sprite(CRAB),
-                column((text("Agents Deck 2").title(), text("personal · hungry · 2m").caption())).shrink(1),
+                session_title,
                 fusuma::spacer(),
                 tag(Tone::Warning, "hungry"),
             ))
@@ -1487,57 +1491,57 @@ pub fn agent_detail<'a>(look: Look, _: State<'a>) -> impl Children<PageMsg> + 'a
 
 /// Example: the same session on a watch: a small face with the name, its state, the level and two round buttons.
 pub fn agent_watch<'a>(look: Look, _: State<'a>) -> impl Children<PageMsg> + 'a {
-    (
-        (!look.lite).then(|| text("Agent watch").title()),
-        elevated(
-            Elevation::Raised,
-            (
-                row((
-                    sprite(CRAB).boxed(30, 24), // px: pixel-art sample aspect
-                    text("CMM server"),
-                    tag(Tone::Success, "running 3m"),
-                ))
-                .gap(look.sm)
-                .align(CrossAlign::Center),
-                text("doing now").caption(),
-                text("bash · null; do sleep 15"),
-                row((
-                    text("context"),
-                    segments(340),
-                    text_fmt(format_args!("{}%", 340 / 10)),
-                ))
-                .gap(look.sm)
-                .align(CrossAlign::Center),
-                wrap((
-                    key_value("tokens", "6.2m"),
-                    key_value("cost", "$1085"),
-                    key_value("turns", "1267"),
-                ))
-                .width(Length::Fill(1))
-                .gap(look.sm),
-                row((
-                    button("").icon(Icon::SquareTerminal),
-                    button("").icon(Icon::Pause),
-                ))
-                .gap(look.md),
-            ),
-        )
-        .padding(if look.fusuma_panels {
-            look.panel_padding
-        } else {
-            look.sm
-        })
-        .gap(if look.fusuma_panels {
-            look.panel_gap
-        } else {
-            look.xs
-        })
-        .align(CrossAlign::Stretch)
-        // At most a watch's width, centred in a wide page; a narrow page narrows it.
-        .width(Length::Fill(1))
-        .max_size(if look.lite { 200 } else { 320 }, 0) // px: watch example width, unbounded height
-        .margin_auto(true, false, true, false),
+    let watch = elevated(
+        Elevation::Raised,
+        (
+            row((
+                sprite(CRAB).boxed(30, 24), // px: pixel-art sample aspect
+                text("CMM server"),
+                tag(Tone::Success, "running 3m"),
+            ))
+            .gap(look.sm)
+            .align(CrossAlign::Center),
+            text("doing now").caption(),
+            text("bash · null; do sleep 15"),
+            row((
+                text("context"),
+                segments(340),
+                text_fmt(format_args!("{}%", 340 / 10)),
+            ))
+            .gap(look.sm)
+            .align(CrossAlign::Center),
+            wrap((
+                key_value("tokens", "6.2m"),
+                key_value("cost", "$1085"),
+                key_value("turns", "1267"),
+            ))
+            .width(Length::Fill(1))
+            .gap(look.sm),
+            row((
+                button("").icon(Icon::SquareTerminal),
+                button("").icon(Icon::Pause),
+            ))
+            .gap(look.md),
+        ),
     )
+    .padding(if look.fusuma_panels {
+        look.panel_padding
+    } else {
+        look.sm
+    })
+    .gap(if look.fusuma_panels {
+        look.panel_gap
+    } else {
+        look.xs
+    })
+    .align(CrossAlign::Stretch)
+    // At most a watch's width, centred in a wide page; a narrow page narrows it.
+    .width(Length::Fill(1));
+    #[cfg(feature = "box-model")]
+    let watch = watch
+        .max_size(if look.lite { 200 } else { 320 }, 0) // px: watch example width, unbounded height
+        .margin_auto(true, false, true, false);
+    ((!look.lite).then(|| text("Agent watch").title()), watch)
 }
 
 /// `children` side by side, wrapping onto the next line where the screen is too narrow (a tiny panel stacks them).
@@ -2380,14 +2384,7 @@ pub fn pickers<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             |t| PageMsg::TagRemove(fusuma::InputText::new(t)),
         )
     };
-    let code = || {
-        let input = fusuma::otp_input(s.otp, 4, |t| PageMsg::OtpInput(fusuma::InputText::new(t)));
-        if look.fusuma_panels {
-            input.cell_size(look.control).gap(look.sm)
-        } else {
-            input
-        }
-    };
+    let code = || fusuma::otp_input(s.otp, 4, |t| PageMsg::OtpInput(fusuma::InputText::new(t)));
     let range = || {
         column((
             fusuma::range_slider(x.range.0, x.range.1, PageMsg::RangeLow, PageMsg::RangeHigh),
@@ -3174,12 +3171,14 @@ fn boxed<'a, V: fusuma::View<PageMsg> + 'a>(
     title: &'a str,
     content: V,
 ) -> impl fusuma::View<PageMsg> + 'a {
-    card((heading(look, title), content))
+    let card = card((heading(look, title), content))
         .padding(look.panel_padding)
         .gap(look.panel_gap)
         .width(Length::Fill(1))
-        .align(CrossAlign::Stretch)
-        .align_self(fusuma::SelfAlign::Stretch)
+        .align(CrossAlign::Stretch);
+    #[cfg(feature = "box-model")]
+    let card = card.align_self(fusuma::SelfAlign::Stretch);
+    card
 }
 
 /// A card like [`boxed`] whose content is as wide as the card: what holds a tiling, lanes or a box with suggestions.
@@ -3221,7 +3220,15 @@ fn heading<'a>(look: Look, title: &'a str) -> impl fusuma::View<PageMsg> + 'a {
         };
         title_row.padding_sides(none, top, none, none)
     };
-    title_row
+    #[cfg(feature = "box-model")]
+    {
+        title_row
+    }
+    #[cfg(not(feature = "box-model"))]
+    {
+        let top = if look.fusuma_panels { look.xs } else { 0 }; // px: no inset for other designs
+        column((row(()).height(Length::Fixed(top)), title_row)).width(Length::Fill(1))
+    }
 }
 
 /// The List page.

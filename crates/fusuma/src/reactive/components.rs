@@ -12,8 +12,8 @@ use fusuma_ui::{
 };
 
 use super::{
-    Button, Children, Cx, Handler, View, ViewMarker, button, card, column, item, row, show, spacer,
-    text, text_field,
+    Button, Children, Cx, Handler, Themed, View, ViewMarker, button, card, column, item, row, show,
+    spacer, text, text_field,
 };
 
 /// A message in a card with a bar of its tone down the side: a title and a line under it.
@@ -29,18 +29,20 @@ use super::{
 /// ```
 #[must_use]
 pub fn alert<'a, M: Clone + 'a>(tone: Tone, title: &'a str, body: &'a str) -> impl View<M> + 'a {
-    row((
-        row(())
-            .width(Length::Fixed(4))
-            .height(Length::Fill(1))
-            .background(Surface::Tone(tone)),
-        column((text(title), text(body).caption())).gap(2),
-    ))
-    .padding(8)
-    .gap(8)
-    .align(CrossAlign::Stretch)
-    .background(Surface::ToneSoft(tone))
-    .round(Round::Medium)
+    Themed(move |theme: &fusuma_ui::Theme| {
+        row((
+            row(())
+                .width(Length::Fixed(theme.spacing.xs))
+                .height(Length::Fill(1))
+                .background(Surface::Tone(tone)),
+            column((text(title), text(body).caption())).gap(theme.spacing.xs),
+        ))
+        .padding(theme.spacing.md)
+        .gap(theme.spacing.sm)
+        .align(CrossAlign::Stretch)
+        .background(Surface::ToneSoft(tone))
+        .round(Round::Medium)
+    })
 }
 
 /// A solid strip of a tone with one line on it (text in black or white, whichever reads).
@@ -56,11 +58,13 @@ pub fn alert<'a, M: Clone + 'a>(tone: Tone, title: &'a str, body: &'a str) -> im
 /// ```
 #[must_use]
 pub fn banner<'a, M: Clone + 'a>(tone: Tone, message: &'a str) -> impl View<M> + 'a {
-    row((text(message),))
-        .padding(8)
-        .align(CrossAlign::Center)
-        .background(Surface::Tone(tone))
-        .round(Round::Medium)
+    Themed(move |theme: &fusuma_ui::Theme| {
+        row((text(message),))
+            .padding(theme.spacing.md)
+            .align(CrossAlign::Center)
+            .background(Surface::Tone(tone))
+            .round(Round::Medium)
+    })
 }
 
 /// A short word in a pill of a tone: a status, a count, a label.
@@ -76,11 +80,13 @@ pub fn banner<'a, M: Clone + 'a>(tone: Tone, message: &'a str) -> impl View<M> +
 /// ```
 #[must_use]
 pub fn tag<'a, M: Clone + 'a>(tone: Tone, label: &'a str) -> impl View<M> + 'a {
-    row((text(label).caption(),))
-        .padding(4)
-        .align(CrossAlign::Center)
-        .background(Surface::Tone(tone))
-        .round(Round::Full)
+    Themed(move |theme: &fusuma_ui::Theme| {
+        row((text(label).caption(),))
+            .padding(theme.spacing.sm)
+            .align(CrossAlign::Center)
+            .background(Surface::Tone(tone))
+            .round(Round::Full)
+    })
 }
 
 /// A number with its name and, under it, how it changed (a tag in the tone of the change).
@@ -101,13 +107,15 @@ pub fn stat_card<'a, M: Clone + 'a>(
     change: &'a str,
     tone: Tone,
 ) -> impl View<M> + 'a {
-    card((
-        text(label).caption(),
-        text(value).title(),
-        tag(tone, change),
-    ))
-    .padding(8)
-    .gap(4)
+    Themed(move |theme: &fusuma_ui::Theme| {
+        card((
+            text(label).caption(),
+            text(value).title(),
+            tag(tone, change),
+        ))
+        .padding(theme.spacing.md)
+        .gap(theme.spacing.sm)
+    })
 }
 
 /// What to show when there is nothing to show: a title and a sentence, centred; put an action under it in the same column.
@@ -123,11 +131,13 @@ pub fn stat_card<'a, M: Clone + 'a>(
 /// ```
 #[must_use]
 pub fn empty_state<'a, M: Clone + 'a>(title: &'a str, hint: &'a str) -> impl View<M> + 'a {
-    column((text(title).title(), text(hint).caption()))
-        .gap(4)
-        .padding(8)
-        .align(CrossAlign::Center)
-        .width(Length::Fill(1))
+    Themed(move |theme: &fusuma_ui::Theme| {
+        column((text(title).title(), text(hint).caption()))
+            .gap(theme.spacing.sm)
+            .padding(theme.spacing.md)
+            .align(CrossAlign::Center)
+            .width(Length::Fill(1))
+    })
 }
 
 /// A grey bar where something will load (a line of text is about `height` 12). Still, so it costs an e-paper panel nothing.
@@ -169,12 +179,18 @@ pub fn snackbar<'a, M: Clone + 'a>(
     action: &'a str,
     on_action: M,
 ) -> impl View<M> + 'a {
-    row((text(message), spacer(), button(action).on_press(on_action)))
-        .padding(8)
-        .gap(8)
+    Themed(move |theme: &fusuma_ui::Theme| {
+        row((
+            text(message),
+            spacer(),
+            button(action).on_press(on_action.clone()),
+        ))
+        .padding(theme.spacing.md)
+        .gap(theme.spacing.sm)
         .align(CrossAlign::Center)
         .background(Surface::Raised)
         .round(Round::Medium)
+    })
 }
 
 /// A choice that can be switched on and off: a filter, a tag to pick. It is a button that is filled with the main

@@ -2108,12 +2108,9 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
     .align(CrossAlign::Stretch)
     .background(backdrop);
     // The showcase fills its window, however wide: the layout follows the window, with no column stopping in the middle.
-    let widest = 0;
-    let page_column = page_column
-        .width(Length::Fill(1))
-        .height(Length::Fill(1))
-        .max_size(widest, 0)
-        .margin_auto(true, false, true, false);
+    let page_column = page_column.width(Length::Fill(1)).height(Length::Fill(1));
+    #[cfg(feature = "box-model")]
+    let page_column = page_column.margin_auto(true, false, true, false);
 
     // On a screen with rounded corners the page sits inside a frame of the screen's own background, so nothing lands
     // where the corners cut it off. On a rectangle there is no frame.
@@ -2406,7 +2403,6 @@ fn page_look(
         } else {
             theme.row() + sp.sm
         },
-        control: theme.control(),
         columns: if cells { 1 } else { rsp.columns },
         fusuma_panels,
         frost_floor: theme.decor.frost_floor != 0,
@@ -3974,7 +3970,6 @@ mod tests {
             let card = tree.parent(content).unwrap();
             let heading = tree.first_child(card).unwrap();
             let label = tree.find(pages::wid::LIST_LABEL).unwrap();
-            #[cfg(feature = "box-model")]
             let title = tree
                 .rect(tree.find_text(heading, "Items").unwrap())
                 .unwrap();
@@ -3989,8 +3984,32 @@ mod tests {
             assert_eq!(heading.y - card.y, space, "{density:?}");
             assert_eq!(list.y - heading.bottom(), space, "{density:?}");
             assert_eq!(label.y - list.bottom(), space, "{density:?}");
-            #[cfg(feature = "box-model")]
             assert!(title.y - card.y > list.y - heading.bottom(), "{density:?}");
+        }
+    }
+
+    #[cfg(not(feature = "box-model"))]
+    #[test]
+    fn regression_featureless_heading_inset_follows_design() {
+        for design in [Design::Fusuma, Design::Cyberdeck, Design::Glass] {
+            let (mut s, mut r) = app();
+            choose_design(&mut s, design);
+            go(&mut s, Page::List);
+            s.frame(&mut r).unwrap();
+            let tree = s.tree();
+            let list = tree.find(pages::wid::LIST).unwrap();
+            let card = tree.parent(tree.parent(list).unwrap()).unwrap();
+            let heading = tree.first_child(card).unwrap();
+            let inset = tree.first_child(heading).unwrap();
+            assert_eq!(
+                tree.rect(inset).unwrap().h,
+                if design == Design::Fusuma {
+                    s.theme().spacing.xs
+                } else {
+                    0
+                },
+                "{design:?}"
+            );
         }
     }
 

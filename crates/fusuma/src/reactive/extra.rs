@@ -92,28 +92,23 @@ pub fn otp_input<'a, M: Clone + 'a>(
     len: usize,
     on_input: fn(&str) -> M,
 ) -> OtpInput<'a, M> {
-    let theme = fusuma_ui::Theme::FUSUMA;
     OtpInput {
         value,
         len,
         on_input,
-        width: theme
-            .control_height
-            .saturating_sub(theme.spacing.sm + theme.spacing.xs),
-        height: theme.control_height,
-        gap: theme.spacing.sm,
+        size: None,
+        gap: None,
     }
 }
 
-/// A one-time-code view. Use [`OtpInput::cell_size`] to follow the current theme's control height.
+/// A one-time-code view. Boxes default to the active theme's control size and small spacing.
 #[derive(Clone, Copy, Debug)]
 pub struct OtpInput<'a, M> {
     value: &'a str,
     len: usize,
     on_input: fn(&str) -> M,
-    width: u32,
-    height: u32,
-    gap: u32,
+    size: Option<u32>,
+    gap: Option<u32>,
 }
 
 impl<'a, M: Clone + 'a> OtpInput<'a, M> {
@@ -127,8 +122,7 @@ impl<'a, M: Clone + 'a> OtpInput<'a, M> {
     /// ```
     #[must_use]
     pub const fn cell_size(mut self, side: u32) -> Self {
-        self.width = side;
-        self.height = side;
+        self.size = Some(side);
         self
     }
 
@@ -142,13 +136,15 @@ impl<'a, M: Clone + 'a> OtpInput<'a, M> {
     /// ```
     #[must_use]
     pub const fn gap(mut self, gap: u32) -> Self {
-        self.gap = gap;
+        self.gap = Some(gap);
         self
     }
 
-    fn view(&self) -> impl View<M> + '_ {
+    fn view(&self, theme: &fusuma_ui::Theme) -> impl View<M> + '_ {
         let (value, len, on_input) = (self.value, self.len.min(OTP_MAX), self.on_input);
-        let (width, height, gap) = (self.width, self.height, self.gap);
+        let width = self.size.unwrap_or(theme.control());
+        let height = width;
+        let gap = self.gap.unwrap_or(theme.spacing.sm);
         let typed = value.chars().count();
         column((
             row((each(
@@ -187,11 +183,11 @@ impl<M: Clone> View<M> for OtpInput<'_, M> {
         cx: &mut Cx<'_, M, N, K>,
         parent: Option<NodeId>,
     ) -> Result<NodeId, BuildError> {
-        self.view().build(cx, parent)
+        self.view(cx.theme).build(cx, parent)
     }
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
-        self.view().rebuild(cx, node);
+        self.view(cx.theme).rebuild(cx, node);
     }
 }
 

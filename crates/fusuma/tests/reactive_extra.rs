@@ -133,12 +133,12 @@ fn a_one_time_code_shows_what_is_typed_in_its_boxes_and_never_more_than_it_has()
         .filter(|s| s.name.len() == 1 && s.name != " ")
         .count();
     assert_eq!(boxes, 4, "{:?}", p.names());
-    // Each box is 36 by 44, whatever the text in it.
+    // Each box is square at the active control size, whatever the text in it.
     let col = p.tree.children(p.tree.root_id().unwrap()).next().unwrap();
     let boxes = p.tree.children(p.tree.children(col).next().unwrap());
     for b in boxes {
         let r = p.tree.rect(b).unwrap();
-        assert_eq!((r.w, r.h), (36, 44), "{r:?}");
+        assert_eq!((r.w, r.h), (THEME.control(), THEME.control()), "{r:?}");
     }
     // A box count past the most is cut.
     let mut q = Page::new(&otp_input("", 40, |_| E::Input));

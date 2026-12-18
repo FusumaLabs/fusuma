@@ -129,16 +129,17 @@ impl<M: Clone, T, V: View<M>, F: Fn(&T) -> V> Part<M> for Each<'_, T, F> {
 }
 
 /// A view that is made again only when `value` (a 16-bit version or hash the app computes from what the view shows; two
-/// different values that collide are not told apart) is not what it was: while it is the same the whole subtree is skipped, and its messages are kept as they were.
+/// different values that collide are not told apart) or the active theme changes. While both stay the same the whole
+/// subtree is skipped and its messages are kept. A theme change revisits it once.
 #[derive(Clone, Copy, Debug)]
 pub struct Memo<V> {
     value: u32,
     view: V,
 }
 
-/// `view`, skipped while `value` stays the same.
+/// `view`, skipped while `value` and the active theme stay the same.
 ///
-/// `value` stands for what the view is made from: when it is the same as last time the whole subtree is left alone. Pick a value that changes whenever the view would (a counter you bump, a hash with [`stamp`]).
+/// `value` stands for what the view is made from: when it and the active theme are the same as last time the whole subtree is left alone. Pick a value that changes whenever the view would (a counter you bump, a hash with [`stamp`]).
 ///
 /// # Example
 ///
@@ -170,7 +171,7 @@ impl<M: Clone, V: View<M>> View<M> for Memo<V> {
     }
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
-        if cx.tree.memo_of(node) == self.value {
+        if !cx.theme_changed && cx.tree.memo_of(node) == self.value {
             cx.msgs.carry_over(cx.tree, node);
         } else {
             let now = cx.rebuild(&self.view, node);
@@ -217,8 +218,8 @@ pub fn stamp<K: core::hash::Hash + ?Sized>(key: &K) -> u32 {
     h.0
 }
 
-/// A view made from `key` by `build`, and not made at all while the key stays the same: the closure is not called, the
-/// subtree is not visited and its messages are kept. `key` is everything the subtree shows or reads: what the state holds
+/// A view made from `key` by `build`. While the key and active theme stay the same the closure is not called, the
+/// subtree is not visited and its messages are kept. A theme change revisits it once. `key` is everything the subtree shows or reads: what the state holds
 /// for it and what it takes from the [`Env`](crate::Env) ([`Env::stamp`](crate::Env::stamp)). A key that leaves something
 /// out leaves the old picture in place.
 ///
@@ -237,7 +238,7 @@ pub struct Lazy<F> {
     build: F,
 }
 
-/// `build()`, called only when `key` is not what it was.
+/// `build()`, called when `key` or the active theme changes.
 ///
 /// # Example
 ///
@@ -269,7 +270,7 @@ impl<M: Clone, V: View<M>, F: Fn() -> V> View<M> for Lazy<F> {
     }
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
-        if cx.tree.memo_of(node) == self.stamp {
+        if !cx.theme_changed && cx.tree.memo_of(node) == self.stamp {
             cx.msgs.carry_over(cx.tree, node);
         } else {
             let now = cx.rebuild(&(self.build)(), node);
