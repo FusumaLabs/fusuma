@@ -63,10 +63,10 @@ def main [--skip-fmt, --skip-test, --skip-nu] {
     if not $skip_test {
         # Separate invocations prevent workspace feature unification from enabling alloc in the chip build.
         $ok = (run_step "sumie chip tests: no alloc" {
-            cargo test --release -p sumie --no-default-features --lib --test chip
+            cargo test --release -p sumie --no-default-features --lib --test chip --test frame_contract
         }) and $ok
         $ok = (run_step "sumie chip tests: bitmap fonts and icons, no alloc" {
-            cargo test --release -p sumie --no-default-features --features fonts,icons --lib --test chip
+            cargo test --release -p sumie --no-default-features --features fonts,icons --lib --test chip --test frame_contract
         }) and $ok
         $ok = (run_step "cargo test --workspace" { cargo test --workspace --all-features }) and $ok
     }

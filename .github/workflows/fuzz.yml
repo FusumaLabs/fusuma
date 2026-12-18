@@ -37,4 +37,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: fuzz-artifacts
-          path: fuzz/artifacts/
+          path: |
+            fuzz/artifacts/
+            fuzz/chip/artifacts/

@@ -1,0 +1,23 @@
+[package]
+name = "fusuma-chip-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Separate from fuzz/Cargo.toml: its desktop sumie features would enable alloc here too.
+[dependencies]
+libfuzzer-sys = "0.4"
+fusuma-render = { path = "../../crates/fusuma-render" }
+sumie = { path = "../../crates/sumie", default-features = false }
+
+[workspace]
+
+[[bin]]
+name = "sumie_cpu_565"
+path = "fuzz_targets/sumie_cpu_565.rs"
+test = false
+doc = false
+bench = false

@@ -45,4 +45,6 @@ jobs:
         uses: actions/upload-artifact@v3
         with:
           name: fuzz-artifacts
-          path: fuzz/artifacts/
+          path: |
+            fuzz/artifacts/
+            fuzz/chip/artifacts/

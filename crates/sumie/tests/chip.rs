@@ -1,8 +1,8 @@
 //! Chip-tier RGB565 scenes and a seeded drawing test, using fixed storage throughout.
 #![cfg(not(feature = "alloc"))]
 
-use fusuma_render::{Color, PathCmd, Point, Rect, Renderer};
-use sumie::{Embedded, Frame};
+use fusuma_render::{Color, PathCmd, Point, Rect, Renderer, effects::Gradient};
+use sumie::{Embedded, Frame, Frame32};
 
 const W: usize = 24;
 const H: usize = 20;
@@ -71,6 +71,88 @@ fn rgb565_scene_matches_scalar_cpu_reference() {
     assert_eq!(r.target().pixels(), &expected);
 }
 
+// RGBA is opaque here: convert 0xAARRGGBB by truncating R/B to 5 bits and G to 6.
+// RGB565 quantizes its inputs and each blend instead of only the final pixel, so a
+// channel may differ by one 565 level after one operation (two for a faded layer).
+fn render_feature<R: Renderer>(r: &mut R, case: usize) {
+    r.clear(Color::rgb(40, 100, 160)).expect("clear");
+    r.clip(Rect::new(2, 2, 19, 16)).expect("clip");
+    let color = Color::rgba(225, 85, 45, 193);
+    let curve = [
+        PathCmd::MoveTo(Point::new(1, 15)),
+        PathCmd::QuadTo(Point::new(5, -2), Point::new(12, 8)),
+        PathCmd::CubicTo(Point::new(15, 20), Point::new(23, 0), Point::new(22, 16)),
+        PathCmd::Close,
+    ];
+    match case {
+        0 => r
+            .fill_rect(Rect::new(0, 0, 23, 18), 6, color)
+            .expect("rounded rectangle"),
+        1 => r.fill_path(&curve, color).expect("filled curves"),
+        2 => r.stroke_path(&curve, 3, color).expect("stroked curves"),
+        3 => r
+            .fill_gradient(
+                Rect::new(0, 0, 23, 18),
+                4,
+                Gradient::horizontal(Color::rgb(18, 220, 73), Color::rgb(231, 15, 185)),
+            )
+            .expect("gradient"),
+        4 => {
+            assert!(r.push_layer(Rect::new(1, 1, 21, 17), 137).expect("layer"));
+            r.fill_rect(Rect::new(0, 0, 23, 18), 5, color)
+                .expect("layer contents");
+            r.pop_layer().expect("pop layer");
+        }
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn chip_features_follow_the_opaque_rgba_cpu_reference() {
+    for case in 0..5 {
+        let mut chip = Embedded::with_layers(
+            Frame::new(W as u16, H as u16, [0; W * H]).expect("array fits"),
+            [0u16; W * H],
+        );
+        let mut rgba = Embedded::with_layers(
+            Frame32::new(W as u16, H as u16, [0; W * H]).expect("array fits"),
+            [0u32; W * H],
+        );
+        render_feature(&mut chip, case);
+        render_feature(&mut rgba, case);
+        let mut changed = 0;
+        for (i, (&a, &b)) in chip
+            .target()
+            .pixels()
+            .iter()
+            .zip(rgba.target().pixels())
+            .enumerate()
+        {
+            assert_eq!(b >> 24, 255, "case {case}, pixel {i}: RGBA must be opaque");
+            let p = Point::new((i % W) as i32, (i / W) as i32);
+            if !Rect::new(2, 2, 19, 16).contains(p) {
+                assert_eq!(
+                    a,
+                    packed(Color::rgb(40, 100, 160)),
+                    "case {case}, outside clip {p:?}"
+                );
+            }
+            let expected = (((b >> 19) & 31) << 11) | (((b >> 10) & 63) << 5) | ((b >> 3) & 31);
+            let actual = u32::from(a);
+            for (shift, mask) in [(11, 31), (5, 63), (0, 31)] {
+                let left = (actual >> shift) & mask;
+                let right = (expected >> shift) & mask;
+                assert!(
+                    left.abs_diff(right) <= if case == 4 { 2 } else { 1 },
+                    "case {case}, pixel {i}, channel {shift}: {a:04x} vs {expected:04x} (RGBA {b:08x})"
+                );
+            }
+            changed += usize::from(a != packed(Color::rgb(40, 100, 160)));
+        }
+        assert!(changed > 20, "case {case} drew too little: {changed}");
+    }
+}
+
 // Reproducible fuzzing in CI without a libFuzzer dependency or a heap on the tested path.
 #[test]
 fn seeded_rgb565_rectangles_and_paths_match_scalar_cpu_reference() {
@@ -79,7 +161,7 @@ fn seeded_rgb565_rectangles_and_paths_match_scalar_cpu_reference() {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (seed >> 24) as u8
     };
-    for case in 0..512 {
+    for case in 0..8192 {
         let mut r = chip();
         let mut expected = [0; W * H];
         let bg = Color::rgb(byte(), byte(), byte());

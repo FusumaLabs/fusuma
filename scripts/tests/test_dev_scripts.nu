@@ -7,7 +7,7 @@ use runner.nu *
 use ../remotes.nu [REMOTES targets git_args]
 use ../tools.nu [TOOLS TARGETS missing install_args]
 use ../gitea_run.nu [dispatch_url]
-use ../ci/fuzz_all.nu [fuzz_args toolchains FALLBACK_DAYS]
+use ../ci/fuzz_all.nu [fuzz_args toolchains FALLBACK_DAYS FUZZ_DIRS]
 
 def "test remotes: all hosts, github first" [] {
     assert equal ($REMOTES | columns) ["origin" "gitea-starscream" "gitea-microlab" "codeberg"]
@@ -47,8 +47,9 @@ def "test gitea_run: dispatch url" [] {
 }
 
 def "test fuzz_all: the chosen toolchain with a time limit" [] {
-    assert equal (fuzz_args nightly parse 30) [+nightly fuzz run parse -- -max_total_time=30]
-    assert equal (fuzz_args nightly-2026-10-25 parse 30) [+nightly-2026-10-25 fuzz run parse -- -max_total_time=30]
+    assert equal $FUZZ_DIRS [fuzz fuzz/chip]
+    assert equal (fuzz_args nightly fuzz parse 30) [+nightly fuzz run parse --fuzz-dir fuzz -- -max_total_time=30]
+    assert equal (fuzz_args nightly-2026-10-25 fuzz/chip sumie_cpu_565 30) [+nightly-2026-10-25 fuzz run sumie_cpu_565 --fuzz-dir fuzz/chip -- -max_total_time=30]
 }
 
 def "test fuzz_all: latest nightly first then dated fallbacks" [] {
