@@ -126,7 +126,7 @@ impl<T> Inbox<T> {
             Mode::Live => place.value.take(),
             Mode::Record { takes, copy } => {
                 let got = place.value.take();
-                takes.push(got.as_ref().map(&*copy));
+                takes.push(got.as_ref().map(*copy));
                 got
             }
             Mode::Replay(left) => left.pop_front().flatten(),

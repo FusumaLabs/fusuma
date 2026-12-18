@@ -1257,7 +1257,7 @@ impl<const N: usize> Tree<N> {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-    use std::string::{String, ToString};
+    use std::string::String;
     use std::sync::Mutex;
     use std::vec::Vec;
 
@@ -1533,7 +1533,7 @@ mod tests {
         t.pointer(Pointer::Up(Point::new(p.x, p.y - 30)));
         let log = S.log();
         assert!(log[0].starts_with("Down"), "{log:?}");
-        assert!(log.contains(&"Cancel".to_string()), "{log:?}");
+        assert!(log.iter().any(|entry| entry == "Cancel"), "{log:?}");
         assert!(
             !log.iter().any(|l| l.starts_with("Up")),
             "a cancelled press has no release: {log:?}"
