@@ -12,7 +12,7 @@
 use taffy::prelude as t;
 use taffy::prelude::{FromLength as _, TaffyAuto as _, TaffyMaxContent as _};
 use tsubo::tree::{Nodes, Style, layout};
-use tsubo::{CrossAlign, Length, Rect, SelfAlign, Size, Track, TrackSize};
+use tsubo::{CrossAlign, Justify, Length, Rect, SelfAlign, Size, Track, TrackSize};
 
 type Kid = (u32, u32, [u32; 4], u8, bool, Option<SelfAlign>);
 
@@ -145,6 +145,592 @@ fn read(tree: &t::TaffyTree<()>, kids: &[t::NodeId]) -> Vec<Rect> {
             )
         })
         .collect()
+}
+
+/// A fixed width is compared exactly; only distributed wrapped-line x positions may differ by one pixel.
+fn same_wrapped_flex(a: Rect, b: Rect, justify: Justify) -> bool {
+    let distributed = matches!(
+        justify,
+        Justify::SpaceBetween | Justify::SpaceAround | Justify::SpaceEvenly
+    );
+    a.w == b.w
+        && a.h == b.h
+        && a.y == b.y
+        && if distributed {
+            a.x.abs_diff(b.x) <= 1
+        } else {
+            a.x == b.x
+        }
+}
+
+/// Returns both rounded layouts and Taffy's unrounded (x, width), for the reference's float-rounding pin.
+fn wrapped_flex_layouts(
+    widths: &[u32],
+    grow: bool,
+    shrink: u32,
+    justify: Justify,
+) -> (Vec<Rect>, Vec<Rect>, Vec<(f32, f32)>) {
+    let mut ours = Flat::new(Style {
+        wrap: true,
+        width: Length::Fixed(100),
+        justify,
+        ..Style::DEFAULT
+    });
+    let mut taffy = t::TaffyTree::<()>::new();
+    let mut ids = Vec::new();
+    for &w in widths {
+        ours.add(
+            Style {
+                width: if grow {
+                    Length::Fill(1)
+                } else {
+                    Length::Fixed(w)
+                },
+                height: Length::Fixed(10),
+                basis: if grow { w } else { 0 },
+                shrink,
+                ..Style::DEFAULT
+            },
+            Size::default(),
+        );
+        ids.push(
+            taffy
+                .new_leaf(t::Style {
+                    size: t::Size {
+                        width: if grow {
+                            t::Dimension::AUTO
+                        } else {
+                            t::Dimension::from_length(w as f32)
+                        },
+                        height: t::Dimension::from_length(10.0),
+                    },
+                    flex_basis: if grow {
+                        t::Dimension::from_length(w as f32)
+                    } else {
+                        t::Dimension::AUTO
+                    },
+                    flex_grow: f32::from(grow),
+                    flex_shrink: shrink as f32,
+                    min_size: t::Size {
+                        width: t::LengthPercentageAuto::from_length(0.0),
+                        height: t::LengthPercentageAuto::AUTO,
+                    },
+                    ..Default::default()
+                })
+                .unwrap(),
+        );
+    }
+    let root = taffy
+        .new_with_children(
+            t::Style {
+                display: t::Display::Flex,
+                flex_wrap: t::FlexWrap::Wrap,
+                size: t::Size {
+                    width: t::Dimension::from_length(100.0),
+                    height: t::Dimension::AUTO,
+                },
+                align_items: t::AlignItems::START,
+                justify_content: match justify {
+                    Justify::Start => t::JustifyContent::START,
+                    Justify::Center => t::JustifyContent::CENTER,
+                    Justify::End => t::JustifyContent::END,
+                    Justify::SpaceBetween => t::JustifyContent::SPACE_BETWEEN,
+                    Justify::SpaceAround => t::JustifyContent::SPACE_AROUND,
+                    Justify::SpaceEvenly => t::JustifyContent::SPACE_EVENLY,
+                },
+                ..Default::default()
+            },
+            &ids,
+        )
+        .unwrap();
+    taffy.compute_layout(root, t::Size::MAX_CONTENT).unwrap();
+    let unrounded = ids
+        .iter()
+        .map(|&id| {
+            let layout = taffy.unrounded_layout(id);
+            (layout.location.x, layout.size.width)
+        })
+        .collect();
+    (ours.run(), read(&taffy, &ids), unrounded)
+}
+
+/// Two or more flex lines must settle each line independently, as Taffy does.
+fn wrapped_flex_case(widths: &[u32], grow: bool, shrink: u32, justify: Justify) {
+    let (actual, mut expected, unrounded) = wrapped_flex_layouts(widths, grow, shrink, justify);
+    if !grow
+        && matches!(
+            justify,
+            Justify::SpaceBetween | Justify::SpaceAround | Justify::SpaceEvenly
+        )
+    {
+        // Taffy's absolute-edge rounding can report 15px for a fixed 14px item at a fractional x.
+        // Compare its unrounded integral width exactly instead; never allow a size tolerance.
+        for (rect, &(_, width)) in expected.iter_mut().zip(&unrounded) {
+            assert_eq!(
+                width.fract(),
+                0.0,
+                "fixed flexed width was fractional: {width}"
+            );
+            rect.w = width as u32;
+        }
+    }
+    assert!(
+        actual
+            .iter()
+            .zip(&expected)
+            .all(|(&a, &b)| same_wrapped_flex(a, b, justify)),
+        "widths={widths:?} grow={grow} shrink={shrink} justify={justify:?}\nours={actual:?}\ntaffy={expected:?}"
+    );
+}
+
+#[test]
+fn regression_wrapped_oracle_only_tolerates_one_pixel_of_distributed_x() {
+    let a = Rect::new(10, 20, 14, 10);
+    for how in [
+        Justify::SpaceBetween,
+        Justify::SpaceAround,
+        Justify::SpaceEvenly,
+    ] {
+        assert!(same_wrapped_flex(a, Rect::new(11, 20, 14, 10), how));
+        assert!(!same_wrapped_flex(a, Rect::new(12, 20, 14, 10), how));
+        assert!(!same_wrapped_flex(a, Rect::new(10, 21, 14, 10), how));
+        assert!(!same_wrapped_flex(a, Rect::new(10, 20, 15, 10), how));
+        assert!(!same_wrapped_flex(a, Rect::new(10, 20, 14, 11), how));
+    }
+    for how in [Justify::Start, Justify::Center, Justify::End] {
+        assert!(!same_wrapped_flex(a, Rect::new(11, 20, 14, 10), how));
+    }
+}
+
+#[test]
+fn regression_wrapped_lines_grow_independently_like_taffy() {
+    wrapped_flex_case(&[40, 40, 40], true, 0, Justify::Start);
+    wrapped_flex_case(&[30, 30, 30, 30], true, 0, Justify::Start);
+}
+
+#[test]
+fn regression_wrapped_oversized_child_shrinks_like_taffy() {
+    wrapped_flex_case(&[140, 40], false, 1, Justify::Start);
+}
+
+/// Taffy accumulates f32 to 59.499996 instead of the exact 59.5 and rounds absolute edges,
+/// so it reports x=59 and width=15 for the fixed 14px third child; tsubo keeps x=60 and width=14.
+#[test]
+#[expect(
+    non_snake_case,
+    reason = "KNOWN_ marks Taffy's float-rounding divergence"
+)]
+fn KNOWN_wrapped_space_around_keeps_the_exact_fixed_width() {
+    let (ours, taffy, unrounded) =
+        wrapped_flex_layouts(&[14, 36, 14, 1, 16, 80], false, 0, Justify::SpaceAround);
+    assert_eq!(
+        ours,
+        [
+            Rect::new(2, 0, 14, 10),
+            Rect::new(20, 0, 36, 10),
+            Rect::new(60, 0, 14, 10),
+            Rect::new(77, 0, 1, 10),
+            Rect::new(82, 0, 16, 10),
+            Rect::new(10, 10, 80, 10)
+        ]
+    );
+    assert_eq!(taffy[2], Rect::new(59, 0, 15, 10));
+    assert_eq!(unrounded[2], (59.499_996, 14.0));
+}
+
+#[test]
+fn regression_wrapped_lines_justify_independently_like_taffy() {
+    for justify in [
+        Justify::Start,
+        Justify::Center,
+        Justify::End,
+        Justify::SpaceBetween,
+        Justify::SpaceAround,
+        Justify::SpaceEvenly,
+    ] {
+        wrapped_flex_case(&[40, 40, 40], false, 0, justify);
+    }
+}
+
+#[test]
+fn regression_wrapped_weighted_growth_with_bounds_and_gaps_matches_taffy() {
+    let mut ours = Flat::new(Style {
+        wrap: true,
+        width: Length::Fixed(100),
+        gap: 2,
+        ..Style::DEFAULT
+    });
+    let mut taffy = t::TaffyTree::<()>::new();
+    let mut ids = Vec::new();
+    for (basis, weight, max) in [(22, 1, 25), (25, 2, 100), (30, 3, 100), (58, 1, 100)] {
+        ours.add(
+            Style {
+                width: Length::Fill(weight),
+                basis,
+                max: Size::new(max, u32::MAX),
+                height: Length::Fixed(10),
+                ..Style::DEFAULT
+            },
+            Size::default(),
+        );
+        ids.push(
+            taffy
+                .new_leaf(t::Style {
+                    size: t::Size {
+                        width: t::Dimension::AUTO,
+                        height: t::Dimension::from_length(10.0),
+                    },
+                    max_size: t::Size {
+                        width: t::LengthPercentageAuto::from_length(max as f32),
+                        height: t::LengthPercentageAuto::AUTO,
+                    },
+                    flex_basis: t::Dimension::from_length(basis as f32),
+                    flex_grow: f32::from(weight),
+                    flex_shrink: 0.0,
+                    ..Default::default()
+                })
+                .unwrap(),
+        );
+    }
+    let root = taffy
+        .new_with_children(
+            t::Style {
+                flex_wrap: t::FlexWrap::Wrap,
+                size: t::Size {
+                    width: t::Dimension::from_length(100.0),
+                    height: t::Dimension::AUTO,
+                },
+                gap: t::Size {
+                    width: t::LengthPercentage::from_length(2.0),
+                    height: t::LengthPercentage::from_length(2.0),
+                },
+                align_items: t::AlignItems::START,
+                ..Default::default()
+            },
+            &ids,
+        )
+        .unwrap();
+    taffy.compute_layout(root, t::Size::MAX_CONTENT).unwrap();
+    assert_eq!(ours.run(), read(&taffy, &ids));
+}
+
+#[test]
+fn wrapped_weighted_growth_with_bounds_matches_taffy() {
+    let (seed, cases) = plan();
+    let mut r = Rng(seed);
+    for case in 0..cases {
+        let gap = r.next(5);
+        let mut ours = Flat::new(Style {
+            wrap: true,
+            width: Length::Fixed(100),
+            gap,
+            ..Style::DEFAULT
+        });
+        let mut taffy = t::TaffyTree::<()>::new();
+        let mut ids = Vec::new();
+        let mut specs = Vec::new();
+        for _ in 0..3 + r.next(7) {
+            let basis = 5 + r.next(120);
+            let weight = 1 + r.next(4) as u16;
+            let min = r.next(60);
+            let max = 10 + r.next(140);
+            let (left, right) = (r.next(7), r.next(7));
+            specs.push((basis, weight, min, max, left, right));
+            ours.add(
+                Style {
+                    width: Length::Fill(weight),
+                    basis,
+                    min: Size::new(min, 0),
+                    max: Size::new(max, u32::MAX),
+                    margin: [left, 0, right, 0],
+                    height: Length::Fixed(10),
+                    ..Style::DEFAULT
+                },
+                Size::default(),
+            );
+            ids.push(
+                taffy
+                    .new_leaf(t::Style {
+                        margin: t::Rect {
+                            left: t::length(left as f32),
+                            right: t::length(right as f32),
+                            top: t::length(0.0),
+                            bottom: t::length(0.0),
+                        },
+                        size: t::Size {
+                            width: t::Dimension::AUTO,
+                            height: t::Dimension::from_length(10.0),
+                        },
+                        min_size: t::Size {
+                            width: t::LengthPercentageAuto::from_length(min as f32),
+                            height: t::LengthPercentageAuto::AUTO,
+                        },
+                        max_size: t::Size {
+                            width: t::LengthPercentageAuto::from_length(max as f32),
+                            height: t::LengthPercentageAuto::AUTO,
+                        },
+                        flex_basis: t::Dimension::from_length(basis as f32),
+                        flex_grow: f32::from(weight),
+                        flex_shrink: 0.0,
+                        ..Default::default()
+                    })
+                    .unwrap(),
+            );
+        }
+        let root = taffy
+            .new_with_children(
+                t::Style {
+                    flex_wrap: t::FlexWrap::Wrap,
+                    size: t::Size {
+                        width: t::Dimension::from_length(100.0),
+                        height: t::Dimension::AUTO,
+                    },
+                    gap: t::Size {
+                        width: t::LengthPercentage::from_length(gap as f32),
+                        height: t::LengthPercentage::from_length(gap as f32),
+                    },
+                    align_items: t::AlignItems::START,
+                    ..Default::default()
+                },
+                &ids,
+            )
+            .unwrap();
+        taffy.compute_layout(root, t::Size::MAX_CONTENT).unwrap();
+        assert_eq!(
+            ours.run(),
+            read(&taffy, &ids),
+            "seed {seed} case {case} gap {gap} kids {specs:?}"
+        );
+    }
+}
+
+#[test]
+fn regression_wrapped_auto_margins_match_taffy() {
+    for width in [90, 91] {
+        for justify in [Justify::Start, Justify::Center] {
+            wrapped_auto_margins_case(width, justify);
+        }
+    }
+}
+
+fn wrapped_auto_margins_case(width: u32, justify: Justify) {
+    let mut ours = Flat::new(Style {
+        wrap: true,
+        width: Length::Fixed(width),
+        justify,
+        ..Style::DEFAULT
+    });
+    let mut taffy = t::TaffyTree::<()>::new();
+    let mut ids = Vec::new();
+    for _ in 0..5 {
+        ours.add(
+            Style {
+                width: Length::Fixed(20),
+                height: Length::Fixed(10),
+                auto_margin: [true, false, false, false],
+                ..Style::DEFAULT
+            },
+            Size::default(),
+        );
+        ids.push(
+            taffy
+                .new_leaf(t::Style {
+                    size: t::Size {
+                        width: t::Dimension::from_length(20.0),
+                        height: t::Dimension::from_length(10.0),
+                    },
+                    margin: t::Rect {
+                        left: t::LengthPercentageAuto::AUTO,
+                        right: t::LengthPercentageAuto::from_length(0.0),
+                        top: t::LengthPercentageAuto::from_length(0.0),
+                        bottom: t::LengthPercentageAuto::from_length(0.0),
+                    },
+                    flex_shrink: 0.0,
+                    ..Default::default()
+                })
+                .unwrap(),
+        );
+    }
+    let root = taffy
+        .new_with_children(
+            t::Style {
+                flex_wrap: t::FlexWrap::Wrap,
+                size: t::Size {
+                    width: t::Dimension::from_length(width as f32),
+                    height: t::Dimension::AUTO,
+                },
+                justify_content: if justify == Justify::Start {
+                    t::JustifyContent::START
+                } else {
+                    t::JustifyContent::CENTER
+                },
+                align_items: t::AlignItems::START,
+                ..Default::default()
+            },
+            &ids,
+        )
+        .unwrap();
+    taffy.compute_layout(root, t::Size::MAX_CONTENT).unwrap();
+    assert_eq!(ours.run(), read(&taffy, &ids));
+}
+
+/// Flow reversal was not supported before wrapped flex; enabling flex must not reverse margins as a side effect.
+#[test]
+fn regression_wrapped_justify_does_not_reverse_asymmetric_margins() {
+    let run = |reverse| {
+        let mut ours = Flat::new(Style {
+            wrap: true,
+            width: Length::Fixed(100),
+            justify: Justify::Center,
+            reverse,
+            ..Style::DEFAULT
+        });
+        for margin in [[7, 0, 2, 0], [3, 0, 4, 0]] {
+            ours.add(
+                Style {
+                    width: Length::Fixed(40),
+                    height: Length::Fixed(10),
+                    margin,
+                    ..Style::DEFAULT
+                },
+                Size::default(),
+            );
+        }
+        ours.run()
+    };
+    let expected = vec![Rect::new(9, 0, 40, 10), Rect::new(54, 0, 40, 10)];
+    assert_eq!(run(false), expected);
+    assert_eq!(run(true), expected);
+}
+
+#[test]
+fn regression_wrapped_growth_updates_aspect_height_like_taffy() {
+    let mut ours = Flat::new(Style {
+        wrap: true,
+        width: Length::Fixed(100),
+        ..Style::DEFAULT
+    });
+    let mut taffy = t::TaffyTree::<()>::new();
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        ours.add(
+            Style {
+                width: Length::Fill(1),
+                basis: 40,
+                ratio: 2048,
+                ..Style::DEFAULT
+            },
+            Size::default(),
+        );
+        ids.push(
+            taffy
+                .new_leaf(t::Style {
+                    size: t::Size {
+                        width: t::Dimension::AUTO,
+                        height: t::Dimension::AUTO,
+                    },
+                    flex_basis: t::Dimension::from_length(40.0),
+                    flex_grow: 1.0,
+                    flex_shrink: 0.0,
+                    aspect_ratio: Some(2.0),
+                    ..Default::default()
+                })
+                .unwrap(),
+        );
+    }
+    let root = taffy
+        .new_with_children(
+            t::Style {
+                flex_wrap: t::FlexWrap::Wrap,
+                size: t::Size {
+                    width: t::Dimension::from_length(100.0),
+                    height: t::Dimension::AUTO,
+                },
+                align_items: t::AlignItems::START,
+                ..Default::default()
+            },
+            &ids,
+        )
+        .unwrap();
+    taffy.compute_layout(root, t::Size::MAX_CONTENT).unwrap();
+    assert_eq!(ours.run(), read(&taffy, &ids));
+}
+
+#[test]
+fn wrapped_flex_lines_with_grow_shrink_and_justify_match_taffy() {
+    let (seed, cases) = plan();
+    let mut r = Rng(seed);
+    for _ in 0..cases {
+        let widths: Vec<_> = (0..3 + r.next(8)).map(|_| 1 + r.next(160)).collect();
+        let grow = r.next(2) == 0;
+        let shrink = r.next(2);
+        let justify = [
+            Justify::Start,
+            Justify::Center,
+            Justify::End,
+            Justify::SpaceBetween,
+            Justify::SpaceAround,
+            Justify::SpaceEvenly,
+        ][r.next(6) as usize];
+        wrapped_flex_case(&widths, grow, shrink, justify);
+    }
+}
+
+/// Percent widths in a flow are deliberately content-sized; Taffy resolves them against the flow.
+#[test]
+#[expect(
+    non_snake_case,
+    reason = "KNOWN_ marks an intentional Taffy divergence"
+)]
+fn KNOWN_wrapped_percent_is_content_sized() {
+    let mut ours = Flat::new(Style {
+        wrap: true,
+        width: Length::Fixed(100),
+        ..Style::DEFAULT
+    });
+    let mut taffy = t::TaffyTree::<()>::new();
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        ours.add(
+            Style {
+                width: Length::Percent(50),
+                height: Length::Fixed(10),
+                ..Style::DEFAULT
+            },
+            Size::default(),
+        );
+        ids.push(
+            taffy
+                .new_leaf(t::Style {
+                    size: t::Size {
+                        width: t::percent(0.5),
+                        height: t::Dimension::from_length(10.0),
+                    },
+                    flex_shrink: 0.0,
+                    ..Default::default()
+                })
+                .unwrap(),
+        );
+    }
+    let root = taffy
+        .new_with_children(
+            t::Style {
+                flex_wrap: t::FlexWrap::Wrap,
+                size: t::Size {
+                    width: t::Dimension::from_length(100.0),
+                    height: t::Dimension::AUTO,
+                },
+                ..Default::default()
+            },
+            &ids,
+        )
+        .unwrap();
+    taffy.compute_layout(root, t::Size::MAX_CONTENT).unwrap();
+    assert_eq!(ours.run().iter().map(|r| r.w).collect::<Vec<_>>(), [0, 0]);
+    assert_eq!(
+        read(&taffy, &ids).iter().map(|r| r.w).collect::<Vec<_>>(),
+        [50, 50]
+    );
 }
 
 #[test]

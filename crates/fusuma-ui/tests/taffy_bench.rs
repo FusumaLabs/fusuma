@@ -541,6 +541,38 @@ fn wrapping_and_nesting_against_taffy() {
     );
 }
 
+/// The same 600-child flow with every child growing from a flex basis, so each wrapped line is actually solved.
+#[test]
+#[ignore = "a benchmark: run it by hand"]
+fn flexible_wrapping() {
+    let screen = sumie::new(8, 8).unwrap();
+    let theme = Theme::CYBERDECK;
+    let bounds = |w: u32| Rect::new(0, 0, w, 100_000);
+    let mut tree = Tree::<1500>::new();
+    let root = tree.column(None, Style::new().padding(4)).unwrap();
+    let flow = tree
+        .flow(Some(root), Style::new().gap(4).row_gap(4))
+        .unwrap();
+    let mut last = flow;
+    for k in 0..600 {
+        last = tree
+            .spacer(
+                Some(flow),
+                Style::new()
+                    .width(Length::Fill(1))
+                    .basis(20 + (k * 37 % 60) as u16)
+                    .height(Length::Fixed(16)),
+            )
+            .unwrap();
+    }
+    tree.update(&screen, &theme, bounds(808));
+    assert!(tree.rect(last).unwrap().y > tree.rect(flow).unwrap().y);
+    let elapsed = nanos(2000, |k| {
+        tree.update(&screen, &theme, bounds(if k % 2 == 0 { 608 } else { 808 }))
+    });
+    println!("600 growing wrapped  {:.1} µs", elapsed / 1e3);
+}
+
 /// The row every list and menu is made of: an icon and a label. 200 of them in a column; a layout from scratch (the width changes),
 /// and the cost of one label getting new text (only that row is laid out again). Ours only: Taffy needs a text measure for this.
 #[test]

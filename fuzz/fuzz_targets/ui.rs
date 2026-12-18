@@ -203,6 +203,20 @@ fn padded(a: u8, b: u8, op: u8) {
     }
 }
 
+/// Flexible children in multiple wrapped lines, with bounds, auto margins and every justification.
+fn wrapped_flex(a: u8, b: u8) {
+    let mut t = Tree::<12>::new();
+    let justify = [Justify::Start, Justify::Center, Justify::End, Justify::SpaceBetween, Justify::SpaceAround, Justify::SpaceEvenly][usize::from(a) % 6];
+    let root = t.flow(None, Style::new().width(Length::Fixed(30 + u32::from(a))).gap(u32::from(b % 8)).justify(justify)).unwrap();
+    for k in 0..6u8 {
+        let n = b.rotate_left(u32::from(k));
+        let width = if n % 2 == 0 { Length::Fill(1 + u16::from(n % 4)) } else { Length::Fixed(10 + u32::from(n)) };
+        let style = Style::new().width(width).height(Length::Fixed(10)).basis(u16::from(n)).shrink(n % 3).min_size(u16::from(a % 20), 0).max_size(u16::from(20 + b % 100), 100).margin_auto(n % 3 == 0, false, n % 5 == 0, false);
+        t.spacer(Some(root), style).unwrap();
+    }
+    t.update(&screen_renderer(), &Theme::DARK, Rect::new(0, 0, 48, 40));
+}
+
 fn check<const M: usize>(t: &Tree<M>, ids: &[NodeId]) {
     // The tree grows past its first `M` places when `alloc` is on (the other crates of this package turn it on), up to what an id can hold.
     assert!(t.len() <= M.max(usize::from(u16::MAX)));
@@ -228,7 +242,7 @@ fuzz_target!(|data: &[u8]| {
     while let (Some(op), Some(a), Some(b)) = (it.next(), it.next(), it.next()) {
         let pick = |ids: &[NodeId], k: u8| ids.get(usize::from(k) % ids.len().max(1)).copied();
         let point = Point::new(i32::from(a) * 3 - 30, i32::from(b) * 3 - 30);
-        match op % 24 {
+        match op % 25 {
             0..=4 => {
                 // The parent is sometimes none, sometimes stale, sometimes a leaf.
                 let parent = if a % 5 == 0 { None } else { pick(&ids, a) };
@@ -586,6 +600,7 @@ fuzz_target!(|data: &[u8]| {
                 let _ = tree.paint(&mut screen_renderer(), &theme);
             }
             _ => {
+                wrapped_flex(a, b);
                 if let Some(id) = pick(&ids, a) {
                     let _ = (
                         tree.rect(id),

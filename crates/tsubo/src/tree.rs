@@ -527,6 +527,33 @@ impl<T: Nodes> Cells for Kids<'_, T> {
         }
     }
 
+    fn flow_child(&self, id: T::Id, cell: &Cell, line: &Line) -> Child {
+        let parent = Style {
+            reverse: false,
+            ..self.tree.style(self.parent)
+        };
+        let mut child = child_of(self.tree, id, &parent, line).unwrap_or_default();
+        if matches!(self.tree.style(id).width, Length::Percent(_)) {
+            child.item.natural = cell.size.w;
+        }
+        child
+    }
+
+    fn flow_hint(&self, id: T::Id, cell: &Cell, line: &Line) -> (u32, bool, bool) {
+        let style = self.tree.style(id);
+        if matches!(style.width, Length::Fill(_)) {
+            let child = self.flow_child(id, cell, line);
+            let item = child.item;
+            (item.base().min(item.hi).max(item.lo), true, false)
+        } else {
+            (
+                cell.size.w,
+                style.auto_margin[0] || style.auto_margin[2],
+                style.shrink > 0,
+            )
+        }
+    }
+
     fn placed(&self, id: T::Id) -> Option<(u32, u32)> {
         self.tree.cell(id)
     }
@@ -1291,6 +1318,8 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
         (grid, lines)
     };
     let mut cur = Cursor::new();
+    let mut flow = None;
+    let mut flow_row = 0;
     loop {
         let kids = Kids {
             tree: &*tree,
@@ -1306,7 +1335,7 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
         let (cs, size) = (tree.style(slot.id), tree.measured(slot.id));
         let [ml, mt, mr, mb] = cs.margin;
         let (m2w, m2h) = (ml.saturating_add(mr), mt.saturating_add(mb));
-        let (w, dx) = if grid.count() > 0 {
+        let (w, x) = if grid.count() > 0 {
             let place = match cs.justify_self {
                 SelfAlign::Auto => st.justify_items,
                 other => other,
@@ -1316,9 +1345,28 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
                 Length::Percent(p) => (true, percent(slot.w, p)),
                 _ => (false, size.w),
             };
-            in_cell(place, sized, own, slot.w, m2w)
+            let (w, dx) = in_cell(place, sized, own, slot.w, m2w);
+            (w, i64::from(slot.x.saturating_add(ml).saturating_add(dx)))
+        } else if st.justify == Justify::Start && !cur.flexible() {
+            (size.w, i64::from(slot.x.saturating_add(ml)))
         } else {
-            (size.w, 0)
+            let line = Line {
+                axis: Axis::Row,
+                main: inner.w,
+                cross: slot.line_h,
+                gap: wrap.gap,
+                justify: st.justify,
+                safe: false,
+                scrolls: false,
+            };
+            if cur.lines() != flow_row {
+                flow = None;
+                flow_row = cur.lines();
+            }
+            let run = flow
+                .get_or_insert_with(|| wrap.flow_run(&kids, slot.id, cur.remaining() + 1, &line));
+            let placed = run.place(&kids.flow_child(slot.id, &kids.cell(slot.id), &line));
+            (placed.main, placed.at)
         };
         let fixed = match cs.height {
             Length::Fixed(f) => Some(f),
@@ -1350,7 +1398,7 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
             (i64::from(base) + i64::from(by)).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
         };
         let rect = Rect::new(
-            far(inner.x, slot.x.saturating_add(ml).saturating_add(dx)),
+            (i64::from(inner.x) + x).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
             far(inner.y, y.saturating_add(mt).saturating_add(dy)),
             w,
             h,

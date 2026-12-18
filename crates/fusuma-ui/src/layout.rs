@@ -73,6 +73,44 @@ impl<const N: usize> Cells for Kids<'_, N> {
         }
     }
 
+    fn flow_child(&self, id: u16, cell: &Cell, line: &Line) -> Child {
+        let node = &self.tree.nodes[usize::from(id)];
+        let parent = self.tree.effective_style(&self.tree.nodes[self.i]);
+        let mut child = Tree::<N>::flex_child(
+            node,
+            self.tree.effective_style(node),
+            line,
+            parent.align,
+            self.tree.rtl,
+            Some(line.main),
+        );
+        if matches!(node.style.width, Length::Percent(_)) {
+            child.item.natural = cell.size.w;
+        }
+        child
+    }
+
+    #[inline]
+    fn flow_hint(&self, id: u16, cell: &Cell, line: &Line) -> (u32, bool, bool) {
+        let style = &self.tree.nodes[usize::from(id)].style;
+        if matches!(style.width, Length::Fill(_)) || style.has_percent_bounds() {
+            let child = self.flow_child(id, cell, line);
+            let item = child.item;
+            let base = item.base().min(item.hi).max(item.lo);
+            (
+                base,
+                base != cell.size.w
+                    || item.fill.is_some()
+                    || child.auto_main.0
+                    || child.auto_main.1,
+                item.shrink > 0,
+            )
+        } else {
+            let (before, after) = style.autos(true, self.tree.rtl).0;
+            (cell.size.w, before || after, style.shrink_of() > 0)
+        }
+    }
+
     #[inline]
     fn placed(&self, id: u16) -> Option<(u32, u32)> {
         self.tree.dense_place(id)
@@ -865,6 +903,8 @@ impl<const N: usize> Tree<N> {
             (grid, lines)
         };
         let mut cur = Cursor::new();
+        let mut flow = None;
+        let mut flow_row = 0;
         loop {
             let next = wrap.next(&self.kids(i), inner.w, &grid, &mut cur);
             self.stretch_spanning(i, inner, &mut cur);
@@ -886,10 +926,30 @@ impl<const N: usize> Tree<N> {
             // Along the line, margins are of the near and far side: a mirrored row measures from the right.
             let m = if self.rtl { mr } else { ml };
             let (m2w, m2h) = (ml.saturating_add(mr), mt.saturating_add(mb));
-            let (bw, dx) = if grid.count() > 0 {
-                Self::in_cell(&style, &st, s.w, (w, m2w))
+            let (bw, x) = if grid.count() > 0 {
+                let (bw, dx) = Self::in_cell(&style, &st, s.w, (w, m2w));
+                (bw, i64::from(x) + i64::from(m) + i64::from(dx))
+            } else if st.justify_of() == tsubo::Justify::Start && !cur.flexible() {
+                (s.w, i64::from(x) + i64::from(m))
             } else {
-                (s.w, 0)
+                let line = Line {
+                    axis: Axis::Row,
+                    main: inner.w,
+                    cross: line_h,
+                    gap: wrap.gap,
+                    justify: st.justify_of(),
+                    safe: false,
+                    scrolls: false,
+                };
+                let kids = self.kids(i);
+                if cur.lines() != flow_row {
+                    flow = None;
+                    flow_row = cur.lines();
+                }
+                let run = flow
+                    .get_or_insert_with(|| wrap.flow_run(&kids, id, cur.remaining() + 1, &line));
+                let placed = run.place(&kids.flow_child(id, &kids.cell(id), &line));
+                (placed.main, placed.at)
             };
             let fixed = match style.height {
                 Length::Fixed(f) => Some(f),
@@ -897,7 +957,6 @@ impl<const N: usize> Tree<N> {
             };
             let (h, dy) = tsubo::wrap::in_line(across(&style, st.align), fixed, s.h, line_h, m2h);
             let (sx, sy) = self.nodes[ci].shift;
-            let x = i64::from(x) + i64::from(m) + i64::from(dx);
             let left = if self.rtl {
                 offset(inner.right(), -(x + i64::from(bw)))
             } else {
@@ -1449,6 +1508,109 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn regression_flow_zero_basis_fill_still_grows_on_its_line() {
+        let mut t = Tree::<8>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let flow = t
+            .flow(Some(root), Style::new().width(Length::Fixed(100)))
+            .unwrap();
+        let a = t
+            .spacer(
+                Some(flow),
+                Style::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Fixed(10)),
+            )
+            .unwrap();
+        let b = t.spacer(Some(flow), fixed(80, 10)).unwrap();
+        let c = t.spacer(Some(flow), fixed(40, 10)).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 100));
+        assert_eq!(
+            [rect(&t, a), rect(&t, b), rect(&t, c)],
+            [
+                Rect::new(0, 0, 20, 10),
+                Rect::new(20, 0, 80, 10),
+                Rect::new(0, 10, 40, 10)
+            ]
+        );
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn regression_flow_percent_bounds_do_not_disable_oversize_shrink() {
+        let mut t = Tree::<8>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let flow = t
+            .flow(Some(root), Style::new().width(Length::Fixed(100)))
+            .unwrap();
+        let a = t
+            .spacer(Some(flow), fixed(150, 10).min_percent(10, 0).shrink(1))
+            .unwrap();
+        let b = t.spacer(Some(flow), fixed(40, 10)).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 100));
+        assert_eq!(
+            [rect(&t, a), rect(&t, b)],
+            [Rect::new(0, 0, 100, 10), Rect::new(0, 10, 40, 10)]
+        );
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn regression_flow_percent_bounds_preserve_a_right_auto_margin() {
+        let mut t = Tree::<8>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let flow = t
+            .flow(Some(root), Style::new().width(Length::Fixed(100)))
+            .unwrap();
+        let a = t
+            .spacer(
+                Some(flow),
+                fixed(20, 10)
+                    .min_percent(10, 0)
+                    .margin_auto(false, false, true, false),
+            )
+            .unwrap();
+        let b = t.spacer(Some(flow), fixed(20, 10)).unwrap();
+        let c = t.spacer(Some(flow), fixed(80, 10)).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 100));
+        assert_eq!(
+            [rect(&t, a), rect(&t, b), rect(&t, c)],
+            [
+                Rect::new(0, 0, 20, 10),
+                Rect::new(80, 0, 20, 10),
+                Rect::new(0, 10, 80, 10)
+            ]
+        );
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn regression_flow_percent_minimum_affects_breaks_and_placed_widths() {
+        let mut t = Tree::<8>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let flow = t
+            .flow(Some(root), Style::new().width(Length::Fixed(100)))
+            .unwrap();
+        let kids: std::vec::Vec<_> = (0..3)
+            .map(|_| {
+                t.spacer(Some(flow), fixed(20, 10).min_percent(40, 0))
+                    .unwrap()
+            })
+            .collect();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 100, 100));
+        let boxes: std::vec::Vec<_> = kids.iter().map(|&id| rect(&t, id)).collect();
+        assert_eq!(
+            boxes,
+            [
+                Rect::new(0, 0, 40, 10),
+                Rect::new(40, 0, 40, 10),
+                Rect::new(0, 10, 40, 10)
+            ]
+        );
     }
 
     /// A flow of `n` boxes of `w` x `h` (heights `h + i % 3` when `ragged`) under a root of `room` wide.

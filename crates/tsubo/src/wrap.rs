@@ -9,7 +9,8 @@
 //! cell, or a share of what is left), children over several columns and rows, rows that are fixed, equal, or as tall as their
 //! tallest cell, and a first row of its own. `fusuma-ui` checks it against Taffy (`grid_oracle.rs`).
 
-use crate::{CrossAlign, Justify, SelfAlign, Size, Track, TrackSize};
+use crate::flex::{Child, Item, Line, Placed, Run, Sums};
+use crate::{Axis, CrossAlign, Justify, SelfAlign, Size, Track, TrackSize};
 
 /// What a flow or a grid needs to know of one child.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +63,30 @@ pub trait Cells {
     fn after(&self, id: Self::Id) -> Option<Self::Id>;
     /// What `id` asks for.
     fn cell(&self, id: Self::Id) -> Cell;
+    /// What a child of a wrapping row asks along its line. The default keeps its measured width.
+    fn flow_child(&self, _id: Self::Id, cell: &Cell, _line: &Line) -> Child {
+        Child {
+            item: Item {
+                natural: cell.size.w,
+                hi: u32::MAX,
+                ..Item::default()
+            },
+            main_margin: (cell.margin[0], cell.margin[2]),
+            ..Child::default()
+        }
+    }
+    /// Width used to break a wrapping line, whether it grows or has an auto main margin, and whether it can shrink.
+    /// A caller may override this lightweight first look; it must agree with [`Cells::flow_child`].
+    fn flow_hint(&self, id: Self::Id, cell: &Cell, line: &Line) -> (u32, bool, bool) {
+        let child = self.flow_child(id, cell, line);
+        let item = child.item;
+        let base = item.base().min(item.hi).max(item.lo);
+        (
+            base,
+            base != cell.size.w || item.fill.is_some() || child.auto_main.0 || child.auto_main.1,
+            item.shrink > 0,
+        )
+    }
     /// The row and the column `id` goes in, where the caller has worked the places out itself ([`Wrap::dense`]).
     fn placed(&self, _id: Self::Id) -> Option<(u32, u32)> {
         None
@@ -384,6 +409,18 @@ impl<Id: Copy> Cursor<Id> {
         self.row
     }
 
+    /// How many children of this line remain after the most recent slot.
+    #[must_use]
+    pub const fn remaining(&self) -> u32 {
+        self.left
+    }
+
+    /// Whether this flow line has growth, auto margins, or an oversized shrinking child.
+    #[must_use]
+    pub const fn flexible(&self) -> bool {
+        self.col != 0
+    }
+
     /// The size of what has been walked: the widest line, and down to the bottom of the last one.
     #[must_use]
     pub const fn size(&self) -> Size {
@@ -420,6 +457,188 @@ pub struct Slot<Id> {
     pub line_h: u32,
     /// The width it has: its own in a flow, the columns it covers in a grid.
     pub w: u32,
+}
+
+/// A fractional growth level for a line with bounds. The ordinary solver keeps its historical integer freeze rule;
+/// a wrapped line needs the unrounded CSS level before it rounds the final edges.
+#[derive(Clone, Copy, Debug)]
+struct FlowGrow {
+    level: u128,
+    room: u32,
+    weights: u64,
+}
+
+impl FlowGrow {
+    const SCALE: u128 = 1u128 << 32;
+
+    fn frozen(self, item: &Item) -> Option<u32> {
+        let weight = u128::from(item.fill?);
+        let value = u128::from(item.basis) * Self::SCALE + self.level * weight;
+        let lo = u128::from(item.lo) * Self::SCALE;
+        let hi = u128::from(item.hi.max(item.lo)) * Self::SCALE;
+        if value < lo {
+            Some(item.lo)
+        } else if value > hi {
+            Some(item.hi.max(item.lo))
+        } else {
+            None
+        }
+    }
+
+    fn solve(line: &Line, count: u32, each: &impl Fn(&mut dyn FnMut(&Child))) -> Option<Self> {
+        let gap = line.gap.saturating_mul(count.saturating_sub(1));
+        let used = |level: u128| {
+            let mut used = u128::from(gap) * Self::SCALE;
+            each(&mut |child| {
+                let item = &child.item;
+                let base = u128::from(item.base()) * Self::SCALE;
+                let value = item.fill.map_or(base, |w| {
+                    (base + level * u128::from(w))
+                        .min(u128::from(item.hi.max(item.lo)) * Self::SCALE)
+                        .max(u128::from(item.lo) * Self::SCALE)
+                });
+                used = used.saturating_add(value).saturating_add(
+                    u128::from(child.main_margin.0.saturating_add(child.main_margin.1))
+                        * Self::SCALE,
+                );
+            });
+            used
+        };
+        let total = u128::from(line.main) * Self::SCALE;
+        if used(0) > total {
+            return None;
+        }
+        let (mut lo, mut hi) = (0, total);
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            if used(mid) <= total {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        let mut result = Self {
+            level: lo,
+            room: 0,
+            weights: 0,
+        };
+        let mut base = gap;
+        each(&mut |child| {
+            let item = &child.item;
+            base = base
+                .saturating_add(child.main_margin.0)
+                .saturating_add(child.main_margin.1);
+            if let Some(weight) = item.fill {
+                if let Some(frozen) = result.frozen(item) {
+                    base = base.saturating_add(frozen);
+                } else {
+                    base = base.saturating_add(item.basis);
+                    result.weights = result.weights.saturating_add(u64::from(weight));
+                }
+            } else {
+                base = base.saturating_add(item.base());
+            }
+        });
+        result.room = line.main.saturating_sub(base);
+        (result.weights > 0).then_some(result)
+    }
+}
+
+/// The flex solver for one wrapped line, with fractional shares rounded at cumulative child edges.
+#[derive(Clone, Copy, Debug)]
+pub struct FlowRun {
+    run: Run,
+    justify: Justify,
+    count: u32,
+    index: u32,
+    weight: u64,
+    allocated: u32,
+    correction: i64,
+    overflow: i64,
+    grow: Option<FlowGrow>,
+    auto_slots: u32,
+    auto_slot: u32,
+}
+
+impl FlowRun {
+    /// Gives the next child its place along the line.
+    pub fn place(&mut self, child: &Child) -> Placed {
+        let plan = *self.run.plan();
+        let mut placed = self.run.place(child);
+        placed.at += self.correction;
+        let item = &child.item;
+        let frozen = self.grow.and_then(|grow| grow.frozen(item));
+        let weight = if self.grow.is_some() {
+            if frozen.is_none() {
+                u64::from(item.fill.unwrap_or(0))
+            } else {
+                0
+            }
+        } else if plan.shrinks && plan.frozen_shrink(item).is_none() {
+            u64::from(item.shrink) * u64::from(item.soft())
+        } else if !plan.shrinks && plan.frozen_grow(item).is_none() {
+            u64::from(item.fill.unwrap_or(0))
+        } else {
+            0
+        };
+        let weights = self.grow.map_or(plan.weights, |grow| grow.weights);
+        let total = self
+            .grow
+            .map_or(if plan.shrinks { plan.cut } else { plan.room }, |grow| {
+                grow.room
+            });
+        let main = if let Some(frozen) = frozen {
+            Some(frozen)
+        } else if weight > 0 && weights > 0 {
+            self.weight = self.weight.saturating_add(weight);
+            let cumulative = ((u128::from(total) * u128::from(self.weight)
+                + u128::from(weights) / 2)
+                / u128::from(weights)) as u32;
+            let share = cumulative.saturating_sub(self.allocated);
+            self.allocated = cumulative;
+            let raw = if plan.shrinks {
+                item.base().saturating_sub(share)
+            } else {
+                item.base().saturating_add(share)
+            };
+            Some(raw.min(child.main_bounds.1).max(child.main_bounds.0))
+        } else {
+            None
+        };
+        if let Some(main) = main {
+            self.correction += i64::from(main) - i64::from(placed.main);
+            placed.main = main;
+        }
+        let left = u128::from(plan.left);
+        let count = u128::from(self.count);
+        let index = u128::from(self.index);
+        let (num, den) = match self.justify {
+            Justify::Start => (0, 1),
+            Justify::Center => (left, 2),
+            Justify::End => (left, 1),
+            Justify::SpaceBetween if count > 1 => (left * index, count - 1),
+            Justify::SpaceBetween => (0, 1),
+            Justify::SpaceAround => (left * (2 * index + 1), 2 * count.max(1)),
+            Justify::SpaceEvenly => (left * (index + 1), count + 1),
+        };
+        let rounded = ((num + den / 2) / den) as i64;
+        placed.at += rounded - self.justify.before(plan.left, self.count, self.index);
+        self.auto_slot += u32::from(child.auto_main.0);
+        if self.auto_slots > 0 {
+            let numerator = u128::from(plan.left) * u128::from(self.auto_slot);
+            let denominator = u128::from(self.auto_slots);
+            placed.at +=
+                ((numerator + denominator / 2) / denominator - numerator / denominator) as i64;
+        }
+        self.auto_slot += u32::from(child.auto_main.1);
+        placed.at += match self.justify {
+            Justify::End => -self.overflow,
+            Justify::Center => -self.overflow / 2,
+            _ => 0,
+        };
+        self.index += 1;
+        placed
+    }
 }
 
 impl Wrap {
@@ -683,6 +902,7 @@ impl Wrap {
                 cur.spans.begin_row();
             }
             let (mut width, mut height, mut count, mut end) = (0u32, 0u32, 0u32, 0u32);
+            let mut flexible = false;
             let mut d = at;
             while let Some(di) = d {
                 let n = kids.cell(di);
@@ -705,15 +925,27 @@ impl Wrap {
                         row_span = 1;
                     }
                 } else {
+                    let line = Line {
+                        axis: Axis::Row,
+                        main: avail,
+                        cross: 0,
+                        gap,
+                        justify: Justify::Start,
+                        safe: false,
+                        scrolls: false,
+                    };
+                    let (base, grows, shrinks) = kids.flow_hint(di, &n, &line);
+                    let outer = base.saturating_add(n.margin[0]).saturating_add(n.margin[2]);
                     let add = if count > 0 {
-                        gap.saturating_add(n.outer_w())
+                        gap.saturating_add(outer)
                     } else {
-                        n.outer_w()
+                        outer
                     };
                     if count > 0 && width.saturating_add(add) > avail {
                         break;
                     }
                     width = width.saturating_add(add);
+                    flexible |= grows || (shrinks && outer > avail);
                 }
                 // A child that lies over rows below is as tall as them all: it does not set this row's height.
                 if cols == 0 || row_span <= 1 {
@@ -746,7 +978,8 @@ impl Wrap {
                 cur.spans.end_row(cur.y.saturating_add(cur.line_h));
             }
             cur.x = 0;
-            cur.col = 0;
+            // `col` is otherwise used only by grids; a flow uses it for the line's flex fast path.
+            cur.col = u32::from(cols == 0 && flexible);
             cur.next = at;
             cur.after = d;
             cur.widest = cur.widest.max(width);
@@ -755,6 +988,59 @@ impl Wrap {
             }
         }
         true
+    }
+
+    /// Settles one wrapping line, starting at `first` and containing `count` children, using the same flex solver as a row.
+    #[must_use]
+    pub fn flow_run<K: Cells>(&self, kids: &K, first: K::Id, count: u32, line: &Line) -> FlowRun {
+        let each_child = |f: &mut dyn FnMut(&Child)| {
+            let mut id = Some(first);
+            for _ in 0..count {
+                let Some(k) = id else { break };
+                f(&kids.flow_child(k, &kids.cell(k), line));
+                id = kids.after(k);
+            }
+        };
+        let mut sums = Sums::default();
+        let mut auto_slots = 0u32;
+        each_child(&mut |child| {
+            sums.add(line, child);
+            auto_slots += u32::from(child.auto_main.0) + u32::from(child.auto_main.1);
+        });
+        let each = |f: &mut dyn FnMut(&Item)| each_child(&mut |child| f(&child.item));
+        let run = line.run(&sums, &each, 0);
+        let grow = if run.plan().bounded && !run.plan().shrinks {
+            FlowGrow::solve(line, count, &each_child)
+        } else {
+            None
+        };
+        let mut trial = run;
+        let mut used = line.gap.saturating_mul(count.saturating_sub(1));
+        each_child(&mut |child| {
+            let placed = trial.place(child);
+            used = used
+                .saturating_add(child.main_margin.0)
+                .saturating_add(child.main_margin.1)
+                .saturating_add(placed.main);
+        });
+        let overflow = used.saturating_sub(line.main);
+        FlowRun {
+            run,
+            justify: if auto_slots > 0 && overflow == 0 {
+                Justify::Start
+            } else {
+                line.justify
+            },
+            count,
+            index: 0,
+            weight: 0,
+            allocated: 0,
+            correction: 0,
+            overflow: i64::from(overflow),
+            grow,
+            auto_slots,
+            auto_slot: 0,
+        }
     }
 
     /// Walks every line without handing out the children, leaving the cursor at the end. A grid has to see its children (the ones
@@ -900,6 +1186,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn regression_fractional_growth_freezes_only_past_a_bound() {
+        let at = FlowGrow {
+            level: 3 * FlowGrow::SCALE,
+            room: 0,
+            weights: 1,
+        };
+        let lower = Item {
+            fill: Some(1),
+            basis: 22,
+            lo: 25,
+            hi: 50,
+            ..Item::default()
+        };
+        let upper = Item {
+            fill: Some(1),
+            basis: 22,
+            lo: 0,
+            hi: 25,
+            ..Item::default()
+        };
+        assert_eq!(at.frozen(&lower), None);
+        assert_eq!(at.frozen(&upper), None);
+        assert_eq!(
+            FlowGrow {
+                level: at.level - 1,
+                ..at
+            }
+            .frozen(&lower),
+            Some(25)
+        );
+        assert_eq!(
+            FlowGrow {
+                level: at.level + 1,
+                ..at
+            }
+            .frozen(&upper),
+            Some(25)
+        );
+    }
+
+    #[test]
     fn a_child_is_as_tall_as_it_asks_or_as_its_line_and_sits_where_the_line_says() {
         assert_eq!(in_line(CrossAlign::Start, None, 10, 40, 4), (10, 0));
         assert_eq!(in_line(CrossAlign::Stretch, None, 10, 40, 4), (36, 0));
@@ -927,6 +1254,256 @@ mod tests {
 
     fn cell(w: u32, h: u32) -> Cell {
         Cell::new(Size::new(w, h))
+    }
+
+    struct FlexKids<'a>(&'a [Child]);
+
+    impl Cells for FlexKids<'_> {
+        type Id = usize;
+        fn first(&self) -> Option<usize> {
+            (!self.0.is_empty()).then_some(0)
+        }
+        fn after(&self, id: usize) -> Option<usize> {
+            (id + 1 < self.0.len()).then_some(id + 1)
+        }
+        fn cell(&self, id: usize) -> Cell {
+            let child = self.0[id];
+            Cell {
+                size: Size::new(child.item.natural, 10),
+                margin: [child.main_margin.0, 0, child.main_margin.1, 0],
+                span: 1,
+                rows: 1,
+            }
+        }
+        fn flow_child(&self, id: usize, _: &Cell, _: &Line) -> Child {
+            self.0[id]
+        }
+    }
+
+    #[test]
+    fn regression_flow_marks_only_lines_that_need_flex_work() {
+        let fixed = |width| Child {
+            item: Item {
+                natural: width,
+                hi: u32::MAX,
+                ..Item::default()
+            },
+            ..Child::default()
+        };
+        let mut grow = fixed(0);
+        grow.item.fill = Some(1);
+        grow.item.basis = 30;
+        let mut shrink = fixed(120);
+        shrink.item.shrink = 1;
+        let mut auto = fixed(20);
+        auto.auto_main = (true, false);
+        let children = [fixed(80), grow, shrink, auto];
+        let kids = FlexKids(&children);
+        let wrap = Wrap::flow(0);
+        let mut cur = Cursor::new();
+        let grid = wrap.cols(&kids, 100, false, None);
+        for (id, flexible) in [(0, false), (1, true), (2, true), (3, true)] {
+            assert_eq!(
+                wrap.next(&kids, 100, &grid, &mut cur).map(|s| s.id),
+                Some(id)
+            );
+            assert_eq!(cur.flexible(), flexible, "child {id}");
+        }
+        let mut bounded = fixed(20);
+        bounded.item.lo = 40;
+        bounded.main_bounds = (40, u32::MAX);
+        let children = [bounded];
+        let kids = FlexKids(&children);
+        let mut cur = Cursor::new();
+        assert!(wrap.next(&kids, 100, &grid, &mut cur).is_some());
+        assert!(
+            cur.flexible(),
+            "a base clamped differently from its measured width needs the solver"
+        );
+    }
+
+    #[test]
+    fn regression_flow_run_keeps_default_cell_margins_and_overflow_auto_margins() {
+        let mut one = cell(20, 10);
+        one.margin = [3, 0, 4, 0];
+        let cells = [one];
+        let kids = Kids(&cells);
+        let line = Line {
+            axis: Axis::Row,
+            main: 100,
+            cross: 10,
+            gap: 0,
+            justify: Justify::End,
+            safe: false,
+            scrolls: false,
+        };
+        let mut run = Wrap::flow(0).flow_run(&kids, 0, 1, &line);
+        assert_eq!(run.place(&kids.flow_child(0, &one, &line)).at, 76);
+
+        let child = Child {
+            item: Item {
+                natural: 140,
+                hi: u32::MAX,
+                ..Item::default()
+            },
+            auto_main: (true, false),
+            ..Child::default()
+        };
+        let children = [child];
+        let kids = FlexKids(&children);
+        let line = Line {
+            justify: Justify::Center,
+            ..line
+        };
+        let mut run = Wrap::flow(0).flow_run(&kids, 0, 1, &line);
+        assert_eq!(run.place(&child).at, -20);
+
+        let mut a = Child {
+            item: Item {
+                natural: 20,
+                hi: u32::MAX,
+                ..Item::default()
+            },
+            ..Child::default()
+        };
+        a.auto_main = (false, true);
+        let mut b = a;
+        b.auto_main = (true, false);
+        let children = [a, b];
+        let kids = FlexKids(&children);
+        let mut run = Wrap::flow(0).flow_run(&kids, 0, 2, &line);
+        assert_eq!((run.place(&a).at, run.place(&b).at), (0, 80));
+    }
+
+    #[test]
+    fn regression_fractional_growth_rejects_an_overfull_base_but_accepts_an_exact_fit() {
+        let line = Line {
+            axis: Axis::Row,
+            main: 100,
+            cross: 10,
+            gap: 0,
+            justify: Justify::Start,
+            safe: false,
+            scrolls: false,
+        };
+        let child = |basis| Child {
+            item: Item {
+                fill: Some(1),
+                basis,
+                hi: 200,
+                ..Item::default()
+            },
+            ..Child::default()
+        };
+        let over = [child(120)];
+        let exact = [child(100)];
+        assert!(FlowGrow::solve(&line, 1, &|f| over.iter().for_each(f)).is_none());
+        assert!(FlowGrow::solve(&line, 1, &|f| exact.iter().for_each(f)).is_some());
+    }
+
+    #[test]
+    fn regression_all_bounded_growing_items_leave_no_fractional_shares() {
+        let children = [
+            Child {
+                item: Item {
+                    fill: Some(1),
+                    hi: 10,
+                    ..Item::default()
+                },
+                ..Child::default()
+            },
+            Child {
+                item: Item {
+                    fill: Some(1),
+                    hi: 20,
+                    ..Item::default()
+                },
+                ..Child::default()
+            },
+        ];
+        let line = Line {
+            axis: Axis::Row,
+            main: 100,
+            cross: 10,
+            gap: 0,
+            justify: Justify::Start,
+            safe: false,
+            scrolls: false,
+        };
+        let each = |f: &mut dyn FnMut(&Child)| children.iter().for_each(f);
+        assert!(FlowGrow::solve(&line, 2, &each).is_none());
+    }
+
+    #[test]
+    fn regression_flow_does_not_regrow_a_fill_frozen_while_shrinking() {
+        let child = |basis, lo| Child {
+            item: Item {
+                fill: Some(1),
+                basis,
+                shrink: 1,
+                lo,
+                hi: u32::MAX,
+                ..Item::default()
+            },
+            main_bounds: (lo, u32::MAX),
+            ..Child::default()
+        };
+        let children = [child(50, 40), child(100, 0)];
+        let kids = FlexKids(&children);
+        let line = Line {
+            axis: Axis::Row,
+            main: 100,
+            cross: 10,
+            gap: 0,
+            justify: Justify::Start,
+            safe: false,
+            scrolls: false,
+        };
+        let mut run = Wrap::flow(0).flow_run(&kids, 0, 2, &line);
+        let a = run.place(&children[0]);
+        let b = run.place(&children[1]);
+        assert_eq!((a.at, a.main, b.at, b.main), (0, 40, 40, 60));
+    }
+
+    #[test]
+    fn regression_flow_shares_an_overfull_line_by_shrink_weight() {
+        let child = |width| Child {
+            item: Item {
+                natural: width,
+                shrink: 1,
+                hi: u32::MAX,
+                ..Item::default()
+            },
+            ..Child::default()
+        };
+        let children = [child(60), child(90)];
+        let kids = FlexKids(&children);
+        let line = Line {
+            axis: Axis::Row,
+            main: 100,
+            cross: 10,
+            gap: 0,
+            justify: Justify::Start,
+            safe: false,
+            scrolls: false,
+        };
+        let mut run = Wrap::flow(0).flow_run(&kids, 0, 2, &line);
+        let first = run.place(&children[0]);
+        let second = run.place(&children[1]);
+        assert_eq!(
+            (first.at, first.main, second.at, second.main),
+            (0, 40, 40, 60)
+        );
+        let mut children = children;
+        children[1].item.shrink = 2;
+        let kids = FlexKids(&children);
+        let mut run = Wrap::flow(0).flow_run(&kids, 0, 2, &line);
+        let first = run.place(&children[0]);
+        let second = run.place(&children[1]);
+        assert_eq!(
+            (first.at, first.main, second.at, second.main),
+            (0, 47, 47, 53)
+        );
     }
 
     /// Every child with its place: `(x, y, line height, width)`.

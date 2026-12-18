@@ -452,9 +452,69 @@ fn theirs(all: &[Spec]) -> Vec<Rect> {
         .collect()
 }
 
+/// Only horizontal positions of children on distributed wrapping lines may differ by one pixel.
+fn same_walk_box(a: Rect, b: Rect, distributed_wrap: bool) -> bool {
+    a.w == b.w
+        && a.h == b.h
+        && a.y == b.y
+        && if distributed_wrap {
+            a.x.abs_diff(b.x) <= 1
+        } else {
+            a.x == b.x
+        }
+}
+
+fn distributed_wrapped_child(all: &[Spec], i: usize) -> bool {
+    all[i].pin == Pin::Flow
+        && all[i].parent.is_some_and(|p| {
+            all[p].what == What::Flow
+                && matches!(
+                    all[p].justify,
+                    Justify::SpaceBetween | Justify::SpaceAround | Justify::SpaceEvenly
+                )
+        })
+}
+
 fn differs(all: &[Spec]) -> Option<usize> {
     let (a, b) = (ours(all), theirs(all));
-    (0..all.len()).find(|&i| a[i] != b[i])
+    (0..all.len()).find(|&i| !same_walk_box(a[i], b[i], distributed_wrapped_child(all, i)))
+}
+
+#[test]
+fn regression_walk_tolerance_never_accepts_two_pixels_or_a_size_difference() {
+    let a = Rect::new(10, 20, 14, 10);
+    assert!(same_walk_box(a, Rect::new(11, 20, 14, 10), true));
+    assert!(!same_walk_box(a, Rect::new(12, 20, 14, 10), true));
+    assert!(!same_walk_box(a, Rect::new(10, 21, 14, 10), true));
+    assert!(!same_walk_box(a, Rect::new(10, 20, 15, 10), true));
+    assert!(!same_walk_box(a, Rect::new(10, 20, 14, 11), true));
+    assert!(!same_walk_box(a, Rect::new(11, 20, 14, 10), false));
+}
+
+#[test]
+fn regression_walk_tolerance_is_restricted_to_in_flow_distributed_wrapping_rows() {
+    let mut all = [plain(What::Flow, None), plain(What::Leaf, Some(0))];
+    for how in [
+        Justify::SpaceBetween,
+        Justify::SpaceAround,
+        Justify::SpaceEvenly,
+    ] {
+        all[0].justify = how;
+        assert!(distributed_wrapped_child(&all, 1));
+    }
+    for how in [Justify::Start, Justify::Center, Justify::End] {
+        all[0].justify = how;
+        assert!(!distributed_wrapped_child(&all, 1));
+    }
+    all[0].justify = Justify::SpaceAround;
+    for what in [What::Row, What::Column, What::Grid(2)] {
+        all[0].what = what;
+        assert!(!distributed_wrapped_child(&all, 1));
+    }
+    all[0].what = What::Flow;
+    all[1].pin = Pin::TopLeft;
+    assert!(!distributed_wrapped_child(&all, 1));
+    assert!(!distributed_wrapped_child(&all, 0));
 }
 
 /// A box with nothing said.
@@ -625,6 +685,127 @@ fn the_toolkit_walk_and_the_tree_walk_put_every_box_at_the_same_place() {
         "{wrong} of {cases} trees differ, {} kinds",
         by.len()
     );
+}
+
+/// Wrapped lines exercise grow, shrink and justify in both walks, not just ordinary rows.
+#[test]
+fn regression_wrapped_flex_lines_agree() {
+    let mut top = plain(What::Column, None);
+    (top.width, top.height) = (Length::Fixed(SCREEN.0), Length::Fixed(SCREEN.1));
+    let flow = Spec {
+        width: Length::Fixed(100),
+        ..plain(What::Flow, Some(0))
+    };
+    for (widths, grow, shrink, justify, expected) in [
+        (
+            [40, 40, 40],
+            true,
+            0,
+            Justify::Start,
+            [(0, 0, 50), (50, 0, 50), (0, 10, 100)],
+        ),
+        (
+            [140, 40, 40],
+            false,
+            1,
+            Justify::Start,
+            [(0, 0, 100), (0, 10, 40), (40, 10, 40)],
+        ),
+        (
+            [40, 40, 40],
+            false,
+            0,
+            Justify::Center,
+            [(10, 0, 40), (50, 0, 40), (30, 10, 40)],
+        ),
+    ] {
+        let mut all = vec![top, Spec { justify, ..flow }];
+        for width in widths {
+            all.push(Spec {
+                width: if grow {
+                    Length::Fill(1)
+                } else {
+                    Length::Fixed(width)
+                },
+                height: Length::Fixed(10),
+                basis: if grow { width as u16 } else { 0 },
+                shrink,
+                ..plain(What::Leaf, Some(1))
+            });
+        }
+        for got in [ours(&all), theirs(&all)] {
+            for (r, (x, y, w)) in got[2..].iter().zip(expected) {
+                assert_eq!((r.x, r.y, r.w, r.h), (x, y, w, 10), "{}", show(&all));
+            }
+        }
+    }
+}
+
+/// A percent in a flow retains the documented content-sized behavior.
+#[test]
+#[expect(
+    non_snake_case,
+    reason = "KNOWN_ marks an intentional Taffy divergence"
+)]
+fn KNOWN_wrapped_percent_keeps_its_content_size() {
+    let mut top = plain(What::Column, None);
+    (top.width, top.height) = (Length::Fixed(SCREEN.0), Length::Fixed(SCREEN.1));
+    let flow = Spec {
+        width: Length::Fixed(100),
+        ..plain(What::Flow, Some(0))
+    };
+    let child = Spec {
+        width: Length::Percent(50),
+        height: Length::Fixed(10),
+        ..plain(What::Leaf, Some(1))
+    };
+    let all = [top, flow, child, child];
+    for got in [ours(&all), theirs(&all)] {
+        assert_eq!((got[2].w, got[3].w), (0, 0), "{}", show(&all));
+    }
+}
+
+/// Ensure random cases contain several lines, including flexible children and all justifications.
+#[test]
+fn wrapped_flex_lines_of_both_walks_agree() {
+    let (seed, cases) = plan();
+    let mut r = Rng(seed);
+    for case in 0..cases {
+        let mut top = plain(What::Column, None);
+        (top.width, top.height) = (Length::Fixed(SCREEN.0), Length::Fixed(SCREEN.1));
+        let mut flow = spec(&mut r, Some(0), What::Flow);
+        flow.width = Length::Fixed(80 + r.next(80));
+        flow.height = Length::Content;
+        flow.pin = Pin::Flow;
+        flow.padding = 0;
+        flow.min = (0, 0);
+        flow.max = None;
+        flow.aspect = None;
+        flow.reverse = false;
+        let mut all = vec![top, flow];
+        for _ in 0..3 + r.next(8) {
+            let mut child = spec(&mut r, Some(1), What::Leaf);
+            child.width = if r.one_in(3) {
+                Length::Fill(1 + r.next(3) as u16)
+            } else {
+                Length::Fixed(20 + r.next(160))
+            };
+            child.height = Length::Fixed(10);
+            child.basis = if matches!(child.width, Length::Fill(_)) {
+                (20 + r.next(100)) as u16
+            } else {
+                0
+            };
+            child.pin = Pin::Flow;
+            child.aspect = None;
+            all.push(child);
+        }
+        assert!(
+            differs(&all).is_none(),
+            "seed={seed} case={case}\n{}",
+            show(&all)
+        );
+    }
 }
 
 /// The screen and the boxes given under it, each under the one before it; both walks must put the last one at `at`.
