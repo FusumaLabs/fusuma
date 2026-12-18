@@ -16,6 +16,10 @@
 export const BINS = []
 
 # Crates published to crates.io, dependencies first.
+# Left out on purpose (publish = false, decided for 0.3.0): fusuma-platform-tui,
+# -console, -embedded, -mobile, fusuma-cells-panel (hardware or host not verified
+# for a public release) and fusuma-platform-esp (outside the workspace, own
+# toolchain). Versions stay in lock step: the rest share the workspace version.
 export const PUBLISH = ["tsubo", "fusuma-render", "fusuma-atlas", "fusuma-fonts", "fusuma-icons", "fusuma-avatars", "fusuma-vector", "fusuma-text", "fusuma-anim", "fusuma-platform", "sumie", "fusuma-cells", "fusuma-ui", "fusuma-charts", "fusuma", "fusuma-access", "fusuma-platform-desktop", "fusuma-platform-web", "fusuma-test", "fusuma-palette", "fusuma-doctor"]
 
 # System packages (apt) every Linux job that compiles installs first, e.g. the
