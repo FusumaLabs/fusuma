@@ -322,6 +322,149 @@ fn regression_flow_row_span_does_not_scan_ahead() {
     assert_eq!(plain.looked.get(), ignored.looked.get());
 }
 
+#[test]
+fn regression_grid_row_alignment_and_percent_cell_width() {
+    for (how, expected) in [(Justify::Start, (0, 50)), (Justify::Center, (40, 50))] {
+        let mut tree = Tree::new();
+        let root = tree.add(
+            None,
+            Style {
+                cols: 1,
+                width: Length::Fixed(100),
+                height: Length::Fixed(100),
+                align_content: how,
+                ..Style::DEFAULT
+            },
+        );
+        let a = tree.add(
+            Some(root),
+            Style {
+                width: Length::Percent(50),
+                height: Length::Fixed(10),
+                ..Style::DEFAULT
+            },
+        );
+        let b = tree.add(
+            Some(root),
+            Style {
+                height: Length::Fixed(10),
+                ..Style::DEFAULT
+            },
+        );
+        layout(&mut tree, root, BOUNDS);
+        assert_eq!((tree.nodes[a].rect.y, tree.nodes[b].rect.y), expected);
+        assert_eq!(tree.nodes[a].rect.w, 50);
+    }
+}
+
+#[test]
+fn regression_direct_measure_and_place_apply_ratios_and_children() {
+    for (width, height, expected) in [
+        (Length::Fixed(100), Length::Content, Size::new(100, 50)),
+        (Length::Content, Length::Fixed(40), Size::new(80, 40)),
+    ] {
+        let mut tree = Tree::new();
+        let root = tree.add(
+            None,
+            Style {
+                width,
+                height,
+                ratio: 2048,
+                ..Style::DEFAULT
+            },
+        );
+        assert_eq!(tsubo::tree::measure(&mut tree, root), expected);
+        assert_eq!(tree.nodes[root].measured, expected);
+    }
+    let mut tree = Tree::new();
+    let root = tree.add(
+        None,
+        Style {
+            width: Length::Fixed(100),
+            height: Length::Fixed(20),
+            ..Style::DEFAULT
+        },
+    );
+    let child = tree.add(
+        Some(root),
+        Style {
+            width: Length::Fixed(10),
+            height: Length::Fixed(5),
+            ..Style::DEFAULT
+        },
+    );
+    assert_eq!(tsubo::tree::measure(&mut tree, root), Size::new(100, 20));
+    tsubo::tree::place(&mut tree, root, Rect::new(10, 20, 100, 20));
+    assert_eq!(tree.nodes[root].rect, Rect::new(10, 20, 100, 20));
+    assert_eq!(tree.nodes[child].rect, Rect::new(10, 20, 10, 5));
+}
+
+#[test]
+fn regression_width_given_respects_row_child_count_and_shrink() {
+    fn row(before: usize, after: usize) -> (Tree, usize, usize) {
+        let mut tree = Tree::new();
+        let root = tree.add(
+            None,
+            Style {
+                axis: Axis::Row,
+                width: Length::Fixed(500),
+                ..Style::DEFAULT
+            },
+        );
+        for _ in 0..before {
+            tree.add(
+                Some(root),
+                Style {
+                    width: Length::Fixed(10),
+                    ..Style::DEFAULT
+                },
+            );
+        }
+        let fill = tree.add(
+            Some(root),
+            Style {
+                width: Length::Fill(1),
+                ..Style::DEFAULT
+            },
+        );
+        for _ in 0..after {
+            tree.add(
+                Some(root),
+                Style {
+                    width: Length::Fixed(10),
+                    ..Style::DEFAULT
+                },
+            );
+        }
+        (tree, root, fill)
+    }
+    let (tree, root, fill) = row(0, 7);
+    assert_eq!(width_given(&tree, fill, root, Some(500)), Some(430));
+    let (tree, root, fill) = row(7, 1);
+    assert_eq!(width_given(&tree, fill, root, Some(500)), None);
+
+    let mut tree = Tree::new();
+    let root = tree.add(
+        None,
+        Style {
+            axis: Axis::Row,
+            width: Length::Fixed(50),
+            ..Style::DEFAULT
+        },
+    );
+    let child = tree.add(
+        Some(root),
+        Style {
+            width: Length::Fixed(40),
+            shrink: 1,
+            ..Style::DEFAULT
+        },
+    );
+    assert_eq!(width_given(&tree, child, root, Some(50)), None);
+    tree.nodes[child].style.shrink = 0;
+    assert_eq!(width_given(&tree, child, root, Some(50)), Some(40));
+}
+
 /// A wrapping row of the oracle: whether it takes its width from the page, its gap, its children's sizes.
 type Row = (bool, u32, Vec<(u32, u32)>);
 

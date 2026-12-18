@@ -1507,7 +1507,303 @@ fn child_of<T: Nodes>(tree: &T, id: T::Id, parent: &Style, line: &Line) -> Optio
 
 #[cfg(test)]
 mod dirty_tests {
-    use super::Dirty;
+    use super::{
+        Axis, Batch, Dirty, Length, Nodes, Rect, Size, Style, enters, measure_one, measure_walk,
+        moved, place_walk, shares_again,
+    };
+
+    struct Tiny {
+        styles: [Style; 3],
+        marks: [Dirty; 3],
+        sizes: [Size; 3],
+        rects: [Rect; 3],
+        flowing: bool,
+        content_calls: core::cell::Cell<u32>,
+        untracked: bool,
+        root_flow_writes: u32,
+    }
+
+    impl Tiny {
+        fn new() -> Self {
+            Self {
+                styles: [Style::DEFAULT; 3],
+                marks: [Dirty::CLEAN; 3],
+                sizes: [Size::default(); 3],
+                rects: [Rect::default(); 3],
+                flowing: false,
+                content_calls: core::cell::Cell::new(0),
+                untracked: false,
+                root_flow_writes: 0,
+            }
+        }
+    }
+
+    impl Nodes for Tiny {
+        type Id = usize;
+        fn style(&self, id: usize) -> Style {
+            self.styles[id]
+        }
+        fn parent(&self, id: usize) -> Option<usize> {
+            (id > 0).then_some(0)
+        }
+        fn first_child(&self, id: usize) -> Option<usize> {
+            (id == 0).then_some(1)
+        }
+        fn next_sibling(&self, id: usize) -> Option<usize> {
+            (id == 1).then_some(2)
+        }
+        fn content_at(&self, _id: usize, width: u32) -> Option<Size> {
+            self.content_calls.set(self.content_calls.get() + 1);
+            self.flowing.then_some(Size::new(width, 10))
+        }
+        fn measured(&self, id: usize) -> Size {
+            self.sizes[id]
+        }
+        fn set_measured(&mut self, id: usize, size: Size) {
+            self.sizes[id] = size;
+        }
+        fn rect(&self, id: usize) -> Rect {
+            self.rects[id]
+        }
+        fn set_rect(&mut self, id: usize, rect: Rect) {
+            self.rects[id] = rect;
+        }
+        fn dirty(&self, id: usize) -> Dirty {
+            if self.untracked {
+                Dirty::ALL
+            } else {
+                self.marks[id]
+            }
+        }
+        fn set_dirty(&mut self, id: usize, dirty: Dirty) {
+            if self.untracked {
+                if id == 0 && dirty.any(Dirty::FLOWS) {
+                    self.root_flow_writes += 1;
+                }
+            } else {
+                self.marks[id] = dirty;
+            }
+        }
+    }
+
+    #[test]
+    fn regression_flowing_leaf_only_remeasures_when_given_width_changed() {
+        let mut tree = Tiny::new();
+        tree.flowing = true;
+        tree.styles[0].width = Length::Fixed(100);
+        tree.styles[1].width = Length::Fill(1);
+        tree.marks[1] = Dirty::FLOWS;
+        let met = measure_one(&mut tree, 1, false, 0, Some(100));
+        assert!(met.flows);
+        assert_eq!(tree.sizes[1], Size::new(100, 10));
+        assert_eq!(tree.content_calls.get(), 1);
+        tree.content_calls.set(0);
+        tree.styles[1].width = Length::Fixed(20);
+        let met = measure_one(&mut tree, 1, false, 0, Some(100));
+        assert!(!met.flows);
+        assert_eq!(tree.content_calls.get(), 1);
+    }
+
+    #[test]
+    fn regression_soft_flow_remeasures_at_its_placed_width() {
+        let mut tree = Tiny::new();
+        tree.styles[0].wrap = true;
+        tree.rects[0] = Rect::new(0, 0, 25, 30);
+        tree.sizes[1] = Size::new(20, 5);
+        tree.sizes[2] = Size::new(20, 5);
+        let met = measure_one(&mut tree, 0, true, 0, Some(100));
+        assert!(met.soft);
+        assert_eq!(tree.sizes[0], Size::new(20, 10));
+    }
+
+    #[test]
+    fn regression_intermediate_placement_does_not_clear_dirty_marks() {
+        let mut tree = Tiny::new();
+        tree.marks[0] = Dirty::OWN;
+        tree.marks[1] = Dirty::OWN;
+        place_walk(&mut tree, 0, false);
+        assert_eq!(tree.marks[0], Dirty::OWN);
+        assert_eq!(tree.marks[1], Dirty::OWN);
+        place_walk(&mut tree, 0, true);
+        assert_eq!(tree.marks[0], Dirty::CLEAN);
+        assert_eq!(tree.marks[1], Dirty::CLEAN);
+    }
+
+    #[test]
+    fn regression_untracked_tree_does_not_propagate_unstored_flow_marks() {
+        let mut tree = Tiny::new();
+        tree.untracked = true;
+        tree.flowing = true;
+        tree.styles[0].width = Length::Fixed(100);
+        tree.styles[1].width = Length::Fill(1);
+        measure_walk(&mut tree, 0, false, Some(100), false);
+        assert_eq!(tree.root_flow_writes, 0);
+    }
+
+    #[test]
+    fn regression_row_remeasures_flows_only_when_both_marks_and_child_change() {
+        let mut tree = Tiny::new();
+        tree.styles[0].axis = Axis::Row;
+        tree.marks[1] = Dirty::OWN;
+        for (marks, expected) in [
+            (Dirty::CLEAN, false),
+            (Dirty::BELOW, false),
+            (Dirty::FLOWS, false),
+            (Dirty::BELOW.with(Dirty::FLOWS), true),
+        ] {
+            assert_eq!(shares_again(&tree, 0, marks), expected);
+        }
+        tree.marks[1] = Dirty::CLEAN;
+        assert!(!shares_again(&tree, 0, Dirty::BELOW.with(Dirty::FLOWS)));
+        tree.marks[2] = Dirty::OWN;
+        assert!(shares_again(&tree, 0, Dirty::BELOW.with(Dirty::FLOWS)));
+        tree.styles[0].axis = Axis::Column;
+        assert!(!shares_again(&tree, 0, Dirty::BELOW.with(Dirty::FLOWS)));
+    }
+
+    #[test]
+    fn regression_dense_batch_find_ignores_stale_entries_outside_its_length() {
+        let batch = Batch::new();
+        batch.at[0].set(Some(((0, 0), 10)));
+        batch.at[1].set(Some(((0, 1), 11)));
+        batch.at[2].set(Some(((0, 2), 12)));
+        batch.len.set(1);
+        for position in 0..=2 {
+            batch.pos.set(position);
+            assert_eq!(batch.find(10), Some(0));
+            assert_eq!(batch.find(11), None);
+            assert_eq!(batch.find(12), None);
+        }
+        batch.len.set(3);
+        batch.pos.set(0);
+        assert_eq!(batch.find(12), Some(2));
+        batch.pos.set(2);
+        assert_eq!(batch.find(12), Some(2));
+        assert_eq!(batch.find(99), None);
+    }
+
+    #[test]
+    fn regression_dense_walk_finishes_a_short_batch_without_rescanning() {
+        use super::{Cells, Kids};
+        struct DenseTiny {
+            tree: Tiny,
+            reads: core::cell::Cell<u32>,
+        }
+        impl Nodes for DenseTiny {
+            type Id = usize;
+            fn style(&self, id: usize) -> Style {
+                self.tree.style(id)
+            }
+            fn parent(&self, id: usize) -> Option<usize> {
+                self.tree.parent(id)
+            }
+            fn first_child(&self, id: usize) -> Option<usize> {
+                self.tree.first_child(id)
+            }
+            fn next_sibling(&self, id: usize) -> Option<usize> {
+                self.tree.next_sibling(id)
+            }
+            fn measured(&self, id: usize) -> Size {
+                self.tree.measured(id)
+            }
+            fn set_measured(&mut self, id: usize, size: Size) {
+                self.tree.set_measured(id, size);
+            }
+            fn rect(&self, id: usize) -> Rect {
+                self.tree.rect(id)
+            }
+            fn set_rect(&mut self, id: usize, rect: Rect) {
+                self.tree.set_rect(id, rect);
+            }
+            fn cell(&self, id: usize) -> Option<(u32, u32)> {
+                self.reads.set(self.reads.get() + 1);
+                match id {
+                    1 => Some((0, 0)),
+                    2 => Some((0, 1)),
+                    _ => None,
+                }
+            }
+        }
+        let tree = DenseTiny {
+            tree: Tiny::new(),
+            reads: core::cell::Cell::new(0),
+        };
+        let batch = Batch::new();
+        let kids = Kids {
+            tree: &tree,
+            parent: 0,
+            dense: true,
+            batch: &batch,
+        };
+        assert_eq!(kids.first(), Some(1));
+        assert_eq!(kids.after(1), Some(2));
+        let reads = tree.reads.get();
+        assert_eq!(kids.after(2), None);
+        assert_eq!(tree.reads.get(), reads);
+    }
+
+    #[test]
+    fn regression_grid_row_sharing_depends_on_owned_height() {
+        let style = Style::DEFAULT;
+        assert!(!style.wrapping(false).own_height);
+        for height in [Length::Fixed(10), Length::Fill(1), Length::Percent(50)] {
+            assert!(Style { height, ..style }.wrapping(false).own_height);
+        }
+    }
+
+    #[test]
+    fn regression_default_cell_is_absent_and_ignores_set_cell() {
+        let mut tree = Tiny::new();
+        assert_eq!(tree.cell(1), None);
+        tree.set_cell(1, Some((4, 5)));
+        assert_eq!(tree.cell(1), None);
+    }
+
+    #[test]
+    fn regression_movement_rejects_each_saturated_edge_before_and_after() {
+        let lo = i32::MIN;
+        let hi = i32::MAX;
+        assert_eq!(
+            moved(Rect::new(10, -20, 7, 9), 3, 5),
+            Some(Rect::new(13, -15, 7, 9))
+        );
+        for (r, dx, dy) in [
+            (Rect::new(lo, 10, 1, 1), 1, 0),
+            (Rect::new(10, lo, 1, 1), 0, 1),
+            (Rect::new(lo + 1, 10, 1, 1), -1, 0),
+            (Rect::new(10, lo + 1, 1, 1), 0, -1),
+            (Rect::new(hi - 5, 10, 5, 1), -1, 0),
+            (Rect::new(10, hi - 5, 1, 5), 0, -1),
+            (Rect::new(hi - 6, 10, 5, 1), 1, 0),
+            (Rect::new(10, hi - 6, 1, 5), 0, 1),
+            (Rect::new(1, 10, 1, 1), hi, 0),
+            (Rect::new(10, 1, 1, 1), 0, hi),
+        ] {
+            assert_eq!(moved(r, dx, dy), None, "{r:?} by {dx},{dy}");
+        }
+        assert_eq!(
+            moved(Rect::new(hi - 7, 10, 5, 1), 1, 0),
+            Some(Rect::new(hi - 6, 10, 5, 1))
+        );
+        assert_eq!(
+            moved(Rect::new(lo + 2, 10, 1, 1), -1, 0),
+            Some(Rect::new(lo + 1, 10, 1, 1))
+        );
+    }
+
+    #[test]
+    fn regression_measure_walk_enters_only_for_marks_or_affected_flows() {
+        for bits in 0..64 {
+            for under in [false, true] {
+                let expected = bits & (1 | 2 | 8) != 0 || (under && bits & 32 != 0);
+                assert_eq!(
+                    enters(Dirty::from_bits(bits), under),
+                    expected,
+                    "bits={bits} under={under}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn a_mark_byte_keeps_six_bits_and_round_trips() {
