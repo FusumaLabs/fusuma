@@ -520,6 +520,166 @@ fn paths_drawn_again_from_what_was_kept_are_the_same_picture() {
     same(most, mean, at);
 }
 
+#[test]
+fn regression_styled_strokes_are_the_cpu_engines_pixels() {
+    use fusuma_render::{PathCmd, StrokeCap, StrokeJoin, StrokeStyle};
+    let Some(mut g) = gpu(120, 100) else { return };
+    let mut c = cpu_twin(120, 100);
+    let path = [
+        PathCmd::MoveTo(Point::new(0, 0)),
+        PathCmd::CubicTo(Point::new(25, -5), Point::new(25, 30), Point::new(2, 28)),
+        PathCmd::LineTo(Point::new(10, 12)),
+        PathCmd::Close,
+    ];
+    let dot = [
+        PathCmd::MoveTo(Point::new(12, 12)),
+        PathCmd::LineTo(Point::new(12, 12)),
+    ];
+    for r in [&mut g as &mut dyn Renderer<Error = _>, &mut c] {
+        r.clear(Color::rgb(20, 40, 60)).unwrap();
+        for (i, cap) in [StrokeCap::Butt, StrokeCap::Round, StrokeCap::Square]
+            .into_iter()
+            .enumerate()
+        {
+            for (j, join) in [
+                StrokeJoin::Bevel,
+                StrokeJoin::Round,
+                StrokeJoin::Miter { limit: 1800 },
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                r.save().unwrap();
+                r.clip_rounded(Rect::new(2 + 38 * i as i32, 2 + 30 * j as i32, 35, 29), 4)
+                    .unwrap();
+                r.translate(5 + 38 * i as i32, 5 + 30 * j as i32).unwrap();
+                let style = StrokeStyle::new(5)
+                    .with_cap(cap)
+                    .with_join(join)
+                    .with_dash(&[7, 3, 2], 3);
+                assert!(
+                    r.stroke_path_styled(&path, &style, Color::rgba(220, 70, 30, 190))
+                        .unwrap()
+                );
+                assert!(
+                    r.stroke_path_styled(
+                        &dot,
+                        &style.with_dash(&[], 0),
+                        Color::rgba(30, 180, 90, 150)
+                    )
+                    .unwrap()
+                );
+                r.restore().unwrap();
+            }
+        }
+        r.save().unwrap();
+        r.translate(85, 65).unwrap();
+        let square = StrokeStyle::new(8).with_cap(StrokeCap::Square);
+        assert!(
+            r.stroke_path_styled(&dot, &square, Color::rgba(250, 220, 10, 180))
+                .unwrap()
+        );
+        r.restore().unwrap();
+        r.save().unwrap();
+        let mask = [
+            PathCmd::MoveTo(Point::new(0, 0)),
+            PathCmd::LineTo(Point::new(36, 0)),
+            PathCmd::LineTo(Point::new(0, 40)),
+            PathCmd::Close,
+        ];
+        assert!(r.clip_path(&mask).unwrap());
+        assert!(
+            r.transform(fusuma_render::Affine::scale(1.25, 0.75))
+                .unwrap()
+        );
+        let style = StrokeStyle::new(6)
+            .with_cap(StrokeCap::Square)
+            .with_join(StrokeJoin::Round)
+            .with_dash(&[8, 2], 5);
+        assert!(
+            r.stroke_path_styled(&path, &style, Color::rgba(120, 20, 200, 180))
+                .unwrap()
+        );
+        r.restore().unwrap();
+    }
+    let (mean, most, at) = apart(&g, &c, 120, 100);
+    same(most, mean, at);
+}
+
+#[test]
+fn regression_styled_gpu_noops_do_not_exhaust_dash_work() {
+    use fusuma_render::{PathCmd, StrokeCap, StrokeStyle};
+    let Some(mut g) = gpu(24, 16) else { return };
+    let path = [
+        PathCmd::MoveTo(Point::new(0, 8)),
+        PathCmd::LineTo(Point::new(20_000, 8)),
+    ];
+    let dash = [1, 1];
+    assert!(
+        g.stroke_path_styled(
+            &path,
+            &StrokeStyle::new(0)
+                .with_cap(StrokeCap::Butt)
+                .with_dash(&dash, 0),
+            Color::WHITE
+        )
+        .unwrap()
+    );
+    assert!(
+        g.stroke_path_styled(
+            &path,
+            &StrokeStyle::new(3)
+                .with_cap(StrokeCap::Butt)
+                .with_dash(&dash, 0),
+            Color::rgba(255, 255, 255, 0)
+        )
+        .unwrap()
+    );
+    let far = [
+        PathCmd::MoveTo(Point::new(i32::MAX, 0)),
+        PathCmd::LineTo(Point::new(i32::MAX, 8)),
+    ];
+    assert!(
+        g.stroke_path_styled(
+            &far,
+            &StrokeStyle::new(3).with_cap(StrokeCap::Butt),
+            Color::WHITE
+        )
+        .unwrap()
+    );
+    assert_eq!(g.pixel(4, 8).unwrap().a, 0);
+}
+
+#[test]
+fn regression_styled_gpu_uses_cpu_fallback_when_masks_exceed_gpu_capacity() {
+    use fusuma_render::{PathCmd, StrokeCap, StrokeStyle};
+    let Some(mut g) = gpu(24, 16) else { return };
+    let mask = [
+        PathCmd::MoveTo(Point::new(1, 1)),
+        PathCmd::LineTo(Point::new(23, 1)),
+        PathCmd::LineTo(Point::new(23, 15)),
+        PathCmd::LineTo(Point::new(1, 15)),
+        PathCmd::Close,
+    ];
+    for _ in 0..5 {
+        assert!(g.clip_path(&mask).unwrap());
+    }
+    let path = [
+        PathCmd::MoveTo(Point::new(2, 8)),
+        PathCmd::LineTo(Point::new(20, 8)),
+    ];
+    assert!(
+        g.stroke_path_styled(
+            &path,
+            &StrokeStyle::new(4).with_cap(StrokeCap::Butt),
+            Color::WHITE
+        )
+        .unwrap()
+    );
+    assert_eq!(g.pixel(10, 8), Some(Color::WHITE));
+    assert_eq!(g.pixel(0, 8).unwrap().a, 0);
+}
+
 /// Pictures by every sampling and extend, at their own size, larger and smaller, over the clip's edge, inside a
 /// rounded clip and a clip by a path.
 fn pictures<R: Renderer>(r: &mut R)

@@ -24,7 +24,7 @@ type Scratch = Embedded<Frame32<Vec<u32>>, Vec<u32>>;
 const MOST: i64 = 4096;
 
 /// Where a point of the outline (units of 1/256 px) goes under `xf`.
-fn map_units(xf: Affine, (x, y): (i64, i64)) -> (i64, i64) {
+pub(super) fn map_units(xf: Affine, (x, y): (i64, i64)) -> (i64, i64) {
     let u = fill::SUB as f32;
     let (dx, dy) = xf.apply((x as f32 / u, y as f32 / u));
     let c = |v: f32| (v * u).clamp(i32::MIN as f32, i32::MAX as f32) as i64;
@@ -265,6 +265,21 @@ where
         self.with_paths(|r, sc| {
             sc.outline
                 .stroke_in(path, width, (0, 0))
+                .map_err(|_| Error::TooComplex)?;
+            r.fill_mapped(xf, sc, fill::Rule::NonZero, color)
+        })
+    }
+
+    pub(super) fn xf_stroke_style(
+        &mut self,
+        xf: Affine,
+        path: &[PathCmd],
+        style: &fusuma_render::StrokeStyle<'_>,
+        color: Color,
+    ) -> Result<(), Error<T::Error>> {
+        self.with_paths(|r, sc| {
+            sc.outline
+                .stroke_style_in(path, style, (0, 0))
                 .map_err(|_| Error::TooComplex)?;
             r.fill_mapped(xf, sc, fill::Rule::NonZero, color)
         })

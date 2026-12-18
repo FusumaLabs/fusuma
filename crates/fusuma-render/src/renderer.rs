@@ -499,6 +499,27 @@ pub trait Renderer {
         color: Color,
     ) -> Result<(), Self::Error>;
 
+    /// Strokes a path using a typed style. Returns `false` without drawing if the backend cannot implement it.
+    /// The default supports only the legacy solid, round-capped miter stroke.
+    ///
+    /// # Errors
+    /// Returns the backend's error.
+    fn stroke_path_styled(
+        &mut self,
+        path: &[PathCmd],
+        style: &crate::StrokeStyle<'_>,
+        color: Color,
+    ) -> Result<bool, Self::Error> {
+        if style.cap == crate::StrokeCap::Round
+            && style.join == (crate::StrokeJoin::Miter { limit: 4000 })
+            && style.is_solid()
+        {
+            self.stroke_path(path, style.width, color)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     /// Strokes a path as dashes: [`Dash::on`](crate::dash::Dash) pixels drawn, `off` left, along each sub-path. Every backend
     /// draws it the same way (each dash through [`stroke_path`](Self::stroke_path); see [`dash`](crate::dash)), so none
     /// needs to override it.

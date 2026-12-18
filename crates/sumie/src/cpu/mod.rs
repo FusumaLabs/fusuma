@@ -2114,6 +2114,60 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         })
     }
 
+    /// Styled stroke coverage for GPU mixing; the CPU builds and, if needed, transforms its outline.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn gpu_stroke_style_cover(
+        &mut self,
+        path: &[PathCmd],
+        style: &fusuma_render::StrokeStyle<'_>,
+        out: &mut Spans,
+    ) -> Result<bool, Error<T::Error>>
+    where
+        L: AsRef<[P::Stored]> + AsMut<[P::Stored]>,
+        T::Error: core::fmt::Debug,
+    {
+        use fusuma_render::{StrokeCap, StrokeJoin};
+        out.clear();
+        if !matches!(
+            style.cap,
+            StrokeCap::Butt | StrokeCap::Round | StrokeCap::Square
+        ) || !matches!(
+            style.join,
+            StrokeJoin::Miter { .. } | StrokeJoin::Round | StrokeJoin::Bevel
+        ) {
+            return Ok(false);
+        }
+        if style.width == 0 {
+            return Ok(true);
+        }
+        let xf = self.xf();
+        if xf.is_none() && !self.path_ok(path) {
+            return Ok(true);
+        }
+        let clip = self.state.clip;
+        let (x0, y0) = (i64::from(clip.x), i64::from(clip.y));
+        let bounds = (x0, y0, x0 + i64::from(clip.w), y0 + i64::from(clip.h));
+        let mut style = *style;
+        style.width = style.width.min(MAX_STROKE);
+        self.with_paths(|r, sc| {
+            sc.outline
+                .stroke_style_in(path, &style, if xf.is_some() { (0, 0) } else { r.offset() })
+                .map_err(|_| Error::TooComplex)?;
+            if let Some(xf) = xf {
+                sc.outline.map(|p| transform::map_units(xf, p));
+            }
+            fill::rasterize_in(
+                &mut sc.rows,
+                &sc.outline,
+                fill::Rule::NonZero,
+                bounds,
+                |y, x, run| out.push(y, x, run),
+            )
+            .map_err(|_| Error::TooComplex)
+        })?;
+        Ok(true)
+    }
+
     /// The outline of filling `shape` in `rect` (no `stroke`) or of its ring `stroke` wide, moved to the device, and
     /// the rule it is filled by: what `fill_shape` and `stroke_shape` cover when they do not draw a box.
     #[cfg(not(feature = "alloc"))]
@@ -3458,6 +3512,60 @@ where
                 fill::Outline::stroke(path, width, self.offset()).map_err(|_| Error::TooComplex)?;
             self.coverage(&outline, fill::Rule::NonZero, color)
         }
+    }
+
+    fn stroke_path_styled(
+        &mut self,
+        path: &[PathCmd],
+        style: &fusuma_render::StrokeStyle<'_>,
+        color: Color,
+    ) -> Result<bool, Self::Error> {
+        use fusuma_render::{StrokeCap, StrokeJoin};
+        if !matches!(
+            style.cap,
+            StrokeCap::Butt | StrokeCap::Round | StrokeCap::Square
+        ) || !matches!(
+            style.join,
+            StrokeJoin::Miter { .. } | StrokeJoin::Round | StrokeJoin::Bevel
+        ) {
+            return Ok(false);
+        }
+        if style.cap == StrokeCap::Round
+            && style.join == (StrokeJoin::Miter { limit: 4000 })
+            && style.is_solid()
+        {
+            self.stroke_path(path, style.width, color)?;
+            return Ok(true);
+        }
+        if style.width == 0 || color.a == 0 {
+            return Ok(true);
+        }
+        let mut style = *style;
+        style.width = style.width.min(MAX_STROKE);
+        #[cfg(feature = "alloc")]
+        if let Some(xf) = self.xf() {
+            self.xf_stroke_style(xf, path, &style, color)?;
+            return Ok(true);
+        }
+        if !self.path_ok(path) {
+            return Ok(true);
+        }
+        #[cfg(feature = "alloc")]
+        self.with_paths(|r, sc| {
+            sc.outline
+                .stroke_style_in(path, &style, r.offset())
+                .map_err(|_| Error::TooComplex)?;
+            r.coverage_in(&mut sc.rows, &sc.outline, fill::Rule::NonZero, color)
+        })?;
+        #[cfg(not(feature = "alloc"))]
+        {
+            let mut outline = fill::Outline::new();
+            outline
+                .stroke_style_in(path, &style, self.offset())
+                .map_err(|_| Error::TooComplex)?;
+            self.coverage(&outline, fill::Rule::NonZero, color)?;
+        }
+        Ok(true)
     }
 
     fn draw_text(&mut self, text: &str, at: Point, style: &TextStyle) -> Result<(), Self::Error> {
@@ -5215,6 +5323,30 @@ mod tests {
         fn pixel(&self, x: i32, y: i32) -> Option<Color> {
             self.0.pixel(x, y)
         }
+    }
+
+    #[test]
+    fn regression_default_renderer_reports_unsupported_stroke_styles_without_drawing() {
+        use fusuma_render::{StrokeCap, StrokeJoin, StrokeStyle};
+        let mut r = Stacked(wide(24, 24, 0));
+        let path = [
+            PathCmd::MoveTo(Point::new(4, 10)),
+            PathCmd::LineTo(Point::new(18, 10)),
+        ];
+        let style = StrokeStyle::new(4);
+        for unsupported in [
+            style.with_cap(StrokeCap::Butt),
+            style.with_join(StrokeJoin::Round),
+            style.with_dash(&[3, 2], 0),
+        ] {
+            assert!(
+                !r.stroke_path_styled(&path, &unsupported, Color::WHITE)
+                    .unwrap()
+            );
+            assert_eq!(r.pixel(10, 10).unwrap().a, 0);
+        }
+        assert!(r.stroke_path_styled(&path, &style, Color::WHITE).unwrap());
+        assert_eq!(r.pixel(10, 10).unwrap().a, 255);
     }
 
     #[test]

@@ -52,6 +52,106 @@ fn path(rect: Rect) -> [PathCmd; 5] {
 }
 
 #[test]
+fn regression_styled_strokes_work_without_a_heap() {
+    use fusuma_render::{Probe, StrokeCap, StrokeJoin, StrokeStyle};
+    let mut r = chip();
+    let path = [
+        PathCmd::MoveTo(Point::new(2, 8)),
+        PathCmd::LineTo(Point::new(20, 8)),
+    ];
+    let style = StrokeStyle::new(2)
+        .with_cap(StrokeCap::Butt)
+        .with_join(StrokeJoin::Bevel)
+        .with_dash(&[4, 3], 0);
+    assert!(r.stroke_path_styled(&path, &style, Color::WHITE).unwrap());
+    assert_eq!(r.pixel(3, 8), Some(Color::WHITE));
+    assert_eq!(r.pixel(7, 8), Some(Color::BLACK));
+    assert_eq!(r.pixel(10, 8), Some(Color::WHITE));
+}
+
+#[test]
+fn regression_chip_stroke_caps_joins_and_noops() {
+    use fusuma_render::{Probe, StrokeCap, StrokeJoin, StrokeStyle};
+    let dot = [
+        PathCmd::MoveTo(Point::new(10, 10)),
+        PathCmd::LineTo(Point::new(10, 10)),
+    ];
+    let mut legacy = chip();
+    let mut square = chip();
+    let mut round = chip();
+    assert!(
+        legacy
+            .stroke_path_styled(&dot, &StrokeStyle::new(6), Color::WHITE)
+            .unwrap()
+    );
+    assert!(
+        square
+            .stroke_path_styled(
+                &dot,
+                &StrokeStyle::new(6).with_cap(StrokeCap::Square),
+                Color::WHITE
+            )
+            .unwrap()
+    );
+    assert!(
+        round
+            .stroke_path_styled(
+                &dot,
+                &StrokeStyle::new(6).with_join(StrokeJoin::Bevel),
+                Color::WHITE
+            )
+            .unwrap()
+    );
+    assert_eq!(legacy.pixel(10, 10), Some(Color::BLACK));
+    assert_eq!(square.pixel(10, 10), Some(Color::WHITE));
+    assert_eq!(round.pixel(10, 10), Some(Color::WHITE));
+    let line = [
+        PathCmd::MoveTo(Point::new(2, 8)),
+        PathCmd::LineTo(Point::new(20, 8)),
+    ];
+    let mut centred = chip();
+    assert!(
+        centred
+            .stroke_path_styled(
+                &line,
+                &StrokeStyle::new(2).with_cap(StrokeCap::Butt),
+                Color::WHITE
+            )
+            .unwrap()
+    );
+    assert_eq!(centred.pixel(6, 8), Some(Color::WHITE));
+    assert_ne!(centred.pixel(6, 7), Some(Color::WHITE));
+    assert_ne!(centred.pixel(6, 9), Some(Color::BLACK));
+    let huge = [
+        PathCmd::MoveTo(Point::new(0, 8)),
+        PathCmd::LineTo(Point::new(20_000, 8)),
+    ];
+    let dash = [1, 1];
+    assert!(
+        centred
+            .stroke_path_styled(
+                &huge,
+                &StrokeStyle::new(0)
+                    .with_cap(StrokeCap::Butt)
+                    .with_dash(&dash, 0),
+                Color::WHITE
+            )
+            .unwrap()
+    );
+    assert!(
+        centred
+            .stroke_path_styled(
+                &huge,
+                &StrokeStyle::new(3)
+                    .with_cap(StrokeCap::Butt)
+                    .with_dash(&dash, 0),
+                Color::rgba(255, 255, 255, 0)
+            )
+            .unwrap()
+    );
+}
+
+#[test]
 fn rgb565_scene_matches_scalar_cpu_reference() {
     let mut r = chip();
     let mut expected = [0; W * H];

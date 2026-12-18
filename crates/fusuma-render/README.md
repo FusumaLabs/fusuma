@@ -39,6 +39,8 @@ frame will touch, so it rasterises only that). `Capabilities` says whether alpha
 
 `fill_gradient` and `draw_shadow` have defaults made of rectangles, so every backend draws them; sumie draws them exactly.
 Layers (opacity, blend and compose modes, filters, masks), transforms and shaders are in the trait, each with a default.
+`stroke_path_styled` adds typed caps, joins, miter limits and dash arrays without changing `stroke_path`; it returns `false`
+without drawing if the backend cannot implement the requested style. `StrokeStyle::new(width)` gives the legacy stroke.
 
 ## Development
 

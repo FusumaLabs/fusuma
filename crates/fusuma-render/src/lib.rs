@@ -24,6 +24,7 @@ pub mod renderer;
 pub mod shader;
 pub mod shader_text;
 pub mod shape;
+pub mod stroke;
 pub mod text;
 
 #[cfg(feature = "conformance")]
@@ -43,4 +44,5 @@ pub use renderer::{Capabilities, Error, MIN_STATE_DEPTH, Probe, Renderer};
 pub use shader::{Kernel, PARAMS, Shader, ShaderCx, Uniforms, Wgsl};
 pub use shader_text::{ParseError, TextShader};
 pub use shape::{Affine, Border, Paint, Shape};
+pub use stroke::{StrokeCap, StrokeJoin, StrokeStyle};
 pub use text::{Align, Font, TextStyle, left_edge};

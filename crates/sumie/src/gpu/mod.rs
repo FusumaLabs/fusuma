@@ -3042,6 +3042,49 @@ impl Renderer for Gpu {
         self.cpu(|c| c.stroke_path(path, width, color))
     }
 
+    fn stroke_path_styled(
+        &mut self,
+        path: &[PathCmd],
+        style: &fusuma_render::StrokeStyle<'_>,
+        color: Color,
+    ) -> Result<bool, Self::Error> {
+        use fusuma_render::{StrokeCap, StrokeJoin};
+        if style.cap == StrokeCap::Round
+            && style.join == (StrokeJoin::Miter { limit: 4000 })
+            && style.is_solid()
+        {
+            self.stroke_path(path, style.width, color)?;
+            return Ok(true);
+        }
+        // Validate transparent no-ops on the CPU without constructing a potentially huge dash outline.
+        if color.a == 0 {
+            return self.cpu(|c| c.stroke_path_styled(path, style, color));
+        }
+        // The CPU builds the styled outline and its coverage; the GPU mixes the same coverage over its picture.
+        if self.sync_masks() {
+            let mut spans = core::mem::take(self.spans.get_mut());
+            let covered = self
+                .cpu
+                .get_mut()
+                .gpu_stroke_style_cover(path, style, &mut spans);
+            let mut cut = core::mem::take(&mut self.cut);
+            cut.clear();
+            self.cut_runs(&spans.runs, &spans.alpha, &mut cut);
+            *self.spans.get_mut() = spans;
+            let clip = self.cpu.get_mut().gpu_where().1;
+            let drawn = matches!(covered, Ok(true)) && self.put_cut(&cut, color, (0, 0), clip);
+            self.cut = cut;
+            if !covered? {
+                return Ok(false);
+            }
+            if drawn {
+                return Ok(true);
+            }
+        }
+        // Clips the quad pipeline cannot represent use the general CPU fallback.
+        self.cpu(|c| c.stroke_path_styled(path, style, color))
+    }
+
     fn draw_text(&mut self, text: &str, at: Point, style: &TextStyle) -> Result<(), Self::Error> {
         let size = self.cpu.get_mut().size();
         if style.color.a == 0

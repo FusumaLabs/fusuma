@@ -57,6 +57,13 @@ No features are on by default.
   `Capabilities` then report alpha and anti-aliasing. A target that cannot blend gets the pixels at least half
   covered, solid.
 
+**Styled strokes.** `Renderer::stroke_path_styled` accepts `StrokeStyle::new(width)` with typed caps, joins, miter
+limit and an optional dash array and phase. The default solid style delegates to the existing stroke unchanged.
+The method returns `false` without drawing on a backend that does not support a requested style. Sumie builds one
+outline on the CPU, also without a heap; on the GPU it normally sends that coverage for GPU mixing. When the GPU's
+clip capacity is exceeded it uses the general CPU sprite fallback, which can round differently over existing pixels.
+The dash array, zero-length behavior and the complexity bound are documented on `StrokeStyle`.
+
 It passes the shared `fusuma_render::conformance` suite.
 
 **One bit.** `MonoFrame` is a black and white framebuffer (eight pixels a byte, a set bit white) the same renderer draws on, for e-paper and

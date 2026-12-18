@@ -10,7 +10,7 @@
 //! edge adds to a pixel and the area it leaves to its right), then the fill rule on that winding. It only works out the
 //! pixels edges touch; the stretches between them are one alpha each, emitted as a length when whole.
 
-use fusuma_render::{PathCmd, Point};
+use fusuma_render::{PathCmd, Point, StrokeCap, StrokeJoin, StrokeStyle};
 
 /// Units of a pixel: coordinates are 1/256 px, so a stroke's sides are placed as finely as the filler measures.
 pub(crate) const SUB: i64 = 256;
@@ -499,10 +499,31 @@ impl Outline {
             unit: SUB,
         };
         #[cfg(feature = "alloc")]
-        return self.stroke_with(p(), hw, at, ADAPTIVE, false);
+        return self.stroke_with(p(), hw, at, ADAPTIVE, false, None);
         #[cfg(not(feature = "alloc"))]
-        self.stroke_with(p(), hw, at, (10, 14), false)
-            .or_else(|_| self.stroke_with(p(), hw, at, COARSE, false))
+        self.stroke_with(p(), hw, at, (10, 14), false, None)
+            .or_else(|_| self.stroke_with(p(), hw, at, COARSE, false, None))
+    }
+
+    /// Builds a styled, solid stroke into the retained outline.
+    pub(crate) fn stroke_style_in(
+        &mut self,
+        path: &[PathCmd],
+        style: &StrokeStyle<'_>,
+        t: (i64, i64),
+    ) -> Result<(), TooComplex> {
+        let p = || path.iter().copied();
+        let hw = i64::from(style.width) * SUB / 2;
+        let at = Place {
+            t,
+            shift: SUB / 2,
+            unit: SUB,
+        };
+        #[cfg(feature = "alloc")]
+        return self.styled_with(p(), hw, at, ADAPTIVE, style);
+        #[cfg(not(feature = "alloc"))]
+        self.styled_with(p(), hw, at, (10, 14), style)
+            .or_else(|_| self.styled_with(p(), hw, at, COARSE, style))
     }
 
     /// The outline of stroking a path of an icon `width` sixteenths of a pixel wide: its points are in 1/16 px, moved by
@@ -522,9 +543,39 @@ impl Outline {
         };
         let hw = width * ICON / 2;
         let mut o = Self::new();
-        o.stroke_with(path.clone(), hw, at, steps, true)
-            .or_else(|_| o.stroke_with(path, hw, at, COARSE, true))?;
+        o.stroke_with(path.clone(), hw, at, steps, true, None)
+            .or_else(|_| o.stroke_with(path, hw, at, COARSE, true, None))?;
         Ok(o)
+    }
+
+    fn styled_with(
+        &mut self,
+        path: impl Iterator<Item = PathCmd>,
+        hw: i64,
+        at: Place,
+        steps: (i64, i64),
+        style: &StrokeStyle<'_>,
+    ) -> Result<(), TooComplex> {
+        if style.is_solid() {
+            return self.stroke_with(path, hw, at, steps, false, Some((style.cap, style.join)));
+        }
+        self.clear();
+        if style.dash.len().is_multiple_of(2)
+            && style
+                .dash
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .all(|pair| pair[0] == 0)
+        {
+            return Ok(());
+        }
+        let mut s = Stroker::new(self, hw, false, Some((style.cap, style.join)));
+        let mut dash = DashStroke::new(&mut s, style.dash, style.phase)?;
+        walk(path, at.t, at.shift, steps, at.unit, &mut |event| {
+            dash.event(event)
+        })?;
+        dash.end(false)
     }
 
     fn stroke_with(
@@ -534,21 +585,10 @@ impl Outline {
         at: Place,
         steps: (i64, i64),
         round: bool,
+        style: Option<(StrokeCap, StrokeJoin)>,
     ) -> Result<(), TooComplex> {
         self.clear();
-        let mut s = Stroker {
-            o: self,
-            round,
-            dot: false,
-            hw,
-            start: (0, 0),
-            prev: (0, 0),
-            inner: false,
-            begin: None,
-            first: None,
-            last: None,
-            closed: false,
-        };
+        let mut s = Stroker::new(self, hw, round, style);
         walk(path, at.t, at.shift, steps, at.unit, &mut |ev| match ev {
             Ev::Move(p) => {
                 s.finish()?;
@@ -581,6 +621,8 @@ struct Stroker<'o> {
     o: &'o mut Outline,
     /// Round joins (an icon's), else mitred ones up to Vello's limit.
     round: bool,
+    /// User-selected end and corner geometry; `None` keeps legacy and icon behavior.
+    style: Option<(StrokeCap, StrokeJoin)>,
     /// The sub-path so far went nowhere (a dot: `M12 20h.01`), which a round cap still draws.
     dot: bool,
     /// Half the width, in units of [`SUB`].
@@ -595,6 +637,273 @@ struct Stroker<'o> {
     first: Option<P>,
     last: Option<P>,
     closed: bool,
+}
+
+/// A repeating pattern in subpixel units. Odd-length arrays repeat twice, flipping on/off the second time.
+struct DashPattern<'a> {
+    values: &'a [u32],
+    count: usize,
+    index: usize,
+    left: u64,
+    phase: u32,
+}
+
+impl<'a> DashPattern<'a> {
+    fn new(values: &'a [u32], phase: u32) -> Result<Self, TooComplex> {
+        let count = if values.len().is_multiple_of(2) {
+            values.len()
+        } else {
+            values.len() * 2
+        };
+        let mut p = Self {
+            values,
+            count,
+            index: 0,
+            left: 0,
+            phase,
+        };
+        p.reset()?;
+        Ok(p)
+    }
+
+    fn length(&self) -> u64 {
+        u64::from(self.values[self.index % self.values.len()]) * SUB as u64
+    }
+
+    fn on(&self) -> bool {
+        self.index.is_multiple_of(2)
+    }
+
+    fn phase_in_period(&self, period: u128) -> u128 {
+        (u128::from(self.phase) * SUB as u128) % period
+    }
+
+    fn next(&mut self) -> Result<(), TooComplex> {
+        for _ in 0..self.count {
+            self.index = (self.index + 1) % self.count;
+            self.left = self.length();
+            if self.left != 0 {
+                return Ok(());
+            }
+        }
+        Err(TooComplex)
+    }
+
+    fn reset(&mut self) -> Result<(), TooComplex> {
+        let sum: u128 = self
+            .values
+            .iter()
+            .map(|&v| u128::from(v) * SUB as u128)
+            .sum();
+        let period = if self.values.len().is_multiple_of(2) {
+            sum
+        } else {
+            sum * 2
+        };
+        if period == 0 {
+            return Err(TooComplex);
+        }
+        let mut phase = self.phase_in_period(period);
+        self.index = 0;
+        self.left = self.length();
+        // A phase smaller than one period reaches its containing entry in at most one cycle.
+        for _ in 0..self.count {
+            if self.left != 0 && phase < u128::from(self.left) {
+                self.left -= phase as u64;
+                return Ok(());
+            }
+            phase = phase.saturating_sub(u128::from(self.left));
+            self.next()?;
+        }
+        Err(TooComplex)
+    }
+}
+
+/// One outline for all dashes: defer the first cap until a closed subpath's seam is known.
+struct DashStroke<'s, 'o, 'a> {
+    s: &'s mut Stroker<'o>,
+    pattern: DashPattern<'a>,
+    cur: P,
+    start: P,
+    open: bool,
+    initial_on: bool,
+    first_dash: bool,
+    first_normal: Option<P>,
+    /// A finite budget, like the renderer's legacy dashed-path helper.
+    remaining: u32,
+}
+
+impl<'s, 'o, 'a> DashStroke<'s, 'o, 'a> {
+    fn new(s: &'s mut Stroker<'o>, values: &'a [u32], phase: u32) -> Result<Self, TooComplex> {
+        Ok(Self {
+            s,
+            pattern: DashPattern::new(values, phase)?,
+            cur: (0, 0),
+            start: (0, 0),
+            open: false,
+            initial_on: false,
+            first_dash: false,
+            first_normal: None,
+            remaining: 4096,
+        })
+    }
+
+    fn start_dash(&mut self, p: P) {
+        self.s.start = p;
+        self.s.prev = p;
+        self.s.first = None;
+        self.s.last = None;
+        self.s.begin = None;
+        self.s.inner = false;
+        self.s.closed = false;
+        self.s.dot = false;
+    }
+
+    fn begin(&mut self, p: P) -> Result<(), TooComplex> {
+        self.end(false)?;
+        self.pattern.reset()?;
+        self.cur = p;
+        self.start = p;
+        self.open = true;
+        self.initial_on = self.pattern.on();
+        self.first_dash = self.initial_on;
+        self.first_normal = None;
+        if self.initial_on {
+            self.start_dash(p);
+        }
+        Ok(())
+    }
+
+    /// Ends a dash, optionally deferring the starting cap for a possible closed seam.
+    fn finish_dash(&mut self, end_cap: bool) -> Result<(), TooComplex> {
+        if self.s.first.is_none() {
+            if end_cap {
+                self.s.finish()?;
+            }
+            return Ok(());
+        }
+        if let Some(first) = self.s.first.take() {
+            if self.first_dash && self.initial_on {
+                self.first_normal = Some(first);
+            } else {
+                self.s.cap(self.s.start, first, false)?;
+            }
+        }
+        if let Some(last) = self.s.last.take()
+            && end_cap
+        {
+            self.s.cap(self.s.prev, last, true)?;
+        }
+        self.s.begin = None;
+        self.first_dash = false;
+        Ok(())
+    }
+
+    fn line(&mut self, p: P, inner: bool) -> Result<(), TooComplex> {
+        let a = self.cur;
+        let dx = i128::from(p.0 - a.0);
+        let dy = i128::from(p.1 - a.1);
+        let length = isqrt((dx * dx + dy * dy) as u128) as u64;
+        if length == 0 {
+            if self.pattern.on() {
+                self.s.line(p, inner)?;
+            }
+            self.cur = p;
+            return Ok(());
+        }
+        let mut at = 0;
+        while at < length {
+            if self.pattern.left == 0 {
+                if self.remaining == 0 {
+                    return Err(TooComplex);
+                }
+                self.remaining -= 1;
+                let before = self.pattern.on();
+                self.pattern.next()?;
+                if before && !self.pattern.on() {
+                    self.finish_dash(true)?;
+                } else if !before && self.pattern.on() {
+                    self.first_dash = false;
+                    // While in a gap the stroker does not advance, so interpolate the gap's current endpoint.
+                    let coord = |v: i64, d: i128| {
+                        v + ((2 * d * i128::from(at) + i128::from(length))
+                            .div_euclid(2 * i128::from(length))) as i64
+                    };
+                    let q = (coord(a.0, dx), coord(a.1, dy));
+                    self.start_dash(q);
+                }
+            }
+            let step = self.pattern.left.min(length - at);
+            if step == 0 {
+                return Err(TooComplex);
+            }
+            at += step;
+            self.pattern.left -= step;
+            let q = if at == length {
+                p
+            } else {
+                let coord = |v: i64, d: i128| {
+                    v + ((2 * d * i128::from(at) + i128::from(length))
+                        .div_euclid(2 * i128::from(length))) as i64
+                };
+                (coord(a.0, dx), coord(a.1, dy))
+            };
+            if self.pattern.on() {
+                self.s.line(q, inner)?;
+            }
+        }
+        self.cur = p;
+        Ok(())
+    }
+
+    fn end(&mut self, closed: bool) -> Result<(), TooComplex> {
+        if !self.open {
+            return Ok(());
+        }
+        if self.pattern.on() {
+            if closed && self.initial_on && self.first_dash {
+                self.s.close()?;
+            } else if closed
+                && self.initial_on
+                && self.first_normal.is_some()
+                && self.s.last.is_some()
+            {
+                let first = self.first_normal.take().unwrap_or((0, 0));
+                let last = self.s.last.unwrap_or((0, 0));
+                self.finish_dash(false)?;
+                let kind = if self.s.style.is_some_and(|s| s.1 == StrokeJoin::Round) {
+                    Turn::Round
+                } else {
+                    Turn::Corner
+                };
+                self.s.turn(self.start, last, first, kind)?;
+            } else {
+                self.finish_dash(true)?;
+            }
+        }
+        if let Some(first) = self.first_normal.take() {
+            self.s.cap(self.start, first, false)?;
+        }
+        self.open = false;
+        Ok(())
+    }
+
+    fn event(&mut self, event: Ev) -> Result<(), TooComplex> {
+        match event {
+            Ev::Move(p) => self.begin(p),
+            Ev::Line(p, inner) => self.line(p, inner),
+            Ev::Begin(d) => {
+                if self.pattern.on() {
+                    self.s.begin = self.s.heading(d);
+                }
+                Ok(())
+            }
+            Ev::Close => {
+                self.line(self.start, false)?;
+                self.end(true)
+            }
+        }
+    }
 }
 
 /// The sine and cosine (x1024) of -90 to 90 degrees in steps of 3.75: a half circle, taken a [stride](Stroker::stride)
@@ -655,7 +964,29 @@ impl Offsets {
     }
 }
 
-impl Stroker<'_> {
+impl<'o> Stroker<'o> {
+    fn new(
+        o: &'o mut Outline,
+        hw: i64,
+        round: bool,
+        style: Option<(StrokeCap, StrokeJoin)>,
+    ) -> Self {
+        Self {
+            o,
+            hw,
+            round,
+            style,
+            dot: false,
+            start: (0, 0),
+            prev: (0, 0),
+            inner: false,
+            begin: None,
+            first: None,
+            last: None,
+            closed: false,
+        }
+    }
+
     /// The left normal of `a -> b`, of length `hw`.
     fn normal(&self, a: P, b: P) -> P {
         let (dx, dy) = (i128::from(b.0 - a.0), i128::from(b.1 - a.1));
@@ -684,7 +1015,10 @@ impl Stroker<'_> {
         let to = self.begin.take().unwrap_or(n);
         match self.last {
             Some(prev) => {
-                let kind = if self.inner || self.round {
+                let kind = if self.inner
+                    || self.round
+                    || self.style.is_some_and(|s| s.1 == StrokeJoin::Round)
+                {
                     Turn::Round
                 } else {
                     Turn::Corner
@@ -732,7 +1066,15 @@ impl Stroker<'_> {
                     // 1000 * cos of the turn.
                     let cos = (d * 1000 / hw2.max(1)) as i64;
                     let den = hw2 + d;
-                    if (MITER_COS..GENTLE).contains(&cos) && den > 0 {
+                    let miter = match self.style.map(|s| s.1) {
+                        None => (MITER_COS..GENTLE).contains(&cos),
+                        Some(StrokeJoin::Miter { limit }) => {
+                            2 * hw2 * 1_000_000 <= den * i128::from(limit) * i128::from(limit)
+                        }
+                        _ => false,
+                    };
+                    // Both miter tests imply a positive denominator; zero normals returned above.
+                    if miter {
                         // The miter tip: (n0 + n1) hw^2 / (hw^2 + n0.n1).
                         out.push((
                             (i128::from(n0.0 + n1.0) * hw2 / den) as i64,
@@ -809,6 +1151,16 @@ impl Stroker<'_> {
         } else {
             ((-n.0, -n.1), (-d.0, -d.1), n)
         };
+        if let Some((cap, _)) = self.style {
+            if cap == StrokeCap::Butt {
+                return self.o.edge(add(p, from), add(p, to));
+            }
+            if cap == StrokeCap::Square {
+                self.o.edge(add(p, from), add(add(p, from), mid))?;
+                self.o.edge(add(add(p, from), mid), add(add(p, to), mid))?;
+                return self.o.edge(add(add(p, to), mid), add(p, to));
+            }
+        }
         let dir = if cross(from, mid) > 0 { 1 } else { -1 };
         let mut out = Offsets::new();
         out.push(from);
@@ -826,7 +1178,7 @@ impl Stroker<'_> {
         if self.last.is_some() {
             self.line(self.start, false)?;
             if let (Some(a), Some(b)) = (self.last, self.first) {
-                let kind = if self.round {
+                let kind = if self.round || self.style.is_some_and(|s| s.1 == StrokeJoin::Round) {
                     Turn::Round
                 } else {
                     Turn::Corner
@@ -842,7 +1194,10 @@ impl Stroker<'_> {
         if self.closed {
             return Ok(());
         }
-        if self.dot && self.round && self.first.is_none() {
+        if self.dot
+            && self.first.is_none()
+            && (self.round || self.style.is_some_and(|s| s.0 != StrokeCap::Butt))
+        {
             // A dot: both ends of a stroke of no length, a disc.
             let n = (0, self.hw);
             self.cap(self.start, n, true)?;
@@ -1612,6 +1967,31 @@ impl Indices {
 mod area_tests {
     extern crate std;
     use super::*;
+
+    #[test]
+    fn regression_dash_pattern_handles_zeros_phase_and_odd_repetition() {
+        let mut p = DashPattern::new(&[2, 3, 4], 9).unwrap();
+        assert_eq!((p.index, p.left, p.on()), (3, 2 * SUB as u64, false));
+        assert_eq!(p.length(), 2 * SUB as u64);
+        p.next().unwrap();
+        assert_eq!((p.index, p.left, p.on()), (4, 3 * SUB as u64, true));
+        p.phase = u32::MAX;
+        assert_eq!(p.phase_in_period(18 * SUB as u128), 3 * SUB as u128);
+        let mut gap = DashPattern::new(&[0, 5], 0).unwrap();
+        assert_eq!((gap.index, gap.left), (1, 5 * SUB as u64));
+        gap.next().unwrap();
+        assert_eq!((gap.index, gap.left), (1, 5 * SUB as u64));
+        assert!(DashPattern::new(&[0, 0], 0).is_err());
+        assert!(DashPattern::new(&[], 0).is_err());
+        let mut invalid = DashPattern {
+            values: &[0, 0],
+            count: 2,
+            index: 0,
+            left: 0,
+            phase: 0,
+        };
+        assert!(invalid.next().is_err());
+    }
 
     #[cfg(feature = "gpu")]
     #[test]
