@@ -81,7 +81,7 @@ jobs:
         run: nu scripts/design.nu build
       - name: The .fig carries the tokens
         run: nu scripts/design.nu verify
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: fusuma-design
           path: dist/design/fusuma.fig
