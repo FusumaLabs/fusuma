@@ -199,6 +199,7 @@ crates use it on its own).
 
 ## Renderers
 
+- [x] **sumie chip testing and raster API (A3/A4, `6831ce2`):** the quality gate runs no-alloc library tests plus an array-only RGB565 scene and 512 seeded scenes against a scalar CPU reference, bare and with `fonts,icons`; clipping and alpha mutants were caught. The unused legacy public raster implementation was removed after workspace caller checks; renderer and target APIs remain public. Quality gate, release workspace and rustdoc pass; not run on hardware.
 - [x] `Renderer` contract with a conformance suite every backend passes; fuzzed
 - [x] **The `Renderer` contract of `sumie` (S1)**: `Shape` (rect, a radius per corner, squircle, circle, pill), `Paint`,
   `Border`, `Affine`, and `fill_shape`, `stroke_shape`, `draw_elevation` (key and ambient shadow, the box cut out of its own
