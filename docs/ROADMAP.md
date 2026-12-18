@@ -199,7 +199,7 @@ crates use it on its own).
 
 ## Renderers
 
-- [x] **sumie chip testing and raster API (A3/A4, `6831ce2`):** the quality gate runs no-alloc library tests plus an array-only RGB565 scene and 512 seeded scenes against a scalar CPU reference, bare and with `fonts,icons`; clipping and alpha mutants were caught. The unused legacy public raster implementation was removed after workspace caller checks; renderer and target APIs remain public. Quality gate, release workspace and rustdoc pass; not run on hardware.
+- [x] **sumie chip testing and raster API (A3/A4, `6831ce2`; widened `504465c`):** CI runs no-alloc library and array-only RGB565 tests, bare and with `fonts,icons`: 8,192 seeded scenes against a scalar reference and rounded, curved, stroked, gradient, clipped, blended and layered scenes against quantized RGBA8. An isolated no-alloc libFuzzer target runs in fuzz CI (364,903 cases in 31 s). The unused legacy public raster implementation was removed after caller checks. Quality gate and release workspace pass; sampled mutations and conversion bounds are in AUDIT; no hardware run.
 - [x] `Renderer` contract with a conformance suite every backend passes; fuzzed
 - [x] **The `Renderer` contract of `sumie` (S1)**: `Shape` (rect, a radius per corner, squircle, circle, pill), `Paint`,
   `Border`, `Affine`, and `fill_shape`, `stroke_shape`, `draw_elevation` (key and ambient shadow, the box cut out of its own
