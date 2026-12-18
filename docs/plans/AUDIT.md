@@ -16,6 +16,13 @@ External findings, not all independently reproduced. Work in the order below; ea
 | [x] | A10a. Wrapped-line layout (`de7260a`) | Grow, shrink and justify each wrapped line in both walks. The Taffy and walk oracles cover multi-line cases; exact fixed widths and the pinned float-rounding divergence are in TSUBO. Five 40,000-case seeds pass in both walk feature sets; layout and quality gates pass. |
 | [ ] | A10b. StrokeStyle | Caps, joins and dashes in sumie; not part of A10a. |
 | [ ] | A11. Mutation debt in tsubo/layout.rs | Triage the whole-file misses found while checking A10, in the risk order below; no claim that unexamined survivors are equivalent. |
+| [x] | T3. Ineffective grid-span lookahead (`8c8328a`) | Skips lookahead for a row span reduced to one; populated 17–40-column grids and spans at columns 14–20 are held across both walks. The unchanged capped-fill bisection is measured below. |
+
+## T3: wide-grid lookahead and capped fills
+
+In a 20-column grid of 200 stretched children, spans requested in columns 16–19 produced the same rectangles as single-row spans but raised style visits from 2,222 to 16,811. `8c8328a` keeps the result and 2,222 visits, without enlarging `Cursor` (budgets 432/968 bytes). A same-sitting ≤8-column row-span benchmark measured 50/49/52/52 ns per child before and 53/50/52/51 after (100/400/1600/6400 children; the 100-child case is 6% and timings are noisy). Changed-line mutations: 16 caught, 0 missed. The layout and quality gates passed; `walks_agree` passed five 40,000-case seeds with each of `box-model` and `box-model,alloc`; the fuzz tree target builds and now reaches 51 columns.
+
+A fill with `max_size` that actually freezes still needs bisection: three weight-1 fills in 300 pixels, one capped at 20, visit the solver's child list 19 times and leave 280 for the other two. The existing trial avoids it only when bounds provably cannot freeze. A direct replacement would need to preserve the old fixed-point freeze and rounding behavior, so no solver change is made without a differential/Taffy proof and speed measurement.
 
 ## A10 wrapped-flex mutation notes
 
