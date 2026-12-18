@@ -409,6 +409,23 @@ pub use fusuma_render::bitmap::{font_for, font_for_char, runs, text_size};
 /// The widest half window [`box_blur`] takes: a layer's blur makes its boxes up to this wide.
 const BOX_MOST: usize = 255;
 
+/// Ceiling reciprocal in 2^32ths. The estimate can exceed the exact quotient by at most one for a u32 sum.
+fn blur_reciprocal(window: u32) -> u64 {
+    (1u64 << 32).div_ceil(u64::from(window))
+}
+
+#[inline]
+fn blur_mean(sum: u32, half: u32, window: u32, reciprocal: u64, wide: bool) -> u32 {
+    let n = sum + half;
+    let q = ((u64::from(n) * reciprocal) >> 32) as u32;
+    // Eight-bit channels cannot overshoot. Keep wider custom Pixel implementations exact as well.
+    if wide {
+        q - u32::from(u64::from(q) * u64::from(window) > u64::from(n))
+    } else {
+        q
+    }
+}
+
 /// Blurs `n` pixels of `data` (stored values of `P`) that start at `base` and are `stride` apart, in place: each becomes the
 /// average of the `2 * reach + 1` around it, with the first and last repeated past the ends.
 #[inline(never)]
@@ -436,14 +453,16 @@ fn box_blur<P: Pixel>(data: &mut [P::Stored], base: usize, stride: usize, n: usi
     let mut ring = [P::Stored::default(); BOX_MOST + 1];
     let slots = reach + 1;
     let half = window / 2;
+    let reciprocal = blur_reciprocal(window);
+    let wide = P::BITS.iter().any(|&bits| bits > 8);
     for i in 0..n {
         ring[i % slots] = data[at(i)];
         let (r, g, b, a) = sum;
         data[at(i)] = P::join([
-            (r + half) / window,
-            (g + half) / window,
-            (b + half) / window,
-            (a + half) / window,
+            blur_mean(r, half, window, reciprocal, wide),
+            blur_mean(g, half, window, reciprocal, wide),
+            blur_mean(b, half, window, reciprocal, wide),
+            blur_mean(a, half, window, reciprocal, wide),
         ]);
         // Out goes the pixel `reach` behind, in comes the one `reach + 1` ahead.
         let out = i as isize - reach_i;
@@ -5008,6 +5027,69 @@ mod tests {
             .unwrap();
         r.pop_layer().unwrap();
         assert_eq!(r.pixel(4, 4), Some(Color::rgb(0, 0, 200)));
+    }
+
+    #[test]
+    fn regression_blur_reciprocal_matches_division_for_every_sum() {
+        let mut seed = 7u32;
+        for reach in 1..=BOX_MOST as u32 {
+            let window = 2 * reach + 1;
+            let reciprocal = blur_reciprocal(window);
+            for sum in 0..=255 * window {
+                assert_eq!(
+                    blur_mean(sum, reach, window, reciprocal, false),
+                    (sum + reach) / window,
+                    "window {window}, sum {sum}"
+                );
+            }
+            for _ in 0..10_000 {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                assert_eq!(
+                    blur_mean(seed, 0, window, reciprocal, true),
+                    seed / window,
+                    "wide window {window}, sum {seed}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn regression_blur_preserves_wide_custom_pixel_channels() {
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        struct Wide(u32);
+        impl embedded_graphics::pixelcolor::PixelColor for Wide {
+            type Raw = embedded_graphics::pixelcolor::raw::RawU32;
+        }
+        impl Pixel for Wide {
+            type Stored = u32;
+            const BITS: [u32; 4] = [16, 16, 16, 16];
+            fn pack_rgb(r: u8, _: u8, _: u8) -> u32 {
+                u32::from(r)
+            }
+            fn unpack(v: u32) -> Color {
+                Color::rgb(v as u8, 0, 0)
+            }
+            fn from_raw(v: u32) -> Self {
+                Self(v)
+            }
+            fn into_raw(self) -> u32 {
+                self.0
+            }
+            fn mix(_: u32, src: u32, _: u8) -> u32 {
+                src
+            }
+            fn parts(v: u32) -> [u32; 4] {
+                [v, 0, 0, 0]
+            }
+            fn join(p: [u32; 4]) -> u32 {
+                p[0]
+            }
+        }
+        let mut line = [0u32; 511];
+        line[..136].fill(65_535);
+        line[136] = 54_012;
+        box_blur::<Wide>(&mut line, 0, 1, 511, 255);
+        assert_eq!(line[255], 17_547);
     }
 
     #[test]

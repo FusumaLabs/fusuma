@@ -46,12 +46,37 @@ struct Out {
     return Out(vec4<f32>(clip, 0.0, 1.0), outer, inner, rads, paint, clip0, clip1, clip_rads);
 }
 
-// The whole square root of `dx² + dy²`, exactly where the sum fits 32 bits and to within one past that.
+// A square as low and high 32-bit words. Inputs are at most sqrt(2) * MOST_RAD (under 2^23).
+fn square_wide(n: u32) -> vec2<u32> {
+    let lo = n & 65535u;
+    let hi = n >> 16u;
+    let cross = 2u * hi * lo;
+    let low0 = lo * lo;
+    let low = low0 + (cross << 16u);
+    return vec2<u32>(low, hi * hi + (cross >> 16u) + select(0u, 1u, low < low0));
+}
+
+fn wide_le(a: vec2<u32>, b: vec2<u32>) -> bool {
+    return a.y < b.y || (a.y == b.y && a.x <= b.x);
+}
+
+// The whole square root of `dx² + dy²`, corrected against the exact integer sum.
 fn root(dx: i32, dy: i32) -> i32 {
     if max(dx, dy) > 46340 {
         let fx = f32(dx);
         let fy = f32(dy);
-        return i32(floor(sqrt(fx * fx + fy * fy)));
+        var r = u32(sqrt(fx * fx + fy * fy));
+        let a = square_wide(u32(dx));
+        let b = square_wide(u32(dy));
+        let low = a.x + b.x;
+        let n = vec2<u32>(low, a.y + b.y + select(0u, 1u, low < a.x));
+        while !wide_le(square_wide(r), n) {
+            r -= 1u;
+        }
+        while wide_le(square_wide(r + 1u), n) {
+            r += 1u;
+        }
+        return i32(r);
     }
     let n = u32(dx * dx) + u32(dy * dy);
     var r = u32(sqrt(f32(n)));

@@ -150,6 +150,32 @@ fn regression_gpu_shift_matches_cpu_with_overlap_clips_and_edges() {
 }
 
 #[test]
+fn regression_large_corner_root_matches_cpu() {
+    let Some(mut g) = gpu(2000, 2000) else { return };
+    let mut c = sumie::new(2000, 2000).unwrap();
+    for r in [&mut g as &mut dyn Renderer<Error = _>, &mut c] {
+        r.clear(Color::BLACK).unwrap();
+        r.fill_rect(Rect::new(0, 0, 2000, 2000), 1000, Color::WHITE)
+            .unwrap();
+    }
+    let (mean, most, at) = apart(&g, &c, 2000, 2000);
+    same(most, mean, at);
+}
+
+#[test]
+fn regression_large_corner_root_rounding_down_matches_cpu() {
+    // The opposite rounding direction, near the maximum radius accepted by the quad pipeline.
+    let Some(mut g) = gpu(1, 1) else { return };
+    let mut c = sumie::new(1, 1).unwrap();
+    for r in [&mut g as &mut dyn Renderer<Error = _>, &mut c] {
+        r.clear(Color::BLACK).unwrap();
+        r.fill_rect(Rect::new(-3490, -5470, 30282, 30282), 15141, Color::WHITE)
+            .unwrap();
+    }
+    assert_eq!(g.pixel(0, 0), c.pixel(0, 0));
+}
+
+#[test]
 fn passes_the_shared_conformance_suite() {
     if gpu(8, 8).is_none() {
         return;

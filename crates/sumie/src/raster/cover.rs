@@ -60,8 +60,22 @@ impl RoundRect {
             return 255;
         }
         // Inside the corner's circle by `rad - d`, plus half a pixel for the centre: the share covered.
-        // In 128 bits a corner as far out as an `i64` can say does not overflow.
-        let d = (dx as u128 * dx as u128 + dy as u128 * dy as u128).isqrt() as i64;
+        // For normal radii the squared distance fits in u64. Most corner pixels are completely inside or outside,
+        // so only the one-pixel rim needs a square root. Huge rectangles retain the u128 calculation.
+        let d = if self.rad <= 3_037_000_371 {
+            let (dx, dy, rad) = (dx as u64, dy as u64, self.rad as u64);
+            let n = dx * dx + dy * dy;
+            if n >= (rad + 128) * (rad + 128) {
+                return 0;
+            }
+            // Both distances are positive only if the radius exceeds half a pixel.
+            if n < (rad - 127) * (rad - 127) {
+                return 255;
+            }
+            n.isqrt() as i64
+        } else {
+            (dx as u128 * dx as u128 + dy as u128 * dy as u128).isqrt() as i64
+        };
         let c = (self.rad + 128 - d).clamp(0, 256);
         ((c * 255 + 128) / 256) as u8
     }
@@ -142,6 +156,49 @@ mod tests {
         Shape {
             outer: RoundRect::new(x0, y0, x1, y1, r * 256),
             inner: None,
+        }
+    }
+
+    #[test]
+    fn regression_corner_coverage_matches_u128_at_all_scales() {
+        let mut seed = 7u64;
+        for radius in [
+            1i64,
+            203,
+            1000,
+            11_863_284,
+            11_863_286,
+            i64::from(u32::MAX) / 2,
+        ] {
+            let shape = RoundRect::new(-radius, -radius, radius, radius, radius * 256);
+            for _ in 0..20_000 {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                let x = -radius + (seed % radius as u64) as i64;
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                let y = -radius + (seed % radius as u64) as i64;
+                let dx = (-x * 256 - 128).max(0) as u128;
+                let dy = (-y * 256 - 128).max(0) as u128;
+                let d = (dx * dx + dy * dy).isqrt() as i64;
+                let c = (shape.rad + 128 - d).clamp(0, 256);
+                let want = ((c * 255 + 128) / 256) as u8;
+                assert_eq!(shape.coverage(x, y), want, "radius {radius} at {x},{y}");
+                // Sample the rim too: uniformly chosen coordinates almost never land in it for huge radii.
+                let rad = shape.rad as u128;
+                let edge_y = ((rad * rad - dx * dx).isqrt() as i64 + 128) / 256;
+                for y in [-edge_y - 1, -edge_y, -edge_y + 1] {
+                    if y < -radius || y >= radius {
+                        continue;
+                    }
+                    let dy = (y * 256 + 128).unsigned_abs() as u128;
+                    let d = (dx * dx + dy * dy).isqrt() as i64;
+                    let c = (shape.rad + 128 - d).clamp(0, 256);
+                    assert_eq!(
+                        shape.coverage(x, y),
+                        ((c * 255 + 128) / 256) as u8,
+                        "rim radius {radius} at {x},{y}"
+                    );
+                }
+            }
         }
     }
 
