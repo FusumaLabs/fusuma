@@ -545,6 +545,12 @@ impl<A: App> Handler<A> {
         log::info!("renderer: {plan}");
         let fonts = (self.fonts, self.options.fallback_fonts);
         let (canvas, out) = canvas_and_out(&window, &plan, (w, h), fonts, self.options.round)?;
+        #[cfg(feature = "gpu")]
+        if let Some(gpu) = canvas.gpu() {
+            gpu.set_error_waker(std::task::Waker::from(Arc::new(LoopWaker(
+                self.proxy.clone(),
+            ))));
+        }
         log::info!("drawing with {}", canvas.format().name());
         let (app_w, app_h) = canvas.app_size();
         let (mut shell, fill) = if let Some(parked) = self.parked.take() {
@@ -692,10 +698,10 @@ impl<A: App> State<A> {
         };
         let round = self.canvas.is_round();
         #[cfg(feature = "gpu")]
-        if let (Out::Gpu(shown), Some(gpu)) = (&mut self.out, self.canvas.gpu()) {
+        if let (Out::Gpu(shown), Some(gpu)) = (&mut self.out, self.canvas.gpu_mut()) {
             match shown.resize(gpu, w, h) {
-                Ok(next) => {
-                    self.canvas = canvas_with_gpu(next, (self.fonts, self.fallbacks));
+                Ok(()) => {
+                    self.canvas.gpu_resized(w, h);
                     self.shell.input(resized(&self.canvas, factor));
                     self.show = true;
                     return;
@@ -718,6 +724,24 @@ impl<A: App> State<A> {
 
     /// One frame; shows it if anything was redrawn or `force` says the window needs the picture again.
     fn step(&mut self, force: bool) -> anyhow::Result<()> {
+        #[cfg(feature = "gpu")]
+        if let Some(Err(error)) = self.canvas.gpu().map(|gpu| gpu.status()) {
+            log::warn!("{error}: drawing on the CPU");
+            let (w, h) = self.canvas.size();
+            let mut canvas = Canvas::new(PixelFormat::Rgba8, w, h, self.fonts)
+                .ok_or_else(|| anyhow::anyhow!("cannot make a {w}x{h} CPU surface"))?;
+            for f in self.fallbacks {
+                if !canvas.add_fallback_font(f) {
+                    log::warn!("a fallback font holds no font");
+                }
+            }
+            let out = soft_out(&self.window)?;
+            self.out = out;
+            self.canvas = canvas;
+            self.history = present::History::new();
+            self.shell.app.redraw_all();
+            self.show = true;
+        }
         let now = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
         if self.idle {
             self.shell.resume(now);

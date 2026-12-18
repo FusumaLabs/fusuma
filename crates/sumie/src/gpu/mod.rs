@@ -72,6 +72,10 @@ pub enum GpuError {
     NoDevice(String),
     /// The device would not make the engine's pipelines: a driver that cannot compile its shaders.
     Shaders(String),
+    /// The device was lost and must be replaced.
+    Lost(String),
+    /// The device reported an error outside an error scope; the host must stop using it.
+    Uncaptured(String),
 }
 
 impl core::fmt::Display for GpuError {
@@ -81,6 +85,8 @@ impl core::fmt::Display for GpuError {
             Self::NoAdapter => f.write_str("no GPU adapter"),
             Self::NoDevice(e) => write!(f, "no GPU device: {e}"),
             Self::Shaders(e) => write!(f, "the GPU would not make sumie's pipelines: {e}"),
+            Self::Lost(e) => write!(f, "GPU device lost: {e}"),
+            Self::Uncaptured(e) => write!(f, "GPU error: {e}"),
         }
     }
 }
@@ -387,6 +393,7 @@ struct Pipes {
 #[derive(Debug)]
 struct Outside {
     bind: wgpu::BindGroup,
+    view: wgpu::TextureView,
     size: (u32, u32),
 }
 
@@ -397,6 +404,7 @@ const QUAD_WGSL: &str = include_str!("quad.wgsl");
 pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    health: std::sync::Arc<std::sync::Mutex<(Option<GpuError>, Option<std::task::Waker>)>>,
     target: wgpu::Texture,
     atlas: wgpu::Texture,
     /// What the CPU engine drew, 8 bits a channel and 16.
@@ -526,6 +534,10 @@ impl Gpu {
 
     /// The engine on a device the host already has, so the picture can go to the host's own pipelines.
     ///
+    /// The engine installs the device-lost and uncaptured-error callbacks, replacing any previous handlers on this
+    /// device. The host should use [`status`](Self::status) and [`set_error_waker`](Self::set_error_waker) instead of
+    /// replacing those handlers; a failed engine must be discarded and the whole picture redrawn.
+    ///
     /// # Errors
     /// [`GpuError::BadSize`] when a side is zero or larger than the device's textures; [`GpuError::Shaders`] when
     /// the device cannot make the engine's pipelines (on the web, where that is known only later, it is not
@@ -649,9 +661,39 @@ impl Gpu {
             alloc::vec![0u32; usize::from(w) * usize::from(h)],
         );
         cpu.set_run_time_text(true);
+        let health = std::sync::Arc::new(std::sync::Mutex::new((None, None::<std::task::Waker>)));
+        let lost = health.clone();
+        device.set_device_lost_callback(move |reason, message| {
+            let mut state = lost
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.0 = Some(GpuError::Lost(alloc::format!("{reason:?}: {message}")));
+            let wake = state.1.clone();
+            drop(state);
+            if let Some(wake) = wake {
+                wake.wake();
+            }
+        });
+        let errors = health.clone();
+        device.on_uncaptured_error(std::sync::Arc::new(move |error: wgpu::Error| {
+            let mut state = errors
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if state.0.is_none() {
+                state.0 = Some(GpuError::Uncaptured(alloc::string::ToString::to_string(
+                    &error,
+                )));
+            }
+            let wake = state.1.clone();
+            drop(state);
+            if let Some(wake) = wake {
+                wake.wake();
+            }
+        }));
         let gpu = Self {
             device,
             queue,
+            health,
             target,
             atlas,
             drawn: [narrow, wide],
@@ -696,6 +738,147 @@ impl Gpu {
             reads: core::cell::Cell::new(0),
         };
         Ok(gpu)
+    }
+
+    /// Changes the picture size, discarding the old picture and drawing state but keeping the device, pipelines,
+    /// configured fonts and lent textures. Call between frames and redraw the whole picture afterwards.
+    ///
+    /// # Errors
+    /// [`GpuError::BadSize`] if either side is zero or exceeds the device's texture limit, or the device's error
+    /// if it has failed.
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<(), GpuError> {
+        self.status()?;
+        let most = self.device.limits().max_texture_dimension_2d;
+        let (Ok(w), Ok(h)) = (u16::try_from(width), u16::try_from(height)) else {
+            return Err(GpuError::BadSize);
+        };
+        if w == 0 || h == 0 || width > most || height > most {
+            return Err(GpuError::BadSize);
+        }
+        self.flush();
+        let texture = |label, width, height, format, usage, layers| {
+            self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: layers,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let all = wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST;
+        let sampled = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+        let target = texture("sumie target", width, height, FORMAT, all, 1);
+        let (aw, ah) = (width.max(256).min(most), height.max(256).min(most));
+        let atlas = texture("sumie atlas", aw, ah, FORMAT, all, 1);
+        let narrow = texture("sumie drawn", aw, ah, FORMAT, sampled, 1);
+        let wide = texture(
+            "sumie drawn wide",
+            aw,
+            ah,
+            wgpu::TextureFormat::Rgba16Uint,
+            sampled,
+            1,
+        );
+        let clip_masks = texture(
+            "sumie clip masks",
+            width,
+            height,
+            wgpu::TextureFormat::R8Unorm,
+            sampled,
+            MASK_LAYERS,
+        );
+        let room = mask_room(width, height);
+        let masks = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sumie masks"),
+            size: u64::from(room) + u64::from(ATLAS),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let stage = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sumie stage"),
+            size: stage_size(width, height),
+            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let views = [
+            atlas.create_view(&wgpu::TextureViewDescriptor::default()),
+            narrow.create_view(&wgpu::TextureViewDescriptor::default()),
+            wide.create_view(&wgpu::TextureViewDescriptor::default()),
+            clip_masks.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            }),
+        ];
+        let none = texture(
+            "sumie no texture",
+            1,
+            1,
+            FORMAT,
+            wgpu::TextureUsages::TEXTURE_BINDING,
+            1,
+        )
+        .create_view(&wgpu::TextureViewDescriptor::default());
+        let shade = self.shade.get_mut();
+        shade.resize(&self.device, (width * height).min(1 << 20));
+        let p = &mut self.pipes;
+        let mut size = [0u8; 16];
+        size[0..4].copy_from_slice(&(width as f32).to_le_bytes());
+        size[4..8].copy_from_slice(&(height as f32).to_le_bytes());
+        self.queue.write_buffer(&p.uniforms, 0, &size);
+        p.bind = bind_group(
+            &self.device,
+            &p.layout,
+            &p.uniforms,
+            &masks,
+            &views,
+            &none,
+            &shade.out,
+        );
+        for outside in self.outside.values_mut() {
+            outside.bind = bind_group(
+                &self.device,
+                &p.layout,
+                &p.uniforms,
+                &masks,
+                &views,
+                &outside.view,
+                &shade.out,
+            );
+        }
+        p.views = views;
+        self.target = target;
+        self.atlas = atlas;
+        self.drawn = [narrow, wide];
+        self.clip_masks = clip_masks;
+        self.masks = masks;
+        self.stage = stage;
+        self.room = room as usize;
+        self.glyphs = Some(GlyphSink {
+            atlas: atlas::Atlas::new(room, ATLAS),
+            ..GlyphSink::default()
+        });
+        self.kept = kept::Kept::default();
+        self.mask_layers = [None; MASK_LAYERS as usize];
+        self.masks_open = 0;
+        self.pending.get_mut().shelves = Shelves::new(aw, ah);
+        self.seen.get_mut().take();
+        self.open.clear();
+        self.group_masks.clear();
+        self.cpu.get_mut().gpu_resize(
+            Tracked::new(w, h).ok_or(GpuError::BadSize)?,
+            alloc::vec![0u32; usize::from(w) * usize::from(h)],
+        );
+        Ok(())
     }
 
     fn pipes(
@@ -942,6 +1125,7 @@ impl Gpu {
             id,
             Outside {
                 bind,
+                view,
                 size: (texture.width(), texture.height()),
             },
         );
@@ -986,6 +1170,32 @@ impl Gpu {
             atlas: atlas::Atlas::new(self.room as u32, bytes.min(ATLAS)),
             ..GlyphSink::default()
         });
+    }
+
+    /// Whether the device has been lost or reported an uncaptured error. A failed engine must be replaced.
+    ///
+    /// # Errors
+    /// The first uncaptured error or the device loss reported by wgpu.
+    pub fn status(&self) -> Result<(), GpuError> {
+        let state = self
+            .health
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.0.clone().map_or(Ok(()), Err)
+    }
+
+    /// Sets a host waker called when the device reports a loss or an uncaptured error.
+    pub fn set_error_waker(&self, waker: std::task::Waker) {
+        let mut state = self
+            .health
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.1 = Some(waker.clone());
+        let failed = state.0.is_some();
+        drop(state);
+        if failed {
+            waker.wake();
+        }
     }
 
     /// The device, lent: a texture the host fills on it can be drawn here, and the picture used there.

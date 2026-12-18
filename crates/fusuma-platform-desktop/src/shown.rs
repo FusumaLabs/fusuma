@@ -76,17 +76,16 @@ impl Shown {
         Ok((Self { surface, config }, gpu))
     }
 
-    /// A GPU engine of `w` x `h` on the device of `gpu`, and the surface set up for that size.
+    /// Resizes the engine and configures the window surface without rebuilding its pipelines.
     ///
     /// # Errors
     /// When the size is one the device takes no texture of.
-    pub fn resize(&mut self, gpu: &Gpu, w: u32, h: u32) -> anyhow::Result<Gpu> {
-        let next = Gpu::with_device(gpu.device().clone(), gpu.queue().clone(), w, h)
-            .map_err(|e| anyhow::anyhow!("no GPU engine: {e:?}"))?;
+    pub fn resize(&mut self, gpu: &mut Gpu, w: u32, h: u32) -> anyhow::Result<()> {
+        gpu.resize(w, h)?;
         self.config.width = w;
         self.config.height = h;
         self.surface.configure(gpu.device(), &self.config);
-        Ok(next)
+        Ok(())
     }
 
     /// Shows the picture of `gpu`: copied into the window's next texture on the GPU, and that presented.

@@ -266,6 +266,20 @@ impl Shade {
         }
     }
 
+    /// Grow the output without discarding compiled shader modules and pipelines. Jobs have already been flushed.
+    pub(super) fn resize(&mut self, device: &wgpu::Device, words: u32) {
+        if words > self.words {
+            self.out = buffer(
+                device,
+                "sumie shaded",
+                u64::from(words) * 4,
+                wgpu::BufferUsages::STORAGE,
+            );
+            self.words = words;
+            self.jobs = None;
+        }
+    }
+
     /// How many colours the buffer holds.
     pub(super) const fn words(&self) -> u32 {
         self.words
@@ -581,6 +595,45 @@ impl Shade {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn regression_equal_shader_capacity_keeps_the_job_binding() {
+        let gpu = match super::super::Gpu::new(4, 4) {
+            Ok(gpu) => gpu,
+            Err(error) if std::env::var_os("SUMIE_GPU_REQUIRED").is_some() => panic!("{error}"),
+            Err(_) => return,
+        };
+        let device = gpu.device();
+        let mut shade = Shade::new(device, 16);
+        let jobs = buffer(device, "test jobs", JOB, wgpu::BufferUsages::UNIFORM);
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("test shader"),
+            layout: &shade.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: jobs.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: shade.out.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: shade.colours.as_entire_binding(),
+                },
+            ],
+        });
+        shade.jobs = Some((jobs, bind));
+        shade.resize(device, 16);
+        assert!(
+            shade.jobs.is_some(),
+            "equal capacity must reuse the binding"
+        );
+        shade.resize(device, 17);
+        assert!(shade.jobs.is_none(), "growing must rebind the new output");
+    }
 
     #[test]
     fn the_source_wraps_the_function_named() {

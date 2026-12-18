@@ -166,6 +166,12 @@ fn schedule<A: App + 'static>(state: &Shared<A>) {
 }
 
 fn frame<A: App + 'static>(state: &Shared<A>) {
+    #[cfg(feature = "gpu")]
+    if let Err(error) = recover_gpu(state) {
+        web_sys::console::error_1(&error);
+        state.borrow_mut().scheduled = false;
+        return;
+    }
     let again = {
         let mut guard = state.borrow_mut();
         let s = &mut *guard;
@@ -624,7 +630,7 @@ fn key_input(ev: &KeyboardEvent, wants_text: bool) -> Option<Input> {
     }
 }
 
-fn install<A: App + 'static>(state: &Shared<A>) {
+fn install_canvas<A: App + 'static>(state: &Shared<A>) {
     let canvas = state.borrow().canvas.clone();
     let target: &web_sys::EventTarget = canvas.as_ref();
 
@@ -716,7 +722,10 @@ fn install<A: App + 'static>(state: &Shared<A>) {
             }
         });
     }
+}
 
+fn install<A: App + 'static>(state: &Shared<A>) {
+    install_canvas(state);
     // Keys: on the page, whoever has the focus (the canvas or the text area).
     let st = state.clone();
     let doc: web_sys::EventTarget = document().into();
@@ -822,6 +831,49 @@ fn install<A: App + 'static>(state: &Shared<A>) {
     }
 }
 
+/// A WebGPU canvas cannot give a 2D context. Replace it with a clone and rebind its pointer handlers on loss.
+#[cfg(feature = "gpu")]
+fn recover_gpu<A: App + 'static>(state: &Shared<A>) -> Result<(), JsValue> {
+    let (old, size, fonts, failed) = {
+        let s = state.borrow();
+        let failed = match &s.gfx {
+            Gfx::Gpu { renderer, .. } => renderer.status().err(),
+            Gfx::Soft { .. } => None,
+        };
+        (s.canvas.clone(), s.size, s.fonts, failed)
+    };
+    let Some(error) = failed else { return Ok(()) };
+    web_sys::console::warn_1(&JsValue::from_str(&format!("{error}: drawing on the CPU")));
+    let focused = document()
+        .active_element()
+        .is_some_and(|element| element.is_same_node(Some(&old)));
+    let canvas: HtmlCanvasElement = old.clone_node_with_deep(false)?.dyn_into()?;
+    let ctx: CanvasRenderingContext2d = canvas
+        .get_context("2d")?
+        .ok_or("the replacement canvas has no 2d context")?
+        .dyn_into()?;
+    let mut renderer = sumie::new(size.0, size.1).ok_or("cannot make a CPU surface")?;
+    renderer.set_fonts(fonts);
+    old.parent_node()
+        .ok_or("the canvas has no parent")?
+        .replace_child(&canvas, &old)?;
+    {
+        let mut s = state.borrow_mut();
+        s.canvas = canvas;
+        let _ = s.canvas.set_attribute("data-renderer", "sumie");
+        s.gfx = Gfx::Soft {
+            renderer: Box::new(renderer),
+            ctx,
+        };
+        s.shell.app.redraw_all();
+    }
+    install_canvas(state);
+    if focused {
+        focus_quietly(&state.borrow().canvas);
+    }
+    Ok(())
+}
+
 /// The window changed: a new surface, and the app told.
 fn resize<A: App + 'static>(state: &Shared<A>) {
     let (size, dpr, fonts) = {
@@ -844,10 +896,7 @@ fn resize<A: App + 'static>(state: &Shared<A>) {
             }
             #[cfg(feature = "gpu")]
             Gfx::Gpu { renderer, shown } => match shown.resize(renderer, size.0, size.1) {
-                Ok(mut r) => {
-                    r.set_fonts(fonts);
-                    **renderer = r;
-                }
+                Ok(()) => {}
                 Err(e) => {
                     web_sys::console::warn_1(&JsValue::from_str(&e));
                     return;
@@ -1195,6 +1244,10 @@ async fn run<A: App + 'static>(
         .shell
         .app
         .waker(std::task::Waker::from(std::sync::Arc::new(PageWaker)));
+    #[cfg(feature = "gpu")]
+    if let Gfx::Gpu { renderer, .. } = &state.borrow().gfx {
+        renderer.set_error_waker(std::task::Waker::from(std::sync::Arc::new(PageWaker)));
+    }
     install(&state);
     install_a11y(&state);
     schedule(&state);

@@ -759,6 +759,20 @@ impl<P: Pixel, T: DrawTarget<Color = P>, L> Embedded<T, L> {
         }
     }
 
+    /// Resets the GPU's size-dependent drawing state while retaining configured fonts and their caches.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn gpu_resize(&mut self, target: T, store: L) {
+        let mut next = Self::with_layers(target, store);
+        #[cfg(feature = "fonts")]
+        core::mem::swap(&mut self.fonts, &mut next.fonts);
+        #[cfg(feature = "text")]
+        {
+            core::mem::swap(&mut self.glyphs, &mut next.glyphs);
+            next.run_time_text = self.run_time_text;
+        }
+        *self = next;
+    }
+
     /// The target.
     pub const fn target(&self) -> &T {
         &self.target

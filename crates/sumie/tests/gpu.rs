@@ -3141,6 +3141,167 @@ where
 }
 
 #[test]
+fn regression_gpu_reports_uncaptured_validation_error() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use sumie::gpu::{GpuError, wgpu};
+    struct WakeCount(AtomicUsize);
+    impl std::task::Wake for WakeCount {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    let Some(mut g) = gpu(8, 8) else { return };
+    let count = Arc::new(WakeCount(AtomicUsize::new(0)));
+    g.set_error_waker(std::task::Waker::from(count.clone()));
+    assert!(g.status().is_ok());
+    assert_eq!(count.0.load(Ordering::SeqCst), 0);
+    let _invalid = g.device().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("intentional invalid buffer"),
+        size: 4,
+        usage: wgpu::BufferUsages::empty(),
+        mapped_at_creation: false,
+    });
+    let _ = g.device().poll(wgpu::PollType::wait_indefinitely());
+    let first = g.status().unwrap_err();
+    assert!(matches!(first, GpuError::Uncaptured(_)));
+    assert!(count.0.load(Ordering::SeqCst) > 0);
+    assert!(matches!(g.resize(10, 10), Err(GpuError::Uncaptured(_))));
+    let _invalid_again = g.device().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("second invalid buffer"),
+        size: 4,
+        usage: wgpu::BufferUsages::empty(),
+        mapped_at_creation: false,
+    });
+    assert_eq!(g.status(), Err(first));
+    g.device().destroy();
+    let _ = g.device().poll(wgpu::PollType::wait_indefinitely());
+    assert!(matches!(g.status(), Err(GpuError::Lost(_))));
+}
+
+#[test]
+fn regression_gpu_reports_destroyed_device() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use sumie::gpu::{GpuError, wgpu};
+    struct WakeCount(AtomicUsize);
+    impl std::task::Wake for WakeCount {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    let Some(g) = gpu(8, 8) else { return };
+    assert!(g.status().is_ok());
+    g.device().destroy();
+    let _ = g.device().poll(wgpu::PollType::wait_indefinitely());
+    assert!(matches!(g.status(), Err(GpuError::Lost(_))));
+    let count = Arc::new(WakeCount(AtomicUsize::new(0)));
+    g.set_error_waker(std::task::Waker::from(count.clone()));
+    assert_eq!(count.0.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn regression_gpu_resize_preserves_lent_textures_and_resets_clip() {
+    use fusuma_render::Image;
+    use sumie::gpu::wgpu::TextureFormat;
+    let Some(mut g) = gpu(8, 8) else { return };
+    let red = [255, 0, 0, 255].repeat(4);
+    let none = [0; 16];
+    let texture = lent(&g, (2, 2), &red, TextureFormat::Rgba8Unorm);
+    assert!(g.set_texture(42, &texture));
+    let image = Image::new(2, 2, &none).unwrap().keep(42);
+    g.save().unwrap();
+    g.clip(Rect::new(0, 0, 1, 1)).unwrap();
+    g.resize(16, 12).unwrap();
+    g.draw_image(&image, Point::new(10, 7)).unwrap();
+    assert_eq!(g.pixel(10, 7), Some(Color::rgb(255, 0, 0)));
+    assert!(g.remove_texture(42));
+    // The resized atlas must still keep new pictures, rather than silently uploading them every time.
+    let blue = [0, 0, 255, 255].repeat(4);
+    g.draw_image(&Image::new(2, 2, &red).unwrap().keep(43), Point::new(0, 0))
+        .unwrap();
+    g.draw_image(&Image::new(2, 2, &blue).unwrap().keep(43), Point::new(3, 0))
+        .unwrap();
+    assert_eq!(g.pixel(3, 0), Some(Color::rgb(255, 0, 0)));
+}
+
+#[test]
+fn regression_gpu_resize_keeps_fallback_fonts() {
+    let Some(mut g) = gpu(40, 40) else { return };
+    assert!(g.add_fallback_font(COLR));
+    g.resize(80, 60).unwrap();
+    let mut c = cpu_twin(80, 60);
+    assert!(c.add_fallback_font(COLR));
+    let text: String = colr_chars()[..3].iter().collect();
+    let style = fusuma_render::TextStyle::new(32, Color::rgb(20, 90, 200));
+    for r in [&mut g as &mut dyn Renderer<Error = _>, &mut c] {
+        r.clear(Color::rgb(240, 236, 228)).unwrap();
+        r.draw_text(&text, Point::new(0, 0), &style).unwrap();
+    }
+    let (mean, most, at) = apart(&g, &c, 80, 60);
+    same(most, mean, at);
+}
+
+#[test]
+fn regression_gpu_resize_reuses_compiled_kernels_and_rejects_bad_sizes() {
+    use fusuma_render::Uniforms;
+    use sumie::gpu::GpuError;
+    let Some(mut g) = gpu(24, 16) else { return };
+    let stripes = Kernelled {
+        entry: "stripes",
+        tint: 0.5,
+    };
+    g.draw_shader(Rect::new(0, 0, 24, 16), 0, &stripes, Uniforms::at(5))
+        .unwrap();
+    g.flush();
+    assert_eq!(g.kernel_modules(), 1);
+    let limit = g
+        .device()
+        .limits()
+        .max_texture_dimension_2d
+        .min(u32::from(u16::MAX));
+    for (w, h) in [
+        (0, 10),
+        (10, 0),
+        (limit + 1, 1),
+        (1, limit + 1),
+        (u32::MAX, 1),
+        (1, u32::MAX),
+    ] {
+        assert_eq!(g.resize(w, h), Err(GpuError::BadSize));
+        assert_eq!(g.size(), fusuma_render::Size::new(24, 16));
+    }
+    for (w, h) in [(45, 37), (8, 7), (24, 16)] {
+        g.resize(w, h).unwrap();
+        assert_eq!(g.size(), fusuma_render::Size::new(w, h));
+        assert_eq!(g.kernel_modules(), 1);
+        let mut c = sumie::new(w, h).unwrap();
+        let sent = g.sent();
+        for r in [&mut g as &mut dyn Renderer<Error = _>, &mut c] {
+            r.clear(Color::rgb(10, 20, 30)).unwrap();
+            r.draw_shader(Rect::new(0, 0, w, h), 0, &stripes, Uniforms::at(5))
+                .unwrap();
+        }
+        let (mean, most, at) = apart(&g, &c, w as i32, h as i32);
+        same(most, mean, at);
+        let bytes = g.sent() - sent;
+        assert!(
+            bytes < 1024,
+            "resized shader must fit in one batch: {bytes} bytes"
+        );
+        assert_eq!(g.kernel_modules(), 1);
+    }
+    for (w, h) in [(limit, 1), (1, limit)] {
+        g.resize(w, h).unwrap();
+        assert_eq!(g.size(), fusuma_render::Size::new(w, h));
+    }
+}
+
+#[test]
 fn kernels_are_the_cpu_engines_pixels_and_their_module_is_compiled_once() {
     let Some(mut g) = gpu(320, 240) else { return };
     let mut c = cpu_twin(320, 240);

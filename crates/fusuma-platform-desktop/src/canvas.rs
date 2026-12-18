@@ -131,6 +131,22 @@ impl Canvas {
         }
     }
 
+    /// The GPU engine, mutable, when this canvas draws with it.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn gpu_mut(&mut self) -> Option<&mut fusuma::sumie::gpu::Gpu> {
+        match &mut self.surface {
+            Surface::Gpu(g) => Some(g),
+            _ => None,
+        }
+    }
+
+    /// Records a successful in-place GPU resize.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn gpu_resized(&mut self, width: u32, height: u32) {
+        self.width = width;
+        self.height = height;
+    }
+
     fn of(surface: Surface, format: PixelFormat, (width, height): (u32, u32), shown: u32) -> Self {
         // The GPU's picture is on the GPU: no frame in memory.
         let pixels = if matches!(format, PixelFormat::Gpu) {

@@ -44,17 +44,17 @@ impl Shown {
         Ok((Self { surface, config }, gpu))
     }
 
-    /// A GPU engine of `w` x `h` on the device of `gpu`, and the surface set up for that size.
+    /// Resizes the engine and configures the canvas without rebuilding pipelines.
     ///
     /// # Errors
     /// When the size is one the device takes no texture of.
-    pub fn resize(&mut self, gpu: &Gpu, w: u32, h: u32) -> Result<Gpu, String> {
-        let next = Gpu::with_device(gpu.device().clone(), gpu.queue().clone(), w, h)
+    pub fn resize(&mut self, gpu: &mut Gpu, w: u32, h: u32) -> Result<(), String> {
+        gpu.resize(w, h)
             .map_err(|e| format!("no GPU engine: {e:?}"))?;
         self.config.width = w;
         self.config.height = h;
         self.surface.configure(gpu.device(), &self.config);
-        Ok(next)
+        Ok(())
     }
 
     /// Shows the picture of `gpu`: copied into the canvas's texture on the GPU; the browser shows it when this frame's
