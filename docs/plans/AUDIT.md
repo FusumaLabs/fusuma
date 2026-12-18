@@ -39,7 +39,7 @@ A fill with `max_size` that actually freezes still needs bisection: three weight
 
 ## Polish cross-queue
 
-P5 (`e04f756`) resolves the active-theme context, OTP defaults and featureless gallery findings; POLISH P7 tracks the 38 remaining, individually guarded composed-component literal lines. This is separate from the renderer/layout audit packages above.
+P5 (`e04f756`) resolves the active-theme context, OTP defaults and featureless gallery findings; POLISH P7 tracks the 38 remaining, individually guarded composed-component literal lines. M2 (`8949ee5`) adds the Material baseline theme and expanded touch targets without growing `Node`; full typography metrics remain POLISH M2b (0.4). These are separate from the renderer/layout audit packages above.
 
 ## A10 wrapped-flex mutation notes
 
