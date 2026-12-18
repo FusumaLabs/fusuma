@@ -253,8 +253,8 @@ impl Bytes<'_> {
         }
         let kind = self.byte();
         if kind.is_multiple_of(5) {
-            // Exercise columns on both sides of the row-span bookkeeping boundary.
-            st.cols = kind / 5 % 24;
+            // Exercise both sides of the span boundary and grids as wide as 51 columns.
+            st.cols = kind / 5;
             st.span = self.byte() % 5;
             st.row_span = self.byte() % 5;
             for t in &mut st.tracks {

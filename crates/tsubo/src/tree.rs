@@ -1376,7 +1376,12 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
         let (mut h, dy) = in_line(align, fixed, size.h, slot.line_h, m2h);
         // A stretched child over several rows reaches down to the bottom of its last one: a copy of the walk goes on until
         // that row is known.
-        if cs.row_span > 1 && align == CrossAlign::Stretch && cs.height == Length::Content {
+        if cs.row_span > 1
+            && grid.count() > 0
+            && cur.tracked_grid_span()
+            && align == CrossAlign::Stretch
+            && cs.height == Length::Content
+        {
             let mut ahead = cur;
             'ahead: loop {
                 let more = wrap.next(&kids, inner.w, &grid, &mut ahead).is_some();

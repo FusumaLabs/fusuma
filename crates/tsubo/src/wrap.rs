@@ -421,6 +421,11 @@ impl<Id: Copy> Cursor<Id> {
         self.col != 0
     }
 
+    /// After a grid slot, whether all its columns fit the row-span bookkeeping.
+    pub(crate) const fn tracked_grid_span(&self) -> bool {
+        self.col <= Wrap::MAX_COLS as u32
+    }
+
     /// The size of what has been walked: the widest line, and down to the bottom of the last one.
     #[must_use]
     pub const fn size(&self) -> Size {

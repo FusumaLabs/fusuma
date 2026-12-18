@@ -211,6 +211,117 @@ impl Tree {
     }
 }
 
+#[test]
+fn regression_untracked_row_spans_do_not_revisit_later_children() {
+    fn grid(spans: bool) -> Tree {
+        let mut tree = Tree::new();
+        let root = tree.add(
+            None,
+            Style {
+                cols: 20,
+                width: Length::Fixed(200),
+                rows: Track::fixed(10),
+                align: CrossAlign::Stretch,
+                ..Style::DEFAULT
+            },
+        );
+        for i in 0..200 {
+            tree.add(
+                Some(root),
+                Style {
+                    row_span: if spans && i % 20 >= 16 { 2 } else { 1 },
+                    ..Style::DEFAULT
+                },
+            );
+        }
+        tree.looked.set(0);
+        layout(&mut tree, root, BOUNDS);
+        tree
+    }
+    let normal = grid(false);
+    let dropped = grid(true);
+    assert!(
+        normal.looked.get() < 2500,
+        "ordinary cells must not scan ahead: {} visits",
+        normal.looked.get()
+    );
+    assert_eq!(normal.rects(), dropped.rects());
+    assert_eq!(
+        normal.looked.get(),
+        dropped.looked.get(),
+        "untracked spans must not scan ahead"
+    );
+}
+
+#[test]
+fn regression_tracked_and_cross_boundary_spans_in_tree_walk() {
+    fn grid(column_span: u8, rows: u8) -> Tree {
+        let mut tree = Tree::new();
+        let root = tree.add(
+            None,
+            Style {
+                cols: 20,
+                width: Length::Fixed(200),
+                rows: Track::fixed(10),
+                align: CrossAlign::Stretch,
+                ..Style::DEFAULT
+            },
+        );
+        for i in 0..40 {
+            tree.add(
+                Some(root),
+                Style {
+                    span: if i == 15 { column_span } else { 1 },
+                    row_span: if i == 15 { rows } else { 1 },
+                    ..Style::DEFAULT
+                },
+            );
+        }
+        tree.looked.set(0);
+        layout(&mut tree, root, BOUNDS);
+        tree
+    }
+    let tracked = grid(1, 2);
+    assert_eq!(tracked.nodes[16].rect, Rect::new(150, 0, 10, 20));
+    let plain = grid(2, 1);
+    let crossing = grid(2, 2);
+    assert_eq!(plain.rects(), crossing.rects());
+    assert_eq!(plain.looked.get(), crossing.looked.get());
+}
+
+#[test]
+fn regression_flow_row_span_does_not_scan_ahead() {
+    fn flow(rows: u8) -> Tree {
+        let mut tree = Tree::new();
+        let root = tree.add(
+            None,
+            Style {
+                wrap: true,
+                width: Length::Fixed(20),
+                align: CrossAlign::Stretch,
+                ..Style::DEFAULT
+            },
+        );
+        for _ in 0..40 {
+            tree.add(
+                Some(root),
+                Style {
+                    width: Length::Fixed(10),
+                    row_span: rows,
+                    ..Style::DEFAULT
+                },
+            );
+        }
+        tree.looked.set(0);
+        layout(&mut tree, root, BOUNDS);
+        tree
+    }
+    let plain = flow(1);
+    let ignored = flow(2);
+    assert_eq!(plain.rects(), ignored.rects());
+    assert_eq!(plain.looked.get(), ignored.looked.get());
+}
+
 /// A wrapping row of the oracle: whether it takes its width from the page, its gap, its children's sizes.
 type Row = (bool, u32, Vec<(u32, u32)>);
 

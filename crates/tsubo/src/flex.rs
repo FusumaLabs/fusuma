@@ -1118,6 +1118,39 @@ mod tests {
     }
 
     #[test]
+    fn capped_fill_solver_pass_count() {
+        let count = core::cell::Cell::new(0);
+        let kids = [
+            Item {
+                fill: Some(1),
+                hi: 20,
+                ..Item::default()
+            },
+            Item {
+                fill: Some(1),
+                hi: u32::MAX,
+                ..Item::default()
+            },
+            Item {
+                fill: Some(1),
+                hi: u32::MAX,
+                ..Item::default()
+            },
+        ];
+        let each = |f: &mut dyn FnMut(&Item)| {
+            count.set(count.get() + 1);
+            kids.iter().for_each(f);
+        };
+        let plan = Plan::solve(&each, 300, 0, 3, false);
+        assert!(plan.bounded);
+        assert_eq!((plan.room, plan.weights), (280, 2));
+        assert_eq!(plan.frozen_grow(&kids[0]), Some(20));
+        assert_eq!(plan.frozen_grow(&kids[1]), None);
+        assert_eq!(plan.frozen_grow(&kids[2]), None);
+        assert_eq!(count.get(), 19);
+    }
+
+    #[test]
     fn trial_uses_the_weight_when_a_fill_exactly_meets_its_minimum() {
         let item = Item {
             fill: Some(3),

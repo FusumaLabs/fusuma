@@ -808,6 +808,65 @@ fn wrapped_flex_lines_of_both_walks_agree() {
     }
 }
 
+/// Generate a populated wide grid, placing a row span at a known zero-based column near the tracking boundary.
+fn wide_grid_case(r: &mut Rng) -> (Vec<Spec>, u8, usize) {
+    let cols = 17 + r.next(24) as u8;
+    let target = 14 + r.next(u32::from(cols.min(21) - 14)) as usize;
+    let mut top = plain(What::Column, None);
+    (top.width, top.height) = (Length::Fixed(SCREEN.0), Length::Fixed(SCREEN.1));
+    let mut grid = plain(What::Grid(cols), Some(0));
+    grid.width = Length::Fixed(u32::from(cols) * 10);
+    grid.align = CrossAlign::Stretch;
+    grid.row_gap = Some(r.next(4) as u8);
+    let mut all = vec![top, grid];
+    let count = (usize::from(cols) + 22).min(60);
+    for i in 0..count {
+        let mut child = plain(What::Leaf, Some(1));
+        child.height = Length::Fixed(10);
+        if i == target {
+            child.height = Length::Content;
+            child.row_span = 2 + r.next(2) as u8;
+            child.span = if target + 1 < usize::from(cols) && r.one_in(2) {
+                2
+            } else {
+                1
+            };
+        } else if i > target && r.one_in(12) {
+            child.row_span = 2;
+        }
+        all.push(child);
+    }
+    (all, cols, target)
+}
+
+#[test]
+fn wide_grids_of_both_walks_agree() {
+    let (seed, cases) = plan();
+    let mut r = Rng(seed);
+    let mut columns = [false; 24];
+    let mut targets = [false; 7];
+    for case in 0..cases {
+        let (all, cols, target) = wide_grid_case(&mut r);
+        columns[usize::from(cols - 17)] = true;
+        targets[target - 14] = true;
+        assert!(
+            differs(&all).is_none(),
+            "seed={seed} case={case} cols={cols} target={target}\n{}",
+            show(&all)
+        );
+    }
+    if cases >= 1_000 {
+        assert!(
+            columns.into_iter().all(|seen| seen),
+            "every column count 17..=40"
+        );
+        assert!(
+            targets.into_iter().all(|seen| seen),
+            "every target column 14..=20"
+        );
+    }
+}
+
 /// The screen and the boxes given under it, each under the one before it; both walks must put the last one at `at`.
 fn chain(top: What, under: &[Spec], at: (i32, i32, u32, u32)) {
     let mut all = vec![plain(top, None)];
