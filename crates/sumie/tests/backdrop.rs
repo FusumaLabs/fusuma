@@ -1,7 +1,7 @@
+//! Backdrop saturation follows the same colour matrix as a filtered group.
+
 #![cfg(feature = "alloc")]
 #![allow(clippy::unwrap_used)]
-
-//! Backdrop saturation follows the same colour matrix as a filtered group.
 
 use embedded_graphics::{
     Pixel,
