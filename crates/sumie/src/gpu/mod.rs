@@ -171,6 +171,29 @@ const fn mask_room(w: u32, h: u32) -> u32 {
 /// Two rounded clips for the quad shader: their boxes and radii (below 0 for none).
 type Clips = ([[i32; 4]; 2], [i32; 2]);
 
+/// The visible device rectangle and its offset into a local coverage piece.
+fn crop_cut(b: [i32; 4], delta: (i64, i64), clip: Rect) -> Option<([i32; 4], usize, usize)> {
+    let original = [
+        i64::from(b[0]) + delta.0,
+        i64::from(b[1]) + delta.1,
+        i64::from(b[2]) + delta.0,
+        i64::from(b[3]) + delta.1,
+    ];
+    let clipped = [
+        original[0].max(i64::from(clip.x)),
+        original[1].max(i64::from(clip.y)),
+        original[2].min(i64::from(clip.x) + i64::from(clip.w)),
+        original[3].min(i64::from(clip.y) + i64::from(clip.h)),
+    ];
+    (clipped[0] < clipped[2] && clipped[1] < clipped[3]).then(|| {
+        (
+            clipped.map(|v| v as i32),
+            (clipped[0] - original[0]) as usize,
+            (clipped[1] - original[1]) as usize,
+        )
+    })
+}
+
 /// `r` brought in to just outside `area` where it reaches past it.
 fn near(r: cover::RoundRect, [x0, y0, x1, y1]: [i64; 4]) -> [i32; 4] {
     let m = r.rad / 256 + 2;
@@ -1166,6 +1189,7 @@ impl Gpu {
     #[doc(hidden)]
     pub fn keep_at_most(&mut self, bytes: u32) {
         self.draw_sprites();
+        self.kept = kept::Kept::default();
         self.glyphs = Some(GlyphSink {
             atlas: atlas::Atlas::new(self.room as u32, bytes.min(ATLAS)),
             ..GlyphSink::default()
@@ -1847,40 +1871,53 @@ impl Gpu {
         Some((4, [at, from.wrapping_sub(first), w as u32, 0]))
     }
 
-    /// Draws the coverage of `path` (filled, or stroked `stroke` wide) in `color`: what it covers wholly as plain
-    /// quads, its edges as masks the GPU mixes as the CPU engine mixes them; kept for the next time it is drawn at
-    /// the same place. `false` when the CPU engine has to draw it.
+    /// Draws a path's coverage. Bounded complete paths are kept in local space; large or unsafe paths use the
+    /// original clipped rasterizer. `false` when the CPU engine has to draw it.
     fn path_mask(&mut self, path: &[PathCmd], stroke: Option<u32>, color: Color) -> bool {
         if !self.cpu.get_mut().gpu_plain() {
             return false;
         }
         let (offset, clip) = self.cpu.get_mut().gpu_where();
-        let place = kept::Place { offset, clip };
+        let Some(bounds) = kept::local_box(path, stroke, offset) else {
+            let mut cut = core::mem::take(&mut self.cut);
+            let ok =
+                self.cut_path(path, stroke, &mut cut) && self.put_cut(&cut, color, (0, 0), clip);
+            self.cut = cut;
+            return ok;
+        };
+        let delta = (bounds[0] + offset.0, bounds[1] + offset.1);
         self.atlas_room();
         // Lent out while the engine draws with what it holds.
         let mut kept = core::mem::take(&mut self.kept);
-        let ok = match kept.get(path, stroke, place) {
+        let ok = match kept.get(path, stroke) {
             Some(cut) => {
-                // Drawn again: its edges go in the atlas, once.
-                if let Some(g) = self.glyphs.as_mut()
-                    && cut
-                        .atlas
-                        .is_none_or(|(generation, _)| generation != g.atlas.generation)
-                {
-                    cut.atlas = g.atlas.put(&cut.bytes).map(|at| (g.atlas.generation, at));
-                    let mut atlas = core::mem::take(&mut g.atlas);
-                    self.upload_atlas(&mut atlas);
-                    if let Some(g) = self.glyphs.as_mut() {
-                        g.atlas = atlas;
-                    }
-                }
-                self.put_cut(cut, color)
+                self.atlas_path(cut);
+                self.put_cut(cut, color, delta, clip)
             }
             None => {
                 let mut cut = core::mem::take(&mut self.cut);
-                let ok = self.cut_path(path, stroke, &mut cut) && self.put_cut(&cut, color);
+                cut.clear();
+                let spans = self.spans.get_mut();
+                let rasterized = self
+                    .cpu
+                    .get_mut()
+                    .gpu_path_cover_at(
+                        path,
+                        stroke,
+                        (-bounds[0], -bounds[1]),
+                        (0, 0, bounds[2] - bounds[0], bounds[3] - bounds[1]),
+                        spans,
+                    )
+                    .is_some();
+                let spans = core::mem::take(self.spans.get_mut());
+                self.cut_runs(&spans.runs, &spans.alpha, &mut cut);
+                *self.spans.get_mut() = spans;
+                if rasterized {
+                    self.atlas_path(&mut cut);
+                }
+                let ok = rasterized && self.put_cut(&cut, color, delta, clip);
                 if ok {
-                    kept.keep(path, stroke, place, &cut);
+                    kept.keep(path, stroke, &cut);
                 }
                 self.cut = cut;
                 ok
@@ -1888,6 +1925,22 @@ impl Gpu {
         };
         self.kept = kept;
         ok
+    }
+
+    /// Uploads the complete coverage once per atlas generation, including on its first draw.
+    fn atlas_path(&mut self, cut: &mut kept::Cut) {
+        if let Some(g) = self.glyphs.as_mut()
+            && cut
+                .atlas
+                .is_none_or(|(generation, _)| generation != g.atlas.generation)
+        {
+            cut.atlas = g.atlas.put(&cut.bytes).map(|at| (g.atlas.generation, at));
+            let mut atlas = core::mem::take(&mut g.atlas);
+            self.upload_atlas(&mut atlas);
+            if let Some(g) = self.glyphs.as_mut() {
+                g.atlas = atlas;
+            }
+        }
     }
 
     /// Rasterizes `path` into `cut`: its wholly covered rectangles, and its edges box by box. `false` when the CPU
@@ -1929,18 +1982,20 @@ impl Gpu {
         }
     }
 
-    /// Puts `cut` on in `color`; `false`, with nothing done, when a clip's corner is too large for the GPU. It is
-    /// inside the clip, and so inside the picture.
-    fn put_cut(&mut self, cut: &kept::Cut, color: Color) -> bool {
-        let area = cut.area();
-        if area[0] >= area[2] || area[1] >= area[3] {
+    /// Puts a local cut at `delta`, cropping each piece to the current device clip.
+    fn put_cut(&mut self, cut: &kept::Cut, color: Color, delta: (i64, i64), clip: Rect) -> bool {
+        let crop = |b| crop_cut(b, delta, clip);
+        let Some((area, _, _)) = crop(cut.area()) else {
             return true;
-        }
+        };
         let Some(clips) = self.clips_near(area) else {
             return false;
         };
         self.put_drawn();
-        for &area in &cut.solids {
+        for &piece in &cut.solids {
+            let Some((area, _, _)) = crop(piece) else {
+                continue;
+            };
             self.pending.get_mut().quad(Quad {
                 area,
                 outer: area,
@@ -1952,21 +2007,29 @@ impl Gpu {
                 masks: self.masks_open,
             });
         }
-        // In the atlas's present generation: `path_mask` placed it again if it was older.
         let kept = cut.atlas.map(|(_, at)| at);
         let mut from = 0;
         for &b in &cut.boxes {
-            let (w, h) = ((b[2] - b[0]) as u32, (b[3] - b[1]) as u32);
-            let n = w as usize * h as usize;
-            let at = match kept {
-                Some(at) => at + from as u32,
-                None => {
-                    let bytes = &cut.bytes[from..from + n];
-                    self.stage_mask(w, h, |mask| mask.copy_from_slice(bytes))
-                }
-            };
+            let (w, h) = ((b[2] - b[0]) as usize, (b[3] - b[1]) as usize);
+            let n = w * h;
+            if let Some((area, dx, dy)) = crop(b) {
+                let cw = (area[2] - area[0]) as usize;
+                let ch = (area[3] - area[1]) as usize;
+                let (at, stride) = match kept {
+                    Some(at) => (at + (from + dy * w + dx) as u32, w as u32),
+                    None => {
+                        let bytes = &cut.bytes[from..from + n];
+                        let at = self.stage_mask(cw as u32, ch as u32, |mask| {
+                            for (y, row) in mask.chunks_exact_mut(cw).enumerate() {
+                                row.copy_from_slice(&bytes[(dy + y) * w + dx..][..cw]);
+                            }
+                        });
+                        (at, cw as u32)
+                    }
+                };
+                self.mask_quad_by(area, (at, stride), color, clips);
+            }
             from += n;
-            self.mask_quad(b, at, color, clips);
         }
         true
     }
@@ -3071,6 +3134,204 @@ impl Gpu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regression_translated_path_hits_the_same_cache_entry() {
+        use fusuma_render::Probe;
+        let mut g = match Gpu::new(64, 64) {
+            Ok(g) => g,
+            Err(e) if std::env::var_os("SUMIE_GPU_REQUIRED").is_some() => panic!("{e}"),
+            Err(_) => return,
+        };
+        let mut c = crate::new(64, 64).unwrap();
+        let path = [
+            PathCmd::MoveTo(Point::new(0, 0)),
+            PathCmd::CubicTo(Point::new(39, -9), Point::new(42, 42), Point::new(4, 33)),
+            PathCmd::LineTo(Point::new(0, 0)),
+            PathCmd::Close,
+        ];
+        for (x, y, clip) in [
+            (-22, -9, Rect::new(0, 0, 64, 64)),
+            (4, 5, Rect::new(10, 12, 20, 30)),
+            (27, 21, Rect::new(0, 0, 64, 64)),
+            (50, 45, Rect::new(20, 20, 30, 30)),
+        ] {
+            for r in [&mut g as &mut dyn Renderer<Error = _>, &mut c] {
+                r.save().unwrap();
+                r.clip_rounded(clip, 3).unwrap();
+                r.translate(x, y).unwrap();
+                r.fill_path(&path, Color::rgba(100, 40, 200, 190)).unwrap();
+                r.stroke_path(&path, 5, Color::rgba(20, 200, 60, 170))
+                    .unwrap();
+                r.restore().unwrap();
+            }
+            if x == -22 {
+                assert!(
+                    g.kept.get(&path, None).unwrap().atlas.is_some(),
+                    "fill uploaded on first draw"
+                );
+                assert!(
+                    g.kept.get(&path, Some(5)).unwrap().atlas.is_some(),
+                    "stroke uploaded on first draw"
+                );
+            }
+        }
+        assert_eq!(
+            g.kept.hits, 8,
+            "two inspection hits and two paths reused at three translations"
+        );
+        if g.blends_exactly() == Some(true) {
+            for y in 0..64 {
+                for x in 0..64 {
+                    assert_eq!(g.pixel(x, y), c.pixel(x, y), "at {x},{y}");
+                }
+            }
+        }
+        let first = g.kept.get(&path, None).unwrap().atlas.unwrap();
+        g.fill_path(&path, Color::WHITE).unwrap();
+        assert_eq!(
+            g.kept.get(&path, None).unwrap().atlas,
+            Some(first),
+            "a hit must not upload again"
+        );
+        g.flush();
+        g.glyphs.as_mut().unwrap().atlas.empty();
+        g.fill_path(&path, Color::WHITE).unwrap();
+        let renewed = g.kept.get(&path, None).unwrap().atlas.unwrap();
+        assert_ne!(
+            renewed.0, first.0,
+            "an emptied atlas must receive the coverage again"
+        );
+        g.keep_at_most(0);
+        assert!(
+            g.kept.get(&path, None).is_none(),
+            "replacing the atlas forgets old locations"
+        );
+    }
+
+    #[test]
+    fn regression_cut_crop_rejects_touching_and_disjoint_edges() {
+        let b = [0, 0, 2, 2];
+        for clip in [
+            Rect::new(2, 0, 1, 2),
+            Rect::new(0, 2, 2, 1),
+            Rect::new(3, 0, 1, 2),
+            Rect::new(0, 3, 2, 1),
+        ] {
+            assert_eq!(crop_cut(b, (0, 0), clip), None);
+        }
+        assert_eq!(
+            crop_cut(b, (4, 6), Rect::new(5, 7, 2, 2)),
+            Some(([5, 7, 6, 8], 1, 1))
+        );
+    }
+
+    #[test]
+    fn regression_cached_stroke_box_contains_the_complete_outline() {
+        let mut c = crate::new(32, 32).unwrap();
+        let mut spans = Spans::default();
+        let mut seed = 7u32;
+        let mut point = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let x = ((seed >> 16) % 17) as i32 - 8;
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            Point::new(x, ((seed >> 16) % 17) as i32 - 8)
+        };
+        for _ in 0..500 {
+            let path = [
+                PathCmd::MoveTo(point()),
+                PathCmd::CubicTo(point(), point(), point()),
+                PathCmd::LineTo(point()),
+                PathCmd::LineTo(point()),
+            ];
+            let b = kept::local_box(&path, Some(40), (0, 0)).unwrap();
+            c.gpu_path_cover_at(
+                &path,
+                Some(40),
+                (0, 0),
+                (-1000, -1000, 1000, 1000),
+                &mut spans,
+            )
+            .unwrap();
+            let a = spans.area;
+            assert!(
+                i64::from(a.0) >= b[0]
+                    && i64::from(a.1) >= b[1]
+                    && i64::from(a.2) <= b[2]
+                    && i64::from(a.3) <= b[3],
+                "{path:?} {b:?} {a:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn regression_local_path_cache_refuses_a_truncated_outline() {
+        let mut c = crate::new(32, 32).unwrap();
+        let path = [
+            PathCmd::MoveTo(Point::new(0, 0)),
+            PathCmd::LineTo(Point::new(10, 10)),
+        ];
+        let mut spans = Spans::default();
+        assert_eq!(
+            c.gpu_path_cover_at(&path, Some(4), (0, 0), (0, 0, 1, 1), &mut spans),
+            None
+        );
+        assert_eq!(
+            c.gpu_path_cover_at(&path, Some(4), (0, 0), (-20, -20, 20, 20), &mut spans),
+            Some(())
+        );
+    }
+
+    #[test]
+    fn regression_clipped_path_coverage_reports_real_device_bounds() {
+        let mut c = crate::new(32, 32).unwrap();
+        c.clip_rounded(Rect::new(10, 12, 8, 9), 0).unwrap();
+        let path = [
+            PathCmd::MoveTo(Point::new(-2000, -2000)),
+            PathCmd::LineTo(Point::new(2000, -2000)),
+            PathCmd::LineTo(Point::new(2000, 2000)),
+            PathCmd::LineTo(Point::new(-2000, 2000)),
+            PathCmd::Close,
+        ];
+        let mut spans = Spans::default();
+        assert_eq!(c.gpu_path_cover(&path, None, &mut spans), Some(()));
+        assert_eq!(spans.area, (10, 12, 18, 21));
+        assert!(!spans.runs.is_empty());
+        let invalid = [PathCmd::MoveTo(Point::new(i32::MAX, 0))];
+        assert_eq!(c.gpu_path_cover(&invalid, None, &mut spans), None);
+        assert!(spans.runs.is_empty());
+    }
+
+    #[test]
+    fn regression_uncacheable_path_falls_back_and_touching_cuts_are_empty() {
+        let mut g = match Gpu::new(32, 32) {
+            Ok(g) => g,
+            Err(e) if std::env::var_os("SUMIE_GPU_REQUIRED").is_some() => panic!("{e}"),
+            Err(_) => return,
+        };
+        let invalid = [PathCmd::MoveTo(Point::new(i32::MAX, 0))];
+        assert!(!g.path_mask(&invalid, None, Color::WHITE));
+        let cut = kept::Cut {
+            boxes: alloc::vec![[0, 0, 2, 2]],
+            bytes: alloc::vec![255; 4],
+            ..kept::Cut::default()
+        };
+        assert!(g.put_cut(&cut, Color::WHITE, (0, 0), Rect::new(2, 0, 1, 2)));
+        assert!(g.put_cut(&cut, Color::WHITE, (0, 0), Rect::new(0, 2, 2, 1)));
+        assert!(g.pending.borrow().quads.is_empty());
+        assert!(g.put_cut(&cut, Color::WHITE, (4, 6), Rect::new(4, 6, 2, 2)));
+        let path = [
+            PathCmd::MoveTo(Point::new(-2000, -2000)),
+            PathCmd::LineTo(Point::new(2000, -2000)),
+            PathCmd::LineTo(Point::new(2000, 2000)),
+            PathCmd::LineTo(Point::new(-2000, 2000)),
+            PathCmd::Close,
+        ];
+        assert!(g.path_mask(&path, None, Color::WHITE));
+        use fusuma_render::Probe;
+        assert_eq!(g.pixel(16, 16), Some(Color::WHITE));
+        assert_eq!(g.kept.hits, 0);
+    }
 
     /// An error the device reported while the engine was made is the engine's error, whatever was made.
     #[test]

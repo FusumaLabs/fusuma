@@ -501,7 +501,7 @@ fn paths_drawn_again_from_what_was_kept_are_the_same_picture() {
         masks(&mut g);
         masks(&mut c);
     }
-    // The same path moved: not the kept one.
+    // The same path moved: the local coverage is reused.
     let wedge = [
         PathCmd::MoveTo(Point::new(0, 0)),
         PathCmd::LineTo(Point::new(40, 6)),

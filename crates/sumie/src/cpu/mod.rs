@@ -2066,8 +2066,34 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         let clip = self.state.clip;
         let (x0, y0) = (i64::from(clip.x), i64::from(clip.y));
         let bounds = (x0, y0, x0 + i64::from(clip.w), y0 + i64::from(clip.h));
-        self.with_paths(|r, sc| {
-            let offset = r.offset();
+        self.gpu_path_cover_inner(path, stroke, self.offset(), bounds, out, false)
+    }
+
+    /// Rasterizes a path in a bounded local coordinate system for the GPU's translation-independent cache.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn gpu_path_cover_at(
+        &mut self,
+        path: &[PathCmd],
+        stroke: Option<u32>,
+        offset: (i64, i64),
+        bounds: (i64, i64, i64, i64),
+        out: &mut Spans,
+    ) -> Option<()> {
+        self.gpu_path_cover_inner(path, stroke, offset, bounds, out, true)
+    }
+
+    #[cfg(feature = "gpu")]
+    fn gpu_path_cover_inner(
+        &mut self,
+        path: &[PathCmd],
+        stroke: Option<u32>,
+        offset: (i64, i64),
+        bounds: (i64, i64, i64, i64),
+        out: &mut Spans,
+        complete: bool,
+    ) -> Option<()> {
+        out.clear();
+        self.with_paths(|_, sc| {
             let rule = match stroke {
                 Some(w) => {
                     sc.outline.stroke_in(path, w.min(MAX_STROKE), offset).ok()?;
@@ -2078,8 +2104,8 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
                     fill::Rule::EvenOdd
                 }
             };
-            if clip.is_empty() || sc.outline.is_empty() {
-                return Some(());
+            if complete && !sc.outline.within(bounds) {
+                return None;
             }
             fill::rasterize_in(&mut sc.rows, &sc.outline, rule, bounds, |y, x, run| {
                 out.push(y, x, run);

@@ -1,17 +1,64 @@
-//! Paths kept from one frame to the next: a path drawn again at the same place, inside the same clip, is the same
-//! coverage, so the GPU engine keeps what rasterizing it gave (its wholly covered rectangles and the bytes of its
-//! edges) and uses it again instead of rasterizing.
+//! Complete path coverage kept in local space and reused at any whole-pixel translation.
 
 use alloc::vec::Vec;
 use std::collections::HashMap;
 
-use fusuma_render::{PathCmd, Point, Rect};
+use fusuma_render::{PathCmd, Point};
 
 /// How many bytes of kept paths there may be before all are dropped and kept again from then on.
 const MOST: usize = 16 << 20;
 
+/// The conservative local raster box and its origin in path coordinates. Large paths and paths whose placed
+/// outlines may saturate the filler's 24.8 coordinates use the ordinary clipped rasterizer instead.
+pub(super) fn local_box(
+    path: &[PathCmd],
+    stroke: Option<u32>,
+    offset: (i64, i64),
+) -> Option<[i64; 4]> {
+    let mut bounds = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
+    let mut point = |p: Point| {
+        bounds[0] = bounds[0].min(i64::from(p.x));
+        bounds[1] = bounds[1].min(i64::from(p.y));
+        bounds[2] = bounds[2].max(i64::from(p.x));
+        bounds[3] = bounds[3].max(i64::from(p.y));
+    };
+    if !matches!(path.first(), Some(PathCmd::MoveTo(_))) {
+        point(Point::new(0, 0));
+    }
+    for cmd in path {
+        match *cmd {
+            PathCmd::MoveTo(a) | PathCmd::LineTo(a) => point(a),
+            PathCmd::QuadTo(a, b) => {
+                point(a);
+                point(b);
+            }
+            PathCmd::CubicTo(a, b, c) => {
+                point(a);
+                point(b);
+                point(c);
+            }
+            PathCmd::Close => {}
+        }
+    }
+    // Miter limit 4 times the half-width, plus a pixel for centre placement and rounding.
+    let pad = i64::from(stroke.unwrap_or(0).min(1024)) * 2 + 2;
+    let [x0, y0, x1, y1] = bounds;
+    let b = [x0 - pad, y0 - pad, x1 + pad + 1, y1 + pad + 1];
+    let (w, h) = (b[2] - b[0], b[3] - b[1]);
+    const SAFE: i64 = (i32::MAX as i64) / 256;
+    if w.checked_mul(h).is_none_or(|area| area > 1_048_576)
+        || b[0] + offset.0 < -SAFE
+        || b[1] + offset.1 < -SAFE
+        || b[2] + offset.0 > SAFE
+        || b[3] + offset.1 > SAFE
+    {
+        return None;
+    }
+    Some(b)
+}
+
 /// A path's coverage in pieces: rectangles it covers wholly, and boxes of its edges with their bytes (each box's,
-/// `w × h`, row by row, one after another). Device pixels.
+/// `w × h`, row by row, one after another). Local pixels for cached paths; device pixels for the clipped fallback.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Cut {
     pub solids: Vec<[i32; 4]>,
@@ -49,22 +96,14 @@ impl Cut {
     }
 }
 
-/// Where a path was drawn: its translation and the clip it was rasterized in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Place {
-    pub offset: (i64, i64),
-    pub clip: Rect,
-}
-
 #[derive(Debug)]
 struct Entry {
     path: Vec<PathCmd>,
     stroke: Option<u32>,
-    place: Place,
     cut: Cut,
 }
 
-/// The kept paths, by a hash of the path, its stroke and its place; an entry is used only when all three are equal.
+/// The kept paths, by a hash of the path and its stroke; collisions are checked exactly.
 #[derive(Debug, Default)]
 pub(super) struct Kept {
     map: HashMap<u64, Entry>,
@@ -72,21 +111,28 @@ pub(super) struct Kept {
     /// In tests: every key the same, so a found entry is right only by its comparison.
     #[cfg(test)]
     collide: bool,
+    #[cfg(test)]
+    pub hits: usize,
 }
 
 impl Kept {
-    /// The coverage kept for `path` (stroked `stroke` wide, or filled) at `place`.
-    pub fn get(&mut self, path: &[PathCmd], stroke: Option<u32>, place: Place) -> Option<&mut Cut> {
-        let key = self.key(path, stroke, place);
-        self.map
+    /// The complete local coverage kept for `path` (stroked `stroke` wide, or filled).
+    pub fn get(&mut self, path: &[PathCmd], stroke: Option<u32>) -> Option<&mut Cut> {
+        let key = self.key(path, stroke);
+        let found = self
+            .map
             .get_mut(&key)
-            .filter(|e| e.stroke == stroke && e.place == place && e.path == path)
-            .map(|e| &mut e.cut)
+            .filter(|e| e.stroke == stroke && e.path == path)
+            .map(|e| &mut e.cut);
+        #[cfg(test)]
+        if found.is_some() {
+            self.hits += 1;
+        }
+        found
     }
 
-    /// Keeps `cut` for `path` at `place`, in place of what had its hash. When the kept paths grow past [`MOST`],
-    /// all are dropped first.
-    pub fn keep(&mut self, path: &[PathCmd], stroke: Option<u32>, place: Place, cut: &Cut) {
+    /// Keeps `cut` for `path`, replacing any hash collision. All entries are dropped past [`MOST`].
+    pub fn keep(&mut self, path: &[PathCmd], stroke: Option<u32>, cut: &Cut) {
         let more = cut.size() + 12 * path.len();
         if more > MOST {
             return;
@@ -98,10 +144,9 @@ impl Kept {
         let entry = Entry {
             path: path.to_vec(),
             stroke,
-            place,
             cut: cut.clone(),
         };
-        if let Some(old) = self.map.insert(self.key(path, stroke, place), entry) {
+        if let Some(old) = self.map.insert(self.key(path, stroke), entry) {
             self.bytes -= old.cut.size() + 12 * old.path.len();
         }
         self.bytes += more;
@@ -109,17 +154,17 @@ impl Kept {
 }
 
 impl Kept {
-    fn key(&self, path: &[PathCmd], stroke: Option<u32>, place: Place) -> u64 {
+    fn key(&self, path: &[PathCmd], stroke: Option<u32>) -> u64 {
         #[cfg(test)]
         if self.collide {
             return 0;
         }
-        key(path, stroke, place)
+        key(path, stroke)
     }
 }
 
-/// FNV-1a over the words of a path, its stroke and its place.
-fn key(path: &[PathCmd], stroke: Option<u32>, place: Place) -> u64 {
+/// FNV-1a over the words of a path and its stroke.
+fn key(path: &[PathCmd], stroke: Option<u32>) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325_u64;
     let mut eat = |v: u64| {
         for b in v.to_le_bytes() {
@@ -154,11 +199,6 @@ fn key(path: &[PathCmd], stroke: Option<u32>, place: Place) -> u64 {
         }
     }
     eat(stroke.map_or(u64::MAX, u64::from));
-    eat(place.offset.0 as u64);
-    eat(place.offset.1 as u64);
-    let c = place.clip;
-    eat(u64::from(c.x as u32) | (u64::from(c.y as u32) << 32));
-    eat(u64::from(c.w) | (u64::from(c.h) << 32));
     h
 }
 
@@ -175,13 +215,6 @@ mod tests {
         ]
     }
 
-    fn place(x: i64) -> Place {
-        Place {
-            offset: (x, 0),
-            clip: Rect::new(0, 0, 100, 100),
-        }
-    }
-
     fn cut(n: usize) -> Cut {
         Cut {
             solids: alloc::vec![[0, 0, 1, 1]],
@@ -192,19 +225,12 @@ mod tests {
     }
 
     #[test]
-    fn a_path_is_found_only_with_the_same_stroke_place_and_points() {
+    fn a_path_is_found_only_with_the_same_stroke_and_points() {
         let mut k = Kept::default();
-        k.keep(&tri(0), None, place(0), &cut(16));
-        assert_eq!(
-            k.get(&tri(0), None, place(0)).map(|c| c.bytes.len()),
-            Some(16)
-        );
-        assert!(k.get(&tri(1), None, place(0)).is_none());
-        assert!(k.get(&tri(0), Some(1), place(0)).is_none());
-        assert!(k.get(&tri(0), None, place(1)).is_none());
-        let mut other = place(0);
-        other.clip = Rect::new(0, 0, 100, 99);
-        assert!(k.get(&tri(0), None, other).is_none());
+        k.keep(&tri(0), None, &cut(16));
+        assert_eq!(k.get(&tri(0), None).map(|c| c.bytes.len()), Some(16));
+        assert!(k.get(&tri(1), None).is_none());
+        assert!(k.get(&tri(0), Some(1)).is_none());
     }
 
     #[test]
@@ -213,26 +239,83 @@ mod tests {
             collide: true,
             ..Kept::default()
         };
-        k.keep(&tri(0), None, place(0), &cut(16));
-        assert!(k.get(&tri(0), None, place(0)).is_some());
-        assert!(k.get(&tri(0), None, place(1)).is_none());
-        assert!(k.get(&tri(1), None, place(0)).is_none());
-        assert!(k.get(&tri(0), Some(2), place(0)).is_none());
+        k.keep(&tri(0), None, &cut(16));
+        assert!(k.get(&tri(0), None).is_some());
+        assert!(k.get(&tri(1), None).is_none());
+        assert!(k.get(&tri(0), Some(2)).is_none());
     }
 
     #[test]
-    fn places_and_strokes_hash_apart() {
-        let a = key(&tri(0), None, place(0));
-        assert_ne!(a, key(&tri(0), None, place(1)));
-        assert_ne!(a, key(&tri(0), Some(0), place(0)));
-        let mut lower = place(0);
-        lower.offset.1 = 1;
-        assert_ne!(a, key(&tri(0), None, lower));
-        let mut clipped = place(0);
-        clipped.clip = Rect::new(1, 0, 100, 100);
-        assert_ne!(a, key(&tri(0), None, clipped));
-        clipped.clip = Rect::new(0, 0, 100, 99);
-        assert_ne!(a, key(&tri(0), None, clipped));
+    fn regression_local_bounds_include_implicit_start_curves_and_strokes() {
+        let path = [
+            PathCmd::LineTo(Point::new(1, 2)),
+            PathCmd::QuadTo(Point::new(-4, 3), Point::new(2, 8)),
+            PathCmd::CubicTo(Point::new(9, -3), Point::new(3, 5), Point::new(4, 7)),
+            PathCmd::Close,
+        ];
+        assert_eq!(local_box(&path, None, (0, 0)), Some([-6, -5, 12, 11]));
+        assert_eq!(local_box(&path, Some(3), (0, 0)), Some([-12, -11, 18, 17]));
+        let starts_far = [
+            PathCmd::MoveTo(Point::new(1000, 1000)),
+            PathCmd::LineTo(Point::new(1001, 1001)),
+        ];
+        assert_eq!(
+            local_box(&starts_far, None, (0, 0)),
+            Some([998, 998, 1004, 1004])
+        );
+        assert!(local_box(&path, None, (i64::from(i32::MAX), 0)).is_none());
+        let huge = [
+            PathCmd::MoveTo(Point::new(i32::MIN, i32::MIN)),
+            PathCmd::LineTo(Point::new(i32::MAX, i32::MAX)),
+        ];
+        assert!(local_box(&huge, None, (0, 0)).is_none());
+        let large = [
+            PathCmd::MoveTo(Point::new(0, 0)),
+            PathCmd::LineTo(Point::new(2000, 2000)),
+        ];
+        assert!(local_box(&large, None, (0, 0)).is_none());
+    }
+
+    #[test]
+    fn regression_local_box_limits_are_inclusive_on_each_placed_edge() {
+        let path = tri(0);
+        let b = local_box(&path, None, (0, 0)).unwrap();
+        let safe = i64::from(i32::MAX) / 256;
+        let inside = [
+            (-safe - b[0], 0),
+            (0, -safe - b[1]),
+            (safe - b[2], 0),
+            (0, safe - b[3]),
+        ];
+        let outside = [
+            (inside[0].0 - 1, 0),
+            (0, inside[1].1 - 1),
+            (inside[2].0 + 1, 0),
+            (0, inside[3].1 + 1),
+        ];
+        for offset in inside {
+            assert_eq!(local_box(&path, None, offset), Some(b), "{offset:?}");
+        }
+        for offset in outside {
+            assert_eq!(local_box(&path, None, offset), None, "{offset:?}");
+        }
+        let exact = [
+            PathCmd::MoveTo(Point::new(0, 0)),
+            PathCmd::LineTo(Point::new(1019, 1019)),
+        ];
+        assert!(local_box(&exact, None, (0, 0)).is_some());
+        let over = [
+            PathCmd::MoveTo(Point::new(0, 0)),
+            PathCmd::LineTo(Point::new(1020, 1019)),
+        ];
+        assert!(local_box(&over, None, (0, 0)).is_none());
+    }
+
+    #[test]
+    fn strokes_and_points_hash_apart() {
+        let a = key(&tri(0), None);
+        assert_ne!(a, key(&tri(0), Some(0)));
+        assert_ne!(a, key(&tri(1), None));
     }
 
     #[test]
@@ -240,21 +323,21 @@ mod tests {
         let mut k = Kept::default();
         let big = MOST / 4;
         for x in 0..3 {
-            k.keep(&tri(x), None, place(0), &cut(big));
+            k.keep(&tri(x), None, &cut(big));
         }
         // Three fit; the fourth drops them and is kept alone.
-        assert!(k.get(&tri(2), None, place(0)).is_some());
-        k.keep(&tri(9), None, place(0), &cut(big));
-        assert!(k.get(&tri(0), None, place(0)).is_none());
-        assert!(k.get(&tri(9), None, place(0)).is_some());
+        assert!(k.get(&tri(2), None).is_some());
+        k.keep(&tri(9), None, &cut(big));
+        assert!(k.get(&tri(0), None).is_none());
+        assert!(k.get(&tri(9), None).is_some());
         assert!(k.bytes <= MOST);
         // Kept again in place of itself: counted once.
         let before = k.bytes;
-        k.keep(&tri(9), None, place(0), &cut(big));
+        k.keep(&tri(9), None, &cut(big));
         assert_eq!(k.bytes, before);
         // A path larger than all there may be is not kept.
-        k.keep(&tri(4), None, place(0), &cut(MOST + 1));
-        assert!(k.get(&tri(4), None, place(0)).is_none());
+        k.keep(&tri(4), None, &cut(MOST + 1));
+        assert!(k.get(&tri(4), None).is_none());
     }
 
     #[test]

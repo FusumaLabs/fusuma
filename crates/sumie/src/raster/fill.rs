@@ -356,6 +356,19 @@ impl Outline {
         self.segs().is_empty()
     }
 
+    /// Whether every edge fits in the supplied pixel bounds, for caching a complete GPU path.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn within(&self, (x0, y0, x1, y1): (i64, i64, i64, i64)) -> bool {
+        let x = (x0 * SUB)..=(x1 * SUB);
+        let y = (y0 * SUB)..=(y1 * SUB);
+        self.segs().iter().all(|e| {
+            x.contains(&i64::from(e.ax))
+                && x.contains(&i64::from(e.bx))
+                && y.contains(&i64::from(e.ay))
+                && y.contains(&i64::from(e.by))
+        })
+    }
+
     /// Its edges.
     fn segs(&self) -> &[Seg] {
         self.list.as_slice()
@@ -1599,6 +1612,29 @@ impl Indices {
 mod area_tests {
     extern crate std;
     use super::*;
+
+    #[cfg(feature = "gpu")]
+    #[test]
+    fn regression_complete_outline_checks_each_endpoint_and_bound() {
+        let bounds = (0, 0, 10, 10);
+        let mut o = Outline::new();
+        o.edge((0, 0), (10 * SUB, 10 * SUB)).unwrap();
+        assert!(o.within(bounds));
+        for outside in [
+            (-1, SUB),
+            (10 * SUB + 1, SUB),
+            (SUB, -1),
+            (SUB, 10 * SUB + 1),
+        ] {
+            for (a, b) in [(outside, (SUB, SUB)), ((SUB, SUB), outside)] {
+                o.clear();
+                o.edge(a, b).unwrap();
+                assert!(!o.within(bounds), "{a:?} {b:?}");
+            }
+        }
+        o.clear();
+        assert!(o.within(bounds));
+    }
 
     #[test]
     fn a_row_where_an_upright_edge_ends_is_not_the_row_above_again() {
