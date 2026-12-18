@@ -68,6 +68,11 @@ memory LCDs: 48 KB for an 800x480 picture where RGB565 is 768 KB. Colours become
 works or `Sumie::Cpu` with an RGBA8 framebuffer otherwise. Pass a surface instead of `None` to require a compatible
 adapter; configuring and presenting it remain the host's job. With an INFO logger installed, the choice and any
 fallback reason go to `log`. With `alloc` but no `gpu`, use `sumie::new` to draw directly on the CPU.
+
+A GPU engine's `resize` reuses its device and pipelines, but resets its picture and drawing state; redraw the whole
+picture afterwards. `status` reports a lost device or an uncaptured error, and `set_error_waker` wakes an idle host.
+Discard a failed engine. `with_device` installs these device callbacks, replacing any previous handlers. Desktop and web
+hosts fall back to CPU; real window/browser recovery has not been verified.
 See the [renderer plan](https://github.com/FusumaLabs/fusuma/blob/main/docs/plans/SUMIE.md).
 
 ## Licence

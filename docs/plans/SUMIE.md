@@ -550,8 +550,11 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
 5. Begun: the desktop host shows the GPU engine's texture with no read-back. `PixelFormat::Gpu` (`pixels = "gpu"`,
    `--pixels gpu`, the desktop host's feature `gpu`; a chip has none and steps down to RGBA8) makes the window's own
    wgpu surface and draws with `Gpu::with_device` on its device; each frame is a GPU copy of the picture into the
-   surface's texture (`fusuma-platform-desktop/src/shown.rs`), no softbuffer. A resize makes the engine again at
-   the new size. The automatic rule does not pick it yet. Run (`just showcase gpu`, built with the feature) for 13 s
+   surface's texture (`fusuma-platform-desktop/src/shown.rs`), no softbuffer. Since audit A6 (`819dcf9`) a resize
+   reuses the device and pipelines, rebuilding size-dependent resources and resetting the picture and drawing state.
+   Device loss and uncaptured errors set a typed status and wake the host: desktop falls back to CPU, web replaces its
+   canvas and rebinds its pointer handlers. Metal tests simulate device destruction and uncaptured errors; real
+   window/browser recovery is not verified. The automatic rule does not pick it yet. Run (`just showcase gpu`, built with the feature) for 13 s
    at 2360x1520 without an error and in 93 MB; the screen was locked, so what it showed was not looked at.
 
    Paths kept between frames (`gpu/kept.rs`): a path drawn again with the same points, stroke, translation and clip

@@ -275,6 +275,7 @@ crates use it on its own).
 - [x] **`Sumie::auto` (S3):** `sumie` exposes an async GPU-first constructor with `gpu`, falling back to CPU RGBA8
   when GPU setup fails. Logs the chosen engine and any fallback reason at INFO; presentation stays with the host.
   Tests cover Metal selection, forced no-adapter fallback with a real CPU draw, and invalid dimensions.
+- [x] **GPU lifecycle (audit A6)** (`819dcf9`): resize keeps the device, pipelines, fonts and lent textures while resetting the picture and drawing state. Device loss and uncaptured errors set a typed status and wake the host; desktop switches to CPU, and web replaces the WebGPU canvas and rebinds its pointer handlers. Metal regressions simulate destroyed devices and validation errors; 50 GPU tests, release workspace, wasm GPU clippy and the quality gate pass. Real window/browser recovery and host-branch mutations are not verified; details are in `plans/AUDIT.md`.
 - [x] **`sumie` S2, clips, transforms, shapes, gradients** (`docs/plans/SUMIE.md`): clips by a path and mask layers
   (`alloc`), blur layers on RGBA8; affine transforms (outlines mapped exactly, pictures through the inverse, held to the
   true polygon); squircles and boxes whose corners differ from a 1/256 px outline (held to the true superellipse), and
