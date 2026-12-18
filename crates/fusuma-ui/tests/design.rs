@@ -907,9 +907,11 @@ background 141218 fef7ff\nsurface 1d1b20 f7f2fa\nsurface-raised 2b2930 ece6f0\nb
 }
 
 #[test]
-fn material_roles_do_not_make_every_input_large() {
-    use fusuma_ui::Input;
-    assert!(core::mem::size_of::<Input>() <= 160);
+fn regression_material_roles_do_not_make_every_input_large() {
+    use fusuma_ui::{INPUT_CAP, Input};
+    // The independent palette bound catches inline M3 roles even with long-text, whose text payload is larger.
+    assert!(core::mem::size_of::<Palette>() <= 152);
+    assert!(core::mem::size_of::<Input>() <= 160.max(INPUT_CAP + 8));
     let input = Input::Palette(Palette::MATERIAL3);
     let Input::Palette(p) = input else {
         panic!("expected palette input")
