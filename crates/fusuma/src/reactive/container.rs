@@ -107,7 +107,8 @@ pub const fn wrap<C>(children: C) -> Row<C> {
 /// `cols` columns of equal width, each row as tall as its tallest cell (give it `.width(Length::Fill(1))` or a fixed width; the
 /// gap is between cells and between rows): a launcher, a settings grid, a keypad. A cell with no width of its own fills its
 /// column; one with a width keeps it, at the start of the column unless `.justify_self(..)` (or the grid's `.justify_items(..)`)
-/// says otherwise.
+/// says otherwise. Up to 255 columns are supported (0 means 1). A child's row span is treated as one if its column span
+/// extends into zero-based column 16 or later; explicit heights can still overflow a row. Dense packing is limited to eight columns.
 ///
 /// # Example
 ///

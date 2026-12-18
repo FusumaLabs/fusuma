@@ -99,7 +99,7 @@ pub struct Style {
     pub justify_self: SelfAlign,
     /// How many columns of its parent grid it covers (0 and 1: one).
     pub span: u8,
-    /// How many rows of its parent grid it covers (0 and 1: one).
+    /// How many rows of its parent grid it covers (0 and 1: one). A child extending into column 16 or later spans one row.
     pub row_span: u8,
     /// Whether it is a grid whose children each take the first free place from the top left (CSS `grid-auto-flow: row dense`).
     /// It needs 2 to 8 columns and bytes from the tree ([`Nodes::scratch`], [`Nodes::set_cell`]); else it places in order.

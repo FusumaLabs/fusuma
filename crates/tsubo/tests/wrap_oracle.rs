@@ -464,6 +464,126 @@ fn grids_agree_with_taffys_css_grid() {
 }
 
 #[test]
+fn regression_twenty_equal_columns_without_spans_match_taffy() {
+    let mut ours = Flat::new(Style {
+        cols: 20,
+        width: Length::Fixed(200),
+        rows: Track::fixed(10),
+        align: CrossAlign::Stretch,
+        ..Style::DEFAULT
+    });
+    let mut taffy: t::TaffyTree<()> = t::TaffyTree::new();
+    let mut ids = Vec::new();
+    for _ in 0..40 {
+        ours.add(Style::DEFAULT, Size::default());
+        ids.push(taffy.new_leaf(t::Style::default()).unwrap());
+    }
+    let root = taffy
+        .new_with_children(
+            t::Style {
+                display: t::Display::Grid,
+                size: t::Size {
+                    width: t::Dimension::from_length(200.0),
+                    height: t::Dimension::AUTO,
+                },
+                grid_template_columns: vec![t::fr(1.0); 20],
+                grid_auto_rows: vec![t::length(10.0)],
+                ..Default::default()
+            },
+            &ids,
+        )
+        .unwrap();
+    taffy.compute_layout(root, t::Size::MAX_CONTENT).unwrap();
+    let rects = ours.run();
+    assert_eq!(rects[19], Rect::new(190, 0, 10, 10));
+    assert_eq!(rects, read(&taffy, &ids));
+}
+
+#[test]
+fn regression_last_tracked_column_span_matches_taffy() {
+    let mut ours = Flat::new(Style {
+        cols: 20,
+        width: Length::Fixed(200),
+        rows: Track::fixed(10),
+        align: CrossAlign::Stretch,
+        ..Style::DEFAULT
+    });
+    let mut taffy: t::TaffyTree<()> = t::TaffyTree::new();
+    let mut ids = Vec::new();
+    for i in 0..40 {
+        let rows = if i == 15 { 2 } else { 1 };
+        ours.add(
+            Style {
+                row_span: rows,
+                ..Style::DEFAULT
+            },
+            Size::default(),
+        );
+        ids.push(
+            taffy
+                .new_leaf(t::Style {
+                    grid_row: t::span(u16::from(rows)),
+                    ..Default::default()
+                })
+                .unwrap(),
+        );
+    }
+    let root = taffy
+        .new_with_children(
+            t::Style {
+                display: t::Display::Grid,
+                size: t::Size {
+                    width: t::Dimension::from_length(200.0),
+                    height: t::Dimension::AUTO,
+                },
+                grid_template_columns: vec![t::fr(1.0); 20],
+                grid_auto_rows: vec![t::length(10.0)],
+                ..Default::default()
+            },
+            &ids,
+        )
+        .unwrap();
+    taffy.compute_layout(root, t::Size::MAX_CONTENT).unwrap();
+    let rects = ours.run();
+    assert_eq!(rects[15], Rect::new(150, 0, 10, 20));
+    assert_eq!(rects, read(&taffy, &ids));
+}
+
+#[test]
+fn regression_span_in_column_seventeen_is_one_row_without_overlap() {
+    let mut ours = Flat::new(Style {
+        cols: 20,
+        width: Length::Fixed(200),
+        rows: Track::fixed(10),
+        align: CrossAlign::Stretch,
+        ..Style::DEFAULT
+    });
+    for i in 0..40 {
+        ours.add(
+            Style {
+                row_span: if i == 17 { 2 } else { 1 },
+                ..Style::DEFAULT
+            },
+            Size::default(),
+        );
+    }
+    let rects = ours.run();
+    assert_eq!(rects[17], Rect::new(170, 0, 10, 10));
+    assert_eq!(rects[37], Rect::new(170, 10, 10, 10));
+    for (i, a) in rects.iter().enumerate() {
+        for b in &rects[i + 1..] {
+            assert!(
+                a.x + a.w as i32 <= b.x
+                    || b.x + b.w as i32 <= a.x
+                    || a.y + a.h as i32 <= b.y
+                    || b.y + b.h as i32 <= a.y,
+                "overlap {a:?} {b:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn regression_wide_grid_row_span_agrees_with_taffy() {
     let mut ours = Flat::new(Style {
         cols: 10,
@@ -516,7 +636,7 @@ fn regression_wide_grid_row_span_agrees_with_taffy() {
 }
 
 #[test]
-fn grid_style_clamps_seventeen_columns_without_row_span_overlap() {
+fn grid_style_tracks_row_spans_through_column_fifteen() {
     for columns in [16, 17] {
         let mut ours = Flat::new(Style {
             cols: columns,
@@ -535,9 +655,14 @@ fn grid_style_clamps_seventeen_columns_without_row_span_overlap() {
             );
         }
         let rects = ours.run();
-        assert_eq!(rects[15], Rect::new(150, 0, 10, 10));
-        assert_eq!(rects[30], Rect::new(140, 10, 10, 10));
-        assert_eq!(rects[31], Rect::new(0, 20, 10, 10));
+        let cell = 160 / u32::from(columns);
+        assert_eq!(rects[15], Rect::new((15 * cell) as i32, 0, cell, 10));
+        if columns == 16 {
+            assert_eq!(rects[30], Rect::new(140, 10, 10, 10));
+            assert_eq!(rects[31], Rect::new(0, 20, 10, 10));
+        } else {
+            assert_eq!(rects[31], Rect::new((14 * cell) as i32, 10, cell, 10));
+        }
     }
 }
 

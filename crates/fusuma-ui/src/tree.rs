@@ -997,7 +997,8 @@ impl Style {
     }
 
     /// How many rows of a grid this child covers. It lies over the rows below its own: later children go round it, and it
-    /// is as tall as those rows together (the last of them grows if it needs more).
+    /// is as tall as those rows together (the last of them grows if it needs more). A child extending into zero-based column
+    /// 16 or later instead spans one row; an explicitly taller child may still overflow that row.
     #[cfg(feature = "box-model")]
     #[must_use]
     pub const fn row_span(self, rspan: u8) -> Self {
@@ -2400,7 +2401,9 @@ impl<const N: usize> Tree<N> {
 
     /// Adds a grid: `cols` columns of equal width (the width of the grid shared out), each row as tall as its tallest cell; `gap` is
     /// between cells and between rows. Cells keep their own height unless the grid aligns with [`CrossAlign::Stretch`]. Give it
-    /// `Length::Fill(1)` or a fixed width; else the columns are as wide as the widest cell.
+    /// `Length::Fill(1)` or a fixed width; else the columns are as wide as the widest cell. Up to 255 columns are supported
+    /// (0 means 1). A child's row span is treated as one if its column span extends into zero-based column 16 or later;
+    /// explicit heights can still overflow a row. Dense packing is limited to eight columns.
     ///
     /// # Errors
     /// [`BuildError`] when the node cannot be added there.

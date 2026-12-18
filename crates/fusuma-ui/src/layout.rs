@@ -2733,6 +2733,58 @@ mod tests {
 
     #[cfg(feature = "box-model")]
     #[test]
+    fn regression_wide_grid_row_span_boundary_in_toolkit_walk() {
+        for spanning in [15, 16, 17] {
+            let mut t = Tree::<64>::new();
+            let root = t.column(None, Style::new()).unwrap();
+            let g = t
+                .grid(
+                    Some(root),
+                    20,
+                    Style::new()
+                        .width(Length::Fixed(200))
+                        .rows(Track::fixed(10))
+                        .align(CrossAlign::Stretch),
+                )
+                .unwrap();
+            let ids: Vec<_> = (0..40)
+                .map(|i| {
+                    t.spacer(
+                        Some(g),
+                        Style::new().row_span(if i == spanning { 2 } else { 1 }),
+                    )
+                    .unwrap()
+                })
+                .collect();
+            t.update(&screen(), &THEME, Rect::new(0, 0, 200, 200));
+            assert_eq!(rect(&t, ids[19]).y, 0);
+            let span = rect(&t, ids[spanning]);
+            assert_eq!(
+                (span.x, span.y, span.h),
+                (
+                    (spanning * 10) as i32,
+                    0,
+                    if spanning == 15 { 20 } else { 10 }
+                )
+            );
+            for (i, &id) in ids.iter().enumerate() {
+                let a = rect(&t, id);
+                for &other in &ids[i + 1..] {
+                    let b = rect(&t, other);
+                    assert!(
+                        a.right() <= b.x
+                            || b.right() <= a.x
+                            || a.bottom() <= b.y
+                            || b.bottom() <= a.y,
+                        "{a:?} {b:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
     fn rows_below_the_last_child_are_made_for_a_child_that_covers_them() {
         let mut t = Tree::<16>::new();
         let root = t.column(None, Style::new()).unwrap();
