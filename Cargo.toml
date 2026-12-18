@@ -40,7 +40,7 @@ members = [
 exclude = ["examples/showcase-esp", "crates/fusuma-platform-esp"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT"
@@ -54,34 +54,34 @@ serde = { version = "1", default-features = false, features = ["derive", "std"] 
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 ab_glyph = "0.2"
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
-tsubo = { path = "crates/tsubo", version = "0.2.0" }
-fusuma-render = { path = "crates/fusuma-render", version = "0.2.0" }
-sumie = { path = "crates/sumie", version = "0.2.0" }
+tsubo = { path = "crates/tsubo", version = "0.3.0" }
+fusuma-render = { path = "crates/fusuma-render", version = "0.3.0" }
+sumie = { path = "crates/sumie", version = "0.3.0" }
 embedded-graphics = "0.8.2"
 pollster = "1"
 log = "0.4"
 # sumie's GPU engine (feature `gpu`): Metal, Vulkan, DirectX 12 and GL, WGSL shaders.
 wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "vulkan", "metal", "dx12", "gles"] }
-fusuma-ui = { path = "crates/fusuma-ui", version = "0.2.0" }
-fusuma-platform = { path = "crates/fusuma-platform", version = "0.2.0" }
-fusuma = { path = "crates/fusuma", version = "0.2.0", default-features = false }
-fusuma-atlas = { path = "crates/fusuma-atlas", version = "0.2.0" }
-fusuma-fonts = { path = "crates/fusuma-fonts", version = "0.2.0", default-features = false }
-fusuma-icons = { path = "crates/fusuma-icons", version = "0.2.0" }
-fusuma-avatars = { path = "crates/fusuma-avatars", version = "0.2.0" }
-fusuma-vector = { path = "crates/fusuma-vector", version = "0.2.0" }
-fusuma-charts = { path = "crates/fusuma-charts", version = "0.2.0" }
-fusuma-text = { path = "crates/fusuma-text", version = "0.2.0", default-features = false }
+fusuma-ui = { path = "crates/fusuma-ui", version = "0.3.0" }
+fusuma-platform = { path = "crates/fusuma-platform", version = "0.3.0" }
+fusuma = { path = "crates/fusuma", version = "0.3.0", default-features = false }
+fusuma-atlas = { path = "crates/fusuma-atlas", version = "0.3.0" }
+fusuma-fonts = { path = "crates/fusuma-fonts", version = "0.3.0", default-features = false }
+fusuma-icons = { path = "crates/fusuma-icons", version = "0.3.0" }
+fusuma-avatars = { path = "crates/fusuma-avatars", version = "0.3.0" }
+fusuma-vector = { path = "crates/fusuma-vector", version = "0.3.0" }
+fusuma-charts = { path = "crates/fusuma-charts", version = "0.3.0" }
+fusuma-text = { path = "crates/fusuma-text", version = "0.3.0", default-features = false }
 parley = { version = "0.13", default-features = false, features = ["libm"] }
 # The outlines of the glyphs sumie draws at run time (the version Parley and glifo already bring).
 png = "0.18"
 skrifa = { version = "0.49", default-features = false, features = ["libm"] }
-fusuma-access = { path = "crates/fusuma-access", version = "0.2.0" }
-fusuma-platform-web = { path = "crates/fusuma-platform-web", version = "0.2.0" }
-fusuma-platform-desktop = { path = "crates/fusuma-platform-desktop", version = "0.2.0" }
-fusuma-anim = { path = "crates/fusuma-anim", version = "0.2.0" }
-fusuma-cells = { path = "crates/fusuma-cells", version = "0.2.0" }
-fusuma-platform-mobile = { path = "crates/fusuma-platform-mobile", version = "0.2.0" }
+fusuma-access = { path = "crates/fusuma-access", version = "0.3.0" }
+fusuma-platform-web = { path = "crates/fusuma-platform-web", version = "0.3.0" }
+fusuma-platform-desktop = { path = "crates/fusuma-platform-desktop", version = "0.3.0" }
+fusuma-anim = { path = "crates/fusuma-anim", version = "0.3.0" }
+fusuma-cells = { path = "crates/fusuma-cells", version = "0.3.0" }
+fusuma-platform-mobile = { path = "crates/fusuma-platform-mobile", version = "0.3.0" }
 # Vello: only the oracle sumie is tested against (`crates/vello-oracle`), and a source of ideas.
 vello-oracle = { path = "crates/vello-oracle" }
 vello_common = { version = "0.4", default-features = false }
