@@ -557,9 +557,11 @@ How it is built (`crates/sumie/src/gpu/`, feature `gpu`, not on a chip), in step
    window/browser recovery is not verified. The automatic rule does not pick it yet. Run (`just showcase gpu`, built with the feature) for 13 s
    at 2360x1520 without an error and in 93 MB; the screen was locked, so what it showed was not looked at.
 
-   Paths kept between frames (`gpu/kept.rs`): a path drawn again with the same points, stroke, translation and clip
-   is the same coverage, so its rectangles and edge bytes are used again instead of rasterizing (a hash of all four,
-   then an exact comparison; at most 16 MB, all dropped past that). Square borders are four GPU bars; dashes go
+   Paths kept between frames (`gpu/kept.rs`): since A9 (`a029060`), bounded complete coverage is kept in local space
+   by path and stroke (hash then exact comparison), translated and cropped at each draw, and its edge bytes uploaded
+   on the first draw. At most 16 MB is kept, all dropped past that. Paths whose conservative box exceeds 1,048,576
+   pixels, whose placed coordinates are unsafe, or whose outline exceeds the box use an uncached clipped fallback;
+   an atlas eviction requires an upload again. Square borders are four GPU bars; dashes go
    through `stroke_path`. Frames in a row: Fusuma 17 ms, the CPU engine's 17; Cyberdeck 20, under the CPU engine's
    25. Pictures unchanged; mutants killed (a test forces every hash equal to hold the comparison).
 
