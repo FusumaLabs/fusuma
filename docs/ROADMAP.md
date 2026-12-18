@@ -288,7 +288,10 @@ crates use it on its own).
 - [x] Fixed: the Vello CPU scene piled up across partial frames, so the watch slowed down with use; each render now
   draws only new commands over the picture (a scroll step on the host 380-1670 us growing -> 120-160 us flat)
 - [x] Pixel-shift scrolling (`shift_area`, `will_draw`): a container that only scrolled has its pixels moved and only
-  the exposed strip drawn; 14 tests compare every scrolled frame with a full redraw. Vello CPU only
+  the exposed strip drawn; 14 tests compare every scrolled frame with a full redraw. sumie's GPU shifts via a GPU
+  scratch texture (`b473a84`), without read-back; Metal matches CPU on overlaps, translations, clips and edges.
+  43 GPU tests, release workspace and quality gate pass. 18 shift mutants caught; two equivalent (disjoint usage
+  flags combined by XOR rather than OR, and `>= 0` after a zero-offset return). A scratch texture is allocated per shift.
 - [x] Renderer choice by SIMD with layered settings, a memory check and a logged reason (`fusuma-platform`)
 - [x] **Smooth text on the integer renderer**: glyph atlases made at build time (4-bit coverage) blended into RGB565.
   Held to Vello: ink in the same place within a pixel, the amount within 11 %
