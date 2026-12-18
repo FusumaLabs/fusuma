@@ -2291,6 +2291,63 @@ impl Renderer for Gpu {
         self.cpu.get_mut().clip(rect)
     }
 
+    fn shift_area(&mut self, rect: Rect, dy: i32) -> bool {
+        let cpu = self.cpu.get_mut();
+        if !cpu.gpu_plain() {
+            return false;
+        }
+        let ((tx, ty), _) = cpu.gpu_where();
+        let device = rect.translate(tx as i32, ty as i32);
+        let surface = Rect::new(0, 0, self.target.width(), self.target.height());
+        if device.is_empty() || device.intersect(&surface) != device {
+            return false;
+        }
+        let by = dy.unsigned_abs();
+        if by == 0 || by >= device.h {
+            return true;
+        }
+        // Flush before the copy, and use a separate texture: wgpu does not permit a texture to be both
+        // source and destination of a copy, even when the regions do not overlap.
+        self.flush();
+        let size = wgpu::Extent3d {
+            width: device.w,
+            height: device.h - by,
+            depth_or_array_layers: 1,
+        };
+        let scratch = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sumie shift scratch"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("sumie shift"),
+            });
+        let origin = |y| wgpu::TexelCopyTextureInfo {
+            texture: &self.target,
+            mip_level: 0,
+            origin: wgpu::Origin3d {
+                x: device.x as u32,
+                y,
+                z: 0,
+            },
+            aspect: wgpu::TextureAspect::All,
+        };
+        let y = device.y as u32;
+        let (from, to) = if dy > 0 { (y, y + by) } else { (y + by, y) };
+        encoder.copy_texture_to_texture(origin(from), scratch.as_image_copy(), size);
+        encoder.copy_texture_to_texture(scratch.as_image_copy(), origin(to), size);
+        self.queue.submit([encoder.finish()]);
+        *self.seen.get_mut() = None;
+        true
+    }
+
     fn will_draw(&mut self, rect: Rect) {
         self.cpu.get_mut().will_draw(rect);
     }

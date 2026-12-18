@@ -76,6 +76,80 @@ fn apart(a: &dyn Probe, b: &dyn Probe, w: i32, h: i32) -> (f64, u8, (i32, i32)) 
 }
 
 #[test]
+fn regression_gpu_shift_matches_cpu_with_overlap_clips_and_edges() {
+    let Some(mut g) = gpu(12, 10) else { return };
+    let mut c = sumie::new(12, 10).unwrap();
+    let cases = [
+        (Rect::new(1, 1, 9, 8), 3),
+        (Rect::new(0, 0, 12, 10), -2),
+        (Rect::new(3, 2, 4, 5), 1),
+        (Rect::new(0, 0, 12, 10), 0),
+        (Rect::new(0, 0, 12, 10), i32::MIN),
+        (Rect::new(0, 0, 12, 10), 10),
+        (Rect::new(-1, 0, 2, 2), 1),
+        (Rect::new(11, 9, 2, 1), 1),
+        (Rect::new(0, 0, 0, 2), 1),
+        (Rect::new(i32::MAX, 0, 2, 2), 1),
+    ];
+    for (rect, dy) in cases {
+        for r in [&mut g as &mut dyn Renderer<Error = _>, &mut c] {
+            r.clear(Color::rgb(10, 20, 30)).unwrap();
+            for y in 0..10 {
+                r.fill_rect(
+                    Rect::new(0, y, 12, 1),
+                    0,
+                    Color::rgb(y as u8 * 19, y as u8 * 7, 99),
+                )
+                .unwrap();
+            }
+            r.save().unwrap();
+            r.clip_rounded(Rect::new(4, 3, 2, 2), 1).unwrap();
+        }
+        // Populate the read cache, then leave another draw pending before shifting.
+        let _ = g.read();
+        for r in [&mut g as &mut dyn Renderer<Error = _>, &mut c] {
+            r.fill_rect(Rect::new(4, 3, 1, 1), 0, Color::rgb(250, 1, 3))
+                .unwrap();
+        }
+        let reads = g.read_backs();
+        assert_eq!(
+            g.shift_area(rect, dy),
+            c.shift_area(rect, dy),
+            "{rect:?} {dy}"
+        );
+        assert_eq!(g.read_backs(), reads);
+        assert_eq!(
+            g.read(),
+            (0..10)
+                .flat_map(|y| (0..12).map(move |x| (x, y)))
+                .map(|(x, y)| {
+                    let p = c.pixel(x, y).unwrap();
+                    u32::from(p.a) << 24
+                        | u32::from(p.r) << 16
+                        | u32::from(p.g) << 8
+                        | u32::from(p.b)
+                })
+                .collect::<Vec<_>>(),
+            "{rect:?} {dy}"
+        );
+        g.restore().unwrap();
+        c.restore().unwrap();
+    }
+    for r in [&mut g as &mut dyn Renderer<Error = _>, &mut c] {
+        r.translate(2, 1).unwrap();
+    }
+    let rect = Rect::new(-1, 0, 8, 8);
+    assert_eq!(g.shift_area(rect, -3), c.shift_area(rect, -3));
+    let (mean, most, at) = apart(&g, &c, 12, 10);
+    assert_eq!((mean, most), (0.0, 0), "{at:?}");
+    for r in [&mut g as &mut dyn Renderer<Error = _>, &mut c] {
+        r.transform(fusuma_render::Affine::scale(2.0, 2.0)).unwrap();
+    }
+    assert!(!g.shift_area(rect, 1));
+    assert!(!c.shift_area(rect, 1));
+}
+
+#[test]
 fn passes_the_shared_conformance_suite() {
     if gpu(8, 8).is_none() {
         return;
