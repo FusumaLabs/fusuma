@@ -1487,6 +1487,374 @@ mod tests {
     }
 
     #[test]
+    fn regression_movement_rejects_each_saturated_edge_before_and_after() {
+        let lo = i32::MIN;
+        let hi = i32::MAX;
+        let moved = Tree::<1>::moved;
+        assert_eq!(
+            moved(Rect::new(10, -20, 7, 9), 3, 5),
+            Some(Rect::new(13, -15, 7, 9))
+        );
+        for (r, dx, dy) in [
+            (Rect::new(lo, 10, 1, 1), 1, 0),
+            (Rect::new(10, lo, 1, 1), 0, 1),
+            (Rect::new(lo + 1, 10, 1, 1), -1, 0),
+            (Rect::new(10, lo + 1, 1, 1), 0, -1),
+            (Rect::new(hi - 5, 10, 5, 1), -1, 0),
+            (Rect::new(10, hi - 5, 1, 5), 0, -1),
+            (Rect::new(hi - 6, 10, 5, 1), 1, 0),
+            (Rect::new(10, hi - 6, 1, 5), 0, 1),
+            (Rect::new(1, 10, 1, 1), hi, 0),
+            (Rect::new(10, 1, 1, 1), 0, hi),
+        ] {
+            assert_eq!(moved(r, dx, dy), None, "{r:?} by {dx},{dy}");
+        }
+        assert_eq!(
+            moved(Rect::new(hi - 7, 10, 5, 1), 1, 0),
+            Some(Rect::new(hi - 6, 10, 5, 1))
+        );
+        assert_eq!(
+            moved(Rect::new(lo + 2, 10, 1, 1), -1, 0),
+            Some(Rect::new(lo + 1, 10, 1, 1))
+        );
+    }
+
+    #[test]
+    fn regression_move_under_skips_hidden_and_overlay_descendants() {
+        let mut tree = Tree::<16>::new();
+        let root = tree.column(None, Style::new()).unwrap();
+        let hidden = tree.column(Some(root), Style::new()).unwrap();
+        let hidden_child = tree.spacer(Some(hidden), Style::new()).unwrap();
+        let overlay = tree.dialog(Some(root), Style::new()).unwrap();
+        let overlay_child = tree.spacer(Some(overlay), Style::new()).unwrap();
+        let visible = tree.spacer(Some(root), Style::new()).unwrap();
+        tree.set_hidden(hidden, true);
+        let slot = |tree: &Tree<16>, id| tree.slot(id).unwrap();
+        for id in [hidden, visible] {
+            let index = slot(&tree, id);
+            tree.nodes[index].rect = Rect::new(10, 20, 1, 1);
+        }
+        for id in [overlay, hidden_child, overlay_child] {
+            let index = slot(&tree, id);
+            tree.nodes[index].rect = Rect::new(i32::MIN, 0, 1, 1);
+        }
+        let root_slot = slot(&tree, root);
+        assert!(tree.can_move_under(root_slot, 3, 5));
+        // Descendants that could move still remain at their old coordinates.
+        for id in [overlay, hidden_child, overlay_child] {
+            let index = slot(&tree, id);
+            tree.nodes[index].rect = Rect::new(30, 40, 1, 1);
+        }
+        tree.move_under(root_slot, 3, 5);
+        assert_eq!(rect(&tree, hidden), Rect::new(13, 25, 1, 1));
+        assert_eq!(rect(&tree, visible), Rect::new(13, 25, 1, 1));
+        assert_eq!(rect(&tree, overlay), Rect::new(30, 40, 1, 1));
+        for id in [hidden_child, overlay_child] {
+            assert_eq!(rect(&tree, id), Rect::new(30, 40, 1, 1));
+        }
+        let index = slot(&tree, hidden);
+        tree.nodes[index].rect = Rect::new(i32::MIN, 0, 1, 1);
+        assert!(!tree.can_move_under(root_slot, 3, 5));
+    }
+
+    #[test]
+    fn regression_dirty_subtrees_are_never_moved_as_unchanged() {
+        for (own, sub) in [
+            (0, 0),
+            (Flags::PLACE, 0),
+            (Flags::LAYOUT, 0),
+            (0, Flags::PLACE),
+            (0, Flags::LAYOUT),
+        ] {
+            let mut tree = Tree::<8>::new();
+            let root = tree.column(None, Style::new()).unwrap();
+            let group = tree.column(Some(root), Style::new()).unwrap();
+            let child = tree.spacer(Some(group), Style::new()).unwrap();
+            let group_slot = tree.slot(group).unwrap();
+            let child_slot = tree.slot(child).unwrap();
+            tree.nodes[group_slot].rect = Rect::new(0, 0, 10, 10);
+            tree.nodes[child_slot].rect = Rect::new(2, 2, 2, 2);
+            tree.nodes[group_slot].own = Flags::default();
+            tree.nodes[group_slot].sub = Flags::default();
+            tree.nodes[group_slot].own.insert(own);
+            tree.nodes[group_slot].sub.insert(sub);
+            tree.reuse = true;
+            tree.put_child(group_slot, Rect::new(5, 0, 10, 10));
+            let clean = own == 0 && sub == 0;
+            assert_eq!(
+                rect(&tree, child).x,
+                if clean { 7 } else { 2 },
+                "own={own}, sub={sub}"
+            );
+            assert_eq!(tree.nodes[group_slot].own.has(Flags::KEPT), clean);
+        }
+    }
+
+    #[test]
+    fn regression_move_under_refuses_an_open_anchored_menu() {
+        let mut tree = Tree::<8>::new();
+        let root = tree.column(None, Style::new()).unwrap();
+        let anchor = tree.spacer(Some(root), Style::new()).unwrap();
+        let menu = tree.menu(Some(root), Style::new()).unwrap();
+        tree.open_menu(menu, anchor);
+        let root = tree.slot(root).unwrap();
+        assert!(!tree.can_move_under(root, 1, 1));
+    }
+
+    #[cfg(not(feature = "box-model"))]
+    #[test]
+    fn regression_alignment_without_box_model_uses_the_container() {
+        for align in [
+            CrossAlign::Start,
+            CrossAlign::Center,
+            CrossAlign::End,
+            CrossAlign::Stretch,
+            CrossAlign::Baseline,
+        ] {
+            assert_eq!(across(&Style::new(), align), align);
+        }
+        assert_eq!(
+            Tree::<1>::cell_place(&Style::new(), &Style::new()),
+            SelfAlign::Auto
+        );
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn regression_grid_alignment_and_intrinsic_cell_width_are_not_defaults() {
+        let parent = Style::new().justify_items(SelfAlign::Center);
+        let child = Style::new()
+            .justify_self(SelfAlign::End)
+            .align_self(SelfAlign::End);
+        assert_eq!(across(&child, CrossAlign::Start), CrossAlign::End);
+        assert_eq!(
+            across(&Style::new(), CrossAlign::Stretch),
+            CrossAlign::Stretch
+        );
+        assert_eq!(
+            Tree::<1>::cell_place(&Style::new(), &parent),
+            SelfAlign::Center
+        );
+        assert_eq!(Tree::<1>::cell_place(&child, &parent), SelfAlign::End);
+        let intrinsic = Style::new().wrap_to(Intrinsic::MaxContent);
+        assert_eq!(
+            Tree::<1>::in_cell(&intrinsic, &Style::new(), 30, (100, 0)),
+            (30, 0)
+        );
+        assert_eq!(
+            Tree::<1>::in_cell(&Style::new(), &Style::new(), 30, (100, 0)),
+            (100, 0)
+        );
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn regression_baseline_share_multiplies_before_dividing() {
+        assert_eq!(share(100, 3, 10), 30);
+        assert_eq!(share(u32::MAX, 2, 2), u32::MAX);
+        assert_eq!(share(8, 3, 0), 24);
+    }
+
+    #[test]
+    fn regression_disabled_node_only_clears_its_own_hover_and_focus() {
+        let mut tree = Tree::<8>::new();
+        let root = tree.column(None, Style::new()).unwrap();
+        let first = tree.spacer(Some(root), Style::new()).unwrap();
+        let second = tree.spacer(Some(root), Style::new()).unwrap();
+        tree.hovered = Some(second);
+        tree.focus = Some(second);
+        tree.captured = Some(second);
+        tree.set_enabled(first, false);
+        tree.update_disabled();
+        assert_eq!(tree.hovered, Some(second));
+        assert_eq!(tree.focus, Some(second));
+        assert_eq!(tree.captured, Some(second));
+        let first_slot = tree.slot(first).unwrap();
+        assert!(tree.nodes[first_slot].own.has(Flags::PAINT));
+        assert!(tree.nodes[first_slot].own.has(Flags::ANIM));
+        tree.set_enabled(first, true);
+        tree.update_disabled();
+        tree.hovered = Some(first);
+        tree.focus = Some(first);
+        tree.captured = Some(first);
+        tree.set_enabled(first, false);
+        tree.update_disabled();
+        assert_eq!(
+            (tree.hovered, tree.focus, tree.captured),
+            (None, None, None)
+        );
+    }
+
+    #[test]
+    fn regression_shadow_damage_reach_depends_on_elevation_style() {
+        let mut tree = Tree::<4>::new();
+        tree.column(None, Style::new()).unwrap();
+        let mut theme = THEME;
+        theme.elevation = 0;
+        theme.elevation_style = crate::ElevationStyle::Off;
+        tree.update(&screen(), &theme, Rect::new(0, 0, 100, 100));
+        assert_eq!(tree.shadow_reach, 0);
+        theme.elevation_style = crate::ElevationStyle::Blur;
+        tree.update(&screen(), &theme, Rect::new(0, 0, 100, 100));
+        assert_eq!(tree.shadow_reach, crate::Elevation::Lifted.margin());
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn regression_baselines_follow_text_button_and_first_child() {
+        let mut tree = Tree::<16>::new();
+        let root = tree.column(None, Style::new()).unwrap();
+        let label = tree.label(Some(root), "x", TextRole::Body).unwrap();
+        let paragraph = tree.paragraph(Some(root), "x", TextRole::Body).unwrap();
+        let button = tree
+            .button(Some(root), "x", ButtonVariant::Primary)
+            .unwrap();
+        let group = tree.flow(Some(root), Style::new().padding(2)).unwrap();
+        let child = tree
+            .spacer(Some(group), Style::new().margin_sides(0, 3, 0, 0))
+            .unwrap();
+        tree.set_style(label, Style::new().padding(2));
+        tree.set_style(paragraph, Style::new().padding(2));
+        let child_slot = tree.slot(child).unwrap();
+        tree.nodes[child_slot].baseline = 7;
+        let size = Size::new(100, 40);
+        let base = |id| tree.measure_baseline(tree.slot(id).unwrap(), size, &screen(), &THEME);
+        assert_eq!(base(label), 2 + 36 * 4 / 5);
+        let line = Tree::<16>::line_metrics(&screen(), &THEME, TextRole::Body).0;
+        assert_eq!(base(paragraph), 2 + line * 4 / 5);
+        let text = 40u32.saturating_sub(THEME.pad_sm().saturating_mul(2));
+        assert_eq!(base(button), 20 + text * 3 / 10);
+        assert_eq!(base(group), 2 + 3 + 7);
+    }
+
+    #[test]
+    fn regression_overlay_pass_only_repositions_live_overlays() {
+        let mut tree = Tree::<8>::new();
+        let root = tree.column(None, Style::new()).unwrap();
+        tree.spacer(Some(root), fixed(3, 3)).unwrap();
+        let bounds = Rect::new(0, 0, 100, 100);
+        PLACED.with(|c| c.set(0));
+        tree.place_overlays(bounds, 0);
+        assert_eq!(PLACED.with(core::cell::Cell::get), 0);
+        let dialog = tree.dialog(Some(root), fixed(20, 10)).unwrap();
+        tree.spacer(Some(dialog), fixed(2, 2)).unwrap();
+        tree.open_dialog(dialog);
+        tree.update(&screen(), &THEME, bounds);
+        let expected = rect(&tree, dialog);
+        let index = tree.slot(dialog).unwrap();
+        tree.nodes[index].rect = Rect::new(1, 1, 20, 10);
+        PLACED.with(|c| c.set(0));
+        tree.place_overlays(bounds, 0);
+        assert_eq!(rect(&tree, dialog), expected);
+        assert_eq!(PLACED.with(core::cell::Cell::get), 2);
+    }
+
+    #[test]
+    fn regression_full_layout_checker_detects_changed_rectangles_and_kept_flags() {
+        let mut tree = Tree::<8>::new();
+        let root = tree.column(None, Style::new()).unwrap();
+        let child = tree.spacer(Some(root), fixed(10, 10)).unwrap();
+        let bounds = Rect::new(0, 0, 100, 100);
+        tree.update(&screen(), &THEME, bounds);
+        let root_slot = tree.slot(root).unwrap();
+        let child_slot = tree.slot(child).unwrap();
+        tree.assert_placed_like_a_full_layout(root_slot, bounds, 0);
+        tree.nodes[root_slot].rect.x += 1;
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                || tree.assert_placed_like_a_full_layout(root_slot, bounds, 0)
+            ))
+            .is_err()
+        );
+        tree.nodes[root_slot].rect.x -= 1;
+        let old = tree.nodes[child_slot].rect;
+        tree.nodes[child_slot].rect.x += 1;
+        // The checker only clones the tree; no mutable borrow crosses an unwind.
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                || tree.assert_placed_like_a_full_layout(root_slot, bounds, 0)
+            ))
+            .is_err()
+        );
+        tree.nodes[child_slot].rect = old;
+        tree.nodes[child_slot].own.insert(Flags::KEPT);
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                || tree.assert_placed_like_a_full_layout(root_slot, bounds, 0)
+            ))
+            .is_err()
+        );
+        tree.nodes[child_slot].own.remove(Flags::KEPT);
+        tree.set_hidden(root, true);
+        tree.nodes[root_slot].rect.x += 1;
+        tree.assert_placed_like_a_full_layout(root_slot, bounds, 0);
+    }
+
+    #[test]
+    fn regression_settling_ignores_removed_flows_when_another_is_live() {
+        let mut tree = Tree::<8>::new();
+        let root = tree.column(None, Style::new()).unwrap();
+        let removed = tree
+            .flow(Some(root), Style::new().width(Length::Fill(1)))
+            .unwrap();
+        let live = tree
+            .flow(Some(root), Style::new().width(Length::Fill(1)))
+            .unwrap();
+        tree.spacer(Some(removed), fixed(10, 10)).unwrap();
+        tree.spacer(Some(live), fixed(10, 10)).unwrap();
+        tree.update(&screen(), &THEME, Rect::new(0, 0, 100, 100));
+        let dead_slot = tree.slot(removed).unwrap();
+        assert!(tree.remove(removed));
+        tree.nodes[dead_slot].rect.w += 10;
+        assert!(!tree.settle_paragraphs());
+        assert!(!tree.nodes[dead_slot].own.has(Flags::LAYOUT));
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn regression_baseline_row_measures_maximum_ascent_and_descent() {
+        let mut tree = Tree::<8>::new();
+        let root = tree
+            .row(None, Style::new().align(CrossAlign::Baseline))
+            .unwrap();
+        let a = tree.spacer(Some(root), Style::new()).unwrap();
+        let b = tree.spacer(Some(root), Style::new()).unwrap();
+        let a = tree.slot(a).unwrap();
+        let b = tree.slot(b).unwrap();
+        tree.nodes[a].size = Size::new(10, 10);
+        tree.nodes[a].baseline = 1;
+        tree.nodes[b].size = Size::new(10, 20);
+        tree.nodes[b].baseline = 19;
+        assert_eq!(
+            tree.measure(tree.slot(root).unwrap(), &screen(), &THEME),
+            Size::new(20, 28)
+        );
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn regression_pinning_skips_hidden_children_and_overlays_independently() {
+        let mut tree = Tree::<8>::new();
+        let root = tree.column(None, Style::new()).unwrap();
+        let pin = fixed(10, 10).pin(crate::Pin::TopLeft, 2, 3);
+        let hidden = tree.spacer(Some(root), pin).unwrap();
+        let dialog = tree.dialog(Some(root), pin).unwrap();
+        let visible = tree.spacer(Some(root), pin).unwrap();
+        tree.set_hidden(hidden, true);
+        let root_slot = tree.slot(root).unwrap();
+        tree.nodes[root_slot].rect = Rect::new(0, 0, 100, 100);
+        for id in [hidden, dialog, visible] {
+            let index = tree.slot(id).unwrap();
+            tree.nodes[index].rect = Rect::new(66, 66, 10, 10);
+            tree.nodes[index].size = Size::new(10, 10);
+        }
+        tree.place_pinned(root_slot);
+        assert_eq!(rect(&tree, hidden), Rect::new(66, 66, 10, 10));
+        assert_eq!(rect(&tree, dialog), Rect::new(66, 66, 10, 10));
+        assert_eq!(rect(&tree, visible), Rect::new(2, 3, 10, 10));
+    }
+
+    #[test]
     fn regression_flat_card_policy_resolves_flow_and_scroll_padding_after_theme_switch() {
         let mut t = Tree::<16>::new();
         let root = t.column(None, Style::new().gap(4)).unwrap();
