@@ -36,7 +36,7 @@ Keep these as the first lines of the README.
 
 **Against CSS and Taffy:**
 
-- grid: equal columns are clamped to 16, with at most 8 explicitly sized tracks and dense packing columns; no `minmax`, no `auto-fill` or `auto-fit`, no placement by line, no named lines; rows are
+- grid: up to 255 equal columns, row spans only fully inside columns 0–15, with at most 8 explicitly sized tracks and dense packing columns; no `minmax`, no `auto-fill` or `auto-fit`, no placement by line, no named lines; rows are
   one `Track` for all plus `first_row`
 - flex: no wrapping column, no `order`; `shrink` is 0 by default where CSS has 1
 - position: four corner pins and `at`; no insets on four sides
@@ -56,7 +56,7 @@ Keep these as the first lines of the README.
 
 ## External audit A1 and A2 (`ce96c13`)
 
-Equal grids clamp above 16 columns; row spans occupy all 16 without allocation. The 16/17 edge and column-9 Taffy regression are tested. On the 64-bit development host `Cursor<u16>` is 432 bytes (was 240) and `Cursor<usize>` 968 (was 520); a same-sitting ≤8-column span benchmark measured 47–48 ns/child before and 47–49 after. A padded-fill counter measures 20 solver passes before and 1 after. A trial alone can change rounding, so the solver conservatively keeps bisection where the old fixed-point level might freeze a bound; randomized comparison holds its placed results to the old solver. `flex.rs` and `wrap.rs`: 561 mutants, 0 missed, 18 unviable and 26 timeouts. `walks_agree` passed 40,000 cases on seeds 7, 1, 99, 1234 and 31337 in both `box-model` and `box-model,alloc`; the release workspace and `just layout-gate` pass. The tree fuzz target ran 741,784 cases in 41 seconds without a crash. Lines over eight children still rebuild the full `Child` on each pass.
+`ce96c13` clamped equal grids above 16 columns; `4e866fe` corrects that regression: equal columns use the full u8 range and row spans are tracked only when wholly within zero-based columns 0–15. A span reaching column 16 or beyond is one row (unlike Taffy); explicit heights can still overflow. The column-9 and 15 Taffy regressions, 16/17 boundary and crossing spans are tested. On the 64-bit development host `Cursor<u16>` is 432 bytes (was 240) and `Cursor<usize>` 968 (was 520); a same-sitting ≤8-column span benchmark measured 47–48 ns/child before and 47–49 after. A padded-fill counter measures 20 solver passes before and 1 after. A trial alone can change rounding, so the solver conservatively keeps bisection where the old fixed-point level might freeze a bound; randomized comparison holds its placed results to the old solver. `flex.rs` and `wrap.rs`: 561 mutants, 0 missed, 18 unviable and 26 timeouts. `walks_agree` passed 40,000 cases on seeds 7, 1, 99, 1234 and 31337 in both `box-model` and `box-model,alloc`; the release workspace and `just layout-gate` pass. The tree fuzz target ran 741,784 cases in 41 seconds without a crash. Lines over eight children still rebuild the full `Child` on each pass.
 
 ## Decision: two walks, one algorithm
 
