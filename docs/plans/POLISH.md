@@ -30,6 +30,10 @@ proportion, too many lines, "pseudo shadows". Audit of the gallery renders (`FUS
    of controls.
 6. Text steps: caption 12, body 14 (compact) or 15, title 20; a heading has more room above than below.
 
+**Renderer cross-queue:** A9 (`a029060`) and A10b (`7d1c57f`) are complete in sumie; their cache and stroke
+semantics, GPU fallback, tests and mutation evidence are recorded in [AUDIT.md](AUDIT.md). They do not tick a visual
+polish package.
+
 ## Packages (a worker takes one at a time; the manager looks at the renders before ticking)
 
 | | Package | Files | Done-check |

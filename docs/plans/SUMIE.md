@@ -335,7 +335,11 @@ Everything the toolkit draws through `fusuma-render-vello-cpu` today, and what i
   true stroke than Vello's in all six cases (`curved_strokes_are_nearer_the_truth_than_vellos`), fuzz `sumie_cpu`.
   Faster than the four-sample filler it replaced (blob 40 to 35 us, tick 35 to 20, dashed blob 102 to 85); the C6
   firmware 19 KB larger (0.7 %), its RAM the same. Kurbo's inner join through the point was tried and dropped: it adds
-  the triangle where the inner sides cross once more, which overfills every tight bend
+  the triangle where the inner sides cross once more, which overfills every tight bend. A10b (`7d1c57f`) adds
+  `StrokeStyle` and an additive `stroke_path_styled` for butt/round/square caps, miter/round/bevel joins and dash arrays
+  with phase; the legacy solid path is unchanged. The CPU builds a single outline, including a joined closed-dash seam;
+  the GPU mixes that coverage, with a CPU sprite fallback for unsupported clips. Limits, zero-length decisions,
+  mutation results and gates are in [AUDIT.md](AUDIT.md).
 - [x] clips by any path, masks, layers with opacity, the blend and compose modes (ported). Done: clips by a path
   (even-odd, smoothed) and mask layers with `alloc`, kept as a mask of the clip's size that every span and pixel goes
   through, ended by their restore; blur layers (a Gaussian of three or more box passes over the group drawn alone on a
