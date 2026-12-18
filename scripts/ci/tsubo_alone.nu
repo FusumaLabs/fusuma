@@ -26,13 +26,19 @@ export def missing_files [files: list<string>]: nothing -> list<string> {
     ["Cargo.toml" "README.md" "LICENSE" "src/lib.rs"] | where { |f| $f not-in $files }
 }
 
+# Cargo resolves relative CARGO_TARGET_DIR paths from the workspace root, where package runs.
+export def target_dir [root: string, configured: any]: nothing -> string {
+    $root | path join ($configured | default "target") | path expand --no-symlink
+}
+
 def main [] {
     let root = $env.CURRENT_FILE | path dirname | path join ".." ".." | path expand
     cd $root
+    let target = target_dir $root ($env | get -o CARGO_TARGET_DIR)
     ^cargo package -p tsubo --allow-dirty --no-verify --quiet
     let version = open crates/tsubo/Cargo.toml | get package.version
     let version = if ($version | describe) == "string" { $version } else { open Cargo.toml | get workspace.package.version }
-    let packed = $root | path join "target" "package" $"tsubo-($version).crate"
+    let packed = $target | path join "package" $"tsubo-($version).crate"
     let dir = mktemp -d
     ^tar -xzf $packed -C $dir
     let at = $dir | path join $"tsubo-($version)"
@@ -44,7 +50,7 @@ def main [] {
         exit 1
     }
     # Its own target directory: nothing of the workspace is there to lean on.
-    $env.CARGO_TARGET_DIR = $root | path join "target" "tsubo-alone"
+    $env.CARGO_TARGET_DIR = $target | path join "tsubo-alone"
     if $CHIP not-in (^rustup target list --installed | lines | str trim) { ^rustup target add $CHIP | ignore }
     ^cargo build --quiet --target $CHIP
     ^cargo test --quiet

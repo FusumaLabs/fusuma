@@ -12,7 +12,7 @@ mod auto;
 mod cpu;
 #[cfg(feature = "gpu")]
 pub mod gpu;
-pub mod raster;
+mod raster;
 #[cfg(feature = "alloc")]
 mod window;
 

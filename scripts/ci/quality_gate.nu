@@ -61,6 +61,13 @@ def main [--skip-fmt, --skip-test, --skip-nu] {
         cargo clippy --lib --no-default-features -p fusuma-text -- -D warnings
     }) and $ok
     if not $skip_test {
+        # Separate invocations prevent workspace feature unification from enabling alloc in the chip build.
+        $ok = (run_step "sumie chip tests: no alloc" {
+            cargo test --release -p sumie --no-default-features --lib --test chip
+        }) and $ok
+        $ok = (run_step "sumie chip tests: bitmap fonts and icons, no alloc" {
+            cargo test --release -p sumie --no-default-features --features fonts,icons --lib --test chip
+        }) and $ok
         $ok = (run_step "cargo test --workspace" { cargo test --workspace --all-features }) and $ok
     }
     $ok = (run_step "cargo doc (warnings are errors)" {

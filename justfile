@@ -47,6 +47,10 @@ examples:
 test:
     cargo test --workspace --all-features
 
+# sumie's chip tier: no allocator, including its fixed-storage RGB565 scene and seeded reference test.
+test-sumie-chip:
+    cargo test --release -p sumie --no-default-features --lib --test chip
+
 # Nushell script tests
 test-nu:
     nu scripts/tests/run_all.nu
