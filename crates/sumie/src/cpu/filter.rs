@@ -90,16 +90,16 @@ fn blur<P: Pixel>(pixels: &mut [P::Stored], w: usize, h: usize, sigma: u32) {
     }
 }
 
-/// Puts `filter` on the group (`w` by `h` premultiplied pixels, row by row), in place, and gives what goes under it: a
-/// drop shadow's shadow, the same size.
+/// Puts `filter` on the group in place. A drop shadow fills `shadow` and returns true; its room is reused.
 pub(super) fn apply<P: Pixel>(
     group: &mut [P::Stored],
+    shadow: &mut Vec<P::Stored>,
     w: usize,
     h: usize,
     filter: Filter,
-) -> Option<Vec<P::Stored>> {
+) -> bool {
     if P::BITS != [8, 8, 8, 8] {
-        return None;
+        return false;
     }
     match filter {
         Filter::Blur(sigma) => blur::<P>(group, w, h, sigma),
@@ -113,7 +113,8 @@ pub(super) fn apply<P: Pixel>(
             let ca = u32::from(color.a);
             let tint = |c: u8| u32::from(c) * ca;
             let (cr, cg, cb) = (tint(color.r), tint(color.g), tint(color.b));
-            let mut shadow = alloc::vec![P::Stored::default(); w * h];
+            shadow.clear();
+            shadow.resize(w * h, P::Stored::default());
             let (ox, oy) = (i64::from(offset.0), i64::from(offset.1));
             for y in 0..h {
                 let sy = y as i64 - oy;
@@ -133,17 +134,19 @@ pub(super) fn apply<P: Pixel>(
                     shadow[y * w + x] = P::join([k(cr), k(cg), k(cb), k(ca * 255)]);
                 }
             }
-            blur::<P>(&mut shadow, w, h, sigma);
-            return Some(shadow);
+            blur::<P>(shadow, w, h, sigma);
+            return true;
         }
         _ => {
-            let m = Matrix::of(filter)?;
+            let Some(m) = Matrix::of(filter) else {
+                return false;
+            };
             for p in group.iter_mut() {
                 *p = P::join(m.apply(P::parts(*p)));
             }
         }
     }
-    None
+    false
 }
 
 /// A colour filter as an affine map of the straight colours and a scale of the alpha, in 65536ths: each new channel is

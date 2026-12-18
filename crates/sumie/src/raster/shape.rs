@@ -129,12 +129,26 @@ pub(crate) fn commands(
 }
 
 /// The outline of filling `shape` in `rect` moved by `t`, or the ring `width` pixels wide inside its edge.
+#[cfg(not(feature = "alloc"))]
 pub(crate) fn outline(
     rect: Rect,
     shape: Shape,
     t: (i64, i64),
     ring: Option<u32>,
 ) -> Result<Outline, TooComplex> {
+    let mut outline = Outline::new();
+    outline_in(&mut outline, rect, shape, t, ring)?;
+    Ok(outline)
+}
+
+/// The same shape built into a retained outline.
+pub(crate) fn outline_in(
+    outline: &mut Outline,
+    rect: Rect,
+    shape: Shape,
+    t: (i64, i64),
+    ring: Option<u32>,
+) -> Result<(), TooComplex> {
     let mut cmds = [PathCmd::Close; 2 * 14];
     let mut n = 0;
     let mut push = |c: PathCmd| {
@@ -144,10 +158,11 @@ pub(crate) fn outline(
         }
     };
     if commands(rect, shape, t, 0, &mut push).is_none() {
-        return Ok(Outline::new());
+        outline.clear();
+        return Ok(());
     }
     if let Some(w) = ring {
         let _ = commands(rect, shape, t, i64::from(w) * U, &mut push);
     }
-    Outline::fill_units(&cmds[..n])
+    outline.fill_units_in(&cmds[..n])
 }

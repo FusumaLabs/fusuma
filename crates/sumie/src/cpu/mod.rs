@@ -608,9 +608,14 @@ pub struct Embedded<T, L = [u16; 0]> {
     scratch: [alloc::vec::Vec<u32>; 2],
     #[cfg(feature = "alloc")]
     scratch_cover: alloc::vec::Vec<u8>,
+    /// Typed buffers for putting an isolated group and its shadow back; kept between layers.
+    #[cfg(feature = "alloc")]
+    alone_room: AloneRoom,
     /// The masks of the open mask layers drawn alone (device box, coverage row by row), the innermost last.
     #[cfg(feature = "alloc")]
     group_masks: alloc::vec::Vec<(Rect, alloc::vec::Vec<u8>)>,
+    #[cfg(feature = "alloc")]
+    group_mask_room: alloc::vec::Vec<alloc::vec::Vec<u8>>,
     /// Which linked family draws each font role (smooth text).
     #[cfg(feature = "fonts")]
     fonts: fusuma_fonts::FontSet,
@@ -620,7 +625,7 @@ pub struct Embedded<T, L = [u16; 0]> {
     glyphs: text::Glyphs,
     #[cfg(feature = "text")]
     run_time_text: bool,
-    /// The outline of a path and the room to fill it, used again for every path: made for each, they would be tens
+    /// The outline and row room for renderer paths and shapes, kept between draws: made for each, they would be tens
     /// of kilobytes zeroed and copied (with a heap a path holds 1024 edges in place). Made with the renderer, so a
     /// running program's first path asks the heap for nothing; `None` only while a path is being drawn.
     #[cfg(feature = "alloc")]
@@ -631,6 +636,28 @@ pub struct Embedded<T, L = [u16; 0]> {
     /// For the GPU engine: where runs of one colour (`blend` and `span`) go instead of being mixed in, while it is set.
     #[cfg(feature = "gpu")]
     pub(crate) run_sink: Option<RunSink>,
+}
+
+/// Retained isolated-layer buffers for common stored pixels. Other user-defined storage types use temporary buffers;
+/// keeping concrete types here preserves `Embedded`'s Send/Sync auto traits without constraining its public type.
+#[cfg(feature = "alloc")]
+#[derive(Debug, Default)]
+struct AloneRoom {
+    words: (alloc::vec::Vec<u32>, alloc::vec::Vec<u32>),
+    shorts: (alloc::vec::Vec<u16>, alloc::vec::Vec<u16>),
+}
+
+#[cfg(feature = "alloc")]
+impl AloneRoom {
+    fn get<S: 'static>(&mut self) -> Option<&mut (alloc::vec::Vec<S>, alloc::vec::Vec<S>)> {
+        let room: &mut dyn core::any::Any =
+            if core::any::TypeId::of::<S>() == core::any::TypeId::of::<u32>() {
+                &mut self.words
+            } else {
+                &mut self.shorts
+            };
+        room.downcast_mut()
+    }
 }
 
 /// Runs of one colour, before the clips, for the GPU engine to mix: each run's row, first column, length, where its
@@ -710,6 +737,21 @@ impl<P: Pixel, T: DrawTarget<Color = P>, L> Embedded<T, L> {
     /// while it is drawn, a stored pixel (`u16` for RGB565, `u32` for RGBA8) for each pixel of its area, so the store says how
     /// big a faded group can be (a toast of 200 x 60 needs 12 000). A `Vec`, an array or a `&mut` slice.
     pub fn with_layers(target: T, store: L) -> Self {
+        #[cfg(feature = "alloc")]
+        return Self::with_path_room(
+            target,
+            store,
+            Some(alloc::boxed::Box::new(fill::Scratch::new())),
+        );
+        #[cfg(not(feature = "alloc"))]
+        Self::with_path_room(target, store)
+    }
+
+    fn with_path_room(
+        target: T,
+        store: L,
+        #[cfg(feature = "alloc")] paths: Option<alloc::boxed::Box<fill::Scratch>>,
+    ) -> Self {
         let b = target.bounding_box();
         let size = Size::new(b.size.width, b.size.height);
         let state = State {
@@ -741,9 +783,13 @@ impl<P: Pixel, T: DrawTarget<Color = P>, L> Embedded<T, L> {
             #[cfg(feature = "alloc")]
             scratch_cover: alloc::vec::Vec::new(),
             #[cfg(feature = "alloc")]
+            alone_room: AloneRoom::default(),
+            #[cfg(feature = "alloc")]
             mask_data: alloc::vec::Vec::new(),
             #[cfg(feature = "alloc")]
             group_masks: alloc::vec::Vec::new(),
+            #[cfg(feature = "alloc")]
+            group_mask_room: alloc::vec::Vec::new(),
             #[cfg(feature = "fonts")]
             fonts: fusuma_fonts::FontSet::default_set(),
             #[cfg(feature = "text")]
@@ -751,7 +797,7 @@ impl<P: Pixel, T: DrawTarget<Color = P>, L> Embedded<T, L> {
             #[cfg(feature = "text")]
             run_time_text: false,
             #[cfg(feature = "alloc")]
-            paths: Some(alloc::boxed::Box::new(fill::Scratch::new())),
+            paths,
             #[cfg(feature = "gpu")]
             glyph_sink: None,
             #[cfg(feature = "gpu")]
@@ -915,7 +961,13 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L: AsRef<[P::Stored]> + AsMu
     #[cfg(feature = "alloc")]
     fn alone_back(&mut self, area: Rect, alone: Alone, start: usize, clip: Rect) {
         let (w, h) = (area.w as usize, area.h as usize);
-        let mut group = alloc::vec![P::Stored::default(); w * h];
+        let mut temporary = (
+            alloc::vec::Vec::<P::Stored>::new(),
+            alloc::vec::Vec::<P::Stored>::new(),
+        );
+        let (group, shadow) = self.alone_room.get::<P::Stored>().unwrap_or(&mut temporary);
+        group.clear();
+        group.resize(w * h, P::Stored::default());
         for (k, row) in group.chunks_exact_mut(w).enumerate() {
             self.target.read_row(area.x, area.y + k as i32, row);
         }
@@ -949,10 +1001,11 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L: AsRef<[P::Stored]> + AsMu
                         *p = P::join(P::parts(*p).map(|v| (v * m + 127) / 255));
                     }
                 }
+                self.group_mask_room.push(mask);
                 None
             }
         };
-        let under = filter.and_then(|f| filter::apply::<P>(&mut group, w, h, f));
+        let has_shadow = filter.is_some_and(|f| filter::apply::<P>(group, shadow, w, h, f));
         let opaque = [255u8; 128];
         let kept = &self.store.as_ref()[start..start + w * h];
         // The filtered group goes over what was kept inside the clip only; past it the area was drawn on to be read.
@@ -970,10 +1023,10 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L: AsRef<[P::Stored]> + AsMu
                 let n = (cols.end - i).min(128);
                 let x = area.x + i as i32;
                 // The shadow (if any), then the group over it and what was under (premultiplied: source over).
-                if let Some(s) = &under {
+                if has_shadow {
                     let from = k * w + i;
                     self.target
-                        .blend_colors(x, y, &opaque[..n], &s[from..from + n]);
+                        .blend_colors(x, y, &opaque[..n], &shadow[from..from + n]);
                 }
                 self.target
                     .blend_colors(x, y, &opaque[..n], &over[i..i + n]);
@@ -1929,16 +1982,20 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
     }
 
     /// Paints an outline's coverage in `color`, clipped.
+    #[cfg(any(not(feature = "alloc"), feature = "icons"))]
     fn coverage(
         &mut self,
         outline: &fill::Outline,
         rule: fill::Rule,
         color: Color,
     ) -> Result<(), Error<T::Error>> {
+        #[cfg(feature = "alloc")]
+        return self.with_paths(|r, sc| r.coverage_in(&mut sc.rows, outline, rule, color));
+        #[cfg(not(feature = "alloc"))]
         self.coverage_in(&mut fill::Rows::new(), outline, rule, color)
     }
 
-    /// [`coverage`](Self::coverage) in the room `rows`.
+    /// Paints an outline with the supplied row room.
     fn coverage_in(
         &mut self,
         rows: &mut fill::Rows,
@@ -2033,6 +2090,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
 
     /// The outline of filling `shape` in `rect` (no `stroke`) or of its ring `stroke` wide, moved to the device, and
     /// the rule it is filled by: what `fill_shape` and `stroke_shape` cover when they do not draw a box.
+    #[cfg(not(feature = "alloc"))]
     fn shape_outline(
         &self,
         rect: Rect,
@@ -2064,12 +2122,22 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         out: &mut Spans,
     ) -> Result<(), Error<T::Error>> {
         out.clear();
-        let (outline, rule) = self.shape_outline(rect, shape, stroke)?;
         let clip = self.state.clip;
         let (x0, y0) = (i64::from(clip.x), i64::from(clip.y));
         let bounds = (x0, y0, x0 + i64::from(clip.w), y0 + i64::from(clip.h));
-        fill::rasterize(&outline, rule, bounds, |y, x, run| out.push(y, x, run))
+        self.with_paths(|r, sc| {
+            raster::shape::outline_in(&mut sc.outline, rect, shape, r.offset(), stroke)
+                .map_err(|_| Error::TooComplex)?;
+            let rule = if stroke.is_some() {
+                fill::Rule::EvenOdd
+            } else {
+                fill::Rule::NonZero
+            };
+            fill::rasterize_in(&mut sc.rows, &sc.outline, rule, bounds, |y, x, run| {
+                out.push(y, x, run)
+            })
             .map_err(|_| Error::TooComplex)
+        })
     }
 
     /// `rect` (the current space) in device pixels.
@@ -2079,6 +2147,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
 
     /// Paints an outline's coverage in `paint`, clipped: a gradient runs across `rect` (the current space) as
     /// `fill_gradient` of that box would run, each pixel its own colour.
+    #[cfg(not(feature = "alloc"))]
     fn paint_coverage(
         &mut self,
         outline: &fill::Outline,
@@ -2086,8 +2155,19 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         paint: fusuma_render::Paint,
         rect: Rect,
     ) -> Result<(), Error<T::Error>> {
+        self.paint_coverage_in(&mut fill::Rows::new(), outline, rule, paint, rect)
+    }
+
+    fn paint_coverage_in(
+        &mut self,
+        rows: &mut fill::Rows,
+        outline: &fill::Outline,
+        rule: fill::Rule,
+        paint: fusuma_render::Paint,
+        rect: Rect,
+    ) -> Result<(), Error<T::Error>> {
         let g = match paint {
-            fusuma_render::Paint::Solid(c) => return self.coverage(outline, rule, c),
+            fusuma_render::Paint::Solid(c) => return self.coverage_in(rows, outline, rule, c),
             fusuma_render::Paint::Gradient(g) => g,
         };
         let clip = self.state.clip;
@@ -2098,7 +2178,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         let (x0, y0) = (i64::from(clip.x), i64::from(clip.y));
         let bounds = (x0, y0, x0 + i64::from(clip.w), y0 + i64::from(clip.h));
         let (mut colors, mut alpha) = ([P::Stored::default(); 128], [0u8; 128]);
-        fill::rasterize(outline, rule, bounds, |y, x, run| {
+        fill::rasterize_in(rows, outline, rule, bounds, |y, x, run| {
             let (n, edge) = match run {
                 fill::Run::Solid(n) => (n, None),
                 fill::Run::Edge(a) => (a.len(), Some(a)),
@@ -2620,8 +2700,17 @@ where
         if square || (gradient && !self.target.can_blend()) {
             return fusuma_render::shape::fill(self, rect, shape, paint);
         }
-        let (outline, rule) = self.shape_outline(rect, shape, None)?;
-        self.paint_coverage(&outline, rule, paint, rect)
+        #[cfg(feature = "alloc")]
+        return self.with_paths(|r, sc| {
+            raster::shape::outline_in(&mut sc.outline, rect, shape, r.offset(), None)
+                .map_err(|_| Error::TooComplex)?;
+            r.paint_coverage_in(&mut sc.rows, &sc.outline, fill::Rule::NonZero, paint, rect)
+        });
+        #[cfg(not(feature = "alloc"))]
+        {
+            let (outline, rule) = self.shape_outline(rect, shape, None)?;
+            self.paint_coverage(&outline, rule, paint, rect)
+        }
     }
 
     fn stroke_shape(
@@ -2641,8 +2730,23 @@ where
         if (square && !gradient) || (gradient && !self.target.can_blend()) || border.width == 0 {
             return fusuma_render::shape::stroke(self, rect, shape, border);
         }
-        let (outline, rule) = self.shape_outline(rect, shape, Some(border.width))?;
-        self.paint_coverage(&outline, rule, border.paint, rect)
+        #[cfg(feature = "alloc")]
+        return self.with_paths(|r, sc| {
+            raster::shape::outline_in(&mut sc.outline, rect, shape, r.offset(), Some(border.width))
+                .map_err(|_| Error::TooComplex)?;
+            r.paint_coverage_in(
+                &mut sc.rows,
+                &sc.outline,
+                fill::Rule::EvenOdd,
+                border.paint,
+                rect,
+            )
+        });
+        #[cfg(not(feature = "alloc"))]
+        {
+            let (outline, rule) = self.shape_outline(rect, shape, Some(border.width))?;
+            self.paint_coverage(&outline, rule, border.paint, rect)
+        }
     }
 
     fn fill_rect(&mut self, rect: Rect, radius: u32, color: Color) -> Result<(), Self::Error> {
@@ -2952,7 +3056,10 @@ where
             // things under a soft mask mix as one group (as CSS and Vello do).
             let device = self.device(rect);
             if self.push_alone(rect, Alone::Mask)? {
-                self.group_masks.push((device, alpha.to_vec()));
+                let mut mask = self.group_mask_room.pop().unwrap_or_default();
+                mask.clear();
+                mask.extend_from_slice(alpha);
+                self.group_masks.push((device, mask));
                 return Ok(true);
             }
             // No room, or a target that cannot blend: the plain layer it opened is ended, and each thing is masked as it
@@ -3795,6 +3902,90 @@ mod tests {
     fn wide(w: u16, h: u16, room: usize) -> Wide {
         let frame = Frame32::new(w, h, vec![0u32; usize::from(w) * usize::from(h)]).unwrap();
         Embedded::with_layers(frame, vec![0u32; room])
+    }
+
+    #[cfg(feature = "alloc")]
+    #[test]
+    fn regression_alone_room_reuses_builtin_storage_and_falls_back_for_custom_storage() {
+        let mut room = AloneRoom::default();
+        room.get::<u32>().unwrap().0.push(123);
+        room.get::<u16>().unwrap().0.push(456);
+        assert_eq!(room.get::<u32>().unwrap().0, [123]);
+        assert_eq!(room.get::<u16>().unwrap().0, [456]);
+        assert!(room.get::<u8>().is_none());
+    }
+
+    #[cfg(feature = "alloc")]
+    #[test]
+    fn regression_shapes_and_transformed_paths_use_retained_path_room() {
+        let mut r = wide(64, 64, 4096);
+        r.fill_shape(
+            Rect::new(4, 4, 32, 32),
+            fusuma_render::Shape::Squircle {
+                radius: 8,
+                power: 40,
+            },
+            fusuma_render::Paint::Solid(Color::WHITE),
+        )
+        .unwrap();
+        assert!(
+            !r.paths.as_ref().unwrap().outline.is_empty(),
+            "shape did not use retained outline"
+        );
+        raster::shape::outline_in(
+            &mut r.paths.as_mut().unwrap().outline,
+            Rect::new(0, 0, 0, 0),
+            fusuma_render::Shape::Circle,
+            (0, 0),
+            None,
+        )
+        .unwrap();
+        assert!(
+            r.paths.as_ref().unwrap().outline.is_empty(),
+            "empty shape must clear retained outline"
+        );
+        r.paths.as_mut().unwrap().outline.clear();
+        r.stroke_shape(
+            Rect::new(4, 4, 32, 32),
+            fusuma_render::Shape::Squircle {
+                radius: 8,
+                power: 40,
+            },
+            fusuma_render::Border::new(2, Color::WHITE),
+        )
+        .unwrap();
+        assert!(
+            !r.paths.as_ref().unwrap().outline.is_empty(),
+            "shape stroke did not reuse room"
+        );
+        r.paths.as_mut().unwrap().outline.clear();
+        r.transform(fusuma_render::Affine::scale(2.0, 2.0)).unwrap();
+        r.fill_path(
+            &[
+                PathCmd::MoveTo(Point::new(1, 1)),
+                PathCmd::LineTo(Point::new(10, 1)),
+                PathCmd::LineTo(Point::new(5, 10)),
+                PathCmd::Close,
+            ],
+            Color::WHITE,
+        )
+        .unwrap();
+        assert!(
+            !r.paths.as_ref().unwrap().outline.is_empty(),
+            "transformed path did not use retained outline"
+        );
+        r.paths.as_mut().unwrap().outline.clear();
+        r.clip_path(&[
+            PathCmd::MoveTo(Point::new(1, 1)),
+            PathCmd::LineTo(Point::new(10, 1)),
+            PathCmd::LineTo(Point::new(5, 10)),
+            PathCmd::Close,
+        ])
+        .unwrap();
+        assert!(
+            !r.paths.as_ref().unwrap().outline.is_empty(),
+            "transformed clip did not reuse room"
+        );
     }
 
     #[test]

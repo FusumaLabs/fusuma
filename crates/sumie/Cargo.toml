@@ -53,6 +53,7 @@ bytemuck = { version = "1", optional = true }
 pollster = { workspace = true, optional = true }
 
 [dev-dependencies]
+allocation-counter = "0.8.1"
 fusuma-render = { workspace = true, features = ["conformance"] }
 # The reference smooth text is held to: Vello drawing the same fonts.
 vello-oracle.workspace = true

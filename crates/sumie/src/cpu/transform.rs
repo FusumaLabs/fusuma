@@ -227,15 +227,15 @@ where
     fn fill_mapped(
         &mut self,
         xf: Affine,
-        mut outline: fill::Outline,
+        sc: &mut fill::Scratch,
         rule: fill::Rule,
         color: Color,
     ) -> Result<(), Error<T::Error>> {
         if color.a == 0 {
             return Ok(());
         }
-        outline.map(|p| map_units(xf, p));
-        self.coverage(&outline, rule, color)
+        sc.outline.map(|p| map_units(xf, p));
+        self.coverage_in(&mut sc.rows, &sc.outline, rule, color)
     }
 
     pub(super) fn xf_path(
@@ -244,8 +244,12 @@ where
         path: &[PathCmd],
         color: Color,
     ) -> Result<(), Error<T::Error>> {
-        let o = fill::Outline::fill(path, (0, 0)).map_err(|_| Error::TooComplex)?;
-        self.fill_mapped(xf, o, fill::Rule::EvenOdd, color)
+        self.with_paths(|r, sc| {
+            sc.outline
+                .fill_in(path, (0, 0))
+                .map_err(|_| Error::TooComplex)?;
+            r.fill_mapped(xf, sc, fill::Rule::EvenOdd, color)
+        })
     }
 
     pub(super) fn xf_stroke(
@@ -258,8 +262,12 @@ where
         if width == 0 {
             return Ok(());
         }
-        let o = fill::Outline::stroke(path, width, (0, 0)).map_err(|_| Error::TooComplex)?;
-        self.fill_mapped(xf, o, fill::Rule::NonZero, color)
+        self.with_paths(|r, sc| {
+            sc.outline
+                .stroke_in(path, width, (0, 0))
+                .map_err(|_| Error::TooComplex)?;
+            r.fill_mapped(xf, sc, fill::Rule::NonZero, color)
+        })
     }
 
     pub(super) fn xf_shape(
@@ -275,8 +283,11 @@ where
         } else {
             fill::Rule::NonZero
         };
-        let o = shape::outline(rect, shape, (0, 0), ring).map_err(|_| Error::TooComplex)?;
-        self.fill_mapped(xf, o, rule, color)
+        self.with_paths(|r, sc| {
+            shape::outline_in(&mut sc.outline, rect, shape, (0, 0), ring)
+                .map_err(|_| Error::TooComplex)?;
+            r.fill_mapped(xf, sc, rule, color)
+        })
     }
 
     pub(super) fn xf_circle(
@@ -299,18 +310,24 @@ where
     }
 
     /// Opens a clip by `outline` (user space, units of 1/256 px) mapped through `xf`, under `rule`.
-    pub(super) fn xf_clip(
+    fn xf_clip(
         &mut self,
         xf: Affine,
-        mut outline: fill::Outline,
+        sc: &mut fill::Scratch,
         rule: fill::Rule,
     ) -> Result<(), Error<T::Error>> {
-        outline.map(|p| map_units(xf, p));
+        sc.outline.map(|p| map_units(xf, p));
         self.clip_by(|bounds, put| {
-            fill::rasterize(&outline, rule, bounds, |y, x, run| match run {
-                fill::Run::Solid(n) => put(y, x, &[255; 1][..], n),
-                fill::Run::Edge(a) => put(y, x, a, 0),
-            })
+            fill::rasterize_in(
+                &mut sc.rows,
+                &sc.outline,
+                rule,
+                bounds,
+                |y, x, run| match run {
+                    fill::Run::Solid(n) => put(y, x, &[255; 1][..], n),
+                    fill::Run::Edge(a) => put(y, x, a, 0),
+                },
+            )
             .map_err(|_| Error::TooComplex)
         })
     }
@@ -321,8 +338,11 @@ where
         rect: Rect,
         shape: Shape,
     ) -> Result<(), Error<T::Error>> {
-        let o = shape::outline(rect, shape, (0, 0), None).map_err(|_| Error::TooComplex)?;
-        self.xf_clip(xf, o, fill::Rule::NonZero)
+        self.with_paths(|r, sc| {
+            shape::outline_in(&mut sc.outline, rect, shape, (0, 0), None)
+                .map_err(|_| Error::TooComplex)?;
+            r.xf_clip(xf, sc, fill::Rule::NonZero)
+        })
     }
 
     pub(super) fn xf_clip_path(
@@ -330,8 +350,12 @@ where
         xf: Affine,
         path: &[PathCmd],
     ) -> Result<(), Error<T::Error>> {
-        let o = fill::Outline::fill(path, (0, 0)).map_err(|_| Error::TooComplex)?;
-        self.xf_clip(xf, o, fill::Rule::EvenOdd)
+        self.with_paths(|r, sc| {
+            sc.outline
+                .fill_in(path, (0, 0))
+                .map_err(|_| Error::TooComplex)?;
+            r.xf_clip(xf, sc, fill::Rule::EvenOdd)
+        })
     }
 
     /// Draws with `draw` as it is, over `user` (user space), into a scratch picture, then puts that through `xf` inside
@@ -367,7 +391,8 @@ where
         room.clear();
         room.resize(n, 0);
         let frame = Frame32::new(w as u16, h as u16, px).ok_or(Error::TooComplex)?;
-        let mut scratch = Scratch::with_layers(frame, room);
+        // Lend the path room too: constructing it on every transformed draw zeroes and allocates about 44 KiB.
+        let mut scratch = Scratch::with_path_room(frame, room, self.paths.take());
         #[cfg(feature = "fonts")]
         scratch.set_fonts(self.fonts);
         // The text caches are lent, so text under a transform is the same text, and nothing is made again.
@@ -381,6 +406,7 @@ where
         {
             self.glyphs = core::mem::take(&mut scratch.glyphs);
         }
+        self.paths = scratch.paths.take();
         let room = core::mem::take(&mut scratch.store);
         self.scratch = [scratch.into_target().into_pixels(), room];
         result
@@ -406,6 +432,35 @@ where
             Ok(()) | Err(Error::TooComplex) => {}
             Err(e) => return Err(map_err(e)),
         }
+        let device = bounds(xf, seen).intersect(&clip);
+        let (sx, sy) = (seen.x as f32, seen.y as f32);
+        // The box's own coverage of each device pixel, where it has an edge.
+        let (dw, dh) = (device.w as usize, device.h as usize);
+        let mut inside = core::mem::take(&mut self.scratch_cover);
+        inside.clear();
+        if let Some(e) = edge {
+            inside.resize(dw * dh, 0);
+            let (x0, y0) = (i64::from(device.x), i64::from(device.y));
+            scratch.with_paths(|_, sc| {
+                shape::outline_in(&mut sc.outline, e, Shape::Rect, (0, 0), None)
+                    .map_err(|_| Error::TooComplex)?;
+                sc.outline.map(|p| map_units(xf, p));
+                fill::rasterize_in(
+                    &mut sc.rows,
+                    &sc.outline,
+                    fill::Rule::NonZero,
+                    (x0, y0, x0 + dw as i64, y0 + dh as i64),
+                    |y, x, run| {
+                        let at = (y - y0) as usize * dw + (x - x0) as usize;
+                        match run {
+                            fill::Run::Solid(n) => inside[at..at + n].fill(255),
+                            fill::Run::Edge(a) => inside[at..at + a.len()].copy_from_slice(a),
+                        }
+                    },
+                )
+                .map_err(|_| Error::TooComplex)
+            })?;
+        }
         let pixels = scratch.target().pixels();
         // Premultiplied 0xAARRGGBB at `(x, y)` of the scratch, nothing outside it.
         let clamp = edge.is_some();
@@ -421,32 +476,6 @@ where
             let v = pixels[(y * w + x) as usize];
             [(v >> 16) & 255, (v >> 8) & 255, v & 255, v >> 24]
         };
-        let device = bounds(xf, seen).intersect(&clip);
-        let (sx, sy) = (seen.x as f32, seen.y as f32);
-        // The box's own coverage of each device pixel, where it has an edge.
-        let (dw, dh) = (device.w as usize, device.h as usize);
-        let mut inside = core::mem::take(&mut self.scratch_cover);
-        inside.clear();
-        if let Some(e) = edge {
-            inside.resize(dw * dh, 0);
-            let mut o =
-                shape::outline(e, Shape::Rect, (0, 0), None).map_err(|_| Error::TooComplex)?;
-            o.map(|p| map_units(xf, p));
-            let (x0, y0) = (i64::from(device.x), i64::from(device.y));
-            fill::rasterize(
-                &o,
-                fill::Rule::NonZero,
-                (x0, y0, x0 + dw as i64, y0 + dh as i64),
-                |y, x, run| {
-                    let at = (y - y0) as usize * dw + (x - x0) as usize;
-                    match run {
-                        fill::Run::Solid(n) => inside[at..at + n].fill(255),
-                        fill::Run::Edge(a) => inside[at..at + a.len()].copy_from_slice(a),
-                    }
-                },
-            )
-            .map_err(|_| Error::TooComplex)?;
-        }
         let mut cover = [0u8; 128];
         for y in device.y..device.bottom() {
             let mut x = device.x;

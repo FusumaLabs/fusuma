@@ -3730,6 +3730,7 @@ dependencies = [
 name = "sumie"
 version = "0.2.0"
 dependencies = [
+ "allocation-counter",
  "bytemuck",
  "embedded-graphics",
  "fusuma-fonts",

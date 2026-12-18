@@ -375,6 +375,7 @@ impl Outline {
     }
 
     /// The outline of filling `path` moved by `(tx, ty)` pixels: every sub-path closed.
+    #[cfg(any(not(feature = "alloc"), test))]
     pub(crate) fn fill(path: &[PathCmd], t: (i64, i64)) -> Result<Self, TooComplex> {
         let mut o = Self::new();
         o.fill_in(path, t)?;
@@ -392,15 +393,21 @@ impl Outline {
     }
 
     /// The outline of filling `path`, whose points are already in units of [`SUB`] and placed.
+    #[cfg(any(feature = "text", test))]
     pub(crate) fn fill_units(path: &[PathCmd]) -> Result<Self, TooComplex> {
-        let p = || path.iter().copied();
         let mut o = Self::new();
-        #[cfg(feature = "alloc")]
-        o.fill_with(p(), (0, 0), ADAPTIVE, 1)?;
-        #[cfg(not(feature = "alloc"))]
-        o.fill_with(p(), (0, 0), FINE, 1)
-            .or_else(|_| o.fill_with(p(), (0, 0), COARSE, 1))?;
+        o.fill_units_in(path)?;
         Ok(o)
+    }
+
+    /// Fills an existing outline from points already in subpixel units.
+    pub(crate) fn fill_units_in(&mut self, path: &[PathCmd]) -> Result<(), TooComplex> {
+        let p = || path.iter().copied();
+        #[cfg(feature = "alloc")]
+        return self.fill_with(p(), (0, 0), ADAPTIVE, 1);
+        #[cfg(not(feature = "alloc"))]
+        self.fill_with(p(), (0, 0), FINE, 1)
+            .or_else(|_| self.fill_with(p(), (0, 0), COARSE, 1))
     }
 
     /// The outline of filling a path of an icon: its points are in 1/16 px, moved by `t` (1/16 px), curves cut into
@@ -457,6 +464,7 @@ impl Outline {
 
     /// The outline of stroking `path` `width` px wide, moved by `(tx, ty)` pixels, through pixel centres (as Vello
     /// does): miter joins, round caps.
+    #[cfg(any(not(feature = "alloc"), test))]
     pub(crate) fn stroke(path: &[PathCmd], width: u32, t: (i64, i64)) -> Result<Self, TooComplex> {
         let mut o = Self::new();
         o.stroke_in(path, width, t)?;
@@ -1177,6 +1185,7 @@ impl Cells {
 ///
 /// # Errors
 /// None today; kept for a filler with fixed storage.
+#[cfg(any(feature = "text", test))]
 pub(crate) fn rasterize(
     outline: &Outline,
     rule: Rule,
