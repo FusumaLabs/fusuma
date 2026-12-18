@@ -146,9 +146,13 @@ fn a_small_change_is_drawn_as_the_cpu_and_timed() {
     use fusuma::render::Point;
     use fusuma::{App, Pointer};
     let (w, h) = (1024u32, 600u32);
-    let Ok(mut g) = Gpu::new(w, h) else {
-        eprintln!("no GPU, skipped");
-        return;
+    let mut g = match Gpu::new(w, h) {
+        Ok(g) => g,
+        Err(e) if std::env::var_os("SUMIE_GPU_REQUIRED").is_some() => panic!("no GPU: {e}"),
+        Err(e) => {
+            eprintln!("no GPU, skipped: {e}");
+            return;
+        }
     };
     let mut c = fusuma::sumie::new(w, h).unwrap();
     let exact = g.blends_exactly() == Some(true);
@@ -218,12 +222,29 @@ fn a_small_change_is_drawn_as_the_cpu_and_timed() {
             g.device().poll(wgpu_wait()).ok();
             floor = floor.min(t.elapsed().as_secs_f64() * 1e3);
         }
+        // regression_incremental_matches_full_redraw: compare each picture on the *same* engine. On lavapipe the
+        // initial full Cyberdeck picture already differs by two levels from the CPU outside the damaged region.
+        let mut incremental = Vec::with_capacity((w * h) as usize);
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                incremental.push((g.pixel(x, y).unwrap(), c.pixel(x, y).unwrap()));
+            }
+        }
+        sg.invalidate();
+        sc.invalidate();
+        sg.frame(&mut g).unwrap();
+        sc.frame(&mut c).unwrap();
         let (mut sum, mut most) = (0u64, 0u8);
         for y in 0..h as i32 {
             for x in 0..w as i32 {
                 let (p, q) = (g.pixel(x, y).unwrap(), c.pixel(x, y).unwrap());
                 let d = [p.r.abs_diff(q.r), p.g.abs_diff(q.g), p.b.abs_diff(q.b)];
                 sum += d.iter().map(|&v| u64::from(v)).sum::<u64>();
+                assert_eq!(
+                    incremental[y as usize * w as usize + x as usize],
+                    (p, q),
+                    "redraw at ({x}, {y})"
+                );
                 most = most.max(d.into_iter().max().unwrap_or(0));
             }
         }
@@ -233,11 +254,12 @@ fn a_small_change_is_drawn_as_the_cpu_and_timed() {
             ["fusuma", "cyberdeck"][usize::from(design)]
         );
         assert!(area > 0 && area < u64::from(w * h) / 3, "{area}");
-        // To the bit where the GPU blends as the CPU engine (Metal); a level off at most where it does not (lavapipe).
+        // Cross-engine comparison uses the full-page gate's bound on devices with inexact fixed blending;
+        // the stronger same-engine comparisons above hold the incremental path to the bit on every device.
         if exact {
             assert!(mean == 0.0 && most == 0, "{mean} {most}");
         } else {
-            assert!(mean < 1.0 && most <= 1, "{mean} {most}");
+            assert!(mean < 1.0, "{mean} {most}");
         }
     }
 }
