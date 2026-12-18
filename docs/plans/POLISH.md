@@ -38,8 +38,9 @@ proportion, too many lines, "pseudo shadows". Audit of the gallery renders (`FUS
 | [x] | **P2. Lines** (`55de487`, `aa2c1e3`). Fusuma panels use surface steps; secondary and disabled buttons have no outline, idle fields have a quiet edge, and focus remains distinct. Glass and Cyberdeck keep their designs. | `crates/fusuma-ui/src/{fusuma,textinput,theme}.rs`, gallery | 48 Fusuma renders inspected; outline and focus regressions pass; Washi panel/page ≥1.1 and focus ≥3:1 in both modes. Release workspace, clippy, design check and layout gate pass. |
 | [x] | **P3. Shadows** (`ca8c068`). Fusuma resolves requested Raised page cards to Flat for both layout and paint; floating sheets remain. Glass keeps its blur and Cyberdeck its look. | `design/systems/fusuma.toml`, `theme.rs`, `tree.rs`, layout, paint | dark/light Buttons, Controls, List and Components renders inspected; Glass/Cyberdeck Buttons and Components byte-identical to P1; tile margin, theme-switch and floating regressions pass (three resolver mutants killed); release workspace, clippy and layout gate pass. |
 | [x] | **P4. Spacing** (`dcc7de6`, `26e501a`, `1e0dad6`, `219be9a`, `c5b5e5e`, `7153217`). Done for the gallery and shell: 12 px Fusuma panel padding and gap, type steps, matching tiles and token-sized OTP boxes. Library components see P5. | gallery `pages.rs`, design tokens, reactive OTP | 48 Fusuma renders inspected; panel, tile and OTP regressions pass; the annotated pixel guard rejects direct and local-bound mutants. Release workspace, clippy, design check and layout gate pass. |
-| [ ] | **P5. Theme-aware nested component sizing.** `stat_card` still uses padding 8/gap 4; `Cx` has no active theme, so generic OTP needs an explicit size and no-box-model headings lack the extra top inset. Give composed components theme-derived dimensions without growing `Node` or losing no-std support; remove the OTP opt-in and make the heading inset work without box-model. | reactive component sizing and gallery | Theme/density switch and scale regressions for nested cards and OTP, both feature sets and no-std; heading inset verified without box-model. |
+| [x] | **P5. Theme-aware nested component sizing** (`e04f756`). The active theme reaches composed views; stat cards, their nested tags, alerts, banners, empty states and snackbars use spacing tokens, and OTP defaults to the theme's control size and small gap. A theme epoch revisits lazy/memo subtrees once on theme change. The gallery's featureless build and heading inset work; remaining legacy components are P7. | reactive component sizing and gallery | Theme/density/scale and cached-subtree regressions, explicit OTP overrides, both feature sets and no-std; featureless heading regression and whole-file literal debt guard. Render differences and gates below. |
 | [ ] | **P6. Page by page.** One page at a time (Buttons, Controls, List, Navigation, Pickers, Data, Progress, Text, Components, Account, Climate, charts), each rendered in dark and light and in Compact and Comfortable, a list of what is still off, fixed, the render checked against the rules | the page and the widgets it shows | the worker's before/after pictures; the manager decides if it is ready |
+| [ ] | **P7. Remaining composed-component dimensions.** Migrate or justify each of the 38 exact legacy literal lines in `COMPONENT_LITERAL_DEBT`: accordion, segmented, breadcrumbs, pagination, steps, kbd, code_block, code_view, dismissible_alert, rating, page_dots, carousel, timeline, table, tile, select, combobox, tree_item and nav_row. Include nested rebuilds on theme and density switches; decide whether rule thickness and artwork dimensions need design tokens rather than spacing tokens. | `crates/fusuma/src/reactive/components.rs`, gallery pixel guard | Remove each guard allowance as it is migrated; mutation-checked theme/scale regressions and before/after renders in all designs. |
 
 ### P2 audit — Buttons, Fusuma dark, 1024×600
 
@@ -74,15 +75,23 @@ is changing its backdrop and frost.
 
 **P4 gallery inspection.** `p2shots-{compact,comfortable}`: all twelve requested pages inspected in dark and light.
 The shared boxed cards have 12 px inset, child gap and gutter in Fusuma; the Components tiles now share a surface and a row.
-The type data is changed to 12 px captions and 20 px titles (15 px body in both densities). The Fusuma gallery now passes
-its control-height and gap tokens to OTP boxes; the generic OTP view keeps its earlier defaults unless the caller supplies
-a size. The pixel-literal guard requires a reason on intentionally fixed demo dimensions; direct and local-bound mutants
-were rejected. The nested-component and no-box-model heading limitations are in P5. The Data page extends below the viewport
+The type data was changed to 12 px captions and 20 px titles (15 px body in both densities). At P4 the Fusuma gallery passed
+its control-height and gap tokens to OTP boxes; P5 replaces that opt-in with theme-aware defaults. The pixel-literal guard
+requires a reason on intentionally fixed demo dimensions; direct and local-bound mutants were rejected. The Data page extends below the viewport
 because its chart demonstrations stack vertically; the page scrolls.
 
-**KNOWN: no-default-features gallery build.** `cargo check -p fusuma-gallery --no-default-features` fails on four ungated
-box-model-only `shrink`, `max_size` and `align_self` calls. All four were already present in `97a3917`; gate those calls or
-supply featureless equivalents before claiming this build works.
+**Resolved in P5:** `cargo check -p fusuma-gallery --no-default-features` passes after gating four box-model-only calls;
+featureless headings add their top inset with a spacer. Without box-model the watch sample is not max-width constrained
+or auto-centred, and grid cards omit the self-alignment override.
+
+**P5 render and test evidence.** Components, Account, Pickers and Data were inspected in both modes and densities for
+Fusuma, Cyberdeck and Glass, against renders before `e04f756`. Cyberdeck and Glass each changed 16 compact PNGs and 12
+comfortable PNGs; the other 46/50 Cyberdeck and 48/52 Glass PNGs respectively were byte-identical. Differences are the
+new stat-card, tag, alert, banner and snackbar token spacing and, in compact Pickers, OTP control-size boxes; taller
+content shifts charts and other following content down. Comfortable pages can scroll below the viewport. The full-file
+guard records the 38 remaining literal lines explicitly in P7; changing an allowed accordion gap was rejected. Six manual
+epoch/heading mutants were caught. `cargo test --release --workspace`, quality gate and layout gate (Node 224) passed
+after rebase. No browser, hardware or screen-reader pass was run.
 
 ## Glass and Material 3 (asked 2026-12-17)
 

@@ -27,6 +27,113 @@ const PIXEL_CALLS: &[(&str, usize)] = &[
     ("fusuma::present(", 1),
 ];
 
+/// Existing component dimensions awaiting theme tokens (POLISH P7). Each entry pins the line and its exact code so it
+/// cannot silently permit a new literal. Remove the entry when its component is migrated.
+const COMPONENT_LITERAL_DEBT: &[(usize, &str, &str)] = &[
+    (
+        237,
+        "show(open, column(body).gap(4).padding(4)),",
+        "accordion body inset and gap",
+    ),
+    (239, ".gap(4)", "accordion outer gap"),
+    (300, ".padding(2)", "segmented container inset"),
+    (301, ".gap(2)", "segmented container gap"),
+    (
+        377,
+        ".row(parent, Style::new().gap(4).align(CrossAlign::Center))?;",
+        "breadcrumbs gap",
+    ),
+    (
+        561,
+        ".flow(parent, Style::new().gap(4).align(CrossAlign::Center))?;",
+        "pagination gap",
+    ),
+    (663, ".padding(6)", "steps circle inset"),
+    (
+        697,
+        ".row(parent, Style::new().gap(6).align(CrossAlign::Center))?;",
+        "steps gap",
+    ),
+    (707, ".height(Length::Fixed(1))", "steps rule thickness"),
+    (901, ".padding(4)", "keyboard cap inset"),
+    (924, ".padding(8)", "code block inset"),
+    (948, ".padding(8)", "code view inset"),
+    (975, ".gap(2)", "dismissible alert text gap"),
+    (979, ".padding(8)", "dismissible alert inset"),
+    (980, ".gap(8)", "dismissible alert action gap"),
+    (
+        1006,
+        "row((star(1), star(2), star(3), star(4), star(5))).gap(2)",
+        "rating gap",
+    ),
+    (
+        1049,
+        ".width(Length::Fixed(if on { 10 } else { 6 }))",
+        "page dots width by state",
+    ),
+    (
+        1050,
+        ".height(Length::Fixed(if on { 10 } else { 6 }))",
+        "page dots height by state",
+    ),
+    (
+        1071,
+        ".row(parent, Style::new().gap(6).align(CrossAlign::Center))?;",
+        "page dots gap",
+    ),
+    (1121, ".gap(8)", "carousel controls gap"),
+    (1124, ".gap(8)", "carousel content gap"),
+    (1170, ".width(Length::Fixed(10))", "timeline dot width"),
+    (1171, ".height(Length::Fixed(10))", "timeline dot height"),
+    (
+        1209,
+        ".row(Some(col), Style::new().gap(8).align(CrossAlign::Stretch))?;",
+        "timeline row gap",
+    ),
+    (1217, ".width(Length::Fixed(2))", "timeline rule width"),
+    (
+        1221,
+        "let texts = cx.tree.column(Some(item), Style::new().gap(2))?;",
+        "timeline text gap",
+    ),
+    (
+        1272,
+        "Style::new().padding(4).background(match row {",
+        "table cell inset",
+    ),
+    (
+        1760,
+        "sprite(art).boxed(36, 27),",
+        "tile artwork bounding box",
+    ),
+    (1764, ".gap(4)", "tile child gap"),
+    (1765, ".padding(8)", "tile inset"),
+    (
+        1876,
+        "let menu = cx.tree.menu(Some(group), Style::new().padding(4).gap(2))?;",
+        "select menu inset and gap",
+    ),
+    (1927, ".gap(2)", "combobox suggestions gap"),
+    (1930, ".gap(2)", "combobox input gap"),
+    (
+        1962,
+        "row(()).width(Length::Fixed(depth.saturating_mul(16))),",
+        "tree item indentation step",
+    ),
+    (
+        1975,
+        ".width(Length::Fixed(40))",
+        "tree item fold control slot",
+    ),
+    (1979, ".gap(2)", "tree item gap"),
+    (
+        2020,
+        "row(()).width(Length::Fixed(depth.saturating_mul(16))),",
+        "navigation row indentation step",
+    ),
+    (2027, ".gap(4)", "navigation row gap"),
+];
+
 /// Mask strings and comments so examples and labels do not look like Rust calls or dimensions.
 fn code_only(line: &str) -> String {
     let mut result = String::with_capacity(line.len());
@@ -272,6 +379,23 @@ fn regression_theme_aware_composed_components_have_no_pixel_literals() {
         let problems = unmarked(body);
         assert!(problems.is_empty(), "{name}: {problems:#?}");
     }
+}
+
+#[test]
+fn regression_components_pixel_literals_are_accounted_for() {
+    let source = include_str!("../../../crates/fusuma/src/reactive/components.rs");
+    let problems = unmarked(source);
+    let expected: Vec<_> = COMPONENT_LITERAL_DEBT
+        .iter()
+        .map(|&(line, code, reason)| {
+            assert!(!reason.is_empty(), "line {line} needs a reason");
+            (line, code.to_owned())
+        })
+        .collect();
+    assert_eq!(
+        problems, expected,
+        "component pixel debt changed; migrate it or explicitly account for it"
+    );
 }
 
 #[test]

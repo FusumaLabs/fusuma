@@ -24,6 +24,10 @@ In a 20-column grid of 200 stretched children, spans requested in columns 16–1
 
 A fill with `max_size` that actually freezes still needs bisection: three weight-1 fills in 300 pixels, one capped at 20, visit the solver's child list 19 times and leave 280 for the other two. The existing trial avoids it only when bounds provably cannot freeze. A direct replacement would need to preserve the old fixed-point freeze and rounding behavior, so no solver change is made without a differential/Taffy proof and speed measurement.
 
+## Polish cross-queue
+
+P5 (`e04f756`) resolves the active-theme context, OTP defaults and featureless gallery findings; POLISH P7 tracks the 38 remaining, individually guarded composed-component literal lines. This is separate from the renderer/layout audit packages above.
+
 ## A10 wrapped-flex mutation notes
 
 Changed-line mutation runs caught 204 of 219 tsubo mutants (4 unviable, 5 timeouts, 6 equivalent survivors) and 34 of 37 toolkit mutants (1 timeout, 2 equivalent survivors). Both oracle tolerance predicates were manually changed from ≤1 to ≤2 and the 2px regression killed each; the flow-kind and pin eligibility mutants were killed too. The changed-line gate with these documented equivalents is accepted; whole-file debt is A11. Surviving mutations:
