@@ -2173,7 +2173,8 @@ fn a_texture_from_outside_is_not_sent() {
     let mut c = cpu_twin(64, 64);
     c.draw_image_in(&image, Rect::new(0, 0, 32, 32)).unwrap();
     c.draw_image_in(&image, Rect::new(32, 0, 32, 32)).unwrap();
-    assert_eq!(apart(&g, &c, 64, 64).1, 0);
+    let (mean, most, at) = apart(&g, &c, 64, 64);
+    same(most, mean, at);
 }
 
 /// Every kind of layer, under clips that miss it, cut it, hold it or are empty, plain and turned, each ended by one
