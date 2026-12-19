@@ -4,7 +4,30 @@ All notable changes to this project are documented here. It is generated from
 [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org) — do not edit it by hand.
 
-## [0.3.0](https://github.com/FusumaLabs/fusuma/compare/v0.2.0...v0.3.0) — 2026-12-18
+## [0.3.1](https://github.com/FusumaLabs/fusuma/compare/v0.3.0...v0.3.1) — 2026-12-19
+
+### 🐛 Bug fixes
+
+- **web:** Recover frame scheduling and guard page lifetime ([`15914b8`](https://github.com/FusumaLabs/fusuma/commit/15914b8a726df44a90eccabf953e952a481c70dc))
+- **ci:** Mirror tags one by one and never fail on an existing tag ([`bed3e95`](https://github.com/FusumaLabs/fusuma/commit/bed3e950f1bd6b52a4cf03cd85d6ae1d34e14d4b))
+- **ui:** Preserve dense grid rows beyond u16 ([`bf278a4`](https://github.com/FusumaLabs/fusuma/commit/bf278a47ff034cbceeb0da6e5496be94c8c39eca))
+- **sumie:** Account for path cache entry storage ([`d8b7f04`](https://github.com/FusumaLabs/fusuma/commit/d8b7f044db85eafe70cb38e9dae6bf876511b9af))
+- **oracle:** Widen GPU image error before summing ([`8f1b0b2`](https://github.com/FusumaLabs/fusuma/commit/8f1b0b2951b6d47eaf841a57608877ee80c5c1ca))
+
+### ⚡ Performance
+
+- **tsubo:** Index dense grid reading order ([`206cf66`](https://github.com/FusumaLabs/fusuma/commit/206cf6629adbd4eaa4c40b47ccfb490db9a5b363))
+
+### 📚 Documentation
+
+- **plans:** Add the dependency audit and the engine comparison reports ([`fcc613d`](https://github.com/FusumaLabs/fusuma/commit/fcc613d6be4c4b5d1d76d17a4117b73b0b6ad648))
+
+### 🧪 Tests
+
+- **oracle:** Time completed CPU gallery frames ([`3b08919`](https://github.com/FusumaLabs/fusuma/commit/3b08919e827fd03ed9d2179d664942da7bf463a1))
+- **ci:** Enforce release order and transitive layers ([`8c8f34a`](https://github.com/FusumaLabs/fusuma/commit/8c8f34ab5196c4942a027ca86cd67490b124f821))
+
+## [0.3.0](https://github.com/FusumaLabs/fusuma/compare/v0.2.0...v0.3.0) — 2026-12-19
 
 ### ⚠️ Breaking changes
 
@@ -369,6 +392,8 @@ All notable changes to this project are documented here. It is generated from
 
 ### 🐛 Bug fixes
 
+- **release:** Wait out the crates.io new-crate rate limit and retry ([`33c320e`](https://github.com/FusumaLabs/fusuma/commit/33c320e5be426df8aaba5d3737d2980cb2ee9f00))
+- **release:** Publish sumie before fusuma-vector (dev-dependency order) ([`7b6ff2e`](https://github.com/FusumaLabs/fusuma/commit/7b6ff2e72d56d0ed1c2cc24cd780fe2f11052003))
 - **reactive:** Follow active theme in composed views ([`87b5495`](https://github.com/FusumaLabs/fusuma/commit/87b5495961c08c3b4c47b28643cf837d61c3d554))
 - Address nightly clippy warnings ([`4fd4dc9`](https://github.com/FusumaLabs/fusuma/commit/4fd4dc959128a86fe2979cf53ebfb8831d6dfadb))
 - **tsubo:** Restore wide grid column counts ([`4e866fe`](https://github.com/FusumaLabs/fusuma/commit/4e866fe8d312eddeef6c5ae5d1a6d552e7343370))
@@ -491,6 +516,7 @@ All notable changes to this project are documented here. It is generated from
 
 ### 📚 Documentation
 
+- **plans:** Add the desktop and mobile shell plan (D1-D8) ([`4581242`](https://github.com/FusumaLabs/fusuma/commit/458124280054415781980bf35c0f6c93450939af))
 - **plans:** Record Material 3 baseline evidence ([`2d8dd49`](https://github.com/FusumaLabs/fusuma/commit/2d8dd490804a0befd7f4e1eb36725a96f87a504d))
 - **plans:** Classify layout mutation survivors ([`635bdb1`](https://github.com/FusumaLabs/fusuma/commit/635bdb13e652c2bf23261b2a8866a725cf04e54c))
 - **plans:** Defer the glass lens (G2) to 0.4 with its scope ([`17dc357`](https://github.com/FusumaLabs/fusuma/commit/17dc3571c56d0403dc0f0bbcbc4be3160e9c06b1))
