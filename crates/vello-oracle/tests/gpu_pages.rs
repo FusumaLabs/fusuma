@@ -13,6 +13,28 @@ use fusuma::render::Probe;
 use fusuma_gallery::Showcase;
 use sumie::gpu::{Gpu, wgpu};
 
+#[test]
+fn regression_rgb_distance_widens_before_adding_channels() {
+    use fusuma::render::Color;
+    let black = Color::rgb(0, 0, 0);
+    for (p, expected) in [
+        (Color::rgb(0, 0, 0), 0),
+        (Color::rgb(255, 0, 0), 255),
+        (Color::rgb(255, 1, 0), 256),
+        (Color::rgb(255, 255, 0), 510),
+        (Color::rgb(255, 255, 255), 765),
+    ] {
+        let reference: u64 = [p.r, p.g, p.b].into_iter().map(u64::from).sum();
+        assert_eq!(rgb_distance(p, black), expected);
+        assert_eq!(rgb_distance(p, black), reference);
+        assert_eq!(rgb_distance(black, p), expected);
+    }
+}
+
+fn rgb_distance(p: fusuma::render::Color, q: fusuma::render::Color) -> u64 {
+    u64::from(p.r.abs_diff(q.r)) + u64::from(p.g.abs_diff(q.g)) + u64::from(p.b.abs_diff(q.b))
+}
+
 /// The fastest of six whole frames (the first warms the caches) in milliseconds, and twenty in a row, a frame.
 fn time(s: &mut Showcase, draw: &mut dyn FnMut(&mut Showcase), wait: &dyn Fn()) -> (f64, f64) {
     let mut best = f64::MAX;
@@ -103,7 +125,7 @@ fn sumie_on_the_gpu_against_vello_on_the_gpu() {
                 for y in 0..h as i32 {
                     for x in 0..w as i32 {
                         let (p, q) = (g.pixel(x, y).unwrap(), v.pixel(x, y).unwrap());
-                        sum += u64::from(p.r.abs_diff(q.r) + p.g.abs_diff(q.g) + p.b.abs_diff(q.b));
+                        sum += rgb_distance(p, q);
                     }
                 }
                 let mean = sum as f64 / f64::from(3 * w * h);
