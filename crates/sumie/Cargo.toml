@@ -35,6 +35,8 @@ icons-all = ["icons", "fusuma-icons/paths"]
 gpu = ["text", "dep:wgpu", "dep:pollster", "dep:bytemuck", "dep:log"]
 # The GPU engine in a browser, on WebGPU (`Gpu::request`). WebGL2 has no storage buffers, so the web needs this.
 webgpu = ["gpu", "wgpu/webgpu"]
+# Opt-in frame-boundary GPU diagnostic counters; absent from normal builds.
+gpu-profile = ["gpu"]
 
 [dependencies]
 fusuma-render = { workspace = true, features = ["bitmap"] }

@@ -21,6 +21,7 @@ bitmap-extended = ["fusuma-render/bitmap-extended"]
 # Vello on the GPU, the engine sumie's GPU engine is timed against.
 # The timing against sumie's GPU engine (`tests/gpu_pages.rs`) needs it built with its GPU engine too.
 gpu = ["std", "dep:vello_gpu", "dep:wgpu", "dep:pollster", "vello_gpu?/text", "dep:glifo", "dep:sumie", "sumie?/gpu"]
+gpu-profile = ["gpu", "sumie/gpu-profile"]
 
 [dependencies]
 fusuma-render = { workspace = true, features = ["bitmap"] }
@@ -48,4 +49,8 @@ workspace = true
 
 [[test]]
 name = "gpu_pages"
+required-features = ["gpu"]
+
+[[test]]
+name = "engine_trace"
 required-features = ["gpu"]

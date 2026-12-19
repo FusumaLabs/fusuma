@@ -3707,3 +3707,206 @@ fn repeated_batch_benchmark() {
         g.sent() - start_bytes
     );
 }
+
+#[cfg(feature = "gpu-profile")]
+#[test]
+fn regression_gpu_trace_is_boundary_sampled_and_accounts_for_draws() {
+    use fusuma_render::Affine;
+    let Some(mut g) = gpu(64, 64) else { return };
+    let before = g.trace();
+    g.clear(Color::BLACK).unwrap();
+    g.fill_rect(Rect::new(1, 1, 10, 10), 0, Color::WHITE)
+        .unwrap();
+    assert_eq!(
+        g.trace().draw_submits,
+        before.draw_submits,
+        "snapshot must not flush"
+    );
+    g.flush();
+    let t = g.trace();
+    assert_eq!(t.draw_submits - before.draw_submits, 1);
+    assert_eq!(t.sprite_bytes - before.sprite_bytes, 48);
+    assert_eq!(t.quad_bytes - before.quad_bytes, 128);
+    assert_eq!(t.runs - before.runs, 2);
+    let sent = g.sent();
+    assert_eq!(g.trace().sprite_bytes + g.trace().quad_bytes, sent);
+    g.transform(Affine::scale(2.0, 2.0)).unwrap();
+    g.fill_rect(Rect::new(1, 1, 8, 8), 0, Color::WHITE).unwrap();
+    g.flush();
+    let after = g.trace();
+    assert!(after.cpu_callbacks > t.cpu_callbacks);
+    assert_eq!(after.staged_runs - t.staged_runs, 1);
+    assert_eq!(after.staged_pixels - t.staged_pixels, 32 * 32);
+    assert!(after.staged_peak_bytes > 0);
+}
+
+#[cfg(feature = "gpu-profile")]
+#[test]
+fn regression_gpu_trace_counts_clip_mask_uploads() {
+    use fusuma_render::PathCmd;
+    let Some(mut g) = gpu(64, 64) else { return };
+    let path = [
+        PathCmd::MoveTo(Point::new(1, 1)),
+        PathCmd::LineTo(Point::new(50, 1)),
+        PathCmd::LineTo(Point::new(1, 50)),
+        PathCmd::Close,
+    ];
+    g.save().unwrap();
+    assert!(g.clip_path(&path).unwrap());
+    g.fill_rect(Rect::new(0, 0, 64, 64), 0, Color::WHITE)
+        .unwrap();
+    g.flush();
+    let t = g.trace();
+    assert_eq!(t.clip_uploads, 1);
+    assert_eq!(t.clip_pixels, 49 * 49);
+    assert_eq!(t.clip_stage_bytes, 49 * 256);
+    assert_eq!(t.clip_stage_bytes, t.staged_bytes);
+    assert_eq!(t.staged_runs, 0);
+}
+
+#[cfg(feature = "gpu-profile")]
+#[test]
+fn regression_gpu_trace_counts_path_hit_and_miss() {
+    use fusuma_render::PathCmd;
+    let Some(mut g) = gpu(64, 64) else { return };
+    let path = [
+        PathCmd::MoveTo(Point::new(2, 2)),
+        PathCmd::LineTo(Point::new(30, 2)),
+        PathCmd::LineTo(Point::new(4, 30)),
+        PathCmd::Close,
+    ];
+    let before = g.trace();
+    g.fill_path(&path, Color::WHITE).unwrap();
+    g.fill_path(&path, Color::WHITE).unwrap();
+    g.flush();
+    let after = g.trace();
+    assert_eq!(after.path_misses - before.path_misses, 1);
+    assert_eq!(after.path_hits - before.path_hits, 1);
+}
+
+#[cfg(feature = "gpu-profile")]
+#[test]
+fn regression_gpu_trace_distinguishes_glyph_reuse_and_cpu_fallbacks() {
+    use fusuma_render::{Affine, PathCmd, TextStyle, Uniforms};
+    let Some(mut g) = gpu(128, 64) else { return };
+    let style = TextStyle::new(20, Color::WHITE);
+    g.draw_text("Trace", Point::new(5, 5), &style).unwrap();
+    g.flush();
+    let first = g.trace();
+    assert!(first.glyph_atlas_misses > 0);
+    assert!(first.atlas_bytes > 0);
+    g.draw_text("Trace", Point::new(5, 5), &style).unwrap();
+    g.flush();
+    let second = g.trace();
+    assert!(second.glyph_atlas_hits > first.glyph_atlas_hits);
+    assert_eq!(second.glyph_atlas_misses, first.glyph_atlas_misses);
+    g.transform(Affine::scale(2.0, 2.0)).unwrap();
+    let p = [
+        PathCmd::MoveTo(Point::new(1, 1)),
+        PathCmd::LineTo(Point::new(15, 2)),
+        PathCmd::LineTo(Point::new(2, 15)),
+        PathCmd::Close,
+    ];
+    g.fill_path(&p, Color::WHITE).unwrap();
+    g.stroke_path(&p, 2, Color::WHITE).unwrap();
+    g.draw_shader(Rect::new(0, 0, 8, 8), 0, &BrokenKernel, Uniforms::at(0))
+        .unwrap();
+    g.flush();
+    let after = g.trace();
+    assert_eq!(after.path_cpu_fallbacks - second.path_cpu_fallbacks, 2);
+    assert_eq!(after.shader_cpu_fallbacks - second.shader_cpu_fallbacks, 1);
+    assert!(after.staged_pixels > second.staged_pixels);
+}
+
+#[cfg(feature = "gpu-profile")]
+#[test]
+fn regression_gpu_trace_categorizes_gradient_and_shader_uploads() {
+    use fusuma_render::{Gradient, Uniforms};
+    let Some(mut g) = gpu(64, 64) else { return };
+    let before = g.trace();
+    g.fill_gradient(
+        Rect::new(1, 1, 10, 20),
+        0,
+        Gradient::vertical(Color::BLACK, Color::WHITE),
+    )
+    .unwrap();
+    g.flush();
+    let linear = g.trace();
+    assert_eq!(linear.ramp_bytes - before.ramp_bytes, 80);
+    g.fill_gradient(
+        Rect::new(2, 2, 10, 20),
+        0,
+        Gradient::radial(Color::BLACK, Color::WHITE),
+    )
+    .unwrap();
+    g.flush();
+    let radial = g.trace();
+    assert_eq!(radial.mask_bytes - linear.mask_bytes, 1024 + 200);
+    assert!(radial.mask_peak_bytes >= 1024 + 200);
+    g.draw_shader(Rect::new(4, 4, 10, 10), 0, &Ink, Uniforms::at(1))
+        .unwrap();
+    g.flush();
+    let shader = g.trace();
+    assert!(shader.shader_bytes > radial.shader_bytes);
+    assert_eq!(
+        g.sent(),
+        shader.sprite_bytes
+            + shader.quad_bytes
+            + shader.staged_bytes
+            + shader.mask_bytes
+            + shader.atlas_bytes
+            + shader.shader_bytes
+            + shader.ramp_bytes
+    );
+}
+
+#[cfg(feature = "gpu-profile")]
+#[test]
+fn regression_gpu_trace_counts_clipped_path_and_atlas_rotation() {
+    use fusuma_render::{PathCmd, TextStyle};
+    let Some(mut g) = gpu(64, 64) else { return };
+    let huge = [
+        PathCmd::MoveTo(Point::new(1, 1)),
+        PathCmd::LineTo(Point::new(2000, 1)),
+        PathCmd::LineTo(Point::new(1, 2000)),
+        PathCmd::Close,
+    ];
+    g.fill_path(&huge, Color::WHITE).unwrap();
+    g.flush();
+    assert_eq!(g.trace().path_clipped, 1);
+    g.keep_at_most(1024);
+    let style = TextStyle::new(20, Color::WHITE);
+    for i in 0..10 {
+        g.draw_text(
+            if i % 2 == 0 {
+                "ABCDEFGHIJ"
+            } else {
+                "KLMNOPQRST"
+            },
+            Point::new(0, 0),
+            &style,
+        )
+        .unwrap();
+    }
+    g.flush();
+    assert!(g.trace().atlas_rotations > 0);
+}
+
+#[cfg(feature = "gpu-profile")]
+#[test]
+fn regression_gpu_trace_counts_colr_atlas_reuse() {
+    use fusuma_render::TextStyle;
+    let Some(mut g) = gpu(128, 64) else { return };
+    assert!(g.add_fallback_font(COLR));
+    let style = TextStyle::new(32, Color::WHITE);
+    g.draw_text("\u{f0100}", Point::new(5, 5), &style).unwrap();
+    g.flush();
+    let first = g.trace();
+    assert_eq!(first.glyph_atlas_misses, 1);
+    assert_eq!(first.glyph_atlas_hits, 0);
+    g.draw_text("\u{f0100}", Point::new(5, 5), &style).unwrap();
+    g.flush();
+    let second = g.trace();
+    assert_eq!(second.glyph_atlas_hits, 1);
+    assert_eq!(second.glyph_atlas_misses, 1);
+}

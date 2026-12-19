@@ -708,6 +708,10 @@ pub(crate) struct GlyphSink {
     pub glyphs: alloc::vec::Vec<SunkGlyph>,
     pub alpha: alloc::vec::Vec<u8>,
     pub atlas: crate::gpu::atlas::Atlas,
+    #[cfg(feature = "gpu-profile")]
+    pub atlas_hits: u64,
+    #[cfg(feature = "gpu-profile")]
+    pub atlas_misses: u64,
 }
 
 /// A glyph in a [`GlyphSink`]: its box (device pixels, inside the clip), its colour, and where its first row starts
@@ -2353,6 +2357,12 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
             // A colour glyph kept in the atlas, a word a pixel, for the GPU to mix; one that does not fit is mixed
             // here (and goes up with what the CPU engine drew).
             let atlas = &mut sink.atlas;
+            #[cfg(feature = "gpu-profile")]
+            if atlas.glyphs.contains_key(&m.serial) {
+                sink.atlas_hits += 1;
+            } else {
+                sink.atlas_misses += 1;
+            }
             let kept = match atlas.glyphs.get(&m.serial) {
                 Some(&at) => Some(at),
                 // Every colour mask is kept by the CPU engine, so has a serial.
@@ -2414,6 +2424,12 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
             let area = [x0 as i32, y0 as i32, x1 as i32, y1 as i32];
             let first = (y0 - gy) as u32 * m.w + (x0 - gx) as u32;
             let atlas = &mut sink.atlas;
+            #[cfg(feature = "gpu-profile")]
+            if atlas.glyphs.contains_key(&m.serial) {
+                sink.atlas_hits += 1;
+            } else {
+                sink.atlas_misses += 1;
+            }
             let kept = match atlas.glyphs.get(&m.serial) {
                 Some(&at) => Some(at),
                 None if m.serial != 0 => {

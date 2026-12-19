@@ -1193,6 +1193,8 @@ retained (focus, scrolling, dialogs built in), one app for pixels and cells, `no
 
 ## Comparison benches and what the layout, view and renderer review found (2026-12-09)
 
+**ENG-03 / R1 profiling (partial):** opt-in GPU frame counters and paired dark/light gallery traces separate CPU submission from host-visible GPU completion. Cyberdeck List's hatch/dot control identifies a CPU rasterization lead; Cyberdeck GPU traces show substantial clip-mask uploads, not yet proven causal. Missing counters, presentation asymmetry and platform limits are in [ENGINE-COMPARISON](plans/ENGINE-COMPARISON.md#s-a--r1--first-frame-boundary-trace-partial).
+
 **Vello GPU oracle:** the existing RGB mean gate now has alpha-sensitive fixtures, per-tile/count guardrails and explicit missing-adapter reporting; set `SUMIE_GPU_REQUIRED=1` on GPU runners. Required Metal results and thresholds are documented in [ENGINE-COMPARISON](plans/ENGINE-COMPARISON.md); other adapters remain uncalibrated.
 
 **S-D retained-buffer slice:** identical sprite/quad batches reuse their last GPU instance bytes without skipping draws; a paired synthetic Metal trace sent 12,848 instead of 3,212,000 bytes across 250 repeated frames (CPU enqueue median paired ratio 0.623). The snapshot payload is capped, and this is not retained nodes, damage tracking or partial updates. Dynamic-scene measurements and limitations are in [ENGINE-COMPARISON](plans/ENGINE-COMPARISON.md).

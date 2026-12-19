@@ -61,6 +61,64 @@ fn checked(gpu: Result<Gpu, GpuError>, error: Option<wgpu::Error>) -> Result<Gpu
 /// as the CPU engine's RGBA8 and a window's framebuffer hold them.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
+/// Opt-in cumulative diagnostics. Sample only after an explicit frame flush; reading does not flush or wait.
+/// Staged pixels are 32-pixel dirty-tile rectangles, not exact changed pixels. Peaks are initialized staging bytes,
+/// not allocations or total scratch. Submit counts exclude fade, readback and external device submissions.
+#[cfg(feature = "gpu-profile")]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GpuTrace {
+    /// `draw_sprites` queue submissions.
+    pub draw_submits: u64,
+    /// Pipeline runs in those submissions (including mask runs).
+    pub runs: u64,
+    /// Instance buffer writes, by pipeline.
+    pub sprite_bytes: u64,
+    /// Quad instance buffer writes.
+    pub quad_bytes: u64,
+    /// CPU-drawn staging bytes, including row padding and mask-layer stage data.
+    pub staged_bytes: u64,
+    /// Per-frame path/glyph masks and image data sent to the masks buffer.
+    pub mask_bytes: u64,
+    /// Kept atlas buffer uploads.
+    pub atlas_bytes: u64,
+    /// Shader job and parameter uploads.
+    pub shader_bytes: u64,
+    /// Gradient ramp texture uploads.
+    pub ramp_bytes: u64,
+    /// CPU draw callbacks, including callbacks producing GPU coverage runs, not only pixel fallback.
+    pub cpu_callbacks: u64,
+    /// Shader calls routed to CPU evaluation (including transformed shaders).
+    pub shader_cpu_fallbacks: u64,
+    /// Fill and stroke path calls routed to the CPU target.
+    pub path_cpu_fallbacks: u64,
+    /// Glyph-atlas lookups that found an entry (not the CPU glyph-mask cache).
+    pub glyph_atlas_hits: u64,
+    /// Glyph-atlas lookups without an entry, including non-cacheable glyphs.
+    pub glyph_atlas_misses: u64,
+    /// Mask-layer uploads due to a changed clip serial.
+    pub clip_uploads: u64,
+    /// Sum of uploaded clip rectangle areas, without row padding.
+    pub clip_pixels: u64,
+    /// Padded bytes of clip masks staged; a subset of `staged_bytes` at a flushed boundary.
+    pub clip_stage_bytes: u64,
+    /// Dirty tile rectangles transferred from the CPU picture.
+    pub staged_runs: u64,
+    /// Sum of dirty tile rectangle areas; may overlap and include untouched pixels.
+    pub staged_pixels: u64,
+    /// Maximum initialized CPU staging buffer bytes at submission.
+    pub staged_peak_bytes: u64,
+    /// Maximum initialized per-frame masks buffer bytes at submission, including padding.
+    pub mask_peak_bytes: u64,
+    /// Complete-path coverage cache hits.
+    pub path_hits: u64,
+    /// Complete-path coverage cache misses.
+    pub path_misses: u64,
+    /// Paths ineligible for complete-path caching and rasterized with a clip.
+    pub path_clipped: u64,
+    /// GPU coverage atlas clear-all generations.
+    pub atlas_rotations: u64,
+}
+
 /// Why there is no GPU engine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GpuError {
@@ -484,6 +542,8 @@ pub struct Gpu {
     outside: std::collections::HashMap<u64, Outside>,
     /// The bytes sent to the GPU so far.
     sent: core::cell::Cell<u64>,
+    #[cfg(feature = "gpu-profile")]
+    trace: core::cell::Cell<GpuTrace>,
     /// How many times the picture was read back.
     reads: core::cell::Cell<u64>,
 }
@@ -761,6 +821,8 @@ impl Gpu {
             group_masks: Vec::new(),
             outside: std::collections::HashMap::new(),
             sent: core::cell::Cell::new(0),
+            #[cfg(feature = "gpu-profile")]
+            trace: core::cell::Cell::new(GpuTrace::default()),
             reads: core::cell::Cell::new(0),
         };
         Ok(gpu)
@@ -1186,6 +1248,20 @@ impl Gpu {
         self.shade.borrow().modules()
     }
 
+    /// Cumulative profiling counters; does not flush pending drawing. Available only with `gpu-profile`.
+    #[cfg(feature = "gpu-profile")]
+    #[must_use]
+    pub fn trace(&self) -> GpuTrace {
+        self.trace.get()
+    }
+
+    #[cfg(feature = "gpu-profile")]
+    fn trace_event(&self, f: impl FnOnce(&mut GpuTrace)) {
+        let mut trace = self.trace.get();
+        f(&mut trace);
+        self.trace.set(trace);
+    }
+
     fn send(&self, bytes: usize) {
         self.sent.set(self.sent.get() + bytes as u64);
     }
@@ -1269,6 +1345,11 @@ impl Gpu {
         if pending.runs.is_empty() {
             return;
         }
+        #[cfg(feature = "gpu-profile")]
+        self.trace_event(|t| {
+            t.draw_submits += 1;
+            t.runs += pending.runs.len() as u64;
+        });
         // Into buffers kept from draw to draw, made larger when they are too small. (A write to a buffer goes in
         // before the next submission's commands, after the ones submitted already: using one again is safe.)
         const SNAPSHOT_LIMIT: usize = 1 << 20;
@@ -1295,6 +1376,14 @@ impl Gpu {
             {
                 self.queue.write_buffer(b, 0, bytes);
                 self.send(bytes.len());
+                #[cfg(feature = "gpu-profile")]
+                self.trace_event(|t| {
+                    if slot == 0 {
+                        t.sprite_bytes += bytes.len() as u64;
+                    } else {
+                        t.quad_bytes += bytes.len() as u64;
+                    }
+                });
                 snapshots[slot].clear();
                 if bytes.len() <= SNAPSHOT_LIMIT {
                     snapshots[slot].extend_from_slice(bytes);
@@ -1322,12 +1411,20 @@ impl Gpu {
             .borrow_mut()
             .run(&self.device, &self.queue, &mut encoder);
         self.send(jobs);
+        #[cfg(feature = "gpu-profile")]
+        self.trace_event(|t| t.shader_bytes += jobs as u64);
         // What the CPU engine drew, into `drawn` first.
         let mut staged = self.staged.borrow_mut();
         if !staged.bytes.is_empty() {
             self.queue
                 .write_buffer(&self.stage, 0, bytemuck::cast_slice(&staged.bytes));
             self.send(staged.bytes.len() * 4);
+            #[cfg(feature = "gpu-profile")]
+            self.trace_event(|t| {
+                let n = staged.bytes.len() as u64 * 4;
+                t.staged_bytes += n;
+                t.staged_peak_bytes = t.staged_peak_bytes.max(n);
+            });
             for &(offset, step, which, at, (w, h)) in &staged.boxes {
                 encoder.copy_buffer_to_texture(
                     wgpu::TexelCopyBufferInfo {
@@ -1437,6 +1534,11 @@ impl Gpu {
             bytes.resize(n, 0);
             self.queue.write_buffer(&self.masks, 0, &bytes);
             self.send(n);
+            #[cfg(feature = "gpu-profile")]
+            self.trace_event(|t| {
+                t.mask_bytes += n as u64;
+                t.mask_peak_bytes = t.mask_peak_bytes.max(n as u64);
+            });
             bytes.clear();
         }
         drop(bytes);
@@ -1533,6 +1635,11 @@ impl Gpu {
     /// Puts on the box `d` of what the CPU engine drew, and makes it transparent again.
     fn put_run(&self, d: Dirty) {
         let (w, h) = ((d.x1 - d.x0) as u32, (d.y1 - d.y0) as u32);
+        #[cfg(feature = "gpu-profile")]
+        self.trace_event(|t| {
+            t.staged_runs += 1;
+            t.staged_pixels += u64::from(w) * u64::from(h);
+        });
         // Room for it wide, whichever it is.
         let more = u64::from(stride(w, 8)) * u64::from(h);
         if self.staged.borrow().bytes.len() as u64 * 4 + more > self.stage.size() {
@@ -1583,6 +1690,8 @@ impl Gpu {
 
     /// Draws with the CPU engine; what it drew goes on as a sprite.
     fn cpu<R>(&mut self, f: impl FnOnce(&mut Cpu) -> R) -> R {
+        #[cfg(feature = "gpu-profile")]
+        self.trace_event(|t| t.cpu_callbacks += 1);
         f(self.cpu.get_mut())
     }
 
@@ -1676,6 +1785,12 @@ impl Gpu {
                 out[..row.len()].copy_from_slice(row);
             }
             self.mask_layers[k] = Some(serial);
+            #[cfg(feature = "gpu-profile")]
+            self.trace_event(|t| {
+                t.clip_uploads += 1;
+                t.clip_pixels += u64::from(area.w) * u64::from(area.h);
+                t.clip_stage_bytes += more;
+            });
             let pending = self.pending.get_mut();
             let u = pending.uploads.len();
             pending.uploads.push((k as u32, area, offset));
@@ -1894,6 +2009,8 @@ impl Gpu {
         }
         let (offset, clip) = self.cpu.get_mut().gpu_where();
         let Some(bounds) = kept::local_box(path, stroke, offset) else {
+            #[cfg(feature = "gpu-profile")]
+            self.trace_event(|t| t.path_clipped += 1);
             let mut cut = core::mem::take(&mut self.cut);
             let ok =
                 self.cut_path(path, stroke, &mut cut) && self.put_cut(&cut, color, (0, 0), clip);
@@ -1906,10 +2023,14 @@ impl Gpu {
         let mut kept = core::mem::take(&mut self.kept);
         let ok = match kept.get(path, stroke) {
             Some(cut) => {
+                #[cfg(feature = "gpu-profile")]
+                self.trace_event(|t| t.path_hits += 1);
                 self.atlas_path(cut);
                 self.put_cut(cut, color, delta, clip)
             }
             None => {
+                #[cfg(feature = "gpu-profile")]
+                self.trace_event(|t| t.path_misses += 1);
                 let mut cut = core::mem::take(&mut self.cut);
                 cut.clear();
                 let spans = self.spans.get_mut();
@@ -2474,6 +2595,8 @@ impl Gpu {
         if let Some((at, bytes)) = atlas.upload() {
             self.queue.write_buffer(&self.masks, u64::from(at), bytes);
             self.send(bytes.len());
+            #[cfg(feature = "gpu-profile")]
+            self.trace_event(|t| t.atlas_bytes += bytes.len() as u64);
             atlas.uploaded();
         }
     }
@@ -2481,6 +2604,8 @@ impl Gpu {
     /// Empties the atlas when it is nearly full, what waits drawn first. Only between draws.
     fn atlas_room(&mut self) {
         if self.glyphs.as_ref().is_some_and(|g| g.atlas.nearly_full()) {
+            #[cfg(feature = "gpu-profile")]
+            self.trace_event(|t| t.atlas_rotations += 1);
             self.draw_sprites();
             if let Some(g) = self.glyphs.as_mut() {
                 g.atlas.empty();
@@ -2500,6 +2625,8 @@ impl Gpu {
         }
         let at = at?;
         self.send(colors.len() * 4);
+        #[cfg(feature = "gpu-profile")]
+        self.trace_event(|t| t.ramp_bytes += (colors.len() * 4) as u64);
         self.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.atlas,
@@ -2679,6 +2806,8 @@ impl Renderer for Gpu {
                 return Ok(());
             }
         }
+        #[cfg(feature = "gpu-profile")]
+        self.trace_event(|t| t.shader_cpu_fallbacks += 1);
         self.cpu(|c| c.draw_shader(rect, radius, shader, uniforms))
     }
 
@@ -3039,6 +3168,8 @@ impl Renderer for Gpu {
         if color.a == 0 || (self.quads_ok() && self.path_mask(path, None, color)) {
             return Ok(());
         }
+        #[cfg(feature = "gpu-profile")]
+        self.trace_event(|t| t.path_cpu_fallbacks += 1);
         self.cpu(|c| c.fill_path(path, color))
     }
 
@@ -3054,6 +3185,8 @@ impl Renderer for Gpu {
         {
             return Ok(());
         }
+        #[cfg(feature = "gpu-profile")]
+        self.trace_event(|t| t.path_cpu_fallbacks += 1);
         self.cpu(|c| c.stroke_path(path, width, color))
     }
 
@@ -3117,9 +3250,19 @@ impl Renderer for Gpu {
         let mut sink = self.glyphs.take().unwrap_or_default();
         sink.glyphs.clear();
         sink.alpha.clear();
+        #[cfg(feature = "gpu-profile")]
+        {
+            sink.atlas_hits = 0;
+            sink.atlas_misses = 0;
+        }
         self.cpu.get_mut().glyph_sink = Some(sink);
         let r = self.cpu(|c| c.draw_text(text, at, style));
         let mut sink = self.cpu.get_mut().glyph_sink.take().unwrap_or_default();
+        #[cfg(feature = "gpu-profile")]
+        self.trace_event(|t| {
+            t.glyph_atlas_hits += sink.atlas_hits;
+            t.glyph_atlas_misses += sink.atlas_misses;
+        });
         self.put_glyphs(&mut sink);
         self.glyphs = Some(sink);
         r
