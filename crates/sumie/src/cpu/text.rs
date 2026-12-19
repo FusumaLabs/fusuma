@@ -3,7 +3,7 @@
 //! and sixteenth of a pixel across (the baseline on a whole pixel). A colour glyph (COLR, an emoji) is worked out by
 //! [`color`](super::color) and kept with its colours.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
@@ -30,8 +30,10 @@ const HINTING: HintingOptions = HintingOptions {
     },
 };
 
-/// How many glyph masks are kept before the cache is emptied and starts again.
+/// Target glyph-mask count; insertion may temporarily exceed this by one.
 const KEPT: usize = 4096;
+/// Bound eviction work for one insertion, even when every entry was recently used.
+const EVICT_PROBES: usize = 8;
 
 /// What a mask is the coverage of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -63,12 +65,53 @@ pub(super) struct Mask {
     pub serial: u64,
 }
 
+/// A bounded second-chance clock: the queue contains each live key exactly once.
+#[derive(Debug, Default)]
+struct MaskCache {
+    entries: BTreeMap<Key, CachedMask>,
+    order: VecDeque<Key>,
+}
+
+#[derive(Debug)]
+struct CachedMask {
+    mask: Mask,
+    recent: bool,
+}
+
+impl MaskCache {
+    fn get_or_insert(&mut self, key: Key, make: impl FnOnce() -> Mask) -> &Mask {
+        // At most eight probes before the next glyph, including when it is a hit.
+        // One insertion may temporarily take the cache to KEPT + 1 entries.
+        if self.entries.len() > KEPT {
+            for probe in 0..EVICT_PROBES {
+                let oldest = self.order.pop_front().expect("each cached mask is queued");
+                let entry = self.entries.get_mut(&oldest).expect("queued mask exists");
+                if !entry.recent || probe + 1 == EVICT_PROBES {
+                    self.entries.remove(&oldest);
+                    break;
+                }
+                entry.recent = false;
+                self.order.push_back(oldest);
+            }
+        }
+        let entry = self.entries.entry(key).or_insert_with(|| {
+            self.order.push_back(key);
+            CachedMask {
+                mask: make(),
+                recent: true,
+            }
+        });
+        entry.recent = true;
+        &entry.mask
+    }
+}
+
 /// The layout engine and the glyph masks of one renderer.
 #[derive(Default)]
 pub(super) struct Glyphs {
     engine: RefCell<Option<TextEngine>>,
     fonts: fusuma_fonts::FontSet,
-    masks: BTreeMap<Key, Mask>,
+    masks: MaskCache,
     /// A hinting instance for each font and size (pixels per em in 1/64); `None` where the font cannot be hinted.
     hints: BTreeMap<((u64, u32), u32), Option<HintingInstance>>,
     /// Whether each font met has colour glyphs.
@@ -85,7 +128,7 @@ pub(super) struct Glyphs {
 impl core::fmt::Debug for Glyphs {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Glyphs")
-            .field("masks", &self.masks.len())
+            .field("masks", &self.masks.entries.len())
             .finish_non_exhaustive()
     }
 }
@@ -101,7 +144,7 @@ impl Glyphs {
         Self {
             engine: RefCell::new(None),
             fonts,
-            masks: BTreeMap::new(),
+            masks: MaskCache::default(),
             hints: BTreeMap::new(),
             colored: BTreeMap::new(),
             fallbacks: Vec::new(),
@@ -204,10 +247,6 @@ impl Glyphs {
             colored,
             serial,
         } = kept;
-        if masks.len() > KEPT {
-            masks.clear();
-            hints.clear();
-        }
         for run in &laid.runs {
             let font = (run.font.data.id(), run.font.index);
             let ppem = (run.size * 64.0 + 0.5) as u32;
@@ -230,15 +269,19 @@ impl Glyphs {
                     sub,
                     fg,
                 };
-                let mask = masks.entry(key).or_insert_with(|| {
+                let mask = masks.get_or_insert(key, || {
                     *serial += 1;
                     let made = if color
                         && let Some(m) = paint_color(&run.font, g.id, run.size, sub, fg)
                     {
                         m
                     } else {
+                        let hint_key = (font, ppem);
+                        if hints.len() >= KEPT && !hints.contains_key(&hint_key) {
+                            hints.pop_first();
+                        }
                         let hint = hints
-                            .entry((font, ppem))
+                            .entry(hint_key)
                             .or_insert_with(|| hinting(&run.font, run.size));
                         rasterize(&run.font, g.id, run.size, sub, hint.as_ref()).unwrap_or_default()
                     };
@@ -257,7 +300,7 @@ impl Glyphs {
 
 /// What [`Glyphs::place`] keeps and adds to.
 struct Kept<'a> {
-    masks: &'a mut BTreeMap<Key, Mask>,
+    masks: &'a mut MaskCache,
     hints: &'a mut BTreeMap<((u64, u32), u32), Option<HintingInstance>>,
     colored: &'a mut BTreeMap<(u64, u32), bool>,
     serial: &'a mut u64,
@@ -506,9 +549,9 @@ mod tests {
         let mut g = Glyphs::default();
         lay(&mut g, "Hi", 20, (0.0, 0.0));
         assert!(
-            g.masks.keys().all(|k| k.ppem == 1058),
+            g.masks.entries.keys().all(|k| k.ppem == 1058),
             "{:?}",
-            g.masks.keys()
+            g.masks.entries.keys()
         );
         assert_eq!(g.hints.keys().map(|k| k.1).collect::<Vec<_>>(), [1058]);
     }
@@ -551,7 +594,100 @@ mod tests {
     }
 
     #[test]
-    fn the_masks_kept_are_emptied_only_when_there_are_more_than_the_most() {
+    fn regression_hot_glyph_survives_capacity_pressure() {
+        let mut g = Glyphs::default();
+        let (_, first) = lay(&mut g, "Hot", 20, (0.0, 0.0));
+        assert_eq!(first.len(), 3);
+        for glyph in 0..KEPT as u32 {
+            g.masks.get_or_insert(
+                Key {
+                    font: (0, 0),
+                    glyph,
+                    ppem: 0,
+                    sub: 0,
+                    fg: 0,
+                },
+                Mask::default,
+            );
+        }
+        let (_, after) = lay(&mut g, "Hot", 20, (0.0, 0.0));
+        assert_eq!(
+            first.iter().map(|g| g.1.serial).collect::<Vec<_>>(),
+            after.iter().map(|g| g.1.serial).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    #[ignore = "cache frame benchmark, run by hand"]
+    fn glyph_cache_cliff_distribution() {
+        use std::time::Instant;
+        let text = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789ΑΒΓΔЕЖЗИ";
+        let hot_text = "Hot cache line 0123456789";
+        for (label, sizes) in [("0.9x", 51), ("1.1x", 65), ("2x", 117)] {
+            let mut glyphs = Glyphs::default();
+            let (mut frames, mut hot_times) = (Vec::new(), Vec::new());
+            let (mut misses, mut checksum) = (0u64, 0u64);
+            for i in 0..(sizes * 3) {
+                let size = 10 + (i % sizes) as u32;
+                let frame_start = Instant::now();
+                let (_, cold) = lay(&mut glyphs, text, size, (0.0, 0.0));
+                let before = glyphs.serial;
+                let hot_start = Instant::now();
+                let (_, hot) = lay(&mut glyphs, hot_text, 20, (0.0, 0.0));
+                let hot_us = hot_start.elapsed().as_secs_f64() * 1e6;
+                let frame_us = frame_start.elapsed().as_secs_f64() * 1e6;
+                if i >= sizes {
+                    hot_times.push(hot_us);
+                    frames.push(frame_us);
+                    misses += glyphs.serial - before;
+                    for (_, mask) in cold.iter().chain(&hot) {
+                        for b in &mask.alpha {
+                            checksum = checksum.wrapping_mul(31).wrapping_add(u64::from(*b));
+                        }
+                    }
+                }
+            }
+            frames.sort_by(f64::total_cmp);
+            hot_times.sort_by(f64::total_cmp);
+            let stats = |samples: &[f64]| {
+                (
+                    samples[samples.len() / 2],
+                    samples[samples.len() * 95 / 100],
+                    samples[samples.len() * 99 / 100],
+                    samples[samples.len() - 1],
+                )
+            };
+            let frame = stats(&frames);
+            let hot = stats(&hot_times);
+            let payload: usize = glyphs
+                .masks
+                .entries
+                .values()
+                .map(|e| {
+                    e.mask.alpha.capacity()
+                        + e.mask.colors.capacity() * core::mem::size_of::<Color>()
+                })
+                .sum();
+            let aux = glyphs.masks.order.capacity() * core::mem::size_of::<Key>();
+            std::println!(
+                "glyph {label} samples {} frame {:.1} {:.1} {:.1} {:.1} hot {:.1} {:.1} {:.1} {:.1} misses {misses} lookups {} live {} payload {payload} aux {aux} checksum {checksum:016x}",
+                frames.len(),
+                frame.0,
+                frame.1,
+                frame.2,
+                frame.3,
+                hot.0,
+                hot.1,
+                hot.2,
+                hot.3,
+                frames.len() * hot_text.chars().count(),
+                glyphs.masks.entries.len()
+            );
+        }
+    }
+
+    #[test]
+    fn regression_mask_cache_is_bounded_and_keeps_recent_glyphs() {
         let dummy = |glyph| Key {
             font: (0, 0),
             glyph,
@@ -560,19 +696,98 @@ mod tests {
             fg: 0,
         };
         let mut g = Glyphs::default();
-        for i in 0..KEPT as u32 {
-            g.masks.insert(dummy(i), Mask::default());
-        }
-        // As many as the most: none goes. One more: they all go before the next is made.
-        lay(&mut g, "H", 20, (0.0, 0.0));
-        assert_eq!(g.masks.len(), KEPT + 1);
-        lay(&mut g, "e", 20, (0.0, 0.0));
-        assert_eq!(g.masks.len(), 1);
-        // Few: kept (the same mask, the same serial).
         let (_, a) = lay(&mut g, "e", 20, (0.0, 0.0));
+        for i in 0..(KEPT as u32 * 2) {
+            g.masks.get_or_insert(dummy(i), Mask::default);
+            if i % 16 == 0 {
+                lay(&mut g, "e", 20, (0.0, 0.0));
+            }
+            assert!(g.masks.entries.len() <= KEPT + 1);
+            assert_eq!(g.masks.entries.len(), g.masks.order.len());
+        }
         let (_, b) = lay(&mut g, "e", 20, (0.0, 0.0));
         assert_eq!(a[0].1.serial, b[0].1.serial);
-        assert_eq!(g.masks.len(), 1);
+    }
+
+    #[test]
+    fn regression_a_hit_at_capacity_does_not_evict_any_mask() {
+        let key = |glyph| Key {
+            font: (0, 0),
+            glyph,
+            ppem: 0,
+            sub: 0,
+            fg: 0,
+        };
+        let mut cache = MaskCache::default();
+        for glyph in 0..KEPT as u32 {
+            cache.get_or_insert(key(glyph), Mask::default);
+        }
+        cache.get_or_insert(key(0), || panic!("a cached mask is not rebuilt"));
+        assert_eq!(cache.entries.len(), KEPT);
+        assert_eq!(cache.order.len(), KEPT);
+        assert_eq!(cache.order.front(), Some(&key(0)));
+    }
+
+    #[test]
+    fn regression_evicted_key_is_recreated_without_stale_mask() {
+        let key = |glyph| Key {
+            font: (0, 0),
+            glyph,
+            ppem: 0,
+            sub: 0,
+            fg: 0,
+        };
+        let mut cache = MaskCache::default();
+        for glyph in 0..=KEPT as u32 {
+            cache.get_or_insert(key(glyph), || Mask {
+                serial: u64::from(glyph) + 1,
+                ..Mask::default()
+            });
+        }
+        // Every entry is recent, so the eighth bounded probe is evicted.
+        cache.get_or_insert(key(7), || Mask {
+            serial: 99_999,
+            ..Mask::default()
+        });
+        assert_eq!(cache.entries.get(&key(7)).unwrap().mask.serial, 99_999);
+        assert_eq!(cache.entries.len(), KEPT + 1);
+        assert_eq!(cache.order.len(), KEPT + 1);
+    }
+
+    #[test]
+    fn regression_real_glyph_recreated_after_eviction_has_identical_coverage() {
+        let mut glyphs = Glyphs::default();
+        let (_, before) = lay(&mut glyphs, "H", 20, (0.0, 0.0));
+        for glyph in 0..(KEPT as u32 * 2) {
+            let key = Key {
+                font: (0, 0),
+                glyph,
+                ppem: 0,
+                sub: 0,
+                fg: 0,
+            };
+            glyphs.masks.get_or_insert(key, Mask::default);
+        }
+        let (_, after) = lay(&mut glyphs, "H", 20, (0.0, 0.0));
+        let (a, b) = (&before[0].1, &after[0].1);
+        assert_ne!(a.serial, b.serial);
+        assert_eq!((a.left, a.top, a.w, a.h), (b.left, b.top, b.w, b.h));
+        assert_eq!(a.alpha, b.alpha);
+        assert_eq!(a.colors, b.colors);
+    }
+
+    #[test]
+    fn regression_hint_cache_is_bounded_when_sizes_change() {
+        let mut glyphs = Glyphs::default();
+        for size in 0..KEPT as u32 {
+            glyphs.hints.insert(((0, 0), size), None);
+        }
+        lay(&mut glyphs, "A", 20, (0.0, 0.0));
+        assert_eq!(glyphs.hints.len(), KEPT);
+        assert!(!glyphs.hints.contains_key(&((0, 0), 0)));
+        let before = glyphs.hints.keys().copied().collect::<Vec<_>>();
+        lay(&mut glyphs, "B", 20, (0.0, 0.0));
+        assert_eq!(glyphs.hints.keys().copied().collect::<Vec<_>>(), before);
     }
 
     #[cfg(feature = "icons")]
