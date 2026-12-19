@@ -87,6 +87,70 @@ mod tests {
     }
 
     #[test]
+    fn regression_dense_packer_matches_independent_first_fit_with_holes() {
+        fn reference(
+            occupied: &mut [[bool; 8]; 24],
+            cols: usize,
+            span: usize,
+            rows: usize,
+        ) -> Option<(u32, u32)> {
+            for row in 0..=occupied.len().saturating_sub(rows) {
+                for col in 0..=cols - span {
+                    if occupied[row..row + rows]
+                        .iter()
+                        .all(|line| line[col..col + span].iter().all(|&used| !used))
+                    {
+                        for line in &mut occupied[row..row + rows] {
+                            line[col..col + span].fill(true);
+                        }
+                        return Some((row as u32, col as u32));
+                    }
+                }
+            }
+            None
+        }
+        let mut seed = 31337u64;
+        let mut next = |limit: u32| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((seed >> 33) as u32) % limit
+        };
+        for cols in 2..=8 {
+            for case in 0..200 {
+                let mut taken = [0u8; 24];
+                let mut occupied = [[false; 8]; 24];
+                let mut packer = Packer::new(cols as u8, &mut taken);
+                for step in 0..48 {
+                    // Alternating wide and narrow children leaves persistent holes;
+                    // random heights make a placement depend on several rows.
+                    let span = if step % 4 < 2 {
+                        cols - 1
+                    } else {
+                        1 + next(cols as u32) as usize
+                    };
+                    let rows = 1 + next(4) as usize;
+                    let expected = reference(&mut occupied, cols, span, rows);
+                    let actual = packer.place(&mut taken, span as u32, rows as u32);
+                    assert_eq!(
+                        actual, expected,
+                        "cols={cols}, case={case}, step={step}, span={span}, rows={rows}"
+                    );
+                    for (bits, line) in taken.iter().zip(occupied.iter()) {
+                        for (col, &used) in line[..cols].iter().enumerate() {
+                            assert_eq!(
+                                (*bits & (1 << col)) != 0,
+                                used,
+                                "cols={cols}, case={case}, step={step}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn too_few_rows_is_said_not_overrun() {
         let mut taken = [0u8; 2];
         let mut p = Packer::new(2, &mut taken);

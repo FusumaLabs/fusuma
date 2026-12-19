@@ -39,7 +39,7 @@ Checked local `main` at `2c592c8` with CodeGraph and native source/commit inspec
 
 ## Layout — both walks, one shared sizing rule
 
-- [ ] **LAY-03 · T-A remainder / L6:** Separate fallback sibling visits from packing row probes. Pin scratchless behavior and test adversarial holes against brute-force first-fit. Publish scaling counters, timings and scratch bytes.
+- [ ] **LAY-03 · T-A remainder / L6:** The scratchless reading-order test pins exact sibling visits at batch boundaries and at 1,600/3,200/6,400 reverse-ordered children; an independent brute-force first-fit reference checks persistent holes and multi-row spans. Packing row-probe counters, timings and scratch-byte evidence remain open; the fallback remains quadratic and is not an allocation-free asymptotic fix.
 - [ ] **LAY-04 · D4/W4–W5 / L5:** Standalone layout bench and Taffy scoreboard for both walks. Include 15/16/17-column crossings, dense/ordinary grids, fractional lengths and wrapped grow/shrink. Record exact, rounded, unsupported, skipped and failed separately. Establish baseline before widening capacity.
 - [ ] **LAY-05 · D4/A11b:** Rerun 32 + 11 mutation timeouts in isolation. Record caught, equivalent and unresolved separately; do not silently drop timeouts.
 - [ ] **LAY-06 · Correctness item 5 / L6:** Test deep wrap/percent/ratio settling against an extra full pass; either reproduce and specify deterministic fallback or record a negative result. Specify scratch large → short → large cell observability.

@@ -2008,6 +2008,79 @@ mod dirty_tests {
     }
 
     #[test]
+    fn regression_scratchless_dense_walk_has_bounded_batch_rescans() {
+        use super::{BATCH, Cells, Kids};
+        use core::cell::Cell;
+
+        struct Reverse {
+            n: usize,
+            visits: Cell<usize>,
+            reads: Cell<usize>,
+        }
+        impl Nodes for Reverse {
+            type Id = usize;
+            fn style(&self, _: usize) -> Style {
+                Style::DEFAULT
+            }
+            fn parent(&self, id: usize) -> Option<usize> {
+                (id > 0).then_some(0)
+            }
+            fn first_child(&self, id: usize) -> Option<usize> {
+                (id == 0 && self.n > 0).then_some(1)
+            }
+            fn next_sibling(&self, id: usize) -> Option<usize> {
+                self.visits.set(self.visits.get() + 1);
+                (id < self.n).then_some(id + 1)
+            }
+            fn measured(&self, _: usize) -> Size {
+                Size::default()
+            }
+            fn set_measured(&mut self, _: usize, _: Size) {}
+            fn rect(&self, _: usize) -> Rect {
+                Rect::default()
+            }
+            fn set_rect(&mut self, _: usize, _: Rect) {}
+            fn cell(&self, id: usize) -> Option<(u32, u32)> {
+                self.reads.set(self.reads.get() + 1);
+                (id > 0).then_some(((self.n - id) as u32, 0))
+            }
+        }
+        assert_eq!(
+            BATCH, 16,
+            "update the documented visit bound if the batch size changes"
+        );
+        for n in [15, 16, 17, 31, 32, 33, 64, 65, 1600, 3200, 6400] {
+            let tree = Reverse {
+                n,
+                visits: Cell::new(0),
+                reads: Cell::new(0),
+            };
+            let batch = Batch::new();
+            let kids = Kids {
+                tree: &tree,
+                parent: 0,
+                dense: true,
+                batch: &batch,
+            };
+            let mut next = kids.first();
+            for id in (1..=n).rev() {
+                assert_eq!(next, Some(id), "n={n}");
+                next = kids.after(id);
+            }
+            assert_eq!(next, None);
+            // Every full batch triggers a following scan, even if it is empty;
+            // dense_mode discovers the reversal after one sibling visit and two cell reads.
+            let scans = n / BATCH + 1;
+            assert_eq!(tree.visits.get(), 1 + scans * n, "sibling visits for n={n}");
+            assert_eq!(
+                tree.reads.get(),
+                2 + scans * n + scans - 1,
+                "cell reads for n={n}"
+            );
+        }
+    }
+
+    #[test]
     fn regression_grid_row_sharing_depends_on_owned_height() {
         let style = Style::DEFAULT;
         assert!(!style.wrapping(false).own_height);
