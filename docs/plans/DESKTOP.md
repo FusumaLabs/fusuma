@@ -1,6 +1,6 @@
 # Desktop and mobile shells
 
-Status: the Linux/Android shell packages remain planned for 0.4 and later. An unpublished iOS gallery app host is now available as a simulator-only CPU baseline; it is not an iOS shell or a device-validated platform. Facts below marked "not verified" were not measured.
+Status: the shell packages remain planned for 0.4 and later. The Android showcase runs through the desktop host. An unpublished iOS gallery app host is available as a simulator-only CPU baseline; it is not an iOS shell or a device-validated platform. Facts below marked "not verified" were not measured.
 
 Goal: use Fusuma, `sumie` and `fusuma-anim` to build more than apps: a Wayland compositor and shell (Hyprland-like looks and
 animation), and the same look on Android as a launcher. Decisions so far:
@@ -27,7 +27,7 @@ animation), and the same look on Android as a launcher. Decisions so far:
 | [ ] | **D3. External image handle** | A typed `ExternalImage` in `fusuma-render` so a host passes "this texture" instead of pixels. Additive. The CPU engine refuses it with a typed error. | D2 |
 | [ ] | **D4. dmabuf import in sumie GPU** | Wrap a client dmabuf as a wgpu texture and sample it in the sprite pass: Vulkan `VK_EXT_external_memory_dma_buf` and `VK_EXT_image_drm_format_modifier` through `wgpu-hal` (`unsafe`, Linux and Vulkan only). Explicit-sync fences, buffer lifetime until the frame used it. | D3, Linux rig |
 | [ ] | **D5. Compositor effects** | Window open/close springs, workspace switches, blur and glass behind windows, rounded corners and shadows, from the existing Glass and Material 3 designs. | D2 (D4 for GPU) |
-| [ ] | **D6. Android host** | `fusuma-platform-mobile` `android` feature: a real surface, touch, soft keyboard, insets, back gesture, GPU through `wgpu`. First as a normal app; measure frame time and battery with continuous animation. | Android device |
+| [ ] | **D6. Android host** | Existing unpublished `examples/showcase-mobile` uses the desktop winit host, not the mobile scaffold. Android 14 arm64 emulator: sumie CPU gallery, touch, keyboard opening and ASCII key input, system-bar insets, Back dismissing a dialog, and Home/return preserving that dialog work. Cancelled touches no longer release. A GPU-enabled build fell back to CPU: its selected GLES surface offered RGBA but the presenter requires BGRA. Keyboard covered content without an observed inset update. IME composition, Vulkan presentation, other lifecycle and focus paths, cross-app clipboard, real hardware, battery and frame times remain open. | Android device |
 | [ ] | **D7. Android launcher** | Home screen, app switcher and quick-settings-style panels with Fusuma transitions. Other apps stay Android's. | D6 |
 | [ ] | **D8. Desktop pieces** | Settings, session daemons (use existing crates and D-Bus), file manager, terminal. One at a time. | D2 |
 

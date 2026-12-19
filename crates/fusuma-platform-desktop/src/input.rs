@@ -69,8 +69,8 @@ pub fn map_key(key: &WKey, shift: bool) -> Option<Key> {
         WKey::Named(NamedKey::ArrowRight) => Some(Key::Right),
         // Space is text: a text field types it, anything else is pressed by it (the toolkit decides).
         WKey::Named(NamedKey::Enter) => Some(Key::Activate),
-        // Escape closes a dialog (the toolkit sends `Dismissed`); nothing else uses it.
-        WKey::Named(NamedKey::Escape) => Some(Key::Cancel),
+        // Android Back is BrowserBack in winit; like Escape it dismisses a dialog.
+        WKey::Named(NamedKey::Escape | NamedKey::BrowserBack) => Some(Key::Cancel),
         _ => None,
     }
 }
@@ -150,13 +150,14 @@ fn round(v: f32) -> i32 {
 }
 
 /// The pointer events a touch phase makes: a lifted finger is an Up followed by Leave, because it hovers over
-/// nothing afterwards.
+/// nothing afterwards. A cancelled touch leaves without releasing, so it cannot click.
 #[must_use]
 pub fn touch(phase: TouchPhase, at: Point) -> [Option<Pointer>; 2] {
     match phase {
         TouchPhase::Started => [Some(Pointer::Down(at)), None],
         TouchPhase::Moved => [Some(Pointer::Move(at)), None],
-        TouchPhase::Ended | TouchPhase::Cancelled => [Some(Pointer::Up(at)), Some(Pointer::Leave)],
+        TouchPhase::Ended => [Some(Pointer::Up(at)), Some(Pointer::Leave)],
+        TouchPhase::Cancelled => [Some(Pointer::Leave), None],
     }
 }
 
@@ -249,7 +250,24 @@ mod tests {
     }
 
     #[test]
-    fn a_finger_is_down_move_then_up_and_leave_and_a_cancel_is_a_lift() {
+    fn regression_android_back_maps_to_cancel() {
+        assert_eq!(
+            map_key(&WKey::Named(NamedKey::BrowserBack), false),
+            Some(Key::Cancel)
+        );
+    }
+
+    #[test]
+    fn regression_cancelled_touch_never_releases() {
+        let p = Point::new(3, 4);
+        assert_eq!(
+            touch(TouchPhase::Cancelled, p),
+            [Some(Pointer::Leave), None]
+        );
+    }
+
+    #[test]
+    fn a_finger_is_down_move_then_up_and_leave() {
         let p = Point::new(3, 4);
         assert_eq!(
             touch(TouchPhase::Started, p),
@@ -260,7 +278,6 @@ mod tests {
             touch(TouchPhase::Ended, p),
             [Some(Pointer::Up(p)), Some(Pointer::Leave)]
         );
-        assert_eq!(touch(TouchPhase::Cancelled, p), touch(TouchPhase::Ended, p));
     }
 
     #[test]
