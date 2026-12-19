@@ -2724,6 +2724,47 @@ mod tests {
 
     #[cfg(all(feature = "box-model", feature = "alloc"))]
     #[test]
+    fn regression_dense_grid_rows_past_u16_do_not_overlap() {
+        let mut t = Tree::<0>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let g = t
+            .grid(
+                Some(root),
+                2,
+                Style::new()
+                    .width(Length::Fixed(20))
+                    .rows(Track::fixed(1))
+                    .align(CrossAlign::Stretch)
+                    .dense(true),
+            )
+            .unwrap();
+        let kids: Vec<_> = (0..4373)
+            .map(|_| {
+                t.spacer(Some(g), Style::new().span(2).row_span(15))
+                    .unwrap()
+            })
+            .collect();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 20, 70_000));
+        for i in [4368usize, 4369, 4370, 4372] {
+            assert_eq!(
+                t.dense_place(kids[i].index),
+                Some(((i * 15) as u32, 0)),
+                "child {i}"
+            );
+        }
+        assert_eq!(rect(&t, g).h, 4373 * 15);
+        for (i, &id) in kids.iter().enumerate() {
+            let r = rect(&t, id);
+            assert_eq!(r.y, (i * 15) as i32, "child {i}: {r:?}");
+            assert_eq!(r.h, 15, "child {i}: {r:?}");
+            if i > 0 {
+                assert!(rect(&t, kids[i - 1]).bottom() <= r.y);
+            }
+        }
+    }
+
+    #[cfg(all(feature = "box-model", feature = "alloc"))]
+    #[test]
     fn a_dense_grid_keeps_the_order_of_the_view_for_everything_but_the_places() {
         // Hidden children are skipped, the view's order is what the tree keeps, and a changed span moves the others.
         let mut t = Tree::<16>::new();

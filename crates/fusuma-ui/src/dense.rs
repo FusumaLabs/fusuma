@@ -24,7 +24,7 @@ const NONE: u16 = u16::MAX;
 struct Cell {
     next: u16,
     first: u16,
-    row: u16,
+    row: u32,
     col: u8,
 }
 
@@ -51,6 +51,26 @@ impl Table {
             cells: core::cell::RefCell::new(alloc::vec::Vec::new()),
         }
     }
+}
+
+/// If scratch is unexpectedly short, append occupied rows instead of placing a child at the origin.
+/// A tree has at most 65,535 nodes with row spans at most 15, so even one append per child fits u32.
+#[cfg(all(feature = "alloc", feature = "box-model"))]
+fn place(
+    packer: &mut tsubo::dense::Packer,
+    taken: &mut alloc::vec::Vec<u8>,
+    cols: u8,
+    span: u32,
+    rows: u32,
+) -> (u32, u32) {
+    if let Some(at) = packer.place(taken, span, rows) {
+        return at;
+    }
+    let row = taken.len();
+    let width = span.clamp(1, u32::from(cols));
+    let occupied = ((1u16 << width) - 1) as u8;
+    taken.resize(row + rows.max(1) as usize, occupied);
+    (row as u32, 0)
 }
 
 impl<const N: usize> Tree<N> {
@@ -99,7 +119,7 @@ impl<const N: usize> Tree<N> {
         #[cfg(all(feature = "alloc", feature = "box-model"))]
         {
             self.dense_cell(usize::from(c))
-                .map(|c| (u32::from(c.row), u32::from(c.col)))
+                .map(|c| (c.row, u32::from(c.col)))
         }
         #[cfg(not(all(feature = "alloc", feature = "box-model")))]
         {
@@ -131,14 +151,18 @@ impl<const N: usize> Tree<N> {
         }
         let mut taken: Vec<u8> = alloc::vec![0; rows];
         let mut packer = tsubo::dense::Packer::new(cols, &mut taken);
-        let mut placed: Vec<(u16, u8, u16)> = Vec::new();
+        let mut placed: Vec<(u32, u8, u16)> = Vec::new();
         let mut c = self.live(self.nodes[i].first);
         while let Some(ci) = c {
             let n = &self.nodes[usize::from(ci)];
-            let (row, col) = packer
-                .place(&mut taken, n.style.span_of(), n.style.rspan_of())
-                .unwrap_or_default();
-            placed.push((u16::try_from(row).unwrap_or(u16::MAX), col as u8, ci));
+            let (row, col) = place(
+                &mut packer,
+                &mut taken,
+                cols,
+                n.style.span_of(),
+                n.style.rspan_of(),
+            );
+            placed.push((row, col as u8, ci));
             c = self.live(n.next);
         }
         placed.sort_unstable();
@@ -155,5 +179,44 @@ impl<const N: usize> Tree<N> {
                 col,
             };
         }
+    }
+}
+
+#[cfg(all(test, feature = "alloc", feature = "box-model"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn regression_dense_table_reports_cells_before_layout_walk() {
+        use crate::tree::Style;
+        let mut tree = Tree::<0>::new();
+        let grid = tree.grid(None, 3, Style::new().dense(true)).unwrap();
+        let a = tree.spacer(Some(grid), Style::new().span(2)).unwrap();
+        let b = tree.spacer(Some(grid), Style::new().span(2)).unwrap();
+        let c = tree.spacer(Some(grid), Style::new().span(1)).unwrap();
+        assert_eq!(tree.first_in(usize::from(grid.index)), Some(a.index));
+        assert_eq!(tree.dense_place(a.index), Some((0, 0)));
+        assert_eq!(tree.dense_place(c.index), Some((0, 2)));
+        assert_eq!(tree.dense_place(b.index), Some((1, 0)));
+        assert_eq!(tree.after(usize::from(grid.index), a.index), Some(c.index));
+        assert_eq!(tree.after(usize::from(grid.index), c.index), Some(b.index));
+    }
+
+    #[test]
+    fn regression_short_dense_scratch_never_reuses_the_origin() {
+        let mut taken = alloc::vec![0; 1];
+        let mut packer = tsubo::dense::Packer::new(2, &mut taken);
+        assert_eq!(place(&mut packer, &mut taken, 2, 2, 1), (0, 0));
+        assert_eq!(place(&mut packer, &mut taken, 2, 1, 3), (1, 0));
+        assert_eq!(place(&mut packer, &mut taken, 2, 1, 3), (1, 1));
+        assert_eq!(taken, [3, 3, 3, 3]);
+
+        let mut taken = alloc::vec![];
+        let mut packer = tsubo::dense::Packer::new(3, &mut taken);
+        assert_eq!(place(&mut packer, &mut taken, 3, 9, 0), (0, 0));
+        assert_eq!(taken, [7]);
+        assert_eq!(place(&mut packer, &mut taken, 3, 0, 2), (1, 0));
+        assert_eq!(taken, [7, 1, 1]);
+        assert_eq!(place(&mut packer, &mut taken, 3, 1, 2), (1, 1));
     }
 }
