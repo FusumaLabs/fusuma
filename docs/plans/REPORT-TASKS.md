@@ -55,12 +55,17 @@ Checked local `main` at `2c592c8` with CodeGraph and native source/commit inspec
 
 - [ ] **AUD-04 · D3 follow-up:** Real browser focus, IME, accessibility and old-canvas input after forced fallback. Record the earlier waiver as a test gap, not a pass; carry it forward only with owner approval.
 - [ ] **AUD-05 · D6/P7 / U1:** Resolve every remaining legacy dimension guard entry; verify default and Material 3 themes, switching and hit regions.
+- [ ] **DESIGN-01 · P6 / component polish:** Review actual before/after renders, fix shared components rather than masking defects in the gallery, and preserve each design's identity. Work by family: actions and fields, navigation and lists, then cards/status/overlays. Check registered designs in light/dark, pointer/touch density, narrow layouts and interaction states. Record visual evidence, focus/contrast/hit targets, and layout/paint cost. See [POLISH.md](POLISH.md).
 - [x] **AUD-06a · D6 iOS simulator smoke:** `examples/gallery-ios` runs Sumie CPU through a UIKit scene (`f36c87f`). Existing screenshot `/tmp/sumie/fusuma-ios.png` (1206×2622); see [the host evidence](DESKTOP.md) for native regression tests and open interaction gaps.
-- [ ] **AUD-06b · D6 Android emulator smoke:** Reuse `examples/showcase-mobile` → `fusuma_platform_desktop::run_android`, packaged by `scripts/android.nu`. ROADMAP records historical emulator rendering, tap and Home/return; repeat on current HEAD and save evidence. Do not build a parallel host without a demonstrated gap.
+- [x] **AUD-06b · D6 Android emulator smoke:** Reused the NativeActivity gallery in `81dac8b`. Android 14 arm64 rendered Sumie CPU; touch, ASCII input, Back and Home/return exercised. Screenshots: `/tmp/sumie/m-android-final.png` and `/tmp/sumie/m-android-dialog-back.png`. GLES offered RGBA where the presenter expects BGRA; GPU presentation and keyboard insets remain open.
 - [ ] **AUD-06c · D6 phone integration:** Verify OS clipboard across apps, marked-text/keyboard behavior, insets, resume and focus on both hosts. Keep simulator and physical-device evidence separate. iOS clipboard and marked text are absent in the new example, not merely untested.
 - [ ] **AUD-07 · D6 e-paper:** Named panel evidence: partial/full refresh, sleep/wake, ghosting and transfer windows. Blocked until hardware is available.
 - [ ] **LAB-01 · U2–U4:** Separate go/no-go prototypes for container adaptation, variable-height virtual-list anchoring, anchor fallbacks, layout-change stream and shared tracks. Record correctness, scratch cost and measured tradeoffs per prototype.
 - [ ] **BENCH-01 · Benchmark handoff:** Publish pinned, reproducible Sumie/Vello and Tsubo/Taffy comparators with matched inputs, raw runs, machine/features and median/tails. Separate cold, warm, idle, damage, resize and animation; cover the report matrix. Record unavailable Metal/Vulkan/DX12/browser/MCU results as such, never infer a ranking from an untested device. See the [benchmark contract](ENGINE-COMPARISON.md#benchmark-contract-and-handoff).
+
+## Independent quality and performance evidence
+
+At `4b9f826`, the full quality gate, scoped clippy, 95 host/renderer library tests, and 56 adapter-required GPU tests passed locally. In 16 alternating release-process pairs against `ba7818e^`, reused TextShader median/p95 went from 796.5/819.8 to 734.35/751.75 µs; radial from 541.5/561.3 to 245.95/257.05 µs. Checksums matched. These are medians of process summaries under shared build load, not pooled frame tails. Cache churn and batch reuse timings were not independently repeated. The Windows path-cache comparison was isolated from backend-specific blending in `f17c09c`; CI on that commit passed.
 
 ## Release decision
 
