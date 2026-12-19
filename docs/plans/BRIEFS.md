@@ -1,6 +1,6 @@
 # Worker briefs for the rest of the two outside reports
 
-Source: `DEPENDENCY-AUDIT.md` and `ENGINE-COMPARISON.md`. Release only when every brief below is done, waived in writing, or marked "needs hardware".
+Source: `DEPENDENCY-AUDIT.md` and `ENGINE-COMPARISON.md`. Use [REPORT-TASKS.md](REPORT-TASKS.md) for task status, report cross-references and the release gate. This file is the worker handoff.
 
 ## Shared rules (paste into every worker task)
 
@@ -61,7 +61,7 @@ Run at most four workers at once, one per lane.
 
 **U4 Container adaptation and shared track groups.** Prototype only after L1 to L4, as a measured design note with a small slice.
 
-## Needs hardware or a person (not blocking, recorded as "unverified")
+## Needs hardware or a person (record verification gaps in the tracker)
 
 - Phone OS clipboard across apps, resume and focus (needs the iOS and Android hosts running, then manual checks).
 - E-paper panel qualification: partial and full refresh, sleep and wake, ghosting on a named panel.
@@ -70,4 +70,4 @@ Run at most four workers at once, one per lane.
 
 ## Release gate
 
-Release when: Engine R1 to R5, Layout L1 to L6, Product U1 to U4 are done or waived in this file, both mobile hosts build and show a screenshot, CI on main is green, the mirror job is green. Bump with `just release <version>`.
+Follow [the report checklist's release decision](REPORT-TASKS.md#release-decision). A hardware gap is not an automatic waiver.
