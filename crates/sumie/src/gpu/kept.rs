@@ -1,5 +1,6 @@
 //! Complete path coverage kept in local space and reused at any whole-pixel translation.
 
+use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use std::collections::HashMap;
 
@@ -7,6 +8,8 @@ use fusuma_render::{PathCmd, Point};
 
 /// Logical budget for entry/key storage and initialized vector contents, not allocator or hash-table capacity.
 const MOST: usize = 16 << 20;
+/// Bound eviction work for one insertion; if it cannot fit, draw without caching it.
+const EVICT_PROBES: usize = 8;
 
 /// The conservative local raster box and its origin in path coordinates. Large paths and paths whose placed
 /// outlines may saturate the filler's 24.8 coordinates use the ordinary clipped rasterizer instead.
@@ -104,12 +107,14 @@ struct Entry {
     path: Vec<PathCmd>,
     stroke: Option<u32>,
     cut: Cut,
+    recent: bool,
 }
 
 impl Entry {
     /// Charge the key/value and initialized contents, not spare capacity or allocator metadata.
     fn size(path_len: usize, cut: &Cut) -> usize {
         core::mem::size_of::<(u64, Self)>()
+            .saturating_add(core::mem::size_of::<u64>()) // one clock-queue key
             .saturating_add(core::mem::size_of::<PathCmd>().saturating_mul(path_len))
             .saturating_add(cut.size())
     }
@@ -119,6 +124,7 @@ impl Entry {
 #[derive(Debug, Default)]
 pub(super) struct Kept {
     map: HashMap<u64, Entry>,
+    order: VecDeque<u64>,
     bytes: usize,
     /// In tests: every key the same, so a found entry is right only by its comparison.
     #[cfg(test)]
@@ -128,6 +134,11 @@ pub(super) struct Kept {
 }
 
 impl Kept {
+    #[cfg(test)]
+    pub(super) fn benchmark_usage(&self) -> (usize, usize) {
+        (self.map.len(), self.bytes)
+    }
+
     /// The complete local coverage kept for `path` (stroked `stroke` wide, or filled).
     pub fn get(&mut self, path: &[PathCmd], stroke: Option<u32>) -> Option<&mut Cut> {
         let key = self.key(path, stroke);
@@ -135,7 +146,10 @@ impl Kept {
             .map
             .get_mut(&key)
             .filter(|e| e.stroke == stroke && e.path == path)
-            .map(|e| &mut e.cut);
+            .map(|e| {
+                e.recent = true;
+                &mut e.cut
+            });
         #[cfg(test)]
         if found.is_some() {
             self.hits += 1;
@@ -143,7 +157,8 @@ impl Kept {
         found
     }
 
-    /// Keeps `cut` for `path`, replacing any hash collision. All entries are dropped past [`MOST`].
+    /// Keeps `cut` for `path`, replacing any hash collision. On budget pressure,
+    /// give recently used entries a second chance and evict incrementally.
     pub fn keep(&mut self, path: &[PathCmd], stroke: Option<u32>, cut: &Cut) {
         let more = Entry::size(path.len(), cut);
         if more > MOST {
@@ -154,18 +169,42 @@ impl Kept {
             .map
             .get(&key)
             .map_or(0, |e| Entry::size(e.path.len(), &e.cut));
-        self.bytes -= old;
-        if self.bytes + more > MOST {
-            self.map.clear();
-            self.bytes = 0;
+        let probes = self.order.len().min(EVICT_PROBES);
+        for probe in 0..probes {
+            if self.bytes - old + more <= MOST {
+                break;
+            }
+            let victim = self.order.pop_front().expect("each cached path is queued");
+            // A replacement must not evict itself before its new size is admitted.
+            if victim == key {
+                self.order.push_back(victim);
+                continue;
+            }
+            let entry = self.map.get_mut(&victim).expect("queued path exists");
+            if !entry.recent || probe + 1 == probes {
+                let removed = self.map.remove(&victim).expect("queued path exists");
+                self.bytes -= Entry::size(removed.path.len(), &removed.cut);
+            } else {
+                entry.recent = false;
+                self.order.push_back(victim);
+            }
+        }
+        // A very large one-shot entry may need more eviction than the per-draw
+        // limit allows. It was still drawn; leave it uncached this time.
+        if self.bytes - old + more > MOST {
+            return;
         }
         let entry = Entry {
             path: path.to_vec(),
             stroke,
             cut: cut.clone(),
+            recent: false,
         };
+        if old == 0 {
+            self.order.push_back(key);
+        }
         self.map.insert(key, entry);
-        self.bytes += more;
+        self.bytes = self.bytes - old + more;
     }
 }
 
@@ -341,11 +380,30 @@ mod tests {
         let c = cut(16);
         k.keep(&path, None, &c);
         let expected = core::mem::size_of::<(u64, Entry)>()
+            + core::mem::size_of::<u64>()
             + path.len() * core::mem::size_of::<PathCmd>()
             + 2 * core::mem::size_of::<[i32; 4]>()
             + 16;
         assert_eq!(k.bytes, expected);
         assert!(core::mem::size_of::<PathCmd>() > 12);
+    }
+
+    #[test]
+    fn regression_hot_path_survives_budget_pressure() {
+        let mut k = Kept::default();
+        let hot = tri(99);
+        let big = cut(MOST / 4 - 512);
+        k.keep(&hot, None, &cut(16));
+        for x in 0..4 {
+            k.keep(&tri(x), None, &big);
+        }
+        assert!(k.get(&hot, None).is_some());
+        k.keep(&tri(4), None, &big);
+        assert!(
+            k.get(&hot, None).is_some(),
+            "budget pressure must not clear a recently reused path"
+        );
+        assert!(k.bytes <= MOST);
     }
 
     #[test]
@@ -361,6 +419,39 @@ mod tests {
     }
 
     #[test]
+    fn regression_all_recent_paths_still_admit_a_new_path_with_bounded_probes() {
+        let mut k = Kept::default();
+        let big = cut(MOST / 4 - 512);
+        for x in 0..4 {
+            k.keep(&tri(x), None, &big);
+        }
+        for x in 0..4 {
+            assert!(k.get(&tri(x), None).is_some());
+        }
+        k.keep(&tri(4), None, &big);
+        assert!(k.get(&tri(4), None).is_some());
+        assert!(k.get(&tri(3), None).is_none());
+        assert_eq!(k.map.len(), 4);
+        assert_eq!(k.order.len(), 4);
+        assert!(k.bytes <= MOST);
+    }
+
+    #[test]
+    fn regression_large_replacement_cannot_evict_unbounded_entries_or_lose_old_value() {
+        let mut k = Kept::default();
+        let small = cut(MOST / 20 - 512);
+        for x in 0..20 {
+            k.keep(&tri(x), None, &small);
+        }
+        assert_eq!(k.map.len(), 20);
+        k.keep(&tri(0), None, &cut(MOST / 2));
+        assert!(k.map.len() >= 20 - EVICT_PROBES);
+        assert_eq!(k.order.len(), k.map.len());
+        assert_eq!(k.get(&tri(0), None).unwrap().bytes.len(), small.bytes.len());
+        assert!(k.bytes <= MOST);
+    }
+
+    #[test]
     fn regression_budget_boundary_and_collision_replacement() {
         let mut k = Kept {
             collide: true,
@@ -368,6 +459,7 @@ mod tests {
         };
         let path = tri(0);
         let overhead = core::mem::size_of::<(u64, Entry)>()
+            + core::mem::size_of::<u64>()
             + path.len() * core::mem::size_of::<PathCmd>()
             + 2 * core::mem::size_of::<[i32; 4]>();
         let exact = cut(MOST - overhead);
@@ -381,9 +473,15 @@ mod tests {
             "oversized replacements preserve the old entry"
         );
         k.keep(&tri(1), Some(3), &cut(17));
+        assert_eq!(
+            k.order.len(),
+            1,
+            "collision replacement must not duplicate the clock key"
+        );
         assert!(k.get(&path, None).is_none());
         assert!(k.get(&tri(1), Some(3)).is_some());
         let expected = core::mem::size_of::<(u64, Entry)>()
+            + core::mem::size_of::<u64>()
             + path.len() * core::mem::size_of::<PathCmd>()
             + 2 * core::mem::size_of::<[i32; 4]>()
             + 17;
@@ -395,6 +493,7 @@ mod tests {
         let mut k = Kept::default();
         let c = cut(0);
         let each = core::mem::size_of::<(u64, Entry)>()
+            + core::mem::size_of::<u64>()
             + tri(0).len() * core::mem::size_of::<PathCmd>()
             + 2 * core::mem::size_of::<[i32; 4]>();
         let count = MOST / each;
@@ -404,21 +503,26 @@ mod tests {
         assert_eq!(k.bytes, count * each);
         assert!(k.get(&tri(0), None).is_some());
         k.keep(&tri(count as i32), None, &c);
-        assert!(k.get(&tri(0), None).is_none());
-        assert_eq!(k.bytes, each);
+        assert!(
+            k.get(&tri(0), None).is_some(),
+            "recent path gets a second chance"
+        );
+        assert_eq!(k.bytes, count * each);
+        assert_eq!(k.map.len(), k.order.len());
     }
 
     #[test]
-    fn past_the_most_everything_is_dropped_and_kept_again() {
+    fn past_the_most_cold_paths_are_evicted_and_hot_paths_stay() {
         let mut k = Kept::default();
         let big = MOST / 4;
         for x in 0..3 {
             k.keep(&tri(x), None, &cut(big));
         }
-        // Three fit; the fourth drops them and is kept alone.
+        // Three fit; the fourth evicts a cold entry but keeps the recently reused path.
         assert!(k.get(&tri(2), None).is_some());
         k.keep(&tri(9), None, &cut(big));
         assert!(k.get(&tri(0), None).is_none());
+        assert!(k.get(&tri(2), None).is_some());
         assert!(k.get(&tri(9), None).is_some());
         assert!(k.bytes <= MOST);
         // Kept again in place of itself: counted once.

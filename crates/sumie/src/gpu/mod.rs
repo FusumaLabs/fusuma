@@ -3179,6 +3179,199 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "GPU atlas frame benchmark, run by hand"]
+    fn atlas_frame_distribution() {
+        use fusuma_render::TextStyle;
+        use std::time::Instant;
+        for capacity in [32 << 10, 64 << 10, 128 << 10] {
+            let mut g = match Gpu::new(320, 180) {
+                Ok(g) => g,
+                Err(e) if std::env::var_os("SUMIE_GPU_REQUIRED").is_some() => panic!("{e}"),
+                Err(e) => {
+                    std::eprintln!("atlas benchmark skipped: {e}");
+                    return;
+                }
+            };
+            g.keep_at_most(capacity);
+            let mut times = Vec::new();
+            let mut cleared = Vec::new();
+            let mut ordinary = Vec::new();
+            let mut bytes = 0u64;
+            let mut generations = 0u32;
+            let text = "Sphinx 0123456789 AaBbCcDd";
+            for i in 0..360u32 {
+                let generation_before = g.glyphs.as_ref().unwrap().atlas.generation;
+                let sent = g.sent();
+                let start = Instant::now();
+                g.clear(Color::BLACK).unwrap();
+                g.draw_text(
+                    "Hot line 012345",
+                    Point::new(0, 0),
+                    &TextStyle::new(20, Color::WHITE),
+                )
+                .unwrap();
+                g.draw_text(
+                    text,
+                    Point::new(0, 45),
+                    &TextStyle::new(16 + i % 24, Color::WHITE),
+                )
+                .unwrap();
+                let after = g.sent();
+                g.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                let elapsed = start.elapsed().as_secs_f64() * 1e6;
+                if i >= 60 {
+                    times.push(elapsed);
+                    bytes += after - sent;
+                    let changes = g
+                        .glyphs
+                        .as_ref()
+                        .unwrap()
+                        .atlas
+                        .generation
+                        .wrapping_sub(generation_before);
+                    generations += changes;
+                    if changes > 0 {
+                        cleared.push(elapsed);
+                    } else {
+                        ordinary.push(elapsed);
+                    }
+                }
+            }
+            times.sort_by(f64::total_cmp);
+            cleared.sort_by(f64::total_cmp);
+            ordinary.sort_by(f64::total_cmp);
+            let median = |v: &[f64]| if v.is_empty() { 0.0 } else { v[v.len() / 2] };
+            std::println!(
+                "atlas capacity {capacity} samples {} median {:.1} p95 {:.1} p99 {:.1} max {:.1} us bytes {bytes} generations {generations} clear_median {:.1} ordinary_median {:.1} readbacks {}",
+                times.len(),
+                times[times.len() / 2],
+                times[times.len() * 95 / 100],
+                times[times.len() * 99 / 100],
+                times[times.len() - 1],
+                median(&cleared),
+                median(&ordinary),
+                g.read_backs()
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "GPU path-cache frame benchmark, run by hand"]
+    fn path_cache_frame_distribution() {
+        use std::time::Instant;
+        let paths: Vec<Vec<PathCmd>> = (0..=64)
+            .map(|seed| {
+                let mut path = alloc::vec![PathCmd::MoveTo(Point::new(seed, 0))];
+                for i in 0..96 {
+                    path.push(PathCmd::LineTo(Point::new(1000, i * 10 + 3)));
+                    path.push(PathCmd::LineTo(Point::new(0, i * 10 + 8)));
+                }
+                path.push(PathCmd::Close);
+                path
+            })
+            .collect();
+        for (label, count) in [("0.9x", 29usize), ("1.1x", 36), ("2x", 64)] {
+            let mut g = match Gpu::new(64, 64) {
+                Ok(g) => g,
+                Err(e) if std::env::var_os("SUMIE_GPU_REQUIRED").is_some() => panic!("{e}"),
+                Err(e) => {
+                    std::eprintln!("path benchmark skipped: {e}");
+                    return;
+                }
+            };
+            // Disable the separate GPU atlas to isolate the CPU path-cache policy.
+            g.keep_at_most(0);
+            let mut times = Vec::new();
+            let (mut bytes, mut hits) = (0u64, 0usize);
+            for i in 0..360usize {
+                let before_hits = g.kept.hits;
+                let sent = g.sent();
+                let start = Instant::now();
+                g.clear(Color::BLACK).unwrap();
+                g.fill_path(&paths[0], Color::rgb(10, 160, 240)).unwrap();
+                g.fill_path(&paths[1 + i % count], Color::rgb(240, 150, 10))
+                    .unwrap();
+                let after = g.sent();
+                g.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                let elapsed = start.elapsed().as_secs_f64() * 1e6;
+                if i >= 60 {
+                    times.push(elapsed);
+                    hits += g.kept.hits - before_hits;
+                    bytes += after - sent;
+                }
+            }
+            times.sort_by(f64::total_cmp);
+            let usage = g.kept.benchmark_usage();
+            let reads = g.read_backs();
+            let checksum = g
+                .read()
+                .iter()
+                .fold(0u64, |a, &p| a.wrapping_mul(31).wrapping_add(u64::from(p)));
+            std::println!(
+                "path {label} samples {} median {:.1} p95 {:.1} p99 {:.1} max {:.1} us bytes {bytes} hits {hits}/{} entries {} kept_bytes {} readbacks {reads} checksum {checksum:016x}",
+                times.len(),
+                times[times.len() / 2],
+                times[times.len() * 95 / 100],
+                times[times.len() * 99 / 100],
+                times[times.len() - 1],
+                times.len() * 2,
+                usage.0,
+                usage.1
+            );
+        }
+    }
+
+    #[test]
+    fn regression_path_cache_pressure_preserves_hot_coverage_and_pixels() {
+        use fusuma_render::Probe;
+        let mut g = match Gpu::new(32, 32) {
+            Ok(g) => g,
+            Err(e) if std::env::var_os("SUMIE_GPU_REQUIRED").is_some() => panic!("{e}"),
+            Err(_) => return,
+        };
+        g.keep_at_most(0);
+        let mut c = crate::new(32, 32).unwrap();
+        let make = |seed| {
+            let mut path = alloc::vec![PathCmd::MoveTo(Point::new(seed, 0))];
+            for i in 0..96 {
+                path.push(PathCmd::LineTo(Point::new(1000, i * 10 + 3)));
+                path.push(PathCmd::LineTo(Point::new(0, i * 10 + 8)));
+            }
+            path.push(PathCmd::Close);
+            path
+        };
+        let hot = make(0);
+        for r in [&mut g as &mut dyn Renderer<Error = _>, &mut c] {
+            r.fill_path(&hot, Color::WHITE).unwrap();
+        }
+        let before = g.kept.hits;
+        for seed in 1..=36 {
+            let cold = make(seed);
+            for r in [&mut g as &mut dyn Renderer<Error = _>, &mut c] {
+                r.clear(Color::BLACK).unwrap();
+                r.fill_path(&cold, Color::rgb(10, 160, 240)).unwrap();
+                r.fill_path(&hot, Color::rgb(240, 150, 10)).unwrap();
+            }
+        }
+        assert_eq!(
+            g.kept.hits - before,
+            36,
+            "hot path stays cached through pressure"
+        );
+        let pixels = g.read();
+        for y in 0..32 {
+            for x in 0..32 {
+                let p = c.pixel(x, y).unwrap();
+                let expected = u32::from(p.a) << 24
+                    | u32::from(p.r) << 16
+                    | u32::from(p.g) << 8
+                    | u32::from(p.b);
+                assert_eq!(pixels[(y * 32 + x) as usize], expected, "{x},{y}");
+            }
+        }
+    }
+
+    #[test]
     fn regression_translated_path_hits_the_same_cache_entry() {
         use fusuma_render::Probe;
         let mut g = match Gpu::new(64, 64) {
