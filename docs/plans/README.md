@@ -13,6 +13,7 @@ For an agent that starts with no memory of how these were written. Four plans an
 | [TSUBO.md](TSUBO.md) | the layout engine: a score against Taffy's fixtures, one algorithm under two walks, CSS coverage |
 | [AUDIT.md](AUDIT.md) | external tsubo and sumie findings and packages A1–A10 |
 | [MATERIAL3.md](MATERIAL3.md) | Material 3 mapped: components against Fusuma, the token map, where dodai and m3.material.io differ, packages M1 to M4 |
+| [BRIEFS.md](BRIEFS.md) | Worker briefs for everything left from the dependency audit and the engine comparison, by lane, plus the release gate |
 | [DESKTOP.md](DESKTOP.md) | Wayland compositor and shell on smithay, dmabuf import in the GPU engine, Android launcher (packages D1 to D8, not started) |
 
 ## What these plans are, and are not
