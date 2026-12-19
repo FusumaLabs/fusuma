@@ -23,12 +23,27 @@ export def package_args [crates: list<string>]: nothing -> list<string> {
     $crates | each {|c| ["-p" $c] } | flatten
 }
 
-def publish [crate: string] {
+# crates.io limits NEW crates (a burst, then about one per ten minutes). On a 429 the message names
+# the time to retry after; wait for it and try again, up to MAX_WAITS times.
+const MAX_WAITS = 12
+
+export def rate_limited [output: string] {
+    $output =~ '429 Too Many Requests'
+}
+
+def publish [crate: string, waits: int = 0] {
     let r = do { ^cargo publish -p $crate --locked } | complete
     print $r.stdout $r.stderr
     if $r.exit_code == 0 { return }
-    if (already_published $"($r.stdout)($r.stderr)") {
+    let all = $"($r.stdout)($r.stderr)"
+    if (already_published $all) {
         print $"($crate) is already on crates.io — nothing to do"
+        return
+    }
+    if (rate_limited $all) and $waits < $MAX_WAITS {
+        print $"($crate): crates.io rate limit, waiting 10 minutes \(try ($waits + 1) of ($MAX_WAITS)\)"
+        sleep 10min
+        publish $crate ($waits + 1)
         return
     }
     exit 1
