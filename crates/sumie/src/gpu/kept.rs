@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use fusuma_render::{PathCmd, Point};
 
-/// How many bytes of kept paths there may be before all are dropped and kept again from then on.
+/// Logical budget for entry/key storage and initialized vector contents, not allocator or hash-table capacity.
 const MOST: usize = 16 << 20;
 
 /// The conservative local raster box and its origin in path coordinates. Large paths and paths whose placed
@@ -92,7 +92,10 @@ impl Cut {
     }
 
     fn size(&self) -> usize {
-        self.bytes.len() + 16 * (self.solids.len() + self.boxes.len())
+        self.bytes.len().saturating_add(
+            core::mem::size_of::<[i32; 4]>()
+                .saturating_mul(self.solids.len().saturating_add(self.boxes.len())),
+        )
     }
 }
 
@@ -101,6 +104,15 @@ struct Entry {
     path: Vec<PathCmd>,
     stroke: Option<u32>,
     cut: Cut,
+}
+
+impl Entry {
+    /// Charge the key/value and initialized contents, not spare capacity or allocator metadata.
+    fn size(path_len: usize, cut: &Cut) -> usize {
+        core::mem::size_of::<(u64, Self)>()
+            .saturating_add(core::mem::size_of::<PathCmd>().saturating_mul(path_len))
+            .saturating_add(cut.size())
+    }
 }
 
 /// The kept paths, by a hash of the path and its stroke; collisions are checked exactly.
@@ -133,10 +145,16 @@ impl Kept {
 
     /// Keeps `cut` for `path`, replacing any hash collision. All entries are dropped past [`MOST`].
     pub fn keep(&mut self, path: &[PathCmd], stroke: Option<u32>, cut: &Cut) {
-        let more = cut.size() + 12 * path.len();
+        let more = Entry::size(path.len(), cut);
         if more > MOST {
             return;
         }
+        let key = self.key(path, stroke);
+        let old = self
+            .map
+            .get(&key)
+            .map_or(0, |e| Entry::size(e.path.len(), &e.cut));
+        self.bytes -= old;
         if self.bytes + more > MOST {
             self.map.clear();
             self.bytes = 0;
@@ -146,9 +164,7 @@ impl Kept {
             stroke,
             cut: cut.clone(),
         };
-        if let Some(old) = self.map.insert(self.key(path, stroke), entry) {
-            self.bytes -= old.cut.size() + 12 * old.path.len();
-        }
+        self.map.insert(key, entry);
         self.bytes += more;
     }
 }
@@ -316,6 +332,80 @@ mod tests {
         let a = key(&tri(0), None);
         assert_ne!(a, key(&tri(0), Some(0)));
         assert_ne!(a, key(&tri(1), None));
+    }
+
+    #[test]
+    fn regression_path_cache_accounts_for_commands_and_entry_overhead() {
+        let mut k = Kept::default();
+        let path = tri(0);
+        let c = cut(16);
+        k.keep(&path, None, &c);
+        let expected = core::mem::size_of::<(u64, Entry)>()
+            + path.len() * core::mem::size_of::<PathCmd>()
+            + 2 * core::mem::size_of::<[i32; 4]>()
+            + 16;
+        assert_eq!(k.bytes, expected);
+        assert!(core::mem::size_of::<PathCmd>() > 12);
+    }
+
+    #[test]
+    fn regression_replacing_a_path_does_not_evict_unrelated_entries() {
+        let mut k = Kept::default();
+        let big = cut(MOST / 2 - 1024);
+        k.keep(&tri(0), None, &big);
+        k.keep(&tri(1), None, &big);
+        let before = k.bytes;
+        k.keep(&tri(0), None, &big);
+        assert_eq!(k.bytes, before);
+        assert!(k.get(&tri(1), None).is_some());
+    }
+
+    #[test]
+    fn regression_budget_boundary_and_collision_replacement() {
+        let mut k = Kept {
+            collide: true,
+            ..Kept::default()
+        };
+        let path = tri(0);
+        let overhead = core::mem::size_of::<(u64, Entry)>()
+            + path.len() * core::mem::size_of::<PathCmd>()
+            + 2 * core::mem::size_of::<[i32; 4]>();
+        let exact = cut(MOST - overhead);
+        k.keep(&path, None, &exact);
+        assert_eq!(k.bytes, MOST);
+        assert!(k.get(&path, None).is_some());
+        let bigger = cut(MOST - overhead + 1);
+        k.keep(&tri(1), None, &bigger);
+        assert!(
+            k.get(&path, None).is_some(),
+            "oversized replacements preserve the old entry"
+        );
+        k.keep(&tri(1), Some(3), &cut(17));
+        assert!(k.get(&path, None).is_none());
+        assert!(k.get(&tri(1), Some(3)).is_some());
+        let expected = core::mem::size_of::<(u64, Entry)>()
+            + path.len() * core::mem::size_of::<PathCmd>()
+            + 2 * core::mem::size_of::<[i32; 4]>()
+            + 17;
+        assert_eq!(k.bytes, expected);
+    }
+
+    #[test]
+    fn regression_many_small_entries_are_charged_and_evicted_at_budget() {
+        let mut k = Kept::default();
+        let c = cut(0);
+        let each = core::mem::size_of::<(u64, Entry)>()
+            + tri(0).len() * core::mem::size_of::<PathCmd>()
+            + 2 * core::mem::size_of::<[i32; 4]>();
+        let count = MOST / each;
+        for x in 0..count {
+            k.keep(&tri(x as i32), None, &c);
+        }
+        assert_eq!(k.bytes, count * each);
+        assert!(k.get(&tri(0), None).is_some());
+        k.keep(&tri(count as i32), None, &c);
+        assert!(k.get(&tri(0), None).is_none());
+        assert_eq!(k.bytes, each);
     }
 
     #[test]
