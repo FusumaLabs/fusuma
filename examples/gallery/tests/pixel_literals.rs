@@ -109,29 +109,29 @@ const COMPONENT_LITERAL_DEBT: &[(usize, &str, &str)] = &[
     (1764, ".gap(4)", "tile child gap"),
     (1765, ".padding(8)", "tile inset"),
     (
-        1876,
+        1884,
         "let menu = cx.tree.menu(Some(group), Style::new().padding(4).gap(2))?;",
         "select menu inset and gap",
     ),
-    (1927, ".gap(2)", "combobox suggestions gap"),
-    (1930, ".gap(2)", "combobox input gap"),
+    (1935, ".gap(2)", "combobox suggestions gap"),
+    (1938, ".gap(2)", "combobox input gap"),
     (
-        1962,
+        1970,
         "row(()).width(Length::Fixed(depth.saturating_mul(16))),",
         "tree item indentation step",
     ),
     (
-        1975,
+        1983,
         ".width(Length::Fixed(40))",
         "tree item fold control slot",
     ),
-    (1979, ".gap(2)", "tree item gap"),
+    (1987, ".gap(2)", "tree item gap"),
     (
-        2020,
+        2028,
         "row(()).width(Length::Fixed(depth.saturating_mul(16))),",
         "navigation row indentation step",
     ),
-    (2027, ".gap(4)", "navigation row gap"),
+    (2035, ".gap(4)", "navigation row gap"),
 ];
 
 /// Mask strings and comments so examples and labels do not look like Rust calls or dimensions.

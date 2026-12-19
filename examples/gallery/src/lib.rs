@@ -4805,7 +4805,13 @@ mod tests {
     #[test]
     fn regression_material3_design_is_selectable_and_draws_the_baseline_pages() {
         for dark in [true, false] {
-            for page in [Page::Buttons, Page::Controls, Page::List, Page::Navigation] {
+            for page in [
+                Page::Buttons,
+                Page::Controls,
+                Page::List,
+                Page::Navigation,
+                Page::Pickers,
+            ] {
                 let (mut s, mut r) = app();
                 comparison_density(&mut s);
                 choose_design(&mut s, Design::Material3);

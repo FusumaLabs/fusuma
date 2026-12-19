@@ -1203,6 +1203,26 @@ impl Mini3 {
 }
 
 #[test]
+fn regression_select_signals_that_the_current_value_opens_a_menu() {
+    const OPTIONS: [&str; 2] = ["Small", "Medium"];
+    let view = |open| fusuma::select(&OPTIONS, Some(1), open, M3::Toggle, M3::Pick, M3::Close);
+    let mut a = Mini3::new(&view(false));
+    a.frame();
+    let trigger = a.tree.semantics().find(|s| is(s, "Medium")).unwrap().id;
+    assert_eq!(
+        a.tree.icon_of(trigger),
+        Some(fusuma_icons::Icon::ChevronDown)
+    );
+    a.show(&view(true));
+    assert_eq!(a.tree.icon_of(trigger), Some(fusuma_icons::Icon::ChevronUp));
+    a.show(&view(false));
+    assert_eq!(
+        a.tree.icon_of(trigger),
+        Some(fusuma_icons::Icon::ChevronDown)
+    );
+}
+
+#[test]
 fn a_select_shows_the_choice_opens_a_menu_of_the_options_and_sends_what_was_picked() {
     const OPTS: [&str; 3] = ["Small", "Medium", "Large"];
     let view = |sel: Option<usize>, open: bool| {

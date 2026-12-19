@@ -1844,6 +1844,14 @@ impl<M: Clone> Select<'_, M> {
             .copied()
             .unwrap_or(self.placeholder);
         cx.tree.set_text(button, shown);
+        cx.tree.set_icon(
+            button,
+            Some(if self.open {
+                fusuma_icons::Icon::ChevronUp
+            } else {
+                fusuma_icons::Icon::ChevronDown
+            }),
+        );
         cx.msgs.on(button, Handler::Press(self.on_toggle.clone()));
         let mut at = cx.tree.first_child(menu);
         for (i, name) in self.options.iter().enumerate() {
