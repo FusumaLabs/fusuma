@@ -1,0 +1,24 @@
+[package]
+name = "fusuma-gallery-ios"
+description = "Unpublished UIKit host for the Fusuma gallery"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+fusuma = { workspace = true, features = ["std", "sumie", "text", "fonts-fusuma", "icons-all"] }
+fusuma-gallery = { path = "../gallery" }
+fusuma-platform-mobile = { workspace = true, features = ["ios"] }
+
+[lints.rust]
+unsafe_code = "allow"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+unwrap_used = "warn"

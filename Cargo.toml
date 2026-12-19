@@ -29,6 +29,7 @@ members = [
     "crates/fusuma-charts",
     "crates/vello-oracle",
     "examples/gallery",
+    "examples/gallery-ios",
     "examples/showcase-desktop",
     "examples/showcase",
     "examples/showcase-tui",

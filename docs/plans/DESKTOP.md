@@ -1,6 +1,6 @@
-# Desktop and mobile shells (plan, not started)
+# Desktop and mobile shells
 
-Status: **plan only, for 0.4 and later.** Nothing here is built. Facts below marked "not verified" were not measured.
+Status: the Linux/Android shell packages remain planned for 0.4 and later. An unpublished iOS gallery app host is now available as a simulator-only CPU baseline; it is not an iOS shell or a device-validated platform. Facts below marked "not verified" were not measured.
 
 Goal: use Fusuma, `sumie` and `fusuma-anim` to build more than apps: a Wayland compositor and shell (Hyprland-like looks and
 animation), and the same look on Android as a launcher. Decisions so far:
@@ -32,6 +32,10 @@ animation), and the same look on Android as a launcher. Decisions so far:
 | [ ] | **D8. Desktop pieces** | Settings, session daemons (use existing crates and D-Bus), file manager, terminal. One at a time. | D2 |
 
 Order: D1, then D2 to D5 on Linux; D6 and D7 in parallel on Android. iOS: apps only (D6-style host), no shell.
+
+## iOS gallery host (partial)
+
+`examples/gallery-ios` is an unpublished Rust static library plus UIKit scene/view, built and launched by `nu scripts/gallery-ios.nu run`. On an Apple Silicon iPhone 17 simulator (iOS 27.0), sumie CPU displayed the gallery; the inspected `simctl` screenshot was saved outside the repository at `/tmp/sumie/fusuma-ios.png`. The host maps touch through the existing mobile types, committed text/backspace through `UIKeyInput`, and safe-area/keyboard overlap through `Display` into the app's system insets. Native regressions exercise gallery touch, text, keyboard transitions, resizing and insets; 34 Rust mutants caught, two unviable. Full quality gate passed before the final framebuffer-dimension guard; the final host tests, native and iOS-target clippy, simulator build/launch and design check passed afterward. No interactive simulator touch/keyboard/rotation/lifecycle validation, IME marked text, accessibility, clipboard, Metal/wgpu, real device, power, or hardware frame timings. No before/after benchmark exists because the earlier iOS host was a scaffold. The mobile crate's platform implementation remains a scaffold; this example is not a public release or a completed D6.
 
 ## Risks (not verified)
 

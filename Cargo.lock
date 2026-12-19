@@ -1418,6 +1418,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fusuma-gallery-ios"
+version = "0.3.1"
+dependencies = [
+ "fusuma",
+ "fusuma-gallery",
+ "fusuma-platform-mobile",
+]
+
+[[package]]
 name = "fusuma-icons"
 version = "0.3.1"
 dependencies = [

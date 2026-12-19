@@ -53,6 +53,7 @@ evidence of what is done. `docs/plans/NEXT.md` holds the evaluation of 2026-12-1
   motion of levels, roles, scrim, gallery (level 1, `draw_elevation`, is done)
 - [ ] **MOTION M1-M6:** motion tokens, enter/exit/stagger, scale and rotate, two axes, kept layers in motion, the Motion
   page (nothing started)
+- [ ] **iOS gallery host (partial):** unpublished `examples/gallery-ios` runs the shared gallery via sumie CPU in a UIKit scene on an iPhone 17 simulator. Native tests cover touch translation, committed text/backspace, keyboard transitions, insets and resizing; 34 mutants caught, 2 unviable. The screenshot `/tmp/sumie/fusuma-ios.png` was inspected, but simulator interaction, marked-text IME, accessibility, Metal, hardware and timings remain unverified. See `docs/plans/DESKTOP.md`.
 - [ ] **CRATES C1-C5:** the half release yanked and made impossible, small crates merged, phones by target, the layers
   checked in CI, the palette as the source of colours
 - [ ] **REVIEW:** the five small API items, text (bidirectional, IME), release 0.3.0
@@ -193,7 +194,7 @@ crates use it on its own).
 | `fusuma-platform-tui`, `fusuma-platform-console` | the text UI in a terminal (`crossterm`) and over a serial console (any `fmt::Write`) | no / yes |
 | `fusuma-cells-panel` | the text UI on a pixel panel through any renderer, one region a frame | yes |
 | `fusuma-platform-mobile` | what every phone host shares: the surface lifecycle (a surface is made only with a window and the app in front, dropped the moment the system takes it), safe areas with the soft keyboard as an inset, the keyboard's show and hide once per change, back as cancel | yes |
-| `fusuma-platform-mobile` | **scaffold** (not published): the shared phone lifecycle, insets and back, and per OS, behind the features `android`, `ios` and `linux`, touch and key translation, the shell and output rotation of Linux phones, and the `display(..)` conversions; no activity, view or window runs an app yet | yes |
+| `fusuma-platform-mobile` | **scaffold** (not published): the shared phone lifecycle, insets and back, and per OS, behind the features `android`, `ios` and `linux`, touch and key translation, the shell and output rotation of Linux phones, and the `display(..)` conversions; the separate unpublished `examples/gallery-ios` now runs a UIKit simulator view | yes |
 | `fusuma-platform-web` | the generic browser host (canvas, rAF, touch, IME, ARIA through `fusuma-access`); apps are on it | no |
 | `fusuma-atlas` | the atlas types shared by fonts and icons | yes |
 | `fusuma-doctor` | a tool: checks a machine's toolchain per target (checks are data) | no |
