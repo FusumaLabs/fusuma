@@ -176,9 +176,9 @@ fn speed() {
             .unwrap();
         s.pop_layer().unwrap();
     });
-    time("a text shader 240x120", 100, |s| {
-        let text =
-            fusuma_render::TextShader::parse("x*255/w, y*255/h, 128 + sin(x*2 + t/8) / 2").unwrap();
+    let text =
+        fusuma_render::TextShader::parse("x*255/w, y*255/h, 128 + sin(x*2 + t/8) / 2").unwrap();
+    time("a reused text shader 240x120", 100, |s| {
         s.draw_shader(Rect::new(120, 180, 240, 120), 0, &text, Uniforms::at(40))
             .unwrap();
     });
@@ -195,4 +195,64 @@ fn speed() {
                 .unwrap();
         });
     }
+}
+
+#[test]
+#[ignore = "a benchmark, run by hand"]
+fn reused_text_shader_distribution() {
+    let frame = Frame::new(480, 480, vec![0x39e7u16; 480 * 480]).unwrap();
+    let mut s: Screen = Embedded::with_layers(frame, vec![0u16; 240 * 120]);
+    let shader =
+        fusuma_render::TextShader::parse("x*255/w, y*255/h, 128 + sin(x*2 + t/8) / 2").unwrap();
+    let mut samples = Vec::new();
+    for i in 0..110 {
+        let start = std::time::Instant::now();
+        s.draw_shader(Rect::new(120, 180, 240, 120), 0, &shader, Uniforms::at(40))
+            .unwrap();
+        let elapsed = start.elapsed().as_secs_f64() * 1e6;
+        if i >= 10 {
+            samples.push(elapsed);
+        }
+    }
+    samples.sort_by(f64::total_cmp);
+    let sum = s
+        .target()
+        .pixels()
+        .iter()
+        .fold(0u64, |a, &p| a.wrapping_mul(31).wrapping_add(u64::from(p)));
+    println!(
+        "reused text shader 240x120 median {:.1} us p95 {:.1} us checksum {sum:016x}",
+        samples[50], samples[94]
+    );
+}
+
+#[test]
+#[ignore = "a benchmark, run by hand"]
+fn radial_gradient_distribution() {
+    let frame = Frame::new(480, 480, vec![0x39e7u16; 480 * 480]).unwrap();
+    let mut s: Screen = Embedded::with_layers(frame, vec![0u16; 240 * 120]);
+    let mut samples = Vec::new();
+    for i in 0..110 {
+        let start = std::time::Instant::now();
+        s.fill_gradient(
+            Rect::new(40, 40, 400, 400),
+            32,
+            Gradient::radial(Color::rgb(220, 120, 40), Color::rgb(20, 30, 90)),
+        )
+        .unwrap();
+        let elapsed = start.elapsed().as_secs_f64() * 1e6;
+        if i >= 10 {
+            samples.push(elapsed);
+        }
+    }
+    samples.sort_by(f64::total_cmp);
+    let sum = s
+        .target()
+        .pixels()
+        .iter()
+        .fold(0u64, |a, &p| a.wrapping_mul(31).wrapping_add(u64::from(p)));
+    println!(
+        "radial gradient 400x400 median {:.1} us p95 {:.1} us checksum {sum:016x}",
+        samples[50], samples[94]
+    );
 }

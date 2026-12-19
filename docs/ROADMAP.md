@@ -1190,6 +1190,8 @@ retained (focus, scrolling, dialogs built in), one app for pixels and cells, `no
 
 ## Comparison benches and what the layout, view and renderer review found (2026-12-09)
 
+**S-B CPU hot-loop slice:** reusable TextShader row programs fold frame/row-invariant expressions, and radial gradients use exact incremental integer distance thresholds. On shared-load M4 Pro alternating process pairs, reused-shader median 781.0 → 722.8 µs (paired ratio 0.9272), radial 545.65 → 249.9 µs (0.4564); the method, p95s, unchanged checksums, differential tests, mutation timeouts, and MCU limitations are in [ENGINE-COMPARISON](plans/ENGINE-COMPARISON.md). This is not a GPU shader implementation or a frame-tail claim.
+
 **GPU oracle arithmetic:** RGB differences are widened before summing. On the same Metal-captured frames, 70 of 126 page means changed; the worst, Fusuma light Icons, rose from 0.300528 to 0.334556/255. The page comparison remains under its existing bound. Five manual channel/operator mutants were caught; localized max/alpha checks and explicit missing-adapter reporting remain open in `plans/ENGINE-COMPARISON.md`.
 
 **GPU path cache accounting:** the 16 MiB logical budget now counts actual `PathCmd` size, key/value entry storage and initialized coverage, including replacement and hash-collision cases. It is not an RSS cap. Exact-boundary, eviction, many-small-entry and oversized-entry regressions pass; seven changed-line mutants were caught, and the 53 Metal GPU tests preserve CPU picture parity.

@@ -58,6 +58,46 @@ struct Expr {
     len: usize,
 }
 
+// A row program has its frame- and y-dependent subexpressions already evaluated.
+#[derive(Clone, Copy)]
+enum RowOp {
+    Value(i64),
+    X,
+    Apply(Op),
+}
+
+#[derive(Clone, Copy)]
+struct Part {
+    start: usize,
+    value: Option<i64>,
+}
+
+fn arity(op: Op) -> usize {
+    match op {
+        Op::Neg | Op::Abs | Op::Sin => 1,
+        Op::Clamp => 3,
+        _ => 2,
+    }
+}
+
+// Keep the arithmetic shared by scalar and row evaluation, including exceptional division.
+fn apply(op: Op, a: i64, b: i64, c: i64) -> i64 {
+    match op {
+        Op::Neg => a.saturating_neg(),
+        Op::Abs => a.saturating_abs(),
+        Op::Sin => sin256(a),
+        Op::Add => a.saturating_add(b),
+        Op::Sub => a.saturating_sub(b),
+        Op::Mul => a.saturating_mul(b),
+        Op::Div => a.checked_div(b).unwrap_or(0),
+        Op::Rem => a.checked_rem(b).unwrap_or(0),
+        Op::Min => a.min(b),
+        Op::Max => a.max(b),
+        Op::Clamp => a.max(b).min(c.max(b)),
+        Op::Num(_) | Op::Var(_) => unreachable!(),
+    }
+}
+
 /// A shader read from text; see the [module](self).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextShader {
@@ -263,33 +303,98 @@ impl TextShader {
             let v = match *op {
                 Op::Num(v) => i64::from(v),
                 Op::Var(i) => vars[usize::from(i)],
-                Op::Neg => pop(&mut n).saturating_neg(),
-                Op::Abs => pop(&mut n).saturating_abs(),
-                Op::Sin => sin256(pop(&mut n)),
-                Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem | Op::Min | Op::Max => {
-                    let b = pop(&mut n);
+                op => {
+                    let count = arity(op);
+                    let c = if count == 3 { pop(&mut n) } else { 0 };
+                    let b = if count >= 2 { pop(&mut n) } else { 0 };
                     let a = pop(&mut n);
-                    match op {
-                        Op::Add => a.saturating_add(b),
-                        Op::Sub => a.saturating_sub(b),
-                        Op::Mul => a.saturating_mul(b),
-                        Op::Div => a.checked_div(b).unwrap_or(0),
-                        Op::Rem => a.checked_rem(b).unwrap_or(0),
-                        Op::Min => a.min(b),
-                        _ => a.max(b),
-                    }
-                }
-                Op::Clamp => {
-                    let hi = pop(&mut n);
-                    let lo = pop(&mut n);
-                    let a = pop(&mut n);
-                    a.max(lo).min(hi.max(lo))
+                    apply(op, a, b, c)
                 }
             };
             st[n] = v;
             n += 1;
         }
         st[0]
+    }
+    fn prepare(e: &Expr, vars: &[i64; 9]) -> ([RowOp; MAX_OPS], usize) {
+        let mut out = [RowOp::Value(0); MAX_OPS];
+        let mut parts = [Part {
+            start: 0,
+            value: None,
+        }; MAX_OPS];
+        let (mut len, mut depth) = (0, 0);
+        for &op in &e.ops[..e.len] {
+            match op {
+                Op::Num(v) => {
+                    out[len] = RowOp::Value(i64::from(v));
+                    parts[depth] = Part {
+                        start: len,
+                        value: Some(i64::from(v)),
+                    };
+                    len += 1;
+                    depth += 1;
+                }
+                Op::Var(i) => {
+                    let value = (i != 0).then(|| vars[usize::from(i)]);
+                    out[len] = value.map_or(RowOp::X, RowOp::Value);
+                    parts[depth] = Part { start: len, value };
+                    len += 1;
+                    depth += 1;
+                }
+                op => {
+                    let count = arity(op);
+                    depth -= count;
+                    let start = parts[depth].start;
+                    let a = parts[depth].value;
+                    let b = if count >= 2 {
+                        parts[depth + 1].value
+                    } else {
+                        Some(0)
+                    };
+                    let c = if count == 3 {
+                        parts[depth + 2].value
+                    } else {
+                        Some(0)
+                    };
+                    let value = match (a, b, c) {
+                        (Some(a), Some(b), Some(c)) => Some(apply(op, a, b, c)),
+                        _ => None,
+                    };
+                    if let Some(value) = value {
+                        len = start;
+                        out[len] = RowOp::Value(value);
+                    } else {
+                        out[len] = RowOp::Apply(op);
+                    }
+                    len += 1;
+                    parts[depth] = Part { start, value };
+                    depth += 1;
+                }
+            }
+        }
+        (out, len)
+    }
+
+    fn run_row(ops: &[RowOp], x: u32) -> i64 {
+        let mut stack = [0i64; MAX_OPS];
+        let mut n = 0;
+        for &op in ops {
+            let value = match op {
+                RowOp::Value(v) => v,
+                RowOp::X => i64::from(x),
+                RowOp::Apply(op) => {
+                    let count = arity(op);
+                    n -= count;
+                    let a = stack[n];
+                    let b = if count >= 2 { stack[n + 1] } else { 0 };
+                    let c = if count == 3 { stack[n + 2] } else { 0 };
+                    apply(op, a, b, c)
+                }
+            };
+            stack[n] = value;
+            n += 1;
+        }
+        stack[0]
     }
 }
 
@@ -304,6 +409,33 @@ fn sin256(a: i64) -> i64 {
 }
 
 impl Shader for TextShader {
+    fn shade_row(&self, x: u32, y: u32, f: &ShaderCx, out: &mut [Color]) {
+        let vars = [
+            i64::from(x),
+            i64::from(y),
+            i64::from(f.w),
+            i64::from(f.h),
+            i64::from(f.time_ms),
+            i64::from(f.params[0]),
+            i64::from(f.params[1]),
+            i64::from(f.params[2]),
+            i64::from(f.params[3]),
+        ];
+        let programs = self.channels.map(|e| Self::prepare(&e, &vars));
+        for (i, color) in out.iter_mut().enumerate() {
+            let x = x.saturating_add(i as u32);
+            let c = |channel: usize| {
+                let (ops, len) = &programs[channel];
+                let value = match (&ops[0], *len) {
+                    (RowOp::Value(value), 1) => *value,
+                    _ => Self::run_row(&ops[..*len], x),
+                };
+                value.clamp(0, 255) as u8
+            };
+            *color = Color::rgba(c(0), c(1), c(2), if self.count == 4 { c(3) } else { 255 });
+        }
+    }
+
     fn shade(&self, x: u32, y: u32, f: &ShaderCx) -> Color {
         let vars = [
             i64::from(x),
@@ -332,6 +464,131 @@ mod tests {
     fn at(src: &str, x: u32, y: u32) -> Color {
         let f = ShaderCx::new(10, 20, &Uniforms::at(7).param(2, 9));
         TextShader::parse(src).expect(src).shade(x, y, &f)
+    }
+
+    // Independent copy of the pre-optimization stack evaluator. Do not share `apply` with
+    // the implementation: the scalar entry point and the row compiler must both match it.
+    fn reference(e: &Expr, vars: &[i64; 9]) -> i64 {
+        let mut st = [0i64; MAX_OPS];
+        let mut n = 0;
+        for op in &e.ops[..e.len] {
+            let pop = |n: &mut usize| {
+                *n -= 1;
+                st[*n]
+            };
+            let value = match *op {
+                Op::Num(v) => i64::from(v),
+                Op::Var(i) => vars[usize::from(i)],
+                Op::Neg => pop(&mut n).saturating_neg(),
+                Op::Abs => pop(&mut n).saturating_abs(),
+                Op::Sin => sin256(pop(&mut n)),
+                Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem | Op::Min | Op::Max => {
+                    let b = pop(&mut n);
+                    let a = pop(&mut n);
+                    match op {
+                        Op::Add => a.saturating_add(b),
+                        Op::Sub => a.saturating_sub(b),
+                        Op::Mul => a.saturating_mul(b),
+                        Op::Div => a.checked_div(b).unwrap_or(0),
+                        Op::Rem => a.checked_rem(b).unwrap_or(0),
+                        Op::Min => a.min(b),
+                        _ => a.max(b),
+                    }
+                }
+                Op::Clamp => {
+                    let hi = pop(&mut n);
+                    let lo = pop(&mut n);
+                    let a = pop(&mut n);
+                    a.max(lo).min(hi.max(lo))
+                }
+            };
+            st[n] = value;
+            n += 1;
+        }
+        st[0]
+    }
+
+    #[test]
+    fn regression_shade_row_matches_scalar_with_changing_frame_and_extreme_inputs() {
+        let expressions = [
+            "x*255/w, y*255/h, 128 + sin(x*2 + t/8) / 2",
+            "x/(y-y), p0%p1, clamp(-p2, p3, -p3), abs(-2147483647*x*x)",
+            "min(x,y), max(w,h), sin(t), x + y",
+            "(0-2147483647*x*x)/(-1), (0-2147483647*x*x)%(-1), abs(0-2147483647*x*x)",
+            "clamp(x,p0,p1), clamp(y,p1,p0), min(x+y,w-h), max(p2*x,p3*y)",
+            "sin(x+y+t), (x+w)/(y+1), (h+x)%(p0+1), 255",
+            "1+2*3, 5/0, 5%0, clamp(5,5,2)",
+        ];
+        for src in expressions {
+            let shader = TextShader::parse(src).expect(src);
+            for uniforms in [
+                Uniforms::at(0),
+                Uniforms::at(13)
+                    .param(0, 5)
+                    .param(1, 150)
+                    .param(2, 2)
+                    .param(3, 10),
+                Uniforms::at(u32::MAX)
+                    .param(0, i32::MIN)
+                    .param(1, -1)
+                    .param(2, i32::MIN)
+                    .param(3, i32::MAX),
+            ] {
+                let frame = ShaderCx::new(0, u32::MAX, &uniforms);
+                for x in [0, 7, u32::MAX - 2, u32::MAX] {
+                    for y in [0, 1, u32::MAX] {
+                        let mut row = [Color::BLACK; 9];
+                        shader.shade_row(x, y, &frame, &mut row);
+                        for (i, actual) in row.into_iter().enumerate() {
+                            let x = x.saturating_add(i as u32);
+                            let vars = [
+                                i64::from(x),
+                                i64::from(y),
+                                i64::from(frame.w),
+                                i64::from(frame.h),
+                                i64::from(frame.time_ms),
+                                i64::from(frame.params[0]),
+                                i64::from(frame.params[1]),
+                                i64::from(frame.params[2]),
+                                i64::from(frame.params[3]),
+                            ];
+                            let c = |channel: usize| {
+                                reference(&shader.channels[channel], &vars).clamp(0, 255) as u8
+                            };
+                            let expected = Color::rgba(
+                                c(0),
+                                c(1),
+                                c(2),
+                                if shader.count == 4 { c(3) } else { 255 },
+                            );
+                            assert_eq!(
+                                shader.shade(x, y, &frame),
+                                expected,
+                                "scalar: {src}, x={x}, y={y}"
+                            );
+                            assert_eq!(actual, expected, "row: {src}, x={x}, y={y}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn regression_row_program_folds_invariant_subexpressions() {
+        let shader = TextShader::parse("x+(w+h)*2, clamp(y,2,5), abs(-3)+x").unwrap();
+        let vars = [0, 9, 10, 20, 0, 0, 0, 0, 0];
+        let (first, n) = TextShader::prepare(&shader.channels[0], &vars);
+        assert_eq!(n, 3);
+        assert!(matches!(first[0], RowOp::X));
+        assert!(matches!(first[1], RowOp::Value(60)));
+        assert!(matches!(first[2], RowOp::Apply(Op::Add)));
+        let (second, n) = TextShader::prepare(&shader.channels[1], &vars);
+        assert_eq!(n, 1);
+        assert!(matches!(second[0], RowOp::Value(5)));
+        let (third, n) = TextShader::prepare(&shader.channels[2], &vars);
+        assert_eq!(n, 3);
+        assert!(matches!(third[0], RowOp::Value(3)));
     }
 
     #[test]

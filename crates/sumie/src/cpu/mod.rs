@@ -1732,7 +1732,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
     }
 
     /// A radial gradient in one pass: every pixel takes the colour of its distance from the middle of the box (the corners
-    /// are the far end), looked up in a table of 256 colours, so a pixel costs a multiply and a square root of nine bits.
+    /// are the far end), looked up in a table of 256 colours. Integer thresholds carry the distance index between pixels.
     fn gradient_radial(
         &mut self,
         shape: &cover::Shape,
@@ -1758,6 +1758,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         let (mx, my) = (o.x0 * 2 + w as i64, o.y0 * 2 + h as i64);
         let (mut colors, mut alpha) = ([P::Stored::default(); 128], [0u8; 128]);
         let mut x = vx0;
+        let mut k = 0u32;
         for y in y0..y1 {
             let dy = (y * 2 + 1 - my).unsigned_abs();
             let row = shape.row(y);
@@ -1765,16 +1766,24 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
                 continue;
             }
             x = vx0;
+            let dy2 = dy * dy;
             while x < vx1 {
                 let n = (vx1 - x).min(128) as usize;
                 let mut solid = true;
                 for i in 0..n {
                     let dx = ((x + i as i64) * 2 + 1 - mx).unsigned_abs();
-                    let q = ((dx * dx + dy * dy) * inv) >> 32;
-                    let k = usize::from(isqrt9(q.min(u64::from((STEPS - 1) * (STEPS - 1))) as u32));
-                    colors[i] = table[k];
-                    alpha[i] = opacity[k];
-                    solid &= opacity[k] == 255;
+                    let q = (((dx * dx + dy2) * inv) >> 32).min(65025) as u32;
+                    while k * k > q {
+                        k -= 1;
+                    }
+                    // q is capped at 255², so this cannot advance k past 255.
+                    while (k + 1) * (k + 1) <= q {
+                        k += 1;
+                    }
+                    let index = k as usize;
+                    colors[i] = table[index];
+                    alpha[i] = opacity[index];
+                    solid &= opacity[index] == 255;
                 }
                 match row {
                     cover::Row::Span(a, b) if solid && a <= x && b >= x + n as i64 => {
@@ -6107,6 +6116,65 @@ mod tests {
         )
         .unwrap();
         assert_eq!(walked, 0);
+    }
+
+    #[test]
+    fn regression_radial_matches_scalar_pixels_for_odd_clipped_translucent_gradient() {
+        fn compare<R: Renderer + fusuma_render::Probe>(mut actual: R, mut reference: R, rect: Rect)
+        where
+            R::Error: core::fmt::Debug,
+        {
+            let g = Gradient::radial(Color::rgba(250, 120, 20, 200), Color::rgba(10, 30, 200, 30))
+                .stop(470, Color::rgba(30, 220, 100, 120));
+            for r in [&mut actual, &mut reference] {
+                r.clear(Color::rgb(20, 40, 60)).unwrap();
+                r.clip_rounded(Rect::new(1, 1, 175, 38), 7).unwrap();
+            }
+            actual.fill_gradient(rect, 0, g).unwrap();
+            let (w, h) = (u64::from(rect.w), u64::from(rect.h));
+            let inv = ((255u64 * 255) << 32) / (w * w + h * h).max(1);
+            let (mx, my) = (
+                i64::from(rect.x) * 2 + w as i64,
+                i64::from(rect.y) * 2 + h as i64,
+            );
+            for y in 0i32..40 {
+                for x in 0i32..180 {
+                    if x < rect.x
+                        || y < rect.y
+                        || i64::from(x) >= i64::from(rect.x) + w as i64
+                        || i64::from(y) >= i64::from(rect.y) + h as i64
+                    {
+                        continue;
+                    }
+                    let dx = (i64::from(x) * 2 + 1 - mx).unsigned_abs();
+                    let dy = (i64::from(y) * 2 + 1 - my).unsigned_abs();
+                    let q = (((dx * dx + dy * dy) * inv) >> 32).min(65025);
+                    let k = u32::from(isqrt9(q as u32));
+                    reference
+                        .fill_rect(Rect::new(x, y, 1, 1), 0, g.at(k, 256))
+                        .unwrap();
+                }
+            }
+            for y in 0..40 {
+                for x in 0..180 {
+                    assert_eq!(
+                        actual.pixel(x, y),
+                        reference.pixel(x, y),
+                        "{rect:?}: {x},{y}"
+                    );
+                }
+            }
+        }
+        for rect in [
+            Rect::new(-3, 5, 37, 23),
+            Rect::new(5, 5, 1, 1),
+            Rect::new(2, -2, 32, 28),
+            Rect::new(2, 3, 33, 1),
+            Rect::new(-4, 5, 171, 23),
+        ] {
+            compare(backend(180, 40), backend(180, 40), rect);
+            compare(wide(180, 40, 0), wide(180, 40, 0), rect);
+        }
     }
 
     #[test]
