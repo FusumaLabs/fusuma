@@ -743,7 +743,7 @@ fn spec(s: &System) -> String {
             writeln!(o, "| corner ticks | `{}` px arms, {} px thick, in the four corners of a card and a dialog; the card has a quiet 1 px outline between them | kept (they are lines) |", d.ticks, t.border_width).unwrap();
         }
         if d.hatch != 0 {
-            writeln!(o, "| hatch | 45 degree lines `{}` px apart in `primary` thinned to 62 % over `surface`, on the chosen list row and tab | a solid `primary` fill with `on-primary` text |", d.hatch).unwrap();
+            writeln!(o, "| hatch | 45 degree lines `{}` px apart in `primary` thinned to 30 % over `surface`, on the chosen list row and tab | a solid `primary` fill with `on-primary` text |", d.hatch).unwrap();
         }
         if d.dots != 0 {
             writeln!(o, "| dotted track | a solid bar to the value, then a 1 px dot every `{}` px in `border-strong` | a solid track |", d.dots).unwrap();

@@ -144,7 +144,7 @@ fn panel(t: &Theme, _: Class, kind: PanelKind) -> PanelStyle {
 
 /// The colour of the hatch lines on a chosen row or tab: the accent, thinned so the text on top stays clear.
 pub(crate) fn hatch_color(t: &Theme) -> Color {
-    mix(t.colors.surface, t.colors.primary, 620)
+    mix(t.colors.surface, t.colors.primary, 300)
 }
 
 #[cfg(test)]
@@ -182,6 +182,24 @@ mod tests {
     fn contrast(a: Color, b: Color) -> f64 {
         let (x, y) = (lum(a), lum(b));
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn regression_selected_hatch_keeps_text_readable_in_all_palettes() {
+        for p in [PALETTE, ORANGE, CYAN, LIME, MAGENTA, AMBER, VIOLET] {
+            for colors in [p.dark, p.light] {
+                let theme = Theme { colors, ..T };
+                let stripe = hatch_color(&theme);
+                let ratio = contrast(colors.text, stripe);
+                assert!(ratio >= 7.0, "{} text on hatch: {ratio:.2}", p.name);
+                let visibility = contrast(stripe, colors.surface);
+                assert!(
+                    visibility >= 1.1,
+                    "{} hatch on surface: {visibility:.2}",
+                    p.name
+                );
+            }
+        }
     }
 
     #[test]

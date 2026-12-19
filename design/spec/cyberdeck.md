@@ -75,7 +75,7 @@ fast 80 ms, normal 160 ms, slow 300 ms.
 | piece | rule | on a glass without greys |
 | --- | --- | --- |
 | corner ticks | `8` px arms, 1 px thick, in the four corners of a card and a dialog; the card has a quiet 1 px outline between them | kept (they are lines) |
-| hatch | 45 degree lines `5` px apart in `primary` thinned to 62 % over `surface`, on the chosen list row and tab | a solid `primary` fill with `on-primary` text |
+| hatch | 45 degree lines `5` px apart in `primary` thinned to 30 % over `surface`, on the chosen list row and tab | a solid `primary` fill with `on-primary` text |
 | dotted track | a solid bar to the value, then a 1 px dot every `3` px in `border-strong` | a solid track |
 | frame progress | a progress with room on all four sides (taller than twice `track-height`) runs round its edge, clockwise from the top left, `track-height` thick, over a `border` track | kept (it is lines) |
 
