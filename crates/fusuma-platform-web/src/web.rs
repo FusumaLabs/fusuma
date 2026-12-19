@@ -1,5 +1,5 @@
 use crate::calc;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use fusuma::platform::Settings;
@@ -52,7 +52,9 @@ struct State<A: App + 'static> {
     /// An input method is composing.
     composing: bool,
     /// The page asked for a frame that has not run yet.
-    scheduled: bool,
+    scheduled: Rc<Cell<bool>>,
+    /// Changes when a GPU canvas is replaced; retired listeners ignore later events.
+    canvas_generation: Rc<Cell<u32>>,
     /// Whether the text area has the focus on behalf of a text field.
     typing: bool,
     /// With `?stats` in the address: the frames drawn and the milliseconds the drawing took, kept on the canvas
@@ -134,6 +136,8 @@ fn wanted_size(dpr: f64) -> (u32, u32) {
 thread_local! {
     /// What the app's waker calls: a waker may cross threads, and what it wakes here may not.
     static PAGE: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
+    /// This host deliberately owns the page for the lifetime of the WebAssembly instance.
+    static STARTED: Cell<bool> = const { Cell::new(false) };
     /// The id of the element at the top of the page whose height the canvas leaves free (a bar with a way back), if any.
     static BAR: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
 }
@@ -156,20 +160,43 @@ impl std::task::Wake for PageWaker {
 
 /// Asks the page for a frame, once.
 fn schedule<A: App + 'static>(state: &Shared<A>) {
-    if state.borrow().scheduled {
-        return;
+    let pending = state.borrow().scheduled.clone();
+    let result = crate::lifecycle::request(&pending, || {
+        let cancelled = Rc::new(Cell::new(false));
+        let on_cancel = cancelled.clone();
+        let st = state.clone();
+        crate::lifecycle::register_once(
+            || {
+                Closure::once_into_js(move |_t: f64| {
+                    if !on_cancel.get() {
+                        frame(&st);
+                    }
+                })
+            },
+            |cb| {
+                window()
+                    .request_animation_frame(cb.unchecked_ref())
+                    .map(|_| ())
+            },
+            |cb| {
+                // once_into_js frees its FnOnce only when invoked. Release it without drawing when registration fails.
+                cancelled.set(true);
+                let _ = cb
+                    .unchecked_ref::<js_sys::Function>()
+                    .call1(&JsValue::UNDEFINED, &JsValue::from_f64(0.0));
+            },
+        )
+    });
+    if let Err(error) = result {
+        web_sys::console::error_1(&error);
     }
-    state.borrow_mut().scheduled = true;
-    let st = state.clone();
-    let cb = Closure::once_into_js(move |_t: f64| frame(&st));
-    let _ = window().request_animation_frame(cb.unchecked_ref());
 }
 
 fn frame<A: App + 'static>(state: &Shared<A>) {
     #[cfg(feature = "gpu")]
     if let Err(error) = recover_gpu(state) {
         web_sys::console::error_1(&error);
-        state.borrow_mut().scheduled = false;
+        state.borrow().scheduled.set(false);
         return;
     }
     let again = {
@@ -181,7 +208,7 @@ fn frame<A: App + 'static>(state: &Shared<A>) {
         {
             hook(&mut s.shell.app);
         }
-        s.scheduled = false;
+        s.scheduled.set(false);
         let (w, h) = s.size;
         let now = now_ms().floor() as u64;
         // sumie keeps its picture; only the part this frame redrew is copied to the canvas.
@@ -591,6 +618,22 @@ fn listen<E: JsCast + wasm_bindgen::convert::FromWasmAbi + 'static>(
     cb.forget();
 }
 
+/// Canvas listeners from before a GPU fallback must not dispatch into the replacement canvas.
+fn listen_canvas<E: JsCast + wasm_bindgen::convert::FromWasmAbi + 'static>(
+    target: &web_sys::EventTarget,
+    generation: &Rc<Cell<u32>>,
+    name: &str,
+    mut f: impl FnMut(E) + 'static,
+) {
+    let installed = generation.get();
+    let current = generation.clone();
+    listen(target, name, move |event| {
+        if crate::lifecycle::live_canvas(installed, current.get()) {
+            f(event);
+        }
+    });
+}
+
 /// Whether the app has something to scroll at `p` (device pixels): down a column (`x` false) or along a row, by `d` pixels. A
 /// framed app lets the page have the wheel and the finger when it has not.
 fn app_scrolls<A: App + 'static>(state: &Shared<A>, p: Point, x: bool, d: i32) -> bool {
@@ -632,11 +675,12 @@ fn key_input(ev: &KeyboardEvent, wants_text: bool) -> Option<Input> {
 
 fn install_canvas<A: App + 'static>(state: &Shared<A>) {
     let canvas = state.borrow().canvas.clone();
+    let generation = state.borrow().canvas_generation.clone();
     let target: &web_sys::EventTarget = canvas.as_ref();
 
     // Mouse.
     let st = state.clone();
-    listen(target, "mousedown", move |e: MouseEvent| {
+    listen_canvas(target, &generation, "mousedown", move |e: MouseEvent| {
         if e.button() == 0 {
             let p = at(&st, f64::from(e.client_x()), f64::from(e.client_y()));
             st.borrow_mut().engaged = true;
@@ -646,23 +690,23 @@ fn install_canvas<A: App + 'static>(state: &Shared<A>) {
         }
     });
     let st = state.clone();
-    listen(target, "mousemove", move |e: MouseEvent| {
+    listen_canvas(target, &generation, "mousemove", move |e: MouseEvent| {
         let p = at(&st, f64::from(e.client_x()), f64::from(e.client_y()));
         send(&st, Input::Pointer(Pointer::Move(p)));
     });
     let st = state.clone();
-    listen(target, "mouseup", move |e: MouseEvent| {
+    listen_canvas(target, &generation, "mouseup", move |e: MouseEvent| {
         if e.button() == 0 {
             let p = at(&st, f64::from(e.client_x()), f64::from(e.client_y()));
             send(&st, Input::Pointer(Pointer::Up(p)));
         }
     });
     let st = state.clone();
-    listen(target, "mouseleave", move |_: MouseEvent| {
+    listen_canvas(target, &generation, "mouseleave", move |_: MouseEvent| {
         send(&st, Input::Pointer(Pointer::Leave));
     });
     let st = state.clone();
-    listen(target, "wheel", move |e: WheelEvent| {
+    listen_canvas(target, &generation, "wheel", move |e: WheelEvent| {
         let p = at(&st, f64::from(e.client_x()), f64::from(e.client_y()));
         let unit = if e.delta_mode() == 1 { LINE_PX } else { 1.0 };
         let dpr = st.borrow().dpr;
@@ -697,7 +741,7 @@ fn install_canvas<A: App + 'static>(state: &Shared<A>) {
         ("touchcancel", 2),
     ] {
         let st = state.clone();
-        listen(target, name, move |e: TouchEvent| {
+        listen_canvas(target, &generation, name, move |e: TouchEvent| {
             let touch = e.changed_touches().item(0).or_else(|| e.touches().item(0));
             let Some(t) = touch else { return };
             let p = at(&st, f64::from(t.client_x()), f64::from(t.client_y()));
@@ -859,6 +903,8 @@ fn recover_gpu<A: App + 'static>(state: &Shared<A>) -> Result<(), JsValue> {
         .replace_child(&canvas, &old)?;
     {
         let mut s = state.borrow_mut();
+        s.canvas_generation
+            .set(s.canvas_generation.get().wrapping_add(1));
         s.canvas = canvas;
         let _ = s.canvas.set_attribute("data-renderer", "sumie");
         s.gfx = Gfx::Soft {
@@ -1052,13 +1098,43 @@ pub fn local_set(key: &str, value: &str) {
 /// Builds the app with `build` and runs it on the page's canvas; the loop goes on after this returns.
 ///
 /// `build` sees the size of the canvas and whether the page is a frame; it can read the address with [`Page::param`].
+/// The host is a page-lifetime singleton: the first call permanently reserves the page, including while starting or if
+/// asynchronous startup fails. There is no unmount; reload the page to start again.
 ///
 /// # Errors
-/// A JavaScript error when the page has no canvas, a setting is wrong, or no renderer can be made.
+/// A duplicate call returns an error synchronously, before side effects. Other startup errors are reported asynchronously
+/// in the console and page because renderer initialization can await WebGPU.
 pub fn start<A: App + 'static>(
     config: Config<A>,
     build: impl FnOnce(&Page) -> A + 'static,
 ) -> Result<(), JsValue> {
+    // A non-configurable window marker also rejects another wasm instance on the same page.
+    let win = web_sys::window().ok_or_else(|| JsValue::from_str("no window"))?;
+    let marker = JsValue::from_str("__fusuma_web_host_started__");
+    let claimed = STARTED.with(|local| {
+        crate::lifecycle::claim_shared(
+            local,
+            || js_sys::Reflect::has(win.as_ref(), &marker),
+            || {
+                let descriptor = js_sys::Object::new();
+                js_sys::Reflect::set(&descriptor, &JsValue::from_str("value"), &JsValue::TRUE)?;
+                if js_sys::Reflect::define_property::<JsValue>(
+                    win.unchecked_ref(),
+                    &marker,
+                    &descriptor,
+                )? {
+                    Ok(())
+                } else {
+                    Err(JsValue::from_str("cannot reserve the Fusuma web host"))
+                }
+            },
+        )
+    })?;
+    if !claimed {
+        return Err(JsValue::from_str(
+            "the Fusuma web host already owns this page",
+        ));
+    }
     console_error_panic_hook::set_once();
     wasm_bindgen_futures::spawn_local(async move {
         if let Err(e) = run(config, build).await {
@@ -1219,7 +1295,8 @@ async fn run<A: App + 'static>(
         dpr,
         size,
         composing: false,
-        scheduled: false,
+        scheduled: Rc::new(Cell::new(false)),
+        canvas_generation: Rc::new(Cell::new(0)),
         typing: false,
         drawn: asked("stats").map(|_| (0, 0.0)),
         a11y,

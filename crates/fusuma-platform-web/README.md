@@ -35,6 +35,14 @@ reads its own with `Page::param`, and keeps things between visits with `local_ge
 WebAssembly only: on any other target the crate is empty except `calc` (pixel ratio, canvas size, touch mapping), which is
 plain arithmetic and tested natively. Screen-reader support has not been tried with a real reader yet.
 
+## Lifetime
+
+The host owns the page for the lifetime of its window, even across WebAssembly instances. It reserves the window property
+`__fusuma_web_host_started__`, installs permanent event listeners and helper DOM, and supports one app only: a second `start` returns an error synchronously before side effects, even while the first
+is starting. There is no unmount or remount. Startup errors after that are reported asynchronously in the console and
+page; reload to retry. A failed animation-frame registration is logged once for that request and a later wake may retry.
+After GPU fallback, events from a retained reference to the old canvas are ignored.
+
 ## Start-up choices
 
 The web host sends Compact density at startup. Set `[theme] density = "comfortable"` in `fusuma.toml` for larger
