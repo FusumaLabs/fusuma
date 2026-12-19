@@ -2,6 +2,8 @@
 
 Baseline `4581242`, Apple M4 Pro, aarch64 macOS, release LTO. Read with `SUMIE.md`, `TSUBO.md`, `NEXT.md`, `AUDIT.md`. This is a proposed work order, not an instruction to switch engines. CodeGraph located call paths; source, locked dependencies and local release measurements establish the findings. **Win the UI workload, not a feature count.** Keep Taffy and Vello independent test oracles. Do not compare chip capabilities to desktop throughput as one score.
 
+**CPU timing correction:** the original Vello CPU timings below measured command submission without forcing its lazy rasterization. They are retained as historical measurements, not full-frame comparisons; CPU speed ratios, win counts and the purported 27–30% Charts/List losses are invalid. The corrected E5 results and profiler evidence follow. GPU and layout measurements are unaffected by this particular defect.
+
 ## Reproduction
 
 Run serially on an idle machine; omit `--offline` only to populate missing dependencies. Save complete logs and toolchain/adapter metadata with future benchmark artifacts.
@@ -26,7 +28,7 @@ Detailed tables below use run 1. Two further runs used the same layout and GPU c
 | Wrapped row µs | 19.1 / 51.7 | 18.7 / 49.1 | 17.5 / 50.3 |
 | Dense 6,400, Tsubo only ms | 28.58 | 27.80 | 27.92 |
 
-Cyberdeck dark List and Charts lost on CPU all three times. Dark Data's GPU throughput loss **did not repeat** (0.40 vs 0.43 and 0.17 vs 0.44 ms); instrument spikes, don't add page-specific optimizations. Running `cargo test --locked --offline --release -p tsubo --test taffy_oracle --test walk --test wrap_oracle -- --test-threads=1 --nocapture` also passed 65 non-benchmark tests; nested flex reported zero differences outside tolerance among 2,017 compared trees, seed 7. Not a CSS conformance percentage.
+The original CPU results made Cyberdeck dark List and Charts appear slower, but the Vello side omitted rasterization (see E5 below). Dark Data's GPU throughput loss **did not repeat** (0.40 vs 0.43 and 0.17 vs 0.44 ms); instrument spikes, don't add page-specific optimizations. Running `cargo test --locked --offline --release -p tsubo --test taffy_oracle --test walk --test wrap_oracle -- --test-threads=1 --nocapture` also passed 65 non-benchmark tests; nested flex reported zero differences outside tolerance among 2,017 compared trees, seed 7. Not a CSS conformance percentage.
 
 ### Sumie vs Vello 0.4.0
 
@@ -38,7 +40,7 @@ The existing oracle compares Fusuma adapters, not all Vello configurations. CPU 
 | Cyberdeck | 29.5 | 31.1 | 1.05× |
 | Combined | 47.2 | 60.0 | 1.27× |
 
-126 comparisons at printed precision: 99 wins, 2 ties, 25 losses. Worst page mean absolute RGB channel error 0.336/255 (Fusuma light Icons), maximum flat-region error 1. CPU gate passed. No claim of identical rendering. Cyberdeck's aggregate lead is too small to treat as reliable. Fusuma dark Effects 0.42 vs 1.41 ms, but Cyberdeck Charts both themes 0.75 vs 0.59 ms and dark List 0.61 vs 0.47. Start there, not with a rewrite of effects. Recheck with decorations switched off one at a time; don't assume hatch explains every loss.
+The sweep compared 126 images: worst mean absolute RGB channel error 0.336/255 (Fusuma light Icons), maximum flat-region error 1; the pixel gate passed. The former 99-win/2-tie/25-loss timing count and all CPU ratios in the table are invalid because Vello had not rasterized. No claim of identical rendering. See E5 for corrected timings; decor-isolation remains future work.
 
 | GPU sweep | Sumie synchronized / queued ms | Vello GPU synchronized / queued ms | Vello / Sumie |
 |---|---:|---:|---:|
@@ -71,6 +73,30 @@ Tests `taffy_oracle.rs:1102` and `walk.rs:2057` reuse trees. First includes Taff
 | Dense + row spans | 107 | 243 | 1,230 | 4,512 |
 
 Dense at 6,400 ≈28.6 ms vs plain 0.243 ms; already beyond a 60 Hz frame before painting. Dense cases also vary column spans, so add a matching non-dense control. This is **standalone Tsubo**, not a measurement of Fusuma's different dense walk.
+
+## E5 — CPU page profile and oracle timing correction
+
+The oracle timed `Showcase::frame` for Vello but `vello_oracle::CpuScene` renders lazily in `pixels()`, reached by `Probe::pixel`. Timing therefore omitted Vello rasterization and allowed pending work to accumulate. With 20,000 Cyberdeck Charts invalidations and no pixel reads, `regression_profiled_frame_finishes_before_next` failed twice with Vello 0.4.0 `alpha_idx too large`; completing each frame with `pixel(0,0)` prevents it. Both engines now read the same pixel inside the timed interval. The image threshold was not changed; 126 pre/post side-by-side PPM pairs were byte-identical.
+
+Three corrected release sweeps on Apple M4 Pro, macOS 26.7.3, rustc 1.100.0, LTO, 1024×600, dark/light, min of six invalidated frames (ms; sumie / Vello CPU):
+
+| Cyberdeck | Run 1 | Run 2 | Run 3 |
+|---|---:|---:|---:|
+| dark List | 0.61 / 0.58 | 0.60 / 0.59 | 0.60 / 0.60 |
+| light List | 0.57 / 0.58 | 0.59 / 0.59 | 0.61 / 0.59 |
+| dark Charts | 0.67 / 0.74 | 0.68 / 0.76 | 0.67 / 0.79 |
+| light Charts | 0.72 / 0.86 | 0.71 / 0.86 | 0.81 / 0.75 |
+
+The 27–30% loss is **not reproduced under completed-frame timing**. Dark List is near a tie; dark Charts favors sumie on these runs. This is not a robust cross-machine or tail-latency claim.
+
+Profile-only: 12,000 completed full frames per dark page/engine, `sample` at 1 ms for 5 s; release LTO with `CARGO_PROFILE_RELEASE_STRIP=none` and debug 0. Mean wall time: Charts sumie 0.768 / Vello 0.827 ms; List 0.628 / 0.649 ms. Sumie's three largest **exclusive top-of-stack** entries (worker-thread samples; percentages are samples, not time saved):
+
+| Page | #1 | #2 | #3 |
+|---|---|---|---|
+| Charts, 3,817 samples | `coverage_in` 624 (16.3%) | `Buffer::fill_solid` 393 (10.3%) | `clip_cover` 328 (8.6%) |
+| List, 3,858 samples | `coverage_in` 1,133 (29.4%) | `Buffer::fill_solid` 445 (11.5%) | `Cells::line` 353 (9.1%) |
+
+Vello's top three were strip render / strip generation / bucket-and-rasterize on Charts (732/346/331 of 3,845) and strip render / bucket-and-rasterize / fine paint on List (889/412/380 of 3,849). Inlining and the test harness affect attribution; these are investigation leads, not proof of a cause or an optimization. No rasterizer was changed. Reproduce the targeted profile with `FUSUMA_ORACLE_PAGE=Charts FUSUMA_ORACLE_ENGINE=sumie FUSUMA_ORACLE_FRAMES=12000 cargo test --locked --release -p vello-oracle --test gallery_pages regression_profiled_frame_finishes_before_next -- --exact --ignored --nocapture`; use `List` and `vello` for the others, with `CARGO_PROFILE_RELEASE_STRIP=none` for symbols.
 
 ## Fix evidence and correctness first
 

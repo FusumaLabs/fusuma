@@ -11,13 +11,71 @@
 //! cargo test --release -p vello-oracle --test gallery_pages -- --ignored --nocapture
 //! ```
 //!
-//! `FUSUMA_SUMIE_PPM` names a folder to write each pair side by side into (sumie on the left).
+//! `FUSUMA_SUMIE_PPM` names a folder to write each pair side by side into (sumie on the left). Both timed draws read one
+//! pixel to complete lazy rendering; the pixel read itself is included for both engines.
+//! `regression_profiled_frame_finishes_before_next` can be profiled with `FUSUMA_ORACLE_PAGE=Charts|List`,
+//! `FUSUMA_ORACLE_ENGINE=sumie|vello` and `FUSUMA_ORACLE_FRAMES=N`.
 
 use fusuma::render::Probe;
 use fusuma::sumie::{Embedded, Frame32};
 use fusuma_gallery::Showcase;
 
 type Sumie = Embedded<Frame32<Vec<u32>>, Vec<u32>>;
+
+/// Profile one Cyberdeck page with either oracle adapter. This is separate from the correctness/timing sweep.
+/// `FUSUMA_ORACLE_PAGE=Charts|List`, `FUSUMA_ORACLE_ENGINE=sumie|vello`, `FUSUMA_ORACLE_FRAMES=N`.
+#[test]
+#[ignore = "profile one CPU adapter by hand"]
+fn regression_profiled_frame_finishes_before_next() {
+    let page = std::env::var("FUSUMA_ORACLE_PAGE").unwrap_or_else(|_| "Charts".to_owned());
+    let engine = std::env::var("FUSUMA_ORACLE_ENGINE").unwrap_or_else(|_| "vello".to_owned());
+    let rounds = std::env::var("FUSUMA_ORACLE_FRAMES")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(20_000)
+        .max(1);
+    assert!(
+        matches!(page.as_str(), "Charts" | "List"),
+        "unknown page: {page}"
+    );
+    let (w, h) = (1024u16, 600u16);
+    let n = usize::from(w) * usize::from(h);
+    let mut showcase = Showcase::new(u32::from(w), u32::from(h));
+    showcase.set_design(1);
+    showcase.set_start(Some(&page), Some(true), None, true, false);
+    assert!(showcase.has_page(&page));
+    let mut a: Sumie = Embedded::with_layers(
+        Frame32::new(w, h, vec![0u32; n]).unwrap(),
+        vec![0u32; n * 2],
+    );
+    a.set_run_time_text(true);
+    let mut b = vello_oracle::new(w.into(), h.into()).unwrap();
+    b.set_fonts(fusuma::fonts::FontSet::default());
+    let mut draw = |showcase: &mut Showcase| match engine.as_str() {
+        "sumie" => {
+            showcase.frame(&mut a).unwrap();
+            assert!(a.pixel(0, 0).is_some());
+        }
+        "vello" => {
+            showcase.frame(&mut b).unwrap();
+            assert!(b.pixel(0, 0).is_some());
+        }
+        _ => panic!("unknown engine: {engine}"),
+    };
+    showcase.invalidate();
+    draw(&mut showcase);
+    let start = std::time::Instant::now();
+    for _ in 0..rounds {
+        showcase.invalidate();
+        draw(&mut showcase);
+    }
+    let elapsed = start.elapsed().as_secs_f64();
+    eprintln!(
+        "profile cyberdeck-dark-{page} {engine}: {rounds} frames, {:.3} ms/frame, {:.3} s",
+        elapsed * 1_000.0 / rounds as f64,
+        elapsed
+    );
+}
 
 /// The fastest of six whole frames (the first warms the caches), in milliseconds.
 fn time(s: &mut Showcase, draw: &mut dyn FnMut(&mut Showcase)) -> f64 {
@@ -56,9 +114,12 @@ fn sumie_draws_every_page_as_vello() {
                 b.set_fonts(fusuma::fonts::FontSet::default());
                 let ta = time(&mut s, &mut |s| {
                     s.frame(&mut a).unwrap();
+                    assert!(a.pixel(0, 0).is_some());
                 });
                 let tb = time(&mut s, &mut |s| {
                     s.frame(&mut b).unwrap();
+                    // Vello's scene is lazy: reading a pixel completes and resets each frame inside the timing.
+                    assert!(b.pixel(0, 0).is_some());
                 });
                 times[usize::from(design)].0 += ta;
                 times[usize::from(design)].1 += tb;
