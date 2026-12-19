@@ -3373,15 +3373,33 @@ mod tests {
             36,
             "hot path stays cached through pressure"
         );
+        let cached = g.kept.get(&hot, None).unwrap().clone();
         let pixels = g.read();
-        for y in 0..32 {
-            for x in 0..32 {
-                let p = c.pixel(x, y).unwrap();
-                let expected = u32::from(p.a) << 24
-                    | u32::from(p.r) << 16
-                    | u32::from(p.g) << 8
-                    | u32::from(p.b);
-                assert_eq!(pixels[(y * 32 + x) as usize], expected, "{x},{y}");
+        // Recompute both paths on the same adapter, with no kept coverage. The complete image and coverage must be
+        // identical: this tests eviction and reuse without conflating them with device-specific fixed blending.
+        g.kept = kept::Kept::default();
+        g.clear(Color::BLACK).unwrap();
+        g.fill_path(&make(36), Color::rgb(10, 160, 240)).unwrap();
+        g.fill_path(&hot, Color::rgb(240, 150, 10)).unwrap();
+        let fresh = g.kept.get(&hot, None).unwrap();
+        assert_eq!(cached.solids, fresh.solids);
+        assert_eq!(cached.boxes, fresh.boxes);
+        assert_eq!(cached.bytes, fresh.bytes);
+        assert_eq!(pixels, g.read(), "cached and recomputed GPU pictures");
+        // Independent, pinned CPU reference at the WARP failure point. Only adapters whose blend probe is exact
+        // promise the full CPU picture to the bit (WARP and lavapipe have documented fixed-blend differences).
+        let p = c.pixel(9, 7).unwrap();
+        assert_eq!((p.r, p.g, p.b, p.a), (229, 143, 10, 255));
+        if g.blends_exactly().expect("blend probe readback") {
+            for y in 0..32 {
+                for x in 0..32 {
+                    let p = c.pixel(x, y).unwrap();
+                    let expected = u32::from(p.a) << 24
+                        | u32::from(p.r) << 16
+                        | u32::from(p.g) << 8
+                        | u32::from(p.b);
+                    assert_eq!(pixels[(y * 32 + x) as usize], expected, "{x},{y}");
+                }
             }
         }
     }
