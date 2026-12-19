@@ -854,6 +854,8 @@ writes the glue, `Shader::kernel` being its door. Open: `TextShader` to WGSL.
 
 ### S6. Retained chunks and GPU strips
 
+**Partial:** GPU instance-buffer snapshots avoid re-uploading byte-identical sprite/quad batches while still drawing them; the capped payload, invalidation, paired repeated/dynamic traces and remaining design are in [ENGINE-COMPARISON](ENGINE-COMPARISON.md). This is not node retention, partial writes or damage tracking.
+
 Chunks by node with generations; instance buffers written in part; the strip pipeline for large or changing paths
 (charts, an SVG), if S3 did not need it already. Measured in instructions (`iai-callgrind`) for "one label changed".
 WebGL 2 is its own item after this.

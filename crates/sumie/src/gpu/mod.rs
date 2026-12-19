@@ -459,6 +459,8 @@ pub struct Gpu {
     masks_open: i32,
     /// The buffers of sprites and of quads.
     instances: RefCell<[Option<wgpu::Buffer>; 2]>,
+    /// Exact last-written instance bytes, independently bounded; an empty snapshot means no reusable batch.
+    instance_bytes: RefCell<[Vec<u8>; 2]>,
     /// What the CPU engine drew, to go into `drawn` at the next draw: the bytes, in rows of 256-byte steps, on their
     /// way through `stage`.
     staged: RefCell<Staged>,
@@ -739,6 +741,7 @@ impl Gpu {
             mask_layers: [None; MASK_LAYERS as usize],
             masks_open: 0,
             instances: RefCell::new([None, None]),
+            instance_bytes: RefCell::new([Vec::new(), Vec::new()]),
             staged: RefCell::new(Staged::default()),
             stage,
             runs: RefCell::new(Vec::new()),
@@ -894,6 +897,9 @@ impl Gpu {
         self.mask_layers = [None; MASK_LAYERS as usize];
         self.masks_open = 0;
         self.pending.get_mut().shelves = Shelves::new(aw, ah);
+        for bytes in self.instance_bytes.get_mut() {
+            bytes.clear();
+        }
         self.seen.get_mut().take();
         self.open.clear();
         self.group_masks.clear();
@@ -1265,7 +1271,9 @@ impl Gpu {
         }
         // Into buffers kept from draw to draw, made larger when they are too small. (A write to a buffer goes in
         // before the next submission's commands, after the ones submitted already: using one again is safe.)
+        const SNAPSHOT_LIMIT: usize = 1 << 20;
         let mut kept = self.instances.borrow_mut();
+        let mut snapshots = self.instance_bytes.borrow_mut();
         let mut fill = |slot: usize, label, bytes: &[u8]| {
             if bytes.is_empty() {
                 return false;
@@ -1274,6 +1282,7 @@ impl Gpu {
                 .as_ref()
                 .is_none_or(|b| b.size() < bytes.len() as u64)
             {
+                snapshots[slot].clear();
                 kept[slot] = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some(label),
                     size: (bytes.len() as u64).next_power_of_two(),
@@ -1281,9 +1290,15 @@ impl Gpu {
                     mapped_at_creation: false,
                 }));
             }
-            if let Some(b) = &kept[slot] {
+            if let Some(b) = &kept[slot]
+                && snapshots[slot] != bytes
+            {
                 self.queue.write_buffer(b, 0, bytes);
                 self.send(bytes.len());
+                snapshots[slot].clear();
+                if bytes.len() <= SNAPSHOT_LIMIT {
+                    snapshots[slot].extend_from_slice(bytes);
+                }
             }
             true
         };

@@ -3531,7 +3531,15 @@ fn kernels_frame_after_frame_send_the_same() {
         g.flush();
         sent.push(g.sent() - at);
     }
-    assert!(sent.iter().all(|&s| s == sent[0] && s < 1024), "{sent:?}");
+    assert_eq!(
+        sent[0] - sent[1],
+        128,
+        "only the first frame uploads the unchanged quad"
+    );
+    assert!(
+        sent[1..].iter().all(|&s| s == sent[1] && s < 1024),
+        "{sent:?}"
+    );
 }
 
 /// A kernel larger than a binding holds (8 Mi colours by the limits wgpu asks for) goes through the CPU engine, and
@@ -3565,4 +3573,137 @@ fn kernels_past_a_binding_are_drawn_by_the_cpu_engine_or_one_at_a_time() {
     let (mean, most, at) = apart(&g, &c, w as i32, h as i32);
     eprintln!("kernels past a binding: mean {mean:.4}/255, largest {most} at {at:?}");
     same(most, mean, at);
+}
+
+#[test]
+fn regression_repeated_batches_reuse_instance_bytes_without_skipping_draws() {
+    let Some(mut g) = gpu(96, 80) else { return };
+    let mut c = cpu_twin(96, 80);
+    let draw = |r: &mut dyn Renderer<Error = _>, x: i32| {
+        r.clear(Color::rgb(10, 20, 30)).unwrap();
+        r.fill_rect(Rect::new(x, 6, 25, 30), 4, Color::rgb(230, 60, 10))
+            .unwrap();
+    };
+    draw(&mut g, 8);
+    g.flush();
+    let at = g.sent();
+    draw(&mut g, 8);
+    g.flush();
+    assert_eq!(
+        g.sent() - at,
+        0,
+        "an identical sprite and quad batch needs no instance writes"
+    );
+    draw(&mut c, 8);
+    let (mean, most, at) = apart(&g, &c, 96, 80);
+    same(most, mean, at);
+    let at = g.sent();
+    draw(&mut g, 9);
+    g.flush();
+    assert_eq!(g.sent() - at, 128, "only the changed quad needs an upload");
+    draw(&mut c, 9);
+    let (mean, most, at) = apart(&g, &c, 96, 80);
+    same(most, mean, at);
+}
+
+#[test]
+fn regression_reused_instances_survive_growth_multiple_flushes_and_resize() {
+    let Some(mut g) = gpu(96, 80) else { return };
+    let mut c = cpu_twin(96, 80);
+    for count in [1, 25, 25, 2, 2] {
+        for r in [&mut g as &mut dyn Renderer<Error = _>, &mut c] {
+            r.clear(Color::rgb(10, 20, 30)).unwrap();
+            for k in 0..count {
+                r.fill_rect(
+                    Rect::new(k * 3, 5, 15, 20),
+                    2,
+                    Color::rgba(100, 30, 200, 80),
+                )
+                .unwrap();
+            }
+        }
+        g.flush();
+        let (mean, most, at) = apart(&g, &c, 96, 80);
+        same(most, mean, at);
+        // Flush between identical batches: draws must still blend, not be skipped.
+        for r in [&mut g as &mut dyn Renderer<Error = _>, &mut c] {
+            r.fill_rect(Rect::new(1, 2, 12, 12), 1, Color::rgba(200, 40, 30, 120))
+                .unwrap();
+        }
+        g.flush();
+        for r in [&mut g as &mut dyn Renderer<Error = _>, &mut c] {
+            r.fill_rect(Rect::new(1, 2, 12, 12), 1, Color::rgba(200, 40, 30, 120))
+                .unwrap();
+        }
+        g.flush();
+        let (mean, most, at) = apart(&g, &c, 96, 80);
+        same(most, mean, at);
+    }
+    g.resize(96, 80).unwrap();
+    let at = g.sent();
+    g.fill_rect(Rect::new(1, 2, 12, 12), 1, Color::rgba(200, 40, 30, 120))
+        .unwrap();
+    g.flush();
+    assert_eq!(g.sent() - at, 128, "resize invalidates the snapshot");
+    let mut c = cpu_twin(96, 80);
+    c.fill_rect(Rect::new(1, 2, 12, 12), 1, Color::rgba(200, 40, 30, 120))
+        .unwrap();
+    let (mean, most, at) = apart(&g, &c, 96, 80);
+    same(most, mean, at);
+}
+
+#[test]
+fn regression_oversized_instance_batch_is_not_retained() {
+    let Some(mut g) = gpu(16, 16) else { return };
+    for _ in 0..2 {
+        let at = g.sent();
+        for _ in 0..8193 {
+            g.fill_rect(Rect::new(0, 0, 2, 2), 0, Color::WHITE).unwrap();
+        }
+        g.flush();
+        assert_eq!(g.sent() - at, 8193 * 128);
+    }
+}
+
+#[test]
+#[ignore = "manual synchronized repeated-batch benchmark"]
+fn repeated_batch_benchmark() {
+    let Some(mut g) = gpu(320, 240) else { return };
+    let mut times = Vec::new();
+    let start_bytes = g.sent();
+    let dynamic = std::env::var_os("SUMIE_DYNAMIC").is_some();
+    for frame in 0..250 {
+        let t = std::time::Instant::now();
+        g.clear(Color::rgb(10, 20, 30)).unwrap();
+        for k in 0..100 {
+            g.fill_rect(
+                Rect::new(
+                    (k % 10) * 30 + i32::from(dynamic && frame % 2 == 0),
+                    (k / 10) * 22,
+                    24,
+                    18,
+                ),
+                4,
+                Color::rgb(230, 60, 10),
+            )
+            .unwrap();
+        }
+        g.flush();
+        let elapsed = t.elapsed().as_nanos() as u64;
+        let _ = g.read(); // Synchronize after, not inside, each timed interval.
+        if frame >= 50 {
+            times.push(elapsed);
+        }
+    }
+    times.sort_unstable();
+    let pixels = g.read();
+    let checksum = pixels
+        .iter()
+        .fold(0u64, |a, b| a.wrapping_mul(31).wrapping_add(u64::from(*b)));
+    println!(
+        "repeated-batch median={} p95={} bytes={} checksum={checksum:016x}",
+        times[100],
+        times[190],
+        g.sent() - start_bytes
+    );
 }

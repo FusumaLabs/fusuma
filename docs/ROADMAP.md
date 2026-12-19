@@ -1191,6 +1191,8 @@ retained (focus, scrolling, dialogs built in), one app for pixels and cells, `no
 
 ## Comparison benches and what the layout, view and renderer review found (2026-12-09)
 
+**S-D retained-buffer slice:** identical sprite/quad batches reuse their last GPU instance bytes without skipping draws; a paired synthetic Metal trace sent 12,848 instead of 3,212,000 bytes across 250 repeated frames (CPU enqueue median paired ratio 0.623). The snapshot payload is capped, and this is not retained nodes, damage tracking or partial updates. Dynamic-scene measurements and limitations are in [ENGINE-COMPARISON](plans/ENGINE-COMPARISON.md).
+
 **S-C GPU path-cache slice:** bounded second-chance eviction replaces clear-all within the existing 16 MiB logical budget. In a synchronized Metal trace with the GPU atlas disabled, 1.1×-capacity p99 was 3,205.4 → 1,757.6 µs (paired ratio 0.548), with identical frame checksum; 0.9×/2×, hit/byte tradeoffs and the discarded two-page atlas experiment are in [ENGINE-COMPARISON](plans/ENGINE-COMPARISON.md). Atlas and icon-mask clear-all remain unchanged.
 
 **S-C CPU glyph-cache slice:** replace the mask/hint clear-all cliff with bounded incremental second-chance mask eviction and independently bounded hints. A 1.1× working-set trace went from 1,024.2 to 132.2 µs median and 1,557.8 to 184.85 µs p99 under shared load, with coverage checksums equal. Higher retained memory, 2× and 0.9× traces, hit counts, mutations and GPU-test limitations are in [ENGINE-COMPARISON](plans/ENGINE-COMPARISON.md). GPU atlas/path cache and icon-mask cliffs remain open.
