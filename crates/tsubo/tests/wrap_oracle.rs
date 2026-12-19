@@ -1280,3 +1280,352 @@ fn a_stretched_child_over_two_rows_reaches_down_to_the_bottom_of_the_second() {
     assert_eq!(r[1], Rect::new(105, 0, 95, 30));
     assert_eq!(r[2], Rect::new(105, 40, 95, 40));
 }
+
+#[test]
+fn regression_column_wrap_matches_taffy() {
+    let mut ours = Flat::new(Style {
+        axis: tsubo::Axis::Column,
+        wrap: true,
+        column_wrap: true,
+        width: Length::Fixed(100),
+        height: Length::Fixed(100),
+        ..Style::DEFAULT
+    });
+    let mut taffy = t::TaffyTree::<()>::new();
+    let mut children = Vec::new();
+    for _ in 0..3 {
+        ours.add(
+            Style {
+                width: Length::Fixed(20),
+                height: Length::Fixed(40),
+                ..Style::DEFAULT
+            },
+            Size::default(),
+        );
+        children.push(
+            taffy
+                .new_leaf(t::Style {
+                    size: t::Size {
+                        width: t::Dimension::length(20.0),
+                        height: t::Dimension::length(40.0),
+                    },
+                    ..Default::default()
+                })
+                .unwrap(),
+        );
+    }
+    let root = taffy
+        .new_with_children(
+            t::Style {
+                size: t::Size {
+                    width: t::Dimension::length(100.0),
+                    height: t::Dimension::length(100.0),
+                },
+                flex_direction: t::FlexDirection::Column,
+                flex_wrap: t::FlexWrap::Wrap,
+                align_items: t::AlignItems::START,
+                align_content: t::AlignContent::START,
+                ..Default::default()
+            },
+            &children,
+        )
+        .unwrap();
+    taffy.compute_layout(root, t::Size::MAX_CONTENT).unwrap();
+    assert_eq!(ours.run(), read(&taffy, &children));
+}
+
+#[test]
+fn regression_legacy_wrap_ignores_column_axis() {
+    let mut tree = Flat::new(Style {
+        axis: tsubo::Axis::Column,
+        wrap: true,
+        width: Length::Fixed(100),
+        height: Length::Fixed(100),
+        ..Style::DEFAULT
+    });
+    for _ in 0..3 {
+        tree.add(
+            Style {
+                width: Length::Fixed(20),
+                height: Length::Fixed(40),
+                ..Style::DEFAULT
+            },
+            Size::default(),
+        );
+    }
+    assert_eq!(
+        tree.run(),
+        [
+            Rect::new(0, 0, 20, 40),
+            Rect::new(20, 0, 20, 40),
+            Rect::new(40, 0, 20, 40),
+        ]
+    );
+}
+
+#[test]
+fn regression_column_wrap_margins_and_justify_match_taffy() {
+    let mut ours = Flat::new(Style {
+        wrap: true,
+        column_wrap: true,
+        width: Length::Fixed(100),
+        height: Length::Fixed(100),
+        gap: 5,
+        row_gap: Some(7),
+        justify: Justify::Center,
+        ..Style::DEFAULT
+    });
+    let mut taffy = t::TaffyTree::<()>::new();
+    let mut children = Vec::new();
+    for _ in 0..3 {
+        ours.add(
+            Style {
+                width: Length::Fixed(20),
+                height: Length::Fixed(40),
+                margin: [3, 2, 4, 1],
+                ..Style::DEFAULT
+            },
+            Size::default(),
+        );
+        children.push(
+            taffy
+                .new_leaf(t::Style {
+                    size: t::Size {
+                        width: t::Dimension::length(20.0),
+                        height: t::Dimension::length(40.0),
+                    },
+                    margin: t::Rect {
+                        left: t::LengthPercentageAuto::length(3.0),
+                        right: t::LengthPercentageAuto::length(4.0),
+                        top: t::LengthPercentageAuto::length(2.0),
+                        bottom: t::LengthPercentageAuto::length(1.0),
+                    },
+                    flex_shrink: 0.0,
+                    ..Default::default()
+                })
+                .unwrap(),
+        );
+    }
+    let root = taffy
+        .new_with_children(
+            t::Style {
+                size: t::Size {
+                    width: t::Dimension::length(100.0),
+                    height: t::Dimension::length(100.0),
+                },
+                flex_direction: t::FlexDirection::Column,
+                flex_wrap: t::FlexWrap::Wrap,
+                gap: t::Size {
+                    width: t::LengthPercentage::length(7.0),
+                    height: t::LengthPercentage::length(5.0),
+                },
+                align_items: t::AlignItems::START,
+                align_content: t::AlignContent::START,
+                justify_content: t::JustifyContent::CENTER,
+                ..Default::default()
+            },
+            &children,
+        )
+        .unwrap();
+    taffy.compute_layout(root, t::Size::MAX_CONTENT).unwrap();
+    assert_eq!(ours.run(), read(&taffy, &children));
+}
+
+#[test]
+fn regression_column_wrap_flex_growth_matches_taffy() {
+    let mut ours = Flat::new(Style {
+        wrap: true,
+        column_wrap: true,
+        width: Length::Fixed(100),
+        height: Length::Fixed(100),
+        ..Style::DEFAULT
+    });
+    let mut taffy = t::TaffyTree::<()>::new();
+    let mut children = Vec::new();
+    for _ in 0..4 {
+        ours.add(
+            Style {
+                width: Length::Fixed(20),
+                height: Length::Fill(1),
+                basis: 40,
+                ..Style::DEFAULT
+            },
+            Size::default(),
+        );
+        children.push(
+            taffy
+                .new_leaf(t::Style {
+                    size: t::Size {
+                        width: t::Dimension::length(20.0),
+                        height: t::Dimension::AUTO,
+                    },
+                    flex_basis: t::Dimension::length(40.0),
+                    flex_grow: 1.0,
+                    flex_shrink: 0.0,
+                    ..Default::default()
+                })
+                .unwrap(),
+        );
+    }
+    let root = taffy
+        .new_with_children(
+            t::Style {
+                size: t::Size {
+                    width: t::Dimension::length(100.0),
+                    height: t::Dimension::length(100.0),
+                },
+                flex_direction: t::FlexDirection::Column,
+                flex_wrap: t::FlexWrap::Wrap,
+                align_items: t::AlignItems::START,
+                align_content: t::AlignContent::START,
+                ..Default::default()
+            },
+            &children,
+        )
+        .unwrap();
+    taffy.compute_layout(root, t::Size::MAX_CONTENT).unwrap();
+    assert_eq!(ours.run(), read(&taffy, &children));
+}
+
+#[test]
+fn regression_column_wrap_keeps_fixed_cross_size_when_stretched() {
+    let mut ours = Flat::new(Style {
+        wrap: true,
+        column_wrap: true,
+        width: Length::Fixed(100),
+        height: Length::Fixed(100),
+        align: CrossAlign::Stretch,
+        ..Style::DEFAULT
+    });
+    for w in [20, 40] {
+        ours.add(
+            Style {
+                width: Length::Fixed(w),
+                height: Length::Fixed(40),
+                ..Style::DEFAULT
+            },
+            Size::default(),
+        );
+    }
+    let rects = ours.run();
+    assert_eq!((rects[0].w, rects[1].w), (20, 40));
+}
+
+#[test]
+fn regression_column_wrapped_percent_height_keeps_content_size() {
+    let mut ours = Flat::new(Style {
+        wrap: true,
+        column_wrap: true,
+        width: Length::Fixed(100),
+        height: Length::Fixed(100),
+        ..Style::DEFAULT
+    });
+    ours.add(
+        Style {
+            width: Length::Fixed(20),
+            height: Length::Percent(50),
+            auto_margin: [false, true, false, false],
+            ..Style::DEFAULT
+        },
+        Size::default(),
+    );
+    assert_eq!(ours.run()[0].h, 0);
+}
+
+#[test]
+fn regression_column_wrap_keeps_cross_size_with_max_bound() {
+    let mut ours = Flat::new(Style {
+        wrap: true,
+        column_wrap: true,
+        width: Length::Fixed(100),
+        height: Length::Fixed(100),
+        align: CrossAlign::Stretch,
+        ..Style::DEFAULT
+    });
+    ours.add(
+        Style {
+            width: Length::Fixed(40),
+            height: Length::Fixed(20),
+            max: Size::new(20, u32::MAX),
+            ..Style::DEFAULT
+        },
+        Size::default(),
+    );
+    assert_eq!(ours.run()[0].w, 20);
+}
+
+#[test]
+fn regression_column_wrap_cross_percent_matches_taffy() {
+    let mut ours = Flat::new(Style {
+        wrap: true,
+        column_wrap: true,
+        width: Length::Fixed(100),
+        height: Length::Fixed(100),
+        ..Style::DEFAULT
+    });
+    ours.add(
+        Style {
+            width: Length::Percent(50),
+            height: Length::Fixed(40),
+            ..Style::DEFAULT
+        },
+        Size::default(),
+    );
+    let mut taffy = t::TaffyTree::<()>::new();
+    let child = taffy
+        .new_leaf(t::Style {
+            size: t::Size {
+                width: t::Dimension::percent(0.5),
+                height: t::Dimension::length(40.0),
+            },
+            ..Default::default()
+        })
+        .unwrap();
+    let root = taffy
+        .new_with_children(
+            t::Style {
+                size: t::Size {
+                    width: t::Dimension::length(100.0),
+                    height: t::Dimension::length(100.0),
+                },
+                flex_direction: t::FlexDirection::Column,
+                flex_wrap: t::FlexWrap::Wrap,
+                align_items: t::AlignItems::START,
+                align_content: t::AlignContent::START,
+                ..Default::default()
+            },
+            &[child],
+        )
+        .unwrap();
+    taffy.compute_layout(root, t::Size::MAX_CONTENT).unwrap();
+    assert_eq!(ours.run(), read(&taffy, &[child]));
+}
+
+#[test]
+fn regression_column_cross_percent_and_content_stretch() {
+    for (width, expected) in [
+        (Length::Fixed(100), [50, 90, 90]),
+        (Length::Content, [90, 90, 90]),
+    ] {
+        let mut ours = Flat::new(Style {
+            wrap: true,
+            column_wrap: true,
+            width,
+            height: Length::Fixed(100),
+            align: CrossAlign::Stretch,
+            ..Style::DEFAULT
+        });
+        for w in [Length::Percent(50), Length::Content, Length::Fixed(90)] {
+            ours.add(
+                Style {
+                    width: w,
+                    height: Length::Fixed(20),
+                    ..Style::DEFAULT
+                },
+                Size::default(),
+            );
+        }
+        let rects = ours.run();
+        assert_eq!([rects[0].w, rects[1].w, rects[2].w], expected, "{width:?}");
+    }
+}

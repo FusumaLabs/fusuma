@@ -36,7 +36,7 @@
 
 use crate::dense::Packer;
 use crate::flex::{Child, Cross, Extent, Item, Line, Stick, Sums, by_ratio};
-use crate::wrap::{Cell, Cells, Cursor, Wrap, in_cell, in_line};
+use crate::wrap::{Cell, Cells, ColumnCells, Cursor, Wrap, in_cell, in_line};
 use crate::{Axis, CrossAlign, Justify, Length, Pin, Rect, SelfAlign, Size, Track};
 use core::cell::Cell as Slot;
 
@@ -79,6 +79,10 @@ pub struct Style {
     pub ratio: u16,
     /// Whether it is a row that wraps: a child that does not fit the line starts the next one (`axis` is not looked at).
     pub wrap: bool,
+    /// Opt in to wrapping top-to-bottom, then left-to-right, when `wrap` is true,
+    /// `cols` is zero and `height` is fixed. Otherwise the legacy row wrap is used.
+    /// The column mode does not support reverse wrapping or intrinsic height.
+    pub column_wrap: bool,
     /// How many columns, if it is a grid (0: not a grid; at most 8 with `tracks`).
     pub cols: u8,
     /// The width of each column of a grid; all [`Track::EQUAL`] for equal columns.
@@ -131,6 +135,7 @@ impl Style {
         basis: 0,
         ratio: 0,
         wrap: false,
+        column_wrap: false,
         cols: 0,
         tracks: [Track::EQUAL; 8],
         rows: Track::AUTO,
@@ -175,9 +180,17 @@ impl Style {
         self.wrap || self.cols > 0
     }
 
+    /// Column wrapping is opt-in and currently requires an explicitly fixed height.
+    const fn wraps_column(&self) -> bool {
+        self.wrap && self.column_wrap && self.cols == 0 && matches!(self.height, Length::Fixed(_))
+    }
+
     /// Whether it is a row that wraps at a width its parent gives it: its height is known only once it is placed.
     const fn soft(&self) -> bool {
-        self.wrap && self.cols == 0 && !matches!(self.width, Length::Fixed(_))
+        self.wrap
+            && !self.wraps_column()
+            && self.cols == 0
+            && !matches!(self.width, Length::Fixed(_))
     }
 
     /// Whether it asks for dense placement and has the columns for it.
@@ -595,12 +608,28 @@ impl<T: Nodes> Cells for Kids<'_, T> {
 
     fn cell(&self, id: T::Id) -> Cell {
         let st = self.tree.style(id);
+        let size = self.tree.measured(id);
         Cell {
-            size: self.tree.measured(id),
+            size,
             margin: st.margin,
             span: (st.span as u32).max(1),
             rows: (st.row_span as u32).max(1),
         }
+    }
+
+    fn column_width(&self, id: Self::Id, natural: u32, room: u32) -> u32 {
+        let st = self.tree.style(id);
+        if !st.width.is_percent() {
+            return natural;
+        }
+        let [l, _, r, _] = st.padding;
+        crate::wrap::column_cross_width(
+            st.width,
+            natural,
+            Some(room),
+            st.bounds(Axis::Row),
+            l.saturating_add(r),
+        )
     }
 
     fn flow_child(&self, id: T::Id, cell: &Cell, line: &Line) -> Child {
@@ -609,7 +638,13 @@ impl<T: Nodes> Cells for Kids<'_, T> {
             ..self.tree.style(self.parent)
         };
         let mut child = child_of(self.tree, id, &parent, line).unwrap_or_default();
-        if self.tree.style(id).width.is_percent() {
+        let style = self.tree.style(id);
+        let main = if line.axis == Axis::Column {
+            style.height
+        } else {
+            style.width
+        };
+        if main.is_percent() {
             child.item.natural = cell.size.w;
         }
         child
@@ -1204,7 +1239,25 @@ fn measure_one<T: Nodes>(
             dense: packed(&*tree, id, &st),
             batch: &batch,
         };
-        st.wrapping(kids.dense).size(&kids, avail, natural)
+        if st.wraps_column() {
+            // Both the wrap height and any definite cross width are imposed by the style;
+            // only an indefinite cross width contributes to the measured container size.
+            let height = match st.height {
+                Length::Fixed(h) => h,
+                _ => 0,
+            };
+            let [_, t, _, b] = st.padding;
+            let padding = t.saturating_add(b);
+            let height = st.clamp(Size::new(0, height.max(padding))).h;
+            let size = st.wrapping(false).size(
+                &ColumnCells::new(&kids, None),
+                height.saturating_sub(padding),
+                false,
+            );
+            Size::new(size.h, size.w)
+        } else {
+            st.wrapping(kids.dense).size(&kids, avail, natural)
+        }
     } else {
         let mut all = Extent::default();
         let mut c = first;
@@ -1295,7 +1348,9 @@ fn place_children<T: Nodes>(tree: &mut T, id: T::Id) {
     let st = tree.style(id);
     let inner = st.inner(tree.rect(id));
     if let Some(first) = first_in(tree, id) {
-        if st.wraps() {
+        if st.wraps_column() {
+            place_column_wrap(tree, id, &st, inner);
+        } else if st.wraps() {
             place_wrapped(tree, id, &st, inner);
         } else {
             place_line(tree, first, &st, inner);
@@ -1393,6 +1448,91 @@ fn place_line<T: Nodes>(tree: &mut T, first: T::Id, st: &Style, inner: Rect) {
             put(tree, ci, at);
         }
         c = next;
+    }
+}
+
+/// Places columns using the same wrapping cursor and flex line solver as rows.
+fn place_column_wrap<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
+    let batch = Batch::new();
+    let wrap = st.wrapping(false);
+    let cross = (!matches!(st.width, Length::Content)).then_some(inner.w);
+    let (grid, lines) = {
+        let kids = Kids {
+            tree: &*tree,
+            parent: id,
+            dense: false,
+            batch: &batch,
+        };
+        let columns = ColumnCells::new(&kids, cross);
+        let grid = wrap.cols(&columns, inner.h, false, None);
+        let lines = wrap.shifts(&columns, (inner.h, inner.w), &grid, st.align_content);
+        (grid, lines)
+    };
+    let mut cur = Cursor::new();
+    let mut flow = None;
+    let mut flow_row = 0;
+    loop {
+        let kids = Kids {
+            tree: &*tree,
+            parent: id,
+            dense: false,
+            batch: &batch,
+        };
+        let columns = ColumnCells::new(&kids, cross);
+        let Some(slot) = wrap.next(&columns, inner.h, &grid, &mut cur) else {
+            break;
+        };
+        let (cs, size) = (tree.style(slot.id), tree.measured(slot.id));
+        let cross_width = columns.cell(slot.id).size.h;
+        let [ml, mt, mr, _mb] = cs.margin;
+        let (height, y) = if st.justify == Justify::Start && !cur.flexible() {
+            (size.h, i64::from(slot.x.saturating_add(mt)))
+        } else {
+            let line = Line {
+                axis: Axis::Column,
+                main: inner.h,
+                cross: slot.line_h,
+                gap: wrap.gap,
+                justify: st.justify,
+                safe: false,
+                scrolls: false,
+            };
+            if cur.lines() != flow_row {
+                flow = None;
+                flow_row = cur.lines();
+            }
+            let run = flow.get_or_insert_with(|| {
+                wrap.flow_run(&columns, slot.id, cur.remaining() + 1, &line)
+            });
+            let placed = run.place(&columns.flow_child(slot.id, &columns.cell(slot.id), &line));
+            (placed.main, placed.at)
+        };
+        let fixed = match cs.width {
+            Length::Fixed(_) => Some(size.w),
+            p if p.is_percent() && cross.is_some() => Some(cross_width),
+            _ => None,
+        };
+        let (width, dx) = in_line(
+            align_of(cs.align_self, st.align),
+            fixed,
+            cross_width,
+            slot.line_h,
+            ml.saturating_add(mr),
+        );
+        let x = slot
+            .y
+            .saturating_add(lines.shift(cur.lines().saturating_sub(1)))
+            .saturating_add(ml)
+            .saturating_add(dx);
+        let x = (i64::from(inner.x) + i64::from(x)).clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+            as i32;
+        let y = (i64::from(inner.y) + y).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        put(tree, slot.id, Rect::new(x, y, width, height));
+    }
+    let mut left = cur.left_out();
+    while let Some(k) = left {
+        put(tree, k, Rect::new(inner.x, inner.y, 0, 0));
+        left = tree.next_sibling(k);
     }
 }
 

@@ -10,7 +10,7 @@
 //! tallest cell, and a first row of its own. `fusuma-ui` checks it against Taffy (`grid_oracle.rs`).
 
 use crate::flex::{Child, Item, Line, Placed, Run, Sums};
-use crate::{Axis, CrossAlign, Justify, SelfAlign, Size, Track, TrackSize};
+use crate::{Axis, CrossAlign, Justify, Length, SelfAlign, Size, Track, TrackSize};
 
 /// What a flow or a grid needs to know of one child.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +63,10 @@ pub trait Cells {
     fn after(&self, id: Self::Id) -> Option<Self::Id>;
     /// What `id` asks for.
     fn cell(&self, id: Self::Id) -> Cell;
+    /// Cross width for a column flow with a definite inner width `room`.
+    fn column_width(&self, _id: Self::Id, natural: u32, _room: u32) -> u32 {
+        natural
+    }
     /// What a child of a wrapping row asks along its line. The default keeps its measured width.
     fn flow_child(&self, _id: Self::Id, cell: &Cell, _line: &Line) -> Child {
         Child {
@@ -90,6 +94,83 @@ pub trait Cells {
     /// The row and the column `id` goes in, where the caller has worked the places out itself ([`Wrap::dense`]).
     fn placed(&self, _id: Self::Id) -> Option<(u32, u32)> {
         None
+    }
+}
+
+/// Resolves a percentage cross size against a definite column-flow width.
+/// When the width is indefinite the measured content width is retained.
+#[must_use]
+pub fn column_cross_width(
+    length: Length,
+    natural: u32,
+    room: Option<u32>,
+    bounds: (u32, u32),
+    padding: u32,
+) -> u32 {
+    match (length.percent_of(room.unwrap_or(0)), room) {
+        (Some(width), Some(_)) => width.min(bounds.1).max(bounds.0.max(padding.min(bounds.1))),
+        _ => natural,
+    }
+}
+
+/// Presents children to the row-oriented wrapping cursor with their axes exchanged.
+///
+/// The wrapped-line flex solver still receives `Axis::Column`, so ratios and main/cross
+/// margins are interpreted in the original coordinate system. The wrapped `Cells`
+/// implementation receives a transposed `Cell` and a column-oriented `Line` in
+/// `flow_child`. Grid placement is not transposed by this adapter.
+#[derive(Debug)]
+pub struct ColumnCells<'a, K> {
+    kids: &'a K,
+    room: Option<u32>,
+}
+
+impl<'a, K> ColumnCells<'a, K> {
+    /// Adapts the children with the column flow's definite inner width, if known.
+    #[must_use]
+    pub const fn new(kids: &'a K, room: Option<u32>) -> Self {
+        Self { kids, room }
+    }
+}
+
+impl<K: Cells> Cells for ColumnCells<'_, K> {
+    type Id = K::Id;
+
+    fn first(&self) -> Option<Self::Id> {
+        self.kids.first()
+    }
+    fn after(&self, id: Self::Id) -> Option<Self::Id> {
+        self.kids.after(id)
+    }
+    fn cell(&self, id: Self::Id) -> Cell {
+        let mut cell = self.kids.cell(id);
+        let width = self.room.map_or(cell.size.w, |room| {
+            self.kids.column_width(id, cell.size.w, room)
+        });
+        cell.size = Size::new(cell.size.h, width);
+        let [l, t, r, b] = cell.margin;
+        cell.margin = [t, l, b, r];
+        cell
+    }
+    fn flow_child(&self, id: Self::Id, cell: &Cell, line: &Line) -> Child {
+        self.kids.flow_child(
+            id,
+            cell,
+            &Line {
+                axis: Axis::Column,
+                ..*line
+            },
+        )
+    }
+    fn flow_hint(&self, id: Self::Id, cell: &Cell, line: &Line) -> (u32, bool, bool) {
+        let child = self.flow_child(id, cell, line);
+        let item = child.item;
+        let base = item.base().min(item.hi).max(item.lo);
+        (
+            base,
+            base != cell.size.w || item.fill.is_some() || child.auto_main.0 || child.auto_main.1,
+            item.shrink > 0,
+        )
     }
 }
 
@@ -1257,6 +1338,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn regression_column_cells_swap_dimensions_margins_and_line_axis() {
+        let cells = [Cell {
+            size: Size::new(20, 40),
+            margin: [3, 2, 4, 1],
+            span: 1,
+            rows: 1,
+        }];
+        let kids = Kids(&cells);
+        let columns = ColumnCells::new(&kids, None);
+        let cell = columns.cell(0);
+        assert_eq!(cell.size, Size::new(40, 20));
+        assert_eq!(
+            ColumnCells::new(&kids, Some(100)).cell(0).size,
+            Size::new(40, 20)
+        );
+        assert_eq!(cell.margin, [2, 3, 1, 4]);
+        let line = Line {
+            axis: Axis::Row,
+            main: 100,
+            cross: 20,
+            gap: 0,
+            justify: Justify::Start,
+            safe: false,
+            scrolls: false,
+        };
+        let child = columns.flow_child(0, &cell, &line);
+        assert_eq!(child.item.natural, 40);
+        assert_eq!(child.main_margin, (2, 1));
+        assert_eq!(columns.flow_hint(0, &cell, &line), (40, false, false));
+    }
+
     fn cell(w: u32, h: u32) -> Cell {
         Cell::new(Size::new(w, h))
     }
@@ -1282,6 +1395,51 @@ mod tests {
         }
         fn flow_child(&self, id: usize, _: &Cell, _: &Line) -> Child {
             self.0[id]
+        }
+    }
+
+    #[test]
+    fn regression_column_flow_hint_detects_each_flex_cause() {
+        let fixed = Child {
+            item: Item {
+                natural: 10,
+                hi: u32::MAX,
+                ..Item::default()
+            },
+            ..Child::default()
+        };
+        let mut bounded = fixed;
+        bounded.item.lo = 20;
+        let mut grow = fixed;
+        grow.item.fill = Some(1);
+        let mut auto_start = fixed;
+        auto_start.auto_main.0 = true;
+        let mut auto_end = fixed;
+        auto_end.auto_main.1 = true;
+        let mut shrink = fixed;
+        shrink.item.shrink = 1;
+        let values = [fixed, bounded, grow, auto_start, auto_end, shrink];
+        let kids = FlexKids(&values);
+        let columns = ColumnCells::new(&kids, None);
+        let line = Line {
+            axis: Axis::Row,
+            main: 100,
+            cross: 20,
+            gap: 0,
+            justify: Justify::Start,
+            safe: false,
+            scrolls: false,
+        };
+        let cell = Cell::new(Size::new(10, 10));
+        for (i, expected) in [
+            (0, (10, false, false)),
+            (1, (20, true, false)),
+            (2, (0, true, false)),
+            (3, (10, true, false)),
+            (4, (10, true, false)),
+            (5, (10, false, true)),
+        ] {
+            assert_eq!(columns.flow_hint(i, &cell, &line), expected);
         }
     }
 

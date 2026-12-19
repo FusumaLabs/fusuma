@@ -624,3 +624,81 @@ fn icon_and_text_rows() {
     );
     println!("one label's text changes         {:7.1} µs", one / 1000.0);
 }
+
+/// The same fixed-height column flow and its transposed legacy row flow.
+#[test]
+#[ignore = "a benchmark: run it by hand"]
+fn column_wrap_against_transposed_row() {
+    let screen = sumie::new(8, 8).unwrap();
+    let theme = Theme::CYBERDECK;
+    let mut row = Tree::<700>::new();
+    let mut column = Tree::<700>::new();
+    let row_style = |main| {
+        Style::new()
+            .width(Length::Fixed(main))
+            .height(Length::Fixed(100_000))
+            .gap(4)
+            .row_gap(4)
+    };
+    let column_style = |main| {
+        Style::new()
+            .width(Length::Fixed(100_000))
+            .height(Length::Fixed(main))
+            .gap(4)
+            .row_gap(4)
+    };
+    let r = row.flow(None, row_style(808)).unwrap();
+    let c = column.column_flow(None, column_style(808)).unwrap();
+    let mut pairs = Vec::new();
+    for k in 0..600 {
+        let main = 20 + k * 37 % 60;
+        let a = row
+            .spacer(
+                Some(r),
+                Style::new()
+                    .width(Length::Fixed(main))
+                    .height(Length::Fixed(16)),
+            )
+            .unwrap();
+        let b = column
+            .spacer(
+                Some(c),
+                Style::new()
+                    .width(Length::Fixed(16))
+                    .height(Length::Fixed(main)),
+            )
+            .unwrap();
+        pairs.push((a, b));
+    }
+    row.update(&screen, &theme, Rect::new(0, 0, 808, 100_000));
+    column.update(&screen, &theme, Rect::new(0, 0, 100_000, 808));
+    for (a, b) in pairs {
+        let (a, b) = (row.rect(a).unwrap(), column.rect(b).unwrap());
+        assert_eq!((a.x, a.y, a.w, a.h), (b.y, b.x, b.h, b.w));
+    }
+    let mut row_bench = || {
+        nanos(500, |k| {
+            let main = if k % 2 == 0 { 608 } else { 808 };
+            row.set_style(r, row_style(main));
+            row.update(&screen, &theme, Rect::new(0, 0, main, 100_000));
+        })
+    };
+    let mut col_bench = || {
+        nanos(500, |k| {
+            let main = if k % 2 == 0 { 608 } else { 808 };
+            column.set_style(c, column_style(main));
+            column.update(&screen, &theme, Rect::new(0, 0, 100_000, main));
+        })
+    };
+    let (a, b) = if std::env::var_os("BENCH_COLUMN_FIRST").is_some() {
+        let b = col_bench();
+        (row_bench(), b)
+    } else {
+        (row_bench(), col_bench())
+    };
+    println!(
+        "transposed 600-child row {:.3} µs column {:.3} µs",
+        a / 1e3,
+        b / 1e3
+    );
+}

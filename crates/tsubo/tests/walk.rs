@@ -2514,3 +2514,190 @@ fn regression_a_side_made_by_a_ratio_is_never_under_its_padding() {
     assert_eq!(tree.nodes[wide].rect, Rect::new(0, 0, 32, 12));
     assert_eq!(tree.nodes[page].rect.h, 12);
 }
+
+#[test]
+fn regression_column_wrap_restyles_and_falls_back_when_height_is_indefinite() {
+    let mut tree = Tree::new();
+    let root = tree.add(
+        None,
+        Style {
+            wrap: true,
+            column_wrap: true,
+            width: Length::Fixed(100),
+            height: Length::Fixed(100),
+            ..Style::DEFAULT
+        },
+    );
+    let children: Vec<_> = (0..3)
+        .map(|_| {
+            tree.add(
+                Some(root),
+                Style {
+                    width: Length::Fixed(20),
+                    height: Length::Fixed(40),
+                    ..Style::DEFAULT
+                },
+            )
+        })
+        .collect();
+    let bounds = Rect::new(0, 0, 100, 100);
+    layout(&mut tree, root, bounds);
+    let positions = |tree: &Tree| {
+        children
+            .iter()
+            .map(|&id| (tree.nodes[id].rect.x, tree.nodes[id].rect.y))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(positions(&tree), [(0, 0), (0, 40), (20, 0)]);
+
+    for height in [
+        Length::Content,
+        Length::Fill(1),
+        Length::Percent(50),
+        Length::PercentBasisPoints(5000),
+    ] {
+        tree.nodes[root].style.height = height;
+        tree.touch(root);
+        layout(&mut tree, root, bounds);
+        assert_eq!(positions(&tree), [(0, 0), (20, 0), (40, 0)]);
+        let mut fresh = tree.fresh();
+        layout(&mut fresh, root, bounds);
+        assert_eq!(tree.rects(), fresh.rects());
+    }
+
+    tree.nodes[root].style.height = Length::Fixed(120);
+    tree.touch(root);
+    layout(&mut tree, root, bounds);
+    assert_eq!(positions(&tree), [(0, 0), (0, 40), (0, 80)]);
+
+    tree.nodes[root].style.height = Length::Fixed(80);
+    tree.touch(root);
+    layout(&mut tree, root, bounds);
+    assert_eq!(positions(&tree), [(0, 0), (0, 40), (20, 0)]);
+    let mut fresh = tree.fresh();
+    layout(&mut fresh, root, bounds);
+    assert_eq!(tree.rects(), fresh.rects());
+
+    tree.nodes[children[0]].style.height = Length::Fixed(50);
+    tree.touch(children[0]);
+    layout(&mut tree, root, bounds);
+    assert_eq!(positions(&tree), [(0, 0), (20, 0), (20, 40)]);
+    let mut fresh = tree.fresh();
+    layout(&mut fresh, root, bounds);
+    assert_eq!(tree.rects(), fresh.rects());
+}
+
+#[test]
+fn regression_column_wrap_measures_with_clamped_definite_height() {
+    let mut tree = Tree::new();
+    let root = tree.add(
+        None,
+        Style {
+            wrap: true,
+            column_wrap: true,
+            height: Length::Fixed(120),
+            max: Size::new(u32::MAX, 80),
+            ..Style::DEFAULT
+        },
+    );
+    for _ in 0..3 {
+        tree.add(
+            Some(root),
+            Style {
+                width: Length::Fixed(20),
+                height: Length::Fixed(40),
+                ..Style::DEFAULT
+            },
+        );
+    }
+    layout(&mut tree, root, Rect::new(0, 0, 400, 400));
+    assert_eq!(tree.rect(root), Rect::new(0, 0, 40, 80));
+}
+
+#[test]
+fn regression_column_cross_percent_remeasures_width_dependent_content() {
+    let mut tree = Tree::new();
+    let root = tree.add(
+        None,
+        Style {
+            wrap: true,
+            column_wrap: true,
+            width: Length::Fixed(100),
+            height: Length::Fixed(100),
+            ..Style::DEFAULT
+        },
+    );
+    let child = tree.add(
+        Some(root),
+        Style {
+            width: Length::Percent(50),
+            ..Style::DEFAULT
+        },
+    );
+    tree.nodes[child].flows = true;
+    tree.nodes[child].content = Size::new(100, 10);
+    mark(&mut tree, child);
+    layout(&mut tree, root, Rect::new(0, 0, 400, 400));
+    assert_eq!(tree.rect(child).w, 50);
+    assert_eq!(tree.rect(child).h, 20);
+    assert_eq!(tree.nodes[child].asked.get(), 50);
+    for (width, child_width, child_height) in [(200, 100, 10), (60, 30, 40)] {
+        tree.nodes[root].style.width = Length::Fixed(width);
+        tree.touch(root);
+        layout(&mut tree, root, Rect::new(0, 0, 400, 400));
+        assert_eq!(
+            (tree.rect(child).w, tree.rect(child).h),
+            (child_width, child_height)
+        );
+        assert_eq!(tree.nodes[child].asked.get(), child_width);
+        let mut fresh = tree.fresh();
+        layout(&mut fresh, root, Rect::new(0, 0, 400, 400));
+        assert_eq!(tree.rects(), fresh.rects());
+    }
+}
+
+#[test]
+fn regression_column_fill_cross_percent_remeasures_width_dependent_content() {
+    let mut tree = Tree::new();
+    let root = tree.add(
+        None,
+        Style {
+            width: Length::Fixed(200),
+            height: Length::Fixed(300),
+            ..Style::DEFAULT
+        },
+    );
+    let flow = tree.add(
+        Some(root),
+        Style {
+            wrap: true,
+            column_wrap: true,
+            width: Length::Fill(1),
+            height: Length::Fixed(100),
+            ..Style::DEFAULT
+        },
+    );
+    let child = tree.add(
+        Some(flow),
+        Style {
+            width: Length::Percent(50),
+            ..Style::DEFAULT
+        },
+    );
+    tree.nodes[child].flows = true;
+    tree.nodes[child].content = Size::new(100, 10);
+    mark(&mut tree, child);
+    for (width, child_width, child_height) in [(200, 100, 10), (100, 50, 20), (60, 30, 40)] {
+        tree.nodes[root].style.width = Length::Fixed(width);
+        tree.touch(root);
+        layout(&mut tree, root, Rect::new(0, 0, 400, 400));
+        assert_eq!(
+            (tree.rect(child).w, tree.rect(child).h),
+            (child_width, child_height)
+        );
+        assert_eq!(tree.nodes[child].asked.get(), child_width);
+        let mut fresh = tree.fresh();
+        layout(&mut fresh, root, Rect::new(0, 0, 400, 400));
+        assert_eq!(tree.rects(), fresh.rects());
+    }
+}

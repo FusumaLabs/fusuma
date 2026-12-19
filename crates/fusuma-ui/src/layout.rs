@@ -4,7 +4,7 @@ use fusuma_render::{Rect, Size};
 
 use crate::theme::Theme;
 use crate::tree::{Axis, CrossAlign, Flags, Kind, Length, NOT_PLACED, Node, Sheet, Style, Tree};
-use tsubo::wrap::{Cell, Cells, Cursor, Slot, Wrap};
+use tsubo::wrap::{Cell, Cells, ColumnCells, Cursor, Slot, Wrap};
 use tsubo::{Child, Cross, Extent, Item, Line, Stick, Sums, Track};
 use tsubo::{Intrinsic, SelfAlign};
 
@@ -65,12 +65,30 @@ impl<const N: usize> Cells for Kids<'_, N> {
     #[inline]
     fn cell(&self, id: u16) -> Cell {
         let n = &self.tree.nodes[usize::from(id)];
+        let size = n.size;
         Cell {
-            size: n.size,
+            size,
             margin: n.style.margins(),
             span: n.style.span_of(),
             rows: n.style.rspan_of(),
         }
+    }
+
+    fn column_width(&self, id: Self::Id, natural: u32, room: u32) -> u32 {
+        let n = &self.tree.nodes[usize::from(id)];
+        if !n.style.width.is_percent() {
+            return natural;
+        }
+        let style = self.tree.effective_style(n);
+        #[cfg(feature = "box-model")]
+        let style = style.with_bounds_in((Some(room), None));
+        tsubo::wrap::column_cross_width(
+            style.width,
+            natural,
+            Some(room),
+            style.bounds(Axis::Row),
+            style.pad_w(),
+        )
     }
 
     fn flow_child(&self, id: u16, cell: &Cell, line: &Line) -> Child {
@@ -84,7 +102,12 @@ impl<const N: usize> Cells for Kids<'_, N> {
             self.tree.rtl,
             Some(line.main),
         );
-        if node.style.width.is_percent() {
+        let main = if line.axis == Axis::Column {
+            node.style.height
+        } else {
+            node.style.width
+        };
+        if main.is_percent() {
             child.item.natural = cell.size.w;
         }
         child
@@ -542,6 +565,9 @@ impl<const N: usize> Tree<N> {
             else {
                 continue;
             };
+            if self.column_wrap(i) {
+                continue;
+            }
             let width = n.rect.w.saturating_sub(self.effective_style(n).pad_w());
             if !n.alive() || was == width {
                 continue;
@@ -846,6 +872,19 @@ impl<const N: usize> Tree<N> {
         Kids { tree: self, i }
     }
 
+    /// Whether this flow uses the explicit fixed-height column mode.
+    fn column_wrap(&self, i: usize) -> bool {
+        let n = &self.nodes[i];
+        matches!(
+            n.kind,
+            Kind::Flow {
+                cols: 0,
+                column_wrap: true,
+                ..
+            }
+        ) && matches!(n.style.height, Length::Fixed(_))
+    }
+
     /// How flow or grid `i` sets its children out, in `tsubo`'s words.
     fn wrap_of(&self, i: usize) -> Wrap {
         let n = &self.nodes[i];
@@ -878,7 +917,30 @@ impl<const N: usize> Tree<N> {
 
     /// The size of flow `i` wrapped at `avail`: the widest line and the height of all lines.
     fn flow_size(&self, i: usize, avail: u32, natural: bool) -> Size {
+        if self.column_wrap(i) {
+            return self.column_flow_size(i);
+        }
         self.wrap_of(i).size(&self.kids(i), avail, natural)
+    }
+
+    /// Measures the opt-in fixed-height column flow without expanding the row hot path.
+    #[inline(never)]
+    fn column_flow_size(&self, i: usize) -> Size {
+        let style = self.effective_style(&self.nodes[i]);
+        let height = match style.height {
+            Length::Fixed(h) => h,
+            _ => 0,
+        };
+        let padding = style.pad_h();
+        let height = style.clamp(Size::new(0, height.max(padding))).h;
+        // A definite cross width is imposed on the container, so only the
+        // indefinite-width case contributes to its measured size here.
+        let size = self.wrap_of(i).size(
+            &ColumnCells::new(&self.kids(i), None),
+            height.saturating_sub(padding),
+            false,
+        );
+        Size::new(size.h, size.w)
     }
 
     /// A child that spans rows was put at the size it asks for; now its last row is known, it reaches down to the bottom of it.
@@ -897,6 +959,90 @@ impl<const N: usize> Tree<N> {
         }
     }
 
+    /// A fixed-height column flow, using the shared transposed wrapping cursor.
+    #[inline(never)]
+    fn place_column_flow(&mut self, i: usize, inner: Rect, st: Style) {
+        let wrap = self.wrap_of(i);
+        let cross = (!matches!(st.width, Length::Content)).then_some(inner.w);
+        let (grid, lines) = {
+            let kids = self.kids(i);
+            let columns = ColumnCells::new(&kids, cross);
+            let grid = wrap.cols(&columns, inner.h, false, None);
+            let lines = wrap.shifts(&columns, (inner.h, inner.w), &grid, st.content_align());
+            (grid, lines)
+        };
+        let mut cur = Cursor::new();
+        let mut flow = None;
+        let mut flow_row = 0;
+        loop {
+            let kids = self.kids(i);
+            let columns = ColumnCells::new(&kids, cross);
+            let Some(slot) = wrap.next(&columns, inner.h, &grid, &mut cur) else {
+                break;
+            };
+            let ci = usize::from(slot.id);
+            let n = &self.nodes[ci];
+            let (size, style) = (n.size, n.style);
+            let cross_width = columns.cell(slot.id).size.h;
+            let [ml, mt, mr, _] = style.margins();
+            let (height, y) = if st.justify_of() == tsubo::Justify::Start && !cur.flexible() {
+                (size.h, i64::from(slot.x.saturating_add(mt)))
+            } else {
+                let line = Line {
+                    axis: Axis::Column,
+                    main: inner.h,
+                    cross: slot.line_h,
+                    gap: wrap.gap,
+                    justify: st.justify_of(),
+                    safe: false,
+                    scrolls: false,
+                };
+                if cur.lines() != flow_row {
+                    flow = None;
+                    flow_row = cur.lines();
+                }
+                let run = flow.get_or_insert_with(|| {
+                    wrap.flow_run(&columns, slot.id, cur.remaining() + 1, &line)
+                });
+                let placed = run.place(&columns.flow_child(slot.id, &columns.cell(slot.id), &line));
+                (placed.main, placed.at)
+            };
+            let fixed = if matches!(style.width, Length::Fixed(_)) {
+                Some(size.w)
+            } else if style.width.is_percent() && cross.is_some() {
+                Some(cross_width)
+            } else {
+                None
+            };
+            let (width, dx) = tsubo::wrap::in_line(
+                across(&style, st.align),
+                fixed,
+                cross_width,
+                slot.line_h,
+                ml.saturating_add(mr),
+            );
+            let x = slot
+                .y
+                .saturating_add(lines.shift(cur.lines().saturating_sub(1)))
+                .saturating_add(ml)
+                .saturating_add(dx);
+            let (sx, sy) = n.shift;
+            let rect = Rect::new(
+                offset(inner.x, i64::from(x)),
+                offset(inner.y, y),
+                width,
+                height,
+            );
+            self.put_child(ci, rect.translate(i32::from(sx), i32::from(sy)));
+        }
+        let mut left = cur.left_out();
+        while let Some(id) = left {
+            let ci = usize::from(id);
+            self.put_child(ci, Rect::new(inner.x, inner.y, 0, 0));
+            left = self.nodes[ci].next;
+        }
+    }
+
     /// Puts the children of a flow inside it, line by line.
     fn place_flow(&mut self, i: usize) {
         let st = self.effective_style(&self.nodes[i]);
@@ -910,6 +1056,10 @@ impl<const N: usize> Tree<N> {
                 self.set_rect(ci, Rect::new(at.x, at.y, 0, 0));
             }
             c = self.nodes[ci].next;
+        }
+        if self.column_wrap(i) {
+            self.place_column_flow(i, inner, st);
+            return;
         }
         let wrap = self.wrap_of(i);
         let (grid, lines) = {
@@ -4982,6 +5132,103 @@ mod tests {
                     "step {step}, node {i} size"
                 );
             }
+        }
+    }
+    #[test]
+    fn regression_column_flow_percent_paragraph_settles_after_width_changes() {
+        let renderer = screen();
+        let bounds = Rect::new(0, 0, 400, 300);
+        let text = "alpha beta gamma delta epsilon zeta eta theta";
+        let mut tree = Tree::<16>::new();
+        let root = tree.column(None, Style::new()).unwrap();
+        let flow = tree.column_flow(Some(root), fixed(100, 200)).unwrap();
+        let paragraph = tree.paragraph(Some(flow), text, TextRole::Body).unwrap();
+        tree.set_style(paragraph, Style::new().width(Length::Percent(50)));
+        let mut last = 0;
+        for (outer, width) in [(200, 100), (100, 50), (60, 30)] {
+            tree.set_style(flow, fixed(outer, 200));
+            tree.update(&renderer, &THEME, bounds);
+            let actual = tree.rect(paragraph).unwrap();
+            assert_eq!(actual.w, width);
+            let mut reference = Tree::<16>::new();
+            let parent = reference.column(None, Style::new()).unwrap();
+            let p = reference
+                .paragraph(Some(parent), text, TextRole::Body)
+                .unwrap();
+            reference.set_style(p, Style::new().width(Length::Fixed(width)));
+            reference.update(&renderer, &THEME, bounds);
+            assert_eq!(actual.h, reference.rect(p).unwrap().h, "outer {outer}");
+            assert!(actual.h >= last);
+            last = actual.h;
+            let mut fresh = tree.clone();
+            fresh.invalidate();
+            fresh.update(&renderer, &THEME, bounds);
+            assert_eq!(tree.rect(paragraph), fresh.rect(paragraph));
+        }
+    }
+    #[test]
+    fn regression_column_flow_fill_percent_paragraph_settles() {
+        let renderer = screen();
+        let bounds = Rect::new(0, 0, 400, 300);
+        let text = "alpha beta gamma delta epsilon zeta eta theta";
+        let mut tree = Tree::<16>::new();
+        let root = tree.column(None, Style::new()).unwrap();
+        let parent = tree.column(Some(root), fixed(200, 300)).unwrap();
+        let flow = tree
+            .column_flow(
+                Some(parent),
+                Style::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Fixed(200)),
+            )
+            .unwrap();
+        let paragraph = tree.paragraph(Some(flow), text, TextRole::Body).unwrap();
+        tree.set_style(paragraph, Style::new().width(Length::Percent(50)));
+        for (outer, width) in [(200, 100), (100, 50), (60, 30)] {
+            tree.set_style(parent, fixed(outer, 300));
+            tree.update(&renderer, &THEME, bounds);
+            let actual = tree.rect(paragraph).unwrap();
+            assert_eq!(actual.w, width);
+            let mut reference = Tree::<16>::new();
+            let parent = reference.column(None, Style::new()).unwrap();
+            let p = reference
+                .paragraph(Some(parent), text, TextRole::Body)
+                .unwrap();
+            reference.set_style(p, Style::new().width(Length::Fixed(width)));
+            reference.update(&renderer, &THEME, bounds);
+            assert_eq!(actual.h, reference.rect(p).unwrap().h, "outer {outer}");
+            let mut fresh = tree.clone();
+            fresh.invalidate();
+            fresh.update(&renderer, &THEME, bounds);
+            assert_eq!(tree.rect(paragraph), fresh.rect(paragraph));
+        }
+    }
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn regression_column_flow_percent_width_aligns_wrapped_columns() {
+        let renderer = screen();
+        let mut tree = Tree::<16>::new();
+        let root = tree.column(None, Style::new()).unwrap();
+        let flow = tree
+            .column_flow(Some(root), fixed(200, 40).align_content(Justify::End))
+            .unwrap();
+        let mut children = std::vec::Vec::new();
+        for _ in 0..3 {
+            children.push(
+                tree.spacer(
+                    Some(flow),
+                    Style::new()
+                        .width(Length::Percent(25))
+                        .height(Length::Fixed(30)),
+                )
+                .unwrap(),
+            );
+        }
+        tree.update(&renderer, &THEME, Rect::new(0, 0, 400, 300));
+        for (i, child) in children.into_iter().enumerate() {
+            let rect = tree.rect(child).unwrap();
+            assert_eq!(rect.w, 50);
+            assert_eq!(rect.x, 50 + i as i32 * 50);
         }
     }
 }

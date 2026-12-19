@@ -48,6 +48,8 @@ enum What {
     Column,
     /// A row that wraps.
     Flow,
+    /// An explicitly vertical wrapping flow.
+    ColumnFlow,
     /// A grid of so many equal columns.
     Grid(u8),
     /// Nothing in it.
@@ -309,6 +311,7 @@ fn ours(all: &[Spec]) -> Vec<Rect> {
                 What::Row => tree.row(parent, st),
                 What::Column => tree.column(parent, st),
                 What::Flow => tree.flow(parent, st),
+                What::ColumnFlow => tree.column_flow(parent, st),
                 What::Grid(cols) => tree.grid(parent, cols, st),
                 What::Leaf => tree.spacer(parent, st),
             }
@@ -442,7 +445,8 @@ fn theirs(all: &[Spec]) -> Vec<Rect> {
             ratio: s
                 .aspect
                 .map_or(0, |(w, h)| Style::new().aspect(w, h).ratio_of()),
-            wrap: s.what == What::Flow,
+            wrap: matches!(s.what, What::Flow | What::ColumnFlow),
+            column_wrap: s.what == What::ColumnFlow,
             cols: if let What::Grid(cols) = s.what {
                 cols
             } else {
@@ -1062,4 +1066,288 @@ fn regression_fractional_half_percent_in_wrapped_flow_keeps_legacy_size() {
     for got in [ours(&all), theirs(&all)] {
         assert_eq!((got[2].w, got[3].w), (0, 0), "{}", show(&all));
     }
+}
+
+#[test]
+fn regression_column_flow_both_walks_agree() {
+    let mut top = plain(What::Column, None);
+    (top.width, top.height) = (Length::Fixed(SCREEN.0), Length::Fixed(SCREEN.1));
+    let mut flow = plain(What::ColumnFlow, Some(0));
+    (flow.width, flow.height) = (Length::Fixed(100), Length::Fixed(100));
+    let mut child = plain(What::Leaf, Some(1));
+    (child.width, child.height) = (Length::Fixed(20), Length::Fixed(40));
+    let all = [top, flow, child, child, child];
+    let actual = ours(&all);
+    assert_eq!(actual, theirs(&all));
+    assert_eq!((actual[2].x, actual[2].y), (0, 0));
+    assert_eq!((actual[3].x, actual[3].y), (0, 40));
+    assert_eq!((actual[4].x, actual[4].y), (20, 0));
+}
+
+#[test]
+fn regression_column_flow_style_edits_match_fresh_walks() {
+    let mut tree = Tree::<8>::new();
+    let root = tree
+        .column(
+            None,
+            Style::new()
+                .width(Length::Fixed(400))
+                .height(Length::Fixed(300)),
+        )
+        .unwrap();
+    let flow = tree
+        .column_flow(
+            Some(root),
+            Style::new()
+                .width(Length::Fixed(100))
+                .height(Length::Fixed(100)),
+        )
+        .unwrap();
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        ids.push(
+            tree.spacer(
+                Some(flow),
+                Style::new()
+                    .width(Length::Fixed(20))
+                    .height(Length::Fixed(40)),
+            )
+            .unwrap(),
+        );
+    }
+    let mut px = [0u16; 1];
+    let screen = Embedded::new(Frame::new(1, 1, &mut px[..]).unwrap());
+    let mut top = plain(What::Column, None);
+    (top.width, top.height) = (Length::Fixed(400), Length::Fixed(300));
+    let mut parent = plain(What::ColumnFlow, Some(0));
+    parent.width = Length::Fixed(100);
+    let mut child = plain(What::Leaf, Some(1));
+    (child.width, child.height) = (Length::Fixed(20), Length::Fixed(40));
+    for height in [
+        Length::Fixed(100),
+        Length::Content,
+        Length::Fixed(120),
+        Length::Fixed(80),
+    ] {
+        tree.set_style(flow, Style::new().width(Length::Fixed(100)).height(height));
+        tree.update(&screen, &Theme::CYBERDECK, Rect::new(0, 0, 400, 300));
+        parent.height = height;
+        let all = [top, parent, child, child, child];
+        let actual: Vec<_> = [root, flow]
+            .into_iter()
+            .chain(ids.iter().copied())
+            .map(|id| tree.rect(id).unwrap())
+            .collect();
+        assert_eq!(
+            actual,
+            ours(&all),
+            "incremental differs from fresh for {height:?}"
+        );
+        assert_eq!(actual, theirs(&all), "walks disagree for {height:?}");
+    }
+}
+
+#[test]
+fn column_flows_of_both_walks_agree() {
+    let (seed, cases) = plan();
+    let mut r = Rng(seed);
+    for case in 0..cases {
+        let mut top = plain(What::Column, None);
+        (top.width, top.height) = (Length::Fixed(400), Length::Fixed(300));
+        let mut flow = plain(What::ColumnFlow, Some(0));
+        (flow.width, flow.height) = (Length::Fixed(200), Length::Fixed(40 + r.next(120)));
+        flow.gap = r.next(6) as u8;
+        flow.row_gap = Some(r.next(6) as u8);
+        flow.justify = [Justify::Start, Justify::Center, Justify::End][r.next(3) as usize];
+        flow.align = [
+            CrossAlign::Start,
+            CrossAlign::Center,
+            CrossAlign::End,
+            CrossAlign::Stretch,
+        ][r.next(4) as usize];
+        let mut all = vec![top, flow];
+        for _ in 0..1 + r.next(8) {
+            let mut child = plain(What::Leaf, Some(1));
+            child.width = if r.one_in(3) {
+                Length::PercentBasisPoints((1 + r.next(9999)) as u16)
+            } else {
+                Length::Fixed(5 + r.next(60))
+            };
+            if r.one_in(3) {
+                child.height = Length::Fill(1 + r.next(3) as u16);
+                child.basis = (5 + r.next(80)) as u16;
+            } else {
+                child.height = Length::Fixed(5 + r.next(80));
+            }
+            child.margin = [0; 4].map(|_| r.next(5) as u8);
+            if r.one_in(5) {
+                child.auto = [false, r.one_in(2), false, r.one_in(2)];
+            }
+            if r.one_in(4) {
+                child.shrink = 1;
+            }
+            all.push(child);
+        }
+        assert_eq!(
+            ours(&all),
+            theirs(&all),
+            "seed={seed} case={case}\n{}",
+            show(&all)
+        );
+    }
+}
+
+#[test]
+fn regression_column_cross_percent_padding_bounds_and_indefinite_width() {
+    let mut top = plain(What::Column, None);
+    (top.width, top.height) = (Length::Fixed(400), Length::Fixed(300));
+    let mut flow = plain(What::ColumnFlow, Some(0));
+    (flow.width, flow.height, flow.padding) = (Length::Fixed(100), Length::Fixed(100), 10);
+    let mut child = plain(What::Leaf, Some(1));
+    child.height = Length::Fixed(20);
+    child.min = (45, 0);
+    child.max = Some((55, 500));
+    for (width, length, want) in [
+        (Length::Fixed(100), Length::Percent(50), 45),
+        (Length::Fixed(100), Length::PercentBasisPoints(7500), 55),
+        (Length::Content, Length::Percent(50), 45),
+    ] {
+        flow.width = width;
+        child.width = length;
+        let all = [top, flow, child];
+        let actual = ours(&all);
+        assert_eq!(actual, theirs(&all), "{}", show(&all));
+        assert_eq!(actual[2].w, want, "{}", show(&all));
+    }
+}
+
+#[test]
+fn regression_column_cross_percent_restyle_matches_fresh_walks() {
+    let mut tree = Tree::<8>::new();
+    let root = tree
+        .column(
+            None,
+            Style::new()
+                .width(Length::Fixed(400))
+                .height(Length::Fixed(300)),
+        )
+        .unwrap();
+    let flow = tree
+        .column_flow(
+            Some(root),
+            Style::new()
+                .width(Length::Fixed(100))
+                .height(Length::Fixed(100))
+                .padding(10),
+        )
+        .unwrap();
+    let child = tree
+        .spacer(
+            Some(flow),
+            Style::new()
+                .width(Length::Percent(50))
+                .height(Length::Fixed(20))
+                .min_size(25, 0)
+                .max_size(80, 500),
+        )
+        .unwrap();
+    let mut px = [0u16; 1];
+    let screen = Embedded::new(Frame::new(1, 1, &mut px[..]).unwrap());
+    let mut top = plain(What::Column, None);
+    (top.width, top.height) = (Length::Fixed(400), Length::Fixed(300));
+    let mut parent = plain(What::ColumnFlow, Some(0));
+    (parent.height, parent.padding) = (Length::Fixed(100), 10);
+    let mut leaf = plain(What::Leaf, Some(1));
+    (leaf.width, leaf.height, leaf.min, leaf.max) = (
+        Length::Percent(50),
+        Length::Fixed(20),
+        (25, 0),
+        Some((80, 500)),
+    );
+    for (width, want) in [
+        (Length::Fixed(100), 40),
+        (Length::Fixed(200), 80),
+        (Length::Fixed(60), 25),
+        (Length::Content, 25),
+        (Length::Fixed(100), 40),
+    ] {
+        tree.set_style(
+            flow,
+            Style::new()
+                .width(width)
+                .height(Length::Fixed(100))
+                .padding(10),
+        );
+        tree.update(&screen, &Theme::CYBERDECK, Rect::new(0, 0, 400, 300));
+        parent.width = width;
+        let all = [top, parent, leaf];
+        let actual: Vec<_> = [root, flow, child]
+            .into_iter()
+            .map(|id| tree.rect(id).unwrap())
+            .collect();
+        assert_eq!(actual[2].w, want, "{width:?}");
+        assert_eq!(
+            actual,
+            ours(&all),
+            "incremental differs from fresh for {width:?}"
+        );
+        assert_eq!(actual, theirs(&all), "walks disagree for {width:?}");
+    }
+}
+
+#[test]
+fn regression_column_cross_percent_fills_definite_parent() {
+    let mut top = plain(What::Column, None);
+    (top.width, top.height) = (Length::Fixed(400), Length::Fixed(300));
+    let mut flow = plain(What::ColumnFlow, Some(0));
+    (flow.width, flow.height) = (Length::Fill(1), Length::Fixed(100));
+    let mut child = plain(What::Leaf, Some(1));
+    (child.width, child.height) = (Length::Percent(50), Length::Fixed(20));
+    let all = [top, flow, child];
+    let actual = ours(&all);
+    assert_eq!(actual, theirs(&all), "{}", show(&all));
+    assert_eq!(actual[2].w, 200, "{}", show(&all));
+}
+
+#[test]
+fn regression_column_cross_percent_and_content_stretch_both_walks() {
+    let mut top = plain(What::Column, None);
+    (top.width, top.height) = (Length::Fixed(400), Length::Fixed(300));
+    let mut flow = plain(What::ColumnFlow, Some(0));
+    (flow.height, flow.align) = (Length::Fixed(100), CrossAlign::Stretch);
+    let mut percent = plain(What::Leaf, Some(1));
+    (percent.width, percent.height) = (Length::Percent(50), Length::Fixed(20));
+    let mut content = plain(What::Leaf, Some(1));
+    content.height = Length::Fixed(20);
+    let mut fixed = plain(What::Leaf, Some(1));
+    (fixed.width, fixed.height) = (Length::Fixed(90), Length::Fixed(20));
+    for (width, expected) in [
+        (Length::Fixed(100), [50, 90, 90]),
+        (Length::Content, [90, 90, 90]),
+    ] {
+        flow.width = width;
+        let all = [top, flow, percent, content, fixed];
+        let actual = ours(&all);
+        assert_eq!(actual, theirs(&all), "{}", show(&all));
+        assert_eq!(
+            [actual[2].w, actual[3].w, actual[4].w],
+            expected,
+            "{}",
+            show(&all)
+        );
+    }
+}
+
+#[test]
+fn regression_column_content_width_measures_wrapped_columns() {
+    let mut top = plain(What::Column, None);
+    (top.width, top.height) = (Length::Fixed(400), Length::Fixed(300));
+    let mut flow = plain(What::ColumnFlow, Some(0));
+    flow.height = Length::Fixed(100);
+    let mut child = plain(What::Leaf, Some(1));
+    (child.width, child.height) = (Length::Fixed(20), Length::Fixed(40));
+    let all = [top, flow, child, child, child, child];
+    let actual = ours(&all);
+    assert_eq!(actual, theirs(&all), "{}", show(&all));
+    assert_eq!(actual[1].w, 40, "{}", show(&all));
 }

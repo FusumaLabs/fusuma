@@ -1301,6 +1301,8 @@ pub(crate) enum Kind {
         wrap_w: u32,
         /// 0 for a row that wraps; else a grid: this many equal columns, each row as tall as its tallest cell.
         cols: u8,
+        /// Opt-in vertical flow (only active with a fixed height and no grid columns).
+        column_wrap: bool,
         /// The width of each of the first eight columns of a grid; all [`Track::EQUAL`] for equal columns.
         tracks: [Track; 8],
         /// The most lines a wrapping row shows (0: all; a grid ignores it): [`Tree::set_flow_lines`].
@@ -2395,6 +2397,31 @@ impl<const N: usize> Tree<N> {
             Kind::Flow {
                 wrap_w: NOT_PLACED,
                 cols: 0,
+                column_wrap: false,
+                tracks: [Track::EQUAL; 8],
+                max_lines: 0,
+            },
+            style,
+        )
+    }
+
+    /// Adds a wrapping column. With a fixed height, children run top to bottom and
+    /// then form another column; with any other height it falls back to a row flow.
+    /// Reverse wrapping and intrinsic column heights are not supported.
+    ///
+    /// # Errors
+    /// [`BuildError`] when the node cannot be added there.
+    pub fn column_flow(
+        &mut self,
+        parent: Option<NodeId>,
+        style: Style,
+    ) -> Result<NodeId, BuildError> {
+        self.add(
+            parent,
+            Kind::Flow {
+                wrap_w: NOT_PLACED,
+                cols: 0,
+                column_wrap: true,
                 tracks: [Track::EQUAL; 8],
                 max_lines: 0,
             },
@@ -2421,6 +2448,7 @@ impl<const N: usize> Tree<N> {
             Kind::Flow {
                 wrap_w: NOT_PLACED,
                 cols: cols.max(1),
+                column_wrap: false,
                 tracks: [Track::EQUAL; 8],
                 max_lines: 0,
             },
@@ -2455,6 +2483,7 @@ impl<const N: usize> Tree<N> {
             Kind::Flow {
                 wrap_w: NOT_PLACED,
                 cols: n as u8,
+                column_wrap: false,
                 tracks: t,
                 max_lines: 0,
             },

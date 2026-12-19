@@ -38,6 +38,7 @@ evidence of what is done. `docs/plans/NEXT.md` holds the evaluation of 2026-12-1
   gallery section and a Hyprland-like showcase
 - [ ] **sumie S6:** retained chunks by node, instance buffers written in part, GPU strips for large paths, CPU threads;
   measured in instructions for "one label changed"
+- [x] **Tsubo fixed-height column-wrap slice:** Explicit `column_wrap` / `Tree::column_flow` shares the wrapping cursor across both walks and preserves legacy row wrapping. Definite cross percentages, bounds, padding, stretch and width-dependent paragraph restyling have regressions; Node remains 224 bytes. Benchmarks found a repeatable dashboard cost and a slower transposed column fixture, documented in `docs/plans/ENGINE-COMPARISON.md`; auto-height and the remainder of LAY-10 stay open.
 - [x] **Tsubo fractional percentages:** `Length::PercentBasisPoints` uses integer nearest-pixel rounding (ties up), saturates, preserves legacy wrapped sizing and keeps Node at 224 bytes. Taffy and both walks have regressions; gates, mutation and busy-host batch benchmark evidence are in `docs/plans/ENGINE-COMPARISON.md`. The larger CSS sizing preset remains open.
 - [ ] **TSUBO T0-T6:** a layout benchmark and `bench.json`, Taffy's fixtures as a score, `Style` in two parts, one
   algorithm under two walks, CSS coverage and oracles (no phase ticked; the review's four flex bugs are fixed and the
