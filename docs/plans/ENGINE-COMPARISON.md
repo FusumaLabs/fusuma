@@ -1,0 +1,136 @@
+# Sumie vs Vello, Tsubo vs Taffy — performance and feature work order
+
+Baseline `4581242`, Apple M4 Pro, aarch64 macOS, release LTO. Read with `SUMIE.md`, `TSUBO.md`, `NEXT.md`, `AUDIT.md`. This is a proposed work order, not an instruction to switch engines. CodeGraph located call paths; source, locked dependencies and local release measurements establish the findings. **Win the UI workload, not a feature count.** Keep Taffy and Vello independent test oracles. Do not compare chip capabilities to desktop throughput as one score.
+
+## Reproduction
+
+Run serially on an idle machine; omit `--offline` only to populate missing dependencies. Save complete logs and toolchain/adapter metadata with future benchmark artifacts.
+
+```sh
+cargo test --locked --offline --release -p tsubo --test taffy_oracle --test walk -- --ignored --nocapture --test-threads=1
+cargo test --locked --offline --release -p vello-oracle --test gallery_pages -- --ignored --nocapture --test-threads=1
+cargo test --locked --offline --release -p vello-oracle --features gpu --test gpu_pages -- --ignored --nocapture --test-threads=1
+cargo test --locked --offline --release -p sumie --features alloc --test reuse_bench --test speed -- --ignored --nocapture --test-threads=1
+```
+
+### Repeatability check
+
+Detailed tables below use run 1. Two further runs used the same layout and GPU commands; CPU gallery repeats also enabled the oracle's `gpu` build feature, still drawing through the CPU adapters. These are exploratory ranges, not confidence intervals.
+
+| Total for workload, ours / comparator | Run 1 | Run 2 | Run 3 |
+|---|---:|---:|---:|
+| CPU gallery ms | 47.2 / 60.0 | 46.2 / 57.7 | 45.7 / 57.7 |
+| GPU synchronized ms | 65.8 / 95.0 | 65.0 / 96.5 | 63.9 / 95.8 |
+| GPU queued ms | 33.6 / 72.7 | 33.9 / 72.3 | 33.5 / 72.0 |
+| Dashboard µs | 29.4 / 92.5 | 28.7 / 88.6 | 28.6 / 89.4 |
+| Wrapped row µs | 19.1 / 51.7 | 18.7 / 49.1 | 17.5 / 50.3 |
+| Dense 6,400, Tsubo only ms | 28.58 | 27.80 | 27.92 |
+
+Cyberdeck dark List and Charts lost on CPU all three times. Dark Data's GPU throughput loss **did not repeat** (0.40 vs 0.43 and 0.17 vs 0.44 ms); instrument spikes, don't add page-specific optimizations. Running `cargo test --locked --offline --release -p tsubo --test taffy_oracle --test walk --test wrap_oracle -- --test-threads=1 --nocapture` also passed 65 non-benchmark tests; nested flex reported zero differences outside tolerance among 2,017 compared trees, seed 7. Not a CSS conformance percentage.
+
+### Sumie vs Vello 0.4.0
+
+The existing oracle compares Fusuma adapters, not all Vello configurations. CPU `u8_pipeline`, no multithreading feature requested. 1024×600, two designs, dark/light, available pages only. Sums of page timings below, **not** per-frame times. CPU uses minimum of six full invalidations; GPU measures both minimum of six synchronized frames and throughput over 20 queued frames with one final wait. Renderer order fixed, app state reused. Vello GPU includes a present copy; Sumie uses its target directly. Neither GPU timing includes readback. Measure equal offscreen targets and equal final presentation separately before generalizing.
+
+| CPU sweep | Sumie ms | Vello CPU ms | Vello / Sumie |
+|---|---:|---:|---:|
+| Fusuma | 17.7 | 28.9 | 1.63× |
+| Cyberdeck | 29.5 | 31.1 | 1.05× |
+| Combined | 47.2 | 60.0 | 1.27× |
+
+126 comparisons at printed precision: 99 wins, 2 ties, 25 losses. Worst page mean absolute RGB channel error 0.336/255 (Fusuma light Icons), maximum flat-region error 1. CPU gate passed. No claim of identical rendering. Cyberdeck's aggregate lead is too small to treat as reliable. Fusuma dark Effects 0.42 vs 1.41 ms, but Cyberdeck Charts both themes 0.75 vs 0.59 ms and dark List 0.61 vs 0.47. Start there, not with a rewrite of effects. Recheck with decorations switched off one at a time; don't assume hatch explains every loss.
+
+| GPU sweep | Sumie synchronized / queued ms | Vello GPU synchronized / queued ms | Vello / Sumie |
+|---|---:|---:|---:|
+| Fusuma | 29.2 / 14.3 | 46.5 / 35.3 | 1.59× / 2.47× |
+| Cyberdeck | 36.6 / 19.3 | 48.5 / 37.4 | 1.33× / 1.94× |
+| Combined | 65.8 / 33.6 | 95.0 / 72.7 | 1.44× / 2.16× |
+
+GPU adapters actually ran: 124/126 synchronized wins, 125/126 queued wins on rounded values. Dark Data lost both (0.77/0.62 vs 0.63/0.47); dark All lost synchronized only. Repeat before optimizing a single outlier. GPU test passed but its image metric has a defect (E1). Sumie's CPU minimum sweep is shorter than its GPU synchronized sweep here, but longer than queued GPU. **Do not choose a backend by this table alone**: costs of final display, CPU availability, idle wakeups and target resolution matter.
+
+`sumie/tests/speed.rs` is a different target: RGB565 on desktop, best of five batches. Selected samples: parsed TextShader 240×120 **858.4 µs** (includes parsing), radial round gradient 400×400 **558.5 µs**, smoothed image 240×120 **161.6 µs** vs stretched 22.5, rounded backdrop blur 240×120 **120.4 µs**, across gradient 400×400 **45.5 µs**. These operations are not visually equivalent. `reuse_bench` reports zero warm allocations for its transformed gradient, isolated compose and squircle. Neither suite measures real MCU wall time or every path.
+
+### Tsubo vs Taffy 0.15.1
+
+| 2,000 alternating-width layouts | Tsubo | Taffy | Ratio |
+|---|---:|---:|---:|
+| 838-box dashboard | 29.4 µs | 92.5 µs | 3.15× |
+| 600-box wrapped row | 19.1 µs | 51.7 µs | 2.71× |
+
+Tests `taffy_oracle.rs:1102` and `walk.rs:2057` reuse trees. First includes Taffy's root style clone/set and checks last width, not all rectangles. Second checks initial root height. These are API-level resize wins, not proofs of identical work, construction speed, grid superiority or better incremental performance vs Taffy. Benchmark both cold construction and already-built equivalent trees. Assert all rectangles outside timed section at both widths, including overflow, using documented per-case rounding rules.
+
+**Incremental, Tsubo only:** 1,601 boxes: 67.6 µs full → 1.78 µs same-size text edit → 21.8 µs taller edit. Wrapped-text variant 74.0 → 1.9 → 21.7 µs; taller edit measured 2 but placed 1,600. Placement propagation is the next question, not just measuring fewer leaves. Distinguish mandatory movement of every visible item from work on offscreen or unchanged subtrees.
+
+**Scaling cliff:** standalone `walk.rs:2140`, four columns, root touched each round. ns/child:
+
+| Children | 100 | 400 | 1,600 | 6,400 |
+|---|---:|---:|---:|---:|
+| Plain | 37 | 35 | 39 | 38 |
+| Row spans | 52 | 50 | 55 | 55 |
+| Dense | 89 | 226 | 1,199 | 4,466 |
+| Dense + row spans | 107 | 243 | 1,230 | 4,512 |
+
+Dense at 6,400 ≈28.6 ms vs plain 0.243 ms; already beyond a 60 Hz frame before painting. Dense cases also vary column spans, so add a matching non-dense control. This is **standalone Tsubo**, not a measurement of Fusuma's different dense walk.
+
+## Fix evidence and correctness first
+
+1. **E1 — GPU oracle arithmetic.** `crates/vello-oracle/tests/gpu_pages.rs:106` adds three `u8` differences before widening. Release probe: white vs black yields 253 instead of 765; checked arithmetic can panic. Widen each term first, unit-test sums 0, 255, 256, 510, 765, and compare with CPU oracle helper. Gate checks only page mean; add localized max/count and alpha-sensitive fixtures. No evidence that this changed any particular page's result. Skip-with-success when adapters are missing must become an explicit skipped result; require both adapters on the designated GPU runner. Never count skips as wins.
+2. **E2 — Path cache accounting.** `crates/sumie/src/gpu/kept.rs:135` budgets 12 bytes/command on insertion and replacement. Direct release probe against `fusuma-render/src/path.rs` and `tsubo/src/geometry.rs`: `size_of::<PathCmd>() = 28`. Understates command storage by 16 bytes each here, before map overhead. Replace both estimates with one size helper; distinguish payload budget from actual resident memory. Test replacement, collisions, oversized entries and eviction near 16 MiB. Test many tiny entries too. Do not promise an RSS cap from a payload counter.
+3. **E3 — Dense row narrowing in UI.** `fusuma-ui/src/dense.rs:139–144` saturates `u32` rows into `u16`. Probe with real `tsubo::dense::Packer`, two columns, each item spans both columns and 15 rows: zero-based items 4369–4371 start at 65535, 65550, 65565; stored rows all 65535. Reproduced conversion, not end-to-end rendering. Add a toolkit test for >4,370 children, assert non-overlap and correct extent. Widen side table row, not every Node, or explicitly fall back before truncation. Cover `unwrap_or_default` placement failure; never silently place failed items at (0,0).
+4. **E4 — Transforms and compositing.** `sumie/src/cpu/transform.rs:381–400,907` clips visible source scratch dimensions to 4096; tests pin truncation. Not a limit on all primitives. Test scaled-down wide images, large offscreen text and rotated effects where far edge should remain visible. Tile only scratch-dependent paths, with filter halos and global sampling origin. Compare seams at 4095/4096/4097 to smaller reference slices. Separately address W9 alpha overlap in `cpu/icon.rs:434` and premultiplied rounding in `cpu/transform.rs:892`. Styled strokes exceeding GPU clip capacity may round differently over existing pixels (`sumie/README.md:64`); test deep clips over translucent backgrounds.
+5. **E5 — Layout edge cases.** `tsubo/src/tree.rs:774` stops soft-wrap settling after two extra rounds and clears marks. Not a demonstrated bug: generate deeply nested percentage/ratio/wrap cases, compare another forced full pass, detect oscillation and specify deterministic fallback. `tree.rs:564` clears first cell as dense sentinel after scratch exhaustion, but earlier siblings may retain cells. Test scratch large → short → large and define whether stale `Nodes::cell` values are observable. Preserve ordinary placement fallback.
+
+## Sumie: how to extend the lead
+
+Proceed in small experiments. Promote only when the target trace improves and unrelated pages stay within measured noise. Separate existing machinery from proposals:
+
+| Order | Work and source | Experiment and acceptance |
+|---|---|---|
+| S-A | Profile losing pages and frame tails | Instrument `Gpu::draw_sprites`, `put_drawn`, `path_mask`, `atlas_room`, `gpu/shade.rs` and CPU `rasterize_in`. Count submits, runs, uploaded bytes by kind, clipped area, fallback pixels by reason, glyph/path misses, rasterized edges, masks and temporary peak bytes. `Gpu::sent()` flushes: sample at frame boundaries only. Compare dark Data with light Data, Cyberdeck Charts/List with flat decor and identical data. Require a trace attributing a loss before changing code. |
+| S-B | Reduce CPU hot-loop work | Separate `TextShader::parse` from `run` and reuse expression programs. Hoist constants and per-frame/row terms; specialize `shade_row` before W7. Preserve saturating/exceptional arithmetic, including division by zero. `cpu/mod.rs:1736` already has a 256-color radial table; test mirrored distances and integer threshold runs instead of per-pixel root, not another color LUT. Test odd centers, clipping, transparent stops, RGB565 and RGBA8 against scalar reference. For repeated scaled pictures, benchmark cached sampling indices/weights with bounded memory. |
+| S-C | Reduce cache cliffs, not just average cost | CPU `cpu/text.rs:207` clears masks/hints above 4,096 entries; GPU `gpu/mod.rs:2467` drains then clears a near-full atlas; `gpu/kept.rs` clears its entire path map on budget overflow. Exercise 0.9×, 1.1×, 2× capacity with mixed scripts, zoom and animated icons. Compare segmented hot/cold pages or generations to current clear-all. Keep exact path comparison; test stale atlas generations, device loss, resize, font/theme changes, large one-shot content. Accept on p99, bytes and hit rate together. |
+| S-D | Retain unchanged draw work (S6) | `gpu/mod.rs:1260` already reuses buffers but writes complete pending sprite/quad arrays per flush. Retain stable chunks **above** flush, by node generation and paint dependencies. First prototype repeated static panels + moving caret; separate translation, opacity and clip updates from geometry. Coalesce dirty ranges; preserve painter order and invalidate backdrop readers when content behind changes. Measure replay cost vs existing damage path, not only full redraw. No stale pixels, no steady readbacks, no extra idle frames. |
+| S-E | Close Vello's potential advantage on dynamic vector scenes | `path_mask:1876` checks bounds and hashes paths even for cache hits; non-cacheable paths use clipped CPU coverage. Add immutable path handles with revision-based invalidation for reused charts; preserve slice API. Test panning, scale/rotate, morphing curves, stroke dashes, deep clips and large SVG/map scenes. Compare native affine quads, CPU-generated sparse strips and GPU path binning only where uploads/CPU raster dominate. Keep tiny-shape fast path and bounded chip implementation. A GPU pipeline isn't a win if submission overhead eats it. |
+| S-F | Complete visual features independently | Finish asymmetric shadows (W3), WGSL for compatible TextShader subset (W7; expression shader, not glyphs), bitmap emoji CBDT/sbix in addition to COLR. Then retained transformed layers, optional Kawase backdrop, glow and animated border paint. Existing `Shader::wgsl`/kernel support is not missing. Benchmark cold compilation separately. Keep approximate blur opt-in, never silently change reference pixels. |
+
+**Other experiments:** cache alpha-only shadows of resizable cards as nine-slice masks where corners cannot overlap; fallback for small boxes. For software drawing compare single-thread vs independent dirty tiles only above measured crossover; include halos for blur and serialize backdrop dependencies. On e-paper, optimize changed pixels, aligned transfer windows and number of panel refreshes rather than FPS. For no-alloc raster, test offscreen edges against 160-edge cap before trying early clipping: preserve winding, joins and dash phase. Oversized paths currently report `TooComplex`; never partially draw on failure.
+
+## Tsubo: how to extend the lead
+
+**T-A — Fix dense scaling first.** `tsubo/src/tree.rs:414,469–514` takes a batch of 16 cells in reading order by scanning the entire sibling list for each batch. At 6,400 items roughly 400 scans × 6,400 siblings per complete enumeration, before repeats. This is quadratic even if packing is cheap. `dense.rs:place` also searches from the earliest unfinished row: persistent narrow holes can force repeated scans for wide items. Instrument the two independently (visits, row probes, sort work, scratch bytes). A larger constant batch is not a fix.
+
+- Fast path: detect monotone cell order during pack and walk directly when possible. Otherwise offer caller-provided reading-order scratch or a next-link side table; sort `(row,col,id)` once, reuse across sizing and placement. Preserve stable source order for focus and semantics. Keep current bounded fallback without scratch. `fusuma-ui/src/dense.rs` already sorts and links cells; benchmark separately and reuse its temporary `taken`/`placed` buffers if allocation profiles justify it.
+- For packing under adversarial holes try one earliest possible row per **width** where rejection is independent of requested height. Never skip a row just because a taller item failed. Compare with brute-force first-fit on random tiny grids. Proposed goal: 6,400 benchmark <3 ms on this host with scratch, 4× nodes ≤6× runtime, plain grid ≤5% regression; use counters for portable CI. Preserve no-alloc, cursor and Node budgets.
+
+**T-B — Share rules, not storage.** `tsubo::tree` and `fusuma-ui/src/layout.rs` use different walks. Keep them if profiling justifies it; extract common sizing/rounding functions, one discrepancy and test per change. Compare incremental vs from-scratch after mutation, resize, removal, reorder and text scaling. `taffy_oracle.rs:415` skips overflowing cases and allows 2 px in nested flex; wrapping oracle is stricter. Publish matched/exact/rounded/unsupported/skipped/failed counts per family, not a single misleading percent. Add overflow, baseline, pins, max-lines and orthogonal flows. Include Taffy fixtures and small browser-derived references where Taffy and CSS differ. Never widen tolerance for a green build.
+
+**T-C — Avoid unnecessary work.** Track full Style loads and `Child` reconstruction across 7/8/9/32/256 siblings, width-dependent text calls, flex freeze passes, and dirty/placed counts. Reuse measured paragraphs by text revision, style/font generation, scale and constraint; ensure baseline, line breaking and ellipsis share the same result. Use `Nodes::content_at` where appropriate. Explore caller-owned scratch for long lines and split cold style data only after measuring. Check software wide-integer cost on 32-bit; keep exact overflow-safe reference. Add viewport-relative movement for large lists only if it preserves hit testing, invalidation and accessibility.
+
+### CSS-inspired feature order
+
+| Priority | Feature | Scope and tests |
+|---|---|---|
+| 1 | Logical inline/block edges, RTL, four insets | Mirror nested rows, grid placement, start/end margins and overlay anchors. Direction is not equivalent to reversing children or shaping bidi text. Keep keyboard order explicit. Test Arabic/Hebrew with mixed LTR controls. |
+| 2 | Precise sizing preset | Opt-in CSS defaults (`shrink:1` vs current 0), fractional percent, definite vs indefinite sizes, `min-content`, `max-content`, `fit-content`, box sizing and bounded `clamp`. Avoid parser dependency; typed lengths with rational/fixed-point math and one rounding policy. Preserve the pinned wrapped 50%-child behavior in legacy mode. |
+| 3 | Responsive grid | Add `minmax`, explicit row tracks, intrinsic and fraction distribution, then full repeated `auto-fill`/`auto-fit` including empty-track collapse. `areas::auto_fill` and named area templates already exist; do not reimplement those helpers. Add line placement and negative indices before named lines/subgrid. Exercise content and spans across tracks. |
+| 4 | Flex and overflow completeness | Column wrapping, wrap-reverse and line alignment; stable visual `order` decoupled from source order. Define scrollable content extent separate from paint overflow; expose first/last baseline. Test focus, scroll anchoring, sticky and clipped children in both walks. |
+| 5 | Capacity tiers | Equal grids reach 255 columns but row spans must lie wholly inside columns 0–15. Explicit and dense tracks limited to 8. Offer wider caller-provided occupancy/track scratch with diagnostics on fallback, not larger fixed arrays for every MCU. Expose why a span was reduced. |
+
+Taffy 0.15.1 has broader grid, direction, inset and optional block-layout vocabulary (`src/style/mod.rs`); repo oracle enables flex/grid, not block. No need to mimic document flow unless product needs it. Tsubo's differentiators are caller-owned storage, deterministic integer geometry, dirty propagation and integration with desktop through MCU. Do not equate CSS parity with passing Taffy on a restricted subset.
+
+### Differentiators worth prototyping after correctness
+
+- **Container adaptation without a stylesheet engine:** choose typed style variants from definite upstream constraints. Detect cycles, pin deterministic fallback. Test same panel in sidebar, split view and full window.
+- **Scroll anchoring + variable-height virtualization:** existing `fusuma-ui/src/virtual_list.rs` is starting point. Add optional prefix index for measured heights, estimated extents and stable anchor keys. Insert above viewport without jumping; O(log n) offset lookup where measured worthwhile. Extend to grids only after list tests.
+- **Anchor fallback lists:** extend existing `anchor::place` flip/clamp with ordered positions scored by visible area, safe area, IME occlusion and previous choice. Prevent oscillation on resize.
+- **Layout-to-render change stream:** optional visitor emits stable ID, old/new bounds, clip and movement kind. Translation-only subtrees can move in Sumie without re-rasterization. Keep damage conservative for shadows, masks and backdrop. Use same stream for a debug overlay explaining why something remeasured or painted. No mandatory allocation or renderer dependency in Tsubo.
+- **Shared track groups:** opt-in cross-panel alignment of labels, table columns and baselines before general subgrid. Compare two-pass cost and bound dependencies. Defer masonry, vertical writing and full block layout until a real application requires them.
+
+## Benchmark contract and handoff
+
+1. Start E1–E3 as separate regression-first changes. Then run S-A and T-A independently. Before changing public interfaces consult `docs/plans/README.md` and repo skills. Keep engine improvements separate from visual features. Do not merge crates, change defaults or publish.
+2. Build standalone comparators per TSUBO T0/T1 and SUMIE S6. Pin versions and features; use identical recorded inputs and validate output before timing. Include minimum, median, p95/p99, confidence intervals across alternating AB/BA process runs, allocations, peak scratch, CPU time, GPU timestamps where available, uploads, present latency and readbacks. Separate cold creation/compilation, warm redraw, idle, damage, scroll, resize and animation. Use hundreds of frames per trace and enough samples for tail estimates. Store raw results and environment; mark unavailable hardware skipped, never passed.
+3. Matrix: gallery including newer designs, editor typing/IME, multilingual document, 100k-row virtual list, parameter-driven charts, SVG/map zoom, mixed backdrop+clips, 1×/2×/4K, 1% vs 100% damage. Layout: 100–10k nodes, flat/deep, dense holes, text-heavy, constrained flex, RTL, one dirty leaf, viewport change, no-op. Compare equivalent text measurement callbacks. Run Metal, integrated/discrete Vulkan or DX12, browser and a real MCU separately. Software adapters for correctness, not hardware ranking.
+4. Proposed targets, not results: ≥20% lower median on primary UI traces with no material p95 regression; investigate repeatable >5% regression on protected paths; dynamic vector within 1.5× Vello time before claiming broad competitiveness. Combined frame p95 inside 16.67 ms at 60 Hz and 8.33 ms at 120 Hz on named reference devices. On chips report RAM, stack, firmware, bus and power instead. Require existing pixel, damage, fuzz, allocation, feature and mutation gates; `just layout-gate` for layout, project gates before commits. No new tolerance or Node growth without approval.
+5. Report: before/after by scenario, worst loss, correctness changes, unavailable tests, evidence links and go/no-go for next package. Keep a negative result if it prevents wasted work.
+
