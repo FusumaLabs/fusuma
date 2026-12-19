@@ -1838,6 +1838,13 @@ impl<M: Clone> Select<'_, M> {
         let Some(menu) = cx.tree.next_sibling(button) else {
             return;
         };
+        cx.tree.set_style(
+            menu,
+            Style::new()
+                .padding(cx.theme.spacing.sm)
+                .gap(cx.theme.spacing.xs)
+                .align(CrossAlign::Stretch),
+        );
         let shown = self
             .selected
             .and_then(|i| self.options.get(i))
@@ -1881,7 +1888,7 @@ impl<M: Clone> View<M> for Select<'_, M> {
         let group = cx.tree.column(parent, Style::new())?;
         cx.tree
             .button(Some(group), "", fusuma_ui::ButtonVariant::Secondary)?;
-        let menu = cx.tree.menu(Some(group), Style::new().padding(4).gap(2))?;
+        let menu = cx.tree.menu(Some(group), Style::new())?;
         for name in self.options {
             cx.tree.list_item(Some(menu), name, false)?;
         }

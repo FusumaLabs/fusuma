@@ -1223,6 +1223,41 @@ fn regression_select_signals_that_the_current_value_opens_a_menu() {
 }
 
 #[test]
+fn regression_select_menu_tracks_theme_spacing_after_rebuild() {
+    const OPTIONS: [&str; 2] = ["Small", "Medium"];
+    let view = fusuma::select(&OPTIONS, None, true, M3::Toggle, M3::Pick, M3::Close);
+    let mut tree = Tree::<40>::new();
+    let mut host = Host::<M3, 16>::new();
+    let root = tree.column(None, Style::new().padding(4)).unwrap();
+    let mut theme = THEME;
+    theme.spacing.sm = 10;
+    theme.spacing.xs = 3;
+    host.sync_themed(&mut tree, Some(root), &view, &theme)
+        .unwrap();
+    let group = tree.first_child(root).unwrap();
+    let button = tree.first_child(group).unwrap();
+    let menu = tree.next_sibling(button).unwrap();
+    let first = tree.first_child(menu).unwrap();
+    let second = tree.next_sibling(first).unwrap();
+    let check = |tree: &Tree<40>, inset, gap| {
+        let panel = tree.rect(menu).unwrap();
+        let one = tree.rect(first).unwrap();
+        let two = tree.rect(second).unwrap();
+        assert_eq!(one.x - panel.x, inset);
+        assert_eq!(one.y - panel.y, inset);
+        assert_eq!(two.y - one.bottom(), gap);
+    };
+    tree.update(&screen(), &theme, BOUNDS);
+    check(&tree, 10, 3);
+    theme.spacing.sm = 7;
+    theme.spacing.xs = 5;
+    host.sync_themed(&mut tree, Some(root), &view, &theme)
+        .unwrap();
+    tree.update(&screen(), &theme, BOUNDS);
+    check(&tree, 7, 5);
+}
+
+#[test]
 fn a_select_shows_the_choice_opens_a_menu_of_the_options_and_sends_what_was_picked() {
     const OPTS: [&str; 3] = ["Small", "Medium", "Large"];
     let view = |sel: Option<usize>, open: bool| {
