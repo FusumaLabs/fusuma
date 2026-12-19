@@ -1575,7 +1575,6 @@ pub fn components<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             156 // px: legacy non-Fusuma tile width
         };
         wrap((
-            (!look.fusuma_panels).then(|| sprite(CRAB)),
             tile(
                 BOT_INFO,
                 "Wall Panel",

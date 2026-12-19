@@ -4803,6 +4803,22 @@ mod tests {
     }
 
     #[test]
+    fn regression_components_has_no_unlabelled_standalone_mascot() {
+        let (mut s, mut r) = app();
+        comparison_density(&mut s);
+        choose_design(&mut s, Design::Cyberdeck);
+        toggle_theme(&mut s);
+        go(&mut s, Page::Components);
+        s.frame(&mut r).unwrap();
+        let primary = s.theme().colors.primary;
+        let mascot_pixels = (180..206)
+            .flat_map(|y| (296..330).map(move |x| (x, y)))
+            .filter(|&(x, y)| r.pixel(x, y) == Some(primary))
+            .count();
+        assert_eq!(mascot_pixels, 0, "an unlabelled mascot precedes the tiles");
+    }
+
+    #[test]
     fn regression_material3_design_is_selectable_and_draws_the_baseline_pages() {
         for dark in [true, false] {
             for page in [
