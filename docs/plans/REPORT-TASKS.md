@@ -4,6 +4,14 @@ Sources: [Engine comparison](ENGINE-COMPARISON.md) and [Dependency audit](DEPEND
 
 An unchecked task is open even if a worker has started it. Close it in the same commit as the evidence, with the test or benchmark command and the remaining limits. A disproven finding can close with a reproducible negative result; an unavailable device is **blocked**, not passed. Feature prototypes close with measured keep/reject decisions, not promises to ship them.
 
+## Local source cross-check
+
+Checked local `main` at `2c592c8` with CodeGraph and native source/commit inspection. Call paths identify implementation seams, not passing runtime tests. Recheck the latest worktree before starting each task.
+
+- Renderer: `Gpu::path_mask → put_cut → put_drawn`; `Gpu::flush` and `atlas_room` are separate upload/eviction seams. `TextShader::parse` is in `fusuma-render`, and its indexed application-side use is the Sumie speed benchmark, not a production per-frame parse site. S-B corrects the benchmark; don't add a renderer-wide parse cache for an unobserved problem. Both W9 `KNOWN` fixtures still exist.
+- Layout: packed `tsubo::Track(u16)` already backs `grid_tracks` from reactive UI through the widget tree. `Cells` feeds both walks and holds one measured size; distinct intrinsic contributions are not already wired. Extend shared rules rather than reimplementing grid, and keep `Nodes::dense_index` as the caller-owned path.
+- Product: `Tree::virtual_list` already pools fixed-height rows; prototype variable-height anchoring against that baseline. Embedded e-paper already has refresh and sleep logic with bus tests; AUD-07 is panel qualification, not a new driver.
+
 ## Already verified
 
 - [x] **AUD-01 · D1:** Validate release order including versioned dev edges, publish eligibility, and error classification (`8c8f34a`). Embedded stays outside `PUBLISH`.
@@ -47,7 +55,9 @@ An unchecked task is open even if a worker has started it. Close it in the same 
 
 - [ ] **AUD-04 · D3 follow-up:** Real browser focus, IME, accessibility and old-canvas input after forced fallback. Record the earlier waiver as a test gap, not a pass; carry it forward only with owner approval.
 - [ ] **AUD-05 · D6/P7 / U1:** Resolve every remaining legacy dimension guard entry; verify default and Material 3 themes, switching and hit regions.
-- [ ] **AUD-06 · D6 phone:** Build and screenshot iOS and Android hosts on Mac simulators/emulator. Separately verify OS clipboard across apps, keyboard insets, resume and focus; label simulator vs physical-device evidence.
+- [x] **AUD-06a · D6 iOS simulator smoke:** `examples/gallery-ios` runs Sumie CPU through a UIKit scene (`f36c87f`). Existing screenshot `/tmp/sumie/fusuma-ios.png` (1206×2622); see [the host evidence](DESKTOP.md) for native regression tests and open interaction gaps.
+- [ ] **AUD-06b · D6 Android emulator smoke:** Reuse `examples/showcase-mobile` → `fusuma_platform_desktop::run_android`, packaged by `scripts/android.nu`. ROADMAP records historical emulator rendering, tap and Home/return; repeat on current HEAD and save evidence. Do not build a parallel host without a demonstrated gap.
+- [ ] **AUD-06c · D6 phone integration:** Verify OS clipboard across apps, marked-text/keyboard behavior, insets, resume and focus on both hosts. Keep simulator and physical-device evidence separate. iOS clipboard and marked text are absent in the new example, not merely untested.
 - [ ] **AUD-07 · D6 e-paper:** Named panel evidence: partial/full refresh, sleep/wake, ghosting and transfer windows. Blocked until hardware is available.
 - [ ] **LAB-01 · U2–U4:** Separate go/no-go prototypes for container adaptation, variable-height virtual-list anchoring, anchor fallbacks, layout-change stream and shared tracks. Record correctness, scratch cost and measured tradeoffs per prototype.
 - [ ] **BENCH-01 · Benchmark handoff:** Publish pinned, reproducible Sumie/Vello and Tsubo/Taffy comparators with matched inputs, raw runs, machine/features and median/tails. Separate cold, warm, idle, damage, resize and animation; cover the report matrix. Record unavailable Metal/Vulkan/DX12/browser/MCU results as such, never infer a ranking from an untested device. See the [benchmark contract](ENGINE-COMPARISON.md#benchmark-contract-and-handoff).
