@@ -18,10 +18,11 @@ export const BINS = []
 # Crates published to crates.io, dependencies first. Dev-dependencies count too: cargo
 # packages a crate against the registry, so a crate must come after the crates it
 # only uses in tests (fusuma-vector after sumie).
-# Left out on purpose (publish = false, decided for 0.3.0): fusuma-platform-tui,
-# -console, -embedded, -mobile, fusuma-cells-panel (hardware or host not verified
-# for a public release) and fusuma-platform-esp (outside the workspace, own
-# toolchain). Versions stay in lock step: the rest share the workspace version.
+# Left out on purpose (decided for 0.3.0): fusuma-platform-tui, -console,
+# -embedded, -mobile, fusuma-cells-panel (hardware or host not verified for a
+# public release) and fusuma-platform-esp (outside the workspace, own toolchain).
+# All have publish = false except -embedded: Cargo allows it, but this release
+# list deliberately excludes it. Versions stay in lock step.
 export const PUBLISH = ["tsubo", "fusuma-render", "fusuma-atlas", "fusuma-fonts", "fusuma-icons", "fusuma-avatars", "fusuma-text", "sumie", "fusuma-vector", "fusuma-anim", "fusuma-platform", "fusuma-cells", "fusuma-ui", "fusuma-charts", "fusuma", "fusuma-access", "fusuma-platform-desktop", "fusuma-platform-web", "fusuma-test", "fusuma-palette", "fusuma-doctor"]
 
 # System packages (apt) every Linux job that compiles installs first, e.g. the

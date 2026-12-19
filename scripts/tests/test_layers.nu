@@ -3,7 +3,7 @@
 
 use std/assert
 use runner.nu *
-use ../ci/layers.nu [violations is_renderer is_toolkit platform_violations is_platform_source]
+use ../ci/layers.nu [violations resolved_packages is_renderer is_toolkit platform_violations is_platform_source]
 
 def pkg [name: string, deps: list<string>]: nothing -> record {
     { name: $name, dependencies: ($deps | each { |d| { name: $d } }) }
@@ -13,6 +13,7 @@ def "test layers: crates are told apart by name" [] {
     assert (is_renderer "fusuma-render")
     assert (is_renderer "sumie")
     assert (not (is_renderer "fusuma-renderer-ui"))
+    assert (not (is_renderer "fusuma-render-new"))
     assert (not (is_renderer "fusuma"))
     assert (is_toolkit "fusuma")
     assert (is_toolkit "fusuma")
@@ -23,7 +24,58 @@ def "test layers: crates are told apart by name" [] {
 
 def "test layers: a renderer crate that depends on the toolkit is reported" [] {
     let bad = violations [(pkg sumie [skrifa fusuma]) (pkg fusuma-render [])]
-    assert equal $bad [{ from: sumie, to: fusuma }]
+    assert equal $bad [{ from: sumie, to: fusuma, path: [sumie fusuma], kinds: [normal] }]
+}
+
+def "test regression_layers: transitive drawing support cannot bring in the toolkit" [] {
+    let graph = [(pkg sumie [fusuma-text]) (pkg fusuma-text [fusuma-ui]) (pkg fusuma-ui [])]
+    let bad = violations $graph
+    assert equal $bad [{from: sumie, to: fusuma-ui, path: [sumie fusuma-text fusuma-ui], kinds: [normal normal]}]
+}
+
+def "test regression_layers: oracle, unknown members, dev, build, rename and cycles" [] {
+    let dep = {|name, kind| {name: $name, kind: $kind, rename: null, target: null, optional: false} }
+    let support = {name: fusuma-text, dependencies: [(do $dep helper build)]}
+    let renamed = (do $dep fusuma-ui null | upsert rename alias | upsert target "cfg(unix)" | upsert optional true)
+    let helper = {name: helper, dependencies: [$renamed (do $dep fusuma-text null)]}
+    # An unclassified workspace crate is itself forbidden, even before a path reaches its toolkit dependency.
+    let bad = violations [{name: sumie, dependencies: [(do $dep fusuma-text null)]}, $support, $helper, (pkg fusuma-ui [])]
+    assert equal $bad [{from: sumie, to: helper, path: [sumie fusuma-text helper], kinds: [normal build]}]
+    let allowed_support = {name: fusuma-text, dependencies: [$renamed (do $dep sumie null)]}
+    let bad = violations [{name: sumie, dependencies: [(do $dep fusuma-text null)]}, $allowed_support, (pkg fusuma-ui [])]
+    assert equal $bad [{from: sumie, to: fusuma-ui, path: [sumie fusuma-text fusuma-ui], kinds: [normal normal]}]
+    assert equal (violations [{name: sumie, dependencies: [(do $dep vello-oracle dev)]}, (pkg vello-oracle [])]) []
+    let bad = violations [{name: sumie, dependencies: [(do $dep vello-oracle build)]}, (pkg vello-oracle [])]
+    assert equal $bad [{from: sumie, to: vello-oracle, path: [sumie vello-oracle], kinds: [build]}]
+    let external = {name: vello-oracle, member: false, dependencies: []}
+    assert equal (violations [{name: sumie, dependencies: [(do $dep vello-oracle null)]}, $external]) [{from: sumie, to: vello-oracle, path: [sumie vello-oracle], kinds: [normal]}]
+}
+
+def "test regression_layers: resolved identities follow renamed external dependencies" [] {
+    let meta = {
+        workspace_members: [sumie-id ui-id]
+        packages: [{id: sumie-id, name: sumie} {id: one, name: helper} {id: two, name: helper} {id: ui-id, name: fusuma-ui}]
+        resolve: {nodes: [
+            {id: sumie-id, deps: [{name: alias, pkg: two, dep_kinds: [{kind: null, target: "cfg(unix)"}]}]}
+            {id: one, deps: []}
+            {id: two, deps: [{name: renamed-ui, pkg: ui-id, dep_kinds: [{kind: build, target: null}]}]}
+            {id: ui-id, deps: []}
+        ]}
+    }
+    let bad = violations (resolved_packages $meta)
+    assert equal $bad [{from: sumie, to: fusuma-ui, path: [sumie helper fusuma-ui], kinds: [normal build]}]
+}
+
+def "test regression_layers: a shared support node is visited once" [] {
+    let graph = [(pkg sumie [fusuma-text fusuma-fonts]) (pkg fusuma-text [tsubo]) (pkg fusuma-fonts [tsubo]) (pkg tsubo [fusuma-ui]) (pkg fusuma-ui [])]
+    assert equal (violations $graph) [{from: sumie, to: fusuma-ui, path: [sumie fusuma-text tsubo fusuma-ui], kinds: [normal normal normal]}]
+    let diamond = [(pkg sumie [fusuma-text fusuma-fonts]) (pkg fusuma-text [fusuma-ui]) (pkg fusuma-fonts [fusuma-ui]) (pkg fusuma-ui [])]
+    assert equal (violations $diamond) [{from: sumie, to: fusuma-ui, path: [sumie fusuma-text fusuma-ui], kinds: [normal normal]}]
+}
+
+def "test regression_layers: shortest path wins even with a cycle" [] {
+    let graph = [(pkg sumie [fusuma-text fusuma-fonts]) (pkg fusuma-text [fusuma-fonts]) (pkg fusuma-fonts [sumie fusuma-ui]) (pkg fusuma-ui [])]
+    assert equal (violations $graph) [{from: sumie, to: fusuma-ui, path: [sumie fusuma-fonts fusuma-ui], kinds: [normal normal]}]
 }
 
 def "test layers: renderer crates may depend on each other, and the toolkit on the renderer" [] {
@@ -53,8 +105,8 @@ def "test layers: every offending dependency is listed" [] {
 }
 
 def "test layers: this workspace follows the rule" [] {
-    let packages = cargo metadata --format-version 1 --no-deps | from json | get packages
-    assert equal (violations $packages) []
+    let metadata = cargo metadata --locked --format-version 1 --all-features | from json
+    assert equal (violations (resolved_packages $metadata)) []
 }
 
 def "test layers: platform crates are told apart from the chooser" [] {

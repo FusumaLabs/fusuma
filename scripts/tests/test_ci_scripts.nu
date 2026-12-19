@@ -5,7 +5,7 @@
 use std/assert
 use runner.nu *
 use ../ci/deps_update.nu [present commit_message series lock_versions downgrades pins pins_changed next_patch upgrade_message]
-use ../ci/publish_crate.nu [already_published package_args]
+use ../ci/publish_crate.nu [already_published rate_limited package_args]
 use ../ci/apt.nu [commands]
 use ../ci/gitea_release.nu [release_payload]
 use ../ci/auto_merge.nu [decide checks_green sweep_action]
@@ -55,6 +55,14 @@ def "test publish_crate: a re-release counts as success" [] {
     assert (already_published "error: crate version `0.1.0` is already uploaded")
     assert (already_published "error: crate kv@0.1.0 already exists on crates.io index")
     assert not (already_published "error: failed to verify package tarball")
+}
+
+def "test regression_publish: only the 429 message is a rate limit" [] {
+    assert (rate_limited "error: failed to publish: 429 Too Many Requests (retry after 600 seconds)")
+    assert not (rate_limited "error: network timeout")
+    assert not (rate_limited "error: 429 unrelated status")
+    assert not (already_published "error: 429 Too Many Requests")
+    assert not (rate_limited "error: crate already uploaded")
 }
 
 def "test apt: nothing to install runs nothing" [] {

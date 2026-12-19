@@ -2,18 +2,16 @@
 # ──────────────────────────────────────────────────────────────────────────────
 # Fusuma — Layer rule: the renderer never depends on the toolkit
 # ──────────────────────────────────────────────────────────────────────────────
-# `fusuma-render*` crates (the renderer) must not depend on any other `fusuma-*` crate (the
-# toolkit), so a project that only needs drawing, such as a microcontroller firmware, never pulls
-# in toolkit code. The renderer crates may depend on each other, and on the font and text crates they draw with
-# (`fusuma-fonts`, `fusuma-icons`, `fusuma-text`) and on the layout vocabulary (`tsubo`).
+# Renderers (including sumie) must not reach toolkit, oracle or unclassified workspace crates through normal or
+# build dependencies, even via drawing support. Dev dependencies are test-only. All optional and target-specific
+# declarations count. Renderers may depend on each other and the explicit drawing-support crates below.
 #
 #   nu scripts/ci/layers.nu      # exit 1 and list the offending dependencies on a violation
 # ──────────────────────────────────────────────────────────────────────────────
 
-# Whether `name` is a renderer crate: `fusuma-render`, `fusuma-render-*` and sumie.
-export def is_renderer [name: string]: nothing -> bool {
-    ($name == "fusuma-render") or ($name == "sumie") or ($name | str starts-with "fusuma-render-")
-}
+# Explicit identities: a new workspace crate must not become a renderer by its spelling alone.
+export const RENDERERS = ["fusuma-render" "sumie"]
+export def is_renderer [name: string]: nothing -> bool { $name in $RENDERERS }
 
 # The crates below the renderers that know nothing of widgets: font data and text layout (a renderer measures and draws text
 # with them) and the layout vocabulary (geometry such as `Rect`). A renderer may depend on them.
@@ -25,17 +23,53 @@ export def is_toolkit [name: string]: nothing -> bool {
     $ours and (not (is_renderer $name)) and (not ($name in $DRAWING_SUPPORT))
 }
 
-# `{from, to}` pairs where a renderer crate depends on a toolkit crate. `packages` is the
-# `packages` list of `cargo metadata`.
-export def violations [packages: list]: nothing -> list<record> {
-    $packages
-    | where { |p| is_renderer $p.name }
-    | each { |p|
-        $p.dependencies
-        | where { |d| is_toolkit $d.name }
-        | each { |d| { from: $p.name, to: $d.name } }
+# Resolve package IDs rather than dependency aliases or names: a registry may contain multiple versions.
+# The all-feature resolve graph includes target-specific edges, including those for other platforms.
+export def resolved_packages [metadata: record]: nothing -> list<record> {
+    let members = $metadata.workspace_members
+    let index = $metadata.packages | reduce -f {} {|p, acc| $acc | upsert $p.id {name: $p.name, member: ($p.id in $members)} }
+    $metadata.resolve.nodes | each {|node|
+        let owner = $index | get $node.id
+        let deps = $node.deps | each {|d|
+            let actual = $index | get $d.pkg
+            $d.dep_kinds | each {|k| {id: $d.pkg, name: $actual.name, kind: $k.kind} }
+        } | flatten
+        {id: $node.id, name: $owner.name, member: $owner.member, dependencies: $deps}
     }
-    | flatten
+}
+
+# Breadth-first production paths from each workspace renderer to forbidden packages. Normal and
+# build dependencies count, including optional and target-specific edges; dev-only edges do not.
+export def violations [packages: list]: nothing -> list<record> {
+    let nodes = $packages | each {|p| $p | upsert id ($p.id? | default $p.name) | upsert member ($p.member? | default true) }
+    mut bad = []
+    for root in ($nodes | where {|p| $p.member and (is_renderer $p.name) }) {
+        mut seen = [$root.id]
+        mut queue = [{id: $root.id, path: [$root.name], kinds: []}]
+        while not ($queue | is-empty) {
+            let node = $queue | first
+            $queue = ($queue | skip 1)
+            let pkg = $nodes | where id == $node.id | first
+            for dep in $pkg.dependencies {
+                let id = $dep.id? | default $dep.name
+                if $dep.kind? == "dev" or $id in $seen { continue }
+                let child = $nodes | where id == $id | get -o 0
+                let local = $child != null and $child.member
+                let allowed = (is_renderer $dep.name) or ($dep.name in $DRAWING_SUPPORT)
+                let forbidden = (is_toolkit $dep.name) or ($dep.name == "vello-oracle") or ($local and not $allowed)
+                let path = $node.path | append $dep.name
+                let kinds = $node.kinds | append ($dep.kind? | default "normal")
+                if $forbidden {
+                    $bad = ($bad | append {from: $root.name, to: $dep.name, path: $path, kinds: $kinds})
+                    $seen = ($seen | append $id)
+                } else if $child != null {
+                    $seen = ($seen | append $id)
+                    $queue = ($queue | append {id: $id, path: $path, kinds: $kinds})
+                }
+            }
+        }
+    }
+    $bad
 }
 
 # What a platform crate must not contain: a component exists once, in the toolkit, and runs on every platform.
@@ -71,14 +105,14 @@ export def platform_violations [files: list]: nothing -> list<record> {
 }
 
 def main [] {
-    let packages = cargo metadata --format-version 1 --no-deps | from json | get packages
-    let bad = violations $packages
+    let metadata = cargo metadata --locked --format-version 1 --all-features | from json
+    let bad = violations (resolved_packages $metadata)
     let sources = glob crates/fusuma-platform-*/src/**/*.rs | each { |p| { path: $p, text: (open --raw $p) } }
     let dup = platform_violations $sources
     if ($bad | is-empty) and ($dup | is-empty) {
         print -e "layers ok: no renderer crate depends on a toolkit crate, and no platform crate defines components"
     } else {
-        for v in $bad { print -e $"($v.from) depends on ($v.to): a renderer must not know the toolkit" }
+        for v in $bad { print -e $"($v.path | str join ' -> ') \(($v.kinds | str join ', ')\): a renderer must not reach toolkit or unclassified workspace crates" }
         for v in $dup { print -e $"($v.file) contains '($v.pattern)': ($v.why)" }
         exit 1
     }
