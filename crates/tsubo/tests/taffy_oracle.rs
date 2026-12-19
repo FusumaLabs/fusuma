@@ -262,6 +262,7 @@ fn build_taffy(tree: &Tree) -> (t::TaffyTree<()>, Vec<Option<t::NodeId>>) {
         let dim = |l: Length| match l {
             Length::Fixed(f) => t::Dimension::from_length(f as f32),
             Length::Percent(p) => t::Dimension::percent(f32::from(p) / 100.0),
+            Length::PercentBasisPoints(p) => t::Dimension::percent(f32::from(p) / 10_000.0),
             _ => t::Dimension::AUTO,
         };
         let main = match parent {
@@ -1183,4 +1184,57 @@ fn speed_against_taffy() {
         tree.0.len(),
         theirs / ours
     );
+}
+
+#[test]
+fn regression_fractional_percent_matches_taffy() {
+    let mut ours = Tree::default();
+    let root = ours.add(
+        None,
+        Style {
+            axis: Axis::Row,
+            width: Length::Fixed(200),
+            height: Length::Fixed(80),
+            ..Style::DEFAULT
+        },
+    );
+    let child = ours.add(
+        Some(root),
+        Style {
+            width: Length::PercentBasisPoints(1250),
+            height: Length::Fixed(10),
+            ..Style::DEFAULT
+        },
+    );
+    layout(&mut ours, root, Rect::new(0, 0, 200, 80));
+
+    let mut taffy = t::TaffyTree::<()>::new();
+    let item = taffy
+        .new_leaf(t::Style {
+            size: t::Size {
+                width: t::Dimension::percent(0.125),
+                height: t::Dimension::length(10.0),
+            },
+            ..Default::default()
+        })
+        .unwrap();
+    let parent = taffy
+        .new_with_children(
+            t::Style {
+                size: t::Size {
+                    width: t::Dimension::length(200.0),
+                    height: t::Dimension::length(80.0),
+                },
+                flex_direction: t::FlexDirection::Row,
+                ..Default::default()
+            },
+            &[item],
+        )
+        .unwrap();
+    taffy.compute_layout(parent, t::Size::MAX_CONTENT).unwrap();
+    assert_eq!(
+        ours.0[child].rect.w,
+        taffy.layout(item).unwrap().size.width as u32
+    );
+    assert_eq!(ours.0[child].rect.w, 25);
 }

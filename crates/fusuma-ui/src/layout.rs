@@ -84,7 +84,7 @@ impl<const N: usize> Cells for Kids<'_, N> {
             self.tree.rtl,
             Some(line.main),
         );
-        if matches!(node.style.width, Length::Percent(_)) {
+        if node.style.width.is_percent() {
             child.item.natural = cell.size.w;
         }
         child
@@ -1007,7 +1007,9 @@ impl<const N: usize> Tree<N> {
         let (sized, own) = match child.width {
             Length::Fixed(_) => (true, own),
             _ if child.wrapping() != Intrinsic::Auto => (true, own),
-            Length::Percent(p) => (true, ((u64::from(area) * u64::from(p) + 50) / 100) as u32),
+            p @ (Length::Percent(_) | Length::PercentBasisPoints(_)) => {
+                (true, p.percent_of(area).unwrap_or(0))
+            }
             _ => (false, own),
         };
         tsubo::wrap::in_cell(Self::cell_place(child, grid), sized, own, area, margins)
@@ -1335,8 +1337,8 @@ impl<const N: usize> Tree<N> {
         cross: u32,
     ) -> (Style, Size) {
         // Most children have no percent: they are what they are.
-        if !matches!(child.style.width, Length::Percent(_))
-            && !matches!(child.style.height, Length::Percent(_))
+        if !child.style.width.is_percent()
+            && !child.style.height.is_percent()
             && !child.style.has_percent_bounds()
         {
             return (style, child.size);
@@ -1356,11 +1358,11 @@ impl<const N: usize> Tree<N> {
         let (mut st, mut size) = (style, child.size);
         // Never under its padding, as a box with a width of its own is not: else it is counted narrower than it is placed.
         let part = |len: Length, total: Option<u32>, own: u32, pad: u32| match (len, total) {
-            (Length::Percent(p), Some(t)) => {
-                let px = (((u64::from(t) * u64::from(p) + 50) / 100) as u32).max(pad);
+            (p @ (Length::Percent(_) | Length::PercentBasisPoints(_)), Some(t)) => {
+                let px = p.percent_of(t).unwrap_or(0).max(pad);
                 (Length::Fixed(px), px)
             }
-            (Length::Percent(_), None) => (Length::Content, own),
+            (Length::Percent(_) | Length::PercentBasisPoints(_), None) => (Length::Content, own),
             (other, _) => (other, own),
         };
         let (wt, ht) = match axis {
@@ -1447,7 +1449,7 @@ impl<const N: usize> Tree<N> {
             cross: match cross_len(axis, &style) {
                 Length::Fill(_) => Cross::Fill,
                 Length::Fixed(f) => Cross::Fixed(f),
-                Length::Percent(_) => Cross::Natural,
+                Length::Percent(_) | Length::PercentBasisPoints(_) => Cross::Natural,
                 Length::Content => Cross::Content {
                     stretches: !text_in_column,
                     // Not wrapped at all (`max-content`), it overflows its container as CSS does, rather than being cut to it.

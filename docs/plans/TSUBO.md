@@ -40,7 +40,7 @@ Keep these as the first lines of the README.
   one `Track` for all plus `first_row`
 - flex: no wrapping column, no `order`; `shrink` is 0 by default where CSS has 1
 - position: four corner pins and `at`; no insets on four sides
-- a percent of a box sized by its content differs between the two walks (CSS: it counts as `auto`)
+- fractional percentages are typed in hundredths of a percent; definite-size rounding and the remaining content-sized limitation are documented in ENGINE-COMPARISON. A percent of a box sized by its content differs between the two walks (CSS: it counts as `auto`)
 - **intentional tsubo divergence:** a percent-width child of a wrapping flow is content-sized, not resolved against the flow's width; Taffy resolves it (a 50% empty child in a 100px flow is 0px here, 50px in Taffy). `KNOWN_wrapped_percent_is_content_sized` and `KNOWN_wrapped_percent_keeps_its_content_size` pin this existing contract in the standalone tree and both walks.
 - **wrapped distributed-justify rounding:** Taffy accumulates f32 positions before rounding absolute edges. For a 100px row, `space-around` and widths `[14, 36, 14, 1, 16, 80]`, it computes the third child's x as 59.499996 and reports x=59, width=15; the integer engine uses the exact half-pixel and keeps the fixed width, x=60, width=14 (`KNOWN_wrapped_space_around_keeps_the_exact_fixed_width`). The oracle compares fixed widths exactly against Taffy's unrounded integral widths (not a size tolerance) and allows at most 1px horizontal-position difference only for `space-between`, `space-around` and `space-evenly` wrapping lines; a 2px position difference and any size difference fail. The two-walk oracle uses the same restricted horizontal-position allowance.
 - no direction (right to left)

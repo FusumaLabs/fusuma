@@ -384,10 +384,6 @@ const fn across(axis: Axis) -> Axis {
     }
 }
 
-const fn percent(of: u32, p: u8) -> u32 {
-    ((of as u64 * p as u64 + 50) / 100) as u32
-}
-
 /// The first child at or after `c` that is in the flow (not pinned).
 fn in_flow<T: Nodes>(tree: &T, mut c: Option<T::Id>) -> Option<T::Id> {
     while let Some(ci) = c {
@@ -613,7 +609,7 @@ impl<T: Nodes> Cells for Kids<'_, T> {
             ..self.tree.style(self.parent)
         };
         let mut child = child_of(self.tree, id, &parent, line).unwrap_or_default();
-        if matches!(self.tree.style(id).width, Length::Percent(_)) {
+        if self.tree.style(id).width.is_percent() {
             child.item.natural = cell.size.w;
         }
         child
@@ -791,7 +787,9 @@ fn width_in<T: Nodes>(
     let w = match cs.width {
         Length::Fixed(w) => w,
         Length::Fill(_) => room,
-        Length::Percent(p) => percent(inner, p),
+        p @ (Length::Percent(_) | Length::PercentBasisPoints(_)) => {
+            p.percent_of(inner).unwrap_or(0)
+        }
         Length::Content
             if cs.ratio == 0
                 && !auto_l
@@ -823,7 +821,7 @@ pub fn width_given<T: Nodes>(tree: &T, id: T::Id, top: T::Id, room: Option<u32>)
             let w = match st.width {
                 Length::Fixed(w) => w.max(l.saturating_add(r)),
                 Length::Fill(_) => room?,
-                Length::Percent(p) => percent(room?, p),
+                p @ (Length::Percent(_) | Length::PercentBasisPoints(_)) => p.percent_of(room?)?,
                 Length::Content => return None,
             };
             break st.clamp(Size::new(w, 0)).w;
@@ -860,7 +858,7 @@ fn root_rect<T: Nodes>(tree: &T, root: T::Id, bounds: Rect) -> Rect {
     let side = |len: Length, own: u32, room: u32| match len {
         Length::Fixed(_) | Length::Content => own,
         Length::Fill(_) => room,
-        Length::Percent(p) => percent(room, p),
+        p @ (Length::Percent(_) | Length::PercentBasisPoints(_)) => p.percent_of(room).unwrap_or(0),
     };
     let held = st.clamp(Size::new(
         side(st.width, size.w, bounds.w),
@@ -1442,7 +1440,9 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
             };
             let (sized, own) = match cs.width {
                 Length::Fixed(_) => (true, size.w),
-                Length::Percent(p) => (true, percent(slot.w, p)),
+                p @ (Length::Percent(_) | Length::PercentBasisPoints(_)) => {
+                    (true, p.percent_of(slot.w).unwrap_or(0))
+                }
                 _ => (false, size.w),
             };
             let (w, dx) = in_cell(place, sized, own, slot.w, m2w);
@@ -1573,7 +1573,9 @@ fn child_of<T: Nodes>(tree: &T, id: T::Id, parent: &Style, line: &Line) -> Optio
                 _ => None,
             },
             natural: match main_len {
-                Length::Percent(p) => percent(line.main, p).max(pad),
+                p @ (Length::Percent(_) | Length::PercentBasisPoints(_)) => {
+                    p.percent_of(line.main).unwrap_or(0).max(pad)
+                }
                 _ => main_of(axis, size),
             },
             lo,
@@ -1590,7 +1592,9 @@ fn child_of<T: Nodes>(tree: &T, id: T::Id, parent: &Style, line: &Line) -> Optio
         cross: match cross_len {
             Length::Fill(_) => Cross::Fill,
             Length::Fixed(f) => Cross::Fixed(f),
-            Length::Percent(p) => Cross::Fixed(percent(line.cross, p)),
+            p @ (Length::Percent(_) | Length::PercentBasisPoints(_)) => {
+                Cross::Fixed(p.percent_of(line.cross).unwrap_or(0))
+            }
             Length::Content => Cross::Content {
                 stretches: true,
                 uncut: false,

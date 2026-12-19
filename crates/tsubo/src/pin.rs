@@ -25,7 +25,7 @@ pub fn size(
             let off = i64::from(at).abs() * if middle { 2 } else { 1 };
             i64::from(room).saturating_sub(off).max(0) as u32
         }
-        Length::Percent(p) => ((u64::from(room) * u64::from(p) + 50) / 100) as u32,
+        p @ (Length::Percent(_) | Length::PercentBasisPoints(_)) => p.percent_of(room).unwrap_or(0),
         Length::Content => own,
     };
     let (mid_x, mid_y) = pin.centred();

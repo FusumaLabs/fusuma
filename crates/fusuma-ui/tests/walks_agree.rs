@@ -89,6 +89,7 @@ fn length(r: &mut Rng, most: u32) -> Length {
         0 | 1 => Length::Fill(1 + r.next(3) as u16),
         2 | 3 => Length::Content,
         4 => Length::Percent(10 + r.next(90) as u8),
+        5 => Length::PercentBasisPoints((1 + r.next(9_999)) as u16),
         _ => Length::Fixed(5 + r.next(most)),
     }
 }
@@ -256,10 +257,10 @@ fn left_out(all: &[Spec], i: usize) -> Option<Change> {
     }
     let parent = &all[s.parent?];
     // KNOWN: a percent of a box that is as big as what is in it.
-    if matches!(s.width, Length::Percent(_)) && parent.width == Length::Content {
+    if s.width.is_percent() && parent.width == Length::Content {
         return Some(Change::Width(i, Length::Fixed(30)));
     }
-    if matches!(s.height, Length::Percent(_)) && parent.height == Length::Content {
+    if s.height.is_percent() && parent.height == Length::Content {
         return Some(Change::Height(i, Length::Fixed(20)));
     }
     None
@@ -1012,4 +1013,53 @@ fn regression_a_wrapping_row_wraps_at_its_max_width_when_that_is_under_the_room(
     let want = Rect::new(0, 0, 54, 20);
     assert_eq!(ours(&all)[1], want, "the toolkit");
     assert_eq!(theirs(&all)[1], want, "the tree");
+}
+
+#[test]
+fn regression_fractional_percent_in_both_walks() {
+    for what in [What::Row, What::Column, What::Grid(2)] {
+        let mut top = plain(What::Column, None);
+        (top.width, top.height) = (Length::Fixed(SCREEN.0), Length::Fixed(SCREEN.1));
+        let mut parent = plain(what, Some(0));
+        (parent.width, parent.height) = (Length::Fixed(200), Length::Fixed(80));
+        let mut child = plain(What::Leaf, Some(1));
+        (child.width, child.height) = (
+            Length::PercentBasisPoints(1250),
+            Length::PercentBasisPoints(2500),
+        );
+        let all = [top, parent, child];
+        let ours = ours(&all);
+        let theirs = theirs(&all);
+        assert_eq!(ours, theirs, "{}", show(&all));
+        assert_eq!(
+            ours[2].w,
+            if matches!(what, What::Grid(_)) {
+                13
+            } else {
+                25
+            }
+        );
+        // An auto grid row with an empty child has zero intrinsic height.
+        assert_eq!(
+            ours[2].h,
+            if matches!(what, What::Grid(_)) { 0 } else { 20 },
+            "{}",
+            show(&all)
+        );
+    }
+}
+
+#[test]
+fn regression_fractional_half_percent_in_wrapped_flow_keeps_legacy_size() {
+    let mut top = plain(What::Column, None);
+    (top.width, top.height) = (Length::Fixed(SCREEN.0), Length::Fixed(SCREEN.1));
+    let mut flow = plain(What::Flow, Some(0));
+    flow.width = Length::Fixed(100);
+    let mut child = plain(What::Leaf, Some(1));
+    child.width = Length::PercentBasisPoints(5000);
+    child.height = Length::Fixed(10);
+    let all = [top, flow, child, child];
+    for got in [ours(&all), theirs(&all)] {
+        assert_eq!((got[2].w, got[3].w), (0, 0), "{}", show(&all));
+    }
 }

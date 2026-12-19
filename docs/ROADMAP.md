@@ -38,6 +38,7 @@ evidence of what is done. `docs/plans/NEXT.md` holds the evaluation of 2026-12-1
   gallery section and a Hyprland-like showcase
 - [ ] **sumie S6:** retained chunks by node, instance buffers written in part, GPU strips for large paths, CPU threads;
   measured in instructions for "one label changed"
+- [x] **Tsubo fractional percentages:** `Length::PercentBasisPoints` uses integer nearest-pixel rounding (ties up), saturates, preserves legacy wrapped sizing and keeps Node at 224 bytes. Taffy and both walks have regressions; gates, mutation and busy-host batch benchmark evidence are in `docs/plans/ENGINE-COMPARISON.md`. The larger CSS sizing preset remains open.
 - [ ] **TSUBO T0-T6:** a layout benchmark and `bench.json`, Taffy's fixtures as a score, `Style` in two parts, one
   algorithm under two walks, CSS coverage and oracles (no phase ticked; the review's four flex bugs are fixed and the
   baseline rule is one function, `flex::lined`)

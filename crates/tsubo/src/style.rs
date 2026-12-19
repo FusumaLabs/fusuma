@@ -23,6 +23,35 @@ pub enum Length {
     /// This percent (0 to 100) of the room inside its parent, along a row or column. Where the parent has no room of its own to measure
     /// against (it scrolls, or is a flow or grid) it counts as `Content`, as in CSS.
     Percent(u8),
+    /// A percentage in hundredths of one percent: 1,250 means 12.50%.
+    /// Resolution rounds to the nearest pixel, with exact half pixels rounded up;
+    /// results larger than `u32::MAX` saturate. Indefinite sizes behave as `Percent`.
+    PercentBasisPoints(u16),
+}
+
+impl Length {
+    /// Whether this length is a percentage, including fractional percentages.
+    #[must_use]
+    pub const fn is_percent(self) -> bool {
+        matches!(self, Self::Percent(_) | Self::PercentBasisPoints(_))
+    }
+
+    /// Resolve a percentage against a definite pixel size, or return `None` for other lengths.
+    #[must_use]
+    pub const fn percent_of(self, room: u32) -> Option<u32> {
+        match self {
+            Self::Percent(p) => Some(((room as u64 * p as u64 + 50) / 100) as u32),
+            Self::PercentBasisPoints(p) => {
+                let pixels = (room as u64 * p as u64 + 5_000) / 10_000;
+                Some(if pixels > u32::MAX as u64 {
+                    u32::MAX
+                } else {
+                    pixels as u32
+                })
+            }
+            _ => None,
+        }
+    }
 }
 
 /// How wide a child that wraps its content (a paragraph, a flow) is when it has no width of its own: CSS `min-content`,
@@ -236,5 +265,29 @@ mod tests {
         assert_eq!(at(Justify::SpaceAround), [5, 15, 25]);
         assert_eq!(at(Justify::SpaceEvenly), [7, 15, 22]);
         assert_eq!(Justify::SpaceBetween.before(30, 1, 0), 0);
+    }
+}
+
+#[cfg(test)]
+mod fractional_percent_tests {
+    use super::Length;
+
+    #[test]
+    fn regression_fractional_percentage_rounding_and_saturation() {
+        assert_eq!(Length::PercentBasisPoints(1250).percent_of(200), Some(25));
+        assert_eq!(Length::PercentBasisPoints(5000).percent_of(1), Some(1));
+        assert_eq!(Length::PercentBasisPoints(4999).percent_of(1), Some(0));
+        assert_eq!(
+            Length::PercentBasisPoints(10_000).percent_of(u32::MAX),
+            Some(u32::MAX)
+        );
+        assert_eq!(
+            Length::PercentBasisPoints(u16::MAX).percent_of(u32::MAX),
+            Some(u32::MAX)
+        );
+        assert_eq!(Length::Fixed(1).percent_of(100), None);
+        assert!(Length::PercentBasisPoints(1).is_percent());
+        assert!(!Length::Content.is_percent());
+        assert_eq!(Length::Percent(50).percent_of(1), Some(1));
     }
 }
