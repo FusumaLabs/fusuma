@@ -72,6 +72,68 @@ export def violations [packages: list]: nothing -> list<record> {
     $bad
 }
 
+# `cargo tree --prefix depth --no-dedupe` gives one production path per line.
+# Retain the path, not just package names, so errors identify the introducing edge.
+export def parse_tree [tree: string]: nothing -> list<record> {
+    mut stack = []
+    mut rows = []
+    for line in ($tree | lines | where {|line| not ($line | is-empty) }) {
+        let fields = ($line | parse -r '^(?<depth>\d+)(?<name>[^ ]+) (?<version>v[^ ]+)')
+        if ($fields | is-empty) { error make {msg: $"unrecognized cargo tree line: ($line)"} }
+        let item = $fields | first
+        let depth = $item.depth | into int
+        if $depth > ($stack | length) { error make {msg: $"invalid cargo tree depth: ($line)"} }
+        $stack = ($stack | first $depth | append $item.name)
+        $rows = ($rows | append {name: $item.name, version: $item.version, path: $stack})
+    }
+    $rows
+}
+
+# Only linked normal dependencies are subject to these opt-in boundaries; build
+# dependencies are counted separately and must not be mistaken for linked code.
+export def feature_violations [profile: string, rows: list<record>]: nothing -> list<record> {
+    $rows | where {|row|
+        ($row.name in [taffy vello-oracle] or
+        ($profile != gpu and $row.name == wgpu) or
+        ($profile in [bare alloc sumie] and $row.name == parley) or
+        ($profile in [bare alloc text] and $row.name == sumie))
+    }
+}
+
+# Oracle and layout-reference crates are test-only, including on build paths.
+# Subtract normal paths to avoid reporting the same violation twice.
+export def build_violations [normal: list<record>, all: list<record>]: nothing -> list<record> {
+    let normal_paths = $normal | get path
+    $all | where {|row| $row.name in [taffy vello-oracle] and $row.path not-in $normal_paths }
+}
+
+export const FEATURE_PROFILES = [
+    {name: bare, flags: [--no-default-features]}
+    {name: alloc, flags: [--no-default-features --features alloc]}
+    {name: sumie, flags: [--no-default-features --features sumie]}
+    {name: text, flags: [--no-default-features --features text]}
+    {name: defaults, flags: []}
+    {name: gpu, flags: [--features gpu]}
+]
+
+def feature_checks []: nothing -> list<record> {
+    mut bad = []
+    for profile in $FEATURE_PROFILES {
+        let normal = (^cargo tree --locked -p fusuma -e normal --prefix depth --no-dedupe --format '{p}' ...$profile.flags | complete)
+        if $normal.exit_code != 0 { error make {msg: $"cargo tree ($profile.name) failed: ($normal.stderr)"} }
+        let rows = parse_tree $normal.stdout
+        let with_build = (^cargo tree --locked -p fusuma -e normal,build --prefix depth --no-dedupe --format '{p}' ...$profile.flags | complete)
+        if $with_build.exit_code != 0 { error make {msg: $"cargo tree with build dependencies ($profile.name) failed: ($with_build.stderr)"} }
+        let build_rows = parse_tree $with_build.stdout
+        let linked_count = ($rows | select name version | uniq | length)
+        let build_count = ($build_rows | select name version | uniq | length)
+        print -e $"layers ($profile.name): ($linked_count) linked packages; ($build_count) including build dependencies"
+        $bad = ($bad | append (feature_violations $profile.name $rows | each {|row| $row | upsert profile $profile.name | upsert scope linked }))
+        $bad = ($bad | append (build_violations $rows $build_rows | each {|row| $row | upsert profile $profile.name | upsert scope build }))
+    }
+    $bad
+}
+
 # What a platform crate must not contain: a component exists once, in the toolkit, and runs on every platform.
 # A platform builds no widget tree and draws nothing itself; it brings up a screen and input and uses the
 # shared shell.
@@ -109,9 +171,11 @@ def main [] {
     let bad = violations (resolved_packages $metadata)
     let sources = glob crates/fusuma-platform-*/src/**/*.rs | each { |p| { path: $p, text: (open --raw $p) } }
     let dup = platform_violations $sources
-    if ($bad | is-empty) and ($dup | is-empty) {
+    let feature_bad = feature_checks
+    if ($bad | is-empty) and ($dup | is-empty) and ($feature_bad | is-empty) {
         print -e "layers ok: no renderer crate depends on a toolkit crate, and no platform crate defines components"
     } else {
+        for v in $feature_bad { print -e $"feature ($v.profile): ($v.path | str join ' -> ') is not allowed in ($v.scope) dependencies" }
         for v in $bad { print -e $"($v.path | str join ' -> ') \(($v.kinds | str join ', ')\): a renderer must not reach toolkit or unclassified workspace crates" }
         for v in $dup { print -e $"($v.file) contains '($v.pattern)': ($v.why)" }
         exit 1

@@ -3,10 +3,25 @@
 
 use std/assert
 use runner.nu *
-use ../ci/layers.nu [violations resolved_packages is_renderer is_toolkit platform_violations is_platform_source]
+use ../ci/layers.nu [violations resolved_packages is_renderer is_toolkit platform_violations is_platform_source feature_violations build_violations parse_tree]
 
 def pkg [name: string, deps: list<string>]: nothing -> record {
     { name: $name, dependencies: ($deps | each { |d| { name: $d } }) }
+}
+
+def "test regression_layers: isolated feature trees reject unexpected linked dependencies" [] {
+    let rows = parse_tree "0fusuma v1\n1helper v1\n2wgpu v1\n1parley v1\n"
+    assert equal (feature_violations bare $rows | get path) [[fusuma helper wgpu] [fusuma parley]]
+    assert equal (feature_violations sumie $rows | get path) [[fusuma helper wgpu] [fusuma parley]]
+    assert equal (feature_violations text (parse_tree "0fusuma v1\n1sumie v1" ) | get path) [[fusuma sumie]]
+    assert equal (feature_violations gpu (parse_tree "0fusuma v1\n1wgpu v1\n1parley v1\n1taffy v1\n1vello-oracle v1") | get path) [[fusuma taffy] [fusuma vello-oracle]]
+    assert equal (feature_violations defaults (parse_tree "0fusuma v1\n1parley v1")) []
+}
+
+def "test regression_layers: build-only oracle is rejected without treating wgpu as linked" [] {
+    let normal = parse_tree "0fusuma v1\n1parley v1"
+    let builds = parse_tree "0fusuma v1\n1parley v1\n1tool v1\n2taffy v1\n2wgpu v1\n2vello-oracle v1"
+    assert equal (build_violations $normal $builds | get path) [[fusuma tool taffy] [fusuma tool vello-oracle]]
 }
 
 def "test layers: crates are told apart by name" [] {

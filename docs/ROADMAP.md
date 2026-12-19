@@ -91,7 +91,7 @@ Where the watch stands, the same showcase on the S3 with ESP-IDF at 240 MHz:
   font catalog (`catalog.toml`), each checked on load with an error that names the key, and a committed JSON schema.
 * **A component exists once.** Devices differ in layout (size classes) and theme, never in forked widgets. A platform
   crate builds no widgets, lays nothing out and draws nothing; a renderer crate never depends on the toolkit (CI:
-  `scripts/ci/layers.nu`).
+  `scripts/ci/layers.nu`). The gate also checks six isolated Fusuma feature trees and distinguishes linked paths from build-only oracle paths; full layer-table enforcement remains open (DEPENDENCY-AUDIT D2).
 * **`fusuma-ui` and `fusuma-anim` are `no_std` with no allocator**: a fixed arena `Tree<N>`, text inline, fixed-point
   animation that behaves the same without an FPU.
 * **Design systems plug in from outside**, for pixels and cells. Fusuma ships a plain theme, palettes and a theme

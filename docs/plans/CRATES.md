@@ -133,6 +133,8 @@ Needs SUMIE S3 (a phone draws on the GPU engine). Not run on hardware unless a d
 A test in `scripts/ci` reads `cargo metadata` and fails when a crate depends on a layer below its own (the table
 above as data). The four breaks listed under "What breaks the layers today" are fixed first, each its own commit.
 
+Partial enforcement: the CI layers gate checks renderer transitive production paths across all targets, platform source rules, and six isolated Fusuma feature trees on the host. It does not yet enforce every edge in the table; see DEPENDENCY-AUDIT D2 for the exact policies and test evidence.
+
 ### C5. Palette is the source of the colours
 
 Unverified: nothing in the workspace depends on `fusuma-palette`. Check whether `scripts/design.nu` or the theme
