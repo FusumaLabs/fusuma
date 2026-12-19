@@ -44,6 +44,8 @@ There are no cargo features; the library needs no dependencies.
 
 Row-span bookkeeping covers zero-based columns 0–15 only. A child whose column span extends into column 16 or later is treated as spanning one row, unlike CSS/Taffy; its explicit height can still overflow that row. Dense packing supports at most eight columns.
 
+For long dense grids, `Nodes::dense_index` and `dense_index_mut` can lend matching per-grid slices of `Option<DenseEntry<Id>>` with at least one entry per in-flow child. Tsubo sorts that caller-owned storage once when packing and reuses it across measurement and placement; it is not the row-byte scratch. The storage must remain intact for that grid and be distinct from other grids. Source-ordered dense grids are walked directly even without an index. Missing or short index storage falls back to the bounded, allocation-free batch walk (quadratic on backfilled grids); insufficient row-byte scratch still falls back to ordinary grid placement. Mark changes as usual.
+
 `Plan::solve` shares the room among `Fill` children, holds each between its least and most size, and takes room back from
 children that shrink when nothing fits. It finds the result CSS reaches by repeatedly freezing children, but with one
 bisection when bounds can bite, and no list of frozen children, so it needs no allocation. A trial skips bisection when the bounds cannot affect the result.

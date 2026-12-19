@@ -15,7 +15,7 @@ use fusuma_render::Rect;
 use fusuma_ui::{Axis, CrossAlign, Justify, Length, NodeId, Pin, SelfAlign, Style, Theme, Tree};
 use sumie::{Embedded, Frame};
 use tsubo::Size;
-use tsubo::tree::{Nodes, Style as Plain, layout};
+use tsubo::tree::{DenseEntry, Nodes, Style as Plain, layout};
 
 fn plan() -> (u64, u32) {
     let get = |k: &str| std::env::var(k).ok().and_then(|v| v.parse().ok());
@@ -333,6 +333,7 @@ struct Flat {
     measured: Vec<Size>,
     rect: Vec<tsubo::Rect>,
     cell: Vec<Option<(u32, u32)>>,
+    order: Vec<Vec<Option<DenseEntry<usize>>>>,
     rows: [u8; 128],
 }
 
@@ -374,6 +375,12 @@ impl Nodes for Flat {
     fn scratch(&mut self) -> &mut [u8] {
         &mut self.rows
     }
+    fn dense_index(&self, id: usize) -> &[Option<DenseEntry<usize>>] {
+        &self.order[id]
+    }
+    fn dense_index_mut(&mut self, id: usize) -> &mut [Option<DenseEntry<usize>>] {
+        &mut self.order[id]
+    }
 }
 
 fn theirs(all: &[Spec]) -> Vec<Rect> {
@@ -386,6 +393,10 @@ fn theirs(all: &[Spec]) -> Vec<Rect> {
         measured: vec![Size::default(); n],
         rect: vec![tsubo::Rect::default(); n],
         cell: vec![None; n],
+        order: all
+            .iter()
+            .map(|s| if s.dense { vec![None; n] } else { Vec::new() })
+            .collect(),
         rows: [0; 128],
     };
     let mut last = vec![None::<usize>; n];

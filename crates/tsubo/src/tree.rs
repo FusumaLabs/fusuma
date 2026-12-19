@@ -282,6 +282,9 @@ impl Dirty {
     const MEASURE: Self = Self(1 | 2 | 8);
 }
 
+/// A dense-grid child's row, column and ID, for the optional caller-owned reading-order index.
+pub type DenseEntry<Id> = ((u32, u32), Id);
+
 /// A tree that [`layout`] can lay out.
 pub trait Nodes {
     /// What names a node.
@@ -348,6 +351,16 @@ pub trait Nodes {
     fn scratch(&mut self) -> &mut [u8] {
         &mut []
     }
+    /// Optional per-grid reading-order storage. Both index methods must expose the same storage for `id`, independently of
+    /// other grids, and it must remain intact between measurement and placement. Supply at least one entry per in-flow child;
+    /// otherwise the engine clears it and uses its allocation-free fallback. The engine owns its contents between layouts.
+    fn dense_index(&self, _id: Self::Id) -> &[Option<DenseEntry<Self::Id>>] {
+        &[]
+    }
+    /// Mutable access to the same per-grid storage as [`dense_index`](Self::dense_index). Empty by default.
+    fn dense_index_mut(&mut self, _id: Self::Id) -> &mut [Option<DenseEntry<Self::Id>>] {
+        &mut []
+    }
 }
 
 const fn main_of(axis: Axis, s: Size) -> u32 {
@@ -408,14 +421,23 @@ fn after_subtree<T: Nodes>(tree: &T, mut id: T::Id, top: T::Id) -> Option<T::Id>
 }
 
 /// A child of a dense grid: its row and column, and which it is.
-type Found<Id> = ((u32, u32), Id);
+type Found<Id> = DenseEntry<Id>;
 
 /// How many children of a dense grid are found in one look at all of them.
 const BATCH: usize = 16;
 
-/// The next children of a dense grid in reading order, found in one look at all of them: no list of them is kept, so
-/// without this every child would cost a look at every other.
+/// How this grid's reading order is found for the lifetime of a walk.
+#[derive(Clone, Copy)]
+enum DenseMode {
+    Unknown,
+    Source,
+    Indexed,
+    Batched,
+}
+
+/// Keeps the next dense children in reading order when neither source order nor a caller index can be used.
 struct Batch<Id> {
+    mode: Slot<DenseMode>,
     at: [Slot<Option<Found<Id>>>; BATCH],
     len: Slot<usize>,
     /// Which of them was handed out last.
@@ -425,6 +447,7 @@ struct Batch<Id> {
 impl<Id: Copy + PartialEq> Batch<Id> {
     fn new() -> Self {
         Self {
+            mode: Slot::new(DenseMode::Unknown),
             at: core::array::from_fn(|_| Slot::new(None)),
             len: Slot::new(0),
             pos: Slot::new(0),
@@ -464,6 +487,41 @@ fn packed<T: Nodes>(tree: &T, parent: T::Id, st: &Style) -> bool {
 }
 
 impl<T: Nodes> Kids<'_, T> {
+    /// Detect source-order placement once per walk when no index is available.
+    fn dense_mode(&self) -> DenseMode {
+        if !matches!(self.batch.mode.get(), DenseMode::Unknown) {
+            return self.batch.mode.get();
+        }
+        let mode = if self
+            .tree
+            .dense_index(self.parent)
+            .first()
+            .is_some_and(Option::is_some)
+        {
+            DenseMode::Indexed
+        } else {
+            let mut at = first_in(self.tree, self.parent);
+            let mut previous = None;
+            let mut ordered = true;
+            while let Some(id) = at {
+                let cell = self.tree.cell(id);
+                if cell.is_none() || previous.is_some_and(|p| cell <= Some(p)) {
+                    ordered = false;
+                    break;
+                }
+                previous = cell;
+                at = next_in(self.tree, id);
+            }
+            if ordered {
+                DenseMode::Source
+            } else {
+                DenseMode::Batched
+            }
+        };
+        self.batch.mode.set(mode);
+        mode
+    }
+
     /// Finds the children with the first places after `above` in reading order, and gives the first of them.
     fn fill(&self, above: Option<(u32, u32)>) -> Option<T::Id> {
         let b = self.batch;
@@ -496,24 +554,46 @@ impl<T: Nodes> Cells for Kids<'_, T> {
     type Id = T::Id;
 
     fn first(&self) -> Option<T::Id> {
-        if self.dense {
-            self.fill(None)
-        } else {
-            first_in(self.tree, self.parent)
+        if !self.dense {
+            return first_in(self.tree, self.parent);
+        }
+        match self.dense_mode() {
+            DenseMode::Source => first_in(self.tree, self.parent),
+            DenseMode::Indexed => self
+                .tree
+                .dense_index(self.parent)
+                .first()
+                .copied()
+                .flatten()
+                .map(|(_, id)| id),
+            DenseMode::Batched | DenseMode::Unknown => self.fill(None),
         }
     }
 
     fn after(&self, id: T::Id) -> Option<T::Id> {
-        if self.dense {
-            let b = self.batch;
-            match b.find(id) {
-                Some(i) if i + 1 < b.len.get() => b.hand(i + 1),
-                // The last of a look that found fewer than it could: there are no more.
-                Some(_) if b.len.get() < BATCH => None,
-                _ => self.fill(Some(self.tree.cell(id)?)),
+        if !self.dense {
+            return next_in(self.tree, id);
+        }
+        match self.dense_mode() {
+            DenseMode::Source => next_in(self.tree, id),
+            DenseMode::Indexed => {
+                let index = self.tree.dense_index(self.parent);
+                let len = index.partition_point(Option::is_some);
+                let cell = self.tree.cell(id)?;
+                let i = index[..len]
+                    .binary_search_by_key(&Some(cell), |entry| entry.map(|(at, _)| at))
+                    .ok()?;
+                index.get(i + 1).copied().flatten().map(|(_, next)| next)
             }
-        } else {
-            next_in(self.tree, id)
+            DenseMode::Batched | DenseMode::Unknown => {
+                let b = self.batch;
+                match b.find(id) {
+                    Some(i) if i + 1 < b.len.get() => b.hand(i + 1),
+                    // The last of a look that found fewer than it could: there are no more.
+                    Some(_) if b.len.get() < BATCH => None,
+                    _ => self.fill(Some(self.tree.cell(id)?)),
+                }
+            }
         }
     }
 
@@ -564,6 +644,9 @@ impl<T: Nodes> Cells for Kids<'_, T> {
 fn pack<T: Nodes>(tree: &mut T, id: T::Id, cols: u8) {
     let mut packer = Packer::new(cols, tree.scratch());
     let mut fits = true;
+    let mut index_ok = !tree.dense_index_mut(id).is_empty();
+    tree.dense_index_mut(id).fill(None);
+    let (mut count, mut previous, mut ordered) = (0, None, true);
     let mut c = first_in(tree, id);
     while let Some(ci) = c {
         let cs = tree.style(ci);
@@ -574,7 +657,24 @@ fn pack<T: Nodes>(tree: &mut T, id: T::Id, cols: u8) {
         };
         fits = cell.is_some();
         tree.set_cell(ci, cell);
+        if let Some(at) = cell {
+            ordered &= previous.is_none_or(|last| last < at);
+            previous = Some(at);
+        }
+        if index_ok {
+            if let (Some(at), Some(slot)) = (cell, tree.dense_index_mut(id).get_mut(count)) {
+                *slot = Some((at, ci));
+                count += 1;
+            } else {
+                index_ok = false;
+            }
+        }
         c = next_in(tree, ci);
+    }
+    if fits && index_ok && !ordered {
+        tree.dense_index_mut(id)[..count].sort_unstable_by_key(|entry| entry.map(|(at, _)| at));
+    } else {
+        tree.dense_index_mut(id).fill(None);
     }
     if !fits && let Some(first) = first_in(tree, id) {
         tree.set_cell(first, None);
@@ -1688,6 +1788,7 @@ mod dirty_tests {
         struct DenseTiny {
             tree: Tiny,
             reads: core::cell::Cell<u32>,
+            index: [Option<super::DenseEntry<usize>>; 2],
         }
         impl Nodes for DenseTiny {
             type Id = usize;
@@ -1718,15 +1819,19 @@ mod dirty_tests {
             fn cell(&self, id: usize) -> Option<(u32, u32)> {
                 self.reads.set(self.reads.get() + 1);
                 match id {
-                    1 => Some((0, 0)),
-                    2 => Some((0, 1)),
+                    1 => Some((0, 1)),
+                    2 => Some((0, 0)),
                     _ => None,
                 }
+            }
+            fn dense_index(&self, _: usize) -> &[Option<super::DenseEntry<usize>>] {
+                &self.index
             }
         }
         let tree = DenseTiny {
             tree: Tiny::new(),
             reads: core::cell::Cell::new(0),
+            index: [None; 2],
         };
         let batch = Batch::new();
         let kids = Kids {
@@ -1735,11 +1840,27 @@ mod dirty_tests {
             dense: true,
             batch: &batch,
         };
-        assert_eq!(kids.first(), Some(1));
-        assert_eq!(kids.after(1), Some(2));
+        assert_eq!(kids.first(), Some(2));
+        assert_eq!(kids.after(2), Some(1));
         let reads = tree.reads.get();
-        assert_eq!(kids.after(2), None);
+        assert_eq!(kids.after(1), None);
         assert_eq!(tree.reads.get(), reads);
+
+        let indexed = DenseTiny {
+            tree: Tiny::new(),
+            reads: core::cell::Cell::new(0),
+            index: [Some(((0, 0), 2)), Some(((0, 1), 1))],
+        };
+        let batch = Batch::new();
+        let kids = Kids {
+            tree: &indexed,
+            parent: 0,
+            dense: true,
+            batch: &batch,
+        };
+        assert_eq!(kids.first(), Some(2));
+        assert_eq!(kids.after(2), Some(1));
+        assert_eq!(kids.after(1), None);
     }
 
     #[test]

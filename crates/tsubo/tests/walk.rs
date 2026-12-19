@@ -12,7 +12,7 @@
 
 use taffy::prelude as t;
 use taffy::prelude::{FromLength as _, TaffyAuto as _, TaffyMaxContent as _};
-use tsubo::tree::{Dirty, Nodes, Style, layout, mark, width_given};
+use tsubo::tree::{DenseEntry, Dirty, Nodes, Style, layout, mark, width_given};
 use tsubo::{Axis, CrossAlign, Justify, Length, Pin, Rect, SelfAlign, Size, Track};
 
 fn plan() -> (u64, u32) {
@@ -64,6 +64,7 @@ fn flowed(one: Size, width: u32) -> Size {
 struct Tree {
     nodes: Vec<Node>,
     rows: Vec<u8>,
+    dense_indexes: Vec<Vec<Option<DenseEntry<usize>>>>,
     measured: usize,
     placed: usize,
     /// How many times a style was asked for: what a walk looked at.
@@ -122,6 +123,14 @@ impl Nodes for Tree {
     fn scratch(&mut self) -> &mut [u8] {
         &mut self.rows
     }
+    fn dense_index(&self, id: usize) -> &[Option<DenseEntry<usize>>] {
+        self.dense_indexes.get(id).map_or(&[], Vec::as_slice)
+    }
+    fn dense_index_mut(&mut self, id: usize) -> &mut [Option<DenseEntry<usize>>] {
+        self.dense_indexes
+            .get_mut(id)
+            .map_or(&mut [], Vec::as_mut_slice)
+    }
 }
 
 impl Tree {
@@ -134,6 +143,7 @@ impl Tree {
 
     fn add(&mut self, parent: Option<usize>, style: Style) -> usize {
         let id = self.nodes.len();
+        self.dense_indexes.push(Vec::new());
         self.nodes.push(Node {
             style,
             parent,
@@ -2131,6 +2141,301 @@ fn speed_of_a_wrapping_row() {
         "600 boxes in a wrapping row that changes width: tsubo {ours:.1} us, Taffy {taffy:.1} us ({:.1}x)",
         taffy / ours
     );
+}
+
+#[test]
+fn regression_ordered_dense_grid_does_not_rescan_siblings_per_batch() {
+    let n = 1600usize;
+    let mut tree = Tree::new();
+    tree.rows = vec![0; n];
+    let root = tree.add(
+        None,
+        Style {
+            cols: 4,
+            dense: true,
+            width: Length::Fixed(400),
+            rows: Track::fixed(10),
+            align: CrossAlign::Stretch,
+            ..Style::DEFAULT
+        },
+    );
+    for _ in 0..n {
+        tree.add(
+            Some(root),
+            Style {
+                height: Length::Fixed(10),
+                ..Style::DEFAULT
+            },
+        );
+    }
+    tree.looked.set(0);
+    layout(&mut tree, root, BOUNDS);
+    for i in 0..n {
+        assert_eq!(
+            tree.nodes[i + 1].rect,
+            Rect::new((i % 4 * 100) as i32, (i / 4 * 10) as i32, 100, 10)
+        );
+    }
+    assert!(
+        tree.looked.get() < n * 80,
+        "{} style reads for {n} children",
+        tree.looked.get()
+    );
+    let mut indexed = tree.fresh();
+    indexed.dense_indexes[root] = vec![None; n];
+    layout(&mut indexed, root, BOUNDS);
+    assert_eq!(indexed.rects(), tree.rects());
+    assert!(
+        indexed.dense_indexes[root].iter().all(Option::is_none),
+        "ordered children need no index"
+    );
+}
+
+#[test]
+fn regression_dense_index_matches_fallback_and_rebuilds_after_changes() {
+    fn grid(capacity: usize) -> Tree {
+        let n = 160usize;
+        let mut tree = Tree::new();
+        tree.rows = vec![0; n * 3];
+        let root = tree.add(
+            None,
+            Style {
+                cols: 4,
+                dense: true,
+                width: Length::Fixed(400),
+                rows: Track::fixed(10),
+                align: CrossAlign::Stretch,
+                ..Style::DEFAULT
+            },
+        );
+        tree.dense_indexes[root] = vec![None; capacity];
+        for k in 0..n {
+            tree.add(
+                Some(root),
+                Style {
+                    span: if k % 3 == 0 { 2 } else { 1 },
+                    row_span: if k % 11 == 0 { 2 } else { 1 },
+                    ..Style::DEFAULT
+                },
+            );
+        }
+        tree
+    }
+    let mut reference = grid(0);
+    let mut exact = grid(160);
+    let mut oversized = grid(180);
+    let mut short = grid(159);
+    for round in 0..3 {
+        for tree in [&mut reference, &mut exact, &mut oversized, &mut short] {
+            if round > 0 {
+                tree.nodes[1].style.span = if round == 1 { 1 } else { 2 };
+                tree.touch(1);
+            }
+            tree.looked.set(0);
+            layout(tree, 0, BOUNDS);
+        }
+        assert_eq!(exact.rects(), reference.rects());
+        assert_eq!(oversized.rects(), reference.rects());
+        assert_eq!(short.rects(), reference.rects());
+        assert!(short.dense_indexes[0].iter().all(Option::is_none));
+        let cells: Vec<_> = exact.dense_indexes[0]
+            .iter()
+            .flatten()
+            .map(|(at, _)| *at)
+            .collect();
+        assert_eq!(cells.len(), 160);
+        assert!(cells.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(
+            oversized.dense_indexes[0][160..]
+                .iter()
+                .all(Option::is_none)
+        );
+        assert!(
+            exact.looked.get() < reference.looked.get(),
+            "index must avoid repeated scans"
+        );
+    }
+}
+
+#[test]
+fn regression_dense_index_handles_nested_grids_and_scratch_exhaustion() {
+    fn grid(indexed: bool) -> (Tree, [usize; 2]) {
+        let mut tree = Tree::new();
+        tree.rows = vec![0; 128];
+        let root = tree.add(
+            None,
+            Style {
+                width: Length::Fixed(400),
+                ..Style::DEFAULT
+            },
+        );
+        let mut grids = [0; 2];
+        for g in &mut grids {
+            *g = tree.add(
+                Some(root),
+                Style {
+                    cols: 4,
+                    dense: true,
+                    width: Length::Fixed(400),
+                    rows: Track::fixed(10),
+                    ..Style::DEFAULT
+                },
+            );
+            if indexed {
+                tree.dense_indexes[*g] = vec![None; 80];
+            }
+            for k in 0..50 {
+                tree.add(
+                    Some(*g),
+                    Style {
+                        span: [3, 2, 1][k % 3],
+                        row_span: if k % 5 == 0 { 2 } else { 1 },
+                        height: Length::Fixed(10),
+                        ..Style::DEFAULT
+                    },
+                );
+            }
+        }
+        (tree, grids)
+    }
+    let (mut reference, grids) = grid(false);
+    let (mut indexed, _) = grid(true);
+    for capacity in [128, 1, 128] {
+        reference.rows.resize(capacity, 0);
+        indexed.rows.resize(capacity, 0);
+        for g in grids {
+            reference.touch(g);
+            indexed.touch(g);
+        }
+        layout(&mut reference, 0, BOUNDS);
+        layout(&mut indexed, 0, BOUNDS);
+        assert_eq!(
+            indexed.rects(),
+            reference.rects(),
+            "scratch rows={capacity}"
+        );
+        for g in grids {
+            let index = &indexed.dense_indexes[g];
+            if capacity == 1 {
+                assert!(index.iter().all(Option::is_none));
+                assert_eq!(indexed.nodes[indexed.nodes[g].first.unwrap()].cell, None);
+            } else {
+                assert_eq!(index.iter().flatten().count(), 50);
+            }
+        }
+    }
+}
+
+#[test]
+fn regression_random_dense_index_matches_bounded_fallback() {
+    let mut r = Rng(31337);
+    for _ in 0..100 {
+        let mut tree = Tree::new();
+        tree.rows = vec![0; 512];
+        let root = tree.add(
+            None,
+            Style {
+                cols: 2 + r.next(7) as u8,
+                dense: true,
+                width: Length::Fixed(336),
+                rows: Track::fixed(10),
+                align: CrossAlign::Stretch,
+                ..Style::DEFAULT
+            },
+        );
+        let n = 20 + r.next(100) as usize;
+        for _ in 0..n {
+            tree.add(
+                Some(root),
+                Style {
+                    span: 1 + r.next(4) as u8,
+                    row_span: 1 + r.next(3) as u8,
+                    height: if r.next(2) == 0 {
+                        Length::Content
+                    } else {
+                        Length::Fixed(10)
+                    },
+                    pin: if r.next(12) == 0 {
+                        Pin::TopLeft
+                    } else {
+                        Pin::Flow
+                    },
+                    ..Style::DEFAULT
+                },
+            );
+        }
+        let mut indexed = tree.clone();
+        indexed.dense_indexes[root] = vec![None; n];
+        layout(&mut tree, root, BOUNDS);
+        layout(&mut indexed, root, BOUNDS);
+        assert_eq!(indexed.rects(), tree.rects());
+        for (a, b) in indexed.nodes.iter().zip(&tree.nodes) {
+            assert_eq!(a.cell, b.cell);
+        }
+    }
+}
+
+/// Median full-layout time on the same span workload, including packing and reading-order traversal.
+#[test]
+#[ignore = "a benchmark, run by hand"]
+fn speed_of_dense_grid_median() {
+    eprintln!(
+        "index: {} bytes per entry on this host",
+        core::mem::size_of::<Option<DenseEntry<usize>>>()
+    );
+    for (name, n, dense, backfill, row_spans, indexed) in [
+        ("plain-matched", 6400, false, true, true, false),
+        ("dense-ordered", 6400, true, false, false, false),
+        ("dense-holes-fallback", 6400, true, true, true, false),
+        ("dense-holes-indexed", 1600, true, true, true, true),
+        ("dense-holes-indexed", 6400, true, true, true, true),
+    ] {
+        let mut tree = Tree::new();
+        tree.rows = vec![0; n * 2];
+        let root = tree.add(
+            None,
+            Style {
+                cols: 4,
+                dense,
+                width: Length::Fixed(400),
+                align: CrossAlign::Stretch,
+                ..Style::DEFAULT
+            },
+        );
+        if indexed {
+            tree.dense_indexes[root] = vec![None; n];
+        }
+        for k in 0..n {
+            tree.add(
+                Some(root),
+                Style {
+                    height: if row_spans && k % 5 == 0 {
+                        Length::Content
+                    } else {
+                        Length::Fixed(10 + (k % 3) as u32)
+                    },
+                    span: if backfill { [3, 2, 1][k % 3] } else { 1 },
+                    row_span: if row_spans && k % 5 == 0 { 2 } else { 1 },
+                    ..Style::DEFAULT
+                },
+            );
+        }
+        let mut times = Vec::new();
+        for _ in 0..7 {
+            let start = std::time::Instant::now();
+            for _ in 0..10 {
+                tree.touch(root);
+                layout(&mut tree, root, BOUNDS);
+            }
+            times.push(start.elapsed());
+            std::hint::black_box(tree.nodes[root].rect);
+        }
+        times.sort_unstable();
+        eprintln!(
+            "{name} {n} median {:.3} ms/layout (7 samples of 10)",
+            times[3].as_secs_f64() * 100.0
+        );
+    }
 }
 
 /// What a grid costs for each child as it gets longer: dense, with stretched children over two rows, and plain. A cost that

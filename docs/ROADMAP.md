@@ -1196,6 +1196,8 @@ retained (focus, scrolling, dialogs built in), one app for pixels and cells, `no
 
 E5 profile-only correction: the CPU gallery oracle previously timed Vello command submission without forcing its lazy rasterization; its reported 27–30% Cyberdeck Charts/List losses are not valid full-frame comparisons. Both engines now finish each timed frame by reading one pixel. Three corrected sweeps, 126 byte-identical image pairs and sampled top-three hot spots are in [ENGINE-COMPARISON](plans/ENGINE-COMPARISON.md); no rasterizer changed. Browser lifecycle and RAF error handling remain under audit D3 until real browser verification.
 
+E2 makes the standalone dense-grid walk linear for source-ordered placements and accepts a caller-owned per-grid reading-order index for backfilled grids. On the M4 Pro, the 6,400-child backfill median fell from 35.275 to 1.656 ms with index; the unchanged bounded fallback remains quadratic. Scratch cost, mutation and walk-oracle evidence are in [ENGINE-COMPARISON](plans/ENGINE-COMPARISON.md).
+
 T3 (`8c8328a`) skips the tree walk's repeated lookahead for wide-grid spans reduced to one row; a 200-child regression holds both rectangles and style visits (2,222 rather than 16,811). Wide-grid cases run in the two-walk oracle with both feature sets; all 16 changed-line mutants were caught. Capped-fill bisection remains (19 child-list passes for one capped of three fills); timings and gates are in [plans/AUDIT.md](plans/AUDIT.md).
 
 External findings and the A1–A10 queue are in [plans/AUDIT.md](plans/AUDIT.md). A1/A2 (`ce96c13`) fix row-span occupancy through 16 equal columns and avoid bisection where padded fills' bounds cannot bite: 20 to 1 solver passes. `4e866fe` restores the u8 column count, treating row spans reaching zero-based column 16 or later as one row (unlike Taffy; explicit heights can still overflow). Its `wrap.rs` mutation run had 0 missed, 263 caught, 14 unviable and 19 timeouts; the ≤8-column row-span benchmark measured 51–55 ns/child before and 50–53 after on the same host. Column-9 Taffy and 16/17 edge tests pass; the 561-mutant run has 0 missed, 18 unviable and 26 timeouts. `walks_agree` passed five seeds at 40,000 in both feature sets, and the release workspace and layout gate passed. Lines over eight children still rebuild the full `Child` per pass.
@@ -1327,7 +1329,7 @@ Done (each measured before and after; what was tried and not kept is said):
   the copies the walk needs while it changes the tree stay.
 - [x] **A dense grid finds its children 16 at a time** (`Batch` in `tree.rs`) in place of one look at all of them for each:
   400 children 2 327 to 236 ns a child, 6 400 children 62 to 4.2 µs a child (`speed_of_a_long_grid` in `walk.rs`). It still
-  grows with the grid (a plain one is 30 to 40 ns a child at any length): a list in reading order would need room in the tree.
+  grows with the grid for backfilled placement without the optional caller-owned index (source-ordered dense grids now walk directly).
   Held to a plain search for the first free place (`a_long_dense_grid_...`). The stretched child over several rows was
   measured and is not a cost: 46 to 51 ns a child from 100 to 6 400 children.
 - [x] **A wrapping row or text whose width the styles above give is measured once** (`width_given` in `tree.rs`, `Dirty::FLOWS`):
