@@ -2541,3 +2541,139 @@ fn regression_stat_change_is_soft_readable_and_idle() {
         }
     }
 }
+
+#[test]
+fn regression_tonal_icon_button_fits_and_keeps_interaction_and_idle() {
+    use fusuma_ui::{ButtonState, ButtonVariant};
+    let icon = fusuma::Icon::Share;
+    for (base, palette) in [
+        (Theme::FUSUMA, fusuma::Palette::WASHI),
+        (Theme::CYBERDECK, fusuma::Palette::CYBERDECK),
+        (Theme::GLASS, fusuma::Palette::GLASS),
+        (Theme::MATERIAL3, fusuma::Palette::MATERIAL3),
+    ] {
+        for colors in [palette.dark, palette.light] {
+            for density in [fusuma::Density::Compact, fusuma::Density::Comfortable] {
+                // The built-in bitmap face is wider than the default linked fonts.
+                let widths = if cfg!(feature = "text") {
+                    [120, 160]
+                } else {
+                    [160, 200]
+                };
+                for width in widths {
+                    let theme = base.with_colors(colors).with_density(density);
+                    let bounds = Rect::new(0, 0, width, 120);
+                    let mut tree = Tree::<8>::new();
+                    let outer = tree.column(None, Style::new()).unwrap();
+                    let root = tree
+                        .column(Some(outer), Style::new().width(Length::Fixed(width)))
+                        .unwrap();
+                    let mut host = Host::<M2, 4>::new();
+                    let view = fusuma::button("Share")
+                        .tonal()
+                        .icon(icon)
+                        .on_press(M2::Dismiss);
+                    let mut screen = sumie::new(width, 120).unwrap();
+                    host.sync_themed(&mut tree, Some(root), &view, &theme)
+                        .unwrap();
+                    tree.update(&screen, &theme, bounds);
+                    tree.paint_frame(&mut screen, &theme, bounds).unwrap();
+                    let button = tree.semantics().find(|s| s.name == "Share").unwrap().id;
+                    let rect = tree.rect(button).unwrap();
+                    assert_eq!(tree.rect(root).unwrap().w, width);
+                    let glyph = icon.glyph();
+                    let mut glyph_buf = [0; 4];
+                    let icon_w = screen
+                        .measure_text(
+                            glyph.encode_utf8(&mut glyph_buf),
+                            &theme.text_style(fusuma::TextRole::Icon),
+                        )
+                        .w;
+                    assert!(icon_w > 0, "icon glyph must actually be measurable");
+                    let text_w = screen
+                        .measure_text("Share", &theme.text_style(fusuma::TextRole::Body))
+                        .w;
+                    let pad = theme.m3.map_or(theme.pad_md(), |m| m.size.button_padding);
+                    assert!(
+                        rect.w >= icon_w + theme.spacing.sm + text_w + 2 * pad,
+                        "full icon and label fit {width}: {rect:?}"
+                    );
+                    assert!(rect.right() <= tree.rect(root).unwrap().right());
+                    let sample = Point::new(rect.x + (rect.w / 2) as i32, rect.y + 2);
+                    assert_eq!(
+                        screen.pixel(sample.x, sample.y),
+                        Some(
+                            theme
+                                .button(ButtonVariant::Tonal, ButtonState::Idle)
+                                .background
+                        )
+                    );
+                    let len = tree.len();
+                    let allocations = measure(|| {
+                        host.sync_themed(&mut tree, Some(root), &view, &theme)
+                            .unwrap()
+                    });
+                    assert_eq!(allocations.count_total, 0);
+                    assert_eq!(tree.len(), len);
+                    assert_eq!(tree.first_child(root), Some(button));
+                    tree.update(&screen, &theme, bounds);
+                    assert_eq!(tree.paint_frame(&mut screen, &theme, bounds).unwrap(), None);
+                    let point =
+                        Point::new(rect.x + (rect.w / 2) as i32, rect.y + (rect.h / 2) as i32);
+                    tree.pointer(Pointer::Move(point));
+                    assert!(tree.is_hovered(button));
+                    tree.advance(&theme, 500);
+                    tree.update(&screen, &theme, bounds);
+                    tree.paint_frame(&mut screen, &theme, bounds).unwrap();
+                    assert_eq!(
+                        screen.pixel(sample.x, sample.y),
+                        Some(
+                            theme
+                                .button(ButtonVariant::Tonal, ButtonState::Hovered)
+                                .background
+                        )
+                    );
+                    tree.pointer(Pointer::Down(point));
+                    assert!(tree.is_active(button));
+                    tree.update(&screen, &theme, bounds);
+                    tree.paint_frame(&mut screen, &theme, bounds).unwrap();
+                    assert_eq!(
+                        screen.pixel(sample.x, sample.y),
+                        Some(
+                            theme
+                                .button(ButtonVariant::Tonal, ButtonState::Pressed)
+                                .background
+                        )
+                    );
+                    tree.pointer(Pointer::Up(point));
+                    let action = tree.pop_action().unwrap();
+                    assert_eq!(host.message(&tree, action), Some(M2::Dismiss));
+                    tree.pointer(Pointer::Leave);
+                    tree.clear_focus();
+                    tree.key(fusuma::Key::Next);
+                    assert_eq!(tree.focused(), Some(button));
+                    tree.update(&screen, &theme, bounds);
+                    assert!(
+                        tree.paint_frame(&mut screen, &theme, bounds)
+                            .unwrap()
+                            .is_some()
+                    );
+                    let ring = screen.pixel(rect.x + (rect.w / 2) as i32, rect.y).unwrap();
+                    let fill = screen
+                        .pixel(rect.x + (rect.w / 2) as i32, rect.y + 3)
+                        .unwrap();
+                    assert_ne!(ring, fill, "keyboard focus has a visible outline");
+                    tree.key(fusuma::Key::Activate);
+                    let action = tree.pop_action().unwrap();
+                    assert_eq!(host.message(&tree, action), Some(M2::Dismiss));
+                    tree.set_enabled(button, false);
+                    tree.update(&screen, &theme, bounds);
+                    tree.paint_frame(&mut screen, &theme, bounds).unwrap();
+                    tree.pointer(Pointer::Down(point));
+                    tree.pointer(Pointer::Up(point));
+                    assert_eq!(tree.pop_action(), None);
+                }
+            }
+        }
+    }
+}

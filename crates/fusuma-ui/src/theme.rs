@@ -1780,7 +1780,8 @@ impl Theme {
                     _ => mix(c.surface, c.primary, 200),
                 },
                 border: None,
-                text: c.primary,
+                // Accent-colored ink loses contrast as the fill approaches the accent on hover and press.
+                text: c.text,
                 radius,
             },
             _ => ButtonStyle {
@@ -2291,6 +2292,52 @@ mod tests {
         assert_eq!(t.text_style(TextRole::Title).size, t.text.title);
         assert_eq!(t.text_style(TextRole::Caption).color, t.colors.text_muted);
         assert_eq!(t.text_style(TextRole::Body).color, t.colors.text);
+    }
+
+    #[test]
+    fn regression_tonal_button_ink_reads_in_every_registered_palette_and_state() {
+        for palette in Palette::ALL {
+            for colors in [palette.dark, palette.light] {
+                for base in [Theme::DARK, Theme::FUSUMA, Theme::CYBERDECK, Theme::GLASS] {
+                    let theme = base.with_colors(colors);
+                    for (state, mix_amount) in [
+                        (ButtonState::Idle, 200),
+                        (ButtonState::Hovered, 300),
+                        (ButtonState::Pressed, 400),
+                    ] {
+                        let look = theme.button(ButtonVariant::Tonal, state);
+                        assert_eq!(
+                            look.background,
+                            mix(colors.surface, colors.primary, mix_amount)
+                        );
+                        assert_eq!(look.text, colors.text);
+                        assert!(
+                            contrast(look.text, look.background) >= 4.5,
+                            "{} {state:?}: {:.2}",
+                            palette.name,
+                            contrast(look.text, look.background)
+                        );
+                    }
+                    let rest = theme.button(ButtonVariant::Tonal, ButtonState::Idle);
+                    let hover = theme.button(ButtonVariant::Tonal, ButtonState::Hovered);
+                    for blend in (0..=1000).step_by(10) {
+                        let ink = mix(rest.text, hover.text, blend);
+                        let fill = mix(rest.background, hover.background, blend);
+                        assert!(
+                            contrast(ink, fill) >= 4.5,
+                            "{} hover blend {blend}: {:.2}",
+                            palette.name,
+                            contrast(ink, fill)
+                        );
+                    }
+                    let disabled = theme.button(ButtonVariant::Tonal, ButtonState::Disabled);
+                    assert_eq!(
+                        (disabled.text, disabled.background),
+                        (colors.text_disabled, colors.surface)
+                    );
+                }
+            }
+        }
     }
 
     #[test]
