@@ -1236,6 +1236,20 @@ impl Gpu {
         true
     }
 
+    /// Draw a previously lent texture using `image` for its dimensions and identifier.
+    ///
+    /// Unlike `draw_image_in`, this never falls back to the CPU image. It returns `false`
+    /// when the texture is not registered at exactly the image's size, or when the current
+    /// renderer state cannot draw it with the GPU. The image's RGBA bytes are not uploaded.
+    pub fn draw_lent_image(&mut self, image: &Image<'_>, rect: Rect) -> bool {
+        let registered = image.id().is_some_and(|id| {
+            self.outside
+                .get(&id)
+                .is_some_and(|outside| outside.size == (image.width(), image.height()))
+        });
+        registered && self.put_image(image, rect, None)
+    }
+
     /// Lets go of the texture lent under `id` (what waits to read it is drawn first); `false` when none was.
     pub fn remove_texture(&mut self, id: u64) -> bool {
         self.flush();

@@ -3751,6 +3751,29 @@ fn regression_gpu_resize_preserves_lent_textures_and_resets_clip() {
 }
 
 #[test]
+fn lent_image_refuses_missing_and_wrong_size_without_cpu_fallback() {
+    use fusuma_render::Image;
+    use sumie::gpu::wgpu::TextureFormat;
+    let Some(mut g) = gpu(8, 8) else { return };
+    let transparent = [0; 16];
+    let image = Image::new(2, 2, &transparent).unwrap().keep(42);
+    assert!(!g.draw_lent_image(&image, Rect::new(0, 0, 2, 2)));
+    let red = [255, 0, 0, 255].repeat(4);
+    let invalid = lent(&g, (2, 2), &red, TextureFormat::Rgba8UnormSrgb);
+    assert!(!g.set_texture(42, &invalid));
+    let wrong = lent(&g, (1, 1), &red[..4], TextureFormat::Rgba8Unorm);
+    assert!(g.set_texture(42, &wrong));
+    assert!(!g.draw_lent_image(&image, Rect::new(0, 0, 2, 2)));
+    let valid = lent(&g, (2, 2), &red, TextureFormat::Rgba8Unorm);
+    assert!(g.set_texture(42, &valid));
+    assert!(g.draw_lent_image(&image, Rect::new(0, 0, 2, 2)));
+    assert_eq!(g.read_backs(), 0);
+    assert_eq!(g.pixel(0, 0), Some(Color::rgb(255, 0, 0)));
+    assert!(g.remove_texture(42));
+    assert!(!g.draw_lent_image(&image, Rect::new(0, 0, 2, 2)));
+}
+
+#[test]
 fn regression_gpu_resize_keeps_fallback_fonts() {
     let Some(mut g) = gpu(40, 40) else { return };
     assert!(g.add_fallback_font(COLR));
