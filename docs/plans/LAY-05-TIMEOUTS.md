@@ -1,6 +1,6 @@
 # LAY-05 / A11b historical timeout inventory
 
-Prepared from the retained A11 final logs. T01–T08 yielded **7 caught, 1 still timeout**; T09–T14 and T15–T20 each yielded **6 caught**, although a separate T09 integration test still timed out under its mutant. Of 43 historical mutants, **19 are caught, 1 remains timeout, and 23 were not rerun**; thus 24 mutant records remain unresolved, plus the separately reported T09 integration-test timeout. Historical source coordinates can have moved or the code can have changed; re-identify each mutation against the current tree before running it in isolation. Do not count timeout as caught or equivalent.
+Prepared from the retained A11 final logs. T01–T08 yielded **7 caught, 1 still timeout**; T09–T14 and T15–T20 each yielded **6 caught**, although a separate T09 integration test still timed out under its mutant. T21–T24 were independently rerun and **all four still timeout** on two inputs. Of 43 historical mutants, **19 are caught, 5 remain timeout, and 19 were not rerun**; thus 24 mutant records remain unresolved, plus the separately reported T09 integration-test timeout. Historical source coordinates can have moved or the code can have changed; re-identify each mutation against the current tree before running it in isolation. Do not count timeout as caught or equivalent.
 
 The tsubo final run covered `tree.rs` and `wrap.rs` with all tsubo tests (22s auto test timeout). The toolkit final run covered `layout.rs` with `box-model,alloc,check-layout`, `--lib --test walks_agree`, `ORACLE_CASES=3000` (20s auto test timeout). See A11 in `AUDIT.md`. These records are associated with the A11 work in `b41e11f` and `41c5f8b`; they are not current-tree line numbers.
 
@@ -190,4 +190,45 @@ cargo mutants --no-config --in-place --baseline skip -p tsubo -f crates/tsubo/sr
   -- --lib "$TEST" -- --exact
 ```
 
-Require one listed mutation and `running 1 test` in the output log. The T17/exhausted example was rerun and caught exactly one mutation. Raw machine-local evidence is in `/tmp/sumie/lay05-spans-isolated/T<ID>-<case>/mutants.out/`. Verification passed: `just layout-gate` (Node 224 bytes), `nu scripts/ci/quality_gate.nu`, `nu scripts/design.nu check`, and `walks_agree` with `ORACLE_CASES=40000` for seeds 7, 1, 99, 1234 and 31337 in both `box-model` and `box-model,alloc`. The next unrun historical cluster is **`FlowGrow::solve`** (four records at old wrap.rs 517–522). T07 remains unresolved and the T09 integration timeout remains separately open.
+Require one listed mutation and `running 1 test` in the output log. The T17/exhausted example was rerun and caught exactly one mutation. Raw machine-local evidence is in `/tmp/sumie/lay05-spans-isolated/T<ID>-<case>/mutants.out/`. Verification passed: `just layout-gate` (Node 224 bytes), `nu scripts/ci/quality_gate.nu`, `nu scripts/design.nu check`, and `walks_agree` with `ORACLE_CASES=40000` for seeds 7, 1, 99, 1234 and 31337 in both `box-model` and `box-model,alloc`. At the end of T15–T20, the next unrun historical cluster was `FlowGrow::solve`; its later rerun is recorded below. T07 remains unresolved and the T09 integration timeout remains separately open.
+
+## LAY-05 isolated rerun: `FlowGrow::solve` (T21–T24)
+
+Compared the entire function body with `git show 41c5f8b:crates/tsubo/src/wrap.rs`: it is byte-identical (SHA-256 `aadd735d064159537e9c792a8e8e29e57e5c2ae9aa3a3f9d9c82afa535ed6b08` for both). This is body identity, not a claim that callers have not changed. The historical four mutations are applicable, not superseded. No production code or tolerance changed; T07 and the independent T09 integration timeout were not rerun.
+
+Each cell is one mutation and one exact-filter test process, with a warm unmutated build. `overfull` checks the early rejection before the bisection; `exact` checks the returned level, room and weight at an exact fit; `shared` checks the fixed-point level, room and weight for two growing children. All three tests passed independently before and after the mutant runs, and the original combined regression also passed. All four mutant builds were viable. `survived` means the selected test passed on that mutant, not that it is equivalent; `timeout` means that one filtered process exceeded five seconds and is **not a catch**.
+
+| ID | Historical → current wrap.rs location | Mutation | overfull | exact | shared | Classification |
+|---|---|---|---|---|---|---|
+| T21 | 517:18 → 598:18 | `while lo < hi` → `<=` | survived | timeout | timeout | **timeout, unresolved** |
+| T22 | 518:27 → 599:27 | `lo + hi` → `lo * hi` | survived | timeout | timeout | **timeout, unresolved** |
+| T23 | 522:26 → 603:26 | `mid - 1` → `mid + 1` | survived | timeout | timeout | **timeout, unresolved** |
+| T24 | 522:26 → 603:26 | `mid - 1` → `mid / 1` | survived | timeout | timeout | **timeout, unresolved** |
+
+The 12 isolated runs produced four per-test survivors, eight timeouts, zero catches and zero unviable builds. The overfull input returns before the mutated bisection and therefore cannot classify these mutations as equivalent. In the exact-fit scenario `used(0) == total`: T21 can keep looping after `lo == hi == 0`, T22 can keep choosing zero while `lo == 0`, T23 can keep `hi == 2` at `mid == 1`, and T24 can keep `hi == 1` at `mid == 1`. These explain the observed non-progress but do not convert the observed timeouts to catches. The shared-room test also timed out independently for every ID.
+
+### Reproduce a T21–T24 cell
+
+On an owned worktree and warmed target, set `CARGO_TARGET_DIR=/tmp/sumie/tsubo CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0` (and use `CARGO_NET_OFFLINE=true` when dependencies are already cached). Warm with `cargo test -p tsubo --no-run`, then run each unmutated test separately, e.g. `cargo test -p tsubo --lib -- --exact wrap::tests::lay05_growth_exact_fit`. Test names are `wrap::tests::lay05_growth_overfull`, `wrap::tests::lay05_growth_exact_fit`, and `wrap::tests::lay05_growth_shared_room`. Set `(L,C,R)` to T21 `(598,18,'replace < with <= in FlowGrow::solve')`; T22 `(599,27,'replace [+] with [*] in FlowGrow::solve')`; T23 `(603,26,'replace - with [+] in FlowGrow::solve')`; T24 `(603,26,'replace - with / in FlowGrow::solve')`. This example is the **surviving** T21/overfull cell. Choose `TEST=wrap::tests::lay05_growth_exact_fit` or `_shared_room` to reproduce a timeout. `--in-place` temporarily edits the owned worktree and must be run serially.
+
+```sh
+L=598 C=18 R='replace < with <= in FlowGrow::solve'
+TEST=wrap::tests::lay05_growth_overfull
+python3 - "$L" <<'PYDIFF'
+import pathlib, sys
+line = int(sys.argv[1]); path = 'crates/tsubo/src/wrap.rs'
+text = pathlib.Path(path).read_text().splitlines()[line - 1]
+pathlib.Path('/tmp/lay05-grow-line.diff').write_text(
+    f'diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n'
+    f'@@ -{line},1 +{line},1 @@\n-{text}\n+{text}\n')
+PYDIFF
+mkdir -p /tmp/lay05-grow-one
+cargo mutants --no-config -p tsubo -f crates/tsubo/src/wrap.rs \
+  --in-diff /tmp/lay05-grow-line.diff -F "^crates/tsubo/src/wrap[.]rs:$L:$C: $R" --list
+cargo mutants --no-config --in-place --baseline skip -p tsubo -f crates/tsubo/src/wrap.rs \
+  --in-diff /tmp/lay05-grow-line.diff -F "^crates/tsubo/src/wrap[.]rs:$L:$C: $R" \
+  --timeout 5 --build-timeout 60 --output /tmp/lay05-grow-one \
+  -- --lib "$TEST" -- --exact
+```
+
+Require one listed mutation and `running 1 test` in the output log. The overfull cell is expected to survive and `cargo mutants` returns nonzero; the timeouts are also nonzero. The T21/overfull example was rerun and reproduced one survivor (exit 2). Raw machine-local evidence is in `/tmp/sumie/lay05-grow-isolated/T<ID>-<case>/mutants.out/`. Verification passed: `just layout-gate` (Node 224 bytes), `nu scripts/ci/quality_gate.nu`, `nu scripts/design.nu check`, and `walks_agree` with `ORACLE_CASES=40000` for seeds 7, 1, 99, 1234 and 31337 in both `box-model` and `box-model,alloc`. The next unrun historical cluster is **`Wrap::line`** (eight records at old wrap.rs 888–991); T07 and T21–T24 remain unresolved, and the T09 integration timeout remains separately open.

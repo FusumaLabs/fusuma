@@ -1341,6 +1341,57 @@ mod tests {
         assert_eq!(spans.ended[0], (Some(42), 0));
     }
 
+    fn lay05_growth_line() -> Line {
+        Line {
+            axis: Axis::Row,
+            main: 100,
+            cross: 10,
+            gap: 0,
+            justify: Justify::Start,
+            safe: false,
+            scrolls: false,
+        }
+    }
+
+    fn lay05_growth_child(basis: u32) -> Child {
+        Child {
+            item: Item {
+                fill: Some(1),
+                basis,
+                hi: 200,
+                ..Item::default()
+            },
+            ..Child::default()
+        }
+    }
+
+    #[test]
+    fn lay05_growth_overfull() {
+        let children = [lay05_growth_child(120)];
+        assert!(
+            FlowGrow::solve(&lay05_growth_line(), 1, &|f| children.iter().for_each(f)).is_none()
+        );
+    }
+
+    #[test]
+    fn lay05_growth_exact_fit() {
+        let children = [lay05_growth_child(100)];
+        let result =
+            FlowGrow::solve(&lay05_growth_line(), 1, &|f| children.iter().for_each(f)).unwrap();
+        assert_eq!((result.level, result.room, result.weights), (0, 0, 1));
+    }
+
+    #[test]
+    fn lay05_growth_shared_room() {
+        let children = [lay05_growth_child(0), lay05_growth_child(0)];
+        let result =
+            FlowGrow::solve(&lay05_growth_line(), 2, &|f| children.iter().for_each(f)).unwrap();
+        assert_eq!(
+            (result.level, result.room, result.weights),
+            (50 * FlowGrow::SCALE, 100, 2)
+        );
+    }
+
     #[test]
     fn regression_fractional_growth_freezes_only_past_a_bound() {
         let at = FlowGrow {
