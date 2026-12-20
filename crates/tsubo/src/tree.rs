@@ -2007,8 +2007,8 @@ mod dirty_tests {
         assert_eq!(kids.after(1), None);
     }
 
-    #[test]
-    fn regression_scratchless_dense_walk_has_bounded_batch_rescans() {
+    // Each caller supplies one size, so mutation triage can isolate an iteration.
+    fn check_scratchless_reverse_walk(n: usize) {
         use super::{BATCH, Cells, Kids};
         use core::cell::Cell;
 
@@ -2049,35 +2049,55 @@ mod dirty_tests {
             BATCH, 16,
             "update the documented visit bound if the batch size changes"
         );
-        for n in [15, 16, 17, 31, 32, 33, 64, 65, 1600, 3200, 6400] {
-            let tree = Reverse {
-                n,
-                visits: Cell::new(0),
-                reads: Cell::new(0),
-            };
-            let batch = Batch::new();
-            let kids = Kids {
-                tree: &tree,
-                parent: 0,
-                dense: true,
-                batch: &batch,
-            };
-            let mut next = kids.first();
-            for id in (1..=n).rev() {
-                assert_eq!(next, Some(id), "n={n}");
-                next = kids.after(id);
-            }
-            assert_eq!(next, None);
-            // Every full batch triggers a following scan, even if it is empty;
-            // dense_mode discovers the reversal after one sibling visit and two cell reads.
-            let scans = n / BATCH + 1;
-            assert_eq!(tree.visits.get(), 1 + scans * n, "sibling visits for n={n}");
-            assert_eq!(
-                tree.reads.get(),
-                2 + scans * n + scans - 1,
-                "cell reads for n={n}"
-            );
+        let tree = Reverse {
+            n,
+            visits: Cell::new(0),
+            reads: Cell::new(0),
+        };
+        let batch = Batch::new();
+        let kids = Kids {
+            tree: &tree,
+            parent: 0,
+            dense: true,
+            batch: &batch,
+        };
+        let mut next = kids.first();
+        for id in (1..=n).rev() {
+            assert_eq!(next, Some(id), "n={n}");
+            next = kids.after(id);
         }
+        assert_eq!(next, None);
+        // Every full batch triggers a following scan, even if it is empty;
+        // dense_mode discovers the reversal after one sibling visit and two cell reads.
+        let scans = n / BATCH + 1;
+        assert_eq!(tree.visits.get(), 1 + scans * n, "sibling visits for n={n}");
+        assert_eq!(
+            tree.reads.get(),
+            2 + scans * n + scans - 1,
+            "cell reads for n={n}"
+        );
+    }
+
+    #[test]
+    fn regression_scratchless_dense_walk_has_bounded_batch_rescans() {
+        for n in [15, 16, 17, 31, 32, 33, 64, 65, 1600, 3200, 6400] {
+            check_scratchless_reverse_walk(n);
+        }
+    }
+
+    #[test]
+    fn lay05_reverse_2() {
+        check_scratchless_reverse_walk(2);
+    }
+
+    #[test]
+    fn lay05_reverse_17() {
+        check_scratchless_reverse_walk(17);
+    }
+
+    #[test]
+    fn lay05_reverse_32() {
+        check_scratchless_reverse_walk(32);
     }
 
     #[test]

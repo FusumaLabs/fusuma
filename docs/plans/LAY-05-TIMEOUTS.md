@@ -1,12 +1,12 @@
 # LAY-05 / A11b historical timeout inventory
 
-Prepared from the retained A11 final logs; this is an inventory only, not a rerun or classification. All 43 remain unresolved. Historical source coordinates can have moved or the code can have changed; re-identify each mutation against the current tree before running it in isolation. Do not count timeout as caught or equivalent.
+Prepared from the retained A11 final logs. The first eight-case `Kids::fill` cluster has now been rerun individually: **7 caught, 1 still timeout**; the other **35 were not rerun**. Thus 36 remain unresolved. Historical source coordinates can have moved or the code can have changed; re-identify each mutation against the current tree before running it in isolation. Do not count timeout as caught or equivalent.
 
 The tsubo final run covered `tree.rs` and `wrap.rs` with all tsubo tests (22s auto test timeout). The toolkit final run covered `layout.rs` with `box-model,alloc,check-layout`, `--lib --test walks_agree`, `ORACLE_CASES=3000` (20s auto test timeout). See A11 in `AUDIT.md`. These records are associated with the A11 work in `b41e11f` and `41c5f8b`; they are not current-tree line numbers.
 
 Retained sources: `/tmp/sumie/a11-mut-final.log` SHA-256 `388acfd4f366725ac90e18e8433b4f803af4566b2947f486b22d9fdd7b7381ec`; `/tmp/sumie/a11-mut-ui-final.log` SHA-256 `36a0a7f396b6fedb7197bc73ee5ddbbff6bd16e6733018fd7b3fe7b780918fde`. Source logs are machine-local; verbatim timeout records follow so the inventory survives their removal.
 
-## Tsubo: 32 unresolved
+## Tsubo: historical 32 timeout records (7 now caught; 25 unresolved)
 
 ```text
 
@@ -44,7 +44,7 @@ TIMEOUT  crates/tsubo/src/wrap.rs:959:23: replace += with *= in Wrap::line in 1s
 TIMEOUT  crates/tsubo/src/wrap.rs:991:22: replace > with < in Wrap::line in 1s build + 22s test
 ```
 
-## Toolkit: 11 unresolved
+## Toolkit: historical 11 timeout records (all unresolved, not rerun)
 
 ```text
 
@@ -60,3 +60,47 @@ TIMEOUT  crates/fusuma-ui/src/layout.rs:422:9: replace Tree<N>::post_next_change
 TIMEOUT  crates/fusuma-ui/src/layout.rs:816:9: replace Tree<N>::live -> Option<u16> with Some(0) in 4s build + 20s test
 TIMEOUT  crates/fusuma-ui/src/layout.rs:816:9: replace Tree<N>::live -> Option<u16> with Some(1) in 4s build + 20s test
 ```
+
+## LAY-05 isolated rerun: `Kids::fill` (T01–T08)
+
+Compared `git show 41c5f8b:crates/tsubo/src/tree.rs` with the current source: the complete `Kids::fill` function body is byte-identical (SHA-256 `4440e858bcbbb7470ede62042738e6016cd5c3123c8ab3709298a9ce30a1f5d5` for each). The surrounding traversal changed later: the body now handles the scratchless, out-of-order **batched** path; source-order and indexed paths can bypass it. These eight historical mutations are still applicable, not superseded. The pre-existing reverse-order batch regression was extracted to a helper without changing its eleven sizes or assertions; three separate tests select exactly 2, 17 or 32 children, avoiding the historical full-suite/long-loop confound. The original regression passed before and after the extraction.
+
+Each cell below is an **independent mutant build and one exact-filter test process**, not a pass of the whole suite. `survived` means only that particular test finished successfully, not that the mutation is equivalent. `caught` means the selected test failed on the mutant; the unmutated test passed. `timeout` means the selected process exceeded 5 seconds and is not counted as caught. All builds were viable. The original and current locations identify the same operation; the current coordinates below refer to the unmutated source at the time of this rerun.
+
+| ID | Historical → current tree.rs location | Mutation | n=2 | n=17 | n=32 | Classification |
+|---|---|---|---|---|---|---|
+| T01 | 478:47 → 545:47 | `||` → `&&` | survived | caught | caught | caught |
+| T02 | 478:41 → 545:41 | `<=` → `>` | survived | caught | caught | caught |
+| T03 | 483:21 → 550:21 | `>` → `<` | caught | caught | caught | caught |
+| T04 | 483:35 → 550:35 | `-` → `+` | caught | caught | caught | caught |
+| T05 | 483:35 → 550:35 | `-` → `/` | caught | caught | caught | caught |
+| T06 | 483:70 → 550:70 | `<` → `==` | caught | caught | caught | caught |
+| T07 | 485:19 → 552:19 | `-=` → `/=` | timeout | timeout | timeout | **timeout, unresolved** |
+| T08 | 491:14 → 558:14 | `>` → `>=` | survived | survived | caught | caught |
+
+For T07, the two-child reverse fixture reaches `i = 1`, with `at < k`, so mutant `i /= 1` leaves `i` at 1 on every iteration; this explains the observed timeouts, but they remain classified as timeouts, not kills. No mutants in the remaining 24 tsubo records or 11 toolkit records were run in this slice. No tolerance changed. Verification passed: `just layout-gate` (Node 224 bytes), `nu scripts/ci/quality_gate.nu`, `nu scripts/design.nu check`, and `walks_agree` with `ORACLE_CASES=40000` for seeds 7, 1, 99, 1234 and 31337 in both `box-model` and `box-model,alloc`. The exact T01/n=17 reproduction command below was also rerun and caught the single selected mutant.
+
+### Reproduce an isolated cell
+
+On the retained tree, with `cargo-mutants 27.1.0`, rustc 1.100.0 and the test names above, warm all targets first: `CARGO_TARGET_DIR=/tmp/sumie/tsubo CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo test -p tsubo --no-run`; run each unmutated test separately, e.g. `cargo test -p tsubo --lib -- --exact tree::dirty_tests::lay05_reverse_17`. Set the same environment variables for the commands below. This example reproduces T01 / n=17; change `L`, `C`, `R` and `N` for each table row. **Run serially in an owned worktree:** `--in-place` temporarily mutates the source and restores it on normal completion.
+
+```sh
+L=545 C=47 R='replace [|][|] with &&' N=17
+python3 - "$L" <<'PYDIFF'
+import pathlib, sys
+line = int(sys.argv[1]); path = 'crates/tsubo/src/tree.rs'
+text = pathlib.Path(path).read_text().splitlines()[line - 1]
+pathlib.Path('/tmp/lay05-one-line.diff').write_text(
+    f'diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n'
+    f'@@ -{line},1 +{line},1 @@\n-{text}\n+{text}\n')
+PYDIFF
+mkdir -p /tmp/lay05-one
+cargo mutants --no-config -p tsubo -f crates/tsubo/src/tree.rs \
+  --in-diff /tmp/lay05-one-line.diff -F "^crates/tsubo/src/tree[.]rs:$L:$C: $R in Kids" --list
+cargo mutants --no-config --in-place --baseline skip -p tsubo -f crates/tsubo/src/tree.rs \
+  --in-diff /tmp/lay05-one-line.diff -F "^crates/tsubo/src/tree[.]rs:$L:$C: $R in Kids" \
+  --timeout 5 --build-timeout 60 --output /tmp/lay05-one \
+  -- --lib "tree::dirty_tests::lay05_reverse_$N" -- --exact
+```
+
+Require `--list` to print exactly one mutation before running, and inspect `mutants.out/outcomes.json` and its test log to confirm `running 1 test`; the process returns nonzero for survivors/timeouts. The one-line diff is a selection restriction: this cargo-mutants version otherwise also lists an unrelated struct-field mutation despite a location regex. The remaining row regexes are T02 `replace <= with >`, T03 `replace > with <`, T04 `replace - with [+]`, T05 `replace - with /`, T06 `replace < with ==`, T07 `replace -= with /=`, and T08 `replace > with >=`. Raw machine-local logs and JSON are under `/tmp/sumie/lay05-isolated/T<ID>-n<N>/mutants.out/`; they are not needed to regenerate the results.
