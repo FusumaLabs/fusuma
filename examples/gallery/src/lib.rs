@@ -1956,7 +1956,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                             .on_input(|t| Msg::SideFilter(fusuma::InputText::new(t))),
                     ),
                     scroll(entries)
-                        .cue(fusuma::Cue::Both)
+                        .cue(fusuma::Cue::Bar)
                         .width(Length::Fill(1))
                         .height(Length::Fill(1))
                         .gap(sp.xs)
@@ -3299,6 +3299,30 @@ mod tests {
         assert!(s.is_dark());
         let bg = s.theme().colors.background;
         assert_eq!(r.pixel(0, 0).unwrap(), bg);
+    }
+
+    #[test]
+    fn regression_sidebar_scroll_cue_does_not_fade_labels() {
+        let (mut s, mut r) = app();
+        go(&mut s, Page::Components);
+        s.frame(&mut r).unwrap();
+        let filter = s.find(wid::SIDE_FILTER).unwrap();
+        let scroll = s.tree().next_sibling(filter).unwrap();
+        let bounds = s.rect_of(scroll).unwrap();
+        let pixels: std::vec::Vec<_> = (bounds.y..bounds.bottom())
+            .flat_map(|y| (bounds.x..bounds.right()).map(move |x| (x, y)))
+            .map(|(x, y)| r.pixel(x, y))
+            .collect();
+        s.app.tree_mut().set_scroll_cue(scroll, fusuma::Cue::Bar);
+        s.frame(&mut r).unwrap();
+        let bar_pixels: std::vec::Vec<_> = (bounds.y..bounds.bottom())
+            .flat_map(|y| (bounds.x..bounds.right()).map(move |x| (x, y)))
+            .map(|(x, y)| r.pixel(x, y))
+            .collect();
+        assert_eq!(
+            pixels, bar_pixels,
+            "sidebar should use a bar without an overlaid fade"
+        );
     }
 
     #[test]
