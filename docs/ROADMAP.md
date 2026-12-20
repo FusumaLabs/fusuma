@@ -1199,6 +1199,8 @@ retained (focus, scrolling, dialogs built in), one app for pixels and cells, `no
 
 **Vello GPU oracle:** the existing RGB mean gate now has alpha-sensitive fixtures, per-tile/count guardrails and explicit missing-adapter reporting; set `SUMIE_GPU_REQUIRED=1` on GPU runners. Required Metal results and thresholds are documented in [ENGINE-COMPARISON](plans/ENGINE-COMPARISON.md); other adapters remain uncalibrated.
 
+**ENG-09 premultiplied rounding pin (partial):** independent 1D/2D and translucent-alpha calculations now pin the existing staged RGBA8 rounding, with full/partial, changed-damage, text/bitmap and Metal parity regressions. Staged and single-final rounding can differ; no production arithmetic changed. Stroke overlap and the broader rounding decision remain open. See [SUMIE](plans/SUMIE.md#d5--w9--premultiplied-transform-rounding-pin-partial).
+
 **ENG-06 root-clip slice (partial):** an exact, bounded snapshot reuses only unchanged root clip coverage, without skipping draws; measured warm gallery upload savings, changing-clip cost, invalidation and platform limits are in [ENGINE-COMPARISON](plans/ENGINE-COMPARISON.md#eng-06--s6--exact-root-clip-coverage-reuse-partial-slice). Retained nodes, damage and backdrop dependencies remain open.
 
 **S-D retained-buffer slice:** identical sprite/quad batches reuse their last GPU instance bytes without skipping draws; a paired synthetic Metal trace sent 12,848 instead of 3,212,000 bytes across 250 repeated frames (CPU enqueue median paired ratio 0.623). The snapshot payload is capped, and this is not retained nodes, damage tracking or partial updates. Dynamic-scene measurements and limitations are in [ENGINE-COMPARISON](plans/ENGINE-COMPARISON.md).

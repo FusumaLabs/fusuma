@@ -888,6 +888,223 @@ mod tests {
     }
 
     #[test]
+    fn regression_premultiplied_transform_rounding_is_stable_in_damage_strips() {
+        // Independent, integer hand calculation for a 200-red opaque pixel shifted 1/16 right:
+        // the two columns have weights 240/256 and 16/256. Round premultiplied red and alpha
+        // to nearest: (188,239) and (13,16). Straight red is nearest(188*255/239)=201
+        // and nearest(13*255/16)=207. Source-over opaque (20,40,60), rounded once,
+        // gives (190,3,4) and (32,37,56). On black it gives 188 and 13, respectively.
+        // This reference does not call the sampler, unpremultiply, or blend helpers.
+        fn draw(r: &mut Wide, clip: Rect) {
+            r.save().unwrap();
+            r.clip(clip).unwrap();
+            r.through_scratch(
+                Affine::translate(0.0625, 0.0),
+                Rect::new(0, 0, 8, 8),
+                None,
+                |s| s.fill_rect(Rect::new(3, 0, 1, 8), 0, Color::rgb(200, 0, 0)),
+            )
+            .unwrap();
+            r.restore().unwrap();
+        }
+        for (bg, left, right) in [
+            (BLACK, Color::rgb(188, 0, 0), Color::rgb(13, 0, 0)),
+            (
+                Color::rgb(20, 40, 60),
+                Color::rgb(190, 3, 4),
+                Color::rgb(32, 37, 56),
+            ),
+        ] {
+            let mut whole = wide(12, 12, bg);
+            draw(&mut whole, Rect::new(0, 0, 12, 12));
+            for y in 0..12 {
+                for x in 0..12 {
+                    let want = if y < 8 && x == 3 {
+                        left
+                    } else if y < 8 && x == 4 {
+                        right
+                    } else {
+                        bg
+                    };
+                    assert_eq!(at(&whole, x, y), want, "whole ({x},{y})");
+                }
+            }
+            for vertical in [true, false] {
+                let mut parts = wide(12, 12, bg);
+                for n in 0..12 {
+                    let clip = if vertical {
+                        Rect::new(n, 0, 1, 12)
+                    } else {
+                        Rect::new(0, n, 12, 1)
+                    };
+                    draw(&mut parts, clip);
+                }
+                assert_eq!(
+                    parts.target().pixels(),
+                    whole.target().pixels(),
+                    "vertical={vertical}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn regression_premultiplied_transform_rounds_two_dimensional_weights_once() {
+        // A single opaque red 200 pixel shifted 1/16 in both axes contributes 240*240,
+        // 240*16 (twice), and 16*16 out of 65536. Independently rounding red/alpha
+        // yields (176,224), (12,15), and (1,1); straight reds are 200, 204, 255.
+        // Source-over opaque (20,40,60) gives the four expected RGB values below.
+        let bg = Color::rgb(20, 40, 60);
+        let mut r = wide(12, 12, bg);
+        r.through_scratch(
+            Affine::translate(0.0625, 0.0625),
+            Rect::new(0, 0, 8, 8),
+            None,
+            |s| s.fill_rect(Rect::new(3, 3, 1, 1), 0, Color::rgb(200, 0, 0)),
+        )
+        .unwrap();
+        for y in 0..12 {
+            for x in 0..12 {
+                let expected = match (x, y) {
+                    (3, 3) => Color::rgb(178, 5, 7),
+                    (4, 3) | (3, 4) => Color::rgb(31, 38, 56),
+                    (4, 4) => Color::rgb(21, 40, 60),
+                    _ => bg,
+                };
+                assert_eq!(at(&r, x, y), expected, "({x},{y})");
+            }
+        }
+    }
+
+    #[test]
+    fn regression_premultiplied_transform_half_covered_path_clip_and_damage() {
+        // The triangle x>=0, y>=0, x+y<=8 covers exactly half of pixels (3,4) and (4,3).
+        // Its 128/255 coverage scales sampled alphas 239 and 16 to 120 and 8. Source-over
+        // background (20,40,60), using straight reds 201 and 207, gives (105,21,32) and
+        // (26,39,58). Pixels with x+y>=8 are completely outside the triangle.
+        let path = [
+            PathCmd::MoveTo(Point::new(0, 0)),
+            PathCmd::LineTo(Point::new(8, 0)),
+            PathCmd::LineTo(Point::new(0, 8)),
+            PathCmd::Close,
+        ];
+        let bg = Color::rgb(20, 40, 60);
+        let draw = |r: &mut Wide, clip: Rect| {
+            r.save().unwrap();
+            r.clip(clip).unwrap();
+            assert!(r.clip_path(&path).unwrap());
+            r.through_scratch(
+                Affine::translate(0.0625, 0.0),
+                Rect::new(0, 0, 8, 8),
+                None,
+                |s| s.fill_rect(Rect::new(3, 0, 1, 8), 0, Color::rgb(200, 0, 0)),
+            )
+            .unwrap();
+            r.restore().unwrap();
+        };
+        let mut whole = wide(12, 12, bg);
+        draw(&mut whole, Rect::new(0, 0, 12, 12));
+        assert_eq!(at(&whole, 3, 4), Color::rgb(105, 21, 32));
+        assert_eq!(at(&whole, 4, 3), Color::rgb(26, 39, 58));
+        assert_eq!(at(&whole, 3, 5), bg);
+        assert_eq!(at(&whole, 4, 4), bg);
+        for vertical in [true, false] {
+            let mut parts = wide(12, 12, bg);
+            for n in 0..12 {
+                let clip = if vertical {
+                    Rect::new(n, 0, 1, 12)
+                } else {
+                    Rect::new(0, n, 12, 1)
+                };
+                draw(&mut parts, clip);
+            }
+            assert_eq!(
+                parts.target().pixels(),
+                whole.target().pixels(),
+                "vertical={vertical}"
+            );
+        }
+    }
+
+    #[test]
+    fn regression_premultiplied_transform_preserves_translucent_destination_alpha() {
+        // Destination raw premultiplied RGBA=(10,20,30,128). The same two weighted red samples as
+        // above are (188,239) and (13,16), straightened to red 201 and 207. Source-over, independently
+        // rounded to nearest per channel, is (189,1,2,247) and (22,19,28,136), respectively.
+        let mut r = Embedded::with_layers(
+            Frame32::new(12, 12, vec![0x800a_141eu32; 144]).unwrap(),
+            Vec::new(),
+        );
+        r.through_scratch(
+            Affine::translate(0.0625, 0.0),
+            Rect::new(0, 0, 8, 8),
+            None,
+            |s| s.fill_rect(Rect::new(3, 0, 1, 8), 0, Color::rgb(200, 0, 0)),
+        )
+        .unwrap();
+        for y in 0..12 {
+            for x in 0..12 {
+                let expected = if y < 8 && x == 3 {
+                    0xf7bd_0102
+                } else if y < 8 && x == 4 {
+                    0x8816_131c
+                } else {
+                    0x800a_141e
+                };
+                assert_eq!(r.target().pixels()[y * 12 + x], expected, "({x},{y})");
+            }
+        }
+    }
+
+    #[test]
+    fn regression_transformed_text_damage_strips_match_the_full_picture() {
+        fn check(font: fusuma_render::Font, runtime: bool) {
+            let bg = Color::rgb(20, 40, 60);
+            let style = TextStyle::new(10, Color::rgb(200, 0, 0)).font(font);
+            let make = || {
+                let r = wide(32, 20, bg);
+                #[cfg(feature = "text")]
+                let r = {
+                    let mut r = r;
+                    r.set_run_time_text(runtime);
+                    r
+                };
+                let _ = runtime;
+                r
+            };
+            let draw = |r: &mut Wide, clip: Rect| {
+                r.save().unwrap();
+                r.clip(clip).unwrap();
+                assert!(r.transform(Affine::translate(0.0625, 0.0)).unwrap());
+                r.draw_text("Hi", Point::new(2, 2), &style).unwrap();
+                r.restore().unwrap();
+            };
+            let mut whole = make();
+            draw(&mut whole, Rect::new(0, 0, 32, 20));
+            assert!(whole.target().pixels().iter().any(|&p| p != 0xff14_283c));
+            for vertical in [true, false] {
+                let mut parts = make();
+                for n in 0..if vertical { 32 } else { 20 } {
+                    let clip = if vertical {
+                        Rect::new(n, 0, 1, 20)
+                    } else {
+                        Rect::new(0, n, 32, 1)
+                    };
+                    draw(&mut parts, clip);
+                }
+                assert_eq!(
+                    parts.target().pixels(),
+                    whole.target().pixels(),
+                    "{font:?} vertical={vertical}"
+                );
+            }
+        }
+        check(fusuma_render::Font::Bitmap, false);
+        #[cfg(feature = "text")]
+        check(fusuma_render::Font::Sans, true);
+    }
+
+    #[test]
     fn a_colour_read_between_pixels_is_made_straight_again_to_the_nearest() {
         // KNOWN: the scratch holds whole premultiplied numbers, so a colour read at 240/256 of a column comes back a level
         // too bright (not the 200 it was). Red 200 read there: its premultiplied value is 200 * 240 / 256 = 187.5, 188 by

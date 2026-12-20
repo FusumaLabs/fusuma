@@ -75,6 +75,218 @@ fn apart(a: &dyn Probe, b: &dyn Probe, w: i32, h: i32) -> (f64, u8, (i32, i32)) 
     (sum as f64 / f64::from(w * h * 4), most, at)
 }
 
+/// The 1/16-pixel image shift has independently calculated premultiplied samples (188,239) and (13,16).
+/// Unpremultiplying to nearest and compositing over (20,40,60) gives (190,3,4) and (32,37,56).
+#[test]
+fn regression_transformed_bitmap_rounding_and_damage_match_on_cpu_and_gpu() {
+    use fusuma_render::{Affine, Image};
+    fn paint<R: Renderer>(r: &mut R, clip: Rect, image: &Image<'_>)
+    where
+        R::Error: core::fmt::Debug,
+    {
+        r.save().unwrap();
+        r.clip(clip).unwrap();
+        assert!(r.transform(Affine::translate(0.0625, 0.0)).unwrap());
+        r.draw_image(image, Point::new(0, 0)).unwrap();
+        r.restore().unwrap();
+    }
+    let mut rgba = [0u8; 8 * 8 * 4];
+    for y in 0..8 {
+        rgba[(y * 8 + 3) * 4..(y * 8 + 4) * 4].copy_from_slice(&[200, 0, 0, 255]);
+    }
+    let image = Image::new(8, 8, &rgba).unwrap();
+    let bg = Color::rgb(20, 40, 60);
+    let mut cpu = cpu_twin(12, 12);
+    cpu.clear(bg).unwrap();
+    paint(&mut cpu, Rect::new(0, 0, 12, 12), &image);
+    for y in 0..12 {
+        for x in 0..12 {
+            let expected = if y < 8 && x == 3 {
+                Color::rgb(190, 3, 4)
+            } else if y < 8 && x == 4 {
+                Color::rgb(32, 37, 56)
+            } else {
+                bg
+            };
+            assert_eq!(cpu.pixel(x, y).unwrap(), expected, "CPU ({x},{y})");
+        }
+    }
+    let Some(mut gpu_whole) = gpu(12, 12) else {
+        return;
+    };
+    gpu_whole.clear(bg).unwrap();
+    paint(&mut gpu_whole, Rect::new(0, 0, 12, 12), &image);
+    let (mean, most, at) = apart(&cpu, &gpu_whole, 12, 12);
+    same(most, mean, at);
+    // Repaint just the changed stripe on a previous frame. Clearing is itself clipped; outside the
+    // damage must retain its old contents, while both changed columns match a complete new frame.
+    let mut old_rgba = rgba;
+    for y in 0..8 {
+        old_rgba[(y * 8 + 3) * 4] = 40;
+    }
+    let old_image = Image::new(8, 8, &old_rgba).unwrap();
+    let mut cpu_damage = cpu_twin(12, 12);
+    let mut gpu_damage = gpu(12, 12).unwrap();
+    for r in [
+        &mut cpu_damage as &mut dyn Renderer<Error = _>,
+        &mut gpu_damage,
+    ] {
+        r.clear(bg).unwrap();
+    }
+    paint(&mut cpu_damage, Rect::new(0, 0, 12, 12), &old_image);
+    paint(&mut gpu_damage, Rect::new(0, 0, 12, 12), &old_image);
+    for r in [
+        &mut cpu_damage as &mut dyn Renderer<Error = _>,
+        &mut gpu_damage,
+    ] {
+        r.save().unwrap();
+        r.clip(Rect::new(3, 0, 2, 8)).unwrap();
+        r.fill_rect(Rect::new(0, 0, 12, 12), 0, bg).unwrap();
+        assert!(r.transform(Affine::translate(0.0625, 0.0)).unwrap());
+        r.draw_image(&image, Point::new(0, 0)).unwrap();
+        r.restore().unwrap();
+    }
+    let (_, most, at) = apart(&cpu, &cpu_damage, 12, 12);
+    assert_eq!(most, 0, "CPU changed damage at {at:?}");
+    let (_, most, at) = apart(&gpu_whole, &gpu_damage, 12, 12);
+    assert_eq!(most, 0, "GPU changed damage at {at:?}");
+    for vertical in [true, false] {
+        let mut cpu_parts = cpu_twin(12, 12);
+        let mut gpu_parts = gpu(12, 12).unwrap();
+        cpu_parts.clear(bg).unwrap();
+        gpu_parts.clear(bg).unwrap();
+        for n in 0..12 {
+            let clip = if vertical {
+                Rect::new(n, 0, 1, 12)
+            } else {
+                Rect::new(0, n, 12, 1)
+            };
+            paint(&mut cpu_parts, clip, &image);
+            paint(&mut gpu_parts, clip, &image);
+        }
+        let (_, most, at) = apart(&cpu, &cpu_parts, 12, 12);
+        assert_eq!(most, 0, "CPU partial vertical={vertical} at {at:?}");
+        let (_, most, at) = apart(&gpu_whole, &gpu_parts, 12, 12);
+        assert_eq!(most, 0, "GPU partial vertical={vertical} at {at:?}");
+    }
+}
+
+#[test]
+fn regression_transformed_bitmap_half_covered_clip_matches_on_cpu_and_gpu() {
+    use fusuma_render::{Affine, Image, PathCmd};
+    fn paint<R: Renderer>(r: &mut R, clip: Rect, image: &Image<'_>)
+    where
+        R::Error: core::fmt::Debug,
+    {
+        let triangle = [
+            PathCmd::MoveTo(Point::new(0, 0)),
+            PathCmd::LineTo(Point::new(8, 0)),
+            PathCmd::LineTo(Point::new(0, 8)),
+            PathCmd::Close,
+        ];
+        r.save().unwrap();
+        r.clip(clip).unwrap();
+        assert!(r.clip_path(&triangle).unwrap());
+        assert!(r.transform(Affine::translate(0.0625, 0.0)).unwrap());
+        r.draw_image(image, Point::new(0, 0)).unwrap();
+        r.restore().unwrap();
+    }
+    let mut rgba = [0u8; 8 * 8 * 4];
+    for y in 0..8 {
+        rgba[(y * 8 + 3) * 4..(y * 8 + 4) * 4].copy_from_slice(&[200, 0, 0, 255]);
+    }
+    let image = Image::new(8, 8, &rgba).unwrap();
+    let bg = Color::rgb(20, 40, 60);
+    let Some(mut gpu_whole) = gpu(12, 12) else {
+        return;
+    };
+    let mut cpu = cpu_twin(12, 12);
+    cpu.clear(bg).unwrap();
+    gpu_whole.clear(bg).unwrap();
+    paint(&mut cpu, Rect::new(0, 0, 12, 12), &image);
+    paint(&mut gpu_whole, Rect::new(0, 0, 12, 12), &image);
+    // The diagonal cuts these pixels in half: coverage 128, sampled alpha 120 and 8.
+    assert_eq!(cpu.pixel(3, 4), Some(Color::rgb(105, 21, 32)));
+    assert_eq!(cpu.pixel(4, 3), Some(Color::rgb(26, 39, 58)));
+    assert_eq!(cpu.pixel(3, 5), Some(bg));
+    let (mean, most, at) = apart(&cpu, &gpu_whole, 12, 12);
+    same(most, mean, at);
+    for vertical in [true, false] {
+        let mut cpu_parts = cpu_twin(12, 12);
+        let mut gpu_parts = gpu(12, 12).unwrap();
+        cpu_parts.clear(bg).unwrap();
+        gpu_parts.clear(bg).unwrap();
+        for n in 0..12 {
+            let clip = if vertical {
+                Rect::new(n, 0, 1, 12)
+            } else {
+                Rect::new(0, n, 12, 1)
+            };
+            paint(&mut cpu_parts, clip, &image);
+            paint(&mut gpu_parts, clip, &image);
+        }
+        let (_, most, at) = apart(&cpu, &cpu_parts, 12, 12);
+        assert_eq!(most, 0, "CPU partial vertical={vertical} at {at:?}");
+        let (_, most, at) = apart(&gpu_whole, &gpu_parts, 12, 12);
+        assert_eq!(most, 0, "GPU partial vertical={vertical} at {at:?}");
+    }
+}
+
+#[test]
+fn regression_transformed_text_rounding_and_damage_match_on_cpu_and_gpu() {
+    use fusuma_render::{Affine, Font, TextStyle};
+    fn paint<R: Renderer>(r: &mut R, clip: Rect, style: &TextStyle)
+    where
+        R::Error: core::fmt::Debug,
+    {
+        r.save().unwrap();
+        r.clip(clip).unwrap();
+        assert!(r.transform(Affine::translate(0.0625, 0.0)).unwrap());
+        r.draw_text("Hi", Point::new(2, 2), style).unwrap();
+        r.restore().unwrap();
+    }
+    let Some(mut gpu_whole) = gpu(32, 20) else {
+        return;
+    };
+    for font in [Font::Bitmap, Font::Sans] {
+        let style = TextStyle::new(10, Color::rgb(200, 0, 0)).font(font);
+        let bg = Color::rgb(20, 40, 60);
+        let mut cpu = cpu_twin(32, 20);
+        cpu.clear(bg).unwrap();
+        gpu_whole.clear(bg).unwrap();
+        paint(&mut cpu, Rect::new(0, 0, 32, 20), &style);
+        paint(&mut gpu_whole, Rect::new(0, 0, 32, 20), &style);
+        assert!((0..20).any(|y| (0..32).any(|x| cpu.pixel(x, y).unwrap() != bg)));
+        let (mean, most, at) = apart(&cpu, &gpu_whole, 32, 20);
+        same(most, mean, at);
+        for vertical in [true, false] {
+            let mut cpu_parts = cpu_twin(32, 20);
+            let mut gpu_parts = gpu(32, 20).unwrap();
+            cpu_parts.clear(bg).unwrap();
+            gpu_parts.clear(bg).unwrap();
+            for n in 0..if vertical { 32 } else { 20 } {
+                let clip = if vertical {
+                    Rect::new(n, 0, 1, 20)
+                } else {
+                    Rect::new(0, n, 32, 1)
+                };
+                paint(&mut cpu_parts, clip, &style);
+                paint(&mut gpu_parts, clip, &style);
+            }
+            let (_, most, at) = apart(&cpu, &cpu_parts, 32, 20);
+            assert_eq!(
+                most, 0,
+                "CPU {font:?} partial vertical={vertical} at {at:?}"
+            );
+            let (_, most, at) = apart(&gpu_whole, &gpu_parts, 32, 20);
+            assert_eq!(
+                most, 0,
+                "GPU {font:?} partial vertical={vertical} at {at:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn regression_gpu_shift_matches_cpu_with_overlap_clips_and_edges() {
     let Some(mut g) = gpu(12, 10) else { return };
