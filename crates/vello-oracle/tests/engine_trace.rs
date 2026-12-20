@@ -30,6 +30,25 @@ fn scene(design: u8, page: &str, dark: bool, flat: bool) -> Showcase {
     s
 }
 
+// Hash every laid-out node, not only visible pixels. The isolated-pattern experiment
+// must keep the same tree and rectangles when only paint calls are suppressed.
+fn geometry(s: &Showcase) -> u64 {
+    fn walk(s: &Showcase, id: fusuma::NodeId, hash: &mut u64) {
+        let rect = s.rect_of(id).expect("laid-out node");
+        for v in [id.to_raw(), rect.x as u32, rect.y as u32, rect.w, rect.h] {
+            *hash = hash.wrapping_mul(65599).wrapping_add(u64::from(v));
+        }
+        for child in s.tree().children(id) {
+            walk(s, child, hash);
+        }
+    }
+    let mut hash = 0;
+    if let Some(root) = s.tree().root() {
+        walk(s, root, &mut hash);
+    }
+    hash
+}
+
 fn checksum(r: &dyn Probe) -> u64 {
     let mut sum = 0u64;
     for y in 0..H as i32 {
@@ -41,6 +60,38 @@ fn checksum(r: &dyn Probe) -> u64 {
         }
     }
     sum
+}
+
+#[test]
+fn regression_trace_geometry_distinguishes_pages_and_is_repeatable() {
+    let n = (W * H) as usize;
+    let mut r: Cpu = Embedded::with_layers(
+        Frame32::new(W as u16, H as u16, vec![0; n]).unwrap(),
+        vec![0; n * 2],
+    );
+    r.set_run_time_text(true);
+    let mut list = scene(1, "List", true, false);
+    list.frame(&mut r).unwrap();
+    let first = geometry(&list);
+    assert_ne!(first, 0);
+    list.invalidate();
+    list.frame(&mut r).unwrap();
+    assert_eq!(geometry(&list), first);
+    let width = W - 100;
+    let mut narrower = Showcase::new(width, H);
+    narrower.set_design(1);
+    narrower.set_start(Some("List"), Some(true), None, true, false);
+    let mut narrow_r: Cpu = Embedded::with_layers(
+        Frame32::new(width as u16, H as u16, vec![0; (width * H) as usize]).unwrap(),
+        vec![0; (width * H * 2) as usize],
+    );
+    narrow_r.set_run_time_text(true);
+    narrower.frame(&mut narrow_r).unwrap();
+    assert_eq!(narrower.node_count(), list.node_count());
+    assert_ne!(geometry(&narrower), first);
+    let mut data = scene(1, "Data", true, false);
+    data.frame(&mut r).unwrap();
+    assert_ne!(geometry(&data), first);
 }
 
 #[test]
@@ -101,7 +152,9 @@ fn profile_gallery() {
                     };
                     let (median, p95) = distribution(&mut elapsed);
                     println!(
-                        "trace {mode} {engine} {design} {page} {dark} {flat} decor={decor:?} median={median} p95={p95} checksum={hash:016x}"
+                        "trace {mode} {engine} {design} {page} {dark} {flat} decor={decor:?} median={median} p95={p95} checksum={hash:016x} geometry={:016x} nodes={}",
+                        geometry(&s),
+                        s.node_count()
                     );
                 } else if engine == "sumie" {
                     let mut g = Gpu::new(W, H).expect("GPU adapter and device required");

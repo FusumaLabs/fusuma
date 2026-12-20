@@ -1,0 +1,25 @@
+diff --git a/crates/fusuma-ui/src/decor.rs b/crates/fusuma-ui/src/decor.rs
+index 2bb3bbe..f71babe 100644
+--- a/crates/fusuma-ui/src/decor.rs
++++ b/crates/fusuma-ui/src/decor.rs
+@@ -224,6 +224,9 @@ pub(crate) fn hatch<R: Renderer>(
+     step: u32,
+     color: Color,
+ ) -> Result<(), R::Error> {
++    if option_env!("ENG03_DROP_HATCH").is_some() {
++        return Ok(());
++    }
+     if step == 0 || rect.is_empty() {
+         return Ok(());
+     }
+@@ -270,6 +273,10 @@ pub(crate) fn dotted<R: Renderer>(
+     step: u32,
+     color: Color,
+ ) -> Result<(), R::Error> {
++    assert!(option_env!("ENG03_PROBE_DOTS").is_none(), "dotted called");
++    if option_env!("ENG03_DROP_DOTS").is_some() {
++        return Ok(());
++    }
+     let step = step.max(2) as i32;
+     let mut x = from;
+     while x < track.right() {
