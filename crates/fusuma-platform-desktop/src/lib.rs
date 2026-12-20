@@ -387,10 +387,10 @@ struct State<A> {
     cursor: Option<fusuma::render::Point>,
     /// A finger has touched the window: the device has a touch screen.
     touch_seen: bool,
-    shift: bool,
-    /// Ctrl, or Cmd on a Mac: the key of shortcuts.
-    command: bool,
+    modifiers: fusuma::Modifiers,
     clipboard: SystemClipboard,
+    /// An input method has an active, uncommitted composition.
+    composing: bool,
     /// Whether an input method is on, and where its candidate window was last put.
     ime_on: bool,
     ime_area: Option<fusuma::render::Rect>,
@@ -698,8 +698,8 @@ impl<A: App> Handler<A> {
             started: Instant::now(),
             cursor: None,
             touch_seen: false,
-            shift: false,
-            command: false,
+            modifiers: fusuma::Modifiers::default(),
+            composing: false,
             clipboard: SystemClipboard::new(),
             ime_on: false,
             ime_area: None,
@@ -749,36 +749,35 @@ impl<A: App> State<A> {
     /// A key press: a clipboard shortcut, an edit command or typed text when a text field has the focus, a
     /// toolkit key otherwise.
     fn key(&mut self, event: &winit::event::KeyEvent) {
-        let wants = self.shell.app.wants_text();
-        if let Some(s) = input::shortcut(&event.logical_key, self.command) {
-            clip::run_shortcut(s, &mut self.shell, &mut self.clipboard);
-            return;
-        }
-        if wants && let Some(e) = input::map_edit(&event.logical_key, self.shift, self.command) {
-            self.shell.input(Input::Edit(e));
-            return;
-        }
-        if let Some(text) = input::typed_text(event.text.as_deref(), self.command) {
-            self.shell.inputs(fusuma::text_inputs(text));
-            return;
-        }
-        if let Some(k) = input::map_key(&event.logical_key, self.shift) {
-            self.shell.input(Input::Key(k));
-        }
+        input::route_key(
+            &mut self.shell,
+            &mut self.clipboard,
+            &event.logical_key,
+            event.text.as_deref(),
+            self.modifiers,
+            event.repeat,
+            self.composing,
+        );
     }
 
     /// An input method event: a composition in progress, or text it commits.
     fn ime(&mut self, ime: Ime) {
         let clear = Input::Preedit(fusuma::InputText::EMPTY);
         match ime {
-            Ime::Preedit(text, _) => self
-                .shell
-                .input(Input::Preedit(fusuma::InputText::new(&text))),
+            Ime::Preedit(text, _) => {
+                self.composing = !text.is_empty();
+                self.shell
+                    .input(Input::Preedit(fusuma::InputText::new(&text)));
+            }
             Ime::Commit(text) => {
+                self.composing = false;
                 self.shell.input(clear);
                 self.shell.inputs(fusuma::text_inputs(&text));
             }
-            Ime::Enabled | Ime::Disabled => self.shell.input(clear),
+            Ime::Enabled | Ime::Disabled => {
+                self.composing = false;
+                self.shell.input(clear);
+            }
         }
     }
 
@@ -1088,9 +1087,18 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
                     st.pointer(e);
                 }
             }
+            WindowEvent::Focused(false) => {
+                st.modifiers = fusuma::Modifiers::default();
+                st.composing = false;
+            }
             WindowEvent::ModifiersChanged(m) => {
-                st.shift = m.state().shift_key();
-                st.command = m.state().control_key() || m.state().super_key();
+                let m = m.state();
+                st.modifiers = fusuma::Modifiers {
+                    shift: m.shift_key(),
+                    control: m.control_key(),
+                    alt: m.alt_key(),
+                    super_key: m.super_key(),
+                };
             }
             WindowEvent::Ime(ime) => st.ime(ime),
             WindowEvent::KeyboardInput { event, .. }

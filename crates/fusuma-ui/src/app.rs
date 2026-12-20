@@ -4,6 +4,69 @@ use fusuma_render::{Rect, Renderer};
 
 use crate::{Edit, Key, Pointer};
 
+/// Keyboard modifiers reported by the host. Control and Super are kept separate;
+/// on macOS Super is the Command key. Alt is also known as Option.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    /// Shift is held.
+    pub shift: bool,
+    /// Control is held.
+    pub control: bool,
+    /// Alt or Option is held.
+    pub alt: bool,
+    /// Super, Windows, or Command is held.
+    pub super_key: bool,
+}
+
+/// A layout-aware logical key, distinct from committed text and physical key positions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ShortcutKey {
+    /// A single printable Unicode scalar as reported by the keyboard layout.
+    Character(char),
+    /// A numbered function key.
+    Function(u8),
+    /// Page up.
+    PageUp,
+    /// Page down.
+    PageDown,
+    /// Tab.
+    Tab,
+    /// Enter.
+    Enter,
+    /// Escape.
+    Escape,
+    /// Up arrow.
+    Up,
+    /// Down arrow.
+    Down,
+    /// Left arrow.
+    Left,
+    /// Right arrow.
+    Right,
+    /// Home.
+    Home,
+    /// End.
+    End,
+    /// Delete.
+    Delete,
+    /// Backspace.
+    Backspace,
+    /// Space.
+    Space,
+}
+
+/// One logical key press offered to an application's shortcut handler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShortcutEvent {
+    /// Logical key, interpreted using the active keyboard layout.
+    pub key: ShortcutKey,
+    /// Current keyboard modifiers.
+    pub modifiers: Modifiers,
+    /// Whether this press is an operating-system key repeat. Apps decide whether to repeat.
+    pub repeat: bool,
+}
+
 /// An application, as a platform sees it. The platform owns the screen, the input devices and the clock; it
 /// feeds events in, asks for frames, and picks the renderer. The app never names a renderer.
 pub trait App {
@@ -12,6 +75,18 @@ pub trait App {
 
     /// A key.
     fn key(&mut self, key: Key);
+
+    /// Offer a logical key press to the application before normal navigation or text handling.
+    /// Return `true` to consume it; the host must not also deliver its key or typed text.
+    /// The desktop host does not offer shortcuts while an editable field owns focus or an IME
+    /// is composing. Apps should check their own modal state before acting. Repeated presses
+    /// are delivered with [`ShortcutEvent::repeat`] set; ignore them for one-shot commands.
+    /// Some host-reserved keys, including desktop F11, are not offered. The default does not
+    /// consume the event, preserving ordinary keyboard behavior.
+    fn shortcut(&mut self, event: ShortcutEvent) -> bool {
+        let _ = event;
+        false
+    }
 
     /// Text arrives: typed, pasted, or committed by an input method. A platform sends it for printable keys
     /// (and Space), instead of mapping them to [`Key`]s. The default ignores it.

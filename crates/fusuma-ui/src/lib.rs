@@ -69,7 +69,7 @@ mod wake;
 mod widgets;
 
 pub use anchor::{Align, MAX_HOVERS, Side};
-pub use app::App;
+pub use app::{App, Modifiers, ShortcutEvent, ShortcutKey};
 #[cfg(feature = "box-model")]
 pub use areas::{AreaError, Areas, MAX_AREAS, auto_fill};
 pub use blocks::Stepper;

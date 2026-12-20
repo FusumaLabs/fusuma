@@ -2,7 +2,7 @@
 //! Pure functions, so they are tested without a window.
 
 use fusuma::render::Point;
-use fusuma::{Edit, Key, Pointer};
+use fusuma::{App, Edit, Input, Key, Modifiers, Pointer, Shell, ShortcutEvent, ShortcutKey};
 use winit::dpi::PhysicalPosition;
 use winit::event::{MouseScrollDelta, TouchPhase};
 use winit::keyboard::{Key as WKey, NamedKey};
@@ -55,6 +55,87 @@ pub fn point(p: PhysicalPosition<f64>) -> Point {
         }
     };
     Point::new(to(p.x), to(p.y))
+}
+
+/// Map a winit logical key to an application shortcut key. Multi-scalar characters,
+/// dead keys and unidentified keys are not shortcuts; they remain text/IME input.
+#[must_use]
+pub fn shortcut_key(key: &WKey) -> Option<ShortcutKey> {
+    Some(match key {
+        WKey::Character(text) => {
+            let mut chars = text.chars();
+            let c = chars.next()?;
+            if c.is_control() || chars.next().is_some() {
+                return None;
+            }
+            ShortcutKey::Character(c)
+        }
+        WKey::Named(key) => match key {
+            NamedKey::F1 => ShortcutKey::Function(1),
+            NamedKey::F2 => ShortcutKey::Function(2),
+            NamedKey::F3 => ShortcutKey::Function(3),
+            NamedKey::F4 => ShortcutKey::Function(4),
+            NamedKey::F5 => ShortcutKey::Function(5),
+            NamedKey::PageUp => ShortcutKey::PageUp,
+            NamedKey::PageDown => ShortcutKey::PageDown,
+            NamedKey::Tab => ShortcutKey::Tab,
+            NamedKey::Enter => ShortcutKey::Enter,
+            NamedKey::Escape => ShortcutKey::Escape,
+            NamedKey::ArrowUp => ShortcutKey::Up,
+            NamedKey::ArrowDown => ShortcutKey::Down,
+            NamedKey::ArrowLeft => ShortcutKey::Left,
+            NamedKey::ArrowRight => ShortcutKey::Right,
+            NamedKey::Home => ShortcutKey::Home,
+            NamedKey::End => ShortcutKey::End,
+            NamedKey::Delete => ShortcutKey::Delete,
+            NamedKey::Backspace => ShortcutKey::Backspace,
+            NamedKey::Space => ShortcutKey::Space,
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+/// Deliver a pressed key through the same routing path used by the desktop window.
+/// Editable focus and IME composition retain priority over application shortcuts.
+pub(crate) fn route_key<A: App>(
+    shell: &mut Shell<A>,
+    clipboard: &mut dyn crate::clip::Clipboard,
+    key: &WKey,
+    text: Option<&str>,
+    modifiers: Modifiers,
+    repeat: bool,
+    composing: bool,
+) {
+    let wants = shell.app.wants_text();
+    let command = modifiers.control || modifiers.super_key;
+    if !wants
+        && !composing
+        && let Some(key) = shortcut_key(key)
+        && shell.app.shortcut(ShortcutEvent {
+            key,
+            modifiers,
+            repeat,
+        })
+    {
+        shell.woken();
+        return;
+    }
+    if let Some(s) = shortcut(key, command) {
+        crate::clip::run_shortcut(s, shell, clipboard);
+        return;
+    }
+    if wants && let Some(edit) = map_edit(key, modifiers.shift, command) {
+        shell.input(Input::Edit(edit));
+        return;
+    }
+    if let Some(text) = typed_text(text, command) {
+        shell.inputs(fusuma::text_inputs(text));
+        return;
+    }
+    if let Some(key) = map_key(key, modifiers.shift) {
+        shell.input(Input::Key(key));
+    }
 }
 
 /// The key a window key event means to the toolkit, if any. Tab moves the focus (Shift+Tab back), the arrows
@@ -185,6 +266,208 @@ pub fn scale_percent(factor: f64) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Default)]
+    struct TestApp {
+        shortcuts: Vec<ShortcutEvent>,
+        keys: Vec<Key>,
+        text: String,
+        edits: Vec<Edit>,
+        focused: bool,
+        consume: bool,
+    }
+
+    impl App for TestApp {
+        fn pointer(&mut self, _: Pointer) {}
+        fn key(&mut self, key: Key) {
+            self.keys.push(key);
+        }
+        fn shortcut(&mut self, event: ShortcutEvent) -> bool {
+            self.shortcuts.push(event);
+            self.consume
+        }
+        fn text(&mut self, text: &str) {
+            self.text.push_str(text);
+        }
+        fn edit(&mut self, edit: Edit) {
+            self.edits.push(edit);
+        }
+        fn wants_text(&self) -> bool {
+            self.focused
+        }
+        fn tick(&mut self, _: u32) -> bool {
+            false
+        }
+        fn frame<R: fusuma::render::Renderer>(
+            &mut self,
+            _: &mut R,
+        ) -> Result<Option<fusuma::render::Rect>, R::Error> {
+            Ok(None)
+        }
+    }
+
+    #[derive(Default)]
+    struct TestClipboard(Option<String>);
+    impl crate::clip::Clipboard for TestClipboard {
+        fn get(&mut self) -> Option<String> {
+            self.0.clone()
+        }
+        fn set(&mut self, text: &str) {
+            self.0 = Some(text.into());
+        }
+    }
+
+    #[test]
+    fn shortcut_maps_logical_keys_without_treating_ime_strings_as_keys() {
+        for (named, expected) in [
+            (NamedKey::F1, ShortcutKey::Function(1)),
+            (NamedKey::F2, ShortcutKey::Function(2)),
+            (NamedKey::F3, ShortcutKey::Function(3)),
+            (NamedKey::F4, ShortcutKey::Function(4)),
+            (NamedKey::F5, ShortcutKey::Function(5)),
+            (NamedKey::PageUp, ShortcutKey::PageUp),
+            (NamedKey::PageDown, ShortcutKey::PageDown),
+            (NamedKey::Tab, ShortcutKey::Tab),
+        ] {
+            assert_eq!(shortcut_key(&WKey::Named(named)), Some(expected));
+        }
+        assert_eq!(
+            shortcut_key(&WKey::Character("O".into())),
+            Some(ShortcutKey::Character('O'))
+        );
+        assert_eq!(shortcut_key(&WKey::Character("多字".into())), None);
+        assert_eq!(shortcut_key(&WKey::Character("\u{1}".into())), None);
+        assert_eq!(shortcut_key(&WKey::Named(NamedKey::F11)), None);
+    }
+
+    #[test]
+    fn desktop_shortcuts_consume_once_and_preserve_unhandled_navigation() {
+        let mut shell = Shell::new(TestApp {
+            consume: true,
+            ..Default::default()
+        });
+        let mut clip = TestClipboard::default();
+        let mut renderer = fusuma::sumie::new(8, 8).unwrap();
+        shell.frame(0, &mut renderer).unwrap();
+        assert!(!shell.wants_frame());
+        let modifiers = Modifiers {
+            control: true,
+            shift: true,
+            ..Default::default()
+        };
+        let key = WKey::Character("O".into());
+        route_key(
+            &mut shell,
+            &mut clip,
+            &key,
+            Some("O"),
+            modifiers,
+            true,
+            false,
+        );
+        assert_eq!(
+            shell.app.shortcuts,
+            [ShortcutEvent {
+                key: ShortcutKey::Character('O'),
+                modifiers,
+                repeat: true
+            }]
+        );
+        assert!(shell.app.text.is_empty());
+        assert!(shell.app.keys.is_empty());
+        assert!(
+            shell.wants_frame(),
+            "a consumed shortcut wakes an idle shell"
+        );
+        shell.app.consume = false;
+        route_key(
+            &mut shell,
+            &mut clip,
+            &WKey::Named(NamedKey::Tab),
+            None,
+            Modifiers::default(),
+            false,
+            false,
+        );
+        assert_eq!(shell.app.keys, [Key::Next]);
+        route_key(
+            &mut shell,
+            &mut clip,
+            &WKey::Character("x".into()),
+            Some("x"),
+            Modifiers::default(),
+            false,
+            false,
+        );
+        assert_eq!(shell.app.text, "x");
+    }
+
+    #[test]
+    fn focus_and_ime_take_priority_and_super_is_independent() {
+        let mut shell = Shell::new(TestApp {
+            focused: true,
+            consume: true,
+            ..Default::default()
+        });
+        let mut clip = TestClipboard(Some("paste".into()));
+        let cmd = Modifiers {
+            super_key: true,
+            ..Default::default()
+        };
+        route_key(
+            &mut shell,
+            &mut clip,
+            &WKey::Character("v".into()),
+            Some("v"),
+            cmd,
+            false,
+            false,
+        );
+        assert_eq!(shell.app.text, "paste");
+        route_key(
+            &mut shell,
+            &mut clip,
+            &WKey::Character("a".into()),
+            Some("a"),
+            cmd,
+            false,
+            false,
+        );
+        assert_eq!(shell.app.edits, [Edit::SelectAll]);
+        route_key(
+            &mut shell,
+            &mut clip,
+            &WKey::Character("é".into()),
+            Some("é"),
+            Modifiers::default(),
+            false,
+            false,
+        );
+        assert_eq!(shell.app.text, "pasteé");
+        assert!(shell.app.shortcuts.is_empty());
+        shell.app.focused = false;
+        route_key(
+            &mut shell,
+            &mut clip,
+            &WKey::Named(NamedKey::F1),
+            None,
+            cmd,
+            false,
+            true,
+        );
+        assert!(shell.app.shortcuts.is_empty());
+        route_key(
+            &mut shell,
+            &mut clip,
+            &WKey::Named(NamedKey::F1),
+            None,
+            cmd,
+            false,
+            false,
+        );
+        assert_eq!(shell.app.shortcuts[0].modifiers, cmd);
+        assert_eq!(shell.app.shortcuts[0].key, ShortcutKey::Function(1));
+    }
 
     #[test]
     fn positions_round_clamp_and_survive_nan() {

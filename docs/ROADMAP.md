@@ -579,6 +579,7 @@ the tree. On a chip the tree is a fixed arena with the widgets as a closed enum.
 - [x] Widgets: label, icon, button, checkbox, radio, switch, slider, progress bar, list item, text field (one line,
   IME and clipboard on the desktop), row, column, spacer, scroll container, dialog
 - [x] Focus and keyboard (Tab, arrows, Enter, Escape)
+- [x] Desktop `App::shortcut` receives modifier-aware logical keys and repeat, with a default unhandled path; editable focus and IME composition retain priority. Tested through the desktop key routing seam; native keyboard, IME and non-desktop hosts are not verified.
 - [x] Dirty-region painting: changes record what they touch, a property test proves the damage covers every changed
   pixel and that redrawing it equals a full redraw; fuzzed
 - [x] Scroll physics: rubber band, fling with friction, bounce, take-over by wheel, keys and code; in real time on

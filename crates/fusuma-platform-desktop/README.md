@@ -69,6 +69,22 @@ other GPU backends and device loss have not been tested here.
 | input method (IME) | `Input::Preedit` while composing, `Input::Text` on commit; the candidate window is placed at the caret |
 | resize, scale factor | `Input::Resize { width, height, scale_percent }` |
 
+## Application shortcuts
+
+Apps may override `App::shortcut(ShortcutEvent) -> bool`. Desktop offers layout-aware logical
+single-character keys, F1–F5, Page Up/Down and navigation keys before ordinary navigation or
+text, with independent Shift, Control, Alt/Option and Super/Command flags and an OS repeat flag.
+Return `true` to consume the press: neither its text nor its navigation key is delivered. Return
+`false` to keep ordinary behavior. Ignore `event.repeat` for one-shot commands. Logical characters
+may differ by keyboard layout and Shift; they are not physical key codes or IME text. Multi-scalar
+characters and dead keys are not shortcut keys. F11 remains reserved by the desktop host.
+
+The host does not offer shortcuts while an editable text field owns focus or an IME preedit is
+active, so typing and editing/clipboard operations keep priority. An app is responsible for modal
+policy: for example, return `false` for global shortcuts while its dialog is open. The old `key`,
+`text` and `edit` hooks and apps which do not override `shortcut` behave as before. Other platform
+hosts do not yet offer this hook.
+
 ## Scale and idle
 
 The display scale reaches the app as `Input::Resize { scale_percent }`, and `Theme::scaled(percent)` turns a theme into
