@@ -1,5 +1,97 @@
 # Sumie vs Vello, Tsubo vs Taffy — performance and feature work order
 
+## Four-run repeat at 68512b1
+
+[Repeat measurements](bench-68512b1-repeat.txt) · [First session](#completed-frame-rerun-at-68512b1) · [Public summary](../BENCHMARKS.md)
+
+Same checkout and machine as the first session. **No production code changed between sessions.** CPU gallery and wrapping-row results reproduced closely. The queued GPU speedup moved from 1.71–1.77× to 2.56–2.81×. Sumie’s queued sweep fell from 38.7–41.3 ms to 24.7–27.0 ms while Vello’s ranges overlapped. This is measured session variability, not an optimization. Neither power state nor competing workloads were controlled. Keep the sessions separate when judging changes.
+
+| Workload, Fusuma engine / comparator | R1 | R2 | R3 | R4 |
+|---|---:|---:|---:|---:|
+| CPU gallery, ms | 45.1 / 76.7 | 44.9 / 76.2 | 44.8 / 75.3 | 44.6 / 75.5 |
+| GPU synchronized, ms | 53.7 / 96.3 | 51.7 / 89.8 | 50.0 / 89.6 | 52.6 / 91.1 |
+| GPU queued, ms | 26.2 / 72.5 | 27.0 / 69.1 | 24.7 / 69.4 | 26.4 / 69.8 |
+| Dashboard resize, µs | 34.5 / 86.9 | 34.3 / 86.1 | 34.8 / 87.1 | 34.0 / 87.8 |
+| Wrapping row resize, µs | 17.4 / 48.4 | 17.6 / 49.2 | 17.6 / 48.8 | 17.7 / 48.3 |
+| Dense holes, 6,400 indexed / fallback, ms (Tsubo only) | 1.665 / 35.078 | 1.633 / 34.145 | 1.631 / 34.051 | 1.638 / 34.929 |
+
+Sumie won 497/504 CPU comparisons (one tie), 499/504 synchronized and 502/504 queued at printed precision. Cyberdeck light List lost on CPU in all four rounds. All eight gallery image checks passed, worst CPU mean 0.332/255, flat-region maximum 1, GPU mean at most 0.331/255. Tsubo’s index reduced dense-hole time by 20.88–21.32×; the fallback still exceeds a 60 Hz frame budget. All 83 layout tests passed separately; seed 7 again had zero differences outside tolerance among 2,017 compared trees.
+
+### Balanced presentation-copy comparison
+
+For each round run the [gallery and layout commands](../BENCHMARKS.md#reproduce-the-results) once, then the [matched trace commands](#matched-copy-traces) with `ENG03_FRAMES=200` instead of 100. CPU first, then GPU. Engine order within each backend: Vello first in rounds 1 and 4, Sumie first in rounds 2 and 3. This balances only the traces, not the gallery sweeps. Run the separate layout correctness command after round 4.
+
+All 16 case geometry hashes agreed across engines and runs. Below: default pattern settings only, **Sumie / Vello in µs**. Each number averages the two middle values among four per-process medians or p95s, then rounds to whole µs. GPU times include completion and the presentation copy. Excerpts contain the per-process summaries, not raw frame samples.
+
+| Scene | CPU median | CPU p95 | GPU median | GPU p95 |
+|---|---:|---:|---:|---:|
+| Fusuma dark Data | 311 / 491 | 346 / 607 | 406 / 715 | 913 / 1849 |
+| Fusuma light Data | 311 / 489 | 331 / 541 | 418 / 717 | 939 / 1942 |
+| Cyberdeck dark Data | 443 / 549 | 473 / 600 | 506 / 779 | 1023 / 1878 |
+| Cyberdeck light Data | 443 / 550 | 465 / 587 | 480 / 790 | 1176 / 1840 |
+| Cyberdeck dark Charts | 684 / 757 | 767 / 884 | 810 / 972 | 1606 / 2009 |
+| Cyberdeck light Charts | 683 / 763 | 768 / 844 | 1131 / 960 | 2318 / 1989 |
+| Cyberdeck dark List | 606 / 573 | 645 / 652 | 613 / 796 | 1288 / 2028 |
+| Cyberdeck light List | 605 / 585 | 652 / 648 | 494 / 780 | 1107 / 1656 |
+
+**Priorities.** CPU List remains slower for both themes at the median. On GPU, Cyberdeck light Charts had worse Sumie completion p95 in three of four pairs even though Sumie’s median submission cost was lower in all four. Investigate GPU work and queue waits separately before tuning CPU submission. Across default scenes Sumie won seven aggregate GPU p95 comparisons here versus three previously. Frame count and process ordering also changed; this does not establish a stable tail-latency ranking. Next experiment: retain individual frame samples, alternate identical builds under controlled load and report adapter, power state and clock behavior.
+
+## Completed-frame rerun at 68512b1
+
+[Public summary](../BENCHMARKS.md) · [Per-page measurements, grid results and trace summaries](bench-68512b1.txt) · [Remaining work](REPORT-TASKS.md#product-hardware-and-comparison-evidence)
+
+Apple M4 Pro, macOS 26.7.3 arm64, rustc 1.100.0, release LTO, locked dependencies (Vello CPU/GPU 0.4.0, Taffy 0.15.1). Local checkout `68512b1`, not a moving remote branch. Three serial runs on a shared development machine with other builds observed. Treat these as workload measurements, not isolated regression tests. **Use these results instead of the original CPU sweep.** The original timer omitted lazy rasterization; a speedup relative to that sweep would be meaningless.
+
+| Workload, Fusuma engine / comparator | Run 1 | Run 2 | Run 3 |
+|---|---:|---:|---:|
+| CPU gallery, ms | 43.6 / 73.0 | 44.9 / 77.1 | 43.1 / 72.2 |
+| GPU synchronized, ms | 67.3 / 100.2 | 68.1 / 100.7 | 62.1 / 90.6 |
+| GPU queued, ms | 39.7 / 70.4 | 41.3 / 70.9 | 38.7 / 66.3 |
+| Dashboard resize, µs | 43.3 / 84.1 | 33.3 / 86.4 | 33.0 / 83.3 |
+| Wrapped row resize, µs | 17.5 / 47.9 | 17.3 / 47.4 | 17.5 / 47.7 |
+| Dense holes, 6,400 indexed / fallback, ms (Tsubo only) | 1.625 / 33.909 | 1.583 / 33.480 | 1.577 / 33.345 |
+
+**Gallery.** Use the [three commands in BENCHMARKS.md](../BENCHMARKS.md#reproduce-the-results) in order, repeated three times. Each sweep draws the same 126 cases at 1024×600, Sumie first, warm caches allowed. CPU reads pixel (0,0) on both sides inside each timed draw. CPU and synchronized GPU take the minimum of six per page. Queued GPU divides a 20-frame batch by 20. The sums above add the two printed design totals. Only Vello pays the presentation copy in this whole-gallery GPU test. GPU adapters were required. All six image gates passed: largest CPU page mean error 0.332/255 (flat-region max 1); largest GPU page mean 0.331/255. The widened RGB calculation is in use. These are comparison tolerances, not exact equality.
+
+At printed precision, CPU wins/ties/losses were 124/0/2, 124/0/2, 124/2/0. Cyberdeck List was the exception in both themes. GPU synchronized: 122/0/4, 119/1/6, 123/1/2. Queued: 121/1/4, 118/0/8, 122/1/3. Fusuma dark All lost synchronized in each sweep. No queued loss repeated in all three. The queued advantage was smaller than at `4581242`; rerun both commits in alternating order under identical load before attributing a regression.
+
+**Layout.** Dashboard run 1 was much slower than runs 2–3; the old 3× headline did not reproduce. The wrapping result was steadier. For dense holes the optional index saved about 32 ms per layout at 6,400 children (24 bytes/entry, 150 KiB total). Scaling indexed from 1,600 to 6,400 cost 4.60–4.68×. Each dense figure is the median of seven ten-layout batches. The earlier quadratic warning still applies to out-of-order scratchless traversal, not all dense layouts. The ordered fixture measured 0.270–0.272 ms. No comparison to Taffy on these grid cases.
+
+The separate correctness command passed 83 tests (18 + 36 + 29); seven ignored layout benchmarks/fixtures ran separately above. Nested flex: 0 of 2,017 compared trees outside tolerance, seed 7. The timed resize tests do not compare every node's geometry.
+
+```sh
+cargo test --locked --offline --release -p tsubo --test taffy_oracle --test walk --test wrap_oracle -- --test-threads=1 --nocapture
+```
+
+### Matched-copy traces
+
+Unlike the gallery sweep, both GPU engines copy to a presentation texture here. Four scenes × two themes × two pattern settings, six warmups then 100 full invalidations per case. Three process pairs per backend; engine order Sumie/Vello, Vello/Sumie, Sumie/Vello. Geometry hashes matched across engines for all 16 cases. The table shows default patterns only. Each cell is **Sumie / Vello in µs**, median of the three process-level statistics (not pooled frames). GPU uses completion including wait (`sync`, `sync95`), not submission alone. The attached measurements retain the pattern controls, geometry IDs and per-process output summaries, not individual frame samples.
+
+| Scene | CPU median | CPU p95 | GPU median | GPU p95 |
+|---|---:|---:|---:|---:|
+| Fusuma dark Data | 297 / 467 | 309 / 491 | 329 / 684 | 1039 / 995 |
+| Fusuma light Data | 294 / 467 | 305 / 484 | 325 / 680 | 381 / 795 |
+| Cyberdeck dark Data | 424 / 524 | 446 / 553 | 365 / 748 | 908 / 851 |
+| Cyberdeck light Data | 423 / 522 | 440 / 542 | 367 / 748 | 905 / 852 |
+| Cyberdeck dark Charts | 652 / 720 | 678 / 761 | 570 / 903 | 1186 / 1000 |
+| Cyberdeck light Charts | 650 / 722 | 669 / 756 | 568 / 899 | 1183 / 1008 |
+| Cyberdeck dark List | 581 / 553 | 612 / 600 | 356 / 783 | 876 / 949 |
+| Cyberdeck light List | 583 / 550 | 602 / 576 | 354 / 761 | 517 / 1009 |
+
+**What to investigate next.** Sumie had lower aggregate GPU medians on all eight default scenes but higher p95 on five. Light Charts is a useful starting point: Sumie median 568 vs 899 µs, p95 1,183 vs 1,008 µs. Individual p95 rankings varied. Separate queue wait from submission in longer paired runs before changing the rasterizer. On CPU, focus on Cyberdeck List rather than treating Charts as a loss. The best-of-six sweep alone would hide these differences.
+
+```sh
+# Run once per order: "sumie vello", "vello sumie", "sumie vello".
+for mode in cpu gpu; do
+  for engine in sumie vello; do
+    ENG03_MODE="$mode" ENG03_ENGINE="$engine" ENG03_PRESENT=copy ENG03_FRAMES=100 SUMIE_GPU_REQUIRED=1 \
+      cargo test --locked --offline --release -p vello-oracle --features gpu --test engine_trace profile_gallery -- --ignored --nocapture --test-threads=1
+  done
+done
+```
+
+## Historical baseline and work order
+
 Baseline `4581242`, Apple M4 Pro, aarch64 macOS, release LTO. Read with `SUMIE.md`, `TSUBO.md`, `NEXT.md`, `AUDIT.md`. This is a proposed work order, not an instruction to switch engines. CodeGraph located call paths; source, locked dependencies and local release measurements establish the findings. **Win the UI workload, not a feature count.** Keep Taffy and Vello independent test oracles. Do not compare chip capabilities to desktop throughput as one score.
 
 **CPU timing correction:** the original Vello CPU timings below measured command submission without forcing its lazy rasterization. They are retained as historical measurements, not full-frame comparisons; CPU speed ratios, win counts and the purported 27–30% Charts/List losses are invalid. The corrected E5 results and profiler evidence follow. GPU and layout measurements are unaffected by this particular defect.

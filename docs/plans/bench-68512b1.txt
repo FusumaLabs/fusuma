@@ -1,0 +1,1053 @@
+# 68512b1 | Apple M4 Pro | macOS 26.7.3 arm64 | rustc 1.100.0 | release LTO
+# Benchmark stdout/stderr excerpts. Commands, feature sets and units: ENGINE-COMPARISON.md.
+# CPU and GPU: per-page ms, totals rounded by harness. Trace values in ns.
+
+## cpu 1
+fusuma-dark-All                          mean  0.187  off edges   1 at (265, 143)  sumie   0.29 ms  vello_cpu   0.58 ms
+fusuma-dark-Foundations                  mean  0.145  off edges   1 at (265, 143)  sumie   0.34 ms  vello_cpu   0.69 ms
+fusuma-dark-Typography                   mean  0.152  off edges   1 at (265, 143)  sumie   0.24 ms  vello_cpu   0.54 ms
+fusuma-dark-Icons                        mean  0.317  off edges   1 at (265, 143)  sumie   0.22 ms  vello_cpu   0.52 ms
+fusuma-dark-Shape                        mean  0.151  off edges   1 at (265, 143)  sumie   0.26 ms  vello_cpu   0.58 ms
+fusuma-dark-Elevation                    mean  0.151  off edges   1 at (265, 143)  sumie   0.28 ms  vello_cpu   0.60 ms
+fusuma-dark-Motion                       mean  0.126  off edges   1 at (265, 143)  sumie   0.41 ms  vello_cpu   0.60 ms
+fusuma-dark-Effects                      mean  0.181  off edges   1 at (265, 143)  sumie   0.39 ms  vello_cpu   1.22 ms
+fusuma-dark-Buttons                      mean  0.197  off edges   1 at (265, 143)  sumie   0.24 ms  vello_cpu   0.59 ms
+fusuma-dark-List                         mean  0.123  off edges   1 at (265, 143)  sumie   0.18 ms  vello_cpu   0.41 ms
+fusuma-dark-Reading                      mean  0.262  off edges   1 at (265, 143)  sumie   0.25 ms  vello_cpu   0.67 ms
+fusuma-dark-Images                       mean  0.116  off edges   1 at (265, 143)  sumie   0.19 ms  vello_cpu   0.40 ms
+fusuma-dark-Vector                       mean  0.139  off edges   1 at (265, 143)  sumie   0.27 ms  vello_cpu   0.43 ms
+fusuma-dark-Data                         mean  0.114  off edges   1 at (265, 143)  sumie   0.29 ms  vello_cpu   0.49 ms
+fusuma-dark-Long list                    mean  0.128  off edges   1 at (265, 143)  sumie   0.17 ms  vello_cpu   0.40 ms
+fusuma-dark-Charts                       mean  0.265  off edges   1 at (265, 143)  sumie   0.54 ms  vello_cpu   0.69 ms
+fusuma-dark-Navigation                   mean  0.139  off edges   1 at (265, 143)  sumie   0.20 ms  vello_cpu   0.42 ms
+fusuma-dark-Bars                         mean  0.176  off edges   1 at (265, 143)  sumie   0.28 ms  vello_cpu   0.59 ms
+fusuma-dark-Components                   mean  0.163  off edges   1 at (265, 143)  sumie   0.31 ms  vello_cpu   0.67 ms
+fusuma-dark-Patterns                     mean  0.161  off edges   1 at (265, 143)  sumie   0.26 ms  vello_cpu   0.60 ms
+fusuma-dark-Selection                    mean  0.134  off edges   1 at (265, 143)  sumie   0.20 ms  vello_cpu   0.42 ms
+fusuma-dark-Controls                     mean  0.140  off edges   1 at (265, 143)  sumie   0.22 ms  vello_cpu   0.51 ms
+fusuma-dark-Text                         mean  0.127  off edges   1 at (265, 143)  sumie   0.20 ms  vello_cpu   0.46 ms
+fusuma-dark-Date and time                mean  0.160  off edges   1 at (265, 143)  sumie   0.23 ms  vello_cpu   0.53 ms
+fusuma-dark-Interaction                  mean  0.128  off edges   1 at (265, 143)  sumie   0.25 ms  vello_cpu   0.51 ms
+fusuma-dark-Pickers                      mean  0.121  off edges   1 at (265, 143)  sumie   0.25 ms  vello_cpu   0.49 ms
+fusuma-dark-Progress                     mean  0.118  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.42 ms
+fusuma-dark-Account                      mean  0.132  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.46 ms
+fusuma-dark-Climate                      mean  0.139  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.45 ms
+fusuma-dark-Agent grid                   mean  0.147  off edges   1 at (265, 143)  sumie   0.22 ms  vello_cpu   0.52 ms
+fusuma-dark-Agent detail                 mean  0.174  off edges   1 at (265, 143)  sumie   0.24 ms  vello_cpu   0.53 ms
+fusuma-dark-Agent watch                  mean  0.147  off edges   1 at (265, 143)  sumie   0.19 ms  vello_cpu   0.44 ms
+fusuma-light-All                         mean  0.189  off edges   1 at (265, 143)  sumie   0.30 ms  vello_cpu   0.57 ms
+fusuma-light-Foundations                 mean  0.155  off edges   1 at (265, 143)  sumie   0.26 ms  vello_cpu   0.57 ms
+fusuma-light-Typography                  mean  0.158  off edges   1 at (265, 143)  sumie   0.22 ms  vello_cpu   0.51 ms
+fusuma-light-Icons                       mean  0.332  off edges   1 at (265, 143)  sumie   0.22 ms  vello_cpu   0.53 ms
+fusuma-light-Shape                       mean  0.159  off edges   1 at (265, 143)  sumie   0.26 ms  vello_cpu   0.59 ms
+fusuma-light-Elevation                   mean  0.163  off edges   1 at (265, 143)  sumie   0.28 ms  vello_cpu   0.61 ms
+fusuma-light-Motion                      mean  0.140  off edges   1 at (265, 143)  sumie   0.41 ms  vello_cpu   0.60 ms
+fusuma-light-Effects                     mean  0.190  off edges   1 at (265, 143)  sumie   0.40 ms  vello_cpu   1.27 ms
+fusuma-light-Buttons                     mean  0.210  off edges   1 at (265, 143)  sumie   0.24 ms  vello_cpu   0.61 ms
+fusuma-light-List                        mean  0.129  off edges   1 at (265, 143)  sumie   0.18 ms  vello_cpu   0.42 ms
+fusuma-light-Reading                     mean  0.275  off edges   1 at (265, 143)  sumie   0.27 ms  vello_cpu   0.75 ms
+fusuma-light-Images                      mean  0.123  off edges   1 at (265, 143)  sumie   0.20 ms  vello_cpu   0.40 ms
+fusuma-light-Vector                      mean  0.143  off edges   1 at (265, 143)  sumie   0.28 ms  vello_cpu   0.45 ms
+fusuma-light-Data                        mean  0.121  off edges   1 at (265, 143)  sumie   0.31 ms  vello_cpu   0.49 ms
+fusuma-light-Long list                   mean  0.135  off edges   1 at (265, 143)  sumie   0.17 ms  vello_cpu   0.40 ms
+fusuma-light-Charts                      mean  0.275  off edges   1 at (265, 143)  sumie   0.58 ms  vello_cpu   0.79 ms
+fusuma-light-Navigation                  mean  0.146  off edges   1 at (265, 143)  sumie   0.24 ms  vello_cpu   0.45 ms
+fusuma-light-Bars                        mean  0.190  off edges   1 at (265, 143)  sumie   0.29 ms  vello_cpu   0.57 ms
+fusuma-light-Components                  mean  0.173  off edges   1 at (265, 143)  sumie   0.31 ms  vello_cpu   0.63 ms
+fusuma-light-Patterns                    mean  0.170  off edges   1 at (265, 143)  sumie   0.25 ms  vello_cpu   0.58 ms
+fusuma-light-Selection                   mean  0.142  off edges   1 at (265, 143)  sumie   0.19 ms  vello_cpu   0.42 ms
+fusuma-light-Controls                    mean  0.149  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.49 ms
+fusuma-light-Text                        mean  0.133  off edges   1 at (265, 143)  sumie   0.19 ms  vello_cpu   0.46 ms
+fusuma-light-Date and time               mean  0.167  off edges   1 at (265, 143)  sumie   0.24 ms  vello_cpu   0.53 ms
+fusuma-light-Interaction                 mean  0.135  off edges   1 at (265, 143)  sumie   0.25 ms  vello_cpu   0.51 ms
+fusuma-light-Pickers                     mean  0.127  off edges   1 at (265, 143)  sumie   0.25 ms  vello_cpu   0.48 ms
+fusuma-light-Progress                    mean  0.125  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.42 ms
+fusuma-light-Account                     mean  0.141  off edges   1 at (265, 143)  sumie   0.20 ms  vello_cpu   0.46 ms
+fusuma-light-Climate                     mean  0.148  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.44 ms
+fusuma-light-Agent grid                  mean  0.158  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.52 ms
+fusuma-light-Agent detail                mean  0.185  off edges   1 at (265, 143)  sumie   0.24 ms  vello_cpu   0.54 ms
+fusuma-light-Agent watch                 mean  0.156  off edges   1 at (265, 143)  sumie   0.19 ms  vello_cpu   0.42 ms
+cyberdeck-dark-All                       mean  0.216  off edges   1 at (263, 159)  sumie   0.62 ms  vello_cpu   0.72 ms
+cyberdeck-dark-Foundations               mean  0.200  off edges   1 at (263, 159)  sumie   0.57 ms  vello_cpu   0.69 ms
+cyberdeck-dark-Typography                mean  0.195  off edges   1 at (263, 159)  sumie   0.43 ms  vello_cpu   0.60 ms
+cyberdeck-dark-Icons                     mean  0.191  off edges   1 at (263, 159)  sumie   0.64 ms  vello_cpu   0.67 ms
+cyberdeck-dark-Shape                     mean  0.215  off edges   1 at (263, 159)  sumie   0.59 ms  vello_cpu   0.74 ms
+cyberdeck-dark-Motion                    mean  0.153  off edges   1 at (263, 159)  sumie   0.50 ms  vello_cpu   0.64 ms
+cyberdeck-dark-Effects                   mean  0.212  off edges   1 at (263, 159)  sumie   0.45 ms  vello_cpu   1.12 ms
+cyberdeck-dark-Buttons                   mean  0.218  off edges   1 at (263, 159)  sumie   0.39 ms  vello_cpu   0.66 ms
+cyberdeck-dark-List                      mean  0.142  off edges   1 at (263, 159)  sumie   0.57 ms  vello_cpu   0.55 ms
+cyberdeck-dark-Reading                   mean  0.276  off edges   1 at (263, 159)  sumie   0.31 ms  vello_cpu   0.60 ms
+cyberdeck-dark-Images                    mean  0.132  off edges   1 at (263, 159)  sumie   0.27 ms  vello_cpu   0.45 ms
+cyberdeck-dark-Vector                    mean  0.157  off edges   1 at (263, 159)  sumie   0.37 ms  vello_cpu   0.48 ms
+cyberdeck-dark-Data                      mean  0.133  off edges   1 at (263, 159)  sumie   0.42 ms  vello_cpu   0.54 ms
+cyberdeck-dark-Long list                 mean  0.148  off edges   1 at (263, 159)  sumie   0.27 ms  vello_cpu   0.46 ms
+cyberdeck-dark-Charts                    mean  0.299  off edges   1 at (263, 159)  sumie   0.67 ms  vello_cpu   0.74 ms
+cyberdeck-dark-Navigation                mean  0.149  off edges   1 at (263, 159)  sumie   0.41 ms  vello_cpu   0.51 ms
+cyberdeck-dark-Bars                      mean  0.182  off edges   1 at (263, 159)  sumie   0.53 ms  vello_cpu   0.72 ms
+cyberdeck-dark-Components                mean  0.201  off edges   1 at (263, 159)  sumie   0.56 ms  vello_cpu   0.77 ms
+cyberdeck-dark-Patterns                  mean  0.203  off edges   1 at (263, 159)  sumie   0.56 ms  vello_cpu   0.71 ms
+cyberdeck-dark-Selection                 mean  0.155  off edges   1 at (263, 159)  sumie   0.30 ms  vello_cpu   0.48 ms
+cyberdeck-dark-Controls                  mean  0.175  off edges   1 at (263, 159)  sumie   0.35 ms  vello_cpu   0.56 ms
+cyberdeck-dark-Text                      mean  0.152  off edges   1 at (263, 159)  sumie   0.31 ms  vello_cpu   0.51 ms
+cyberdeck-dark-Date and time             mean  0.171  off edges   1 at (263, 159)  sumie   0.38 ms  vello_cpu   0.59 ms
+cyberdeck-dark-Interaction               mean  0.165  off edges   1 at (263, 159)  sumie   0.42 ms  vello_cpu   0.62 ms
+cyberdeck-dark-Pickers                   mean  0.144  off edges   1 at (263, 159)  sumie   0.46 ms  vello_cpu   0.66 ms
+cyberdeck-dark-Progress                  mean  0.129  off edges   1 at (263, 159)  sumie   0.33 ms  vello_cpu   0.48 ms
+cyberdeck-dark-Account                   mean  0.157  off edges   1 at (263, 159)  sumie   0.33 ms  vello_cpu   0.51 ms
+cyberdeck-dark-Climate                   mean  0.148  off edges   1 at (263, 159)  sumie   0.49 ms  vello_cpu   0.56 ms
+cyberdeck-dark-Agent grid                mean  0.196  off edges   1 at (263, 159)  sumie   0.35 ms  vello_cpu   0.59 ms
+cyberdeck-dark-Agent detail              mean  0.227  off edges   1 at (263, 159)  sumie   0.36 ms  vello_cpu   0.60 ms
+cyberdeck-dark-Agent watch               mean  0.154  off edges   1 at (263, 159)  sumie   0.29 ms  vello_cpu   0.47 ms
+cyberdeck-light-All                      mean  0.221  off edges   0 at (0, 0)  sumie   0.62 ms  vello_cpu   0.76 ms
+cyberdeck-light-Foundations              mean  0.211  off edges   0 at (0, 0)  sumie   0.58 ms  vello_cpu   0.71 ms
+cyberdeck-light-Typography               mean  0.202  off edges   0 at (0, 0)  sumie   0.43 ms  vello_cpu   0.62 ms
+cyberdeck-light-Icons                    mean  0.197  off edges   0 at (0, 0)  sumie   0.64 ms  vello_cpu   0.69 ms
+cyberdeck-light-Shape                    mean  0.225  off edges   0 at (0, 0)  sumie   0.61 ms  vello_cpu   0.73 ms
+cyberdeck-light-Motion                   mean  0.168  off edges   0 at (0, 0)  sumie   0.51 ms  vello_cpu   0.63 ms
+cyberdeck-light-Effects                  mean  0.221  off edges   0 at (0, 0)  sumie   0.45 ms  vello_cpu   1.14 ms
+cyberdeck-light-Buttons                  mean  0.232  off edges   0 at (0, 0)  sumie   0.39 ms  vello_cpu   0.66 ms
+cyberdeck-light-List                     mean  0.148  off edges   0 at (0, 0)  sumie   0.58 ms  vello_cpu   0.56 ms
+cyberdeck-light-Reading                  mean  0.289  off edges   0 at (0, 0)  sumie   0.31 ms  vello_cpu   0.61 ms
+cyberdeck-light-Images                   mean  0.140  off edges   0 at (0, 0)  sumie   0.28 ms  vello_cpu   0.44 ms
+cyberdeck-light-Vector                   mean  0.160  off edges   0 at (0, 0)  sumie   0.37 ms  vello_cpu   0.48 ms
+cyberdeck-light-Data                     mean  0.140  off edges   0 at (0, 0)  sumie   0.42 ms  vello_cpu   0.56 ms
+cyberdeck-light-Long list                mean  0.155  off edges   0 at (0, 0)  sumie   0.27 ms  vello_cpu   0.46 ms
+cyberdeck-light-Charts                   mean  0.302  off edges   0 at (0, 0)  sumie   0.73 ms  vello_cpu   0.78 ms
+cyberdeck-light-Navigation               mean  0.155  off edges   0 at (0, 0)  sumie   0.43 ms  vello_cpu   0.53 ms
+cyberdeck-light-Bars                     mean  0.192  off edges   0 at (0, 0)  sumie   0.55 ms  vello_cpu   0.70 ms
+cyberdeck-light-Components               mean  0.210  off edges   0 at (0, 0)  sumie   0.55 ms  vello_cpu   0.74 ms
+cyberdeck-light-Patterns                 mean  0.213  off edges   0 at (0, 0)  sumie   0.56 ms  vello_cpu   0.72 ms
+cyberdeck-light-Selection                mean  0.163  off edges   0 at (0, 0)  sumie   0.30 ms  vello_cpu   0.47 ms
+cyberdeck-light-Controls                 mean  0.186  off edges   0 at (0, 0)  sumie   0.34 ms  vello_cpu   0.55 ms
+cyberdeck-light-Text                     mean  0.159  off edges   0 at (0, 0)  sumie   0.30 ms  vello_cpu   0.50 ms
+cyberdeck-light-Date and time            mean  0.178  off edges   0 at (0, 0)  sumie   0.37 ms  vello_cpu   0.59 ms
+cyberdeck-light-Interaction              mean  0.172  off edges   0 at (0, 0)  sumie   0.42 ms  vello_cpu   0.61 ms
+cyberdeck-light-Pickers                  mean  0.150  off edges   0 at (0, 0)  sumie   0.46 ms  vello_cpu   0.61 ms
+cyberdeck-light-Progress                 mean  0.135  off edges   0 at (0, 0)  sumie   0.33 ms  vello_cpu   0.48 ms
+cyberdeck-light-Account                  mean  0.166  off edges   0 at (0, 0)  sumie   0.32 ms  vello_cpu   0.51 ms
+cyberdeck-light-Climate                  mean  0.156  off edges   0 at (0, 0)  sumie   0.49 ms  vello_cpu   0.56 ms
+cyberdeck-light-Agent grid               mean  0.208  off edges   0 at (0, 0)  sumie   0.35 ms  vello_cpu   0.59 ms
+cyberdeck-light-Agent detail             mean  0.240  off edges   0 at (0, 0)  sumie   0.35 ms  vello_cpu   0.61 ms
+cyberdeck-light-Agent watch              mean  0.162  off edges   0 at (0, 0)  sumie   0.29 ms  vello_cpu   0.50 ms
+worst mean 0.332 on fusuma-light-Icons; largest off edges 1
+fusuma: sumie 16.5 ms, vello_cpu 34.9 ms
+cyberdeck: sumie 27.1 ms, vello_cpu 38.1 ms
+
+## gpu 1
+fusuma-dark-All                          sumie   0.80 ms (in a row  0.44)  vello   0.73 ms (in a row  0.55)  apart 0.185
+fusuma-dark-Foundations                  sumie   0.41 ms (in a row  0.21)  vello   0.75 ms (in a row  0.54)  apart 0.144
+fusuma-dark-Typography                   sumie   0.41 ms (in a row  0.16)  vello   0.70 ms (in a row  0.47)  apart 0.151
+fusuma-dark-Icons                        sumie   0.40 ms (in a row  0.20)  vello   0.85 ms (in a row  0.49)  apart 0.316
+fusuma-dark-Shape                        sumie   0.55 ms (in a row  0.39)  vello   0.95 ms (in a row  0.61)  apart 0.150
+fusuma-dark-Elevation                    sumie   0.70 ms (in a row  0.54)  vello   0.87 ms (in a row  0.55)  apart 0.151
+fusuma-dark-Motion                       sumie   0.48 ms (in a row  0.27)  vello   0.75 ms (in a row  0.57)  apart 0.126
+fusuma-dark-Effects                      sumie   0.66 ms (in a row  0.44)  vello   2.09 ms (in a row  2.11)  apart 0.182
+fusuma-dark-Buttons                      sumie   0.42 ms (in a row  0.31)  vello   0.78 ms (in a row  0.56)  apart 0.196
+fusuma-dark-List                         sumie   0.49 ms (in a row  0.32)  vello   0.57 ms (in a row  0.39)  apart 0.122
+fusuma-dark-Reading                      sumie   0.33 ms (in a row  0.14)  vello   0.84 ms (in a row  0.62)  apart 0.260
+fusuma-dark-Images                       sumie   0.45 ms (in a row  0.23)  vello   0.64 ms (in a row  0.43)  apart 0.115
+fusuma-dark-Vector                       sumie   0.44 ms (in a row  0.31)  vello   0.59 ms (in a row  0.37)  apart 0.138
+fusuma-dark-Data                         sumie   0.34 ms (in a row  0.36)  vello   0.62 ms (in a row  0.42)  apart 0.113
+fusuma-dark-Long list                    sumie   0.27 ms (in a row  0.09)  vello   0.56 ms (in a row  0.40)  apart 0.127
+fusuma-dark-Charts                       sumie   0.70 ms (in a row  0.47)  vello   0.81 ms (in a row  0.59)  apart 0.220
+fusuma-dark-Navigation                   sumie   0.44 ms (in a row  0.25)  vello   0.59 ms (in a row  0.38)  apart 0.138
+fusuma-dark-Bars                         sumie   0.49 ms (in a row  0.31)  vello   0.75 ms (in a row  0.51)  apart 0.175
+fusuma-dark-Components                   sumie   0.50 ms (in a row  0.30)  vello   0.79 ms (in a row  0.56)  apart 0.161
+fusuma-dark-Patterns                     sumie   0.48 ms (in a row  0.26)  vello   0.74 ms (in a row  0.51)  apart 0.160
+fusuma-dark-Selection                    sumie   0.44 ms (in a row  0.24)  vello   0.56 ms (in a row  0.39)  apart 0.133
+fusuma-dark-Controls                     sumie   0.42 ms (in a row  0.20)  vello   0.72 ms (in a row  0.47)  apart 0.139
+fusuma-dark-Text                         sumie   0.44 ms (in a row  0.25)  vello   0.64 ms (in a row  0.44)  apart 0.126
+fusuma-dark-Date and time                sumie   0.33 ms (in a row  0.26)  vello   0.72 ms (in a row  0.52)  apart 0.159
+fusuma-dark-Interaction                  sumie   0.54 ms (in a row  0.37)  vello   0.67 ms (in a row  0.52)  apart 0.128
+fusuma-dark-Pickers                      sumie   0.36 ms (in a row  0.22)  vello   0.68 ms (in a row  0.45)  apart 0.120
+fusuma-dark-Progress                     sumie   0.37 ms (in a row  0.18)  vello   0.59 ms (in a row  0.38)  apart 0.117
+fusuma-dark-Account                      sumie   0.37 ms (in a row  0.17)  vello   0.62 ms (in a row  0.43)  apart 0.132
+fusuma-dark-Climate                      sumie   0.45 ms (in a row  0.24)  vello   0.58 ms (in a row  0.42)  apart 0.138
+fusuma-dark-Agent grid                   sumie   0.42 ms (in a row  0.16)  vello   0.67 ms (in a row  0.47)  apart 0.147
+fusuma-dark-Agent detail                 sumie   0.45 ms (in a row  0.26)  vello   0.64 ms (in a row  0.53)  apart 0.173
+fusuma-dark-Agent watch                  sumie   0.39 ms (in a row  0.24)  vello   0.60 ms (in a row  0.38)  apart 0.146
+fusuma-light-All                         sumie   0.57 ms (in a row  0.37)  vello   0.70 ms (in a row  0.51)  apart 0.188
+fusuma-light-Foundations                 sumie   0.51 ms (in a row  0.43)  vello   0.75 ms (in a row  0.53)  apart 0.154
+fusuma-light-Typography                  sumie   0.44 ms (in a row  0.35)  vello   0.66 ms (in a row  0.46)  apart 0.157
+fusuma-light-Icons                       sumie   0.42 ms (in a row  0.30)  vello   0.71 ms (in a row  0.47)  apart 0.331
+fusuma-light-Shape                       sumie   0.49 ms (in a row  0.33)  vello   0.82 ms (in a row  0.58)  apart 0.158
+fusuma-light-Elevation                   sumie   0.60 ms (in a row  0.37)  vello   0.81 ms (in a row  0.59)  apart 0.162
+fusuma-light-Motion                      sumie   0.49 ms (in a row  0.34)  vello   0.78 ms (in a row  0.59)  apart 0.139
+fusuma-light-Effects                     sumie   0.74 ms (in a row  0.57)  vello   1.87 ms (in a row  1.75)  apart 0.189
+fusuma-light-Buttons                     sumie   0.46 ms (in a row  0.31)  vello   0.85 ms (in a row  0.56)  apart 0.209
+fusuma-light-List                        sumie   0.43 ms (in a row  0.33)  vello   0.58 ms (in a row  0.37)  apart 0.128
+fusuma-light-Reading                     sumie   0.47 ms (in a row  0.27)  vello   0.93 ms (in a row  0.67)  apart 0.273
+fusuma-light-Images                      sumie   0.56 ms (in a row  0.35)  vello   0.76 ms (in a row  0.46)  apart 0.123
+fusuma-light-Vector                      sumie   0.70 ms (in a row  0.47)  vello   0.63 ms (in a row  0.41)  apart 0.142
+fusuma-light-Data                        sumie   0.35 ms (in a row  0.11)  vello   0.62 ms (in a row  0.42)  apart 0.120
+fusuma-light-Long list                   sumie   0.42 ms (in a row  0.21)  vello   0.56 ms (in a row  0.39)  apart 0.134
+fusuma-light-Charts                      sumie   0.59 ms (in a row  0.28)  vello   0.80 ms (in a row  0.60)  apart 0.248
+fusuma-light-Navigation                  sumie   0.49 ms (in a row  0.30)  vello   0.58 ms (in a row  0.39)  apart 0.145
+fusuma-light-Bars                        sumie   0.48 ms (in a row  0.35)  vello   0.68 ms (in a row  0.51)  apart 0.189
+fusuma-light-Components                  sumie   0.33 ms (in a row  0.27)  vello   0.80 ms (in a row  0.57)  apart 0.171
+fusuma-light-Patterns                    sumie   0.43 ms (in a row  0.31)  vello   0.73 ms (in a row  0.52)  apart 0.168
+fusuma-light-Selection                   sumie   0.37 ms (in a row  0.23)  vello   0.56 ms (in a row  0.38)  apart 0.141
+fusuma-light-Controls                    sumie   0.43 ms (in a row  0.31)  vello   0.65 ms (in a row  0.45)  apart 0.148
+fusuma-light-Text                        sumie   0.31 ms (in a row  0.11)  vello   0.58 ms (in a row  0.41)  apart 0.132
+fusuma-light-Date and time               sumie   0.49 ms (in a row  0.33)  vello   0.64 ms (in a row  0.48)  apart 0.166
+fusuma-light-Interaction                 sumie   0.52 ms (in a row  0.34)  vello   0.63 ms (in a row  0.45)  apart 0.134
+fusuma-light-Pickers                     sumie   0.33 ms (in a row  0.14)  vello   0.65 ms (in a row  0.44)  apart 0.126
+fusuma-light-Progress                    sumie   0.40 ms (in a row  0.24)  vello   0.55 ms (in a row  0.36)  apart 0.124
+fusuma-light-Account                     sumie   0.30 ms (in a row  0.25)  vello   0.59 ms (in a row  0.42)  apart 0.140
+fusuma-light-Climate                     sumie   0.38 ms (in a row  0.16)  vello   0.55 ms (in a row  0.40)  apart 0.147
+fusuma-light-Agent grid                  sumie   0.44 ms (in a row  0.30)  vello   0.63 ms (in a row  0.48)  apart 0.156
+fusuma-light-Agent detail                sumie   0.38 ms (in a row  0.20)  vello   0.65 ms (in a row  0.48)  apart 0.184
+fusuma-light-Agent watch                 sumie   0.34 ms (in a row  0.20)  vello   0.53 ms (in a row  0.38)  apart 0.155
+cyberdeck-dark-All                       sumie   0.58 ms (in a row  0.26)  vello   0.83 ms (in a row  0.62)  apart 0.214
+cyberdeck-dark-Foundations               sumie   0.50 ms (in a row  0.25)  vello   0.80 ms (in a row  0.60)  apart 0.199
+cyberdeck-dark-Typography                sumie   0.50 ms (in a row  0.19)  vello   0.75 ms (in a row  0.54)  apart 0.195
+cyberdeck-dark-Icons                     sumie   0.49 ms (in a row  0.24)  vello   0.80 ms (in a row  0.60)  apart 0.186
+cyberdeck-dark-Shape                     sumie   0.57 ms (in a row  0.37)  vello   0.90 ms (in a row  0.66)  apart 0.213
+cyberdeck-dark-Motion                    sumie   1.23 ms (in a row  0.47)  vello   2.13 ms (in a row  1.20)  apart 0.153
+cyberdeck-dark-Effects                   sumie   2.09 ms (in a row  0.80)  vello   2.07 ms (in a row  1.59)  apart 0.211
+cyberdeck-dark-Buttons                   sumie   1.14 ms (in a row  0.69)  vello   1.15 ms (in a row  0.68)  apart 0.217
+cyberdeck-dark-List                      sumie   0.45 ms (in a row  0.29)  vello   0.73 ms (in a row  0.54)  apart 0.144
+cyberdeck-dark-Reading                   sumie   0.51 ms (in a row  0.19)  vello   0.96 ms (in a row  0.66)  apart 0.275
+cyberdeck-dark-Images                    sumie   0.56 ms (in a row  0.26)  vello   0.95 ms (in a row  0.54)  apart 0.142
+cyberdeck-dark-Vector                    sumie   0.66 ms (in a row  0.53)  vello   0.80 ms (in a row  0.49)  apart 0.156
+cyberdeck-dark-Data                      sumie   0.87 ms (in a row  0.66)  vello   0.98 ms (in a row  0.50)  apart 0.131
+cyberdeck-dark-Long list                 sumie   0.43 ms (in a row  0.14)  vello   0.84 ms (in a row  0.47)  apart 0.147
+cyberdeck-dark-Charts                    sumie   0.80 ms (in a row  0.35)  vello   1.14 ms (in a row  0.70)  apart 0.244
+cyberdeck-dark-Navigation                sumie   0.66 ms (in a row  0.34)  vello   0.70 ms (in a row  0.48)  apart 0.149
+cyberdeck-dark-Bars                      sumie   0.66 ms (in a row  0.46)  vello   1.08 ms (in a row  0.67)  apart 0.181
+cyberdeck-dark-Components                sumie   0.92 ms (in a row  0.61)  vello   1.07 ms (in a row  0.68)  apart 0.198
+cyberdeck-dark-Patterns                  sumie   0.62 ms (in a row  0.38)  vello   0.99 ms (in a row  0.72)  apart 0.203
+cyberdeck-dark-Selection                 sumie   0.50 ms (in a row  0.29)  vello   0.91 ms (in a row  0.48)  apart 0.154
+cyberdeck-dark-Controls                  sumie   0.51 ms (in a row  0.32)  vello   0.86 ms (in a row  0.51)  apart 0.174
+cyberdeck-dark-Text                      sumie   0.57 ms (in a row  0.34)  vello   0.71 ms (in a row  0.51)  apart 0.151
+cyberdeck-dark-Date and time             sumie   0.55 ms (in a row  0.36)  vello   0.80 ms (in a row  0.59)  apart 0.170
+cyberdeck-dark-Interaction               sumie   0.71 ms (in a row  0.41)  vello   0.85 ms (in a row  0.55)  apart 0.164
+cyberdeck-dark-Pickers                   sumie   0.65 ms (in a row  0.38)  vello   0.84 ms (in a row  0.56)  apart 0.144
+cyberdeck-dark-Progress                  sumie   0.52 ms (in a row  0.26)  vello   0.70 ms (in a row  0.43)  apart 0.128
+cyberdeck-dark-Account                   sumie   0.53 ms (in a row  0.29)  vello   0.66 ms (in a row  0.51)  apart 0.157
+cyberdeck-dark-Climate                   sumie   0.65 ms (in a row  0.40)  vello   0.77 ms (in a row  0.52)  apart 0.149
+cyberdeck-dark-Agent grid                sumie   0.50 ms (in a row  0.28)  vello   0.76 ms (in a row  0.57)  apart 0.195
+cyberdeck-dark-Agent detail              sumie   0.49 ms (in a row  0.34)  vello   0.79 ms (in a row  0.55)  apart 0.226
+cyberdeck-dark-Agent watch               sumie   0.48 ms (in a row  0.31)  vello   0.62 ms (in a row  0.42)  apart 0.153
+cyberdeck-light-All                      sumie   0.72 ms (in a row  0.43)  vello   0.92 ms (in a row  0.64)  apart 0.219
+cyberdeck-light-Foundations              sumie   0.61 ms (in a row  0.33)  vello   0.85 ms (in a row  0.66)  apart 0.210
+cyberdeck-light-Typography               sumie   0.53 ms (in a row  0.26)  vello   0.76 ms (in a row  0.56)  apart 0.201
+cyberdeck-light-Icons                    sumie   0.51 ms (in a row  0.34)  vello   0.87 ms (in a row  0.66)  apart 0.193
+cyberdeck-light-Shape                    sumie   0.60 ms (in a row  0.30)  vello   0.91 ms (in a row  0.71)  apart 0.223
+cyberdeck-light-Motion                   sumie   0.61 ms (in a row  0.37)  vello   0.82 ms (in a row  0.62)  apart 0.167
+cyberdeck-light-Effects                  sumie   0.79 ms (in a row  0.61)  vello   1.65 ms (in a row  1.11)  apart 0.221
+cyberdeck-light-Buttons                  sumie   0.49 ms (in a row  0.26)  vello   0.84 ms (in a row  0.70)  apart 0.231
+cyberdeck-light-List                     sumie   0.48 ms (in a row  0.23)  vello   0.71 ms (in a row  0.52)  apart 0.147
+cyberdeck-light-Reading                  sumie   0.45 ms (in a row  0.21)  vello   0.77 ms (in a row  0.61)  apart 0.287
+cyberdeck-light-Images                   sumie   0.51 ms (in a row  0.27)  vello   0.71 ms (in a row  0.52)  apart 0.150
+cyberdeck-light-Vector                   sumie   0.53 ms (in a row  0.34)  vello   0.83 ms (in a row  0.50)  apart 0.160
+cyberdeck-light-Data                     sumie   0.58 ms (in a row  0.35)  vello   0.83 ms (in a row  0.49)  apart 0.139
+cyberdeck-light-Long list                sumie   0.51 ms (in a row  0.29)  vello   0.70 ms (in a row  0.43)  apart 0.154
+cyberdeck-light-Charts                   sumie   0.95 ms (in a row  0.68)  vello   0.92 ms (in a row  0.68)  apart 0.273
+cyberdeck-light-Navigation               sumie   0.52 ms (in a row  0.22)  vello   0.67 ms (in a row  0.46)  apart 0.154
+cyberdeck-light-Bars                     sumie   0.52 ms (in a row  0.25)  vello   0.80 ms (in a row  0.66)  apart 0.191
+cyberdeck-light-Components               sumie   0.52 ms (in a row  0.26)  vello   0.86 ms (in a row  0.65)  apart 0.208
+cyberdeck-light-Patterns                 sumie   0.49 ms (in a row  0.24)  vello   0.86 ms (in a row  0.70)  apart 0.212
+cyberdeck-light-Selection                sumie   0.46 ms (in a row  0.17)  vello   0.63 ms (in a row  0.44)  apart 0.162
+cyberdeck-light-Controls                 sumie   0.51 ms (in a row  0.26)  vello   0.74 ms (in a row  0.51)  apart 0.185
+cyberdeck-light-Text                     sumie   0.43 ms (in a row  0.31)  vello   0.68 ms (in a row  0.47)  apart 0.158
+cyberdeck-light-Date and time            sumie   0.56 ms (in a row  0.42)  vello   0.78 ms (in a row  0.54)  apart 0.177
+cyberdeck-light-Interaction              sumie   0.40 ms (in a row  0.16)  vello   0.78 ms (in a row  0.54)  apart 0.172
+cyberdeck-light-Pickers                  sumie   0.62 ms (in a row  0.40)  vello   0.86 ms (in a row  0.55)  apart 0.149
+cyberdeck-light-Progress                 sumie   0.50 ms (in a row  0.30)  vello   0.59 ms (in a row  0.41)  apart 0.135
+cyberdeck-light-Account                  sumie   0.51 ms (in a row  0.38)  vello   0.67 ms (in a row  0.44)  apart 0.165
+cyberdeck-light-Climate                  sumie   0.57 ms (in a row  0.40)  vello   0.72 ms (in a row  0.50)  apart 0.156
+cyberdeck-light-Agent grid               sumie   0.55 ms (in a row  0.42)  vello   0.73 ms (in a row  0.52)  apart 0.207
+cyberdeck-light-Agent detail             sumie   0.54 ms (in a row  0.34)  vello   0.77 ms (in a row  0.54)  apart 0.239
+cyberdeck-light-Agent watch              sumie   0.46 ms (in a row  0.23)  vello   0.59 ms (in a row  0.42)  apart 0.161
+fusuma: sumie 29.4 ms (in a row 18.2), vello 46.5 ms (in a row 33.5)
+cyberdeck: sumie 37.9 ms (in a row 21.5), vello 53.7 ms (in a row 36.9)
+pages where sumie is a fifth slower or more in a row: ["cyberdeck-dark-Data"]; most apart 0.331
+
+## layout 1
+838 boxes from scratch: tsubo 43.3 us, Taffy 84.1 us (1.9x)
+1601 boxes: from scratch 67.3 us; a text that changed in its card 1.74 us (39x); one that got taller, moving every card under it 22.1 us (3.0x)
+texts that wrap, (us, measured, placed): from scratch (72.0, 1601, 0); a text that changed in its card (1.7, 2, 0); one that got taller (21.1, 2, 1600)
+plain: 35, 34, 35, 35 ns a child at 100, 400, 1600, 6400 children
+dense: 42, 41, 44, 43 ns a child at 100, 400, 1600, 6400 children
+row spans: 49, 48, 50, 52 ns a child at 100, 400, 1600, 6400 children
+dense, row spans: 107, 228, 1117, 4287 ns a child at 100, 400, 1600, 6400 children
+600 boxes in a wrapping row that changes width: tsubo 17.5 us, Taffy 47.9 us (2.7x)
+index: 24 bytes per entry on this host
+plain-matched 6400 median 0.399 ms/layout (7 samples of 10)
+dense-ordered 6400 median 0.272 ms/layout (7 samples of 10)
+dense-holes-fallback 6400 median 33.909 ms/layout (7 samples of 10)
+dense-holes-indexed 1600 median 0.353 ms/layout (7 samples of 10)
+dense-holes-indexed 6400 median 1.625 ms/layout (7 samples of 10)
+
+## cpu-sumie 1
+trace cpu sumie 0 Data true false decor=(0, 0) median=416708 p95=649791 checksum=adb7b189d13aa100 geometry=4ae922868d36c107 nodes=429
+trace cpu sumie 0 Data true true decor=(0, 0) median=295834 p95=329167 checksum=adb7b189d13aa100 geometry=4ae922868d36c107 nodes=429
+trace cpu sumie 0 Data false false decor=(0, 0) median=293125 p95=305042 checksum=27333e3ddf080b00 geometry=554bdf8fd542ffc7 nodes=429
+trace cpu sumie 0 Data false true decor=(0, 0) median=293458 p95=302708 checksum=27333e3ddf080b00 geometry=554bdf8fd542ffc7 nodes=429
+trace cpu sumie 1 Data true false decor=(5, 3) median=423625 p95=445750 checksum=35f49d886a3a5300 geometry=125b222e1a6bd994 nodes=424
+trace cpu sumie 1 Data true true decor=(0, 0) median=422542 p95=440584 checksum=35f49d886a3a5300 geometry=125b222e1a6bd994 nodes=424
+trace cpu sumie 1 Data false false decor=(5, 3) median=422958 p95=440291 checksum=2b437b7d17211f00 geometry=82e8632933f7f4d4 nodes=424
+trace cpu sumie 1 Data false true decor=(0, 0) median=425625 p95=436667 checksum=2b437b7d17211f00 geometry=82e8632933f7f4d4 nodes=424
+trace cpu sumie 1 Charts true false decor=(5, 3) median=651083 p95=677291 checksum=5595b6a2f0761900 geometry=b2b6ffc8fea84ec9 nodes=395
+trace cpu sumie 1 Charts true true decor=(0, 0) median=653792 p95=682792 checksum=5595b6a2f0761900 geometry=b2b6ffc8fea84ec9 nodes=395
+trace cpu sumie 1 Charts false false decor=(5, 3) median=648209 p95=667292 checksum=850321b613970100 geometry=686818827e6c6389 nodes=395
+trace cpu sumie 1 Charts false true decor=(0, 0) median=651042 p95=677084 checksum=850321b613970100 geometry=686818827e6c6389 nodes=395
+trace cpu sumie 1 List true false decor=(5, 3) median=575708 p95=588333 checksum=1c8d6868d880ed00 geometry=551bc06f9a13ba21 nodes=321
+trace cpu sumie 1 List true true decor=(0, 0) median=293500 p95=306834 checksum=a626acdb618a6700 geometry=551bc06f9a13ba21 nodes=321
+trace cpu sumie 1 List false false decor=(5, 3) median=583208 p95=603500 checksum=e55900e41de97300 geometry=e81bfdc03fdb2ee1 nodes=321
+trace cpu sumie 1 List false true decor=(0, 0) median=293709 p95=304625 checksum=625a43b7f9c95400 geometry=e81bfdc03fdb2ee1 nodes=321
+
+## cpu-vello 1
+trace cpu vello 0 Data true false decor=(0, 0) median=471833 p95=508041 checksum=cd112c86f5369600 geometry=4ae922868d36c107 nodes=429
+trace cpu vello 0 Data true true decor=(0, 0) median=470250 p95=500000 checksum=cd112c86f5369600 geometry=4ae922868d36c107 nodes=429
+trace cpu vello 0 Data false false decor=(0, 0) median=468167 p95=487958 checksum=6ffe3363de197700 geometry=554bdf8fd542ffc7 nodes=429
+trace cpu vello 0 Data false true decor=(0, 0) median=468708 p95=491708 checksum=6ffe3363de197700 geometry=554bdf8fd542ffc7 nodes=429
+trace cpu vello 1 Data true false decor=(5, 3) median=526041 p95=552542 checksum=5b6ed026bee6ae00 geometry=125b222e1a6bd994 nodes=424
+trace cpu vello 1 Data true true decor=(0, 0) median=522708 p95=536250 checksum=5b6ed026bee6ae00 geometry=125b222e1a6bd994 nodes=424
+trace cpu vello 1 Data false false decor=(5, 3) median=524458 p95=542209 checksum=7404ad1bb8faf700 geometry=82e8632933f7f4d4 nodes=424
+trace cpu vello 1 Data false true decor=(0, 0) median=522583 p95=542333 checksum=7404ad1bb8faf700 geometry=82e8632933f7f4d4 nodes=424
+trace cpu vello 1 Charts true false decor=(5, 3) median=723083 p95=760750 checksum=a457b8411e9ff200 geometry=b2b6ffc8fea84ec9 nodes=395
+trace cpu vello 1 Charts true true decor=(0, 0) median=720334 p95=742125 checksum=a457b8411e9ff200 geometry=b2b6ffc8fea84ec9 nodes=395
+trace cpu vello 1 Charts false false decor=(5, 3) median=721417 p95=750041 checksum=f9ac7c2cd96abc00 geometry=686818827e6c6389 nodes=395
+trace cpu vello 1 Charts false true decor=(0, 0) median=723375 p95=762250 checksum=f9ac7c2cd96abc00 geometry=686818827e6c6389 nodes=395
+trace cpu vello 1 List true false decor=(5, 3) median=549792 p95=567583 checksum=2d5134d476433000 geometry=551bc06f9a13ba21 nodes=321
+trace cpu vello 1 List true true decor=(0, 0) median=453375 p95=473125 checksum=66782e3e6aadee00 geometry=551bc06f9a13ba21 nodes=321
+trace cpu vello 1 List false false decor=(5, 3) median=550166 p95=576083 checksum=1cdc2fc39b52b800 geometry=e81bfdc03fdb2ee1 nodes=321
+trace cpu vello 1 List false true decor=(0, 0) median=455750 p95=473916 checksum=d2188d048bbabe00 geometry=e81bfdc03fdb2ee1 nodes=321
+
+## gpu-sumie 1
+trace gpu sumie 0 Data true false decor=(0, 0) median=126458 p95=164375 sync=814167 sync95=1324666 checksum=adb7b189d13aa100 geometry=4ae922868d36c107 nodes=429 copy=true
+trace gpu sumie 0 Data true true decor=(0, 0) median=92333 p95=133000 sync=469917 sync95=825375 checksum=adb7b189d13aa100 geometry=4ae922868d36c107 nodes=429 copy=true
+trace gpu sumie 0 Data false false decor=(0, 0) median=79208 p95=85875 sync=322000 sync95=381375 checksum=27333e3ddf080b00 geometry=554bdf8fd542ffc7 nodes=429 copy=true
+trace gpu sumie 0 Data false true decor=(0, 0) median=94500 p95=115083 sync=328750 sync95=386042 checksum=27333e3ddf080b00 geometry=554bdf8fd542ffc7 nodes=429 copy=true
+trace gpu sumie 1 Data true false decor=(5, 3) median=117000 p95=172500 sync=364083 sync95=922000 checksum=35f49d886a3a5300 geometry=125b222e1a6bd994 nodes=424 copy=true
+trace gpu sumie 1 Data true true decor=(0, 0) median=116375 p95=159334 sync=365917 sync95=868375 checksum=35f49d886a3a5300 geometry=125b222e1a6bd994 nodes=424 copy=true
+trace gpu sumie 1 Data false false decor=(5, 3) median=117750 p95=161416 sync=366709 sync95=904500 checksum=2b437b7d17211f00 geometry=82e8632933f7f4d4 nodes=424 copy=true
+trace gpu sumie 1 Data false true decor=(0, 0) median=117209 p95=165333 sync=368041 sync95=908792 checksum=2b437b7d17211f00 geometry=82e8632933f7f4d4 nodes=424 copy=true
+trace gpu sumie 1 Charts true false decor=(5, 3) median=245458 p95=275291 sync=570042 sync95=1186292 checksum=5595b6a2f0761900 geometry=b2b6ffc8fea84ec9 nodes=395 copy=true
+trace gpu sumie 1 Charts true true decor=(0, 0) median=243750 p95=261791 sync=569708 sync95=1202791 checksum=5595b6a2f0761900 geometry=b2b6ffc8fea84ec9 nodes=395 copy=true
+trace gpu sumie 1 Charts false false decor=(5, 3) median=243084 p95=260625 sync=568292 sync95=1183334 checksum=850321b613970100 geometry=686818827e6c6389 nodes=395 copy=true
+trace gpu sumie 1 Charts false true decor=(0, 0) median=242000 p95=268416 sync=566166 sync95=1172208 checksum=850321b613970100 geometry=686818827e6c6389 nodes=395 copy=true
+trace gpu sumie 1 List true false decor=(5, 3) median=107792 p95=152209 sync=356000 sync95=892125 checksum=1c8d6868d880ed00 geometry=551bc06f9a13ba21 nodes=321 copy=true
+trace gpu sumie 1 List true true decor=(0, 0) median=103959 p95=156625 sync=345166 sync95=877583 checksum=a626acdb618a6700 geometry=551bc06f9a13ba21 nodes=321 copy=true
+trace gpu sumie 1 List false false decor=(5, 3) median=107166 p95=122875 sync=350917 sync95=386459 checksum=e55900e41de97300 geometry=e81bfdc03fdb2ee1 nodes=321 copy=true
+trace gpu sumie 1 List false true decor=(0, 0) median=103417 p95=113000 sync=361458 sync95=442334 checksum=625a43b7f9c95400 geometry=e81bfdc03fdb2ee1 nodes=321 copy=true
+
+## gpu-vello 1
+trace gpu vello 0 Data true false decor=(0, 0) median=354000 p95=430333 sync=687875 sync95=1057792 checksum=c7de71502bebdb00 geometry=4ae922868d36c107 nodes=429 copy=true
+trace gpu vello 0 Data true true decor=(0, 0) median=354750 p95=413541 sync=689959 sync95=849750 checksum=c7de71502bebdb00 geometry=4ae922868d36c107 nodes=429 copy=true
+trace gpu vello 0 Data false false decor=(0, 0) median=353250 p95=373750 sync=599333 sync95=767167 checksum=ae4c0a3143314600 geometry=554bdf8fd542ffc7 nodes=429 copy=true
+trace gpu vello 0 Data false true decor=(0, 0) median=362167 p95=429125 sync=701709 sync95=1025875 checksum=ae4c0a3143314600 geometry=554bdf8fd542ffc7 nodes=429 copy=true
+trace gpu vello 1 Data true false decor=(5, 3) median=398458 p95=433541 sync=662459 sync95=851333 checksum=c6a8f551ce87c900 geometry=125b222e1a6bd994 nodes=424 copy=true
+trace gpu vello 1 Data true true decor=(0, 0) median=395375 p95=430292 sync=747375 sync95=880625 checksum=c6a8f551ce87c900 geometry=125b222e1a6bd994 nodes=424 copy=true
+trace gpu vello 1 Data false false decor=(5, 3) median=394792 p95=418000 sync=747875 sync95=822000 checksum=92483d58dac9de00 geometry=82e8632933f7f4d4 nodes=424 copy=true
+trace gpu vello 1 Data false true decor=(0, 0) median=395458 p95=426625 sync=651042 sync95=905042 checksum=92483d58dac9de00 geometry=82e8632933f7f4d4 nodes=424 copy=true
+trace gpu vello 1 Charts true false decor=(5, 3) median=532792 p95=599875 sync=902583 sync95=1287834 checksum=a69dfba10078a900 geometry=b2b6ffc8fea84ec9 nodes=395 copy=true
+trace gpu vello 1 Charts true true decor=(0, 0) median=528416 p95=587333 sync=896625 sync95=1385375 checksum=a69dfba10078a900 geometry=b2b6ffc8fea84ec9 nodes=395 copy=true
+trace gpu vello 1 Charts false false decor=(5, 3) median=530084 p95=607584 sync=899166 sync95=1423791 checksum=5765c55cb1805200 geometry=686818827e6c6389 nodes=395 copy=true
+trace gpu vello 1 Charts false true decor=(0, 0) median=527709 p95=573500 sync=889708 sync95=1058875 checksum=5765c55cb1805200 geometry=686818827e6c6389 nodes=395 copy=true
+trace gpu vello 1 List true false decor=(5, 3) median=430291 p95=460000 sync=782667 sync95=920334 checksum=478fe8f03b4b3100 geometry=551bc06f9a13ba21 nodes=321 copy=true
+trace gpu vello 1 List true true decor=(0, 0) median=374667 p95=429958 sync=710208 sync95=839875 checksum=7819d9d858442100 geometry=551bc06f9a13ba21 nodes=321 copy=true
+trace gpu vello 1 List false false decor=(5, 3) median=428416 p95=453208 sync=756250 sync95=1009250 checksum=d96e9d5938596c00 geometry=e81bfdc03fdb2ee1 nodes=321 copy=true
+trace gpu vello 1 List false true decor=(0, 0) median=348875 p95=385541 sync=601083 sync95=757375 checksum=84eac8feb9670c00 geometry=e81bfdc03fdb2ee1 nodes=321 copy=true
+
+## cpu 2
+fusuma-dark-All                          mean  0.187  off edges   1 at (265, 143)  sumie   0.31 ms  vello_cpu   0.62 ms
+fusuma-dark-Foundations                  mean  0.145  off edges   1 at (265, 143)  sumie   0.28 ms  vello_cpu   0.60 ms
+fusuma-dark-Typography                   mean  0.152  off edges   1 at (265, 143)  sumie   0.23 ms  vello_cpu   0.56 ms
+fusuma-dark-Icons                        mean  0.317  off edges   1 at (265, 143)  sumie   0.23 ms  vello_cpu   0.58 ms
+fusuma-dark-Shape                        mean  0.151  off edges   1 at (265, 143)  sumie   0.28 ms  vello_cpu   0.62 ms
+fusuma-dark-Elevation                    mean  0.151  off edges   1 at (265, 143)  sumie   0.30 ms  vello_cpu   0.66 ms
+fusuma-dark-Motion                       mean  0.126  off edges   1 at (265, 143)  sumie   0.44 ms  vello_cpu   0.65 ms
+fusuma-dark-Effects                      mean  0.181  off edges   1 at (265, 143)  sumie   0.42 ms  vello_cpu   1.33 ms
+fusuma-dark-Buttons                      mean  0.197  off edges   1 at (265, 143)  sumie   0.25 ms  vello_cpu   0.66 ms
+fusuma-dark-List                         mean  0.123  off edges   1 at (265, 143)  sumie   0.20 ms  vello_cpu   0.44 ms
+fusuma-dark-Reading                      mean  0.262  off edges   1 at (265, 143)  sumie   0.25 ms  vello_cpu   0.72 ms
+fusuma-dark-Images                       mean  0.116  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.41 ms
+fusuma-dark-Vector                       mean  0.139  off edges   1 at (265, 143)  sumie   0.27 ms  vello_cpu   0.45 ms
+fusuma-dark-Data                         mean  0.114  off edges   1 at (265, 143)  sumie   0.30 ms  vello_cpu   0.50 ms
+fusuma-dark-Long list                    mean  0.128  off edges   1 at (265, 143)  sumie   0.17 ms  vello_cpu   0.44 ms
+fusuma-dark-Charts                       mean  0.265  off edges   1 at (265, 143)  sumie   0.57 ms  vello_cpu   0.74 ms
+fusuma-dark-Navigation                   mean  0.139  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.44 ms
+fusuma-dark-Bars                         mean  0.176  off edges   1 at (265, 143)  sumie   0.30 ms  vello_cpu   0.64 ms
+fusuma-dark-Components                   mean  0.163  off edges   1 at (265, 143)  sumie   0.32 ms  vello_cpu   0.71 ms
+fusuma-dark-Patterns                     mean  0.161  off edges   1 at (265, 143)  sumie   0.25 ms  vello_cpu   0.57 ms
+fusuma-dark-Selection                    mean  0.134  off edges   1 at (265, 143)  sumie   0.20 ms  vello_cpu   0.46 ms
+fusuma-dark-Controls                     mean  0.140  off edges   1 at (265, 143)  sumie   0.22 ms  vello_cpu   0.60 ms
+fusuma-dark-Text                         mean  0.127  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.49 ms
+fusuma-dark-Date and time                mean  0.160  off edges   1 at (265, 143)  sumie   0.25 ms  vello_cpu   0.56 ms
+fusuma-dark-Interaction                  mean  0.128  off edges   1 at (265, 143)  sumie   0.27 ms  vello_cpu   0.54 ms
+fusuma-dark-Pickers                      mean  0.121  off edges   1 at (265, 143)  sumie   0.25 ms  vello_cpu   0.50 ms
+fusuma-dark-Progress                     mean  0.118  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.46 ms
+fusuma-dark-Account                      mean  0.132  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.49 ms
+fusuma-dark-Climate                      mean  0.139  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.47 ms
+fusuma-dark-Agent grid                   mean  0.147  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.51 ms
+fusuma-dark-Agent detail                 mean  0.174  off edges   1 at (265, 143)  sumie   0.23 ms  vello_cpu   0.56 ms
+fusuma-dark-Agent watch                  mean  0.147  off edges   1 at (265, 143)  sumie   0.20 ms  vello_cpu   0.43 ms
+fusuma-light-All                         mean  0.189  off edges   1 at (265, 143)  sumie   0.31 ms  vello_cpu   0.64 ms
+fusuma-light-Foundations                 mean  0.155  off edges   1 at (265, 143)  sumie   0.26 ms  vello_cpu   0.56 ms
+fusuma-light-Typography                  mean  0.158  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.53 ms
+fusuma-light-Icons                       mean  0.332  off edges   1 at (265, 143)  sumie   0.22 ms  vello_cpu   0.52 ms
+fusuma-light-Shape                       mean  0.159  off edges   1 at (265, 143)  sumie   0.26 ms  vello_cpu   0.61 ms
+fusuma-light-Elevation                   mean  0.163  off edges   1 at (265, 143)  sumie   0.28 ms  vello_cpu   0.62 ms
+fusuma-light-Motion                      mean  0.140  off edges   1 at (265, 143)  sumie   0.42 ms  vello_cpu   0.64 ms
+fusuma-light-Effects                     mean  0.190  off edges   1 at (265, 143)  sumie   0.48 ms  vello_cpu   1.30 ms
+fusuma-light-Buttons                     mean  0.210  off edges   1 at (265, 143)  sumie   0.25 ms  vello_cpu   0.62 ms
+fusuma-light-List                        mean  0.129  off edges   1 at (265, 143)  sumie   0.18 ms  vello_cpu   0.46 ms
+fusuma-light-Reading                     mean  0.275  off edges   1 at (265, 143)  sumie   0.24 ms  vello_cpu   0.68 ms
+fusuma-light-Images                      mean  0.123  off edges   1 at (265, 143)  sumie   0.20 ms  vello_cpu   0.43 ms
+fusuma-light-Vector                      mean  0.143  off edges   1 at (265, 143)  sumie   0.29 ms  vello_cpu   0.46 ms
+fusuma-light-Data                        mean  0.121  off edges   1 at (265, 143)  sumie   0.32 ms  vello_cpu   0.52 ms
+fusuma-light-Long list                   mean  0.135  off edges   1 at (265, 143)  sumie   0.18 ms  vello_cpu   0.43 ms
+fusuma-light-Charts                      mean  0.275  off edges   1 at (265, 143)  sumie   0.62 ms  vello_cpu   0.72 ms
+fusuma-light-Navigation                  mean  0.146  off edges   1 at (265, 143)  sumie   0.20 ms  vello_cpu   0.45 ms
+fusuma-light-Bars                        mean  0.190  off edges   1 at (265, 143)  sumie   0.31 ms  vello_cpu   0.59 ms
+fusuma-light-Components                  mean  0.173  off edges   1 at (265, 143)  sumie   0.31 ms  vello_cpu   0.73 ms
+fusuma-light-Patterns                    mean  0.170  off edges   1 at (265, 143)  sumie   0.25 ms  vello_cpu   0.57 ms
+fusuma-light-Selection                   mean  0.142  off edges   1 at (265, 143)  sumie   0.19 ms  vello_cpu   0.43 ms
+fusuma-light-Controls                    mean  0.149  off edges   1 at (265, 143)  sumie   0.22 ms  vello_cpu   0.52 ms
+fusuma-light-Text                        mean  0.133  off edges   1 at (265, 143)  sumie   0.20 ms  vello_cpu   0.47 ms
+fusuma-light-Date and time               mean  0.167  off edges   1 at (265, 143)  sumie   0.23 ms  vello_cpu   0.61 ms
+fusuma-light-Interaction                 mean  0.135  off edges   1 at (265, 143)  sumie   0.25 ms  vello_cpu   0.51 ms
+fusuma-light-Pickers                     mean  0.127  off edges   1 at (265, 143)  sumie   0.25 ms  vello_cpu   0.52 ms
+fusuma-light-Progress                    mean  0.125  off edges   1 at (265, 143)  sumie   0.23 ms  vello_cpu   0.44 ms
+fusuma-light-Account                     mean  0.141  off edges   1 at (265, 143)  sumie   0.23 ms  vello_cpu   0.49 ms
+fusuma-light-Climate                     mean  0.148  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.48 ms
+fusuma-light-Agent grid                  mean  0.158  off edges   1 at (265, 143)  sumie   0.22 ms  vello_cpu   0.55 ms
+fusuma-light-Agent detail                mean  0.185  off edges   1 at (265, 143)  sumie   0.25 ms  vello_cpu   0.54 ms
+fusuma-light-Agent watch                 mean  0.156  off edges   1 at (265, 143)  sumie   0.20 ms  vello_cpu   0.48 ms
+cyberdeck-dark-All                       mean  0.216  off edges   1 at (263, 159)  sumie   0.64 ms  vello_cpu   0.81 ms
+cyberdeck-dark-Foundations               mean  0.200  off edges   1 at (263, 159)  sumie   0.59 ms  vello_cpu   0.74 ms
+cyberdeck-dark-Typography                mean  0.195  off edges   1 at (263, 159)  sumie   0.44 ms  vello_cpu   0.70 ms
+cyberdeck-dark-Icons                     mean  0.191  off edges   1 at (263, 159)  sumie   0.66 ms  vello_cpu   0.72 ms
+cyberdeck-dark-Shape                     mean  0.215  off edges   1 at (263, 159)  sumie   0.62 ms  vello_cpu   0.75 ms
+cyberdeck-dark-Motion                    mean  0.153  off edges   1 at (263, 159)  sumie   0.50 ms  vello_cpu   0.67 ms
+cyberdeck-dark-Effects                   mean  0.212  off edges   1 at (263, 159)  sumie   0.48 ms  vello_cpu   1.18 ms
+cyberdeck-dark-Buttons                   mean  0.218  off edges   1 at (263, 159)  sumie   0.40 ms  vello_cpu   0.70 ms
+cyberdeck-dark-List                      mean  0.142  off edges   1 at (263, 159)  sumie   0.57 ms  vello_cpu   0.56 ms
+cyberdeck-dark-Reading                   mean  0.276  off edges   1 at (263, 159)  sumie   0.32 ms  vello_cpu   0.64 ms
+cyberdeck-dark-Images                    mean  0.132  off edges   1 at (263, 159)  sumie   0.28 ms  vello_cpu   0.47 ms
+cyberdeck-dark-Vector                    mean  0.157  off edges   1 at (263, 159)  sumie   0.39 ms  vello_cpu   0.51 ms
+cyberdeck-dark-Data                      mean  0.133  off edges   1 at (263, 159)  sumie   0.44 ms  vello_cpu   0.55 ms
+cyberdeck-dark-Long list                 mean  0.148  off edges   1 at (263, 159)  sumie   0.28 ms  vello_cpu   0.49 ms
+cyberdeck-dark-Charts                    mean  0.299  off edges   1 at (263, 159)  sumie   0.68 ms  vello_cpu   0.83 ms
+cyberdeck-dark-Navigation                mean  0.149  off edges   1 at (263, 159)  sumie   0.41 ms  vello_cpu   0.51 ms
+cyberdeck-dark-Bars                      mean  0.182  off edges   1 at (263, 159)  sumie   0.53 ms  vello_cpu   0.73 ms
+cyberdeck-dark-Components                mean  0.201  off edges   1 at (263, 159)  sumie   0.57 ms  vello_cpu   0.76 ms
+cyberdeck-dark-Patterns                  mean  0.203  off edges   1 at (263, 159)  sumie   0.56 ms  vello_cpu   0.73 ms
+cyberdeck-dark-Selection                 mean  0.155  off edges   1 at (263, 159)  sumie   0.31 ms  vello_cpu   0.48 ms
+cyberdeck-dark-Controls                  mean  0.175  off edges   1 at (263, 159)  sumie   0.35 ms  vello_cpu   0.59 ms
+cyberdeck-dark-Text                      mean  0.152  off edges   1 at (263, 159)  sumie   0.31 ms  vello_cpu   0.52 ms
+cyberdeck-dark-Date and time             mean  0.171  off edges   1 at (263, 159)  sumie   0.37 ms  vello_cpu   0.63 ms
+cyberdeck-dark-Interaction               mean  0.165  off edges   1 at (263, 159)  sumie   0.43 ms  vello_cpu   0.65 ms
+cyberdeck-dark-Pickers                   mean  0.144  off edges   1 at (263, 159)  sumie   0.50 ms  vello_cpu   0.69 ms
+cyberdeck-dark-Progress                  mean  0.129  off edges   1 at (263, 159)  sumie   0.35 ms  vello_cpu   0.48 ms
+cyberdeck-dark-Account                   mean  0.157  off edges   1 at (263, 159)  sumie   0.33 ms  vello_cpu   0.53 ms
+cyberdeck-dark-Climate                   mean  0.148  off edges   1 at (263, 159)  sumie   0.50 ms  vello_cpu   0.56 ms
+cyberdeck-dark-Agent grid                mean  0.196  off edges   1 at (263, 159)  sumie   0.36 ms  vello_cpu   0.62 ms
+cyberdeck-dark-Agent detail              mean  0.227  off edges   1 at (263, 159)  sumie   0.37 ms  vello_cpu   0.59 ms
+cyberdeck-dark-Agent watch               mean  0.154  off edges   1 at (263, 159)  sumie   0.29 ms  vello_cpu   0.53 ms
+cyberdeck-light-All                      mean  0.221  off edges   0 at (0, 0)  sumie   0.65 ms  vello_cpu   0.76 ms
+cyberdeck-light-Foundations              mean  0.211  off edges   0 at (0, 0)  sumie   0.57 ms  vello_cpu   0.69 ms
+cyberdeck-light-Typography               mean  0.202  off edges   0 at (0, 0)  sumie   0.45 ms  vello_cpu   0.65 ms
+cyberdeck-light-Icons                    mean  0.197  off edges   0 at (0, 0)  sumie   0.67 ms  vello_cpu   0.71 ms
+cyberdeck-light-Shape                    mean  0.225  off edges   0 at (0, 0)  sumie   0.63 ms  vello_cpu   0.81 ms
+cyberdeck-light-Motion                   mean  0.168  off edges   0 at (0, 0)  sumie   0.50 ms  vello_cpu   0.70 ms
+cyberdeck-light-Effects                  mean  0.221  off edges   0 at (0, 0)  sumie   0.46 ms  vello_cpu   1.30 ms
+cyberdeck-light-Buttons                  mean  0.232  off edges   0 at (0, 0)  sumie   0.42 ms  vello_cpu   0.74 ms
+cyberdeck-light-List                     mean  0.148  off edges   0 at (0, 0)  sumie   0.61 ms  vello_cpu   0.60 ms
+cyberdeck-light-Reading                  mean  0.289  off edges   0 at (0, 0)  sumie   0.32 ms  vello_cpu   0.69 ms
+cyberdeck-light-Images                   mean  0.140  off edges   0 at (0, 0)  sumie   0.28 ms  vello_cpu   0.49 ms
+cyberdeck-light-Vector                   mean  0.160  off edges   0 at (0, 0)  sumie   0.41 ms  vello_cpu   0.51 ms
+cyberdeck-light-Data                     mean  0.140  off edges   0 at (0, 0)  sumie   0.44 ms  vello_cpu   0.56 ms
+cyberdeck-light-Long list                mean  0.155  off edges   0 at (0, 0)  sumie   0.29 ms  vello_cpu   0.49 ms
+cyberdeck-light-Charts                   mean  0.302  off edges   0 at (0, 0)  sumie   0.69 ms  vello_cpu   0.82 ms
+cyberdeck-light-Navigation               mean  0.155  off edges   0 at (0, 0)  sumie   0.43 ms  vello_cpu   0.54 ms
+cyberdeck-light-Bars                     mean  0.192  off edges   0 at (0, 0)  sumie   0.54 ms  vello_cpu   0.71 ms
+cyberdeck-light-Components               mean  0.210  off edges   0 at (0, 0)  sumie   0.57 ms  vello_cpu   0.79 ms
+cyberdeck-light-Patterns                 mean  0.213  off edges   0 at (0, 0)  sumie   0.57 ms  vello_cpu   0.74 ms
+cyberdeck-light-Selection                mean  0.163  off edges   0 at (0, 0)  sumie   0.31 ms  vello_cpu   0.52 ms
+cyberdeck-light-Controls                 mean  0.186  off edges   0 at (0, 0)  sumie   0.35 ms  vello_cpu   0.62 ms
+cyberdeck-light-Text                     mean  0.159  off edges   0 at (0, 0)  sumie   0.31 ms  vello_cpu   0.55 ms
+cyberdeck-light-Date and time            mean  0.178  off edges   0 at (0, 0)  sumie   0.40 ms  vello_cpu   0.67 ms
+cyberdeck-light-Interaction              mean  0.172  off edges   0 at (0, 0)  sumie   0.45 ms  vello_cpu   0.65 ms
+cyberdeck-light-Pickers                  mean  0.150  off edges   0 at (0, 0)  sumie   0.50 ms  vello_cpu   0.65 ms
+cyberdeck-light-Progress                 mean  0.135  off edges   0 at (0, 0)  sumie   0.35 ms  vello_cpu   0.54 ms
+cyberdeck-light-Account                  mean  0.166  off edges   0 at (0, 0)  sumie   0.35 ms  vello_cpu   0.55 ms
+cyberdeck-light-Climate                  mean  0.156  off edges   0 at (0, 0)  sumie   0.54 ms  vello_cpu   0.60 ms
+cyberdeck-light-Agent grid               mean  0.208  off edges   0 at (0, 0)  sumie   0.37 ms  vello_cpu   0.66 ms
+cyberdeck-light-Agent detail             mean  0.240  off edges   0 at (0, 0)  sumie   0.38 ms  vello_cpu   0.65 ms
+cyberdeck-light-Agent watch              mean  0.162  off edges   0 at (0, 0)  sumie   0.31 ms  vello_cpu   0.63 ms
+worst mean 0.332 on fusuma-light-Icons; largest off edges 1
+fusuma: sumie 16.9 ms, vello_cpu 36.6 ms
+cyberdeck: sumie 28.0 ms, vello_cpu 40.5 ms
+
+## gpu 2
+fusuma-dark-All                          sumie   0.83 ms (in a row  0.72)  vello   0.81 ms (in a row  0.58)  apart 0.185
+fusuma-dark-Foundations                  sumie   0.43 ms (in a row  0.26)  vello   0.70 ms (in a row  0.51)  apart 0.144
+fusuma-dark-Typography                   sumie   0.41 ms (in a row  0.16)  vello   0.70 ms (in a row  0.45)  apart 0.151
+fusuma-dark-Icons                        sumie   0.35 ms (in a row  0.21)  vello   0.65 ms (in a row  0.47)  apart 0.316
+fusuma-dark-Shape                        sumie   0.43 ms (in a row  0.19)  vello   0.76 ms (in a row  0.57)  apart 0.150
+fusuma-dark-Elevation                    sumie   0.50 ms (in a row  0.28)  vello   0.74 ms (in a row  0.57)  apart 0.151
+fusuma-dark-Motion                       sumie   0.47 ms (in a row  0.23)  vello   0.74 ms (in a row  0.57)  apart 0.126
+fusuma-dark-Effects                      sumie   0.70 ms (in a row  0.45)  vello   1.82 ms (in a row  2.16)  apart 0.182
+fusuma-dark-Buttons                      sumie   0.50 ms (in a row  0.37)  vello   0.84 ms (in a row  0.59)  apart 0.196
+fusuma-dark-List                         sumie   0.45 ms (in a row  0.41)  vello   0.63 ms (in a row  0.39)  apart 0.122
+fusuma-dark-Reading                      sumie   0.51 ms (in a row  0.36)  vello   0.89 ms (in a row  0.62)  apart 0.260
+fusuma-dark-Images                       sumie   0.48 ms (in a row  0.29)  vello   0.73 ms (in a row  0.48)  apart 0.115
+fusuma-dark-Vector                       sumie   0.47 ms (in a row  0.41)  vello   0.60 ms (in a row  0.39)  apart 0.138
+fusuma-dark-Data                         sumie   0.33 ms (in a row  0.11)  vello   0.64 ms (in a row  0.42)  apart 0.113
+fusuma-dark-Long list                    sumie   0.42 ms (in a row  0.22)  vello   0.60 ms (in a row  0.37)  apart 0.127
+fusuma-dark-Charts                       sumie   0.79 ms (in a row  0.50)  vello   0.79 ms (in a row  0.60)  apart 0.220
+fusuma-dark-Navigation                   sumie   0.46 ms (in a row  0.17)  vello   0.57 ms (in a row  0.41)  apart 0.138
+fusuma-dark-Bars                         sumie   0.40 ms (in a row  0.20)  vello   0.72 ms (in a row  0.52)  apart 0.175
+fusuma-dark-Components                   sumie   0.39 ms (in a row  0.18)  vello   0.79 ms (in a row  0.58)  apart 0.161
+fusuma-dark-Patterns                     sumie   0.37 ms (in a row  0.19)  vello   0.74 ms (in a row  0.52)  apart 0.160
+fusuma-dark-Selection                    sumie   0.35 ms (in a row  0.16)  vello   0.56 ms (in a row  0.37)  apart 0.133
+fusuma-dark-Controls                     sumie   0.35 ms (in a row  0.21)  vello   0.64 ms (in a row  0.45)  apart 0.139
+fusuma-dark-Text                         sumie   0.37 ms (in a row  0.16)  vello   0.61 ms (in a row  0.43)  apart 0.126
+fusuma-dark-Date and time                sumie   0.43 ms (in a row  0.26)  vello   0.64 ms (in a row  0.46)  apart 0.159
+fusuma-dark-Interaction                  sumie   0.51 ms (in a row  0.37)  vello   0.66 ms (in a row  0.44)  apart 0.128
+fusuma-dark-Pickers                      sumie   0.52 ms (in a row  0.42)  vello   0.62 ms (in a row  0.44)  apart 0.120
+fusuma-dark-Progress                     sumie   0.43 ms (in a row  0.29)  vello   0.56 ms (in a row  0.35)  apart 0.117
+fusuma-dark-Account                      sumie   0.32 ms (in a row  0.34)  vello   0.64 ms (in a row  0.42)  apart 0.132
+fusuma-dark-Climate                      sumie   0.52 ms (in a row  0.33)  vello   0.61 ms (in a row  0.42)  apart 0.138
+fusuma-dark-Agent grid                   sumie   0.46 ms (in a row  0.21)  vello   0.69 ms (in a row  0.47)  apart 0.147
+fusuma-dark-Agent detail                 sumie   0.46 ms (in a row  0.32)  vello   0.75 ms (in a row  0.48)  apart 0.173
+fusuma-dark-Agent watch                  sumie   0.42 ms (in a row  0.33)  vello   0.59 ms (in a row  0.38)  apart 0.146
+fusuma-light-All                         sumie   0.65 ms (in a row  0.45)  vello   0.75 ms (in a row  0.55)  apart 0.188
+fusuma-light-Foundations                 sumie   0.50 ms (in a row  0.44)  vello   0.85 ms (in a row  0.52)  apart 0.154
+fusuma-light-Typography                  sumie   0.45 ms (in a row  0.27)  vello   0.78 ms (in a row  0.48)  apart 0.157
+fusuma-light-Icons                       sumie   0.50 ms (in a row  0.24)  vello   0.73 ms (in a row  0.59)  apart 0.331
+fusuma-light-Shape                       sumie   0.62 ms (in a row  0.34)  vello   0.89 ms (in a row  0.60)  apart 0.158
+fusuma-light-Elevation                   sumie   0.64 ms (in a row  0.43)  vello   1.01 ms (in a row  0.64)  apart 0.162
+fusuma-light-Motion                      sumie   0.60 ms (in a row  0.27)  vello   0.86 ms (in a row  0.60)  apart 0.139
+fusuma-light-Effects                     sumie   0.64 ms (in a row  0.47)  vello   1.78 ms (in a row  1.99)  apart 0.189
+fusuma-light-Buttons                     sumie   0.47 ms (in a row  0.20)  vello   0.94 ms (in a row  0.59)  apart 0.209
+fusuma-light-List                        sumie   0.47 ms (in a row  0.22)  vello   0.60 ms (in a row  0.39)  apart 0.128
+fusuma-light-Reading                     sumie   0.48 ms (in a row  0.29)  vello   0.88 ms (in a row  0.68)  apart 0.273
+fusuma-light-Images                      sumie   0.49 ms (in a row  0.49)  vello   0.78 ms (in a row  0.47)  apart 0.123
+fusuma-light-Vector                      sumie   0.51 ms (in a row  0.41)  vello   0.74 ms (in a row  0.43)  apart 0.142
+fusuma-light-Data                        sumie   0.54 ms (in a row  0.46)  vello   0.70 ms (in a row  0.47)  apart 0.120
+fusuma-light-Long list                   sumie   0.45 ms (in a row  0.25)  vello   0.59 ms (in a row  0.38)  apart 0.134
+fusuma-light-Charts                      sumie   0.80 ms (in a row  0.39)  vello   0.84 ms (in a row  0.61)  apart 0.248
+fusuma-light-Navigation                  sumie   0.53 ms (in a row  0.16)  vello   0.63 ms (in a row  0.40)  apart 0.145
+fusuma-light-Bars                        sumie   0.45 ms (in a row  0.20)  vello   0.80 ms (in a row  0.54)  apart 0.189
+fusuma-light-Components                  sumie   0.41 ms (in a row  0.18)  vello   0.84 ms (in a row  0.58)  apart 0.171
+fusuma-light-Patterns                    sumie   0.40 ms (in a row  0.17)  vello   0.80 ms (in a row  0.53)  apart 0.168
+fusuma-light-Selection                   sumie   0.36 ms (in a row  0.21)  vello   0.56 ms (in a row  0.39)  apart 0.141
+fusuma-light-Controls                    sumie   0.42 ms (in a row  0.21)  vello   0.64 ms (in a row  0.49)  apart 0.148
+fusuma-light-Text                        sumie   0.43 ms (in a row  0.23)  vello   0.61 ms (in a row  0.44)  apart 0.132
+fusuma-light-Date and time               sumie   0.52 ms (in a row  0.37)  vello   0.88 ms (in a row  0.51)  apart 0.166
+fusuma-light-Interaction                 sumie   0.53 ms (in a row  0.60)  vello   0.77 ms (in a row  0.50)  apart 0.134
+fusuma-light-Pickers                     sumie   0.57 ms (in a row  0.49)  vello   0.71 ms (in a row  0.46)  apart 0.126
+fusuma-light-Progress                    sumie   0.45 ms (in a row  0.34)  vello   0.74 ms (in a row  0.40)  apart 0.124
+fusuma-light-Account                     sumie   0.48 ms (in a row  0.42)  vello   0.63 ms (in a row  0.46)  apart 0.140
+fusuma-light-Climate                     sumie   0.70 ms (in a row  0.33)  vello   0.69 ms (in a row  0.43)  apart 0.147
+fusuma-light-Agent grid                  sumie   0.45 ms (in a row  0.24)  vello   0.72 ms (in a row  0.50)  apart 0.156
+fusuma-light-Agent detail                sumie   0.52 ms (in a row  0.29)  vello   0.74 ms (in a row  0.56)  apart 0.184
+fusuma-light-Agent watch                 sumie   0.43 ms (in a row  0.31)  vello   0.70 ms (in a row  0.42)  apart 0.155
+cyberdeck-dark-All                       sumie   0.75 ms (in a row  0.49)  vello   0.92 ms (in a row  0.69)  apart 0.214
+cyberdeck-dark-Foundations               sumie   0.61 ms (in a row  0.28)  vello   0.83 ms (in a row  0.67)  apart 0.199
+cyberdeck-dark-Typography                sumie   0.53 ms (in a row  0.24)  vello   0.88 ms (in a row  0.63)  apart 0.195
+cyberdeck-dark-Icons                     sumie   0.56 ms (in a row  0.30)  vello   0.87 ms (in a row  0.66)  apart 0.186
+cyberdeck-dark-Shape                     sumie   0.57 ms (in a row  0.37)  vello   0.92 ms (in a row  0.73)  apart 0.213
+cyberdeck-dark-Motion                    sumie   0.61 ms (in a row  0.36)  vello   1.01 ms (in a row  0.60)  apart 0.153
+cyberdeck-dark-Effects                   sumie   0.97 ms (in a row  0.61)  vello   1.44 ms (in a row  1.16)  apart 0.211
+cyberdeck-dark-Buttons                   sumie   0.52 ms (in a row  0.25)  vello   0.95 ms (in a row  0.66)  apart 0.217
+cyberdeck-dark-List                      sumie   0.53 ms (in a row  0.27)  vello   0.97 ms (in a row  0.62)  apart 0.144
+cyberdeck-dark-Reading                   sumie   0.50 ms (in a row  0.22)  vello   0.92 ms (in a row  0.63)  apart 0.275
+cyberdeck-dark-Images                    sumie   0.52 ms (in a row  0.30)  vello   0.89 ms (in a row  0.57)  apart 0.142
+cyberdeck-dark-Vector                    sumie   0.64 ms (in a row  0.46)  vello   0.83 ms (in a row  0.47)  apart 0.156
+cyberdeck-dark-Data                      sumie   0.57 ms (in a row  0.36)  vello   1.02 ms (in a row  0.50)  apart 0.131
+cyberdeck-dark-Long list                 sumie   0.61 ms (in a row  0.42)  vello   0.72 ms (in a row  0.46)  apart 0.147
+cyberdeck-dark-Charts                    sumie   0.96 ms (in a row  0.69)  vello   0.93 ms (in a row  0.68)  apart 0.244
+cyberdeck-dark-Navigation                sumie   0.63 ms (in a row  0.38)  vello   0.71 ms (in a row  0.53)  apart 0.149
+cyberdeck-dark-Bars                      sumie   0.60 ms (in a row  0.36)  vello   0.91 ms (in a row  0.66)  apart 0.181
+cyberdeck-dark-Components                sumie   0.64 ms (in a row  0.38)  vello   1.16 ms (in a row  0.74)  apart 0.198
+cyberdeck-dark-Patterns                  sumie   0.61 ms (in a row  0.43)  vello   0.92 ms (in a row  0.71)  apart 0.203
+cyberdeck-dark-Selection                 sumie   0.45 ms (in a row  0.24)  vello   0.65 ms (in a row  0.44)  apart 0.154
+cyberdeck-dark-Controls                  sumie   0.52 ms (in a row  0.24)  vello   0.82 ms (in a row  0.52)  apart 0.174
+cyberdeck-dark-Text                      sumie   0.54 ms (in a row  0.24)  vello   0.83 ms (in a row  0.48)  apart 0.151
+cyberdeck-dark-Date and time             sumie   0.53 ms (in a row  0.34)  vello   0.83 ms (in a row  0.53)  apart 0.170
+cyberdeck-dark-Interaction               sumie   0.64 ms (in a row  0.35)  vello   0.75 ms (in a row  0.62)  apart 0.164
+cyberdeck-dark-Pickers                   sumie   0.61 ms (in a row  0.45)  vello   0.90 ms (in a row  0.63)  apart 0.144
+cyberdeck-dark-Progress                  sumie   0.71 ms (in a row  0.43)  vello   0.67 ms (in a row  0.44)  apart 0.128
+cyberdeck-dark-Account                   sumie   0.77 ms (in a row  0.53)  vello   0.71 ms (in a row  0.50)  apart 0.157
+cyberdeck-dark-Climate                   sumie   0.63 ms (in a row  0.32)  vello   0.77 ms (in a row  0.51)  apart 0.149
+cyberdeck-dark-Agent grid                sumie   0.55 ms (in a row  0.28)  vello   0.82 ms (in a row  0.62)  apart 0.195
+cyberdeck-dark-Agent detail              sumie   0.49 ms (in a row  0.24)  vello   0.85 ms (in a row  0.61)  apart 0.226
+cyberdeck-dark-Agent watch               sumie   0.47 ms (in a row  0.24)  vello   0.72 ms (in a row  0.45)  apart 0.153
+cyberdeck-light-All                      sumie   0.79 ms (in a row  0.39)  vello   1.04 ms (in a row  0.73)  apart 0.219
+cyberdeck-light-Foundations              sumie   0.66 ms (in a row  0.31)  vello   0.99 ms (in a row  0.68)  apart 0.210
+cyberdeck-light-Typography               sumie   0.49 ms (in a row  0.28)  vello   0.85 ms (in a row  0.62)  apart 0.201
+cyberdeck-light-Icons                    sumie   0.66 ms (in a row  0.35)  vello   0.91 ms (in a row  0.69)  apart 0.193
+cyberdeck-light-Shape                    sumie   0.59 ms (in a row  0.37)  vello   0.98 ms (in a row  0.72)  apart 0.223
+cyberdeck-light-Motion                   sumie   0.59 ms (in a row  0.31)  vello   0.90 ms (in a row  0.62)  apart 0.167
+cyberdeck-light-Effects                  sumie   0.79 ms (in a row  0.45)  vello   1.53 ms (in a row  1.07)  apart 0.221
+cyberdeck-light-Buttons                  sumie   0.56 ms (in a row  0.26)  vello   0.88 ms (in a row  0.61)  apart 0.231
+cyberdeck-light-List                     sumie   0.52 ms (in a row  0.35)  vello   0.81 ms (in a row  0.54)  apart 0.147
+cyberdeck-light-Reading                  sumie   0.52 ms (in a row  0.27)  vello   0.80 ms (in a row  0.57)  apart 0.287
+cyberdeck-light-Images                   sumie   0.56 ms (in a row  0.34)  vello   0.74 ms (in a row  0.52)  apart 0.150
+cyberdeck-light-Vector                   sumie   0.56 ms (in a row  0.41)  vello   0.68 ms (in a row  0.43)  apart 0.160
+cyberdeck-light-Data                     sumie   0.57 ms (in a row  0.38)  vello   0.84 ms (in a row  0.48)  apart 0.139
+cyberdeck-light-Long list                sumie   0.48 ms (in a row  0.27)  vello   0.70 ms (in a row  0.47)  apart 0.154
+cyberdeck-light-Charts                   sumie   1.09 ms (in a row  0.55)  vello   0.94 ms (in a row  0.65)  apart 0.273
+cyberdeck-light-Navigation               sumie   0.57 ms (in a row  0.33)  vello   0.70 ms (in a row  0.46)  apart 0.154
+cyberdeck-light-Bars                     sumie   0.61 ms (in a row  0.41)  vello   0.83 ms (in a row  0.64)  apart 0.191
+cyberdeck-light-Components               sumie   0.60 ms (in a row  0.41)  vello   1.01 ms (in a row  0.64)  apart 0.208
+cyberdeck-light-Patterns                 sumie   0.59 ms (in a row  0.41)  vello   0.92 ms (in a row  0.68)  apart 0.212
+cyberdeck-light-Selection                sumie   0.52 ms (in a row  0.34)  vello   0.63 ms (in a row  0.41)  apart 0.162
+cyberdeck-light-Controls                 sumie   0.51 ms (in a row  0.27)  vello   0.69 ms (in a row  0.51)  apart 0.185
+cyberdeck-light-Text                     sumie   0.50 ms (in a row  0.25)  vello   0.66 ms (in a row  0.45)  apart 0.158
+cyberdeck-light-Date and time            sumie   0.55 ms (in a row  0.38)  vello   0.71 ms (in a row  0.55)  apart 0.177
+cyberdeck-light-Interaction              sumie   0.59 ms (in a row  0.42)  vello   0.80 ms (in a row  0.52)  apart 0.172
+cyberdeck-light-Pickers                  sumie   0.61 ms (in a row  0.34)  vello   0.80 ms (in a row  0.56)  apart 0.149
+cyberdeck-light-Progress                 sumie   0.44 ms (in a row  0.30)  vello   0.61 ms (in a row  0.43)  apart 0.135
+cyberdeck-light-Account                  sumie   0.46 ms (in a row  0.22)  vello   0.67 ms (in a row  0.44)  apart 0.165
+cyberdeck-light-Climate                  sumie   0.55 ms (in a row  0.31)  vello   0.69 ms (in a row  0.49)  apart 0.156
+cyberdeck-light-Agent grid               sumie   0.47 ms (in a row  0.32)  vello   0.73 ms (in a row  0.53)  apart 0.207
+cyberdeck-light-Agent detail             sumie   0.54 ms (in a row  0.34)  vello   0.74 ms (in a row  0.53)  apart 0.239
+cyberdeck-light-Agent watch              sumie   0.46 ms (in a row  0.30)  vello   0.63 ms (in a row  0.40)  apart 0.161
+fusuma: sumie 31.3 ms (in a row 19.6), vello 48.2 ms (in a row 34.5)
+cyberdeck: sumie 36.8 ms (in a row 21.7), vello 52.5 ms (in a row 36.4)
+pages where sumie is a fifth slower or more in a row: ["fusuma-dark-All"]; most apart 0.331
+
+## layout 2
+838 boxes from scratch: tsubo 33.3 us, Taffy 86.4 us (2.6x)
+1601 boxes: from scratch 69.3 us; a text that changed in its card 1.81 us (38x); one that got taller, moving every card under it 22.2 us (3.1x)
+texts that wrap, (us, measured, placed): from scratch (72.8, 1601, 0); a text that changed in its card (1.8, 2, 0); one that got taller (21.9, 2, 1600)
+plain: 36, 35, 36, 36 ns a child at 100, 400, 1600, 6400 children
+dense: 43, 42, 46, 46 ns a child at 100, 400, 1600, 6400 children
+row spans: 51, 49, 51, 50 ns a child at 100, 400, 1600, 6400 children
+dense, row spans: 113, 234, 1214, 4281 ns a child at 100, 400, 1600, 6400 children
+600 boxes in a wrapping row that changes width: tsubo 17.3 us, Taffy 47.4 us (2.7x)
+index: 24 bytes per entry on this host
+plain-matched 6400 median 0.398 ms/layout (7 samples of 10)
+dense-ordered 6400 median 0.270 ms/layout (7 samples of 10)
+dense-holes-fallback 6400 median 33.480 ms/layout (7 samples of 10)
+dense-holes-indexed 1600 median 0.338 ms/layout (7 samples of 10)
+dense-holes-indexed 6400 median 1.583 ms/layout (7 samples of 10)
+
+## cpu-sumie 2
+trace cpu sumie 0 Data true false decor=(0, 0) median=296500 p95=307500 checksum=adb7b189d13aa100 geometry=4ae922868d36c107 nodes=429
+trace cpu sumie 0 Data true true decor=(0, 0) median=293833 p95=302625 checksum=adb7b189d13aa100 geometry=4ae922868d36c107 nodes=429
+trace cpu sumie 0 Data false false decor=(0, 0) median=294667 p95=306958 checksum=27333e3ddf080b00 geometry=554bdf8fd542ffc7 nodes=429
+trace cpu sumie 0 Data false true decor=(0, 0) median=293084 p95=304791 checksum=27333e3ddf080b00 geometry=554bdf8fd542ffc7 nodes=429
+trace cpu sumie 1 Data true false decor=(5, 3) median=421709 p95=434125 checksum=35f49d886a3a5300 geometry=125b222e1a6bd994 nodes=424
+trace cpu sumie 1 Data true true decor=(0, 0) median=422083 p95=440750 checksum=35f49d886a3a5300 geometry=125b222e1a6bd994 nodes=424
+trace cpu sumie 1 Data false false decor=(5, 3) median=424625 p95=439916 checksum=2b437b7d17211f00 geometry=82e8632933f7f4d4 nodes=424
+trace cpu sumie 1 Data false true decor=(0, 0) median=423792 p95=437833 checksum=2b437b7d17211f00 geometry=82e8632933f7f4d4 nodes=424
+trace cpu sumie 1 Charts true false decor=(5, 3) median=653583 p95=677709 checksum=5595b6a2f0761900 geometry=b2b6ffc8fea84ec9 nodes=395
+trace cpu sumie 1 Charts true true decor=(0, 0) median=653208 p95=668958 checksum=5595b6a2f0761900 geometry=b2b6ffc8fea84ec9 nodes=395
+trace cpu sumie 1 Charts false false decor=(5, 3) median=652125 p95=673792 checksum=850321b613970100 geometry=686818827e6c6389 nodes=395
+trace cpu sumie 1 Charts false true decor=(0, 0) median=655083 p95=674542 checksum=850321b613970100 geometry=686818827e6c6389 nodes=395
+trace cpu sumie 1 List true false decor=(5, 3) median=602291 p95=633959 checksum=1c8d6868d880ed00 geometry=551bc06f9a13ba21 nodes=321
+trace cpu sumie 1 List true true decor=(0, 0) median=294209 p95=307042 checksum=a626acdb618a6700 geometry=551bc06f9a13ba21 nodes=321
+trace cpu sumie 1 List false false decor=(5, 3) median=584625 p95=602208 checksum=e55900e41de97300 geometry=e81bfdc03fdb2ee1 nodes=321
+trace cpu sumie 1 List false true decor=(0, 0) median=294084 p95=302125 checksum=625a43b7f9c95400 geometry=e81bfdc03fdb2ee1 nodes=321
+
+## cpu-vello 2
+trace cpu vello 0 Data true false decor=(0, 0) median=467208 p95=488083 checksum=cd112c86f5369600 geometry=4ae922868d36c107 nodes=429
+trace cpu vello 0 Data true true decor=(0, 0) median=466084 p95=484875 checksum=cd112c86f5369600 geometry=4ae922868d36c107 nodes=429
+trace cpu vello 0 Data false false decor=(0, 0) median=467375 p95=484042 checksum=6ffe3363de197700 geometry=554bdf8fd542ffc7 nodes=429
+trace cpu vello 0 Data false true decor=(0, 0) median=466541 p95=489334 checksum=6ffe3363de197700 geometry=554bdf8fd542ffc7 nodes=429
+trace cpu vello 1 Data true false decor=(5, 3) median=522292 p95=564458 checksum=5b6ed026bee6ae00 geometry=125b222e1a6bd994 nodes=424
+trace cpu vello 1 Data true true decor=(0, 0) median=521459 p95=538459 checksum=5b6ed026bee6ae00 geometry=125b222e1a6bd994 nodes=424
+trace cpu vello 1 Data false false decor=(5, 3) median=522458 p95=549334 checksum=7404ad1bb8faf700 geometry=82e8632933f7f4d4 nodes=424
+trace cpu vello 1 Data false true decor=(0, 0) median=523417 p95=549541 checksum=7404ad1bb8faf700 geometry=82e8632933f7f4d4 nodes=424
+trace cpu vello 1 Charts true false decor=(5, 3) median=720417 p95=745000 checksum=a457b8411e9ff200 geometry=b2b6ffc8fea84ec9 nodes=395
+trace cpu vello 1 Charts true true decor=(0, 0) median=737917 p95=885792 checksum=a457b8411e9ff200 geometry=b2b6ffc8fea84ec9 nodes=395
+trace cpu vello 1 Charts false false decor=(5, 3) median=722333 p95=755666 checksum=f9ac7c2cd96abc00 geometry=686818827e6c6389 nodes=395
+trace cpu vello 1 Charts false true decor=(0, 0) median=746250 p95=822250 checksum=f9ac7c2cd96abc00 geometry=686818827e6c6389 nodes=395
+trace cpu vello 1 List true false decor=(5, 3) median=552917 p95=599709 checksum=2d5134d476433000 geometry=551bc06f9a13ba21 nodes=321
+trace cpu vello 1 List true true decor=(0, 0) median=452959 p95=466583 checksum=66782e3e6aadee00 geometry=551bc06f9a13ba21 nodes=321
+trace cpu vello 1 List false false decor=(5, 3) median=548750 p95=573958 checksum=1cdc2fc39b52b800 geometry=e81bfdc03fdb2ee1 nodes=321
+trace cpu vello 1 List false true decor=(0, 0) median=453459 p95=465750 checksum=d2188d048bbabe00 geometry=e81bfdc03fdb2ee1 nodes=321
+
+## gpu-sumie 2
+trace gpu sumie 0 Data true false decor=(0, 0) median=83458 p95=137750 sync=329042 sync95=955125 checksum=adb7b189d13aa100 geometry=4ae922868d36c107 nodes=429 copy=true
+trace gpu sumie 0 Data true true decor=(0, 0) median=83208 p95=131375 sync=327375 sync95=837375 checksum=adb7b189d13aa100 geometry=4ae922868d36c107 nodes=429 copy=true
+trace gpu sumie 0 Data false false decor=(0, 0) median=83375 p95=122958 sync=325958 sync95=837833 checksum=27333e3ddf080b00 geometry=554bdf8fd542ffc7 nodes=429 copy=true
+trace gpu sumie 0 Data false true decor=(0, 0) median=82042 p95=122083 sync=323833 sync95=832917 checksum=27333e3ddf080b00 geometry=554bdf8fd542ffc7 nodes=429 copy=true
+trace gpu sumie 1 Data true false decor=(5, 3) median=116500 p95=157000 sync=365333 sync95=908333 checksum=35f49d886a3a5300 geometry=125b222e1a6bd994 nodes=424 copy=true
+trace gpu sumie 1 Data true true decor=(0, 0) median=116042 p95=168833 sync=366417 sync95=896417 checksum=35f49d886a3a5300 geometry=125b222e1a6bd994 nodes=424 copy=true
+trace gpu sumie 1 Data false false decor=(5, 3) median=116292 p95=158375 sync=365959 sync95=907959 checksum=2b437b7d17211f00 geometry=82e8632933f7f4d4 nodes=424 copy=true
+trace gpu sumie 1 Data false true decor=(0, 0) median=114833 p95=121916 sync=360875 sync95=378375 checksum=2b437b7d17211f00 geometry=82e8632933f7f4d4 nodes=424 copy=true
+trace gpu sumie 1 Charts true false decor=(5, 3) median=244958 p95=284875 sync=569333 sync95=1239292 checksum=5595b6a2f0761900 geometry=b2b6ffc8fea84ec9 nodes=395 copy=true
+trace gpu sumie 1 Charts true true decor=(0, 0) median=243334 p95=262041 sync=565625 sync95=1178125 checksum=5595b6a2f0761900 geometry=b2b6ffc8fea84ec9 nodes=395 copy=true
+trace gpu sumie 1 Charts false false decor=(5, 3) median=243291 p95=259625 sync=564791 sync95=1181542 checksum=850321b613970100 geometry=686818827e6c6389 nodes=395 copy=true
+trace gpu sumie 1 Charts false true decor=(0, 0) median=246500 p95=309125 sync=580458 sync95=1185333 checksum=850321b613970100 geometry=686818827e6c6389 nodes=395 copy=true
+trace gpu sumie 1 List true false decor=(5, 3) median=108125 p95=158917 sync=354959 sync95=875542 checksum=1c8d6868d880ed00 geometry=551bc06f9a13ba21 nodes=321 copy=true
+trace gpu sumie 1 List true true decor=(0, 0) median=103459 p95=139708 sync=345792 sync95=850208 checksum=a626acdb618a6700 geometry=551bc06f9a13ba21 nodes=321 copy=true
+trace gpu sumie 1 List false false decor=(5, 3) median=108041 p95=143709 sync=353750 sync95=825958 checksum=e55900e41de97300 geometry=e81bfdc03fdb2ee1 nodes=321 copy=true
+trace gpu sumie 1 List false true decor=(0, 0) median=103625 p95=139583 sync=345292 sync95=812125 checksum=625a43b7f9c95400 geometry=e81bfdc03fdb2ee1 nodes=321 copy=true
+
+## gpu-vello 2
+trace gpu vello 0 Data true false decor=(0, 0) median=357333 p95=401083 sync=684250 sync95=992250 checksum=c7de71502bebdb00 geometry=4ae922868d36c107 nodes=429 copy=true
+trace gpu vello 0 Data true true decor=(0, 0) median=353500 p95=397417 sync=680208 sync95=787667 checksum=c7de71502bebdb00 geometry=4ae922868d36c107 nodes=429 copy=true
+trace gpu vello 0 Data false false decor=(0, 0) median=352042 p95=400458 sync=680250 sync95=795375 checksum=ae4c0a3143314600 geometry=554bdf8fd542ffc7 nodes=429 copy=true
+trace gpu vello 0 Data false true decor=(0, 0) median=351125 p95=381333 sync=681417 sync95=791167 checksum=ae4c0a3143314600 geometry=554bdf8fd542ffc7 nodes=429 copy=true
+trace gpu vello 1 Data true false decor=(5, 3) median=395167 p95=425625 sync=748542 sync95=838750 checksum=c6a8f551ce87c900 geometry=125b222e1a6bd994 nodes=424 copy=true
+trace gpu vello 1 Data true true decor=(0, 0) median=394083 p95=433042 sync=742375 sync95=846375 checksum=c6a8f551ce87c900 geometry=125b222e1a6bd994 nodes=424 copy=true
+trace gpu vello 1 Data false false decor=(5, 3) median=394833 p95=417583 sync=747708 sync95=868416 checksum=92483d58dac9de00 geometry=82e8632933f7f4d4 nodes=424 copy=true
+trace gpu vello 1 Data false true decor=(0, 0) median=389709 p95=417958 sync=745625 sync95=831125 checksum=92483d58dac9de00 geometry=82e8632933f7f4d4 nodes=424 copy=true
+trace gpu vello 1 Charts true false decor=(5, 3) median=528458 p95=576500 sync=902834 sync95=1000459 checksum=a69dfba10078a900 geometry=b2b6ffc8fea84ec9 nodes=395 copy=true
+trace gpu vello 1 Charts true true decor=(0, 0) median=524792 p95=569167 sync=904791 sync95=1021667 checksum=a69dfba10078a900 geometry=b2b6ffc8fea84ec9 nodes=395 copy=true
+trace gpu vello 1 Charts false false decor=(5, 3) median=528375 p95=553250 sync=898500 sync95=996750 checksum=5765c55cb1805200 geometry=686818827e6c6389 nodes=395 copy=true
+trace gpu vello 1 Charts false true decor=(0, 0) median=541500 p95=669750 sync=922000 sync95=1088167 checksum=5765c55cb1805200 geometry=686818827e6c6389 nodes=395 copy=true
+trace gpu vello 1 List true false decor=(5, 3) median=429625 p95=463541 sync=800334 sync95=949292 checksum=478fe8f03b4b3100 geometry=551bc06f9a13ba21 nodes=321 copy=true
+trace gpu vello 1 List true true decor=(0, 0) median=373959 p95=436708 sync=724500 sync95=783250 checksum=7819d9d858442100 geometry=551bc06f9a13ba21 nodes=321 copy=true
+trace gpu vello 1 List false false decor=(5, 3) median=511125 p95=637000 sync=868084 sync95=1167209 checksum=d96e9d5938596c00 geometry=e81bfdc03fdb2ee1 nodes=321 copy=true
+trace gpu vello 1 List false true decor=(0, 0) median=391666 p95=461500 sync=750083 sync95=906250 checksum=84eac8feb9670c00 geometry=e81bfdc03fdb2ee1 nodes=321 copy=true
+
+## cpu 3
+fusuma-dark-All                          mean  0.187  off edges   1 at (265, 143)  sumie   0.29 ms  vello_cpu   0.56 ms
+fusuma-dark-Foundations                  mean  0.145  off edges   1 at (265, 143)  sumie   0.26 ms  vello_cpu   0.57 ms
+fusuma-dark-Typography                   mean  0.152  off edges   1 at (265, 143)  sumie   0.22 ms  vello_cpu   0.53 ms
+fusuma-dark-Icons                        mean  0.317  off edges   1 at (265, 143)  sumie   0.22 ms  vello_cpu   0.50 ms
+fusuma-dark-Shape                        mean  0.151  off edges   1 at (265, 143)  sumie   0.26 ms  vello_cpu   0.57 ms
+fusuma-dark-Elevation                    mean  0.151  off edges   1 at (265, 143)  sumie   0.28 ms  vello_cpu   0.61 ms
+fusuma-dark-Motion                       mean  0.126  off edges   1 at (265, 143)  sumie   0.41 ms  vello_cpu   0.59 ms
+fusuma-dark-Effects                      mean  0.181  off edges   1 at (265, 143)  sumie   0.39 ms  vello_cpu   1.23 ms
+fusuma-dark-Buttons                      mean  0.197  off edges   1 at (265, 143)  sumie   0.24 ms  vello_cpu   0.63 ms
+fusuma-dark-List                         mean  0.123  off edges   1 at (265, 143)  sumie   0.18 ms  vello_cpu   0.41 ms
+fusuma-dark-Reading                      mean  0.262  off edges   1 at (265, 143)  sumie   0.25 ms  vello_cpu   0.66 ms
+fusuma-dark-Images                       mean  0.116  off edges   1 at (265, 143)  sumie   0.19 ms  vello_cpu   0.39 ms
+fusuma-dark-Vector                       mean  0.139  off edges   1 at (265, 143)  sumie   0.27 ms  vello_cpu   0.44 ms
+fusuma-dark-Data                         mean  0.114  off edges   1 at (265, 143)  sumie   0.29 ms  vello_cpu   0.48 ms
+fusuma-dark-Long list                    mean  0.128  off edges   1 at (265, 143)  sumie   0.17 ms  vello_cpu   0.41 ms
+fusuma-dark-Charts                       mean  0.265  off edges   1 at (265, 143)  sumie   0.54 ms  vello_cpu   0.70 ms
+fusuma-dark-Navigation                   mean  0.139  off edges   1 at (265, 143)  sumie   0.20 ms  vello_cpu   0.41 ms
+fusuma-dark-Bars                         mean  0.176  off edges   1 at (265, 143)  sumie   0.29 ms  vello_cpu   0.56 ms
+fusuma-dark-Components                   mean  0.163  off edges   1 at (265, 143)  sumie   0.30 ms  vello_cpu   0.64 ms
+fusuma-dark-Patterns                     mean  0.161  off edges   1 at (265, 143)  sumie   0.25 ms  vello_cpu   0.56 ms
+fusuma-dark-Selection                    mean  0.134  off edges   1 at (265, 143)  sumie   0.19 ms  vello_cpu   0.41 ms
+fusuma-dark-Controls                     mean  0.140  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.49 ms
+fusuma-dark-Text                         mean  0.127  off edges   1 at (265, 143)  sumie   0.19 ms  vello_cpu   0.46 ms
+fusuma-dark-Date and time                mean  0.160  off edges   1 at (265, 143)  sumie   0.23 ms  vello_cpu   0.52 ms
+fusuma-dark-Interaction                  mean  0.128  off edges   1 at (265, 143)  sumie   0.25 ms  vello_cpu   0.50 ms
+fusuma-dark-Pickers                      mean  0.121  off edges   1 at (265, 143)  sumie   0.24 ms  vello_cpu   0.49 ms
+fusuma-dark-Progress                     mean  0.118  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.41 ms
+fusuma-dark-Account                      mean  0.132  off edges   1 at (265, 143)  sumie   0.20 ms  vello_cpu   0.46 ms
+fusuma-dark-Climate                      mean  0.139  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.45 ms
+fusuma-dark-Agent grid                   mean  0.147  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.51 ms
+fusuma-dark-Agent detail                 mean  0.174  off edges   1 at (265, 143)  sumie   0.24 ms  vello_cpu   0.54 ms
+fusuma-dark-Agent watch                  mean  0.147  off edges   1 at (265, 143)  sumie   0.18 ms  vello_cpu   0.41 ms
+fusuma-light-All                         mean  0.189  off edges   1 at (265, 143)  sumie   0.29 ms  vello_cpu   0.56 ms
+fusuma-light-Foundations                 mean  0.155  off edges   1 at (265, 143)  sumie   0.26 ms  vello_cpu   0.56 ms
+fusuma-light-Typography                  mean  0.158  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.50 ms
+fusuma-light-Icons                       mean  0.332  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.51 ms
+fusuma-light-Shape                       mean  0.159  off edges   1 at (265, 143)  sumie   0.26 ms  vello_cpu   0.58 ms
+fusuma-light-Elevation                   mean  0.163  off edges   1 at (265, 143)  sumie   0.28 ms  vello_cpu   0.61 ms
+fusuma-light-Motion                      mean  0.140  off edges   1 at (265, 143)  sumie   0.41 ms  vello_cpu   0.60 ms
+fusuma-light-Effects                     mean  0.190  off edges   1 at (265, 143)  sumie   0.39 ms  vello_cpu   1.25 ms
+fusuma-light-Buttons                     mean  0.210  off edges   1 at (265, 143)  sumie   0.24 ms  vello_cpu   0.60 ms
+fusuma-light-List                        mean  0.129  off edges   1 at (265, 143)  sumie   0.19 ms  vello_cpu   0.40 ms
+fusuma-light-Reading                     mean  0.275  off edges   1 at (265, 143)  sumie   0.25 ms  vello_cpu   0.66 ms
+fusuma-light-Images                      mean  0.123  off edges   1 at (265, 143)  sumie   0.19 ms  vello_cpu   0.40 ms
+fusuma-light-Vector                      mean  0.143  off edges   1 at (265, 143)  sumie   0.27 ms  vello_cpu   0.43 ms
+fusuma-light-Data                        mean  0.121  off edges   1 at (265, 143)  sumie   0.30 ms  vello_cpu   0.48 ms
+fusuma-light-Long list                   mean  0.135  off edges   1 at (265, 143)  sumie   0.17 ms  vello_cpu   0.40 ms
+fusuma-light-Charts                      mean  0.275  off edges   1 at (265, 143)  sumie   0.54 ms  vello_cpu   0.70 ms
+fusuma-light-Navigation                  mean  0.146  off edges   1 at (265, 143)  sumie   0.20 ms  vello_cpu   0.42 ms
+fusuma-light-Bars                        mean  0.190  off edges   1 at (265, 143)  sumie   0.28 ms  vello_cpu   0.57 ms
+fusuma-light-Components                  mean  0.173  off edges   1 at (265, 143)  sumie   0.31 ms  vello_cpu   0.64 ms
+fusuma-light-Patterns                    mean  0.170  off edges   1 at (265, 143)  sumie   0.25 ms  vello_cpu   0.57 ms
+fusuma-light-Selection                   mean  0.142  off edges   1 at (265, 143)  sumie   0.20 ms  vello_cpu   0.41 ms
+fusuma-light-Controls                    mean  0.149  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.50 ms
+fusuma-light-Text                        mean  0.133  off edges   1 at (265, 143)  sumie   0.19 ms  vello_cpu   0.45 ms
+fusuma-light-Date and time               mean  0.167  off edges   1 at (265, 143)  sumie   0.23 ms  vello_cpu   0.52 ms
+fusuma-light-Interaction                 mean  0.135  off edges   1 at (265, 143)  sumie   0.25 ms  vello_cpu   0.50 ms
+fusuma-light-Pickers                     mean  0.127  off edges   1 at (265, 143)  sumie   0.24 ms  vello_cpu   0.50 ms
+fusuma-light-Progress                    mean  0.125  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.41 ms
+fusuma-light-Account                     mean  0.141  off edges   1 at (265, 143)  sumie   0.20 ms  vello_cpu   0.47 ms
+fusuma-light-Climate                     mean  0.148  off edges   1 at (265, 143)  sumie   0.20 ms  vello_cpu   0.45 ms
+fusuma-light-Agent grid                  mean  0.158  off edges   1 at (265, 143)  sumie   0.21 ms  vello_cpu   0.52 ms
+fusuma-light-Agent detail                mean  0.185  off edges   1 at (265, 143)  sumie   0.23 ms  vello_cpu   0.53 ms
+fusuma-light-Agent watch                 mean  0.156  off edges   1 at (265, 143)  sumie   0.19 ms  vello_cpu   0.43 ms
+cyberdeck-dark-All                       mean  0.216  off edges   1 at (263, 159)  sumie   0.61 ms  vello_cpu   0.72 ms
+cyberdeck-dark-Foundations               mean  0.200  off edges   1 at (263, 159)  sumie   0.57 ms  vello_cpu   0.68 ms
+cyberdeck-dark-Typography                mean  0.195  off edges   1 at (263, 159)  sumie   0.43 ms  vello_cpu   0.61 ms
+cyberdeck-dark-Icons                     mean  0.191  off edges   1 at (263, 159)  sumie   0.64 ms  vello_cpu   0.70 ms
+cyberdeck-dark-Shape                     mean  0.215  off edges   1 at (263, 159)  sumie   0.60 ms  vello_cpu   0.74 ms
+cyberdeck-dark-Motion                    mean  0.153  off edges   1 at (263, 159)  sumie   0.50 ms  vello_cpu   0.64 ms
+cyberdeck-dark-Effects                   mean  0.212  off edges   1 at (263, 159)  sumie   0.45 ms  vello_cpu   1.12 ms
+cyberdeck-dark-Buttons                   mean  0.218  off edges   1 at (263, 159)  sumie   0.40 ms  vello_cpu   0.66 ms
+cyberdeck-dark-List                      mean  0.142  off edges   1 at (263, 159)  sumie   0.57 ms  vello_cpu   0.57 ms
+cyberdeck-dark-Reading                   mean  0.276  off edges   1 at (263, 159)  sumie   0.31 ms  vello_cpu   0.61 ms
+cyberdeck-dark-Images                    mean  0.132  off edges   1 at (263, 159)  sumie   0.28 ms  vello_cpu   0.44 ms
+cyberdeck-dark-Vector                    mean  0.157  off edges   1 at (263, 159)  sumie   0.38 ms  vello_cpu   0.48 ms
+cyberdeck-dark-Data                      mean  0.133  off edges   1 at (263, 159)  sumie   0.42 ms  vello_cpu   0.56 ms
+cyberdeck-dark-Long list                 mean  0.148  off edges   1 at (263, 159)  sumie   0.27 ms  vello_cpu   0.46 ms
+cyberdeck-dark-Charts                    mean  0.299  off edges   1 at (263, 159)  sumie   0.66 ms  vello_cpu   0.75 ms
+cyberdeck-dark-Navigation                mean  0.149  off edges   1 at (263, 159)  sumie   0.41 ms  vello_cpu   0.51 ms
+cyberdeck-dark-Bars                      mean  0.182  off edges   1 at (263, 159)  sumie   0.52 ms  vello_cpu   0.70 ms
+cyberdeck-dark-Components                mean  0.201  off edges   1 at (263, 159)  sumie   0.55 ms  vello_cpu   0.74 ms
+cyberdeck-dark-Patterns                  mean  0.203  off edges   1 at (263, 159)  sumie   0.55 ms  vello_cpu   0.70 ms
+cyberdeck-dark-Selection                 mean  0.155  off edges   1 at (263, 159)  sumie   0.30 ms  vello_cpu   0.47 ms
+cyberdeck-dark-Controls                  mean  0.175  off edges   1 at (263, 159)  sumie   0.34 ms  vello_cpu   0.56 ms
+cyberdeck-dark-Text                      mean  0.152  off edges   1 at (263, 159)  sumie   0.32 ms  vello_cpu   0.52 ms
+cyberdeck-dark-Date and time             mean  0.171  off edges   1 at (263, 159)  sumie   0.38 ms  vello_cpu   0.59 ms
+cyberdeck-dark-Interaction               mean  0.165  off edges   1 at (263, 159)  sumie   0.42 ms  vello_cpu   0.60 ms
+cyberdeck-dark-Pickers                   mean  0.144  off edges   1 at (263, 159)  sumie   0.46 ms  vello_cpu   0.61 ms
+cyberdeck-dark-Progress                  mean  0.129  off edges   1 at (263, 159)  sumie   0.33 ms  vello_cpu   0.49 ms
+cyberdeck-dark-Account                   mean  0.157  off edges   1 at (263, 159)  sumie   0.33 ms  vello_cpu   0.52 ms
+cyberdeck-dark-Climate                   mean  0.148  off edges   1 at (263, 159)  sumie   0.49 ms  vello_cpu   0.55 ms
+cyberdeck-dark-Agent grid                mean  0.196  off edges   1 at (263, 159)  sumie   0.35 ms  vello_cpu   0.58 ms
+cyberdeck-dark-Agent detail              mean  0.227  off edges   1 at (263, 159)  sumie   0.37 ms  vello_cpu   0.65 ms
+cyberdeck-dark-Agent watch               mean  0.154  off edges   1 at (263, 159)  sumie   0.29 ms  vello_cpu   0.47 ms
+cyberdeck-light-All                      mean  0.221  off edges   0 at (0, 0)  sumie   0.62 ms  vello_cpu   0.72 ms
+cyberdeck-light-Foundations              mean  0.211  off edges   0 at (0, 0)  sumie   0.57 ms  vello_cpu   0.68 ms
+cyberdeck-light-Typography               mean  0.202  off edges   0 at (0, 0)  sumie   0.43 ms  vello_cpu   0.59 ms
+cyberdeck-light-Icons                    mean  0.197  off edges   0 at (0, 0)  sumie   0.66 ms  vello_cpu   0.68 ms
+cyberdeck-light-Shape                    mean  0.225  off edges   0 at (0, 0)  sumie   0.62 ms  vello_cpu   0.74 ms
+cyberdeck-light-Motion                   mean  0.168  off edges   0 at (0, 0)  sumie   0.50 ms  vello_cpu   0.65 ms
+cyberdeck-light-Effects                  mean  0.221  off edges   0 at (0, 0)  sumie   0.45 ms  vello_cpu   1.13 ms
+cyberdeck-light-Buttons                  mean  0.232  off edges   0 at (0, 0)  sumie   0.39 ms  vello_cpu   0.66 ms
+cyberdeck-light-List                     mean  0.148  off edges   0 at (0, 0)  sumie   0.57 ms  vello_cpu   0.57 ms
+cyberdeck-light-Reading                  mean  0.289  off edges   0 at (0, 0)  sumie   0.30 ms  vello_cpu   0.62 ms
+cyberdeck-light-Images                   mean  0.140  off edges   0 at (0, 0)  sumie   0.28 ms  vello_cpu   0.44 ms
+cyberdeck-light-Vector                   mean  0.160  off edges   0 at (0, 0)  sumie   0.38 ms  vello_cpu   0.51 ms
+cyberdeck-light-Data                     mean  0.140  off edges   0 at (0, 0)  sumie   0.42 ms  vello_cpu   0.54 ms
+cyberdeck-light-Long list                mean  0.155  off edges   0 at (0, 0)  sumie   0.28 ms  vello_cpu   0.46 ms
+cyberdeck-light-Charts                   mean  0.302  off edges   0 at (0, 0)  sumie   0.67 ms  vello_cpu   0.75 ms
+cyberdeck-light-Navigation               mean  0.155  off edges   0 at (0, 0)  sumie   0.41 ms  vello_cpu   0.51 ms
+cyberdeck-light-Bars                     mean  0.192  off edges   0 at (0, 0)  sumie   0.52 ms  vello_cpu   0.70 ms
+cyberdeck-light-Components               mean  0.210  off edges   0 at (0, 0)  sumie   0.56 ms  vello_cpu   0.75 ms
+cyberdeck-light-Patterns                 mean  0.213  off edges   0 at (0, 0)  sumie   0.56 ms  vello_cpu   0.72 ms
+cyberdeck-light-Selection                mean  0.163  off edges   0 at (0, 0)  sumie   0.30 ms  vello_cpu   0.47 ms
+cyberdeck-light-Controls                 mean  0.186  off edges   0 at (0, 0)  sumie   0.34 ms  vello_cpu   0.56 ms
+cyberdeck-light-Text                     mean  0.159  off edges   0 at (0, 0)  sumie   0.30 ms  vello_cpu   0.50 ms
+cyberdeck-light-Date and time            mean  0.178  off edges   0 at (0, 0)  sumie   0.37 ms  vello_cpu   0.58 ms
+cyberdeck-light-Interaction              mean  0.172  off edges   0 at (0, 0)  sumie   0.42 ms  vello_cpu   0.63 ms
+cyberdeck-light-Pickers                  mean  0.150  off edges   0 at (0, 0)  sumie   0.47 ms  vello_cpu   0.62 ms
+cyberdeck-light-Progress                 mean  0.135  off edges   0 at (0, 0)  sumie   0.33 ms  vello_cpu   0.47 ms
+cyberdeck-light-Account                  mean  0.166  off edges   0 at (0, 0)  sumie   0.32 ms  vello_cpu   0.51 ms
+cyberdeck-light-Climate                  mean  0.156  off edges   0 at (0, 0)  sumie   0.49 ms  vello_cpu   0.55 ms
+cyberdeck-light-Agent grid               mean  0.208  off edges   0 at (0, 0)  sumie   0.35 ms  vello_cpu   0.58 ms
+cyberdeck-light-Agent detail             mean  0.240  off edges   0 at (0, 0)  sumie   0.36 ms  vello_cpu   0.61 ms
+cyberdeck-light-Agent watch              mean  0.162  off edges   0 at (0, 0)  sumie   0.28 ms  vello_cpu   0.46 ms
+worst mean 0.332 on fusuma-light-Icons; largest off edges 1
+fusuma: sumie 16.1 ms, vello_cpu 34.3 ms
+cyberdeck: sumie 27.0 ms, vello_cpu 37.9 ms
+
+## gpu 3
+fusuma-dark-All                          sumie   0.78 ms (in a row  0.41)  vello   0.68 ms (in a row  0.55)  apart 0.185
+fusuma-dark-Foundations                  sumie   0.40 ms (in a row  0.23)  vello   0.75 ms (in a row  0.51)  apart 0.144
+fusuma-dark-Typography                   sumie   0.39 ms (in a row  0.23)  vello   0.63 ms (in a row  0.46)  apart 0.151
+fusuma-dark-Icons                        sumie   0.38 ms (in a row  0.23)  vello   0.65 ms (in a row  0.48)  apart 0.316
+fusuma-dark-Shape                        sumie   0.50 ms (in a row  0.38)  vello   0.73 ms (in a row  0.57)  apart 0.150
+fusuma-dark-Elevation                    sumie   0.34 ms (in a row  0.15)  vello   0.73 ms (in a row  0.55)  apart 0.151
+fusuma-dark-Motion                       sumie   0.57 ms (in a row  0.52)  vello   0.74 ms (in a row  0.54)  apart 0.126
+fusuma-dark-Effects                      sumie   0.71 ms (in a row  0.53)  vello   1.86 ms (in a row  1.67)  apart 0.182
+fusuma-dark-Buttons                      sumie   0.41 ms (in a row  0.25)  vello   0.76 ms (in a row  0.54)  apart 0.196
+fusuma-dark-List                         sumie   0.39 ms (in a row  0.20)  vello   0.55 ms (in a row  0.37)  apart 0.122
+fusuma-dark-Reading                      sumie   0.41 ms (in a row  0.21)  vello   0.79 ms (in a row  0.62)  apart 0.260
+fusuma-dark-Images                       sumie   0.44 ms (in a row  0.18)  vello   0.65 ms (in a row  0.44)  apart 0.115
+fusuma-dark-Vector                       sumie   0.42 ms (in a row  0.31)  vello   0.60 ms (in a row  0.39)  apart 0.138
+fusuma-dark-Data                         sumie   0.50 ms (in a row  0.31)  vello   0.66 ms (in a row  0.43)  apart 0.113
+fusuma-dark-Long list                    sumie   0.28 ms (in a row  0.11)  vello   0.53 ms (in a row  0.37)  apart 0.127
+fusuma-dark-Charts                       sumie   0.77 ms (in a row  0.75)  vello   0.80 ms (in a row  0.61)  apart 0.220
+fusuma-dark-Navigation                   sumie   0.53 ms (in a row  0.27)  vello   0.55 ms (in a row  0.38)  apart 0.138
+fusuma-dark-Bars                         sumie   0.46 ms (in a row  0.28)  vello   0.73 ms (in a row  0.52)  apart 0.175
+fusuma-dark-Components                   sumie   0.43 ms (in a row  0.29)  vello   0.76 ms (in a row  0.56)  apart 0.161
+fusuma-dark-Patterns                     sumie   0.43 ms (in a row  0.28)  vello   0.68 ms (in a row  0.51)  apart 0.160
+fusuma-dark-Selection                    sumie   0.42 ms (in a row  0.23)  vello   0.54 ms (in a row  0.37)  apart 0.133
+fusuma-dark-Controls                     sumie   0.34 ms (in a row  0.31)  vello   0.61 ms (in a row  0.48)  apart 0.139
+fusuma-dark-Text                         sumie   0.45 ms (in a row  0.29)  vello   0.66 ms (in a row  0.42)  apart 0.126
+fusuma-dark-Date and time                sumie   0.48 ms (in a row  0.38)  vello   0.76 ms (in a row  0.51)  apart 0.159
+fusuma-dark-Interaction                  sumie   0.53 ms (in a row  0.48)  vello   0.80 ms (in a row  0.46)  apart 0.128
+fusuma-dark-Pickers                      sumie   0.51 ms (in a row  0.35)  vello   0.65 ms (in a row  0.43)  apart 0.120
+fusuma-dark-Progress                     sumie   0.43 ms (in a row  0.34)  vello   0.58 ms (in a row  0.39)  apart 0.117
+fusuma-dark-Account                      sumie   0.30 ms (in a row  0.10)  vello   0.58 ms (in a row  0.46)  apart 0.132
+fusuma-dark-Climate                      sumie   0.51 ms (in a row  0.36)  vello   0.57 ms (in a row  0.39)  apart 0.138
+fusuma-dark-Agent grid                   sumie   0.41 ms (in a row  0.17)  vello   0.64 ms (in a row  0.46)  apart 0.147
+fusuma-dark-Agent detail                 sumie   0.41 ms (in a row  0.22)  vello   0.64 ms (in a row  0.49)  apart 0.173
+fusuma-dark-Agent watch                  sumie   0.35 ms (in a row  0.15)  vello   0.52 ms (in a row  0.38)  apart 0.146
+fusuma-light-All                         sumie   0.49 ms (in a row  0.20)  vello   0.69 ms (in a row  0.52)  apart 0.188
+fusuma-light-Foundations                 sumie   0.40 ms (in a row  0.21)  vello   0.67 ms (in a row  0.49)  apart 0.154
+fusuma-light-Typography                  sumie   0.39 ms (in a row  0.20)  vello   0.63 ms (in a row  0.49)  apart 0.157
+fusuma-light-Icons                       sumie   0.40 ms (in a row  0.20)  vello   0.78 ms (in a row  0.50)  apart 0.331
+fusuma-light-Shape                       sumie   0.48 ms (in a row  0.29)  vello   0.72 ms (in a row  0.54)  apart 0.158
+fusuma-light-Elevation                   sumie   0.55 ms (in a row  0.52)  vello   0.75 ms (in a row  0.54)  apart 0.162
+fusuma-light-Motion                      sumie   0.54 ms (in a row  0.29)  vello   0.72 ms (in a row  0.54)  apart 0.139
+fusuma-light-Effects                     sumie   0.63 ms (in a row  0.48)  vello   1.73 ms (in a row  1.65)  apart 0.189
+fusuma-light-Buttons                     sumie   0.46 ms (in a row  0.26)  vello   0.75 ms (in a row  0.54)  apart 0.209
+fusuma-light-List                        sumie   0.44 ms (in a row  0.28)  vello   0.56 ms (in a row  0.37)  apart 0.128
+fusuma-light-Reading                     sumie   0.45 ms (in a row  0.23)  vello   0.95 ms (in a row  0.69)  apart 0.273
+fusuma-light-Images                      sumie   0.49 ms (in a row  0.34)  vello   0.68 ms (in a row  0.45)  apart 0.123
+fusuma-light-Vector                      sumie   0.66 ms (in a row  0.49)  vello   0.65 ms (in a row  0.39)  apart 0.142
+fusuma-light-Data                        sumie   0.49 ms (in a row  0.37)  vello   0.61 ms (in a row  0.42)  apart 0.120
+fusuma-light-Long list                   sumie   0.41 ms (in a row  0.28)  vello   0.57 ms (in a row  0.37)  apart 0.134
+fusuma-light-Charts                      sumie   0.59 ms (in a row  0.54)  vello   0.74 ms (in a row  0.58)  apart 0.248
+fusuma-light-Navigation                  sumie   0.52 ms (in a row  0.32)  vello   0.54 ms (in a row  0.38)  apart 0.145
+fusuma-light-Bars                        sumie   0.51 ms (in a row  0.33)  vello   0.68 ms (in a row  0.51)  apart 0.189
+fusuma-light-Components                  sumie   0.54 ms (in a row  0.31)  vello   0.74 ms (in a row  0.60)  apart 0.171
+fusuma-light-Patterns                    sumie   0.33 ms (in a row  0.22)  vello   0.72 ms (in a row  0.51)  apart 0.168
+fusuma-light-Selection                   sumie   0.44 ms (in a row  0.26)  vello   0.55 ms (in a row  0.38)  apart 0.141
+fusuma-light-Controls                    sumie   0.47 ms (in a row  0.33)  vello   0.62 ms (in a row  0.45)  apart 0.148
+fusuma-light-Text                        sumie   0.44 ms (in a row  0.28)  vello   0.58 ms (in a row  0.40)  apart 0.132
+fusuma-light-Date and time               sumie   0.32 ms (in a row  0.12)  vello   0.63 ms (in a row  0.48)  apart 0.166
+fusuma-light-Interaction                 sumie   0.53 ms (in a row  0.35)  vello   0.58 ms (in a row  0.44)  apart 0.134
+fusuma-light-Pickers                     sumie   0.49 ms (in a row  0.40)  vello   0.59 ms (in a row  0.44)  apart 0.126
+fusuma-light-Progress                    sumie   0.44 ms (in a row  0.37)  vello   0.54 ms (in a row  0.37)  apart 0.124
+fusuma-light-Account                     sumie   0.30 ms (in a row  0.37)  vello   0.60 ms (in a row  0.41)  apart 0.140
+fusuma-light-Climate                     sumie   0.53 ms (in a row  0.29)  vello   0.53 ms (in a row  0.38)  apart 0.147
+fusuma-light-Agent grid                  sumie   0.45 ms (in a row  0.30)  vello   0.63 ms (in a row  0.46)  apart 0.156
+fusuma-light-Agent detail                sumie   0.32 ms (in a row  0.15)  vello   0.73 ms (in a row  0.49)  apart 0.184
+fusuma-light-Agent watch                 sumie   0.41 ms (in a row  0.29)  vello   0.56 ms (in a row  0.38)  apart 0.155
+cyberdeck-dark-All                       sumie   0.70 ms (in a row  0.35)  vello   0.89 ms (in a row  0.64)  apart 0.214
+cyberdeck-dark-Foundations               sumie   0.62 ms (in a row  0.44)  vello   0.83 ms (in a row  0.62)  apart 0.199
+cyberdeck-dark-Typography                sumie   0.50 ms (in a row  0.32)  vello   0.78 ms (in a row  0.54)  apart 0.195
+cyberdeck-dark-Icons                     sumie   0.54 ms (in a row  0.28)  vello   0.87 ms (in a row  0.61)  apart 0.186
+cyberdeck-dark-Shape                     sumie   0.52 ms (in a row  0.37)  vello   0.85 ms (in a row  0.64)  apart 0.213
+cyberdeck-dark-Motion                    sumie   0.60 ms (in a row  0.24)  vello   0.77 ms (in a row  0.58)  apart 0.153
+cyberdeck-dark-Effects                   sumie   0.78 ms (in a row  0.44)  vello   1.44 ms (in a row  1.02)  apart 0.211
+cyberdeck-dark-Buttons                   sumie   0.54 ms (in a row  0.33)  vello   0.76 ms (in a row  0.62)  apart 0.217
+cyberdeck-dark-List                      sumie   0.55 ms (in a row  0.35)  vello   0.70 ms (in a row  0.50)  apart 0.144
+cyberdeck-dark-Reading                   sumie   0.51 ms (in a row  0.24)  vello   0.76 ms (in a row  0.59)  apart 0.275
+cyberdeck-dark-Images                    sumie   0.53 ms (in a row  0.30)  vello   0.66 ms (in a row  0.47)  apart 0.142
+cyberdeck-dark-Vector                    sumie   0.53 ms (in a row  0.39)  vello   0.63 ms (in a row  0.44)  apart 0.156
+cyberdeck-dark-Data                      sumie   0.50 ms (in a row  0.34)  vello   0.66 ms (in a row  0.47)  apart 0.131
+cyberdeck-dark-Long list                 sumie   0.33 ms (in a row  0.17)  vello   0.62 ms (in a row  0.41)  apart 0.147
+cyberdeck-dark-Charts                    sumie   0.80 ms (in a row  0.42)  vello   0.83 ms (in a row  0.66)  apart 0.244
+cyberdeck-dark-Navigation                sumie   0.55 ms (in a row  0.30)  vello   0.63 ms (in a row  0.45)  apart 0.149
+cyberdeck-dark-Bars                      sumie   0.51 ms (in a row  0.38)  vello   0.78 ms (in a row  0.59)  apart 0.181
+cyberdeck-dark-Components                sumie   0.61 ms (in a row  0.35)  vello   0.88 ms (in a row  0.70)  apart 0.198
+cyberdeck-dark-Patterns                  sumie   0.54 ms (in a row  0.32)  vello   0.81 ms (in a row  0.62)  apart 0.203
+cyberdeck-dark-Selection                 sumie   0.49 ms (in a row  0.23)  vello   0.55 ms (in a row  0.42)  apart 0.154
+cyberdeck-dark-Controls                  sumie   0.45 ms (in a row  0.27)  vello   0.67 ms (in a row  0.49)  apart 0.174
+cyberdeck-dark-Text                      sumie   0.49 ms (in a row  0.28)  vello   0.58 ms (in a row  0.43)  apart 0.151
+cyberdeck-dark-Date and time             sumie   0.53 ms (in a row  0.34)  vello   0.77 ms (in a row  0.52)  apart 0.170
+cyberdeck-dark-Interaction               sumie   0.57 ms (in a row  0.41)  vello   0.70 ms (in a row  0.52)  apart 0.164
+cyberdeck-dark-Pickers                   sumie   0.40 ms (in a row  0.17)  vello   0.72 ms (in a row  0.57)  apart 0.144
+cyberdeck-dark-Progress                  sumie   0.46 ms (in a row  0.31)  vello   0.57 ms (in a row  0.41)  apart 0.128
+cyberdeck-dark-Account                   sumie   0.53 ms (in a row  0.26)  vello   0.65 ms (in a row  0.45)  apart 0.157
+cyberdeck-dark-Climate                   sumie   0.44 ms (in a row  0.23)  vello   0.66 ms (in a row  0.49)  apart 0.149
+cyberdeck-dark-Agent grid                sumie   0.51 ms (in a row  0.34)  vello   0.74 ms (in a row  0.52)  apart 0.195
+cyberdeck-dark-Agent detail              sumie   0.54 ms (in a row  0.42)  vello   0.73 ms (in a row  0.53)  apart 0.226
+cyberdeck-dark-Agent watch               sumie   0.47 ms (in a row  0.26)  vello   0.58 ms (in a row  0.42)  apart 0.153
+cyberdeck-light-All                      sumie   0.61 ms (in a row  0.29)  vello   0.82 ms (in a row  0.63)  apart 0.219
+cyberdeck-light-Foundations              sumie   0.65 ms (in a row  0.29)  vello   0.81 ms (in a row  0.60)  apart 0.210
+cyberdeck-light-Typography               sumie   0.51 ms (in a row  0.25)  vello   0.71 ms (in a row  0.56)  apart 0.201
+cyberdeck-light-Icons                    sumie   0.53 ms (in a row  0.39)  vello   0.80 ms (in a row  0.60)  apart 0.193
+cyberdeck-light-Shape                    sumie   0.55 ms (in a row  0.36)  vello   0.86 ms (in a row  0.64)  apart 0.223
+cyberdeck-light-Motion                   sumie   0.43 ms (in a row  0.28)  vello   0.73 ms (in a row  0.63)  apart 0.167
+cyberdeck-light-Effects                  sumie   0.76 ms (in a row  0.44)  vello   1.47 ms (in a row  1.01)  apart 0.221
+cyberdeck-light-Buttons                  sumie   0.56 ms (in a row  0.43)  vello   0.79 ms (in a row  0.61)  apart 0.231
+cyberdeck-light-List                     sumie   0.47 ms (in a row  0.39)  vello   0.71 ms (in a row  0.53)  apart 0.147
+cyberdeck-light-Reading                  sumie   0.50 ms (in a row  0.29)  vello   0.87 ms (in a row  0.60)  apart 0.287
+cyberdeck-light-Images                   sumie   0.49 ms (in a row  0.35)  vello   0.64 ms (in a row  0.48)  apart 0.150
+cyberdeck-light-Vector                   sumie   0.35 ms (in a row  0.20)  vello   0.60 ms (in a row  0.44)  apart 0.160
+cyberdeck-light-Data                     sumie   0.51 ms (in a row  0.35)  vello   0.71 ms (in a row  0.47)  apart 0.139
+cyberdeck-light-Long list                sumie   0.34 ms (in a row  0.13)  vello   0.58 ms (in a row  0.41)  apart 0.154
+cyberdeck-light-Charts                   sumie   0.79 ms (in a row  0.57)  vello   0.88 ms (in a row  0.61)  apart 0.273
+cyberdeck-light-Navigation               sumie   0.57 ms (in a row  0.26)  vello   0.69 ms (in a row  0.46)  apart 0.154
+cyberdeck-light-Bars                     sumie   0.58 ms (in a row  0.35)  vello   0.81 ms (in a row  0.60)  apart 0.191
+cyberdeck-light-Components               sumie   0.54 ms (in a row  0.28)  vello   0.87 ms (in a row  0.66)  apart 0.208
+cyberdeck-light-Patterns                 sumie   0.51 ms (in a row  0.32)  vello   0.77 ms (in a row  0.61)  apart 0.212
+cyberdeck-light-Selection                sumie   0.43 ms (in a row  0.24)  vello   0.57 ms (in a row  0.43)  apart 0.162
+cyberdeck-light-Controls                 sumie   0.41 ms (in a row  0.18)  vello   0.71 ms (in a row  0.49)  apart 0.185
+cyberdeck-light-Text                     sumie   0.42 ms (in a row  0.25)  vello   0.63 ms (in a row  0.44)  apart 0.158
+cyberdeck-light-Date and time            sumie   0.49 ms (in a row  0.26)  vello   0.69 ms (in a row  0.54)  apart 0.177
+cyberdeck-light-Interaction              sumie   0.59 ms (in a row  0.38)  vello   0.70 ms (in a row  0.55)  apart 0.172
+cyberdeck-light-Pickers                  sumie   0.42 ms (in a row  0.36)  vello   0.77 ms (in a row  0.54)  apart 0.149
+cyberdeck-light-Progress                 sumie   0.41 ms (in a row  0.20)  vello   0.59 ms (in a row  0.41)  apart 0.135
+cyberdeck-light-Account                  sumie   0.46 ms (in a row  0.25)  vello   0.65 ms (in a row  0.46)  apart 0.165
+cyberdeck-light-Climate                  sumie   0.52 ms (in a row  0.25)  vello   0.63 ms (in a row  0.49)  apart 0.156
+cyberdeck-light-Agent grid               sumie   0.45 ms (in a row  0.21)  vello   0.69 ms (in a row  0.52)  apart 0.207
+cyberdeck-light-Agent detail             sumie   0.52 ms (in a row  0.27)  vello   0.75 ms (in a row  0.53)  apart 0.239
+cyberdeck-light-Agent watch              sumie   0.49 ms (in a row  0.35)  vello   0.65 ms (in a row  0.42)  apart 0.161
+fusuma: sumie 29.6 ms (in a row 19.4), vello 44.4 ms (in a row 32.4)
+cyberdeck: sumie 32.5 ms (in a row 19.3), vello 46.2 ms (in a row 33.9)
+pages where sumie is a fifth slower or more in a row: ["fusuma-dark-Charts", "fusuma-light-Vector"]; most apart 0.331
+
+## layout 3
+838 boxes from scratch: tsubo 33.0 us, Taffy 83.3 us (2.5x)
+1601 boxes: from scratch 65.5 us; a text that changed in its card 1.72 us (38x); one that got taller, moving every card under it 21.6 us (3.0x)
+texts that wrap, (us, measured, placed): from scratch (71.0, 1601, 0); a text that changed in its card (1.7, 2, 0); one that got taller (21.4, 2, 1600)
+plain: 34, 33, 35, 35 ns a child at 100, 400, 1600, 6400 children
+dense: 41, 41, 45, 44 ns a child at 100, 400, 1600, 6400 children
+row spans: 48, 48, 48, 49 ns a child at 100, 400, 1600, 6400 children
+dense, row spans: 104, 230, 1132, 4232 ns a child at 100, 400, 1600, 6400 children
+600 boxes in a wrapping row that changes width: tsubo 17.5 us, Taffy 47.7 us (2.7x)
+index: 24 bytes per entry on this host
+plain-matched 6400 median 0.402 ms/layout (7 samples of 10)
+dense-ordered 6400 median 0.271 ms/layout (7 samples of 10)
+dense-holes-fallback 6400 median 33.345 ms/layout (7 samples of 10)
+dense-holes-indexed 1600 median 0.339 ms/layout (7 samples of 10)
+dense-holes-indexed 6400 median 1.577 ms/layout (7 samples of 10)
+
+## cpu-sumie 3
+trace cpu sumie 0 Data true false decor=(0, 0) median=295208 p95=309000 checksum=adb7b189d13aa100 geometry=4ae922868d36c107 nodes=429
+trace cpu sumie 0 Data true true decor=(0, 0) median=294000 p95=307291 checksum=adb7b189d13aa100 geometry=4ae922868d36c107 nodes=429
+trace cpu sumie 0 Data false false decor=(0, 0) median=294125 p95=298917 checksum=27333e3ddf080b00 geometry=554bdf8fd542ffc7 nodes=429
+trace cpu sumie 0 Data false true decor=(0, 0) median=308042 p95=327958 checksum=27333e3ddf080b00 geometry=554bdf8fd542ffc7 nodes=429
+trace cpu sumie 1 Data true false decor=(5, 3) median=443667 p95=471041 checksum=35f49d886a3a5300 geometry=125b222e1a6bd994 nodes=424
+trace cpu sumie 1 Data true true decor=(0, 0) median=440000 p95=473875 checksum=35f49d886a3a5300 geometry=125b222e1a6bd994 nodes=424
+trace cpu sumie 1 Data false false decor=(5, 3) median=422417 p95=435250 checksum=2b437b7d17211f00 geometry=82e8632933f7f4d4 nodes=424
+trace cpu sumie 1 Data false true decor=(0, 0) median=420958 p95=432792 checksum=2b437b7d17211f00 geometry=82e8632933f7f4d4 nodes=424
+trace cpu sumie 1 Charts true false decor=(5, 3) median=651750 p95=678000 checksum=5595b6a2f0761900 geometry=b2b6ffc8fea84ec9 nodes=395
+trace cpu sumie 1 Charts true true decor=(0, 0) median=648583 p95=662875 checksum=5595b6a2f0761900 geometry=b2b6ffc8fea84ec9 nodes=395
+trace cpu sumie 1 Charts false false decor=(5, 3) median=649709 p95=668583 checksum=850321b613970100 geometry=686818827e6c6389 nodes=395
+trace cpu sumie 1 Charts false true decor=(0, 0) median=651459 p95=671542 checksum=850321b613970100 geometry=686818827e6c6389 nodes=395
+trace cpu sumie 1 List true false decor=(5, 3) median=581167 p95=612250 checksum=1c8d6868d880ed00 geometry=551bc06f9a13ba21 nodes=321
+trace cpu sumie 1 List true true decor=(0, 0) median=292041 p95=300708 checksum=a626acdb618a6700 geometry=551bc06f9a13ba21 nodes=321
+trace cpu sumie 1 List false false decor=(5, 3) median=574250 p95=586750 checksum=e55900e41de97300 geometry=e81bfdc03fdb2ee1 nodes=321
+trace cpu sumie 1 List false true decor=(0, 0) median=297292 p95=301209 checksum=625a43b7f9c95400 geometry=e81bfdc03fdb2ee1 nodes=321
+
+## cpu-vello 3
+trace cpu vello 0 Data true false decor=(0, 0) median=466666 p95=490584 checksum=cd112c86f5369600 geometry=4ae922868d36c107 nodes=429
+trace cpu vello 0 Data true true decor=(0, 0) median=466375 p95=486417 checksum=cd112c86f5369600 geometry=4ae922868d36c107 nodes=429
+trace cpu vello 0 Data false false decor=(0, 0) median=465833 p95=479291 checksum=6ffe3363de197700 geometry=554bdf8fd542ffc7 nodes=429
+trace cpu vello 0 Data false true decor=(0, 0) median=466125 p95=483708 checksum=6ffe3363de197700 geometry=554bdf8fd542ffc7 nodes=429
+trace cpu vello 1 Data true false decor=(5, 3) median=524166 p95=553167 checksum=5b6ed026bee6ae00 geometry=125b222e1a6bd994 nodes=424
+trace cpu vello 1 Data true true decor=(0, 0) median=522208 p95=544333 checksum=5b6ed026bee6ae00 geometry=125b222e1a6bd994 nodes=424
+trace cpu vello 1 Data false false decor=(5, 3) median=522334 p95=539167 checksum=7404ad1bb8faf700 geometry=82e8632933f7f4d4 nodes=424
+trace cpu vello 1 Data false true decor=(0, 0) median=522667 p95=538833 checksum=7404ad1bb8faf700 geometry=82e8632933f7f4d4 nodes=424
+trace cpu vello 1 Charts true false decor=(5, 3) median=719417 p95=763583 checksum=a457b8411e9ff200 geometry=b2b6ffc8fea84ec9 nodes=395
+trace cpu vello 1 Charts true true decor=(0, 0) median=720375 p95=742500 checksum=a457b8411e9ff200 geometry=b2b6ffc8fea84ec9 nodes=395
+trace cpu vello 1 Charts false false decor=(5, 3) median=722834 p95=762625 checksum=f9ac7c2cd96abc00 geometry=686818827e6c6389 nodes=395
+trace cpu vello 1 Charts false true decor=(0, 0) median=719000 p95=745333 checksum=f9ac7c2cd96abc00 geometry=686818827e6c6389 nodes=395
+trace cpu vello 1 List true false decor=(5, 3) median=585125 p95=934000 checksum=2d5134d476433000 geometry=551bc06f9a13ba21 nodes=321
+trace cpu vello 1 List true true decor=(0, 0) median=453209 p95=473291 checksum=66782e3e6aadee00 geometry=551bc06f9a13ba21 nodes=321
+trace cpu vello 1 List false false decor=(5, 3) median=566792 p95=687333 checksum=1cdc2fc39b52b800 geometry=e81bfdc03fdb2ee1 nodes=321
+trace cpu vello 1 List false true decor=(0, 0) median=468750 p95=507500 checksum=d2188d048bbabe00 geometry=e81bfdc03fdb2ee1 nodes=321
+
+## gpu-sumie 3
+trace gpu sumie 0 Data true false decor=(0, 0) median=81334 p95=141708 sync=322167 sync95=1038875 checksum=adb7b189d13aa100 geometry=4ae922868d36c107 nodes=429 copy=true
+trace gpu sumie 0 Data true true decor=(0, 0) median=82417 p95=97458 sync=332334 sync95=449833 checksum=adb7b189d13aa100 geometry=4ae922868d36c107 nodes=429 copy=true
+trace gpu sumie 0 Data false false decor=(0, 0) median=82750 p95=88375 sync=325167 sync95=370417 checksum=27333e3ddf080b00 geometry=554bdf8fd542ffc7 nodes=429 copy=true
+trace gpu sumie 0 Data false true decor=(0, 0) median=80084 p95=103625 sync=329584 sync95=439041 checksum=27333e3ddf080b00 geometry=554bdf8fd542ffc7 nodes=429 copy=true
+trace gpu sumie 1 Data true false decor=(5, 3) median=113583 p95=195792 sync=386250 sync95=493042 checksum=35f49d886a3a5300 geometry=125b222e1a6bd994 nodes=424 copy=true
+trace gpu sumie 1 Data true true decor=(0, 0) median=121250 p95=153958 sync=404042 sync95=509625 checksum=35f49d886a3a5300 geometry=125b222e1a6bd994 nodes=424 copy=true
+trace gpu sumie 1 Data false false decor=(5, 3) median=115958 p95=149000 sync=377208 sync95=492292 checksum=2b437b7d17211f00 geometry=82e8632933f7f4d4 nodes=424 copy=true
+trace gpu sumie 1 Data false true decor=(0, 0) median=115791 p95=122417 sync=366500 sync95=495792 checksum=2b437b7d17211f00 geometry=82e8632933f7f4d4 nodes=424 copy=true
+trace gpu sumie 1 Charts true false decor=(5, 3) median=245208 p95=280917 sync=572250 sync95=822125 checksum=5595b6a2f0761900 geometry=b2b6ffc8fea84ec9 nodes=395 copy=true
+trace gpu sumie 1 Charts true true decor=(0, 0) median=242167 p95=264792 sync=562834 sync95=839459 checksum=5595b6a2f0761900 geometry=b2b6ffc8fea84ec9 nodes=395 copy=true
+trace gpu sumie 1 Charts false false decor=(5, 3) median=244542 p95=271708 sync=571750 sync95=1186834 checksum=850321b613970100 geometry=686818827e6c6389 nodes=395 copy=true
+trace gpu sumie 1 Charts false true decor=(0, 0) median=243584 p95=255417 sync=572958 sync95=696541 checksum=850321b613970100 geometry=686818827e6c6389 nodes=395 copy=true
+trace gpu sumie 1 List true false decor=(5, 3) median=107416 p95=113750 sync=407042 sync95=480917 checksum=1c8d6868d880ed00 geometry=551bc06f9a13ba21 nodes=321 copy=true
+trace gpu sumie 1 List true true decor=(0, 0) median=103625 p95=116041 sync=354625 sync95=468416 checksum=a626acdb618a6700 geometry=551bc06f9a13ba21 nodes=321 copy=true
+trace gpu sumie 1 List false false decor=(5, 3) median=107209 p95=115958 sync=358333 sync95=516709 checksum=e55900e41de97300 geometry=e81bfdc03fdb2ee1 nodes=321 copy=true
+trace gpu sumie 1 List false true decor=(0, 0) median=103375 p95=112583 sync=344083 sync95=366250 checksum=625a43b7f9c95400 geometry=e81bfdc03fdb2ee1 nodes=321 copy=true
+
+## gpu-vello 3
+trace gpu vello 0 Data true false decor=(0, 0) median=357125 p95=453875 sync=588250 sync95=994583 checksum=c7de71502bebdb00 geometry=4ae922868d36c107 nodes=429 copy=true
+trace gpu vello 0 Data true true decor=(0, 0) median=353042 p95=381875 sync=600167 sync95=748500 checksum=c7de71502bebdb00 geometry=4ae922868d36c107 nodes=429 copy=true
+trace gpu vello 0 Data false false decor=(0, 0) median=352041 p95=386083 sync=686208 sync95=860666 checksum=ae4c0a3143314600 geometry=554bdf8fd542ffc7 nodes=429 copy=true
+trace gpu vello 0 Data false true decor=(0, 0) median=350250 p95=375500 sync=680666 sync95=804250 checksum=ae4c0a3143314600 geometry=554bdf8fd542ffc7 nodes=429 copy=true
+trace gpu vello 1 Data true false decor=(5, 3) median=399791 p95=443417 sync=748375 sync95=851875 checksum=c6a8f551ce87c900 geometry=125b222e1a6bd994 nodes=424 copy=true
+trace gpu vello 1 Data true true decor=(0, 0) median=393625 p95=413041 sync=733667 sync95=833125 checksum=c6a8f551ce87c900 geometry=125b222e1a6bd994 nodes=424 copy=true
+trace gpu vello 1 Data false false decor=(5, 3) median=393416 p95=422917 sync=738750 sync95=851833 checksum=92483d58dac9de00 geometry=82e8632933f7f4d4 nodes=424 copy=true
+trace gpu vello 1 Data false true decor=(0, 0) median=392250 p95=416375 sync=643750 sync95=824125 checksum=92483d58dac9de00 geometry=82e8632933f7f4d4 nodes=424 copy=true
+trace gpu vello 1 Charts true false decor=(5, 3) median=529042 p95=576208 sync=903792 sync95=983667 checksum=a69dfba10078a900 geometry=b2b6ffc8fea84ec9 nodes=395 copy=true
+trace gpu vello 1 Charts true true decor=(0, 0) median=524042 p95=580042 sync=904959 sync95=1031084 checksum=a69dfba10078a900 geometry=b2b6ffc8fea84ec9 nodes=395 copy=true
+trace gpu vello 1 Charts false false decor=(5, 3) median=522667 p95=555833 sync=898916 sync95=1007708 checksum=5765c55cb1805200 geometry=686818827e6c6389 nodes=395 copy=true
+trace gpu vello 1 Charts false true decor=(0, 0) median=522375 p95=553291 sync=895500 sync95=1127166 checksum=5765c55cb1805200 geometry=686818827e6c6389 nodes=395 copy=true
+trace gpu vello 1 List true false decor=(5, 3) median=427792 p95=471125 sync=766708 sync95=1258250 checksum=478fe8f03b4b3100 geometry=551bc06f9a13ba21 nodes=321 copy=true
+trace gpu vello 1 List true true decor=(0, 0) median=347125 p95=368916 sync=701916 sync95=819208 checksum=7819d9d858442100 geometry=551bc06f9a13ba21 nodes=321 copy=true
+trace gpu vello 1 List false false decor=(5, 3) median=426833 p95=464375 sync=760958 sync95=883083 checksum=d96e9d5938596c00 geometry=e81bfdc03fdb2ee1 nodes=321 copy=true
+trace gpu vello 1 List false true decor=(0, 0) median=346500 p95=375833 sync=690333 sync95=831875 checksum=84eac8feb9670c00 geometry=e81bfdc03fdb2ee1 nodes=321 copy=true
