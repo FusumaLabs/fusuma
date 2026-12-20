@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Fusuma deadline registration regression</title>
+<pre id="result" data-state="running">running</pre>
+<script type="module">
+import init, { regression_start, snapshot, regression_retired_callback_rejects_reuse } from "./pkg/fusuma_web_deadline_browser_regression.js";
+const result = document.getElementById("result");
+try {
+  await init();
+  regression_start();
+  // The registrar above uses a real zero-delay timeout; this independent timer yields to it.
+  await new Promise(resolve => setTimeout(resolve, 50));
+  if (snapshot() !== "2,1,2") throw new Error(`unexpected drops,wakes,attempts: ${snapshot()}`);
+  if (!regression_retired_callback_rejects_reuse()) throw new Error("fired callback accepted a second call");
+  if (snapshot() !== "2,1,2") throw new Error("retired callback woke again");
+  result.dataset.state = "pass";
+  result.textContent = "PASS: failed registration dropped without wake; later deadline fired and retired once";
+} catch (error) {
+  result.dataset.state = "fail";
+  result.textContent = `FAIL: ${error?.stack || error}`;
+  console.error(error);
+}
+</script>

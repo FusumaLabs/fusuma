@@ -40,8 +40,10 @@ plain arithmetic and tested natively. Screen-reader support has not been tried w
 The host owns the page for the lifetime of its window, even across WebAssembly instances. It reserves the window property
 `__fusuma_web_host_started__`, installs permanent event listeners and helper DOM, and supports one app only: a second `start` returns an error synchronously before side effects, even while the first
 is starting. There is no unmount or remount. Startup errors after that are reported asynchronously in the console and
-page; reload to retry. A failed animation-frame registration is logged once for that request and a later wake may retry.
-After GPU fallback, events from a retained reference to the old canvas are ignored.
+page; reload to retry. A failed animation-frame or deadline-timer registration is logged once for that request; the
+callback is retired without a wake and a later independent wake may retry. A successfully registered deadline still fires
+once even if an unrelated frame happens first; deadline timers are not canceled or coalesced. After GPU fallback, events
+from a retained reference to the old canvas are ignored.
 
 ## Start-up choices
 

@@ -1,0 +1,16 @@
+[package]
+name = "fusuma-web-deadline-browser-regression"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# A separate browser-only fixture: it is not in the shipped crate or workspace.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wasm-bindgen = "=0.2.130"
+js-sys = "=0.3.107"
+web-sys = { version = "=0.3.107", features = ["Window"] }

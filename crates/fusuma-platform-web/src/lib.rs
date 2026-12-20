@@ -21,6 +21,8 @@
 //!
 //! The crate is WebAssembly only: on any other target it is empty, so a workspace builds everywhere.
 
+#[cfg(target_arch = "wasm32")]
+mod deadline;
 #[cfg(all(target_arch = "wasm32", feature = "gpu"))]
 mod gpu;
 #[cfg(any(test, target_arch = "wasm32"))]

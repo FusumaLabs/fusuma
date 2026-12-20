@@ -33,6 +33,24 @@ pub(crate) fn register_once<C, E>(
     }
 }
 
+/// Register a deadline once. On failure, retire the callback without running its wake action.
+pub(crate) fn register_deadline<C, E>(
+    make: impl FnOnce(std::rc::Rc<Cell<bool>>) -> C,
+    register: impl FnOnce(&C) -> Result<(), E>,
+    reject: impl FnOnce(C),
+) -> Result<(), E> {
+    let cancelled = std::rc::Rc::new(Cell::new(false));
+    let callback_cancelled = cancelled.clone();
+    register_once(
+        || make(callback_cancelled),
+        register,
+        |callback| {
+            cancelled.set(true);
+            reject(callback);
+        },
+    )
+}
+
 /// Whether a page may start another app.
 pub(crate) fn claim(started: &Cell<bool>) -> bool {
     !started.replace(true)
@@ -134,6 +152,68 @@ mod tests {
             |_| panic!("a queued callback must not be cancelled"),
         );
         assert_eq!(r, Ok(()));
+    }
+
+    #[test]
+    fn regression_deadline_failure_drops_callback_and_later_wake_fires_once() {
+        use std::{cell::RefCell, rc::Rc};
+
+        struct Guard(Rc<Cell<u32>>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+        type Callback = Rc<RefCell<Option<Box<dyn FnOnce()>>>>;
+        let drops = Rc::new(Cell::new(0));
+        let wakes = Rc::new(Cell::new(0));
+        let registrations = Cell::new(0);
+        let make = || {
+            let guard = Guard(drops.clone());
+            let wakes = wakes.clone();
+            move |cancelled: Rc<Cell<bool>>| -> Callback {
+                Rc::new(RefCell::new(Some(Box::new(move || {
+                    let _keep_alive = guard;
+                    if !cancelled.get() {
+                        wakes.set(wakes.get() + 1);
+                    }
+                }))))
+            }
+        };
+        let rejected = Cell::new(0);
+        let fire = |callback: Callback| {
+            rejected.set(rejected.get() + 1);
+            (callback.borrow_mut().take().unwrap())();
+        };
+        let failed = register_deadline(
+            make(),
+            |_| {
+                registrations.set(registrations.get() + 1);
+                Err::<(), _>("setTimeout failed")
+            },
+            fire,
+        );
+        assert_eq!(failed, Err("setTimeout failed"));
+        assert_eq!((drops.get(), wakes.get(), registrations.get()), (1, 0, 1));
+        assert_eq!(rejected.get(), 1, "rejected once callback must be invoked");
+
+        // A later independent wake schedules again; the browser owns the callback until it fires.
+        let queued = RefCell::new(None::<Callback>);
+        let later = register_deadline(
+            make(),
+            |callback| {
+                registrations.set(registrations.get() + 1);
+                *queued.borrow_mut() = Some(callback.clone());
+                Ok::<(), &str>(())
+            },
+            |_| panic!("a registered callback must not be rejected"),
+        );
+        assert_eq!(later, Ok(()));
+        assert_eq!((drops.get(), wakes.get(), registrations.get()), (1, 0, 2));
+        let callback = queued.borrow_mut().take().unwrap();
+        (callback.borrow_mut().take().unwrap())();
+        assert!(callback.borrow().is_none(), "one-shot callback retired");
+        assert_eq!((drops.get(), wakes.get(), registrations.get()), (2, 1, 2));
     }
 
     #[test]

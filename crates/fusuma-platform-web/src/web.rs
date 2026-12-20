@@ -245,11 +245,20 @@ fn frame<A: App + 'static>(state: &Shared<A>) {
         // Nothing moves but the clock matters (a message that hides): one wake-up at the deadline, no polling.
         (false, fusuma::Wake::At(ms)) => {
             let st = state.clone();
-            let cb = Closure::once_into_js(move || schedule(&st));
-            let _ = window().set_timeout_with_callback_and_timeout_and_arguments_0(
-                cb.unchecked_ref(),
-                i32::try_from(ms).unwrap_or(i32::MAX),
+            let result = crate::deadline::register(
+                move || schedule(&st),
+                |cb| {
+                    window()
+                        .set_timeout_with_callback_and_timeout_and_arguments_0(
+                            cb,
+                            i32::try_from(ms).unwrap_or(i32::MAX),
+                        )
+                        .map(|_| ())
+                },
             );
+            if let Err(error) = result {
+                web_sys::console::error_1(&error);
+            }
         }
         (false, _) => {}
     }
