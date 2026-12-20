@@ -1986,6 +1986,7 @@ mod dirty_tests {
         };
         assert_eq!(kids.first(), Some(2));
         assert_eq!(kids.after(2), Some(1));
+        assert_eq!(kids.placed(1), Some((0, 1)));
         let reads = tree.reads.get();
         assert_eq!(kids.after(1), None);
         assert_eq!(tree.reads.get(), reads);

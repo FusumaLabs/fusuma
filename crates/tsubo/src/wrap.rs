@@ -1272,6 +1272,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn lay05_free_run_clear_one() {
+        assert_eq!(free_run(0, 1, 1, 0), Some(0));
+    }
+
+    #[test]
+    fn lay05_free_run_skips_occupied() {
+        assert_eq!(free_run(0, 1, 2, 1), Some(1));
+    }
+
+    #[test]
+    fn lay05_free_run_untracked_column() {
+        assert_eq!(free_run(16, 1, 17, u16::MAX), Some(16));
+    }
+
+    #[test]
     fn regression_fractional_growth_freezes_only_past_a_bound() {
         let at = FlowGrow {
             level: 3 * FlowGrow::SCALE,

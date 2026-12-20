@@ -1,12 +1,12 @@
 # LAY-05 / A11b historical timeout inventory
 
-Prepared from the retained A11 final logs. The first eight-case `Kids::fill` cluster has now been rerun individually: **7 caught, 1 still timeout**; the other **35 were not rerun**. Thus 36 remain unresolved. Historical source coordinates can have moved or the code can have changed; re-identify each mutation against the current tree before running it in isolation. Do not count timeout as caught or equivalent.
+Prepared from the retained A11 final logs. T01–T08 yielded **7 caught, 1 still timeout**; T09–T14 yielded **6 caught**, although a separate T09 integration test still timed out under its mutant. Of 43 historical mutants, **13 are caught, 1 remains timeout, and 29 were not rerun**; thus 30 mutant records remain unresolved, plus the separately reported T09 integration-test timeout. Historical source coordinates can have moved or the code can have changed; re-identify each mutation against the current tree before running it in isolation. Do not count timeout as caught or equivalent.
 
 The tsubo final run covered `tree.rs` and `wrap.rs` with all tsubo tests (22s auto test timeout). The toolkit final run covered `layout.rs` with `box-model,alloc,check-layout`, `--lib --test walks_agree`, `ORACLE_CASES=3000` (20s auto test timeout). See A11 in `AUDIT.md`. These records are associated with the A11 work in `b41e11f` and `41c5f8b`; they are not current-tree line numbers.
 
 Retained sources: `/tmp/sumie/a11-mut-final.log` SHA-256 `388acfd4f366725ac90e18e8433b4f803af4566b2947f486b22d9fdd7b7381ec`; `/tmp/sumie/a11-mut-ui-final.log` SHA-256 `36a0a7f396b6fedb7197bc73ee5ddbbff6bd16e6733018fd7b3fe7b780918fde`. Source logs are machine-local; verbatim timeout records follow so the inventory survives their removal.
 
-## Tsubo: historical 32 timeout records (7 now caught; 25 unresolved)
+## Tsubo: historical 32 timeout records (13 now caught; 19 unresolved)
 
 ```text
 
@@ -78,7 +78,7 @@ Each cell below is an **independent mutant build and one exact-filter test proce
 | T07 | 485:19 → 552:19 | `-=` → `/=` | timeout | timeout | timeout | **timeout, unresolved** |
 | T08 | 491:14 → 558:14 | `>` → `>=` | survived | survived | caught | caught |
 
-For T07, the two-child reverse fixture reaches `i = 1`, with `at < k`, so mutant `i /= 1` leaves `i` at 1 on every iteration; this explains the observed timeouts, but they remain classified as timeouts, not kills. No mutants in the remaining 24 tsubo records or 11 toolkit records were run in this slice. No tolerance changed. Verification passed: `just layout-gate` (Node 224 bytes), `nu scripts/ci/quality_gate.nu`, `nu scripts/design.nu check`, and `walks_agree` with `ORACLE_CASES=40000` for seeds 7, 1, 99, 1234 and 31337 in both `box-model` and `box-model,alloc`. The exact T01/n=17 reproduction command below was also rerun and caught the single selected mutant.
+For T07, the two-child reverse fixture reaches `i = 1`, with `at < k`, so mutant `i /= 1` leaves `i` at 1 on every iteration; this explains the observed timeouts, but they remain classified as timeouts, not kills. At the time of this T01–T08 slice, no mutants in the remaining 24 tsubo records or 11 toolkit records were run; subsequent reruns are recorded below. No tolerance changed. Verification passed: `just layout-gate` (Node 224 bytes), `nu scripts/ci/quality_gate.nu`, `nu scripts/design.nu check`, and `walks_agree` with `ORACLE_CASES=40000` for seeds 7, 1, 99, 1234 and 31337 in both `box-model` and `box-model,alloc`. The exact T01/n=17 reproduction command below was also rerun and caught the single selected mutant.
 
 ### Reproduce an isolated cell
 
@@ -104,3 +104,47 @@ cargo mutants --no-config --in-place --baseline skip -p tsubo -f crates/tsubo/sr
 ```
 
 Require `--list` to print exactly one mutation before running, and inspect `mutants.out/outcomes.json` and its test log to confirm `running 1 test`; the process returns nonzero for survivors/timeouts. The one-line diff is a selection restriction: this cargo-mutants version otherwise also lists an unrelated struct-field mutation despite a location regex. The remaining row regexes are T02 `replace <= with >`, T03 `replace > with <`, T04 `replace - with [+]`, T05 `replace - with /`, T06 `replace < with ==`, T07 `replace -= with /=`, and T08 `replace > with >=`. Raw machine-local logs and JSON are under `/tmp/sumie/lay05-isolated/T<ID>-n<N>/mutants.out/`; they are not needed to regenerate the results.
+
+## LAY-05 isolated rerun: `Kids::placed` and `free_run` (T09–T14)
+
+The singleton immediately following T01–T08 and the following five `free_run` mutations were selected; T07 was **not rerun** and remains an unresolved timeout. Compared each function body against `git show 41c5f8b` at the historical source: `Kids::placed` is byte-identical (SHA-256 `2f342fe3323748337e8f201f81efedb6117bc27172aeeba164051b7084fd0aab`); `free_run` is byte-identical (SHA-256 `607e0a6e75072a3d025ca80aace99e32a6c33295f97a8c569a5ea0a7e9e2de00`). The full surrounding implementations changed, so these hashes establish the selected bodies only, not equivalence of the old and new walks.
+
+The short-batch regression now additionally asserts that `Kids::placed(1)` returns its stored `(0, 1)`. Three separate tests check `free_run` for one clear tracked column (`clear`), skipping an occupied tracked column (`skip`), and the first untracked column 16 (`beyond`), respectively. Each test has one input and each table cell is a separate mutant build and exact-filter test process, with a warm unmutated build and independently passing unmutated test. `survived` means only that the specified test passed; it is not an equivalence classification. `timeout` remains a timeout, not a catch. All six mutant builds were viable.
+
+| ID | Historical → current location | Mutation | short / clear | layout / skip | beyond | Mutant classification |
+|---|---|---|---|---|---|---|
+| T09 | tree.rs 558:9 → 669:9 | `Kids::placed` → `None` | caught | **timeout** | — | caught by short test; layout timeout remains observed |
+| T10 | wrap.rs 251:5 → 332:5 | `free_run` → `None` | caught | caught | caught | caught |
+| T11 | wrap.rs 252:73 → 333:73 | `||` → `&&` | caught | caught | caught | caught |
+| T12 | wrap.rs 252:94 → 333:94 | `==` → `!=` | caught | caught | survived | caught |
+| T13 | wrap.rs 252:80 → 333:80 | `&` → `\|` | caught | caught | survived | caught |
+| T14 | wrap.rs 252:80 → 333:80 | `&` → `^` | caught | caught | survived | caught |
+
+For T09, `short` is `tree::dirty_tests::regression_dense_walk_finishes_a_short_batch_without_rescanning` (`--lib`) and `layout` is `regression_dense_index_matches_fallback_and_rebuilds_after_changes` (`--test=walk`). The direct test failed specifically at the stored-cell assertion, so the mutant is caught independently of the integration test. The integration test exceeded the 5-second timeout under the mutant; the unmutated test finished, but the reason for the mutant timeout was not investigated and is not counted as a catch. For T10–T14, `clear`, `skip` and `beyond` are respectively the exact `--lib` names `wrap::tests::lay05_free_run_clear_one`, `wrap::tests::lay05_free_run_skips_occupied` and `wrap::tests::lay05_free_run_untracked_column`. The beyond-column survivors do not imply equivalence: the original short-circuits the occupancy expression there. Overall: 17 isolated runs, 13 caught test results, 3 per-test survivors, 1 integration-test timeout; six mutant IDs are caught.
+
+### Reproduce a T09–T14 cell
+
+Use the warm-build environment and serial `--in-place` precautions above. In the following template, set `(FILE,L,C,R)` using the table and these exact regex values: T09 `tree,669,9,'replace <impl Cells for Kids.*placed.* with None'`; T10 `wrap,332,5,'replace free_run.* with None'`; T11 `wrap,333,73,'replace [|][|] with &&'`; T12 `wrap,333,94,'replace == with !='`; T13 `wrap,333,80,'replace & with [|]'`; T14 `wrap,333,80,'replace & with \^'`. The example is T14 / clear. Set `TARGET=--lib` and `TEST` to any of the three exact wrap tests above, or for T09 use `TARGET=--lib` and its short test, or `TARGET=--test=walk` and its layout test. **The integration timeout is expected under T09 and is not a pass.**
+
+```sh
+FILE=wrap L=333 C=80 R='replace & with \^'
+TARGET=--lib TEST=wrap::tests::lay05_free_run_clear_one
+python3 - "$FILE" "$L" <<'PYDIFF'
+import pathlib, sys
+name, number = sys.argv[1], int(sys.argv[2])
+path = f'crates/tsubo/src/{name}.rs'
+text = pathlib.Path(path).read_text().splitlines()[number - 1]
+pathlib.Path('/tmp/lay05-next-line.diff').write_text(
+    f'diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n'
+    f'@@ -{number},1 +{number},1 @@\n-{text}\n+{text}\n')
+PYDIFF
+mkdir -p /tmp/lay05-next-one
+cargo mutants --no-config -p tsubo -f "crates/tsubo/src/$FILE.rs" \
+  --in-diff /tmp/lay05-next-line.diff -F "^crates/tsubo/src/$FILE[.]rs:$L:$C: $R" --list
+cargo mutants --no-config --in-place --baseline skip -p tsubo -f "crates/tsubo/src/$FILE.rs" \
+  --in-diff /tmp/lay05-next-line.diff -F "^crates/tsubo/src/$FILE[.]rs:$L:$C: $R" \
+  --timeout 5 --build-timeout 60 --output /tmp/lay05-next-one \
+  -- "$TARGET" "$TEST" -- --exact
+```
+
+As above, require exactly one listed mutation and verify `running 1 test` in the output log. The 17 raw machine-local logs and JSON are in `/tmp/sumie/lay05-next-isolated/T<ID>-<case>/mutants.out/`. No tolerance or production behavior changed. The T14/clear example above was rerun and caught exactly one mutation. Verification passed: `just layout-gate` (Node 224 bytes), `nu scripts/ci/quality_gate.nu`, `nu scripts/design.nu check`, and `walks_agree` with `ORACLE_CASES=40000` for seeds 7, 1, 99, 1234 and 31337 in both `box-model` and `box-model,alloc`. The next unrun cluster in historical order is **`Spans::pending` / `Spans::begin_row`** (six records at old wrap.rs 300–321); T07 remains open independently.
