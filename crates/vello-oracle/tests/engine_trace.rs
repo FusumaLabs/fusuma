@@ -49,6 +49,111 @@ fn geometry(s: &Showcase) -> u64 {
     hash
 }
 
+fn report_scrolls(s: &Showcase) {
+    fn walk(s: &Showcase, id: fusuma::NodeId) {
+        if let Some(max) = s.tree().scroll_max(id) {
+            println!(
+                "scroll node={} rect={:?} max={max}",
+                id.to_raw(),
+                s.rect_of(id).unwrap()
+            );
+        }
+        for child in s.tree().children(id) {
+            walk(s, child);
+        }
+    }
+    if let Some(root) = s.tree().root() {
+        walk(s, root);
+    }
+}
+
+fn present_texture(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    w: u32,
+    h: u32,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("profile present"),
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    })
+}
+
+// Sumie submits its draw and copy separately; Vello appends its copy to its draw encoder.
+fn present_sumie(g: &Gpu, shown: &wgpu::Texture) {
+    let source = g.texture(); // also flushes pending draws
+    let mut encoder = g
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("profile present copy"),
+        });
+    encoder.copy_texture_to_texture(source.as_image_copy(), shown.as_image_copy(), source.size());
+    g.queue().submit([encoder.finish()]);
+}
+
+// Outside the timed region: check the whole raw texture, including alpha, with no colour conversion.
+fn assert_present_copy(g: &Gpu, shown: &wgpu::Texture) {
+    let source = g.texture();
+    let size = source.size();
+    let stride = (size.width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+        * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let bytes = u64::from(stride) * u64::from(size.height);
+    let buffer = g.device().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("profile copy check"),
+        size: 2 * bytes,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = g
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("profile copy check"),
+        });
+    for (i, texture) in [source, shown].into_iter().enumerate() {
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: bytes * i as u64,
+                    bytes_per_row: Some(stride),
+                    rows_per_image: None,
+                },
+            },
+            size,
+        );
+    }
+    g.queue().submit([encoder.finish()]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
+    g.device()
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    rx.recv().unwrap().unwrap();
+    let mapped = buffer.slice(..).get_mapped_range().unwrap();
+    let (a, b) = mapped.split_at(bytes as usize);
+    for (a, b) in a
+        .chunks_exact(stride as usize)
+        .zip(b.chunks_exact(stride as usize))
+    {
+        assert_eq!(&a[..size.width as usize * 4], &b[..size.width as usize * 4]);
+    }
+    drop(mapped);
+    buffer.unmap();
+}
+
 fn checksum(r: &dyn Probe) -> u64 {
     let mut sum = 0u64;
     for y in 0..H as i32 {
@@ -95,6 +200,183 @@ fn regression_trace_geometry_distinguishes_pages_and_is_repeatable() {
 }
 
 #[test]
+fn regression_sumie_present_copies_full_picture() {
+    use fusuma::render::{Color, Rect, Renderer};
+    let mut g = match Gpu::new(37, 19) {
+        Ok(g) => g,
+        Err(sumie::gpu::GpuError::NoAdapter)
+            if std::env::var_os("SUMIE_GPU_REQUIRED").is_none() =>
+        {
+            eprintln!("SKIPPED: GPU adapter unavailable");
+            return;
+        }
+        Err(e) => panic!("GPU initialization: {e}"),
+    };
+    g.fill_rect(Rect::new(0, 0, 37, 19), 0, Color::rgb(38, 71, 94))
+        .unwrap();
+    g.fill_rect(Rect::new(3, 5, 11, 7), 0, Color::rgba(191, 55, 80, 128))
+        .unwrap();
+    let shown = present_texture(g.device(), g.texture().format(), 37, 19);
+    present_sumie(&g, &shown);
+    assert_present_copy(&g, &shown);
+}
+
+// Synthetic control: the same path, opaque paint and target pixels, but either
+// keep the clip open between frames or close and reconstruct it every frame.
+fn fixture_clip(g: &mut Gpu) {
+    use fusuma::render::{PathCmd, Point, Renderer};
+    let p = Point::new;
+    let path = [
+        PathCmd::MoveTo(p(280, 72)),
+        PathCmd::LineTo(p(984, 72)),
+        PathCmd::LineTo(p(992, 80)),
+        PathCmd::LineTo(p(992, 545)),
+        PathCmd::LineTo(p(288, 545)),
+        PathCmd::LineTo(p(280, 537)),
+        PathCmd::Close,
+    ];
+    g.save().unwrap();
+    assert!(g.clip_path(&path).unwrap());
+}
+
+fn fixture_background(g: &mut Gpu) {
+    use fusuma::render::{Color, Rect, Renderer};
+    g.fill_rect(Rect::new(0, 0, W, H), 0, Color::rgb(20, 32, 54))
+        .unwrap();
+}
+
+fn fixture_frame(g: &mut Gpu, reopen: bool) {
+    use fusuma::render::{Color, Rect, Renderer};
+    if reopen {
+        fixture_clip(g);
+    }
+    g.fill_rect(Rect::new(0, 0, W, H), 0, Color::rgb(185, 71, 33))
+        .unwrap();
+    if reopen {
+        g.restore().unwrap();
+    }
+}
+
+#[test]
+fn regression_persistent_and_reopened_clip_fixture_pixels_match() {
+    use fusuma::render::Renderer;
+    let mut g = match Gpu::new(W, H) {
+        Ok(g) => g,
+        Err(sumie::gpu::GpuError::NoAdapter)
+            if std::env::var_os("SUMIE_GPU_REQUIRED").is_none() =>
+        {
+            eprintln!("SKIPPED: GPU adapter unavailable");
+            return;
+        }
+        Err(e) => panic!("GPU initialization: {e}"),
+    };
+    fixture_background(&mut g);
+    fixture_clip(&mut g);
+    fixture_frame(&mut g, false);
+    g.flush();
+    #[cfg(feature = "gpu-profile")]
+    let before_reuse = g.trace();
+    for _ in 0..2 {
+        fixture_frame(&mut g, false);
+        g.flush();
+    }
+    #[cfg(feature = "gpu-profile")]
+    assert_eq!(g.trace().clip_uploads - before_reuse.clip_uploads, 0);
+    g.restore().unwrap();
+    let pixels: Vec<_> = (0..H as i32)
+        .flat_map(|y| (0..W as i32).map(move |x| (x, y)))
+        .map(|(x, y)| g.pixel(x, y).unwrap())
+        .collect();
+    fixture_background(&mut g);
+    #[cfg(feature = "gpu-profile")]
+    let before_reopen = g.trace();
+    for _ in 0..3 {
+        fixture_frame(&mut g, true);
+        g.flush();
+    }
+    #[cfg(feature = "gpu-profile")]
+    {
+        let after = g.trace();
+        assert_eq!(after.clip_uploads - before_reopen.clip_uploads, 3);
+        assert_eq!(
+            after.clip_stage_bytes - before_reopen.clip_stage_bytes,
+            3 * 768 * 473
+        );
+    }
+    for (i, expected) in pixels.iter().enumerate() {
+        assert_eq!(
+            g.pixel((i as u32 % W) as i32, (i as u32 / W) as i32)
+                .unwrap(),
+            *expected,
+            "pixel {i}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "manual paired synthetic clip lifecycle trace"]
+fn profile_clip_fixture() {
+    use fusuma::render::Renderer;
+    let variant = std::env::var("ENG03_CLIP_FIXTURE").expect("ENG03_CLIP_FIXTURE=reopen or reuse");
+    assert!(matches!(variant.as_str(), "reopen" | "reuse"));
+    let reopen = variant == "reopen";
+    let frames = std::env::var("ENG03_FRAMES")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(40)
+        .max(1);
+    let mut g = Gpu::new(W, H).expect("GPU adapter and device required");
+    let shown = present_texture(g.device(), g.texture().format(), W, H);
+    fixture_background(&mut g);
+    if !reopen {
+        fixture_clip(&mut g);
+    }
+    for _ in 0..WARM {
+        fixture_frame(&mut g, reopen);
+        present_sumie(&g, &shown);
+        g.device()
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+    }
+    #[cfg(feature = "gpu-profile")]
+    let before = g.trace();
+    let mut elapsed = Vec::new();
+    let mut waits = Vec::new();
+    for _ in 0..frames {
+        let start = Instant::now();
+        fixture_frame(&mut g, reopen);
+        present_sumie(&g, &shown);
+        elapsed.push(start.elapsed().as_nanos() as u64);
+        g.device()
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        waits.push(start.elapsed().as_nanos() as u64);
+    }
+    #[cfg(feature = "gpu-profile")]
+    let after = g.trace();
+    if !reopen {
+        g.restore().unwrap();
+    }
+    assert_present_copy(&g, &shown);
+    let hash = checksum(&g);
+    let (median, p95) = distribution(&mut elapsed);
+    let (sync, sync95) = distribution(&mut waits);
+    println!(
+        "fixture {variant} frames={frames} median={median} p95={p95} sync={sync} sync95={sync95} checksum={hash:016x}"
+    );
+    #[cfg(feature = "gpu-profile")]
+    println!(
+        "fixture-counters uploads={} pixels={} clip_bytes={} staged_bytes={} submits={} runs={}",
+        after.clip_uploads - before.clip_uploads,
+        after.clip_pixels - before.clip_pixels,
+        after.clip_stage_bytes - before.clip_stage_bytes,
+        after.staged_bytes - before.staged_bytes,
+        after.draw_submits - before.draw_submits,
+        after.runs - before.runs
+    );
+}
+
+#[test]
 #[ignore = "manual paired gallery trace"]
 fn profile_gallery() {
     let engine = std::env::var("ENG03_ENGINE").expect("ENG03_ENGINE=sumie or vello");
@@ -107,6 +389,7 @@ fn profile_gallery() {
         .unwrap_or(40)
         .max(1);
     let selected = std::env::var("ENG03_CASE").ok();
+    let copy_present = std::env::var("ENG03_PRESENT").is_ok_and(|v| v == "copy");
     for (design, page) in [(0, "Data"), (1, "Data"), (1, "Charts"), (1, "List")] {
         for dark in [true, false] {
             for flat in [false, true] {
@@ -158,10 +441,16 @@ fn profile_gallery() {
                     );
                 } else if engine == "sumie" {
                     let mut g = Gpu::new(W, H).expect("GPU adapter and device required");
+                    let shown = copy_present
+                        .then(|| present_texture(g.device(), g.texture().format(), W, H));
                     for _ in 0..WARM {
                         s.invalidate();
                         s.frame(&mut g).unwrap();
-                        g.flush();
+                        if let Some(shown) = &shown {
+                            present_sumie(&g, shown);
+                        } else {
+                            g.flush();
+                        }
                         g.device()
                             .poll(wgpu::PollType::wait_indefinitely())
                             .unwrap();
@@ -174,7 +463,11 @@ fn profile_gallery() {
                         s.invalidate();
                         let start = Instant::now();
                         s.frame(&mut g).unwrap();
-                        g.flush();
+                        if let Some(shown) = &shown {
+                            present_sumie(&g, shown);
+                        } else {
+                            g.flush();
+                        }
                         let submit = start.elapsed().as_nanos() as u64;
                         g.device()
                             .poll(wgpu::PollType::wait_indefinitely())
@@ -197,11 +490,19 @@ fn profile_gallery() {
                             + (after.shader_bytes - before.shader_bytes)
                             + (after.ramp_bytes - before.ramp_bytes)
                     );
+                    if let Some(shown) = &shown {
+                        assert_present_copy(&g, shown);
+                    }
+                    if std::env::var_os("ENG03_SCROLL_DIAG").is_some() {
+                        report_scrolls(&s);
+                    }
                     let hash = checksum(&g);
                     let (median, p95) = distribution(&mut elapsed);
                     let (sync, sync95) = distribution(&mut waits);
                     println!(
-                        "trace {mode} {engine} {design} {page} {dark} {flat} decor={decor:?} median={median} p95={p95} sync={sync} sync95={sync95} checksum={hash:016x}"
+                        "trace {mode} {engine} {design} {page} {dark} {flat} decor={decor:?} median={median} p95={p95} sync={sync} sync95={sync95} checksum={hash:016x} geometry={:016x} nodes={} copy={copy_present}",
+                        geometry(&s),
+                        s.node_count()
                     );
                     #[cfg(feature = "gpu-profile")]
                     println!(
@@ -237,22 +538,8 @@ fn profile_gallery() {
                     let mut v =
                         vello_oracle::gpu::new(W, H).expect("GPU adapter and device required");
                     v.set_fonts(fusuma_fonts::FontSet::default());
-                    let shown = v.with_scene(|g| {
-                        g.device().create_texture(&wgpu::TextureDescriptor {
-                            label: Some("profile present"),
-                            size: wgpu::Extent3d {
-                                width: W,
-                                height: H,
-                                depth_or_array_layers: 1,
-                            },
-                            mip_level_count: 1,
-                            sample_count: 1,
-                            dimension: wgpu::TextureDimension::D2,
-                            format: g.texture().format(),
-                            usage: wgpu::TextureUsages::COPY_DST,
-                            view_formats: &[],
-                        })
-                    });
+                    let shown =
+                        v.with_scene(|g| present_texture(g.device(), g.texture().format(), W, H));
                     let device = v.with_scene(|g| g.device().clone());
                     for i in 0..WARM + frames {
                         s.invalidate();
@@ -273,7 +560,9 @@ fn profile_gallery() {
                     let (median, p95) = distribution(&mut elapsed);
                     let (sync, sync95) = distribution(&mut waits);
                     println!(
-                        "trace {mode} {engine} {design} {page} {dark} {flat} decor={decor:?} median={median} p95={p95} sync={sync} sync95={sync95} checksum={hash:016x}"
+                        "trace {mode} {engine} {design} {page} {dark} {flat} decor={decor:?} median={median} p95={p95} sync={sync} sync95={sync95} checksum={hash:016x} geometry={:016x} nodes={} copy=true",
+                        geometry(&s),
+                        s.node_count()
                     );
                 }
             }

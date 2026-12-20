@@ -1,0 +1,18 @@
+diff --git a/crates/sumie/src/gpu/mod.rs b/crates/sumie/src/gpu/mod.rs
+index d1e64b8..af02a12 100644
+--- a/crates/sumie/src/gpu/mod.rs
++++ b/crates/sumie/src/gpu/mod.rs
+@@ -1779,2 +1779,7 @@ impl Gpu {
+             };
++            if option_env!("ENG03_CLIP_DIAG").is_some() {
++                let mut hash = 0u64;
++                for &byte in alpha { hash = hash.wrapping_mul(65599).wrapping_add(u64::from(byte)); }
++                std::eprintln!("CLIP_UPLOAD layer={k} serial={serial} area={area:?} stride={step} hash={hash:016x}");
++            }
+             let (offset, room) = self.staged.get_mut().room(step, area.h as usize);
+@@ -2778,2 +2783,5 @@ impl Renderer for Gpu {
+     fn clip_path(&mut self, path: &[PathCmd]) -> Result<bool, Self::Error> {
++        if option_env!("ENG03_CLIP_DIAG").is_some() {
++            std::eprintln!("CLIP_PATH {path:?}");
++        }
+         self.cpu.get_mut().clip_path(path)
