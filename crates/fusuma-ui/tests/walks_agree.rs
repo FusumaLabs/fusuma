@@ -1994,6 +1994,9 @@ fn layout_compatibility_scoreboard() {
     );
 }
 
+#[path = "support/lay04_construction.rs"]
+mod lay04_construction;
+
 /// The same retained flat tree with dirty state, so a style edit is not an unconditional full walk.
 struct BenchFlat {
     flat: Flat,
@@ -2060,8 +2063,9 @@ fn lay04_retained_flex_samples() {
     use std::{fmt::Write as _, hint::black_box, time::Instant};
     use taffy::prelude as t;
     use taffy::prelude::{FromLength as _, TaffyMaxContent as _};
-    let mut json = String::from(
-        "{\"schema_version\":1,\"fixture_set\":\"lay04-flex-v1\",\"scope\":\"retained_flow_style_edit\",\"unit\":\"ns_per_style_edit\",\"samples_per_engine\":7,\"edits_per_sample\":200,\"standalone_row_scratch_bytes\":128,\"standalone_index_entries\":0,\"cases\":[",
+    let mut json = format!(
+        "{{\"schema_version\":2,\"toolkit_alloc_feature\":{},\"fixture_set\":\"lay04-flex-v1\",\"scope\":\"setup_first_layout_retained_edit\",\"unit\":\"nanoseconds_per_operation\",\"timing_allocator_instrumented\":true,\"samples_per_engine\":7,\"edits_per_sample\":200,\"standalone_row_scratch_bytes\":128,\"standalone_index_entries\":0,\"cases\":[",
+        cfg!(feature = "alloc")
     );
     for (case_index, name) in [
         "fractional-column-wrap",
@@ -2193,6 +2197,8 @@ fn lay04_retained_flex_samples() {
                 widths[i]
             );
         }
+        let dimension = if edit_height { "height" } else { "width" };
+        let construction = lay04_construction::sample(&fixture, dimension, widths, &reference);
         // Start every timed batch at the second value so all 200 edits change it.
         tree.set_style(ids[1], width_styles[1]);
         tree.update(&screen, &Theme::CYBERDECK, bounds);
@@ -2294,7 +2300,7 @@ fn lay04_retained_flex_samples() {
         }
         write!(
             json,
-            "],\"toolkit\":{:?},\"standalone\":{:?},\"taffy\":{:?}}}",
+            "],\"toolkit\":{:?},\"standalone\":{:?},\"taffy\":{:?},\"construction\":{construction}}}",
             times[0], times[1], times[2]
         )
         .unwrap();
