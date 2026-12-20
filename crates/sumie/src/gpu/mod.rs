@@ -1789,6 +1789,11 @@ impl Gpu {
     /// Puts the open clips by a mask the GPU does not have yet into their layers, in order with what is drawn (what
     /// waits is drawn with what the layers held); `false` when more are open than it takes.
     fn sync_masks(&mut self) -> bool {
+        // A newly wrapped CPU serial can alias any layer still held by the GPU. Forget
+        // every tag before comparing; already queued draws and writes remain in order.
+        if self.cpu.get_mut().take_mask_serial_wrap() {
+            self.mask_layers.fill(None);
+        }
         let mut open = 0;
         let mut stale = [None; MASK_LAYERS as usize];
         for (k, (serial, area, _)) in self.cpu.get_mut().gpu_masks().enumerate() {
@@ -3392,6 +3397,169 @@ impl Gpu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Advance the counter to rollover without billions of clips. Neither the stored GPU
+    // mask nor its serial is edited, so the fixture exercises rollover invalidation itself.
+    fn rollover_collision(nested: bool) {
+        let mut g = match Gpu::new(64, 64) {
+            Ok(g) => g,
+            Err(e) if std::env::var_os("SUMIE_GPU_REQUIRED").is_some() => panic!("{e}"),
+            Err(e) => {
+                std::eprintln!("clip rollover test skipped: {e}");
+                return;
+            }
+        };
+        let a = [
+            PathCmd::MoveTo(Point::new(2, 2)),
+            PathCmd::LineTo(Point::new(60, 2)),
+            PathCmd::LineTo(Point::new(2, 60)),
+            PathCmd::Close,
+        ];
+        let b = [
+            PathCmd::MoveTo(Point::new(60, 60)),
+            PathCmd::LineTo(Point::new(2, 60)),
+            PathCmd::LineTo(Point::new(60, 2)),
+            PathCmd::Close,
+        ];
+        let open = |g: &mut Gpu, path: &[PathCmd]| {
+            g.clear(Color::BLACK).unwrap();
+            if nested {
+                g.save().unwrap();
+                let parent = [
+                    PathCmd::MoveTo(Point::new(0, 0)),
+                    PathCmd::LineTo(Point::new(64, 0)),
+                    PathCmd::LineTo(Point::new(32, 64)),
+                    PathCmd::Close,
+                ];
+                assert!(g.clip_path(&parent).unwrap());
+            }
+            g.save().unwrap();
+            g.cpu.get_mut().test_set_mask_serial(u32::MAX);
+            assert!(g.clip_path(path).unwrap());
+        };
+        let close = |g: &mut Gpu| {
+            g.restore().unwrap();
+            if nested {
+                g.restore().unwrap();
+            }
+        };
+        let layer = usize::from(nested);
+        open(&mut g, &a);
+        let (old_id, old_area, old_alpha) = {
+            let cpu = g.cpu.borrow();
+            let (id, area, alpha) = cpu.gpu_masks().nth(layer).unwrap();
+            (id, area, alpha.to_vec())
+        };
+        g.fill_rect(Rect::new(0, 0, 64, 64), 0, Color::WHITE)
+            .unwrap();
+        g.flush();
+        assert!(
+            !g.cpu.get_mut().take_mask_serial_wrap(),
+            "synchronization must consume the wrap signal"
+        );
+        let old_pixels = g.read();
+        assert_eq!(g.mask_layers[layer], Some(old_id));
+        close(&mut g);
+
+        open(&mut g, &b);
+        let (new_id, new_area, new_alpha) = {
+            let cpu = g.cpu.borrow();
+            let (id, area, alpha) = cpu.gpu_masks().nth(layer).unwrap();
+            (id, area, alpha.to_vec())
+        };
+        assert_eq!(old_area, new_area);
+        assert_ne!(old_alpha, new_alpha);
+        assert_eq!(old_id, 0);
+        assert_eq!(
+            old_id, new_id,
+            "the CPU counter must wrap to the resident tag"
+        );
+        assert_eq!(g.mask_layers[layer], Some(old_id));
+        // Another clip may be opened and restored before any GPU synchronization.
+        // Its nonzero serial must not erase the earlier wrap notification.
+        g.save().unwrap();
+        assert!(g.clip_path(&a).unwrap());
+        g.restore().unwrap();
+        assert_eq!(g.cpu.borrow().gpu_masks().nth(layer).unwrap().0, new_id);
+        g.fill_rect(Rect::new(0, 0, 64, 64), 0, Color::WHITE)
+            .unwrap();
+        g.flush();
+        let collided = g.read();
+        close(&mut g);
+
+        // Same renderer, adapter, mask B and draw; force a cold upload for the reference.
+        open(&mut g, &b);
+        g.mask_layers[layer] = None;
+        g.fill_rect(Rect::new(0, 0, 64, 64), 0, Color::WHITE)
+            .unwrap();
+        g.flush();
+        let fresh = g.read();
+        close(&mut g);
+        assert_ne!(old_pixels, fresh, "fixture must distinguish the two clips");
+        assert!(
+            collided == fresh,
+            "serial collision reused different clip coverage"
+        );
+    }
+
+    #[test]
+    fn regression_root_clip_serial_collision_uses_current_coverage() {
+        rollover_collision(false);
+    }
+
+    #[test]
+    fn regression_nested_clip_serial_collision_uses_current_coverage() {
+        rollover_collision(true);
+    }
+
+    #[test]
+    fn regression_clip_serial_collision_preserves_queued_draw_order() {
+        let mut g = match Gpu::new(64, 64) {
+            Ok(g) => g,
+            Err(e) if std::env::var_os("SUMIE_GPU_REQUIRED").is_some() => panic!("{e}"),
+            Err(e) => {
+                std::eprintln!("queued clip rollover test skipped: {e}");
+                return;
+            }
+        };
+        let a = [
+            PathCmd::MoveTo(Point::new(2, 2)),
+            PathCmd::LineTo(Point::new(60, 2)),
+            PathCmd::LineTo(Point::new(2, 60)),
+            PathCmd::Close,
+        ];
+        let b = [
+            PathCmd::MoveTo(Point::new(60, 60)),
+            PathCmd::LineTo(Point::new(2, 60)),
+            PathCmd::LineTo(Point::new(60, 2)),
+            PathCmd::Close,
+        ];
+        let scene = |g: &mut Gpu, cold: bool| {
+            g.clear(Color::BLACK).unwrap();
+            for (path, color) in [(&a, Color::rgb(255, 0, 0)), (&b, Color::rgb(0, 255, 0))] {
+                g.save().unwrap();
+                g.cpu.get_mut().test_set_mask_serial(u32::MAX);
+                assert!(g.clip_path(path).unwrap());
+                if cold {
+                    g.mask_layers[0] = None;
+                    g.root_clip = None;
+                }
+                g.fill_rect(Rect::new(0, 0, 64, 64), 0, color).unwrap();
+                g.restore().unwrap();
+                if cold {
+                    g.flush();
+                }
+            }
+            g.flush();
+            g.read()
+        };
+        let queued = scene(&mut g, false);
+        let sequential = scene(&mut g, true);
+        assert!(
+            queued == sequential,
+            "rollover changed pending draw ordering"
+        );
+    }
 
     #[test]
     #[ignore = "GPU atlas frame benchmark, run by hand"]

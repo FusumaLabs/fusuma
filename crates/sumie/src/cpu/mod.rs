@@ -602,6 +602,9 @@ pub struct Embedded<T, L = [u16; 0]> {
     /// How many clips by a mask were made (the last one's serial).
     #[cfg(feature = "gpu")]
     mask_serial: u32,
+    /// A serial wrapped since the GPU last synchronized its mask tags.
+    #[cfg(feature = "gpu")]
+    mask_serial_wrapped: bool,
     /// The room of what is drawn under a transform (`transform::through_scratch`): its picture, its layers and the box's
     /// coverage, kept from one drawing to the next.
     #[cfg(feature = "alloc")]
@@ -782,6 +785,8 @@ impl<P: Pixel, T: DrawTarget<Color = P>, L> Embedded<T, L> {
             mask_room: alloc::vec::Vec::new(),
             #[cfg(feature = "gpu")]
             mask_serial: 0,
+            #[cfg(feature = "gpu")]
+            mask_serial_wrapped: false,
             #[cfg(feature = "alloc")]
             scratch: [alloc::vec::Vec::new(), alloc::vec::Vec::new()],
             #[cfg(feature = "alloc")]
@@ -1147,6 +1152,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         #[cfg(feature = "gpu")]
         {
             self.mask_serial = self.mask_serial.wrapping_add(1);
+            self.mask_serial_wrapped |= self.mask_serial == 0;
         }
         self.masks.push(ClipMask {
             area,
@@ -1277,6 +1283,17 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
     #[cfg(feature = "gpu")]
     pub(crate) fn gpu_where(&self) -> ((i64, i64), Rect) {
         (self.offset(), self.state.clip)
+    }
+
+    /// Takes the sticky rollover signal after the GPU has invalidated every cached mask tag.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn take_mask_serial_wrap(&mut self) -> bool {
+        core::mem::take(&mut self.mask_serial_wrapped)
+    }
+
+    #[cfg(all(test, feature = "gpu"))]
+    pub(crate) fn test_set_mask_serial(&mut self, serial: u32) {
+        self.mask_serial = serial;
     }
 
     /// For the GPU engine: the clips by a mask that are open, in order (each its serial, its area in device pixels and
