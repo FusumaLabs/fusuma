@@ -575,9 +575,18 @@ impl<const N: usize> Tree<N> {
                 let t = Self::measure_icon_text(r, theme, icon, false, t.as_str()).size();
                 // In cells a tab has brackets and a row has a marker.
                 let extra = if theme.cells { 2 } else { 0 };
+                let bar = if !theme.cells
+                    && matches!(self.nodes[i].kind, Kind::ListItem { .. })
+                    && self.nodes[i].class != crate::theme::SEGMENT
+                {
+                    theme.decor.bar
+                } else {
+                    0
+                };
                 Size::new(
                     t.w.saturating_add(theme.pad_md().saturating_mul(2))
                         .saturating_add(extra)
+                        .saturating_add(bar)
                         .max(theme.compact_min_target()),
                     t.h.max(theme.row()),
                 )
@@ -843,14 +852,20 @@ impl<const N: usize> Tree<N> {
                 // A row in a box narrower than its text ends in an ellipsis.
                 let mut short = [0; crate::ellipsis::ROOM];
                 let side = if segment { 0 } else { theme.pad_md() };
-                let room = rect.w.saturating_sub(side.saturating_mul(2));
+                let bar = if segment || theme.cells {
+                    0
+                } else {
+                    theme.decor.bar
+                };
+                let leading = side.saturating_add(bar);
+                let room = rect.w.saturating_sub(leading.saturating_add(side));
                 let (m, shown) =
                     Self::fit_icon_text(r, theme, icon, selected, text.as_str(), room, &mut short);
                 let x = if segment {
                     let w = i32::try_from(m.size().w).unwrap_or(0);
                     px(rect.x, 0).saturating_add((rect.w as i32 - w) / 2)
                 } else {
-                    px(rect.x, theme.pad_md())
+                    px(rect.x, leading)
                 };
                 let behind = look.fill.unwrap_or_else(|| self.behind(i, theme));
                 Self::paint_icon_text(r, theme, rect, x, m, shown, (label, behind))?;
@@ -1489,6 +1504,116 @@ mod tests {
             screen.pixel(rect.x + (theme.indicator / 2) as i32, y),
             Some(theme.colors.border_strong)
         );
+    }
+
+    #[test]
+    fn regression_list_bar_reserves_an_aligned_label_gutter() {
+        for density in [crate::Density::Compact, crate::Density::Comfortable] {
+            for (selected, icon) in [(false, false), (true, false), (false, true), (true, true)] {
+                let theme = Theme::FUSUMA.with_density(density);
+                let mut no_bar = theme;
+                no_bar.decor.bar = 0;
+                let mut positions = [0; 2];
+                let mut widths = [0; 2];
+                for (i, t) in [no_bar, theme].into_iter().enumerate() {
+                    let mut tree = Tree::<4>::new();
+                    let root = tree
+                        .column(None, Style::new().align(CrossAlign::Start))
+                        .unwrap();
+                    let row = if icon {
+                        tree.list_item_with_icon(
+                            Some(root),
+                            fusuma_icons::Icon::Info,
+                            "Aurora",
+                            selected,
+                        )
+                        .unwrap()
+                    } else {
+                        tree.list_item(Some(root), "Aurora", selected).unwrap()
+                    };
+                    let mut r = Ids(sumie::new(300, 100).unwrap(), Vec::new(), Vec::new());
+                    tree.update(&r.0, &t, Rect::new(0, 0, 300, 100));
+                    let rect = tree.rect(row).unwrap();
+                    tree.paint(&mut r, &t).unwrap();
+                    positions[i] =
+                        r.2.iter()
+                            .find(|(text, _, _)| text == "Aurora")
+                            .unwrap()
+                            .1
+                            .x
+                            - rect.x;
+                    widths[i] = rect.w;
+                    assert!(rect.h >= t.row());
+                }
+                assert_eq!(
+                    positions[1] - positions[0],
+                    theme.decor.bar as i32,
+                    "{density:?} {selected} {icon}"
+                );
+                assert_eq!(
+                    widths[1] - widths[0],
+                    theme.decor.bar,
+                    "{density:?} {selected} {icon}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn regression_narrow_list_label_fits_after_selection_gutter_in_all_states() {
+        let theme = Theme::FUSUMA.with_density(crate::Density::Compact);
+        for width in 36..=100 {
+            for (selected, state) in [(false, 0), (true, 0), (false, 1), (true, 2), (false, 3)] {
+                let mut tree = Tree::<4>::new();
+                let root = tree
+                    .column(None, Style::new().align(CrossAlign::Start))
+                    .unwrap();
+                let row = tree
+                    .list_item(Some(root), "A long navigation label", selected)
+                    .unwrap();
+                tree.set_style(row, Style::new().width(crate::Length::Fixed(width)));
+                let mut r = Ids(sumie::new(200, 100).unwrap(), Vec::new(), Vec::new());
+                tree.update(&r.0, &theme, Rect::new(0, 0, 200, 100));
+                let rect = tree.rect(row).unwrap();
+                match state {
+                    1 => {
+                        tree.pointer(Pointer::Move(Point::new(rect.x + 1, rect.y + 1)));
+                    }
+                    2 => {
+                        tree.key(Key::Next);
+                        assert_eq!(tree.focused(), Some(row));
+                    }
+                    3 => {
+                        tree.set_enabled(row, false);
+                    }
+                    _ => {}
+                }
+                tree.update(&r.0, &theme, Rect::new(0, 0, 200, 100));
+                tree.paint(&mut r, &theme).unwrap();
+                if state == 2 {
+                    assert_eq!(
+                        r.0.pixel(rect.x + (rect.w / 2) as i32, rect.y),
+                        Some(theme.colors.text),
+                        "keyboard focus outline stays visible"
+                    );
+                }
+                let (shown, at, color) = r.2.iter().find(|(t, _, _)| !t.is_empty()).unwrap();
+                assert_ne!(shown, "A long navigation label");
+                assert!(at.x >= rect.x + (theme.decor.bar + theme.pad_md()) as i32);
+                let style = TextStyle::new(theme.text.body, *color).font(theme.fonts.body);
+                let width = r.0.measure_text(shown, &style).w;
+                assert!(
+                    at.x + width as i32 <= rect.right() - theme.pad_md() as i32,
+                    "{shown:?}, {state}"
+                );
+                let expected = match state {
+                    1 => crate::ButtonState::Hovered,
+                    3 => crate::ButtonState::Disabled,
+                    _ => crate::ButtonState::Idle,
+                };
+                assert_eq!(*color, theme.item(expected, selected).text, "{state}");
+            }
+        }
     }
 
     #[test]
@@ -2425,8 +2550,12 @@ mod tests {
         assert!(t.needs_frame());
     }
 
-    /// Draws on an `Rgba` and notes the id of each picture drawn.
-    struct Ids(Rgba, Vec<Option<u64>>);
+    /// Draws on an `Rgba` and notes the id of each picture and position of each text drawn.
+    struct Ids(
+        Rgba,
+        Vec<Option<u64>>,
+        Vec<(std::string::String, Point, Color)>,
+    );
 
     impl fusuma_render::Renderer for Ids {
         type Error = <Rgba as fusuma_render::Renderer>::Error;
@@ -2497,6 +2626,7 @@ mod tests {
             p: Point,
             s: &fusuma_render::TextStyle,
         ) -> Result<(), Self::Error> {
+            self.2.push((t.into(), p, s.color));
             self.0.draw_text(t, p, s)
         }
         fn measure_text(&self, t: &str, s: &fusuma_render::TextStyle) -> fusuma_render::Size {
@@ -2535,7 +2665,7 @@ mod tests {
                 .width(crate::tree::Length::Fixed(5))
                 .height(crate::tree::Length::Fixed(5)),
         );
-        let mut r = Ids(screen(), Vec::new());
+        let mut r = Ids(screen(), Vec::new(), Vec::new());
         t.update(&r, &THEME, Rect::new(0, 0, 100, 100));
         t.paint(&mut r, &THEME).unwrap();
         t.paint(&mut r, &THEME).unwrap();

@@ -1258,6 +1258,31 @@ fn regression_select_menu_tracks_theme_spacing_after_rebuild() {
 }
 
 #[test]
+fn regression_list_gutter_unchanged_sync_does_not_allocate_rebuild_or_paint() {
+    for density in [fusuma::Density::Compact, fusuma::Density::Comfortable] {
+        let theme = Theme::FUSUMA.with_density(density);
+        let view = fusuma::item("Aurora", true).on_select(1_u8);
+        let mut tree = Tree::<8>::new();
+        let mut host = Host::<u8, 8>::new();
+        let root = tree.column(None, Style::new().padding(4)).unwrap();
+        let mut scr = screen();
+        host.sync_themed(&mut tree, Some(root), &view, &theme)
+            .unwrap();
+        tree.update(&scr, &theme, BOUNDS);
+        tree.paint_frame(&mut scr, &theme, BOUNDS).unwrap();
+        let row = tree.first_child(root).unwrap();
+        let allocs = measure(|| {
+            host.sync_themed(&mut tree, Some(root), &view, &theme)
+                .unwrap()
+        });
+        assert_eq!(allocs.count_total, 0, "{allocs:?}");
+        assert_eq!(tree.first_child(root), Some(row));
+        tree.update(&scr, &theme, BOUNDS);
+        assert_eq!(tree.paint_frame(&mut scr, &theme, BOUNDS).unwrap(), None);
+    }
+}
+
+#[test]
 fn regression_material_switch_unchanged_sync_neither_allocates_nor_paints() {
     for density in [fusuma::Density::Compact, fusuma::Density::Comfortable] {
         let theme = Theme::MATERIAL3.with_density(density);
