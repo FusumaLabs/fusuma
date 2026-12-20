@@ -10,8 +10,8 @@ use fusuma::{
     key_value, marks, navigation_bar, navigation_rail, search_bar, split_button, text, text_field,
     toggle_group, toolbar, top_bar,
 };
-use fusuma_render::{Point, Rect};
-use fusuma_ui::{NodeId, Pointer, Style, Theme, Tree};
+use fusuma_render::{Point, Probe, Rect, Renderer, TextStyle};
+use fusuma_ui::{CrossAlign, Length, NodeId, Pointer, Style, Surface, Theme, Tone, Tree};
 use sumie::{Embedded, Frame};
 
 const W: u16 = 400;
@@ -221,6 +221,152 @@ fn a_navigation_bar_and_a_rail_have_one_place_and_a_toggle_group_any_number() {
     assert!(primary(&a, "Underline") && !primary(&a, "Bold"));
     a.tap("Cut");
     assert!(!primary(&a, "Cut"));
+}
+
+#[test]
+fn regression_form_hint_inherits_its_parent_and_error_keeps_its_tint() {
+    for base in [Theme::FUSUMA, Theme::LIGHT] {
+        for density in [fusuma::Density::Compact, fusuma::Density::Comfortable] {
+            for width in [140, 240] {
+                let theme = base.with_density(density);
+                let bounds = Rect::new(0, 0, width, 180);
+                let mut tree = Tree::<16>::new();
+                let root = tree
+                    .column(
+                        None,
+                        Style::new()
+                            .width(Length::Fixed(width))
+                            .height(Length::Fixed(180))
+                            .padding(8)
+                            .align(CrossAlign::Stretch)
+                            .background(Surface::Raised),
+                    )
+                    .unwrap();
+                let mut host = Host::<(), 8>::new();
+                let mut screen = sumie::new(width, 180).unwrap();
+                let view = form_field(
+                    "Display name",
+                    text_field::<()>("Hello"),
+                    "On your profile",
+                    "",
+                );
+                host.sync_themed(&mut tree, Some(root), &view, &theme)
+                    .unwrap();
+                tree.update(&screen, &theme, bounds);
+                tree.paint_frame(&mut screen, &theme, bounds).unwrap();
+                let hint = tree
+                    .semantics()
+                    .find(|s| s.name == "On your profile")
+                    .unwrap()
+                    .id;
+                let row = tree.parent(hint).unwrap();
+                let rect = tree.rect(row).unwrap();
+                let hint_rect = tree.rect(hint).unwrap();
+                let hint_style = TextStyle::new(theme.text.caption, theme.colors.text_muted)
+                    .font(theme.fonts.body);
+                assert!(
+                    screen.measure_text("On your profile", &hint_style).w <= hint_rect.w,
+                    "narrow hint must remain visible"
+                );
+                assert!(hint_rect.right() <= rect.right());
+                let sample = Point::new(rect.right() - 4, rect.y + rect.h as i32 / 2);
+                assert_eq!(
+                    screen.pixel(sample.x, sample.y),
+                    theme.surface(Surface::Raised),
+                    "hint should not paint a strip"
+                );
+                let group = tree.first_child(root).unwrap();
+                let label = tree.first_child(group).unwrap();
+                let field = tree.next_sibling(label).unwrap();
+                let field_rect = tree.rect(field).unwrap();
+                if density == fusuma::Density::Comfortable {
+                    assert!(field_rect.h >= 44, "comfortable target: {field_rect:?}");
+                }
+                let allocations = measure(|| {
+                    host.sync_themed(&mut tree, Some(root), &view, &theme)
+                        .unwrap()
+                });
+                assert_eq!(allocations.count_total, 0, "{allocations:?}");
+                assert_eq!(tree.first_child(root), Some(group));
+                tree.update(&screen, &theme, bounds);
+                assert_eq!(tree.paint_frame(&mut screen, &theme, bounds).unwrap(), None);
+                let point = Point::new(
+                    field_rect.x + (field_rect.w / 2) as i32,
+                    field_rect.y + (field_rect.h / 2) as i32,
+                );
+                tree.pointer(Pointer::Move(point));
+                tree.update(&screen, &theme, bounds);
+                tree.paint_frame(&mut screen, &theme, bounds).unwrap();
+                assert_eq!(
+                    screen.pixel(point.x, field_rect.y),
+                    Some(theme.colors.primary),
+                    "hover border"
+                );
+                assert_eq!(
+                    screen.pixel(sample.x, sample.y),
+                    theme.surface(Surface::Raised)
+                );
+                tree.focus(field);
+                tree.pointer(Pointer::Leave);
+                tree.update(&screen, &theme, bounds);
+                tree.paint_frame(&mut screen, &theme, bounds).unwrap();
+                assert_eq!(
+                    screen.pixel(point.x, field_rect.y),
+                    Some(theme.colors.primary),
+                    "focus border"
+                );
+                assert_eq!(
+                    screen.pixel(sample.x, sample.y),
+                    theme.surface(Surface::Raised)
+                );
+                tree.set_enabled(field, false);
+                tree.update(&screen, &theme, bounds);
+                tree.paint_frame(&mut screen, &theme, bounds).unwrap();
+                assert_eq!(
+                    screen.pixel(point.x, field_rect.y),
+                    Some(theme.colors.border),
+                    "disabled border"
+                );
+                assert_eq!(
+                    screen.pixel(sample.x, sample.y),
+                    theme.surface(Surface::Raised)
+                );
+                tree.set_enabled(field, true);
+                let error_view = form_field(
+                    "Display name",
+                    text_field::<()>("Hello"),
+                    "On your profile",
+                    "Required",
+                );
+                host.sync_themed(&mut tree, Some(root), &error_view, &theme)
+                    .unwrap();
+                tree.update(&screen, &theme, bounds);
+                tree.paint_frame(&mut screen, &theme, bounds).unwrap();
+                let error = tree.semantics().find(|s| s.name == "Required").unwrap().id;
+                assert_eq!(tree.parent(error), Some(row));
+                assert_eq!(tree.rect(row).unwrap(), rect);
+                assert_eq!(
+                    screen.pixel(sample.x, sample.y),
+                    theme.surface(Surface::ToneSoft(Tone::Danger))
+                );
+                host.sync_themed(&mut tree, Some(root), &view, &theme)
+                    .unwrap();
+                tree.update(&screen, &theme, bounds);
+                tree.paint_frame(&mut screen, &theme, bounds).unwrap();
+                let hint = tree
+                    .semantics()
+                    .find(|s| s.name == "On your profile")
+                    .unwrap()
+                    .id;
+                assert_eq!(tree.parent(hint), Some(row));
+                assert_eq!(tree.rect(row).unwrap(), rect);
+                assert_eq!(
+                    screen.pixel(sample.x, sample.y),
+                    theme.surface(Surface::Raised)
+                );
+            }
+        }
+    }
 }
 
 #[test]

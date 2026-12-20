@@ -96,7 +96,7 @@ pub fn form_field<'a, M: Clone + 'a, V: View<M> + 'a>(
         ))
         .padding(2)
         .background(if error.is_empty() {
-            Surface::Surface
+            Surface::None
         } else {
             Surface::ToneSoft(Tone::Danger)
         }),
