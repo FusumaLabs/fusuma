@@ -1258,6 +1258,37 @@ fn regression_select_menu_tracks_theme_spacing_after_rebuild() {
 }
 
 #[test]
+fn regression_select_unchanged_theme_does_not_allocate_rebuild_nodes_or_paint() {
+    const OPTIONS: [&str; 2] = ["Small", "Medium"];
+    let view = fusuma::select(&OPTIONS, Some(1), true, M3::Toggle, M3::Pick, M3::Close);
+    let mut tree = Tree::<40>::new();
+    let mut host = Host::<M3, 16>::new();
+    let root = tree.column(None, Style::new().padding(4)).unwrap();
+    let mut scr = screen();
+    host.sync_themed(&mut tree, Some(root), &view, &THEME)
+        .unwrap();
+    tree.update(&scr, &THEME, BOUNDS);
+    tree.paint_frame(&mut scr, &THEME, BOUNDS).unwrap();
+    let group = tree.first_child(root).unwrap();
+    let trigger = tree.first_child(group).unwrap();
+    let menu = tree.next_sibling(trigger).unwrap();
+    let first = tree.first_child(menu).unwrap();
+    let len = tree.len();
+    let allocs = measure(|| {
+        host.sync_themed(&mut tree, Some(root), &view, &THEME)
+            .unwrap()
+    });
+    assert_eq!(allocs.count_total, 0, "{allocs:?}");
+    assert_eq!(tree.len(), len);
+    assert_eq!(tree.first_child(root), Some(group));
+    assert_eq!(tree.first_child(group), Some(trigger));
+    assert_eq!(tree.next_sibling(trigger), Some(menu));
+    assert_eq!(tree.first_child(menu), Some(first));
+    tree.update(&scr, &THEME, BOUNDS);
+    assert_eq!(tree.paint_frame(&mut scr, &THEME, BOUNDS).unwrap(), None);
+}
+
+#[test]
 fn a_select_shows_the_choice_opens_a_menu_of_the_options_and_sends_what_was_picked() {
     const OPTS: [&str; 3] = ["Small", "Medium", "Large"];
     let view = |sel: Option<usize>, open: bool| {
