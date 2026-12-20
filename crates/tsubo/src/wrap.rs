@@ -1287,6 +1287,61 @@ mod tests {
     }
 
     #[test]
+    fn lay05_spans_pending_empty() {
+        let spans = Spans::<usize>::NEW;
+        assert!(!spans.pending());
+    }
+
+    #[test]
+    fn lay05_spans_pending_active() {
+        let mut spans = Spans::<usize>::NEW;
+        spans.lie_over(1, 1, 3, 42, 5, 15);
+        assert!(spans.pending());
+    }
+
+    #[test]
+    fn lay05_spans_pending_exhausted() {
+        let mut spans = Spans::<usize>::NEW;
+        spans.lie_over(1, 1, 2, 42, 5, 15);
+        spans.begin_row();
+        assert!(!spans.pending());
+    }
+
+    #[test]
+    fn lay05_spans_begin_active() {
+        let mut spans = Spans::<usize>::NEW;
+        spans.lie_over(0, 1, 3, 42, 5, 15);
+        spans.begin_row();
+        assert_eq!(spans.occ, 1);
+        assert_eq!(spans.over[0].left, 1);
+        assert_eq!(spans.floor, 0);
+        assert_eq!(spans.ended_n, 0);
+    }
+
+    #[test]
+    fn lay05_spans_begin_gap() {
+        let mut spans = Spans::<usize>::NEW;
+        spans.lie_over(1, 1, 2, 42, 5, 15);
+        spans.begin_row();
+        assert_eq!(spans.occ, 2);
+        assert_eq!(spans.over[0].left, 0);
+        assert_eq!(spans.over[1].left, 0);
+        assert_eq!(spans.ended_n, 1);
+    }
+
+    #[test]
+    fn lay05_spans_begin_last() {
+        let mut spans = Spans::<usize>::NEW;
+        spans.lie_over(0, 1, 2, 42, 5, 15);
+        spans.begin_row();
+        assert_eq!(spans.occ, 1);
+        assert_eq!(spans.over[0].left, 0);
+        assert_eq!(spans.floor, 20);
+        assert_eq!(spans.ended_n, 1);
+        assert_eq!(spans.ended[0], (Some(42), 0));
+    }
+
+    #[test]
     fn regression_fractional_growth_freezes_only_past_a_bound() {
         let at = FlowGrow {
             level: 3 * FlowGrow::SCALE,

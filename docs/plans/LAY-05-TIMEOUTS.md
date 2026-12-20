@@ -1,12 +1,12 @@
 # LAY-05 / A11b historical timeout inventory
 
-Prepared from the retained A11 final logs. T01–T08 yielded **7 caught, 1 still timeout**; T09–T14 yielded **6 caught**, although a separate T09 integration test still timed out under its mutant. Of 43 historical mutants, **13 are caught, 1 remains timeout, and 29 were not rerun**; thus 30 mutant records remain unresolved, plus the separately reported T09 integration-test timeout. Historical source coordinates can have moved or the code can have changed; re-identify each mutation against the current tree before running it in isolation. Do not count timeout as caught or equivalent.
+Prepared from the retained A11 final logs. T01–T08 yielded **7 caught, 1 still timeout**; T09–T14 and T15–T20 each yielded **6 caught**, although a separate T09 integration test still timed out under its mutant. Of 43 historical mutants, **19 are caught, 1 remains timeout, and 23 were not rerun**; thus 24 mutant records remain unresolved, plus the separately reported T09 integration-test timeout. Historical source coordinates can have moved or the code can have changed; re-identify each mutation against the current tree before running it in isolation. Do not count timeout as caught or equivalent.
 
 The tsubo final run covered `tree.rs` and `wrap.rs` with all tsubo tests (22s auto test timeout). The toolkit final run covered `layout.rs` with `box-model,alloc,check-layout`, `--lib --test walks_agree`, `ORACLE_CASES=3000` (20s auto test timeout). See A11 in `AUDIT.md`. These records are associated with the A11 work in `b41e11f` and `41c5f8b`; they are not current-tree line numbers.
 
 Retained sources: `/tmp/sumie/a11-mut-final.log` SHA-256 `388acfd4f366725ac90e18e8433b4f803af4566b2947f486b22d9fdd7b7381ec`; `/tmp/sumie/a11-mut-ui-final.log` SHA-256 `36a0a7f396b6fedb7197bc73ee5ddbbff6bd16e6733018fd7b3fe7b780918fde`. Source logs are machine-local; verbatim timeout records follow so the inventory survives their removal.
 
-## Tsubo: historical 32 timeout records (13 now caught; 19 unresolved)
+## Tsubo: historical 32 timeout records (19 now caught; 13 unresolved)
 
 ```text
 
@@ -147,4 +147,47 @@ cargo mutants --no-config --in-place --baseline skip -p tsubo -f "crates/tsubo/s
   -- "$TARGET" "$TEST" -- --exact
 ```
 
-As above, require exactly one listed mutation and verify `running 1 test` in the output log. The 17 raw machine-local logs and JSON are in `/tmp/sumie/lay05-next-isolated/T<ID>-<case>/mutants.out/`. No tolerance or production behavior changed. The T14/clear example above was rerun and caught exactly one mutation. Verification passed: `just layout-gate` (Node 224 bytes), `nu scripts/ci/quality_gate.nu`, `nu scripts/design.nu check`, and `walks_agree` with `ORACLE_CASES=40000` for seeds 7, 1, 99, 1234 and 31337 in both `box-model` and `box-model,alloc`. The next unrun cluster in historical order is **`Spans::pending` / `Spans::begin_row`** (six records at old wrap.rs 300–321); T07 remains open independently.
+As above, require exactly one listed mutation and verify `running 1 test` in the output log. The 17 raw machine-local logs and JSON are in `/tmp/sumie/lay05-next-isolated/T<ID>-<case>/mutants.out/`. No tolerance or production behavior changed. The T14/clear example above was rerun and caught exactly one mutation. Verification passed: `just layout-gate` (Node 224 bytes), `nu scripts/ci/quality_gate.nu`, `nu scripts/design.nu check`, and `walks_agree` with `ORACLE_CASES=40000` for seeds 7, 1, 99, 1234 and 31337 in both `box-model` and `box-model,alloc`. At the end of T09–T14, the next unrun cluster was `Spans::pending` / `Spans::begin_row`; its subsequent rerun is recorded below. T07 remains open independently.
+
+## LAY-05 isolated rerun: `Spans::pending` / `Spans::begin_row` (T15–T20)
+
+Compared both function bodies against `git show 41c5f8b:crates/tsubo/src/wrap.rs`: each is byte-identical to current source. SHA-256 of `pending` is `3729c3f1979ecb712ef36838ce27df737c0ac0776d53a408415cf331340501d4`; `begin_row` is `3bbac1291b03b960efd987c06e82c3dcc22a40cbab2399bf9d19b77d8b830fef`. This compares those bodies, not the surrounding walk. No production code or tolerance changed. T07 and the separately observed T09 integration timeout were not rerun.
+
+Six single-scenario unit tests exercise pending state when empty, active or exhausted, and row-start state for an active span, a gap before a span, or a final span. Each cell below is an independent mutant build and **one exact-filter test process**. Each unmutated test passed individually before and after the runs; all mutant builds were viable. `survived` means the named test passed on that mutant, not that it is equivalent. `caught` means the named test failed; each of the six IDs has at least one caught result.
+
+| ID | Historical → current wrap.rs location | Mutation | empty / active | active / gap | exhausted / last | Classification |
+|---|---|---|---|---|---|---|
+| T15 | 300:9 → 381:9 | `pending` → `true` | caught | survived | caught | caught |
+| T16 | 302:29 → 383:29 | `>` → `==` | survived | survived | caught | caught |
+| T17 | 302:29 → 383:29 | `>` → `>=` | survived | survived | caught | caught |
+| T18 | 307:9 → 388:9 | `begin_row` → `()` | caught | caught | caught | caught |
+| T19 | 310:23 → 391:23 | `==` → `!=` | caught | caught | caught | caught |
+| T20 | 321:20 → 402:20 | `-=` → `/=` | caught | caught | caught | caught |
+
+For T15–T17, columns are tests `wrap::tests::lay05_spans_pending_empty`, `_pending_active`, `_pending_exhausted`. For T18–T20, columns are `wrap::tests::lay05_spans_begin_active`, `_begin_gap`, `_begin_last`. The active pending fixture has an unused earlier column: T16 can survive that one test because its erroneous zero comparison sees the gap. This is why the exhausted case is independently necessary; the survivor is not labeled equivalent. Total: 18 isolated runs, **13 caught test results and 5 per-test survivors**, no timeouts or unviable builds; all six mutant IDs are caught.
+
+### Reproduce a T15–T20 cell
+
+Use an owned, warm build target, `CARGO_BUILD_JOBS=2`, `CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_TARGET_DIR=/tmp/sumie/tsubo`. Warm with `cargo test -p tsubo --no-run`, then run each unmutated test separately, for example `cargo test -p tsubo --lib -- --exact wrap::tests::lay05_spans_pending_exhausted`. The following example is T17 / exhausted. For the other IDs, set `(L,C,R)` to T15 `(381,9,'replace Spans<Id>::pending -> bool with true')`; T16 `(383,29,'replace > with == in Spans<Id>::pending')`; T17 `(383,29,'replace > with >= in Spans<Id>::pending')`; T18 `(388,9,'replace Spans<Id>::begin_row with [(][)]')`; T19 `(391,23,'replace == with != in Spans<Id>::begin_row')`; T20 `(402,20,'replace -= with /= in Spans<Id>::begin_row')`; and choose the matching exact test name from the table. `--in-place` temporarily edits the owned worktree and must be run serially.
+
+```sh
+L=383 C=29 R='replace > with >= in Spans<Id>::pending'
+TEST=wrap::tests::lay05_spans_pending_exhausted
+python3 - "$L" <<'PYDIFF'
+import pathlib, sys
+line = int(sys.argv[1]); path = 'crates/tsubo/src/wrap.rs'
+text = pathlib.Path(path).read_text().splitlines()[line - 1]
+pathlib.Path('/tmp/lay05-spans-line.diff').write_text(
+    f'diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n'
+    f'@@ -{line},1 +{line},1 @@\n-{text}\n+{text}\n')
+PYDIFF
+mkdir -p /tmp/lay05-spans-one
+cargo mutants --no-config -p tsubo -f crates/tsubo/src/wrap.rs \
+  --in-diff /tmp/lay05-spans-line.diff -F "^crates/tsubo/src/wrap[.]rs:$L:$C: $R" --list
+cargo mutants --no-config --in-place --baseline skip -p tsubo -f crates/tsubo/src/wrap.rs \
+  --in-diff /tmp/lay05-spans-line.diff -F "^crates/tsubo/src/wrap[.]rs:$L:$C: $R" \
+  --timeout 5 --build-timeout 60 --output /tmp/lay05-spans-one \
+  -- --lib "$TEST" -- --exact
+```
+
+Require one listed mutation and `running 1 test` in the output log. The T17/exhausted example was rerun and caught exactly one mutation. Raw machine-local evidence is in `/tmp/sumie/lay05-spans-isolated/T<ID>-<case>/mutants.out/`. Verification passed: `just layout-gate` (Node 224 bytes), `nu scripts/ci/quality_gate.nu`, `nu scripts/design.nu check`, and `walks_agree` with `ORACLE_CASES=40000` for seeds 7, 1, 99, 1234 and 31337 in both `box-model` and `box-model,alloc`. The next unrun historical cluster is **`FlowGrow::solve`** (four records at old wrap.rs 517–522). T07 remains unresolved and the T09 integration timeout remains separately open.
