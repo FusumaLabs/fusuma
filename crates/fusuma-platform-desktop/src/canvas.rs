@@ -38,6 +38,8 @@ pub struct Canvas {
     height: u32,
     frame: Vec<u32>,
     bufs: Bufs,
+    #[cfg(feature = "gpu")]
+    gpu_hosts: GpuHosts,
     format: PixelFormat,
     /// How many screen pixels across one pixel of the app's picture is: 1, but for RGB565 on a dense screen.
     zoom: u32,
@@ -160,6 +162,8 @@ impl Canvas {
             height,
             frame: vec![0; pixels],
             bufs: Bufs::default(),
+            #[cfg(feature = "gpu")]
+            gpu_hosts: GpuHosts::default(),
             format,
             zoom: shown,
             round: false,
@@ -250,6 +254,13 @@ impl Canvas {
         now_ms: u64,
         hosts: &mut Surfaces,
     ) -> Option<Rect> {
+        #[cfg(feature = "gpu")]
+        if let Surface::Gpu(gpu) = &mut self.surface {
+            for id in self.gpu_hosts.textures.keys() {
+                gpu.remove_texture(gpu_surface_id(*id));
+            }
+            self.gpu_hosts = GpuHosts::default();
+        }
         shell.app.host_surfaces(hosts.any());
         let (width, frame) = (self.width, &mut self.frame);
         let bufs = &mut self.bufs;
@@ -314,6 +325,161 @@ impl Canvas {
             }
         }
     }
+
+    /// Draw a frame with host-produced textures on this canvas's own GPU.
+    ///
+    /// Unlike [`frame_with`](Self::frame_with), a non-GPU canvas is an error. The host
+    /// calls the producer for each visible, damaged surface, in layer order. The producer
+    /// must submit writes on the supplied queue before returning. Surfaces are clipped to
+    /// the layer plan, and widgets and overlays are repainted above them. This path uses
+    /// no CPU readback or CPU-to-GPU copy of the hosted texture. The placeholder is a
+    /// transparent CPU buffer used only to describe the texture to the renderer; its
+    /// pixels are never uploaded. Remove/recreate textures on removal, resize, or device
+    /// replacement. Host image ids `0x7fff_ffff_0000_0000..=0x7fff_ffff_ffff_ffff` are
+    /// reserved while using this API.
+    ///
+    /// # Errors
+    /// Returns an error when the canvas has no GPU, a surface is too large, the producer
+    /// fails, or the renderer cannot sample a hosted texture without CPU fallback.
+    #[cfg(feature = "gpu")]
+    pub fn frame_with_gpu<A: App>(
+        &mut self,
+        shell: &mut Shell<A>,
+        now_ms: u64,
+        hosts: &mut crate::GpuSurfaces,
+    ) -> anyhow::Result<Option<Rect>> {
+        use fusuma::sumie::gpu::wgpu;
+        let Surface::Gpu(g) = &mut self.surface else {
+            anyhow::bail!("GPU hosted surfaces require a GPU canvas");
+        };
+        let g: &mut fusuma::sumie::gpu::Gpu = g;
+        g.status()
+            .map_err(|e| anyhow::anyhow!("GPU unavailable: {e}"))?;
+        let cache = &mut self.gpu_hosts;
+        shell.app.host_surfaces(true);
+        let Some(drawn) = shell
+            .frame(now_ms, g)
+            .map_err(|error| anyhow::anyhow!("GPU shell frame failed: {error:?}"))?
+        else {
+            return Ok(None);
+        };
+        let active: Vec<u32> = shell.layers().map_or_else(Vec::new, |plan| {
+            plan.layers()
+                .iter()
+                .filter_map(|layer| match layer.kind {
+                    fusuma::LayerKind::Surface(id) => Some(id),
+                    _ => None,
+                })
+                .collect()
+        });
+        let removed: Vec<u32> = cache
+            .textures
+            .keys()
+            .copied()
+            .filter(|id| !active.contains(id))
+            .collect();
+        for id in removed {
+            g.remove_texture(gpu_surface_id(id));
+            cache.textures.remove(&id);
+            if let Some(notify) = hosts.removed.as_mut() {
+                notify(id);
+            }
+        }
+        let mut failure = None;
+        let region = compose(shell, g, drawn, true, |gpu, id, rect| {
+            if failure.is_some() {
+                return false;
+            }
+            let result = (|| -> anyhow::Result<()> {
+                let pixels = (rect.w as usize)
+                    .checked_mul(rect.h as usize)
+                    .filter(|n| *n <= MAX_SURFACE_PIXELS)
+                    .ok_or_else(|| anyhow::anyhow!("hosted surface {id} is too large"))?;
+                anyhow::ensure!(
+                    rect.w > 0 && rect.h > 0,
+                    "hosted surface {id} has zero size"
+                );
+                let max = gpu.device().limits().max_texture_dimension_2d;
+                anyhow::ensure!(
+                    rect.w <= max && rect.h <= max,
+                    "hosted surface {id} exceeds the GPU texture limit"
+                );
+                let replace = cache
+                    .textures
+                    .get(&id)
+                    .is_none_or(|t| t.width() != rect.w || t.height() != rect.h);
+                if replace {
+                    gpu.remove_texture(gpu_surface_id(id));
+                    let texture = gpu.device().create_texture(&wgpu::TextureDescriptor {
+                        label: Some("Fusuma hosted surface"),
+                        size: wgpu::Extent3d {
+                            width: rect.w,
+                            height: rect.h,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                            | wgpu::TextureUsages::TEXTURE_BINDING,
+                        view_formats: &[],
+                    });
+                    cache.textures.insert(id, texture);
+                }
+                // Submit pending reads before the producer overwrites a reused texture.
+                gpu.flush();
+                let texture = &cache.textures[&id];
+                (hosts.fill)(id, rect, gpu.device(), gpu.queue(), texture)
+                    .map_err(|e| anyhow::anyhow!("hosted surface {id}: {e:#}"))?;
+                anyhow::ensure!(
+                    gpu.set_texture(gpu_surface_id(id), texture),
+                    "invalid hosted texture for surface {id}"
+                );
+                let bytes = pixels * 4;
+                if bytes > cache.placeholder.len() {
+                    cache
+                        .placeholder
+                        .try_reserve(bytes - cache.placeholder.len())
+                        .map_err(|e| {
+                            anyhow::anyhow!("cannot allocate hosted surface {id} placeholder: {e}")
+                        })?;
+                }
+                cache.placeholder.resize(bytes, 0);
+                let image = fusuma::render::Image::new(rect.w, rect.h, &cache.placeholder)
+                    .ok_or_else(|| anyhow::anyhow!("invalid hosted image for surface {id}"))?
+                    .keep(gpu_surface_id(id));
+                anyhow::ensure!(
+                    gpu.draw_lent_image(&image, rect),
+                    "hosted surface {id} cannot be drawn on the GPU in the current renderer state"
+                );
+                Ok(())
+            })();
+            if let Err(error) = result {
+                failure = Some(error);
+                false
+            } else {
+                true
+            }
+        });
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        g.flush();
+        Ok(Some(region))
+    }
+}
+
+#[cfg(feature = "gpu")]
+#[derive(Debug, Default)]
+struct GpuHosts {
+    textures: std::collections::HashMap<u32, fusuma::sumie::gpu::wgpu::Texture>,
+    placeholder: Vec<u8>,
+}
+
+#[cfg(feature = "gpu")]
+const fn gpu_surface_id(id: u32) -> u64 {
+    0x7fff_ffff_0000_0000 | id as u64
 }
 
 /// Copies `region` of a picture `width` wide (`0xAARRGGBB`, opaque) into `dst` as `0x00RRGGBB`; returns the part copied.

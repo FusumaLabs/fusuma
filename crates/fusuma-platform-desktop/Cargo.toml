@@ -55,3 +55,7 @@ workspace = true
 [[test]]
 name = "gpu_pages"
 required-features = ["gpu"]
+
+[[example]]
+name = "gpu_surface"
+required-features = ["gpu"]

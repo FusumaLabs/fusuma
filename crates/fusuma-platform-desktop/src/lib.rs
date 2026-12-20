@@ -29,6 +29,27 @@ pub use canvas::{Canvas, blit};
 /// over them.
 pub type FillSurface = Box<dyn FnMut(u32, fusuma::render::Rect, &mut [u32])>;
 
+/// Produce a surface into the supplied texture using the supplied device and queue.
+///
+/// The texture is host-owned, has the surface's full size, uses `Rgba8Unorm`, and has
+/// `RENDER_ATTACHMENT | TEXTURE_BINDING` usage. Submit all writes to `queue` before
+/// returning. The callback is called when the surface is redrawn, not continuously;
+/// request an app redraw when the producer has a new frame. The host samples only the
+/// visible clipped rectangle, then redraws widgets and overlays above it. The window
+/// presentation may copy the composed picture on the GPU; there is no CPU readback.
+///
+/// Return an error to stop the host rather than show a stale or uninitialised surface.
+#[cfg(feature = "gpu")]
+pub type FillGpuSurface = Box<
+    dyn FnMut(
+        u32,
+        fusuma::render::Rect,
+        &fusuma::sumie::gpu::wgpu::Device,
+        &fusuma::sumie::gpu::wgpu::Queue,
+        &fusuma::sumie::gpu::wgpu::Texture,
+    ) -> anyhow::Result<()>,
+>;
+
 /// What the host puts in the surfaces of the layer plan.
 #[derive(Default)]
 pub struct Surfaces {
@@ -51,6 +72,52 @@ impl core::fmt::Debug for Surfaces {
             .finish()
     }
 }
+/// A GPU surface producer. The canvas owns its textures; switching to a pixel host or
+/// dropping the canvas releases them. The producer owns its own renderer resources.
+#[cfg(feature = "gpu")]
+pub struct GpuSurfaces {
+    fill: FillGpuSurface,
+    removed: Option<Box<dyn FnMut(u32)>>,
+}
+
+#[cfg(feature = "gpu")]
+impl core::fmt::Debug for GpuSurfaces {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("GpuSurfaces").finish_non_exhaustive()
+    }
+}
+
+#[cfg(feature = "gpu")]
+impl GpuSurfaces {
+    /// A GPU surface producer. Its device and queue are supplied on every call, so the
+    /// producer can recreate its own resources after a window or device is recreated.
+    #[must_use]
+    pub fn new(fill: FillGpuSurface) -> Self {
+        Self {
+            fill,
+            removed: None,
+        }
+    }
+
+    /// Notify the producer when a surface id leaves the layer plan, so it can release
+    /// per-surface resources. When the entire host is dropped, the producer closure and
+    /// its owned state are dropped normally instead.
+    #[must_use]
+    pub fn on_remove(mut self, removed: impl FnMut(u32) + 'static) -> Self {
+        self.removed = Some(Box::new(removed));
+        self
+    }
+}
+
+#[derive(Default)]
+enum Hosts {
+    #[default]
+    None,
+    Pixels(Surfaces),
+    #[cfg(feature = "gpu")]
+    Gpu(GpuSurfaces),
+}
+
 pub use clip::{Clipboard, SystemClipboard, run_shortcut};
 pub use plan::{LINKED, hardware, plan_for};
 pub use present::{Change, History};
@@ -179,7 +246,52 @@ pub fn run_with_hosts<A: App + 'static>(
     let layers = [settings.render, options.build];
     let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
     run_loop(
-        event_loop, None, make, options, surfaces, layers, fonts, palette, density,
+        event_loop,
+        None,
+        make,
+        options,
+        Hosts::Pixels(surfaces),
+        layers,
+        fonts,
+        palette,
+        density,
+    )
+}
+
+/// Runs a desktop app whose hosted surfaces are produced on the compositor's GPU.
+///
+/// The requested renderer must be GPU-backed; a CPU fallback or lost device is an error,
+/// not a silent fallback to pixels. Configure `options.build` to request the GPU renderer.
+///
+/// # Errors
+/// Returns an error when the desktop host cannot use a GPU, the producer fails, or a
+/// surface cannot be created or composed. As with [`run`], settings or window setup can fail.
+#[cfg(feature = "gpu")]
+pub fn run_with_gpu_surfaces<A: App + 'static>(
+    make: impl FnOnce(u32, u32) -> A + 'static,
+    options: Options,
+    surfaces: GpuSurfaces,
+) -> anyhow::Result<()> {
+    let settings = match options.settings {
+        Some(text) => Settings::from_toml(text)
+            .map_err(|e| anyhow::anyhow!("fusuma.toml is not valid: {e}"))?,
+        None => Settings::default(),
+    };
+    let fonts = font_set(&settings.fonts)?;
+    let palette = palette_for(&settings.theme)?;
+    let density = density_for(&settings.theme, fusuma::Density::Compact);
+    let layers = [settings.render, options.build];
+    let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
+    run_loop(
+        event_loop,
+        None,
+        make,
+        options,
+        Hosts::Gpu(surfaces),
+        layers,
+        fonts,
+        palette,
+        density,
     )
 }
 
@@ -217,7 +329,7 @@ pub fn run_android<A: App + 'static>(
         Some(android),
         make,
         options,
-        Surfaces::default(),
+        Hosts::None,
         layers,
         fonts,
         palette,
@@ -231,7 +343,7 @@ fn run_loop<A: App + 'static>(
     android: Option<Activity>,
     make: impl FnOnce(u32, u32) -> A + 'static,
     options: Options,
-    surfaces: Surfaces,
+    surfaces: Hosts,
     layers: [RenderLayer; 2],
     fonts: FontSet,
     palette: fusuma::Palette,
@@ -287,7 +399,7 @@ struct State<A> {
     /// What the last presents changed, so a window buffer is given only what it lacks (see `present`).
     history: present::History,
     /// What fills the surfaces of the layer plan.
-    fill: Surfaces,
+    fill: Hosts,
     /// What tells the screen reader about the window.
     #[cfg(feature = "accessibility")]
     access: accesskit_winit::Adapter,
@@ -356,11 +468,11 @@ struct Handler<A> {
     /// The colours `[theme]` asks for, sent to the app before its first frame.
     palette: fusuma::Palette,
     density: fusuma::Density,
-    fill: Surfaces,
+    fill: Hosts,
     state: Option<State<A>>,
     /// The app while its window is gone: a phone destroys the window when the app goes to the background and makes
     /// another when it returns, and the app (its state, its tasks) must live through that.
-    parked: Option<(Shell<A>, Surfaces)>,
+    parked: Option<(Shell<A>, Hosts)>,
     /// The activity, for what only it knows (the system bars).
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     android: Option<Activity>,
@@ -726,6 +838,9 @@ impl<A: App> State<A> {
     fn step(&mut self, force: bool) -> anyhow::Result<()> {
         #[cfg(feature = "gpu")]
         if let Some(Err(error)) = self.canvas.gpu().map(|gpu| gpu.status()) {
+            if matches!(self.fill, Hosts::Gpu(_)) {
+                return Err(anyhow::anyhow!("GPU hosted surface device lost: {error}"));
+            }
             log::warn!("{error}: drawing on the CPU");
             let (w, h) = self.canvas.size();
             let mut canvas = Canvas::new(PixelFormat::Rgba8, w, h, self.fonts)
@@ -746,7 +861,12 @@ impl<A: App> State<A> {
         if self.idle {
             self.shell.resume(now);
         }
-        let region = self.canvas.frame_with(&mut self.shell, now, &mut self.fill);
+        let region = match &mut self.fill {
+            Hosts::None => self.canvas.frame(&mut self.shell, now),
+            Hosts::Pixels(surfaces) => self.canvas.frame_with(&mut self.shell, now, surfaces),
+            #[cfg(feature = "gpu")]
+            Hosts::Gpu(surfaces) => self.canvas.frame_with_gpu(&mut self.shell, now, surfaces)?,
+        };
         let redrawn = region.is_some();
         self.idle = !self.shell.wants_frame();
         #[cfg(feature = "accessibility")]

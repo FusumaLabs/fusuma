@@ -20,6 +20,41 @@ can override it. Touching a desktop window does not switch density.
 The window is `winit`. The CPU picture is shown through `softbuffer`; the GPU engine copies its texture to the
 window's GPU surface without a read-back, falling back to the CPU if it cannot set up the surface.
 
+## A hosted GPU surface
+
+With feature `gpu`, `run_with_gpu_surfaces` and `GpuSurfaces::new` fill a `Tree::surface` with a
+producer's GPU drawing on the **same device and queue** as Sumie. See the runnable example:
+
+```sh
+cargo run -p fusuma-platform-desktop --features gpu --example gpu_surface
+```
+
+Request `PixelFormat::Gpu` in `Options::build`. If the window cannot use the GPU or loses its
+GPU device, the GPU-hosted entry point returns an error rather than silently switching to CPU.
+The original `Surfaces { pixels: ... }`, `run_with_hosts`, and CPU fallback behavior are unchanged.
+
+For each visible, damaged surface the host supplies the id, its **full** rectangle, and a
+host-owned `Rgba8Unorm` texture of that size with `RENDER_ATTACHMENT | TEXTURE_BINDING` usage.
+The callback must submit its rendering to the supplied queue before returning; an error stops
+the host. Cache a 3D renderer against the supplied device/queue, and discard that renderer if
+the device changes. Update camera and target-dependent resources when the rectangle changes.
+The app must call `Tree::surface_changed(id)` or otherwise invalidate its surface for a new
+producer frame; an idle window does not poll the producer. Do not retain old texture views
+across a resize or surface removal. `GpuSurfaces::on_remove` notifies the producer when an id
+leaves the layer plan; on complete host shutdown its callback state is dropped normally.
+
+Sumie samples the produced texture clipped to the visible portion, then repaints the surface's
+widgets and any menus/dialogs/toasts above it. This route does not read the texture to the CPU
+or copy its pixels from CPU to GPU. It does allocate a transparent CPU placeholder of up to
+four bytes per surface pixel, shared among surfaces and never uploaded. The window presentation
+still copies the final composed picture **on the GPU** to the swapchain. GPU-host image ids
+`0x7fff_ffff_0000_0000..=0x7fff_ffff_ffff_ffff` are reserved while this API is in use.
+No external-memory or cross-device interop is provided. A producer may not substitute a texture
+from another device; the host creates and validates the target. An oversized surface, failed
+producer, or state that cannot draw the texture on the GPU returns an error. Frame tests cover
+local GPU drawing, overlay ordering, clipping, target resize/removal and CPU unavailability;
+other GPU backends and device loss have not been tested here.
+
 ## What it translates
 
 | Window system | Fusuma |

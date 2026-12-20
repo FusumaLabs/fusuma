@@ -371,3 +371,207 @@ in_rgba8!(
     a_surface_in_a_list_stays_in_the_list,
     a_surface_in_a_dialog_is_above_the_dialog
 );
+
+#[cfg(feature = "gpu")]
+mod gpu_host {
+    use super::*;
+    use fusuma::sumie::gpu::wgpu;
+    use fusuma_platform_desktop::GpuSurfaces;
+    use std::{cell::RefCell, rc::Rc};
+
+    fn clear(colour: Rc<std::cell::Cell<bool>>, seen: Rc<RefCell<Vec<(u32, u32)>>>) -> GpuSurfaces {
+        GpuSurfaces::new(Box::new(move |_, rect, device, queue, texture| {
+            seen.borrow_mut().push((rect.w, rect.h));
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("hosted-surface-test"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(if colour.get() {
+                                wgpu::Color::GREEN
+                            } else {
+                                wgpu::Color::RED
+                            }),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                pass.set_viewport(0.0, 0.0, rect.w as f32, rect.h as f32, 0.0, 1.0);
+            }
+            queue.submit([encoder.finish()]);
+            Ok(())
+        }))
+    }
+
+    #[test]
+    fn cpu_canvas_reports_gpu_unavailable() {
+        let mut canvas = Canvas::new(PixelFormat::Rgba8, 320, 240, FontSet::default()).unwrap();
+        let mut shell = Shell::new(Rig::player());
+        let mut host = clear(cell(false), Rc::new(RefCell::new(Vec::new())));
+        assert!(
+            canvas
+                .frame_with_gpu(&mut shell, 0, &mut host)
+                .unwrap_err()
+                .to_string()
+                .contains("require a GPU")
+        );
+    }
+
+    #[test]
+    fn gpu_surface_is_clipped_and_dialog_stays_on_top() {
+        let Some(mut canvas) = canvas(PixelFormat::Gpu) else {
+            assert!(
+                std::env::var_os("SUMIE_GPU_REQUIRED").is_none(),
+                "GPU required"
+            );
+            return;
+        };
+        let mut shell = Shell::new(Rig::new(|t| {
+            let root = t.root_id();
+            let list = t
+                .scroll(root, Style::new().height(Length::Fixed(80)))
+                .unwrap();
+            t.surface(
+                Some(list),
+                5,
+                Style::new()
+                    .width(Length::Fixed(200))
+                    .height(Length::Fixed(300)),
+            )
+            .unwrap();
+            t.button(root, "Below", ButtonVariant::Primary).unwrap();
+        }));
+        let sizes = Rc::new(RefCell::new(Vec::new()));
+        let mut host = clear(cell(false), sizes.clone());
+        canvas
+            .frame_with_gpu(&mut shell, 0, &mut host)
+            .unwrap()
+            .unwrap();
+        let layer = shell.app.tree.layers().surfaces().next().copied().unwrap();
+        assert_eq!(&*sizes.borrow(), &[(200, 300)]);
+        assert_eq!(layer.visible.h, 80);
+        let pixels = canvas.gpu().unwrap().read();
+        let at = |x: i32, y: i32| pixels[y as usize * 320 + x as usize] & 0x00ff_ffff;
+        assert!(near(at(100, layer.visible.y + 10), 0xff0000));
+        assert!(!near(at(4, layer.visible.bottom() + 2), 0xff0000));
+
+        let mut shell = Shell::new(Rig::new(|t| {
+            let root = t.root_id();
+            t.surface(
+                root,
+                5,
+                Style::new().width(Length::Fill(1)).height(Length::Fill(1)),
+            )
+            .unwrap();
+            let d = t.dialog(root, Style::new().padding(12)).unwrap();
+            t.button(Some(d), "Delete", ButtonVariant::Primary).unwrap();
+            t.open_dialog(d);
+        }));
+        for step in 0..30 {
+            shell.app.tick(30);
+            canvas
+                .frame_with_gpu(&mut shell, step * 30, &mut host)
+                .unwrap();
+        }
+        let read = canvas.gpu().unwrap().read();
+        let dim = read[4 * 320 + 4] & 0x00ff_ffff;
+        let middle = read[120 * 320 + 160] & 0x00ff_ffff;
+        assert!(!near(dim, 0xff0000));
+        assert!(!near(middle, 0xff0000));
+        shell.app.tree.surface_changed(5);
+        canvas.frame_with_gpu(&mut shell, 2000, &mut host).unwrap();
+        let after = canvas.gpu().unwrap().read();
+        assert_eq!(after[4 * 320 + 4] & 0x00ff_ffff, dim);
+        assert_eq!(after[120 * 320 + 160] & 0x00ff_ffff, middle);
+    }
+
+    #[test]
+    fn producer_error_is_not_silently_rendered() {
+        let Some(mut canvas) = canvas(PixelFormat::Gpu) else {
+            return;
+        };
+        let mut shell = Shell::new(Rig::player());
+        let mut host = GpuSurfaces::new(Box::new(|_, _, _, _, _| anyhow::bail!("producer failed")));
+        let error = canvas.frame_with_gpu(&mut shell, 0, &mut host).unwrap_err();
+        assert!(error.to_string().contains("producer failed"));
+    }
+
+    #[test]
+    fn gpu_surface_is_composited_overlays_resize_and_remove() {
+        let Some(mut canvas) = canvas(PixelFormat::Gpu) else {
+            assert!(
+                std::env::var_os("SUMIE_GPU_REQUIRED").is_none(),
+                "GPU required"
+            );
+            return;
+        };
+        let node = Rc::new(RefCell::new(None));
+        let capture = node.clone();
+        let mut shell = Shell::new(Rig::new(|t| {
+            let surface = t
+                .surface(
+                    t.root_id(),
+                    5,
+                    Style::new()
+                        .width(Length::Fixed(200))
+                        .height(Length::Fixed(120)),
+                )
+                .unwrap();
+            *capture.borrow_mut() = Some(surface);
+            t.spacer(Some(surface), Style::new().height(Length::Fill(1)))
+                .unwrap();
+            t.button(Some(surface), "Play", ButtonVariant::Primary)
+                .unwrap();
+        }));
+        let colour = cell(false);
+        let sizes = Rc::new(RefCell::new(Vec::new()));
+        let removed = Rc::new(RefCell::new(Vec::new()));
+        let notice = removed.clone();
+        let mut host =
+            clear(colour.clone(), sizes.clone()).on_remove(move |id| notice.borrow_mut().push(id));
+        canvas
+            .frame_with_gpu(&mut shell, 0, &mut host)
+            .unwrap()
+            .unwrap();
+        assert_eq!(canvas.gpu().unwrap().read_backs(), 0);
+        let rect = shell.app.tree.layers().surfaces().next().unwrap().rect;
+        let pixels = canvas.gpu().unwrap().read();
+        let at = |x: i32, y: i32| pixels[y as usize * 320 + x as usize] & 0x00ff_ffff;
+        assert!(near(at(rect.x + 100, rect.y + 5), 0xff0000));
+        assert!(
+            !near(at(rect.x + 8, rect.bottom() - 14), 0xff0000),
+            "button overlays texture"
+        );
+        colour.set(true);
+        shell.app.tree.set_style(
+            node.borrow().unwrap(),
+            Style::new()
+                .width(Length::Fixed(150))
+                .height(Length::Fixed(90)),
+        );
+        canvas
+            .frame_with_gpu(&mut shell, 16, &mut host)
+            .unwrap()
+            .unwrap();
+        assert_eq!(&*sizes.borrow(), &[(200, 120), (150, 90)]);
+        let p = canvas.gpu().unwrap().read();
+        assert!(near(
+            p[(rect.y as usize + 5) * 320 + rect.x as usize + 50] & 0x00ff_ffff,
+            0x00ff00
+        ));
+        shell.app.tree.remove(node.borrow().unwrap());
+        canvas
+            .frame_with_gpu(&mut shell, 32, &mut host)
+            .unwrap()
+            .unwrap();
+        assert_eq!(sizes.borrow().len(), 2);
+        assert_eq!(&*removed.borrow(), &[5]);
+    }
+}
