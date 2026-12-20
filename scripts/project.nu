@@ -39,7 +39,8 @@ export const WINDOWS = true
 # The GitHub nightly raises the dependency requirements (cargo upgrade) and, when
 # one changes and the gate is green, releases the next patch version. false: it
 # only updates the lockfiles. A library's users only see its requirements.
-export const AUTO_RELEASE = true
+# Keep releases manual while the next candidate is under review.
+export const AUTO_RELEASE = false
 
 # Shell scripts that must run before Nushell exists, e.g. a `curl | sh` installer
 # that installs nu and then hands over to a nu script: ["scripts/get.sh"].
