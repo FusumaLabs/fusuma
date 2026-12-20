@@ -437,3 +437,182 @@ fn a_pass_with_nothing_changed_allocates_nothing() {
     });
     assert_eq!(used.count_total, 0, "{used:?}");
 }
+
+#[test]
+fn regression_form_label_uses_body_role_and_keeps_interaction_and_idle() {
+    fn luminance(c: fusuma_render::Color) -> f64 {
+        let lin = |v: u8| {
+            let v = f64::from(v) / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+    }
+    fn contrast(a: fusuma_render::Color, b: fusuma_render::Color) -> f64 {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+    for palette in fusuma::Palette::ALL {
+        for colors in [palette.dark, palette.light] {
+            for background in [colors.background, colors.surface, colors.surface_raised] {
+                assert!(
+                    contrast(colors.text, background) >= 4.5,
+                    "{}: {:.2}",
+                    palette.name,
+                    contrast(colors.text, background)
+                );
+            }
+        }
+    }
+    for (base, palette) in [
+        (Theme::FUSUMA, fusuma::Palette::WASHI),
+        (Theme::CYBERDECK, fusuma::Palette::CYBERDECK),
+        (Theme::GLASS, fusuma::Palette::GLASS),
+        (Theme::MATERIAL3, fusuma::Palette::MATERIAL3),
+    ] {
+        for colors in [palette.dark, palette.light] {
+            for density in [fusuma::Density::Compact, fusuma::Density::Comfortable] {
+                for (width, scale) in [(140, 100), (240, 100), (240, 150)] {
+                    let theme = base.with_colors(colors).with_density(density).scaled(scale);
+                    let bounds = Rect::new(0, 0, width, 180);
+                    let mut tree = Tree::<16>::new();
+                    let root = tree
+                        .column(
+                            None,
+                            Style::new()
+                                .width(Length::Fixed(width))
+                                .height(Length::Fixed(180))
+                                .padding(8)
+                                .align(CrossAlign::Stretch)
+                                .background(Surface::Raised),
+                        )
+                        .unwrap();
+                    let mut host = Host::<(), 8>::new();
+                    let view = form_field(
+                        "Display name",
+                        text_field::<()>("Hello"),
+                        "On your profile",
+                        "",
+                    );
+                    let mut screen = sumie::new(width, 180).unwrap();
+                    host.sync_themed(&mut tree, Some(root), &view, &theme)
+                        .unwrap();
+                    tree.update(&screen, &theme, bounds);
+                    tree.paint_frame(&mut screen, &theme, bounds).unwrap();
+                    let group = tree.first_child(root).unwrap();
+                    let label = tree.first_child(group).unwrap();
+                    let field = tree.next_sibling(label).unwrap();
+                    let label_rect = tree.rect(label).unwrap();
+                    let field_rect = tree.rect(field).unwrap();
+                    let hint = tree
+                        .semantics()
+                        .find(|s| s.name == "On your profile")
+                        .unwrap()
+                        .id;
+                    let hint_rect = tree.rect(hint).unwrap();
+                    let body = theme.text_style(fusuma::TextRole::Body);
+                    let caption = theme.text_style(fusuma::TextRole::Caption);
+                    let body_size = screen.measure_text("Display name", &body);
+                    let hint_size = screen.measure_text("On your profile", &caption);
+                    assert!(
+                        label_rect.w >= body_size.w,
+                        "label fits {width}: {label_rect:?}, {body_size:?}"
+                    );
+                    assert!(
+                        hint_rect.w >= hint_size.w,
+                        "hint fits {width}: {hint_rect:?}, {hint_size:?}"
+                    );
+                    assert_eq!(label_rect.h, body_size.h, "label uses body, not caption");
+                    assert_eq!(hint_rect.h, hint_size.h, "hint stays a caption");
+                    assert!(
+                        label_rect.bottom() <= field_rect.y && field_rect.bottom() <= hint_rect.y
+                    );
+                    let mut reference = sumie::new(width, 180).unwrap();
+                    reference
+                        .fill_rect(
+                            bounds,
+                            0,
+                            screen.pixel(label_rect.x - 1, label_rect.y).unwrap(),
+                        )
+                        .unwrap();
+                    reference
+                        .draw_text(
+                            "Display name",
+                            Point::new(label_rect.x, label_rect.y),
+                            &body,
+                        )
+                        .unwrap();
+                    let assert_label = |screen: &sumie::Rgba| {
+                        for y in label_rect.y..label_rect.bottom() {
+                            for x in label_rect.x..label_rect.right() {
+                                assert_eq!(
+                                    screen.pixel(x, y),
+                                    reference.pixel(x, y),
+                                    "label ink/role at ({x},{y})"
+                                );
+                            }
+                        }
+                    };
+                    assert_label(&screen);
+                    let allocations = measure(|| {
+                        host.sync_themed(&mut tree, Some(root), &view, &theme)
+                            .unwrap()
+                    });
+                    assert_eq!(allocations.count_total, 0);
+                    assert_eq!(tree.first_child(root), Some(group));
+                    assert_eq!(tree.first_child(group), Some(label));
+                    tree.update(&screen, &theme, bounds);
+                    assert_eq!(tree.paint_frame(&mut screen, &theme, bounds).unwrap(), None);
+                    let point = Point::new(
+                        field_rect.x + (field_rect.w / 2) as i32,
+                        field_rect.y + (field_rect.h / 2) as i32,
+                    );
+                    tree.pointer(Pointer::Move(point));
+                    tree.update(&screen, &theme, bounds);
+                    assert!(
+                        tree.paint_frame(&mut screen, &theme, bounds)
+                            .unwrap()
+                            .is_some()
+                    );
+                    assert_label(&screen);
+                    tree.pointer(Pointer::Down(point));
+                    tree.pointer(Pointer::Up(point));
+                    assert_eq!(tree.focused(), Some(field));
+                    tree.update(&screen, &theme, bounds);
+                    tree.paint_frame(&mut screen, &theme, bounds).unwrap();
+                    assert_label(&screen);
+                    tree.clear_focus();
+                    tree.key(fusuma::Key::Next);
+                    assert_eq!(tree.focused(), Some(field));
+                    tree.set_enabled(field, false);
+                    tree.clear_focus();
+                    tree.update(&screen, &theme, bounds);
+                    tree.pointer(Pointer::Down(point));
+                    tree.pointer(Pointer::Up(point));
+                    assert_ne!(tree.focused(), Some(field));
+                    tree.update(&screen, &theme, bounds);
+                    tree.paint_frame(&mut screen, &theme, bounds).unwrap();
+                    assert_label(&screen);
+                    tree.set_enabled(field, true);
+                    let error_view = form_field(
+                        "Display name",
+                        text_field::<()>("Hello"),
+                        "On your profile",
+                        "Required",
+                    );
+                    host.sync_themed(&mut tree, Some(root), &error_view, &theme)
+                        .unwrap();
+                    tree.update(&screen, &theme, bounds);
+                    tree.paint_frame(&mut screen, &theme, bounds).unwrap();
+                    assert!(tree.semantics().any(|s| s.name == "Required"));
+                    assert_eq!(tree.first_child(group), Some(label));
+                    assert_eq!(tree.rect(label), Some(label_rect));
+                    assert_label(&screen);
+                }
+            }
+        }
+    }
+}

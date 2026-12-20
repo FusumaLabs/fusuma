@@ -88,7 +88,7 @@ pub fn form_field<'a, M: Clone + 'a, V: View<M> + 'a>(
     error: &'a str,
 ) -> impl View<M> + 'a {
     column((
-        text(label).caption(),
+        text(label),
         control,
         row((
             text(if error.is_empty() { hint } else { error }).caption(),
