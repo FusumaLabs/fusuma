@@ -89,7 +89,7 @@ pub fn tag<'a, M: Clone + 'a>(tone: Tone, label: &'a str) -> impl View<M> + 'a {
     })
 }
 
-/// A number with its name and, under it, how it changed (a tag in the tone of the change).
+/// A number with its name and, under it, how it changed (a soft tag in the tone of the change).
 ///
 /// # Example
 ///
@@ -111,7 +111,11 @@ pub fn stat_card<'a, M: Clone + 'a>(
         card((
             text(label).caption(),
             text(value).title(),
-            tag(tone, change),
+            row((text(change).caption(),))
+                .padding(theme.spacing.sm)
+                .align(CrossAlign::Center)
+                .background(Surface::ToneSoft(tone))
+                .round(Round::Full),
         ))
         .padding(theme.spacing.md)
         .gap(theme.spacing.sm)

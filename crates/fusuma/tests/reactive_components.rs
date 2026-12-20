@@ -2423,3 +2423,121 @@ fn a_code_view_keeps_its_lines_and_is_one_text_node() {
         "three lines are about three times as tall as one: {one} and {three}"
     );
 }
+
+#[test]
+fn regression_stat_change_is_soft_readable_and_idle() {
+    fn luminance(c: fusuma_render::Color) -> f64 {
+        let lin = |v: u8| {
+            let v = f64::from(v) / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+    }
+    fn contrast(a: fusuma_render::Color, b: fusuma_render::Color) -> f64 {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+    // The soft fill keeps caption ink, unlike a solid tone's automatic on-tone ink.
+    for palette in fusuma::Palette::ALL {
+        for colors in [palette.dark, palette.light] {
+            let theme = Theme::FUSUMA.with_colors(colors);
+            for tone in Tone::ALL {
+                let fill = theme
+                    .default_surface(fusuma::Surface::ToneSoft(tone))
+                    .unwrap();
+                assert!(
+                    contrast(colors.text_muted, fill) >= 4.5,
+                    "{} {tone:?}: {:.2}",
+                    palette.name,
+                    contrast(colors.text_muted, fill)
+                );
+            }
+        }
+    }
+    for base in [
+        Theme::FUSUMA,
+        Theme::CYBERDECK,
+        Theme::GLASS,
+        Theme::MATERIAL3,
+    ] {
+        for density in [fusuma::Density::Compact, fusuma::Density::Comfortable] {
+            for width in [140, 240] {
+                let theme = base.with_density(density);
+                let mut tree = Tree::<16>::new();
+                let outer = tree.column(None, Style::new()).unwrap();
+                let root = tree
+                    .column(
+                        Some(outer),
+                        Style::new()
+                            .width(Length::Fixed(width))
+                            .align(CrossAlign::Stretch),
+                    )
+                    .unwrap();
+                let mut host = Host::<(), 8>::new();
+                let mut scr = sumie::new(W.into(), H.into()).unwrap();
+                for tone in Tone::ALL {
+                    let view = stat_card("Steps today", "8,412", "+12%", tone);
+                    host.sync_themed(&mut tree, Some(root), &view, &theme)
+                        .unwrap();
+                    tree.update(&scr, &theme, BOUNDS);
+                    tree.paint_frame(&mut scr, &theme, BOUNDS).unwrap();
+                    let find = |name| tree.semantics().find(|s| s.name == name).unwrap().id;
+                    let label = find("Steps today");
+                    let value = find("8,412");
+                    let change = find("+12%");
+                    let badge = tree.parent(change).unwrap();
+                    let br = tree.rect(badge).unwrap();
+                    let lr = tree.rect(label).unwrap();
+                    let vr = tree.rect(value).unwrap();
+                    let cr = tree.rect(change).unwrap();
+                    assert_eq!(cr.x - br.x, theme.spacing.sm as i32);
+                    assert_eq!(cr.y - br.y, theme.spacing.sm as i32);
+                    assert_eq!(br.w, cr.w + 2 * theme.spacing.sm);
+                    assert_eq!(br.h, cr.h + 2 * theme.spacing.sm);
+                    assert_eq!(tree.rect(root).unwrap().w, width);
+                    assert!(lr.bottom() <= vr.y && vr.bottom() <= br.y);
+                    for (rect, text, role) in [
+                        (lr, "Steps today", fusuma::TextRole::Caption),
+                        (vr, "8,412", fusuma::TextRole::Title),
+                        (cr, "+12%", fusuma::TextRole::Caption),
+                    ] {
+                        assert!(
+                            rect.w >= scr.measure_text(text, &theme.text_style(role)).w,
+                            "{base:?} {density:?} {width} {text}: {rect:?}"
+                        );
+                        assert!(rect.right() <= tree.rect(root).unwrap().right());
+                    }
+                    let expected = theme
+                        .default_surface(fusuma::Surface::ToneSoft(tone))
+                        .unwrap();
+                    assert_eq!(
+                        cr.h,
+                        scr.measure_text("+12%", &theme.text_style(fusuma::TextRole::Caption))
+                            .h,
+                        "change keeps caption sizing and muted ink"
+                    );
+                    assert_eq!(
+                        scr.pixel(br.x + (br.w / 2) as i32, br.y + 1),
+                        Some(expected),
+                        "{base:?} {density:?} {width} {tone:?}"
+                    );
+                    let allocations = measure(|| {
+                        host.sync_themed(&mut tree, Some(root), &view, &theme)
+                            .unwrap()
+                    });
+                    assert_eq!(allocations.count_total, 0);
+                    assert_eq!(
+                        tree.semantics().find(|s| s.name == "+12%").unwrap().id,
+                        change
+                    );
+                    tree.update(&scr, &theme, BOUNDS);
+                    assert_eq!(tree.paint_frame(&mut scr, &theme, BOUNDS).unwrap(), None);
+                }
+            }
+        }
+    }
+}
