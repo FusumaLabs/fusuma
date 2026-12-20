@@ -557,9 +557,18 @@ impl<const N: usize> Tree<N> {
                 let w = box_w.saturating_add(theme.pad_md()).saturating_add(t.w);
                 // A box is as high as it is wide, except in cells, where it is a word of the line.
                 let box_h = if theme.cells { 0 } else { box_h };
+                // The Material switch track is taller than other indicators. Give adjacent tracks room in
+                // compact rows, and honour the design's touch target at comfortable density.
+                let row_h = match (theme.m3, self.nodes[i].kind, theme.density, theme.cells) {
+                    (Some(_), Kind::Switch { .. }, crate::Density::Compact, false) => theme.row(),
+                    (Some(m), Kind::Switch { .. }, crate::Density::Comfortable, false) => {
+                        theme.m3_px(m.size.touch_target)
+                    }
+                    _ => theme.control(),
+                };
                 Size::new(
                     w.max(theme.compact_min_target()),
-                    t.h.max(box_h).max(theme.control()),
+                    t.h.max(box_h).max(theme.control()).max(row_h),
                 )
             }
             Kind::Tab { text: t, icon, .. } | Kind::ListItem { text: t, icon, .. } => {
@@ -1365,6 +1374,69 @@ mod tests {
             tree.mark_look(i, &t, true).text,
             crate::state_layer(t.colors.background, t.colors.text, 380)
         );
+    }
+
+    #[test]
+    fn regression_material3_switch_rows_keep_tracks_apart_and_hit_padding() {
+        for (density, scale, height) in [
+            (crate::Density::Compact, 100, 36),
+            (crate::Density::Comfortable, 100, 48),
+            (crate::Density::Compact, 200, 72),
+            (crate::Density::Comfortable, 200, 96),
+        ] {
+            let theme = Theme::MATERIAL3.with_density(density).scaled(scale);
+            let mut tree = Tree::<8>::new();
+            let root = tree.column(None, Style::new().padding(10)).unwrap();
+            let first = tree.switch(Some(root), "Wi-Fi", false).unwrap();
+            let second = tree.switch(Some(root), "Notifications", false).unwrap();
+            let bounds = Rect::new(0, 0, 600, 600);
+            let mut screen = sumie::new(600, 600).unwrap();
+            tree.update(&screen, &theme, bounds);
+            let a = tree.rect(first).unwrap();
+            let b = tree.rect(second).unwrap();
+            assert_eq!(a.h, height, "{density:?} {scale}%");
+            assert_eq!(b.h, height, "{density:?} {scale}%");
+            assert!(a.w >= theme.m3_px(theme.m3.unwrap().size.touch_target));
+            assert_eq!(b.y, a.bottom(), "no parent gap conceals the row spacing");
+            let track = theme.m3_px(theme.m3.unwrap().size.switch_height);
+            assert!(a.h > track, "adjacent tracks need visible separation");
+            tree.paint_frame(&mut screen, &theme, bounds).unwrap();
+            tree.update(&screen, &theme, bounds);
+            assert_eq!(tree.paint_frame(&mut screen, &theme, bounds).unwrap(), None);
+            assert_eq!(tree.first_child(root), Some(first));
+            let padding = Point::new(a.x + 1, a.y + 1);
+            tree.pointer(Pointer::Down(padding));
+            tree.pointer(Pointer::Up(padding));
+            let action = tree.pop_action().unwrap();
+            assert_eq!(
+                (action.source, action.kind),
+                (first, ActionKind::Toggled(true))
+            );
+        }
+    }
+
+    #[test]
+    fn regression_switch_row_adjustment_does_not_change_other_controls() {
+        for density in [crate::Density::Compact, crate::Density::Comfortable] {
+            for base in [Theme::FUSUMA, Theme::CYBERDECK, Theme::GLASS] {
+                let theme = base.with_density(density);
+                let mut tree = Tree::<4>::new();
+                let root = tree.column(None, Style::new()).unwrap();
+                let switch = tree.switch(Some(root), "Wi-Fi", false).unwrap();
+                let screen = sumie::new(200, 200).unwrap();
+                tree.update(&screen, &theme, Rect::new(0, 0, 200, 200));
+                assert_eq!(tree.rect(switch).unwrap().h, theme.control());
+            }
+            let theme = Theme::MATERIAL3.with_density(density);
+            let mut tree = Tree::<4>::new();
+            let root = tree.column(None, Style::new()).unwrap();
+            let checkbox = tree.checkbox(Some(root), "A", false).unwrap();
+            let radio = tree.radio(Some(root), "B", false).unwrap();
+            let screen = sumie::new(200, 200).unwrap();
+            tree.update(&screen, &theme, Rect::new(0, 0, 200, 200));
+            assert_eq!(tree.rect(checkbox).unwrap().h, theme.control());
+            assert_eq!(tree.rect(radio).unwrap().h, theme.control());
+        }
     }
 
     #[test]

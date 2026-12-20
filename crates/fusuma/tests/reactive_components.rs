@@ -1258,6 +1258,31 @@ fn regression_select_menu_tracks_theme_spacing_after_rebuild() {
 }
 
 #[test]
+fn regression_material_switch_unchanged_sync_neither_allocates_nor_paints() {
+    for density in [fusuma::Density::Compact, fusuma::Density::Comfortable] {
+        let theme = Theme::MATERIAL3.with_density(density);
+        let view = fusuma::switch::<bool>("Wi-Fi", false).on_toggle(|on| on);
+        let mut tree = Tree::<8>::new();
+        let mut host = Host::<bool, 8>::new();
+        let root = tree.column(None, Style::new().padding(4)).unwrap();
+        let mut scr = screen();
+        host.sync_themed(&mut tree, Some(root), &view, &theme)
+            .unwrap();
+        tree.update(&scr, &theme, BOUNDS);
+        tree.paint_frame(&mut scr, &theme, BOUNDS).unwrap();
+        let switch = tree.first_child(root).unwrap();
+        let allocs = measure(|| {
+            host.sync_themed(&mut tree, Some(root), &view, &theme)
+                .unwrap()
+        });
+        assert_eq!(allocs.count_total, 0, "{allocs:?}");
+        assert_eq!(tree.first_child(root), Some(switch));
+        tree.update(&scr, &theme, BOUNDS);
+        assert_eq!(tree.paint_frame(&mut scr, &theme, BOUNDS).unwrap(), None);
+    }
+}
+
+#[test]
 fn regression_select_unchanged_theme_does_not_allocate_rebuild_nodes_or_paint() {
     const OPTIONS: [&str; 2] = ["Small", "Medium"];
     let view = fusuma::select(&OPTIONS, Some(1), true, M3::Toggle, M3::Pick, M3::Close);
