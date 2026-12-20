@@ -3910,3 +3910,263 @@ fn regression_gpu_trace_counts_colr_atlas_reuse() {
     assert_eq!(second.glyph_atlas_hits, 1);
     assert_eq!(second.glyph_atlas_misses, 1);
 }
+
+#[cfg(feature = "gpu-profile")]
+#[test]
+fn regression_reopened_root_clip_reuses_only_exact_coverage_and_invalidates() {
+    use fusuma_render::PathCmd;
+    let Some(mut g) = gpu(64, 64) else { return };
+    let a = [
+        PathCmd::MoveTo(Point::new(2, 2)),
+        PathCmd::LineTo(Point::new(60, 2)),
+        PathCmd::LineTo(Point::new(2, 60)),
+        PathCmd::Close,
+    ];
+    let b = [
+        PathCmd::MoveTo(Point::new(60, 60)),
+        PathCmd::LineTo(Point::new(2, 60)),
+        PathCmd::LineTo(Point::new(60, 2)),
+        PathCmd::Close,
+    ];
+    let frame = |r: &mut dyn Renderer<Error = _>, path: &[PathCmd]| {
+        r.clear(Color::rgb(10, 20, 30)).unwrap();
+        r.save().unwrap();
+        assert!(r.clip_path(path).unwrap());
+        r.fill_rect(Rect::new(0, 0, 64, 64), 0, Color::rgb(230, 70, 10))
+            .unwrap();
+        r.restore().unwrap();
+    };
+    frame(&mut g, &a);
+    g.flush();
+    let first = g.trace();
+    let pixels = g.read();
+    assert_eq!(first.clip_uploads, 1);
+    // The path/glyph atlas has an independent lifetime from the clip texture.
+    g.keep_at_most(0);
+    frame(&mut g, &a);
+    g.flush();
+    assert_eq!(
+        g.trace().clip_uploads,
+        first.clip_uploads,
+        "identical newly opened clip should reuse"
+    );
+    assert_eq!(g.read(), pixels);
+    frame(&mut g, &b);
+    g.flush();
+    assert_eq!(
+        g.trace().clip_uploads,
+        first.clip_uploads + 1,
+        "same bounds but different coverage must upload"
+    );
+    assert_ne!(g.read(), pixels);
+    let mut cpu = cpu_twin(64, 64);
+    frame(&mut cpu, &b);
+    if exact() {
+        let (mean, most, at) = apart(&g, &cpu, 64, 64);
+        assert_eq!((mean, most), (0.0, 0), "{at:?}");
+    }
+    frame(&mut g, &a);
+    g.flush();
+    assert_eq!(g.trace().clip_uploads, first.clip_uploads + 2);
+    assert_eq!(g.read(), pixels);
+    g.resize(64, 64).unwrap();
+    let before = g.trace();
+    frame(&mut g, &a);
+    g.flush();
+    assert_eq!(
+        g.trace().clip_uploads,
+        before.clip_uploads + 1,
+        "resize replaces mask texture"
+    );
+    assert_eq!(g.read(), pixels);
+}
+
+#[cfg(feature = "gpu-profile")]
+#[test]
+fn regression_root_clip_reuse_keeps_nested_masks_and_pending_draw_order() {
+    use fusuma_render::PathCmd;
+    let Some(mut g) = gpu(64, 64) else { return };
+    let Some(mut reference) = gpu(64, 64) else {
+        return;
+    };
+    let a = [
+        PathCmd::MoveTo(Point::new(1, 1)),
+        PathCmd::LineTo(Point::new(62, 1)),
+        PathCmd::LineTo(Point::new(1, 62)),
+        PathCmd::Close,
+    ];
+    let b = [
+        PathCmd::MoveTo(Point::new(62, 62)),
+        PathCmd::LineTo(Point::new(1, 62)),
+        PathCmd::LineTo(Point::new(62, 1)),
+        PathCmd::Close,
+    ];
+    let inner = [
+        PathCmd::MoveTo(Point::new(4, 4)),
+        PathCmd::LineTo(Point::new(58, 4)),
+        PathCmd::LineTo(Point::new(4, 58)),
+        PathCmd::Close,
+    ];
+    let mut cpu = cpu_twin(64, 64);
+    for r in [
+        &mut g as &mut dyn Renderer<Error = _>,
+        &mut reference,
+        &mut cpu,
+    ] {
+        r.clear(Color::rgb(20, 40, 60)).unwrap();
+    }
+    let scene = |r: &mut dyn Renderer<Error = _>, path: &[PathCmd], color: Color| {
+        r.save().unwrap();
+        assert!(r.clip_path(path).unwrap());
+        r.save().unwrap();
+        assert!(r.clip_path(&inner).unwrap());
+        r.fill_rect(Rect::new(0, 0, 64, 64), 0, color).unwrap();
+        r.restore().unwrap();
+        r.restore().unwrap();
+    };
+    for (path, color) in [
+        (&a, Color::rgba(220, 30, 30, 160)),
+        (&b, Color::rgba(20, 220, 50, 180)),
+        (&b, Color::rgba(50, 30, 220, 130)),
+        (&a, Color::rgba(230, 150, 20, 110)),
+    ] {
+        scene(&mut g, path, color);
+        scene(&mut reference, path, color);
+        reference.flush();
+        scene(&mut cpu, path, color);
+    }
+    // Several uploads and a reuse are queued before this flush; the reference
+    // flushes after every paint, so pending mask ordering must not change pixels.
+    g.flush();
+    assert_eq!(g.trace().clip_uploads, 7); // four inner uploads and A/B/A roots
+    assert!(
+        g.trace().draw_submits >= 2,
+        "staging pressure should flush pending masks"
+    );
+    assert_eq!(g.read(), reference.read());
+    if exact() {
+        let (mean, most, at) = apart(&g, &cpu, 64, 64);
+        assert_eq!((mean, most), (0.0, 0), "{at:?}");
+    }
+}
+
+#[cfg(feature = "gpu-profile")]
+#[test]
+fn regression_root_clip_snapshot_oversize_and_new_device_are_cold() {
+    use fusuma_render::PathCmd;
+    use sumie::gpu::{GpuError, wgpu};
+    let Some(mut g) = gpu(1024, 700) else { return };
+    let make = |w: i32, h: i32| {
+        [
+            PathCmd::MoveTo(Point::new(1, 1)),
+            PathCmd::LineTo(Point::new(w, 1)),
+            PathCmd::LineTo(Point::new(w - 1, h)),
+            PathCmd::LineTo(Point::new(1, h)),
+            PathCmd::Close,
+        ]
+    };
+    let small = make(600, 500);
+    let large = make(1000, 650);
+    let frame = |r: &mut Gpu, path: &[PathCmd]| {
+        r.clear(Color::BLACK).unwrap();
+        r.save().unwrap();
+        assert!(r.clip_path(path).unwrap());
+        r.fill_rect(Rect::new(0, 0, 1024, 700), 0, Color::WHITE)
+            .unwrap();
+        r.restore().unwrap();
+        r.flush();
+    };
+    frame(&mut g, &small);
+    let snap = g.clip_snapshot_bytes();
+    assert!(snap > 0 && snap <= 512 * 1024);
+    frame(&mut g, &small);
+    assert_eq!(g.trace().clip_uploads, 1);
+    frame(&mut g, &large);
+    assert_eq!(
+        g.clip_snapshot_bytes(),
+        0,
+        "oversize must evict the previous root snapshot"
+    );
+    let boundary = [
+        PathCmd::MoveTo(Point::new(0, 0)),
+        PathCmd::LineTo(Point::new(1024, 0)),
+        PathCmd::LineTo(Point::new(1023, 512)),
+        PathCmd::LineTo(Point::new(0, 512)),
+        PathCmd::Close,
+    ];
+    frame(&mut g, &boundary);
+    assert_eq!(g.clip_snapshot_bytes(), 512 * 1024);
+    frame(&mut g, &boundary);
+    assert_eq!(g.trace().clip_uploads, 3, "the exact budget still fits");
+    frame(&mut g, &small);
+    assert_eq!(g.trace().clip_uploads, 4);
+    assert_eq!(g.clip_snapshot_bytes(), snap);
+    let expected = g.read();
+    if exact() {
+        let mut cpu = cpu_twin(1024, 700);
+        cpu.clear(Color::BLACK).unwrap();
+        cpu.save().unwrap();
+        assert!(cpu.clip_path(&small).unwrap());
+        cpu.fill_rect(Rect::new(0, 0, 1024, 700), 0, Color::WHITE)
+            .unwrap();
+        cpu.restore().unwrap();
+        let (mean, most, at) = apart(&g, &cpu, 1024, 700);
+        assert_eq!((mean, most), (0.0, 0), "{at:?}");
+    }
+    g.device().destroy();
+    let _ = g.device().poll(wgpu::PollType::wait_indefinitely());
+    assert!(matches!(g.status(), Err(GpuError::Lost(_))));
+    assert!(matches!(g.resize(1024, 700), Err(GpuError::Lost(_))));
+    drop(g);
+    let Some(mut replacement) = gpu(1024, 700) else {
+        return;
+    };
+    assert_eq!(replacement.clip_snapshot_bytes(), 0);
+    frame(&mut replacement, &small);
+    assert_eq!(replacement.trace().clip_uploads, 1);
+    assert_eq!(replacement.read(), expected);
+}
+
+#[cfg(feature = "gpu-profile")]
+#[test]
+fn regression_root_clip_reuse_translation_and_transforms_preserve_pixels() {
+    use fusuma_render::{Affine, PathCmd};
+    let Some(mut g) = gpu(64, 64) else { return };
+    let mut c = cpu_twin(64, 64);
+    let p = [
+        PathCmd::MoveTo(Point::new(3, 3)),
+        PathCmd::LineTo(Point::new(40, 3)),
+        PathCmd::LineTo(Point::new(3, 40)),
+        PathCmd::Close,
+    ];
+    let scene = |r: &mut dyn Renderer<Error = _>, x, scaled| {
+        r.clear(Color::rgb(30, 40, 50)).unwrap();
+        r.save().unwrap();
+        r.translate(x, 2).unwrap();
+        if scaled {
+            assert!(r.transform(Affine::scale(1.25, 0.75)).unwrap());
+        }
+        assert!(r.clip_path(&p).unwrap());
+        r.fill_rect(Rect::new(0, 0, 48, 48), 0, Color::rgba(200, 30, 90, 190))
+            .unwrap();
+        r.restore().unwrap();
+    };
+    for (x, scaled) in [
+        (0, false),
+        (0, false),
+        (1, false),
+        (0, false),
+        (0, true),
+        (0, false),
+    ] {
+        scene(&mut g, x, scaled);
+        scene(&mut c, x, scaled);
+        g.flush();
+        if exact() {
+            let (mean, most, at) = apart(&g, &c, 64, 64);
+            assert_eq!((mean, most), (0.0, 0), "{x} {scaled} {at:?}");
+        }
+    }
+    // The translated root must not be mistaken for the previous device-space coverage.
+    assert_eq!(g.trace().clip_uploads, 3);
+}

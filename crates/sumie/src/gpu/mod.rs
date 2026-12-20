@@ -481,6 +481,15 @@ struct Outside {
 const SPRITE_WGSL: &str = include_str!("sprite.wgsl");
 const QUAD_WGSL: &str = include_str!("quad.wgsl");
 
+/// One exact root-clip image, in the same device coordinates as the GPU's layer zero.
+struct RootClip {
+    area: Rect,
+    alpha: Vec<u8>,
+}
+
+/// The most unpadded coverage bytes retained for the root clip. Oversized clips are never kept.
+const ROOT_CLIP_LIMIT: usize = 512 * 1024;
+
 /// sumie on a GPU: a [`Renderer`] whose picture is a texture.
 pub struct Gpu {
     device: wgpu::Device,
@@ -514,6 +523,8 @@ pub struct Gpu {
     /// how many are open.
     clip_masks: wgpu::Texture,
     mask_layers: [Option<u32>; MASK_LAYERS as usize],
+    /// Coverage most recently queued into layer zero; independent of the path/glyph atlas.
+    root_clip: Option<RootClip>,
     masks_open: i32,
     /// The buffers of sprites and of quads.
     instances: RefCell<[Option<wgpu::Buffer>; 2]>,
@@ -799,6 +810,7 @@ impl Gpu {
             masks,
             clip_masks,
             mask_layers: [None; MASK_LAYERS as usize],
+            root_clip: None,
             masks_open: 0,
             instances: RefCell::new([None, None]),
             instance_bytes: RefCell::new([Vec::new(), Vec::new()]),
@@ -957,6 +969,7 @@ impl Gpu {
         });
         self.kept = kept::Kept::default();
         self.mask_layers = [None; MASK_LAYERS as usize];
+        self.root_clip = None;
         self.masks_open = 0;
         self.pending.get_mut().shelves = Shelves::new(aw, ah);
         for bytes in self.instance_bytes.get_mut() {
@@ -1253,6 +1266,13 @@ impl Gpu {
     #[must_use]
     pub fn trace(&self) -> GpuTrace {
         self.trace.get()
+    }
+
+    /// Bytes in the current root-clip snapshot, excluding allocator overhead.
+    #[cfg(feature = "gpu-profile")]
+    #[must_use]
+    pub fn clip_snapshot_bytes(&self) -> usize {
+        self.root_clip.as_ref().map_or(0, |s| s.alpha.len())
     }
 
     #[cfg(feature = "gpu-profile")]
@@ -1769,6 +1789,18 @@ impl Gpu {
         self.masks_open = open as i32;
         for (k, area) in stale.into_iter().enumerate() {
             let Some(area) = area else { continue };
+            // Layer zero's last queued write remains valid until another write to that
+            // layer or resize. Equality is on the complete unpadded coverage and area,
+            // not a hash or path identity; all transforms and clipping are already in it.
+            if k == 0
+                && let Some(saved) = &self.root_clip
+                && let Some((serial, _, alpha)) = self.cpu.get_mut().gpu_masks().nth(k)
+                && saved.area == area
+                && saved.alpha == alpha
+            {
+                self.mask_layers[k] = Some(serial);
+                continue;
+            }
             let step = stride(area.w, 1) as usize;
             let more = (step * area.h as usize) as u64;
             if self.staged.get_mut().bytes.len() as u64 * 4 + more > self.stage.size() {
@@ -1777,6 +1809,17 @@ impl Gpu {
             let Some((serial, _, alpha)) = self.cpu.get_mut().gpu_masks().nth(k) else {
                 continue;
             };
+            if k == 0 {
+                // Drop the previous allocation before retaining the new one. An
+                // oversized write invalidates it and is still drawn normally.
+                self.root_clip = None;
+                if alpha.len() <= ROOT_CLIP_LIMIT {
+                    self.root_clip = Some(RootClip {
+                        area,
+                        alpha: alpha.to_vec(),
+                    });
+                }
+            }
             let (offset, room) = self.staged.get_mut().room(step, area.h as usize);
             for (out, row) in room
                 .chunks_exact_mut(step)

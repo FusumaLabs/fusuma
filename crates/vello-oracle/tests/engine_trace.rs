@@ -224,8 +224,12 @@ fn regression_sumie_present_copies_full_picture() {
 // Synthetic control: the same path, opaque paint and target pixels, but either
 // keep the clip open between frames or close and reconstruct it every frame.
 fn fixture_clip(g: &mut Gpu) {
+    fixture_clip_shifted(g, 0);
+}
+
+fn fixture_clip_shifted(g: &mut Gpu, dx: i32) {
     use fusuma::render::{PathCmd, Point, Renderer};
-    let p = Point::new;
+    let p = |x, y| Point::new(x + dx, y);
     let path = [
         PathCmd::MoveTo(p(280, 72)),
         PathCmd::LineTo(p(984, 72)),
@@ -297,11 +301,9 @@ fn regression_persistent_and_reopened_clip_fixture_pixels_match() {
     #[cfg(feature = "gpu-profile")]
     {
         let after = g.trace();
-        assert_eq!(after.clip_uploads - before_reopen.clip_uploads, 3);
-        assert_eq!(
-            after.clip_stage_bytes - before_reopen.clip_stage_bytes,
-            3 * 768 * 473
-        );
+        assert_eq!(after.clip_uploads - before_reopen.clip_uploads, 0);
+        assert_eq!(after.clip_stage_bytes - before_reopen.clip_stage_bytes, 0);
+        assert_eq!(g.clip_snapshot_bytes(), 712 * 473);
     }
     for (i, expected) in pixels.iter().enumerate() {
         assert_eq!(
@@ -317,9 +319,11 @@ fn regression_persistent_and_reopened_clip_fixture_pixels_match() {
 #[ignore = "manual paired synthetic clip lifecycle trace"]
 fn profile_clip_fixture() {
     use fusuma::render::Renderer;
-    let variant = std::env::var("ENG03_CLIP_FIXTURE").expect("ENG03_CLIP_FIXTURE=reopen or reuse");
-    assert!(matches!(variant.as_str(), "reopen" | "reuse"));
-    let reopen = variant == "reopen";
+    let variant =
+        std::env::var("ENG03_CLIP_FIXTURE").expect("ENG03_CLIP_FIXTURE=reopen, reuse or change");
+    assert!(matches!(variant.as_str(), "reopen" | "reuse" | "change"));
+    let reopen = variant != "reuse";
+    let change = variant == "change";
     let frames = std::env::var("ENG03_FRAMES")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
@@ -331,8 +335,15 @@ fn profile_clip_fixture() {
     if !reopen {
         fixture_clip(&mut g);
     }
-    for _ in 0..WARM {
-        fixture_frame(&mut g, reopen);
+    for i in 0..WARM {
+        if change {
+            fixture_background(&mut g);
+            fixture_clip_shifted(&mut g, (i % 2) as i32);
+        }
+        fixture_frame(&mut g, reopen && !change);
+        if change {
+            g.restore().unwrap();
+        }
         present_sumie(&g, &shown);
         g.device()
             .poll(wgpu::PollType::wait_indefinitely())
@@ -342,9 +353,16 @@ fn profile_clip_fixture() {
     let before = g.trace();
     let mut elapsed = Vec::new();
     let mut waits = Vec::new();
-    for _ in 0..frames {
+    for i in 0..frames {
         let start = Instant::now();
-        fixture_frame(&mut g, reopen);
+        if change {
+            fixture_background(&mut g);
+            fixture_clip_shifted(&mut g, ((i + WARM) % 2) as i32);
+        }
+        fixture_frame(&mut g, reopen && !change);
+        if change {
+            g.restore().unwrap();
+        }
         present_sumie(&g, &shown);
         elapsed.push(start.elapsed().as_nanos() as u64);
         g.device()
@@ -366,13 +384,14 @@ fn profile_clip_fixture() {
     );
     #[cfg(feature = "gpu-profile")]
     println!(
-        "fixture-counters uploads={} pixels={} clip_bytes={} staged_bytes={} submits={} runs={}",
+        "fixture-counters uploads={} pixels={} clip_bytes={} staged_bytes={} submits={} runs={} snapshot_bytes={}",
         after.clip_uploads - before.clip_uploads,
         after.clip_pixels - before.clip_pixels,
         after.clip_stage_bytes - before.clip_stage_bytes,
         after.staged_bytes - before.staged_bytes,
         after.draw_submits - before.draw_submits,
-        after.runs - before.runs
+        after.runs - before.runs,
+        g.clip_snapshot_bytes()
     );
 }
 
@@ -506,7 +525,7 @@ fn profile_gallery() {
                     );
                     #[cfg(feature = "gpu-profile")]
                     println!(
-                        "counters submits={} runs={} bytes={} sprite={} quad={} stage={} mask={} atlas={} shader={} ramp={} cpu_callbacks={} staged_runs={} staged_pixels={} clip_uploads={} clip_pixels={} clip_stage={} path_hit={} path_miss={} path_clipped={} path_cpu={} shader_cpu={} glyph_atlas_hit={} glyph_atlas_miss={} atlas_rotations={} stage_peak={} mask_peak={}",
+                        "counters submits={} runs={} bytes={} sprite={} quad={} stage={} mask={} atlas={} shader={} ramp={} cpu_callbacks={} staged_runs={} staged_pixels={} clip_uploads={} clip_pixels={} clip_stage={} path_hit={} path_miss={} path_clipped={} path_cpu={} shader_cpu={} glyph_atlas_hit={} glyph_atlas_miss={} atlas_rotations={} stage_peak={} mask_peak={} clip_snapshot_bytes={}",
                         after.draw_submits - before.draw_submits,
                         after.runs - before.runs,
                         bytes,
@@ -532,7 +551,8 @@ fn profile_gallery() {
                         after.glyph_atlas_misses - before.glyph_atlas_misses,
                         after.atlas_rotations - before.atlas_rotations,
                         after.staged_peak_bytes,
-                        after.mask_peak_bytes
+                        after.mask_peak_bytes,
+                        g.clip_snapshot_bytes()
                     );
                 } else {
                     let mut v =
