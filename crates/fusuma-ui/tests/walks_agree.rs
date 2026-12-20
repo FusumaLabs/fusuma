@@ -339,6 +339,7 @@ struct Flat {
     cell: Vec<Option<(u32, u32)>>,
     order: Vec<Vec<Option<DenseEntry<usize>>>>,
     rows: [u8; 128],
+    row_capacity: usize,
 }
 
 impl Nodes for Flat {
@@ -377,7 +378,7 @@ impl Nodes for Flat {
         self.cell[id] = cell;
     }
     fn scratch(&mut self) -> &mut [u8] {
-        &mut self.rows
+        &mut self.rows[..self.row_capacity]
     }
     fn dense_index(&self, id: usize) -> &[Option<DenseEntry<usize>>] {
         &self.order[id]
@@ -388,6 +389,15 @@ impl Nodes for Flat {
 }
 
 fn theirs(all: &[Spec]) -> Vec<Rect> {
+    theirs_with_index(all, true)
+}
+
+fn theirs_with_index(all: &[Spec], indexed: bool) -> Vec<Rect> {
+    theirs_with_storage(all, indexed, 128)
+}
+
+fn theirs_with_storage(all: &[Spec], indexed: bool, row_capacity: usize) -> Vec<Rect> {
+    assert!(row_capacity <= 128);
     let n = all.len();
     let mut flat = Flat {
         style: Vec::new(),
@@ -399,9 +409,16 @@ fn theirs(all: &[Spec]) -> Vec<Rect> {
         cell: vec![None; n],
         order: all
             .iter()
-            .map(|s| if s.dense { vec![None; n] } else { Vec::new() })
+            .map(|s| {
+                if s.dense && indexed {
+                    vec![None; n]
+                } else {
+                    Vec::new()
+                }
+            })
             .collect(),
         rows: [0; 128],
+        row_capacity,
     };
     let mut last = vec![None::<usize>; n];
     for (i, s) in all.iter().enumerate() {
@@ -1350,4 +1367,328 @@ fn regression_column_content_width_measures_wrapped_columns() {
     let actual = ours(&all);
     assert_eq!(actual, theirs(&all), "{}", show(&all));
     assert_eq!(actual[1].w, 40, "{}", show(&all));
+}
+
+/// Only distributed wrapped-line x positions have the existing one-pixel allowance.
+fn score_comparison(actual: &[Rect], reference: &[Rect], distributed_wrap: bool) -> usize {
+    if actual == reference {
+        0
+    } else if distributed_wrap
+        && actual.len() == reference.len()
+        && actual
+            .iter()
+            .zip(reference)
+            .all(|(&a, &b)| same_walk_box(a, b, true))
+    {
+        1
+    } else {
+        4
+    }
+}
+
+#[test]
+fn regression_scoreboard_rounding_never_hides_size_or_non_wrapped_differences() {
+    let a = [Rect::new(10, 20, 14, 10)];
+    assert_eq!(score_comparison(&a, &a, true), 0);
+    assert_eq!(score_comparison(&a, &[Rect::new(11, 20, 14, 10)], true), 1);
+    assert_eq!(score_comparison(&a, &[Rect::new(11, 20, 14, 10)], false), 4);
+    assert_eq!(score_comparison(&a, &[Rect::new(12, 20, 14, 10)], true), 4);
+    assert_eq!(score_comparison(&a, &[Rect::new(10, 20, 15, 10)], true), 4);
+    assert_eq!(score_comparison(&a, &[], true), 4);
+}
+
+/// A small, named compatibility baseline; this is not Taffy's full browser fixture suite.
+#[test]
+fn layout_compatibility_scoreboard() {
+    use taffy::prelude as t;
+    use taffy::prelude::{FromLength as _, TaffyAuto as _, TaffyMaxContent as _};
+
+    #[derive(Clone, Copy)]
+    struct Case {
+        name: &'static str,
+        cols: u8,
+        column: bool,
+        dense: bool,
+        span_col: Option<usize>,
+        unsupported: bool,
+    }
+    let cases = [
+        Case {
+            name: "grid-15-boundary",
+            cols: 15,
+            column: false,
+            dense: false,
+            span_col: Some(14),
+            unsupported: false,
+        },
+        Case {
+            name: "grid-16-boundary",
+            cols: 16,
+            column: false,
+            dense: false,
+            span_col: Some(15),
+            unsupported: false,
+        },
+        Case {
+            name: "grid-17-ordinary",
+            cols: 17,
+            column: false,
+            dense: false,
+            span_col: None,
+            unsupported: false,
+        },
+        Case {
+            name: "grid-17-crossing",
+            cols: 17,
+            column: false,
+            dense: false,
+            span_col: Some(16),
+            unsupported: true,
+        },
+        Case {
+            name: "dense-3-no-index",
+            cols: 3,
+            column: false,
+            dense: true,
+            span_col: None,
+            unsupported: false,
+        },
+        Case {
+            name: "column-wrap-fixed",
+            cols: 0,
+            column: true,
+            dense: false,
+            span_col: None,
+            unsupported: false,
+        },
+    ];
+    let mut totals = [[0u32; 5]; 4]; // exact, rounded, unsupported, skipped, failed
+    let mut parity_failures = 0;
+    for case in cases {
+        let mut top = plain(What::Column, None);
+        (top.width, top.height) = (Length::Fixed(400), Length::Fixed(300));
+        let mut parent = plain(
+            if case.column {
+                What::ColumnFlow
+            } else {
+                What::Grid(case.cols)
+            },
+            Some(0),
+        );
+        parent.width = Length::Fixed(if case.column {
+            100
+        } else {
+            u32::from(case.cols) * 10
+        });
+        parent.height = if case.column {
+            Length::Fixed(100)
+        } else {
+            Length::Content
+        };
+        parent.dense = case.dense;
+        let mut all = vec![top, parent];
+        let count = if case.column {
+            4
+        } else if case.dense {
+            7
+        } else {
+            usize::from(case.cols) * 2
+        };
+        let mut taffy = t::TaffyTree::<()>::new();
+        let mut children = Vec::new();
+        for i in 0..count {
+            let mut child = plain(What::Leaf, Some(1));
+            child.height = Length::Fixed(if case.column { 40 } else { 10 });
+            if case.column {
+                child.width = Length::Fixed(20);
+            }
+            child.row_span = if case.span_col == Some(i) { 2 } else { 1 };
+            if case.dense {
+                child.span = [2, 2, 1, 1, 2, 1, 1][i];
+            }
+            all.push(child);
+            children.push(
+                taffy
+                    .new_leaf(t::Style {
+                        size: t::Size {
+                            width: if case.column {
+                                t::Dimension::from_length(20.0)
+                            } else {
+                                t::Dimension::AUTO
+                            },
+                            height: t::Dimension::from_length(if case.column {
+                                40.0
+                            } else {
+                                10.0
+                            }),
+                        },
+                        grid_row: t::span(u16::from(child.row_span)),
+                        grid_column: t::span(u16::from(child.span)),
+                        flex_shrink: 0.0,
+                        ..Default::default()
+                    })
+                    .unwrap(),
+            );
+        }
+        let root = taffy
+            .new_with_children(
+                t::Style {
+                    display: if case.column {
+                        t::Display::Flex
+                    } else {
+                        t::Display::Grid
+                    },
+                    size: t::Size {
+                        width: t::Dimension::from_length(if case.column {
+                            100.0
+                        } else {
+                            f32::from(case.cols) * 10.0
+                        }),
+                        height: if case.column {
+                            t::Dimension::from_length(100.0)
+                        } else {
+                            t::Dimension::AUTO
+                        },
+                    },
+                    flex_direction: t::FlexDirection::Column,
+                    flex_wrap: t::FlexWrap::Wrap,
+                    align_items: t::AlignItems::START,
+                    align_content: t::AlignContent::START,
+                    grid_auto_flow: if case.dense {
+                        t::GridAutoFlow::RowDense
+                    } else {
+                        t::GridAutoFlow::Row
+                    },
+                    grid_template_columns: vec![t::fr(1.0); usize::from(case.cols)],
+                    grid_auto_rows: vec![t::length(10.0)],
+                    ..Default::default()
+                },
+                &children,
+            )
+            .unwrap();
+        taffy.compute_layout(root, t::Size::MAX_CONTENT).unwrap();
+        let reference: Vec<Rect> = children
+            .iter()
+            .map(|&id| {
+                let r = taffy.layout(id).unwrap();
+                Rect::new(
+                    r.location.x as i32,
+                    r.location.y as i32,
+                    r.size.width as u32,
+                    r.size.height as u32,
+                )
+            })
+            .collect();
+        let walks = [
+            ours(&all),
+            theirs_with_index(&all, true),
+            theirs_with_index(&all, false),
+            theirs_with_storage(&all, false, 0),
+        ];
+        let names = [
+            "toolkit",
+            "standalone-indexed",
+            "standalone-no-index",
+            "standalone-no-row-scratch",
+        ];
+        for (i, rectangles) in walks.iter().enumerate() {
+            let observed = &rectangles[2..];
+            let no_alloc_dense = i == 0 && case.dense && !cfg!(feature = "alloc");
+            let no_rows_dense = i == 3 && case.dense;
+            let category = if case.unsupported || no_alloc_dense || no_rows_dense {
+                2
+            } else {
+                // None of this first fixture slice uses distributed wrap justification.
+                score_comparison(observed, &reference, false)
+            };
+            totals[i][category] += 1;
+            println!(
+                "case={} walk={} result={} reason={}",
+                case.name,
+                names[i],
+                ["exact", "rounded", "unsupported", "skipped", "failed"][category],
+                if case.unsupported {
+                    "row-span-at-column-16"
+                } else if no_alloc_dense {
+                    "toolkit-dense-requires-alloc"
+                } else if no_rows_dense {
+                    "dense-needs-row-scratch"
+                } else {
+                    "none"
+                }
+            );
+            if category == 4 {
+                eprintln!(
+                    "case={} walk={} actual={observed:?} taffy={reference:?}",
+                    case.name, names[i]
+                );
+            }
+        }
+        if case.unsupported && walks[1][2..] == reference {
+            eprintln!("unsupported fixture no longer diverges: {}", case.name);
+            parity_failures += 1;
+        }
+        if (!case.dense || cfg!(feature = "alloc")) && walks[0] != walks[1] {
+            eprintln!("two walks disagree: {}", case.name);
+            parity_failures += 1;
+        }
+        if walks[1] != walks[2] {
+            eprintln!("indexed/no-index disagree: {}", case.name);
+            parity_failures += 1;
+        }
+        if case.dense {
+            let mut ordinary = all.clone();
+            ordinary[1].dense = false;
+            if walks[3] != theirs_with_storage(&ordinary, false, 0) {
+                eprintln!(
+                    "short row scratch did not fall back to ordinary grid: {}",
+                    case.name
+                );
+                parity_failures += 1;
+            }
+        } else if walks[1] != walks[3] {
+            eprintln!("ordinary layout depended on row scratch: {}", case.name);
+            parity_failures += 1;
+        }
+    }
+    // This planned fixture is deliberately visible until its Taffy adapter is added.
+    for (name, counts) in [
+        "toolkit",
+        "standalone-indexed",
+        "standalone-no-index",
+        "standalone-no-row-scratch",
+    ]
+    .into_iter()
+    .zip(totals.iter_mut())
+    {
+        counts[3] += 1;
+        println!(
+            "case=column-wrap-flex-shrink walk={name} result=skipped reason=fixture-not-implemented"
+        );
+    }
+    let mut compatibility_failures = 0;
+    for (name, counts) in [
+        "toolkit",
+        "standalone-indexed",
+        "standalone-no-index",
+        "standalone-no-row-scratch",
+    ]
+    .into_iter()
+    .zip(totals)
+    {
+        println!(
+            "total walk={name} exact={} rounded={} unsupported={} skipped={} failed={}",
+            counts[0], counts[1], counts[2], counts[3], counts[4]
+        );
+        assert_eq!(counts.iter().sum::<u32>(), 7);
+        compatibility_failures += counts[4];
+    }
+    assert_eq!(
+        compatibility_failures, 0,
+        "compatibility failures reported above"
+    );
+    assert_eq!(
+        parity_failures, 0,
+        "parity/fallback failures reported above"
+    );
 }

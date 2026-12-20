@@ -38,10 +38,10 @@ Keep these as the first lines of the README.
 
 - grid: up to 255 equal columns, row spans only fully inside columns 0–15, with at most 8 explicitly sized tracks and dense packing columns; no `minmax`, no `auto-fill` or `auto-fit`, no placement by line, no named lines; rows are
   one `Track` for all plus `first_row`
-- flex: no wrapping column, no `order`; `shrink` is 0 by default where CSS has 1
+- flex: fixed-height forward column wrapping is opt-in in both walks; auto-height and reverse column wrapping, and `order`, remain open. `shrink` is 0 by default where CSS has 1
 - position: four corner pins and `at`; no insets on four sides
 - fractional percentages are typed in hundredths of a percent; definite-size rounding and the remaining content-sized limitation are documented in ENGINE-COMPARISON. A percent of a box sized by its content differs between the two walks (CSS: it counts as `auto`)
-- **intentional tsubo divergence:** a percent-width child of a wrapping flow is content-sized, not resolved against the flow's width; Taffy resolves it (a 50% empty child in a 100px flow is 0px here, 50px in Taffy). `KNOWN_wrapped_percent_is_content_sized` and `KNOWN_wrapped_percent_keeps_its_content_size` pin this existing contract in the standalone tree and both walks.
+- **intentional tsubo divergence:** a percent-width child of a legacy wrapping **row** is content-sized, not resolved against the flow's width; Taffy resolves it (a 50% empty child in a 100px flow is 0px here, 50px in Taffy). `KNOWN_wrapped_percent_is_content_sized` and `KNOWN_wrapped_percent_keeps_its_content_size` pin this existing contract in the standalone tree and both walks.
 - **wrapped distributed-justify rounding:** Taffy accumulates f32 positions before rounding absolute edges. For a 100px row, `space-around` and widths `[14, 36, 14, 1, 16, 80]`, it computes the third child's x as 59.499996 and reports x=59, width=15; the integer engine uses the exact half-pixel and keeps the fixed width, x=60, width=14 (`KNOWN_wrapped_space_around_keeps_the_exact_fixed_width`). The oracle compares fixed widths exactly against Taffy's unrounded integral widths (not a size tolerance) and allows at most 1px horizontal-position difference only for `space-between`, `space-around` and `space-evenly` wrapping lines; a 2px position difference and any size difference fail. The two-walk oracle uses the same restricted horizontal-position allowance.
 - no direction (right to left)
 - no block layout (Taffy has it; a UI toolkit does not need it: stated, not built)
@@ -148,6 +148,31 @@ Each ends with `just layout-gate`, the oracles and a ROADMAP line.
 `scripts/bench.nu`; the README table generated from it.
 
 Gate: the script reproduces the roadmap's table within noise, or the roadmap is corrected to what it prints.
+
+#### LAY-04 initial bounded fixture baseline (not T0/T1 complete)
+
+Reproduce the named compatibility rows with `cargo test --release -p fusuma-ui --features box-model,alloc --test walks_agree layout_compatibility_scoreboard -- --nocapture`; replace the feature list with `box-model` to observe the toolkit's no-alloc dense fallback. Six executed cases compare each child's Taffy rectangle separately for toolkit, standalone with caller index, standalone without an index (128 row bytes), and standalone exposing zero row-scratch bytes (its harness still reserves a 128-byte array). Outcomes are disjoint exact/rounded/unsupported/skipped/failed; only named unsupported cases are excluded from exact comparison. Rounded is restricted to the existing one-pixel x-only distributed-wrap rule; none of these fixtures uses it. No generated Taffy/browser fixture corpus is counted. Root rectangles are excluded because the harness supplies the viewport separately. Two same-build invocations produced byte-identical case and total rows.
+
+| Feature / walk | exact | rounded | unsupported | skipped | failed |
+|---|---:|---:|---:|---:|---:|
+| `box-model`, toolkit | 4 | 0 | 2 | 1 | 0 |
+| `box-model,alloc`, toolkit | 5 | 0 | 1 | 1 | 0 |
+| either, standalone with index | 5 | 0 | 1 | 1 | 0 |
+| either, standalone without index | 5 | 0 | 1 | 1 | 0 |
+| either, standalone without row scratch | 4 | 0 | 2 | 1 | 0 |
+
+Unsupported: row spans starting in zero-based column 16 are degraded to one row; toolkit dense needs `alloc`; standalone dense without row bytes falls back to ordinary grid. The last fallback is checked against an ordinary grid, and the column-16 case is asserted to differ from Taffy. The indexed and no-index standalone rectangles agree in the supported dense case. The one explicitly skipped inventory case is column-wrap flex-shrink: its oracle fixture is not implemented. This is six executed hand-authored cases and one named skip, not a coverage percentage or evidence of CSS conformance.
+
+A separate reproducible standalone root-dirty harness is `cargo test --release -p tsubo --test walk lay04_standalone_fixture_samples -- --ignored --nocapture`. It checks geometry before/after each timing batch, prints all seven samples of 100 layouts, and reports lent row bytes and index entries. It excludes construction, Taffy and toolkit timing; it does not measure isolated from-scratch layout, allocations, per-layout p95 or p99. One shared-host run, macOS 26.7.3 / Apple M4 Pro / rustc 1.100.0 aarch64, nanoseconds per layout (batch averages):
+
+| Case | Seven samples (ns) |
+|---|---|
+| grid 15 / 16 | `1175,1337,1148,1145,1145,1145,1145` / `1267,1259,1262,1262,1262,1264,1260` |
+| grid 17 ordinary / crossing | `1282,1271,1270,1273,1271,1272,1268` / `1275,1275,1273,1274,1273,1271,1271` |
+| dense indexed / no index | `590,587,589,590,589,585,588` / `415,408,413,407,410,412,410` |
+| dense no row bytes / column | `343,340,344,339,340,340,344` / `284,282,285,283,282,281,281` |
+
+These are raw, single-session baselines, not a speed ranking or comparison: fixtures and fallback semantics differ. As a separate 20-pair release-build check of this test-only change, legacy wrapped-row batch averages had median/p95 24.30/25.40 → 24.45/25.30 µs, dashboard 44.90/45.50 → 44.95/45.60 µs, and the same-binary transposed row/column fixture 20.345/21.041 vs 39.208/39.865 µs. Paired ratio median/p95 were 1.004/1.029, 1.000/1.009, and 1.921/1.966 respectively. These noisy shared-host batch measurements are not per-layout p95 and support no speed claim. The layout gate, workspace quality/design gates and all five 40,000-case seeds in both feature sets passed; manually removing the rounding-policy guard made the focused classifier regression fail. All scratch is caller-provided and bounded (at most 128 row bytes and 7 index entries here); the benchmark harness itself uses `Vec`. `bench.json`, equivalent full-layout Taffy/toolkit timings, fractional and flex grow/shrink cases, allocation accounting, external browser fixtures, and broader coverage stay open.
 
 ### T1. Taffy's fixtures as a score
 

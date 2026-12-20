@@ -2701,3 +2701,90 @@ fn regression_column_fill_cross_percent_remeasures_width_dependent_content() {
         assert_eq!(tree.rects(), fresh.rects());
     }
 }
+
+/// Reproducible, bounded root-dirty samples; this is not a full from-scratch or latency-tail benchmark.
+#[test]
+#[ignore = "a benchmark: run by hand"]
+fn lay04_standalone_fixture_samples() {
+    for (name, cols, dense, indexed, row_capacity, column, cross) in [
+        ("grid-15-boundary", 15, false, false, 128, false, true),
+        ("grid-16-boundary", 16, false, false, 128, false, true),
+        ("grid-17-ordinary", 17, false, false, 128, false, false),
+        ("grid-17-crossing", 17, false, false, 128, false, true),
+        ("dense-3-indexed", 3, true, true, 128, false, false),
+        ("dense-3-no-index", 3, true, false, 128, false, false),
+        ("dense-3-no-rows", 3, true, false, 0, false, false),
+        ("column-wrap-fixed", 0, false, false, 128, true, false),
+    ] {
+        let mut tree = Tree::new();
+        tree.rows = vec![0; row_capacity];
+        let root = tree.add(
+            None,
+            Style {
+                cols,
+                dense,
+                wrap: column,
+                column_wrap: column,
+                width: Length::Fixed(if column { 100 } else { u32::from(cols) * 10 }),
+                height: if column {
+                    Length::Fixed(100)
+                } else {
+                    Length::Content
+                },
+                ..Style::DEFAULT
+            },
+        );
+        let count = if column {
+            4
+        } else if dense {
+            7
+        } else {
+            usize::from(cols) * 2
+        };
+        if indexed {
+            tree.dense_indexes[root] = vec![None; count];
+        }
+        for i in 0..count {
+            tree.add(
+                Some(root),
+                Style {
+                    width: if column {
+                        Length::Fixed(20)
+                    } else {
+                        Length::Content
+                    },
+                    height: Length::Fixed(if column { 40 } else { 10 }),
+                    span: if dense { [2, 2, 1, 1, 2, 1, 1][i] } else { 1 },
+                    row_span: if cross && i == usize::from(cols) - 1 {
+                        2
+                    } else {
+                        1
+                    },
+                    ..Style::DEFAULT
+                },
+            );
+        }
+        let bounds = Rect::new(0, 0, if column { 100 } else { u32::from(cols) * 10 }, 300);
+        layout(&mut tree, root, bounds);
+        let expected = tree.rects();
+        let mut samples = [0u128; 7];
+        for sample in &mut samples {
+            let start = std::time::Instant::now();
+            for _ in 0..100 {
+                tree.touch(root);
+                layout(&mut tree, root, bounds);
+                std::hint::black_box(tree.nodes[root].rect);
+            }
+            *sample = start.elapsed().as_nanos() / 100;
+            assert_eq!(
+                tree.rects(),
+                expected,
+                "root-dirty geometry changed: {name}"
+            );
+        }
+        println!(
+            "sample case={name} mode=root-dirty samples=7 layouts_per_sample=100 unit=ns rows={row_capacity} index_entries={} values={samples:?}",
+            if indexed { count } else { 0 }
+        );
+    }
+}
