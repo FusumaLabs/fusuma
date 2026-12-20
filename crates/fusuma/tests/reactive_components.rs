@@ -683,6 +683,148 @@ impl Mini {
 }
 
 #[test]
+fn regression_alert_dismiss_action_is_named_sized_and_kept_on_idle_sync() {
+    for base in [
+        Theme::FUSUMA,
+        Theme::CYBERDECK,
+        Theme::GLASS,
+        Theme::MATERIAL3,
+    ] {
+        for density in [fusuma::Density::Compact, fusuma::Density::Comfortable] {
+            for width in [160, 200, 300] {
+                let theme = base.with_density(density);
+                let view = fusuma::dismissible_alert(
+                    Tone::Warning,
+                    "Low battery",
+                    "Plug in soon.",
+                    M2::Dismiss,
+                );
+                let mut tree = Tree::<16>::new();
+                let root = tree.column(None, Style::new()).unwrap();
+                let root = tree
+                    .column(
+                        Some(root),
+                        Style::new()
+                            .width(Length::Fixed(width))
+                            .align(CrossAlign::Stretch),
+                    )
+                    .unwrap();
+                let mut host = Host::<M2, 8>::new();
+                let mut scr = screen();
+                host.sync_themed(&mut tree, Some(root), &view, &theme)
+                    .unwrap();
+                tree.update(&scr, &theme, BOUNDS);
+                tree.paint_frame(&mut scr, &theme, BOUNDS).unwrap();
+                let find =
+                    |tree: &Tree<16>, name| tree.semantics().find(|s| s.name == name).unwrap().id;
+                let dismiss = find(&tree, "Dismiss");
+                let title = find(&tree, "Low battery");
+                let body = find(&tree, "Plug in soon.");
+                let button_rect = tree.rect(dismiss).unwrap();
+                let title_rect = tree.rect(title).unwrap();
+                let body_rect = tree.rect(body).unwrap();
+                let text_width = scr
+                    .measure_text("Low battery", &theme.text_style(fusuma::TextRole::Body))
+                    .w;
+                let body_width = scr
+                    .measure_text(
+                        "Plug in soon.",
+                        &theme.text_style(fusuma::TextRole::Caption),
+                    )
+                    .w;
+                let button_width = scr
+                    .measure_text("Dismiss", &theme.text_style(fusuma::TextRole::Body))
+                    .w;
+                let pad = theme.m3.map_or(theme.pad_md(), |m| m.size.button_padding);
+                assert!(
+                    title_rect.w >= text_width,
+                    "title clipped at width {width}: {title_rect:?}"
+                );
+                assert!(
+                    body_rect.w >= body_width,
+                    "body clipped at width {width}: {body_rect:?}"
+                );
+                assert!(
+                    button_rect.w >= button_width + 2 * pad,
+                    "action clipped at width {width}: {button_rect:?}"
+                );
+                assert!(
+                    (title_rect.right() <= button_rect.x && body_rect.right() <= button_rect.x)
+                        || (title_rect.bottom() <= button_rect.y
+                            && body_rect.bottom() <= button_rect.y)
+                );
+                let container = tree.rect(root).unwrap();
+                assert_eq!(
+                    container.w, width,
+                    "the parent must actually constrain the alert"
+                );
+                assert!(button_rect.right() <= container.right());
+                if width == 300 {
+                    assert_eq!(
+                        button_rect.right(),
+                        container.right() - 8,
+                        "roomy alerts keep the action at the trailing inset"
+                    );
+                }
+                assert!(
+                    title_rect.right() <= container.right()
+                        && body_rect.right() <= container.right()
+                );
+                if density == fusuma::Density::Comfortable && base == Theme::FUSUMA {
+                    assert!(
+                        button_rect.w >= 44 && button_rect.h >= 44,
+                        "{button_rect:?}"
+                    );
+                }
+                let allocations = measure(|| {
+                    host.sync_themed(&mut tree, Some(root), &view, &theme)
+                        .unwrap()
+                });
+                assert_eq!(allocations.count_total, 0, "{allocations:?}");
+                assert_eq!(find(&tree, "Dismiss"), dismiss);
+                tree.update(&scr, &theme, BOUNDS);
+                assert_eq!(tree.paint_frame(&mut scr, &theme, BOUNDS).unwrap(), None);
+                let p = Point::new(
+                    button_rect.x + (button_rect.w / 2) as i32,
+                    button_rect.y + (button_rect.h / 2) as i32,
+                );
+                tree.pointer(Pointer::Move(p));
+                tree.update(&scr, &theme, BOUNDS);
+                assert!(
+                    tree.paint_frame(&mut scr, &theme, BOUNDS)
+                        .unwrap()
+                        .is_some(),
+                    "hover must repaint"
+                );
+                tree.key(fusuma::Key::Next);
+                assert_eq!(tree.focused(), Some(dismiss));
+                tree.update(&scr, &theme, BOUNDS);
+                assert!(
+                    tree.paint_frame(&mut scr, &theme, BOUNDS)
+                        .unwrap()
+                        .is_some(),
+                    "focus must repaint"
+                );
+                tree.pointer(Pointer::Down(p));
+                tree.pointer(Pointer::Up(p));
+                let action = tree.pop_action().unwrap();
+                assert_eq!(host.message(&tree, action), Some(M2::Dismiss));
+                tree.set_enabled(dismiss, false);
+                tree.update(&scr, &theme, BOUNDS);
+                tree.paint_frame(&mut scr, &theme, BOUNDS).unwrap();
+                tree.pointer(Pointer::Down(p));
+                tree.pointer(Pointer::Up(p));
+                assert_eq!(
+                    tree.pop_action(),
+                    None,
+                    "disabled dismiss must not activate"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_dismissible_alert_and_a_rating_and_a_key_cap_say_and_send_what_they_should() {
     let m = |n| M2::Rate(n);
     let v = column((
@@ -693,7 +835,7 @@ fn a_dismissible_alert_and_a_rating_and_a_key_cap_say_and_send_what_they_should(
     let mut a = Mini::new(&v);
     assert!(a.names().iter().any(|n| n == "Disk full" && true));
     assert!(a.names().iter().any(|n| n == "Ctrl"));
-    assert_eq!(a.tap("x"), Some(M2::Dismiss));
+    assert_eq!(a.tap("Dismiss"), Some(M2::Dismiss));
     // Five stars; the first three are on (primary), the others plain: pressing the fifth sends 5, the first sends 1.
     let stars: Vec<_> = a
         .tree

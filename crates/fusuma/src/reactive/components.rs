@@ -13,7 +13,7 @@ use fusuma_ui::{
 
 use super::{
     Button, Children, Cx, Handler, Themed, View, ViewMarker, button, card, column, item, row, show,
-    spacer, text, text_field,
+    spacer, text, text_field, wrap,
 };
 
 /// A message in a card with a bar of its tone down the side: a title and a line under it.
@@ -970,11 +970,10 @@ pub fn dismissible_alert<'a, M: Clone + 'a>(
     body: &'a str,
     on_dismiss: M,
 ) -> impl View<M> + 'a {
-    row((
-        column((text(title), text(body).caption()))
-            .gap(2)
-            .width(Length::Fill(1)),
-        button("x").on_press(on_dismiss),
+    wrap((
+        column((text(title), text(body).caption())).gap(2),
+        spacer(),
+        button("Dismiss").on_press(on_dismiss),
     ))
     .padding(8)
     .gap(8)
