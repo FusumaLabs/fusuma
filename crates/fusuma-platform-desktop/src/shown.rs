@@ -6,6 +6,8 @@ use std::sync::Arc;
 use fusuma::sumie::gpu::{Gpu, wgpu};
 use winit::window::Window;
 
+use crate::present_retry::PresentResult;
+
 /// A window's surface and how it is set up.
 pub struct Shown {
     surface: wgpu::Surface<'static>,
@@ -92,7 +94,7 @@ impl Shown {
     ///
     /// # Errors
     /// When the surface gives no texture (it was lost: it is set up again, and the next frame shows).
-    pub fn present(&mut self, gpu: &Gpu) -> anyhow::Result<()> {
+    pub fn present(&mut self, gpu: &Gpu) -> anyhow::Result<PresentResult> {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
             // Shown this once, and the surface set up again for the next.
@@ -101,9 +103,8 @@ impl Shown {
                 frame
             }
             // Hidden, or no texture in time: the next frame shows.
-            wgpu::CurrentSurfaceTexture::Occluded | wgpu::CurrentSurfaceTexture::Timeout => {
-                return Ok(());
-            }
+            wgpu::CurrentSurfaceTexture::Occluded => return Ok(PresentResult::Occluded),
+            wgpu::CurrentSurfaceTexture::Timeout => return Ok(PresentResult::Timeout),
             other => {
                 self.surface.configure(gpu.device(), &self.config);
                 anyhow::bail!("the window gave no texture: {other:?}");
@@ -127,6 +128,6 @@ impl Shown {
         );
         gpu.queue().submit([encoder.finish()]);
         gpu.queue().present(frame);
-        Ok(())
+        Ok(PresentResult::Presented)
     }
 }

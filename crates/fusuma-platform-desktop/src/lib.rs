@@ -6,6 +6,8 @@ mod input;
 mod plan;
 mod present;
 #[cfg(feature = "gpu")]
+mod present_retry;
+#[cfg(feature = "gpu")]
 mod shown;
 
 use std::num::NonZeroU32;
@@ -199,6 +201,22 @@ fn next_wake(wake: fusuma::Wake, now: Instant) -> ControlFlow {
         // Nothing moves but the clock matters (a message that hides): sleep exactly until then.
         fusuma::Wake::At(ms) => ControlFlow::WaitUntil(now + Duration::from_millis(u64::from(ms))),
         fusuma::Wake::Never => ControlFlow::Wait,
+    }
+}
+
+/// Whether the app or a pending present has become due, and whether this frame is a retry.
+fn frame_due(wake: fusuma::Wake, retry_at: Option<Instant>, now: Instant) -> (bool, bool) {
+    let retry = retry_at.is_some_and(|due| due <= now);
+    (retry || wake <= fusuma::Wake::At(0), retry)
+}
+
+/// A pending window present competes with the app's own wake deadline.
+#[cfg(feature = "gpu")]
+fn next_wake_with_present(next: ControlFlow, due: Option<Instant>) -> ControlFlow {
+    match (next, due) {
+        (ControlFlow::Wait, Some(due)) => ControlFlow::WaitUntil(due),
+        (ControlFlow::WaitUntil(app), Some(due)) => ControlFlow::WaitUntil(app.min(due)),
+        (next, _) => next,
     }
 }
 
@@ -397,6 +415,8 @@ struct State<A> {
     ime_area: Option<fusuma::render::Rect>,
     /// The window must be shown again even if nothing was redrawn (it was exposed, or resized).
     show: bool,
+    #[cfg(feature = "gpu")]
+    present_retry: present_retry::PresentRetry,
     /// What the last presents changed, so a window buffer is given only what it lacks (see `present`).
     history: present::History,
     /// What fills the surfaces of the layer plan.
@@ -706,6 +726,8 @@ impl<A: App> Handler<A> {
             ime_on: false,
             ime_area: None,
             show: true,
+            #[cfg(feature = "gpu")]
+            present_retry: present_retry::PresentRetry::default(),
             history: present::History::new(),
             fill,
             #[cfg(feature = "accessibility")]
@@ -836,7 +858,9 @@ impl<A: App> State<A> {
     }
 
     /// One frame; shows it if anything was redrawn or `force` says the window needs the picture again.
-    fn step(&mut self, force: bool) -> anyhow::Result<()> {
+    fn step(&mut self, force: bool, retry: bool) -> anyhow::Result<()> {
+        #[cfg(not(feature = "gpu"))]
+        let _ = retry;
         #[cfg(feature = "gpu")]
         if let Some(Err(error)) = self.canvas.gpu().map(|gpu| gpu.status()) {
             if matches!(self.fill, Hosts::Gpu(_)) {
@@ -854,6 +878,7 @@ impl<A: App> State<A> {
             let out = soft_out(&self.window)?;
             self.out = out;
             self.canvas = canvas;
+            self.present_retry.cancel();
             self.history = present::History::new();
             self.shell.app.redraw_all();
             self.show = true;
@@ -891,10 +916,13 @@ impl<A: App> State<A> {
         #[cfg(feature = "gpu")]
         if let Out::Gpu(shown) = &mut self.out {
             // The whole picture is copied on the GPU: what changed is already in it.
-            return match self.canvas.gpu() {
-                Some(gpu) => shown.present(gpu),
-                None => Ok(()),
-            };
+            if let Some(gpu) = self.canvas.gpu() {
+                let result = shown.present(gpu)?;
+                // A fresh app frame is a new picture even when it coincides with a retry deadline.
+                self.present_retry
+                    .record(result, Instant::now(), retry, redrawn);
+            }
+            return Ok(());
         }
         #[allow(irrefutable_let_patterns, reason = "one way to show without `gpu`")]
         let Out::Soft(surface) = &mut self.out else {
@@ -989,7 +1017,7 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
                     accesskit_winit::WindowEvent::ActionRequested(request) => {
                         fusuma_access::perform_on_app(&mut st.shell.app, &request);
                         // What was asked may have changed the screen: draw it and tell the reader.
-                        if let Err(e) = st.step(true) {
+                        if let Err(e) = st.step(true, false) {
                             self.fail(el, e);
                         }
                     }
@@ -1030,6 +1058,12 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
         st.access.process_event(&st.window, &event);
         match event {
             WindowEvent::CloseRequested => el.exit(),
+            #[cfg(feature = "gpu")]
+            WindowEvent::Occluded(hidden) => {
+                if st.present_retry.occluded(hidden) {
+                    st.window.request_redraw();
+                }
+            }
             WindowEvent::Resized(size) => {
                 st.resize(size, &layers);
                 self.sync_insets();
@@ -1134,7 +1168,7 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
                 st.key(&event);
             }
             WindowEvent::RedrawRequested => {
-                if let Err(e) = st.step(true) {
+                if let Err(e) = st.step(true, false) {
                     self.fail(el, e);
                 }
             }
@@ -1147,21 +1181,65 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
             return;
         };
         let now_ms = u64::try_from(st.started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        // A frame now, or the deadline the app asked to be woken at has come.
-        if st.shell.wake(now_ms) <= fusuma::Wake::At(0)
-            && let Err(e) = st.step(false)
-        {
+        #[cfg(feature = "gpu")]
+        let retry_at = st.present_retry.due();
+        #[cfg(not(feature = "gpu"))]
+        let retry_at = None;
+        let (ready, retry) = frame_due(st.shell.wake(now_ms), retry_at, Instant::now());
+        // Retry the last composed picture even if the app has no frame to draw.
+        if ready && let Err(e) = st.step(retry, retry) {
             self.fail(el, e);
             return;
         }
         let now_ms = u64::try_from(st.started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        el.set_control_flow(next_wake(st.shell.wake(now_ms), Instant::now()));
+        let next = next_wake(st.shell.wake(now_ms), Instant::now());
+        #[cfg(feature = "gpu")]
+        let next = next_wake_with_present(next, st.present_retry.due());
+        el.set_control_flow(next);
     }
 }
 
 #[cfg(test)]
 mod wake_tests {
     use super::*;
+
+    #[test]
+    fn due_frames_include_independent_app_and_retry_deadlines() {
+        let now = Instant::now();
+        let future = now + Duration::from_millis(100);
+        assert_eq!(frame_due(fusuma::Wake::Never, None, now), (false, false));
+        assert_eq!(
+            frame_due(fusuma::Wake::Never, Some(future), now),
+            (false, false)
+        );
+        assert_eq!(frame_due(fusuma::Wake::Never, Some(now), now), (true, true));
+        assert_eq!(
+            frame_due(fusuma::Wake::Now, Some(future), now),
+            (true, false)
+        );
+        assert_eq!(frame_due(fusuma::Wake::At(1), None, now), (false, false));
+        assert_eq!(frame_due(fusuma::Wake::At(0), None, now), (true, false));
+        assert_eq!(frame_due(fusuma::Wake::Now, Some(now), now), (true, true));
+    }
+
+    #[cfg(feature = "gpu")]
+    #[test]
+    fn a_pending_present_wakes_an_idle_app_without_postponing_earlier_app_work() {
+        let now = Instant::now();
+        let due = now + Duration::from_millis(100);
+        assert_eq!(
+            next_wake_with_present(next_wake(fusuma::Wake::Never, now), Some(due)),
+            ControlFlow::WaitUntil(due)
+        );
+        assert_eq!(
+            next_wake_with_present(ControlFlow::WaitUntil(now), Some(due)),
+            ControlFlow::WaitUntil(now)
+        );
+        assert_eq!(
+            next_wake_with_present(ControlFlow::Wait, None),
+            ControlFlow::Wait
+        );
+    }
 
     #[test]
     fn an_app_with_nothing_to_do_sleeps_until_an_event_and_one_animating_wakes_in_a_frame() {
