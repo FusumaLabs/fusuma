@@ -272,39 +272,44 @@ fn let_in(all: &[Spec]) -> bool {
     (0..all.len()).all(|i| left_out(all, i).is_none())
 }
 
-fn ours(all: &[Spec]) -> Vec<Rect> {
+fn ui_style(s: &Spec) -> Style {
+    let mut st = Style::new()
+        .width(s.width)
+        .height(s.height)
+        .padding(u32::from(s.padding))
+        .gap(u32::from(s.gap))
+        .align(s.align)
+        .justify(s.justify)
+        .reverse(s.reverse)
+        .align_self(s.align_self)
+        .margin_sides(s.margin[0], s.margin[1], s.margin[2], s.margin[3])
+        .margin_auto(s.auto[0], s.auto[1], s.auto[2], s.auto[3])
+        .min_size(s.min.0, s.min.1)
+        .shrink(s.shrink)
+        .basis(s.basis)
+        .span(s.span)
+        .row_span(s.row_span)
+        .dense(s.dense);
+    if let Some(gap) = s.row_gap {
+        st = st.row_gap(u32::from(gap));
+    }
+    if let Some((w, h)) = s.max {
+        st = st.max_size(w, h);
+    }
+    if let Some((w, h)) = s.aspect {
+        st = st.aspect(w, h);
+    }
+    if s.pin != Pin::Flow {
+        st = st.pin(s.pin, s.at.0, s.at.1);
+    }
+    st
+}
+
+fn build_toolkit(all: &[Spec]) -> (Tree<64>, Vec<NodeId>) {
     let mut tree = Tree::<64>::new();
     let mut ids: Vec<NodeId> = Vec::new();
     for s in all {
-        let mut st = Style::new()
-            .width(s.width)
-            .height(s.height)
-            .padding(u32::from(s.padding))
-            .gap(u32::from(s.gap))
-            .align(s.align)
-            .justify(s.justify)
-            .reverse(s.reverse)
-            .align_self(s.align_self)
-            .margin_sides(s.margin[0], s.margin[1], s.margin[2], s.margin[3])
-            .margin_auto(s.auto[0], s.auto[1], s.auto[2], s.auto[3])
-            .min_size(s.min.0, s.min.1)
-            .shrink(s.shrink)
-            .basis(s.basis)
-            .span(s.span)
-            .row_span(s.row_span)
-            .dense(s.dense);
-        if let Some(gap) = s.row_gap {
-            st = st.row_gap(u32::from(gap));
-        }
-        if let Some((w, h)) = s.max {
-            st = st.max_size(w, h);
-        }
-        if let Some((w, h)) = s.aspect {
-            st = st.aspect(w, h);
-        }
-        if s.pin != Pin::Flow {
-            st = st.pin(s.pin, s.at.0, s.at.1);
-        }
+        let st = ui_style(s);
         let parent = s.parent.map(|p| ids[p]);
         ids.push(
             match s.what {
@@ -318,6 +323,11 @@ fn ours(all: &[Spec]) -> Vec<Rect> {
             .unwrap(),
         );
     }
+    (tree, ids)
+}
+
+fn ours(all: &[Spec]) -> Vec<Rect> {
+    let (mut tree, ids) = build_toolkit(all);
     let mut px = [0u16; 1];
     let screen = Embedded::new(Frame::new(1, 1, &mut px[..]).unwrap());
     tree.update(
@@ -397,6 +407,15 @@ fn theirs_with_index(all: &[Spec], indexed: bool) -> Vec<Rect> {
 }
 
 fn theirs_with_storage(all: &[Spec], indexed: bool, row_capacity: usize) -> Vec<Rect> {
+    let mut flat = build_flat(all, indexed, row_capacity);
+    layout(&mut flat, 0, tsubo::Rect::new(0, 0, SCREEN.0, SCREEN.1));
+    flat.rect
+        .iter()
+        .map(|r| Rect::new(r.x, r.y, r.w, r.h))
+        .collect()
+}
+
+fn build_flat(all: &[Spec], indexed: bool, row_capacity: usize) -> Flat {
     assert!(row_capacity <= 128);
     let n = all.len();
     let mut flat = Flat {
@@ -478,11 +497,7 @@ fn theirs_with_storage(all: &[Spec], indexed: bool, row_capacity: usize) -> Vec<
             ..Plain::DEFAULT
         });
     }
-    layout(&mut flat, 0, tsubo::Rect::new(0, 0, SCREEN.0, SCREEN.1));
-    flat.rect
-        .iter()
-        .map(|r| Rect::new(r.x, r.y, r.w, r.h))
-        .collect()
+    flat
 }
 
 /// Only horizontal positions of children on distributed wrapping lines may differ by one pixel.
@@ -1397,6 +1412,232 @@ fn regression_scoreboard_rounding_never_hides_size_or_non_wrapped_differences() 
     assert_eq!(score_comparison(&a, &[], true), 4);
 }
 
+/// A deterministic flex/percentage fixture shared by the scorer and timing harness.
+struct FlexFixture {
+    name: &'static str,
+    specs: Vec<Spec>,
+    oracle: taffy::TaffyTree<()>,
+    root: taffy::NodeId,
+    children: Vec<taffy::NodeId>,
+    unsupported: bool,
+}
+
+fn flex_fixture(name: &'static str) -> FlexFixture {
+    use taffy::prelude as t;
+    use taffy::prelude::{FromLength as _, TaffyAuto as _};
+    assert!(matches!(
+        name,
+        "fractional-column-wrap"
+            | "fractional-column-half"
+            | "fractional-legacy-row"
+            | "row-wrap-flex-grow"
+            | "row-wrap-flex-shrink"
+            | "column-wrap-flex-grow"
+            | "column-wrap-flex-shrink"
+    ));
+    let column = matches!(
+        name,
+        "fractional-column-wrap"
+            | "fractional-column-half"
+            | "column-wrap-flex-grow"
+            | "column-wrap-flex-shrink"
+    );
+    let fractional = matches!(
+        name,
+        "fractional-column-wrap" | "fractional-column-half" | "fractional-legacy-row"
+    );
+    let grow = matches!(name, "row-wrap-flex-grow" | "column-wrap-flex-grow");
+    let shrink = matches!(name, "row-wrap-flex-shrink" | "column-wrap-flex-shrink");
+    let mut top = plain(What::Column, None);
+    (top.width, top.height) = (Length::Fixed(400), Length::Fixed(300));
+    let mut flow = plain(if column { What::ColumnFlow } else { What::Flow }, Some(0));
+    let width_px = if name == "fractional-column-half" {
+        196
+    } else if fractional {
+        200
+    } else {
+        100
+    };
+    flow.width = Length::Fixed(width_px);
+    if column {
+        flow.height = Length::Fixed(100);
+    }
+    let mut specs = vec![top, flow];
+    let mut oracle = t::TaffyTree::<()>::new();
+    let mut children = Vec::new();
+    let count = if grow {
+        3
+    } else if shrink {
+        2
+    } else {
+        1
+    };
+    for i in 0..count {
+        let mut child = plain(What::Leaf, Some(1));
+        let main = if shrink && i == 0 { 140 } else { 40 };
+        if column {
+            child.width = if fractional {
+                Length::PercentBasisPoints(1250)
+            } else {
+                Length::Fixed(20)
+            };
+            child.height = if grow {
+                Length::Fill(1)
+            } else {
+                Length::Fixed(main)
+            };
+        } else {
+            child.width = if fractional {
+                Length::PercentBasisPoints(1250)
+            } else if grow {
+                Length::Fill(1)
+            } else {
+                Length::Fixed(main)
+            };
+            child.height = Length::Fixed(10);
+        }
+        if grow {
+            child.basis = 40;
+        }
+        if shrink {
+            child.shrink = 1;
+        }
+        specs.push(child);
+        let width = if fractional {
+            t::Dimension::percent(0.125)
+        } else if column {
+            t::Dimension::from_length(20.0)
+        } else if grow {
+            t::Dimension::AUTO
+        } else {
+            t::Dimension::from_length(main as f32)
+        };
+        children.push(
+            oracle
+                .new_leaf(t::Style {
+                    size: t::Size {
+                        width,
+                        height: if column && grow {
+                            t::Dimension::AUTO
+                        } else {
+                            t::Dimension::from_length(if column { main as f32 } else { 10.0 })
+                        },
+                    },
+                    min_size: t::Size {
+                        width: t::LengthPercentageAuto::from_length(0.0),
+                        height: t::LengthPercentageAuto::from_length(0.0),
+                    },
+                    flex_basis: if grow {
+                        t::Dimension::from_length(40.0)
+                    } else {
+                        t::Dimension::AUTO
+                    },
+                    flex_grow: f32::from(grow),
+                    flex_shrink: f32::from(shrink),
+                    ..Default::default()
+                })
+                .unwrap(),
+        );
+    }
+    let root = oracle
+        .new_with_children(
+            t::Style {
+                display: t::Display::Flex,
+                flex_wrap: t::FlexWrap::Wrap,
+                flex_direction: if column {
+                    t::FlexDirection::Column
+                } else {
+                    t::FlexDirection::Row
+                },
+                size: t::Size {
+                    width: t::Dimension::from_length(width_px as f32),
+                    height: if column {
+                        t::Dimension::from_length(100.0)
+                    } else {
+                        t::Dimension::AUTO
+                    },
+                },
+                align_items: t::AlignItems::START,
+                align_content: t::AlignContent::START,
+                ..Default::default()
+            },
+            &children,
+        )
+        .unwrap();
+    FlexFixture {
+        name,
+        specs,
+        oracle,
+        root,
+        children,
+        unsupported: name == "fractional-legacy-row",
+    }
+}
+
+#[test]
+fn regression_scoreboard_flex_fixtures_exercise_expected_geometry() {
+    use taffy::prelude::{Size as TSize, TaffyMaxContent as _};
+    for (name, expected) in [
+        ("fractional-column-wrap", vec![Rect::new(0, 0, 25, 40)]),
+        ("fractional-column-half", vec![Rect::new(0, 0, 25, 40)]),
+        (
+            "column-wrap-flex-grow",
+            vec![
+                Rect::new(0, 0, 20, 50),
+                Rect::new(0, 50, 20, 50),
+                Rect::new(20, 0, 20, 100),
+            ],
+        ),
+        ("fractional-legacy-row", vec![Rect::new(0, 0, 25, 10)]),
+        (
+            "row-wrap-flex-grow",
+            vec![
+                Rect::new(0, 0, 50, 10),
+                Rect::new(50, 0, 50, 10),
+                Rect::new(0, 10, 100, 10),
+            ],
+        ),
+        (
+            "row-wrap-flex-shrink",
+            vec![Rect::new(0, 0, 100, 10), Rect::new(0, 10, 40, 10)],
+        ),
+        (
+            "column-wrap-flex-shrink",
+            vec![Rect::new(0, 0, 20, 100), Rect::new(20, 0, 20, 40)],
+        ),
+    ] {
+        let mut fixture = flex_fixture(name);
+        fixture
+            .oracle
+            .compute_layout(fixture.root, TSize::MAX_CONTENT)
+            .unwrap();
+        let actual: Vec<Rect> = fixture
+            .children
+            .iter()
+            .map(|&id| {
+                let r = fixture.oracle.layout(id).unwrap();
+                Rect::new(
+                    r.location.x as i32,
+                    r.location.y as i32,
+                    r.size.width as u32,
+                    r.size.height as u32,
+                )
+            })
+            .collect();
+        assert_eq!(actual, expected, "Taffy fixture {name}");
+        let standalone = theirs(&fixture.specs);
+        assert_eq!(ours(&fixture.specs), standalone, "walk parity {name}");
+        if fixture.unsupported {
+            assert_eq!(
+                standalone[2].w, 0,
+                "legacy wrapped-row percentage is content-sized"
+            );
+        } else {
+            assert_eq!(standalone[2..], expected, "standalone fixture {name}");
+        }
+    }
+}
+
 /// A small, named compatibility baseline; this is not Taffy's full browser fixture suite.
 #[test]
 fn layout_compatibility_scoreboard() {
@@ -1651,20 +1892,80 @@ fn layout_compatibility_scoreboard() {
             parity_failures += 1;
         }
     }
-    // This planned fixture is deliberately visible until its Taffy adapter is added.
-    for (name, counts) in [
-        "toolkit",
-        "standalone-indexed",
-        "standalone-no-index",
-        "standalone-no-row-scratch",
-    ]
-    .into_iter()
-    .zip(totals.iter_mut())
-    {
-        counts[3] += 1;
-        println!(
-            "case=column-wrap-flex-shrink walk={name} result=skipped reason=fixture-not-implemented"
-        );
+    for name in [
+        "fractional-column-wrap",
+        "fractional-column-half",
+        "fractional-legacy-row",
+        "row-wrap-flex-grow",
+        "row-wrap-flex-shrink",
+        "column-wrap-flex-shrink",
+        "column-wrap-flex-grow",
+    ] {
+        let mut case = flex_fixture(name);
+        case.oracle
+            .compute_layout(case.root, t::Size::MAX_CONTENT)
+            .unwrap();
+        let reference: Vec<Rect> = case
+            .children
+            .iter()
+            .map(|&id| {
+                let r = case.oracle.layout(id).unwrap();
+                Rect::new(
+                    r.location.x as i32,
+                    r.location.y as i32,
+                    r.size.width as u32,
+                    r.size.height as u32,
+                )
+            })
+            .collect();
+        let walks = [
+            ours(&case.specs),
+            theirs_with_index(&case.specs, true),
+            theirs_with_index(&case.specs, false),
+            theirs_with_storage(&case.specs, false, 0),
+        ];
+        for (i, (walk, counts)) in [
+            "toolkit",
+            "standalone-indexed",
+            "standalone-no-index",
+            "standalone-no-row-scratch",
+        ]
+        .into_iter()
+        .zip(totals.iter_mut())
+        .enumerate()
+        {
+            let observed = &walks[i][2..];
+            let category = if case.unsupported {
+                2
+            } else {
+                score_comparison(observed, &reference, false)
+            };
+            counts[category] += 1;
+            println!(
+                "case={} walk={walk} result={} reason={}",
+                case.name,
+                ["exact", "rounded", "unsupported", "skipped", "failed"][category],
+                if case.unsupported {
+                    "legacy-row-percent-content-sized"
+                } else {
+                    "none"
+                }
+            );
+            if category == 4 {
+                eprintln!(
+                    "case={} walk={walk} actual={observed:?} taffy={reference:?}",
+                    case.name
+                );
+            }
+        }
+        if case.unsupported && walks[1][2..] == reference {
+            eprintln!("unsupported fixture no longer diverges: {}", case.name);
+            parity_failures += 1;
+        }
+        if walks[0] != walks[1] || walks[1] != walks[2] || walks[1] != walks[3] {
+            eprintln!("walks disagree: {} {:?}", case.name, walks);
+            parity_failures += 1;
+        }
     }
     let mut compatibility_failures = 0;
     for (name, counts) in [
@@ -1680,7 +1981,7 @@ fn layout_compatibility_scoreboard() {
             "total walk={name} exact={} rounded={} unsupported={} skipped={} failed={}",
             counts[0], counts[1], counts[2], counts[3], counts[4]
         );
-        assert_eq!(counts.iter().sum::<u32>(), 7);
+        assert_eq!(counts.iter().sum::<u32>(), 13);
         compatibility_failures += counts[4];
     }
     assert_eq!(
@@ -1691,4 +1992,316 @@ fn layout_compatibility_scoreboard() {
         parity_failures, 0,
         "parity/fallback failures reported above"
     );
+}
+
+/// The same retained flat tree with dirty state, so a style edit is not an unconditional full walk.
+struct BenchFlat {
+    flat: Flat,
+    dirty: Vec<tsubo::tree::Dirty>,
+}
+
+impl Nodes for BenchFlat {
+    type Id = usize;
+    fn style(&self, id: usize) -> Plain {
+        self.flat.style(id)
+    }
+    fn parent(&self, id: usize) -> Option<usize> {
+        self.flat.parent(id)
+    }
+    fn first_child(&self, id: usize) -> Option<usize> {
+        self.flat.first_child(id)
+    }
+    fn next_sibling(&self, id: usize) -> Option<usize> {
+        self.flat.next_sibling(id)
+    }
+    fn content(&self, id: usize) -> Size {
+        self.flat.content(id)
+    }
+    fn measured(&self, id: usize) -> Size {
+        self.flat.measured(id)
+    }
+    fn set_measured(&mut self, id: usize, size: Size) {
+        self.flat.set_measured(id, size);
+    }
+    fn rect(&self, id: usize) -> tsubo::Rect {
+        self.flat.rect(id)
+    }
+    fn set_rect(&mut self, id: usize, rect: tsubo::Rect) {
+        self.flat.set_rect(id, rect);
+    }
+    fn dirty(&self, id: usize) -> tsubo::tree::Dirty {
+        self.dirty[id]
+    }
+    fn set_dirty(&mut self, id: usize, dirty: tsubo::tree::Dirty) {
+        self.dirty[id] = dirty;
+    }
+    fn cell(&self, id: usize) -> Option<(u32, u32)> {
+        self.flat.cell(id)
+    }
+    fn set_cell(&mut self, id: usize, cell: Option<(u32, u32)>) {
+        self.flat.set_cell(id, cell);
+    }
+    fn scratch(&mut self) -> &mut [u8] {
+        self.flat.scratch()
+    }
+    fn dense_index(&self, id: usize) -> &[Option<DenseEntry<usize>>] {
+        self.flat.dense_index(id)
+    }
+    fn dense_index_mut(&mut self, id: usize) -> &mut [Option<DenseEntry<usize>>] {
+        self.flat.dense_index_mut(id)
+    }
+}
+
+/// Alternating a flow width or height in three retained trees. Batch averages are not per-layout p95.
+#[test]
+#[ignore = "a benchmark: run by hand"]
+#[allow(clippy::needless_range_loop)] // Sample-major iteration alternates engine order.
+fn lay04_retained_flex_samples() {
+    use std::{fmt::Write as _, hint::black_box, time::Instant};
+    use taffy::prelude as t;
+    use taffy::prelude::{FromLength as _, TaffyMaxContent as _};
+    let mut json = String::from(
+        "{\"schema_version\":1,\"fixture_set\":\"lay04-flex-v1\",\"scope\":\"retained_flow_style_edit\",\"unit\":\"ns_per_style_edit\",\"samples_per_engine\":7,\"edits_per_sample\":200,\"standalone_row_scratch_bytes\":128,\"standalone_index_entries\":0,\"cases\":[",
+    );
+    for (case_index, name) in [
+        "fractional-column-wrap",
+        "fractional-column-half",
+        "row-wrap-flex-grow",
+        "row-wrap-flex-shrink",
+        "column-wrap-flex-grow",
+        "column-wrap-flex-shrink",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut fixture = flex_fixture(name);
+        let edit_height = matches!(name, "column-wrap-flex-grow" | "column-wrap-flex-shrink");
+        let original = if edit_height {
+            fixture.specs[1].height
+        } else {
+            fixture.specs[1].width
+        };
+        let initial = match original {
+            Length::Fixed(n) => n,
+            _ => unreachable!(),
+        };
+        let widths = [initial, initial + if initial >= 190 { 16 } else { 20 }];
+        let set_taffy = |style: &mut t::Style, value: u32| {
+            if edit_height {
+                style.size.height = t::Dimension::from_length(value as f32);
+            } else {
+                style.size.width = t::Dimension::from_length(value as f32);
+            }
+        };
+        let set_plain = |style: &mut Plain, value: u32| {
+            if edit_height {
+                style.height = Length::Fixed(value);
+            } else {
+                style.width = Length::Fixed(value);
+            }
+        };
+        let viewport = fixture
+            .oracle
+            .new_with_children(
+                t::Style {
+                    size: t::Size {
+                        width: t::Dimension::from_length(400.0),
+                        height: t::Dimension::from_length(300.0),
+                    },
+                    flex_direction: t::FlexDirection::Column,
+                    align_items: t::AlignItems::START,
+                    ..Default::default()
+                },
+                &[fixture.root],
+            )
+            .unwrap();
+        let mut taffy_style = fixture.oracle.style(fixture.root).unwrap().clone();
+        taffy_style.flex_shrink = 0.0;
+        let mut reference = [Vec::new(), Vec::new()];
+        for (i, &width) in widths.iter().enumerate() {
+            set_taffy(&mut taffy_style, width);
+            fixture
+                .oracle
+                .set_style(fixture.root, taffy_style.clone())
+                .unwrap();
+            fixture
+                .oracle
+                .compute_layout(viewport, t::Size::MAX_CONTENT)
+                .unwrap();
+            let flow = fixture.oracle.layout(fixture.root).unwrap();
+            assert_eq!((flow.location.x, flow.location.y), (0.0, 0.0));
+            reference[i] = std::iter::once(viewport)
+                .chain(std::iter::once(fixture.root))
+                .chain(fixture.children.iter().copied())
+                .map(|id| {
+                    let r = fixture.oracle.layout(id).unwrap();
+                    Rect::new(
+                        r.location.x as i32,
+                        r.location.y as i32,
+                        r.size.width as u32,
+                        r.size.height as u32,
+                    )
+                })
+                .collect();
+        }
+        let (mut tree, ids) = build_toolkit(&fixture.specs);
+        let mut pixels = [0u16; 1];
+        let screen = Embedded::new(Frame::new(1, 1, &mut pixels[..]).unwrap());
+        let bounds = Rect::new(0, 0, SCREEN.0, SCREEN.1);
+        let flat = build_flat(&fixture.specs, false, 128);
+        let mut standalone = BenchFlat {
+            dirty: vec![tsubo::tree::Dirty::ALL; fixture.specs.len()],
+            flat,
+        };
+        let mut flow_spec = fixture.specs[1];
+        let width_styles = widths.map(|width| {
+            if edit_height {
+                flow_spec.height = Length::Fixed(width);
+            } else {
+                flow_spec.width = Length::Fixed(width);
+            }
+            ui_style(&flow_spec)
+        });
+        // Both styles are checked against Taffy before timing, including a return to the first value.
+        for i in [0, 1, 0] {
+            tree.set_style(ids[1], width_styles[i]);
+            tree.update(&screen, &Theme::CYBERDECK, bounds);
+            set_plain(&mut standalone.flat.style[1], widths[i]);
+            tsubo::tree::mark(&mut standalone, 1);
+            assert!(
+                standalone.dirty[1].any(tsubo::tree::Dirty::OWN),
+                "flow style edit must mark the flow"
+            );
+            assert!(
+                standalone.dirty[0].any(tsubo::tree::Dirty::BELOW),
+                "flow style edit must reach the root"
+            );
+            layout(&mut standalone, 0, bounds);
+            assert!(
+                !standalone.dirty[1].any(tsubo::tree::Dirty::OWN),
+                "layout must settle the flow"
+            );
+            let ui: Vec<_> = ids.iter().map(|&id| tree.rect(id).unwrap()).collect();
+            let plain: Vec<_> = standalone.flat.rect[..]
+                .iter()
+                .map(|r| Rect::new(r.x, r.y, r.w, r.h))
+                .collect();
+            assert_eq!(ui, reference[i], "toolkit value {} case {name}", widths[i]);
+            assert_eq!(
+                plain, reference[i],
+                "standalone value {} case {name}",
+                widths[i]
+            );
+        }
+        // Start every timed batch at the second value so all 200 edits change it.
+        tree.set_style(ids[1], width_styles[1]);
+        tree.update(&screen, &Theme::CYBERDECK, bounds);
+        set_plain(&mut standalone.flat.style[1], widths[1]);
+        tsubo::tree::mark(&mut standalone, 1);
+        layout(&mut standalone, 0, bounds);
+        let mut times = [[0u128; 7]; 3];
+        for sample in 0..7 {
+            let order = if sample % 2 == 0 {
+                [0, 1, 2]
+            } else {
+                [2, 1, 0]
+            };
+            for engine in order {
+                let start = Instant::now();
+                match engine {
+                    0 => {
+                        for k in 0..200 {
+                            tree.set_style(ids[1], width_styles[k % 2]);
+                            tree.update(&screen, &Theme::CYBERDECK, bounds);
+                            black_box(tree.rect(ids[1]));
+                        }
+                    }
+                    1 => {
+                        for k in 0..200 {
+                            set_plain(&mut standalone.flat.style[1], widths[k % 2]);
+                            tsubo::tree::mark(&mut standalone, 1);
+                            layout(&mut standalone, 0, bounds);
+                            black_box(standalone.flat.rect[1]);
+                        }
+                    }
+                    2 => {
+                        for k in 0..200 {
+                            set_taffy(&mut taffy_style, widths[k % 2]);
+                            fixture
+                                .oracle
+                                .set_style(fixture.root, taffy_style.clone())
+                                .unwrap();
+                            fixture
+                                .oracle
+                                .compute_layout(viewport, t::Size::MAX_CONTENT)
+                                .unwrap();
+                            black_box(fixture.oracle.layout(fixture.root).unwrap());
+                        }
+                    }
+                    _ => unreachable!(),
+                }
+                times[engine][sample] = start.elapsed().as_nanos() / 200;
+                let actual: Vec<Rect> = match engine {
+                    0 => ids.iter().map(|&id| tree.rect(id).unwrap()).collect(),
+                    1 => standalone.flat.rect[..]
+                        .iter()
+                        .map(|r| Rect::new(r.x, r.y, r.w, r.h))
+                        .collect(),
+                    2 => std::iter::once(viewport)
+                        .chain(std::iter::once(fixture.root))
+                        .chain(fixture.children.iter().copied())
+                        .map(|id| {
+                            let r = fixture.oracle.layout(id).unwrap();
+                            Rect::new(
+                                r.location.x as i32,
+                                r.location.y as i32,
+                                r.size.width as u32,
+                                r.size.height as u32,
+                            )
+                        })
+                        .collect(),
+                    _ => unreachable!(),
+                };
+                assert_eq!(
+                    actual, reference[1],
+                    "case {name}, engine {engine}, sample {sample}"
+                );
+            }
+        }
+        if case_index != 0 {
+            json.push(',');
+        }
+        write!(
+            json,
+            "{{\"case\":\"{name}\",\"dimension\":\"{}\",\"values\":[{},{}],\"geometry\":[",
+            if edit_height { "height" } else { "width" },
+            widths[0],
+            widths[1]
+        )
+        .unwrap();
+        for (i, rectangles) in reference.iter().enumerate() {
+            if i != 0 {
+                json.push(',');
+            }
+            json.push('[');
+            for (j, r) in rectangles.iter().enumerate() {
+                if j != 0 {
+                    json.push(',');
+                }
+                write!(json, "[{},{},{},{}]", r.x, r.y, r.w, r.h).unwrap();
+            }
+            json.push(']');
+        }
+        write!(
+            json,
+            "],\"toolkit\":{:?},\"standalone\":{:?},\"taffy\":{:?}}}",
+            times[0], times[1], times[2]
+        )
+        .unwrap();
+    }
+    json.push_str("]}");
+    if let Some(path) = std::env::var_os("LAY04_BENCH_JSON") {
+        std::fs::write(path, format!("{json}\n")).unwrap();
+    }
+    println!("{json}");
 }
