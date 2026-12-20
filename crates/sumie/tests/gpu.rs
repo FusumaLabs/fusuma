@@ -287,6 +287,154 @@ fn regression_transformed_text_rounding_and_damage_match_on_cpu_and_gpu() {
     }
 }
 
+#[cfg(feature = "icons")]
+#[test]
+fn regression_icon_overlap_gpu_cache_clip_damage_and_size_boundary() {
+    use fusuma_icons::Icon;
+    use fusuma_render::{Font, TextStyle};
+    fn paint<R: Renderer>(r: &mut R, clip: Rect, size: u32, rounded: bool)
+    where
+        R::Error: core::fmt::Debug,
+    {
+        paint_color(r, clip, size, rounded, Color::rgba(255, 255, 255, 128));
+    }
+    fn paint_color<R: Renderer>(r: &mut R, clip: Rect, size: u32, rounded: bool, color: Color)
+    where
+        R::Error: core::fmt::Debug,
+    {
+        r.save().unwrap();
+        r.clip(clip).unwrap();
+        if rounded {
+            r.clip_rounded(Rect::new(3, 3, 22, 22), 6).unwrap();
+        }
+        let glyph = Icon::Plus.glyph().to_string();
+        r.draw_text(
+            &glyph,
+            Point::new(2, 2),
+            &TextStyle::new(size, color).font(Font::Icons),
+        )
+        .unwrap();
+        r.restore().unwrap();
+    }
+    let Some(mut gpu_whole) = gpu(32, 32) else {
+        return;
+    };
+    for rounded in [false, true] {
+        let mut cpu = cpu_twin(32, 32);
+        cpu.clear(Color::BLACK).unwrap();
+        gpu_whole.clear(Color::BLACK).unwrap();
+        paint(&mut cpu, Rect::new(0, 0, 32, 32), 24, rounded);
+        paint(&mut gpu_whole, Rect::new(0, 0, 32, 32), 24, rounded);
+        assert_eq!(cpu.pixel(13, 13), Some(Color::rgb(128, 128, 128)));
+        let (mean, most, at) = apart(&cpu, &gpu_whole, 32, 32);
+        same(most, mean, at);
+        for vertical in [true, false] {
+            let mut cpu_parts = cpu_twin(32, 32);
+            let mut gpu_parts = gpu(32, 32).unwrap();
+            cpu_parts.clear(Color::BLACK).unwrap();
+            gpu_parts.clear(Color::BLACK).unwrap();
+            for n in 0..32 {
+                let clip = if vertical {
+                    Rect::new(n, 0, 1, 32)
+                } else {
+                    Rect::new(0, n, 32, 1)
+                };
+                paint(&mut cpu_parts, clip, 24, rounded);
+                paint(&mut gpu_parts, clip, 24, rounded);
+            }
+            let (_, most, at) = apart(&cpu, &cpu_parts, 32, 32);
+            assert_eq!(
+                most, 0,
+                "CPU rounded={rounded} vertical={vertical} at {at:?}"
+            );
+            let (_, most, at) = apart(&gpu_whole, &gpu_parts, 32, 32);
+            assert_eq!(
+                most, 0,
+                "GPU rounded={rounded} vertical={vertical} at {at:?}"
+            );
+        }
+        // Replace the opaque old icon only inside its 30x30 damaged bounds.
+        let mut damaged = gpu(32, 32).unwrap();
+        damaged.clear(Color::BLACK).unwrap();
+        paint_color(
+            &mut damaged,
+            Rect::new(0, 0, 32, 32),
+            24,
+            rounded,
+            Color::WHITE,
+        );
+        damaged.save().unwrap();
+        damaged.clip(Rect::new(0, 0, 30, 30)).unwrap();
+        damaged
+            .fill_rect(Rect::new(0, 0, 32, 32), 0, Color::BLACK)
+            .unwrap();
+        damaged.restore().unwrap();
+        paint(&mut damaged, Rect::new(0, 0, 30, 30), 24, rounded);
+        let (_, most, at) = apart(&gpu_whole, &damaged, 32, 32);
+        assert_eq!(most, 0, "GPU changed damage rounded={rounded} at {at:?}");
+        // Clear and repaint the same icon with its kept mask/atlas on the same renderer.
+        let first = gpu_whole.read();
+        #[cfg(feature = "gpu-profile")]
+        let before = gpu_whole.trace();
+        gpu_whole.clear(Color::BLACK).unwrap();
+        paint(&mut gpu_whole, Rect::new(0, 0, 32, 32), 24, rounded);
+        assert_eq!(gpu_whole.read(), first, "repeat rounded={rounded}");
+        #[cfg(feature = "gpu-profile")]
+        assert!(gpu_whole.trace().glyph_atlas_hits > before.glyph_atlas_hits);
+    }
+    // The diagonal x+y=27 cuts the crossing pixel in half: clip 128/255 times glyph alpha
+    // 128/255 rounds to 64/255. Reopening the shaped clip in strips must not alter the glyph.
+    fn clipped<R: Renderer>(r: &mut R, clip: Rect)
+    where
+        R::Error: core::fmt::Debug,
+    {
+        use fusuma_render::PathCmd;
+        let triangle = [
+            PathCmd::MoveTo(Point::new(0, 0)),
+            PathCmd::LineTo(Point::new(27, 0)),
+            PathCmd::LineTo(Point::new(0, 27)),
+            PathCmd::Close,
+        ];
+        r.save().unwrap();
+        r.clip(clip).unwrap();
+        assert!(r.clip_path(&triangle).unwrap());
+        paint(r, Rect::new(0, 0, 32, 32), 24, false);
+        r.restore().unwrap();
+    }
+    let mut cpu = cpu_twin(32, 32);
+    cpu.clear(Color::BLACK).unwrap();
+    gpu_whole.clear(Color::BLACK).unwrap();
+    clipped(&mut cpu, Rect::new(0, 0, 32, 32));
+    clipped(&mut gpu_whole, Rect::new(0, 0, 32, 32));
+    assert_eq!(cpu.pixel(13, 13), Some(Color::rgb(64, 64, 64)));
+    let (mean, most, at) = apart(&cpu, &gpu_whole, 32, 32);
+    same(most, mean, at);
+    let mut parts = gpu(32, 32).unwrap();
+    parts.clear(Color::BLACK).unwrap();
+    for n in 0..32 {
+        clipped(&mut parts, Rect::new(n, 0, 1, 32));
+    }
+    let (_, most, at) = apart(&gpu_whole, &parts, 32, 32);
+    assert_eq!(most, 0, "GPU shaped-clip damage at {at:?}");
+    // Runtime mask reuse is bounded to 512px; 513px deliberately takes the old shape-by-shape path.
+    for (size, want) in [(512, 128), (513, 192)] {
+        let mut cpu = cpu_twin(520, 520);
+        let mut device = gpu(520, 520).unwrap();
+        cpu.clear(Color::BLACK).unwrap();
+        device.clear(Color::BLACK).unwrap();
+        paint(&mut cpu, Rect::new(0, 0, 520, 520), size, false);
+        paint(&mut device, Rect::new(0, 0, 520, 520), size, false);
+        let at = 2 + (size / 2) as i32;
+        assert_eq!(
+            cpu.pixel(at, at),
+            Some(Color::rgb(want, want, want)),
+            "size={size}"
+        );
+        let (mean, most, at) = apart(&cpu, &device, 520, 520);
+        same(most, mean, at);
+    }
+}
+
 #[test]
 fn regression_gpu_shift_matches_cpu_with_overlap_clips_and_edges() {
     let Some(mut g) = gpu(12, 10) else { return };
