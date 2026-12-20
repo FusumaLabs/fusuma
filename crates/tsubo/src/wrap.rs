@@ -1460,6 +1460,68 @@ mod tests {
     }
 
     #[test]
+    fn lay05_line_empty() {
+        let mut cur = Cursor::new();
+        assert!(!Wrap::flow(0).line(&Kids(&[]), 100, &Cols::NONE, &mut cur));
+        assert_eq!(cur.row, 0);
+    }
+
+    #[test]
+    fn lay05_line_pair() {
+        let cells = [cell(30, 10), cell(30, 20)];
+        let mut cur = Cursor::new();
+        assert!(Wrap::flow(0).line(&Kids(&cells), 100, &Cols::NONE, &mut cur));
+        assert_eq!(
+            (
+                cur.left, cur.next, cur.after, cur.widest, cur.line_h, cur.row
+            ),
+            (2, Some(0), None, 60, 20, 1)
+        );
+    }
+
+    #[test]
+    fn lay05_line_oversize() {
+        let cells = [cell(120, 10)];
+        let mut cur = Cursor::new();
+        assert!(Wrap::flow(0).line(&Kids(&cells), 100, &Cols::NONE, &mut cur));
+        assert_eq!((cur.left, cur.next, cur.widest), (1, Some(0), 120));
+    }
+
+    #[test]
+    fn lay05_line_pending_without_children() {
+        let wrap = Wrap::grid(2, 0);
+        let kids = Kids(&[]);
+        let grid = wrap.cols(&kids, 100, false, None);
+        let mut cur = Cursor::new();
+        cur.spans.lie_over(0, 1, 2, 42, 0, 10);
+        assert!(!wrap.line(&kids, 100, &grid, &mut cur));
+        assert_eq!(
+            (cur.row, cur.spans.over[0].left, cur.spans.ended_n),
+            (1, 0, 1)
+        );
+    }
+
+    #[test]
+    fn lay05_line_grid_pending_with_child() {
+        let cells = [cell(10, 5)];
+        let kids = Kids(&cells);
+        let wrap = Wrap::grid(2, 0);
+        let grid = wrap.cols(&kids, 100, false, None);
+        let mut cur = Cursor::new();
+        cur.spans.lie_over(0, 1, 2, 42, 0, 10);
+        assert!(wrap.line(&kids, 100, &grid, &mut cur));
+        assert_eq!(
+            (
+                cur.left,
+                cur.spans.over[0].left,
+                cur.spans.occ,
+                cur.spans.ended_n
+            ),
+            (1, 0, 1, 1)
+        );
+    }
+
+    #[test]
     fn regression_column_cells_swap_dimensions_margins_and_line_axis() {
         let cells = [Cell {
             size: Size::new(20, 40),

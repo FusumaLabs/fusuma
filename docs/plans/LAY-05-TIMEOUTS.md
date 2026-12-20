@@ -1,6 +1,6 @@
 # LAY-05 / A11b historical timeout inventory
 
-Prepared from the retained A11 final logs. T01–T08 yielded **7 caught, 1 still timeout**; T09–T14 and T15–T20 each yielded **6 caught**, although a separate T09 integration test still timed out under its mutant. T21–T24 were independently rerun and **all four still timeout** on two inputs. Of 43 historical mutants, **19 are caught, 5 remain timeout, and 19 were not rerun**; thus 24 mutant records remain unresolved, plus the separately reported T09 integration-test timeout. Historical source coordinates can have moved or the code can have changed; re-identify each mutation against the current tree before running it in isolation. Do not count timeout as caught or equivalent.
+Prepared from the retained A11 final logs. T01–T08 yielded **7 caught, 1 still timeout**; T09–T14 and T15–T20 each yielded **6 caught**, although a separate T09 integration test still timed out under its mutant. T21–T24 were independently rerun and **all four still timeout** on two inputs. T25–T32 yielded **7 caught and 1 still timeout**. Of 43 historical mutants, **26 are caught, 6 remain timeout, and 11 toolkit mutants were not rerun**; thus 17 mutant records remain unresolved, plus the separately reported T09 integration-test timeout. Historical source coordinates can have moved or the code can have changed; re-identify each mutation against the current tree before running it in isolation. Do not count timeout as caught or equivalent.
 
 The tsubo final run covered `tree.rs` and `wrap.rs` with all tsubo tests (22s auto test timeout). The toolkit final run covered `layout.rs` with `box-model,alloc,check-layout`, `--lib --test walks_agree`, `ORACLE_CASES=3000` (20s auto test timeout). See A11 in `AUDIT.md`. These records are associated with the A11 work in `b41e11f` and `41c5f8b`; they are not current-tree line numbers.
 
@@ -231,4 +231,51 @@ cargo mutants --no-config --in-place --baseline skip -p tsubo -f crates/tsubo/sr
   -- --lib "$TEST" -- --exact
 ```
 
-Require one listed mutation and `running 1 test` in the output log. The overfull cell is expected to survive and `cargo mutants` returns nonzero; the timeouts are also nonzero. The T21/overfull example was rerun and reproduced one survivor (exit 2). Raw machine-local evidence is in `/tmp/sumie/lay05-grow-isolated/T<ID>-<case>/mutants.out/`. Verification passed: `just layout-gate` (Node 224 bytes), `nu scripts/ci/quality_gate.nu`, `nu scripts/design.nu check`, and `walks_agree` with `ORACLE_CASES=40000` for seeds 7, 1, 99, 1234 and 31337 in both `box-model` and `box-model,alloc`. The next unrun historical cluster is **`Wrap::line`** (eight records at old wrap.rs 888–991); T07 and T21–T24 remain unresolved, and the T09 integration timeout remains separately open.
+Require one listed mutation and `running 1 test` in the output log. The overfull cell is expected to survive and `cargo mutants` returns nonzero; the timeouts are also nonzero. The T21/overfull example was rerun and reproduced one survivor (exit 2). Raw machine-local evidence is in `/tmp/sumie/lay05-grow-isolated/T<ID>-<case>/mutants.out/`. Verification passed: `just layout-gate` (Node 224 bytes), `nu scripts/ci/quality_gate.nu`, `nu scripts/design.nu check`, and `walks_agree` with `ORACLE_CASES=40000` for seeds 7, 1, 99, 1234 and 31337 in both `box-model` and `box-model,alloc`. At the end of T21–T24, the next unrun cluster was `Wrap::line` (eight records at old wrap.rs 888–991); its later rerun is recorded below. T07 and T21–T24 remain unresolved, and the T09 integration timeout remains separately open.
+
+## LAY-05 isolated rerun: `Wrap::line` (T25–T32)
+
+Compared the entire function body with `git show 41c5f8b:crates/tsubo/src/wrap.rs`: it is byte-identical (SHA-256 `207724fd761ded557dfe9e3bc67d4efa00b1b2e1207eab848b1cf309cced9e45` for both). This is body identity, not a claim that callers have not changed. All eight historical mutations are applicable, not superseded. No production code or tolerance changed; T07, T21–T24 and the independent T09 integration timeout were not rerun.
+
+New direct state tests cover an empty flow, two fitting children, an oversized first child, pending grid-span state without children, and pending grid-span state with a child. The existing `a_flow_does_not_consume_grid_span_state` test independently checks that a flow does not consume grid span state. Each ran unmutated with an exact filter before and after the mutant runs. Each cell below is one isolated mutant build and one exact-filter test process; each selected exactly one mutant and `running 1 test`. All mutant builds were viable. `survived` means the specified test passed on that mutant, not that it is equivalent; `timeout` means that filtered process exceeded five seconds and is **not a catch**.
+
+| ID | Historical → current wrap.rs location | Mutation | Exact test (`wrap::tests::` prefix) | Result | Classification |
+|---|---|---|---|---|---|
+| T25 | 888:9 → 969:9 | return `true` | `lay05_line_empty` | caught | caught |
+| T26 | 893:32 → 974:32 | delete `!` | `lay05_line_pending_without_children` | caught | caught |
+| T27 | 906:21 → 987:21 | `>` → `==` | `a_flow_does_not_consume_grid_span_state` | caught | caught |
+| T28 | 906:21 → 987:21 | `>` → `<` | `lay05_line_grid_pending_with_child` | caught | caught |
+| T29 | 949:34 → 1030:34 | `&&` → `||` | `lay05_line_pair` | caught | caught |
+| T30 | 949:30 → 1030:30 | `>` → `>=` | `lay05_line_pair`; `lay05_line_oversize` | survived; timeout | **timeout, unresolved** |
+| T31 | 959:23 → 1040:23 | `+=` → `*=` | `lay05_line_pair` | caught | caught |
+| T32 | 991:22 → 1072:22 | `>` → `<` | `lay05_line_pair` | caught | caught |
+
+Nine isolated runs produced seven catches, one per-test survivor, one timeout and zero unviable builds. T30's fitting pair never reaches the changed boundary: the mutated extra check at `count == 0` is false when its first child fits. With an oversized first child, `count >= 0` admits the early break before any child is consumed; `cur.after` continues to point to that same child on successive iterations. This explains the observed non-progress but does not turn the timeout into a catch. All Tsubo historical records have now been individually rerun; the 11 toolkit records above remain unrun. T07, T21–T24 and T30 remain unresolved, as does the separate T09 integration timeout.
+
+### Reproduce a T25–T32 cell
+
+On an owned worktree and warmed target, set `CARGO_TARGET_DIR=/tmp/sumie/tsubo CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0` (and `CARGO_NET_OFFLINE=true` when dependencies are already cached). Warm only the selected test with `cargo test -p tsubo --lib -- --exact wrap::tests::lay05_line_pair`; the other exact names are in the table. Set `(L,C,R)` to T25 `(969,9,'replace Wrap::line -> bool with true')`; T26 `(974,32,'delete ! in Wrap::line')`; T27 `(987,21,'replace > with == in Wrap::line')`; T28 `(987,21,'replace > with < in Wrap::line')`; T29 `(1030,34,'replace && with [|][|] in Wrap::line')`; T30 `(1030,30,'replace > with >= in Wrap::line')`; T31 `(1040,23,'replace [+]= with [*]= in Wrap::line')`; T32 `(1072,22,'replace > with < in Wrap::line')`. This example is the **surviving** T30/pair cell; set `TEST=wrap::tests::lay05_line_oversize` for the T30 timeout. `--in-place` temporarily edits the owned worktree and must be run serially.
+
+```sh
+L=1030 C=30 R='replace > with >= in Wrap::line'
+TEST=wrap::tests::lay05_line_pair
+python3 - "$L" <<'PYDIFF'
+import pathlib, sys
+line = int(sys.argv[1]); path = 'crates/tsubo/src/wrap.rs'
+text = pathlib.Path(path).read_text().splitlines()[line - 1]
+pathlib.Path('/tmp/lay05-line.diff').write_text(
+    f'diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n'
+    f'@@ -{line},1 +{line},1 @@\n-{text}\n+{text}\n')
+PYDIFF
+mkdir -p /tmp/lay05-line-one
+cargo mutants --no-config -p tsubo -f crates/tsubo/src/wrap.rs \
+  --in-diff /tmp/lay05-line.diff -F "^crates/tsubo/src/wrap[.]rs:$L:$C: $R" --list
+cargo mutants --no-config --in-place --baseline skip -p tsubo -f crates/tsubo/src/wrap.rs \
+  --in-diff /tmp/lay05-line.diff -F "^crates/tsubo/src/wrap[.]rs:$L:$C: $R" \
+  --timeout 5 --build-timeout 60 --output /tmp/lay05-line-one \
+  -- --lib "$TEST" -- --exact
+```
+
+Require one listed mutation and `running 1 test` in the output log. The pair cell is expected to survive and `cargo mutants` returns nonzero; the timeout is also nonzero. Raw machine-local evidence is in `/tmp/sumie/lay05-line-isolated/T<ID>-<test>/mutants.out/`.
+
+**Verification protocol:** on the rebased exact tree, run `nu scripts/ci/quality_gate.nu`, `nu scripts/design.nu check`, and `walks_agree` with `ORACLE_CASES=40000` for seeds 7, 1, 99, 1234 and 31337 in both `box-model` and `box-model,alloc`, then `just layout-gate` last. Full gates were deferred while another workspace's full gate was active. Reuse the owned target and disk guard; use a normal push only after the required gates pass.
