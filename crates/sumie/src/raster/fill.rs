@@ -1968,6 +1968,75 @@ mod area_tests {
     extern crate std;
     use super::*;
 
+    #[cfg(feature = "icons")]
+    #[test]
+    fn regression_plus_513_compound_winding_known_union_discrepancy() {
+        // Independent geometry: at origin (-235,-235), both near edges lie at 1/8 pixel.
+        // Each bar covers 7/8 of (0,0), and their union is 1-(1/8)^2=63/64. Round the
+        // union once to 8 bits: (63*255/64) rounds to 251. Each bar separately rounds to
+        // 223. The other 15 pixels in the crop are completely covered by at least one bar.
+        // Positions and width below are exact sixteenths for a size-513 Plus. This
+        // characterizes the current discrepancy; it does not implement a union.
+        let h = [
+            PathCmd::MoveTo(Point::new(1710, 4104)),
+            PathCmd::LineTo(Point::new(6498, 4104)),
+        ];
+        let v = [
+            PathCmd::MoveTo(Point::new(4104, 1710)),
+            PathCmd::LineTo(Point::new(4104, 6498)),
+        ];
+        let all = [h[0], h[1], v[0], v[1]];
+        let origin = (-235 * 16, -235 * 16);
+        let outline =
+            |p: &[PathCmd]| Outline::stroke_icon(p.iter().copied(), 684, origin, (8, 8)).unwrap();
+        fn draw(o: &Outline, bounds: (i64, i64, i64, i64), out: &mut [[u8; 4]; 4]) {
+            rasterize(o, Rule::NonZero, bounds, |y, x, run| {
+                let row = &mut out[y as usize];
+                match run {
+                    Run::Solid(n) => row[x as usize..x as usize + n].fill(255),
+                    Run::Edge(a) => row[x as usize..x as usize + a.len()].copy_from_slice(a),
+                }
+            })
+            .unwrap();
+        }
+        let horizontal = outline(&h);
+        let vertical = outline(&v);
+        let compound = outline(&all);
+        let mut a = [[0; 4]; 4];
+        let mut b = a;
+        let mut joined = a;
+        draw(&horizontal, (0, 0, 4, 4), &mut a);
+        draw(&vertical, (0, 0, 4, 4), &mut b);
+        draw(&compound, (0, 0, 4, 4), &mut joined);
+        assert_eq!(a[0], [223; 4]);
+        assert_eq!(b.map(|row| row[0]), [223; 4]);
+        assert_eq!(a[1], [255; 4]);
+        assert_eq!(b[1], [223, 255, 255, 255]);
+        let exact_union = ((63u32 * 255 + 32) / 64) as u8;
+        assert_eq!(exact_union, 251);
+        assert_eq!(
+            joined[0][0], 255,
+            "current integrated winding clamps before representing the union"
+        );
+        assert_ne!(
+            joined[0][0], exact_union,
+            "compound winding is not exact area union"
+        );
+        assert_eq!(joined, [[255; 4]; 4]);
+        for vertical in [true, false] {
+            let mut strips = [[0; 4]; 4];
+            for i in 0..4 {
+                let bounds = if vertical {
+                    (i, 0, i + 1, 4)
+                } else {
+                    (0, i, 4, i + 1)
+                };
+                draw(&compound, bounds, &mut strips);
+            }
+            assert_eq!(strips, joined, "vertical={vertical}");
+        }
+    }
+
     #[test]
     fn regression_dash_pattern_handles_zeros_phase_and_odd_repetition() {
         let mut p = DashPattern::new(&[2, 3, 4], 9).unwrap();

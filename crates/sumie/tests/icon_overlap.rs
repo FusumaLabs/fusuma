@@ -230,6 +230,85 @@ fn regression_icon_overlap_matches_font_oracle_at_arm_and_crossing() {
 }
 
 #[test]
+fn regression_plus_513_known_fallback_discrepancy_and_clip_strips() {
+    // The center is 12 * 513 / 24 - 235 = 21.5; the width is 2 * 513 / 24 = 42.75.
+    // The two near edges are therefore x=y=21.5-42.75/2=1/8. Each bar covers
+    // 7/8 of (0,0), and their geometric union is 63/64. It rounds to coverage 251;
+    // the existing CPU mask stage would truncate 251*128/255 to 125. This
+    // reference is distinct from the known shape-by-shape result characterized below.
+    // Passing this test preserves evidence of the discrepancy; it does not fix W9.
+    fn draw(r: &mut Embedded<Frame32<[u32; 16]>, [u32; 0]>, clip: Rect) {
+        r.save().unwrap();
+        r.clip(clip).unwrap();
+        let mut bytes = [0u8; 4];
+        let glyph = Icon::Plus.glyph().encode_utf8(&mut bytes);
+        r.draw_text(
+            glyph,
+            Point::new(-235, -235),
+            &TextStyle::new(513, Color::rgba(255, 255, 255, 128)).font(Font::Icons),
+        )
+        .unwrap();
+        r.restore().unwrap();
+    }
+    let make = |runtime: bool| {
+        let r = Embedded::new(Frame32::new(4, 4, [0xff00_0000; 16]).unwrap());
+        #[cfg(feature = "text")]
+        let r = {
+            let mut r = r;
+            r.set_run_time_text(runtime);
+            r
+        };
+        let _ = runtime;
+        r
+    };
+    let modes: &[bool] = if cfg!(feature = "text") {
+        &[false, true]
+    } else {
+        &[false]
+    };
+    for &runtime in modes {
+        let mut whole = make(runtime);
+        draw(&mut whole, Rect::new(0, 0, 4, 4));
+        let union_coverage = (63u32 * 255 + 32) / 64;
+        assert_eq!(union_coverage, 251);
+        let geometric_once = (union_coverage * 128 / 255) as u8;
+        assert_eq!(geometric_once, 125);
+        let observed: [u8; 16] = [
+            174, 183, 183, 183, 183, 192, 192, 192, 183, 192, 192, 192, 183, 192, 192, 192,
+        ];
+        for (i, (&pixel, expected)) in whole.target().pixels().iter().zip(observed).enumerate() {
+            let c = u32::from(expected);
+            assert_eq!(
+                pixel,
+                0xff00_0000 | c << 16 | c << 8 | c,
+                "runtime={runtime} pixel {i}"
+            );
+        }
+        assert_ne!(
+            whole.target().pixels()[0] as u8,
+            geometric_once,
+            "known discrepancy: the fallback still differs from the once-composited reference"
+        );
+        for vertical in [true, false] {
+            let mut parts = make(runtime);
+            for n in 0..4 {
+                let clip = if vertical {
+                    Rect::new(n, 0, 1, 4)
+                } else {
+                    Rect::new(0, n, 4, 1)
+                };
+                draw(&mut parts, clip);
+            }
+            assert_eq!(
+                parts.target().pixels(),
+                whole.target().pixels(),
+                "runtime={runtime} vertical={vertical}"
+            );
+        }
+    }
+}
+
+#[test]
 #[ignore = "W9: no-runtime-text shape fallback composites the glyph crossing twice"]
 fn regression_icon_glyph_should_composite_once_without_runtime_text() {
     let mut r = make(0xff00_0000, false);
