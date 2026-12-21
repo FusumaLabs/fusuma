@@ -149,7 +149,6 @@ fn replacing_foreign_editor_removes_old_handlers_and_input() {
         text_field("old").on_input(|_| Msg::Old),
         100,
         false,
-        "",
     ),));
     host.sync(&mut tree, None, &editable).unwrap();
     let old = tree
@@ -257,7 +256,6 @@ fn a_foreign_composite_with_an_editable_descendant_is_not_reused() {
         )),
         100,
         false,
-        "",
     ),));
     host.sync(&mut tree, None, &editor).unwrap();
     let old = tree
@@ -291,7 +289,6 @@ fn a_foreign_horizontal_group_with_matching_children_is_replaced() {
         )),
         100,
         false,
-        "",
     ),));
     host.sync(&mut tree, None, &editor).unwrap();
     let old_child = tree.semantics().find(|s| s.name == "old one").unwrap().id;

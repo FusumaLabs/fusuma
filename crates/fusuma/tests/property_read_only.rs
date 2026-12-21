@@ -50,7 +50,6 @@ fn switching_a_composite_editor_to_read_only_removes_all_editors_and_handlers() 
         )),
         100,
         false,
-        "",
     ),));
     host.sync(&mut tree, None, &editable).unwrap();
     let field = tree
@@ -81,7 +80,6 @@ fn a_foreign_gesture_text_is_replaced_rather_than_retaining_its_actions() {
         gestures(text("old")).on_long_press(Msg::Pressed),
         100,
         false,
-        "",
     ),));
     host.sync(&mut tree, None, &editor).unwrap();
     let old = tree.semantics().find(|s| s.name == "old").unwrap().id;

@@ -5,9 +5,9 @@ use fusuma::grid;
 use fusuma::{
     Children, accordion, alert, area_chart, avatar, badge, banner, breadcrumbs, button, card,
     checkbox, chip, code_block, column, divider, each, elevated, gauge, gestures, icon, item, menu,
-    named, pagination, paragraph, progress, property_grid, property_row, radio, row, scroll,
-    section, segmented, slider, snackbar, spacer, stat_card, stepper, steps, switch, tab, tab_bar,
-    tag, text, text_field, text_fmt, toast, wrap,
+    named, pagination, paragraph, progress, property_grid, property_read_only, property_row, radio,
+    row, scroll, section, segmented, slider, snackbar, spacer, stat_card, stepper, steps, switch,
+    tab, tab_bar, tag, text, text_field, text_fmt, toast, wrap,
 };
 use fusuma::{CrossAlign, Elevation, Icon, Id, Length, Round, Surface, Swipe, SwipeDir};
 use fusuma::{Fade, Tone};
@@ -1744,16 +1744,14 @@ pub fn data<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                 text_field(s.typed).on_input(|t| PageMsg::Typed(fusuma::InputText::new(t))),
                 88,
                 look.lite,
-                "",
             ),
             property_row(
                 "Volume",
                 slider(s.volume).on_change(PageMsg::Volume),
                 88,
                 look.lite,
-                "",
             ),
-            property_row("Format", text("Stereo"), 88, look.lite, ""),
+            property_read_only("Format", "Stereo", 88, look.lite),
         ))
     };
     // A tiny panel has no room for cards: everything one under the other, as it was.

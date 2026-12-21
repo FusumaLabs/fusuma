@@ -94,7 +94,7 @@ Made from `design/components.toml` by the test `design_catalog`; do not edit. Ev
 | `stat_card` | A number with its name and how it changed (a tag in the tone of the change). | default | `color/surface` `color/border` `color/success` `color/danger` `text/title` | Data |
 | `tile` | A square card for one thing among many. | default | `color/surface` `color/border` `radius/md` | Data |
 | `property_grid` | Application-owned property rows in aligned label and editor columns; the caller owns edits and state. | - | `color/text` `color/text-muted` | Data |
-| `property_row` | An aligned property label and caller-supplied editor; the caller chooses when the row stacks. | - | `color/text` `color/text-muted` | Data |
+| `property_row` | An aligned property label and caller-supplied editor; the caller chooses when the row stacks. Use the validated, read-only or mixed-boolean row for those states. | - | `color/text` `color/text-muted` | Data |
 | `key_value` | A name on the left and its value on the right. | - | `color/text` `color/text-muted` | Data |
 | `code_block` | Code in the mono font, in a raised box with a small corner. | - | `color/surface-raised` `radius/sm` `font/mono` `space/md` | Data |
 | `code_view` | Lines of code that live for ever, in the mono font in a raised box: a newline starts a line, the indent is kept, a long line wraps. | - | `color/surface-raised` `radius/sm` `font/mono` `space/md` | Data |

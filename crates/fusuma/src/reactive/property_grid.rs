@@ -220,16 +220,22 @@ impl<V> Pair<'_, V> {
 
 /// An aligned property row. `narrow` is chosen by the app from the available panel width;
 /// narrow rows stack the editor below the label. `label_width` is shared by all wide rows.
-/// The application supplies the editor, all edit/validation state, and a visible explanation
-/// such as "Read only", "Mixed", or a validation error. The status is informational: it
-/// does not change the editor's behavior or enforce read-only. [`PropertyEdit`] can help
-/// the application check typed proposals before changing its state. The label names the
-/// editor's root node only; composite editors must name individual focusable children.
+/// The application supplies the editor and owns its edit state. For a static value,
+/// use [`property_read_only`]; for a mixed boolean, use [`property_boolean`]; for a
+/// text input with an accessible validation error, use [`property_validated_text`].
+/// [`PropertyEdit`] can help check typed proposals before changing application state.
+/// The label names the editor's root node only; composite editors must name individual
+/// focusable children. Compose separate text if an informational caption is needed.
+///
+/// # Migration
+/// The former fifth `status` argument has been removed. Use the typed row APIs
+/// above for actual read-only, mixed, or validation state; a decorative string
+/// never enforced or exposed those states to assistive technology.
 ///
 /// # Example
 /// ```
 /// use fusuma::{property_row, text_field};
-/// let view = property_row("Name", text_field("Ada"), 100, false, "");
+/// let view = property_row("Name", text_field("Ada"), 100, false);
 /// assert!(fusuma::doc::built::<(), _>(&view).texts().contains(&"Name"));
 /// ```
 #[must_use]
@@ -238,7 +244,6 @@ pub fn property_row<'a, M: Clone + 'a, V: View<M> + 'a>(
     editor: V,
     label_width: u32,
     narrow: bool,
-    status: &'a str,
 ) -> impl View<M> + 'a {
     TransactionalColumn {
         children: (
@@ -249,7 +254,9 @@ pub fn property_row<'a, M: Clone + 'a, V: View<M> + 'a>(
                 narrow,
                 keep_error: false,
             },
-            text(status).caption(),
+            // Reserve the error slot so a later validated rebuild can expose an
+            // error even when the fixed-capacity tree is otherwise full.
+            text("").caption(),
         ),
         style: Style::DEFAULT.width(Length::Fill(1)).gap(2).padding(4),
     }
@@ -389,7 +396,7 @@ pub fn property_read_only<'a, M: Clone + 'a, T: core::fmt::Display + 'a>(
     narrow: bool,
 ) -> impl View<M> + 'a {
     let value = ReadOnlyText(text_fmt(format_args!("{value}")));
-    property_row(label, value, label_width, narrow, "")
+    property_row(label, value, label_width, narrow)
 }
 
 /// Static text that will not reuse a foreign interactive or gesture-bearing node.
@@ -504,7 +511,6 @@ pub fn property_boolean<'a, M: Clone + 'a>(
         },
         label_width,
         narrow,
-        "",
     )
 }
 

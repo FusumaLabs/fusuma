@@ -134,7 +134,7 @@ fn hidden_moved_removed_and_reused_error_nodes_do_not_redirect_the_relationship(
 }
 
 #[test]
-fn an_ordinary_status_never_inherits_a_previous_validation_error() {
+fn an_ordinary_row_never_inherits_a_previous_validation_error() {
     let mut tree = Tree::<16>::new();
     let mut host = Host::<Msg, 8>::new();
     host.sync(&mut tree, None, &view("bad", Some("Problem")))
@@ -145,7 +145,6 @@ fn an_ordinary_status_never_inherits_a_previous_validation_error() {
         text_field("bad").on_input(changed),
         100,
         false,
-        "Informational",
     );
     host.sync(&mut tree, None, &plain).unwrap();
     assert_eq!(tree.semantic(input).unwrap().error_message, None);
@@ -158,13 +157,7 @@ fn a_foreign_button_is_replaced_not_marked_invalid() {
     host.sync(
         &mut tree,
         None,
-        &property_row(
-            "Width",
-            button("Change").on_press(Msg::Pressed),
-            100,
-            false,
-            "old",
-        ),
+        &property_row("Width", button("Change").on_press(Msg::Pressed), 100, false),
     )
     .unwrap();
     let old = tree
@@ -211,4 +204,37 @@ fn failed_mount_rolls_back_nodes_and_handlers_and_can_retry() {
         assert!(host.msgs().is_empty());
         assert_eq!(host.root(), None);
     }
+}
+
+#[cfg(not(feature = "alloc"))]
+#[test]
+fn full_capacity_plain_and_validated_transitions_reuse_the_reserved_error_slot() {
+    let mut tree = Tree::<5>::new();
+    let mut host = Host::<Msg, 8>::new();
+    let plain = property_row(
+        "Width & size",
+        text_field("bad").on_input(changed),
+        100,
+        false,
+    );
+    host.sync(&mut tree, None, &plain).unwrap();
+    assert_eq!(tree.len(), 5);
+    let input = field(&tree);
+    assert!(tree.focus(input));
+    assert_eq!(tree.semantic(input).unwrap().error_message, None);
+
+    host.sync(&mut tree, None, &view("bad", Some("Problem")))
+        .unwrap();
+    assert_eq!(tree.len(), 5);
+    assert_eq!(tree.focused(), Some(input));
+    let error = tree.semantic(input).unwrap().error_message.unwrap();
+    assert_eq!(tree.semantic(error).unwrap().name, "Problem");
+    assert_eq!(tree.refused(), 0);
+
+    host.sync(&mut tree, None, &plain).unwrap();
+    assert_eq!(tree.focused(), Some(input));
+    assert_eq!(tree.semantic(input).unwrap().error_message, None);
+    assert!(!tree.semantics().any(|s| s.name == "Problem"));
+    assert_eq!(tree.len(), 5);
+    assert_eq!(tree.refused(), 0);
 }
