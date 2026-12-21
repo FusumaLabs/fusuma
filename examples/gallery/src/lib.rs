@@ -7,6 +7,9 @@
 //! what changed drawn on any [`Renderer`]. `no_std`, no allocator.
 #![no_std]
 
+#[cfg(all(feature = "q2-label-probe", not(test)))]
+extern crate std;
+
 #[cfg(feature = "charts")]
 mod charts;
 mod code;
@@ -2640,6 +2643,10 @@ impl Showcase {
         // The app knows its device from the start, and the tree is there for a host that looks before it draws.
         let device = *s.app.screen();
         s.send(Msg::Device(device));
+        #[cfg(feature = "q2-label-probe")]
+        if let Some(scale) = q2_label::requested_text_scale() {
+            s.set_text_scale(scale);
+        }
         s
     }
 
@@ -3046,7 +3053,76 @@ impl Showcase {
     /// The renderer's error.
     pub fn frame<R: Renderer>(&mut self, renderer: &mut R) -> Result<Option<Rect>, R::Error> {
         self.settle();
+        #[cfg(feature = "q2-label-probe")]
+        if q2_label::enabled() {
+            std::eprintln!(
+                "Q2 gallery frame text_scale_percent={} display_scale_percent={} design={:?} dark={}",
+                self.text_scale(),
+                self.env().scale(),
+                self.model().palette.design(),
+                self.model().dark
+            );
+            return fusuma::q2_label_probe::with_label_observer(q2_label::observe, || {
+                self.app.paint(renderer)
+            });
+        }
         self.app.paint(renderer)
+    }
+}
+
+#[cfg(feature = "q2-label-probe")]
+mod q2_label {
+    use fusuma::q2_label_probe::LabelDraw;
+    use std::sync::OnceLock;
+
+    // This is the existing gallery title card's actual label, not a second sample.
+    pub(super) const SAMPLE: &str = "Inter Bold: titles";
+
+    pub(super) fn enabled() -> bool {
+        static ENABLED: OnceLock<bool> = OnceLock::new();
+        *ENABLED.get_or_init(|| std::env::var_os("FUSUMA_Q2_PROBE").is_some())
+    }
+
+    // The existing probe variable also accepts e.g. `scale:150` for a controlled
+    // gallery text-scale comparison; other values retain their old enable-only meaning.
+    fn parse_text_scale(value: &str) -> Option<u32> {
+        value
+            .strip_prefix("scale:")?
+            .parse()
+            .ok()
+            .filter(|n| (50..=400).contains(n))
+    }
+
+    pub(super) fn requested_text_scale() -> Option<u32> {
+        std::env::var("FUSUMA_Q2_PROBE")
+            .ok()
+            .and_then(|s| parse_text_scale(&s))
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn scale_recipe_requires_an_explicit_valid_value() {
+        assert_eq!(parse_text_scale("scale:150"), Some(150));
+        for value in ["1", "", "scale:49", "scale:401", "scale:no"] {
+            assert_eq!(parse_text_scale(value), None);
+        }
+    }
+
+    pub(super) fn observe(draw: LabelDraw<'_>) {
+        if draw.original == SAMPLE {
+            std::eprintln!(
+                "Q2 gallery label draw_attempt original={:?} shown={:?} role={:?} style={:?} measured={:?} label_clip={:?} at={:?} theme_text={:?} theme_fonts={:?}",
+                draw.original,
+                draw.shown,
+                draw.role,
+                draw.style,
+                draw.measured,
+                draw.label_clip,
+                draw.at,
+                draw.theme.text,
+                draw.theme.fonts
+            );
+        }
     }
 }
 
@@ -3240,6 +3316,71 @@ mod tests {
     use super::*;
     use fusuma::Icon;
     use fusuma::render::{Point, Probe};
+
+    #[cfg(feature = "q2-label-probe")]
+    #[test]
+    fn q2_live_label_follows_gallery_theme_and_text_scale() {
+        use fusuma::q2_label_probe::{LabelDraw, with_label_observer};
+        use fusuma::render::{Size, TextStyle};
+        use std::{cell::RefCell, string::String, vec::Vec};
+        std::thread_local! {
+            static SEEN: RefCell<Vec<(String, fusuma::TextRole, TextStyle, Size)>> = const { RefCell::new(Vec::new()) };
+        }
+        fn capture(draw: LabelDraw<'_>) {
+            if draw.original == super::q2_label::SAMPLE {
+                SEEN.with(|s| {
+                    s.borrow_mut()
+                        .push((draw.shown.into(), draw.role, draw.style, draw.measured))
+                });
+            }
+        }
+        fn draw(
+            s: &mut Showcase,
+            r: &mut fusuma::sumie::Rgba,
+        ) -> (String, fusuma::TextRole, TextStyle, Size) {
+            SEEN.with(|v| v.borrow_mut().clear());
+            s.invalidate();
+            with_label_observer(capture, || s.frame(r).unwrap());
+            SEEN.with(|v| {
+                v.borrow()
+                    .last()
+                    .cloned()
+                    .expect("existing Typography title label was painted")
+            })
+        }
+        // The external probe is deliberately off here so it does not install its own observer.
+        assert!(
+            !super::q2_label::enabled(),
+            "unset FUSUMA_Q2_PROBE for this test"
+        );
+        let mut s = Showcase::new(1600, 1000);
+        s.set_start(Some("Typography"), Some(false), None, true, false);
+        let mut r = fusuma::sumie::new(1600, 1000).unwrap();
+        let light = draw(&mut s, &mut r);
+        assert_eq!(light.1, fusuma::TextRole::Title);
+        assert_eq!(light.2.size, s.theme().text_style(light.1).size);
+        assert_eq!(light.2.font, s.theme().text_style(light.1).font);
+        assert_eq!(light.3, r.measure_text(&light.0, &light.2));
+        s.set_start(None, Some(true), None, true, false);
+        let dark = draw(&mut s, &mut r);
+        assert_ne!(
+            light.2.color, dark.2.color,
+            "actual resolved paint color follows light/dark"
+        );
+        s.set_text_scale(150);
+        let scaled = draw(&mut s, &mut r);
+        assert!(
+            scaled.2.size > dark.2.size,
+            "actual resolved title size follows text scale"
+        );
+        assert_eq!(scaled.2.size, s.theme().text_style(scaled.1).size);
+        assert_eq!(scaled.3, r.measure_text(&scaled.0, &scaled.2));
+        s.set_design(1);
+        let design = draw(&mut s, &mut r);
+        assert_eq!(design.2.font, s.theme().text_style(design.1).font);
+        assert_eq!(design.2.size, s.theme().text_style(design.1).size);
+        assert_ne!(s.model().palette.design(), Design::Fusuma);
+    }
 
     fn app() -> (Showcase, fusuma::sumie::Rgba) {
         let mut s = Showcase::new(1024, 600);

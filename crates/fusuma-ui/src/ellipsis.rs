@@ -234,6 +234,53 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "q2-label-probe")]
+    #[test]
+    fn q2_observes_the_same_ellipsized_label_as_the_renderer() {
+        use crate::q2_label_probe::{LabelDraw, with_label_observer};
+        use std::{cell::RefCell, string::String, vec::Vec};
+        std::thread_local! {
+            static SEEN: RefCell<Vec<(String, String, i32, TextRole, fusuma_render::TextStyle, Size)>> = const { RefCell::new(Vec::new()) };
+        }
+        fn capture(draw: LabelDraw<'_>) {
+            SEEN.with(|s| {
+                s.borrow_mut().push((
+                    draw.original.into(),
+                    draw.shown.into(),
+                    draw.at.x,
+                    draw.role,
+                    draw.style,
+                    draw.measured,
+                ))
+            });
+        }
+        let mut r = Said(sumie::new(200, 80).unwrap(), Vec::new(), Vec::new());
+        let theme = Theme::DARK;
+        let mut tree = Tree::<8>::new();
+        let root = tree
+            .column(None, Style::new().align(CrossAlign::Start))
+            .unwrap();
+        let label = tree
+            .label(Some(root), "A label far too long for it", TextRole::Body)
+            .unwrap();
+        tree.set_style(label, Style::new().width(Length::Fixed(70)).padding(4));
+        tree.update(&r, &theme, Rect::new(0, 0, 200, 80));
+        SEEN.with(|s| s.borrow_mut().clear());
+        with_label_observer(capture, || tree.paint(&mut r, &theme).unwrap());
+        SEEN.with(|s| {
+            let seen = s.borrow();
+            assert_eq!(seen.len(), 1);
+            let (original, shown, x, role, style, measured) = &seen[0];
+            assert_eq!(original, "A label far too long for it");
+            assert_eq!(shown, &r.1[0]);
+            assert!(shown.ends_with(DOTS));
+            assert_eq!(*x, r.2[0]);
+            assert_eq!(*role, TextRole::Body);
+            assert_eq!(*style, theme.text_style(TextRole::Body));
+            assert_eq!(*measured, r.0.measure_text(shown, style));
+        });
+    }
+
     #[test]
     fn a_label_narrower_than_its_text_is_drawn_with_an_ellipsis_that_fits_its_box() {
         let theme = Theme::DARK;

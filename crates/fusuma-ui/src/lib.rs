@@ -2,6 +2,12 @@
 #![cfg_attr(not(test), no_std)]
 #[cfg(feature = "alloc")]
 extern crate alloc;
+#[cfg(feature = "q2-label-probe")]
+extern crate std;
+
+#[cfg(feature = "q2-label-probe")]
+#[doc(hidden)]
+pub mod q2_label_probe;
 
 mod anchor;
 mod anim;

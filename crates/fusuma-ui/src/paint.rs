@@ -620,7 +620,20 @@ impl<const N: usize> Tree<N> {
                 };
                 let size = r.measure_text(shown, &style);
                 let at = Point::new(inner.x, centred(rect, size).y);
-                Self::in_clip(r, rect, |r| r.draw_text(shown, at, &style))
+                Self::in_clip(r, rect, |r| {
+                    #[cfg(feature = "q2-label-probe")]
+                    crate::q2_label_probe::observe(crate::q2_label_probe::LabelDraw {
+                        original: text.as_str(),
+                        shown,
+                        role,
+                        style,
+                        measured: size,
+                        label_clip: rect,
+                        at,
+                        theme,
+                    });
+                    r.draw_text(shown, at, &style)
+                })
             }
             Kind::Tab { .. } => self.paint_tab(i, r, theme),
             Kind::Paragraph { .. } => self.paint_paragraph(i, r, theme),
