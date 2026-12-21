@@ -36,7 +36,7 @@ def inventory [f: record] {
     {source_revision: $f.revision, version: '1.2.3', packages: $packages} | to json --raw | save --force --raw $f.manifest
 }
 
-export def fixture [] {
+export def fixture [lock?: string] {
     let root = $'/tmp/sumie/registry-archive-fixture-(random uuid)'
     let repo = ($root | path join 'repo')
     let registry = ($root | path join 'registry')
@@ -58,6 +58,10 @@ version.workspace = true
 ' | save --raw ($dir | path join 'Cargo.toml')
     }
     git $repo -- add Cargo.toml crates scripts/project.nu | ignore
+    if $lock != null {
+        $lock | save --raw ($repo | path join 'Cargo.lock')
+        git $repo -- add Cargo.lock | ignore
+    }
     git $repo -- commit --quiet -m candidate | ignore
     let revision = (git $repo -- rev-parse HEAD)
     let receipt = ($root | path join 'approval.json')
