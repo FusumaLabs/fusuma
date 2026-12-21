@@ -20,8 +20,9 @@ pub enum Length {
     Fixed(u32),
     /// A share of the room that is left, in proportion to the weight (0 counts as 1).
     Fill(u16),
-    /// This percent (0 to 100) of the room inside its parent, along a row or column. Where the parent has no room of its own to measure
-    /// against (it scrolls, or is a flow or grid) it counts as `Content`, as in CSS.
+    /// This whole percent (0 to 255) of the room inside its parent, along a row or column; values above 100 may overflow the
+    /// parent. Resolution rounds to the nearest pixel with half pixels rounded up, saturating at `u32::MAX`. Where the parent has
+    /// no room of its own to measure against (it scrolls, or is a flow or grid) it counts as `Content`, as in CSS.
     Percent(u8),
     /// A percentage in hundredths of one percent: 1,250 means 12.50%.
     /// Resolution rounds to the nearest pixel, with exact half pixels rounded up;
@@ -39,18 +40,16 @@ impl Length {
     /// Resolve a percentage against a definite pixel size, or return `None` for other lengths.
     #[must_use]
     pub const fn percent_of(self, room: u32) -> Option<u32> {
-        match self {
-            Self::Percent(p) => Some(((room as u64 * p as u64 + 50) / 100) as u32),
-            Self::PercentBasisPoints(p) => {
-                let pixels = (room as u64 * p as u64 + 5_000) / 10_000;
-                Some(if pixels > u32::MAX as u64 {
-                    u32::MAX
-                } else {
-                    pixels as u32
-                })
-            }
-            _ => None,
-        }
+        let pixels = match self {
+            Self::Percent(p) => (room as u64 * p as u64 + 50) / 100,
+            Self::PercentBasisPoints(p) => (room as u64 * p as u64 + 5_000) / 10_000,
+            _ => return None,
+        };
+        Some(if pixels > u32::MAX as u64 {
+            u32::MAX
+        } else {
+            pixels as u32
+        })
     }
 }
 
