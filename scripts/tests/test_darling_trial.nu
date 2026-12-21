@@ -1,10 +1,32 @@
 #!/usr/bin/env nu
 use std/assert
 use runner.nu *
-use ../ci/darling_trial.nu [safe_runner test_executable result trial_receipt limited]
+use ../ci/darling_trial.nu [safe_runner test_executable result trial_receipt limited zigbuild_version]
 
 def artifact [name: string, source: string, executable: any, is_test: bool] {
     {reason: compiler-artifact, profile: {test: $is_test}, target: {name: $name, kind: [lib], src_path: $source}, executable: $executable} | to json --raw
+}
+
+def 'test darling: zigbuild version uses top-level command and preserves failures' [] {
+    let dir = (^mktemp -d | str trim | path expand --strict)
+    let cargo = ($dir | path join 'cargo')
+    let zigbuild = ($dir | path join 'cargo-zigbuild')
+    '#!/usr/bin/env nu
+exit 2
+' | save $cargo
+    '#!/usr/bin/env nu
+def main [--version] {
+    if not $version { exit 3 }
+    if ($env.FAKE_ZIGBUILD_FAILURE? | default "") == "yes" { exit 19 }
+    print "cargo-zigbuild 0.25.0"
+}
+' | save $zigbuild
+    ^chmod +x $cargo $zigbuild
+    let path = ($env.PATH | prepend $dir)
+    let version = (with-env {PATH: $path} { zigbuild_version })
+    assert equal $version 'cargo-zigbuild 0.25.0'
+    let failed = (try { with-env {PATH: $path, FAKE_ZIGBUILD_FAILURE: yes} { zigbuild_version }; false } catch { true })
+    assert $failed
 }
 
 def 'test darling: host and event preflight fails closed' [] {
