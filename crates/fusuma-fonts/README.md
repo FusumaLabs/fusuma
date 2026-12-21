@@ -59,12 +59,14 @@ that is not linked names the feature that links it. With the `fusuma` facade: `f
 `fonts-material`, `fonts-legible`, `fonts-plex`, `fonts-noto`, `fonts-all`.
 
 **Atlases** (feature `atlas`): every glyph of every linked face rasterised to 4-bit coverage at the line heights in
-`[fonts] sizes` of the file `FUSUMA_SETTINGS` names (else 10, 15 and 20), with `fusuma-text`'s em and baseline, about
-40 KB a face. sumie blends them; held to sumie drawing the same fonts at run time. Only regular and bold
-atlases are generated: Medium uses regular and Semibold uses bold. Bitmap text ignores weight. Runtime and atlas
-pixels therefore intentionally differ for those roles. `fusuma-text` enables `runtime-weights` transitively;
-a dependency graph without runtime text does not embed the two new font files. Cargo feature unification can
-enable them if another dependency uses runtime text.
+`[fonts] sizes` of the file `FUSUMA_SETTINGS` names (else 10, 15 and 20), about 40 KB a face. Atlas sizes
+name line heights: their em is `line * 100 / 121` and their baseline follows the face's ascent. This discrete
+embedded contract differs from runtime vector text, where size names the em and the line height defaults to 125%.
+Sumie blends the atlas coverage and selects a strike no larger than the requested line (or the smallest).
+Only regular and bold atlases are generated: Medium uses regular and Semibold uses bold. Bitmap text ignores
+weight. Runtime and atlas pixels therefore intentionally differ for those roles. `fusuma-text` enables
+`runtime-weights` transitively; a dependency graph without runtime text does not embed the two new font files.
+Cargo feature unification can enable them if another dependency uses runtime text.
 
 ## The catalog
 

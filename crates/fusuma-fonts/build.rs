@@ -412,8 +412,9 @@ mod atlas {
         name: &'a str,
     }
 
-    /// One face at one line height. Metrics follow `fusuma-text`: a line of `n` pixels is a font of `n * 100 / 121`
-    /// pixels per em, and the baseline is the font's ascent below the top of the line.
+    /// One face at one atlas line height. This discrete embedded-text domain uses an em of
+    /// `line * 100 / 121`, unlike runtime vector text where size names the em. The baseline is
+    /// the font's ascent below the top of the line.
     fn one(
         font: &FontRef<'_>,
         face: &Face<'_>,

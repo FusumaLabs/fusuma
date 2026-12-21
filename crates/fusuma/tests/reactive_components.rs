@@ -2543,6 +2543,28 @@ fn regression_stat_change_is_soft_readable_and_idle() {
 }
 
 #[test]
+#[cfg(all(feature = "text", feature = "fonts-fusuma"))]
+fn regression_single_line_field_fits_the_vector_line_box() {
+    let mut theme = Theme::FUSUMA;
+    theme.text.body = 64;
+    let screen = sumie::new(300, 200).unwrap();
+    let line = screen
+        .measure_text("M", &theme.text_style(fusuma::TextRole::Body))
+        .h;
+    assert!(line > theme.control());
+    let mut tree = Tree::<4>::new();
+    let root = tree.column(None, Style::new()).unwrap();
+    let field = tree.text_input(Some(root), "Example").unwrap();
+    assert!(tree.focus(field));
+    tree.update(&screen, &theme, Rect::new(0, 0, 300, 200));
+    let rect = tree.rect(field).unwrap();
+    assert!(rect.h >= line + 2 * theme.pad_sm());
+    let caret = tree.text_cursor().unwrap();
+    assert_eq!(caret.h, line);
+    assert!(caret.y >= rect.y && caret.bottom() <= rect.bottom());
+}
+
+#[test]
 fn regression_tonal_icon_button_fits_and_keeps_interaction_and_idle() {
     use fusuma_ui::{ButtonState, ButtonVariant};
     let icon = fusuma::Icon::Share;
@@ -2554,12 +2576,9 @@ fn regression_tonal_icon_button_fits_and_keeps_interaction_and_idle() {
     ] {
         for colors in [palette.dark, palette.light] {
             for density in [fusuma::Density::Compact, fusuma::Density::Comfortable] {
-                // The built-in bitmap face is wider than the default linked fonts.
-                let widths = if cfg!(feature = "text") {
-                    [120, 160]
-                } else {
-                    [160, 200]
-                };
+                // This is the full-fit fixture, not the narrow/ellipsis case.  Leave room for
+                // both the vector-em and the wider built-in bitmap text contracts.
+                let widths = [200, 240];
                 for width in widths {
                     let theme = base.with_colors(colors).with_density(density);
                     let bounds = Rect::new(0, 0, width, 120);
@@ -2593,7 +2612,10 @@ fn regression_tonal_icon_button_fits_and_keeps_interaction_and_idle() {
                     let text_w = screen
                         .measure_text("Share", &theme.text_style(fusuma::TextRole::Body))
                         .w;
-                    let pad = theme.m3.map_or(theme.pad_md(), |m| m.size.button_padding);
+                    let pad = theme.m3.map_or(theme.pad_md(), |m| {
+                        ((u64::from(m.size.button_padding) * u64::from(theme.m3_scale) + 50) / 100)
+                            as u32
+                    });
                     assert!(
                         rect.w >= icon_w + theme.spacing.sm + text_w + 2 * pad,
                         "full icon and label fit {width}: {rect:?}"

@@ -56,6 +56,9 @@ pollster = { workspace = true, optional = true }
 
 [dev-dependencies]
 allocation-counter = "0.8.1"
+# Matched fractional-em reference for the embedded atlas tests.
+parley.workspace = true
+fusuma-text.workspace = true
 fusuma-render = { workspace = true, features = ["conformance"] }
 # The reference smooth text is held to: Vello drawing the same fonts.
 vello-oracle.workspace = true

@@ -1342,6 +1342,41 @@ mod tests {
         assert_eq!(t.rect(a).unwrap().h, THEME.control_height);
     }
 
+    #[test]
+    fn single_line_field_reserves_the_measured_line_and_keeps_fixed_height() {
+        let mut theme = THEME;
+        theme.text.body = 90;
+        struct Tall;
+        impl fusuma_render::Measure for Tall {
+            fn measure_text(&self, text: &str, style: &TextStyle) -> fusuma_render::Size {
+                fusuma_render::Size::new((text.len() as u32) * 8, style.size + 5)
+            }
+        }
+        let line = fusuma_render::Measure::measure_text(
+            &Tall,
+            "M",
+            &theme.text_style(crate::theme::TextRole::Body),
+        )
+        .h;
+        assert!(line > theme.control());
+        let mut t = Tree::<4>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let field = t.text_input(Some(root), "abc").unwrap();
+        let fixed = t.text_input(Some(root), "fixed").unwrap();
+        t.set_style(fixed, Style::new().height(Length::Fixed(12)));
+        assert!(t.focus(field));
+        t.update(&Tall, &theme, Rect::new(0, 0, 300, 300));
+        let rect = t.rect(field).unwrap();
+        assert_eq!(rect.h, line + 2 * theme.pad_sm());
+        let caret = t.text_cursor().unwrap();
+        assert!(caret.y >= rect.y && caret.bottom() <= rect.bottom());
+        assert_eq!(
+            t.rect(fixed).unwrap().h,
+            12,
+            "explicit constraints still win"
+        );
+    }
+
     fn area(initial: &str, rows: u8) -> (Tree<8>, NodeId) {
         let mut t = Tree::<8>::new();
         let root = t

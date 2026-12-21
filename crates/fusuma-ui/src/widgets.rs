@@ -657,12 +657,19 @@ impl<const N: usize> Tree<N> {
                         .saturating_add(theme.spacing.xs.saturating_mul(2)),
                 )
             }
-            Kind::TextInput { .. } => Size::new(
-                theme.control().saturating_mul(6),
-                theme.m3.map_or(theme.control(), |m| {
-                    theme.m3_px(m.size.field_height).max(theme.control())
-                }),
-            ),
+            Kind::TextInput { .. } => {
+                let line = r.measure_text("M", &body).h;
+                let padded = line.saturating_add(theme.pad_sm().saturating_mul(2));
+                Size::new(
+                    theme.control().saturating_mul(6),
+                    theme
+                        .m3
+                        .map_or(theme.control(), |m| {
+                            theme.m3_px(m.size.field_height).max(theme.control())
+                        })
+                        .max(padded),
+                )
+            }
             Kind::Chart { .. } if theme.cells => Size::new(24, 4),
             Kind::Chart { .. } => Size::new(
                 theme.control().saturating_mul(6),

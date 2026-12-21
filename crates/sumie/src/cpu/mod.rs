@@ -8093,7 +8093,79 @@ mod atlas_text_tests {
         );
     }
 
-    /// Kerning: pairs such as "AV" and "To" sit closer, as a shaper sets them, so a line is as wide as Vello's.
+    // Independent fractional-em reference for the atlas domain.  Atlas slots name line heights;
+    // their generated outlines use line * 100 / 121 pixels per em, not the vector backend's
+    // new `TextStyle::size` em. Shape the actual face at that em and draw through Vello, with
+    // the atlas baseline so the comparison does not accidentally compare different line boxes.
+    #[cfg(not(feature = "text"))]
+    fn atlas_reference(text: &str, font: Font, line: u32, w: u32, h: u32) -> (u32, Vec<u8>) {
+        use parley::fontique::Blob;
+        use parley::layout::PositionedLayoutItem;
+        use parley::{FontContext, FontFamily, FontWeight, LayoutContext, StyleProperty};
+        use std::sync::Arc;
+        use vello_oracle::Scene;
+
+        let face = match font {
+            Font::Sans => fusuma_fonts::Face::Sans,
+            Font::SansBold => fusuma_fonts::Face::SansBold,
+            Font::Mono => fusuma_fonts::Face::Mono,
+            _ => panic!("the reference is for atlas faces only"),
+        };
+        let set = fusuma_fonts::FontSet::default_set();
+        let (family, file) = set.file(face).unwrap();
+        let atlas = fusuma_fonts::atlas::for_face(&set, face, line).unwrap();
+        assert_eq!(
+            u32::from(atlas.line),
+            line,
+            "compare the requested strike, not a fallback"
+        );
+        let em = line as f32 * 100.0 / 121.0;
+        let mut fonts = FontContext::new();
+        fonts
+            .collection
+            .register_fonts(Blob::new(Arc::new(file.data)), None);
+        let mut layouts = LayoutContext::<()>::new();
+        let mut builder = layouts.ranged_builder(&mut fonts, text, 1.0, true);
+        builder.push_default(StyleProperty::FontSize(em));
+        builder.push_default(StyleProperty::FontFamily(FontFamily::named(family.name)));
+        builder.push_default(StyleProperty::FontWeight(FontWeight::new(if file.bold {
+            700.0
+        } else {
+            400.0
+        })));
+        let mut layout = builder.build(text);
+        layout.break_all_lines(None);
+        let mut scene = vello_oracle::CpuScene::new(w, h).unwrap();
+        scene.set_paint(vello_oracle::common::PaintType::Solid(
+            vello_oracle::common::color::AlphaColor::from_rgba8(255, 255, 255, 255),
+        ));
+        for line in layout.lines() {
+            for item in line.items() {
+                let PositionedLayoutItem::GlyphRun(run) = item else {
+                    continue;
+                };
+                let mut x = run.offset();
+                let glyphs: Vec<fusuma_text::Glyph> = run
+                    .glyphs()
+                    .map(|g| {
+                        let placed = fusuma_text::Glyph {
+                            id: g.id,
+                            x: x + g.x,
+                            y: f32::from(atlas.baseline) - g.y,
+                        };
+                        x += g.advance;
+                        placed
+                    })
+                    .collect();
+                assert!(scene.draw_glyphs(run.run().font(), em, &glyphs, (2.0, 2.0)));
+            }
+        }
+        let pixels = scene.pixels().chunks_exact(4).map(|p| p[1]).collect();
+        (layout.width().ceil() as u32, pixels)
+    }
+
+    /// Kerning closes pairs and brings atlas advances near a matched-em Parley layout.
+    #[cfg(not(feature = "text"))]
     #[test]
     fn kerned_text_is_as_wide_as_vellos() {
         let set = fusuma_fonts::FontSet::default_set();
@@ -8107,13 +8179,9 @@ mod atlas_text_tests {
         ] {
             let mut a = screen(200, 40);
             a.set_fonts(set);
-            let mut v = vello_oracle::new(200, 40).unwrap();
-            v.set_fonts(set);
             let style = TextStyle::new(size, Color::WHITE).font(Font::Sans);
-            let (wa, wv) = (
-                a.measure_text(text, &style).w,
-                v.measure_text(text, &style).w,
-            );
+            let wa = a.measure_text(text, &style).w;
+            let (wv, _) = atlas_reference(text, Font::Sans, size, 200, 40);
             // What it would be with no kerning: the advances alone.
             let atlas =
                 fusuma_fonts::atlas::for_face(&set, fusuma_fonts::Face::Sans, size).unwrap();
@@ -8139,10 +8207,11 @@ mod atlas_text_tests {
         assert_eq!(closer, 5, "every line is nearer Vello's with kerning");
     }
 
-    /// The atlas draws the same text as Vello with the same font: the same ink in the same place. Not the same
-    /// pixels: Vello hints and kerns, the atlas does neither, and positions glyphs on whole pixels.
+    /// Compare matched em and baseline, not the unrelated vector default size; rasterization and
+    /// glyph positioning still differ, so this is not pixel identity.
     #[test]
-    fn smooth_text_looks_like_vellos() {
+    #[cfg(not(feature = "text"))]
+    fn smooth_atlas_text_looks_like_matched_vello() {
         for (font, size) in [
             (Font::Sans, 10),
             (Font::Sans, 15),
@@ -8153,10 +8222,9 @@ mod atlas_text_tests {
             let text = "Settings 42 ș";
             let (w, h) = (180u32, 32u32);
             let mut a = screen(w as u16, h as u16);
-            let mut v = vello_oracle::new(w, h).unwrap();
             paint(&mut a, text, font, size);
-            paint(&mut v, text, font, size);
-            let (pa, pv) = (grey(&a, w, h), grey(&v, w, h));
+            let (_, pv) = atlas_reference(text, font, size, w, h);
+            let pa = grey(&a, w, h);
             let ink = |p: &[u8]| p.iter().map(|&g| u64::from(g)).sum::<u64>();
             let (ia, iv) = (ink(&pa), ink(&pv));
             let ratio = ia as f64 / iv as f64;
