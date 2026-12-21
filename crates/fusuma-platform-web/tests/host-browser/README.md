@@ -2,6 +2,14 @@
 
 This fixture loads the **actual `fusuma-showcase-web` gallery and `fusuma-platform-web` host**, not a copy of the input code. It tests the CPU path, the semantic DOM copy, and (when a real WebGPU adapter is available) destruction of the real `GPUDevice` and the resulting CPU canvas replacement. It adds no production test API or dependency. Nothing here has run until the results and environment are recorded.
 
+## Remote Chromium evidence
+
+The manually dispatched **Web host browser evidence** workflow builds the actual GPU-enabled gallery, forces its CPU renderer in Chromium, and runs this fixture's complete synthetic suite. It separately queries Chromium's accessibility tree for the selected semantic field, sends a browser-injected trusted Backspace to the outside field, and runs the existing private-module deadline browser fixture. The job fails for missing/failed/skipped checks, missing Chromium or build inputs, changed source/artifact hashes, browser errors, or missing provenance. It does not silently turn an unavailable capability into success.
+
+The Nushell driver (`scripts/ci/web_host.nu`) owns source/tool preflight, artifact hashes and receipt validation; the JavaScript next to this fixture is limited to its Chromium/CDP browser adapter and browser-specific policies. The `preflight.json` record binds a clean checkout to the dispatch commit and run/attempt, tools and browser; `result.json` includes the checks, CPU subresults, AX nodes, and SHA-256 hashes of both generated packages. Only these JSON records, the browser receipt and a possible browser failure record are uploaded, for seven days; browser profiles and screenshots are excluded. Compare the workflow's commit/run identity before using its evidence. A failed/incomplete workflow or missing result artifact is not a pass. These are test logs with synthetic values, not a place to record personal or operator-entered data.
+
+This remote run **does not** test GPU loss or an OS IME, physical keyboard/touch, screen reader, full accessibility conformance, or the real host's deadline registration/console-error path. The private deadline fixture covers its private Rust callback modules only. Browser-injected `isTrusted` input is not proof of physical input. Preserve the separate owner-operated checks below and keep AUD-04/AUD-08 open until their remaining acceptance evidence is obtained. The workflow and driver must first be dispatched and reviewed; source-only unit tests do not establish that the workflow runs successfully.
+
 ## Build and serve
 
 The classification and assertion helpers can be checked without a build or browser:

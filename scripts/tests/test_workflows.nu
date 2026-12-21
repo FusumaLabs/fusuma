@@ -32,6 +32,46 @@ def "test workflows: both hosts have the same workflows" [] {
     assert equal $gh (workflows ".gitea" | where $it != "actions-update.yml")
 }
 
+def "test regression_workflows: web host evidence is equivalent and prerequisites precede compilation" [] {
+    let read = {|host| open (root | path join $host workflows web-host.yml) }
+    let gh = (do $read '.github')
+    let gt = (do $read '.gitea')
+    let audit = {|wf|
+        $wf.jobs.browser.steps | get -o run | compact | where {|run|
+            ( ($run | str starts-with 'cargo ') or ($run | str starts-with 'wasm-bindgen ') or
+              ($run | str starts-with 'node --test ') or ($run | str starts-with 'nu scripts/tests/test_web_host.nu') or
+              ($run | str starts-with 'nu scripts/ci/web_host.nu') )
+        }
+    }
+    let runs = (do $audit $gh)
+    assert equal (do $audit $gt) $runs 'both hosts must build and run the same browser evidence'
+    for required in [
+        'cargo install wasm-bindgen-cli --version 0.2.130 --locked'
+        'nu scripts/tests/test_web_host.nu'
+        'nu scripts/ci/web_host.nu preflight'
+        'cargo build --locked --release --target wasm32-unknown-unknown -p fusuma-showcase-web --features gpu'
+        'cargo build --locked --release --target wasm32-unknown-unknown --target-dir target/audit-web/deadline-target --manifest-path crates/fusuma-platform-web/tests/deadline-browser/Cargo.toml'
+        'nu scripts/ci/web_host.nu run'
+    ] { assert ($required in $runs) $"missing evidence step: ($required)" }
+    let upload = {|wf| $wf.jobs.browser.steps | where {|s| ($s.uses? | default '') | str starts-with 'actions/upload-artifact@' } | first }
+    assert equal (do $upload $gt | get with.path) (do $upload $gh | get with.path) 'both hosts retain the same receipts'
+    for wf in [$gh $gt] {
+        assert ('workflow_dispatch' in ($wf.on | columns)) 'browser evidence remains manually dispatched'
+        let steps = $wf.jobs.browser.steps
+        let apt = ($steps | enumerate | where {|s| ($s.item.run? | default '') | str starts-with 'nu scripts/ci/apt.nu' } | get index.0)
+        let compile = ($steps | enumerate | where {|s| ($s.item.run? | default '') | str starts-with 'cargo ' } | get index.0)
+        assert ($apt < $compile) 'system packages precede even cargo install'
+        let node = ($steps | where {|s| ($s.uses? | default '') | str starts-with 'actions/setup-node@' } | first)
+        assert equal ($node.with.node-version | into string) '24'
+        let upload = ($steps | where {|s| ($s.uses? | default '') | str starts-with 'actions/upload-artifact@' } | first)
+        assert equal $upload.if 'always()'
+        assert equal $upload.with.if-no-files-found 'error'
+        assert equal $upload.with.retention-days 7
+        assert ($upload.with.path | str contains 'target/audit-web/result.json')
+        assert not ($upload.with.path | str contains 'chrome-')
+    }
+}
+
 def "test workflows: gitea bumps its actions nightly" [] {
     assert equal (cron ".gitea" "actions-update.yml") ["45 2 * * *"]
     assert (root | path join ".github" "dependabot.yml" | path exists) "GitHub uses Dependabot"
