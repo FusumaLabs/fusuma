@@ -72,10 +72,22 @@ export def recheck-receipt [receipt: record, current: binary] {
     $receipt
 }
 
+# `$nu.os-info.name` identifies the OS, while `sys host.name` can identify a
+# Linux distribution (for example Ubuntu) instead of the Linux kernel.
+export def stat-arguments [os: string] {
+    if $os == 'linux' {
+        ['-c' '%d:%i' '--']
+    } else if $os in ['macos' 'freebsd' 'openbsd' 'netbsd'] {
+        ['-f' '%d:%i' '--']
+    } else {
+        error make {msg: $'unsupported host for filesystem identity: ($os)'}
+    }
+}
+
 # Use device + inode, not only spelling or inode. Fail closed on hosts without
 # a supported stat implementation or when stat cannot establish identity.
 def directory-id [path: path] {
-    let host = (sys host | get name)
+    let args = (stat-arguments $nu.os-info.name)
     let tool = if ('/usr/bin/stat' | path exists) {
         '/usr/bin/stat'
     } else if ('/bin/stat' | path exists) {
@@ -83,13 +95,7 @@ def directory-id [path: path] {
     } else {
         error make {msg: 'trusted system stat not found'}
     }
-    let result = if $host == 'Linux' {
-        do { ^$tool -c '%d:%i' -- $path } | complete
-    } else if $host in ['Darwin' 'FreeBSD' 'OpenBSD' 'NetBSD'] {
-        do { ^$tool -f '%d:%i' -- $path } | complete
-    } else {
-        error make {msg: $'unsupported host for filesystem identity: ($host)'}
-    }
+    let result = (do { ^$tool ...$args $path } | complete)
     let value = ($result.stdout | str trim)
     if $result.exit_code != 0 or not ($value =~ '^[0-9]+:[0-9]+$') or (($value | split row ':' | get 1) == '0') {
         error make {msg: $'cannot establish directory identity: ($path)'}

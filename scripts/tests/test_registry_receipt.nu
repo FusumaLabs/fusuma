@@ -2,11 +2,28 @@
 # Pure Nu fixtures. Creates unique, tiny /tmp/sumie fixtures; never cleans others' data.
 use std/assert
 use runner.nu *
-use ../registry/receipt.nu [strict-json recheck-receipt assert-fresh-output verify-input recheck-input]
+use ../registry/receipt.nu [strict-json recheck-receipt assert-fresh-output verify-input recheck-input stat-arguments]
 
 
 def rejected [body: closure] {
     try { do $body | ignore; false } catch { true }
+}
+
+def rejection-message [body: closure] {
+    try { do $body | ignore; '' } catch {|err| $err.msg }
+}
+
+def 'test registry output: stat arguments use OS identity and fail closed' [] {
+    assert equal (stat-arguments 'linux') ['-c' '%d:%i' '--']
+    for os in ['macos' 'freebsd' 'openbsd' 'netbsd'] {
+        assert equal (stat-arguments $os) ['-f' '%d:%i' '--']
+    }
+    for os in ['Ubuntu' 'windows' 'unknown'] {
+        assert (rejected { stat-arguments $os })
+    }
+    # The pure dispatch test alone would not catch wiring it to sys host.name.
+    let source = (open --raw ($env.CURRENT_FILE | path dirname | path join '../registry/receipt.nu'))
+    assert ($source | str contains 'let args = (stat-arguments $nu.os-info.name)')
 }
 
 def fixture [] {
@@ -103,7 +120,7 @@ def 'test registry output: symlink ancestor into registry rejected' [] {
     let alias = ($f.root | path join 'alias')
     link ($f.registry | path join 'nested') $alias
     let output = ($alias | path join 'new' 'child')
-    assert (rejected { assert-fresh-output $output $f.registry })
+    assert ((rejection-message { assert-fresh-output $output $f.registry }) | str contains 'output is at or below input registry')
     assert (not ($output | path exists -n))
 }
 
@@ -132,7 +149,7 @@ def 'test registry output: actual case-insensitive alias rejected' [] {
     let f = (fixture)
     let alias = ($f.root | path join 'REGISTRY')
     if ($alias | path exists) {
-        assert (rejected { assert-fresh-output ($alias | path join 'nested' 'new') $f.registry })
+        assert ((rejection-message { assert-fresh-output ($alias | path join 'nested' 'new') $f.registry }) | str contains 'output is at or below input registry')
     } else {
         print 'case-insensitive filesystem unavailable: fixture skipped'
     }
