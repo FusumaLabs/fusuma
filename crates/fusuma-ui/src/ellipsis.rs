@@ -239,19 +239,27 @@ mod tests {
     fn q2_observes_the_same_ellipsized_label_as_the_renderer() {
         use crate::q2_label_probe::{LabelDraw, with_label_observer};
         use std::{cell::RefCell, string::String, vec::Vec};
+        struct ObservedLabel {
+            original: String,
+            shown: String,
+            x: i32,
+            role: TextRole,
+            style: TextStyle,
+            measured: Size,
+        }
         std::thread_local! {
-            static SEEN: RefCell<Vec<(String, String, i32, TextRole, fusuma_render::TextStyle, Size)>> = const { RefCell::new(Vec::new()) };
+            static SEEN: RefCell<Vec<ObservedLabel>> = const { RefCell::new(Vec::new()) };
         }
         fn capture(draw: LabelDraw<'_>) {
             SEEN.with(|s| {
-                s.borrow_mut().push((
-                    draw.original.into(),
-                    draw.shown.into(),
-                    draw.at.x,
-                    draw.role,
-                    draw.style,
-                    draw.measured,
-                ))
+                s.borrow_mut().push(ObservedLabel {
+                    original: draw.original.into(),
+                    shown: draw.shown.into(),
+                    x: draw.at.x,
+                    role: draw.role,
+                    style: draw.style,
+                    measured: draw.measured,
+                })
             });
         }
         let mut r = Said(sumie::new(200, 80).unwrap(), Vec::new(), Vec::new());
@@ -270,14 +278,17 @@ mod tests {
         SEEN.with(|s| {
             let seen = s.borrow();
             assert_eq!(seen.len(), 1);
-            let (original, shown, x, role, style, measured) = &seen[0];
-            assert_eq!(original, "A label far too long for it");
-            assert_eq!(shown, &r.1[0]);
-            assert!(shown.ends_with(DOTS));
-            assert_eq!(*x, r.2[0]);
-            assert_eq!(*role, TextRole::Body);
-            assert_eq!(*style, theme.text_style(TextRole::Body));
-            assert_eq!(*measured, r.0.measure_text(shown, style));
+            let observed = &seen[0];
+            assert_eq!(observed.original, "A label far too long for it");
+            assert_eq!(observed.shown, r.1[0]);
+            assert!(observed.shown.ends_with(DOTS));
+            assert_eq!(observed.x, r.2[0]);
+            assert_eq!(observed.role, TextRole::Body);
+            assert_eq!(observed.style, theme.text_style(TextRole::Body));
+            assert_eq!(
+                observed.measured,
+                r.0.measure_text(&observed.shown, &observed.style)
+            );
         });
     }
 
