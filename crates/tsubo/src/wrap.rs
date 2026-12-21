@@ -870,6 +870,16 @@ impl Wrap {
                 limited[col as usize] |= n.outer_w() > 0;
             }
         });
+        // Only a single fill has an unambiguous intrinsic contribution without
+        // solving weighted flex tracks. Leave multiple-fill behavior unchanged.
+        let single_fill = if natural {
+            let mut fills = (0..usize::from(cols.min(8)))
+                .filter(|&k| matches!(tracks[k].size(), TrackSize::Fill(_)));
+            let first = fills.next();
+            if fills.next().is_none() { first } else { None }
+        } else {
+            None
+        };
         // A child over several columns asks the auto ones it covers for what the columns it covers do not already give it, equally;
         // the shortest spans first, as CSS does. A column whose children ask for something is as wide as they ask and is only
         // widened when every column the spanning child covers is like that: the others take the need first.
@@ -888,11 +898,16 @@ impl Wrap {
                         })
                     })
                     .saturating_add(gap.saturating_mul(span - 1));
-                // One that covers a filling column leaves the auto ones alone: the fill takes what it needs.
+                // At a definite width the fill is assigned later. For an intrinsic
+                // grid with exactly one fill, retain the span's unmet contribution
+                // there; otherwise the measured grid clips the child on placement.
                 if range
                     .clone()
                     .any(|k| matches!(tracks[k].size(), TrackSize::Fill(_)))
                 {
+                    if let Some(k) = single_fill.filter(|k| range.contains(k)) {
+                        widest[k] = widest[k].saturating_add(n.outer_w().saturating_sub(have));
+                    }
                     return;
                 }
                 let auto = |k: usize| tracks[k].size() == TrackSize::Auto;
@@ -2408,6 +2423,91 @@ mod tests {
         };
         let cols = wrap.cols(&Kids(&[child]), u32::MAX, true, None);
         assert_eq!(cols.width(0), u32::MAX / 2);
+    }
+
+    /// A single filling track can contain the unmet intrinsic width of a span.
+    /// Multiple filling tracks retain their previous behavior; their weighted intrinsic sizing is separate work.
+    #[test]
+    fn regression_natural_span_with_one_fill_track_keeps_its_contribution() {
+        let spanning = |width| Cell {
+            span: 2,
+            ..cell(width, 10)
+        };
+        let cases = [
+            ([Track::fixed(20), Track::fill(1)], 0, 50, [20, 30]),
+            ([Track::fill(2), Track::fixed(20)], 0, 50, [30, 20]),
+            ([Track::fixed(20), Track::fill(1)], 4, 50, [20, 26]),
+            ([Track::AUTO, Track::fill(1)], 0, 50, [0, 50]),
+            ([Track::fixed(20), Track::fill(1)], 0, 10, [20, 0]),
+        ];
+        for (pair, gap, width, expected) in cases {
+            let mut tracks = [Track::AUTO; 8];
+            tracks[..2].copy_from_slice(&pair);
+            let wrap = Wrap {
+                tracks,
+                ..Wrap::grid(2, gap)
+            };
+            let cells = [spanning(width)];
+            let kids = Kids(&cells);
+            let natural = wrap.cols(&kids, 100, true, None);
+            assert_eq!(
+                [natural.width(0), natural.width(1)],
+                expected,
+                "pair={pair:?}, gap={gap}, width={width}"
+            );
+            let intrinsic = expected[0] + expected[1] + gap;
+            assert_eq!(wrap.size(&kids, 100, true).w, intrinsic);
+            let placed = wrap.cols(&kids, intrinsic, false, None);
+            assert!(placed.span(0, 2, gap) >= width);
+        }
+        let mut tracks = [Track::AUTO; 8];
+        tracks[0] = Track::fixed(20);
+        tracks[1] = Track::fill(1);
+        let wrap = Wrap {
+            tracks,
+            ..Wrap::grid(2, 0)
+        };
+        let margin = Cell {
+            margin: [2, 0, 3, 0],
+            ..spanning(50)
+        };
+        let cols = wrap.cols(&Kids(&[margin]), 100, true, None);
+        assert_eq!([cols.width(0), cols.width(1)], [20, 35]);
+        let cols = wrap.cols(&Kids(&[spanning(50)]), 100, false, None);
+        assert_eq!(
+            [cols.width(0), cols.width(1)],
+            [20, 80],
+            "definite width unchanged"
+        );
+        let cols = wrap.cols(&Kids(&[spanning(50), spanning(70)]), 100, true, None);
+        assert_eq!(
+            [cols.width(0), cols.width(1)],
+            [20, 50],
+            "larger spanning row wins"
+        );
+        let mut elsewhere_tracks = [Track::AUTO; 8];
+        elsewhere_tracks[2] = Track::fill(1);
+        let elsewhere = Wrap {
+            tracks: elsewhere_tracks,
+            ..Wrap::grid(3, 0)
+        };
+        let cols = elsewhere.cols(&Kids(&[spanning(50)]), 100, true, None);
+        assert_eq!(
+            [cols.width(0), cols.width(1), cols.width(2)],
+            [25, 25, 0],
+            "a fill outside the span must not consume its width"
+        );
+        tracks[0] = Track::fill(1);
+        let multiple = Wrap {
+            tracks,
+            ..Wrap::grid(2, 0)
+        };
+        let cols = multiple.cols(&Kids(&[spanning(50)]), 100, true, None);
+        assert_eq!(
+            [cols.width(0), cols.width(1)],
+            [0, 0],
+            "multiple fills remain an explicit limitation"
+        );
     }
 
     #[test]
