@@ -62,7 +62,7 @@ fn regression_icon_overlap_glyph_and_per_path_have_distinct_reference_pixels() {
     // twice=(197,202,207). Transparent input additionally distinguishes alpha 128 from 192.
     // These are independent integer calculations, not colors sampled from either renderer.
     for (bg, once, _twice) in [
-        (0xff00_0000, 0xff80_8080, 0xffc0_c0c0),
+        (0xff00_0000, 0xff80_8080, 0xffc0_c0c0u32),
         (0xff14_283c, 0xff8a_949e, 0xffc5_cacf),
         (0x0000_0000, 0x8080_8080, 0xc0c0_c0c0),
         (0x800a_141e, 0xc085_8a8f, 0xe0c2_c5c7),
