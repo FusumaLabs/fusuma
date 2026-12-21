@@ -42,6 +42,16 @@ const MAX_SHIFTS: usize = 4;
 /// The Fusuma renderer on `vello_gpu`.
 pub type VelloGpu = Backend<GpuScene>;
 
+#[cfg(not(target_arch = "wasm32"))]
+fn instance_descriptor() -> wgpu::InstanceDescriptor {
+    wgpu::InstanceDescriptor::new_without_display_handle().with_env()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn instance() -> wgpu::Instance {
+    wgpu::Instance::new(instance_descriptor())
+}
+
 /// Why a GPU scene could not be made.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GpuError {
@@ -168,7 +178,7 @@ impl GpuScene {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn new(width: u32, height: u32) -> Result<Self, GpuError> {
         let (w, h) = Self::check(width, height)?;
-        let instance = wgpu::Instance::default();
+        let instance = instance();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: false,
@@ -958,15 +968,50 @@ pub fn from_device(
 #[must_use]
 pub fn gpu_available() -> bool {
     // An adapter is not enough: some machines list one but cannot make a device from it.
-    let Ok(adapter) = pollster::block_on(wgpu::Instance::default().request_adapter(
-        &wgpu::RequestAdapterOptions {
+    let Ok(adapter) =
+        pollster::block_on(instance().request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: false,
             compatible_surface: None,
             ..Default::default()
-        },
-    )) else {
+        }))
+    else {
         return false;
     };
     pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).is_ok()
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod instance_tests {
+    #[test]
+    fn regression_instance_respects_backend_override() {
+        const CHILD: &str = "FUSUMA_ORACLE_BACKEND_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            assert_eq!(
+                super::instance_descriptor().backends,
+                super::wgpu::Backends::VULKAN
+            );
+            println!("FUSUMA_ORACLE_BACKEND_CHILD=PASS");
+            return;
+        }
+        // A subprocess avoids mutating process-wide environment in a parallel test harness.
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "gpu::instance_tests::regression_instance_respects_backend_override",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("WGPU_BACKEND", "vulkan")
+            .output()
+            .expect("run backend descriptor child");
+        assert!(
+            output.status.success(),
+            "backend descriptor child failed: {output:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("FUSUMA_ORACLE_BACKEND_CHILD=PASS"),
+            "child test did not run"
+        );
+    }
 }

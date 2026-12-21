@@ -121,6 +121,11 @@ fn adapter_or_skip<T, E: core::fmt::Display>(
     }
 }
 
+/// Record the adapter of the device actually used by each renderer, not a separately enumerated adapter.
+fn report_adapter(engine: &str, info: &wgpu::AdapterInfo) {
+    eprintln!("FUSUMA_ORACLE_ADAPTER_{engine}={info:?}");
+}
+
 /// The fastest of six whole frames (the first warms the caches) in milliseconds, and twenty in a row, a frame.
 fn time(s: &mut Showcase, draw: &mut dyn FnMut(&mut Showcase), wait: &dyn Fn()) -> (f64, f64) {
     let mut best = f64::MAX;
@@ -148,13 +153,17 @@ fn sumie_on_the_gpu_against_vello_on_the_gpu() {
     let g = Gpu::new(w, h);
     let missing = matches!(g, Err(sumie::gpu::GpuError::NoAdapter));
     let Some(mut g) = adapter_or_skip(g, missing, required) else {
+        eprintln!("FUSUMA_ORACLE_RESULT=SKIP");
         return;
     };
+    report_adapter("SUMIE", &g.device().adapter_info());
     let v = vello_oracle::gpu::new(w, h);
     let missing = matches!(v, Err(vello_oracle::gpu::GpuError::NoAdapter));
     let Some(mut v) = adapter_or_skip(v, missing, required) else {
+        eprintln!("FUSUMA_ORACLE_RESULT=SKIP");
         return;
     };
+    v.with_scene(|scene| report_adapter("VELLO", &scene.device().adapter_info()));
     v.set_fonts(fusuma_fonts::FontSet::default());
     // What a window shows: Vello's picture is copied into it.
     let shown = v.with_scene(|s| {
@@ -274,6 +283,7 @@ fn sumie_on_the_gpu_against_vello_on_the_gpu() {
         "pages where sumie is a fifth slower or more in a row: {slower:?}; most apart {most:.3}"
     );
     assert!(most < 2.0, "{most}");
+    eprintln!("FUSUMA_ORACLE_RESULT=PASS");
 }
 
 #[test]
@@ -360,13 +370,17 @@ fn regression_gpu_translucent_alpha_matches_on_solid_regions() {
     let g = Gpu::new(32, 24);
     let missing = matches!(g, Err(sumie::gpu::GpuError::NoAdapter));
     let Some(mut g) = adapter_or_skip(g, missing, required) else {
+        eprintln!("FUSUMA_ORACLE_RESULT=SKIP");
         return;
     };
+    report_adapter("SUMIE", &g.device().adapter_info());
     let v = vello_oracle::gpu::new(32, 24);
     let missing = matches!(v, Err(vello_oracle::gpu::GpuError::NoAdapter));
     let Some(mut v) = adapter_or_skip(v, missing, required) else {
+        eprintln!("FUSUMA_ORACLE_RESULT=SKIP");
         return;
     };
+    v.with_scene(|scene| report_adapter("VELLO", &scene.device().adapter_info()));
     for r in [&mut g as &mut dyn Renderer<Error = _>, &mut v] {
         r.fill_rect(Rect::new(4, 4, 16, 12), 0, Color::rgba(255, 0, 0, 128))
             .unwrap();
@@ -387,4 +401,5 @@ fn regression_gpu_translucent_alpha_matches_on_solid_regions() {
     }
     assert_eq!(m.alpha_max, 0);
     assert_eq!(m.alpha_different, 0);
+    eprintln!("FUSUMA_ORACLE_RESULT=PASS");
 }
