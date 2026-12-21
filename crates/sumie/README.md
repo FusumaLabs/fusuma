@@ -98,7 +98,15 @@ hosts fall back to CPU; real window/browser recovery has not been verified.
 See the [renderer plan](https://github.com/FusumaLabs/fusuma/blob/main/docs/plans/SUMIE.md).
 
 
-### Opt-in explicit runtime text metrics on CPU
+### Default runtime vector typography
+
+For ordinary runtime vector text, `TextStyle::size` is the em in logical pixels; the requested line height is 125%
+of the em, rounded up. The same shape drives normal measurement, drawing, caret, hit, selection and ink metrics.
+Fallback font metrics can make the measured line taller. Fixed-height controls may need more room. Icons keep their
+square size, and the atlas and bitmap fallbacks choose from their existing discrete sizes; they do not have exact
+runtime-vector em, line-height, or shaping parity. See [typography migration](../../docs/TYPOGRAPHY-MIGRATION.md).
+
+### Explicit runtime text metrics on CPU
 
 With `text`, `sumie::Embedded` offers `measure_text_with_metrics` and `draw_text_with_metrics` for callers that need
 separate font em and line heights. Set `set_run_time_text(true)` first; pass the same text, font, `TextMetrics` and
@@ -123,11 +131,11 @@ while its font, color and alignment remain relevant. Parley derives the explicit
 half-leading; ink may extend outside a short line box. Integer translations, current clipping and masks work as in
 normal runtime text, but a non-translation affine transform is unsupported and returns `None`. Runtime text disabled,
 zero values, unavailable vector fonts, bitmap and icons likewise return `None`; empty/transparent text still reports
-its size. Existing `Renderer` drawing and measurement, including legacy bitmap/icon behavior, are unchanged.
+its size. Ordinary `Renderer` drawing and measurement use the default em/line-height policy instead.
 
 This is a low-level CPU-only path: it does not change `Renderer`, `Canvas`, GPU, widgets or desktop presentation.
-The ordinary renderer caret, selection and ink-metrics methods still use legacy sizing and must not be used as if
-they measured text drawn with these explicit metrics. Any consumer that needs editing must separately use matching `fusuma-text` metrics and
+The ordinary renderer caret, selection and ink-metrics methods use default sizing and must not be used as if
+they measured text drawn with a different explicit metrics pair. Any consumer that needs editing must separately use matching `fusuma-text` metrics and
 must handle font configuration, coordinates and clipping consistently.
 
 
@@ -145,7 +153,7 @@ Caret, hit-test and selection x coordinates are relative to the **left edge of t
 anchor: account for `TextStyle::align` and translation in the host. Selection spans may be disjoint for bidi text.
 These are horizontal, single-y editing operations, just like the current `fusuma-text` API; they do not supply a
 multiline point hit. `TextStyle::size` is ignored in favor of `spacing.metrics`. The regular `Renderer` methods,
-including its ink bounds and caret APIs, still use legacy metrics and must not be mixed with spaced drawing. This is
+including its ink bounds and caret APIs, use default metrics and must not be mixed with spaced drawing. This is
 CPU-only: no GPU, Canvas or widget integration is implied.
 
 ## Licence

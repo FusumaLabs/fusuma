@@ -113,7 +113,9 @@ pub struct Radii {
     pub lg: u32,
 }
 
-/// Line heights of the text roles, in pixels. A backend picks the closest font it has.
+/// Font em sizes of the text roles, in logical pixels; icons use their square side.
+/// Runtime vector text uses the default 125% line height; bitmap and atlas backends
+/// choose from their available sizes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextSizes {
     /// Captions and hints.

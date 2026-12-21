@@ -1,4 +1,4 @@
-//! Text style. A backend picks the font; `size` is the line height in pixels it should aim for.
+//! Text style. A vector backend picks the font; `size` is its em size in logical pixels.
 
 use crate::color::Color;
 use crate::geometry::Size;
@@ -63,10 +63,21 @@ pub enum Font {
     Icons,
 }
 
+/// Default vector-text line height for an em size, in logical pixels: 125%, rounded up.
+///
+/// This saturates at `u32::MAX`. Fallback runs may make a line taller. Bitmap and atlas
+/// backends use their available discrete sizes instead; icon fonts use their square size.
+#[must_use]
+pub const fn default_text_line_height(font_size: u32) -> u32 {
+    font_size.saturating_add(font_size.div_ceil(4))
+}
+
 /// How to draw a run of text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextStyle {
-    /// Requested line height in pixels; backends use the closest font they have.
+    /// Font em in logical pixels for runtime vector text; its default line height is
+    /// [`default_text_line_height`]. Bitmap and atlas backends choose a discrete size;
+    /// icons use this value for the side of their square.
     pub size: u32,
     /// Text color.
     pub color: Color,
@@ -80,7 +91,7 @@ pub struct TextStyle {
 }
 
 impl TextStyle {
-    /// Left-aligned text of `size` pixels in `color`.
+    /// Left-aligned text with an em of `size` pixels in `color`.
     #[must_use]
     pub const fn new(size: u32, color: Color) -> Self {
         Self {
@@ -129,6 +140,16 @@ pub fn left_edge(x: i32, width: u32, align: Align) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_line_height_rounds_up_and_saturates() {
+        assert_eq!(default_text_line_height(0), 0);
+        assert_eq!(default_text_line_height(1), 2);
+        assert_eq!(default_text_line_height(15), 19);
+        assert_eq!(default_text_line_height(16), 20);
+        assert_eq!(default_text_line_height(20), 25);
+        assert_eq!(default_text_line_height(u32::MAX), u32::MAX);
+    }
 
     #[test]
     fn alignment_moves_the_left_edge() {

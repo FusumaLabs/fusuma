@@ -9,7 +9,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 pub use fusuma_fonts::{Face, FontSet};
-use fusuma_render::{Font, Size};
+use fusuma_render::{Font, Size, default_text_line_height};
 use parley::editing::{Cursor, Selection};
 use parley::fontique::Blob;
 use parley::layout::Affinity;
@@ -195,7 +195,7 @@ impl TextSpacing {
 /// The paths are kept distinct even when their numeric sizes coincide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Request {
-    Legacy(u32),
+    Default(u32),
     Explicit(TextMetrics),
     Spaced(TextSpacing),
 }
@@ -203,26 +203,26 @@ enum Request {
 impl Request {
     fn valid(self, font: Font) -> bool {
         match self {
-            Self::Legacy(size) => size != 0,
+            Self::Default(size) => size != 0,
             Self::Explicit(metrics) | Self::Spaced(TextSpacing { metrics, .. }) => {
                 font != Font::Icons && metrics.font_size != 0 && metrics.line_height != 0
             }
         }
     }
 
-    fn em(self, icons: bool) -> f32 {
+    fn em(self) -> f32 {
         match self {
-            Self::Legacy(size) if icons => size as f32,
-            Self::Legacy(size) => TextEngine::em(size),
+            Self::Default(size) => size as f32,
             Self::Explicit(metrics) | Self::Spaced(TextSpacing { metrics, .. }) => {
                 metrics.font_size as f32
             }
         }
     }
 
-    fn height(self) -> u32 {
+    fn height(self, icons: bool) -> u32 {
         match self {
-            Self::Legacy(size) => size,
+            Self::Default(size) if icons => size,
+            Self::Default(size) => default_text_line_height(size),
             Self::Explicit(metrics) | Self::Spaced(TextSpacing { metrics, .. }) => {
                 metrics.line_height
             }
@@ -363,16 +363,11 @@ impl TextEngine {
         self.spec(font).is_some()
     }
 
-    /// The font size that makes the line `size` pixels high: Inter and JetBrains Mono have a line height of
-    /// about 1.21 em, so a 20 pixel line is a 16.5 pixel font.
-    fn em(size: u32) -> f32 {
-        size as f32 * 100.0 / 121.0
-    }
-
-    /// `text` laid out on one line in `font` with a line `size` pixels high; `None` when the font is not
-    /// available, for the caller to use its bitmap font. Cached.
+    /// Lays out `text` with em `size` and the default 125% vector line height.
+    /// Icons retain their square size. Returns `None` when the requested font is
+    /// unavailable, for the caller to use its bitmap font. Cached.
     pub fn layout(&mut self, text: &str, font: Font, size: u32) -> Option<&Laid> {
-        self.layout_request(text, font, Request::Legacy(size))
+        self.layout_request(text, font, Request::Default(size))
     }
 
     /// Lays out vector text using an explicit em size and absolute line height.
@@ -449,7 +444,7 @@ impl TextEngine {
         self.cache[at].1.as_ref()
     }
 
-    /// The size of `text` in `font` at a line height of `size`; `None` as for [`layout`](Self::layout).
+    /// The size of `text` in `font` at em `size`; `None` as for [`layout`](Self::layout).
     pub fn measure(&mut self, text: &str, font: Font, size: u32) -> Option<Size> {
         self.layout(text, font, size).map(|l| l.size)
     }
@@ -485,13 +480,14 @@ impl TextEngine {
         metrics: Request,
         icons: bool,
     ) -> parley::Layout<()> {
-        let em = metrics.em(icons);
+        let em = metrics.em();
         let mut b = self
             .layouts
             .ranged_builder(&mut self.fonts, text, 1.0, true);
         b.push_default(StyleProperty::FontSize(em));
         let line_height = match metrics {
-            Request::Legacy(_) => None,
+            Request::Default(_) if icons => None,
+            Request::Default(size) => Some(default_text_line_height(size)),
             Request::Explicit(metrics) | Request::Spaced(TextSpacing { metrics, .. }) => {
                 Some(metrics.line_height)
             }
@@ -534,7 +530,7 @@ impl TextEngine {
     /// shaped into: inside a right-to-left stretch the caret sits at the right edge of the letter that comes after it, and
     /// a ligature is one stop. `at` is moved down to the start of its cluster. `None` as for [`layout`](Self::layout).
     pub fn caret_x(&mut self, text: &str, font: Font, size: u32, at: usize) -> Option<f32> {
-        self.caret_x_request(text, font, Request::Legacy(size), at)
+        self.caret_x_request(text, font, Request::Default(size), at)
     }
 
     /// Caret x for the same explicit metrics used to paint the text.
@@ -573,7 +569,7 @@ impl TextEngine {
 
     /// The byte of `text` whose caret stands nearest to `x` pixels from the left of the text (a press on the field).
     pub fn index_at(&mut self, text: &str, font: Font, size: u32, x: f32) -> Option<usize> {
-        self.index_at_request(text, font, Request::Legacy(size), x)
+        self.index_at_request(text, font, Request::Default(size), x)
     }
 
     /// Byte nearest `x` for text laid out with explicit metrics, as in [`index_at`](Self::index_at).
@@ -619,7 +615,7 @@ impl TextEngine {
         lo: usize,
         hi: usize,
     ) -> Option<Vec<(f32, f32)>> {
-        self.selection_spans_request(text, font, Request::Legacy(size), lo, hi)
+        self.selection_spans_request(text, font, Request::Default(size), lo, hi)
     }
 
     /// Selection spans for text laid out with explicit metrics, as in [`selection_spans`](Self::selection_spans).
@@ -698,7 +694,7 @@ impl TextEngine {
                 };
                 let mut x = run.offset();
                 let y = if icons {
-                    metrics.height() as f32
+                    metrics.height(icons) as f32
                 } else {
                     run.baseline()
                 };
@@ -726,9 +722,9 @@ impl TextEngine {
         let width = ceil_px(layout.width());
         // An icon's line is its square, whatever the font's ascent and descent say.
         let height = if icons {
-            metrics.height()
+            metrics.height(icons)
         } else {
-            ceil_px(layout.height()).max(metrics.height())
+            ceil_px(layout.height()).max(metrics.height(icons))
         };
         Some(Laid {
             size: Size::new(width, height),
@@ -1121,7 +1117,7 @@ mod tests {
         let loose = TextMetrics::new(16, 28);
         let big = TextMetrics::new(24, 28);
 
-        // The legacy request must survive explicit cache entries without changing pixels or editing.
+        // The default request must survive explicit cache entries without changing pixels or editing.
         let legacy = e.layout(text, Font::Sans, 20).unwrap().clone();
         let legacy_caret = e.caret_x(text, Font::Sans, 20, 5).unwrap();
         let a = e
@@ -1155,7 +1151,7 @@ mod tests {
         assert_eq!(
             e.cache.len(),
             4,
-            "legacy and each explicit pair are distinct"
+            "default and each explicit pair are distinct"
         );
         e.layout_with_metrics(text, Font::Sans, tight).unwrap();
         assert_eq!(e.cache.len(), 4, "the explicit pair is cached");
@@ -1240,14 +1236,15 @@ mod tests {
         );
     }
     #[test]
-    fn legacy_layout_and_caret_match_the_original_parley_recipe() {
+    fn default_layout_and_caret_match_em_and_125_percent_line_height() {
         let mut e = engine();
         let text = "Hello world";
         let size = 20;
         let (family, weight) = e.spec(Font::Sans).unwrap();
-        // Independent spelling of the original path, deliberately with no LineHeight property.
+        // Independently spell the new default recipe, including absolute line height.
         let mut builder = e.layouts.ranged_builder(&mut e.fonts, text, 1.0, true);
-        builder.push_default(StyleProperty::FontSize(size as f32 * 100.0 / 121.0));
+        builder.push_default(StyleProperty::FontSize(size as f32));
+        builder.push_default(StyleProperty::LineHeight(LineHeight::Absolute(25.0)));
         builder.push_default(StyleProperty::FontFamily(FontFamily::named(family)));
         builder.push_default(StyleProperty::FontWeight(FontWeight::new(weight)));
         let mut expected = builder.build(text);
@@ -1273,11 +1270,11 @@ mod tests {
             .collect();
         let measured = Size::new(
             ceil_px(expected.width()),
-            ceil_px(expected.height()).max(size),
+            ceil_px(expected.height()).max(25),
         );
         let actual = e.layout(text, Font::Sans, size).unwrap();
         assert_eq!(actual.size, measured);
-        assert_eq!(actual.runs[0].size, size as f32 * 100.0 / 121.0);
+        assert_eq!(actual.runs[0].size, size as f32);
         assert_eq!(actual.runs[0].glyphs, expected_glyphs);
         assert_eq!(e.caret_x(text, Font::Sans, size, 5), Some(expected_caret));
     }
@@ -1290,7 +1287,7 @@ mod tests {
         let mut buf = [0; 4];
         let text = icon.encode_utf8(&mut buf);
         let (family, weight) = e.spec(Font::Icons).unwrap();
-        let expected = e.shape(text, family, weight, Request::Legacy(24), true);
+        let expected = e.shape(text, family, weight, Request::Default(24), true);
         let line = expected.lines().next().unwrap();
         let PositionedLayoutItem::GlyphRun(run) = line.items().next().unwrap() else {
             panic!("expected an icon glyph run")
@@ -1679,7 +1676,7 @@ mod tests {
         assert_eq!(
             engine.cache.len(),
             3,
-            "legacy, explicit and spaced remain separate"
+            "default, explicit and spaced remain separate"
         );
         for laid in &after {
             let reports: Vec<_> = laid.font_diagnostics(&primary).collect();
@@ -1720,5 +1717,44 @@ mod tests {
         );
         assert_eq!(reports[1].font.data.data(), COLR);
         assert_ne!(reports[0].font.data.id(), primary.data.id());
+    }
+    #[test]
+    fn default_metrics_are_authoritative_for_layout_and_all_editing() {
+        let mut e = engine();
+        let text = "Hello world";
+        let size = 15;
+        let metrics = TextMetrics::new(size, 19);
+        let default = e.layout(text, Font::Sans, size).unwrap().clone();
+        let explicit = e
+            .layout_with_metrics(text, Font::Sans, metrics)
+            .unwrap()
+            .clone();
+        assert_eq!(default.size, explicit.size);
+        assert_eq!(default.runs[0].size, 15.0);
+        assert_eq!(default.runs[0].glyphs, explicit.runs[0].glyphs);
+        assert_eq!(e.measure(text, Font::Sans, size), Some(default.size));
+        assert_eq!(
+            e.caret_x(text, Font::Sans, size, 5),
+            e.caret_x_with_metrics(text, Font::Sans, metrics, 5)
+        );
+        assert_eq!(
+            e.index_at(text, Font::Sans, size, 20.0),
+            e.index_at_with_metrics(text, Font::Sans, metrics, 20.0)
+        );
+        assert_eq!(
+            e.selection_spans(text, Font::Sans, size, 1, 8),
+            e.selection_spans_with_metrics(text, Font::Sans, metrics, 1, 8)
+        );
+        let lines = e.layout("H\nH", Font::Sans, size).unwrap().clone();
+        assert_eq!(lines.size.h, 38);
+        let glyphs: Vec<_> = lines
+            .runs
+            .iter()
+            .flat_map(|run| run.glyphs.iter())
+            .collect();
+        assert_eq!(glyphs.len(), 2);
+        assert_eq!(glyphs[1].y - glyphs[0].y, 19.0);
+        assert!(e.layout("x", Font::Sans, 0).is_none());
+        assert!(e.layout("x", Font::Bitmap, size).is_none());
     }
 }

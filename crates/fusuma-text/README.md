@@ -30,8 +30,9 @@ let laid = engine.layout("Hello", Font::SansBold, 20); // the glyph runs to draw
 ```
 
 `None` means the font is not available here (its cargo feature did not bundle it): the caller draws the built-in
-bitmap font instead. `size` is the line height in pixels, in whatever font, so a layout does not move when a font
-is swapped. The fonts are registered from their `'static` data and not copied.
+bitmap font instead. For runtime vector text, `size` is the font em in logical pixels; its requested line height is
+125% of that size, rounded up. Font fallback can make a line taller. Bitmap and atlas backends select discrete sizes
+and do not promise the same metrics. The fonts are registered from their `'static` data and not copied.
 
 Which fonts exist is decided by `fusuma-fonts`' features (a family or a preset each); which of them draw each role is
 a `FontSet` (`set_fonts`), from `[fonts]` in `fusuma.toml`.
@@ -41,9 +42,8 @@ another script) is looked for in them.
 
 ## Explicit em size and line height
 
-The existing `layout`, `measure` and editing APIs keep their legacy interpretation: `size` is the requested line height,
-and vector text is shaped at `size * 100 / 121` pixels per em. To opt in to a distinct font size and line height,
-use the same `TextMetrics` for shaping, measurement and editing:
+The normal `layout`, `measure` and editing APIs use `size` as the em and request a 125% line height. For a genuinely
+different line height, use the same `TextMetrics` for shaping, measurement and editing:
 
 ```rust
 use fusuma_render::Font;
@@ -67,13 +67,13 @@ the returned height covers Parley's line boxes, rounded up and at least one requ
 and hit-test APIs are horizontal, as before; use the matching metrics on both drawing and editing paths.
 
 Both values must be nonzero integers; missing fonts, bitmap fonts and icons return `None` for this new API. The
-legacy icon API still uses its existing square and bottom baseline. This is a low-level shaping API: Fusuma canvas,
+ordinary icon API still uses its square and bottom baseline. This is a low-level shaping API: Fusuma canvas,
 widgets and platform hosts do not automatically opt in. It does not add font weights or synthesize new font faces.
 
 
 ## Opt-in letter spacing
 
-`TextSpacing` adds nonnegative tracking to explicit metrics without changing `TextMetrics` or any legacy request.
+`TextSpacing` adds nonnegative tracking to explicit metrics without changing `TextMetrics` or the normal request.
 `tracking_64` is in 1/64 logical pixels: 64 requests 1 px, 96 requests 1.5 px; negative tracking is not supported.
 Pass the same value to layout, measurement and editing. Zero uses exactly the existing explicit-metrics request and
 cache entry. Nonzero values are part of the layout-cache key.
@@ -105,7 +105,7 @@ for this type. `Renderer`, GPU, widgets and other backends do not automatically 
 
 For opt-in diagnostics on an existing `Laid`, `font_diagnostics` reports the actual `FontData` for each shaped run,
 its glyph count and count of glyph id zero, and whether its face matches a caller-supplied reference. It works for
-legacy, explicit metrics and spaced layouts without reshaping or changing their cache entries.
+ordinary, explicit metrics and spaced layouts without reshaping or changing their cache entries.
 
 ```rust
 use fusuma_render::Font;

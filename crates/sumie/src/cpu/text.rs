@@ -133,10 +133,10 @@ impl core::fmt::Debug for Glyphs {
     }
 }
 
-/// Selects the same legacy or explicit layout for measuring and painting.
+/// Selects the same default or explicit layout for measuring and painting.
 #[derive(Clone, Copy)]
 pub(super) enum LayoutSize {
-    Legacy(u32),
+    Default(u32),
     Explicit(TextMetrics),
     Spaced(TextSpacing),
 }
@@ -223,10 +223,10 @@ impl Glyphs {
         origin: impl FnOnce(&Laid) -> Option<(f32, f32)>,
         each: impl FnMut(Placed<'_>),
     ) -> bool {
-        self.draw_layout_kind(text, font, LayoutSize::Legacy(size), fg, origin, each)
+        self.draw_layout_kind(text, font, LayoutSize::Default(size), fg, origin, each)
     }
 
-    /// Place the selected layout without changing the existing legacy call sites.
+    /// Place the selected layout through the requested text metrics.
     pub(super) fn draw_layout_kind(
         &mut self,
         text: &str,
@@ -239,7 +239,7 @@ impl Glyphs {
         let mut slot = self.engine.borrow_mut();
         let engine = slot.get_or_insert_with(|| Self::make(self.fonts, &self.fallbacks));
         let laid = match size {
-            LayoutSize::Legacy(size) => engine.layout(text, font, size),
+            LayoutSize::Default(size) => engine.layout(text, font, size),
             LayoutSize::Explicit(metrics) => engine.layout_with_metrics(text, font, metrics),
             LayoutSize::Spaced(spacing) => engine.layout_with_spacing(text, font, spacing),
         };
@@ -747,15 +747,15 @@ mod tests {
 
     #[test]
     fn a_mask_is_kept_by_the_size_in_sixtyfourths_of_a_pixel_of_the_em() {
-        // A 20 px line is an em of 20 * 100 / 121 = 16.5289 px, which is 1057.85 sixtyfourths: 1058.
+        // A 20 px em is 1280 sixty-fourths; the line height no longer changes the em.
         let mut g = Glyphs::default();
         lay(&mut g, "Hi", 20, (0.0, 0.0));
         assert!(
-            g.masks.entries.keys().all(|k| k.ppem == 1058),
+            g.masks.entries.keys().all(|k| k.ppem == 1280),
             "{:?}",
             g.masks.entries.keys()
         );
-        assert_eq!(g.hints.keys().map(|k| k.1).collect::<Vec<_>>(), [1058]);
+        assert_eq!(g.hints.keys().map(|k| k.1).collect::<Vec<_>>(), [1280]);
     }
 
     #[test]

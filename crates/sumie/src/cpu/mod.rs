@@ -2397,7 +2397,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
     /// [`measure_text_with_metrics`](Self::measure_text_with_metrics), including affine
     /// transforms. Empty or transparent text still returns its measurement when supported.
     /// This is a CPU `Embedded` API, not an opt-in for the `Renderer` trait or GPU. Its
-    /// legacy caret/selection methods use legacy sizing and do not match these metrics.
+    /// ordinary caret/selection methods use default sizing and do not match a different metrics pair.
     ///
     /// # Errors
     /// Returns the target error if blending a glyph fails; earlier glyphs may already be painted.
@@ -3786,7 +3786,7 @@ where
         #[cfg(feature = "text")]
         if let Some(drawn) = self
             .run_time_text
-            .then(|| self.draw_laid(text, at, style, text::LayoutSize::Legacy(style.size)))
+            .then(|| self.draw_laid(text, at, style, text::LayoutSize::Default(style.size)))
             .flatten()
         {
             return drawn.map(|_| ());
@@ -4266,6 +4266,63 @@ mod tests {
 
     #[cfg(feature = "text")]
     #[test]
+    fn default_vector_measure_paint_and_edit_use_em_and_line_height() {
+        use fusuma_render::Font;
+        let mut ordinary = wide(160, 80, 0);
+        let mut explicit = wide(160, 80, 0);
+        for r in [&mut ordinary, &mut explicit] {
+            r.set_run_time_text(true);
+            r.clear(Color::WHITE).unwrap();
+        }
+        let text = "Hello";
+        let at = Point::new(8, 8);
+        let style = TextStyle::new(15, Color::BLACK).font(Font::Sans);
+        let metrics = TextMetrics::new(15, 19);
+        let measured = ordinary.measure_text(text, &style);
+        assert_eq!(
+            explicit.measure_text_with_metrics(text, &style, metrics),
+            Some(measured)
+        );
+        ordinary.draw_text(text, at, &style).unwrap();
+        assert_eq!(
+            explicit
+                .draw_text_with_metrics(text, at, &style, metrics)
+                .unwrap(),
+            Some(measured)
+        );
+        for y in 0..80 {
+            for x in 0..160 {
+                assert_eq!(ordinary.pixel(x, y), explicit.pixel(x, y), "{x},{y}");
+            }
+        }
+        let expected = ordinary.glyphs.with(|e| {
+            (
+                e.caret_x_with_metrics(text, style.font, metrics, 2),
+                e.index_at_with_metrics(text, style.font, metrics, 16.0),
+                e.selection_spans_with_metrics(text, style.font, metrics, 1, 4),
+            )
+        });
+        assert_eq!(
+            ordinary.caret_x(text, &style, 2),
+            (expected.0.unwrap().max(0.0) + 0.5) as u32
+        );
+        assert_eq!(ordinary.index_at(text, &style, 16), expected.1.unwrap());
+        let mut spans = Vec::new();
+        ordinary.selection_spans(text, &style, 1, 4, &mut |a, b| spans.push((a, b)));
+        let expected_spans: Vec<_> = expected
+            .2
+            .unwrap()
+            .into_iter()
+            .map(|(a, b)| (round_f32(a), round_f32(b)))
+            .collect();
+        assert_eq!(spans, expected_spans);
+        let ink = ordinary.measure_text_ink(text, at, &style).unwrap();
+        assert_eq!(ink.advance, measured);
+        assert!(ink.ink.is_some());
+    }
+
+    #[cfg(feature = "text")]
+    #[test]
     fn spacing_matches_runtime_draw_measure_and_editing() {
         use fusuma_render::{Align, Font};
         let text = "HHH";
@@ -4633,7 +4690,7 @@ mod tests {
             }
         }
 
-        // An explicit draw must not change the legacy runtime-vector recipe or its cache.
+        // An explicit draw must not change the default runtime-vector recipe or its cache.
         b.clear(Color::WHITE).unwrap();
         reference.clear(Color::WHITE).unwrap();
         assert!(

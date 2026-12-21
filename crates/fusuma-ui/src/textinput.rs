@@ -643,7 +643,8 @@ impl<const N: usize> Tree<N> {
             let inner = self.input_inner(i, theme);
             let x = i64::from(inner.x) + i64::from(caret) - i64::from(shift);
             let x = x.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-            let h = theme.text.body.min(self.nodes[i].rect.h);
+            let style = TextStyle::new(theme.text.body, theme.colors.text).font(theme.fonts.body);
+            let h = r.measure_text("M", &style).h.min(self.nodes[i].rect.h);
             let area = matches!(self.nodes[i].kind, Kind::TextInput { rows, .. } if rows > 0);
             let y = if area {
                 // On the cursor's line, counted from the first one shown.
@@ -1528,5 +1529,37 @@ mod tests {
         t.update(&screen(), &THEME, Rect::new(0, 0, 300, 200));
         let mut s = screen();
         t.paint(&mut s, &THEME).unwrap();
+    }
+    #[test]
+    fn input_caret_uses_the_renderers_line_height_not_the_font_size() {
+        struct Tall;
+        impl fusuma_render::Measure for Tall {
+            fn measure_text(&self, text: &str, style: &TextStyle) -> fusuma_render::Size {
+                fusuma_render::Size::new((text.len() as u32) * 8, style.size + 5)
+            }
+        }
+        let mut u = ui("abc");
+        u.t.invalidate(); // The measurer changed since ui() laid the tree out.
+        u.t.update(&Tall, &THEME, Rect::new(0, 0, 300, 120));
+        let rect = u.t.rect(u.field).unwrap();
+        let caret = u.t.text_cursor().unwrap();
+        let line_height = THEME.text.body + 5;
+        assert!(line_height <= rect.h);
+        assert_eq!(caret.h, line_height);
+        assert_eq!(caret.y, rect.y + ((rect.h - line_height) / 2) as i32);
+        u.t.edit(Edit::Home(false));
+        u.t.update(&Tall, &THEME, Rect::new(0, 0, 300, 120));
+        assert_eq!(u.t.text_cursor().unwrap().h, line_height);
+        let (mut tree, area_id) = area("a\nb", 3);
+        tree.invalidate();
+        tree.update(&Tall, &THEME, Rect::new(0, 0, 300, 200));
+        let area_rect = tree.rect(area_id).unwrap();
+        assert_eq!(area_rect.h, line_height * 3 + THEME.spacing.xs * 2);
+        let caret = tree.text_cursor().unwrap();
+        assert_eq!(caret.h, line_height);
+        assert_eq!(
+            caret.y,
+            area_rect.y + THEME.spacing.xs as i32 + line_height as i32
+        );
     }
 }
