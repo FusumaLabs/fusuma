@@ -18,6 +18,7 @@ fusuma-ui.workspace = true
 fusuma-render.workspace = true
 
 [dev-dependencies]
+fusuma-ui = { workspace = true, features = ["box-model"] }
 fusuma-icons.workspace = true
 sumie = { workspace = true, features = ["alloc"] }
 

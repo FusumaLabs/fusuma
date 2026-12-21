@@ -59,3 +59,7 @@ required-features = ["gpu"]
 [[example]]
 name = "gpu_surface"
 required-features = ["gpu"]
+
+[[example]]
+name = "orientation_viewport"
+required-features = ["gpu"]

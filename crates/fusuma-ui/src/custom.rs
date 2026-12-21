@@ -672,6 +672,14 @@ pub trait Widget: Sync + 'static {
         let _ = (cx, cells, canvas);
     }
 
+    /// Whether a point is in this widget's interactive shape. `at` is in widget-local coordinates and can be outside
+    /// `size` when the theme enlarges a small target. The default accepts the tree's rectangular target unchanged.
+    /// Called only for an enabled, visible, interactive candidate; returning false lets a widget behind it be hit.
+    fn hit_test(&self, props: &Self::Props, state: &Self::State, at: Point, size: Size) -> bool {
+        let _ = (props, state, at, size);
+        true
+    }
+
     /// The pointer: a press, its moves, its end. Only for an [`INTERACTIVE`](Self::INTERACTIVE) widget.
     fn pointer(&self, cx: &mut EventCx<'_, Self::Props, Self::State>, event: PointerEvent) {
         let _ = (cx, event);
@@ -732,6 +740,13 @@ pub trait Erased: Sync {
         props: &Words<PROPS_WORDS>,
         state: &Words<STATE_WORDS>,
     );
+    fn hit_test(
+        &self,
+        props: &Words<PROPS_WORDS>,
+        state: &Words<STATE_WORDS>,
+        at: Point,
+        size: Size,
+    ) -> bool;
     fn pointer(&self, call: &mut Call<'_>, event: PointerEvent);
     fn key(&self, call: &mut Call<'_>, key: Key) -> bool;
     fn tick(&self, call: &mut Call<'_>, dt_ms: u32) -> bool;
@@ -827,6 +842,22 @@ impl<W: Widget> Erased for W {
             unpack::<W::State, STATE_WORDS>(state),
         );
         W::paint_cells(self, &paint_cx(info, &props, &state), cells, canvas);
+    }
+
+    fn hit_test(
+        &self,
+        props: &Words<PROPS_WORDS>,
+        state: &Words<STATE_WORDS>,
+        at: Point,
+        size: Size,
+    ) -> bool {
+        W::hit_test(
+            self,
+            &unpack::<W::Props, PROPS_WORDS>(props),
+            &unpack::<W::State, STATE_WORDS>(state),
+            at,
+            size,
+        )
     }
 
     fn pointer(&self, call: &mut Call<'_>, event: PointerEvent) {
@@ -935,6 +966,16 @@ impl Handle {
 
     pub(crate) fn interactive(&self) -> bool {
         self.0.interactive()
+    }
+
+    pub(crate) fn hit_test(
+        &self,
+        props: &Words<PROPS_WORDS>,
+        state: &Words<STATE_WORDS>,
+        at: Point,
+        size: Size,
+    ) -> bool {
+        self.0.hit_test(props, state, at, size)
     }
 }
 

@@ -49,21 +49,72 @@ impl<const N: usize> Tree<N> {
         let mut cur = Some(root);
         while let Some(i) = cur {
             let n = &self.nodes[i];
-            if n.kind.pressable() && !n.disabled_eff && self.in_viewports(i, p) && !self.blocked(i)
+            if n.kind.pressable()
+                && !n.disabled_eff
+                && self.in_viewports(i, p)
+                && self.in_host_surface(i, p)
+                && !self.blocked(i)
             {
-                if n.rect.contains(p) {
-                    let sticky = self.in_sticky(i);
-                    if sticky || !on_top {
-                        found = Some(i);
-                        on_top |= sticky;
+                let inside = n.rect.contains(p);
+                if (inside || self.hit_rect(&n.kind, n.rect).contains(p)) && self.accepts_hit(i, p)
+                {
+                    if inside {
+                        let sticky = self.in_sticky(i);
+                        if sticky || !on_top {
+                            found = Some(i);
+                            on_top |= sticky;
+                        }
+                    } else {
+                        grip = Some(i);
                     }
-                } else if self.hit_rect(&n.kind, n.rect).contains(p) {
-                    grip = Some(i);
                 }
             }
             cur = self.preorder_next(i, root);
         }
         found.or(grip)
+    }
+
+    /// Lets a custom widget reject a point within its rectangular target, including an enlarged target.
+    fn accepts_hit(&self, i: usize, p: Point) -> bool {
+        let n = &self.nodes[i];
+        if let Kind::Custom {
+            handle,
+            props,
+            state,
+        } = &n.kind
+        {
+            let at = Point::new(p.x.saturating_sub(n.rect.x), p.y.saturating_sub(n.rect.y));
+            handle.hit_test(
+                props,
+                state,
+                at,
+                fusuma_render::Size::new(n.rect.w, n.rect.h),
+            )
+        } else {
+            true
+        }
+    }
+
+    /// Hosted surface children are painted only inside their nearest surface. Dialogs
+    /// are painted separately above it; nested surfaces have their own host layer.
+    fn in_host_surface(&self, i: usize, p: Point) -> bool {
+        if !self.host_surfaces {
+            return true;
+        }
+        let mut cur = self.nodes[i].parent.map(usize::from);
+        while let Some(parent) = cur {
+            match self.nodes[parent].kind {
+                Kind::Surface { .. } => {
+                    return self.nodes[parent].rect.contains(p)
+                        && self
+                            .root
+                            .is_some_and(|root| self.nodes[usize::from(root)].rect.contains(p));
+                }
+                Kind::Dialog { .. } | Kind::Toast { .. } => return true,
+                _ => cur = self.nodes[parent].parent.map(usize::from),
+            }
+        }
+        true
     }
 
     /// The area that takes a press: the node's own, except a splitter, whose thin bar gets a hold of at least
@@ -437,6 +488,77 @@ impl<const N: usize> Tree<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct DefaultHit;
+    struct HalfHit;
+    static DEFAULT_HIT: DefaultHit = DefaultHit;
+    static HALF_HIT: HalfHit = HalfHit;
+
+    impl crate::Widget for DefaultHit {
+        type Props = ();
+        type State = ();
+        const INTERACTIVE: bool = true;
+        fn measure(&self, _: &crate::MeasureCx<'_>, _: &(), _: &()) -> fusuma_render::Size {
+            fusuma_render::Size::new(20, 20)
+        }
+        fn paint(&self, _: &crate::PaintCx<'_, (), ()>, _: &mut dyn crate::Canvas) {}
+    }
+
+    impl crate::Widget for HalfHit {
+        type Props = u8;
+        type State = ();
+        const INTERACTIVE: bool = true;
+        fn measure(&self, _: &crate::MeasureCx<'_>, _: &u8, _: &()) -> fusuma_render::Size {
+            fusuma_render::Size::new(20, 20)
+        }
+        fn paint(&self, _: &crate::PaintCx<'_, u8, ()>, _: &mut dyn crate::Canvas) {}
+        fn hit_test(&self, limit: &u8, _: &(), at: Point, size: fusuma_render::Size) -> bool {
+            assert_eq!(size, fusuma_render::Size::new(20, 20));
+            at.x >= 0 && at.y >= 0 && at.x < i32::from(*limit) && at.y < 20
+        }
+    }
+
+    #[test]
+    fn custom_hit_shapes_keep_default_rectangles_and_fall_through_overlaps() {
+        let mut t = Tree::<8>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let back = t
+            .custom(Some(root), &DEFAULT_HIT, (), Style::new())
+            .unwrap();
+        let front = t.custom(Some(root), &HALF_HIT, 10, Style::new()).unwrap();
+        let (back_i, front_i) = (t.slot(back).unwrap(), t.slot(front).unwrap());
+        t.nodes[back_i].rect = Rect::new(100, 40, 20, 20);
+        t.nodes[front_i].rect = Rect::new(100, 40, 20, 20);
+        assert_eq!(t.hit(Point::new(103, 45)), Some(front_i));
+        assert_eq!(t.hit(Point::new(115, 45)), Some(back_i));
+        t.nodes[front_i].disabled_eff = true;
+        assert_eq!(t.hit(Point::new(103, 45)), Some(back_i));
+        t.nodes[front_i].disabled_eff = false;
+        t.hit_min = 40;
+        // The rejected expanded target cannot steal the default target underneath it.
+        assert_eq!(t.hit(Point::new(95, 45)), Some(back_i));
+    }
+
+    #[test]
+    fn custom_hit_shape_never_escapes_its_scroll_viewport() {
+        let mut t = Tree::<8>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let back = t
+            .custom(Some(root), &DEFAULT_HIT, (), Style::new())
+            .unwrap();
+        let scroll = t.scroll(Some(root), Style::new()).unwrap();
+        let front = t.custom(Some(scroll), &HALF_HIT, 10, Style::new()).unwrap();
+        let (back_i, scroll_i, front_i) = (
+            t.slot(back).unwrap(),
+            t.slot(scroll).unwrap(),
+            t.slot(front).unwrap(),
+        );
+        t.nodes[back_i].rect = Rect::new(100, 40, 20, 20);
+        t.nodes[scroll_i].rect = Rect::new(100, 40, 5, 20);
+        t.nodes[front_i].rect = Rect::new(100, 40, 20, 20);
+        assert_eq!(t.hit(Point::new(103, 45)), Some(front_i));
+        assert_eq!(t.hit(Point::new(107, 45)), Some(back_i));
+    }
 
     #[test]
     fn regression_expanded_targets_are_centered_on_both_axes() {

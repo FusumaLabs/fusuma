@@ -38,6 +38,12 @@ mod layout;
 mod material3;
 mod menu;
 mod order;
+/// Pure orientation-gizmo geometry, independent of the host camera.
+pub mod orientation;
+/// Canvas painting for host-controlled orientation geometry.
+pub mod orientation_paint;
+/// Composable native orientation controls for an application-owned camera.
+pub mod orientation_widget;
 mod paint;
 mod palette_m3;
 mod paragraph;

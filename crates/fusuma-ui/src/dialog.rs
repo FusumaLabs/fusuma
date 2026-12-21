@@ -125,6 +125,7 @@ impl<const N: usize> Tree<N> {
         }
         *open = true;
         *p = prev;
+        self.cancel_blocked_capture();
         self.request(i, Flags::LAYOUT | Flags::PAINT);
         if !self.is_popover(i) {
             self.damage_all();
@@ -160,6 +161,7 @@ impl<const N: usize> Tree<N> {
         }
         let back = prev.take();
         *open = false;
+        self.cancel_blocked_capture();
         self.request(i, Flags::LAYOUT | Flags::PAINT);
         if !self.is_popover(i) {
             self.damage_all();
@@ -175,6 +177,16 @@ impl<const N: usize> Tree<N> {
                 .filter(|&b| self.focusable(b));
             let visible = self.focus_visible;
             self.set_focus(target, visible);
+        }
+    }
+
+    /// An open or closed dialog must not leave a newly blocked widget holding a gesture.
+    fn cancel_blocked_capture(&mut self) {
+        if let Some(held) = self.captured.and_then(|id| self.slot(id))
+            && self.blocked(held)
+        {
+            self.set_active(held, false);
+            self.pointer(crate::Pointer::Leave);
         }
     }
 
