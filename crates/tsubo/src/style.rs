@@ -297,6 +297,41 @@ mod fractional_percent_tests {
     use super::Length;
 
     #[test]
+    fn regression_integer_percentage_rounds_and_saturates_like_wide_reference() {
+        // Independent wide-integer reference, including 200% at both sides of the u32 limit.
+        for p in 0..=u8::MAX {
+            for room in [
+                0,
+                1,
+                49,
+                50,
+                100,
+                2_147_483_647,
+                2_147_483_648,
+                3_000_000_000,
+                u32::MAX,
+            ] {
+                let expected =
+                    ((u64::from(room) * u64::from(p) + 50) / 100).min(u64::from(u32::MAX)) as u32;
+                assert_eq!(
+                    Length::Percent(p).percent_of(room),
+                    Some(expected),
+                    "{p}% of {room}"
+                );
+                assert_eq!(
+                    Length::PercentBasisPoints(u16::from(p) * 100).percent_of(room),
+                    Some(expected),
+                    "basis points {p}% of {room}"
+                );
+            }
+        }
+        assert_eq!(
+            Length::Percent(200).percent_of(3_000_000_000),
+            Some(u32::MAX)
+        );
+    }
+
+    #[test]
     fn regression_fractional_percentage_rounding_and_saturation() {
         assert_eq!(Length::PercentBasisPoints(1250).percent_of(200), Some(25));
         assert_eq!(Length::PercentBasisPoints(5000).percent_of(1), Some(1));
