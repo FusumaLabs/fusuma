@@ -499,6 +499,29 @@ pub trait Renderer {
         color: Color,
     ) -> Result<(), Self::Error>;
 
+    /// Attempts a round-capped, straight stroke whose center is aligned to the device pixel grid.
+    ///
+    /// For an even-width, nondegenerate horizontal or vertical line under a translation-only transform,
+    /// the complete legacy stroke outline is translated uniformly so its center lies on the nearest
+    /// device pixel edge in both axes; exact half-pixel ties go toward negative infinity. The current
+    /// clip applies and the outline is composited once. Backends may decline any request. `false`
+    /// means no pixels or renderer state changed, so the caller may use [`stroke_path`](Self::stroke_path).
+    /// The default declines; this operation never changes ordinary path stroke semantics.
+    ///
+    /// # Errors
+    /// Returns the backend's error. On error the caller must not draw a fallback; a target error can
+    /// leave partial pixels, and this method does not promise rollback.
+    fn try_stroke_axis_pixel_aligned(
+        &mut self,
+        from: Point,
+        to: Point,
+        width: u32,
+        color: Color,
+    ) -> Result<bool, Self::Error> {
+        let _ = (from, to, width, color);
+        Ok(false)
+    }
+
     /// Strokes a path using a typed style. Returns `false` without drawing if the backend cannot implement it.
     /// The default supports only the legacy solid, round-capped miter stroke.
     ///

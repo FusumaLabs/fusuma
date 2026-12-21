@@ -3717,6 +3717,17 @@ where
         }
     }
 
+    #[cfg(feature = "alloc")]
+    fn try_stroke_axis_pixel_aligned(
+        &mut self,
+        from: Point,
+        to: Point,
+        width: u32,
+        color: Color,
+    ) -> Result<bool, Self::Error> {
+        self.stroke_axis_pixel_aligned(from, to, width, color)
+    }
+
     fn stroke_path_styled(
         &mut self,
         path: &[PathCmd],

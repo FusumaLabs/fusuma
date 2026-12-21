@@ -307,6 +307,63 @@ where
         })
     }
 
+    /// An explicitly requested device-aligned stem. Decline before drawing unless the complete
+    /// transform is a bounded translation; other transforms keep their legacy stroke.
+    pub(super) fn stroke_axis_pixel_aligned(
+        &mut self,
+        from: Point,
+        to: Point,
+        width: u32,
+        color: Color,
+    ) -> Result<bool, Error<T::Error>> {
+        let axis = (from.x == to.x) != (from.y == to.y);
+        if !axis || width == 0 || !width.is_multiple_of(2) || width > super::MAX_STROKE {
+            return Ok(false);
+        }
+        // Bounded input keeps all generated 1/256-pixel outline edges in i32 even after translation.
+        const POINT_LIMIT: i64 = 2_000_000;
+        const TRANSLATION_LIMIT: f32 = 1_000_000.0;
+        if [from.x, from.y, to.x, to.y]
+            .into_iter()
+            .any(|v| i64::from(v).abs() > POINT_LIMIT)
+        {
+            return Ok(false);
+        }
+        let xf = self
+            .xf()
+            .unwrap_or_else(|| Affine::translate(self.state.tx as f32, self.state.ty as f32));
+        let [a, b, c, d, tx, ty] = xf.0;
+        if [a, b, c, d] != [1.0, 0.0, 0.0, 1.0]
+            || !tx.is_finite()
+            || !ty.is_finite()
+            || tx.abs() > TRANSLATION_LIMIT
+            || ty.abs() > TRANSLATION_LIMIT
+        {
+            return Ok(false);
+        }
+        if color.a == 0 {
+            return Ok(true);
+        }
+        // The legacy center is an integer + 1/2 + translation. Rounding that to the nearest
+        // integer with ties toward negative infinity is integer + ceil(translation). Calculate
+        // ceil before quantization, or tiny positive offsets would incorrectly round down at a tie.
+        // Bounded translations keep their integer part exactly representable in f32.
+        let aligned = |v: f32| {
+            let whole = v as i64;
+            (whole + i64::from(v > whole as f32)) * fill::SUB - fill::SUB / 2
+        };
+        let (dx, dy) = (aligned(tx), aligned(ty));
+        let path = [PathCmd::MoveTo(from), PathCmd::LineTo(to)];
+        self.with_paths(|r, sc| {
+            sc.outline
+                .stroke_in(&path, width, (0, 0))
+                .map_err(|_| Error::TooComplex)?;
+            sc.outline.map(|(x, y)| (x + dx, y + dy));
+            r.coverage_in(&mut sc.rows, &sc.outline, fill::Rule::NonZero, color)
+        })?;
+        Ok(true)
+    }
+
     pub(super) fn xf_stroke(
         &mut self,
         xf: Affine,
