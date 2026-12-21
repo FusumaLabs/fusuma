@@ -1127,7 +1127,7 @@ impl<const N: usize> Tree<N> {
             let m = if flip { mr } else { ml };
             let (m2w, m2h) = (ml.saturating_add(mr), mt.saturating_add(mb));
             let (bw, x) = if grid.count() > 0 {
-                let (bw, dx) = Self::in_cell(&style, &st, s.w, (w, m2w));
+                let (bw, dx) = Self::in_cell(&style, &st, s.w, (w, m2w), self.rtl);
                 (bw, i64::from(x) + i64::from(m) + i64::from(dx))
             } else if st.justify_of() == tsubo::Justify::Start && !cur.flexible() {
                 (s.w, i64::from(x) + i64::from(m))
@@ -1184,7 +1184,13 @@ impl<const N: usize> Tree<N> {
     /// grid's `justify-items`) changes that: `Start`, `Center` and `End` give any child its own width at that place in the cell.
     /// `own` is the width the child asks for; `area` is the width of the cell with the margins of the child, and `margins` both of
     /// them. A percent is a share of the cell, as in CSS.
-    fn in_cell(child: &Style, grid: &Style, own: u32, (area, margins): (u32, u32)) -> (u32, u32) {
+    fn in_cell(
+        child: &Style,
+        grid: &Style,
+        own: u32,
+        (area, margins): (u32, u32),
+        rtl: bool,
+    ) -> (u32, u32) {
         let (sized, own) = match child.width {
             Length::Fixed(_) => (true, own),
             _ if child.wrapping() != Intrinsic::Auto => (true, own),
@@ -1193,7 +1199,15 @@ impl<const N: usize> Tree<N> {
             }
             _ => (false, own),
         };
-        tsubo::wrap::in_cell(Self::cell_place(child, grid), sized, own, area, margins)
+        let auto = child.autos(true, rtl).0;
+        tsubo::tree::grid_cell_with_auto(
+            Self::cell_place(child, grid),
+            sized,
+            own,
+            area,
+            margins,
+            auto,
+        )
     }
 
     /// Where a child of `grid` sits in its cell: its own `justify-self`, else the grid's `justify-items`.

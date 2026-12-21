@@ -66,7 +66,8 @@ pub struct Style {
     pub align_self: SelfAlign,
     /// Room around the box: left, top, right, bottom.
     pub margin: [u32; 4],
-    /// Which margins are `auto`: left, top, right, bottom.
+    /// Which margins are `auto`: left, top, right, bottom. In grids, the inline auto margins take free space before
+    /// `justify_self`, also for content-sized items; block-axis grid auto margins are not yet applied.
     pub auto_margin: [bool; 4],
     /// The least width and height.
     pub min: Size,
@@ -1540,6 +1541,32 @@ fn place_column_wrap<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect)
     }
 }
 
+/// Width and inline offset of a grid item, including auto margins in the grid's
+/// inline direction. Auto margins take the free room before `justify-self` and
+/// prevent an intrinsically sized item from stretching. `auto` is (start, end),
+/// not physical left and right; the caller maps it through the writing direction.
+#[must_use]
+pub fn grid_cell_with_auto(
+    place: SelfAlign,
+    sized: bool,
+    own: u32,
+    area: u32,
+    margins: u32,
+    auto: (bool, bool),
+) -> (u32, u32) {
+    if !auto.0 && !auto.1 {
+        return in_cell(place, sized, own, area, margins);
+    }
+    let (width, _) = in_cell(SelfAlign::Start, sized, own, area, margins);
+    let free = area.saturating_sub(margins).saturating_sub(width);
+    let offset = match auto {
+        (true, true) => free / 2,
+        (true, false) => free,
+        (false, _) => 0,
+    };
+    (width, offset)
+}
+
 /// Puts the children of a wrapping row or a grid inside `inner`, line by line.
 fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
     let dense = packed(&*tree, id, st);
@@ -1591,7 +1618,14 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
                 }
                 _ => (false, size.w),
             };
-            let (w, dx) = in_cell(place, sized, own, slot.w, m2w);
+            let (w, dx) = grid_cell_with_auto(
+                place,
+                sized,
+                own,
+                slot.w,
+                m2w,
+                (cs.auto_margin[0], cs.auto_margin[2]),
+            );
             (w, i64::from(slot.x.saturating_add(ml).saturating_add(dx)))
         } else if st.justify == Justify::Start && !cur.flexible() {
             (size.w, i64::from(slot.x.saturating_add(start_margin)))
