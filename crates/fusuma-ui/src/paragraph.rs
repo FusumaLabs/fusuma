@@ -4,6 +4,7 @@
 //! renderer (glyph atlases) alike; the same code draws them.
 
 use fusuma_render::{Point, Renderer, Size};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::theme::{TextRole, Theme};
 use crate::tree::{BuildError, Flags, Kind, NodeId, SmallText, Style, Tree};
@@ -24,33 +25,9 @@ impl Para {
     }
 }
 
-/// End of a bounded sequence that should not be split by an emergency word break. It keeps basic combining marks,
-/// variation selectors, emoji modifiers and explicit ZWJ chains together without allocation. This is deliberately not
-/// complete Unicode grapheme segmentation or shaping-cluster detection; other scripts still need a separate solution.
-fn emergency_group_end(text: &str, start: usize) -> usize {
-    let mut chars = text[start..].char_indices();
-    let Some((_, first)) = chars.next() else {
-        return start;
-    };
-    let mut end = start + first.len_utf8();
-    let mut joined = first == '\u{200d}';
-    for (offset, c) in chars {
-        // A space remains the paragraph's existing word boundary, even after a malformed ZWJ.
-        if c == ' ' {
-            break;
-        }
-        let extend = matches!(c as u32, 0x0300..=0x036f | 0xfe00..=0xfe0f | 0xe0100..=0xe01ef | 0x1f3fb..=0x1f3ff);
-        if !extend && c != '\u{200d}' && !joined {
-            break;
-        }
-        end = start + offset + c.len_utf8();
-        joined = c == '\u{200d}';
-    }
-    end
-}
-
 /// The lines of `text` that fit `width` pixels, as byte ranges, in order. A line is as many words as fit; a newline
-/// ends one; a word wider than `width` is broken at a bounded text-group boundary (at least one group).
+/// ends one; a word wider than `width` is broken at an extended grapheme boundary (at least one grapheme).
+/// This is not a full Unicode line-break algorithm or a guarantee of shaping-cluster boundaries.
 pub(crate) struct Lines<'a, F: Fn(&str) -> u32> {
     text: &'a str,
     at: usize,
@@ -92,54 +69,67 @@ impl<F: Fn(&str) -> u32> Iterator for Lines<'_, F> {
         let start = self.at;
         let rest = &text[start..];
         // A hard line break ends the line; what comes after it starts the next.
-        let (hard, after) = rest
-            .find('\n')
-            .map_or((rest.len(), None), |n| (n, Some(n + 1)));
+        let (hard, after) = rest.find('\n').map_or((rest.len(), None), |n| {
+            // CRLF is one hard break, not a trailing carriage return in the line.
+            let end = if rest.as_bytes().get(n.wrapping_sub(1)) == Some(&b'\r') {
+                n - 1
+            } else {
+                n
+            };
+            (end, Some(n + 1))
+        });
         let line = &rest[..hard];
         let fits = |s: &str| (self.measure)(s) <= self.width;
         let end = if fits(line) {
             hard
         } else {
-            // The last space at which the line still fits.
+            // Only a whole ASCII-space grapheme is a word separator. A space
+            // carrying a mark, or following a Prepend character, must not be eaten.
             let mut best = None;
-            for (i, c) in line.char_indices() {
-                if c == ' ' && i > 0 {
-                    if fits(&line[..i]) {
-                        best = Some(i);
-                    } else {
-                        break;
+            let mut spaces = None;
+            for (i, grapheme) in line.grapheme_indices(true) {
+                if grapheme == " " {
+                    let first = *spaces.get_or_insert(i);
+                    if i > 0 {
+                        if fits(&line[..i]) {
+                            best = Some(first);
+                        } else {
+                            break;
+                        }
                     }
+                } else {
+                    spaces = None;
                 }
             }
-            match best {
-                // Not the spaces before the break: they are not part of the line.
-                Some(i) => line[..i].trim_end_matches(' ').len(),
+            match best.filter(|&end| end > 0) {
+                Some(i) => i,
                 None => {
-                    // As many bounded groups as fit; emit the first whole group even when it is wider than the line.
-                    let mut cut = emergency_group_end(line, 0);
-                    let mut at = 0;
-                    while at < line.len() {
-                        let end = emergency_group_end(line, at);
+                    // Emit at least one whole grapheme, even when it exceeds the width.
+                    let mut cut = 0;
+                    for (at, grapheme) in line.grapheme_indices(true) {
+                        let end = at + grapheme.len();
                         if !fits(&line[..end]) {
+                            if cut == 0 {
+                                cut = end;
+                            }
                             break;
                         }
                         cut = end;
-                        at = end;
                     }
                     cut
                 }
             }
         };
-        let end = end
-            .max(line.chars().next().map_or(0, char::len_utf8))
-            .min(line.len());
         // Where the next line starts: after the spaces that the break ate, or after the newline.
         let mut next = start + end;
         if end == line.len() {
             next = after.map_or(text.len() + 1, |n| start + n);
         } else {
-            while text[next..].starts_with(' ') {
-                next += 1;
+            for grapheme in text[next..].graphemes(true) {
+                if grapheme != " " {
+                    break;
+                }
+                next += grapheme.len();
             }
         }
         self.at = next;
@@ -437,6 +427,61 @@ mod tests {
         assert_eq!(lines("👍🏽x", 1), ["👍🏽", "x"]);
         assert_eq!(lines("a\u{200d} b", 0), ["a\u{200d}", "b"]);
         assert_eq!(lines("abc", 1), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn indic_conjunct_and_spacing_mark_remain_whole() {
+        assert_eq!(lines("क्षx", 1), ["क्ष", "x"]);
+        assert_eq!(lines("काx", 1), ["का", "x"]);
+    }
+    #[test]
+    fn regional_indicators_pair_from_the_start() {
+        assert_eq!(lines("🇺🇸🇨🇦x", 1), ["🇺🇸", "🇨🇦", "x"]);
+        assert_eq!(lines("🇺🇸🇨x", 1), ["🇺🇸", "🇨", "x"]);
+    }
+    #[test]
+    fn emoji_zwj_is_one_grapheme_but_arbitrary_zwj_does_not_join_letters() {
+        assert_eq!(lines("👩🏽‍💻x", 1), ["👩🏽‍💻", "x"]);
+        assert_eq!(lines("a\u{200d}bx", 1), ["a\u{200d}", "b", "x"]);
+    }
+    #[test]
+    fn crlf_is_one_hard_break_and_has_no_stray_carriage_return() {
+        assert_eq!(lines("a\r\nb\r\n", 20), ["a", "b", ""]);
+        assert_eq!(lines("\r\n\r\nx", 0), ["", "", "x"]);
+    }
+    #[test]
+    fn space_with_combining_mark_or_prepend_is_not_discarded_or_split() {
+        assert_eq!(lines("a \u{301}b", 1), ["a", " \u{301}", "b"]);
+        assert_eq!(lines("a\u{600} b", 1), ["a", "\u{600} ", "b"]);
+    }
+
+    #[test]
+    fn every_line_and_resumed_offset_is_a_grapheme_boundary() {
+        for text in ["क्ष 🇺🇸👩🏽‍💻", "a \u{301}b\r\n\u{600} x", "🇺🇸🇨🇦🇬"]
+        {
+            let boundaries: Vec<_> = text
+                .grapheme_indices(true)
+                .map(|(at, _)| at)
+                .chain([text.len()])
+                .collect();
+            for width in 0..=8 {
+                let expected: Vec<_> = Lines::new(text, width * 6, six).collect();
+                let mut lines = Lines::new(text, width * 6, six);
+                let mut index = 0;
+                while let Some((a, b)) = lines.next() {
+                    assert!(boundaries.contains(&a) && boundaries.contains(&b));
+                    let at = lines.at();
+                    if at <= text.len() {
+                        assert!(boundaries.contains(&at));
+                        assert_eq!(
+                            Lines::resume(text, at, width * 6, six).collect::<Vec<_>>(),
+                            expected[index + 1..]
+                        );
+                    }
+                    index += 1;
+                }
+            }
+        }
     }
 
     #[test]

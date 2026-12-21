@@ -1,6 +1,8 @@
 //! A line of text too long for its box ends in an ellipsis (CSS `text-overflow: ellipsis`), instead of being cut through a
 //! letter by the clip.
 
+use unicode_segmentation::UnicodeSegmentation;
+
 /// The mark put after the part of a text that fits.
 pub(crate) const DOTS: &str = "\u{2026}";
 /// Room for the longest text a node holds and the mark after it.
@@ -46,17 +48,26 @@ fn mark<'a>(
     if mark == 0 || mark > room || dots.len() >= ROOM {
         return text;
     }
-    // The ends of the characters a beginning may stop at, counted: `lo` of them fit with the mark, `hi` do not.
+    // Count only complete extended graphemes that fit the byte buffer.
+    // `lo` of them fit with the mark, `hi` do not.
     let most = text
-        .char_indices()
-        .take_while(|&(at, c)| at + c.len_utf8() + dots.len() <= ROOM)
+        .grapheme_indices(true)
+        .take_while(|&(at, grapheme)| at + grapheme.len() + dots.len() <= ROOM)
         .count();
     let cut = |count: usize, buf: &mut [u8; ROOM]| -> usize {
         let end = text
-            .char_indices()
+            .grapheme_indices(true)
             .nth(count)
             .map_or(text.len(), |(at, _)| at);
-        let kept = text[..end].trim_end();
+        // Drop whitespace only when the whole grapheme is whitespace. A space
+        // carrying a combining mark or preceded by a Prepend character is not
+        // safe to strip one scalar at a time.
+        let kept_end = text[..end]
+            .grapheme_indices(true)
+            .rev()
+            .find(|(_, grapheme)| !grapheme.chars().all(char::is_whitespace))
+            .map_or(0, |(at, grapheme)| at + grapheme.len());
+        let kept = &text[..kept_end];
         buf[..kept.len()].copy_from_slice(kept.as_bytes());
         buf[kept.len()..kept.len() + dots.len()].copy_from_slice(dots.as_bytes());
         kept.len() + dots.len()
@@ -91,6 +102,32 @@ mod tests {
     /// Every character 10 wide.
     fn tens(s: &str) -> u32 {
         s.chars().count() as u32 * 10
+    }
+
+    fn six(s: &str) -> u32 {
+        s.chars().count() as u32 * 6
+    }
+
+    #[test]
+    fn marked_and_shortened_never_cut_a_grapheme_to_fit_a_mark() {
+        let mut buf = [0; ROOM];
+        assert_eq!(marked("e\u{301}x", 12, "~", six, &mut buf), "~");
+        assert_eq!(marked("क्षx", 18, "~", six, &mut buf), "~");
+        assert_eq!(shortened("🇺🇸xx", 12, "~", six, &mut buf), "~");
+        assert_eq!(marked("👩‍💻x", 18, "~", six, &mut buf), "~");
+    }
+    #[test]
+    fn grapheme_larger_than_the_buffer_is_not_partially_copied() {
+        let text = format!("a{}x", "\u{301}".repeat(ROOM));
+        let mut buf = [0; ROOM];
+        assert_eq!(marked(&text, 10_000, "~", six, &mut buf), "~");
+    }
+
+    #[test]
+    fn trim_only_whole_whitespace_graphemes() {
+        let mut buf = [0; ROOM];
+        assert_eq!(marked("\u{600} abc", 18, "~", six, &mut buf), "\u{600} ~");
+        assert_eq!(marked("a   xyz", 30, "~", six, &mut buf), "a~");
     }
 
     #[test]

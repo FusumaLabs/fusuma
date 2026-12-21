@@ -35,6 +35,16 @@ and cursor moves, and `Input::Preedit` while an input method composes; the app a
 method on), `text_cursor` (where to put its window) and `selected_text` (what a copy takes). Changes send
 `ActionKind::TextChanged`, Enter sends `Clicked`.
 
+**Paragraphs and ellipsis.** Soft wraps and inserted ellipses use extended grapheme-cluster boundaries (Unicode 18,
+via `unicode-segmentation` 1.14) by default, without an allocator. A grapheme wider than the available width stays
+whole and can be clipped; CRLF is one hard break. Ordinary word breaks remain space-based, not the full Unicode
+line-breaking algorithm. Grapheme boundaries are not necessarily shaping-cluster or caret boundaries: in particular,
+ligatures, complex shaping, bidi behavior and differing Unicode data versions require a renderer-aware layout seam.
+Measurement and drawing currently shape each chosen line independently. If an ellipsis cannot be drawn, existing
+behavior returns the original text to be clipped instead. Inline paragraph storage still truncates to `TEXT_CAP` at
+a UTF-8 scalar boundary before wrapping, which can truncate a grapheme; use the static-text paragraph for longer text.
+These limitations also apply to cell rendering.
+
 **Dialogs.** `dialog(parent, style)` adds a closed modal panel with your content as its children; `open_dialog` shows it
 centred over a dimmed screen, `close_dialog` hides it. While it is open nothing behind it can be pressed, scrolled or
 focused, the focus moves into it and returns on close. A press outside it, or `Key::Cancel` (Escape on a desktop), sends

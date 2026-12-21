@@ -30,6 +30,8 @@ fusuma-anim.workspace = true
 fusuma-render.workspace = true
 fusuma-cells.workspace = true
 fusuma-icons.workspace = true
+# UAX #29 extended grapheme boundaries for paragraph wrapping and ellipsis; no allocator.
+unicode-segmentation.workspace = true
 
 [dev-dependencies]
 sumie = { workspace = true, features = ["alloc"] }
