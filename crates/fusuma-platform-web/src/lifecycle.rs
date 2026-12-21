@@ -69,25 +69,6 @@ pub(crate) fn claim_shared<E>(
     Ok(true)
 }
 
-/// Whether the event belongs to this host, not another control on its page.
-pub(crate) const fn owns_keyboard(canvas: bool, textarea: bool, semantic_copy: bool) -> bool {
-    canvas || textarea || semantic_copy
-}
-
-/// The text area may follow the canvas, but must not take another page control's focus.
-pub(crate) const fn take_text_focus(wants_text: bool, canvas_focused: bool) -> bool {
-    wants_text && canvas_focused
-}
-
-/// Only return focus to the canvas when the text area itself had it.
-pub(crate) const fn return_canvas_focus(
-    was_typing: bool,
-    wants_text: bool,
-    textarea_focused: bool,
-) -> bool {
-    was_typing && !wants_text && textarea_focused
-}
-
 /// Whether a canvas listener still belongs to the canvas in use.
 pub(crate) const fn live_canvas(installed: u32, current: u32) -> bool {
     installed == current
@@ -96,24 +77,6 @@ pub(crate) const fn live_canvas(installed: u32, current: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn regression_keyboard_and_textarea_do_not_take_outside_focus() {
-        // Canvas, hidden textarea, semantic copy and an unrelated page control.
-        for (canvas, textarea, copy, owns_keys, takes_text, returns_canvas) in [
-            (true, false, false, true, true, false),
-            (false, true, false, true, false, true),
-            (false, false, true, true, false, false),
-            (false, false, false, false, false, false),
-        ] {
-            assert_eq!(owns_keyboard(canvas, textarea, copy), owns_keys);
-            assert_eq!(take_text_focus(true, canvas), takes_text);
-            assert_eq!(return_canvas_focus(true, false, textarea), returns_canvas);
-            assert!(!take_text_focus(false, canvas));
-            assert!(!return_canvas_focus(false, false, textarea));
-            assert!(!return_canvas_focus(true, true, textarea));
-        }
-    }
 
     #[test]
     fn regression_failed_frame_registration_allows_a_later_wake() {

@@ -3433,7 +3433,6 @@ pub fn text_page<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
         named(
             wid::FIELD,
             text_field(s.typed)
-                .placeholder("Text to submit")
                 .on_input(|t| PageMsg::Typed(fusuma::InputText::new(t)))
                 .on_submit(PageMsg::Submit),
         )

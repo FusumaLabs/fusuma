@@ -4,47 +4,24 @@
 
 ## Preconditions and scope
 
-* Use a dedicated Linux worker, an exclusive build slot (at most two Cargo jobs) and a fresh owned evidence volume. The worker must start with **at least 20 GiB free**. During each command the Nushell PID 1 supervises a background job and samples free space every two seconds; on failed `df` or below **16 GiB** it exits with an error so the container runtime tears down all descendants. It does not send SIGKILL to namespace PID 1, which cannot reliably be killed by a child in the same PID namespace. The runner refuses to start unless it is PID 1. This sampled guard cannot prevent a fast writer crossing the floor between samples; supervise the worker independently too. Targets, vendors, source archives and full outputs can be large. Never delete another owner's files.
-* Provision **before dispatch**, without relying on this recipe to download anything, a locally available, immutable image containing Git, GNU tar, coreutils, Nushell 0.116.1, a fixed Rust toolchain under `/opt/rustup` with shims on `PATH`, system build tools, and `/seed/cargo` containing an offline cache sufficient to `cargo vendor --locked --offline` for **both** commits. No writable global Cargo config or host toolchain mounts. Record the image construction, toolchain, seed contents and image ID; copying a preseeded cache is not proof of where its packages originally came from. Missing dependencies fail the job; do not silently retry online.
-* The read-only checkout has the reviewed diagnostic script, comparator, pinned fixture, full Git objects, and a **clean** HEAD (including no untracked files). Mount a standalone checkout whose `.git` directory and objects are inside the mount, without external object alternates; a linked worktree's `.git` file normally points outside the container and is not sufficient. Baseline is fixed at `9638f855b75f09320fd9c8208ebb625d967a2b66`, immediately before Q8. Candidate must be a full lowercase commit descended from `00a236d6d4cf85cc2ef2ca208366a905d2a5777c`. The script injects only the pinned fixture into the baseline archive; candidate must already contain byte-identical fixture `f21f4ace542506c4f779785214fa26d23cf40794e68eee5ede34f8e2b0c429c5`. Record a later uniform-image fix as a separate candidate commit; do not change the fixture or comparator pin implicitly.
+* Use a dedicated Linux worker, an exclusive build slot (at most two Cargo jobs) and a fresh owned evidence volume. The worker must start with **at least 20 GiB free**. During each command a Nushell background guard samples free space every two seconds; on failed `df` or below **16 GiB** it kills container PID 1 so the container runtime tears down all descendants. The runner refuses to start unless it is PID 1. This sampled guard cannot prevent a fast writer crossing the floor between samples; supervise the worker independently too. Targets, vendors, source archives and full outputs can be large. Never delete another owner's files.
+* Provision **before dispatch**, without relying on this recipe to download anything, a locally available, immutable image containing Git, GNU tar, coreutils, Nushell 0.116.1, the external `kill` command, a fixed Rust toolchain under `/opt/rustup` with shims on `PATH`, system build tools, and `/seed/cargo` containing an offline cache sufficient to `cargo vendor --locked --offline` for **both** commits. No writable global Cargo config or host toolchain mounts. Record the image construction, toolchain, seed contents and image ID; copying a preseeded cache is not proof of where its packages originally came from. Missing dependencies fail the job; do not silently retry online.
+* The read-only checkout has the reviewed diagnostic script, comparator, pinned fixture, full Git objects, and a **clean** HEAD (including no untracked files). Baseline is fixed at `9638f855b75f09320fd9c8208ebb625d967a2b66`, immediately before Q8. Candidate must be a full lowercase commit descended from `00a236d6d4cf85cc2ef2ca208366a905d2a5777c`. The script injects only the pinned fixture into the baseline archive; candidate must already contain byte-identical fixture `f21f4ace542506c4f779785214fa26d23cf40794e68eee5ede34f8e2b0c429c5`. Record a later uniform-image fix as a separate candidate commit; do not change the fixture or comparator pin implicitly.
 * This compares complete CPU probe pixels for 8 shapes × 3 cast configurations × 2 clips × 3 shadow kinds × 2 formats, 288 frames. RGB565 is compared through its expanded RGBA `Probe` values, not raw stored words. The negative control is the **same candidate executable**, with one known RGBA8 pixel changed. There is no GPU coverage in this capture.
 
 ## Dispatch on the provisioned worker
 
-Paste the following into Nushell on an authorized exclusive Linux worker after filling the five inputs. `tool_rev` must be the full commit containing the reviewed PID-1 supervisor fix; the checkout must be clean at that commit. The fixed candidate `00a236d` isolates the Q8 Sumie changes against `9638f85` (the intervening commits change other crates); use a separately reviewed later full candidate if the acceptance target is instead the later tree. `run_id` must be new. The image ID is the locally inspected Docker **image ID**, not a mutable tag. Provision the image, offline seed and evidence parent before this step; the snippet never pulls or fetches. The candidate/baseline lockfiles are identical for this isolated comparison, but completeness and provenance of `/seed/cargo` still need external confirmation.
+Substitute reviewed values; `RUN_ID` must be a new simple name. The image ID below is the locally inspected Docker **image ID**, not a mutable tag. Run without network, a writable container root, host Cargo/target mounts or host device mounts. The source checkout and image are read-only; only the owned evidence directory is writable. Verify Docker inspect output and image construction separately; the script cannot establish its own container identity or network isolation.
 
 ```nu
-let repo = '/absolute/path/to/clean/standalone-checkout'
+let repo = '/absolute/path/to/clean/fusuma-checkout'
 let evidence = '/absolute/path/to/owned/evidence-parent'
-let tool_rev = '<full-40-hex-commit-containing-supervisor-fix>'
+let candidate = '<full-40-hex-candidate-commit>'
 let image_id = 'sha256:<64-hex-local-image-id>'
 let run_id = '<new-simple-name>'
-let baseline = '9638f855b75f09320fd9c8208ebb625d967a2b66'
-let candidate = '00a236d6d4cf85cc2ef2ca208366a905d2a5777c'
-let fixture = 'crates/sumie/tests/shadow_uniform_snapshot.rs'
-let fixture_hash = 'f21f4ace542506c4f779785214fa26d23cf40794e68eee5ede34f8e2b0c429c5'
-if $run_id !~ '^[A-Za-z0-9_-]+$' or $tool_rev !~ '^[0-9a-f]{40}$' { error make {msg: 'invalid run ID or tool commit'} }
-for p in [$repo $evidence] {
-  if $p != ($p | path expand --strict) or ($p | str contains ':') { error make {msg: 'use existing absolute canonical mount paths without colons'} }
-}
-let objects = ($repo | path join .git objects)
-if (($repo | path join .git | path type) != 'dir') or (($objects | path expand --strict) != $objects) or (($objects | path join info alternates) | path exists) { error make {msg: 'need standalone Git checkout without external object alternates'} }
-let status = (do { ^git -C $repo status --porcelain=v1 --untracked-files=all } | complete)
-let head = (do { ^git -C $repo rev-parse HEAD } | complete)
-if $status.exit_code != 0 or ($status.stdout | str trim | is-not-empty) or $head.exit_code != 0 or ($head.stdout | str trim) != $tool_rev { error make {msg: 'tool checkout is not clean at the selected revision'} }
-for commit in [$baseline $candidate] {
-  let available = (do { ^git -C $repo cat-file -e $"($commit)^{commit}" } | complete)
-  if $available.exit_code != 0 { error make {msg: $"missing Git commit ($commit)"} }
-}
-let ancestor = (do { ^git -C $repo merge-base --is-ancestor $baseline $candidate } | complete)
-if $ancestor.exit_code != 0 { error make {msg: 'baseline is not an ancestor of candidate'} }
-let pinned = (do { ^git -C $repo show $"($candidate):($fixture)" } | complete)
-if $pinned.exit_code != 0 or (($pinned.stdout | into binary | hash sha256) != $fixture_hash) or ((open --raw ($repo | path join $fixture) | hash sha256) != $fixture_hash) { error make {msg: 'fixture pin mismatch'} }
-let space = (do { ^df --output=avail -B1 -- $evidence } | complete)
-if $space.exit_code != 0 or (($space.stdout | lines | last | str trim | into int) < 21474836480) { error make {msg: 'need at least 20 GiB on evidence volume'} }
-if (($evidence | path join $run_id) | path exists) { error make {msg: 'run directory already exists'} }
+if $run_id !~ '^[A-Za-z0-9_-]+$' { error make {msg: 'invalid run ID'} }
 let inspect = (do { ^docker image inspect $image_id } | complete)
-if $inspect.exit_code != 0 { error make {msg: 'image is not locally provisioned'} }
+if $inspect.exit_code != 0 { error make {msg: 'cannot inspect image'} }
 let image = ($inspect.stdout | from json | first)
 if $image.Id != $image_id { error make {msg: 'image ID mismatch'} }
 $inspect.stdout | save --raw ($evidence | path join $"($run_id)-image-inspect.json")
@@ -54,10 +31,10 @@ $host.stdout | save --raw ($evidence | path join $"($run_id)-host-uname.txt")
 let uid = (^id -u | str trim)
 let gid = (^id -g | str trim)
 let docker_args = [
-  run --pull=never --network=none --read-only --init=false --entrypoint nu
+  run --pull=never --network=none --read-only --init=false
   --user $"($uid):($gid)" --env RUSTUP_HOME=/opt/rustup --env PATH=/opt/cargo/bin:/usr/bin:/bin
   --volume $"($repo):/repo:ro" --volume $"($evidence):/evidence:rw"
-  $image_id --no-config-file /repo/scripts/ci/q8_capture.nu
+  $image_id nu --no-config-file /repo/scripts/ci/q8_capture.nu
   --repo /repo --candidate $candidate --out $"/evidence/($run_id)"
   --seed-cargo-home /seed/cargo --image-digest $image_id
 ]
@@ -68,7 +45,7 @@ $"($run.exit_code)\n" | save --raw ($evidence | path join $"($run_id)-container.
 if $run.exit_code != 0 { error make {msg: 'Q8 container failed or was interrupted'} }
 ```
 
-Keep the container exit status, inspect output, host details, complete evidence directory, and exact dispatch command together. Under `$evidence/$run_id`, the retained manifest is `manifest.json`; the result is `logs/comparison.stdout` and its status is `logs/comparison.status`; raw captures are `logs/{baseline,candidate,negative}-capture.stdout`, with matching stderr, status, command/environment and guard logs. Source trees, tar archives, vendor manifests, targets and copied executables are under `baseline/` and `candidate/`; the negative capture uses the candidate executable in place. Tool copies and their manifest are under `tools/` and `tool-manifest.json`. Host-side image inspection, `uname` and container output/status are `$evidence/$run_id-*`. A failed/interrupted job leaves partial evidence; never reuse that output name or describe it as a pass. Review logs/status files for every stage. For rechecking a successful manifest, run the retained comparator in the **same image** with evidence mounted at `/evidence`, because the manifest paths are absolute container paths. Do not edit outputs or manifest in place.
+Keep the container exit status, inspect output, host details, complete evidence directory, and exact dispatch command together. A failed/interrupted job leaves partial evidence; never reuse that output name or describe it as a pass. Review logs/status files for every stage. For rechecking a successful manifest, run the retained comparator in the **same image** with evidence mounted at `/evidence`, because the manifest paths are absolute container paths. Do not edit outputs or manifest in place.
 
 The script records the tool HEAD and clean status, copies and hashes its tools, validates each Git tree to reject links, submodules, unsafe names and special entries before archiving and extraction, inserts and checks the baseline fixture, and fingerprints every archived source file, directory mode and symlink target. It copies the offline registry seed to the owned volume, vendors dependencies separately for each lockfile, fingerprints both vendor trees, switches each build to a fresh Cargo home and unique target, and compares source/vendor fingerprints after the build. Both builds use `--locked --offline --release --jobs 2` with one recorded toolchain/environment. It selects the sole Cargo JSON `compiler-artifact` for the named integration test from **that build's** log, requires its path inside that build's target, copies it and checks its SHA-256. It then executes the copied binaries: baseline/candidate without, negative with `SUMIE_SHADOW_NEGATIVE_CONTROL`; stdout, stderr, status, argv, working directory, explicit environment and disk samples are retained after each completed command. Nushell buffers each command's streams, so an interrupted command may leave no streams or status; treat that run as incomplete. The comparator and its synthetic self-test run last; their outputs and statuses are retained.
 

@@ -357,6 +357,18 @@ pub struct Child {
     pub stick: Stick,
 }
 
+impl Child {
+    /// Whether this row child needs its synthesized bottom baseline collected after flexing its ratio-dependent height.
+    #[must_use]
+    pub const fn needs_final_baseline(&self, axis: Axis) -> bool {
+        matches!(axis, Axis::Row)
+            && lined(true, self.align, self.auto_cross)
+            && self.baseline.is_none()
+            && self.ratio != 0
+            && matches!(self.cross, Cross::Content { .. })
+    }
+}
+
 impl Default for Child {
     fn default() -> Self {
         Self {
@@ -651,6 +663,24 @@ impl Run {
         &self.plan
     }
 
+    /// Recollect a row's baselines from final flexed sizes before the first placement. `each` must visit the exact children
+    /// counted by [`Sums`], in the same order. Explicit baselines stay owned by the caller; only a missing baseline uses the
+    /// trial placement's final cross size. A copied run ensures the actual placement starts with the original flex state.
+    pub fn resolve_final_baselines(&mut self, each: &dyn Fn(&mut dyn FnMut(&Child))) {
+        let mut trial = *self;
+        let mut base = 0i64;
+        each(&mut |child| {
+            let placed = trial.place(child);
+            if lined(self.line.axis == Axis::Row, child.align, child.auto_cross) {
+                base = base.max(
+                    i64::from(child.cross_margin.0)
+                        + i64::from(child.baseline.unwrap_or(placed.cross)),
+                );
+            }
+        });
+        self.line_base = base;
+    }
+
     /// The place of the next child. Call it for every child the [`Sums`] counted, in the same order.
     #[inline]
     pub fn place(&mut self, child: &Child) -> Placed {
@@ -820,6 +850,91 @@ mod tests {
             *o = run.place(k);
         }
         out
+    }
+
+    #[test]
+    fn final_flex_baseline_respects_margins_explicit_values_and_auto_exclusion() {
+        let line = Line {
+            cross: 100,
+            ..row(100)
+        };
+        let ratio = Child {
+            align: CrossAlign::Baseline,
+            cross: Cross::Content {
+                stretches: true,
+                uncut: false,
+            },
+            cross_margin: (3, 0),
+            ratio: 1024,
+            ..fill(1)
+        };
+        let explicit = Child {
+            align: CrossAlign::Baseline,
+            cross: Cross::Fixed(20),
+            baseline: Some(7),
+            ..fixed(20)
+        };
+        let excluded = Child {
+            align: CrossAlign::Baseline,
+            cross: Cross::Fixed(100),
+            auto_cross: (true, false),
+            baseline: Some(95),
+            ..fixed(0)
+        };
+        let kids = [ratio, explicit, excluded];
+        let mut sums = Sums::default();
+        kids.iter().for_each(|kid| sums.add(&line, kid));
+        let each = |f: &mut dyn FnMut(&Item)| kids.iter().for_each(|kid| f(&kid.item));
+        let mut run = line.run(&sums, &each, 0);
+        assert!(ratio.needs_final_baseline(Axis::Row));
+        assert!(!excluded.needs_final_baseline(Axis::Row));
+        run.resolve_final_baselines(&|f| kids.iter().for_each(f));
+        let a = run.place(&ratio);
+        let b = run.place(&explicit);
+        let c = run.place(&excluded);
+        assert_eq!((a.main, a.cross, a.cross_at), (80, 80, 3));
+        assert_eq!((b.cross, b.cross_at), (20, 76));
+        assert_eq!((c.cross, c.cross_at), (100, 0));
+    }
+
+    #[test]
+    fn final_flex_baseline_can_shrink_as_well_as_grow() {
+        let line = Line {
+            cross: 100,
+            ..row(100)
+        };
+        let ratio = Child {
+            item: Item {
+                fill: Some(1),
+                basis: 160,
+                shrink: 1,
+                hi: u32::MAX,
+                ..Item::default()
+            },
+            align: CrossAlign::Baseline,
+            cross: Cross::Content {
+                stretches: true,
+                uncut: false,
+            },
+            cross_natural: 100,
+            ratio: 1024,
+            ..Child::default()
+        };
+        let sibling = Child {
+            align: CrossAlign::Baseline,
+            cross: Cross::Fixed(20),
+            ..fixed(20)
+        };
+        let kids = [ratio, sibling];
+        let mut sums = Sums::default();
+        kids.iter().for_each(|kid| sums.add(&line, kid));
+        let each = |f: &mut dyn FnMut(&Item)| kids.iter().for_each(|kid| f(&kid.item));
+        let mut run = line.run(&sums, &each, 0);
+        run.resolve_final_baselines(&|f| kids.iter().for_each(f));
+        let a = run.place(&ratio);
+        let b = run.place(&sibling);
+        assert_eq!((a.main, a.cross, a.cross_at), (80, 80, 0));
+        assert_eq!((b.cross, b.cross_at), (20, 60));
     }
 
     #[test]

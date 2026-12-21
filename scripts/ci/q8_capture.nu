@@ -57,38 +57,30 @@ export def execute [argv: list<string>, cwd: string, process_env: record] {
     }
 }
 
-# Run one command in a job while PID 1 itself samples the disk. Namespace init cannot reliably be
-# SIGKILLed by a child in the same PID namespace. On low disk PID 1 raises an error and exits; the
-# container runtime must tear down all descendants. The mailbox tag is private to this sequential
-# runner. A stopped process has incomplete output. Synthetic tests cannot prove container teardown.
-export def supervise [work: closure, probe: closure, floor: int, guardlog: string, interval: duration] {
-    let worker = (job spawn {
-        let result = (do $work)
-        $result | job send --tag 8208 0
-    })
-    loop {
-        let free = (try { do $probe } catch { 0 })
-        $"(date now | format date '%+') ($free)\n" | save --append --raw $guardlog
-        if not (enough $free $floor) { fail 'disk floor crossed or df failed during command' }
-        let message = (try { {arrived: true, value: (job recv --tag 8208 --timeout $interval)} } catch { {arrived: false} })
-        if $message.arrived { return $message.value }
-        if (job list | where id == $worker | is-empty) {
-            # The worker may send between the timeout and job-list read.
-            let final = (try { {arrived: true, value: (job recv --tag 8208 --timeout 0sec)} } catch { {arrived: false} })
-            if $final.arrived { return $final.value }
-            fail 'command job ended without a result'
-        }
-    }
-}
-
-# This runner must be PID 1 in an isolated container. Its two-second guard is not a hard quota.
+# Each command executes inside the dedicated PID namespace. A low-disk or failed-df observation
+# kills PID 1; Docker tears down every descendant, including compiler subprocesses. The guard
+# samples every two seconds, not a hard quota. A stopped process has incomplete output and cannot
+# yield a valid manifest. Synthetic tests exercise the decision, not container teardown.
 def guarded [name: string, argv: list<string>, cwd: string, process_env: record, out: string] {
     let logs = ($out | path join logs)
     let prefix = ($logs | path join $name)
     {argv: $argv, cwd: $cwd, environment: $process_env} | to json --indent 2 | save --raw $"($prefix).command.json"
     if not (enough (free-bytes $out) (16 * $GIB)) { fail $"disk floor crossed before ($name)" }
     let guardlog = $"($prefix).guard.log"
-    let result = (supervise { execute $argv $cwd $process_env } { free-bytes $out } (16 * $GIB) $guardlog 2sec)
+    let guard = (job spawn {
+        loop {
+            let free = (try { free-bytes $out } catch { 0 })
+            $"(date now | format date '%+') ($free)\n" | save --append --raw $guardlog
+            if not (enough $free (16 * $GIB)) {
+                # This command is safe only with the main runner as PID 1 in an isolated container.
+                ^kill -KILL 1
+                return
+            }
+            sleep 2sec
+        }
+    })
+    let result = (execute $argv $cwd $process_env)
+    job kill $guard
     $result.stdout | save --raw $"($prefix).stdout"
     $result.stderr | save --raw $"($prefix).stderr"
     $"($result.exit_code)\n" | save --raw $"($prefix).status"
