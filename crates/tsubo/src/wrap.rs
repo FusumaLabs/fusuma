@@ -504,7 +504,8 @@ impl<Id: Copy> Cursor<Id> {
     }
 
     /// After a grid slot, whether all its columns fit the row-span bookkeeping.
-    pub(crate) const fn tracked_grid_span(&self) -> bool {
+    #[must_use]
+    pub const fn tracked_grid_span(&self) -> bool {
         self.col <= Wrap::MAX_COLS as u32
     }
 
@@ -1320,6 +1321,32 @@ pub fn grid_block_with_auto(
     (height, offset)
 }
 
+/// Final top of a spanning grid item provisionally placed at its area's top plus its fixed top margin. `bottom` is the
+/// area's absolute bottom (including any constant row shift), `margin_bottom` its fixed bottom margin. Auto margins consume
+/// only positive free space. The caller must pass the same visual translation for the provisional top and the bottom.
+#[must_use]
+pub fn grid_span_auto_top(
+    top: i32,
+    height: u32,
+    bottom: i64,
+    margin_bottom: u32,
+    auto: (bool, bool),
+) -> i32 {
+    let free = bottom
+        .saturating_sub(i64::from(top))
+        .saturating_sub(i64::from(height))
+        .saturating_sub(i64::from(margin_bottom))
+        .max(0);
+    let offset = match auto {
+        (true, true) => free / 2,
+        (true, false) => free,
+        (false, _) => 0,
+    };
+    i64::from(top)
+        .saturating_add(offset)
+        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
 /// How tall a child is in its line and how far from the top of the line it begins. A child with a height of its own (`fixed`)
 /// keeps it, a stretched one is as tall as the line, any other as tall as it asks for (`own`); `Center` and `End` move it down.
 /// `line` is the height of the line and `margins` both margins of the child.
@@ -1629,6 +1656,19 @@ mod tests {
         assert_eq!(child.item.natural, 40);
         assert_eq!(child.main_margin, (2, 1));
         assert_eq!(columns.flow_hint(0, &cell, &line), (40, false, false));
+    }
+
+    #[test]
+    fn grid_span_auto_top_uses_bottom_and_fixed_margin_without_wrapping() {
+        assert_eq!(grid_span_auto_top(5, 10, 95, 7, (true, false)), 78);
+        assert_eq!(grid_span_auto_top(5, 10, 95, 7, (true, true)), 41);
+        assert_eq!(grid_span_auto_top(5, 100, 95, 0, (true, false)), 5);
+        assert_eq!(grid_span_auto_top(-20, 10, 70, 0, (true, false)), 60);
+        assert_eq!(
+            grid_span_auto_top(0, 0, i64::MAX, 0, (true, false)),
+            i32::MAX
+        );
+        assert_eq!(grid_span_auto_top(0, 0, i64::MIN, 0, (true, false)), 0);
     }
 
     fn cell(w: u32, h: u32) -> Cell {
