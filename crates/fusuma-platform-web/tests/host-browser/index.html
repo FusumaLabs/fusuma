@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fusuma actual web host regression</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; }
+  #fusuma { display: block; width: 100vw; height: 100vh; touch-action: none; }
+  #outside { position: fixed; z-index: 20; top: 0; right: 0; width: 10em; }
+  #status { position: fixed; z-index: 20; top: 2em; right: 0; background: white; }
+</style>
+<input id="outside" aria-label="Outside host" placeholder="outside host">
+<output id="status">Loading actual gallery host…</output>
+<canvas id="fusuma" tabindex="0" aria-label="Fusuma gallery"></canvas>
+<script type="module" src="./host-regression.js"></script>
