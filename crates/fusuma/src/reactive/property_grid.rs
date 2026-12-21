@@ -144,7 +144,6 @@ struct Pair<'a, V> {
     label: &'a str,
     editor: V,
     width: u32,
-    narrow: bool,
     keep_error: bool,
 }
 
@@ -155,14 +154,14 @@ impl<M: Clone, V: View<M>> View<M> for Pair<'_, V> {
         cx: &mut Cx<'_, M, N, K>,
         parent: Option<NodeId>,
     ) -> Result<NodeId, BuildError> {
-        let node = cx.tree.labelled_stack(parent, self.axis(), self.style())?;
+        let node = cx.tree.adaptive_labelled_stack(parent, self.style())?;
         let handlers = cx.msgs.len();
         let (shift, parts) = (cx.branch_shift, cx.parts);
         let result = (|| {
             let label = cx.tree.label(Some(node), self.label, TextRole::Caption)?;
             cx.tree.set_style(label, self.label_style());
             let editor = self.editor.build(cx, Some(node))?;
-            cx.tree.set_labelled_stack(node, self.axis(), label, editor);
+            cx.tree.set_labelled_stack(node, Axis::Row, label, editor);
             Ok(node)
         })();
         if result.is_err() {
@@ -173,7 +172,7 @@ impl<M: Clone, V: View<M>> View<M> for Pair<'_, V> {
         result
     }
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
-        if !cx.tree.is_labelled_stack(node) {
+        if !cx.tree.is_adaptive_labelled_stack(node) {
             cx.replace(self, node);
             return;
         }
@@ -193,16 +192,13 @@ impl<M: Clone, V: View<M>> View<M> for Pair<'_, V> {
         cx.tree.set_text(label, self.label);
         cx.tree.set_style(label, self.label_style());
         let editor = cx.rebuild(&self.editor, editor);
-        cx.tree.set_labelled_stack(node, self.axis(), label, editor);
+        cx.tree.set_labelled_stack(node, Axis::Row, label, editor);
         if !self.keep_error {
             cx.tree.set_labelled_stack_error(node, None);
         }
     }
 }
 impl<V> Pair<'_, V> {
-    fn axis(&self) -> Axis {
-        if self.narrow { Axis::Column } else { Axis::Row }
-    }
     fn style(&self) -> Style {
         Style::new()
             .width(Length::Fill(1))
@@ -210,16 +206,16 @@ impl<V> Pair<'_, V> {
             .align(CrossAlign::Center)
     }
     fn label_style(&self) -> Style {
-        Style::new().width(if self.narrow {
-            Length::Fill(1)
-        } else {
-            Length::Fixed(self.width)
-        })
+        Style::new().width(Length::Fixed(self.width))
     }
 }
 
-/// An aligned property row. `narrow` is chosen by the app from the available panel width;
-/// narrow rows stack the editor below the label. `label_width` is shared by all wide rows.
+/// An aligned property row that adapts to its allocated inner width. Content- and
+/// fill-width editors use `label_width` as their preferred basis and fill the
+/// available space; fixed and percentage widths are respected. It stacks when the
+/// label, editor basis, gap and margins no longer fit; at equality it stays side
+/// by side. The children's min/max and padding bounds are honored, so a minimum
+/// or unbreakable editor content can overflow a narrow row.
 /// The application supplies the editor and owns its edit state. For a static value,
 /// use [`property_read_only`]; for a mixed boolean, use [`property_boolean`]; for a
 /// text input with an accessible validation error, use [`property_validated_text`].
@@ -230,12 +226,13 @@ impl<V> Pair<'_, V> {
 /// # Migration
 /// The former fifth `status` argument has been removed. Use the typed row APIs
 /// above for actual read-only, mixed, or validation state; a decorative string
-/// never enforced or exposed those states to assistive technology.
+/// never enforced or exposed those states to assistive technology. The `narrow`
+/// argument has also been removed: layout now uses the allocated row width.
 ///
 /// # Example
 /// ```
 /// use fusuma::{property_row, text_field};
-/// let view = property_row("Name", text_field("Ada"), 100, false);
+/// let view = property_row("Name", text_field("Ada"), 100);
 /// assert!(fusuma::doc::built::<(), _>(&view).texts().contains(&"Name"));
 /// ```
 #[must_use]
@@ -243,7 +240,6 @@ pub fn property_row<'a, M: Clone + 'a, V: View<M> + 'a>(
     label: &'a str,
     editor: V,
     label_width: u32,
-    narrow: bool,
 ) -> impl View<M> + 'a {
     TransactionalColumn {
         children: (
@@ -251,7 +247,6 @@ pub fn property_row<'a, M: Clone + 'a, V: View<M> + 'a>(
                 label,
                 editor,
                 width: label_width,
-                narrow,
                 keep_error: false,
             },
             // Reserve the error slot so a later validated rebuild can expose an
@@ -286,7 +281,7 @@ pub fn property_row<'a, M: Clone + 'a, V: View<M> + 'a>(
 ///     _ => Some("Enter a positive whole number"),
 /// };
 /// let row = property_validated_text(
-///     "Width", text_field(width).on_input(width_edited), 100, false, error,
+///     "Width", text_field(width).on_input(width_edited), 100, error,
 /// );
 /// assert_eq!(error, Some("Enter a positive whole number"));
 /// # let _ = row;
@@ -296,14 +291,12 @@ pub fn property_validated_text<'a, M: Clone + 'a>(
     label: &'a str,
     editor: super::TextField<'a, M>,
     label_width: u32,
-    narrow: bool,
     error: Option<&'a str>,
 ) -> impl View<M> + 'a {
     ValidatedText {
         label,
         editor,
         label_width,
-        narrow,
         error,
     }
 }
@@ -312,7 +305,6 @@ struct ValidatedText<'a, M> {
     label: &'a str,
     editor: super::TextField<'a, M>,
     label_width: u32,
-    narrow: bool,
     error: Option<&'a str>,
 }
 impl<M> ViewMarker for ValidatedText<'_, M> {}
@@ -324,7 +316,6 @@ impl<'a, M: Clone> ValidatedText<'a, M> {
                     label: self.label,
                     editor: self.editor.clone(),
                     width: self.label_width,
-                    narrow: self.narrow,
                     keep_error: true,
                 },
                 text(self.error.unwrap_or("")).caption(),
@@ -374,7 +365,7 @@ impl<M: Clone> View<M> for ValidatedText<'_, M> {
 /// The application owns the value and supplies it again when it changes. The value
 /// is rendered as ordinary static text, not a disabled text field; this row sends no
 /// edit messages and is not a keyboard focus stop. It has no selection or copy
-/// affordance. `label_width` and `narrow` have the same meaning as in [`property_row`].
+/// affordance. `label_width` has the same meaning as in [`property_row`].
 ///
 /// Formatting uses the fixed-size [`fusuma_ui::SmallText`] buffer and truncates at
 /// a UTF-8 character boundary when the formatted value exceeds [`fusuma_ui::TEXT_CAP`]
@@ -385,7 +376,7 @@ impl<M: Clone> View<M> for ValidatedText<'_, M> {
 /// # Example
 /// ```
 /// use fusuma::property_read_only;
-/// let row = property_read_only::<(), _>("Count", 42_u32, 100, false);
+/// let row = property_read_only::<(), _>("Count", 42_u32, 100);
 /// # let _ = row;
 /// ```
 #[must_use]
@@ -393,10 +384,9 @@ pub fn property_read_only<'a, M: Clone + 'a, T: core::fmt::Display + 'a>(
     label: &'a str,
     value: T,
     label_width: u32,
-    narrow: bool,
 ) -> impl View<M> + 'a {
     let value = ReadOnlyText(text_fmt(format_args!("{value}")));
-    property_row(label, value, label_width, narrow)
+    property_row(label, value, label_width)
 }
 
 /// Static text that will not reuse a foreign interactive or gesture-bearing node.
@@ -475,8 +465,7 @@ impl PropertyBoolean {
 /// receive the visible state text and individually named actions, not
 /// `aria-checked="mixed"`. The state and action words are currently fixed English.
 /// Action names include the property label, are stored in [`SmallText`], and are
-/// truncated at [`fusuma_ui::TEXT_CAP`] bytes. `label_width` and `narrow` are as
-/// in [`property_row`].
+/// truncated at [`fusuma_ui::TEXT_CAP`] bytes. `label_width` is as in [`property_row`].
 ///
 /// # Example
 /// ```
@@ -484,7 +473,7 @@ impl PropertyBoolean {
 /// #[derive(Clone)]
 /// enum Msg { SetVisible(bool) }
 /// let row = property_boolean("Visible", PropertyBoolean::Mixed,
-///     Msg::SetVisible(true), Msg::SetVisible(false), 100, false);
+///     Msg::SetVisible(true), Msg::SetVisible(false), 100);
 /// # let _ = row;
 /// ```
 #[must_use]
@@ -494,7 +483,6 @@ pub fn property_boolean<'a, M: Clone + 'a>(
     set_on: M,
     set_off: M,
     label_width: u32,
-    narrow: bool,
 ) -> impl View<M> + 'a {
     let mut on_name = SmallText::EMPTY;
     let mut off_name = SmallText::EMPTY;
@@ -510,7 +498,6 @@ pub fn property_boolean<'a, M: Clone + 'a>(
             off_name,
         },
         label_width,
-        narrow,
     )
 }
 

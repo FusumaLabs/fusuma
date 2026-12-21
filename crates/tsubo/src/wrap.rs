@@ -53,6 +53,92 @@ impl Cell {
     }
 }
 
+/// Allocation policy for a labelled pair in a wrapping row.
+///
+/// Content and fill targets fill the space, using the measured label width as
+/// their preferred basis. Fixed and percentage target widths retain their
+/// requested width. The pair stacks if the label, gap, margins, and the target's
+/// constrained basis do not fit. Both children's minimum, maximum and padding
+/// bounds remain in force; an oversized minimum may overflow. A stacked label
+/// and a content/fill target are made shrinkable, while explicit target widths
+/// keep their own shrink behavior. The owner supplies exactly two in-flow
+/// children and remeasures on resize.
+#[derive(Clone, Copy, Debug)]
+pub struct AdaptivePair {
+    label_width: u32,
+    width: u32,
+    target_basis: u32,
+    target_explicit: bool,
+    stacked: bool,
+}
+
+impl AdaptivePair {
+    /// Constructs the policy at the container's allocated inner `width`.
+    /// `label_child` and `target_child` are the ordinary, width-resolved flow
+    /// children at this width. Padding wins over a smaller maximum.
+    #[must_use]
+    pub fn new(
+        width: u32,
+        label: &Cell,
+        target: &Cell,
+        gap: u32,
+        label_child: &Child,
+        target_child: &Child,
+        target_length: Length,
+    ) -> Self {
+        let explicit = matches!(
+            target_length,
+            Length::Fixed(_) | Length::Percent(_) | Length::PercentBasisPoints(_)
+        );
+        let label_width = label.size.w.max(label_child.item.rigid);
+        let basis = if explicit {
+            target_child.item.natural
+        } else {
+            label_width.max(target_child.item.basis)
+        };
+        let pad = target_child.item.rigid;
+        let basis = basis
+            .min(target_child.item.hi.max(pad))
+            .max(target_child.item.lo.max(pad));
+        let threshold = u64::from(label_width)
+            + u64::from(basis)
+            + u64::from(gap)
+            + u64::from(label.margin[0])
+            + u64::from(label.margin[2])
+            + u64::from(target.margin[0])
+            + u64::from(target.margin[2]);
+        Self {
+            label_width,
+            width,
+            target_basis: basis,
+            target_explicit: explicit,
+            stacked: u64::from(width) < threshold,
+        }
+    }
+
+    /// Applies this policy to one of the two flow children.
+    #[must_use]
+    pub fn child(self, mut child: Child, is_label: bool) -> Child {
+        let pad = child.item.rigid;
+        child.item.lo = child.item.lo.max(pad);
+        child.item.hi = child.item.hi.max(pad);
+        child.main_bounds = (child.main_bounds.0.max(pad), child.main_bounds.1.max(pad));
+        if is_label && !self.stacked {
+            child.item.fill = None;
+            child.item.natural = self.label_width;
+        } else if is_label {
+            child.item.fill = Some(1);
+            child.item.basis = self.label_width.min(self.width);
+            child.item.shrink = child.item.shrink.max(1);
+        } else if !self.target_explicit {
+            child.item.fill = Some(1);
+            child.item.basis = self.target_basis;
+            child.item.shrink = child.item.shrink.max(1);
+        }
+        child
+    }
+}
+
 /// The children of a flow or a grid, in the order they are set out.
 pub trait Cells {
     /// What names a child.

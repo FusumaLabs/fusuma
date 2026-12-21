@@ -50,11 +50,76 @@ struct Kids<'a, const N: usize> {
 }
 
 impl<const N: usize> Kids<'_, N> {
+    /// The shared adaptive policy for the two associated direct children.
+    fn adaptive_pair(&self, id: u16, line: &Line) -> Option<(tsubo::wrap::AdaptivePair, bool)> {
+        let parent = &self.tree.nodes[self.i];
+        let Kind::LabelledStack {
+            label: Some(label),
+            target: Some(target),
+            adaptive: Some(_),
+            ..
+        } = parent.kind
+        else {
+            return None;
+        };
+        let li = self.tree.slot(label)?;
+        let ti = self.tree.slot(target)?;
+        if self.tree.nodes[li].parent != Some(self.i as u16)
+            || self.tree.nodes[ti].parent != Some(self.i as u16)
+            || self.first() != Some(li as u16)
+            || self.after(li as u16) != Some(ti as u16)
+            || self.after(ti as u16).is_some()
+        {
+            return None;
+        }
+        let is_label = usize::from(id) == li;
+        if !is_label && usize::from(id) != ti {
+            return None;
+        }
+        let label_node = &self.tree.nodes[li];
+        let label_child = Tree::<N>::flex_child(
+            label_node,
+            self.tree.effective_style(label_node),
+            line,
+            self.tree.effective_style(parent).align,
+            self.row_flipped(),
+            Some(line.main),
+        );
+        let target_node = &self.tree.nodes[ti];
+        let target_style = self.tree.effective_style(target_node);
+        let target_child = Tree::<N>::flex_child(
+            target_node,
+            target_style,
+            line,
+            self.tree.effective_style(parent).align,
+            self.row_flipped(),
+            Some(line.main),
+        );
+        Some((
+            tsubo::wrap::AdaptivePair::new(
+                line.main,
+                &self.cell(li as u16),
+                &self.cell(ti as u16),
+                u32::from(parent.style.gap),
+                &label_child,
+                &target_child,
+                target_style.width,
+            ),
+            is_label,
+        ))
+    }
+
     /// A reversed wrapping row and RTL cancel; grids keep their existing RTL direction.
     fn row_flipped(&self) -> bool {
         let parent = &self.tree.nodes[self.i];
-        let reverse =
-            matches!(parent.kind, Kind::Flow { cols: 0, .. }) && parent.style.is_reverse();
+        let reverse = matches!(
+            parent.kind,
+            Kind::Flow { cols: 0, .. }
+                | Kind::LabelledStack {
+                    adaptive: Some(_),
+                    ..
+                }
+        ) && parent.style.is_reverse();
         self.tree.rtl != reverse
     }
 }
@@ -121,8 +186,12 @@ impl<const N: usize> Cells for Kids<'_, N> {
         } else {
             node.style.width
         };
-        if main.is_percent() {
+        let adaptive = self.adaptive_pair(id, line);
+        if main.is_percent() && adaptive.is_none() {
             child.item.natural = cell.size.w;
+        }
+        if let Some((pair, is_label)) = adaptive {
+            child = pair.child(child, is_label);
         }
         child
     }
@@ -130,6 +199,19 @@ impl<const N: usize> Cells for Kids<'_, N> {
     #[inline]
     fn flow_hint(&self, id: u16, cell: &Cell, line: &Line) -> (u32, bool, bool) {
         let style = &self.tree.nodes[usize::from(id)].style;
+        if self.adaptive_pair(id, line).is_some() {
+            let child = self.flow_child(id, cell, line);
+            let item = child.item;
+            let base = item.base().min(item.hi).max(item.lo);
+            return (
+                base,
+                item.fill.is_some()
+                    || child.auto_main.0
+                    || child.auto_main.1
+                    || base != cell.size.w,
+                item.shrink > 0,
+            );
+        }
         if matches!(style.width, Length::Fill(_)) || style.has_percent_bounds() {
             let child = self.flow_child(id, cell, line);
             let item = child.item;
@@ -298,8 +380,13 @@ impl<const N: usize> Tree<N> {
                 // A new screen: a flow wraps at what the screen gives it again, not at the width it had (which could only ever
                 // make it narrower).
                 for n in &mut self.nodes {
-                    if let Kind::Flow { wrap_w, .. } = &mut n.kind {
-                        *wrap_w = NOT_PLACED;
+                    match &mut n.kind {
+                        Kind::Flow { wrap_w, .. }
+                        | Kind::LabelledStack {
+                            adaptive: Some(wrap_w),
+                            ..
+                        } => *wrap_w = NOT_PLACED,
+                        _ => {}
                     }
                 }
             }
@@ -585,7 +672,12 @@ impl<const N: usize> Tree<N> {
         let mut changed = false;
         for i in 0..self.nodes.len() {
             let n = &self.nodes[i];
-            let (Kind::Paragraph { wrap_w: was, .. } | Kind::Flow { wrap_w: was, .. }) = n.kind
+            let (Kind::Paragraph { wrap_w: was, .. }
+            | Kind::Flow { wrap_w: was, .. }
+            | Kind::LabelledStack {
+                adaptive: Some(was),
+                ..
+            }) = n.kind
             else {
                 continue;
             };
@@ -599,8 +691,12 @@ impl<const N: usize> Tree<N> {
             // Measured at this very width already (the first guess was right, or its width is its own): nothing to do
             // again.
             let same = self.wrap_at(n, was) == self.wrap_at(n, width);
-            if let Kind::Paragraph { wrap_w, .. } | Kind::Flow { wrap_w, .. } =
-                &mut self.nodes[i].kind
+            if let Kind::Paragraph { wrap_w, .. }
+            | Kind::Flow { wrap_w, .. }
+            | Kind::LabelledStack {
+                adaptive: Some(wrap_w),
+                ..
+            } = &mut self.nodes[i].kind
             {
                 *wrap_w = width;
                 if !same {
@@ -812,6 +908,10 @@ impl<const N: usize> Tree<N> {
                     self.flow_size(i, avail, false)
                 }
             }
+            Kind::LabelledStack {
+                adaptive: Some(wrap_w),
+                ..
+            } => self.flow_size(i, self.wrap_at(n, wrap_w), false),
             Kind::Spacer => Size::new(0, 0),
             Kind::Checkbox { .. }
             | Kind::Radio { .. }
@@ -1369,7 +1469,14 @@ impl<const N: usize> Tree<N> {
 
     /// Puts the children of a container inside it: those in the flow, then those pinned to a corner.
     fn place_children(&mut self, i: usize) {
-        if matches!(self.nodes[i].kind, Kind::Flow { .. }) {
+        if matches!(
+            self.nodes[i].kind,
+            Kind::Flow { .. }
+                | Kind::LabelledStack {
+                    adaptive: Some(_),
+                    ..
+                }
+        ) {
             self.place_flow(i);
         } else {
             self.place_in_flow(i);

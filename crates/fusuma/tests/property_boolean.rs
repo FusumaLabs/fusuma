@@ -19,7 +19,6 @@ fn view(state: PropertyBoolean) -> impl View<Msg> {
         Msg::Set(PropertyEdit::new(ID, true)),
         Msg::Set(PropertyEdit::new(ID, false)),
         100,
-        false,
     ),))
 }
 fn node(tree: &Tree<32>, name: &str) -> fusuma_ui::NodeId {
@@ -148,7 +147,6 @@ fn replacing_foreign_editor_removes_old_handlers_and_input() {
         "Visible",
         text_field("old").on_input(|_| Msg::Old),
         100,
-        false,
     ),));
     host.sync(&mut tree, None, &editable).unwrap();
     let old = tree
@@ -180,7 +178,6 @@ fn incomplete_mixed_row_mount_rolls_back_nodes_and_handlers_and_can_retry() {
         Msg::Set(PropertyEdit::new(ID, true)),
         Msg::Set(PropertyEdit::new(ID, false)),
         100,
-        false,
     );
     assert_eq!(
         host.sync(&mut tree, Some(root), &row),
@@ -208,7 +205,6 @@ fn failed_nested_mounts_do_not_leak_partial_buttons_or_handlers() {
             Msg::Set(PropertyEdit::new(ID, true)),
             Msg::Set(PropertyEdit::new(ID, false)),
             100,
-            false,
         );
         assert_eq!(host.sync(&mut tree, None, &row), Err(BuildError::Full));
         assert_eq!(tree.len(), 0);
@@ -230,7 +226,6 @@ fn action_labels_include_and_escape_the_property_name() {
         Msg::Set(PropertyEdit::new(ID, true)),
         Msg::Set(PropertyEdit::new(ID, false)),
         100,
-        false,
     );
     host.sync(&mut tree, None, &row).unwrap();
     assert!(
@@ -255,7 +250,6 @@ fn a_foreign_composite_with_an_editable_descendant_is_not_reused() {
             text_field("edit").on_input(|_| Msg::Old),
         )),
         100,
-        false,
     ),));
     host.sync(&mut tree, None, &editor).unwrap();
     let old = tree
@@ -288,7 +282,6 @@ fn a_foreign_horizontal_group_with_matching_children_is_replaced() {
             button("old two").on_press(Msg::Old),
         )),
         100,
-        false,
     ),));
     host.sync(&mut tree, None, &editor).unwrap();
     let old_child = tree.semantics().find(|s| s.name == "old one").unwrap().id;

@@ -1743,15 +1743,9 @@ pub fn data<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
                 "Name",
                 text_field(s.typed).on_input(|t| PageMsg::Typed(fusuma::InputText::new(t))),
                 88,
-                look.lite,
             ),
-            property_row(
-                "Volume",
-                slider(s.volume).on_change(PageMsg::Volume),
-                88,
-                look.lite,
-            ),
-            property_read_only("Format", "Stereo", 88, look.lite),
+            property_row("Volume", slider(s.volume).on_change(PageMsg::Volume), 88),
+            property_read_only("Format", "Stereo", 88),
         ))
     };
     // A tiny panel has no room for cards: everything one under the other, as it was.

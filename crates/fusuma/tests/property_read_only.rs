@@ -12,15 +12,15 @@ enum Msg {
     Pressed,
 }
 
-fn display(value: i32, narrow: bool) -> impl View<Msg> {
-    property_grid((property_read_only("Width & x", value, 100, narrow),))
+fn display(value: i32) -> impl View<Msg> {
+    property_grid((property_read_only("Width & x", value, 100),))
 }
 
 #[test]
 fn typed_values_update_as_unfocusable_text_without_edit_messages() {
     let mut tree = Tree::<16>::new();
     let mut host = Host::<Msg, 8>::new();
-    host.sync(&mut tree, None, &display(42, false)).unwrap();
+    host.sync(&mut tree, None, &display(42)).unwrap();
     let value = tree.semantics().find(|s| s.name == "42").unwrap().id;
     let sem = tree.semantic(value).unwrap();
     assert_eq!(
@@ -32,7 +32,7 @@ fn typed_values_update_as_unfocusable_text_without_edit_messages() {
     assert_eq!(tree.assist(Assist::Type(value, "9")), Assisted::Ignored);
     assert_eq!(tree.pop_action(), None);
     assert!(host.msgs().is_empty());
-    host.sync(&mut tree, None, &display(-5, true)).unwrap();
+    host.sync(&mut tree, None, &display(-5)).unwrap();
     let sem = tree.semantic(value).unwrap();
     assert_eq!((sem.name, sem.accessible_label), ("-5", "Width & x"));
     assert!(host.msgs().is_empty());
@@ -49,7 +49,6 @@ fn switching_a_composite_editor_to_read_only_removes_all_editors_and_handlers() 
             button("Change").on_press(Msg::Pressed),
         )),
         100,
-        false,
     ),));
     host.sync(&mut tree, None, &editable).unwrap();
     let field = tree
@@ -59,7 +58,7 @@ fn switching_a_composite_editor_to_read_only_removes_all_editors_and_handlers() 
         .id;
     assert!(tree.focus(field));
     assert_eq!(host.msgs().len(), 2);
-    host.sync(&mut tree, None, &display(42, false)).unwrap();
+    host.sync(&mut tree, None, &display(42)).unwrap();
     assert_eq!(tree.assist(Assist::Type(field, "x")), Assisted::Gone);
     assert!(
         !tree
@@ -79,12 +78,11 @@ fn a_foreign_gesture_text_is_replaced_rather_than_retaining_its_actions() {
         "Width & x",
         gestures(text("old")).on_long_press(Msg::Pressed),
         100,
-        false,
     ),));
     host.sync(&mut tree, None, &editor).unwrap();
     let old = tree.semantics().find(|s| s.name == "old").unwrap().id;
     assert!(tree.semantic(old).unwrap().gestures);
-    host.sync(&mut tree, None, &display(42, false)).unwrap();
+    host.sync(&mut tree, None, &display(42)).unwrap();
     assert!(!tree.contains(old));
     let value = tree.semantics().find(|s| s.name == "42").unwrap();
     assert!(!value.gestures);
@@ -96,7 +94,7 @@ fn both_accessibility_bridges_keep_the_typed_value_and_property_name() {
     use fusuma_access::{ak_id, tree_update};
     let mut tree = Tree::<16>::new();
     let mut host = Host::<Msg, 8>::new();
-    host.sync(&mut tree, None, &display(42, false)).unwrap();
+    host.sync(&mut tree, None, &display(42)).unwrap();
     let value = tree.semantics().find(|s| s.name == "42").unwrap().id;
     let update = tree_update(&tree, "Inspector");
     let node = &update
@@ -128,7 +126,7 @@ fn failed_read_only_mount_rolls_back_and_retries_without_partial_nodes() {
     use fusuma_ui::BuildError;
     let mut tree = Tree::<4>::new();
     let mut host = Host::<Msg, 8>::new();
-    let row = property_read_only("Width", 42, 100, false);
+    let row = property_read_only("Width", 42, 100);
     for _ in 0..2 {
         assert_eq!(host.sync(&mut tree, None, &row), Err(BuildError::Full));
         assert_eq!(tree.len(), 0);
@@ -142,7 +140,7 @@ fn text_values_and_labels_are_escaped_without_masking_the_value() {
     use fusuma_access::{ak_id, tree_update};
     let mut tree = Tree::<16>::new();
     let mut host = Host::<Msg, 8>::new();
-    let view = property_read_only("Formula & rule", "a < b & \"c\"", 100, false);
+    let view = property_read_only("Formula & rule", "a < b & \"c\"", 100);
     host.sync(&mut tree, None, &view).unwrap();
     let value = tree
         .semantics()
@@ -181,7 +179,7 @@ fn read_only_mount_recovers_after_capacity_becomes_available() {
     let blocker = tree.spacer(Some(parent), Style::new()).unwrap();
     assert!(tree.focus(existing));
     let mut host = Host::<Msg, 8>::new();
-    let row = property_read_only("Width", 42, 100, false);
+    let row = property_read_only("Width", 42, 100);
     assert_eq!(
         host.sync(&mut tree, Some(parent), &row),
         Err(BuildError::Full)
@@ -206,7 +204,7 @@ fn long_formatted_values_are_bounded_on_utf8_character_boundaries() {
     let mut tree = Tree::<16>::new();
     let mut host = Host::<Msg, 8>::new();
     let long = "a".repeat(63) + "éx";
-    let view = property_read_only("Value", &long, 100, false);
+    let view = property_read_only("Value", &long, 100);
     host.sync(&mut tree, None, &view).unwrap();
     let value = tree
         .semantics()
