@@ -176,7 +176,7 @@ pub enum TrackSize {
     Auto,
     /// This many pixels (up to 16 383).
     Fixed(u16),
-    /// A fixed lower and upper bound in pixels, used for definite-width grid columns.
+    /// A fixed lower and upper bound in pixels, used for grid columns.
     MinMax(u16, u16),
     /// A share of the room left once the others have theirs, in proportion to this weight.
     Fill(u16),
@@ -195,8 +195,8 @@ impl Track {
     }
 
     /// A fixed/fixed `minmax` column. Each bound must be at most 127 pixels; larger values return `None` rather than truncating.
-    /// If `min` exceeds `max`, the minimum wins. Column growth is supported for definite-width grids; intrinsic grids and
-    /// row tracks do not yet implement minmax sizing.
+    /// If `min` exceeds `max`, the minimum wins. Column growth uses the available width in definite grids and intrinsic grids
+    /// without fill tracks; intrinsic grids with fill tracks and row tracks do not yet implement minmax growth.
     #[must_use]
     pub const fn minmax(min: u16, max: u16) -> Option<Self> {
         if min > 127 || max > 127 {

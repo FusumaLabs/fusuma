@@ -1066,7 +1066,7 @@ impl Wrap {
             });
         }
         let mut w = [0u32; 8];
-        let (mut taken, mut weights, mut bounded) = (0u32, 0u32, false);
+        let (mut taken, mut weights, mut bounded, mut intrinsic_fill) = (0u32, 0u32, false, false);
         for k in 0..usize::from(cols.min(8)) {
             match tracks[k].size() {
                 TrackSize::Fixed(px) => w[k] = u32::from(px),
@@ -1078,14 +1078,19 @@ impl Wrap {
                     weights = weights.saturating_add(u32::from(f));
                     continue;
                 }
+                TrackSize::Fill(_) => {
+                    intrinsic_fill = true;
+                    w[k] = widest[k];
+                }
                 _ => w[k] = widest[k],
             }
             taken = taken.saturating_add(w[k]);
         }
         let mut room = shared.saturating_sub(taken);
-        if !natural && bounded {
-            // Fixed maxima are growth limits: maximize these tracks before
-            // distributing the remaining free space to fractions or auto tracks.
+        if bounded && (!natural || !intrinsic_fill) {
+            // With no fill tracks, intrinsic grids grow bounded tracks within
+            // the available room too. Intrinsic fill tracks retain their old
+            // behavior until their interaction with minmax is solved.
             // Redistribute a capped track's unused share among the others.
             loop {
                 let eligible = (0..usize::from(cols.min(8)))
