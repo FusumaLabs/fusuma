@@ -650,14 +650,15 @@ where
         self.through_scratch(xf, user, None, |s| s.draw_text(text, at, style))
     }
 
-    pub(super) fn xf_image(
+    /// Draws an oversized image box directly when all its bounded source texels
+    /// are the same opaque colour. Every sampler and extend mode then reads the
+    /// same value, and no filtered edge halo exists.
+    fn xf_uniform_image(
         &mut self,
         xf: Affine,
         image: &Image<'_>,
         rect: Rect,
-    ) -> Result<(), Error<T::Error>> {
-        // If every bounded source texel is the same opaque colour, Pad sampling
-        // is constant under nearest, bilinear and bicubic, without filter halos.
+    ) -> Option<Result<(), Error<T::Error>>> {
         // Scan only when the inverse footprint exceeds the scratch limit.
         if u64::from(image.width()) * u64::from(image.height()) <= UNIFORM_IMAGE_PIXELS
             && let Some([r, g, b, 255]) = image.pixel(0, 0)
@@ -668,7 +669,7 @@ where
                 && (0..image.height())
                     .all(|y| (0..image.width()).all(|x| image.pixel(x, y) == Some([r, g, b, 255])))
             {
-                return self.with_paths(|this, scratch| {
+                return Some(self.with_paths(|this, scratch| {
                     image_edge_in(&mut scratch.outline, rect, xf).map_err(|_| Error::TooComplex)?;
                     this.coverage_in(
                         &mut scratch.rows,
@@ -676,8 +677,20 @@ where
                         fill::Rule::NonZero,
                         Color::rgb(r, g, b),
                     )
-                });
+                }));
             }
+        }
+        None
+    }
+
+    pub(super) fn xf_image(
+        &mut self,
+        xf: Affine,
+        image: &Image<'_>,
+        rect: Rect,
+    ) -> Result<(), Error<T::Error>> {
+        if let Some(result) = self.xf_uniform_image(xf, image, rect) {
+            return result;
         }
         self.through_scratch(xf, rect, Some(rect), |s| s.draw_image_in(image, rect))
     }
@@ -690,6 +703,12 @@ where
         place: Rect,
         extend: fusuma_render::Extend,
     ) -> Result<(), Error<T::Error>> {
+        // The image planner rejects an empty placement, even for a constant image.
+        if !place.is_empty()
+            && let Some(result) = self.xf_uniform_image(xf, image, rect)
+        {
+            return result;
+        }
         self.through_scratch(xf, rect, Some(rect), |s| {
             s.fill_image(rect, image, place, extend)
         })
