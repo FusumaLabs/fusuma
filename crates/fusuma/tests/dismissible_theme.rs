@@ -1,4 +1,5 @@
 #![allow(clippy::unwrap_used)]
+//! Themed dismissible alerts keep their named action and hit target through layout and theme changes.
 use fusuma::render::{Point, Rect};
 use fusuma::{Host, Tone, dismissible_alert};
 use fusuma_ui::{CellMeasure, CrossAlign, Length, Pointer, Role, Style, Theme, Tree};
