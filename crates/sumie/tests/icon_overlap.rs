@@ -61,7 +61,7 @@ fn regression_icon_overlap_glyph_and_per_path_have_distinct_reference_pixels() {
     // For opaque black: once=128, twice=192. For RGB (20,40,60): once=(138,148,158),
     // twice=(197,202,207). Transparent input additionally distinguishes alpha 128 from 192.
     // These are independent integer calculations, not colors sampled from either renderer.
-    for (bg, once, twice) in [
+    for (bg, once, _twice) in [
         (0xff00_0000, 0xff80_8080, 0xffc0_c0c0),
         (0xff14_283c, 0xff8a_949e, 0xffc5_cacf),
         (0x0000_0000, 0x8080_8080, 0xc0c0_c0c0),
@@ -75,11 +75,10 @@ fn regression_icon_overlap_glyph_and_per_path_have_distinct_reference_pixels() {
             Color::rgba(255, 255, 255, 128),
         );
         assert_eq!(path.target().pixels()[13 * 32 + 9], once, "arm {bg:08x}");
-        // KNOWN: shape-by-shape rendering double-blends the crossing. This is a characterization,
-        // not an assertion that it is the intended Font::Icons glyph semantics.
+        // The Plus glyph is composited once; separate path calls remain separate paints.
         assert_eq!(
             path.target().pixels()[13 * 32 + 13],
-            twice,
+            once,
             "overlap {bg:08x}"
         );
         #[cfg(feature = "text")]
@@ -193,8 +192,8 @@ fn regression_icon_overlap_matches_font_oracle_at_arm_and_crossing() {
     assert_eq!(mask.pixel(13, 13), Some(expected));
     let mut paths = make(0xff00_0000, false);
     paint(&mut paths, Rect::new(0, 0, 32, 32), false, style.color);
-    // The current per-shape fallback is 64 levels brighter at this fully covered crossing.
-    assert_eq!(paths.pixel(13, 13), Some(Color::rgb(192, 192, 192)));
+    // The no-runtime Plus glyph now agrees at the fully covered crossing.
+    assert_eq!(paths.pixel(13, 13), Some(expected));
     // Record whole-frame deviations as diagnostics, not a newly invented oracle tolerance:
     // the font and shape rasterizers have independently different edge coverage.
     for size in [512, 513] {
@@ -230,13 +229,12 @@ fn regression_icon_overlap_matches_font_oracle_at_arm_and_crossing() {
 }
 
 #[test]
-fn regression_plus_513_known_fallback_discrepancy_and_clip_strips() {
+fn regression_plus_513_once_composited_union_and_clip_strips() {
     // The center is 12 * 513 / 24 - 235 = 21.5; the width is 2 * 513 / 24 = 42.75.
     // The two near edges are therefore x=y=21.5-42.75/2=1/8. Each bar covers
     // 7/8 of (0,0), and their geometric union is 63/64. It rounds to coverage 251;
-    // the existing CPU mask stage would truncate 251*128/255 to 125. This
-    // reference is distinct from the known shape-by-shape result characterized below.
-    // Passing this test preserves evidence of the discrepancy; it does not fix W9.
+    // the existing CPU mask stage truncates 251*128/255 to 125. This is the
+    // expected once-composited result for this Plus crop only.
     fn draw(r: &mut Embedded<Frame32<[u32; 16]>, [u32; 0]>, clip: Rect) {
         r.save().unwrap();
         r.clip(clip).unwrap();
@@ -274,7 +272,7 @@ fn regression_plus_513_known_fallback_discrepancy_and_clip_strips() {
         let geometric_once = (union_coverage * 128 / 255) as u8;
         assert_eq!(geometric_once, 125);
         let observed: [u8; 16] = [
-            174, 183, 183, 183, 183, 192, 192, 192, 183, 192, 192, 192, 183, 192, 192, 192,
+            125, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
         ];
         for (i, (&pixel, expected)) in whole.target().pixels().iter().zip(observed).enumerate() {
             let c = u32::from(expected);
@@ -284,11 +282,7 @@ fn regression_plus_513_known_fallback_discrepancy_and_clip_strips() {
                 "runtime={runtime} pixel {i}"
             );
         }
-        assert_ne!(
-            whole.target().pixels()[0] as u8,
-            geometric_once,
-            "known discrepancy: the fallback still differs from the once-composited reference"
-        );
+        assert_eq!(whole.target().pixels()[0] as u8, geometric_once);
         for vertical in [true, false] {
             let mut parts = make(runtime);
             for n in 0..4 {
@@ -309,7 +303,20 @@ fn regression_plus_513_known_fallback_discrepancy_and_clip_strips() {
 }
 
 #[test]
-#[ignore = "W9: no-runtime-text shape fallback composites the glyph crossing twice"]
+fn regression_small_plus_fallback_remains_a_known_overlap_gap() {
+    let mut r = make(0xff00_0000, false);
+    r.draw_text(
+        &Icon::Plus.glyph().to_string(),
+        Point::new(2, 2),
+        &TextStyle::new(23, Color::rgba(255, 255, 255, 128)).font(Font::Icons),
+    )
+    .unwrap();
+    // The candidate deliberately applies only at sizes >=24. This is a
+    // characterization of the remaining gap, not its desired glyph result.
+    assert_eq!(r.target().pixels()[13 * 32 + 13], 0xffc0_c0c0);
+}
+
+#[test]
 fn regression_icon_glyph_should_composite_once_without_runtime_text() {
     let mut r = make(0xff00_0000, false);
     paint(
@@ -320,4 +327,85 @@ fn regression_icon_glyph_should_composite_once_without_runtime_text() {
     );
     // One white glyph at alpha 128 over black: round(255 * 128 / 255) = 128.
     assert_eq!(r.target().pixels()[13 * 32 + 13], 0xff80_8080);
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn regression_plus_513_geometric_edge_obeys_shaped_clip_once() {
+    use fusuma_render::PathCmd;
+    let mut r = Embedded::new(Frame32::new(4, 4, [0xff00_0000u32; 16]).unwrap());
+    #[cfg(feature = "text")]
+    r.set_run_time_text(false);
+    // The clip covers half of (0,0): 128/255. The straight-body union's
+    // opacity is 251 * 128 / 255 = 125, then the clip rounds 125 * 128 / 255 to 63.
+    let triangle = [
+        PathCmd::MoveTo(Point::new(0, 0)),
+        PathCmd::LineTo(Point::new(1, 0)),
+        PathCmd::LineTo(Point::new(0, 1)),
+        PathCmd::Close,
+    ];
+    assert!(r.clip_path(&triangle).unwrap());
+    let mut encoded = [0; 4];
+    let glyph = Icon::Plus.glyph().encode_utf8(&mut encoded);
+    r.draw_text(
+        glyph,
+        Point::new(-235, -235),
+        &TextStyle::new(513, Color::rgba(255, 255, 255, 128)).font(Font::Icons),
+    )
+    .unwrap();
+    assert_eq!(r.target().pixels()[0], 0xff3f_3f3f);
+}
+
+#[test]
+fn regression_plus_junctions_match_independent_rectangle_union() {
+    // These are independently constructed axis-aligned bar/pixel intersections,
+    // not summed coverage bytes or samples from the implementation.
+    const SIDE: usize = 88;
+    fn overlap(lo: i64, hi: i64, pixel: i64) -> i64 {
+        (hi.min((pixel + 1) * 256) - lo.max(pixel * 256)).clamp(0, 256)
+    }
+    let mut encoded = [0; 4];
+    let glyph = Icon::Plus.glyph().encode_utf8(&mut encoded);
+    for size in 24u32..=80 {
+        for background in [0xff00_0000u32, 0] {
+            let mut r = Embedded::new(
+                Frame32::new(SIDE as u16, SIDE as u16, [background; SIDE * SIDE]).unwrap(),
+            );
+            #[cfg(feature = "text")]
+            r.set_run_time_text(false);
+            r.draw_text(
+                glyph,
+                Point::new(2, 2),
+                &TextStyle::new(size, Color::rgba(255, 255, 255, 128)).font(Font::Icons),
+            )
+            .unwrap();
+            // Grid scaling to sixteenths, then 24.8; 12/24 = 1/2.
+            let center = (2 * 16 + i64::from(size) * 8) * 16;
+            let width_16 = (i64::from(size) * 32 + 12) / 24;
+            let (low, high) = (center - width_16 * 8, center + width_16 * 8);
+            let from = low.div_euclid(256);
+            let to = (high + 255).div_euclid(256);
+            for y in from..to {
+                for x in from..to {
+                    let h = overlap(low, high, y) * 256;
+                    let v = overlap(low, high, x) * 256;
+                    let intersection = overlap(low, high, x) * overlap(low, high, y);
+                    let coverage = ((h + v - intersection) * 255 + 32768) / 65536;
+                    let alpha = (coverage * 128 / 255) as u32;
+                    let expected = if background == 0 {
+                        alpha << 24
+                    } else {
+                        0xff00_0000
+                    } | alpha << 16
+                        | alpha << 8
+                        | alpha;
+                    assert_eq!(
+                        r.target().pixels()[y as usize * SIDE + x as usize],
+                        expected,
+                        "size={size}, background={background:08x}, ({x},{y})"
+                    );
+                }
+            }
+        }
+    }
 }

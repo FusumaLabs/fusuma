@@ -4,10 +4,10 @@
 //! joins, as Lucide draws them (and as Vello draws the icon font, whose glyphs are those strokes).
 
 use embedded_graphics::draw_target::DrawTarget;
-use fusuma_icons::{Cmd, GRID, Icon, Part, STROKE, Shape};
-use fusuma_render::{Color, Error, PathCmd, Point, Size, TextStyle, left_edge};
+use fusuma_icons::{Cmd, GRID, Icon, Part, Pt, STROKE, Shape, UNIT};
+use fusuma_render::{Color, Error, PathCmd, Point, Rect, Size, TextStyle, left_edge};
 
-use super::{Blend, Embedded, Pixel, in_band};
+use super::{Blend, Embedded, Pixel, in_band, px};
 use crate::raster::fill;
 
 /// A path point of the icon in sixteenths of a pixel at `size` pixels: the grid is `GRID` units across.
@@ -27,6 +27,19 @@ fn commands(shape: Shape<'static>, size: i64) -> impl Iterator<Item = PathCmd> +
         Cmd::Cubic(a, b, c) => PathCmd::CubicTo(pt(a), pt(b), pt(c)),
         Cmd::Close => PathCmd::Close,
     })
+}
+
+/// Preflight one outline without holding it alongside another. A second construction
+/// of the same immutable commands is deterministic; it is checked again when painted.
+#[inline(never)]
+fn plus_outline_available(
+    shape: Shape<'static>,
+    n: i64,
+    width: i64,
+    origin: (i64, i64),
+    size: u32,
+) -> bool {
+    fill::Outline::stroke_icon(commands(shape, n), width, origin, steps(size)).is_ok()
 }
 
 /// The pieces a curve is cut into at `size`: a quarter turn needs more of them the bigger it is.
@@ -70,12 +83,165 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
                     x += step;
                     continue;
                 }
+                // A Plus glyph has two intersecting same-colour strokes, not two
+                // independently translucent paints. Leave all other icon semantics alone.
+                if icon == Icon::Plus
+                    && style.color.a < 255
+                    && self.draw_plus_once(x, i64::from(at.y), size, style.color)?
+                {
+                    x += step;
+                    continue;
+                }
                 let fill = filled.then_some(style.knockout);
                 self.draw_icon(icon, fill, x, i64::from(at.y), size, style.color)?;
             }
             x += step;
         }
         Ok(())
+    }
+
+    /// Draw a translucent Plus glyph once at its crossing, keeping its ordinary stroked caps and edges.
+    /// `false` means that no pixel has been painted and the ordinary icon path must be used.
+    fn draw_plus_once(
+        &mut self,
+        x: i64,
+        y: i64,
+        size: u32,
+        color: Color,
+    ) -> Result<bool, Error<T::Error>> {
+        if size < 24 || color.a == 0 || self.state.clip.is_empty() {
+            return Ok(false);
+        }
+        let Some(mut shapes) = Icon::Plus.shapes() else {
+            return Ok(false);
+        };
+        let (Some(h), Some(v)) = (shapes.next(), shapes.next()) else {
+            return Ok(false);
+        };
+        let p = |x, y| Pt {
+            x: x * UNIT,
+            y: y * UNIT,
+        };
+        if shapes.next().is_some()
+            || h.filled
+            || v.filled
+            || !h.clone().eq([Cmd::Move(p(5, 12)), Cmd::Line(p(19, 12))])
+            || !v.clone().eq([Cmd::Move(p(12, 5)), Cmd::Line(p(12, 19))])
+        {
+            return Ok(false);
+        }
+        let (tx, ty) = self.offset();
+        let (x, y) = (x + tx, y + ty);
+        if !(in_band(x)
+            && in_band(y)
+            && in_band(x + i64::from(size))
+            && in_band(y + i64::from(size)))
+        {
+            return Ok(false);
+        }
+        let n = i64::from(size);
+        let width =
+            (i64::from(STROKE) * n * 16 * 2 + i64::from(GRID)).div_euclid(2 * i64::from(GRID));
+        let half = width * 8; // stroke_icon uses width in sixteenths, then halves in 24.8.
+        let coord = |origin: i64, v: i16| (origin * 16 + i64::from(sixteenths(v, n))) * 16;
+        let (hx0, hx1, cx) = (coord(x, 5 * UNIT), coord(x, 19 * UNIT), coord(x, 12 * UNIT));
+        let (vy0, vy1, cy) = (coord(y, 5 * UNIT), coord(y, 19 * UNIT), coord(y, 12 * UNIT));
+        // The stroker stores 24.8 coordinates in i32; avoid changing its saturation behavior.
+        if [
+            hx0 - half,
+            hx1 + half,
+            cx - half,
+            cx + half,
+            vy0 - half,
+            vy1 + half,
+            cy - half,
+            cy + half,
+        ]
+        .into_iter()
+        .any(|q| i32::try_from(q).is_err())
+        {
+            return Ok(false);
+        }
+        let (lx, rx, ly, ry) = (cx - half, cx + half, cy - half, cy + half);
+        let (jx0, jx1, jy0, jy1) = (
+            lx.div_euclid(256),
+            (rx + 255).div_euclid(256),
+            ly.div_euclid(256),
+            (ry + 255).div_euclid(256),
+        );
+        // The entire junction pixel box lies along both straight bodies, away from their caps.
+        if jx0 * 256 < hx0 + half
+            || jx1 * 256 > hx1 - half
+            || jy0 * 256 < vy0 + half
+            || jy1 * 256 > vy1 - half
+        {
+            return Ok(false);
+        }
+        let original = self.state.clip;
+        let (x0, y0) = (i64::from(original.x), i64::from(original.y));
+        let (x1, y1) = (x0 + i64::from(original.w), y0 + i64::from(original.h));
+        if i32::try_from(x1).is_err() || i32::try_from(y1).is_err() {
+            return Ok(false);
+        }
+        let (ax, bx, ay, by) = (jx0.max(x0), jx1.min(x1), jy0.max(y0), jy1.min(y1));
+        if ax >= bx || ay >= by {
+            return Ok(false);
+        }
+        // Preflight both before painting. Build them one at a time to avoid retaining
+        // two fixed-capacity outlines on small no-alloc task stacks.
+        let origin = (x * 16, y * 16);
+        if !plus_outline_available(h.clone(), n, width, origin, size)
+            || !plus_outline_available(v.clone(), n, width, origin, size)
+        {
+            return Ok(false);
+        }
+        let rect = |x0: i64, y0: i64, x1: i64, y1: i64| {
+            Rect::new(x0 as i32, y0 as i32, (x1 - x0) as u32, (y1 - y0) as u32)
+        };
+        // These four rectangles partition the original clip outside the junction.
+        let outside = [
+            rect(x0, y0, x1, ay),
+            rect(x0, by, x1, y1),
+            rect(x0, ay, ax, by),
+            rect(bx, ay, x1, by),
+        ];
+        for shape in [h, v] {
+            let outline =
+                match fill::Outline::stroke_icon(commands(shape, n), width, origin, steps(size)) {
+                    Ok(outline) => outline,
+                    // Preflight succeeded; do not fall back and repaint if reconstruction ever fails.
+                    Err(_) => {
+                        self.state.clip = original;
+                        return Err(Error::TooComplex);
+                    }
+                };
+            for clip in outside {
+                self.state.clip = clip;
+                if let Err(error) = self.coverage(&outline, fill::Rule::NonZero, color) {
+                    self.state.clip = original;
+                    return Err(error);
+                }
+            }
+        }
+        self.state.clip = original;
+        let value: P = px(color);
+        let alpha = |x: i64, y: i64| {
+            let xshare = ((x * 256 + 256).min(rx) - (x * 256).max(lx)).clamp(0, 256) as u32;
+            let yshare = ((y * 256 + 256).min(ry) - (y * 256).max(ly)).clamp(0, 256) as u32;
+            let area = 256 * (xshare + yshare) - xshare * yshare;
+            let coverage = (area * 255 + 32768) / 65536;
+            (coverage * u32::from(color.a) / 255) as u8
+        };
+        for row in ay..by {
+            // Interior pixels are fully covered by the vertical stroke. Only the two
+            // edge pixels may have fractional union coverage, regardless of icon size.
+            self.blend(ax as i32, row as i32, &[alpha(ax, row)], value)?;
+            if bx - ax > 1 {
+                self.span(row, ax + 1, bx - 1, value, color.a)?;
+                self.blend((bx - 1) as i32, row as i32, &[alpha(bx - 1, row)], value)?;
+            }
+        }
+        Ok(true)
     }
 
     /// Draws `icon` with its top left at `(x, y)`, `size` pixels square, in `color`. With a `fill` (`Some`) its closed shapes
@@ -430,17 +596,43 @@ mod tests {
     }
 
     #[test]
-    fn drawn_shape_by_shape_a_translucent_crossing_is_blended_twice() {
-        // KNOWN: without run-time text each shape of an icon is blended on its own, so where two strokes cross a
-        // translucent icon is darker or lighter than along its arms (the mask of run-time text counts the overlap once, as
-        // a font's glyph does). Half-clear white on black: 128 along an arm, 128 + (255 - 128) * 128 / 255 = 191.75 at the
-        // crossing. A fix makes this test fail: then it says once, as above.
+    fn translucent_plus_glyph_crossing_is_composited_once() {
+        // The Plus glyph is one translucent object, including its crossing.
         let half = Color::rgba(255, 255, 255, 128);
         let mut r = wide(32, 32, false);
         icons(&mut r, &glyph(Icon::Plus), 24, half);
         let (arm, cross) = (at(&r, 9, 13), at(&r, 13, 13));
         assert!((127..=129).contains(&arm.r), "{arm:?}");
-        assert!((190..=193).contains(&cross.r), "{cross:?}");
+        assert_eq!(cross.r, 128, "{cross:?}");
+    }
+
+    #[test]
+    fn plus_union_keeps_original_stroke_pixels_outside_its_junction() {
+        let ink = Color::rgba(255, 255, 255, 128);
+        for size in [24u32, 25, 33, 48, 56] {
+            let mut result = wide(64, 64, false);
+            let mut paths = wide(64, 64, false);
+            icons(&mut result, &glyph(Icon::Plus), size, ink);
+            paths.draw_icon(Icon::Plus, None, 2, 2, size, ink).unwrap();
+            let n = i64::from(size);
+            let center = (2 * 16 + i64::from(sixteenths(12 * UNIT, n))) * 16;
+            let width =
+                (i64::from(STROKE) * n * 16 * 2 + i64::from(GRID)).div_euclid(2 * i64::from(GRID));
+            let low = (center - width * 8).div_euclid(256);
+            let high = (center + width * 8 + 255).div_euclid(256);
+            for y in 0..64i32 {
+                for x in 0..64i32 {
+                    if !(low..high).contains(&i64::from(x)) || !(low..high).contains(&i64::from(y))
+                    {
+                        assert_eq!(
+                            result.pixel(x, y),
+                            paths.pixel(x, y),
+                            "size={size}, ({x},{y})"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
