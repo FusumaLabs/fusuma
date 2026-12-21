@@ -62,11 +62,21 @@ fn decode(data: &[u8], w: u32, h: u32) -> Option<Vec<[u8; 4]>> {
     let bytes = bytes.get(..info.buffer_size())?;
     let mut out = Vec::with_capacity((w as usize).checked_mul(h as usize)?);
     match info.color_type {
-        png::ColorType::Rgba => out.extend(bytes.chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]])),
-        png::ColorType::Rgb => out.extend(bytes.chunks_exact(3).map(|p| [p[0], p[1], p[2], 255])),
-        png::ColorType::GrayscaleAlpha => {
-            out.extend(bytes.chunks_exact(2).map(|p| [p[0], p[0], p[0], p[1]]))
-        }
+        png::ColorType::Rgba => out.extend(bytes.as_chunks::<4>().0.iter().copied()),
+        png::ColorType::Rgb => out.extend(
+            bytes
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|p| [p[0], p[1], p[2], 255]),
+        ),
+        png::ColorType::GrayscaleAlpha => out.extend(
+            bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|p| [p[0], p[0], p[0], p[1]]),
+        ),
         png::ColorType::Grayscale => out.extend(bytes.iter().map(|&v| [v, v, v, 255])),
         png::ColorType::Indexed => return None,
     }
