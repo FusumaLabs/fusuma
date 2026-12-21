@@ -66,9 +66,9 @@ pub struct Style {
     pub align_self: SelfAlign,
     /// Room around the box: left, top, right, bottom.
     pub margin: [u32; 4],
-    /// Which margins are `auto`: left, top, right, bottom. In grids, the inline auto margins take free space before
-    /// `justify_self`, also for content-sized items. Block auto margins take free space before `align_self` for single-row items;
-    /// auto margins of items spanning multiple grid rows are not yet applied.
+    /// Which margins are `auto`: left, top, right, bottom. Grid inline auto margins take free space before `justify_self`.
+    /// Block auto margins take free space before `align_self` for single-row items and for row spans tracked within the first
+    /// 16 columns when `align_content` is Start, Center or End. Distributed alignment of row-spanning auto margins is not yet applied.
     pub auto_margin: [bool; 4],
     /// The least width and height.
     pub min: Size,
@@ -1590,18 +1590,48 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
     let mut cur = Cursor::new();
     let mut flow = None;
     let mut flow_row = 0;
+    // These alignments shift every row equally; distributed alignments need per-row end metadata.
+    let auto_spans = matches!(
+        st.align_content,
+        Justify::Start | Justify::Center | Justify::End
+    );
     loop {
+        let next = {
+            let kids = Kids {
+                tree: &*tree,
+                parent: id,
+                dense,
+                batch: &batch,
+            };
+            wrap.next(&kids, inner.w, &grid, &mut cur)
+        };
+        while let Some((kid, bottom)) = cur.take_ended() {
+            if auto_spans {
+                let style = tree.style(kid);
+                let auto = (style.auto_margin[1], style.auto_margin[3]);
+                if auto.0 || auto.1 {
+                    let rect = tree.rect(kid);
+                    let bottom = i64::from(inner.y) + i64::from(bottom) + i64::from(lines.shift(0));
+                    let y = crate::wrap::grid_span_auto_top(
+                        rect.y,
+                        rect.h,
+                        bottom,
+                        style.margin[3],
+                        auto,
+                    );
+                    put(tree, kid, Rect::new(rect.x, y, rect.w, rect.h));
+                }
+            }
+        }
+        let Some(slot) = next else {
+            break;
+        };
         let kids = Kids {
             tree: &*tree,
             parent: id,
             dense,
             batch: &batch,
         };
-        let Some(slot) = wrap.next(&kids, inner.w, &grid, &mut cur) else {
-            break;
-        };
-        // The walk tells when a child over several rows has ended; here that is asked for when the child is met (below).
-        while cur.take_ended().is_some() {}
         let (cs, size) = (tree.style(slot.id), tree.measured(slot.id));
         let [ml, mt, mr, mb] = cs.margin;
         let flip = grid.count() == 0 && st.reverse;
@@ -1654,7 +1684,15 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
             _ => None,
         };
         let align = align_of(cs.align_self, st.align);
-        let (mut h, dy) = if grid.count() > 0 && cs.row_span <= 1 {
+        let auto = (cs.auto_margin[1], cs.auto_margin[3]);
+        let span_auto = grid.count() > 0
+            && cs.row_span > 1
+            && cur.tracked_grid_span()
+            && auto_spans
+            && (auto.0 || auto.1);
+        let (mut h, dy) = if span_auto {
+            in_line(CrossAlign::Start, fixed, size.h, slot.line_h, m2h)
+        } else if grid.count() > 0 && cs.row_span <= 1 {
             crate::wrap::grid_block_with_auto(
                 align,
                 fixed,
@@ -1671,6 +1709,7 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
         if cs.row_span > 1
             && grid.count() > 0
             && cur.tracked_grid_span()
+            && !span_auto
             && align == CrossAlign::Stretch
             && cs.height == Length::Content
         {
