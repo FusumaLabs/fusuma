@@ -1855,11 +1855,11 @@ mod tests {
         assert_eq!(Tree::<1>::cell_place(&child, &parent), SelfAlign::End);
         let intrinsic = Style::new().wrap_to(Intrinsic::MaxContent);
         assert_eq!(
-            Tree::<1>::in_cell(&intrinsic, &Style::new(), 30, (100, 0)),
+            Tree::<1>::in_cell(&intrinsic, &Style::new(), 30, (100, 0), false),
             (30, 0)
         );
         assert_eq!(
-            Tree::<1>::in_cell(&Style::new(), &Style::new(), 30, (100, 0)),
+            Tree::<1>::in_cell(&Style::new(), &Style::new(), 30, (100, 0), false),
             (100, 0)
         );
     }
