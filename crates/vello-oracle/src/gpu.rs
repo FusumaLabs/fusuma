@@ -116,6 +116,25 @@ impl TextureTarget<'_> {
     }
 }
 
+/// The encoder, affected readback region and attempt count of a successfully recorded frame.
+type RecordedFrame = (wgpu::CommandEncoder, (u32, u32, u32, u32), u8);
+
+/// A recorded presentation queued for execution, not yet known to have completed.
+#[derive(Debug)]
+pub struct PresentSubmission {
+    /// Submission to wait on with the same device before claiming completion.
+    pub index: wgpu::SubmissionIndex,
+    /// Number of recording attempts (two means the renderer was rebuilt and retried).
+    pub attempts: u8,
+}
+
+/// The presentation could not be recorded and no submission was queued.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresentError {
+    /// Both recording attempts failed; drawing remains queued for the next attempt.
+    RecordFailed,
+}
+
 /// A `vello_gpu` scene, the `wgpu` device it renders on and a texture to render into.
 pub struct GpuScene {
     scene: vello_gpu::Scene,
@@ -363,6 +382,12 @@ impl GpuScene {
         &self.device
     }
 
+    /// The queue paired with this device, for externally checking a presented texture.
+    #[must_use]
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
+
     /// Draws what was drawn since the last frame over the picture the scene keeps, and copies the whole picture into
     /// `target` (a texture of the same size and format that the host shows, such as the current texture of a window
     /// surface or a canvas), with no read-back to the CPU.
@@ -371,10 +396,23 @@ impl GpuScene {
     /// needs no history, which is what a swap chain cannot give (a surface has no buffer age). Only the copy to the
     /// target is the whole picture, and that stays on the GPU.
     pub fn present(&mut self, target: &wgpu::Texture) {
+        let _ = self.present_checked(target);
+    }
+
+    /// Records and queues a presentation, reporting failure before queue submission.
+    ///
+    /// A successful return only means that `wgpu::Queue::submit` returned an index; the caller must
+    /// wait for that index on this device to establish completion. It does not report asynchronous
+    /// device or validation errors. The frame remains queued if recording fails.
+    ///
+    /// # Errors
+    /// [`PresentError::RecordFailed`] if both recording attempts failed and no submission was queued.
+    pub fn present_checked(
+        &mut self,
+        target: &wgpu::Texture,
+    ) -> Result<PresentSubmission, PresentError> {
         let (w, h) = self.size;
-        let Some((mut encoder, _)) = self.recorded() else {
-            return;
-        };
+        let (mut encoder, _, attempts) = self.recorded().ok_or(PresentError::RecordFailed)?;
         encoder.copy_texture_to_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.texture,
@@ -394,17 +432,18 @@ impl GpuScene {
                 depth_or_array_layers: 1,
             },
         );
-        self.queue.submit([encoder.finish()]);
+        let index = self.queue.submit([encoder.finish()]);
         self.forget_drawn();
         self.dirty = false;
+        Ok(PresentSubmission { index, attempts })
     }
 
     /// [`record`](Self::record) into a new encoder, tried again on a fresh renderer when it fails (a lost pipeline or a
     /// full pool is rebuilt). When it fails again the frame is kept, not dropped: the commands, the moves and the damage
     /// stay in the scene and are drawn with the next frame, so no part of the picture is left stale for good.
-    fn recorded(&mut self) -> Option<(wgpu::CommandEncoder, (u32, u32, u32, u32))> {
+    fn recorded(&mut self) -> Option<RecordedFrame> {
         let closed = self.close_open();
-        for _ in 0..2 {
+        for attempt in 1..=2 {
             let mut encoder = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -412,7 +451,7 @@ impl GpuScene {
                 });
             if let Some(region) = self.record(&mut encoder) {
                 self.failed = 0;
-                return Some((encoder, region));
+                return Some((encoder, region, attempt));
             }
             self.rebuild_renderer();
         }
@@ -615,7 +654,7 @@ impl GpuScene {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn render(&mut self) {
-        let Some((mut encoder, region)) = self.recorded() else {
+        let Some((mut encoder, region, _)) = self.recorded() else {
             return;
         };
         let (w, _) = self.size;
@@ -961,6 +1000,147 @@ pub fn from_device(
 ) -> Result<VelloGpu, GpuError> {
     let (w, h) = GpuScene::check(width, height)?;
     Ok(Backend::new(GpuScene::with_device(device, queue, w, h)))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod present_tests {
+    use super::*;
+
+    #[test]
+    fn regression_checked_present_distinguishes_record_failure_and_submission() {
+        let mut scene = match GpuScene::new(8, 8) {
+            Ok(scene) => scene,
+            Err(GpuError::NoAdapter) if std::env::var_os("SUMIE_GPU_REQUIRED").is_none() => {
+                eprintln!("SKIPPED: GPU adapter unavailable");
+                return;
+            }
+            Err(error) => panic!("GPU initialization: {error}"),
+        };
+        let target = scene.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("checked present regression"),
+            size: wgpu::Extent3d {
+                width: 8,
+                height: 8,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: scene.texture.format(),
+            usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        scene.set_paint(crate::common::PaintType::Solid(
+            crate::common::color::AlphaColor::from_rgba8(31, 77, 201, 255),
+        ));
+        scene.fill_rect(&KRect::new(0.0, 0.0, 8.0, 8.0));
+        // Both actual recording attempts are forced to fail, deterministically.
+        scene.fail_renders = 2;
+        assert!(matches!(
+            scene.present_checked(&target),
+            Err(PresentError::RecordFailed)
+        ));
+        assert_eq!(scene.failed, 1);
+        assert!(scene.dirty, "failed frame remains pending");
+        let submitted = scene
+            .present_checked(&target)
+            .expect("later recording must succeed");
+        assert_eq!(submitted.attempts, 1);
+        assert!(
+            scene
+                .device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: Some(submitted.index),
+                    timeout: None,
+                })
+                .unwrap()
+                .wait_finished()
+        );
+        assert_eq!(scene.failed, 0);
+        assert!(!scene.dirty);
+        // The previously failed frame must actually reach the present destination.
+        let buffer = scene.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("checked present readback"),
+            size: 256 * 8,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = scene
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("checked present readback"),
+            });
+        encoder.copy_texture_to_buffer(
+            target.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(256),
+                    rows_per_image: None,
+                },
+            },
+            target.size(),
+        );
+        let index = scene.queue.submit([encoder.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                tx.send(result).unwrap();
+            });
+        assert!(
+            scene
+                .device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: Some(index),
+                    timeout: None
+                })
+                .unwrap()
+                .wait_finished()
+        );
+        rx.recv().unwrap().unwrap();
+        let mapped = buffer.slice(..).get_mapped_range().unwrap();
+        assert_eq!(
+            &mapped[4 * 256 + 4 * 4..4 * 256 + 4 * 4 + 4],
+            &[31, 77, 201, 255]
+        );
+        drop(mapped);
+        buffer.unmap();
+
+        scene.fail_renders = 1;
+        let retried = scene
+            .present_checked(&target)
+            .expect("second recording attempt must succeed");
+        assert_eq!(retried.attempts, 2);
+        assert!(
+            scene
+                .device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: Some(retried.index),
+                    timeout: None,
+                })
+                .unwrap()
+                .wait_finished()
+        );
+
+        // The existing API retains its retry-and-drop-result behavior.
+        scene.fail_renders = 2;
+        scene.present(&target);
+        assert_eq!(scene.failed, 1);
+        let submitted = scene.present_checked(&target).unwrap();
+        assert!(
+            scene
+                .device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: Some(submitted.index),
+                    timeout: None,
+                })
+                .unwrap()
+                .wait_finished()
+        );
+        assert_eq!(scene.failed, 0);
+    }
 }
 
 /// Whether a GPU adapter is available.
