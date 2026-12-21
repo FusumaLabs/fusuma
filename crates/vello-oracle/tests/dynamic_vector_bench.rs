@@ -282,9 +282,9 @@ fn measure<R, F, V>(
     let mut times = Vec::with_capacity(frames);
     let (mut waits, mut records, mut retries) = (0usize, 0usize, 0usize);
     let mut attempts_by_frame = Vec::with_capacity(WARM + frames);
-    for i in 0..WARM + frames {
+    for (i, scene) in scenes.iter().enumerate() {
         let start = Instant::now();
-        draw(r, &scenes[i]);
+        draw(r, scene);
         let completion = complete(r);
         // Negative control only: deliberately delay the host after completion and inside the timer.
         // Normal benchmark processes set this to zero; warmup is identical in both modes.
@@ -469,7 +469,9 @@ fn presented_image(
         format => panic!("unsupported target format {format:?}"),
     };
     let pixels = mapped
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| {
             if bgra {
                 Color::rgba(p[2], p[1], p[0], p[3])
