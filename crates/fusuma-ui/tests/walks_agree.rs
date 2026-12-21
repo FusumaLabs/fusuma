@@ -1309,6 +1309,37 @@ fn column_flows_of_both_walks_agree() {
     }
 }
 
+/// Percentages greater than 100% can overflow their u32 geometry, but must never wrap around.
+#[test]
+fn regression_integer_percentage_overflow_in_both_walks() {
+    let mut root = plain(What::Row, None);
+    (root.width, root.height) = (Length::Fill(1), Length::Fixed(10));
+    let mut child = plain(What::Leaf, Some(0));
+    child.height = Length::Fixed(10);
+    let mut px = [0u16; 1];
+    let screen = Embedded::new(Frame::new(1, 1, &mut px[..]).unwrap());
+    for (room, expected) in [
+        (2_147_483_647, 4_294_967_294),
+        (2_147_483_648, u32::MAX),
+        (3_000_000_000, u32::MAX),
+    ] {
+        for width in [Length::Percent(200), Length::PercentBasisPoints(20_000)] {
+            child.width = width;
+            let all = [root, child];
+            let (mut tree, ids) = build_toolkit(&all);
+            tree.update(&screen, &Theme::CYBERDECK, Rect::new(0, 0, room, 10));
+            let mut flat = build_flat(&all, true, 128);
+            layout(&mut flat, 0, tsubo::Rect::new(0, 0, room, 10));
+            assert_eq!(
+                tree.rect(ids[1]).unwrap().w,
+                expected,
+                "toolkit: {room}, {width:?}"
+            );
+            assert_eq!(flat.rect[1].w, expected, "standalone: {room}, {width:?}");
+        }
+    }
+}
+
 #[test]
 fn regression_column_cross_percent_padding_bounds_and_indefinite_width() {
     let mut top = plain(What::Column, None);
