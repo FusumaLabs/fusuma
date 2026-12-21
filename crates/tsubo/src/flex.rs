@@ -8,6 +8,9 @@ use crate::{Axis, CrossAlign, Justify, Rect, Size};
 /// Calls its argument once for every child of the container.
 pub type Each<'a> = dyn Fn(&mut dyn FnMut(&Item)) + 'a;
 
+/// Calls its argument once for every full child of the container, in order.
+pub type EachChild<'a> = dyn Fn(&mut dyn FnMut(&Child)) + 'a;
+
 /// What one child asks for along the container's axis.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Item {
@@ -666,7 +669,7 @@ impl Run {
     /// Recollect a row's baselines from final flexed sizes before the first placement. `each` must visit the exact children
     /// counted by [`Sums`], in the same order. Explicit baselines stay owned by the caller; only a missing baseline uses the
     /// trial placement's final cross size. A copied run ensures the actual placement starts with the original flex state.
-    pub fn resolve_final_baselines(&mut self, each: &dyn Fn(&mut dyn FnMut(&Child))) {
+    pub fn resolve_final_baselines(&mut self, each: &EachChild<'_>) {
         let mut trial = *self;
         let mut base = 0i64;
         each(&mut |child| {
