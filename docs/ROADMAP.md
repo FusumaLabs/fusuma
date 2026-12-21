@@ -228,7 +228,9 @@ crates use it on its own).
   `fill_blurred_rounded_rect` (mean under 1/255, no pixel over 8/255; worst mean 0.25) and to a true Gaussian worked
   out in `f64` (as near as Vello, within 0.1/255). The rows' ends are worked out once a shadow, so it is faster than
   before (300x200 blur 24: 51 to 44 us). A shadow reaches its blur past the box (was half), which is what
-  `shadow_reach` already redraws. Open: a shape whose corners differ casts the box of its largest radius
+  `shadow_reach` already redraws. Unequal-radius casting already uses each corner; the cut-under and inner masks
+  historically use the largest radius. The ENG-11 candidate and its required red/green, uniform-pixel, GPU, stack and
+  timing checks are in `docs/plans/ENG-11-SHADOW.md`; they have not yet been validated.
 - [x] **`sumie` S2, the filler** (`docs/plans/SUMIE.md`): exact area coverage (FreeType's and Vello's cells, in 1/256
   px), both fill rules, any number of edges with `alloc` (curves to 1/16 px, Wang's formula), strokes as one outline.
   Held to exact areas (300 polygons), to Vello (500 random scenes, mean 0.57/255) and to the true stroke (curves nearer

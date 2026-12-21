@@ -1894,7 +1894,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         &mut self,
         s: &soft::Soft,
         color: Color,
-        hole: Option<&cover::RoundRect>,
+        hole: Option<&raster::shadow_mask::ShadowMask>,
     ) -> Result<(), Error<T::Error>> {
         let clip = self.state.clip;
         let (cx0, cy0) = (i64::from(clip.x), i64::from(clip.y));
@@ -1922,12 +1922,12 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
             if row.share == 0 && row.past > 0 {
                 continue;
             }
-            match hole.filter(|h| y >= h.y0 && y < h.y1) {
+            match hole.filter(|h| y >= h.bounds.y0 && y < h.bounds.y1) {
                 None => self.shadow_run(s, y, row, (x0, x1), value, color.a, None, Some(&sides))?,
                 Some(h) => {
                     // Beside the box as always; under it only what its edge leaves uncovered, and on a straight row
                     // nothing at all (its edges lie on whole pixels).
-                    let (hx0, hx1) = (h.x0.clamp(x0, x1), h.x1.clamp(x0, x1));
+                    let (hx0, hx1) = (h.bounds.x0.clamp(x0, x1), h.bounds.x1.clamp(x0, x1));
                     self.shadow_run(s, y, row, (x0, hx0), value, color.a, None, Some(&sides))?;
                     self.shadow_run(s, y, row, (hx1, x1), value, color.a, None, Some(&sides))?;
                     if h.curved_row(y) {
@@ -1950,7 +1950,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         (from, to): (i64, i64),
         value: P,
         alpha: u8,
-        hole: Option<&cover::RoundRect>,
+        hole: Option<&raster::shadow_mask::ShadowMask>,
         sides: Option<&Sides>,
     ) -> Result<(), Error<T::Error>> {
         if from >= to {
@@ -3021,15 +3021,15 @@ where
         if b.is_empty() || shadow.color.a == 0 || !self.target.can_blend() {
             return Ok(());
         }
-        let radius = shape.radius(rect);
+        let radii = shape.radii(rect);
         let (tx, ty) = self.offset();
         let (x, y) = (i64::from(b.x) + tx, i64::from(b.y) + ty);
-        let well = cover::RoundRect::new(
+        let well = raster::shadow_mask::ShadowMask::new(
             x,
             y,
             x + i64::from(b.w),
             y + i64::from(b.h),
-            i64::from(radius) * 256,
+            radii,
         );
         let at = (
             x + i64::from(shadow.offset.0),
@@ -3040,14 +3040,14 @@ where
             ..shadow
         };
         // Drawn in past nothing: the whole box is in shadow.
-        let light = soft::Soft::new(at, (b.w, b.h), [radius; 4], &inward);
+        let light = soft::Soft::new(at, (b.w, b.h), radii, &inward);
         let clip = self.state.clip;
         let (cx0, cy0) = (i64::from(clip.x), i64::from(clip.y));
         let (cx1, cy1) = (cx0 + i64::from(clip.w), cy0 + i64::from(clip.h));
-        let (x0, x1) = (well.x0.max(cx0), well.x1.min(cx1));
+        let (x0, x1) = (well.bounds.x0.max(cx0), well.bounds.x1.min(cx1));
         let value: P = px(shadow.color);
         let mut buf = [0u8; 128];
-        for row in well.y0.max(cy0)..well.y1.min(cy1) {
+        for row in well.bounds.y0.max(cy0)..well.bounds.y1.min(cy1) {
             let lit = light.as_ref().map(|l| (l, l.row(row)));
             let mut at = x0;
             while at < x1 {
@@ -3085,16 +3085,16 @@ where
         if b.is_empty() || !self.target.can_blend() {
             return Ok(());
         }
-        let radius = shape.radius(rect);
+        let radii = shape.radii(rect);
         let (tx, ty) = self.offset();
         let (x, y) = (i64::from(b.x) + tx, i64::from(b.y) + ty);
         let hole = cut.then(|| {
-            cover::RoundRect::new(
+            raster::shadow_mask::ShadowMask::new(
                 x,
                 y,
                 x + i64::from(b.w),
                 y + i64::from(b.h),
-                i64::from(radius) * 256,
+                radii,
             )
         });
         for s in [ambient, key] {
@@ -3102,7 +3102,7 @@ where
                 continue;
             }
             let at = (x + i64::from(s.offset.0), y + i64::from(s.offset.1));
-            if let Some(soft) = soft::Soft::new(at, (b.w, b.h), shape.radii(rect), &s) {
+            if let Some(soft) = soft::Soft::new(at, (b.w, b.h), radii, &s) {
                 self.shadow(&soft, s.color, hole.as_ref())?;
             }
         }
