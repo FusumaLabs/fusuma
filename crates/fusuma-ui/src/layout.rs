@@ -49,6 +49,16 @@ struct Kids<'a, const N: usize> {
     i: usize,
 }
 
+impl<const N: usize> Kids<'_, N> {
+    /// A reversed wrapping row and RTL cancel; grids keep their existing RTL direction.
+    fn row_flipped(&self) -> bool {
+        let parent = &self.tree.nodes[self.i];
+        let reverse =
+            matches!(parent.kind, Kind::Flow { cols: 0, .. }) && parent.style.is_reverse();
+        self.tree.rtl != reverse
+    }
+}
+
 impl<const N: usize> Cells for Kids<'_, N> {
     type Id = u16;
 
@@ -99,7 +109,11 @@ impl<const N: usize> Cells for Kids<'_, N> {
             self.tree.effective_style(node),
             line,
             parent.align,
-            self.tree.rtl,
+            if line.axis == Axis::Row {
+                self.row_flipped()
+            } else {
+                self.tree.rtl
+            },
             Some(line.main),
         );
         let main = if line.axis == Axis::Column {
@@ -129,7 +143,7 @@ impl<const N: usize> Cells for Kids<'_, N> {
                 item.shrink > 0,
             )
         } else {
-            let (before, after) = style.autos(true, self.tree.rtl).0;
+            let (before, after) = style.autos(true, self.row_flipped()).0;
             (cell.size.w, before || after, style.shrink_of() > 0)
         }
     }
@@ -1086,6 +1100,8 @@ impl<const N: usize> Tree<N> {
             let lines = wrap.shifts(&kids, (inner.w, inner.h), &grid, st.content_align());
             (grid, lines)
         };
+        // Reverse affects wrapping rows, not grids; RTL and reverse cancel as for a row.
+        let flip = self.rtl != (grid.count() == 0 && st.is_reverse());
         let mut cur = Cursor::new();
         let mut flow = None;
         let mut flow_row = 0;
@@ -1108,7 +1124,7 @@ impl<const N: usize> Tree<N> {
             let (s, style) = (n.size, n.style);
             let [ml, mt, mr, mb] = style.margins();
             // Along the line, margins are of the near and far side: a mirrored row measures from the right.
-            let m = if self.rtl { mr } else { ml };
+            let m = if flip { mr } else { ml };
             let (m2w, m2h) = (ml.saturating_add(mr), mt.saturating_add(mb));
             let (bw, x) = if grid.count() > 0 {
                 let (bw, dx) = Self::in_cell(&style, &st, s.w, (w, m2w));
@@ -1141,7 +1157,7 @@ impl<const N: usize> Tree<N> {
             };
             let (h, dy) = tsubo::wrap::in_line(across(&style, st.align), fixed, s.h, line_h, m2h);
             let (sx, sy) = self.nodes[ci].shift;
-            let left = if self.rtl {
+            let left = if flip {
                 offset(inner.right(), -(x + i64::from(bw)))
             } else {
                 offset(inner.x, x)
@@ -2413,6 +2429,90 @@ mod tests {
         assert_eq!(rect(&t, g[0]).x, 10);
         t.set_rtl(false);
         assert!(!t.is_rtl());
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn regression_rtl_and_reverse_cancel_for_each_wrapped_line() {
+        for (rtl, reverse, first, second) in [
+            (false, false, 0, 40),
+            (true, false, 60, 20),
+            (false, true, 60, 20),
+            (true, true, 0, 40),
+        ] {
+            let mut t = Tree::<8>::new();
+            t.set_rtl(rtl);
+            let flow = t.flow(None, fixed(100, 50).reverse(reverse)).unwrap();
+            let a = t.spacer(Some(flow), fixed(40, 10)).unwrap();
+            let b = t.spacer(Some(flow), fixed(40, 10)).unwrap();
+            let c = t.spacer(Some(flow), fixed(40, 10)).unwrap();
+            t.update(&screen(), &THEME, Rect::new(0, 0, 100, 50));
+            assert_eq!(
+                rect(&t, a),
+                Rect::new(first, 0, 40, 10),
+                "rtl={rtl} reverse={reverse}"
+            );
+            assert_eq!(
+                rect(&t, b),
+                Rect::new(second, 0, 40, 10),
+                "rtl={rtl} reverse={reverse}"
+            );
+            assert_eq!(
+                rect(&t, c),
+                Rect::new(first, 10, 40, 10),
+                "rtl={rtl} reverse={reverse}"
+            );
+        }
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn regression_rtl_reversed_flow_keeps_physical_margins_and_updates() {
+        let mut t = Tree::<8>::new();
+        let flow = t.flow(None, fixed(100, 40).reverse(true)).unwrap();
+        let a = t
+            .spacer(Some(flow), fixed(40, 10).margin_sides(3, 0, 7, 0))
+            .unwrap();
+        let b = t
+            .spacer(Some(flow), fixed(40, 10).margin_sides(3, 0, 7, 0))
+            .unwrap();
+        let bounds = Rect::new(0, 0, 100, 40);
+        t.update(&screen(), &THEME, bounds);
+        assert_eq!((rect(&t, a).x, rect(&t, b).x), (53, 3));
+        t.set_rtl(true);
+        t.update(&screen(), &THEME, bounds);
+        assert_eq!((rect(&t, a).x, rect(&t, b).x), (3, 53));
+        t.set_rtl(false);
+        t.update(&screen(), &THEME, bounds);
+        assert_eq!((rect(&t, a).x, rect(&t, b).x), (53, 3));
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn regression_rtl_reversed_flow_keeps_auto_margin_physical() {
+        for (rtl, reverse, first, second) in [
+            (false, false, 60, 80),
+            (true, false, 80, 0),
+            (false, true, 80, 0),
+            (true, true, 60, 80),
+        ] {
+            let mut t = Tree::<8>::new();
+            t.set_rtl(rtl);
+            let flow = t.flow(None, fixed(100, 40).reverse(reverse)).unwrap();
+            let a = t
+                .spacer(
+                    Some(flow),
+                    fixed(20, 10).margin_auto(true, false, false, false),
+                )
+                .unwrap();
+            let b = t.spacer(Some(flow), fixed(20, 10)).unwrap();
+            t.update(&screen(), &THEME, Rect::new(0, 0, 100, 40));
+            assert_eq!(
+                (rect(&t, a).x, rect(&t, b).x),
+                (first, second),
+                "rtl={rtl} reverse={reverse}"
+            );
+        }
     }
 
     #[test]

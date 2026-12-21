@@ -622,7 +622,8 @@ impl Style {
     }
 
     /// The children of this row or column run from the end (CSS `row-reverse`, `column-reverse`): the first is last along the
-    /// flow, `Start` packs at the far end, and the shares and auto margins follow. Not in a scroll container.
+    /// flow, `Start` packs at the far end, and the shares and auto margins follow. A wrapping row reverses each line; RTL and
+    /// reverse cancel. Not in a scroll container, grid or column-wrapping flow.
     #[cfg(feature = "box-model")]
     #[must_use]
     pub const fn reverse(self, on: bool) -> Self {

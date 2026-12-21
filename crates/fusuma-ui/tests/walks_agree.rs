@@ -789,6 +789,90 @@ fn regression_wrapped_flex_lines_agree() {
     }
 }
 
+/// Reverse changes the inline start of each wrapping line, including physical margins.
+/// The 100px line holds two 50px outer boxes; the third starts a second line.
+#[test]
+fn regression_wrapped_reverse_preserves_physical_margins_in_both_walks() {
+    let mut top = plain(What::Column, None);
+    (top.width, top.height) = (Length::Fixed(SCREEN.0), Length::Fixed(SCREEN.1));
+    let flow = Spec {
+        width: Length::Fixed(100),
+        reverse: true,
+        ..plain(What::Flow, Some(0))
+    };
+    let child = Spec {
+        width: Length::Fixed(40),
+        height: Length::Fixed(10),
+        margin: [3, 0, 7, 0],
+        ..plain(What::Leaf, Some(1))
+    };
+    let all = [top, flow, child, child, child];
+    for got in [ours(&all), theirs(&all)] {
+        assert_eq!(
+            got[2..],
+            [
+                Rect::new(53, 0, 40, 10),
+                Rect::new(3, 0, 40, 10),
+                Rect::new(53, 10, 40, 10)
+            ]
+        );
+    }
+}
+
+/// The physical left auto margin of the first child consumes space toward the second.
+#[test]
+fn regression_wrapped_reverse_auto_margin_in_both_walks() {
+    let mut top = plain(What::Column, None);
+    (top.width, top.height) = (Length::Fixed(SCREEN.0), Length::Fixed(SCREEN.1));
+    let flow = Spec {
+        width: Length::Fixed(100),
+        reverse: true,
+        ..plain(What::Flow, Some(0))
+    };
+    let first = Spec {
+        width: Length::Fixed(20),
+        height: Length::Fixed(10),
+        auto: [true, false, false, false],
+        ..plain(What::Leaf, Some(1))
+    };
+    let second = Spec {
+        width: Length::Fixed(20),
+        height: Length::Fixed(10),
+        ..plain(What::Leaf, Some(1))
+    };
+    let all = [top, flow, first, second];
+    for got in [ours(&all), theirs(&all)] {
+        assert_eq!(
+            got[2..],
+            [Rect::new(80, 0, 20, 10), Rect::new(0, 0, 20, 10)]
+        );
+    }
+}
+
+/// The flow direction flag must not reverse independent grid columns.
+#[test]
+fn regression_wrapped_reverse_does_not_reverse_grid_in_either_walk() {
+    let mut top = plain(What::Column, None);
+    (top.width, top.height) = (Length::Fixed(SCREEN.0), Length::Fixed(SCREEN.1));
+    let grid = Spec {
+        width: Length::Fixed(100),
+        reverse: true,
+        ..plain(What::Grid(2), Some(0))
+    };
+    let child = Spec {
+        width: Length::Fixed(20),
+        height: Length::Fixed(10),
+        ..plain(What::Leaf, Some(1))
+    };
+    let all = [top, grid, child, child];
+    for got in [ours(&all), theirs(&all)] {
+        assert_eq!(
+            got[2..],
+            [Rect::new(0, 0, 20, 10), Rect::new(50, 0, 20, 10)]
+        );
+    }
+}
+
 /// A percent in a flow retains the documented content-sized behavior.
 #[test]
 #[expect(

@@ -57,7 +57,8 @@ pub struct Style {
     pub align: CrossAlign,
     /// How its children spread along its direction when room is left over.
     pub justify: Justify,
-    /// Whether its children run from the far end (`row-reverse`, `column-reverse`).
+    /// Whether its children run from the far end (`row-reverse`, `column-reverse`). A wrapping row reverses each line;
+    /// grids and column-wrapping flows do not use this flag.
     pub reverse: bool,
     /// Whether `Center` and `End` across its direction start at the edge when a child does not fit.
     pub safe: bool,
@@ -633,9 +634,12 @@ impl<T: Nodes> Cells for Kids<'_, T> {
     }
 
     fn flow_child(&self, id: T::Id, cell: &Cell, line: &Line) -> Child {
+        let style = self.tree.style(self.parent);
         let parent = Style {
-            reverse: false,
-            ..self.tree.style(self.parent)
+            // Reversed wrapping rows reverse their physical main-axis margins. Grids
+            // and column wrapping retain their existing placement semantics.
+            reverse: style.reverse && style.cols == 0 && line.axis == Axis::Row,
+            ..style
         };
         let mut child = child_of(self.tree, id, &parent, line).unwrap_or_default();
         let style = self.tree.style(id);
@@ -1572,6 +1576,8 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
         while cur.take_ended().is_some() {}
         let (cs, size) = (tree.style(slot.id), tree.measured(slot.id));
         let [ml, mt, mr, mb] = cs.margin;
+        let flip = grid.count() == 0 && st.reverse;
+        let start_margin = if flip { mr } else { ml };
         let (m2w, m2h) = (ml.saturating_add(mr), mt.saturating_add(mb));
         let (w, x) = if grid.count() > 0 {
             let place = match cs.justify_self {
@@ -1588,7 +1594,7 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
             let (w, dx) = in_cell(place, sized, own, slot.w, m2w);
             (w, i64::from(slot.x.saturating_add(ml).saturating_add(dx)))
         } else if st.justify == Justify::Start && !cur.flexible() {
-            (size.w, i64::from(slot.x.saturating_add(ml)))
+            (size.w, i64::from(slot.x.saturating_add(start_margin)))
         } else {
             let line = Line {
                 axis: Axis::Row,
@@ -1642,8 +1648,13 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
         let far = |base: i32, by: u32| {
             (i64::from(base) + i64::from(by)).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
         };
+        let left = if flip {
+            i64::from(inner.x) + i64::from(inner.w) - x - i64::from(w)
+        } else {
+            i64::from(inner.x) + x
+        };
         let rect = Rect::new(
-            (i64::from(inner.x) + x).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+            left.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
             far(inner.y, y.saturating_add(mt).saturating_add(dy)),
             w,
             h,
