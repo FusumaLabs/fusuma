@@ -1608,6 +1608,7 @@ dependencies = [
  "allocation-counter",
  "fusuma-anim",
  "fusuma-cells",
+ "fusuma-fonts",
  "fusuma-icons",
  "fusuma-render",
  "sumie",

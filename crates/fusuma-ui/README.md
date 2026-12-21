@@ -33,7 +33,11 @@ can tell from the top whether anything below needs it.
 a selection. A platform sends `Input::Text` for typed, pasted or committed text, `Input::Edit(Edit::...)` for Backspace
 and cursor moves, and `Input::Preedit` while an input method composes; the app answers `wants_text` (turn the input
 method on), `text_cursor` (where to put its window) and `selected_text` (what a copy takes). Changes send
-`ActionKind::TextChanged`, Enter sends `Clicked`.
+`ActionKind::TextChanged`, Enter sends `Clicked`. Arrow movement, deletion and selection endpoints use extended
+Unicode grapheme boundaries, independent of renderer; a programmatic byte cursor or renderer hit inside a grapheme
+rounds down to its start. Editing re-segments around inserted or deleted text. Storage still truncates to a UTF-8
+character boundary at capacity, and text input filters control characters as before. Graphemes are not necessarily
+shaping clusters; ligatures and bidirectional caret affinity remain renderer-dependent.
 
 **Paragraphs and ellipsis.** Soft wraps and inserted ellipses use extended grapheme-cluster boundaries (Unicode 18,
 via `unicode-segmentation` 1.14) by default, without an allocator. A grapheme wider than the available width stays

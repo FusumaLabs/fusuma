@@ -15,6 +15,8 @@ categories = ["gui", "embedded", "no-std"]
 [features]
 # Temporary, std-only label draw observation for the Q2 gallery diagnostic.
 q2-label-probe = []
+# Hosted regression against the runtime text renderer and its bundled default font.
+q5-shaped-caret-test = ["sumie/text", "fusuma-fonts/preset-fusuma"]
 # Text fields keep 250 bytes instead of 64. Every node of a tree grows by the difference, so leave it off on a chip.
 long-text = []
 # The box model of a style: least and most size, margin, `justify` and `align_self`. Every node grows by 16 bytes with it, so a chip leaves it off.
@@ -37,6 +39,7 @@ unicode-segmentation.workspace = true
 
 [dev-dependencies]
 sumie = { workspace = true, features = ["alloc"] }
+fusuma-fonts = { workspace = true, default-features = false }
 # The oracle of the layout tests: the same trees laid out by Taffy (CSS flexbox, checked against browsers) must agree with ours.
 taffy = { version = "0.15", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid"] }
 allocation-counter = "0.8.1"

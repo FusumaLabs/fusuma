@@ -2,6 +2,7 @@
 //! need. The text lives inline (no allocator), so a field holds at most [`INPUT_CAP`] bytes.
 
 use fusuma_render::{Point, Rect, Renderer, TextStyle};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::paint::centred;
 use crate::theme::Theme;
@@ -89,13 +90,13 @@ fn cut(s: &str, max: usize) -> usize {
 /// A command that edits the field with the focus. Typed characters are not commands: they arrive as text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edit {
-    /// Delete the selection, or the character before the cursor.
+    /// Delete the selection, or the extended grapheme before the cursor.
     Backspace,
-    /// Delete the selection, or the character after the cursor.
+    /// Delete the selection, or the extended grapheme after the cursor.
     Delete,
-    /// Move the cursor one character left; `true` extends the selection (Shift held).
+    /// Move the cursor one extended grapheme left; `true` extends the selection (Shift held).
     Left(bool),
-    /// Move the cursor one character right; `true` extends the selection.
+    /// Move the cursor one extended grapheme right; `true` extends the selection.
     Right(bool),
     /// Move the cursor to the start; `true` extends the selection.
     Home(bool),
@@ -120,30 +121,41 @@ pub enum Edit {
     Redo,
 }
 
-/// The start of the character before byte `at` in `s`.
-fn prev_boundary(s: &str, at: usize) -> usize {
-    let mut i = at.min(s.len());
-    if i == 0 {
-        return 0;
-    }
-    i -= 1;
-    while !s.is_char_boundary(i) {
-        i -= 1;
-    }
-    i
-}
-
-/// The end of the character at byte `at` in `s`.
-fn next_boundary(s: &str, at: usize) -> usize {
-    let mut i = at.min(s.len());
-    if i >= s.len() {
+/// Grapheme boundaries are computed over the whole field, including context on either side.
+fn floor_boundary(s: &str, at: usize) -> usize {
+    if at >= s.len() {
         return s.len();
     }
-    i += 1;
-    while !s.is_char_boundary(i) {
-        i += 1;
-    }
-    i
+    s.grapheme_indices(true)
+        .map(|(i, _)| i)
+        .take_while(|&i| i <= at)
+        .last()
+        .unwrap_or(0)
+}
+
+fn ceil_boundary(s: &str, at: usize) -> usize {
+    let at = at.min(s.len());
+    s.grapheme_indices(true)
+        .map(|(i, _)| i)
+        .find(|&i| i >= at)
+        .unwrap_or(s.len())
+}
+
+fn prev_boundary(s: &str, at: usize) -> usize {
+    let at = at.min(s.len());
+    s.grapheme_indices(true)
+        .map(|(i, _)| i)
+        .take_while(|&i| i < at)
+        .last()
+        .unwrap_or(0)
+}
+
+fn next_boundary(s: &str, at: usize) -> usize {
+    let at = at.min(s.len());
+    s.grapheme_indices(true)
+        .map(|(i, _)| i)
+        .find(|&i| i > at)
+        .unwrap_or(s.len())
 }
 
 /// Characters a field refuses: control characters (a tab, a bell), and a newline unless it is a text area's.
@@ -159,15 +171,15 @@ fn line_bounds(s: &str, at: usize) -> (usize, usize) {
     (start, end)
 }
 
-/// Which line (counted from 0) holds byte `at`, and how many characters precede it in that line.
+/// Which line (counted from 0) holds byte `at`, and how many extended graphemes precede it in that line.
 fn line_and_column(s: &str, at: usize) -> (usize, usize) {
     let at = at.min(s.len());
     let line = s[..at].bytes().filter(|b| *b == b'\n').count();
     let (start, _) = line_bounds(s, at);
-    (line, s[start..at].chars().count())
+    (line, s[start..at].graphemes(true).count())
 }
 
-/// The byte at `column` characters into the line that starts at `start`, or the end of that line if it is shorter.
+/// The byte at `column` graphemes into the line that starts at `start`, or the end of that line if it is shorter.
 fn byte_at_column(s: &str, start: usize, column: usize) -> usize {
     let (_, end) = line_bounds(s, start);
     let mut at = start;
@@ -252,7 +264,7 @@ impl<const N: usize> Tree<N> {
         Some((usize::from(cursor), usize::from(anchor)))
     }
 
-    /// Moves the cursor of field `id` to byte `at` (cut to a character boundary), collapsing the selection.
+    /// Moves the cursor of field `id` to byte `at` (rounded down to an extended grapheme boundary), collapsing the selection.
     pub fn set_input_cursor(&mut self, id: NodeId, at: usize) {
         let Some(i) = self.input_index(id) else {
             return;
@@ -267,11 +279,7 @@ impl<const N: usize> Tree<N> {
             return;
         };
         let s = text.as_str();
-        let mut at = at.min(s.len());
-        while !s.is_char_boundary(at) {
-            at -= 1;
-        }
-        let at = at as u8;
+        let at = floor_boundary(s, at) as u8;
         if (*cursor, *anchor) != (at, at) {
             (*cursor, *anchor) = (at, at);
             self.request(i, Flags::LAYOUT | Flags::PAINT);
@@ -311,8 +319,9 @@ impl<const N: usize> Tree<N> {
             let mut one = [0u8; 4];
             at += text.insert(at, c.encode_utf8(&mut one));
         }
-        *cursor = at as u8;
-        *anchor = at as u8;
+        let at = ceil_boundary(text.as_str(), at) as u8;
+        *cursor = at;
+        *anchor = at;
         self.after_edit(i, before);
     }
 
@@ -359,14 +368,18 @@ impl<const N: usize> Tree<N> {
             Edit::Backspace | Edit::Delete => {
                 if lo != hi {
                     text.remove(lo, hi);
-                    (*cursor, *anchor) = (lo as u8, lo as u8);
+                    let at = floor_boundary(text.as_str(), lo) as u8;
+                    (*cursor, *anchor) = (at, at);
                 } else if e == Edit::Backspace {
                     let from = prev_boundary(text.as_str(), c);
                     text.remove(from, c);
-                    (*cursor, *anchor) = (from as u8, from as u8);
+                    let at = floor_boundary(text.as_str(), from) as u8;
+                    (*cursor, *anchor) = (at, at);
                 } else {
                     let end = next_boundary(text.as_str(), c);
                     text.remove(c, end);
+                    let at = floor_boundary(text.as_str(), c) as u8;
+                    (*cursor, *anchor) = (at, at);
                 }
                 self.after_edit(i, before);
                 return;
@@ -387,8 +400,14 @@ impl<const N: usize> Tree<N> {
                 },
                 x,
             ),
-            Edit::WordLeft(x) => (crate::textedit::prev_word(text.as_str(), c), x),
-            Edit::WordRight(x) => (crate::textedit::next_word(text.as_str(), c), x),
+            Edit::WordLeft(x) => (
+                floor_boundary(text.as_str(), crate::textedit::prev_word(text.as_str(), c)),
+                x,
+            ),
+            Edit::WordRight(x) => (
+                ceil_boundary(text.as_str(), crate::textedit::next_word(text.as_str(), c)),
+                x,
+            ),
             Edit::Undo | Edit::Redo => return,
             Edit::Newline => {
                 if !multiline {
@@ -397,7 +416,8 @@ impl<const N: usize> Tree<N> {
                 // Replaces the selection, like typing does.
                 text.remove(lo, hi);
                 let n = text.insert(lo, "\n");
-                (*cursor, *anchor) = ((lo + n) as u8, (lo + n) as u8);
+                let at = ceil_boundary(text.as_str(), lo + n) as u8;
+                (*cursor, *anchor) = (at, at);
                 self.after_edit(i, before);
                 return;
             }
@@ -621,17 +641,17 @@ impl<const N: usize> Tree<N> {
             } else {
                 (0, s.len())
             };
-            // The character boundary whose caret stands nearest to the press (by the shaped clusters where the renderer has
-            // them, so it is right in right-to-left text too).
+            // Ask the renderer for the nearest caret, then keep the result on a whole-field
+            // grapheme boundary even when a bitmap renderer reports a scalar inside one.
             let want = want.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-            let best = (lo + r.index_at(&s[lo..hi], &style, want)).min(hi);
+            let best = floor_boundary(s, (lo + r.index_at(&s[lo..hi], &style, want)).min(hi));
             match click {
                 crate::textedit::Click::Place => (*cursor, *anchor) = (best as u8, best as u8),
                 crate::textedit::Click::Extend => *cursor = best as u8,
                 crate::textedit::Click::Word => {
                     let (a, b) = (
-                        crate::textedit::word_start(s, best),
-                        crate::textedit::word_end(s, best),
+                        floor_boundary(s, crate::textedit::word_start(s, best)),
+                        ceil_boundary(s, crate::textedit::word_end(s, best)),
                     );
                     (*anchor, *cursor) = (a as u8, b as u8);
                 }
@@ -933,6 +953,124 @@ mod tests {
     fn state(u: &Ui) -> (String, usize, usize) {
         let (c, a) = u.t.input_cursor(u.field).unwrap();
         (u.t.text(u.field).unwrap().to_owned(), c, a)
+    }
+
+    #[test]
+    fn regression_grapheme_navigation_deletion_and_selection() {
+        for cluster in ["a\u{301}", "👩\u{200d}💻", "🇷🇴"] {
+            let mut u = ui(cluster);
+            u.t.edit(Edit::Left(false));
+            assert_eq!(state(&u).1, 0, "left: {cluster:?}");
+            u.t.type_text("X");
+            assert_eq!(state(&u).0, format!("X{cluster}"));
+            u.t.edit(Edit::Undo);
+            u.t.edit(Edit::End(false));
+            u.t.edit(Edit::Left(true));
+            assert_eq!(u.t.selected_text(), Some(cluster));
+            u.t.edit(Edit::Backspace);
+            assert_eq!(state(&u).0, "");
+            u.t.edit(Edit::Undo);
+            u.t.edit(Edit::Home(false));
+            u.t.edit(Edit::Delete);
+            assert_eq!(state(&u).0, "");
+        }
+    }
+
+    #[cfg(feature = "q5-shaped-caret-test")]
+    #[test]
+    fn regression_grapheme_caret_in_bitmap_and_parley_modes() {
+        let text = "a\u{301}";
+        assert_eq!(
+            fusuma_fonts::FontSet::default_set().sans.unwrap().id,
+            "inter"
+        );
+        let mut theme = THEME;
+        theme.fonts.body = fusuma_render::Font::Sans;
+        let style = TextStyle::new(theme.text.body, theme.colors.text).font(theme.fonts.body);
+        for runtime in [false, true] {
+            let mut r = screen();
+            r.set_run_time_text(runtime);
+            if runtime {
+                assert!(
+                    r.measure_text_with_metrics(
+                        text,
+                        &style,
+                        sumie::TextMetrics::new(theme.text.body, theme.text.body)
+                    )
+                    .is_some(),
+                    "runtime vector text is required"
+                );
+            }
+            let mut u = ui(text);
+            u.t.update(&r, &theme, Rect::new(0, 0, 300, 120));
+            u.t.edit(Edit::Left(false));
+            u.t.update(&r, &theme, Rect::new(0, 0, 300, 120));
+            assert_eq!(state(&u).1, 0, "runtime={runtime}");
+            let caret = u.t.text_cursor().unwrap().x;
+            u.t.edit(Edit::Home(false));
+            u.t.update(&r, &theme, Rect::new(0, 0, 300, 120));
+            assert_eq!(u.t.text_cursor().unwrap().x, caret, "runtime={runtime}");
+            u.t.type_text("X");
+            assert_eq!(state(&u).0, "Xa\u{301}", "runtime={runtime}");
+        }
+    }
+
+    #[test]
+    fn regression_grapheme_cursor_clamps_and_edit_resegments() {
+        let mut u = ui("a\u{301}b");
+        u.t.set_input_cursor(u.field, 2);
+        assert_eq!(state(&u).1, 0);
+        u.t.set_input_cursor(u.field, 3);
+        u.t.type_text("\u{200d}");
+        assert_eq!(state(&u).1, 6);
+        u.t.edit(Edit::Home(false));
+        u.t.edit(Edit::WordRight(true));
+        let (text, c, a) = state(&u);
+        assert_eq!(floor_boundary(&text, c), c);
+        assert_eq!(floor_boundary(&text, a), a);
+
+        // Inserting a base before an existing combining mark merges across the insertion.
+        let mut u = ui("\u{301}");
+        u.t.set_input_cursor(u.field, 0);
+        u.t.type_text("a");
+        assert_eq!(state(&u), ("a\u{301}".into(), 3, 3));
+
+        // Deleting the separator merges regional indicators into one grapheme.
+        let mut u = ui("🇷x🇴");
+        u.t.set_input_cursor(u.field, "🇷".len());
+        u.t.edit(Edit::Delete);
+        assert_eq!(state(&u), ("🇷🇴".into(), 0, 0));
+    }
+
+    #[test]
+    fn regression_grapheme_vertical_column() {
+        let s = "a\u{301}b\n👩\u{200d}💻z";
+        let second = s.find('\n').unwrap() + 1;
+        assert_eq!(line_and_column(s, "a\u{301}".len()), (0, 1));
+        assert_eq!(byte_at_column(s, second, 1), second + "👩\u{200d}💻".len());
+    }
+
+    /// A renderer that reports a UTF-8 scalar boundary inside a grapheme.
+    struct SplitGrapheme(Rgba);
+
+    impl fusuma_render::Measure for SplitGrapheme {
+        fn measure_text(&self, text: &str, style: &TextStyle) -> fusuma_render::Size {
+            Renderer::measure_text(&self.0, text, style)
+        }
+        fn index_at(&self, _text: &str, _style: &TextStyle, _x: i32) -> usize {
+            1
+        }
+    }
+
+    #[test]
+    fn regression_grapheme_pointer_does_not_trust_scalar_renderer_boundary() {
+        let mut u = ui("a\u{301}b");
+        let r = SplitGrapheme(screen());
+        u.t.update(&r, &THEME, Rect::new(0, 0, 300, 120));
+        let rect = u.t.rect(u.field).unwrap();
+        u.t.pointer(Pointer::Down(Point::new(rect.x + 10, rect.y + 5)));
+        u.t.update(&r, &THEME, Rect::new(0, 0, 300, 120));
+        assert_eq!(state(&u).1, 0);
     }
 
     #[test]
