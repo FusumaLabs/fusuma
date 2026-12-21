@@ -1,0 +1,70 @@
+name: Web host browser evidence
+
+# Manual evidence run; not a release gate or an OS-IME/physical-input claim.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    name: CPU Chromium host and deadline fixture
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS: -Ctarget-feature=+simd128
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install Rust stable and the wasm target
+        run: |
+          for i in 1 2 3 4 5; do
+            curl --proto '=https' --tlsv1.2 -sSf --retry 5 --retry-all-errors --retry-delay 5 https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal && break
+            [ $i = 5 ] && exit 1
+            echo "rustup install failed, retrying..."; sleep 15
+          done
+          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+          . "$HOME/.cargo/env"
+          rustup target add wasm32-unknown-unknown
+      - name: Install Nushell
+        run: |
+          V=0.116.1
+          curl -fsSL --retry 5 --retry-all-errors -o /tmp/nu.tgz https://github.com/nushell/nushell/releases/download/$V/nu-$V-x86_64-unknown-linux-gnu.tar.gz && tar -xzf /tmp/nu.tgz -C /tmp
+          sudo install -m 0755 /tmp/nu-$V-x86_64-unknown-linux-gnu/nu /usr/local/bin/nu || { mkdir -p $HOME/.cargo/bin; install -m 0755 /tmp/nu-$V-x86_64-unknown-linux-gnu/nu $HOME/.cargo/bin/nu; }
+          nu --version
+      - name: Install system packages and Chromium
+        run: nu scripts/ci/apt.nu chromium
+      - name: Install pinned wasm-bindgen CLI
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - name: Test Nushell provenance and receipt policy
+        run: nu scripts/tests/test_web_host.nu
+      - name: Test browser fixture policies and CDP transport
+        run: node --test crates/fusuma-platform-web/tests/host-browser/remote-browser.test.mjs crates/fusuma-platform-web/tests/host-browser/result-policy.test.mjs
+      - name: Preflight exact source and tools
+        run: nu scripts/ci/web_host.nu preflight
+      - name: Build actual gallery host
+        run: cargo build --locked --release --target wasm32-unknown-unknown -p fusuma-showcase-web --features gpu
+      - name: Generate gallery wasm bindings
+        run: wasm-bindgen target/wasm32-unknown-unknown/release/fusuma_showcase_web.wasm --target web --no-typescript --out-dir examples/showcase-web/pkg
+      - name: Build private deadline fixture
+        run: cargo build --locked --release --target wasm32-unknown-unknown --target-dir target/audit-web/deadline-target --manifest-path crates/fusuma-platform-web/tests/deadline-browser/Cargo.toml
+      - name: Generate deadline wasm bindings
+        run: wasm-bindgen target/audit-web/deadline-target/wasm32-unknown-unknown/release/fusuma_web_deadline_browser_regression.wasm --target web --no-typescript --out-dir target/audit-web/deadline/pkg
+      - name: Run real host and deadline fixture in Chromium
+        run: nu scripts/ci/web_host.nu run
+      - name: Preserve bounded evidence (no screenshots or browser profile)
+        if: always()
+        uses: actions/upload-artifact@v3
+        with:
+          name: web-host-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            target/audit-web/preflight.json
+            target/audit-web/result.json
+            target/audit-web/browser.json
+            target/audit-web/browser-failure.json
+          if-no-files-found: error
+          retention-days: 7
