@@ -34,7 +34,10 @@ pub type FillSurface = Box<dyn FnMut(u32, fusuma::render::Rect, &mut [u32])>;
 /// Produce a surface into the supplied texture using the supplied device and queue.
 ///
 /// The texture is host-owned, has the surface's full size, uses `Rgba8Unorm`, and has
-/// `RENDER_ATTACHMENT | TEXTURE_BINDING` usage. Submit all writes to `queue` before
+/// `RENDER_ATTACHMENT | TEXTURE_BINDING` usage. With [`GpuSurfaces::srgb_render_view`],
+/// the producer may also create an `Rgba8UnormSrgb` render view of the same texture;
+/// the compositor always samples its raw `Rgba8Unorm` view as straight RGBA. A producer
+/// using transparency must not provide premultiplied RGB. Submit all writes to `queue` before
 /// returning. The callback is called when the surface is redrawn, not continuously;
 /// request an app redraw when the producer has a new frame. The host samples only the
 /// visible clipped rectangle, then redraws widgets and overlays above it. The window
@@ -80,6 +83,7 @@ impl core::fmt::Debug for Surfaces {
 pub struct GpuSurfaces {
     fill: FillGpuSurface,
     removed: Option<Box<dyn FnMut(u32)>>,
+    srgb_render_view: bool,
 }
 
 #[cfg(feature = "gpu")]
@@ -98,7 +102,19 @@ impl GpuSurfaces {
         Self {
             fill,
             removed: None,
+            srgb_render_view: false,
         }
+    }
+
+    /// Allow a producer to create an `Rgba8UnormSrgb` render view of the lent texture.
+    /// Writes through that view encode linear RGB to sRGB; alpha is unchanged. The compositor
+    /// still samples the default unorm view, and existing producers retain raw unorm behavior.
+    /// A view-mode change recreates the texture on the next damaged frame; the app must invalidate
+    /// the surface, and the producer must not reuse views of the old texture.
+    #[must_use]
+    pub fn srgb_render_view(mut self) -> Self {
+        self.srgb_render_view = true;
+        self
     }
 
     /// Notify the producer when a surface id leaves the layer plan, so it can release
@@ -1361,6 +1377,15 @@ mod tests {
     }
 
     use super::*;
+
+    #[cfg(feature = "gpu")]
+    #[test]
+    fn gpu_surface_srgb_render_view_is_opt_in() {
+        let raw = GpuSurfaces::new(Box::new(|_, _, _, _, _| Ok(())));
+        assert!(!raw.srgb_render_view);
+        let encoded = GpuSurfaces::new(Box::new(|_, _, _, _, _| Ok(()))).srgb_render_view();
+        assert!(encoded.srgb_render_view);
+    }
 
     #[test]
     fn the_app_in_rgb565_hears_of_a_chips_screen_and_in_rgba8_of_the_windows() {

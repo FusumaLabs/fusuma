@@ -43,6 +43,19 @@ producer frame; an idle window does not poll the producer. Do not retain old tex
 across a resize or surface removal. `GpuSurfaces::on_remove` notifies the producer when an id
 leaves the layer plan; on complete host shutdown its callback state is dropped normally.
 
+A producer outputting **linear RGB** can opt in with `GpuSurfaces::srgb_render_view()` and
+create a `Rgba8UnormSrgb` render view of the lent texture. Hardware encodes its RGB writes to
+sRGB; alpha is not encoded. Sumie still samples the underlying raw `Rgba8Unorm` view, so no
+second transfer is applied. The default has no sRGB view alias and remains byte-for-byte raw
+unorm. This option changes the permitted render view, not texture ownership or device lifetime.
+Do not apply a second sRGB transfer or use the sRGB view when the producer already writes
+sRGB-encoded RGB. Sumie treats sampled RGBA as **straight** color and alpha; producers of
+translucent pixels must supply straight RGB, not premultiplied output from a blended render
+pipeline. Sumie composites those encoded values; this option is not a linear-light compositor
+or display color-management solution. A change of producer view mode recreates the texture on the next damaged frame,
+as a size change does. Rebuild any cached view then and invalidate the surface when changing
+producers; switching modes alone does not schedule a redraw.
+
 Sumie samples the produced texture clipped to the visible portion, then repaints the surface's
 widgets and any menus/dialogs/toasts above it. This route does not read the texture to the CPU
 or copy its pixels from CPU to GPU. It does allocate a transparent CPU placeholder of up to

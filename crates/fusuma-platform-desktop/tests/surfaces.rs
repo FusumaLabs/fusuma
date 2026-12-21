@@ -493,6 +493,139 @@ mod gpu_host {
     }
 
     #[test]
+    fn srgb_render_view_encodes_rgb_once_and_preserves_alpha_and_raw_default() {
+        let Some(mut canvas) = canvas(PixelFormat::Gpu) else {
+            assert!(
+                std::env::var_os("SUMIE_GPU_REQUIRED").is_none(),
+                "GPU required"
+            );
+            return;
+        };
+        let mut shell = Shell::new(Rig::new(|t| {
+            t.surface(
+                t.root_id(),
+                5,
+                Style::new().width(Length::Fill(1)).height(Length::Fill(1)),
+            )
+            .unwrap();
+        }));
+        // A known non-black background makes the half-alpha check sensitive to alpha.
+        shell.app.theme.colors.background = fusuma::render::Color::WHITE;
+        let values = Rc::new(RefCell::new(wgpu::Color {
+            r: 0.003_130_8,
+            g: 0.18,
+            b: 0.8,
+            a: 1.0,
+        }));
+        // Keep handles only to compare texture identity, never to render with old textures.
+        let seen = Rc::new(RefCell::new(Vec::<wgpu::Texture>::new()));
+        let producer = |srgb: bool| {
+            let values = Rc::clone(&values);
+            let seen = Rc::clone(&seen);
+            let host = GpuSurfaces::new(Box::new(move |_, _, device, queue, texture| {
+                seen.borrow_mut().push(texture.clone());
+                let view = texture.create_view(&wgpu::TextureViewDescriptor {
+                    format: srgb.then_some(wgpu::TextureFormat::Rgba8UnormSrgb),
+                    ..Default::default()
+                });
+                let mut encoder = device.create_command_encoder(&Default::default());
+                {
+                    let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("sRGB hosted surface transfer"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(*values.borrow()),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        ..Default::default()
+                    });
+                }
+                queue.submit([encoder.finish()]);
+                Ok(())
+            }));
+            if srgb { host.srgb_render_view() } else { host }
+        };
+        let mut raw = producer(false);
+        let mut encoded = producer(true);
+        canvas.frame_with_gpu(&mut shell, 0, &mut raw).unwrap();
+        let raw_pixel = canvas.gpu().unwrap().read()[120 * 320 + 160] & 0x00ff_ffff;
+        let close = |got: u32, want: u32| {
+            let (g, w) = (rgb(got), rgb(want));
+            g.0.abs_diff(w.0) <= 2 && g.1.abs_diff(w.1) <= 2 && g.2.abs_diff(w.2) <= 2
+        };
+        assert!(
+            close(raw_pixel, 0x012ecc),
+            "linear unorm default: {raw_pixel:06x}"
+        );
+        shell.app.tree.surface_changed(5);
+        canvas.frame_with_gpu(&mut shell, 16, &mut encoded).unwrap();
+        let srgb_pixel = canvas.gpu().unwrap().read()[120 * 320 + 160] & 0x00ff_ffff;
+        assert_ne!(
+            seen.borrow()[0],
+            seen.borrow()[1],
+            "raw to sRGB must recreate"
+        );
+        assert!(
+            close(srgb_pixel, 0x0a76e7),
+            "encoded dark/mid/bright RGB: {srgb_pixel:06x}"
+        );
+        shell.app.tree.surface_changed(5);
+        canvas.frame_with_gpu(&mut shell, 32, &mut raw).unwrap();
+        assert_eq!(
+            canvas.gpu().unwrap().read()[120 * 320 + 160] & 0x00ff_ffff,
+            raw_pixel
+        );
+        assert_ne!(
+            seen.borrow()[1],
+            seen.borrow()[2],
+            "sRGB to raw must recreate"
+        );
+
+        // The hardware's sRGB conversion must not affect alpha. A transparent black
+        // overlay has identical composited output whichever view was used to clear it.
+        *values.borrow_mut() = wgpu::Color {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.5,
+        };
+        shell.app.redraw_all();
+        canvas.frame_with_gpu(&mut shell, 48, &mut raw).unwrap();
+        let raw_alpha = canvas.gpu().unwrap().read()[120 * 320 + 160];
+        assert_eq!(
+            seen.borrow()[2],
+            seen.borrow()[3],
+            "unchanged mode reuses texture"
+        );
+        assert!(
+            close(raw_alpha & 0x00ff_ffff, 0x7f7f7f),
+            "half-alpha black over white: {raw_alpha:08x}"
+        );
+        shell.app.redraw_all();
+        canvas.frame_with_gpu(&mut shell, 64, &mut encoded).unwrap();
+        assert_eq!(canvas.gpu().unwrap().read()[120 * 320 + 160], raw_alpha);
+
+        // Nonzero straight RGB is encoded first, then composited with the unchanged alpha.
+        *values.borrow_mut() = wgpu::Color {
+            r: 0.003_130_8,
+            g: 0.18,
+            b: 0.8,
+            a: 0.5,
+        };
+        shell.app.redraw_all();
+        canvas.frame_with_gpu(&mut shell, 80, &mut encoded).unwrap();
+        let translucent = canvas.gpu().unwrap().read()[120 * 320 + 160] & 0x00ff_ffff;
+        assert!(
+            close(translucent, 0x84baf3),
+            "straight encoded RGB at half alpha over white: {translucent:06x}"
+        );
+    }
+
+    #[test]
     fn producer_error_is_not_silently_rendered() {
         let Some(mut canvas) = canvas(PixelFormat::Gpu) else {
             return;

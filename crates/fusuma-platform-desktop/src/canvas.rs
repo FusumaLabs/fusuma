@@ -404,10 +404,11 @@ impl Canvas {
                     rect.w <= max && rect.h <= max,
                     "hosted surface {id} exceeds the GPU texture limit"
                 );
-                let replace = cache
-                    .textures
-                    .get(&id)
-                    .is_none_or(|t| t.width() != rect.w || t.height() != rect.h);
+                let replace = cache.textures.get(&id).is_none_or(|t| {
+                    t.texture.width() != rect.w
+                        || t.texture.height() != rect.h
+                        || t.srgb_render_view != hosts.srgb_render_view
+                });
                 if replace {
                     gpu.remove_texture(gpu_surface_id(id));
                     let texture = gpu.device().create_texture(&wgpu::TextureDescriptor {
@@ -423,13 +424,23 @@ impl Canvas {
                         format: wgpu::TextureFormat::Rgba8Unorm,
                         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                             | wgpu::TextureUsages::TEXTURE_BINDING,
-                        view_formats: &[],
+                        view_formats: if hosts.srgb_render_view {
+                            &[wgpu::TextureFormat::Rgba8UnormSrgb]
+                        } else {
+                            &[]
+                        },
                     });
-                    cache.textures.insert(id, texture);
+                    cache.textures.insert(
+                        id,
+                        GpuHostTexture {
+                            texture,
+                            srgb_render_view: hosts.srgb_render_view,
+                        },
+                    );
                 }
                 // Submit pending reads before the producer overwrites a reused texture.
                 gpu.flush();
-                let texture = &cache.textures[&id];
+                let texture = &cache.textures[&id].texture;
                 (hosts.fill)(id, rect, gpu.device(), gpu.queue(), texture)
                     .map_err(|e| anyhow::anyhow!("hosted surface {id}: {e:#}"))?;
                 anyhow::ensure!(
@@ -473,8 +484,15 @@ impl Canvas {
 #[cfg(feature = "gpu")]
 #[derive(Debug, Default)]
 struct GpuHosts {
-    textures: std::collections::HashMap<u32, fusuma::sumie::gpu::wgpu::Texture>,
+    textures: std::collections::HashMap<u32, GpuHostTexture>,
     placeholder: Vec<u8>,
+}
+
+#[cfg(feature = "gpu")]
+#[derive(Debug)]
+struct GpuHostTexture {
+    texture: fusuma::sumie::gpu::wgpu::Texture,
+    srgb_render_view: bool,
 }
 
 #[cfg(feature = "gpu")]
