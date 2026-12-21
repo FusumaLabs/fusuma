@@ -1,0 +1,50 @@
+name: Darling SDK-free trial
+
+# Manual experiment on trusted main only. This does not replace or alter native macOS checks.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    continue-on-error: true
+    env:
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: '0.116.1'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+      - name: Test parser and receipt policy
+        run: nu scripts/tests/test_darling_trial.nu
+      - name: Install pinned Darling and Zig on the ephemeral runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: nu scripts/ci/darling_trial.nu install
+      - name: Install cargo-zigbuild
+        run: cargo install cargo-zigbuild --version 0.25.0 --locked
+      - name: Build and run SDK-free animation tests
+        run: nu scripts/ci/darling_trial.nu run
+      - name: Stop Darling
+        if: always()
+        continue-on-error: true
+        run: nu scripts/ci/darling_trial.nu shutdown
+      - name: Retain bounded trial evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: darling-trial-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            target/darling-trial/*.txt
+            target/darling-trial/*.json
+            target/darling-trial/*.jsonl
+          if-no-files-found: warn
+          retention-days: 7
