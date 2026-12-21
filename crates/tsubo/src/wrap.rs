@@ -844,7 +844,12 @@ impl Wrap {
             let cell = if natural {
                 let mut widest = 0;
                 self.each(kids, |n, _, span, _| {
-                    let w = n.outer_w().saturating_sub(gap.saturating_mul(span - 1)) / span;
+                    // Every track has the same integral width. Round up so their
+                    // combined width and internal gaps can contain the child.
+                    let w = n
+                        .outer_w()
+                        .saturating_sub(gap.saturating_mul(span - 1))
+                        .div_ceil(span);
                     widest = widest.max(w);
                 });
                 widest.min(each)
@@ -2347,6 +2352,62 @@ mod tests {
             assert_eq!(walk(&natural, &cells, 100, Some(100))[0].2, 10);
             assert_eq!(walk(&owned, &cells, 100, Some(100))[0].2, 50);
         }
+    }
+
+    /// Natural equal tracks must be wide enough for a spanning child's outer width,
+    /// with internal gaps counted once. All expectations are integer arithmetic.
+    #[test]
+    fn regression_natural_equal_tracks_round_spans_up() {
+        for (columns, span, gap, width, track, grid_width) in [
+            (2, 2, 0, 5, 3, 6),
+            (3, 3, 0, 1, 1, 3),
+            (3, 2, 1, 6, 3, 11),
+            (2, 2, 0, 4, 2, 4),
+            (2, 2, 2, 1, 0, 2),
+        ] {
+            let wrap = Wrap::grid(columns, gap);
+            let child = Cell {
+                span,
+                ..cell(width, 10)
+            };
+            let cells = [child];
+            let kids = Kids(&cells);
+            let cols = wrap.cols(&kids, 100, true, None);
+            assert_eq!(
+                cols.width(0),
+                track,
+                "{columns} cols, span {span}, gap {gap}, width {width}"
+            );
+            assert_eq!(cols.span(0, u32::from(columns), gap), grid_width);
+            assert_eq!(wrap.size(&kids, 100, true).w, grid_width);
+            assert!(cols.span(0, span, gap) >= width);
+        }
+        // Physical margins contribute to the width required by the spanned tracks.
+        let wrap = Wrap::grid(2, 0);
+        let with_margin = Cell {
+            span: 2,
+            margin: [1, 0, 2, 0],
+            ..cell(4, 10)
+        };
+        assert_eq!(
+            wrap.cols(&Kids(&[with_margin]), 100, true, None).width(0),
+            4
+        );
+        // A definite smaller constraint still caps every track; the fix must not overflow it.
+        let child = Cell {
+            span: 2,
+            ..cell(5, 10)
+        };
+        let cells = [child];
+        let kids = Kids(&cells);
+        assert_eq!(wrap.cols(&kids, 4, true, None).width(0), 2);
+        // An unrepresentable total is bounded without overflow or division by zero.
+        let child = Cell {
+            span: 2,
+            ..cell(u32::MAX, 10)
+        };
+        let cols = wrap.cols(&Kids(&[child]), u32::MAX, true, None);
+        assert_eq!(cols.width(0), u32::MAX / 2);
     }
 
     #[test]
