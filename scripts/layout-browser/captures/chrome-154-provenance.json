@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "kind": "local_chromium_capture",
+  "source_commit": "abb87e18ac332679507f273c8929e3b1f1879b64",
+  "source_commit_scope": "base checkout for the uncommitted fixture; fixture and generated HTML are identified separately by their SHA-256 values",
+  "manifest_sha256": "5373db2d34fddb39d92ea08bb824aa849c0c7f48647d3f52ac69d6f923436168",
+  "generated_html_sha256": "465d3b19934c74aa28047694e77d0b23c00d5c8f8f030c0f51253a810f0162c4",
+  "generated_tsv_sha256": "aba25559bcb9b33fa52e202af773151ccd838380038741c28bccf8900db9324e",
+  "browser_file": "chrome-154-browser.json",
+  "browser_sha256": "6d142ef9094eede326fcfc84a08d33feaba77821cff5052c95bd9499f2d6fa75",
+  "browser_user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36",
+  "browser_version_note": "154.0.0.0 is the user-agent token; exact full browser build was not separately captured",
+  "device_pixel_ratio": 2,
+  "host": "macOS arm64, Darwin 25.6.0; Apple M4 Pro",
+  "method": "manager-owned Chrome tab, localhost HTTP fixture, exact #result.textContent captured after data-state=done; no script error observed; incidental favicon 404",
+  "capture_time_note": "2026-12-20 UTC; exact time not recorded",
+  "status": "browser capture only; both Rust walks and comparison unrun"
+}

@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "description": "CSS subset: definite flex containers, no intrinsic content, pixel or basis-point child widths, explicit grow/shrink, fixed heights, zero border/margin/padding.",
+  "cases": [
+    {"id":"percent_12_5", "width":200,"height":80,"wrap":false,"gap":0,"children":[{"width":"12.5%","height":20},{"width":"25%","height":20}]},
+    {"id":"fractional_33_33", "width":201,"height":70,"wrap":false,"gap":0,"children":[{"width":"33.33%","height":20},{"width":"33.33%","height":20}]},
+    {"id":"row_fixed", "width":200,"height":60,"wrap":false,"gap":3,"children":[{"width":30,"height":20},{"width":40,"height":20},{"width":50,"height":20}]},
+    {"id":"grow_equal", "width":120,"height":50,"wrap":false,"gap":0,"children":[{"width":20,"height":10,"grow":1,"basis":20},{"width":20,"height":10,"grow":1,"basis":20}]},
+    {"id":"grow_weighted", "width":120,"height":50,"wrap":false,"gap":0,"children":[{"width":20,"height":10,"grow":1,"basis":20},{"width":20,"height":10,"grow":2,"basis":20}]},
+    {"id":"shrink_equal", "width":100,"height":50,"wrap":false,"gap":0,"children":[{"width":60,"height":10,"shrink":1},{"width":60,"height":10,"shrink":1}]},
+    {"id":"wrap_fixed", "width":100,"height":100,"wrap":true,"gap":0,"children":[{"width":40,"height":20},{"width":40,"height":20},{"width":40,"height":20}]},
+    {"id":"wrap_gap", "width":100,"height":100,"wrap":true,"gap":4,"children":[{"width":45,"height":20},{"width":45,"height":20},{"width":45,"height":20}]},
+    {"id":"wrap_grow", "width":100,"height":100,"wrap":true,"gap":0,"children":[{"width":40,"height":20,"grow":1,"basis":40},{"width":40,"height":20,"grow":1,"basis":40},{"width":40,"height":20,"grow":1,"basis":40}]},
+    {"id":"oversize_shrink", "width":100,"height":60,"wrap":true,"gap":0,"children":[{"width":120,"height":20,"shrink":1}]}
+  ],
+  "excluded": [
+    {"feature":"percentage children in wrapping flow", "reason":"Current Tsubo behavior resolves percentages against content size; do not silently claim CSS parity (walks_agree regression_fractional_half_percent_in_wrapped_flow_keeps_legacy_size)."},
+    {"feature":"intrinsic content, text, min-content, minmax, RTL, margins, align-content and fractional grow/shrink factors", "reason":"Not modeled in this fixture; absent is not a pass."}
+  ]
+}

@@ -1,0 +1,43 @@
+case	percent_12_5	200	80	0	0
+child	pc:1250	20	0	0	0
+child	pc:2500	20	0	0	0
+end
+case	fractional_33_33	201	70	0	0
+child	pc:3333	20	0	0	0
+child	pc:3333	20	0	0	0
+end
+case	row_fixed	200	60	0	3
+child	px:30	20	0	0	0
+child	px:40	20	0	0	0
+child	px:50	20	0	0	0
+end
+case	grow_equal	120	50	0	0
+child	px:20	10	1	20	0
+child	px:20	10	1	20	0
+end
+case	grow_weighted	120	50	0	0
+child	px:20	10	1	20	0
+child	px:20	10	2	20	0
+end
+case	shrink_equal	100	50	0	0
+child	px:60	10	0	0	1
+child	px:60	10	0	0	1
+end
+case	wrap_fixed	100	100	1	0
+child	px:40	20	0	0	0
+child	px:40	20	0	0	0
+child	px:40	20	0	0	0
+end
+case	wrap_gap	100	100	1	4
+child	px:45	20	0	0	0
+child	px:45	20	0	0	0
+child	px:45	20	0	0	0
+end
+case	wrap_grow	100	100	1	0
+child	px:40	20	1	40	0
+child	px:40	20	1	40	0
+child	px:40	20	1	40	0
+end
+case	oversize_shrink	100	60	1	0
+child	px:120	20	0	0	1
+end

@@ -1,0 +1,19 @@
+<!doctype html><meta charset="utf-8"><title>Tsubo browser parity</title>
+<style>html,body{margin:0;padding:0} .fixture{display:flex;align-items:flex-start;align-content:flex-start;box-sizing:border-box;padding:0;border:0;margin:0} .fixture>*{box-sizing:border-box;min-width:0;min-height:0;padding:0;border:0;margin:0}</style>
+<main id="fixtures"></main><pre id="result" data-state="running"></pre>
+<script>
+const cases=[{"id":"percent_12_5","width":200,"height":80,"wrap":false,"gap":0,"children":[{"width":"12.5%","height":20},{"width":"25%","height":20}]},{"id":"fractional_33_33","width":201,"height":70,"wrap":false,"gap":0,"children":[{"width":"33.33%","height":20},{"width":"33.33%","height":20}]},{"id":"row_fixed","width":200,"height":60,"wrap":false,"gap":3,"children":[{"width":30,"height":20},{"width":40,"height":20},{"width":50,"height":20}]},{"id":"grow_equal","width":120,"height":50,"wrap":false,"gap":0,"children":[{"width":20,"height":10,"grow":1,"basis":20},{"width":20,"height":10,"grow":1,"basis":20}]},{"id":"grow_weighted","width":120,"height":50,"wrap":false,"gap":0,"children":[{"width":20,"height":10,"grow":1,"basis":20},{"width":20,"height":10,"grow":2,"basis":20}]},{"id":"shrink_equal","width":100,"height":50,"wrap":false,"gap":0,"children":[{"width":60,"height":10,"shrink":1},{"width":60,"height":10,"shrink":1}]},{"id":"wrap_fixed","width":100,"height":100,"wrap":true,"gap":0,"children":[{"width":40,"height":20},{"width":40,"height":20},{"width":40,"height":20}]},{"id":"wrap_gap","width":100,"height":100,"wrap":true,"gap":4,"children":[{"width":45,"height":20},{"width":45,"height":20},{"width":45,"height":20}]},{"id":"wrap_grow","width":100,"height":100,"wrap":true,"gap":0,"children":[{"width":40,"height":20,"grow":1,"basis":40},{"width":40,"height":20,"grow":1,"basis":40},{"width":40,"height":20,"grow":1,"basis":40}]},{"id":"oversize_shrink","width":100,"height":60,"wrap":true,"gap":0,"children":[{"width":120,"height":20,"shrink":1}]}];
+const out=[];
+for(const c of cases){
+  const root=document.createElement('div'); root.className='fixture';
+  Object.assign(root.style,{width:c.width+'px',height:c.height+'px',flexWrap:c.wrap?'wrap':'nowrap',gap:c.gap+'px'});
+  for(const x of c.children){const el=document.createElement('div');
+    Object.assign(el.style,{width:typeof x.width==='number'?x.width+'px':x.width,height:x.height+'px',flexGrow:String(x.grow||0),flexShrink:String(x.shrink||0),flexBasis:x.basis?x.basis+'px':'auto'}); root.append(el);}
+  document.querySelector('#fixtures').append(root);
+  const base=root.getBoundingClientRect();
+  const box=(r)=>[r.x-base.x,r.y-base.y,r.width,r.height];
+  out.push({id:c.id,rects:[box(base),...Array.from(root.children,e=>box(e.getBoundingClientRect()))]});
+}
+const result={schema:1,user_agent:navigator.userAgent,device_pixel_ratio:window.devicePixelRatio,cases:out};
+const target=document.querySelector('#result');target.textContent=JSON.stringify(result);target.dataset.state='done';
+</script>
