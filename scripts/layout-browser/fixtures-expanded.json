@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "description": "Expanded Q10 candidate: original ten plus eight new CSS-subset cases; new cases have NO CHROMIUM CAPTURE.",
+  "description": "Expanded Q10 candidate: original ten plus ten new CSS-subset cases; new cases have NO CHROMIUM CAPTURE.",
   "cases": [
     {
       "id": "percent_12_5",
@@ -335,6 +335,40 @@
       "children": [
         {
           "width": 120,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "percent_half_down",
+      "width": 200,
+      "height": 60,
+      "wrap": false,
+      "gap": 0,
+      "children": [
+        {
+          "width": "0.24%",
+          "height": 20
+        },
+        {
+          "width": 50,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "percent_half_up",
+      "width": 200,
+      "height": 60,
+      "wrap": false,
+      "gap": 0,
+      "children": [
+        {
+          "width": "0.25%",
+          "height": 20
+        },
+        {
+          "width": 50,
           "height": 20
         }
       ]

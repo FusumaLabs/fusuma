@@ -20,7 +20,7 @@ def 'test layout-browser: original capture shape and hashes' [] {
 def 'test layout-browser: expanded is distinct and lacks capture' [] {
     let orig = (manifest $ORIGINAL); let expanded = (manifest $EXPANDED)
     assert equal ($expanded.cases | first 10) $orig.cases
-    assert equal ($expanded.cases | length) 18
+    assert equal ($expanded.cases | length) 20
     assert error {|| capture $EXPANDED $PROVENANCE }
     assert error {|| capture $EXPANDED ($ROOT | path join 'captures' 'not-captured.json') }
 }
@@ -51,8 +51,10 @@ def 'test layout-browser: generated fixture hashes and precision' [] {
     assert equal ($g.html | hash sha256) $c.provenance.generated_html_sha256
     assert ($g.tsv | str contains "child\tpc:3333\t20")
     let expanded = (generated (manifest $EXPANDED))
-    assert ($expanded.tsv | str contains "child\tpc:1\t20")
-    assert ($expanded.tsv | str contains "child\tpc:9999\t20")
+    assert ($expanded.tsv | str contains "case\tpercent_0_01\t200\t60\t0\t0\nchild\tpc:1\t20\t0\t0\t0\nchild\tpx:50\t20\t0\t0\t0\nend\n")
+    assert ($expanded.tsv | str contains "case\tpercent_99_99\t200\t60\t0\t0\nchild\tpc:9999\t20\t0\t0\t0\nend\n")
+    assert ($expanded.tsv | str contains "case\tpercent_half_down\t200\t60\t0\t0\nchild\tpc:24\t20\t0\t0\t0\nchild\tpx:50\t20\t0\t0\t0\nend\n")
+    assert ($expanded.tsv | str contains "case\tpercent_half_up\t200\t60\t0\t0\nchild\tpc:25\t20\t0\t0\t0\nchild\tpx:50\t20\t0\t0\t0\nend\n")
 }
 
 def 'test layout-browser: exact walks and browser tolerance differ' [] {

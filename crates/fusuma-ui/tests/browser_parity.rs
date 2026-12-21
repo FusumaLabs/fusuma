@@ -328,6 +328,50 @@ fn regression_q10_wrap_exact_fit_and_one_pixel_over_in_both_walks() {
     }
 }
 
+/// Exact Fusuma whole-pixel expectations, independently calculated from the specified
+/// 200px parent and nearest-pixel/half-up policy. These are not Chromium rectangles.
+/// Both the original 0.01%/99.99% cases and the new half-pixel cases are uncaptured.
+#[test]
+fn regression_q10_fractional_percent_edges_in_both_walks() {
+    // 0.02 -> 0; 199.98 -> 200; 0.48 -> 0; 0.50 -> 1.
+    // The following fixed sibling checks that rounding also advances the next child's x.
+    for (id, basis_points, has_sibling, width) in [
+        ("percent_0_01", 1, true, 0),
+        ("percent_99_99", 9_999, false, 200),
+        ("percent_half_down", 24, true, 0),
+        ("percent_half_up", 25, true, 1),
+    ] {
+        let mut children = vec![Child {
+            width: Length::PercentBasisPoints(basis_points),
+            height: 20,
+            grow: 0,
+            basis: 0,
+            shrink: 0,
+        }];
+        let mut expected = vec![Rect::new(0, 0, 200, 60), Rect::new(0, 0, width, 20)];
+        if has_sibling {
+            children.push(Child {
+                width: Length::Fixed(50),
+                height: 20,
+                grow: 0,
+                basis: 0,
+                shrink: 0,
+            });
+            expected.push(Rect::new(i32::try_from(width).unwrap(), 0, 50, 20));
+        }
+        let case = Case {
+            id: id.into(),
+            width: 200,
+            height: 60,
+            wrap: false,
+            gap: 0,
+            children,
+        };
+        assert_eq!(toolkit(&case), expected, "{id}: toolkit");
+        assert_eq!(standalone(&case), expected, "{id}: standalone");
+    }
+}
+
 #[test]
 #[ignore = "external browser fixture: LAYOUT_BROWSER_CASES and LAYOUT_BROWSER_WALKS required"]
 fn browser_fixture_walks() {
