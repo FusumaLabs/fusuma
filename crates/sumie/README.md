@@ -73,8 +73,9 @@ No features are on by default.
   enables it. The optional `bitmap-color` feature additionally reads PNG images of CBDT/CBLC or sbix strikes; `png`
   alone does not enable bitmap glyphs. It does not decode sbix `dupe`, JPEG, TIFF, raw BGRA or monochrome embedded
   strikes. An sbix font with PostScript name `AppleColorEmoji` uses a compatibility baseline offset. PNG source and scaled
-  output are each bounded to 1024×1024 pixels and compressed input to 8 MiB. It tries up to 16 strikes per table, then falls back to the glyph
-  outline for malformed, too-large or unsupported images. Bitmap glyphs have an 8 MiB feature-only retained-payload
+  output are each bounded to 1024×1024 pixels and compressed input to 8 MiB. For each table it examines at most the
+  first 256 strike indices (including malformed entries), trying up to 16 candidate images among them; if neither format
+  yields a supported image it falls back to the glyph outline. Bitmap glyphs have an 8 MiB feature-only retained-payload
   capacity budget; if bounded eviction cannot make room, one transient glyph is drawn without being cached. The PNG
   decoder allocation limit is best effort, and this is not a hard bound on peak memory or on other glyph types. The
   feature uses the existing `png` dependency and requires `std`; Sumie has no default features, and `text` alone does

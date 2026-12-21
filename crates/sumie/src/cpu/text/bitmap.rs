@@ -7,6 +7,7 @@ use skrifa::{
     GlyphId, MetadataProvider,
     bitmap::{BitmapData, BitmapFormat, BitmapStrikes, Origin},
     instance::{LocationRef, Size},
+    raw::TableProvider,
 };
 
 use super::Mask;
@@ -15,8 +16,15 @@ use super::Mask;
 const SIDE: u32 = 1024;
 const PIXELS: usize = SIDE as usize * SIDE as usize;
 const PNG_LIMIT: usize = 8 * 1024 * 1024;
+/// Bound source table index traversal, including malformed entries skipped by skrifa's iterator.
+const STRIKE_INDICES: usize = 256;
 /// Prevent a hostile font from making one glyph decode an unbounded number of bad strikes.
 const STRIKE_ATTEMPTS: usize = 16;
+
+/// The byte extent computed by read-fonts for the sbix or CBLC strike array.
+fn strike_table_extent(count: u32, record_bytes: u32) -> u64 {
+    8 + u64::from(count) * u64::from(record_bytes)
+}
 
 /// Decode a PNG strike. Unknown formats, malformed data or resource-limit failures fall back to outlines.
 fn decode(data: &[u8], w: u32, h: u32) -> Option<Vec<[u8; 4]>> {
@@ -73,6 +81,22 @@ pub(super) fn paint(font: &fusuma_text::FontData, id: u32, size: f32, sub: u8) -
     let face = skrifa::FontRef::from_index(font.data.data(), font.index).ok()?;
     // Try both independent formats: a malformed/missing sbix glyph must not hide a valid CBDT glyph.
     for format in [BitmapFormat::Sbix, BitmapFormat::Cbdt] {
+        // read-fonts 0.46 computes `8 + count.saturating_mul(record_size)` in usize.
+        // Guard its final addition before asking it for the array, especially on wasm32.
+        let extent = match format {
+            BitmapFormat::Sbix => face
+                .sbix()
+                .ok()
+                .map(|t| strike_table_extent(t.num_strikes(), 4)),
+            BitmapFormat::Cbdt => face
+                .cblc()
+                .ok()
+                .map(|t| strike_table_extent(t.num_sizes(), 48)),
+            _ => None,
+        };
+        if extent.is_none_or(|bytes| bytes > usize::MAX as u64) {
+            continue;
+        }
         let Some(strikes) = BitmapStrikes::with_format(&face, format) else {
             continue;
         };
@@ -83,11 +107,15 @@ pub(super) fn paint(font: &fusuma_text::FontData, id: u32, size: f32, sub: u8) -
                 .localized_strings(skrifa::string::StringId::POSTSCRIPT_NAME)
                 .any(|name| name.chars().eq("AppleColorEmoji".chars()));
         // Prefer exact/nearest larger, then nearest smaller. A broken or unsupported best strike
-        // must not hide a usable one; tie-break by index and cap decode attempts for hostile fonts.
+        // must not hide a usable one within the bounded prefix; tie-break by original index.
+        let indices = strikes.len().min(STRIKE_INDICES);
         let mut after = None;
         for _ in 0..STRIKE_ATTEMPTS {
             let mut selected = None;
-            for (index, strike) in strikes.iter().enumerate() {
+            for index in 0..indices {
+                let Some(strike) = strikes.get(index) else {
+                    continue;
+                };
                 let ppem = strike.ppem();
                 if !ppem.is_finite() || ppem <= 0.0 {
                     continue;
@@ -625,6 +653,88 @@ mod tests {
                 expected,
                 "{bad} bad strikes"
             );
+        }
+    }
+
+    #[test]
+    fn regression_strike_index_limit_counts_malformed_offsets() {
+        fn make_font(bad_offsets: usize) -> Vec<u8> {
+            let mut font = include_bytes!("../../../tests/fonts/fallback_sbix.ttf").to_vec();
+            let be32 = |bytes: &[u8], at: usize| {
+                u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize
+            };
+            let count = u16::from_be_bytes(font[4..6].try_into().unwrap()) as usize;
+            let record = (0..count)
+                .map(|i| 12 + i * 16)
+                .find(|&at| &font[at..at + 4] == b"sbix")
+                .unwrap();
+            let base = be32(&font, record + 8);
+            let len = be32(&font, record + 12);
+            let good_start = base + be32(&font, base + 12);
+            let good = font[good_start..base + len].to_vec();
+            let mut table = font[base..base + 4].to_vec();
+            table.extend_from_slice(&((bad_offsets + 1) as u32).to_be_bytes());
+            for _ in 0..bad_offsets {
+                table.extend_from_slice(&u32::MAX.to_be_bytes());
+            }
+            table.extend_from_slice(&((8 + 4 * (bad_offsets + 1)) as u32).to_be_bytes());
+            table.extend_from_slice(&good);
+            let padded = font.len().next_multiple_of(4);
+            font.resize(padded, 0);
+            font[record + 8..record + 12].copy_from_slice(&(padded as u32).to_be_bytes());
+            font[record + 12..record + 16].copy_from_slice(&(table.len() as u32).to_be_bytes());
+            font.extend_from_slice(&table);
+            font
+        }
+        for (bad_offsets, expected) in [(STRIKE_INDICES - 1, true), (STRIKE_INDICES, false)] {
+            let data = make_font(bad_offsets);
+            let face = skrifa::FontRef::new(&data).unwrap();
+            let strikes = BitmapStrikes::with_format(&face, BitmapFormat::Sbix).unwrap();
+            assert_eq!(strikes.len(), bad_offsets + 1);
+            assert!(strikes.get(bad_offsets - 1).is_none());
+            assert!(strikes.get(bad_offsets).is_some());
+            let font = fusuma_text::FontData::new(data.into(), 0);
+            assert_eq!(
+                paint(&font, 8, 16.0, 0).is_some(),
+                expected,
+                "{bad_offsets} malformed offsets"
+            );
+        }
+    }
+
+    #[test]
+    fn regression_strike_table_extent_preflight_covers_32_bit_overflow() {
+        for stride in [4, 48] {
+            let last = (u64::from(u32::MAX) - 8) / u64::from(stride);
+            assert!(strike_table_extent(last as u32, stride) <= u64::from(u32::MAX));
+            assert!(strike_table_extent(last as u32 + 1, stride) > u64::from(u32::MAX));
+            assert!(strike_table_extent(u32::MAX, stride) > u64::from(u32::MAX));
+        }
+    }
+
+    #[test]
+    fn regression_impossible_strike_counts_fall_back_without_panicking() {
+        for (original, tag) in [
+            (
+                include_bytes!("../../../tests/fonts/bitmap_sbix.ttf").as_slice(),
+                b"sbix",
+            ),
+            (
+                include_bytes!("../../../tests/fonts/bitmap_cbdt.ttf").as_slice(),
+                b"CBLC",
+            ),
+        ] {
+            let mut data = original.to_vec();
+            let count = u16::from_be_bytes(data[4..6].try_into().unwrap()) as usize;
+            let record = (0..count)
+                .map(|i| 12 + i * 16)
+                .find(|&at| &data[at..at + 4] == tag)
+                .unwrap();
+            let table =
+                u32::from_be_bytes(data[record + 8..record + 12].try_into().unwrap()) as usize;
+            data[table + 4..table + 8].copy_from_slice(&u32::MAX.to_be_bytes());
+            let font = fusuma_text::FontData::new(data.into(), 0);
+            assert!(paint(&font, 8, 16.0, 0).is_none(), "{tag:?}");
         }
     }
 
