@@ -89,7 +89,8 @@ jobs:
   # sumie's GPU engine on Mesa's lavapipe: its tests and every gallery page, bit-exact against the CPU engine.
   gpu:
     name: GPU engine (lavapipe)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    # Use the known Mesa setup; the Ubuntu 26.04 hosted image's third-party apt source can fail before testing.
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
