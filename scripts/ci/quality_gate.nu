@@ -68,6 +68,13 @@ def main [--skip-fmt, --skip-test, --skip-nu] {
         $ok = (run_step "sumie chip tests: bitmap fonts and icons, no alloc" {
             cargo test --release -p sumie --no-default-features --features fonts,icons --lib --test chip --test frame_contract
         }) and $ok
+        # Keep opt-in bitmap decoding separate from feature-unified workspace tests.
+        $ok = (run_step "sumie bitmap color CPU tests" {
+            cargo test -p sumie --no-default-features --features bitmap-color --lib --test bitmap_color
+        }) and $ok
+        $ok = (run_step "sumie PNG alone does not enable bitmap glyphs" {
+            cargo test -p sumie --no-default-features --features text,png --lib regression_png_alone_does_not_enable_bitmap_glyphs
+        }) and $ok
         $ok = (run_step "cargo test --workspace" { cargo test --workspace --all-features }) and $ok
     }
     $ok = (run_step "cargo doc (warnings are errors)" {
