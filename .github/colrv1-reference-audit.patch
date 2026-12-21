@@ -1,0 +1,104 @@
+diff --git a/crates/sumie/tests/text_oracle.rs b/crates/sumie/tests/text_oracle.rs
+index 66d7864..381cf85 100644
+--- a/crates/sumie/tests/text_oracle.rs
++++ b/crates/sumie/tests/text_oracle.rs
+@@ -263,11 +263,69 @@ fn colr_chars() -> Vec<char> {
+         .collect()
+ }
+ 
++// Resolve an opaque 2x reference into device pixels. Vello paints a COLRv1 glyph into an
++// intermediate image bounded by the glyph clip box, then samples that image. Fractional clip
++// edges can be antialiased both in that image and when the image is placed. Test the reference
++// at 2x to limit that artifact without changing the compared 56px em or the 72x72 area.
++struct Resolve2x<'a, P> {
++    source: &'a P,
++    width: i32,
++    height: i32,
++}
++
++impl<P: Probe> Probe for Resolve2x<'_, P> {
++    fn pixel(&self, x: i32, y: i32) -> Option<Color> {
++        if x < 0 || y < 0 || x >= self.width || y >= self.height {
++            return None;
++        }
++        let pixels = [
++            self.source.pixel(2 * x, 2 * y)?,
++            self.source.pixel(2 * x + 1, 2 * y)?,
++            self.source.pixel(2 * x, 2 * y + 1)?,
++            self.source.pixel(2 * x + 1, 2 * y + 1)?,
++        ];
++        let avg = |channel: fn(Color) -> u8| {
++            ((pixels.iter().map(|&p| u16::from(channel(p))).sum::<u16>() + 2) / 4) as u8
++        };
++        Some(Color::rgba(
++            avg(|p| p.r),
++            avg(|p| p.g),
++            avg(|p| p.b),
++            avg(|p| p.a),
++        ))
++    }
++}
++
++#[test]
++fn resolve_2x_uses_all_four_samples_and_keeps_bounds() {
++    struct Grid;
++    impl Probe for Grid {
++        fn pixel(&self, x: i32, y: i32) -> Option<Color> {
++            match (x, y) {
++                (0, 0) => Some(Color::rgba(0, 40, 100, 255)),
++                (1, 0) => Some(Color::rgba(20, 50, 120, 255)),
++                (0, 1) => Some(Color::rgba(40, 60, 140, 255)),
++                (1, 1) => Some(Color::rgba(60, 70, 160, 255)),
++                _ => None,
++            }
++        }
++    }
++    let r = Resolve2x {
++        source: &Grid,
++        width: 1,
++        height: 1,
++    };
++    assert_eq!(r.pixel(0, 0), Some(Color::rgba(30, 55, 130, 255)));
++    assert_eq!(r.pixel(-1, 0), None);
++    assert_eq!(r.pixel(1, 0), None);
++    assert_eq!(r.pixel(0, 1), None);
++}
++
+ #[test]
+ fn colour_glyphs_are_vellos() {
+     let (w, h) = (72u16, 72u16);
+     let mut s = sumie(w, h);
+-    let mut v = vello(w, h);
++    let mut v = vello(w * 2, h * 2);
+     assert!(s.add_fallback_font(COLR));
+     assert!(v.add_fallback_font(COLR));
+     // Opaque text, and translucent: a colour glyph is not faded by it, only what it paints in the foreground is. The
+@@ -293,17 +351,24 @@ fn colour_glyphs_in(s: &mut Sumie, v: &mut vello_oracle::VelloCpu, color: Color)
+         s.clear(Color::WHITE).unwrap();
+         s.draw_text(&text, Point::new(4, 2), &style).unwrap();
+         v.clear(Color::WHITE).unwrap();
+-        v.draw_text(&text, Point::new(4, 2), &style).unwrap();
++        let reference_style = TextStyle::new(112, color);
++        v.draw_text(&text, Point::new(8, 4), &reference_style)
++            .unwrap();
++        let reference = Resolve2x {
++            source: &*v,
++            width: i32::from(w),
++            height: i32::from(h),
++        };
+         // A character the font has not is drawn by neither (or as the same box): only the glyphs that paint count.
+         let blank = (0..i32::from(h))
+-            .all(|y| (0..i32::from(w)).all(|x| v.pixel(x, y) == Some(Color::WHITE)));
++            .all(|y| (0..i32::from(w)).all(|x| reference.pixel(x, y) == Some(Color::WHITE)));
+         if blank {
+             continue;
+         }
+         drawn += 1;
+-        let (mean, most, _) = apart(s, v, i32::from(w), i32::from(h));
++        let (mean, most, _) = apart(s, &reference, i32::from(w), i32::from(h));
+         if std::env::var_os("SUMIE_SHOTS").is_some() {
+-            sheet.push((grab(s), grab(v)));
++            sheet.push((grab(s), grab(&reference)));
+         }
+         if mean > worst.0 {
+             worst = (mean, most, c);

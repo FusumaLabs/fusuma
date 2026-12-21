@@ -39,11 +39,17 @@ jobs:
           version: "0.116.1"
       - name: Install system packages
         run: nu scripts/ci/apt.nu
-      - name: Capture the COLRv1 parity failure
+      - name: Capture COLRv1 parity with the supersampled reference
         env:
           SUMIE_SHOTS: ${{ runner.temp }}/sumie-colr
+          DIAGNOSTIC_REF: ${{ github.sha }}
         run: |
+          git fetch origin "$DIAGNOSTIC_REF"
+          git show "$DIAGNOSTIC_REF:.github/colrv1-reference-audit.patch" > "$RUNNER_TEMP/colrv1-reference-audit.patch"
+          git apply --check "$RUNNER_TEMP/colrv1-reference-audit.patch"
+          git apply "$RUNNER_TEMP/colrv1-reference-audit.patch"
           mkdir -p "$SUMIE_SHOTS"
+          cargo test --locked --workspace --test text_oracle resolve_2x_uses_all_four_samples_and_keeps_bounds -- --exact --nocapture
           cargo test --locked --workspace --test text_oracle colour_glyphs_are_vellos -- --exact --nocapture
       - uses: actions/upload-artifact@v7
         if: ${{ always() }}
