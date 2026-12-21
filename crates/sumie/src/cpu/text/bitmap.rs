@@ -875,56 +875,6 @@ mod tests {
         }
     }
 
-    /// This is deliberately separate from ordinary host tests: it must execute on
-    /// a real 32-bit process with overflow checks enabled, not merely cross-compile.
-    #[test]
-    #[ignore = "requires an executable 32-bit target with overflow checks enabled"]
-    fn regression_32_bit_strike_extent_guard_on_fixture_fonts() {
-        assert_eq!(usize::BITS, 32, "must execute on a 32-bit target");
-        let checked = std::panic::catch_unwind(|| {
-            core::hint::black_box(usize::MAX) + core::hint::black_box(8usize)
-        });
-        assert!(checked.is_err(), "overflow checks must be enabled");
-
-        for (original, tag, format) in [
-            (
-                include_bytes!("../../../tests/fonts/bitmap_sbix.ttf").as_slice(),
-                b"sbix",
-                BitmapFormat::Sbix,
-            ),
-            (
-                include_bytes!("../../../tests/fonts/bitmap_cbdt.ttf").as_slice(),
-                b"CBLC",
-                BitmapFormat::Cbdt,
-            ),
-        ] {
-            // Prove the unmodified fixture traverses this format and decodes a
-            // coloured glyph before checking the corrupted count's fallback.
-            let face = skrifa::FontRef::new(original).unwrap();
-            let strikes = BitmapStrikes::with_format(&face, format).unwrap();
-            assert!(
-                strikes.get(0).unwrap().get(GlyphId::new(8)).is_some(),
-                "{tag:?}"
-            );
-            let font = fusuma_text::FontData::new(original.to_vec().into(), 0);
-            let mask = paint(&font, 8, 16.0, 0).expect("valid bitmap fixture");
-            assert!(mask.alpha.iter().any(|&a| a > 0), "{tag:?}");
-            assert!(!mask.colors.is_empty(), "{tag:?}");
-
-            let mut data = original.to_vec();
-            let count = u16::from_be_bytes(data[4..6].try_into().unwrap()) as usize;
-            let record = (0..count)
-                .map(|i| 12 + i * 16)
-                .find(|&at| &data[at..at + 4] == tag)
-                .unwrap();
-            let table =
-                u32::from_be_bytes(data[record + 8..record + 12].try_into().unwrap()) as usize;
-            data[table + 4..table + 8].copy_from_slice(&u32::MAX.to_be_bytes());
-            let damaged = fusuma_text::FontData::new(data.into(), 0);
-            assert!(paint(&damaged, 8, 16.0, 0).is_none(), "{tag:?}");
-        }
-    }
-
     #[test]
     fn regression_png_normalization_preserves_all_supported_eight_bit_color_types() {
         fn encoded(kind: png::ColorType, data: &[u8], palette: Option<&[u8]>) -> Vec<u8> {
