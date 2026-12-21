@@ -191,6 +191,12 @@ def "test workflows: private repos test macOS and Windows on demand" [] {
     assert equal ($ci.on.workflow_dispatch.inputs.full_matrix.type) "boolean"
 }
 
+def "test workflows: manual github CI runs do not cancel evidence runs" [] {
+    let ci = open (root | path join .github workflows ci.yml)
+    assert equal $ci.concurrency.group "${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.number || github.ref }}"
+    assert equal $ci.concurrency.cancel-in-progress "${{ github.event_name != 'workflow_dispatch' }}"
+}
+
 def "test workflows: the msrv job pins the toolchain from Cargo.toml without a version ref" [] {
     let cargo = open (root | path join Cargo.toml)
     let msrv = $cargo | get -o workspace.package.rust-version | default ($cargo | get -o package.rust-version)
