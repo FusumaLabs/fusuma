@@ -116,6 +116,9 @@ impl TextureTarget<'_> {
     }
 }
 
+/// The encoder, affected readback region and attempt count of a successfully recorded frame.
+type RecordedFrame = (wgpu::CommandEncoder, (u32, u32, u32, u32), u8);
+
 /// A recorded presentation queued for execution, not yet known to have completed.
 #[derive(Debug)]
 pub struct PresentSubmission {
@@ -438,7 +441,7 @@ impl GpuScene {
     /// [`record`](Self::record) into a new encoder, tried again on a fresh renderer when it fails (a lost pipeline or a
     /// full pool is rebuilt). When it fails again the frame is kept, not dropped: the commands, the moves and the damage
     /// stay in the scene and are drawn with the next frame, so no part of the picture is left stale for good.
-    fn recorded(&mut self) -> Option<(wgpu::CommandEncoder, (u32, u32, u32, u32), u8)> {
+    fn recorded(&mut self) -> Option<RecordedFrame> {
         let closed = self.close_open();
         for attempt in 1..=2 {
             let mut encoder = self
