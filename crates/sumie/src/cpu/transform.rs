@@ -31,6 +31,39 @@ pub(super) fn map_units(xf: Affine, (x, y): (i64, i64)) -> (i64, i64) {
     (c(dx), c(dy))
 }
 
+/// The source rectangle corners in 1/256-pixel units, without narrowing them before a transform.
+fn edge_units(rect: Rect) -> [(i64, i64); 4] {
+    let (x0, y0) = (i64::from(rect.x), i64::from(rect.y));
+    let (x1, y1) = (x0 + i64::from(rect.w), y0 + i64::from(rect.h));
+    [
+        (x0 * fill::SUB, y0 * fill::SUB),
+        (x1 * fill::SUB, y0 * fill::SUB),
+        (x1 * fill::SUB, y1 * fill::SUB),
+        (x0 * fill::SUB, y1 * fill::SUB),
+    ]
+}
+
+/// Maps a rectangle before narrowing its source coordinates to the filler's i32 units.
+fn wide_edge_in(out: &mut fill::Outline, rect: Rect, xf: Affine) -> Result<(), fill::TooComplex> {
+    if rect.is_empty() {
+        out.clear();
+        return Ok(());
+    }
+    let point = |p| {
+        let (x, y) = map_units(xf, p);
+        let narrow = |v: i64| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        Point::new(narrow(x), narrow(y))
+    };
+    let [a, b, c, d] = edge_units(rect).map(point);
+    out.fill_units_in(&[
+        PathCmd::MoveTo(a),
+        PathCmd::LineTo(b),
+        PathCmd::LineTo(c),
+        PathCmd::LineTo(d),
+        PathCmd::Close,
+    ])
+}
+
 /// The inverse of `xf`, if it has one.
 fn inverse(xf: Affine) -> Option<Affine> {
     let [a, b, c, d, e, f] = xf.0;
@@ -457,9 +490,17 @@ where
             inside.resize(dw * dh, 0);
             let (x0, y0) = (i64::from(device.x), i64::from(device.y));
             scratch.with_paths(|_, sc| {
-                shape::outline_in(&mut sc.outline, e, Shape::Rect, (0, 0), None)
-                    .map_err(|_| Error::TooComplex)?;
-                sc.outline.map(|p| map_units(xf, p));
+                let wide = edge_units(e)
+                    .iter()
+                    .any(|&(x, y)| i32::try_from(x).is_err() || i32::try_from(y).is_err());
+                if wide {
+                    wide_edge_in(&mut sc.outline, e, xf).map_err(|_| Error::TooComplex)?;
+                } else {
+                    // Preserve the established path and rounding for representable source edges.
+                    shape::outline_in(&mut sc.outline, e, Shape::Rect, (0, 0), None)
+                        .map_err(|_| Error::TooComplex)?;
+                    sc.outline.map(|p| map_units(xf, p));
+                }
                 fill::rasterize_in(
                     &mut sc.rows,
                     &sc.outline,
@@ -1118,6 +1159,130 @@ mod tests {
         })
         .unwrap();
         assert_eq!(at(&r, 3, 2), Color::rgb(188, 0, 0));
+    }
+
+    #[test]
+    fn wide_rectangle_edge_agrees_with_legacy_for_representable_source() {
+        fn coverage(outline: &fill::Outline) -> Vec<u8> {
+            let mut pixels = vec![0u8; 32 * 32];
+            fill::rasterize(outline, fill::Rule::NonZero, (0, 0, 32, 32), |y, x, run| {
+                let from = y as usize * 32 + x as usize;
+                match run {
+                    fill::Run::Solid(n) => pixels[from..from + n].fill(255),
+                    fill::Run::Edge(a) => pixels[from..from + a.len()].copy_from_slice(a),
+                }
+            })
+            .unwrap();
+            pixels
+        }
+        let fixtures = [
+            (Rect::new(2, 3, 7, 5), Affine::IDENTITY),
+            (Rect::new(2, 3, 7, 5), Affine::translate(0.25, -0.25)),
+            (
+                Rect::new(-9, -7, 15, 12),
+                Affine([-1.0, 0.0, 0.0, 1.0, 16.0, 8.0]),
+            ),
+            (
+                Rect::new(2, 3, 7, 5),
+                Affine([1.0, 0.25, 0.5, 1.0, 3.0, 2.0]),
+            ),
+            (
+                Rect::new(8_388_600, 2, 4, 2),
+                Affine::translate(-8_388_590.0, 0.0),
+            ),
+        ];
+        for (rect, xf) in fixtures {
+            assert!(
+                edge_units(rect)
+                    .iter()
+                    .all(|&(x, y)| i32::try_from(x).is_ok() && i32::try_from(y).is_ok())
+            );
+            let mut legacy = fill::Outline::new();
+            shape::outline_in(&mut legacy, rect, Shape::Rect, (0, 0), None).unwrap();
+            legacy.map(|p| map_units(xf, p));
+            let mut wide = fill::Outline::new();
+            wide_edge_in(&mut wide, rect, xf).unwrap();
+            assert_eq!(
+                coverage(&wide),
+                coverage(&legacy),
+                "rect={rect:?}, xf={xf:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn regression_transformed_small_image_at_far_source_origin_keeps_its_edge() {
+        // Each source image occupies only 4x2 pixels. The finite affine maps that box
+        // to the 8x4 device surface; source corners and transform coefficients here
+        // are exactly representable in f32. No oversized scratch or shader replay.
+        let screen = Rect::new(0, 0, 8, 4);
+        let partial = Rect::new(2, 1, 4, 2);
+        for (rgba, red) in [
+            ([255, 0, 0, 255], RED),
+            ([255, 0, 0, 128], Color::rgb(128, 0, 0)),
+        ] {
+            let image = Image::new(1, 1, &rgba).unwrap();
+            for (x, y) in [
+                (0, 0),
+                (20_000_000, 0),
+                (-20_000_000, 0),
+                (0, 20_000_000),
+                (0, -20_000_000),
+                (20_000_000, -20_000_000),
+            ] {
+                let rect = Rect::new(x, y, 4, 2);
+                let xf = Affine([2.0, 0.0, 0.0, 2.0, -2.0 * x as f32, -2.0 * y as f32]);
+                for clip in [screen, partial] {
+                    let seen = bounds(inverse(xf).unwrap(), clip).intersect(&rect);
+                    assert!(
+                        !seen.is_empty() && seen.w <= 4 && seen.h <= 2,
+                        "{rect:?} {clip:?}: {seen:?}"
+                    );
+                    // The image origin after the scratch's translation remains inside
+                    // the CPU point safety band even when the user-space origin is far.
+                    assert!(super::super::in_band(i64::from(x) - i64::from(seen.x)));
+                    assert!(super::super::in_band(i64::from(y) - i64::from(seen.y)));
+                    let mut r = wide(8, 4, BLACK);
+                    r.clip(clip).unwrap();
+                    assert!(r.transform(xf).unwrap());
+                    r.draw_image_in(&image, rect).unwrap();
+                    for py in 0..4 {
+                        for px in 0..8 {
+                            let expected = if clip.contains(Point::new(px, py)) {
+                                red
+                            } else {
+                                BLACK
+                            };
+                            assert_eq!(
+                                at(&r, px, py),
+                                expected,
+                                "origin=({x},{y}), clip={clip:?}, pixel=({px},{py})"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wide_edge_does_not_replay_the_scratch_draw() {
+        let origin = 20_000_000;
+        let rect = Rect::new(origin, 0, 4, 2);
+        let xf = Affine([2.0, 0.0, 0.0, 2.0, -40_000_000.0, 0.0]);
+        let calls = core::cell::Cell::new(0);
+        let mut r = wide(8, 4, BLACK);
+        r.through_scratch(xf, rect, Some(rect), |s| {
+            calls.set(calls.get() + 1);
+            s.fill_rect(rect, 0, RED)
+        })
+        .unwrap();
+        assert_eq!(calls.get(), 1);
+        for y in 0..4 {
+            for x in 0..8 {
+                assert_eq!(at(&r, x, y), RED, "({x},{y})");
+            }
+        }
     }
 
     #[test]
