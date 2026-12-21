@@ -18,6 +18,8 @@ The next release is **0.4.0**, not 0.3.2. The audit’s `68512b1` branch snapsho
 | ENG-10: extreme transforms | Bounded scratch-edge regression is merged. Extreme-coordinate precision and oversized scratch semantics remain unresolved. |
 | W9: translucent icon overlap | Known reproduced discrepancy remains open. Do not hide or loosen the regression. |
 
+The Q5 integration candidate makes widget edits grapheme-safe. Before the fix, hosted Sumie/Parley put `a` and its combining mark on opposite sides of a logical caret at the same visual position as the start; insertion could split the pair. Direct boundary checks support the candidate, but the integrated bitmap/Parley regression, no-alloc gate, bidi/ligature behavior and native IME acceptance are separate checks. The W9 23px probe likewise pins full and fractional overlap; its size-specific fix is not in the integration batch and does not resolve 24px, 513px or cached masks.
+
 ## Layout and performance
 
 - **Q10 / Tsubo:** preserve the authentic 10-case Chromium capture; expanded manifest is not a capture. Wrapped-row reverse with RTL cancellation and natural equal-track span rounding are merged; `fa30540` updates the centered asymmetric-margin oracle without changing production. Confirm both allocation modes in CI. Close remaining RTL and logical edges, intrinsic tracks, `minmax()`, baseline groups, indefinite and wrapped percentages, optional wider grid occupancy, scratchless dense performance, and broader browser corpus in both allocation modes. Record intentional supported-domain boundaries explicitly rather than passing missing or stale cases.
@@ -27,5 +29,5 @@ The next release is **0.4.0**, not 0.3.2. The audit’s `68512b1` branch snapsho
 ## Consumer follow-ups and release gate
 
 - Gizmo: hover repaint remains unverified; hosted sRGB render views are opt-in (`71fcb47`). PropertyGrid: static read-only, controlled mixed booleans (`6c86128`), and text-field error associations for AccessKit/HTML (`82a69f2`) are merged. Broader mixed/validation editor coverage and width responsiveness remain open; consumer acceptance is not established. Web focus/composition: fixture merged; do not report synthetic composition as OS IME evidence.
-- Merge finished slices promptly, then resolve CI failures on the integrated tree. Do not close a finding merely because its fixture, API, or diagnostic landed.
+- Batch reviewed slices on `astra-final-integration`. Use narrow red/green checks only when needed to establish a defect or a fix; run full CI and the required evidence suite together on the final candidate. Do not close a finding merely because its fixture, API, or diagnostic landed.
 - Before releasing: close every finding above, obtain green CI on the exact final commit, reconcile published crate versions and mirror state, and record consumer feedback without claiming independent local acceptance. No tag or publication before those conditions are met.
