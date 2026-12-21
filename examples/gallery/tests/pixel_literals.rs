@@ -55,75 +55,72 @@ const COMPONENT_LITERAL_DEBT: &[(usize, &str, &str)] = &[
         "steps gap",
     ),
     (711, ".height(Length::Fixed(1))", "steps rule thickness"),
-    (905, ".padding(4)", "keyboard cap inset"),
-    (928, ".padding(8)", "code block inset"),
-    (952, ".padding(8)", "code view inset"),
     (
-        1011,
+        1015,
         "row((star(1), star(2), star(3), star(4), star(5))).gap(2)",
         "rating gap",
     ),
     (
-        1054,
+        1058,
         ".width(Length::Fixed(if on { 10 } else { 6 }))",
         "page dots width by state",
     ),
     (
-        1055,
+        1059,
         ".height(Length::Fixed(if on { 10 } else { 6 }))",
         "page dots height by state",
     ),
     (
-        1076,
+        1080,
         ".row(parent, Style::new().gap(6).align(CrossAlign::Center))?;",
         "page dots gap",
     ),
-    (1126, ".gap(8)", "carousel controls gap"),
-    (1129, ".gap(8)", "carousel content gap"),
-    (1175, ".width(Length::Fixed(10))", "timeline dot width"),
-    (1176, ".height(Length::Fixed(10))", "timeline dot height"),
+    (1130, ".gap(8)", "carousel controls gap"),
+    (1133, ".gap(8)", "carousel content gap"),
+    (1179, ".width(Length::Fixed(10))", "timeline dot width"),
+    (1180, ".height(Length::Fixed(10))", "timeline dot height"),
     (
-        1214,
+        1218,
         ".row(Some(col), Style::new().gap(8).align(CrossAlign::Stretch))?;",
         "timeline row gap",
     ),
-    (1222, ".width(Length::Fixed(2))", "timeline rule width"),
+    (1226, ".width(Length::Fixed(2))", "timeline rule width"),
     (
-        1226,
+        1230,
         "let texts = cx.tree.column(Some(item), Style::new().gap(2))?;",
         "timeline text gap",
     ),
     (
-        1277,
+        1281,
         "Style::new().padding(4).background(match row {",
         "table cell inset",
     ),
     (
-        1765,
+        1769,
         "sprite(art).boxed(36, 27),",
         "tile artwork bounding box",
     ),
-    (1769, ".gap(4)", "tile child gap"),
-    (1770, ".padding(8)", "tile inset"),
-    (1947, ".gap(2)", "combobox suggestions gap"),
-    (1950, ".gap(2)", "combobox input gap"),
+    (1773, ".gap(4)", "tile child gap"),
+    (1774, ".padding(8)", "tile inset"),
+    (1951, ".gap(2)", "combobox suggestions gap"),
+    (1954, ".gap(2)", "combobox input gap"),
     (
-        1982,
+        1986,
         "row(()).width(Length::Fixed(depth.saturating_mul(16))),",
         "tree item indentation step",
     ),
     (
-        1995,
+        1999,
         ".width(Length::Fixed(40))",
         "tree item fold control slot",
     ),
-    (1999, ".gap(2)", "tree item gap"),
+    (2003, ".gap(2)", "tree item gap"),
     (
-        2040,
+        2044,
         "row(()).width(Length::Fixed(depth.saturating_mul(16))),",
         "navigation row indentation step",
     ),
-    (2047, ".gap(4)", "navigation row gap"),
+    (2051, ".gap(4)", "navigation row gap"),
 ];
 
 /// Mask strings and comments so examples and labels do not look like Rust calls or dimensions.
@@ -365,6 +362,8 @@ fn regression_theme_aware_composed_components_have_no_pixel_literals() {
         "empty_state",
         "snackbar",
         "dismissible_alert",
+        "code_block",
+        "code_view",
     ] {
         let marker = format!("pub fn {name}");
         let body = source.split_once(&marker).expect("component exists").1;
@@ -372,6 +371,20 @@ fn regression_theme_aware_composed_components_have_no_pixel_literals() {
         let problems = unmarked(body);
         assert!(problems.is_empty(), "{name}: {problems:#?}");
     }
+}
+
+#[test]
+fn regression_kbd_style_has_no_pixel_literals() {
+    let source = include_str!("../../../crates/fusuma/src/reactive/components.rs");
+    let body = source
+        .split_once("impl Kbd<'_> {")
+        .expect("key cap style exists")
+        .1;
+    let body = body
+        .split_once("\nimpl ViewMarker")
+        .expect("key cap style ends")
+        .0;
+    assert!(unmarked(body).is_empty());
 }
 
 #[test]

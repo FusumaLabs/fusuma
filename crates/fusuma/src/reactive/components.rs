@@ -886,13 +886,13 @@ impl<M: Clone> View<M> for Kbd<'_> {
         cx: &mut Cx<'_, M, N, K>,
         parent: Option<NodeId>,
     ) -> Result<NodeId, BuildError> {
-        let cap = cx.tree.row(parent, Self::style())?;
+        let cap = cx.tree.row(parent, Self::style(cx.theme))?;
         cx.tree.label(Some(cap), self.0, TextRole::Caption)?;
         Ok(cap)
     }
 
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
-        cx.tree.set_style(node, Self::style());
+        cx.tree.set_style(node, Self::style(cx.theme));
         if let Some(l) = cx.tree.first_child(node) {
             cx.tree.set_text(l, self.0);
         }
@@ -900,9 +900,9 @@ impl<M: Clone> View<M> for Kbd<'_> {
 }
 
 impl Kbd<'_> {
-    fn style() -> Style {
+    fn style(theme: &fusuma_ui::Theme) -> Style {
         Style::new()
-            .padding(4)
+            .padding(theme.pad_sm())
             .align(CrossAlign::Center)
             .background(Surface::Raised)
             .round(Round::Small)
@@ -924,11 +924,13 @@ impl ViewMarker for Kbd<'_> {}
 /// ```
 #[must_use]
 pub fn code_block<'a, M: Clone + 'a>(source: &'a str) -> impl View<M> + 'a {
-    column((crate::text(source).code(),))
-        .padding(8)
-        .background(Surface::Raised)
-        .round(Round::Small)
-        .align(CrossAlign::Stretch)
+    Themed(move |theme: &fusuma_ui::Theme| {
+        column((crate::text(source).code(),))
+            .padding(theme.pad_md())
+            .background(Surface::Raised)
+            .round(Round::Small)
+            .align(CrossAlign::Stretch)
+    })
 }
 
 /// Lines of code that live for ever (a constant, or text built into the program), in the mono font in a raised box with a
@@ -948,11 +950,13 @@ pub fn code_block<'a, M: Clone + 'a>(source: &'a str) -> impl View<M> + 'a {
 /// ```
 #[must_use]
 pub fn code_view<M: Clone>(source: &'static str) -> impl View<M> {
-    column((crate::paragraph(source).code(),))
-        .padding(8)
-        .background(Surface::Raised)
-        .round(Round::Small)
-        .align(CrossAlign::Stretch)
+    Themed(move |theme: &fusuma_ui::Theme| {
+        column((crate::paragraph(source).code(),))
+            .padding(theme.pad_md())
+            .background(Surface::Raised)
+            .round(Round::Small)
+            .align(CrossAlign::Stretch)
+    })
 }
 
 /// An [`alert`] with a close button: pressing it sends `on_dismiss`, and the app stops showing the alert (the view for it

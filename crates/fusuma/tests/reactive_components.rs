@@ -2399,7 +2399,7 @@ fn a_code_block_holds_its_text_in_a_raised_box_with_room_around_it() {
     let t = a.tree.children(b).next().unwrap();
     let (br, tr) = (a.tree.rect(b).unwrap(), a.tree.rect(t).unwrap());
     assert!(
-        tr.x - br.x >= 8 && tr.y - br.y >= 8,
+        tr.x - br.x >= THEME.pad_md() as i32 && tr.y - br.y >= THEME.pad_md() as i32,
         "padding {br:?} {tr:?}"
     );
     assert!(a.tree.semantics().any(|s| s.name == "let x = 42;"));
