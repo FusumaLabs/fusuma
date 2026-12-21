@@ -74,9 +74,9 @@ fn w9_plus_requested_stack() {
                 r.clip_rounded(Rect::new(4, 4, 24, 24), 6).unwrap();
             }
             let mut bytes = [0; 4];
-            let glyph = Icon::Plus.glyph().encode_utf8(&mut bytes);
+            let glyph: &str = Icon::Plus.glyph().encode_utf8(&mut bytes);
             r.draw_text(
-                black_box(glyph.as_ref()),
+                black_box(glyph),
                 at,
                 &TextStyle::new(size, Color::rgba(255, 255, 255, 128)).font(Font::Icons),
             )

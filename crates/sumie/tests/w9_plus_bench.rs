@@ -95,7 +95,7 @@ fn w9_plus_cost() {
     #[cfg(feature = "text")]
     r.set_run_time_text(runtime);
     let mut encoded = [0; 4];
-    let glyph = Icon::Plus.glyph().encode_utf8(&mut encoded);
+    let glyph: &str = Icon::Plus.glyph().encode_utf8(&mut encoded);
     let style = TextStyle::new(size, Color::rgba(255, 255, 255, opacity)).font(Font::Icons);
     let (alloc, times) = {
         let mut draw = || {
@@ -103,7 +103,7 @@ fn w9_plus_cost() {
             r.save().unwrap();
             r.clip(clip).unwrap();
             if !case.starts_with("clear-") {
-                r.draw_text(black_box(glyph.as_ref()), at, &style).unwrap();
+                r.draw_text(black_box(glyph), at, &style).unwrap();
             }
             r.restore().unwrap();
         };
