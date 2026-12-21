@@ -83,8 +83,27 @@ from the `cosmic-text` 0.15.0 distribution of Inter 4.1 variable (`Version 4.001
 `hb-subset` with `--unicodes` set to the catalog coverage, `--layout-features='*'` and
 `--variations='opsz=14 wght=500'` (or `600`).
 The font retains the upstream `Inter Variable` family name and `Regular` style name; selection uses its actual
-OS/2 numeric weight. `scripts/fonts.nu fetch` regenerates the catalog's regular/bold files, not these two instances.
-The two notices for the original static and variable distributions are included in Inter's `OFL.txt`.
+OS/2 numeric weight. The two notices for the original static and variable distributions are included in Inter's
+`OFL.txt`.
+
+### Reproducing Inter runtime weights
+
+`nu scripts/inter-weights.nu /path/to/cosmic-text-0.15.0.crate` verifies and regenerates both faces **offline** in a
+temporary directory, then checks them against the committed bytes. The separately obtained crate archive must have
+SHA-256 `173852283a9a57a3cbe365d86e74dc428a09c50421477d5ad6fe9d9509e37737`. The recipe also verifies the extracted
+master and licence hashes, that the complete source licence is present in the shipped OFL notice, the catalog coverage,
+HarfBuzz version 15.0.0, and both generated and committed face hashes. It fails on any mismatch; it neither downloads
+nor changes the checked-in assets. It requires Nushell, `tar`, `mktemp`, and `hb-subset` on `PATH`.
+
+To keep verified copies, pass `--output /path/to/new-directory`. The parent directory must exist; the destination must
+not exist and must be outside this repository. Only after both faces have verified does the tool create the directory
+and copy the files; it never overwrites an existing destination. An I/O error while copying can leave a partial output
+directory; discard that directory and rerun. Tool version equality alone does not guarantee byte identity across builds:
+the output hashes are always checked. `scripts/fonts.nu fetch` still handles the catalog regular/bold files separately.
+
+Run the offline recipe tests with `nu scripts/tests/test_inter_weights.nu`; for the real-archive integration and
+negative checks run `nu scripts/tests/inter_weights_integration.nu /path/to/cosmic-text-0.15.0.crate`. The latter requires
+`sh`, `chmod`, `cp` and `ln`-capable Unix tooling in addition to the tools above and does not silently skip reproduction.
 
 ## Licence
 
