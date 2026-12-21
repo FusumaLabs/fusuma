@@ -14,7 +14,8 @@ fn surface() -> Rgba {
     let mut r = sumie::new(W, H).unwrap();
     r.set_fonts(fusuma_fonts::FontSet::choose(Some("fusuma"), None, None).unwrap());
     r.set_run_time_text(true);
-    r.clear(Color::rgba(0, 0, 0, 0)).unwrap();
+    // `new` allocates a transparent target. Do not clear it through the draw-color path.
+    assert_eq!(r.pixel(0, 0).unwrap().a, 0);
     r
 }
 
