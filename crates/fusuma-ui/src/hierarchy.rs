@@ -1,6 +1,8 @@
 //! Native, controlled hierarchy rows. The caller supplies the visible preorder and owns expansion.
 use crate::focus::Key;
-use crate::tree::{Action, ActionKind, Axis, BuildError, Flags, Kind, NodeId, StackRole, Style, Tree};
+use crate::tree::{
+    Action, ActionKind, Axis, BuildError, Flags, Kind, NodeId, StackRole, Style, Tree,
+};
 
 /// The visible hierarchy metadata stored with a row, not with every node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,7 +37,10 @@ impl<const N: usize> Tree<N> {
     ) -> Result<NodeId, BuildError> {
         self.add(
             parent,
-            Kind::Stack(Axis::Column, StackRole::Hierarchy(crate::SmallText::new(label))),
+            Kind::Stack(
+                Axis::Column,
+                StackRole::Hierarchy(crate::SmallText::new(label)),
+            ),
             style,
         )
     }
@@ -86,7 +91,10 @@ impl<const N: usize> Tree<N> {
         let Some(parent) = self.nodes[i].parent.map(usize::from) else {
             return;
         };
-        if !matches!(self.nodes[parent].kind, Kind::Stack(Axis::Column, StackRole::Hierarchy(_))) {
+        if !matches!(
+            self.nodes[parent].kind,
+            Kind::Stack(Axis::Column, StackRole::Hierarchy(_))
+        ) {
             return;
         }
         let Kind::ListItem { hierarchy, .. } = &mut self.nodes[i].kind else {
@@ -102,16 +110,22 @@ impl<const N: usize> Tree<N> {
     /// Whether this node is a hierarchy container.
     #[must_use]
     pub fn is_hierarchy(&self, id: NodeId) -> bool {
-        self.slot(id)
-            .is_some_and(|i| matches!(self.nodes[i].kind, Kind::Stack(Axis::Column, StackRole::Hierarchy(_))))
+        self.slot(id).is_some_and(|i| {
+            matches!(
+                self.nodes[i].kind,
+                Kind::Stack(Axis::Column, StackRole::Hierarchy(_))
+            )
+        })
     }
 
     pub(crate) fn hierarchy_member(&self, i: usize) -> bool {
         self.hierarchy_meta(i).is_some()
-            && self.nodes[i]
-                .parent
-                .map(usize::from)
-                .is_some_and(|p| matches!(self.nodes[p].kind, Kind::Stack(Axis::Column, StackRole::Hierarchy(_))))
+            && self.nodes[i].parent.map(usize::from).is_some_and(|p| {
+                matches!(
+                    self.nodes[p].kind,
+                    Kind::Stack(Axis::Column, StackRole::Hierarchy(_))
+                )
+            })
     }
 
     pub(crate) fn hierarchy_request_expand(&mut self, id: NodeId, expanded: bool) -> bool {
@@ -192,7 +206,10 @@ impl<const N: usize> Tree<N> {
         let Some(parent) = self.nodes[i].parent.map(usize::from) else {
             return false;
         };
-        if !matches!(self.nodes[parent].kind, Kind::Stack(Axis::Column, StackRole::Hierarchy(_))) {
+        if !matches!(
+            self.nodes[parent].kind,
+            Kind::Stack(Axis::Column, StackRole::Hierarchy(_))
+        ) {
             return false;
         }
         if !matches!(

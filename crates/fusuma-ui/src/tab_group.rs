@@ -23,7 +23,11 @@ impl<const N: usize> Tree<N> {
             return None;
         }
         let parent = self.nodes[i].parent.map(usize::from)?;
-        matches!(self.nodes[parent].kind, Kind::Stack(_, StackRole::TabList(_))).then_some(parent)
+        matches!(
+            self.nodes[parent].kind,
+            Kind::Stack(_, StackRole::TabList(_))
+        )
+        .then_some(parent)
     }
 
     pub(crate) fn tab_group_usable(&self, i: usize) -> bool {
@@ -62,7 +66,8 @@ impl<const N: usize> Tree<N> {
             let current = at?;
             at = self.nodes[current].next.map(usize::from);
             Some(current)
-        }).filter(|&node| self.tab_group_parent(node) == Some(parent));
+        })
+        .filter(|&node| self.tab_group_parent(node) == Some(parent));
         tab_stop(siblings, selected, |node| self.tab_group_usable(node))
     }
 
@@ -114,8 +119,12 @@ pub fn focused_tab_group<A: crate::App>(app: &A) -> bool {
             focused = Some((s.id, s.depth));
         }
     });
-    let Some((id, depth)) = focused else { return false };
-    let Some(parent_depth) = depth.checked_sub(1) else { return false };
+    let Some((id, depth)) = focused else {
+        return false;
+    };
+    let Some(parent_depth) = depth.checked_sub(1) else {
+        return false;
+    };
     let mut found = false;
     let mut parent_is_group = false;
     app.semantics(&mut |s| {

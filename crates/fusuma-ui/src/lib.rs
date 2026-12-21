@@ -32,8 +32,6 @@ mod gesture;
 mod glass;
 mod hidden;
 mod hierarchy;
-mod tab_group;
-mod tab_navigation;
 mod iconed;
 mod ids;
 mod layers;
@@ -57,6 +55,8 @@ mod screen;
 mod scroll;
 mod scrollbar;
 mod select_fx;
+mod tab_group;
+mod tab_navigation;
 pub use scrollbar::{Cue, SnapAlign};
 mod scrollphys;
 mod scrollshift;
@@ -81,7 +81,6 @@ mod widgets;
 
 pub use anchor::{Align, MAX_HOVERS, Side};
 pub use app::{App, Modifiers, ShortcutEvent, ShortcutKey};
-pub use tab_group::focused_tab_group;
 #[cfg(feature = "box-model")]
 pub use areas::{AreaError, Areas, MAX_AREAS, auto_fill};
 pub use blocks::Stepper;
@@ -116,6 +115,7 @@ pub use shader_box::{ShaderBox, ShaderProps};
 pub use shape::{Edges, Insets, InsetsMode, Shape};
 pub use shell::{Clock, Input, Shell, Stats, TouchTracker, deliver, text_inputs, wheel_pixels};
 pub use springs::{Flip, MAX_SPRINGS};
+pub use tab_group::focused_tab_group;
 pub use textinput::{Edit, INPUT_CAP, InputText};
 pub use theme::{
     Accent, AccentColors, ButtonState, ButtonStyle, ButtonVariant, Class as StyleClass, Colors,

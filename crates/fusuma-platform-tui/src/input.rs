@@ -51,7 +51,12 @@ pub fn map_event_for<A: App>(event: &Event, app: &A) -> Option<Input> {
     {
         let mut focused_tree_item = false;
         app.semantics(&mut |s| focused_tree_item |= s.focused && s.role == Role::TreeItem);
-        if focused_tree_item || (matches!(k.code, KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End) && fusuma::focused_tab_group(app)) {
+        if focused_tree_item
+            || (matches!(
+                k.code,
+                KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End
+            ) && fusuma::focused_tab_group(app))
+        {
             return None;
         }
     }
@@ -383,18 +388,34 @@ mod tests {
         assert!(tree.focus(tab));
         let mut app = FocusApp { tree };
         for code in [KeyCode::Left, KeyCode::Right, KeyCode::Home, KeyCode::End] {
-            for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT, KeyModifiers::SUPER, KeyModifiers::SHIFT] {
+            for modifiers in [
+                KeyModifiers::CONTROL,
+                KeyModifiers::ALT,
+                KeyModifiers::SUPER,
+                KeyModifiers::SHIFT,
+            ] {
                 let event = key(code, modifiers);
                 assert_eq!(map_event_for(&event, &app), None);
                 assert!(map_event(&event, false).is_some());
             }
         }
-        assert_eq!(map_event_for(&plain(KeyCode::Right), &app), Some(Input::Key(Key::Right)));
-        assert_eq!(map_event_for(&key(KeyCode::Tab, KeyModifiers::SHIFT), &app), Some(Input::Key(Key::Prev)));
+        assert_eq!(
+            map_event_for(&plain(KeyCode::Right), &app),
+            Some(Input::Key(Key::Right))
+        );
+        assert_eq!(
+            map_event_for(&key(KeyCode::Tab, KeyModifiers::SHIFT), &app),
+            Some(Input::Key(Key::Prev))
+        );
         assert!(app.tree.focus(standalone));
-        assert_eq!(map_event_for(&key(KeyCode::Right, KeyModifiers::CONTROL), &app), Some(Input::Key(Key::Right)));
+        assert_eq!(
+            map_event_for(&key(KeyCode::Right, KeyModifiers::CONTROL), &app),
+            Some(Input::Key(Key::Right))
+        );
         assert!(app.tree.focus(field));
-        assert_eq!(map_event_for(&key(KeyCode::Right, KeyModifiers::CONTROL), &app), Some(Input::Edit(Edit::WordRight(false))));
+        assert_eq!(
+            map_event_for(&key(KeyCode::Right, KeyModifiers::CONTROL), &app),
+            Some(Input::Edit(Edit::WordRight(false)))
+        );
     }
-
 }

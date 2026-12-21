@@ -212,7 +212,9 @@ impl<const N: usize> Tree<N> {
                 done(self.hierarchy_key(i, key))
             }
             Assist::TabKey(id, key) => {
-                let Some(i) = self.slot(id) else { return Assisted::Gone };
+                let Some(i) = self.slot(id) else {
+                    return Assisted::Gone;
+                };
                 if !matches!(key, Key::Left | Key::Right | Key::Home | Key::End)
                     || self.tab_group_parent(i).is_none()
                     || !self.tab_group_usable(i)
@@ -316,11 +318,15 @@ impl<const N: usize> Tree<N> {
             up = self.nodes[p].parent.map(usize::from);
         }
         let (role, name, hint, icon, checked, selected, value) = match &n.kind {
-            Kind::Stack(_, crate::tree::StackRole::Hierarchy(name)) => (Role::Tree, name.as_str(), "", None, None, None, None),
-            Kind::Stack(_, crate::tree::StackRole::TabList(name)) => (Role::TabList, name.as_str(), "", None, None, None, None),
-            Kind::Stack(_, crate::tree::StackRole::Ordinary) | Kind::LabelledStack { .. } | Kind::Flow { .. } => {
-                (Role::Group, "", "", None, None, None, None)
+            Kind::Stack(_, crate::tree::StackRole::Hierarchy(name)) => {
+                (Role::Tree, name.as_str(), "", None, None, None, None)
             }
+            Kind::Stack(_, crate::tree::StackRole::TabList(name)) => {
+                (Role::TabList, name.as_str(), "", None, None, None, None)
+            }
+            Kind::Stack(_, crate::tree::StackRole::Ordinary)
+            | Kind::LabelledStack { .. }
+            | Kind::Flow { .. } => (Role::Group, "", "", None, None, None, None),
             Kind::Spacer | Kind::Surface { .. } => (Role::Spacer, "", "", None, None, None, None),
             Kind::Label { text, role } => {
                 let r = match role {

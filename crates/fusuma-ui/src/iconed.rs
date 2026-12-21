@@ -72,7 +72,10 @@ impl<const N: usize> Tree<N> {
     pub fn tab_bar(&mut self, parent: Option<NodeId>, style: Style) -> Result<NodeId, BuildError> {
         self.add(
             parent,
-            Kind::Stack(crate::tree::Axis::Row, crate::tree::StackRole::TabList(SmallText::EMPTY)),
+            Kind::Stack(
+                crate::tree::Axis::Row,
+                crate::tree::StackRole::TabList(SmallText::EMPTY),
+            ),
             style.align(crate::tree::CrossAlign::Stretch),
         )
     }

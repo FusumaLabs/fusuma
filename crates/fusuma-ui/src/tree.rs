@@ -2383,7 +2383,11 @@ impl<const N: usize> Tree<N> {
     /// # Errors
     /// [`BuildError`] when the node cannot be added there.
     pub fn column(&mut self, parent: Option<NodeId>, style: Style) -> Result<NodeId, BuildError> {
-        self.add(parent, Kind::Stack(Axis::Column, StackRole::Ordinary), style)
+        self.add(
+            parent,
+            Kind::Stack(Axis::Column, StackRole::Ordinary),
+            style,
+        )
     }
 
     /// Adds a row.

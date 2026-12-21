@@ -1,4 +1,4 @@
-//! Projected terminal integration; uncompiled until hierarchy seams land.
+//! Grouped tab keyboard routing in the console host.
 use fusuma_cells::CellKey;
 use fusuma_platform_console::input_of;
 use fusuma_ui::{Edit, Input, Key};
@@ -13,7 +13,7 @@ impl fusuma_ui::App for FocusApp {
         self.tree.wants_text()
     }
     fn semantics(&self, visit: &mut dyn FnMut(&fusuma_ui::Semantic<'_>)) {
-        self.tree.semantics().for_each(visit);
+        self.tree.semantics().for_each(|node| visit(&node));
     }
     fn tick(&mut self, _: u32) -> bool {
         false
@@ -25,7 +25,6 @@ impl fusuma_ui::App for FocusApp {
         Ok(None)
     }
 }
-
 
 #[test]
 fn regression_grouped_tab_modified_keys_do_not_change_legacy_mapping() {
@@ -43,16 +42,36 @@ fn regression_grouped_tab_modified_keys_do_not_change_legacy_mapping() {
     let grid = Grid::new(2, 2, [Cell::BLANK; 4]).unwrap();
     let mut console = Console::new(String::new(), grid, Depth::TrueColor);
     let feed = |console: &mut Console<String, [Cell; 4]>, bytes: &[u8], app: &FocusApp| {
-        bytes.iter().filter_map(|&b| console.feed_for(b, app)).collect::<Vec<_>>()
+        bytes
+            .iter()
+            .filter_map(|&b| console.feed_for(b, app))
+            .collect::<Vec<_>>()
     };
-    for seq in [b"\x1b[1;5C".as_slice(), b"\x1b[1;3D", b"\x1b[1;9H", b"\x1b[1;99C"] {
+    for seq in [
+        b"\x1b[1;5C".as_slice(),
+        b"\x1b[1;3D",
+        b"\x1b[1;9H",
+        b"\x1b[1;99C",
+    ] {
         assert!(feed(&mut console, seq, &app).is_empty());
     }
-    assert_eq!(feed(&mut console, b"\x1b[C", &app), [Input::Key(Key::Right)]);
+    assert_eq!(
+        feed(&mut console, b"\x1b[C", &app),
+        [Input::Key(Key::Right)]
+    );
     assert_eq!(feed(&mut console, b"\x1b[Z", &app), [Input::Key(Key::Prev)]);
-    assert_eq!(input_of(CellKey::Right, false), Some(Input::Key(Key::Right)));
+    assert_eq!(
+        input_of(CellKey::Right, false),
+        Some(Input::Key(Key::Right))
+    );
     assert!(app.tree.focus(standalone));
-    assert_eq!(feed(&mut console, b"\x1b[1;5C", &app), [Input::Key(Key::Right)]);
+    assert_eq!(
+        feed(&mut console, b"\x1b[1;5C", &app),
+        [Input::Key(Key::Right)]
+    );
     assert!(app.tree.focus(field));
-    assert_eq!(feed(&mut console, b"\x1b[1;5C", &app), [Input::Edit(Edit::Right(false))]);
+    assert_eq!(
+        feed(&mut console, b"\x1b[1;5C", &app),
+        [Input::Edit(Edit::Right(false))]
+    );
 }

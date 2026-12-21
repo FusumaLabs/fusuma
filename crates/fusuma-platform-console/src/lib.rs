@@ -188,8 +188,10 @@ pub fn input_of_for<A: App>(event: ModifiedKey, app: &A) -> Option<Input> {
         let mut focused_tree_item = false;
         app.semantics(&mut |s| focused_tree_item |= s.focused && s.role == Role::TreeItem);
         if focused_tree_item
-            || (matches!(event.key, CellKey::Left | CellKey::Right | CellKey::Home | CellKey::End)
-                && fusuma_ui::focused_tab_group(app))
+            || (matches!(
+                event.key,
+                CellKey::Left | CellKey::Right | CellKey::Home | CellKey::End
+            ) && fusuma_ui::focused_tab_group(app))
         {
             return None;
         }

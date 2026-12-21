@@ -170,7 +170,10 @@ fn hierarchy_chord(key: &WKey) -> bool {
 }
 
 fn tab_chord(key: &WKey) -> bool {
-    matches!(key, WKey::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::Home | NamedKey::End))
+    matches!(
+        key,
+        WKey::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::Home | NamedKey::End)
+    )
 }
 
 /// The key a window key event means to the toolkit, if any. Tab moves the focus (Shift+Tab back), the arrows
@@ -615,7 +618,7 @@ mod tests {
                 &WKey::Named(key),
                 None,
                 modifiers,
-                false,
+                Some(false),
                 false,
             );
         }
@@ -634,7 +637,7 @@ mod tests {
                 control: true,
                 ..Default::default()
             },
-            false,
+            Some(false),
             false,
         );
         assert_eq!(
@@ -653,7 +656,7 @@ mod tests {
             &WKey::Named(NamedKey::Home),
             None,
             Modifiers::default(),
-            false,
+            Some(false),
             false,
         );
         route_key(
@@ -665,7 +668,7 @@ mod tests {
                 shift: true,
                 ..Default::default()
             },
-            false,
+            Some(false),
             false,
         );
         assert_eq!(shell.app.keys, [Key::Home, Key::Prev]);
@@ -679,7 +682,7 @@ mod tests {
                 shift: true,
                 ..Default::default()
             },
-            false,
+            Some(false),
             false,
         );
         assert_eq!(shell.app.edits, [Edit::Home(true)]);
@@ -698,7 +701,7 @@ mod tests {
                 control: true,
                 ..Default::default()
             },
-            false,
+            Some(false),
             false,
         );
         assert_eq!(shell.app.keys, [Key::Right]);
@@ -1172,28 +1175,100 @@ mod tests {
         let plain_row = tree.row(Some(root), fusuma::Style::new()).unwrap();
         let plain_tab = tree.tab(Some(plain_row), None, "Legacy", false).unwrap();
         assert!(tree.focus(tab));
-        let mut shell = Shell::new(TestApp { tree: Some(tree), ..Default::default() });
+        let mut shell = Shell::new(TestApp {
+            tree: Some(tree),
+            ..Default::default()
+        });
         let mut clip = TestClipboard::default();
         for (key, modifiers) in [
-            (NamedKey::ArrowRight, Modifiers { control: true, ..Default::default() }),
-            (NamedKey::Home, Modifiers { alt: true, ..Default::default() }),
-            (NamedKey::End, Modifiers { super_key: true, ..Default::default() }),
-            (NamedKey::ArrowLeft, Modifiers { shift: true, ..Default::default() }),
+            (
+                NamedKey::ArrowRight,
+                Modifiers {
+                    control: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                NamedKey::Home,
+                Modifiers {
+                    alt: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                NamedKey::End,
+                Modifiers {
+                    super_key: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                NamedKey::ArrowLeft,
+                Modifiers {
+                    shift: true,
+                    ..Default::default()
+                },
+            ),
         ] {
-            route_key(&mut shell, &mut clip, &WKey::Named(key), None, modifiers, false, false);
+            route_key(
+                &mut shell,
+                &mut clip,
+                &WKey::Named(key),
+                None,
+                modifiers,
+                Some(false),
+                false,
+            );
         }
-        assert_eq!(shell.app.shortcuts.len(), 4, "each chord is offered to the app first");
-        assert!(shell.app.keys.is_empty(), "unhandled chords cannot become bare tab keys");
-        route_key(&mut shell, &mut clip, &WKey::Named(NamedKey::ArrowRight), None,
-            Modifiers::default(), false, false);
-        route_key(&mut shell, &mut clip, &WKey::Named(NamedKey::Tab), None,
-            Modifiers { shift: true, ..Default::default() }, false, false);
+        assert_eq!(
+            shell.app.shortcuts.len(),
+            4,
+            "each chord is offered to the app first"
+        );
+        assert!(
+            shell.app.keys.is_empty(),
+            "unhandled chords cannot become bare tab keys"
+        );
+        route_key(
+            &mut shell,
+            &mut clip,
+            &WKey::Named(NamedKey::ArrowRight),
+            None,
+            Modifiers::default(),
+            Some(false),
+            false,
+        );
+        route_key(
+            &mut shell,
+            &mut clip,
+            &WKey::Named(NamedKey::Tab),
+            None,
+            Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+            Some(false),
+            false,
+        );
         assert_eq!(shell.app.keys, [Key::Right, Key::Prev]);
         shell.app.keys.clear();
         assert!(shell.app.tree.as_mut().unwrap().focus(plain_tab));
-        route_key(&mut shell, &mut clip, &WKey::Named(NamedKey::ArrowRight), None,
-            Modifiers { control: true, ..Default::default() }, false, false);
-        assert_eq!(shell.app.keys, [Key::Right], "legacy ungrouped tabs retain their route");
+        route_key(
+            &mut shell,
+            &mut clip,
+            &WKey::Named(NamedKey::ArrowRight),
+            None,
+            Modifiers {
+                control: true,
+                ..Default::default()
+            },
+            Some(false),
+            false,
+        );
+        assert_eq!(
+            shell.app.keys,
+            [Key::Right],
+            "legacy ungrouped tabs retain their route"
+        );
     }
-
 }

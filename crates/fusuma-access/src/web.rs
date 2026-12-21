@@ -303,7 +303,14 @@ fn describe(s: &Row, parent: Role, inside: Role) -> (&'static str, String, Strin
             "div"
         }
         Role::Tree | Role::TabList => {
-            attr("role", if s.role == Role::Tree { "tree" } else { "tablist" });
+            attr(
+                "role",
+                if s.role == Role::Tree {
+                    "tree"
+                } else {
+                    "tablist"
+                },
+            );
             if s.role == Role::TabList {
                 attr("data-tab-group", "true");
             }
@@ -425,7 +432,11 @@ fn describe(s: &Row, parent: Role, inside: Role) -> (&'static str, String, Strin
             }
             disabled(&mut a, s);
             if s.role == Role::Tab && parent == Role::TabList {
-                a.push_str(if s.roving_tabstop { " tabindex=\"0\"" } else { " tabindex=\"-1\"" });
+                a.push_str(if s.roving_tabstop {
+                    " tabindex=\"0\""
+                } else {
+                    " tabindex=\"-1\""
+                });
             } else {
                 tabindex(&mut a);
             }

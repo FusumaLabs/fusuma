@@ -109,7 +109,10 @@ fn regression_rejected_selection_keeps_roving_focus_and_tab_exits_group() {
 fn regression_assist_tab_key_uses_named_group_and_rejects_disabled_or_unrelated_keys() {
     use fusuma_ui::{Assist, Assisted};
     let (mut tree, [a, disabled, b], _) = setup();
-    assert_eq!(tree.assist(Assist::TabKey(disabled, Key::Right)), Assisted::Ignored);
+    assert_eq!(
+        tree.assist(Assist::TabKey(disabled, Key::Right)),
+        Assisted::Ignored
+    );
     assert_eq!(tree.assist(Assist::TabKey(a, Key::Down)), Assisted::Ignored);
     assert_eq!(tree.assist(Assist::TabKey(a, Key::Right)), Assisted::Done);
     assert_eq!(tree.focused(), Some(b));

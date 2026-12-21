@@ -905,7 +905,10 @@ impl<C, M> Special<C, M> {
     /// On other special containers the name is ignored.
     #[must_use]
     pub fn accessible_label(self, label: &str) -> LabelledTabBar<C, M> {
-        LabelledTabBar { inner: self, label: fusuma_ui::SmallText::new(label) }
+        LabelledTabBar {
+            inner: self,
+            label: fusuma_ui::SmallText::new(label),
+        }
     }
 
     /// A scroll container shows a [`Cue`](fusuma_ui::Cue) at rest when there is more than shows (a faint bar, a fade at the cut ends, or both), so
