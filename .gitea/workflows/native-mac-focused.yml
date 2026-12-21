@@ -1,0 +1,41 @@
+name: Native macOS focused evidence
+
+# Disabled: a Gitea label does not establish an approved ephemeral hosted Mac.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  focused:
+    if: ${{ false }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: hustcer/setup-nu@1b8faed9a8ff673c8ce0beae243e0b72d0787241 # v3
+        with:
+          version: '0.116.1'
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable action
+        with:
+          toolchain: '1.90.0'
+      - name: Check focused receipt policy
+        run: nu scripts/tests/test_native_mac_focused.nu
+      - name: Run arm64 macOS CPU-only animation slice
+        run: nu scripts/ci/native_mac_focused.nu
+      - name: Retain focused evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-mac-focused-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            target/native-mac-focused/*.txt
+            target/native-mac-focused/receipt.json
+          if-no-files-found: warn
+          retention-days: 7
