@@ -96,6 +96,9 @@ fn standalone(c: Case) -> (i32, u32) {
     let rows = match c.content_align {
         Justify::Center => (10, 60),
         Justify::End => (20, 70),
+        Justify::SpaceBetween => (0, 70),
+        Justify::SpaceAround => (5, 65),
+        Justify::SpaceEvenly => (10, 70),
         _ => (0, 50),
     };
     assert_eq!(
@@ -145,6 +148,9 @@ fn toolkit(c: Case, rtl: bool) -> (i32, u32) {
     let rows = match c.content_align {
         Justify::Center => (10, 60),
         Justify::End => (20, 70),
+        Justify::SpaceBetween => (0, 70),
+        Justify::SpaceAround => (5, 65),
+        Justify::SpaceEvenly => (10, 70),
         _ => (0, 50),
     };
     assert_eq!(
@@ -223,6 +229,9 @@ fn taffy(c: Case) -> (i32, u32) {
                 align_content: match c.content_align {
                     Justify::Center => css::AlignContent::CENTER,
                     Justify::End => css::AlignContent::END,
+                    Justify::SpaceBetween => css::AlignContent::SPACE_BETWEEN,
+                    Justify::SpaceAround => css::AlignContent::SPACE_AROUND,
+                    Justify::SpaceEvenly => css::AlignContent::SPACE_EVENLY,
                     _ => css::AlignContent::NORMAL,
                 },
                 ..Default::default()
@@ -328,6 +337,86 @@ fn spanning_grid_block_auto_margins_match_hand_values_and_taffy() {
             grid_height: 90,
             expected: (0, 90),
         },
+        Case {
+            height: Length::Fixed(10),
+            padding: 0,
+            align: Start,
+            auto: (true, false),
+            margin: (0, 0),
+            content_align: Justify::SpaceBetween,
+            grid_height: 110,
+            expected: (100, 10),
+        },
+        Case {
+            height: Length::Fixed(10),
+            padding: 0,
+            align: End,
+            auto: (true, true),
+            margin: (0, 0),
+            content_align: Justify::SpaceBetween,
+            grid_height: 110,
+            expected: (50, 10),
+        },
+        Case {
+            height: Length::Fixed(10),
+            padding: 0,
+            align: End,
+            auto: (false, true),
+            margin: (0, 0),
+            content_align: Justify::SpaceBetween,
+            grid_height: 110,
+            expected: (0, 10),
+        },
+        Case {
+            height: Length::Fixed(10),
+            padding: 0,
+            align: Start,
+            auto: (true, false),
+            margin: (0, 7),
+            content_align: Justify::SpaceBetween,
+            grid_height: 110,
+            expected: (93, 10),
+        },
+        Case {
+            height: Length::Fixed(10),
+            padding: 0,
+            align: Start,
+            auto: (true, false),
+            margin: (0, 0),
+            content_align: Justify::SpaceAround,
+            grid_height: 110,
+            expected: (95, 10),
+        },
+        Case {
+            height: Length::Fixed(10),
+            padding: 0,
+            align: Start,
+            auto: (true, false),
+            margin: (0, 0),
+            content_align: Justify::SpaceEvenly,
+            grid_height: 120,
+            expected: (100, 10),
+        },
+        Case {
+            height: Length::Content,
+            padding: 5,
+            align: Stretch,
+            auto: (true, false),
+            margin: (0, 0),
+            content_align: Justify::SpaceBetween,
+            grid_height: 110,
+            expected: (100, 10),
+        },
+        Case {
+            height: Length::Fixed(120),
+            padding: 0,
+            align: Start,
+            auto: (true, false),
+            margin: (0, 0),
+            content_align: Justify::SpaceBetween,
+            grid_height: 110,
+            expected: (0, 120),
+        },
     ];
     for c in cases {
         assert_eq!(taffy(c), c.expected, "Taffy {c:?}");
@@ -392,5 +481,195 @@ fn spanning_grid_block_auto_margin_restyle_updates_in_place() {
             "rtl={rtl}, auto={auto:?}"
         );
         assert_eq!((tree.rect(a).unwrap().y, tree.rect(b).unwrap().y), (0, 50));
+    }
+}
+
+#[test]
+fn distributed_auto_spans_ending_on_different_empty_rows_keep_their_own_shift() {
+    struct Two {
+        styles: [Plain; 3],
+        sizes: [Size; 3],
+        rects: [tsubo::Rect; 3],
+    }
+    impl Nodes for Two {
+        type Id = usize;
+        fn style(&self, id: usize) -> Plain {
+            self.styles[id]
+        }
+        fn parent(&self, id: usize) -> Option<usize> {
+            (id > 0).then_some(0)
+        }
+        fn first_child(&self, id: usize) -> Option<usize> {
+            (id == 0).then_some(1)
+        }
+        fn next_sibling(&self, id: usize) -> Option<usize> {
+            (id == 1).then_some(2)
+        }
+        fn measured(&self, id: usize) -> Size {
+            self.sizes[id]
+        }
+        fn set_measured(&mut self, id: usize, s: Size) {
+            self.sizes[id] = s;
+        }
+        fn rect(&self, id: usize) -> tsubo::Rect {
+            self.rects[id]
+        }
+        fn set_rect(&mut self, id: usize, r: tsubo::Rect) {
+            self.rects[id] = r;
+        }
+    }
+    let root = Plain {
+        wrap: true,
+        cols: 2,
+        rows: Track::fixed(40),
+        row_gap: Some(10),
+        width: Length::Fixed(100),
+        height: Length::Fixed(250),
+        align_content: Justify::SpaceBetween,
+        ..Plain::DEFAULT
+    };
+    let item = |rows| Plain {
+        width: Length::Fixed(20),
+        height: Length::Fixed(10),
+        row_span: rows,
+        auto_margin: [false, true, false, false],
+        ..Plain::DEFAULT
+    };
+    let mut flat = Two {
+        styles: [root, item(2), item(4)],
+        sizes: [Size::default(); 3],
+        rects: [tsubo::Rect::default(); 3],
+    };
+    layout(&mut flat, 0, tsubo::Rect::new(0, 0, 100, 250));
+    let expected = [100, 240];
+    assert_eq!([flat.rects[1].y, flat.rects[2].y], expected, "standalone");
+    let mut pixels = [0u16; 1];
+    let screen = Embedded::new(Frame::new(1, 1, &mut pixels).unwrap());
+    for rtl in [false, true] {
+        let mut tree = Tree::<8>::new();
+        tree.set_rtl(rtl);
+        let grid = tree
+            .grid(
+                None,
+                2,
+                Style::new()
+                    .width(Length::Fixed(100))
+                    .height(Length::Fixed(250))
+                    .rows(Track::fixed(40))
+                    .row_gap(10)
+                    .align_content(Justify::SpaceBetween),
+            )
+            .unwrap();
+        let child = |rows| {
+            Style::new()
+                .width(Length::Fixed(20))
+                .height(Length::Fixed(10))
+                .row_span(rows)
+                .margin_auto(false, true, false, false)
+        };
+        let a = tree.spacer(Some(grid), child(2)).unwrap();
+        let b = tree.spacer(Some(grid), child(4)).unwrap();
+        tree.update(&screen, &Theme::DARK, Rect::new(0, 0, 100, 250));
+        assert_eq!(
+            [tree.rect(a).unwrap().y, tree.rect(b).unwrap().y],
+            expected,
+            "toolkit rtl={rtl}"
+        );
+    }
+    let mut tree: css::TaffyTree<()> = css::TaffyTree::new();
+    let item = |rows| css::Style {
+        size: css::Size {
+            width: css::Dimension::from_length(20.0),
+            height: css::Dimension::from_length(10.0),
+        },
+        margin: css::Rect {
+            left: css::length(0.0),
+            top: css::LengthPercentageAuto::AUTO,
+            right: css::length(0.0),
+            bottom: css::length(0.0),
+        },
+        grid_row: css::span(rows),
+        ..Default::default()
+    };
+    let a = tree.new_leaf(item(2)).unwrap();
+    let b = tree.new_leaf(item(4)).unwrap();
+    let root = tree
+        .new_with_children(
+            css::Style {
+                display: css::Display::Grid,
+                size: css::Size {
+                    width: css::Dimension::from_length(100.0),
+                    height: css::Dimension::from_length(250.0),
+                },
+                grid_template_columns: vec![css::length(50.0), css::length(50.0)],
+                grid_template_rows: vec![css::length(40.0); 4],
+                gap: css::Size {
+                    width: css::length(0.0),
+                    height: css::length(10.0),
+                },
+                align_content: css::AlignContent::SPACE_BETWEEN,
+                ..Default::default()
+            },
+            &[a, b],
+        )
+        .unwrap();
+    tree.compute_layout(root, css::Size::MAX_CONTENT).unwrap();
+    assert_eq!(
+        [
+            tree.layout(a).unwrap().location.y as i32,
+            tree.layout(b).unwrap().location.y as i32
+        ],
+        expected,
+        "Taffy"
+    );
+}
+
+#[test]
+fn distributed_spanning_auto_margins_restyle_and_parent_alignment_update() {
+    let mut tree = Tree::<8>::new();
+    let root_style = |align, height| {
+        Style::new()
+            .width(Length::Fixed(100))
+            .height(Length::Fixed(height))
+            .rows(Track::fixed(40))
+            .row_gap(10)
+            .align_content(align)
+    };
+    let grid = tree
+        .grid(None, 2, root_style(Justify::SpaceBetween, 110))
+        .unwrap();
+    let child_style = |auto: (bool, bool)| {
+        Style::new()
+            .width(Length::Fixed(20))
+            .height(Length::Fixed(10))
+            .row_span(2)
+            .align_self(SelfAlign::End)
+            .margin_auto(false, auto.0, false, auto.1)
+    };
+    let child = tree.spacer(Some(grid), child_style((true, false))).unwrap();
+    let filler = Style::new()
+        .width(Length::Fixed(10))
+        .height(Length::Fixed(5));
+    tree.spacer(Some(grid), filler).unwrap();
+    tree.spacer(Some(grid), filler).unwrap();
+    let mut pixels = [0u16; 1];
+    let screen = Embedded::new(Frame::new(1, 1, &mut pixels).unwrap());
+    for (rtl, align, height, auto, want) in [
+        (false, Justify::SpaceBetween, 110, (true, false), 100),
+        (false, Justify::SpaceBetween, 110, (true, true), 50),
+        (true, Justify::SpaceAround, 110, (true, false), 95),
+        (true, Justify::Center, 110, (true, false), 90),
+        (false, Justify::SpaceEvenly, 120, (true, false), 100),
+        (false, Justify::SpaceBetween, 110, (false, true), 0),
+    ] {
+        tree.set_rtl(rtl);
+        tree.set_style(grid, root_style(align, height));
+        tree.set_style(child, child_style(auto));
+        tree.update(&screen, &Theme::DARK, Rect::new(0, 0, 100, height));
+        assert_eq!(
+            (tree.rect(child).unwrap().y, tree.rect(child).unwrap().h),
+            (want, 10),
+            "rtl={rtl}, align={align:?}, auto={auto:?}"
+        );
     }
 }

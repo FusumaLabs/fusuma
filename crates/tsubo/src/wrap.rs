@@ -244,6 +244,28 @@ impl LineShifts {
         lines: 0,
     };
 
+    /// Whether a spanning item's last row will have a safely recoverable end shift without another cursor walk.
+    #[must_use]
+    pub fn span_start_safe(self, grid: &Cols, first: u32, rows: u32, row_gap: u32) -> bool {
+        match self.how {
+            Justify::Start | Justify::Center | Justify::End => true,
+            _ => grid
+                .fixed_row_end(first.saturating_add(rows.saturating_sub(1)), row_gap)
+                .is_some(),
+        }
+    }
+
+    /// Shift for a span-end event: constant for Start/Center/End, or recovered from a non-degenerate uniform fixed row.
+    #[must_use]
+    pub fn span_end_shift(self, grid: &Cols, bottom: u32, row_gap: u32) -> Option<u32> {
+        match self.how {
+            Justify::Start | Justify::Center | Justify::End => Some(self.shift(0)),
+            _ => grid
+                .fixed_row_at_end(bottom, row_gap)
+                .map(|row| self.shift(row)),
+        }
+    }
+
     /// How far line `k` (from 0) moves down.
     #[must_use]
     pub fn shift(self, k: u32) -> u32 {
@@ -298,6 +320,31 @@ impl Cols {
     #[must_use]
     pub const fn count(&self) -> u32 {
         self.n as u32
+    }
+
+    /// The unsaturated end of a uniform fixed-height row with no distinct first row. `None` for zero row step,
+    /// unsupported row types, or an end that could collide with the cursor's saturated coordinate.
+    #[must_use]
+    pub fn fixed_row_end(&self, row: u32, row_gap: u32) -> Option<u32> {
+        let height = self.row_h.filter(|_| self.head.is_none())?;
+        let step = u128::from(height) + u128::from(row_gap);
+        if step == 0 {
+            return None;
+        }
+        let end = u128::from(height) + u128::from(row) * step;
+        (end < u128::from(u32::MAX)).then_some(end as u32)
+    }
+
+    /// Inverse of [`fixed_row_end`](Self::fixed_row_end), for a raw row-end event. Rejects saturated or ambiguous ends.
+    #[must_use]
+    pub fn fixed_row_at_end(&self, bottom: u32, row_gap: u32) -> Option<u32> {
+        let height = self.row_h.filter(|_| self.head.is_none())?;
+        let step = u64::from(height) + u64::from(row_gap);
+        if step == 0 || bottom == u32::MAX {
+            return None;
+        }
+        let delta = u64::from(bottom.checked_sub(height)?);
+        delta.is_multiple_of(step).then_some((delta / step) as u32)
     }
 
     /// How wide column `col` is.
@@ -1698,6 +1745,46 @@ mod tests {
         assert_eq!(child.item.natural, 40);
         assert_eq!(child.main_margin, (2, 1));
         assert_eq!(columns.flow_hint(0, &cell, &line), (40, false, false));
+    }
+
+    #[test]
+    fn distributed_span_row_recovery_rejects_ambiguous_coordinates() {
+        let fixed = Cols {
+            row_h: Some(40),
+            ..Cols::NONE
+        };
+        assert_eq!(fixed.fixed_row_end(0, 10), Some(40));
+        assert_eq!(fixed.fixed_row_end(1, 10), Some(90));
+        assert_eq!(fixed.fixed_row_end(7, 10), Some(390));
+        assert_eq!(fixed.fixed_row_at_end(390, 10), Some(7));
+        assert_eq!(fixed.fixed_row_at_end(391, 10), None);
+        assert_eq!(fixed.fixed_row_at_end(u32::MAX, 10), None);
+        assert_eq!(fixed.fixed_row_end(u32::MAX, 10), None);
+        let zero = Cols {
+            row_h: Some(0),
+            ..Cols::NONE
+        };
+        assert_eq!(zero.fixed_row_end(2, 0), None);
+        assert_eq!(zero.fixed_row_at_end(0, 0), None);
+        assert_eq!(zero.fixed_row_end(2, 10), Some(20));
+        assert_eq!(zero.fixed_row_at_end(20, 10), Some(2));
+        let header = Cols {
+            row_h: Some(40),
+            head: Some(10),
+            ..Cols::NONE
+        };
+        assert_eq!(header.fixed_row_end(1, 10), None);
+        assert_eq!(header.fixed_row_at_end(60, 10), None);
+        assert_eq!(Cols::NONE.fixed_row_end(0, 10), None);
+        let shifts = LineShifts {
+            how: Justify::SpaceBetween,
+            free: 20,
+            lines: 2,
+        };
+        assert!(shifts.span_start_safe(&fixed, 0, 2, 10));
+        assert_eq!(shifts.span_end_shift(&fixed, 90, 10), Some(20));
+        assert!(!shifts.span_start_safe(&header, 0, 2, 10));
+        assert_eq!(shifts.span_end_shift(&header, 90, 10), None);
     }
 
     #[test]

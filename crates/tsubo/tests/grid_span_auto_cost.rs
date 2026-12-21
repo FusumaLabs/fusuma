@@ -1,11 +1,12 @@
 //! Operation-count stress: auto-margin spans must not add another grid walk per item.
 use core::cell::Cell;
 use tsubo::tree::{Nodes, Style, layout};
-use tsubo::{Axis, Length, Rect, Size, Track};
+use tsubo::{Axis, Justify, Length, Rect, Size, Track};
 
 struct Counted {
     n: usize,
     auto: bool,
+    distributed: bool,
     styles: Cell<usize>,
     siblings: Cell<usize>,
     sizes: Vec<Size>,
@@ -22,6 +23,11 @@ impl Nodes for Counted {
                 cols: 4,
                 rows: Track::fixed(10),
                 row_gap: Some(2),
+                align_content: if self.distributed {
+                    Justify::SpaceBetween
+                } else {
+                    Justify::Start
+                },
                 width: Length::Fixed(400),
                 height: Length::Fixed((self.n as u32) * 20),
                 ..Style::DEFAULT
@@ -59,10 +65,11 @@ impl Nodes for Counted {
         self.rects[id] = rect;
     }
 }
-fn run(n: usize, auto: bool) -> (usize, usize, i32, i32) {
+fn run(n: usize, auto: bool, distributed: bool) -> (usize, usize, i32, i32) {
     let mut t = Counted {
         n,
         auto,
+        distributed,
         styles: Cell::new(0),
         siblings: Cell::new(0),
         sizes: vec![Size::default(); n + 1],
@@ -74,19 +81,33 @@ fn run(n: usize, auto: bool) -> (usize, usize, i32, i32) {
 #[test]
 fn spanning_auto_margins_do_not_add_per_item_walks() {
     for n in [1_000, 2_000, 4_000] {
-        let plain = run(n, false);
-        let auto = run(n, true);
-        assert_eq!(plain.2, 0);
-        assert_eq!(auto.2, 21);
-        assert_eq!(
-            auto.3,
-            ((n / 4 - 1) * 24 + 21) as i32,
-            "final empty row must flush its end event"
-        );
-        assert_eq!(auto.0, plain.0, "style reads n={n}");
-        assert_eq!(auto.1, plain.1, "sibling walks n={n}");
-        assert!(auto.0 <= 128 * n + 1024, "style reads n={n}: {}", auto.0);
-        assert!(auto.1 <= 128 * n + 1024, "sibling walks n={n}: {}", auto.1);
-        eprintln!("n={n}: style={}, sibling={}", auto.0, auto.1);
+        for distributed in [false, true] {
+            let plain = run(n, false, distributed);
+            let auto = run(n, true, distributed);
+            // Fixed rows use 6*n-2 pixels; distributed alignment spreads the remaining space over n/2 rows.
+            let free = if distributed { 14 * n + 2 } else { 0 };
+            let first_shift = if distributed { free / (n / 2 - 1) } else { 0 };
+            assert_eq!(plain.2, 0);
+            assert_eq!(auto.2, (21 + first_shift) as i32);
+            assert_eq!(
+                auto.3,
+                ((n / 4 - 1) * 24 + 21 + free) as i32,
+                "final empty row must flush its end event"
+            );
+            assert_eq!(
+                auto.0, plain.0,
+                "style reads n={n}, distributed={distributed}"
+            );
+            assert_eq!(
+                auto.1, plain.1,
+                "sibling walks n={n}, distributed={distributed}"
+            );
+            assert!(auto.0 <= 128 * n + 1024, "style reads n={n}: {}", auto.0);
+            assert!(auto.1 <= 128 * n + 1024, "sibling walks n={n}: {}", auto.1);
+            eprintln!(
+                "n={n}, distributed={distributed}: style={}, sibling={}",
+                auto.0, auto.1
+            );
+        }
     }
 }

@@ -67,8 +67,8 @@ pub struct Style {
     /// Room around the box: left, top, right, bottom.
     pub margin: [u32; 4],
     /// Which margins are `auto`: left, top, right, bottom. Grid inline auto margins take free space before `justify_self`.
-    /// Block auto margins take free space before `align_self` for single-row items and for row spans tracked within the first
-    /// 16 columns when `align_content` is Start, Center or End. Distributed alignment of row-spanning auto margins is not yet applied.
+    /// Block auto margins apply before `align_self` for single-row items and tracked row spans within the first 16 columns.
+    /// Distributed alignment for row-spanning auto margins requires uniform non-degenerate fixed rows with no special first row.
     pub auto_margin: [bool; 4],
     /// The least width and height.
     pub min: Size,
@@ -1590,11 +1590,6 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
     let mut cur = Cursor::new();
     let mut flow = None;
     let mut flow_row = 0;
-    // These alignments shift every row equally; distributed alignments need per-row end metadata.
-    let auto_spans = matches!(
-        st.align_content,
-        Justify::Start | Justify::Center | Justify::End
-    );
     loop {
         let next = {
             let kids = Kids {
@@ -1606,12 +1601,12 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
             wrap.next(&kids, inner.w, &grid, &mut cur)
         };
         while let Some((kid, bottom)) = cur.take_ended() {
-            if auto_spans {
+            if let Some(shift) = lines.span_end_shift(&grid, bottom, wrap.row_gap) {
                 let style = tree.style(kid);
                 let auto = (style.auto_margin[1], style.auto_margin[3]);
                 if auto.0 || auto.1 {
                     let rect = tree.rect(kid);
-                    let bottom = i64::from(inner.y) + i64::from(bottom) + i64::from(lines.shift(0));
+                    let bottom = i64::from(inner.y) + i64::from(bottom) + i64::from(shift);
                     let y = crate::wrap::grid_span_auto_top(
                         rect.y,
                         rect.h,
@@ -1688,8 +1683,13 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
         let span_auto = grid.count() > 0
             && cs.row_span > 1
             && cur.tracked_grid_span()
-            && auto_spans
-            && (auto.0 || auto.1);
+            && (auto.0 || auto.1)
+            && lines.span_start_safe(
+                &grid,
+                cur.lines().saturating_sub(1),
+                u32::from(cs.row_span),
+                wrap.row_gap,
+            );
         let (mut h, dy) = if span_auto {
             in_line(CrossAlign::Start, fixed, size.h, slot.line_h, m2h)
         } else if grid.count() > 0 && cs.row_span <= 1 {

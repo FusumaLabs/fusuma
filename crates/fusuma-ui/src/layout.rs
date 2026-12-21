@@ -4,7 +4,7 @@ use fusuma_render::{Rect, Size};
 
 use crate::theme::Theme;
 use crate::tree::{Axis, CrossAlign, Flags, Kind, Length, NOT_PLACED, Node, Sheet, Style, Tree};
-use tsubo::wrap::{Cell, Cells, ColumnCells, Cursor, Slot, Wrap};
+use tsubo::wrap::{Cell, Cells, Cols, ColumnCells, Cursor, LineShifts, Slot, Wrap};
 use tsubo::{Child, Cross, Extent, Item, Line, Stick, Sums, Track};
 use tsubo::{Intrinsic, SelfAlign};
 
@@ -978,14 +978,16 @@ impl<const N: usize> Tree<N> {
         i: usize,
         inner: Rect,
         cur: &mut Cursor<u16>,
-        shift: u32,
-        auto_spans: bool,
+        lines: LineShifts,
+        (grid, row_gap): (&Cols, u32),
     ) {
         while let Some((kid, bottom)) = cur.take_ended() {
             let k = usize::from(kid);
             let (st, r) = (self.nodes[k].style, self.nodes[k].rect);
             let auto = st.autos(true, false).1;
-            if auto_spans && (auto.0 || auto.1) {
+            if (auto.0 || auto.1)
+                && let Some(shift) = lines.span_end_shift(grid, bottom, row_gap)
+            {
                 let bottom = i64::from(inner.y)
                     + i64::from(bottom)
                     + i64::from(shift)
@@ -1122,14 +1124,9 @@ impl<const N: usize> Tree<N> {
         let mut cur = Cursor::new();
         let mut flow = None;
         let mut flow_row = 0;
-        // These alignments shift every row equally; distributed alignments need per-row end metadata.
-        let auto_spans = matches!(
-            st.content_align(),
-            tsubo::Justify::Start | tsubo::Justify::Center | tsubo::Justify::End
-        );
         loop {
             let next = wrap.next(&self.kids(i), inner.w, &grid, &mut cur);
-            self.stretch_spanning(i, inner, &mut cur, lines.shift(0), auto_spans);
+            self.stretch_spanning(i, inner, &mut cur, lines, (&grid, wrap.row_gap));
             let Some(Slot {
                 id,
                 x,
@@ -1182,8 +1179,13 @@ impl<const N: usize> Tree<N> {
             let span_auto = grid.count() > 0
                 && style.rspan_of() > 1
                 && cur.tracked_grid_span()
-                && auto_spans
-                && (auto.0 || auto.1);
+                && (auto.0 || auto.1)
+                && lines.span_start_safe(
+                    &grid,
+                    cur.lines().saturating_sub(1),
+                    style.rspan_of(),
+                    wrap.row_gap,
+                );
             let (h, dy) = if span_auto {
                 tsubo::wrap::in_line(CrossAlign::Start, fixed, s.h, line_h, m2h)
             } else if grid.count() > 0 && style.rspan_of() == 1 {
