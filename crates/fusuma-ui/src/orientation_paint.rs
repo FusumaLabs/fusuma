@@ -1,7 +1,7 @@
 //! Native canvas painting for the host-controlled orientation geometry.
 //!
 //! This is a painting primitive, not a complete interactive widget. The caller must pass the
-//! same immutable [`PixelGeometry`] snapshot to paint and hit testing.
+//! same immutable `PixelGeometry` snapshot to paint and hit testing.
 
 use fusuma_render::{PathCmd, Point, Rect, TextStyle};
 

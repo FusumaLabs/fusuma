@@ -386,6 +386,14 @@ tokens = ["color/surface", "color/border-strong", "item/hover-fill"]
 look = "A heading that opens and closes what is under it."
 
 [[component]]
+name = "hierarchy"
+group = "Navigation"
+kind = "layout"
+page = "Navigation"
+tokens = []
+look = "Groups controlled tree entries in a named hierarchy with scoped keyboard navigation."
+
+[[component]]
 name = "tree_item"
 group = "Navigation"
 kind = "drawn"

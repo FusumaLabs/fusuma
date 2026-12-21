@@ -2,7 +2,7 @@
 //!
 //! A body paints the projection and takes orbit gestures; individual transparent children expose
 //! axis and Home buttons to focus and semantics. Add the body first and the other parts in the
-//! order returned by [`Parts`], pinned at their bounds inside a square surface child. This is a
+//! order returned by `Parts`, pinned at their bounds inside a square surface child. This is a
 //! single-pointer control: the tree's cancellation must reach the captured child.
 //!
 //! Signed axes remain distinct semantic buttons and in fixed keyboard order even when their
