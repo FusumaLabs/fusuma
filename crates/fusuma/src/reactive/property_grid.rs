@@ -2,6 +2,7 @@
 
 use fusuma_ui::{Axis, BuildError, CrossAlign, Length, NodeId, Style, TextRole};
 
+use super::leaf::{FmtText, text_fmt};
 use super::{Children, Cx, View, ViewMarker, text};
 
 /// A proposed value for an application-owned property, identified by its stable key.
@@ -244,5 +245,66 @@ pub fn property_row<'a, M: Clone + 'a, V: View<M> + 'a>(
             text(status).caption(),
         ),
         style: Style::DEFAULT.width(Length::Fill(1)).gap(2).padding(4),
+    }
+}
+
+/// An aligned, non-editable property value formatted from a typed value.
+///
+/// The application owns the value and supplies it again when it changes. The value
+/// is rendered as ordinary static text, not a disabled text field; this row sends no
+/// edit messages and is not a keyboard focus stop. It has no selection or copy
+/// affordance. `label_width` and `narrow` have the same meaning as in [`property_row`].
+///
+/// Formatting uses the fixed-size [`fusuma_ui::SmallText`] buffer and truncates at
+/// a UTF-8 character boundary when the formatted value exceeds [`fusuma_ui::TEXT_CAP`]
+/// bytes. As with [`text_fmt`], an error returned by a `Display` implementation stops
+/// formatting. The caller should choose an appropriate display form, including units.
+/// The row does not implement mixed values or validation semantics.
+///
+/// # Example
+/// ```
+/// use fusuma::property_read_only;
+/// let row = property_read_only::<(), _>("Count", 42_u32, 100, false);
+/// # let _ = row;
+/// ```
+#[must_use]
+pub fn property_read_only<'a, M: Clone + 'a, T: core::fmt::Display + 'a>(
+    label: &'a str,
+    value: T,
+    label_width: u32,
+    narrow: bool,
+) -> impl View<M> + 'a {
+    let value = ReadOnlyText(text_fmt(format_args!("{value}")));
+    property_row(label, value, label_width, narrow, "")
+}
+
+/// Static text that will not reuse a foreign interactive or gesture-bearing node.
+struct ReadOnlyText(FmtText);
+
+impl ViewMarker for ReadOnlyText {}
+impl<M: Clone> View<M> for ReadOnlyText {
+    fn build<const N: usize, const K: usize>(
+        &self,
+        cx: &mut Cx<'_, M, N, K>,
+        parent: Option<NodeId>,
+    ) -> Result<NodeId, BuildError> {
+        self.0.build(cx, parent)
+    }
+
+    fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        if !cx.tree.is_label(node)
+            || !cx
+                .tree
+                .semantic(node)
+                .is_some_and(|s| !s.gestures && s.app_id.is_none())
+        {
+            cx.replace(self, node);
+            return;
+        }
+        // A previous static value may have carried its own style or disabled state.
+        cx.tree.set_enabled(node, true);
+        cx.tree.set_style(node, Style::DEFAULT);
+        cx.tree.set_class(node, 0);
+        self.0.rebuild(cx, node);
     }
 }

@@ -60,6 +60,15 @@ fn bounds(r: Rect) -> AkRect {
     )
 }
 
+// A static text target has no separate value property: retain both parts in its accessible name.
+fn labelled_static_text(label: &str, value: &str) -> String {
+    if value.is_empty() {
+        label.to_owned()
+    } else {
+        format!("{label}: {value}")
+    }
+}
+
 /// The AccessKit node of one widget (without its children).
 fn node(s: &Semantic<'_>) -> Node {
     let mut n = Node::new(role(s.role));
@@ -81,7 +90,11 @@ fn node(s: &Semantic<'_>) -> Node {
         _ => {}
     }
     if !s.accessible_label.is_empty() {
-        n.set_label(s.accessible_label);
+        if s.role == Role::Label {
+            n.set_label(labelled_static_text(s.accessible_label, s.name));
+        } else {
+            n.set_label(s.accessible_label);
+        }
     }
     if let Some(on) = s.checked {
         n.set_toggled(if on { Toggled::True } else { Toggled::False });

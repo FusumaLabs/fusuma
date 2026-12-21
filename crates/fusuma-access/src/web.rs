@@ -291,7 +291,14 @@ fn describe(s: &Row, parent: Role, inside: Role) -> (&'static str, String, Strin
     let on = |b: bool| if b { "true" } else { "false" };
     let mut text = String::new();
     if !s.accessible_label.is_empty() {
-        attr("aria-label", &s.accessible_label);
+        if s.role == Role::Label {
+            attr(
+                "aria-label",
+                &super::labelled_static_text(&s.accessible_label, &s.name),
+            );
+        } else {
+            attr("aria-label", &s.accessible_label);
+        }
     }
     let tag = match s.role {
         Role::Group | Role::Spacer => {
