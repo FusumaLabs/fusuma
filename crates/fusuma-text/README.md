@@ -4,6 +4,14 @@ Text for Fusuma: [Parley](https://github.com/linebender/parley) lays text out ov
 the answer (the size, and the glyphs with their positions) is cached, because a UI asks for the same few strings
 every frame. `no_std` with an allocator; it uses Parley's `libm` mode, so it builds for ESP-IDF.
 
+
+## Font weights
+
+Runtime Inter includes genuine 500/600 faces as `Font::SansMedium` and `Font::SansSemibold`;
+layout, measure and editing all use the same selected face. Other bundled sans families currently
+resolve those roles to their genuine regular/bold files. This is not a request for synthetic emboldening.
+
+
 ```toml
 fusuma-text = "0.3"
 fusuma-render = "0.3"

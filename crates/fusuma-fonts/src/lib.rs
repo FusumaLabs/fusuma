@@ -12,6 +12,8 @@ pub struct FontFile {
     pub family: &'static str,
     /// Whether this is the bold face of the family.
     pub bold: bool,
+    /// Numeric OpenType weight of this actual file, not a request for synthetic bold.
+    pub weight: u16,
     /// The TrueType data.
     pub data: &'static [u8],
 }
@@ -30,7 +32,7 @@ pub enum Role {
 pub struct Family {
     /// The id the catalog, the cargo feature and the settings use (`"roboto"`).
     pub id: &'static str,
-    /// The family name inside its files (`"Roboto"`).
+    /// The catalog family name (`"Roboto"`); individual files can have a different internal family.
     pub name: &'static str,
     /// What it is for.
     pub role: Role,
@@ -38,6 +40,10 @@ pub struct Family {
     pub about: &'static str,
     /// The regular face.
     pub regular: FontFile,
+    /// The medium face, when bundled for runtime shaping.
+    pub medium: Option<FontFile>,
+    /// The semibold face, when bundled for runtime shaping.
+    pub semibold: Option<FontFile>,
     /// The bold face (a sans has one).
     pub bold: Option<FontFile>,
     /// Its licence text (SIL Open Font License 1.1): ship it with any binary that bundles the family.
@@ -62,6 +68,10 @@ pub struct Preset {
 pub enum Face {
     /// The sans, regular.
     Sans,
+    /// The sans, medium (or the real regular face if unavailable).
+    SansMedium,
+    /// The sans, semibold (or the real bold face if unavailable).
+    SansSemibold,
     /// The sans, bold.
     SansBold,
     /// The mono.
@@ -113,11 +123,14 @@ pub fn family(id: &str) -> Option<&'static Family> {
     FAMILIES.iter().find(|f| f.id == id)
 }
 
-/// Every font file linked, regular and bold: what a text engine registers.
+/// Every linked face, including runtime-only weights: what a text engine registers.
 pub fn files() -> impl Iterator<Item = &'static FontFile> {
-    FAMILIES
-        .iter()
-        .flat_map(|f| core::iter::once(&f.regular).chain(f.bold.as_ref()))
+    FAMILIES.iter().flat_map(|f| {
+        core::iter::once(&f.regular)
+            .chain(f.medium.as_ref())
+            .chain(f.semibold.as_ref())
+            .chain(f.bold.as_ref())
+    })
 }
 
 impl FontSet {
@@ -168,12 +181,24 @@ impl FontSet {
         Ok(set)
     }
 
-    /// The family and file that draw `face`, if its family is set (a sans without a bold face draws bold with its
-    /// regular one).
+    /// The family and actual file that draw `face`, if its family is set. Missing medium falls back to
+    /// regular; missing semibold falls back to bold (or regular); missing bold falls back to regular.
     #[must_use]
     pub fn file(&self, face: Face) -> Option<(&'static Family, &'static FontFile)> {
         match face {
             Face::Sans => self.sans.map(|f| (f, &f.regular)),
+            Face::SansMedium => self
+                .sans
+                .map(|f| (f, f.medium.as_ref().unwrap_or(&f.regular))),
+            Face::SansSemibold => self.sans.map(|f| {
+                (
+                    f,
+                    f.semibold
+                        .as_ref()
+                        .or(f.bold.as_ref())
+                        .unwrap_or(&f.regular),
+                )
+            }),
             Face::SansBold => self
                 .sans
                 .map(|f| (f, f.bold.as_ref().unwrap_or(&f.regular))),
@@ -221,6 +246,40 @@ mod tests {
         assert_eq!(set.file(Face::Mono).unwrap().1.family, "JetBrains Mono");
         assert_eq!(FontSet::default(), set);
         assert_eq!(FontSet::NONE.file(Face::Sans), None);
+    }
+
+    #[test]
+    fn inter_runtime_weights_are_real_and_other_families_use_real_fallbacks() {
+        let inter = family("inter").unwrap();
+        let set = FontSet {
+            sans: Some(inter),
+            mono: None,
+        };
+        let regular = set.file(Face::Sans).unwrap().1;
+        let medium = set.file(Face::SansMedium).unwrap().1;
+        let semibold = set.file(Face::SansSemibold).unwrap().1;
+        let bold = set.file(Face::SansBold).unwrap().1;
+        if cfg!(feature = "runtime-weights") {
+            assert_eq!((medium.weight, semibold.weight), (500, 600));
+            assert_eq!(
+                (medium.family, semibold.family),
+                ("Inter Variable", "Inter Variable")
+            );
+            assert_ne!(medium.data, semibold.data);
+            assert_ne!(medium.data, regular.data);
+            assert_ne!(semibold.data, bold.data);
+        } else {
+            assert_eq!(medium.data, regular.data);
+            assert_eq!(semibold.data, bold.data);
+        }
+        if let Some(roboto) = family("roboto") {
+            let set = FontSet {
+                sans: Some(roboto),
+                mono: None,
+            };
+            assert_eq!(set.file(Face::SansMedium).unwrap().1.weight, 400);
+            assert_eq!(set.file(Face::SansSemibold).unwrap().1.weight, 700);
+        }
     }
 
     #[test]

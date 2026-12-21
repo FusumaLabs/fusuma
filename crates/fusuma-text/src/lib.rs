@@ -273,6 +273,8 @@ impl Default for TextEngine {
 const fn face(font: Font) -> Option<Face> {
     match font {
         Font::Sans => Some(Face::Sans),
+        Font::SansMedium => Some(Face::SansMedium),
+        Font::SansSemibold => Some(Face::SansSemibold),
         Font::SansBold => Some(Face::SansBold),
         Font::Mono => Some(Face::Mono),
         Font::Icons | Font::Bitmap => None,
@@ -350,8 +352,8 @@ impl TextEngine {
         if font == Font::Icons {
             return Some((fusuma_icons::FONT_FAMILY, 400.0));
         }
-        let (family, file) = self.set.file(face(font)?)?;
-        Some((family.name, if file.bold { 700.0 } else { 400.0 }))
+        let (_, file) = self.set.file(face(font)?)?;
+        Some((file.family, f32::from(file.weight)))
     }
 
     /// Whether `font` can be laid out here: a bitmap font never can (a backend draws that itself), and a
@@ -742,6 +744,77 @@ mod tests {
 
     fn engine() -> TextEngine {
         TextEngine::new()
+    }
+
+    #[test]
+    fn runtime_weights_select_the_actual_inter_files_and_cache_separately() {
+        let mut e = engine();
+        let set = *e.fonts();
+        let text = "Settings 123";
+        for (font, face, expected) in [
+            (Font::Sans, Face::Sans, 400),
+            (Font::SansMedium, Face::SansMedium, 500),
+            (Font::SansSemibold, Face::SansSemibold, 600),
+            (Font::SansBold, Face::SansBold, 700),
+        ] {
+            let file = set.file(face).unwrap().1;
+            assert_eq!(file.weight, expected);
+            let laid = e.layout(text, font, 32).unwrap();
+            assert_eq!(laid.runs.len(), 1);
+            assert_eq!(laid.runs[0].font.data.data(), file.data, "{font:?}");
+            let size = laid.size;
+            assert_eq!(e.measure(text, font, 32), Some(size));
+            let metrics = TextMetrics::new(32, 40);
+            let spacing = TextSpacing::new(metrics, 64);
+            assert_eq!(
+                e.layout_with_metrics(text, font, metrics).unwrap().runs[0]
+                    .font
+                    .data
+                    .data(),
+                file.data
+            );
+            assert_eq!(
+                e.layout_with_spacing(text, font, spacing).unwrap().runs[0]
+                    .font
+                    .data
+                    .data(),
+                file.data
+            );
+            let end = e
+                .caret_x_with_spacing(text, font, spacing, text.len())
+                .unwrap();
+            assert_eq!(
+                e.index_at_with_spacing(text, font, spacing, end),
+                Some(text.len())
+            );
+            assert!(
+                !e.selection_spans_with_spacing(text, font, spacing, 0, text.len())
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        let medium = e.layout(text, Font::SansMedium, 32).unwrap().runs[0]
+            .font
+            .data
+            .data()
+            .to_vec();
+        let semi = e.layout(text, Font::SansSemibold, 32).unwrap().runs[0]
+            .font
+            .data
+            .data()
+            .to_vec();
+        assert_ne!(medium, semi);
+        let set = FontSet::choose(None, Some("roboto"), None).unwrap();
+        e.set_fonts(set);
+        for (font, face) in [
+            (Font::SansMedium, Face::SansMedium),
+            (Font::SansSemibold, Face::SansSemibold),
+        ] {
+            assert_eq!(
+                e.layout(text, font, 32).unwrap().runs[0].font.data.data(),
+                set.file(face).unwrap().1.data
+            );
+        }
     }
 
     #[test]

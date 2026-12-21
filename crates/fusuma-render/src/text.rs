@@ -48,6 +48,10 @@ pub enum Font {
     /// The UI font (Inter when the `inter` font is bundled).
     #[default]
     Sans,
+    /// The medium UI face; unsupported families use their real regular face.
+    SansMedium,
+    /// The semibold UI face; unsupported families use their real bold face.
+    SansSemibold,
     /// The bold face of the UI font.
     SansBold,
     /// The fixed-width font (JetBrains Mono when bundled), for logs and code.

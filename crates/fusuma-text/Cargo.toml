@@ -20,7 +20,7 @@ icons = ["dep:fusuma-icons"]
 
 [dependencies]
 fusuma-render.workspace = true
-fusuma-fonts = { workspace = true, default-features = false }
+fusuma-fonts = { workspace = true, default-features = false, features = ["runtime-weights"] }
 fusuma-icons = { workspace = true, optional = true }
 # `libm`, never `std`: Parley's `std` feature pulls `memmap2`, which does not build for ESP-IDF, and system fonts
 # are not wanted here (the bundled ones are the point).

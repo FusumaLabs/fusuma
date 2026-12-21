@@ -17,11 +17,12 @@ assert_eq!(FontSet::NONE.sans, None);
 ```
 
 **A family is one cargo feature, opt-in**, so nobody pays flash for a font they do not use. A sans brings Regular
-and Bold, a mono one face. Sizes are of the Latin subsets:
+and Bold, a mono one face. Runtime text additionally links Inter Medium and Semibold; other sans families use
+real Regular for Medium and real Bold for Semibold. No synthetic bold is requested. Sizes are of the Latin subsets:
 
 | Feature | Family | Role | Regular + Bold |
 |---|---|---|---|
-| `inter` (default) | Inter | sans | 61 + 62 KB |
+| `inter` (default) | Inter | sans | 61 + 62 KB; runtime adds 96,076 + 96,212 bytes |
 | `roboto` | Roboto | sans | 62 + 62 KB |
 | `atkinson-hyperlegible` | Atkinson Hyperlegible Next | sans | 35 + 35 KB |
 | `ibm-plex-sans` | IBM Plex Sans | sans | 74 + 75 KB |
@@ -59,7 +60,11 @@ that is not linked names the feature that links it. With the `fusuma` facade: `f
 
 **Atlases** (feature `atlas`): every glyph of every linked face rasterised to 4-bit coverage at the line heights in
 `[fonts] sizes` of the file `FUSUMA_SETTINGS` names (else 10, 15 and 20), with `fusuma-text`'s em and baseline, about
-40 KB a face. sumie blends them; held to sumie drawing the same fonts at run time.
+40 KB a face. sumie blends them; held to sumie drawing the same fonts at run time. Only regular and bold
+atlases are generated: Medium uses regular and Semibold uses bold. Bitmap text ignores weight. Runtime and atlas
+pixels therefore intentionally differ for those roles. `fusuma-text` enables `runtime-weights` transitively;
+a dependency graph without runtime text does not embed the two new font files. Cargo feature unification can
+enable them if another dependency uses runtime text.
 
 ## The catalog
 
@@ -71,6 +76,15 @@ common punctuation and the euro sign. Not every family has the arrows; every one
 (B612 was tried and left out: no ș, ț or ă). Greek, Cyrillic, CJK and emoji are not included. A family the catalog
 names is checked at build time: its file must call itself by the catalog's name. Adding a family is a catalog entry,
 a cargo feature and `fonts.nu fetch`.
+
+The runtime Inter instances use the catalog's coverage, with `opsz=14`, `wght=500` and `wght=600`,
+from the `cosmic-text` 0.15.0 distribution of Inter 4.1 variable (`Version 4.001;git-9221beed3`). The variable file has SHA-256
+`4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf`; generation used HarfBuzz 15.0.0
+`hb-subset` with `--unicodes` set to the catalog coverage, `--layout-features='*'` and
+`--variations='opsz=14 wght=500'` (or `600`).
+The font retains the upstream `Inter Variable` family name and `Regular` style name; selection uses its actual
+OS/2 numeric weight. `scripts/fonts.nu fetch` regenerates the catalog's regular/bold files, not these two instances.
+The two notices for the original static and variable distributions are included in Inter's `OFL.txt`.
 
 ## Licence
 

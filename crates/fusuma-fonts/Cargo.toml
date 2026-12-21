@@ -22,6 +22,8 @@ default = ["preset-fusuma"]
 atlas = ["dep:ab_glyph", "dep:fusuma-atlas"]
 
 # One feature per family in fonts/catalog.toml (a test keeps the two in step). Sans families bring Regular and Bold.
+# Runtime shaping enables these automatically through fusuma-text; atlas-only builds do not embed them.
+runtime-weights = []
 inter = []
 roboto = []
 atkinson-hyperlegible = []

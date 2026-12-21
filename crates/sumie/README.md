@@ -34,6 +34,13 @@ Its width is also the row stride in stored values. RGB565 frames expose `u16` wo
 premultiplied RGBA8 as `0xAARRGGBB` `u32` words, not straight RGBA bytes. This view does not read back a GPU texture;
 GPU presentation uses `Gpu::texture()` on the same device instead.
 
+
+## Font weights
+
+Runtime vector text uses the actual selected medium/semibold Inter outline. Atlas-only text uses
+regular/bold atlases for those roles, respectively; the built-in bitmap font has no weight variants.
+
+
 ## Features
 
 No features are on by default.

@@ -354,11 +354,11 @@ pub struct Fonts {
 }
 
 impl Fonts {
-    /// Inter for text, Inter Bold for headings, JetBrains Mono for code, Lucide for icons (the text ones are
+    /// Inter for text, Inter Semibold for headings, JetBrains Mono for code, Lucide for icons (the text ones are
     /// the families the build linked for that role).
     pub const DEFAULT: Self = Self {
         body: Font::Sans,
-        title: Font::SansBold,
+        title: Font::SansSemibold,
         mono: Font::Mono,
         icons: Font::Icons,
     };
@@ -2393,7 +2393,7 @@ mod tests {
     fn each_text_role_has_its_font_and_scaling_keeps_the_fonts() {
         use fusuma_render::Font;
         let th = Theme::DARK;
-        assert_eq!(th.text_style(TextRole::Title).font, Font::SansBold);
+        assert_eq!(th.text_style(TextRole::Title).font, Font::SansSemibold);
         assert_eq!(th.text_style(TextRole::Body).font, Font::Sans);
         assert_eq!(th.text_style(TextRole::Caption).font, Font::Sans);
         assert_eq!(th.text_style(TextRole::Code).font, Font::Mono);

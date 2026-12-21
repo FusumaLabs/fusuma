@@ -127,7 +127,7 @@ fn m3_roles(m: &M3Roles) -> [(&'static str, Color); 23] {
 
 fn family(f: Font) -> &'static str {
     match f {
-        Font::Sans | Font::SansBold => "Inter",
+        Font::Sans | Font::SansMedium | Font::SansSemibold | Font::SansBold => "Inter",
         Font::Mono => "JetBrains Mono",
         Font::Bitmap => "Bitmap",
         Font::Icons => "Lucide",

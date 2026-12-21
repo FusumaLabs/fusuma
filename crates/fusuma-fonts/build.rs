@@ -111,7 +111,7 @@ fn main() {
             .map(|n| fonts.join(&f.id).join(n))
             .find(|p| p.exists())
             .unwrap_or_else(|| panic!("fonts/{}: no LICENSE.txt or OFL.txt", f.id));
-        let file = |weight: &str| {
+        let file = |weight: &str, name: &str, number: u16| {
             let path = fonts.join(&f.id).join(format!("{weight}.ttf"));
             let data = fs::read(&path).unwrap_or_else(|_| {
                 panic!(
@@ -120,26 +120,47 @@ fn main() {
                     f.id
                 )
             });
-            check_name(&data, &f.name, &path);
+            check_name(&data, name, &path);
+            let face = ttf_parser::Face::parse(&data, 0).unwrap();
+            assert_eq!(
+                face.weight().to_number(),
+                number,
+                "{}: wrong weight",
+                path.display()
+            );
             format!(
-                "FontFile {{ family: {:?}, bold: {}, data: include_bytes!({:?}) }}",
-                f.name,
+                "FontFile {{ family: {:?}, bold: {}, weight: {}, data: include_bytes!({:?}) }}",
+                name,
                 weight == "bold",
+                number,
                 path.display().to_string()
             )
         };
         let bold = if role == "Sans" {
-            format!("Some({})", file("bold"))
+            format!("Some({})", file("bold", &f.name, 700))
+        } else {
+            "None".into()
+        };
+        // The extra Inter instances are linked only for a runtime text engine. Atlas-only
+        // and no-alloc users retain the small regular/bold atlas domain.
+        let runtime = f.id == "inter" && env::var_os("CARGO_FEATURE_RUNTIME_WEIGHTS").is_some();
+        let medium = if runtime {
+            format!("Some({})", file("medium", "Inter Variable", 500))
+        } else {
+            "None".into()
+        };
+        let semibold = if runtime {
+            format!("Some({})", file("semibold", "Inter Variable", 600))
         } else {
             "None".into()
         };
         let _ = writeln!(
             src,
-            "    Family {{ id: {:?}, name: {:?}, role: Role::{role}, about: {:?}, regular: {}, bold: {bold}, licence: include_str!({:?}) }},",
+            "    Family {{ id: {:?}, name: {:?}, role: Role::{role}, about: {:?}, regular: {}, medium: {medium}, semibold: {semibold}, bold: {bold}, licence: include_str!({:?}) }},",
             f.id,
             f.name,
             f.about,
-            file("regular"),
+            file("regular", &f.name, 400),
             licence.display().to_string()
         );
     }

@@ -11,7 +11,14 @@ use crate::{Face, FontSet};
 #[must_use]
 pub fn for_face(set: &FontSet, face: Face, size: u32) -> Option<&'static Atlas> {
     let (family, file) = set.file(face)?;
-    Atlas::pick(ATLASES, family.id, file.bold, size)
+    // Runtime medium/semibold files have no generated atlases. Use the nearest
+    // existing regular/bold atlas, not the runtime file's `bold` metadata.
+    let bold = match face {
+        Face::SansMedium => false,
+        Face::SansSemibold => family.bold.is_some(),
+        _ => file.bold,
+    };
+    Atlas::pick(ATLASES, family.id, bold, size)
 }
 
 include!(concat!(env!("OUT_DIR"), "/atlas.rs"));
@@ -136,6 +143,8 @@ mod tests {
     #[test]
     fn a_face_of_a_set_finds_its_atlas_and_a_role_without_a_family_none() {
         let set = FontSet::default_set();
+        assert!(!for_face(&set, Face::SansMedium, 15).unwrap().bold);
+        assert!(for_face(&set, Face::SansSemibold, 15).unwrap().bold);
         let bold = for_face(&set, Face::SansBold, 15).unwrap();
         assert_eq!((bold.family, bold.bold, bold.line), ("inter", true, 15));
         assert_eq!(

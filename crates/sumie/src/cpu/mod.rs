@@ -2736,6 +2736,8 @@ fn atlas_for(
     use fusuma_fonts::Face;
     let face = match style.font {
         fusuma_render::Font::Sans => Face::Sans,
+        fusuma_render::Font::SansMedium => Face::SansMedium,
+        fusuma_render::Font::SansSemibold => Face::SansSemibold,
         fusuma_render::Font::SansBold => Face::SansBold,
         fusuma_render::Font::Mono => Face::Mono,
         // The icons are drawn from their shapes (`icon.rs`), not from an atlas.
@@ -7774,6 +7776,32 @@ mod atlas_text_tests {
             &TextStyle::new(size, Color::WHITE).font(font),
         )
         .unwrap();
+    }
+
+    #[test]
+    #[cfg(feature = "text")]
+    fn runtime_medium_and_semibold_paint_distinct_ink_and_reuse_correct_face() {
+        let mut r = screen(240, 56);
+        let text = "Settings 123";
+        let pictures: Vec<_> = [
+            Font::Sans,
+            Font::SansMedium,
+            Font::SansSemibold,
+            Font::SansBold,
+            Font::SansMedium,
+        ]
+        .into_iter()
+        .map(|font| {
+            let size = r.measure_text(text, &TextStyle::new(40, Color::WHITE).font(font));
+            assert!(size.w > 0 && size.h > 0);
+            paint(&mut r, text, font, 40);
+            grey(&r, 240, 56)
+        })
+        .collect();
+        assert_ne!(pictures[0], pictures[1]);
+        assert_ne!(pictures[1], pictures[2]);
+        assert_ne!(pictures[2], pictures[3]);
+        assert_eq!(pictures[1], pictures[4], "cache must remain face-specific");
     }
 
     #[test]
