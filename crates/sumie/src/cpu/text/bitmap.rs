@@ -349,6 +349,115 @@ mod tests {
     }
 
     #[test]
+    fn regression_block_fixture_decodes_every_texel_exactly() {
+        for (font, format) in [
+            (
+                include_bytes!("../../../tests/fonts/blocks_cbdt.ttf").as_slice(),
+                BitmapFormat::Cbdt,
+            ),
+            (
+                include_bytes!("../../../tests/fonts/blocks_sbix.ttf").as_slice(),
+                BitmapFormat::Sbix,
+            ),
+        ] {
+            let face = skrifa::FontRef::new(font).unwrap();
+            let glyph = BitmapStrikes::with_format(&face, format)
+                .unwrap()
+                .glyph_for_size(Size::new(16.0), GlyphId::new(8))
+                .unwrap();
+            assert_eq!((glyph.width, glyph.height), (8, 8));
+            let BitmapData::Png(data) = glyph.data else {
+                panic!("expected PNG strike")
+            };
+            let pixels = decode(data, 8, 8).unwrap();
+            for y in 0..8 {
+                for x in 0..8 {
+                    let expected = match (x < 4, y < 4) {
+                        (true, true) => [255, 0, 0, 255],
+                        (false, true) => [0, 255, 0, 128],
+                        (true, false) => [0, 0, 255, 0],
+                        (false, false) => [0, 0, 255, 255],
+                    };
+                    assert_eq!(pixels[y * 8 + x], expected, "texel {x},{y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn regression_original_two_by_two_strikes_keep_bilinear_alpha_and_color() {
+        // Independent expected mask values were cross-checked against the 50780629827
+        // CPU diagnostic. Tolerance 1 is for floating-point rounding across platforms.
+        for (data, origin, expected_alpha, samples) in [
+            (
+                include_bytes!("../../../tests/fonts/bitmap_cbdt.ttf").as_slice(),
+                (0, -4),
+                [
+                    78, 78, 48, 19, 202, 201, 125, 48, 83, 144, 201, 78, 0, 83, 202, 78,
+                ],
+                [
+                    (0, [255, 0, 0]),
+                    (5, [190, 65, 0]),
+                    (9, [109, 38, 109]),
+                    (10, [0, 65, 190]),
+                    (14, [0, 0, 255]),
+                ],
+            ),
+            (
+                include_bytes!("../../../tests/fonts/bitmap_sbix.ttf").as_slice(),
+                (2, -10),
+                [
+                    79, 190, 132, 74, 68, 164, 170, 134, 4, 14, 159, 193, 0, 2, 69, 85,
+                ],
+                [
+                    (0, [255, 0, 0]),
+                    (1, [253, 2, 0]),
+                    (6, [93, 77, 85]),
+                    (10, [6, 5, 244]),
+                    (14, [0, 0, 255]),
+                ],
+            ),
+        ] {
+            let mut glyphs = super::super::Glyphs::default();
+            assert!(glyphs.add_fallback(data));
+            let (font, id, size) = glyphs.with(|engine| {
+                let laid = engine
+                    .layout("\u{f0100}", fusuma_render::Font::Sans, 32)
+                    .unwrap();
+                let run = laid
+                    .runs
+                    .iter()
+                    .find(|r| r.font.data.data() == data)
+                    .unwrap();
+                (run.font.clone(), run.glyphs[0].id, run.size)
+            });
+            let mask = paint(&font, id, size, 0).expect("the original PNG must rasterize");
+            assert_eq!(
+                (mask.left, mask.top, mask.w, mask.h),
+                (origin.0, origin.1, 4, 4)
+            );
+            assert_eq!(mask.alpha.len(), expected_alpha.len());
+            for (index, (&actual, &expected)) in mask.alpha.iter().zip(&expected_alpha).enumerate()
+            {
+                assert!(
+                    actual.abs_diff(expected) <= 1,
+                    "alpha at {index}: {actual} != {expected}"
+                );
+            }
+            assert_eq!(mask.colors.len(), 16);
+            for (index, expected) in samples {
+                let color = mask.colors[index];
+                for (actual, expected) in [color.r, color.g, color.b].into_iter().zip(expected) {
+                    assert!(
+                        actual.abs_diff(expected) <= 1,
+                        "colour at {index}: {actual} != {expected}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn regression_invalid_nearest_strike_uses_the_next_best_png_strike() {
         let data = include_bytes!("../../../tests/fonts/fallback_sbix.ttf");
         let face = skrifa::FontRef::new(data).unwrap();

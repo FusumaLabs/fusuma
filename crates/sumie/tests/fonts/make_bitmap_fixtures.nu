@@ -5,6 +5,9 @@
 # Pinning its bytes avoids relying on external compression tools or versions.
 
 const SOURCE_SHA256 = '0441303144c314d46ee12cf9742f1dd3fcbcb42700e7c51dba7b1b689c1dd1d7'
+# An 8x8 PNG with 4x4 blocks of the same four texels; integration tests need opaque interiors.
+const BLOCK_IMAGE_HEX = '89504E470D0A1A0A0000000D4948445200000008000000080806000000C40FBE8B00000113494441547801010801F7FE00FF0000FFFF0000FFFF0000FFFF0000FF00FF008000FF008000FF008000FF008000FF0000FFFF0000FFFF0000FFFF0000FF00FF008000FF008000FF008000FF008000FF0000FFFF0000FFFF0000FFFF0000FF00FF008000FF008000FF008000FF008000FF0000FFFF0000FFFF0000FFFF0000FF00FF008000FF008000FF008000FF0080000000FF000000FF000000FF000000FF000000FFFF0000FFFF0000FFFF0000FFFF000000FF000000FF000000FF000000FF000000FFFF0000FFFF0000FFFF0000FFFF000000FF000000FF000000FF000000FF000000FFFF0000FFFF0000FFFF0000FFFF000000FF000000FF000000FF000000FF000000FFFF0000FFFF0000FFFF0000FFFF16E167A1DB30BB470000000049454E44AE426082'
+
 const IMAGE_HEX = '89504E470D0A1A0A0000000D494844520000000200000002080600000072B60D24000000154944415478DA63F8CFC0F01F081B18403410FF070038DE067B4C1422450000000049454E44AE426082'
 
 def u16 [n: int]: nothing -> binary { $n | into binary -e big | bytes at 6..7 }
@@ -91,8 +94,18 @@ def main [--source: path, --output: path] {
     let cblc = (bytes build (u16 3) (u16 0) (u32 1) $size (u16 8) (u16 8) (u32 8) (u16 1) (u16 17) (u32 4) (u32 0) (u32 ($data | bytes length)))
     let sbix_table = (ttf-table sbix $sbix)
     let cbdt_tables = [(ttf-table CBLC $cblc) (ttf-table CBDT $cbdt)]
+    # Separate large-block fixtures preserve strict near-opaque integration assertions while
+    # the original 2x2 fonts remain the interpolation and exact-texel test inputs.
+    let block_image = ($BLOCK_IMAGE_HEX | decode hex)
+    let block_payload = (bytes build 0x[00000000706e6720] $block_image)
+    let block_sbix = (bytes build (u16 1) (u16 0) (u32 1) (u32 12) (strike 16 $glyphs $block_payload))
+    let block_data = (bytes build 0x[0808000809] (u32 ($block_image | bytes length)) $block_image)
+    let block_cbdt = (bytes build (u16 3) (u16 0) $block_data)
+    let block_cblc = (bytes build (u16 3) (u16 0) (u32 1) $size (u16 8) (u16 8) (u32 8) (u16 1) (u16 17) (u32 4) (u32 0) (u32 ($block_data | bytes length)))
     mkdir $output
     let cases = [
+        {name: blocks_sbix.ttf, tables: ($core | append (ttf-table sbix $block_sbix))}
+        {name: blocks_cbdt.ttf, tables: ($core | append [(ttf-table CBLC $block_cblc) (ttf-table CBDT $block_cbdt)])}
         {name: bitmap_sbix.ttf, tables: ($core | append $sbix_table)}
         {name: fallback_sbix.ttf, tables: ($core | append (ttf-table sbix $fallback))}
         {name: bitmap_cbdt.ttf, tables: ($core | append $cbdt_tables)}

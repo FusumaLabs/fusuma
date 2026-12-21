@@ -7,6 +7,9 @@ use sumie::{Embedded, Frame32};
 
 static SBIX: &[u8] = include_bytes!("fonts/bitmap_sbix.ttf");
 static CBDT: &[u8] = include_bytes!("fonts/bitmap_cbdt.ttf");
+// 4x4 texel regions have opaque interiors even after bilinear/transform sampling.
+static BLOCK_SBIX: &[u8] = include_bytes!("fonts/blocks_sbix.ttf");
+static BLOCK_CBDT: &[u8] = include_bytes!("fonts/blocks_cbdt.ttf");
 static COLR: &[u8] = include_bytes!("fonts/colr_1.ttf");
 static HYBRID_CBDT: &[u8] = include_bytes!("fonts/hybrid_cbdt.ttf");
 static HYBRID_SBIX: &[u8] = include_bytes!("fonts/hybrid_sbix.ttf");
@@ -76,7 +79,7 @@ fn diagnose_bitmap_audit_pixels_by_font_and_target() {
 
 #[test]
 fn regression_cbdt_and_sbix_fallback_draw_the_embedded_colors() {
-    for font in [CBDT, SBIX] {
+    for font in [BLOCK_CBDT, BLOCK_SBIX] {
         let mut r = engine(font);
         paint(&mut r, Color::BLACK);
         let pixels: Vec<_> = (0..i32::from(H))
@@ -97,6 +100,35 @@ fn regression_cbdt_and_sbix_fallback_draw_the_embedded_colors() {
                 .any(|c| c.g > 200 && (80..=180).contains(&c.r) && (80..=180).contains(&c.b)),
             "missing half-transparent green glyph pixel"
         );
+    }
+}
+
+#[test]
+fn regression_original_two_by_two_strikes_blend_expected_sampled_colors() {
+    // These are independently calculated from the original RGBA texels and 16->26.446 ppem
+    // bilinear weights, then compared with the remote 50780629827 CPU diagnostic. Do not
+    // infer that the isolated red/blue texels must remain fully opaque after interpolation.
+    for (font, red, blue) in [
+        (CBDT, [255u8, 53, 53], [53u8, 53, 255]),
+        (SBIX, [254u8, 66, 65], [62u8, 66, 251]),
+    ] {
+        let mut r = engine(font);
+        paint(&mut r, Color::BLACK);
+        let pixels: Vec<_> = (0..i32::from(H))
+            .flat_map(|y| (0..i32::from(W)).map(move |x| (x, y)))
+            .map(|(x, y)| r.pixel(x, y).unwrap())
+            .collect();
+        for (name, expected) in [("red", red), ("blue", blue)] {
+            assert!(
+                pixels.iter().any(|pixel| {
+                    [pixel.r, pixel.g, pixel.b]
+                        .into_iter()
+                        .zip(expected)
+                        .all(|(actual, wanted)| actual.abs_diff(wanted) <= 1)
+                }),
+                "missing expected interpolated {name} sample {expected:?}"
+            );
+        }
     }
 }
 
@@ -135,7 +167,7 @@ fn regression_bitmap_text_with_zero_style_alpha_is_a_no_op() {
 
 #[test]
 fn regression_transformed_bitmap_text_keeps_its_fallback_font_and_colors() {
-    for font in [CBDT, SBIX] {
+    for font in [BLOCK_CBDT, BLOCK_SBIX] {
         let mut r = engine(font);
         assert!(r.transform(fusuma_render::Affine::scale(1.5, 1.5)).unwrap());
         paint(&mut r, Color::BLACK);
@@ -271,7 +303,7 @@ fn regression_gpu_bitmap_atlas_rotates_without_stale_colors() {
 
 #[test]
 fn regression_bitmap_glyphs_draw_on_rgb565() {
-    for font in [CBDT, SBIX] {
+    for font in [BLOCK_CBDT, BLOCK_SBIX] {
         let n = usize::from(W) * usize::from(H);
         let frame = sumie::Frame::new(W, H, vec![0u16; n]).unwrap();
         let mut r = Embedded::new(frame);
