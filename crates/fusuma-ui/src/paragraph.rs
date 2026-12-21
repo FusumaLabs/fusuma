@@ -24,8 +24,33 @@ impl Para {
     }
 }
 
+/// End of a bounded sequence that should not be split by an emergency word break. It keeps basic combining marks,
+/// variation selectors, emoji modifiers and explicit ZWJ chains together without allocation. This is deliberately not
+/// complete Unicode grapheme segmentation or shaping-cluster detection; other scripts still need a separate solution.
+fn emergency_group_end(text: &str, start: usize) -> usize {
+    let mut chars = text[start..].char_indices();
+    let Some((_, first)) = chars.next() else {
+        return start;
+    };
+    let mut end = start + first.len_utf8();
+    let mut joined = first == '\u{200d}';
+    for (offset, c) in chars {
+        // A space remains the paragraph's existing word boundary, even after a malformed ZWJ.
+        if c == ' ' {
+            break;
+        }
+        let extend = matches!(c as u32, 0x0300..=0x036f | 0xfe00..=0xfe0f | 0xe0100..=0xe01ef | 0x1f3fb..=0x1f3ff);
+        if !extend && c != '\u{200d}' && !joined {
+            break;
+        }
+        end = start + offset + c.len_utf8();
+        joined = c == '\u{200d}';
+    }
+    end
+}
+
 /// The lines of `text` that fit `width` pixels, as byte ranges, in order. A line is as many words as fit; a newline
-/// ends one; a word wider than `width` is broken after the characters that fit (at least one).
+/// ends one; a word wider than `width` is broken at a bounded text-group boundary (at least one group).
 pub(crate) struct Lines<'a, F: Fn(&str) -> u32> {
     text: &'a str,
     at: usize,
@@ -90,15 +115,16 @@ impl<F: Fn(&str) -> u32> Iterator for Lines<'_, F> {
                 // Not the spaces before the break: they are not part of the line.
                 Some(i) => line[..i].trim_end_matches(' ').len(),
                 None => {
-                    // One word that is too wide: as many characters as fit, and at least one.
-                    let mut cut = line.chars().next().map_or(0, char::len_utf8);
-                    for (i, c) in line.char_indices() {
-                        let e = i + c.len_utf8();
-                        if fits(&line[..e]) {
-                            cut = e;
-                        } else {
+                    // As many bounded groups as fit; emit the first whole group even when it is wider than the line.
+                    let mut cut = emergency_group_end(line, 0);
+                    let mut at = 0;
+                    while at < line.len() {
+                        let end = emergency_group_end(line, at);
+                        if !fits(&line[..end]) {
                             break;
                         }
+                        cut = end;
+                        at = end;
                     }
                     cut
                 }
@@ -387,6 +413,30 @@ mod tests {
             lines("éééé 日本語日本語", 3),
             ["ééé", "é", "日本語", "日本語"]
         );
+    }
+
+    #[test]
+    fn regression_emergency_break_keeps_basic_combining_sequence() {
+        assert_eq!(lines("e\u{301}x", 1), ["e\u{301}", "x"]);
+        assert_eq!(lines("ae\u{301}x", 2), ["a", "e\u{301}", "x"]);
+        assert_eq!(lines("e\u{301}x", 0), ["e\u{301}", "x"]);
+    }
+
+    #[test]
+    fn regression_emergency_break_keeps_zwj_sequence_and_makes_progress() {
+        let emoji = "👩\u{200d}💻";
+        assert_eq!(lines("👩\u{200d}💻x", 1), [emoji, "x"]);
+        assert_eq!(lines("👩\u{200d}💻x", 0), [emoji, "x"]);
+        assert_eq!(lines("👩\u{200d}💻\nX", 0), [emoji, "X"]);
+        assert_eq!(Lines::new("👩\u{200d}💻x", 0, six).count(), 2);
+    }
+
+    #[test]
+    fn regression_emergency_break_keeps_variation_and_skin_tone() {
+        assert_eq!(lines("✈\u{fe0f}x", 1), ["✈\u{fe0f}", "x"]);
+        assert_eq!(lines("👍🏽x", 1), ["👍🏽", "x"]);
+        assert_eq!(lines("a\u{200d} b", 0), ["a\u{200d}", "b"]);
+        assert_eq!(lines("abc", 1), ["a", "b", "c"]);
     }
 
     #[test]
