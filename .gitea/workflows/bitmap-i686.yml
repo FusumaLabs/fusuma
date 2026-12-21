@@ -1,0 +1,26 @@
+name: Optional bitmap i686
+
+# Manual dispatch only; this does not block or run on push, PR or merge queue.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bitmap-i686
+  cancel-in-progress: false
+
+jobs:
+  bitmap-i686:
+    name: 32-bit bitmap guard and CPU parity (optional)
+    # Gitea/Forgejo act_runner must map this exact label to a dedicated host runner.
+    runs-on: fusuma-i686-offline
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: false
+          persist-credentials: false
+      - name: Run offline preflight, parity and guard mutants
+        run: nu scripts/ci/bitmap_32bit_locked.nu /var/tmp/fusuma-eng13

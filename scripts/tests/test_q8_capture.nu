@@ -1,7 +1,7 @@
 #!/usr/bin/env nu
 # Synthetic controls only: no Cargo, renderer, GPU, container or disk-floor teardown.
 use std/assert
-use ../ci/q8_capture.nu [snapshot select-artifact validate-tree enough execute]
+use ../ci/q8_capture.nu [snapshot select-artifact validate-tree enough execute supervise]
 
 def rejects [f: closure] { assert (try { do $f; false } catch { true }) }
 
@@ -46,6 +46,17 @@ def main [] {
     let clean = (execute ['/usr/bin/env'] $root {PATH: '/usr/bin:/bin', Q8_FAKE: 'yes'})
     assert ($clean.stdout | str contains 'Q8_FAKE=yes')
     assert (not ($clean.stdout | str contains 'Q8_MUST_NOT_LEAK='))
+    let completed = (supervise { execute ['/usr/bin/printf' '%s' 'guarded'] $root {PATH: '/usr/bin:/bin'} } { 100 } 16 ($root | path join guard-ok.log) 10ms)
+    assert equal $completed.exit_code 0
+    assert equal $completed.stdout 'guarded'
+    for i in 0..9 {
+        let fast = (supervise { 42 } { 100 } 16 ($root | path join $"guard-fast-($i).log") 1ms)
+        assert equal $fast 42
+    }
+    let failed = (supervise { execute ['/usr/bin/false'] $root {PATH: '/usr/bin:/bin'} } { 100 } 16 ($root | path join guard-fail.log) 10ms)
+    assert ($failed.exit_code != 0)
+    rejects { supervise { sleep 10sec; 'unexpected' } { 15 } 16 ($root | path join guard-low.log) 10ms | ignore }
+    rejects { supervise { sleep 10sec; 'unexpected' } { error make {msg: 'fake df failure'} } 16 ($root | path join guard-df.log) 10ms | ignore }
     rm -r $root
     print 'Q8 Nushell runner: synthetic checks passed (no builds or renderer)'
 }

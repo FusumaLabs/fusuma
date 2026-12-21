@@ -4602,6 +4602,24 @@ mod tests {
     }
 
     #[test]
+    fn regression_text_page_field_has_a_stable_accessible_name() {
+        let (mut s, mut r) = app();
+        go(&mut s, Page::Text);
+        s.frame(&mut r).unwrap();
+        let field = s.widgets().field.unwrap();
+        let semantic = s.tree().semantic(field).unwrap();
+        assert_eq!(semantic.role, fusuma::Role::TextField);
+        assert_eq!(semantic.hint, "Text to submit");
+        tap(&mut s, field);
+        App::edit(&mut s, fusuma::Edit::SelectAll);
+        App::edit(&mut s, fusuma::Edit::Backspace);
+        s.frame(&mut r).unwrap();
+        let semantic = s.tree().semantic(field).unwrap();
+        assert_eq!(semantic.name, "");
+        assert_eq!(semantic.hint, "Text to submit");
+    }
+
+    #[test]
     fn the_text_page_edits_echoes_and_keeps_the_text_when_the_page_is_left() {
         let (mut s, mut r) = app();
         go(&mut s, Page::Text);
