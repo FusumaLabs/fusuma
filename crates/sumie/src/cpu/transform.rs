@@ -23,6 +23,9 @@ type Scratch = Embedded<Frame32<Vec<u32>>, Vec<u32>>;
 /// The widest or tallest scratch picture, in pixels: past that the drawing is cut to it.
 const MOST: i64 = 4096;
 
+/// Maximum number of source texels checked for the constant-image fast path.
+const UNIFORM_IMAGE_PIXELS: u64 = 256;
+
 /// Where a point of the outline (units of 1/256 px) goes under `xf`.
 pub(super) fn map_units(xf: Affine, (x, y): (i64, i64)) -> (i64, i64) {
     let u = fill::SUB as f32;
@@ -653,16 +656,18 @@ where
         image: &Image<'_>,
         rect: Rect,
     ) -> Result<(), Error<T::Error>> {
-        // One opaque texel is constant under nearest, bilinear and bicubic sampling.
-        // When the inverse footprint exceeds the bounded scratch, fill the same
-        // transformed edge directly inside the clip rather than truncating it.
-        if image.width() == 1
-            && image.height() == 1
+        // If every bounded source texel is the same opaque colour, Pad sampling
+        // is constant under nearest, bilinear and bicubic, without filter halos.
+        // Scan only when the inverse footprint exceeds the scratch limit.
+        if u64::from(image.width()) * u64::from(image.height()) <= UNIFORM_IMAGE_PIXELS
             && let Some([r, g, b, 255]) = image.pixel(0, 0)
             && let Some(inv) = inverse(xf)
         {
             let seen = bounds(inv, self.state.clip).intersect(&rect);
-            if i64::from(seen.w) > MOST || i64::from(seen.h) > MOST {
+            if (i64::from(seen.w) > MOST || i64::from(seen.h) > MOST)
+                && (0..image.height())
+                    .all(|y| (0..image.width()).all(|x| image.pixel(x, y) == Some([r, g, b, 255])))
+            {
                 return self.with_paths(|this, scratch| {
                     image_edge_in(&mut scratch.outline, rect, xf).map_err(|_| Error::TooComplex)?;
                     this.coverage_in(
@@ -1463,18 +1468,19 @@ mod tests {
 
     #[test]
     fn a_box_wider_or_taller_than_the_scratch_of_4096_is_put_as_far_as_the_scratch_reaches() {
-        // Two equal opaque pixels retain the general image path. Its scratch is cut to
-        // 4096: one pixel past is clamped, two past are not. The specialized 1x1
-        // opaque-texel path has separate full-versus-clipped regressions below.
-        let data = [255u8, 0, 0, 255, 255, 0, 0, 255];
+        // Two different opaque pixels retain the general image path. Its scratch is cut to
+        // 4096: one pixel past is clamped, two past are not. Uniform images have separate
+        // full-versus-clipped regressions below.
+        let data = [255u8, 0, 0, 255, 254, 0, 0, 255];
+        let second = Color::rgb(254, 0, 0);
         let img = Image::new(2, 1, &data).unwrap();
         let mut r = wide(5200, 6, BLACK);
         assert!(r.transform(Affine::scale(1.0, 2.0)).unwrap());
         r.draw_image_in(&img, Rect::new(0, 0, 5000, 2)).unwrap();
         for (x, y, want) in [
             (0, 0, RED),
-            (4095, 0, RED),
-            (4096, 3, RED),
+            (4095, 0, second),
+            (4096, 3, second),
             (4097, 0, BLACK),
             (4097, 3, BLACK),
             (4999, 0, BLACK),
@@ -1488,7 +1494,7 @@ mod tests {
         for (x, y, want) in [
             (0, 0, RED),
             (0, 4095, RED),
-            (3, 4096, RED),
+            (3, 4096, second),
             (0, 4097, BLACK),
             (3, 4097, BLACK),
             (0, 4999, BLACK),
@@ -1499,18 +1505,25 @@ mod tests {
     }
 
     #[test]
-    fn regression_large_opaque_single_pixel_image_matches_cropped_references() {
-        let data = [200u8, 30, 70, 255];
-        let image = Image::new(1, 1, &data).unwrap();
-        for (size, sampling) in [4095u16, 4096, 4097, 5000].into_iter().flat_map(|size| {
-            [
-                fusuma_render::Sampling::Nearest,
-                fusuma_render::Sampling::Bilinear,
-                fusuma_render::Sampling::Bicubic,
-            ]
-            .map(move |sampling| (size, sampling))
-        }) {
-            let image = image.sampling(sampling);
+    fn regression_large_uniform_opaque_images_match_cropped_references() {
+        for (size, sampling, source_w, source_h) in [4095u16, 4096, 4097, 5000]
+            .into_iter()
+            .flat_map(|size| {
+                [
+                    fusuma_render::Sampling::Nearest,
+                    fusuma_render::Sampling::Bilinear,
+                    fusuma_render::Sampling::Bicubic,
+                ]
+                .map(move |sampling| (size, sampling))
+            })
+            .flat_map(|(size, sampling)| {
+                [(1u32, 1u32), (2, 2), (16, 16)].map(move |(w, h)| (size, sampling, w, h))
+            })
+        {
+            let data = [200u8, 30, 70, 255].repeat(usize::try_from(source_w * source_h).unwrap());
+            let image = Image::new(source_w, source_h, &data)
+                .unwrap()
+                .sampling(sampling);
             for horizontal in [true, false] {
                 for shaped in [false, true] {
                     let (w, h) = if horizontal {
@@ -1573,7 +1586,7 @@ mod tests {
                     assert_eq!(
                         whole.target().pixels(),
                         parts.target().pixels(),
-                        "sampling={sampling:?}, size={size}, horizontal={horizontal}, shaped={shaped}"
+                        "source={source_w}×{source_h}, sampling={sampling:?}, size={size}, horizontal={horizontal}, shaped={shaped}"
                     );
                     if !shaped {
                         let (x, y) = if horizontal {
@@ -1589,59 +1602,88 @@ mod tests {
     }
 
     #[test]
-    fn regression_large_opaque_single_pixel_image_reflection_matches_clipped_parts() {
-        let data = [80u8, 160, 240, 255];
-        let image = Image::new(1, 1, &data).unwrap();
-        let area = Rect::new(0, 0, 5000, 2);
-        let xf = Affine([-1.0, 0.0, 0.0, 2.0, 5000.25, 0.0]);
-        let paint = |r: &mut Wide, clip: Rect| {
-            r.save().unwrap();
-            r.clip(clip).unwrap();
-            assert!(r.transform(xf).unwrap());
-            r.draw_image_in(&image, area).unwrap();
-            r.restore().unwrap();
-        };
-        let mut whole = wide(5002, 4, BLACK);
-        paint(&mut whole, Rect::new(0, 0, 5002, 4));
-        let mut parts = wide(5002, 4, BLACK);
-        for (x, width) in [
-            (0, 1000),
-            (1000, 1000),
-            (2000, 1000),
-            (3000, 1000),
-            (4000, 1002),
-        ] {
-            paint(&mut parts, Rect::new(x, 0, width, 4));
+    fn regression_large_uniform_opaque_image_reflection_matches_clipped_parts() {
+        for side in [1u32, 2] {
+            let data = [80u8, 160, 240, 255].repeat(usize::try_from(side * side).unwrap());
+            let image = Image::new(side, side, &data).unwrap();
+            let area = Rect::new(0, 0, 5000, 2);
+            let xf = Affine([-1.0, 0.0, 0.0, 2.0, 5000.25, 0.0]);
+            let paint = |r: &mut Wide, clip: Rect| {
+                r.save().unwrap();
+                r.clip(clip).unwrap();
+                assert!(r.transform(xf).unwrap());
+                r.draw_image_in(&image, area).unwrap();
+                r.restore().unwrap();
+            };
+            let mut whole = wide(5002, 4, BLACK);
+            paint(&mut whole, Rect::new(0, 0, 5002, 4));
+            let mut parts = wide(5002, 4, BLACK);
+            for (x, width) in [
+                (0, 1000),
+                (1000, 1000),
+                (2000, 1000),
+                (3000, 1000),
+                (4000, 1002),
+            ] {
+                paint(&mut parts, Rect::new(x, 0, width, 4));
+            }
+            assert_eq!(whole.target().pixels(), parts.target().pixels());
+            assert_eq!(at(&whole, 4999, 1), Color::rgb(80, 160, 240));
         }
-        assert_eq!(whole.target().pixels(), parts.target().pixels());
-        assert_eq!(at(&whole, 4999, 1), Color::rgb(80, 160, 240));
     }
 
     #[test]
-    fn regression_large_opaque_single_pixel_image_keeps_order_and_rgb565() {
-        let data = [255u8, 0, 0, 255];
-        let image = Image::new(1, 1, &data).unwrap();
-        let mut rgba = wide(5002, 4, BLACK);
-        assert!(rgba.transform(Affine::scale(1.0, 2.0)).unwrap());
-        rgba.draw_image_in(&image, Rect::new(0, 0, 5000, 2))
-            .unwrap();
-        rgba.fill_rect(Rect::new(4998, 0, 1, 2), 0, Color::rgb(0, 0, 255))
-            .unwrap();
-        assert_eq!(at(&rgba, 4997, 1), RED);
-        assert_eq!(at(&rgba, 4998, 1), Color::rgb(0, 0, 255));
-        assert_eq!(at(&rgba, 4999, 1), RED);
-        assert_eq!(at(&rgba, 5000, 1), BLACK);
+    fn regression_large_uniform_opaque_image_keeps_order_and_rgb565() {
+        for side in [1u32, 2] {
+            let data = [255u8, 0, 0, 255].repeat(usize::try_from(side * side).unwrap());
+            let image = Image::new(side, side, &data).unwrap();
+            let mut rgba = wide(5002, 4, BLACK);
+            assert!(rgba.transform(Affine::scale(1.0, 2.0)).unwrap());
+            rgba.draw_image_in(&image, Rect::new(0, 0, 5000, 2))
+                .unwrap();
+            rgba.fill_rect(Rect::new(4998, 0, 1, 2), 0, Color::rgb(0, 0, 255))
+                .unwrap();
+            assert_eq!(at(&rgba, 4997, 1), RED);
+            assert_eq!(at(&rgba, 4998, 1), Color::rgb(0, 0, 255));
+            assert_eq!(at(&rgba, 4999, 1), RED);
+            assert_eq!(at(&rgba, 5000, 1), BLACK);
 
-        let frame = super::super::Frame::new(5002, 4, vec![0u16; 5002 * 4]).unwrap();
-        let mut rgb565 = Embedded::new(frame);
-        assert!(rgb565.transform(Affine::scale(1.0, 2.0)).unwrap());
-        rgb565
-            .draw_image_in(&image, Rect::new(0, 0, 5000, 2))
-            .unwrap();
-        for x in [0, 4095, 4096, 4097, 4999] {
-            assert_eq!(rgb565.pixel(x, 1), Some(RED), "RGB565 x={x}");
+            let frame = super::super::Frame::new(5002, 4, vec![0u16; 5002 * 4]).unwrap();
+            let mut rgb565 = Embedded::new(frame);
+            assert!(rgb565.transform(Affine::scale(1.0, 2.0)).unwrap());
+            rgb565
+                .draw_image_in(&image, Rect::new(0, 0, 5000, 2))
+                .unwrap();
+            for x in [0, 4095, 4096, 4097, 4999] {
+                assert_eq!(rgb565.pixel(x, 1), Some(RED), "RGB565 x={x}");
+            }
+            assert_eq!(rgb565.pixel(5000, 1), Some(BLACK));
         }
-        assert_eq!(rgb565.pixel(5000, 1), Some(BLACK));
+    }
+
+    #[test]
+    fn regression_uniform_image_scan_is_bounded_and_checks_every_texel() {
+        fn far(data: &[u8], width: u32) -> Color {
+            let image = Image::new(width, 1, data).unwrap();
+            let mut r = wide(5002, 4, BLACK);
+            assert!(r.transform(Affine::scale(1.0, 2.0)).unwrap());
+            r.draw_image_in(&image, Rect::new(0, 0, 5000, 2)).unwrap();
+            assert_ne!(at(&r, 100, 1), BLACK);
+            at(&r, 4999, 1)
+        }
+        for n in [255u32, 256, 257] {
+            let data = [255u8, 0, 0, 255].repeat(usize::try_from(n).unwrap());
+            assert_eq!(
+                far(&data, n),
+                if n <= 256 { RED } else { BLACK },
+                "{n} source pixels"
+            );
+        }
+        for (index, channel) in [(0usize, 3usize), (1, 0), (127, 3), (255, 0), (255, 3)] {
+            let mut data = [255u8, 0, 0, 255].repeat(256);
+            data[index * 4 + channel] = 254;
+            assert_eq!(far(&data, 256), BLACK, "pixel {index}, channel {channel}");
+        }
     }
 
     #[test]

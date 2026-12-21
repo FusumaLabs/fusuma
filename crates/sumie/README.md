@@ -85,10 +85,10 @@ No features are on by default.
   `Capabilities` then report alpha and anti-aliasing. A target that cannot blend gets the pixels at least half
   covered, solid.
 - Under a non-translation affine transform, scratch-dependent draws use at most 4096 user pixels per axis and may be
-  truncated when the visible inverse footprint is larger. One exception is `draw_image_in` of an opaque 1×1 image,
-  for all sampling modes, which uses the clip-first transformed edge without an oversized scratch. Multi-pixel and
-  translucent images, `fill_image`, text, gradients, shaders and effects retain the scratch limit; general tiling and
-  filter halos are not implemented.
+  truncated when the visible inverse footprint is larger. One exception is `draw_image_in` of an opaque uniform image
+  with at most 256 source pixels, for all sampling modes, which uses the clip-first transformed edge without an oversized
+  scratch. Nonuniform, translucent and larger images, `fill_image`, text, gradients, shaders and effects retain the
+  scratch limit; general tiling and filter halos are not implemented.
 
 **Styled strokes.** `Renderer::stroke_path_styled` accepts `StrokeStyle::new(width)` with typed caps, joins, miter
 limit and an optional dash array and phase. The default solid style delegates to the existing stroke unchanged.

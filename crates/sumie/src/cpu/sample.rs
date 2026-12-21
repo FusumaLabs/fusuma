@@ -245,6 +245,34 @@ mod tests {
     }
 
     #[test]
+    fn opaque_uniform_four_texels_are_constant_for_every_bilinear_and_bicubic_phase() {
+        // Both actual pixels and the padded taps are visited at every fractional phase.
+        let rgba = [1u8, 127, 254, 255];
+        let pixels = [
+            1u8, 127, 254, 255, 1, 127, 254, 255, 1, 127, 254, 255, 1, 127, 254, 255,
+        ];
+        let image = Image::new(2, 2, &pixels).unwrap();
+        let axis = Axis {
+            start: 0,
+            shown: 512,
+            len: 2,
+            extend: Extend::Pad,
+        };
+        for sampling in [Sampling::Bilinear, Sampling::Bicubic] {
+            for y in 128..384 {
+                let rows = Rows::new(&axis, y, sampling);
+                for x in 128..384 {
+                    assert_eq!(
+                        sample(&image, &axis, &rows, x, sampling),
+                        rgba,
+                        "{sampling:?} ({x}, {y})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_cubic_weights_sum_to_one_and_are_mitchells() {
         for f in 0..256 {
             let w = cubic(f);
