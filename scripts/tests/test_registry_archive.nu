@@ -36,7 +36,7 @@ def inventory [f: record] {
     {source_revision: $f.revision, version: '1.2.3', packages: $packages} | to json --raw | save --force --raw $f.manifest
 }
 
-def fixture [] {
+export def fixture [] {
     let root = $'/tmp/sumie/registry-archive-fixture-(random uuid)'
     let repo = ($root | path join 'repo')
     let registry = ($root | path join 'registry')
@@ -77,7 +77,7 @@ version = "1.2.3"
     $f
 }
 
-def check [f: record] {
+export def check [f: record] {
     let att = (verify-attribution $f.receipt $f.registry $f.output $f.repo $f.revision '1.2.3')
     verify-archives $att $f.manifest
 }
