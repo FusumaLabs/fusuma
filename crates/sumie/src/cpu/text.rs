@@ -15,6 +15,9 @@ use skrifa::outline::{DrawSettings, HintingInstance, HintingOptions, OutlinePen}
 
 use crate::raster::fill;
 
+#[cfg(feature = "bitmap-color")]
+mod bitmap;
+
 /// How many places a glyph is drawn at within a pixel, across: Vello places glyphs at their exact `x`, and a
 /// sixteenth keeps every case of the oracle within its tolerance where a quarter (`glifo`'s atlas) does not.
 const STEPS: f32 = 16.0;
@@ -34,6 +37,9 @@ const HINTING: HintingOptions = HintingOptions {
 const KEPT: usize = 4096;
 /// Bound eviction work for one insertion, even when every entry was recently used.
 const EVICT_PROBES: usize = 8;
+/// Feature-only limit on the combined owned capacities of cached bitmap color payloads.
+#[cfg(feature = "bitmap-color")]
+const BITMAP_PAYLOAD_BUDGET: usize = 8 * 1024 * 1024;
 
 /// What a mask is the coverage of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -60,7 +66,8 @@ pub(super) struct Mask {
     pub h: u32,
     pub alpha: Vec<u8>,
     pub colors: Vec<fusuma_render::Color>,
-    /// Which mask this is, from 1 up, while it is kept; 0 for one not kept. (The GPU engine keeps masks by it.)
+    /// Identity from 1 up for masks sent to the GPU; 0 for masks not assigned one. Even a bitmap that does not fit
+    /// the CPU cache gets a fresh identity, so GPU atlas entries cannot alias its successor before the counter wraps.
     #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
     pub serial: u64,
 }
@@ -70,39 +77,138 @@ pub(super) struct Mask {
 struct MaskCache {
     entries: BTreeMap<Key, CachedMask>,
     order: VecDeque<Key>,
+    #[cfg(feature = "bitmap-color")]
+    bitmap_bytes: usize,
 }
 
 #[derive(Debug)]
 struct CachedMask {
     mask: Mask,
     recent: bool,
+    #[cfg(feature = "bitmap-color")]
+    bitmap_bytes: usize,
 }
 
 impl MaskCache {
-    fn get_or_insert(&mut self, key: Key, make: impl FnOnce() -> Mask) -> &Mask {
+    /// Keep the original count-only clock for all masks, including feature-off builds.
+    fn trim_count(&mut self) -> usize {
+        let mut probes = 0;
         // At most eight probes before the next glyph, including when it is a hit.
         // One insertion may temporarily take the cache to KEPT + 1 entries.
         if self.entries.len() > KEPT {
             for probe in 0..EVICT_PROBES {
+                probes += 1;
                 let oldest = self.order.pop_front().expect("each cached mask is queued");
                 let entry = self.entries.get_mut(&oldest).expect("queued mask exists");
                 if !entry.recent || probe + 1 == EVICT_PROBES {
-                    self.entries.remove(&oldest);
+                    let removed = self.entries.remove(&oldest).expect("queued mask exists");
+                    #[cfg(feature = "bitmap-color")]
+                    {
+                        self.bitmap_bytes -= removed.bitmap_bytes;
+                    }
+                    #[cfg(not(feature = "bitmap-color"))]
+                    let _ = removed;
                     break;
                 }
                 entry.recent = false;
                 self.order.push_back(oldest);
             }
         }
+        probes
+    }
+
+    fn get_or_insert(&mut self, key: Key, make: impl FnOnce() -> Mask) -> &Mask {
+        self.trim_count();
         let entry = self.entries.entry(key).or_insert_with(|| {
             self.order.push_back(key);
             CachedMask {
                 mask: make(),
                 recent: true,
+                #[cfg(feature = "bitmap-color")]
+                bitmap_bytes: 0,
             }
         });
         entry.recent = true;
         &entry.mask
+    }
+
+    /// Bitmap capacity only; ordinary/COLR masks retain their existing count-only policy.
+    #[cfg(feature = "bitmap-color")]
+    fn bitmap_payload_from_capacities(alpha: usize, colors: usize) -> Option<usize> {
+        colors
+            .checked_mul(core::mem::size_of::<fusuma_render::Color>())?
+            .checked_add(alpha)
+    }
+
+    #[cfg(feature = "bitmap-color")]
+    fn bitmap_payload(mask: &Mask) -> Option<usize> {
+        Self::bitmap_payload_from_capacities(mask.alpha.capacity(), mask.colors.capacity())
+    }
+
+    /// Make room with at most eight clock probes; don't scan or evict ordinary masks to fit a bitmap.
+    #[cfg(feature = "bitmap-color")]
+    fn trim_bitmap(&mut self, bytes: usize, limit: usize, remaining_probes: usize) {
+        for probe in 0..remaining_probes {
+            if self.bitmap_bytes <= limit.saturating_sub(bytes) {
+                break;
+            }
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            let entry = self.entries.get_mut(&oldest).expect("queued mask exists");
+            if entry.bitmap_bytes != 0 && (!entry.recent || probe + 1 == remaining_probes) {
+                let removed = self.entries.remove(&oldest).expect("queued mask exists");
+                self.bitmap_bytes -= removed.bitmap_bytes;
+            } else {
+                if entry.bitmap_bytes != 0 {
+                    entry.recent = false;
+                }
+                self.order.push_back(oldest);
+            }
+        }
+    }
+
+    /// A bitmap that does not fit is borrowed only until its caller's draw callback returns.
+    #[cfg(feature = "bitmap-color")]
+    fn get_or_insert_bitmap<'a>(
+        &'a mut self,
+        key: Key,
+        make: impl FnOnce() -> (Mask, bool),
+        transient: &'a mut Option<Mask>,
+        limit: usize,
+    ) -> &'a Mask {
+        let probes = self.trim_count();
+        if self.entries.contains_key(&key) {
+            let entry = self.entries.get_mut(&key).expect("key exists");
+            entry.recent = true;
+            return &entry.mask;
+        }
+        let (mask, is_bitmap) = make();
+        if !is_bitmap {
+            return self.get_or_insert(key, || mask);
+        }
+        let Some(bytes) = Self::bitmap_payload(&mask) else {
+            *transient = Some(mask);
+            return transient.as_ref().expect("transient mask just set");
+        };
+        if bytes <= limit {
+            self.trim_bitmap(bytes, limit, EVICT_PROBES - probes);
+        }
+        if bytes > limit || self.bitmap_bytes > limit - bytes {
+            *transient = Some(mask);
+            return transient.as_ref().expect("transient mask just set");
+        }
+        self.order.push_back(key);
+        self.bitmap_bytes += bytes;
+        self.entries.insert(
+            key,
+            CachedMask {
+                mask,
+                recent: true,
+                bitmap_bytes: bytes,
+            },
+        );
+        &self.entries.get(&key).expect("inserted mask").mask
     }
 }
 
@@ -343,11 +449,22 @@ impl Glyphs {
                     sub,
                     fg,
                 };
-                let mask = masks.get_or_insert(key, || {
+                let make = || {
                     *serial += 1;
-                    let made = if color
-                        && let Some(m) = paint_color(&run.font, g.id, run.size, sub, fg)
-                    {
+                    let made = if color {
+                        paint_color(&run.font, g.id, run.size, sub, fg)
+                    } else {
+                        None
+                    };
+                    #[cfg(feature = "bitmap-color")]
+                    let (made, is_bitmap) = if made.is_some() {
+                        (made, false)
+                    } else {
+                        let bitmap = bitmap::paint(&run.font, g.id, run.size, sub);
+                        let is_bitmap = bitmap.is_some();
+                        (bitmap, is_bitmap)
+                    };
+                    let made = if let Some(m) = made {
                         m
                     } else {
                         let hint_key = (font, ppem);
@@ -359,11 +476,26 @@ impl Glyphs {
                             .or_insert_with(|| hinting(&run.font, run.size));
                         rasterize(&run.font, g.id, run.size, sub, hint.as_ref()).unwrap_or_default()
                     };
-                    Mask {
+                    let mask = Mask {
                         serial: *serial,
                         ..made
+                    };
+                    #[cfg(feature = "bitmap-color")]
+                    {
+                        (mask, is_bitmap)
                     }
-                });
+                    #[cfg(not(feature = "bitmap-color"))]
+                    {
+                        mask
+                    }
+                };
+                #[cfg(feature = "bitmap-color")]
+                let mut transient = None;
+                #[cfg(feature = "bitmap-color")]
+                let mask =
+                    masks.get_or_insert_bitmap(key, make, &mut transient, BITMAP_PAYLOAD_BUDGET);
+                #[cfg(not(feature = "bitmap-color"))]
+                let mask = masks.get_or_insert(key, make);
                 if mask.w > 0 {
                     each(Placed { at: (px, py), mask });
                 }
@@ -725,6 +857,25 @@ mod tests {
         assert!(from_colr);
     }
 
+    #[cfg(all(feature = "png", not(feature = "bitmap-color")))]
+    #[test]
+    fn regression_png_alone_does_not_enable_bitmap_glyphs() {
+        for font in [
+            include_bytes!("../../tests/fonts/bitmap_cbdt.ttf").as_slice(),
+            include_bytes!("../../tests/fonts/bitmap_sbix.ttf").as_slice(),
+        ] {
+            let mut glyphs = Glyphs::new(FontSet::default());
+            assert!(glyphs.add_fallback(font));
+            let (_, placed) = lay(&mut glyphs, "\u{f0100}", 32, (0.0, 0.0));
+            assert_eq!(placed.len(), 1, "fixture must have a drawable outline");
+            assert!(
+                placed[0].1.colors.is_empty(),
+                "png alone must not select embedded color"
+            );
+            assert!(placed[0].1.alpha.iter().any(|&a| a != 0));
+        }
+    }
+
     #[test]
     fn glyphs_say_how_many_masks_they_keep() {
         let mut g = Glyphs::default();
@@ -886,6 +1037,192 @@ mod tests {
                 glyphs.masks.entries.len()
             );
         }
+    }
+
+    #[cfg(feature = "bitmap-color")]
+    fn bitmap_cache_key(glyph: u32) -> Key {
+        Key {
+            font: (123, 0),
+            glyph,
+            ppem: 16,
+            sub: 0,
+            fg: 0,
+        }
+    }
+
+    #[cfg(feature = "bitmap-color")]
+    fn bitmap_cache_mask(serial: u64) -> Mask {
+        // Capacity is intentionally greater than length; accounting lengths would miss retained memory.
+        Mask {
+            w: 1,
+            h: 1,
+            alpha: Vec::with_capacity(17),
+            colors: Vec::with_capacity(13),
+            serial,
+            ..Mask::default()
+        }
+    }
+
+    #[cfg(feature = "bitmap-color")]
+    #[test]
+    fn regression_bitmap_cache_tracks_capacity_reuse_and_incremental_eviction() {
+        let mut cache = MaskCache::default();
+        let first = bitmap_cache_mask(101);
+        let bytes = MaskCache::bitmap_payload(&first).unwrap();
+        assert!(bytes >= 17 + 13 * core::mem::size_of::<fusuma_render::Color>());
+        let mut temp = None;
+        let m = cache.get_or_insert_bitmap(bitmap_cache_key(1), || (first, true), &mut temp, bytes);
+        assert_eq!(m.serial, 101);
+        assert!(temp.is_none());
+        assert_eq!(cache.bitmap_bytes, bytes);
+        let mut temp = None;
+        let m = cache.get_or_insert_bitmap(
+            bitmap_cache_key(1),
+            || panic!("a cache hit must not decode"),
+            &mut temp,
+            bytes,
+        );
+        assert_eq!(m.serial, 101);
+        assert_eq!(cache.bitmap_bytes, bytes);
+        let mut temp = None;
+        let second = bitmap_cache_mask(102);
+        assert_eq!(MaskCache::bitmap_payload(&second), Some(bytes));
+        let m =
+            cache.get_or_insert_bitmap(bitmap_cache_key(2), || (second, true), &mut temp, bytes);
+        assert_eq!(m.serial, 102);
+        assert!(temp.is_none());
+        assert!(!cache.entries.contains_key(&bitmap_cache_key(1)));
+        assert!(cache.entries.contains_key(&bitmap_cache_key(2)));
+        assert_eq!(cache.bitmap_bytes, bytes);
+        assert_eq!(cache.entries.len(), cache.order.len());
+    }
+
+    #[cfg(feature = "bitmap-color")]
+    #[test]
+    fn regression_bitmap_budget_is_hard_even_when_clock_cannot_evict_in_eight_probes() {
+        let mut cache = MaskCache::default();
+        for glyph in 0..EVICT_PROBES as u32 {
+            cache.get_or_insert(bitmap_cache_key(glyph), Mask::default);
+        }
+        let stored = bitmap_cache_mask(111);
+        let bytes = MaskCache::bitmap_payload(&stored).unwrap();
+        let mut temp = None;
+        cache.get_or_insert_bitmap(bitmap_cache_key(100), || (stored, true), &mut temp, bytes);
+        assert_eq!(cache.bitmap_bytes, bytes);
+        for serial in [112, 113] {
+            let mut temp = None;
+            let m = cache.get_or_insert_bitmap(
+                bitmap_cache_key(200),
+                || (bitmap_cache_mask(serial), true),
+                &mut temp,
+                bytes,
+            );
+            assert_eq!(
+                m.serial, serial,
+                "an unretained glyph must receive a fresh GPU atlas identity"
+            );
+            assert!(temp.is_some());
+            assert!(!cache.entries.contains_key(&bitmap_cache_key(200)));
+            assert!(cache.bitmap_bytes <= bytes);
+            // Return the clock to the same ordinary keys for the next re-decode.
+            cache.order.rotate_right(EVICT_PROBES);
+        }
+        assert_eq!(cache.entries.len(), cache.order.len());
+    }
+
+    #[cfg(feature = "bitmap-color")]
+    #[test]
+    fn regression_real_unretained_bitmap_is_redrawn_with_fresh_atlas_identity() {
+        let mut glyphs = Glyphs::new(FontSet::default());
+        assert!(glyphs.add_fallback(include_bytes!("../../tests/fonts/bitmap_sbix.ttf")));
+        for glyph in 0..EVICT_PROBES as u32 {
+            glyphs
+                .masks
+                .get_or_insert(bitmap_cache_key(glyph), Mask::default);
+        }
+        // A feature-only bitmap ballast occupies almost the entire budget, behind the ordinary
+        // masks in the clock. It is not drawn; its actual Vec capacity is what is accounted.
+        let ballast = Mask {
+            alpha: Vec::with_capacity(BITMAP_PAYLOAD_BUDGET - 256),
+            ..Mask::default()
+        };
+        let mut temp = None;
+        glyphs.masks.get_or_insert_bitmap(
+            bitmap_cache_key(100),
+            || (ballast, true),
+            &mut temp,
+            BITMAP_PAYLOAD_BUDGET,
+        );
+        assert!(temp.is_none());
+        let used = glyphs.masks.bitmap_bytes;
+        assert!(used <= BITMAP_PAYLOAD_BUDGET);
+        let (_, first) = lay(&mut glyphs, "\u{f0100}", 192, (0.0, 0.0));
+        assert_eq!(first.len(), 1);
+        assert!(
+            !first[0].1.colors.is_empty(),
+            "the fallback fixture must draw a bitmap"
+        );
+        assert!(MaskCache::bitmap_payload(&first[0].1).unwrap() > BITMAP_PAYLOAD_BUDGET - used);
+        assert_eq!(
+            glyphs.masks.bitmap_bytes, used,
+            "the first bitmap must be transient"
+        );
+        // Restore the ordinary keys at the clock front to make the repeated draw transient too.
+        glyphs.masks.order.rotate_right(EVICT_PROBES);
+        let (_, second) = lay(&mut glyphs, "\u{f0100}", 192, (0.0, 0.0));
+        assert_eq!(second.len(), 1);
+        assert_ne!(first[0].1.serial, 0);
+        assert_ne!(first[0].1.serial, second[0].1.serial);
+        assert_eq!(first[0].1.alpha, second[0].1.alpha);
+        assert_eq!(first[0].1.colors, second[0].1.colors);
+        assert_eq!(
+            glyphs.masks.bitmap_bytes, used,
+            "neither bitmap may enter the cache"
+        );
+    }
+
+    #[cfg(feature = "bitmap-color")]
+    #[test]
+    fn regression_bitmap_oversize_and_capacity_overflow_never_enter_cache() {
+        assert_eq!(
+            MaskCache::bitmap_payload_from_capacities(usize::MAX, 1),
+            None
+        );
+        assert_eq!(
+            MaskCache::bitmap_payload_from_capacities(0, usize::MAX),
+            None
+        );
+        assert_eq!(MaskCache::bitmap_payload_from_capacities(0, 0), Some(0));
+        let mut cache = MaskCache::default();
+        let mask = bitmap_cache_mask(55);
+        let bytes = MaskCache::bitmap_payload(&mask).unwrap();
+        let mut temp = None;
+        let m =
+            cache.get_or_insert_bitmap(bitmap_cache_key(1), || (mask, true), &mut temp, bytes - 1);
+        assert_eq!(m.serial, 55);
+        assert!(temp.is_some());
+        assert_eq!(cache.bitmap_bytes, 0);
+        assert!(cache.entries.is_empty());
+        assert!(cache.order.is_empty());
+    }
+
+    #[cfg(feature = "bitmap-color")]
+    #[test]
+    fn regression_count_clock_removal_debits_bitmap_capacity() {
+        let mut cache = MaskCache::default();
+        let mask = bitmap_cache_mask(1);
+        let bytes = MaskCache::bitmap_payload(&mask).unwrap();
+        let mut temp = None;
+        cache.get_or_insert_bitmap(bitmap_cache_key(0), || (mask, true), &mut temp, bytes);
+        cache.entries.get_mut(&bitmap_cache_key(0)).unwrap().recent = false;
+        for glyph in 1..=KEPT as u32 {
+            cache.get_or_insert(bitmap_cache_key(glyph), Mask::default);
+        }
+        assert_eq!(cache.entries.len(), KEPT + 1);
+        cache.get_or_insert(bitmap_cache_key(9000), Mask::default);
+        assert_eq!(cache.bitmap_bytes, 0);
+        assert!(!cache.entries.contains_key(&bitmap_cache_key(0)));
+        assert_eq!(cache.entries.len(), cache.order.len());
     }
 
     #[test]

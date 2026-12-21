@@ -24,6 +24,8 @@ fonts = ["dep:fusuma-fonts", "fusuma-fonts/atlas"]
 # own filler at any size, a quarter pixel across and down, kept in a cache. Needs a heap; for desktops, phones, the
 # web. Without it smooth text comes from the atlases of `fonts`.
 text = ["alloc", "fonts", "dep:fusuma-text", "dep:skrifa"]
+# Opt-in PNG color bitmap glyphs (CBDT/sbix); the PNG decoder needs std.
+bitmap-color = ["text", "png"]
 # Icons (Lucide) drawn from their shapes, any size, for the icons the toolkit draws and the app names (`[icons] used`).
 # The picture as a PNG file (`sumie::png`): screenshots, golden pictures.
 png = ["alloc", "dep:png"]

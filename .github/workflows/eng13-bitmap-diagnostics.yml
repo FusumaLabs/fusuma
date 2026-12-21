@@ -1,0 +1,66 @@
+name: ENG-13 bitmap diagnostics
+
+# Isolated experiment: this workflow does not publish or alter any release.
+# GitHub only offers workflow_dispatch for workflows on the default branch, so
+# an unmerged experiment runs through a pull request instead.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/eng13-bitmap-diagnostics.yml'
+      - 'crates/sumie/Cargo.toml'
+      - 'crates/sumie/src/cpu/text.rs'
+      - 'crates/sumie/src/cpu/text/**'
+      - 'crates/sumie/tests/bitmap_color.rs'
+      - 'crates/sumie/tests/fonts/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: '2'
+
+jobs:
+  cpu:
+    name: bitmap fixture and CPU diagnostics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Trace each font, strike and decoded mask
+        run: cargo test --locked -p sumie --no-default-features --features bitmap-color --lib diagnose_bitmap_audit_layout_decode_and_masks -- --ignored --nocapture
+      - name: Trace each font and CPU output format
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p sumie --no-default-features --features bitmap-color --test bitmap_color diagnose_bitmap_audit_pixels_by_font_and_target -- --ignored --nocapture
+      - name: Check exact source PNG pixels
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p sumie --no-default-features --features bitmap-color --lib regression_fixture_strike_png_dimensions_alpha_and_channels_are_exact -- --nocapture
+      - name: Check PNG alone does not enable bitmap glyphs
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p sumie --no-default-features --features text,png --lib regression_png_alone_does_not_enable_bitmap_glyphs -- --nocapture
+      - name: Run bitmap unit regressions
+        if: ${{ !cancelled() }}
+        run: >-
+          cargo test --locked -p sumie --no-default-features --features bitmap-color
+          --lib cpu::text:: -- --nocapture
+      - name: Run unchanged bitmap integration regressions (known audit failures)
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p sumie --no-default-features --features bitmap-color --test bitmap_color -- --nocapture
+  gpu:
+    name: bitmap GPU parity (required lavapipe)
+    runs-on: ubuntu-latest
+    env:
+      SUMIE_GPU_REQUIRED: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: '0.116.1'
+      - name: Install system packages and lavapipe
+        run: nu scripts/ci/apt.nu mesa-vulkan-drivers
+      - name: Run required-adapter bitmap integration regressions (known audit failures)
+        run: cargo test --locked -p sumie --no-default-features --features bitmap-color,gpu-profile --test bitmap_color -- --nocapture

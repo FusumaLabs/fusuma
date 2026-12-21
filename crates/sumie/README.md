@@ -49,7 +49,8 @@ No features are on by default.
 |---|---|
 | `alloc` | Heap storage for paths and RGBA8 pictures (`sumie::new`) |
 | `fonts` | Build-time glyph atlases for linked font families |
-| `text` | Run-time layout and outline/colour glyphs; includes `alloc` and `fonts` |
+| `text` | Run-time layout and outline/COLR glyphs; includes `alloc` and `fonts` |
+| `bitmap-color` | Opt-in CBDT/CBLC and sbix embedded PNG glyphs; includes `text` and `png`, requires `std` |
 | `icons` | Shapes for the toolkit's and app's selected Lucide icons |
 | `icons-all` | Shapes for every Lucide icon |
 | `bitmap-extended` | Central European, Cyrillic and Greek bitmap glyphs |
@@ -66,8 +67,19 @@ No features are on by default.
   and draws nothing. Coordinates anywhere in `i32` are fuzzed (with overflow checks on).
 - Text: with the `fonts` feature, the families `fusuma-fonts` links from glyph atlases made at build
   time, blended in; otherwise the built-in mono fonts (6x10, 9x15, 10x20, Latin-1).
-  With `text`, laid out at run time and filled from the fonts' outlines at any size; colour glyphs (COLR, as Noto
-  Color Emoji's COLRv1 build) in colour, from a font added behind the roles with `add_fallback_font`.
+  With `text` and run-time text enabled, laid out at run time and filled from the fonts' outlines at any size; colour
+  glyphs (COLR, as Noto Color Emoji's COLRv1 build) in colour, from a font added behind the roles with
+  `add_fallback_font`. Run-time text is off initially for `Embedded`: call `set_run_time_text(true)`; the GPU engine
+  enables it. The optional `bitmap-color` feature additionally reads PNG images of CBDT/CBLC or sbix strikes; `png`
+  alone does not enable bitmap glyphs. It does not decode sbix `dupe`, JPEG, TIFF, raw BGRA or monochrome embedded
+  strikes. An sbix font with PostScript name `AppleColorEmoji` uses a compatibility baseline offset. PNG source and scaled
+  output are each bounded to 1024×1024 pixels and compressed input to 8 MiB. It tries up to 16 strikes per table, then falls back to the glyph
+  outline for malformed, too-large or unsupported images. Bitmap glyphs have an 8 MiB feature-only retained-payload
+  capacity budget; if bounded eviction cannot make room, one transient glyph is drawn without being cached. The PNG
+  decoder allocation limit is best effort, and this is not a hard bound on peak memory or on other glyph types. The
+  feature uses the existing `png` dependency and requires `std`; Sumie has no default features, and `text` alone does
+  not enable `png` and remains `no_std` with `alloc`. Bitmap pixels use their own colour and alpha instead
+  of tinting by a text colour with nonzero alpha; a fully transparent text colour skips the entire text draw.
 - Fills and text blend with their alpha on a target that can (`Blend`; the `Frame` of this crate does), and
   `Capabilities` then report alpha and anti-aliasing. A target that cannot blend gets the pixels at least half
   covered, solid.
