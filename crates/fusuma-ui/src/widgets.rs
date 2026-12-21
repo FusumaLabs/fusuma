@@ -198,6 +198,10 @@ impl<const N: usize> Tree<N> {
             matches!(
                 self.nodes[usize::from(p)].kind,
                 Kind::Stack(crate::tree::Axis::Column, _)
+                    | Kind::LabelledStack {
+                        axis: crate::tree::Axis::Column,
+                        ..
+                    }
             )
         })
     }

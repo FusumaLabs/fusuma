@@ -172,6 +172,7 @@ impl<const N: usize> Tree<N> {
             || !matches!(
                 self.nodes[to].kind,
                 Kind::Stack(_, _)
+                    | Kind::LabelledStack { .. }
                     | Kind::Flow { .. }
                     | Kind::Scroll { .. }
                     | Kind::Dialog { .. }

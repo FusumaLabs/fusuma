@@ -484,6 +484,22 @@ tokens = ["color/surface", "color/border", "radius/md"]
 look = "A square card for one thing among many."
 
 [[component]]
+name = "property_grid"
+group = "Data display"
+kind = "layout"
+page = "Data"
+tokens = ["color/text", "color/text-muted"]
+look = "Application-owned property rows in aligned label and editor columns; the caller owns edits and state."
+
+[[component]]
+name = "property_row"
+group = "Data display"
+kind = "layout"
+page = "Data"
+tokens = ["color/text", "color/text-muted"]
+look = "An aligned property label and caller-supplied editor; the caller chooses when the row stacks."
+
+[[component]]
 name = "key_value"
 group = "Data display"
 kind = "drawn"

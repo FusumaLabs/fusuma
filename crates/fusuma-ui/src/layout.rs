@@ -520,7 +520,14 @@ impl<const N: usize> Tree<N> {
         let mut above = n.parent;
         while let Some(p) = above {
             let p = &self.nodes[usize::from(p)];
-            if matches!(p.kind, Kind::Stack(Axis::Row, _)) {
+            if matches!(
+                p.kind,
+                Kind::Stack(Axis::Row, _)
+                    | Kind::LabelledStack {
+                        axis: Axis::Row,
+                        ..
+                    }
+            ) {
                 less = less.saturating_add(self.taken_beside(p));
             }
             let [l, _, r, _] = p.style.margins();
@@ -715,6 +722,7 @@ impl<const N: usize> Tree<N> {
                 (size.h / 2).saturating_add(share(text, 3, 10))
             }
             Kind::Stack(_, _)
+            | Kind::LabelledStack { .. }
             | Kind::Flow { .. }
             | Kind::Scroll { .. }
             | Kind::Dialog { .. }
@@ -809,11 +817,12 @@ impl<const N: usize> Tree<N> {
             | Kind::TextInput { .. } => self.measure_widget(i, renderer, theme),
             Kind::Custom { .. } => self.measure_custom(i, renderer, theme),
             Kind::Stack(_, _)
+            | Kind::LabelledStack { .. }
             | Kind::Scroll { .. }
             | Kind::Dialog { .. }
             | Kind::Surface { .. } => {
                 let axis = match n.kind {
-                    Kind::Stack(axis, _) => axis,
+                    Kind::Stack(axis, _) | Kind::LabelledStack { axis, .. } => axis,
                     Kind::Scroll { x: true, .. } => Axis::Row,
                     _ => Axis::Column,
                 };
@@ -1303,6 +1312,7 @@ impl<const N: usize> Tree<N> {
         if !matches!(
             self.nodes[i].kind,
             Kind::Stack(_, _)
+                | Kind::LabelledStack { .. }
                 | Kind::Scroll { .. }
                 | Kind::Dialog { .. }
                 | Kind::Surface { .. }
@@ -1341,7 +1351,7 @@ impl<const N: usize> Tree<N> {
     /// Puts the children of a stack, a scroll area, a dialog or a surface inside it, along its direction.
     fn place_in_flow(&mut self, i: usize) {
         let (axis, scrolls) = match self.nodes[i].kind {
-            Kind::Stack(axis, _) => (axis, false),
+            Kind::Stack(axis, _) | Kind::LabelledStack { axis, .. } => (axis, false),
             Kind::Scroll { x, .. } => (if x { Axis::Row } else { Axis::Column }, true),
             Kind::Dialog { .. } | Kind::Surface { .. } => (Axis::Column, false),
             _ => return,

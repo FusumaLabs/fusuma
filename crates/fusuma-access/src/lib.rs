@@ -72,11 +72,16 @@ fn node(s: &Semantic<'_>) -> Node {
             n.set_value(s.name);
             if !s.hint.is_empty() {
                 n.set_placeholder(s.hint);
-                n.set_label(s.hint);
+                if s.accessible_label.is_empty() {
+                    n.set_label(s.hint);
+                }
             }
         }
         _ if !name.is_empty() => n.set_label(name),
         _ => {}
+    }
+    if !s.accessible_label.is_empty() {
+        n.set_label(s.accessible_label);
     }
     if let Some(on) = s.checked {
         n.set_toggled(if on { Toggled::True } else { Toggled::False });

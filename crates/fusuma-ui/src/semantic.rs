@@ -70,6 +70,8 @@ pub struct Semantic<'a> {
     pub role: Role,
     /// Its text: a label's text, a button's name, a text field's content, a toast's message.
     pub name: &'a str,
+    /// Explicit accessible label resolved from the named label node, independent of value and placeholder.
+    pub accessible_label: &'a str,
     /// A text field's hint while it is empty (its placeholder); empty otherwise.
     pub hint: &'a str,
     /// An icon in front of the name (a button, list item or tab).
@@ -133,6 +135,38 @@ pub enum Assisted {
 }
 
 impl<const N: usize> Tree<N> {
+    // The relationship belongs to the live parent, not the editor. Both exact handles must
+    // still name its direct children; slot reuse, reparenting and removal cannot redirect it.
+    fn accessible_label(&self, editor: NodeId) -> &str {
+        let Some(i) = self.slot(editor) else {
+            return "";
+        };
+        let Some(p) = self.nodes[i].parent.map(usize::from) else {
+            return "";
+        };
+        let Kind::LabelledStack {
+            label: Some(label),
+            target: Some(target),
+            ..
+        } = self.nodes[p].kind
+        else {
+            return "";
+        };
+        if target != editor {
+            return "";
+        }
+        let Some(at) = self.slot(label) else {
+            return "";
+        };
+        if self.nodes[at].parent != Some(p as u16) || self.is_absent(at) {
+            return "";
+        }
+        match &self.nodes[at].kind {
+            Kind::Label { text, .. } => text.as_str(),
+            _ => "",
+        }
+    }
+
     /// Does what an assistive technology asks (see [`Assist`]).
     pub fn assist(&mut self, request: Assist<'_>) -> Assisted {
         let (Assist::Click(id)
@@ -284,7 +318,7 @@ impl<const N: usize> Tree<N> {
         let (role, name, hint, icon, checked, selected, value) = match &n.kind {
             Kind::Stack(_, crate::tree::StackRole::Hierarchy(name)) => (Role::Tree, name.as_str(), "", None, None, None, None),
             Kind::Stack(_, crate::tree::StackRole::TabList(name)) => (Role::TabList, name.as_str(), "", None, None, None, None),
-            Kind::Stack(_, crate::tree::StackRole::Ordinary) | Kind::Flow { .. } => {
+            Kind::Stack(_, crate::tree::StackRole::Ordinary) | Kind::LabelledStack { .. } | Kind::Flow { .. } => {
                 (Role::Group, "", "", None, None, None, None)
             }
             Kind::Spacer | Kind::Surface { .. } => (Role::Spacer, "", "", None, None, None, None),
@@ -438,6 +472,7 @@ impl<const N: usize> Tree<N> {
             app_id: self.id_of_node(id),
             role,
             name,
+            accessible_label: self.accessible_label(id),
             hint,
             icon,
             checked,

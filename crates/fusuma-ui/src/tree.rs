@@ -1303,6 +1303,12 @@ pub(crate) enum StackRole {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Stack(Axis, StackRole),
+    /// A stack that owns an exact direct label and target.
+    LabelledStack {
+        axis: Axis,
+        label: Option<NodeId>,
+        target: Option<NodeId>,
+    },
     /// A row that wraps: children go left to right and a child that does not fit starts the next line. `wrap_w` is the width
     /// it was last laid out at ([`NOT_PLACED`] until the first pass), which a line's breaks depend on.
     Flow {
@@ -2296,6 +2302,7 @@ impl<const N: usize> Tree<N> {
                 if !matches!(
                     self.nodes[i].kind,
                     Kind::Stack(_, _)
+                        | Kind::LabelledStack { .. }
                         | Kind::Flow { .. }
                         | Kind::Scroll { .. }
                         | Kind::Dialog { .. }
@@ -2401,9 +2408,16 @@ impl<const N: usize> Tree<N> {
     pub fn flow(&mut self, parent: Option<NodeId>, style: Style) -> Result<NodeId, BuildError> {
         #[cfg(feature = "box-model")]
         let style = {
-            let in_row = parent
-                .and_then(|p| self.slot(p))
-                .is_some_and(|p| matches!(self.nodes[p].kind, Kind::Stack(Axis::Row, _)));
+            let in_row = parent.and_then(|p| self.slot(p)).is_some_and(|p| {
+                matches!(
+                    self.nodes[p].kind,
+                    Kind::Stack(Axis::Row, _)
+                        | Kind::LabelledStack {
+                            axis: Axis::Row,
+                            ..
+                        }
+                )
+            });
             let gives_way =
                 in_row && style.shrink_of() == 0 && style.wrapping() != Intrinsic::MaxContent;
             if gives_way { style.shrink(1) } else { style }
@@ -2943,9 +2957,16 @@ impl<const N: usize> Tree<N> {
         permille: u16,
     ) -> Result<NodeId, BuildError> {
         // It takes the whole of the other side: the height of a row, the width of a column.
-        let in_column = parent
-            .and_then(|p| self.slot(p))
-            .is_some_and(|i| matches!(self.nodes[i].kind, Kind::Stack(Axis::Column, _)));
+        let in_column = parent.and_then(|p| self.slot(p)).is_some_and(|i| {
+            matches!(
+                self.nodes[i].kind,
+                Kind::Stack(Axis::Column, _)
+                    | Kind::LabelledStack {
+                        axis: Axis::Column,
+                        ..
+                    }
+            )
+        });
         let style = if in_column {
             Style::DEFAULT.width(Length::Fill(1))
         } else {
@@ -3286,6 +3307,79 @@ impl<const N: usize> Tree<N> {
         }
     }
 
+    /// Makes a stack with an explicitly reconciled direct label and direct target.
+    /// Only that direct child receives the accessible name; descendants are never implicitly named.
+    ///
+    /// # Errors
+    /// [`BuildError`] when the node cannot be added there.
+    pub fn labelled_stack(
+        &mut self,
+        parent: Option<NodeId>,
+        axis: Axis,
+        style: Style,
+    ) -> Result<NodeId, BuildError> {
+        self.add(
+            parent,
+            Kind::LabelledStack {
+                axis,
+                label: None,
+                target: None,
+            },
+            style,
+        )
+    }
+
+    /// Whether this live node is a labelled stack.
+    #[must_use]
+    pub fn is_labelled_stack(&self, id: NodeId) -> bool {
+        self.slot(id)
+            .is_some_and(|i| matches!(self.nodes[i].kind, Kind::LabelledStack { .. }))
+    }
+
+    /// Reconciles the exact live label and editor owned by this stack and changes its axis.
+    /// The label must be a label node, and both nodes must be direct children.
+    /// A stale, moved or removed child is never redirected.
+    pub fn set_labelled_stack(
+        &mut self,
+        id: NodeId,
+        axis: Axis,
+        label: NodeId,
+        target: NodeId,
+    ) -> bool {
+        let Some(i) = self.slot(id) else {
+            return false;
+        };
+        let valid = label != target
+            && self.parent_of(label) == Some(id)
+            && self.parent_of(target) == Some(id)
+            && self
+                .slot(label)
+                .is_some_and(|label_i| matches!(self.nodes[label_i].kind, Kind::Label { .. }));
+        if !valid {
+            return false;
+        }
+        if let Kind::LabelledStack {
+            axis: old,
+            label: old_label,
+            target: old_target,
+        } = &mut self.nodes[i].kind
+        {
+            let layout = *old != axis;
+            let changed = *old_label != Some(label) || *old_target != Some(target);
+            *old = axis;
+            *old_label = Some(label);
+            *old_target = Some(target);
+            if layout {
+                self.request(i, Flags::LAYOUT | Flags::PAINT);
+            } else if changed {
+                // The accessibility host needs a frame even though geometry is unchanged.
+                self.request(i, Flags::PAINT);
+            }
+            return true;
+        }
+        false
+    }
+
     /// Changes the size and look of a node; the layout is redone.
     pub fn set_style(&mut self, id: NodeId, style: Style) {
         let Some(i) = self.slot(id) else { return };
@@ -3619,6 +3713,22 @@ mod tests {
     }
 
     #[test]
+    fn labelled_stack_noop_does_not_dirty_or_damage() {
+        let mut t = Tree::<8>::new();
+        let row = t.labelled_stack(None, Axis::Row, Style::new()).unwrap();
+        let label = t.label(Some(row), "Width", TextRole::Body).unwrap();
+        let editor = t.text_input(Some(row), "1").unwrap();
+        assert!(t.set_labelled_stack(row, Axis::Row, label, editor));
+        t.clear_flag(Flags::LAYOUT | Flags::PAINT | Flags::ANIM);
+        t.take_damage();
+        assert!(t.set_labelled_stack(row, Axis::Row, label, editor));
+        assert!(!t.needs_frame());
+        assert_eq!(t.take_damage(), None);
+        assert!(t.set_labelled_stack(row, Axis::Column, label, editor));
+        assert!(t.needs_frame());
+    }
+
+    #[test]
     fn setters_change_things_only_when_they_change_and_ignore_stale_handles() {
         let mut t = Tree::<4>::new();
         let root = t.column(None, Style::new()).unwrap();
@@ -3744,6 +3854,8 @@ mod size_budget {
             size_of::<Style>(),
             size_of::<SmallText>()
         );
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(node, NODE_NOW, "the labelled stack must not grow Node");
         assert!(
             node <= NODE_NOW,
             "a node is {node} bytes, over its budget of {NODE_NOW}: a chip pays this for every widget"

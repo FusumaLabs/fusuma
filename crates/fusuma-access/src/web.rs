@@ -16,6 +16,7 @@ struct Row {
     id: NodeId,
     role: Role,
     name: String,
+    accessible_label: String,
     hint: String,
     icon: Option<&'static str>,
     checked: Option<bool>,
@@ -40,6 +41,7 @@ impl Row {
             id: s.id,
             role: s.role,
             name: s.name.to_owned(),
+            accessible_label: s.accessible_label.to_owned(),
             hint: s.hint.to_owned(),
             icon: s.icon.map(|i| i.name()),
             checked: s.checked,
@@ -288,6 +290,9 @@ fn describe(s: &Row, parent: Role, inside: Role) -> (&'static str, String, Strin
     };
     let on = |b: bool| if b { "true" } else { "false" };
     let mut text = String::new();
+    if !s.accessible_label.is_empty() {
+        attr("aria-label", &s.accessible_label);
+    }
     let tag = match s.role {
         Role::Group | Role::Spacer => {
             match inside {
@@ -302,7 +307,7 @@ fn describe(s: &Row, parent: Role, inside: Role) -> (&'static str, String, Strin
             if s.role == Role::TabList {
                 attr("data-tab-group", "true");
             }
-            if !name.is_empty() {
+            if !name.is_empty() && s.accessible_label.is_empty() {
                 attr("aria-label", &name);
             }
             "div"
@@ -346,11 +351,13 @@ fn describe(s: &Row, parent: Role, inside: Role) -> (&'static str, String, Strin
             "span"
         }
         Role::Image => {
-            if name.is_empty() {
+            if name.is_empty() && s.accessible_label.is_empty() {
                 attr("aria-hidden", "true");
             } else {
                 attr("role", "img");
-                attr("aria-label", &name);
+                if s.accessible_label.is_empty() {
+                    attr("aria-label", &name);
+                }
             }
             "div"
         }
@@ -392,7 +399,7 @@ fn describe(s: &Row, parent: Role, inside: Role) -> (&'static str, String, Strin
                 attr("aria-valuenow", &v.to_string());
                 attr("aria-valuetext", &format!("{} percent", v / 10));
             }
-            if !name.is_empty() {
+            if !name.is_empty() && s.accessible_label.is_empty() {
                 attr("aria-label", &name);
             }
             disabled(&mut a, s);
@@ -430,7 +437,9 @@ fn describe(s: &Row, parent: Role, inside: Role) -> (&'static str, String, Strin
             attr("value", &s.name);
             if !s.hint.is_empty() {
                 attr("placeholder", &s.hint);
-                attr("aria-label", &s.hint);
+                if s.accessible_label.is_empty() {
+                    attr("aria-label", &s.hint);
+                }
             }
             if s.disabled {
                 attr("disabled", "");
@@ -448,14 +457,14 @@ fn describe(s: &Row, parent: Role, inside: Role) -> (&'static str, String, Strin
         Role::Dialog => {
             attr("role", "dialog");
             attr("aria-modal", "true");
-            if !name.is_empty() {
+            if !name.is_empty() && s.accessible_label.is_empty() {
                 attr("aria-label", &name);
             }
             "div"
         }
         Role::Menu => {
             attr("role", "menu");
-            if !name.is_empty() {
+            if !name.is_empty() && s.accessible_label.is_empty() {
                 attr("aria-label", &name);
             }
             "div"
