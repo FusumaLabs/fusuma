@@ -1121,6 +1121,98 @@ mod tests {
     }
 
     #[test]
+    fn regression_fractional_image_far_edge_in_a_bounded_source_clip() {
+        // Independent source colours: the final column/row differs from its predecessor.
+        // The clipped inverse footprint is only a handful of pixels even when the image is
+        // 4097 long, so this does not change or rely on the legacy oversized-scratch policy.
+        const PREVIOUS: [u8; 4] = [40, 80, 120, 255];
+        const LAST: [u8; 4] = [200, 40, 20, 255];
+        let xf = Affine::translate(0.25, 0.25);
+        let inv = inverse(xf).unwrap();
+        for size in [4095u16, 4096, 4097] {
+            for horizontal in [true, false] {
+                let (iw, ih) = if horizontal { (size, 2) } else { (2, size) };
+                let (sw, sh) = if horizontal {
+                    (size + 2, 4)
+                } else {
+                    (4, size + 2)
+                };
+                let area = Rect::new(0, 0, u32::from(iw), u32::from(ih));
+                let end = i32::from(size) - 1;
+                let clip = if horizontal {
+                    Rect::new(end - 3, 0, 5, 4)
+                } else {
+                    Rect::new(0, end - 3, 4, 5)
+                };
+                let seen = bounds(inv, clip).intersect(&area);
+                assert!(
+                    seen.w <= 10 && seen.h <= 10,
+                    "fixture must not crop its scratch: {seen:?}"
+                );
+                let mut data = vec![0u8; usize::from(iw) * usize::from(ih) * 4];
+                for y in 0..ih {
+                    for x in 0..iw {
+                        let along = if horizontal { x } else { y };
+                        let color = if along == size - 1 { LAST } else { PREVIOUS };
+                        let at = (usize::from(y) * usize::from(iw) + usize::from(x)) * 4;
+                        data[at..at + 4].copy_from_slice(&color);
+                    }
+                }
+                let image = Image::new(u32::from(iw), u32::from(ih), &data).unwrap();
+                let draw = |clip: Rect| {
+                    let mut r = wide(sw, sh, BLACK);
+                    r.clip(clip).unwrap();
+                    assert!(r.transform(xf).unwrap());
+                    r.draw_image_in(&image, area).unwrap();
+                    r
+                };
+                let part = draw(clip);
+                let point = |along| if horizontal { (along, 1) } else { (1, along) };
+                let (x, y) = point(end - 1);
+                assert_eq!(
+                    at(&part, x, y),
+                    Color::rgb(40, 80, 120),
+                    "size={size}, horizontal={horizontal}, previous"
+                );
+                let (x, y) = point(end);
+                // The pixel center reads 1/4 of PREVIOUS and 3/4 of LAST; both source
+                // rows (or columns) agree, and all four alpha values are opaque.
+                assert_eq!(
+                    at(&part, x, y),
+                    Color::rgb(160, 50, 45),
+                    "size={size}, horizontal={horizontal}, last"
+                );
+                let (x, y) = point(end + 1);
+                // The mapped box covers exactly 1/4 of this outside-edge pixel. Coverage
+                // is 64/255 and edge clamping samples LAST: over black, (50, 10, 5).
+                assert_eq!(
+                    at(&part, x, y),
+                    Color::rgb(50, 10, 5),
+                    "size={size}, horizontal={horizontal}, edge"
+                );
+                let (x, y) = point(0);
+                assert_eq!(at(&part, x, y), BLACK, "outside the parent clip");
+
+                // A whole draw is a valid independent ordering control only when its
+                // logical source fits the existing scratch. The 4097 case deliberately
+                // exercises a small clipped footprint instead, not a legacy-policy change.
+                if size <= 4096 {
+                    let full = draw(Rect::new(0, 0, u32::from(sw), u32::from(sh)));
+                    for y in clip.y..clip.bottom().min(i32::from(sh)) {
+                        for x in clip.x..clip.right().min(i32::from(sw)) {
+                            assert_eq!(
+                                at(&part, x, y),
+                                at(&full, x, y),
+                                "size={size}, horizontal={horizontal}, ({x},{y})"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_box_wider_or_taller_than_the_scratch_of_4096_is_put_as_far_as_the_scratch_reaches() {
         // The scratch is cut to 4096 pixels: read one pixel past its edge still (clamped, so red), two past not. The
         // scale is by one across (the pixel x reads the scratch at x) and by two down, or the other way.
