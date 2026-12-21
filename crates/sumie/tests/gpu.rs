@@ -75,6 +75,54 @@ fn apart(a: &dyn Probe, b: &dyn Probe, w: i32, h: i32) -> (f64, u8, (i32, i32)) 
     (sum as f64 / f64::from(w * h * 4), most, at)
 }
 
+/// A scale maps 5,000 user pixels into 1,250 device pixels, exercising the oversized
+/// transformed-image fallback without requiring a device with a 5,000-pixel texture limit.
+#[test]
+fn regression_large_opaque_texel_all_sampling_modes_match_gpu_and_damage() {
+    use fusuma_render::{Affine, Image, Sampling};
+    fn paint<R: Renderer>(r: &mut R, clip: Rect, image: &Image<'_>)
+    where
+        R::Error: core::fmt::Debug,
+    {
+        r.save().unwrap();
+        r.clip(clip).unwrap();
+        assert!(r.transform(Affine::scale(0.25, 2.0)).unwrap());
+        r.draw_image_in(image, Rect::new(0, 0, 5000, 2)).unwrap();
+        r.restore().unwrap();
+    }
+    let data = [200u8, 30, 70, 255];
+    let image = Image::new(1, 1, &data).unwrap();
+    let full = Rect::new(0, 0, 1300, 4);
+    let Some(mut gpu) = gpu(1300, 4) else { return };
+    for sampling in [Sampling::Nearest, Sampling::Bilinear, Sampling::Bicubic] {
+        let image = image.sampling(sampling);
+        let mut cpu = cpu_twin(1300, 4);
+        let mut cpu_parts = cpu_twin(1300, 4);
+        cpu.clear(Color::BLACK).unwrap();
+        cpu_parts.clear(Color::BLACK).unwrap();
+        paint(&mut cpu, full, &image);
+        for x in [0, 260, 520, 780, 1040] {
+            paint(&mut cpu_parts, Rect::new(x, 0, 260, 4), &image);
+        }
+        assert_eq!(apart(&cpu, &cpu_parts, 1300, 4).1, 0, "CPU {sampling:?}");
+        assert_eq!(cpu.pixel(1249, 1), Some(Color::rgb(200, 30, 70)));
+        assert_eq!(cpu.pixel(1250, 1), Some(Color::BLACK));
+
+        gpu.clear(Color::BLACK).unwrap();
+        paint(&mut gpu, full, &image);
+        let (mean, most, at) = apart(&cpu, &gpu, 1300, 4);
+        same(most, mean, at);
+        assert_eq!(gpu.pixel(1249, 1), Some(Color::rgb(200, 30, 70)));
+        assert_eq!(gpu.pixel(1250, 1), Some(Color::BLACK));
+        let whole = gpu.read();
+        gpu.clear(Color::BLACK).unwrap();
+        for x in [0, 260, 520, 780, 1040] {
+            paint(&mut gpu, Rect::new(x, 0, 260, 4), &image);
+        }
+        assert_eq!(gpu.read(), whole, "GPU {sampling:?}");
+    }
+}
+
 /// The 1/16-pixel image shift has independently calculated premultiplied samples (188,239) and (13,16).
 /// Unpremultiplying to nearest and compositing over (20,40,60) gives (190,3,4) and (32,37,56).
 #[test]
