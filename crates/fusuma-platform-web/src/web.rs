@@ -217,7 +217,7 @@ fn frame<A: App + 'static>(state: &Shared<A>) {
                 if let Ok(Some(r)) = s.shell.frame(now, &mut **renderer) {
                     let region = r.intersect(&fusuma::render::Rect::new(0, 0, w, h));
                     if region.w > 0 && region.h > 0 {
-                        show(ctx, renderer.target().pixels(), w, region);
+                        show(ctx, renderer.framebuffer().pixels(), w, region);
                     }
                 }
             }

@@ -30,10 +30,10 @@ pub struct DrawError(pub String);
 /// A drawing surface in one of the linked formats.
 pub enum Surface {
     /// sumie on an RGB565 frame, the panel's own format.
-    Rgb565(Box<Embedded<Frame<Vec<u16>>>>, u32),
+    Rgb565(Box<Embedded<Frame<Vec<u16>>>>),
     /// sumie on an RGBA8 frame (premultiplied, over black), read back as RGB565.
     #[cfg(feature = "rgba8")]
-    Rgba8(Box<fusuma::sumie::Rgba>, u32),
+    Rgba8(Box<fusuma::sumie::Rgba>),
 }
 
 impl core::fmt::Debug for Surface {
@@ -68,11 +68,11 @@ impl Surface {
                 // With `text` the board has a heap and the flash for Parley: text is laid out and filled at run time.
                 #[cfg(feature = "text")]
                 r.set_run_time_text(true);
-                Some(Self::Rgb565(Box::new(r), width))
+                Some(Self::Rgb565(Box::new(r)))
             }
             #[cfg(feature = "rgba8")]
             PixelFormat::Rgba8 => {
-                fusuma::sumie::new(width, height).map(|s| Self::Rgba8(Box::new(s), width))
+                fusuma::sumie::new(width, height).map(|s| Self::Rgba8(Box::new(s)))
             }
             #[cfg(not(feature = "rgba8"))]
             PixelFormat::Rgba8 => None,
@@ -85,9 +85,9 @@ impl Surface {
     #[cfg(feature = "fonts")]
     pub fn set_fonts(&mut self, set: fusuma::fonts::FontSet) {
         match self {
-            Self::Rgb565(r, _) => r.set_fonts(set),
+            Self::Rgb565(r) => r.set_fonts(set),
             #[cfg(feature = "rgba8")]
-            Self::Rgba8(r, _) => r.set_fonts(set),
+            Self::Rgba8(r) => r.set_fonts(set),
         }
     }
 
@@ -102,9 +102,9 @@ impl Surface {
     ) -> Result<Option<Rect>, DrawError> {
         let err = |e: &dyn core::fmt::Debug| DrawError(format!("{e:?}"));
         match self {
-            Self::Rgb565(r, _) => shell.frame(now_ms, &mut **r).map_err(|e| err(&e)),
+            Self::Rgb565(r) => shell.frame(now_ms, &mut **r).map_err(|e| err(&e)),
             #[cfg(feature = "rgba8")]
-            Self::Rgba8(r, _) => shell.frame(now_ms, &mut **r).map_err(|e| err(&e)),
+            Self::Rgba8(r) => shell.frame(now_ms, &mut **r).map_err(|e| err(&e)),
         }
     }
 
@@ -117,20 +117,29 @@ impl Surface {
 impl Pixels for Surface {
     fn rows(&mut self, block: Block, out: &mut [u16]) {
         match self {
-            Self::Rgb565(r, w) => copy_rows(r.target().pixels(), *w, block, out),
+            Self::Rgb565(r) => {
+                let frame = r.framebuffer();
+                copy_rows(frame.pixels(), u32::from(frame.width()), block, out);
+            }
             #[cfg(feature = "rgba8")]
-            Self::Rgba8(r, w) => rgba_rows(r.target().pixels(), *w, block, out),
+            Self::Rgba8(r) => {
+                let frame = r.framebuffer();
+                rgba_rows(frame.pixels(), u32::from(frame.width()), block, out);
+            }
         }
     }
 
     fn row(&mut self, y: u32, x: u32, out: &mut [u16]) {
         match self {
-            Self::Rgb565(r, w) => {
-                let src = r.target().pixels();
-                copy_row(src, *w, y, x, out);
+            Self::Rgb565(r) => {
+                let frame = r.framebuffer();
+                copy_row(frame.pixels(), u32::from(frame.width()), y, x, out);
             }
             #[cfg(feature = "rgba8")]
-            Self::Rgba8(r, w) => rgba_row(r.target().pixels(), *w, y, x, out),
+            Self::Rgba8(r) => {
+                let frame = r.framebuffer();
+                rgba_row(frame.pixels(), u32::from(frame.width()), y, x, out);
+            }
         }
     }
 }
@@ -228,6 +237,39 @@ mod tests {
         copy_row(&src, 4, 50, 0, &mut out);
         copy_row(&src, 0, 0, 0, &mut out);
         copy_row(&src, 4, u32::MAX, u32::MAX, &mut out);
+    }
+
+    #[test]
+    fn surface_rows_use_the_framebuffers_own_width() {
+        use fusuma::render::{Color, Renderer};
+        let mut s = Surface::new(PixelFormat::Rgb565, 3, 2).unwrap();
+        match &mut s {
+            Surface::Rgb565(r) => r
+                .fill_rect(Rect::new(1, 1, 1, 1), 0, Color::rgb(255, 0, 0))
+                .unwrap(),
+            #[cfg(feature = "rgba8")]
+            Surface::Rgba8(_) => panic!("expected RGB565 surface"),
+        }
+        let mut row = [9u16; 3];
+        s.row(1, 0, &mut row);
+        assert_eq!(row, [0, 0xf800, 0]);
+        let mut block = [9u16; 3];
+        s.rows(Block::band(1, 0, 3, ByteOrder::Native), &mut block);
+        assert_eq!(block, row);
+
+        #[cfg(feature = "rgba8")]
+        {
+            let mut s = Surface::new(PixelFormat::Rgba8, 3, 2).unwrap();
+            let Surface::Rgba8(r) = &mut s else {
+                panic!("expected RGBA8 surface");
+            };
+            r.fill_rect(Rect::new(1, 1, 1, 1), 0, Color::rgb(255, 0, 0))
+                .unwrap();
+            s.row(1, 0, &mut row);
+            assert_eq!(row, [0, 0xf800, 0]);
+            s.rows(Block::band(1, 0, 3, ByteOrder::Native), &mut block);
+            assert_eq!(block, row);
+        }
     }
 
     #[test]

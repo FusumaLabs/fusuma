@@ -278,11 +278,11 @@ impl Canvas {
                 } else {
                     drawn
                 };
-                let target = r.target();
-                let from = (target.pixels(), u32::from(target.width()));
+                let snapshot = r.framebuffer();
+                let from = (snapshot.pixels(), u32::from(snapshot.width()));
                 let shown = (
-                    u32::from(target.width()) * self.zoom,
-                    u32::from(target.height()) * self.zoom,
+                    u32::from(snapshot.width()) * self.zoom,
+                    u32::from(snapshot.height()) * self.zoom,
                 );
                 let written = magnify(from, region, self.zoom, width, frame);
                 if self.round {
@@ -303,7 +303,7 @@ impl Canvas {
                 } else {
                     drawn
                 };
-                Some(copy_rows(r.target().pixels(), width, region, frame))
+                Some(copy_rows(r.framebuffer().pixels(), width, region, frame))
             }
             #[cfg(feature = "gpu")]
             Surface::Gpu(g) => {
@@ -1034,7 +1034,7 @@ mod tests {
         );
         alone.set_fonts(fonts);
         app().frame(0, &mut alone).unwrap();
-        let chip = alone.target().pixels();
+        let chip = alone.framebuffer().pixels();
         assert!(chip.iter().any(|p| *p != chip[0]), "something is drawn");
         for (i, p) in canvas.pixels().iter().enumerate() {
             let (x, y) = (i % 1025, i / 1025);

@@ -237,6 +237,46 @@ pub struct Buffer<S, P> {
     format: PhantomData<P>,
 }
 
+/// A borrowed CPU framebuffer: its dimensions and its tightly packed stored pixels.
+///
+/// This is a view of the existing storage, not a copy or a GPU readback. For RGB565,
+/// pixels are `u16`; for [`Rgba8`] they are premultiplied `0xAARRGGBB` `u32` values,
+/// not straight RGBA bytes. Rows have exactly `width` pixels.
+#[derive(Debug)]
+pub struct FrameView<'a, P: Pixel> {
+    pixels: &'a [P::Stored],
+    width: u16,
+    height: u16,
+}
+
+impl<'a, P: Pixel> FrameView<'a, P> {
+    pub(super) fn new<S: AsRef<[P::Stored]>>(frame: &'a Buffer<S, P>) -> Self {
+        Self {
+            pixels: frame.pixels(),
+            width: frame.width(),
+            height: frame.height(),
+        }
+    }
+
+    /// The stored pixels, tightly packed in row-major order.
+    #[must_use]
+    pub const fn pixels(&self) -> &'a [P::Stored] {
+        self.pixels
+    }
+
+    /// Width in pixels (also the row stride in stored values).
+    #[must_use]
+    pub const fn width(&self) -> u16 {
+        self.width
+    }
+
+    /// Height in pixels.
+    #[must_use]
+    pub const fn height(&self) -> u16 {
+        self.height
+    }
+}
+
 /// An RGB565 framebuffer of `width` x `height` pixels (a `u16` each).
 pub type Frame<S> = Buffer<S, Rgb565>;
 

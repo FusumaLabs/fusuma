@@ -24,7 +24,15 @@ use sumie::{Embedded, Frame};
 let frame = Frame::new(16, 16, [0u16; 256]).unwrap();
 let mut renderer = Embedded::new(frame);
 renderer.fill_rect(Rect::new(2, 2, 8, 8), 0, Color::rgb(220, 50, 50)).unwrap();
+let frame = renderer.framebuffer();
+assert_eq!((frame.width(), frame.height()), (16, 16));
+assert_eq!(frame.pixels().len(), 16 * 16);
 ```
+
+`framebuffer()` borrows the renderer's CPU storage without allocation or copying; the borrow ends before drawing again.
+Its width is also the row stride in stored values. RGB565 frames expose `u16` words, while `Frame32` exposes
+premultiplied RGBA8 as `0xAARRGGBB` `u32` words, not straight RGBA bytes. This view does not read back a GPU texture;
+GPU presentation uses `Gpu::texture()` on the same device instead.
 
 ## Features
 

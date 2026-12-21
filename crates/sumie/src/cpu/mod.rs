@@ -22,7 +22,7 @@ pub(crate) use transform::AloneArea;
 
 use crate::raster::{self, cover, fill, soft};
 
-pub use frame::{Blend, Buffer, Frame, Frame32, PixelSource, mix565};
+pub use frame::{Blend, Buffer, Frame, Frame32, FrameView, PixelSource, mix565};
 #[cfg(feature = "text")]
 pub use fusuma_text::{TextMetrics, TextSpacing};
 pub use mono::{Dither, MonoFrame, luma565};
@@ -732,6 +732,18 @@ pub(crate) struct SunkGlyph {
     pub stride: u32,
     pub kept: bool,
     pub colored: bool,
+}
+
+impl<P: Pixel, S: AsRef<[P::Stored]>, L> Embedded<Buffer<S, P>, L> {
+    /// Borrow the current CPU framebuffer without copying or exposing the draw target.
+    ///
+    /// The view's dimensions are in pixels, and its pixels are the stored format:
+    /// RGB565 `u16` or premultiplied RGBA8 `0xAARRGGBB` `u32`. The view cannot
+    /// outlive or be retained across a mutable borrow of this renderer.
+    #[must_use]
+    pub fn framebuffer(&self) -> FrameView<'_, P> {
+        FrameView::new(&self.target)
+    }
 }
 
 impl<P: Pixel, T: DrawTarget<Color = P>> Embedded<T, [P::Stored; 0]> {

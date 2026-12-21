@@ -123,7 +123,9 @@ impl Host {
     /// Premultiplied 0xAARRGGBB pixels, valid until the next mutation of the host.
     #[must_use]
     pub fn pixels(&self) -> &[u32] {
-        self.renderer.as_ref().map_or(&[], |r| r.target().pixels())
+        self.renderer
+            .as_ref()
+            .map_or(&[], |r| r.framebuffer().pixels())
     }
 }
 
