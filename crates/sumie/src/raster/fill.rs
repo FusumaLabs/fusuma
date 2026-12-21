@@ -548,6 +548,73 @@ impl Outline {
         Ok(o)
     }
 
+    /// A single, non-overlapping boundary around two crossing orthogonal icon strokes.
+    /// Points and origin are in sixteenths of a pixel; caps use the ordinary stroker.
+    /// `None` rejects degenerate geometry, clipped internal coordinates, and an outline
+    /// too large for the fixed raster row stores, before any pixels have been painted.
+    #[cfg(feature = "icons")]
+    pub(crate) fn cross_icon(
+        h0: Point,
+        h1: Point,
+        v0: Point,
+        v1: Point,
+        width: i64,
+        origin: (i64, i64),
+    ) -> Option<Self> {
+        let point = |p: Point| {
+            (
+                (i64::from(p.x) + origin.0) * ICON,
+                (i64::from(p.y) + origin.1) * ICON,
+            )
+        };
+        let (h0, h1, v0, v1) = (point(h0), point(h1), point(v0), point(v1));
+        let hw = width * ICON / 2;
+        let (lx, rx, cy, cx, ty, by) = (h0.0, h1.0, h0.1, v0.0, v0.1, v1.1);
+        if hw <= 0
+            || h1.1 != cy
+            || v1.0 != cx
+            || lx >= cx - hw
+            || rx <= cx + hw
+            || ty >= cy - hw
+            || by <= cy + hw
+            || [
+                lx - hw,
+                rx + hw,
+                cx - hw,
+                cx + hw,
+                cy - hw,
+                cy + hw,
+                ty - hw,
+                by + hw,
+            ]
+            .into_iter()
+            .any(|v| i32::try_from(v).is_err())
+        {
+            return None;
+        }
+        let mut o = Self::new();
+        let mut s = Stroker::new(&mut o, hw, true, None);
+        // Follow the outer boundary in the same orientation as the ordinary stroke.
+        s.o.edge((lx, cy + hw), (cx - hw, cy + hw)).ok()?;
+        s.o.edge((cx - hw, cy + hw), (cx - hw, by)).ok()?;
+        s.cap((cx, by), (-hw, 0), true).ok()?;
+        s.o.edge((cx + hw, by), (cx + hw, cy + hw)).ok()?;
+        s.o.edge((cx + hw, cy + hw), (rx, cy + hw)).ok()?;
+        s.cap((rx, cy), (0, hw), true).ok()?;
+        s.o.edge((rx, cy - hw), (cx + hw, cy - hw)).ok()?;
+        s.o.edge((cx + hw, cy - hw), (cx + hw, ty)).ok()?;
+        s.cap((cx, ty), (-hw, 0), false).ok()?;
+        s.o.edge((cx - hw, ty), (cx - hw, cy - hw)).ok()?;
+        s.o.edge((cx - hw, cy - hw), (lx, cy - hw)).ok()?;
+        s.cap((lx, cy), (0, hw), false).ok()?;
+        // Raster rows use the same fixed capacity as the outline. Reject spills so
+        // order and active rows cannot become TooComplex after emitting pixels.
+        if o.segs().len() > MAX_EDGES {
+            return None;
+        }
+        Some(o)
+    }
+
     fn styled_with(
         &mut self,
         path: impl Iterator<Item = PathCmd>,

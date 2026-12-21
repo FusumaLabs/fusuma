@@ -29,6 +29,34 @@ fn commands(shape: Shape<'static>, size: i64) -> impl Iterator<Item = PathCmd> +
     })
 }
 
+/// The Plus's two straight, unfilled paths, as one true orthogonal union. Other
+/// shapes, changed path data, tiny degenerate sizes and out-of-range outlines use
+/// the existing shape-by-shape route.
+fn cross_outline(icon: Icon, size: i64, width: i64, origin: (i64, i64)) -> Option<fill::Outline> {
+    if icon != Icon::Plus {
+        return None;
+    }
+    let mut shapes = icon.shapes()?;
+    let (h, v) = (shapes.next()?, shapes.next()?);
+    if shapes.next().is_some() || h.filled || v.filled {
+        return None;
+    }
+    let line = |mut shape: Shape<'static>| {
+        let (Some(Cmd::Move(a)), Some(Cmd::Line(b)), None) =
+            (shape.next(), shape.next(), shape.next())
+        else {
+            return None;
+        };
+        Some((a, b))
+    };
+    let ((a, b), (c, d)) = (line(h)?, line(v)?);
+    if a.y != b.y || a.x >= b.x || c.x != d.x || c.y >= d.y {
+        return None;
+    }
+    let pt = |p: fusuma_icons::Pt| Point::new(sixteenths(p.x, size), sixteenths(p.y, size));
+    fill::Outline::cross_icon(pt(a), pt(b), pt(c), pt(d), width, origin)
+}
+
 /// The pieces a curve is cut into at `size`: a quarter turn needs more of them the bigger it is.
 fn steps(size: u32) -> (i64, i64) {
     let cubic = match size {
@@ -108,6 +136,11 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         let origin = (px * 16, py * 16);
         let width =
             (i64::from(STROKE) * n * 16 * 2 + i64::from(GRID)).div_euclid(2 * i64::from(GRID));
+        if let Some(outline) = cross_outline(icon, n, width, origin) {
+            // Its edge count is bounded by the raster row capacity before drawing;
+            // do not retry after painting if the target returns an error.
+            return self.coverage(&outline, fill::Rule::NonZero, color);
+        }
         // The solid shapes and outlines first, the details cut out of them after.
         for pass in [false, true] {
             for (shape, part) in shapes.parts() {
@@ -252,46 +285,54 @@ fn icon_mask(icon: Icon, size: u32) -> super::text::Mask {
             }
         });
     };
-    // In `draw_icon`'s order: the solid shapes and outlines, then the details.
-    let ordered = shapes
-        .parts()
-        .filter(|(_, p)| *p != Part::Detail)
-        .chain(shapes.parts().filter(|(_, p)| *p == Part::Detail));
-    for (shape, _) in ordered {
-        if shape.filled
-            && let Ok(o) = fill::Outline::fill_icon(commands(shape.clone(), n), origin, steps(size))
-        {
-            put(&o);
-        }
-        match fill::Outline::stroke_icon(commands(shape.clone(), n), width, origin, steps(size)) {
-            Ok(o) => put(&o),
-            Err(_) => {
-                // Too many edges for one outline: a command at a time.
-                let (mut at, mut first) = (Point::new(0, 0), Point::new(0, 0));
-                for cmd in commands(shape, n) {
-                    let piece = match cmd {
-                        PathCmd::MoveTo(p) => {
-                            (at, first) = (p, p);
-                            continue;
+    if let Some(outline) = cross_outline(icon, n, width, origin) {
+        put(&outline);
+    } else {
+        // In `draw_icon`'s order: the solid shapes and outlines, then the details.
+        let ordered = shapes
+            .parts()
+            .filter(|(_, p)| *p != Part::Detail)
+            .chain(shapes.parts().filter(|(_, p)| *p == Part::Detail));
+        for (shape, _) in ordered {
+            if shape.filled
+                && let Ok(o) =
+                    fill::Outline::fill_icon(commands(shape.clone(), n), origin, steps(size))
+            {
+                put(&o);
+            }
+            match fill::Outline::stroke_icon(commands(shape.clone(), n), width, origin, steps(size))
+            {
+                Ok(o) => put(&o),
+                Err(_) => {
+                    // Too many edges for one outline: a command at a time.
+                    let (mut at, mut first) = (Point::new(0, 0), Point::new(0, 0));
+                    for cmd in commands(shape, n) {
+                        let piece = match cmd {
+                            PathCmd::MoveTo(p) => {
+                                (at, first) = (p, p);
+                                continue;
+                            }
+                            PathCmd::Close => {
+                                let p = [PathCmd::MoveTo(at), PathCmd::LineTo(first)];
+                                at = first;
+                                p
+                            }
+                            PathCmd::LineTo(p)
+                            | PathCmd::QuadTo(_, p)
+                            | PathCmd::CubicTo(_, _, p) => {
+                                let piece = [PathCmd::MoveTo(at), cmd];
+                                at = p;
+                                piece
+                            }
+                        };
+                        if let Ok(o) = fill::Outline::stroke_icon(
+                            piece.iter().copied(),
+                            width,
+                            origin,
+                            steps(size),
+                        ) {
+                            put(&o);
                         }
-                        PathCmd::Close => {
-                            let p = [PathCmd::MoveTo(at), PathCmd::LineTo(first)];
-                            at = first;
-                            p
-                        }
-                        PathCmd::LineTo(p) | PathCmd::QuadTo(_, p) | PathCmd::CubicTo(_, _, p) => {
-                            let piece = [PathCmd::MoveTo(at), cmd];
-                            at = p;
-                            piece
-                        }
-                    };
-                    if let Ok(o) = fill::Outline::stroke_icon(
-                        piece.iter().copied(),
-                        width,
-                        origin,
-                        steps(size),
-                    ) {
-                        put(&o);
                     }
                 }
             }
@@ -432,17 +473,14 @@ mod tests {
     }
 
     #[test]
-    fn drawn_shape_by_shape_a_translucent_crossing_is_blended_twice() {
-        // KNOWN: without run-time text each shape of an icon is blended on its own, so where two strokes cross a
-        // translucent icon is darker or lighter than along its arms (the mask of run-time text counts the overlap once, as
-        // a font's glyph does). Half-clear white on black: 128 along an arm, 128 + (255 - 128) * 128 / 255 = 191.75 at the
-        // crossing. A fix makes this test fail: then it says once, as above.
+    fn without_runtime_text_a_translucent_plus_is_also_blended_once() {
+        // The direct outline and the cached mask both represent one geometric glyph.
         let half = Color::rgba(255, 255, 255, 128);
         let mut r = wide(32, 32, false);
         icons(&mut r, &glyph(Icon::Plus), 24, half);
         let (arm, cross) = (at(&r, 9, 13), at(&r, 13, 13));
         assert!((127..=129).contains(&arm.r), "{arm:?}");
-        assert!((190..=193).contains(&cross.r), "{cross:?}");
+        assert_eq!(cross.r, arm.r, "{cross:?}");
     }
 
     #[test]

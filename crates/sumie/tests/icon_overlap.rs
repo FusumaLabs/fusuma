@@ -75,12 +75,21 @@ fn regression_icon_overlap_glyph_and_per_path_have_distinct_reference_pixels() {
             Color::rgba(255, 255, 255, 128),
         );
         assert_eq!(path.target().pixels()[13 * 32 + 9], once, "arm {bg:08x}");
-        // KNOWN: shape-by-shape rendering double-blends the crossing. This is a characterization,
-        // not an assertion that it is the intended Font::Icons glyph semantics.
+        assert_eq!(
+            path.target().pixels()[13 * 32 + 13],
+            once,
+            "glyph overlap {bg:08x}"
+        );
+        paint(
+            &mut path,
+            Rect::new(0, 0, 32, 32),
+            false,
+            Color::rgba(255, 255, 255, 128),
+        );
         assert_eq!(
             path.target().pixels()[13 * 32 + 13],
             twice,
-            "overlap {bg:08x}"
+            "two glyph paints {bg:08x}"
         );
         #[cfg(feature = "text")]
         {
@@ -193,8 +202,7 @@ fn regression_icon_overlap_matches_font_oracle_at_arm_and_crossing() {
     assert_eq!(mask.pixel(13, 13), Some(expected));
     let mut paths = make(0xff00_0000, false);
     paint(&mut paths, Rect::new(0, 0, 32, 32), false, style.color);
-    // The current per-shape fallback is 64 levels brighter at this fully covered crossing.
-    assert_eq!(paths.pixel(13, 13), Some(Color::rgb(192, 192, 192)));
+    assert_eq!(paths.pixel(13, 13), Some(expected));
     // Record whole-frame deviations as diagnostics, not a newly invented oracle tolerance:
     // the font and shape rasterizers have independently different edge coverage.
     for size in [512, 513] {
@@ -230,13 +238,12 @@ fn regression_icon_overlap_matches_font_oracle_at_arm_and_crossing() {
 }
 
 #[test]
-fn regression_plus_513_known_fallback_discrepancy_and_clip_strips() {
+fn regression_plus_513_geometric_union_and_clip_strips() {
     // The center is 12 * 513 / 24 - 235 = 21.5; the width is 2 * 513 / 24 = 42.75.
     // The two near edges are therefore x=y=21.5-42.75/2=1/8. Each bar covers
     // 7/8 of (0,0), and their geometric union is 63/64. It rounds to coverage 251;
-    // the existing CPU mask stage would truncate 251*128/255 to 125. This
-    // reference is distinct from the known shape-by-shape result characterized below.
-    // Passing this test preserves evidence of the discrepancy; it does not fix W9.
+    // opacity application truncates 251*128/255 to 125. Every other pixel in this
+    // 4x4 crop is fully covered by at least one of the two straight bodies.
     fn draw(r: &mut Embedded<Frame32<[u32; 16]>, [u32; 0]>, clip: Rect) {
         r.save().unwrap();
         r.clip(clip).unwrap();
@@ -273,10 +280,10 @@ fn regression_plus_513_known_fallback_discrepancy_and_clip_strips() {
         assert_eq!(union_coverage, 251);
         let geometric_once = (union_coverage * 128 / 255) as u8;
         assert_eq!(geometric_once, 125);
-        let observed: [u8; 16] = [
-            174, 183, 183, 183, 183, 192, 192, 192, 183, 192, 192, 192, 183, 192, 192, 192,
+        let expected: [u8; 16] = [
+            125, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
         ];
-        for (i, (&pixel, expected)) in whole.target().pixels().iter().zip(observed).enumerate() {
+        for (i, (&pixel, expected)) in whole.target().pixels().iter().zip(expected).enumerate() {
             let c = u32::from(expected);
             assert_eq!(
                 pixel,
@@ -284,11 +291,7 @@ fn regression_plus_513_known_fallback_discrepancy_and_clip_strips() {
                 "runtime={runtime} pixel {i}"
             );
         }
-        assert_ne!(
-            whole.target().pixels()[0] as u8,
-            geometric_once,
-            "known discrepancy: the fallback still differs from the once-composited reference"
-        );
+        assert_eq!(whole.target().pixels()[0] as u8, geometric_once);
         for vertical in [true, false] {
             let mut parts = make(runtime);
             for n in 0..4 {
@@ -309,7 +312,6 @@ fn regression_plus_513_known_fallback_discrepancy_and_clip_strips() {
 }
 
 #[test]
-#[ignore = "W9: no-runtime-text shape fallback composites the glyph crossing twice"]
 fn regression_icon_glyph_should_composite_once_without_runtime_text() {
     let mut r = make(0xff00_0000, false);
     paint(
