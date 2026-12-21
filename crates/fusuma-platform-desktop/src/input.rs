@@ -104,13 +104,15 @@ pub(crate) fn route_key<A: App>(
     key: &WKey,
     text: Option<&str>,
     modifiers: Modifiers,
-    repeat: bool,
+    shortcut_repeat: Option<bool>,
     composing: bool,
 ) {
     let wants = shell.app.wants_text();
     let command = modifiers.control || modifiers.super_key;
     if !wants
         && !composing
+        // Focus-replay events retain legacy routing but never invoke app commands.
+        && let Some(repeat) = shortcut_repeat
         && let Some(key) = shortcut_key(key)
         && shell.app.shortcut(ShortcutEvent {
             key,
@@ -433,7 +435,7 @@ mod tests {
             &key,
             Some("O"),
             modifiers,
-            true,
+            Some(true),
             false,
         );
         assert_eq!(
@@ -450,27 +452,68 @@ mod tests {
             shell.wants_frame(),
             "a consumed shortcut wakes an idle shell"
         );
-        shell.app.consume = false;
+        for consume in [true, false] {
+            shell.app.consume = consume;
+            route_key(
+                &mut shell,
+                &mut clip,
+                &WKey::Named(NamedKey::Tab),
+                None,
+                Modifiers::default(),
+                Some(false),
+                false,
+            );
+            route_key(
+                &mut shell,
+                &mut clip,
+                &WKey::Character("x".into()),
+                Some("x"),
+                Modifiers::default(),
+                Some(false),
+                false,
+            );
+            if consume {
+                assert!(shell.app.keys.is_empty());
+                assert!(shell.app.text.is_empty());
+            } else {
+                assert_eq!(shell.app.keys, [Key::Next]);
+                assert_eq!(shell.app.text, "x");
+            }
+        }
+    }
+
+    #[test]
+    fn synthetic_tab_preserves_navigation_without_invoking_shortcuts() {
+        let mut shell = Shell::new(TestApp {
+            consume: true,
+            ..Default::default()
+        });
+        let mut clip = TestClipboard::default();
+        let tab = WKey::Named(NamedKey::Tab);
         route_key(
             &mut shell,
             &mut clip,
-            &WKey::Named(NamedKey::Tab),
+            &tab,
             None,
             Modifiers::default(),
-            false,
+            None,
             false,
         );
         assert_eq!(shell.app.keys, [Key::Next]);
+        assert!(shell.app.shortcuts.is_empty());
+
         route_key(
             &mut shell,
             &mut clip,
-            &WKey::Character("x".into()),
-            Some("x"),
+            &tab,
+            None,
             Modifiers::default(),
-            false,
+            Some(false),
             false,
         );
-        assert_eq!(shell.app.text, "x");
+        assert_eq!(shell.app.keys, [Key::Next]);
+        assert_eq!(shell.app.shortcuts.len(), 1);
+        assert_eq!(shell.app.shortcuts[0].key, ShortcutKey::Tab);
     }
 
     #[test]
@@ -491,7 +534,7 @@ mod tests {
             &WKey::Character("v".into()),
             Some("v"),
             cmd,
-            false,
+            Some(false),
             false,
         );
         assert_eq!(shell.app.text, "paste");
@@ -501,7 +544,7 @@ mod tests {
             &WKey::Character("a".into()),
             Some("a"),
             cmd,
-            false,
+            Some(false),
             false,
         );
         assert_eq!(shell.app.edits, [Edit::SelectAll]);
@@ -511,31 +554,21 @@ mod tests {
             &WKey::Character("é".into()),
             Some("é"),
             Modifiers::default(),
-            false,
+            Some(false),
             false,
         );
         assert_eq!(shell.app.text, "pasteé");
         assert!(shell.app.shortcuts.is_empty());
         shell.app.focused = false;
-        route_key(
-            &mut shell,
-            &mut clip,
-            &WKey::Named(NamedKey::F1),
-            None,
-            cmd,
-            false,
-            true,
-        );
+        let f1 = WKey::Named(NamedKey::F1);
+        route_key(&mut shell, &mut clip, &f1, None, cmd, Some(false), true);
         assert!(shell.app.shortcuts.is_empty());
-        route_key(
-            &mut shell,
-            &mut clip,
-            &WKey::Named(NamedKey::F1),
-            None,
-            cmd,
-            false,
-            false,
+        route_key(&mut shell, &mut clip, &f1, None, cmd, None, false);
+        assert!(
+            shell.app.shortcuts.is_empty(),
+            "focus replay is not a shortcut"
         );
+        route_key(&mut shell, &mut clip, &f1, None, cmd, Some(false), false);
         assert_eq!(shell.app.shortcuts[0].modifiers, cmd);
         assert_eq!(shell.app.shortcuts[0].key, ShortcutKey::Function(1));
     }

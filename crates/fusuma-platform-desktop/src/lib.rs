@@ -772,14 +772,14 @@ impl<A: App> State<A> {
 
     /// A key press: a clipboard shortcut, an edit command or typed text when a text field has the focus, a
     /// toolkit key otherwise.
-    fn key(&mut self, event: &winit::event::KeyEvent) {
+    fn key(&mut self, event: &winit::event::KeyEvent, is_synthetic: bool) {
         input::route_key(
             &mut self.shell,
             &mut self.clipboard,
             &event.logical_key,
             event.text.as_deref(),
             self.modifiers,
-            event.repeat,
+            (!is_synthetic).then_some(event.repeat),
             self.composing,
         );
     }
@@ -1164,8 +1164,12 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
                         .then_some(winit::window::Fullscreen::Borderless(None)),
                 );
             }
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                st.key(&event);
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } if event.state == ElementState::Pressed => {
+                st.key(&event, is_synthetic);
             }
             WindowEvent::RedrawRequested => {
                 if let Err(e) = st.step(true, false) {
