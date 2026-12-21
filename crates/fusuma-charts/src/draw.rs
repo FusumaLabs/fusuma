@@ -88,20 +88,39 @@ fn width_of(c: &dyn Canvas, s: &str) -> f32 {
     c.measure_text(s, &style(FONT, Color::BLACK, Align::Left)).w as f32
 }
 
-fn hline(c: &mut dyn Canvas, x0: f32, x1: f32, y: f32, color: Color) {
-    let y = y.round();
-    c.stroke_path(
-        &[PathCmd::MoveTo(pt(x0, y)), PathCmd::LineTo(pt(x1, y))],
-        1,
+// Grid and selection rules are pixel areas with square ends, not stroked chart data.
+// Include both rounded endpoints, matching the old path's pixel-centre coordinates.
+fn hline(c: &mut dyn Canvas, x0: f32, x1: f32, y: f32, thickness: u32, color: Color) {
+    let (a, b) = (pt(x0, y), pt(x1, y));
+    // Sumie's existing unstylized path draws nothing for a zero-length segment.
+    if a.x == b.x {
+        return;
+    }
+    c.fill_rect(
+        Rect::new(
+            a.x.min(b.x),
+            a.y,
+            a.x.abs_diff(b.x).saturating_add(1),
+            thickness,
+        ),
+        0,
         color,
     );
 }
 
-fn vline(c: &mut dyn Canvas, x: f32, y0: f32, y1: f32, color: Color) {
-    let x = x.round();
-    c.stroke_path(
-        &[PathCmd::MoveTo(pt(x, y0)), PathCmd::LineTo(pt(x, y1))],
-        1,
+fn vline(c: &mut dyn Canvas, x: f32, y0: f32, y1: f32, thickness: u32, color: Color) {
+    let (a, b) = (pt(x, y0), pt(x, y1));
+    if a.y == b.y {
+        return;
+    }
+    c.fill_rect(
+        Rect::new(
+            a.x,
+            a.y.min(b.y),
+            thickness,
+            a.y.abs_diff(b.y).saturating_add(1),
+        ),
+        0,
         color,
     );
 }
@@ -288,7 +307,14 @@ fn grid_y(c: &mut dyn Canvas, ink: &Ink, p: &Plot) {
         let v = p.y.tick(i);
         let y = p.at_y(v);
         let strong = i == 0 || (v == 0.0 && p.y.lo < 0.0);
-        hline(c, p.x0, p.x1, y, if strong { ink.strong } else { ink.grid });
+        hline(
+            c,
+            p.x0,
+            p.x1,
+            y,
+            1,
+            if strong { ink.strong } else { ink.grid },
+        );
         let label = format_value(v, p.y.step);
         write(
             c,
@@ -459,7 +485,7 @@ fn lines(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>, w
     c.restore();
     if let Some(i) = sel {
         let x = p.point_x(i, n);
-        vline(c, x, p.y0, p.y1, ink.strong);
+        vline(c, x, p.y0, p.y1, 1, ink.strong);
         let mut rows = Vec::new();
         for (s, series) in chart.series.iter().enumerate() {
             if let Some(v) = chart.value(s, i) {
@@ -629,7 +655,14 @@ fn rows(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>, w:
     for i in 0..p.y.ticks() {
         let v = p.y.tick(i);
         let x = p.at_h(v);
-        vline(c, x, p.y0, p.y1, if i == 0 { ink.strong } else { ink.grid });
+        vline(
+            c,
+            x,
+            p.y0,
+            p.y1,
+            1,
+            if i == 0 { ink.strong } else { ink.grid },
+        );
         write(
             c,
             &format_value(v, p.y.step),
@@ -1224,7 +1257,14 @@ fn scatter(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>,
     for i in 0..p.x.ticks() {
         let v = p.x.tick(i);
         let x = p.at_x(v);
-        vline(c, x, p.y0, p.y1, if i == 0 { ink.strong } else { ink.grid });
+        vline(
+            c,
+            x,
+            p.y0,
+            p.y1,
+            1,
+            if i == 0 { ink.strong } else { ink.grid },
+        );
         write(
             c,
             &format_value(v, p.x.step),
@@ -1350,6 +1390,157 @@ fn heat(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>, w:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // These are actual tree/Canvas/Sumie pixels, not a mock call count. The scale is applied by
+    // the renderer, so 2x tests a two-device-pixel rule rather than a larger logical canvas.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn chart_rules_cover_exact_pixels_at_1x_and_2x() {
+        use fusuma_render::{Affine, Probe, Renderer, Size};
+        use fusuma_ui::{MeasureCx, PaintCx, Style, Tree, Widget};
+
+        struct Rule;
+        static RULE: Rule = Rule;
+        impl Widget for Rule {
+            // flags (vertical/reversed), constant coordinate, logical length, thickness
+            type Props = (u16, u16, u16, u16);
+            type State = ();
+            fn measure(&self, _: &MeasureCx<'_>, _: &Self::Props, _: &()) -> Size {
+                Size::new(24, 24)
+            }
+            fn paint(&self, cx: &PaintCx<'_, Self::Props, ()>, canvas: &mut dyn Canvas) {
+                let (flags, at, length, thickness) = *cx.props;
+                let vertical = flags & 1 != 0;
+                let reverse = flags & 2 != 0;
+                let (mut a, mut b) = (3.0, f32::from(length) + 2.0);
+                if reverse {
+                    core::mem::swap(&mut a, &mut b);
+                }
+                if vertical {
+                    vline(
+                        canvas,
+                        f32::from(at),
+                        a,
+                        b,
+                        u32::from(thickness),
+                        Color::WHITE,
+                    );
+                } else {
+                    hline(
+                        canvas,
+                        a,
+                        b,
+                        f32::from(at),
+                        u32::from(thickness),
+                        Color::WHITE,
+                    );
+                }
+            }
+        }
+
+        for scale in [1u32, 2] {
+            for vertical in [false, true] {
+                for at in [4u16, 5] {
+                    for length in [1u16, 8, 9] {
+                        for reverse in [false, true] {
+                            for thickness in [2u16, 1, 3, 4] {
+                                for offset in [0u32, 1] {
+                                    let mut tree = Tree::<4>::new();
+                                    let root = tree.column(None, Style::new()).unwrap();
+                                    tree.custom(
+                                        Some(root),
+                                        &RULE,
+                                        (
+                                            u16::from(vertical) | (u16::from(reverse) << 1),
+                                            at,
+                                            length,
+                                            thickness,
+                                        ),
+                                        Style::new(),
+                                    )
+                                    .unwrap();
+                                    let mut screen =
+                                        sumie::new(24 * scale + 1, 24 * scale + 1).unwrap();
+                                    tree.update(&screen, &Theme::DARK, Rect::new(0, 0, 24, 24));
+                                    screen.clear(Color::BLACK).unwrap();
+                                    screen.translate(offset as i32, offset as i32).unwrap();
+                                    if scale == 2 {
+                                        assert!(screen.transform(Affine::scale(2.0, 2.0)).unwrap());
+                                    }
+                                    tree.paint(&mut screen, &Theme::DARK).unwrap();
+                                    let start = 3 * scale + offset;
+                                    let end = (3 + u32::from(length)) * scale + offset;
+                                    let cross_start = u32::from(at) * scale + offset;
+                                    let cross_end = cross_start + u32::from(thickness) * scale;
+                                    for y in 0..24 * scale + 1 {
+                                        for x in 0..24 * scale + 1 {
+                                            let (along, cross) =
+                                                if vertical { (y, x) } else { (x, y) };
+                                            let expected = if length > 1
+                                                && (start..end).contains(&along)
+                                                && (cross_start..cross_end).contains(&cross)
+                                            {
+                                                Color::WHITE
+                                            } else {
+                                                Color::BLACK
+                                            };
+                                            assert_eq!(
+                                                screen.pixel(x as i32, y as i32),
+                                                Some(expected),
+                                                "scale={scale}, vertical={vertical}, at={at}, length={length}, reverse={reverse}, thickness={thickness}, offset={offset}, pixel=({x},{y})"
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn chart_data_diagonal_keeps_antialiased_edges() {
+        use fusuma_render::{Probe, Renderer, Size};
+        use fusuma_ui::{MeasureCx, PaintCx, Style, Tree, Widget};
+        struct Diagonal;
+        static DIAGONAL: Diagonal = Diagonal;
+        impl Widget for Diagonal {
+            type Props = ();
+            type State = ();
+            fn measure(&self, _: &MeasureCx<'_>, _: &(), _: &()) -> Size {
+                Size::new(24, 24)
+            }
+            fn paint(&self, _: &PaintCx<'_, (), ()>, c: &mut dyn Canvas) {
+                stroke(
+                    c,
+                    &[
+                        PathCmd::MoveTo(Point::new(3, 3)),
+                        PathCmd::LineTo(Point::new(18, 12)),
+                    ],
+                    1,
+                    Color::WHITE,
+                );
+            }
+        }
+        let mut tree = Tree::<4>::new();
+        let root = tree.column(None, Style::new()).unwrap();
+        tree.custom(Some(root), &DIAGONAL, (), Style::new())
+            .unwrap();
+        let mut screen = sumie::new(24, 24).unwrap();
+        tree.update(&screen, &Theme::DARK, Rect::new(0, 0, 24, 24));
+        screen.clear(Color::BLACK).unwrap();
+        tree.paint(&mut screen, &Theme::DARK).unwrap();
+        assert!(
+            (0..24).any(|y| (0..24).any(|x| {
+                let c = screen.pixel(x, y).unwrap();
+                c.r > 0 && c.r < 255
+            })),
+            "the non-axis chart path still has antialiased edge pixels"
+        );
+    }
 
     #[test]
     fn a_curve_has_one_command_per_point_and_stays_between_neighbours() {
