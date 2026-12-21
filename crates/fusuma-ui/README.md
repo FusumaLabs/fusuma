@@ -41,9 +41,9 @@ whole and can be clipped; CRLF is one hard break. Ordinary word breaks remain sp
 line-breaking algorithm. Grapheme boundaries are not necessarily shaping-cluster or caret boundaries: in particular,
 ligatures, complex shaping, bidi behavior and differing Unicode data versions require a renderer-aware layout seam.
 Measurement and drawing currently shape each chosen line independently. If an ellipsis cannot be drawn, existing
-behavior returns the original text to be clipped instead. Inline paragraph storage still truncates to `TEXT_CAP` at
-a UTF-8 scalar boundary before wrapping, which can truncate a grapheme; use the static-text paragraph for longer text.
-These limitations also apply to cell rendering.
+behavior returns the original text to be clipped instead. Inline paragraphs retain only the longest complete-grapheme
+prefix within `TEXT_CAP` bytes; omitted text does not produce a line-clamp ellipsis. A single larger grapheme is omitted
+entirely. Use the static-text paragraph for longer static text. These limitations also apply to cell rendering.
 
 **Dialogs.** `dialog(parent, style)` adds a closed modal panel with your content as its children; `open_dialog` shows it
 centred over a dimmed screen, `close_dialog` hides it. While it is open nothing behind it can be pressed, scrolled or

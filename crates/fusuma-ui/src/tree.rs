@@ -1602,10 +1602,6 @@ impl Kind {
 
     pub(crate) const fn text_mut(&mut self) -> Option<&mut SmallText> {
         match self {
-            Self::Paragraph {
-                text: crate::paragraph::Para::Inline(text),
-                ..
-            } => Some(text),
             Self::Label { text, .. }
             | Self::Button { text, .. }
             | Self::Checkbox { text, .. }
@@ -3287,8 +3283,9 @@ impl<const N: usize> Tree<N> {
         self.slot(id).is_some_and(|i| self.nodes[i].disabled_eff)
     }
 
-    /// Changes the text of a label, a button, a checkbox, a radio button or a list item; the layout is
-    /// redone.
+    /// Changes the text of a label, a button, a checkbox, a radio button, a list item or an inline paragraph; the
+    /// layout is redone. Inline paragraphs retain only whole graphemes within [`TEXT_CAP`]. Static paragraphs are
+    /// unchanged; use [`set_paragraph_static`](Self::set_paragraph_static) for them.
     pub fn set_text(&mut self, id: NodeId, text: &str) {
         let Some(i) = self.slot(id) else { return };
         if let Kind::TextInput {
@@ -3304,6 +3301,18 @@ impl<const N: usize> Tree<N> {
                 // The cursor goes to the end, like a field filled in by the program.
                 let end = t.as_str().len() as u8;
                 (*cursor, *anchor) = (end, end);
+                self.request(i, Flags::LAYOUT | Flags::PAINT);
+            }
+            return;
+        }
+        if let Kind::Paragraph {
+            text: crate::paragraph::Para::Inline(t),
+            ..
+        } = &mut self.nodes[i].kind
+        {
+            let next = crate::paragraph::Para::inline_text(text);
+            if t.as_str() != next.as_str() {
+                *t = next;
                 self.request(i, Flags::LAYOUT | Flags::PAINT);
             }
             return;

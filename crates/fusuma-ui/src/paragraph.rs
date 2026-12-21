@@ -17,6 +17,19 @@ pub(crate) enum Para {
 }
 
 impl Para {
+    /// Retain the longest prefix of the original text that fits without splitting a grapheme.
+    pub(crate) fn inline_text(text: &str) -> SmallText {
+        let end = if text.len() <= crate::TEXT_CAP {
+            text.len()
+        } else {
+            text.grapheme_indices(true)
+                .take_while(|(at, grapheme)| at + grapheme.len() <= crate::TEXT_CAP)
+                .last()
+                .map_or(0, |(at, grapheme)| at + grapheme.len())
+        };
+        SmallText::new(&text[..end])
+    }
+
     pub(crate) fn as_str(&self) -> &str {
         match self {
             Self::Inline(t) => t.as_str(),
@@ -138,8 +151,10 @@ impl<F: Fn(&str) -> u32> Iterator for Lines<'_, F> {
 }
 
 impl<const N: usize> Tree<N> {
-    /// Adds a paragraph: `text` (up to [`TEXT_CAP`](crate::TEXT_CAP) bytes) wrapped to the width it gets. Give it a
-    /// width (`Length::Fixed`, or a `Fill` or a `Stretch` in its parent) or it takes the width of the screen.
+    /// Adds a paragraph: `text` (up to [`TEXT_CAP`](crate::TEXT_CAP) bytes) wrapped to the width it gets. If it is
+    /// longer, the retained prefix ends at an extended grapheme boundary; an oversized first grapheme retains no text.
+    /// Omitted text is not indicated by the line-clamp ellipsis. Use [`paragraph_static`](Self::paragraph_static) for
+    /// longer static text. Give it a width (`Length::Fixed`, or a `Fill` or a `Stretch` in its parent) or it takes the width of the screen.
     ///
     /// # Errors
     /// [`BuildError`] when the node cannot be added there.
@@ -152,7 +167,7 @@ impl<const N: usize> Tree<N> {
         self.add(
             parent,
             Kind::Paragraph {
-                text: Para::Inline(SmallText::new(text)),
+                text: Para::Inline(Para::inline_text(text)),
                 role,
                 wrap_w: crate::tree::NOT_PLACED,
                 max_lines: 0,
@@ -427,6 +442,58 @@ mod tests {
         assert_eq!(lines("👍🏽x", 1), ["👍🏽", "x"]);
         assert_eq!(lines("a\u{200d} b", 0), ["a\u{200d}", "b"]);
         assert_eq!(lines("abc", 1), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn inline_storage_stops_before_a_grapheme_crossing_capacity() {
+        for (prefix, cluster) in [
+            (63, "e\u{301}"),
+            (60, "👩‍💻"),
+            (60, "🇺🇸"),
+            (63, "\r\n"),
+            (62, "क्ष"),
+        ] {
+            let expected = "x".repeat(prefix);
+            let source = format!("{expected}{cluster}z");
+            assert_eq!(Para::inline_text(&source).as_str(), expected);
+        }
+        let huge = format!("a{}", "\u{301}".repeat(crate::TEXT_CAP));
+        assert_eq!(Para::inline_text(&huge).as_str(), "");
+        let exact = format!("{}e\u{301}", "x".repeat(61));
+        assert_eq!(exact.len(), crate::TEXT_CAP);
+        assert_eq!(Para::inline_text(&exact).as_str(), exact);
+    }
+
+    #[test]
+    fn inline_paragraph_creation_and_retained_updates_share_storage_boundaries() {
+        let mut t = Tree::<4>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let prefix = "x".repeat(63);
+        let input = format!("{prefix}e\u{301}z");
+        let id = t.paragraph(Some(root), &input, TextRole::Body).unwrap();
+        assert_eq!(t.text(id), Some(prefix.as_str()));
+        assert_eq!(t.semantic(id).unwrap().name, prefix);
+
+        t.clear_flag(Flags::LAYOUT | Flags::PAINT | Flags::ANIM);
+        let same_prefix = format!("{prefix}a\u{301}more");
+        t.set_text(id, &same_prefix);
+        assert!(
+            !t.nodes[t.slot(id).unwrap()]
+                .own
+                .has(Flags::LAYOUT | Flags::PAINT)
+        );
+
+        let next_prefix = "y".repeat(60);
+        let next = format!("{next_prefix}🇺🇸z");
+        t.set_text(id, &next);
+        assert_eq!(t.text(id), Some(next_prefix.as_str()));
+        assert_eq!(t.semantic(id).unwrap().name, next_prefix);
+        let flags = t.nodes[t.slot(id).unwrap()].own;
+        assert!(flags.has(Flags::LAYOUT) && flags.has(Flags::PAINT));
+
+        t.set_paragraph_static(id, "static paragraph");
+        t.set_text(id, "not an inline paragraph");
+        assert_eq!(t.text(id), Some("static paragraph"));
     }
 
     #[test]
