@@ -1706,6 +1706,165 @@ mod tests {
         }
 
         #[test]
+        fn clipped_axis_hover_and_capture_partial_frames_equal_full_frames() {
+            const COINCIDENT: Snapshot = Snapshot {
+                basis: Basis {
+                    right: [0.0, 0.0, 1.0],
+                    up: [
+                        core::f32::consts::FRAC_1_SQRT_2,
+                        core::f32::consts::FRAC_1_SQRT_2,
+                        0.0,
+                    ],
+                    back: [
+                        core::f32::consts::FRAC_1_SQRT_2,
+                        -core::f32::consts::FRAC_1_SQRT_2,
+                        0.0,
+                    ],
+                },
+                axes: 0x3f,
+                zoom: true,
+            };
+            struct Fixtures;
+            impl Source for Fixtures {
+                fn snapshot(&self, id: u16, revision: u16) -> Option<Snapshot> {
+                    if id != 4 {
+                        return None;
+                    }
+                    match revision {
+                        1 => Some(A),
+                        2 => Some(COINCIDENT),
+                        _ => None,
+                    }
+                }
+                fn action(&self, _: u16, _: Action) {}
+            }
+            static SOURCE: Fixtures = Fixtures;
+            static GIZMO: OrientationBox = OrientationBox::new(&SOURCE);
+            let bg = Color::rgb(38, 51, 65);
+            for size in [64u32, 130, 260] {
+                for (revision, snapshot, target) in
+                    [(1, A, Axis::PosY), (2, COINCIDENT, Axis::PosX)]
+                {
+                    let g = snapshot.geometry(size).unwrap();
+                    let front = g.placed().iter().find(|p| p.axis == target).unwrap();
+                    if revision == 2 {
+                        let back = g.placed().iter().find(|p| p.axis == Axis::PosY).unwrap();
+                        assert_eq!(front.centre, back.centre);
+                        assert!(front.depth > back.depth);
+                    }
+                    let clip = (front.centre[0] + (front.radius / 2) as i32) as u32;
+                    let at = Point::new(clip as i32 - 1, front.centre[1]);
+                    assert_eq!(g.hit([at.x, at.y]), Hit::Axis(target));
+                    let bounds = Rect::new(0, 0, size, size);
+                    let mut tree = Tree::<12>::new();
+                    let root = tree.column(None, Style::new()).unwrap();
+                    let surface = tree
+                        .surface(
+                            Some(root),
+                            17,
+                            Style::new()
+                                .width(Length::Fixed(clip))
+                                .height(Length::Fixed(size)),
+                        )
+                        .unwrap();
+                    let parent = tree
+                        .column(
+                            Some(surface),
+                            Style::new()
+                                .width(Length::Fixed(size))
+                                .height(Length::Fixed(size)),
+                        )
+                        .unwrap();
+                    let mut target_node = None;
+                    for part in Parts::new(4, revision, size as u16, snapshot)
+                        .unwrap()
+                        .as_slice()
+                    {
+                        let r = part.bounds();
+                        let node = tree
+                            .custom(
+                                Some(parent),
+                                &GIZMO,
+                                *part,
+                                Style::new()
+                                    .width(Length::Fixed(r.w))
+                                    .height(Length::Fixed(r.h))
+                                    .pin(Pin::TopLeft, r.x as i16, r.y as i16),
+                            )
+                            .unwrap();
+                        if part.target() == Hit::Axis(target) {
+                            target_node = Some(node);
+                        }
+                    }
+                    let target_node = target_node.unwrap();
+                    tree.set_host_surfaces(true);
+                    let mut incremental = sumie::new(size, size).unwrap();
+                    tree.update(&incremental, &Theme::DARK, bounds);
+                    tree.paint(&mut incremental, &Theme::DARK).unwrap();
+                    incremental.clear(bg).unwrap();
+                    tree.paint_over(&mut incremental, &Theme::DARK, 17, bounds)
+                        .unwrap();
+                    let _ = tree.take_damage();
+                    let before_hover: Vec<_> = (0..size)
+                        .flat_map(|y| {
+                            let screen = &incremental;
+                            (0..size).map(move |x| screen.pixel(x as i32, y as i32))
+                        })
+                        .collect();
+                    for (step, event) in [
+                        Pointer::Move(at),
+                        Pointer::Down(at),
+                        Pointer::Move(Point::new(clip as i32 + 1, at.y)),
+                        Pointer::Up(Point::new(clip as i32 + 1, at.y)),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        tree.pointer(event);
+                        if step == 0 {
+                            let slot = tree.slot(target_node).unwrap();
+                            assert!(tree.nodes[slot].hovered(), "target must really be hovered");
+                        } else if step == 1 {
+                            assert_eq!(tree.captured(), Some(target_node));
+                        } else if step == 3 {
+                            assert_eq!(tree.captured(), None);
+                        }
+                        if let Some(damage) = tree.take_damage() {
+                            let damage = damage.intersect(&bounds);
+                            incremental.fill_rect(damage, 0, bg).unwrap();
+                            tree.paint_over(&mut incremental, &Theme::DARK, 17, damage)
+                                .unwrap();
+                        } else {
+                            assert_ne!(step, 0, "initial hover must cause damage");
+                        }
+                        let mut full = sumie::new(size, size).unwrap();
+                        full.clear(bg).unwrap();
+                        tree.paint_over(&mut full, &Theme::DARK, 17, bounds)
+                            .unwrap();
+                        if step == 0 {
+                            assert!(
+                                (0..size).any(|y| (0..size).any(|x| {
+                                    before_hover[(y * size + x) as usize]
+                                        != full.pixel(x as i32, y as i32)
+                                })),
+                                "hover must actually change pixels"
+                            );
+                        }
+                        for y in 0..size {
+                            for x in 0..size {
+                                assert_eq!(
+                                    incremental.pixel(x as i32, y as i32),
+                                    full.pixel(x as i32, y as i32),
+                                    "size {size}, revision {revision}, step {step}, pixel {x},{y}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        #[test]
         fn orientation_renders_at_double_scale() {
             let mut tree = Tree::<24>::new();
             let root = tree.column(None, Style::new()).unwrap();
