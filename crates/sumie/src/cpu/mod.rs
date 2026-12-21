@@ -24,7 +24,7 @@ use crate::raster::{self, cover, fill, soft};
 
 pub use frame::{Blend, Buffer, Frame, Frame32, PixelSource, mix565};
 #[cfg(feature = "text")]
-pub use fusuma_text::TextMetrics;
+pub use fusuma_text::{TextMetrics, TextSpacing};
 pub use mono::{Dither, MonoFrame, luma565};
 pub use pixel::{Pixel, Rgba8};
 
@@ -2404,6 +2404,96 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
             .transpose()
     }
 
+    /// Measures runtime vector text with explicit metrics and letter spacing. Has the same
+    /// support restrictions as [`measure_text_with_metrics`](Self::measure_text_with_metrics).
+    #[cfg(feature = "text")]
+    pub fn measure_text_with_spacing(
+        &self,
+        text: &str,
+        style: &TextStyle,
+        spacing: TextSpacing,
+    ) -> Option<Size> {
+        if !self.run_time_text || self.state.xf.is_some() {
+            return None;
+        }
+        self.glyphs
+            .with(|e| e.measure_with_spacing(text, style.font, spacing))
+    }
+
+    /// Draws spaced runtime vector text and returns the size of the layout actually placed.
+    /// `style.size` is ignored. Support, clipping and error behavior match
+    /// [`draw_text_with_metrics`](Self::draw_text_with_metrics). Use the same `spacing`,
+    /// font configuration and text for measuring, drawing and editing.
+    ///
+    /// # Errors
+    /// Returns the target error if a glyph fails to blend; earlier glyphs may be painted.
+    #[cfg(feature = "text")]
+    pub fn draw_text_with_spacing(
+        &mut self,
+        text: &str,
+        at: Point,
+        style: &TextStyle,
+        spacing: TextSpacing,
+    ) -> Result<Option<Size>, Error<T::Error>> {
+        if !self.run_time_text || self.state.xf.is_some() {
+            return Ok(None);
+        }
+        self.draw_laid(text, at, style, text::LayoutSize::Spaced(spacing))
+            .transpose()
+    }
+
+    /// Caret x in logical pixels from the laid-out text's left edge, using the same
+    /// spaced shaping as paint. Support restrictions match `measure_text_with_spacing`.
+    #[cfg(feature = "text")]
+    pub fn caret_x_with_spacing(
+        &self,
+        text: &str,
+        style: &TextStyle,
+        spacing: TextSpacing,
+        at: usize,
+    ) -> Option<f32> {
+        if !self.run_time_text || self.state.xf.is_some() {
+            return None;
+        }
+        self.glyphs
+            .with(|e| e.caret_x_with_spacing(text, style.font, spacing, at))
+    }
+
+    /// Byte nearest `x`, measured from the laid-out text's left edge, using the same
+    /// spaced shaping as paint. Support restrictions match `measure_text_with_spacing`.
+    #[cfg(feature = "text")]
+    pub fn index_at_with_spacing(
+        &self,
+        text: &str,
+        style: &TextStyle,
+        spacing: TextSpacing,
+        x: f32,
+    ) -> Option<usize> {
+        if !self.run_time_text || self.state.xf.is_some() {
+            return None;
+        }
+        self.glyphs
+            .with(|e| e.index_at_with_spacing(text, style.font, spacing, x))
+    }
+
+    /// Selection x-spans relative to the laid-out text's left edge, using the same
+    /// spaced shaping as paint. Support restrictions match `measure_text_with_spacing`.
+    #[cfg(feature = "text")]
+    pub fn selection_spans_with_spacing(
+        &self,
+        text: &str,
+        style: &TextStyle,
+        spacing: TextSpacing,
+        lo: usize,
+        hi: usize,
+    ) -> Option<alloc::vec::Vec<(f32, f32)>> {
+        if !self.run_time_text || self.state.xf.is_some() {
+            return None;
+        }
+        self.glyphs
+            .with(|e| e.selection_spans_with_spacing(text, style.font, spacing, lo, hi))
+    }
+
     /// Blends `m` in `color` with its place at `at` (device pixels): its top left `m.left, m.top` from there, through the
     /// clip and the masks.
     #[cfg(feature = "text")]
@@ -4158,6 +4248,195 @@ mod tests {
     fn wide(w: u16, h: u16, room: usize) -> Wide {
         let frame = Frame32::new(w, h, vec![0u32; usize::from(w) * usize::from(h)]).unwrap();
         Embedded::with_layers(frame, vec![0u32; room])
+    }
+
+    #[cfg(feature = "text")]
+    #[test]
+    fn spacing_matches_runtime_draw_measure_and_editing() {
+        use fusuma_render::{Align, Font};
+        let text = "HHH";
+        let metrics = TextMetrics::new(16, 24);
+        let zero = TextSpacing::new(metrics, 0);
+        let spaced = TextSpacing::new(metrics, 128);
+        let style = TextStyle::new(99, Color::BLACK).font(Font::Sans);
+        let mut a = wide(128, 80, 0);
+        let mut b = wide(128, 80, 0);
+        for r in [&mut a, &mut b] {
+            r.set_run_time_text(true);
+            r.clear(Color::WHITE).unwrap();
+        }
+        let p = Point::new(16, 16);
+        let baseline = a.draw_text_with_metrics(text, p, &style, metrics).unwrap();
+        let zero_size = b.draw_text_with_spacing(text, p, &style, zero).unwrap();
+        assert_eq!(baseline, zero_size);
+        assert_eq!(b.measure_text_with_spacing(text, &style, zero), baseline);
+        for y in 0..80 {
+            for x in 0..128 {
+                assert_eq!(a.pixel(x, y), b.pixel(x, y), "zero spacing {x},{y}");
+            }
+        }
+        b.clear(Color::WHITE).unwrap();
+        let size = b.measure_text_with_spacing(text, &style, spaced).unwrap();
+        assert!(size.w > baseline.unwrap().w);
+        assert_eq!(
+            b.draw_text_with_spacing(text, p, &style, spaced).unwrap(),
+            Some(size)
+        );
+        assert!((0..80).any(|y| (0..128).any(|x| b.pixel(x, y) != a.pixel(x, y))));
+        let engine_result = b.glyphs.with(|e| {
+            (
+                e.caret_x_with_spacing(text, style.font, spaced, 1),
+                e.index_at_with_spacing(text, style.font, spaced, 10.0),
+                e.selection_spans_with_spacing(text, style.font, spaced, 0, 2),
+            )
+        });
+        assert_eq!(
+            b.caret_x_with_spacing(text, &style, spaced, 1),
+            engine_result.0
+        );
+        assert_eq!(
+            b.index_at_with_spacing(text, &style, spaced, 10.0),
+            engine_result.1
+        );
+        assert_eq!(
+            b.selection_spans_with_spacing(text, &style, spaced, 0, 2),
+            engine_result.2
+        );
+        assert!(
+            b.caret_x_with_spacing(text, &style, spaced, 1).unwrap()
+                > b.caret_x_with_spacing(text, &style, zero, 1).unwrap()
+        );
+
+        let mut aligned = wide(128, 80, 0);
+        aligned.set_run_time_text(true);
+        aligned.clear(Color::WHITE).unwrap();
+        let right = TextStyle::new(1, Color::BLACK)
+            .font(Font::Sans)
+            .aligned(Align::Right);
+        assert_eq!(
+            aligned
+                .draw_text_with_spacing(text, Point::new(16 + size.w as i32, 16), &right, spaced)
+                .unwrap(),
+            Some(size)
+        );
+        for y in 0..80 {
+            for x in 0..128 {
+                assert_eq!(
+                    aligned.pixel(x, y),
+                    b.pixel(x, y),
+                    "right alignment {x},{y}"
+                );
+            }
+        }
+        let mut clipped = wide(128, 80, 0);
+        clipped.set_run_time_text(true);
+        clipped.clear(Color::WHITE).unwrap();
+        clipped.clip(Rect::new(0, 0, 25, 80)).unwrap();
+        clipped.translate(4, 0).unwrap();
+        assert_eq!(
+            clipped
+                .draw_text_with_spacing(text, Point::new(12, 16), &style, spaced)
+                .unwrap(),
+            Some(size)
+        );
+        for y in 0..80 {
+            for x in 0..128 {
+                assert_eq!(
+                    clipped.pixel(x, y),
+                    if x < 25 {
+                        b.pixel(x, y)
+                    } else {
+                        Some(Color::WHITE)
+                    },
+                    "clip {x},{y}"
+                );
+            }
+        }
+    }
+
+    #[cfg(feature = "text")]
+    #[test]
+    fn spacing_methods_share_unsupported_states_and_leave_legacy_unchanged() {
+        use fusuma_render::{Affine, Font};
+        let mut r = wide(128, 80, 0);
+        let mut reference = wide(128, 80, 0);
+        let text = "Hello";
+        let style = TextStyle::new(20, Color::BLACK);
+        let spaced = TextSpacing::new(TextMetrics::new(16, 24), 64);
+        let at = Point::new(4, 8);
+        r.clear(Color::WHITE).unwrap();
+        reference.clear(Color::WHITE).unwrap();
+        assert_eq!(r.measure_text_with_spacing(text, &style, spaced), None);
+        assert_eq!(
+            r.draw_text_with_spacing(text, at, &style, spaced).unwrap(),
+            None
+        );
+        assert_eq!(r.caret_x_with_spacing(text, &style, spaced, 1), None);
+        assert_eq!(r.index_at_with_spacing(text, &style, spaced, 1.0), None);
+        assert_eq!(
+            r.selection_spans_with_spacing(text, &style, spaced, 0, 1),
+            None
+        );
+        r.set_run_time_text(true);
+        reference.set_run_time_text(true);
+        for (f, m) in [
+            (Font::Sans, TextSpacing::new(TextMetrics::new(0, 24), 64)),
+            (Font::Sans, TextSpacing::new(TextMetrics::new(16, 0), 64)),
+            (Font::Bitmap, spaced),
+            (Font::Icons, spaced),
+        ] {
+            let s = style.font(f);
+            assert_eq!(r.measure_text_with_spacing(text, &s, m), None);
+            assert_eq!(r.draw_text_with_spacing(text, at, &s, m).unwrap(), None);
+            assert_eq!(r.caret_x_with_spacing(text, &s, m, 1), None);
+            assert_eq!(r.index_at_with_spacing(text, &s, m, 1.0), None);
+            assert_eq!(r.selection_spans_with_spacing(text, &s, m, 0, 1), None);
+        }
+        r.save().unwrap();
+        assert!(r.transform(Affine::scale(2.0, 2.0)).unwrap());
+        assert_eq!(r.measure_text_with_spacing(text, &style, spaced), None);
+        assert_eq!(
+            r.draw_text_with_spacing(text, at, &style, spaced).unwrap(),
+            None
+        );
+        assert_eq!(r.caret_x_with_spacing(text, &style, spaced, 1), None);
+        assert_eq!(r.index_at_with_spacing(text, &style, spaced, 1.0), None);
+        assert_eq!(
+            r.selection_spans_with_spacing(text, &style, spaced, 0, 1),
+            None
+        );
+        r.restore().unwrap();
+        assert!(
+            r.draw_text_with_spacing(text, at, &style, spaced)
+                .unwrap()
+                .is_some()
+        );
+        r.clear(Color::WHITE).unwrap();
+        for f in [Font::Sans, Font::Bitmap, Font::Icons] {
+            let s = style.font(f);
+            assert_eq!(r.measure_text(text, &s), reference.measure_text(text, &s));
+            r.draw_text(text, at, &s).unwrap();
+            reference.draw_text(text, at, &s).unwrap();
+            for y in 0..80 {
+                for x in 0..128 {
+                    assert_eq!(r.pixel(x, y), reference.pixel(x, y), "legacy {f:?} {x},{y}");
+                }
+            }
+            r.clear(Color::WHITE).unwrap();
+            reference.clear(Color::WHITE).unwrap();
+        }
+        r.set_fonts(fusuma_fonts::FontSet::NONE);
+        assert_eq!(r.measure_text_with_spacing(text, &style, spaced), None);
+        assert_eq!(
+            r.draw_text_with_spacing(text, at, &style, spaced).unwrap(),
+            None
+        );
+        assert_eq!(r.caret_x_with_spacing(text, &style, spaced, 1), None);
+        assert_eq!(r.index_at_with_spacing(text, &style, spaced, 1.0), None);
+        assert_eq!(
+            r.selection_spans_with_spacing(text, &style, spaced, 0, 1),
+            None
+        );
     }
 
     #[cfg(feature = "text")]

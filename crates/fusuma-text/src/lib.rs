@@ -117,18 +117,51 @@ impl TextMetrics {
     }
 }
 
-/// The two paths are kept distinct even when their numeric sizes coincide.
+/// Explicit vector-text metrics with additional nonnegative letter spacing.
+///
+/// `tracking_64` is in 1/64 logical pixels; 64 means one pixel. Parley applies spacing
+/// in visual order to shaped atoms and disables optional ligatures for nonzero spacing.
+/// Quantized layout can round fractional values. Negative tracking is not supported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TextSpacing {
+    /// Explicit font size and line height.
+    pub metrics: TextMetrics,
+    /// Additional spacing in 1/64 logical pixels.
+    pub tracking_64: u16,
+}
+
+impl TextSpacing {
+    /// Add nonnegative tracking, in 1/64 logical pixels, to explicit metrics.
+    #[must_use]
+    pub const fn new(metrics: TextMetrics, tracking_64: u16) -> Self {
+        Self {
+            metrics,
+            tracking_64,
+        }
+    }
+
+    const fn request(self) -> Request {
+        if self.tracking_64 == 0 {
+            Request::Explicit(self.metrics)
+        } else {
+            Request::Spaced(self)
+        }
+    }
+}
+
+/// The paths are kept distinct even when their numeric sizes coincide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Request {
     Legacy(u32),
     Explicit(TextMetrics),
+    Spaced(TextSpacing),
 }
 
 impl Request {
     fn valid(self, font: Font) -> bool {
         match self {
             Self::Legacy(size) => size != 0,
-            Self::Explicit(metrics) => {
+            Self::Explicit(metrics) | Self::Spaced(TextSpacing { metrics, .. }) => {
                 font != Font::Icons && metrics.font_size != 0 && metrics.line_height != 0
             }
         }
@@ -138,14 +171,18 @@ impl Request {
         match self {
             Self::Legacy(size) if icons => size as f32,
             Self::Legacy(size) => TextEngine::em(size),
-            Self::Explicit(metrics) => metrics.font_size as f32,
+            Self::Explicit(metrics) | Self::Spaced(TextSpacing { metrics, .. }) => {
+                metrics.font_size as f32
+            }
         }
     }
 
     fn height(self) -> u32 {
         match self {
             Self::Legacy(size) => size,
-            Self::Explicit(metrics) => metrics.line_height,
+            Self::Explicit(metrics) | Self::Spaced(TextSpacing { metrics, .. }) => {
+                metrics.line_height
+            }
         }
     }
 }
@@ -310,6 +347,21 @@ impl TextEngine {
         self.layout_request(text, font, Request::Explicit(metrics))
     }
 
+    /// Lays out vector text with explicit metrics and nonnegative letter spacing.
+    ///
+    /// Zero spacing is exactly the existing [`layout_with_metrics`](Self::layout_with_metrics)
+    /// request. Otherwise Parley shapes and spaces atoms in visual order, including for
+    /// bidirectional text; it may disable optional ligatures. The line box and unsupported
+    /// font rules are the same as for explicit metrics.
+    pub fn layout_with_spacing(
+        &mut self,
+        text: &str,
+        font: Font,
+        spacing: TextSpacing,
+    ) -> Option<&Laid> {
+        self.layout_request(text, font, spacing.request())
+    }
+
     fn layout_request(&mut self, text: &str, font: Font, metrics: Request) -> Option<&Laid> {
         let (family, weight) = self.spec(font)?;
         if !metrics.valid(font) {
@@ -368,6 +420,17 @@ impl TextEngine {
             .map(|l| l.size)
     }
 
+    /// Measures the same layout as [`layout_with_spacing`](Self::layout_with_spacing).
+    pub fn measure_with_spacing(
+        &mut self,
+        text: &str,
+        font: Font,
+        spacing: TextSpacing,
+    ) -> Option<Size> {
+        self.layout_with_spacing(text, font, spacing)
+            .map(|l| l.size)
+    }
+
     /// Shapes `text` on one line: bidirectional text is put in visual order and clusters are shaped by the font.
     fn shape(
         &mut self,
@@ -382,10 +445,21 @@ impl TextEngine {
             .layouts
             .ranged_builder(&mut self.fonts, text, 1.0, true);
         b.push_default(StyleProperty::FontSize(em));
-        if let Request::Explicit(metrics) = metrics {
+        let line_height = match metrics {
+            Request::Legacy(_) => None,
+            Request::Explicit(metrics) | Request::Spaced(TextSpacing { metrics, .. }) => {
+                Some(metrics.line_height)
+            }
+        };
+        if let Some(line_height) = line_height {
             b.push_default(StyleProperty::LineHeight(LineHeight::Absolute(
-                metrics.line_height as f32,
+                line_height as f32,
             )));
+        }
+        if let Request::Spaced(spacing) = metrics {
+            b.push_default(StyleProperty::LetterSpacing(
+                f32::from(spacing.tracking_64) / 64.0,
+            ));
         }
         if self.fallbacks.is_empty() {
             b.push_default(StyleProperty::FontFamily(FontFamily::named(family)));
@@ -429,6 +503,17 @@ impl TextEngine {
         self.caret_x_request(text, font, Request::Explicit(metrics), at)
     }
 
+    /// Caret x for the same text and spacing used for layout and paint.
+    pub fn caret_x_with_spacing(
+        &mut self,
+        text: &str,
+        font: Font,
+        spacing: TextSpacing,
+        at: usize,
+    ) -> Option<f32> {
+        self.caret_x_request(text, font, spacing.request(), at)
+    }
+
     fn caret_x_request(
         &mut self,
         text: &str,
@@ -455,6 +540,17 @@ impl TextEngine {
         x: f32,
     ) -> Option<usize> {
         self.index_at_request(text, font, Request::Explicit(metrics), x)
+    }
+
+    /// The byte nearest `x` using the same spacing as layout.
+    pub fn index_at_with_spacing(
+        &mut self,
+        text: &str,
+        font: Font,
+        spacing: TextSpacing,
+        x: f32,
+    ) -> Option<usize> {
+        self.index_at_request(text, font, spacing.request(), x)
     }
 
     fn index_at_request(
@@ -491,6 +587,18 @@ impl TextEngine {
         hi: usize,
     ) -> Option<Vec<(f32, f32)>> {
         self.selection_spans_request(text, font, Request::Explicit(metrics), lo, hi)
+    }
+
+    /// Selection spans for the same shaped, spaced text.
+    pub fn selection_spans_with_spacing(
+        &mut self,
+        text: &str,
+        font: Font,
+        spacing: TextSpacing,
+        lo: usize,
+        hi: usize,
+    ) -> Option<Vec<(f32, f32)>> {
+        self.selection_spans_request(text, font, spacing.request(), lo, hi)
     }
 
     fn selection_spans_request(
@@ -1107,5 +1215,205 @@ mod tests {
         let after = e.layout_with_metrics(text, Font::Sans, metrics).unwrap();
         assert_ne!(after.runs[0].font.data.id(), first.runs[0].font.data.id());
         assert_eq!(after.runs[1].font.data.data(), COLR);
+    }
+    #[test]
+    fn spacing_zero_reuses_explicit_and_nonzero_changes_cache_and_advances() {
+        let mut e = engine();
+        let text = "HHH";
+        let metrics = TextMetrics::new(16, 24);
+        let zero = TextSpacing::new(metrics, 0);
+        let one = TextSpacing::new(metrics, 64);
+        let two = TextSpacing::new(metrics, 128);
+        let legacy = e.layout(text, Font::Sans, 20).unwrap().clone();
+        let old_caret = e.caret_x(text, Font::Sans, 20, 1);
+        let explicit = e
+            .layout_with_metrics(text, Font::Sans, metrics)
+            .unwrap()
+            .clone();
+        let zero_laid = e
+            .layout_with_spacing(text, Font::Sans, zero)
+            .unwrap()
+            .clone();
+        assert_eq!(explicit.size, zero_laid.size);
+        assert_eq!(explicit.runs[0].glyphs, zero_laid.runs[0].glyphs);
+        assert_eq!(
+            e.cache.len(),
+            2,
+            "zero spacing uses the existing explicit cache key"
+        );
+        assert_eq!(
+            e.caret_x_with_spacing(text, Font::Sans, zero, 1),
+            e.caret_x_with_metrics(text, Font::Sans, metrics, 1)
+        );
+        assert_eq!(
+            e.index_at_with_spacing(text, Font::Sans, zero, 9.0),
+            e.index_at_with_metrics(text, Font::Sans, metrics, 9.0)
+        );
+        assert_eq!(
+            e.selection_spans_with_spacing(text, Font::Sans, zero, 0, 2),
+            e.selection_spans_with_metrics(text, Font::Sans, metrics, 0, 2)
+        );
+        let spaced = e
+            .layout_with_spacing(text, Font::Sans, two)
+            .unwrap()
+            .clone();
+        assert!(spaced.size.w > explicit.size.w);
+        assert_eq!(spaced.size.h, explicit.size.h);
+        assert_eq!(spaced.runs[0].size, explicit.runs[0].size);
+        assert!(spaced.runs[0].glyphs[1].x > explicit.runs[0].glyphs[1].x);
+        assert_eq!(spaced.runs[0].glyphs[0].y, explicit.runs[0].glyphs[0].y);
+        assert!(
+            e.caret_x_with_spacing(text, Font::Sans, two, 1).unwrap()
+                > e.caret_x_with_spacing(text, Font::Sans, zero, 1).unwrap()
+        );
+        assert_eq!(
+            e.measure_with_spacing(text, Font::Sans, two),
+            Some(spaced.size)
+        );
+        e.layout_with_spacing(text, Font::Sans, one).unwrap();
+        assert_eq!(
+            e.cache.len(),
+            4,
+            "distinct nonzero tracking has distinct cache entries"
+        );
+        e.layout_with_spacing(text, Font::Sans, two).unwrap();
+        assert_eq!(e.cache.len(), 4, "the same tracking is cached");
+        let after = e.layout(text, Font::Sans, 20).unwrap();
+        assert_eq!(legacy.size, after.size);
+        assert_eq!(legacy.runs[0].glyphs, after.runs[0].glyphs);
+        assert_eq!(e.caret_x(text, Font::Sans, 20, 1), old_caret);
+        e.set_fonts(FontSet {
+            mono: None,
+            ..FontSet::default_set()
+        });
+        assert!(e.cache.is_empty());
+        assert!(e.layout_with_spacing(text, Font::Mono, two).is_none());
+        assert!(e.layout_with_spacing(text, Font::Bitmap, two).is_none());
+        assert!(e.layout_with_spacing(text, Font::Icons, two).is_none());
+        let invalid = TextSpacing::new(TextMetrics::new(0, 24), 64);
+        assert!(e.layout_with_spacing(text, Font::Sans, invalid).is_none());
+        assert!(e.measure_with_spacing(text, Font::Sans, invalid).is_none());
+        assert!(
+            e.caret_x_with_spacing(text, Font::Sans, invalid, 1)
+                .is_none()
+        );
+        assert!(
+            e.index_at_with_spacing(text, Font::Sans, invalid, 1.0)
+                .is_none()
+        );
+        assert!(
+            e.selection_spans_with_spacing(text, Font::Sans, invalid, 0, 1)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn spacing_layout_and_editing_match_independent_parley_shapes() {
+        let mut e = engine();
+        let metrics = TextMetrics::new(18, 26);
+        let spacing = TextSpacing::new(metrics, 96);
+        let text_cases = [
+            "office",
+            "a\u{301}b",
+            "abc אבג def",
+            "H\nH",
+            "",
+            " \u{200d} ",
+        ];
+        for text in text_cases {
+            let (family, weight) = e.spec(Font::Sans).unwrap();
+            // Construct a separate Parley layout, not through TextEngine::shape.
+            let mut b = e.layouts.ranged_builder(&mut e.fonts, text, 1.0, true);
+            b.push_default(StyleProperty::FontSize(18.0));
+            b.push_default(StyleProperty::LineHeight(LineHeight::Absolute(26.0)));
+            b.push_default(StyleProperty::LetterSpacing(1.5));
+            b.push_default(StyleProperty::FontFamily(FontFamily::named(family)));
+            b.push_default(StyleProperty::FontWeight(FontWeight::new(weight)));
+            let mut expected = b.build(text);
+            expected.break_all_lines(None);
+            let expected_size = Size::new(
+                ceil_px(expected.width()),
+                ceil_px(expected.height()).max(26),
+            );
+            let mut glyphs = Vec::new();
+            for line in expected.lines() {
+                for item in line.items() {
+                    if let PositionedLayoutItem::GlyphRun(run) = item {
+                        let mut x = run.offset();
+                        for g in run.glyphs() {
+                            glyphs.push(Glyph {
+                                id: g.id,
+                                x: x + g.x,
+                                y: run.baseline() - g.y,
+                            });
+                            x += g.advance;
+                        }
+                    }
+                }
+            }
+            let laid = e.layout_with_spacing(text, Font::Sans, spacing).unwrap();
+            assert_eq!(laid.size, expected_size, "{text:?}");
+            let actual: Vec<_> = laid
+                .runs
+                .iter()
+                .flat_map(|run| run.glyphs.iter().copied())
+                .collect();
+            assert_eq!(actual, glyphs, "glyph positions for {text:?}");
+            for at in 0..=text.len() {
+                let cursor = Cursor::from_byte_index(&expected, at, Affinity::Downstream);
+                let x = cursor.geometry(&expected, 1.0).x0 as f32;
+                assert_eq!(
+                    e.caret_x_with_spacing(text, Font::Sans, spacing, at),
+                    Some(x),
+                    "caret {text:?} {at}"
+                );
+            }
+            for x in [0.0, 3.25, 20.0, 200.0] {
+                assert_eq!(
+                    e.index_at_with_spacing(text, Font::Sans, spacing, x),
+                    Some(Cursor::from_point(&expected, x, 0.0).index()),
+                    "hit {text:?} {x}"
+                );
+            }
+            for (lo, hi) in [
+                (0, text.len()),
+                (1.min(text.len()), text.len().saturating_sub(1)),
+            ] {
+                let selection = Selection::new(
+                    Cursor::from_byte_index(&expected, lo, Affinity::Downstream),
+                    Cursor::from_byte_index(&expected, hi, Affinity::Downstream),
+                );
+                let spans: Vec<(f32, f32)> = selection
+                    .geometry(&expected)
+                    .into_iter()
+                    .map(|(r, _)| (r.x0 as f32, r.x1 as f32))
+                    .collect();
+                assert_eq!(
+                    e.selection_spans_with_spacing(text, Font::Sans, spacing, lo, hi),
+                    Some(spans),
+                    "selection {text:?} {lo}..{hi}"
+                );
+            }
+        }
+    }
+    #[test]
+    fn spacing_fallback_changes_invalidate_the_layout_cache() {
+        static COLR: &[u8] = include_bytes!("../../sumie/tests/fonts/colr_1.ttf");
+        let mut e = engine();
+        let spacing = TextSpacing::new(TextMetrics::new(16, 24), 64);
+        let text = "a\u{F0100}b";
+        let before = e.layout_with_spacing(text, Font::Sans, spacing).unwrap();
+        assert_eq!(before.runs.len(), 1);
+        assert_eq!(e.cache.len(), 1);
+        assert!(e.add_fallback(COLR));
+        assert!(e.cache.is_empty());
+        let after = e.layout_with_spacing(text, Font::Sans, spacing).unwrap();
+        assert_eq!(after.runs.len(), 3);
+        assert_eq!(after.runs[1].font.data.data(), COLR);
+        assert_ne!(after.runs[1].glyphs[0].id, 0);
+        assert!(
+            e.caret_x_with_spacing(text, Font::Sans, spacing, text.len())
+                .is_some()
+        );
     }
 }

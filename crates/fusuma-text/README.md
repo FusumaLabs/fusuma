@@ -62,6 +62,36 @@ Both values must be nonzero integers; missing fonts, bitmap fonts and icons retu
 legacy icon API still uses its existing square and bottom baseline. This is a low-level shaping API: Fusuma canvas,
 widgets and platform hosts do not automatically opt in. It does not add font weights or synthesize new font faces.
 
+
+## Opt-in letter spacing
+
+`TextSpacing` adds nonnegative tracking to explicit metrics without changing `TextMetrics` or any legacy request.
+`tracking_64` is in 1/64 logical pixels: 64 requests 1 px, 96 requests 1.5 px; negative tracking is not supported.
+Pass the same value to layout, measurement and editing. Zero uses exactly the existing explicit-metrics request and
+cache entry. Nonzero values are part of the layout-cache key.
+
+```rust
+use fusuma_render::Font;
+use fusuma_text::{TextEngine, TextMetrics, TextSpacing};
+
+let mut engine = TextEngine::new();
+let spacing = TextSpacing::new(TextMetrics::new(16, 24), 64);
+let measured = engine.measure_with_spacing("Hello", Font::Sans, spacing);
+let laid = engine.layout_with_spacing("Hello", Font::Sans, spacing);
+let caret = engine.caret_x_with_spacing("Hello", Font::Sans, spacing, 3);
+let byte = engine.index_at_with_spacing("Hello", Font::Sans, spacing, 12.0);
+let spans = engine.selection_spans_with_spacing("Hello", Font::Sans, spacing, 1, 3);
+```
+
+Parley applies spacing after eligible shaped atoms in **visual** order, including the last eligible atom; newline and
+some default-ignorable characters receive no gap. Nonzero spacing disables optional ligatures, while required shaping,
+combining clusters and bidi remain Parley's. Fractional input does not guarantee fractional final coordinates because
+the engine retains its existing pixel quantization. Line-height/baseline and missing-font/icon/bitmap rules are those of
+explicit metrics. Hit testing is still horizontal at the existing y-coordinate, not a multiline point-hit API.
+
+With Sumie's `text` feature its CPU `Embedded` exposes matching opt-in measure, draw, caret, hit and selection methods
+for this type. `Renderer`, GPU, widgets and other backends do not automatically opt in.
+
 ## Licence
 
 MIT.

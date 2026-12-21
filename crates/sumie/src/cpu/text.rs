@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use fusuma_render::{PathCmd, Point};
-use fusuma_text::{Laid, TextEngine, TextMetrics};
+use fusuma_text::{Laid, TextEngine, TextMetrics, TextSpacing};
 use skrifa::MetadataProvider;
 use skrifa::instance::{LocationRef, Size as Ppem};
 use skrifa::outline::{DrawSettings, HintingInstance, HintingOptions, OutlinePen};
@@ -138,6 +138,7 @@ impl core::fmt::Debug for Glyphs {
 pub(super) enum LayoutSize {
     Legacy(u32),
     Explicit(TextMetrics),
+    Spaced(TextSpacing),
 }
 
 /// A glyph to draw: its mask, and the device pixel its place starts at.
@@ -240,6 +241,7 @@ impl Glyphs {
         let laid = match size {
             LayoutSize::Legacy(size) => engine.layout(text, font, size),
             LayoutSize::Explicit(metrics) => engine.layout_with_metrics(text, font, metrics),
+            LayoutSize::Spaced(spacing) => engine.layout_with_spacing(text, font, spacing),
         };
         let Some(laid) = laid else {
             return false;

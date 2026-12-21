@@ -115,6 +115,24 @@ The ordinary renderer caret, selection and ink-metrics methods still use legacy 
 they measured text drawn with these explicit metrics. Any consumer that needs editing must separately use matching `fusuma-text` metrics and
 must handle font configuration, coordinates and clipping consistently.
 
+
+#### Explicit letter spacing
+
+With `text`, `sumie::TextSpacing::new(metrics, tracking_64)` opts into Parley's letter spacing; 64 means one logical
+pixel, and tracking is nonnegative. `Embedded::{measure_text_with_spacing, draw_text_with_spacing,
+caret_x_with_spacing, index_at_with_spacing, selection_spans_with_spacing}` share the same configured engine and
+spacing. The returned draw size is the size of the layout used for placement. As with explicit metrics, enable runtime
+text and use the same text, font, spacing and font configuration for every call; unsupported bitmap/icon fonts,
+missing fonts, zero font/line sizes and non-translation affine states return `None` (or `Ok(None)` for draw), with no
+silent atlas or bitmap fallback. Zero tracking selects the existing explicit-metrics request unchanged.
+
+Caret, hit-test and selection x coordinates are relative to the **left edge of the laid-out text**, not the drawing
+anchor: account for `TextStyle::align` and translation in the host. Selection spans may be disjoint for bidi text.
+These are horizontal, single-y editing operations, just like the current `fusuma-text` API; they do not supply a
+multiline point hit. `TextStyle::size` is ignored in favor of `spacing.metrics`. The regular `Renderer` methods,
+including its ink bounds and caret APIs, still use legacy metrics and must not be mixed with spaced drawing. This is
+CPU-only: no GPU, Canvas or widget integration is implied.
+
 ## Licence
 
 MIT.
