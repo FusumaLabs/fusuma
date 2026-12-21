@@ -25,7 +25,7 @@ jobs:
   # the same script `just check-all` runs.
   gate:
     name: quality gate
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -37,6 +37,8 @@ jobs:
           version: "0.116.1"
       - name: Install system packages
         run: nu scripts/ci/apt.nu
+      - name: Q5 diagnostic (branch only, not for integration)
+        run: cargo test --locked -p fusuma-ui --lib --features q5-shaped-caret-probe diagnostic_q5_shaped_caret_combining_sequence -- --ignored --nocapture
       - name: Quality gate
         run: nu scripts/ci/quality_gate.nu
 

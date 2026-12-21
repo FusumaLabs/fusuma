@@ -951,6 +951,65 @@ mod tests {
         assert_eq!(state(&u).0, "hélXlo");
     }
 
+    /// Opt-in host diagnostic, not a claim about OS IME or a new editing policy.
+    /// Prints both logical cursor bytes and positions from the actual Sumie/Parley path.
+    #[cfg(feature = "q5-shaped-caret-probe")]
+    #[test]
+    #[ignore = "hosted shaped-caret evidence; run explicitly with --ignored --nocapture"]
+    fn diagnostic_q5_shaped_caret_combining_sequence() {
+        let text = "a\u{301}";
+        let family = fusuma_fonts::FontSet::default_set().sans.unwrap();
+        assert_eq!(family.id, "inter", "the diagnostic requires bundled Inter");
+        let mut theme = THEME;
+        theme.fonts.body = fusuma_render::Font::Sans;
+        let style = TextStyle::new(theme.text.body, theme.colors.text).font(theme.fonts.body);
+        let mut renderer = screen();
+        let samples = ["Hamburgefontsiv", "WWWiii", text];
+        let shaped_widths = samples.map(|s| Renderer::measure_text(&renderer, s, &style).w);
+        renderer.set_run_time_text(false);
+        let bitmap_widths = samples.map(|s| Renderer::measure_text(&renderer, s, &style).w);
+        assert_ne!(
+            shaped_widths, bitmap_widths,
+            "runtime text did not change measurements"
+        );
+        renderer.set_run_time_text(true);
+        assert!(
+            renderer
+                .measure_text_with_metrics(
+                    text,
+                    &style,
+                    sumie::TextMetrics::new(theme.text.body, theme.text.body),
+                )
+                .is_some(),
+            "Parley-backed vector text must be available, not an atlas fallback"
+        );
+
+        let mut u = ui(text);
+        u.t.update(&renderer, &theme, Rect::new(0, 0, 300, 120));
+        let end = (state(&u).1, u.t.text_cursor().unwrap().x);
+        u.t.edit(Edit::Left(false));
+        u.t.update(&renderer, &theme, Rect::new(0, 0, 300, 120));
+        let left = (state(&u).1, u.t.text_cursor().unwrap().x);
+        u.t.edit(Edit::Left(false));
+        u.t.update(&renderer, &theme, Rect::new(0, 0, 300, 120));
+        let start = (state(&u).1, u.t.text_cursor().unwrap().x);
+        let positions = [0, 1, text.len()].map(|at| Renderer::caret_x(&renderer, text, &style, at));
+        let hit = Renderer::index_at(&renderer, text, &style, positions[1] as i32);
+        let mut inserted = ui(text);
+        inserted.t.edit(Edit::Left(false));
+        inserted.t.type_text("X");
+        let after_insert = state(&inserted);
+        std::println!(
+            "Q5 family={} text={text:?} shaped_widths={shaped_widths:?} bitmap_widths={bitmap_widths:?} end={end:?} left={left:?} start={start:?} renderer_x={positions:?} hit_at_byte_1_x={hit} after_insert={after_insert:?} logical_distinct_same_visual={}",
+            family.id,
+            left.0 != start.0 && left.1 == start.1,
+        );
+        // Sanity-check the actual widget-to-renderer coordinate relationship, independently
+        // of whether the two logical stops share a visual position.
+        assert_eq!(end.1 - start.1, (positions[2] - positions[0]) as i32);
+        assert_eq!(left.1 - start.1, (positions[1] - positions[0]) as i32);
+    }
+
     #[test]
     fn the_cursor_moves_by_characters_and_stops_at_the_ends() {
         let mut u = ui("aé");
