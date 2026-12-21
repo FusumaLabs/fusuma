@@ -72,6 +72,8 @@ pub struct Semantic<'a> {
     pub name: &'a str,
     /// Explicit accessible label resolved from the named label node, independent of value and placeholder.
     pub accessible_label: &'a str,
+    /// The live, visible error label describing this invalid text input, if any.
+    pub error_message: Option<NodeId>,
     /// A text field's hint while it is empty (its placeholder); empty otherwise.
     pub hint: &'a str,
     /// An icon in front of the name (a button, list item or tab).
@@ -165,6 +167,36 @@ impl<const N: usize> Tree<N> {
             Kind::Label { text, .. } => text.as_str(),
             _ => "",
         }
+    }
+
+    // Resolve the exact, live sibling again on every visit; moved, hidden and reused
+    // slots cannot make a different message describe the editor.
+    fn error_message(&self, editor: NodeId) -> Option<NodeId> {
+        let i = self.slot(editor)?;
+        if !matches!(self.nodes[i].kind, Kind::TextInput { .. }) {
+            return None;
+        }
+        let p = self.nodes[i].parent.map(usize::from)?;
+        let Kind::LabelledStack {
+            target: Some(target),
+            error: Some(error),
+            ..
+        } = self.nodes[p].kind
+        else {
+            return None;
+        };
+        if target != editor {
+            return None;
+        }
+        let e = self.slot(error)?;
+        if self.nodes[p].parent.is_none()
+            || self.nodes[e].parent != self.nodes[p].parent
+            || self.is_absent(e)
+            || !matches!(self.nodes[e].kind, Kind::Label { .. })
+        {
+            return None;
+        }
+        Some(error)
     }
 
     /// Does what an assistive technology asks (see [`Assist`]).
@@ -498,6 +530,7 @@ impl<const N: usize> Tree<N> {
             role,
             name,
             accessible_label: self.accessible_label(id),
+            error_message: self.error_message(id),
             hint,
             icon,
             checked,

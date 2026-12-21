@@ -516,6 +516,14 @@ tokens = []
 look = "Shows a controlled boolean or mixed property value with explicit set-all actions."
 
 [[component]]
+name = "property_validated_text"
+group = "Data"
+kind = "layout"
+page = "Data"
+tokens = []
+look = "Shows a controlled property text field and associates an optional validation error with that field."
+
+[[component]]
 name = "property_row"
 group = "Data display"
 kind = "layout"

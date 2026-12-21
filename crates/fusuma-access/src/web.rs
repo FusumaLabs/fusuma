@@ -17,6 +17,7 @@ struct Row {
     role: Role,
     name: String,
     accessible_label: String,
+    error_message: Option<NodeId>,
     hint: String,
     icon: Option<&'static str>,
     checked: Option<bool>,
@@ -42,6 +43,7 @@ impl Row {
             role: s.role,
             name: s.name.to_owned(),
             accessible_label: s.accessible_label.to_owned(),
+            error_message: s.error_message,
             hint: s.hint.to_owned(),
             icon: s.icon.map(|i| i.name()),
             checked: s.checked,
@@ -232,12 +234,13 @@ fn element(out: &mut Page, all: &[Row], i: usize, parent: Role) -> usize {
     }
     let r = s.rect;
     out.html.push_str(&format!(
-        "<{tag} data-fid=\"{}\" style=\"left:{}px;top:{}px;width:{}px;height:{}px\"{attrs}>{}",
+        "<{tag} data-fid=\"{}\" style=\"left:{}px;top:{}px;width:{}px;height:{}px\" id=\"fusuma-node-{}\"{attrs}>{}",
         s.id.to_raw(),
         r.x,
         r.y,
         r.w.max(1),
         r.h.max(1),
+        s.id.to_raw(),
         escape(&text),
     ));
     let mut j = i + 1;
@@ -299,6 +302,12 @@ fn describe(s: &Row, parent: Role, inside: Role) -> (&'static str, String, Strin
         } else {
             attr("aria-label", &s.accessible_label);
         }
+    }
+    if let Some(error) = s.error_message {
+        attr("aria-invalid", "true");
+        let id = format!("fusuma-node-{}", error.to_raw());
+        attr("aria-errormessage", &id);
+        attr("aria-describedby", &id);
     }
     let tag = match s.role {
         Role::Group | Role::Spacer => {

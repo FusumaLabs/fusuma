@@ -115,6 +115,7 @@ Made from `design/components.toml` by the test `design_catalog`; do not edit. Ev
 | --- | --- | --- | --- | --- |
 | `property_read_only` | Shows a labelled, non-editable property value as static text. | - | - | Data |
 | `property_boolean` | Shows a controlled boolean or mixed property value with explicit set-all actions. | - | - | Data |
+| `property_validated_text` | Shows a controlled property text field and associates an optional validation error with that field. | - | - | Data |
 
 ## Overlays
 

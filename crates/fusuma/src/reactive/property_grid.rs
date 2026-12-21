@@ -145,6 +145,7 @@ struct Pair<'a, V> {
     editor: V,
     width: u32,
     narrow: bool,
+    keep_error: bool,
 }
 
 impl<V> ViewMarker for Pair<'_, V> {}
@@ -193,6 +194,9 @@ impl<M: Clone, V: View<M>> View<M> for Pair<'_, V> {
         cx.tree.set_style(label, self.label_style());
         let editor = cx.rebuild(&self.editor, editor);
         cx.tree.set_labelled_stack(node, self.axis(), label, editor);
+        if !self.keep_error {
+            cx.tree.set_labelled_stack_error(node, None);
+        }
     }
 }
 impl<V> Pair<'_, V> {
@@ -243,10 +247,97 @@ pub fn property_row<'a, M: Clone + 'a, V: View<M> + 'a>(
                 editor,
                 width: label_width,
                 narrow,
+                keep_error: false,
             },
             text(status).caption(),
         ),
         style: Style::DEFAULT.width(Length::Fill(1)).gap(2).padding(4),
+    }
+}
+
+/// A controlled text-field property with a structurally associated validation error.
+///
+/// `error` is application-owned validation state: `Some` marks the text field invalid
+/// and links it to the visible message in accessibility bridges; `None` clears it.
+/// Supply a meaningful nonempty, localized explanation. This reports validation; it
+/// does not validate, reject edits, or commit a value. The field sends proposals through
+/// its usual `on_input` handler. The app must rebuild with its current value and error.
+/// Only this exact text field is marked, never a composite editor or a decorative status.
+#[must_use]
+pub fn property_validated_text<'a, M: Clone + 'a>(
+    label: &'a str,
+    editor: super::TextField<'a, M>,
+    label_width: u32,
+    narrow: bool,
+    error: Option<&'a str>,
+) -> impl View<M> + 'a {
+    ValidatedText {
+        label,
+        editor,
+        label_width,
+        narrow,
+        error,
+    }
+}
+
+struct ValidatedText<'a, M> {
+    label: &'a str,
+    editor: super::TextField<'a, M>,
+    label_width: u32,
+    narrow: bool,
+    error: Option<&'a str>,
+}
+impl<M> ViewMarker for ValidatedText<'_, M> {}
+impl<'a, M: Clone> ValidatedText<'a, M> {
+    fn inner(&self) -> impl View<M> + '_ {
+        TransactionalColumn {
+            children: (
+                Pair {
+                    label: self.label,
+                    editor: self.editor.clone(),
+                    width: self.label_width,
+                    narrow: self.narrow,
+                    keep_error: true,
+                },
+                text(self.error.unwrap_or("")).caption(),
+            ),
+            style: Style::DEFAULT.width(Length::Fill(1)).gap(2).padding(4),
+        }
+    }
+
+    fn link<const N: usize>(&self, tree: &mut fusuma_ui::Tree<N>, node: NodeId) {
+        if let Some(pair) = tree.first_child(node) {
+            let error = self.error.and_then(|_| tree.next_sibling(pair));
+            tree.set_labelled_stack_error(pair, error);
+        }
+    }
+}
+impl<M: Clone> View<M> for ValidatedText<'_, M> {
+    fn build<const N: usize, const K: usize>(
+        &self,
+        cx: &mut Cx<'_, M, N, K>,
+        parent: Option<NodeId>,
+    ) -> Result<NodeId, BuildError> {
+        let node = self.inner().build(cx, parent)?;
+        self.link(cx.tree, node);
+        Ok(node)
+    }
+    fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        // TextField's generic rebuild does not check kind: never apply validation to a
+        // previous row's button, composite editor, named node, or gesture-bearing node.
+        let editor = cx
+            .tree
+            .first_child(node)
+            .and_then(|pair| cx.tree.first_child(pair))
+            .and_then(|label| cx.tree.next_sibling(label));
+        if !editor.and_then(|id| cx.tree.semantic(id)).is_some_and(|s| {
+            s.role == fusuma_ui::Role::TextField && s.app_id.is_none() && !s.gestures
+        }) {
+            cx.replace(self, node);
+            return;
+        }
+        self.inner().rebuild(cx, node);
+        self.link(cx.tree, node);
     }
 }
 

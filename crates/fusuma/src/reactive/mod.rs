@@ -32,6 +32,9 @@ mod widgets;
 #[cfg(feature = "async")]
 mod work;
 
+#[doc(inline)]
+pub use property_grid::property_validated_text;
+
 pub use blocks::{
     Avatar, Badge, Divider, Section, Stepper, avatar, badge, divider, section, stepper,
 };

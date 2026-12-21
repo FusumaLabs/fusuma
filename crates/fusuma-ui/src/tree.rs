@@ -1309,6 +1309,7 @@ pub(crate) enum Kind {
         axis: Axis,
         label: Option<NodeId>,
         target: Option<NodeId>,
+        error: Option<NodeId>,
     },
     /// A row that wraps: children go left to right and a child that does not fit starts the next line. `wrap_w` is the width
     /// it was last laid out at ([`NOT_PLACED`] until the first pass), which a line's breaks depend on.
@@ -3329,6 +3330,7 @@ impl<const N: usize> Tree<N> {
                 axis,
                 label: None,
                 target: None,
+                error: None,
             },
             style,
         )
@@ -3367,6 +3369,7 @@ impl<const N: usize> Tree<N> {
             axis: old,
             label: old_label,
             target: old_target,
+            error,
         } = &mut self.nodes[i].kind
         {
             let layout = *old != axis;
@@ -3374,6 +3377,9 @@ impl<const N: usize> Tree<N> {
             *old = axis;
             *old_label = Some(label);
             *old_target = Some(target);
+            if changed {
+                *error = None;
+            }
             if layout {
                 self.request(i, Flags::LAYOUT | Flags::PAINT);
             } else if changed {
@@ -3403,6 +3409,50 @@ impl<const N: usize> Tree<N> {
             *v = variant;
             self.request(i, Flags::PAINT);
         }
+    }
+
+    /// Associates an error label with the text input of a labelled stack, or clears it.
+    ///
+    /// The error must be a live label directly beside the stack, with a shared parent;
+    /// the editor must be its exact labelled direct child and an actual text input.
+    /// Stale, hidden, removed or moved nodes do not remain associated.
+    /// Returns false without changing the relationship if the structure is invalid.
+    pub fn set_labelled_stack_error(&mut self, id: NodeId, error: Option<NodeId>) -> bool {
+        let Some(i) = self.slot(id) else { return false };
+        let Kind::LabelledStack {
+            target: Some(target),
+            ..
+        } = self.nodes[i].kind
+        else {
+            return false;
+        };
+        let Some(t) = self.slot(target) else {
+            return false;
+        };
+        if self.nodes[t].parent != Some(i as u16)
+            || !matches!(self.nodes[t].kind, Kind::TextInput { .. })
+        {
+            return false;
+        }
+        if let Some(error) = error {
+            let Some(e) = self.slot(error) else {
+                return false;
+            };
+            if self.nodes[i].parent.is_none()
+                || self.nodes[e].parent != self.nodes[i].parent
+                || !matches!(self.nodes[e].kind, Kind::Label { .. })
+            {
+                return false;
+            }
+        }
+        if let Kind::LabelledStack { error: old, .. } = &mut self.nodes[i].kind {
+            if *old != error {
+                *old = error;
+                self.request(i, Flags::PAINT);
+            }
+            return true;
+        }
+        false
     }
 
     /// Enables or disables a node and everything below it.

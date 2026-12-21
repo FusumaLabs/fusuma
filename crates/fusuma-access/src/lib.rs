@@ -96,6 +96,11 @@ fn node(s: &Semantic<'_>) -> Node {
             n.set_label(s.accessible_label);
         }
     }
+    if let Some(error) = s.error_message {
+        n.set_invalid(accesskit::Invalid::True);
+        n.set_error_message(ak_id(error));
+        n.set_described_by(vec![ak_id(error)]);
+    }
     if let Some(on) = s.checked {
         n.set_toggled(if on { Toggled::True } else { Toggled::False });
     }
