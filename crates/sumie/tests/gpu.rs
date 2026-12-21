@@ -416,8 +416,8 @@ fn regression_icon_overlap_gpu_cache_clip_damage_and_size_boundary() {
     }
     let (_, most, at) = apart(&gpu_whole, &parts, 32, 32);
     assert_eq!(most, 0, "GPU shaped-clip damage at {at:?}");
-    // Runtime mask reuse is bounded to 512px; 513px deliberately takes the old shape-by-shape path.
-    for (size, want) in [(512, 128), (513, 192)] {
+    // Runtime mask reuse is bounded to 512px; the 513px Plus uses the bounded CPU union.
+    for (size, want) in [(512, 128), (513, 128)] {
         let mut cpu = cpu_twin(520, 520);
         let mut device = gpu(520, 520).unwrap();
         cpu.clear(Color::BLACK).unwrap();
@@ -433,6 +433,22 @@ fn regression_icon_overlap_gpu_cache_clip_damage_and_size_boundary() {
         let (mean, most, at) = apart(&cpu, &device, 520, 520);
         same(most, mean, at);
     }
+    // At this deliberately cropped 513px crossing, the two 7/8 bars have
+    // geometric union 63/64: coverage 251 then opacity 128 gives 125.
+    let mut cpu = cpu_twin(4, 4);
+    let mut device = gpu(4, 4).unwrap();
+    cpu.clear(Color::BLACK).unwrap();
+    device.clear(Color::BLACK).unwrap();
+    let glyph = Icon::Plus.glyph().to_string();
+    let style = TextStyle::new(513, Color::rgba(255, 255, 255, 128)).font(Font::Icons);
+    cpu.draw_text(&glyph, Point::new(-235, -235), &style)
+        .unwrap();
+    device
+        .draw_text(&glyph, Point::new(-235, -235), &style)
+        .unwrap();
+    assert_eq!(cpu.pixel(0, 0), Some(Color::rgb(125, 125, 125)));
+    let (mean, most, at) = apart(&cpu, &device, 4, 4);
+    same(most, mean, at);
 }
 
 #[test]

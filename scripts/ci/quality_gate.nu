@@ -66,7 +66,7 @@ def main [--skip-fmt, --skip-test, --skip-nu] {
             cargo test --release -p sumie --no-default-features --lib --test chip --test frame_contract
         }) and $ok
         $ok = (run_step "sumie chip tests: bitmap fonts and icons, no alloc" {
-            cargo test --release -p sumie --no-default-features --features fonts,icons --lib --test chip --test frame_contract
+            cargo test --release -p sumie --no-default-features --features fonts,icons --lib --test chip --test frame_contract --test icon_overlap --test w9_shape_compositing
         }) and $ok
         # Keep opt-in bitmap decoding separate from feature-unified workspace tests.
         $ok = (run_step "sumie bitmap color CPU tests" {
