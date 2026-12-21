@@ -82,6 +82,39 @@ Discard a failed engine. `with_device` installs these device callbacks, replacin
 hosts fall back to CPU; real window/browser recovery has not been verified.
 See the [renderer plan](https://github.com/FusumaLabs/fusuma/blob/main/docs/plans/SUMIE.md).
 
+
+### Opt-in explicit runtime text metrics on CPU
+
+With `text`, `sumie::Embedded` offers `measure_text_with_metrics` and `draw_text_with_metrics` for callers that need
+separate font em and line heights. Set `set_run_time_text(true)` first; pass the same text, font, `TextMetrics` and
+font configuration to both calls. The drawing method returns the actual size of the layout used for placement, or
+`Ok(None)` when unsupported, without falling back to atlas or bitmap text. Configured fallback *fonts* still apply.
+
+```ignore
+use fusuma_render::{Color, Point, TextStyle};
+use sumie::TextMetrics;
+
+// `renderer` is a CPU `sumie::Embedded` with linked runtime fonts.
+renderer.set_run_time_text(true);
+let style = TextStyle::new(20, Color::BLACK);
+let metrics = TextMetrics::new(16, 24);
+let measured = renderer.measure_text_with_metrics("Hello", &style, metrics);
+let painted = renderer.draw_text_with_metrics("Hello", Point::new(8, 8), &style, metrics)?;
+assert_eq!(measured, painted);
+```
+
+`TextMetrics` supplies the logical-pixel em and line height; `TextStyle::size` is ignored for these two methods,
+while its font, color and alignment remain relevant. Parley derives the explicit baseline using font metrics and
+half-leading; ink may extend outside a short line box. Integer translations, current clipping and masks work as in
+normal runtime text, but a non-translation affine transform is unsupported and returns `None`. Runtime text disabled,
+zero values, unavailable vector fonts, bitmap and icons likewise return `None`; empty/transparent text still reports
+its size. Existing `Renderer` drawing and measurement, including legacy bitmap/icon behavior, are unchanged.
+
+This is a low-level CPU-only path: it does not change `Renderer`, `Canvas`, GPU, widgets or desktop presentation.
+The ordinary renderer caret, selection and ink-metrics methods still use legacy sizing and must not be used as if
+they measured text drawn with these explicit metrics. Any consumer that needs editing must separately use matching `fusuma-text` metrics and
+must handle font configuration, coordinates and clipping consistently.
+
 ## Licence
 
 MIT.

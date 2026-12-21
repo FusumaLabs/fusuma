@@ -23,6 +23,8 @@ pub(crate) use transform::AloneArea;
 use crate::raster::{self, cover, fill, soft};
 
 pub use frame::{Blend, Buffer, Frame, Frame32, PixelSource, mix565};
+#[cfg(feature = "text")]
+pub use fusuma_text::TextMetrics;
 pub use mono::{Dither, MonoFrame, luma565};
 pub use pixel::{Pixel, Rgba8};
 
@@ -2319,18 +2321,24 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         text: &str,
         at: Point,
         style: &TextStyle,
-    ) -> Option<Result<(), Error<T::Error>>> {
+        size: text::LayoutSize,
+    ) -> Option<Result<Size, Error<T::Error>>> {
         let (tx, ty) = (i64::from(self.state.tx), i64::from(self.state.ty));
         let empty = self.state.clip.is_empty();
         // The masks are lent out while the target is drawn on (taking them asks the allocator for nothing).
         let mut glyphs = core::mem::take(&mut self.glyphs);
         let mut result = Ok(());
-        let found = glyphs.draw_layout(
+        let measured = core::cell::Cell::new(Size::new(0, 0));
+        let found = glyphs.draw_layout_kind(
             text,
             style.font,
-            style.size,
+            size,
             style.color,
             |laid| {
+                measured.set(laid.size);
+                if text.is_empty() || style.color.a == 0 {
+                    return None;
+                }
                 let left = left_edge(at.x, laid.size.w, style.align);
                 let (ox, oy) = (i64::from(left) + tx, i64::from(at.y) + ty);
                 // Places are `f32`, whole pixels only up to about 16 million.
@@ -2344,7 +2352,56 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
             },
         );
         self.glyphs = glyphs;
-        found.then_some(result)
+        found.then(|| result.map(|()| measured.get()))
+    }
+
+    /// Measures vector text using an explicit em size and line height. Returns `None` if
+    /// runtime text is off, the current state has a non-translation affine transform, the
+    /// metrics are zero, or the requested font is unavailable, bitmap or icons. It never
+    /// falls back to atlas or bitmap drawing (configured font fallbacks still apply).
+    ///
+    /// The matching [`draw_text_with_metrics`](Self::draw_text_with_metrics) uses the same
+    /// shaped layout if the text, font, metrics, and configured fonts are unchanged.
+    #[cfg(feature = "text")]
+    pub fn measure_text_with_metrics(
+        &self,
+        text: &str,
+        style: &TextStyle,
+        metrics: TextMetrics,
+    ) -> Option<Size> {
+        if !self.run_time_text || self.state.xf.is_some() {
+            return None;
+        }
+        self.glyphs
+            .with(|e| e.measure_with_metrics(text, style.font, metrics))
+    }
+
+    /// Draws runtime vector text with explicit metrics, returning the measured size of
+    /// the exact layout used for placement (even when clipped or outside the safe band). `style.size` is ignored; the metrics supply both
+    /// em size and line height. Color and horizontal alignment come from `style`. Translation,
+    /// clipping and masks work as for normal runtime text. Ink can overflow the line box.
+    ///
+    /// Returns `Ok(None)` and draws nothing in the same unsupported cases as
+    /// [`measure_text_with_metrics`](Self::measure_text_with_metrics), including affine
+    /// transforms. Empty or transparent text still returns its measurement when supported.
+    /// This is a CPU `Embedded` API, not an opt-in for the `Renderer` trait or GPU. Its
+    /// legacy caret/selection methods use legacy sizing and do not match these metrics.
+    ///
+    /// # Errors
+    /// Returns the target error if blending a glyph fails; earlier glyphs may already be painted.
+    #[cfg(feature = "text")]
+    pub fn draw_text_with_metrics(
+        &mut self,
+        text: &str,
+        at: Point,
+        style: &TextStyle,
+        metrics: TextMetrics,
+    ) -> Result<Option<Size>, Error<T::Error>> {
+        if !self.run_time_text || self.state.xf.is_some() {
+            return Ok(None);
+        }
+        self.draw_laid(text, at, style, text::LayoutSize::Explicit(metrics))
+            .transpose()
     }
 
     /// Blends `m` in `color` with its place at `at` (device pixels): its top left `m.left, m.top` from there, through the
@@ -3625,10 +3682,10 @@ where
         #[cfg(feature = "text")]
         if let Some(drawn) = self
             .run_time_text
-            .then(|| self.draw_laid(text, at, style))
+            .then(|| self.draw_laid(text, at, style, text::LayoutSize::Legacy(style.size)))
             .flatten()
         {
-            return drawn;
+            return drawn.map(|_| ());
         }
         #[cfg(feature = "fonts")]
         if let Some(atlas) = atlas_for(&self.fonts, style) {
@@ -4101,6 +4158,258 @@ mod tests {
     fn wide(w: u16, h: u16, room: usize) -> Wide {
         let frame = Frame32::new(w, h, vec![0u32; usize::from(w) * usize::from(h)]).unwrap();
         Embedded::with_layers(frame, vec![0u32; room])
+    }
+
+    #[cfg(feature = "text")]
+    #[test]
+    fn explicit_metrics_measure_and_paint_the_same_layout() {
+        use fusuma_render::{Align, Font};
+        let text = "Hello";
+        let style = TextStyle::new(73, Color::BLACK).font(Font::Sans);
+        let metrics = TextMetrics::new(16, 20);
+        let mut left = wide(128, 80, 0);
+        left.set_run_time_text(true);
+        left.clear(Color::WHITE).unwrap();
+        let expected = left.glyphs.with(|engine| {
+            let laid = engine
+                .layout_with_metrics(text, Font::Sans, metrics)
+                .unwrap();
+            assert_eq!(laid.runs[0].size, 16.0);
+            laid.size
+        });
+        let measured = left
+            .measure_text_with_metrics(text, &style, metrics)
+            .unwrap();
+        assert_eq!(measured, expected);
+        assert_eq!(measured.h, 20);
+        assert_eq!(
+            left.draw_text_with_metrics(text, Point::new(16, 20), &style, metrics)
+                .unwrap(),
+            Some(expected)
+        );
+        assert!((0..80).any(|y| (0..128).any(|x| left.pixel(x, y) != Some(Color::WHITE))));
+
+        // The size in TextStyle is ignored and right alignment uses the measured width.
+        let mut right = wide(128, 80, 0);
+        right.set_run_time_text(true);
+        right.clear(Color::WHITE).unwrap();
+        let right_style = TextStyle::new(1, Color::BLACK)
+            .font(Font::Sans)
+            .aligned(Align::Right);
+        let at = Point::new(16 + measured.w as i32, 20);
+        assert_eq!(
+            right.measure_text_with_metrics(text, &right_style, metrics),
+            Some(measured)
+        );
+        assert_eq!(
+            right
+                .draw_text_with_metrics(text, at, &right_style, metrics)
+                .unwrap(),
+            Some(measured)
+        );
+        for y in 0..80 {
+            for x in 0..128 {
+                assert_eq!(left.pixel(x, y), right.pixel(x, y), "alignment at {x},{y}");
+            }
+        }
+
+        // Larger leading shifts the same masks down by four pixels, not to another em.
+        let mut loose = wide(128, 80, 0);
+        loose.set_run_time_text(true);
+        loose.clear(Color::WHITE).unwrap();
+        let loose_metrics = TextMetrics::new(16, 28);
+        let loose_size = loose
+            .draw_text_with_metrics(text, Point::new(16, 20), &style, loose_metrics)
+            .unwrap()
+            .unwrap();
+        assert_eq!((loose_size.w, loose_size.h), (measured.w, 28));
+        for y in 0..76 {
+            for x in 0..128 {
+                assert_eq!(
+                    left.pixel(x, y),
+                    loose.pixel(x, y + 4),
+                    "leading at {x},{y}"
+                );
+            }
+        }
+        let big_metrics = TextMetrics::new(24, 28);
+        let big = left
+            .measure_text_with_metrics(text, &style, big_metrics)
+            .unwrap();
+        assert!(big.w > measured.w);
+        let mut larger = wide(128, 80, 0);
+        larger.set_run_time_text(true);
+        larger.clear(Color::WHITE).unwrap();
+        assert_eq!(
+            larger
+                .draw_text_with_metrics(text, Point::new(16, 20), &style, big_metrics)
+                .unwrap(),
+            Some(big)
+        );
+        assert!((0..80).any(|y| (0..128).any(|x| larger.pixel(x, y) != left.pixel(x, y))));
+
+        // Translation and clipping pass through the same glyph path.
+        let mut clipped = wide(128, 80, 0);
+        clipped.set_run_time_text(true);
+        clipped.clear(Color::WHITE).unwrap();
+        clipped.clip(Rect::new(0, 0, 25, 80)).unwrap();
+        clipped.translate(4, 0).unwrap();
+        assert_eq!(
+            clipped
+                .draw_text_with_metrics(text, Point::new(12, 20), &style, metrics)
+                .unwrap(),
+            Some(measured)
+        );
+        for y in 0..80 {
+            for x in 0..128 {
+                let expected = if x < 25 {
+                    left.pixel(x, y)
+                } else {
+                    Some(Color::WHITE)
+                };
+                assert_eq!(clipped.pixel(x, y), expected, "clipped {x},{y}");
+            }
+        }
+    }
+
+    #[cfg(feature = "text")]
+    #[test]
+    fn explicit_metrics_refuse_unsupported_states_without_disturbing_legacy() {
+        use fusuma_render::{Affine, Font};
+        let mut b = wide(128, 80, 0);
+        b.clear(Color::WHITE).unwrap();
+        let style = TextStyle::new(20, Color::BLACK);
+        let metrics = TextMetrics::new(16, 24);
+        let p = Point::new(4, 8);
+        assert_eq!(b.measure_text_with_metrics("Hello", &style, metrics), None);
+        assert_eq!(
+            b.draw_text_with_metrics("Hello", p, &style, metrics)
+                .unwrap(),
+            None
+        );
+        b.set_run_time_text(true);
+        for (font, m) in [
+            (Font::Sans, TextMetrics::new(0, 24)),
+            (Font::Sans, TextMetrics::new(16, 0)),
+            (Font::Bitmap, metrics),
+            (Font::Icons, metrics),
+        ] {
+            let s = style.font(font);
+            assert_eq!(b.measure_text_with_metrics("Hello", &s, m), None);
+            assert_eq!(b.draw_text_with_metrics("Hello", p, &s, m).unwrap(), None);
+        }
+        b.save().unwrap();
+        assert!(b.transform(Affine::scale(2.0, 2.0)).unwrap());
+        assert_eq!(b.measure_text_with_metrics("Hello", &style, metrics), None);
+        assert_eq!(
+            b.draw_text_with_metrics("Hello", p, &style, metrics)
+                .unwrap(),
+            None
+        );
+        b.restore().unwrap();
+        assert!(
+            b.measure_text_with_metrics("Hello", &style, metrics)
+                .is_some()
+        );
+        let transparent = TextStyle::new(20, Color::TRANSPARENT);
+        let transparent_size = b.measure_text_with_metrics("Hello", &transparent, metrics);
+        assert_eq!(
+            b.draw_text_with_metrics("Hello", p, &transparent, metrics)
+                .unwrap(),
+            transparent_size
+        );
+        let empty_size = b.measure_text_with_metrics("", &style, metrics);
+        assert_eq!(
+            b.draw_text_with_metrics("", p, &style, metrics).unwrap(),
+            empty_size
+        );
+        assert!((0..80).all(|y| (0..128).all(|x| b.pixel(x, y) == Some(Color::WHITE))));
+
+        // Neither using nor rejecting the new API changes legacy bitmap fallback output.
+        let mut reference = wide(128, 80, 0);
+        reference.clear(Color::WHITE).unwrap();
+        reference.set_run_time_text(true);
+        let bitmap = style.font(Font::Bitmap);
+        let before = reference.measure_text("Legacy", &bitmap);
+        reference.draw_text("Legacy", p, &bitmap).unwrap();
+        assert_eq!(b.measure_text("Legacy", &bitmap), before);
+        b.draw_text("Legacy", p, &bitmap).unwrap();
+        for y in 0..80 {
+            for x in 0..128 {
+                assert_eq!(b.pixel(x, y), reference.pixel(x, y), "bitmap {x},{y}");
+            }
+        }
+
+        // An explicit draw must not change the legacy runtime-vector recipe or its cache.
+        b.clear(Color::WHITE).unwrap();
+        reference.clear(Color::WHITE).unwrap();
+        assert!(
+            b.draw_text_with_metrics("Hello", p, &style, metrics)
+                .unwrap()
+                .is_some()
+        );
+        b.clear(Color::WHITE).unwrap();
+        assert_eq!(
+            b.measure_text("Legacy", &style),
+            reference.measure_text("Legacy", &style)
+        );
+        b.draw_text("Legacy", p, &style).unwrap();
+        reference.draw_text("Legacy", p, &style).unwrap();
+        for y in 0..80 {
+            for x in 0..128 {
+                assert_eq!(
+                    b.pixel(x, y),
+                    reference.pixel(x, y),
+                    "legacy runtime {x},{y}"
+                );
+            }
+        }
+
+        b.set_fonts(fusuma_fonts::FontSet::NONE);
+        assert_eq!(b.measure_text_with_metrics("Hello", &style, metrics), None);
+        assert_eq!(
+            b.draw_text_with_metrics("Hello", p, &style, metrics)
+                .unwrap(),
+            None
+        );
+    }
+
+    #[cfg(all(feature = "text", feature = "icons"))]
+    #[test]
+    fn explicit_metrics_rejection_leaves_legacy_icon_drawing_unchanged() {
+        use fusuma_render::Font;
+        let mut with_rejection = wide(80, 60, 0);
+        let mut reference = wide(80, 60, 0);
+        for b in [&mut with_rejection, &mut reference] {
+            b.set_run_time_text(true);
+            b.clear(Color::WHITE).unwrap();
+        }
+        let mut buf = [0; 4];
+        let icon = fusuma_icons::Icon::ALL[0].glyph().encode_utf8(&mut buf);
+        let style = TextStyle::new(20, Color::BLACK).font(Font::Icons);
+        let p = Point::new(8, 8);
+        assert_eq!(
+            with_rejection
+                .draw_text_with_metrics(icon, p, &style, TextMetrics::new(16, 24))
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            with_rejection.measure_text(icon, &style),
+            reference.measure_text(icon, &style)
+        );
+        with_rejection.draw_text(icon, p, &style).unwrap();
+        reference.draw_text(icon, p, &style).unwrap();
+        for y in 0..60 {
+            for x in 0..80 {
+                assert_eq!(
+                    with_rejection.pixel(x, y),
+                    reference.pixel(x, y),
+                    "icon {x},{y}"
+                );
+            }
+        }
+        assert!((0..60).any(|y| (0..80).any(|x| reference.pixel(x, y) != Some(Color::WHITE))));
     }
 
     #[cfg(feature = "alloc")]

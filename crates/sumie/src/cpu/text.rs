@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use fusuma_render::{PathCmd, Point};
-use fusuma_text::{Laid, TextEngine};
+use fusuma_text::{Laid, TextEngine, TextMetrics};
 use skrifa::MetadataProvider;
 use skrifa::instance::{LocationRef, Size as Ppem};
 use skrifa::outline::{DrawSettings, HintingInstance, HintingOptions, OutlinePen};
@@ -133,6 +133,13 @@ impl core::fmt::Debug for Glyphs {
     }
 }
 
+/// Selects the same legacy or explicit layout for measuring and painting.
+#[derive(Clone, Copy)]
+pub(super) enum LayoutSize {
+    Legacy(u32),
+    Explicit(TextMetrics),
+}
+
 /// A glyph to draw: its mask, and the device pixel its place starts at.
 pub(super) struct Placed<'a> {
     pub at: (i64, i64),
@@ -215,9 +222,26 @@ impl Glyphs {
         origin: impl FnOnce(&Laid) -> Option<(f32, f32)>,
         each: impl FnMut(Placed<'_>),
     ) -> bool {
+        self.draw_layout_kind(text, font, LayoutSize::Legacy(size), fg, origin, each)
+    }
+
+    /// Place the selected layout without changing the existing legacy call sites.
+    pub(super) fn draw_layout_kind(
+        &mut self,
+        text: &str,
+        font: fusuma_render::Font,
+        size: LayoutSize,
+        fg: fusuma_render::Color,
+        origin: impl FnOnce(&Laid) -> Option<(f32, f32)>,
+        each: impl FnMut(Placed<'_>),
+    ) -> bool {
         let mut slot = self.engine.borrow_mut();
         let engine = slot.get_or_insert_with(|| Self::make(self.fonts, &self.fallbacks));
-        let Some(laid) = engine.layout(text, font, size) else {
+        let laid = match size {
+            LayoutSize::Legacy(size) => engine.layout(text, font, size),
+            LayoutSize::Explicit(metrics) => engine.layout_with_metrics(text, font, metrics),
+        };
+        let Some(laid) = laid else {
             return false;
         };
         if let Some(at) = origin(laid) {
