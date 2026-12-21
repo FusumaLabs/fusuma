@@ -263,6 +263,27 @@ pub fn property_row<'a, M: Clone + 'a, V: View<M> + 'a>(
 /// does not validate, reject edits, or commit a value. The field sends proposals through
 /// its usual `on_input` handler. The app must rebuild with its current value and error.
 /// Only this exact text field is marked, never a composite editor or a decorative status.
+///
+/// # Example
+/// ```
+/// use fusuma::{property_validated_text, text_field};
+///
+/// #[derive(Clone)]
+/// enum Msg { WidthEdited(String) }
+/// fn width_edited(value: &str) -> Msg { Msg::WidthEdited(value.to_owned()) }
+///
+/// // The application owns the text and recomputes its error after each proposal.
+/// let width = "-2";
+/// let error = match width.parse::<u32>() {
+///     Ok(n) if n > 0 => None,
+///     _ => Some("Enter a positive whole number"),
+/// };
+/// let row = property_validated_text(
+///     "Width", text_field(width).on_input(width_edited), 100, false, error,
+/// );
+/// assert_eq!(error, Some("Enter a positive whole number"));
+/// # let _ = row;
+/// ```
 #[must_use]
 pub fn property_validated_text<'a, M: Clone + 'a>(
     label: &'a str,

@@ -25,7 +25,7 @@ where
 {
     r.fill_rect(Rect::new(2, 4, 28, 4), 0, Color::WHITE)
         .unwrap();
-    let notch = if frame % 2 == 0 { 5 } else { 21 };
+    let notch = if frame.is_multiple_of(2) { 5 } else { 21 };
     let path = [
         PathCmd::MoveTo(Point::new(0, 0)),
         PathCmd::LineTo(Point::new(26, 0)),
@@ -38,7 +38,7 @@ where
     r.translate(9 + (frame % 3) as i32 * 8, 27).unwrap();
     r.fill_path(&path, Color::WHITE).unwrap();
     r.restore().unwrap();
-    let text = if frame % 2 == 0 { "v0" } else { "v1" };
+    let text = if frame.is_multiple_of(2) { "v0" } else { "v1" };
     r.draw_text(
         text,
         Point::new(12 + (frame % 3) as i32 * 8, 49),
