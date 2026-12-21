@@ -1155,7 +1155,19 @@ impl<const N: usize> Tree<N> {
                 Length::Fixed(f) => Some(f),
                 _ => None,
             };
-            let (h, dy) = tsubo::wrap::in_line(across(&style, st.align), fixed, s.h, line_h, m2h);
+            let align = across(&style, st.align);
+            let (h, dy) = if grid.count() > 0 && style.rspan_of() == 1 {
+                tsubo::wrap::grid_block_with_auto(
+                    align,
+                    fixed,
+                    s.h,
+                    line_h,
+                    m2h,
+                    style.autos(true, false).1,
+                )
+            } else {
+                tsubo::wrap::in_line(align, fixed, s.h, line_h, m2h)
+            };
             let (sx, sy) = self.nodes[ci].shift;
             let left = if flip {
                 offset(inner.right(), -(x + i64::from(bw)))

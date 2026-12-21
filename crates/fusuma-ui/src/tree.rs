@@ -349,7 +349,8 @@ impl Style {
     /// (so `auto` on the left of the last child of a row pushes it to the right edge); across it they put the child in the middle
     /// (both sides) or at the far edge (the near side). A child with one does not stretch. In a grid the left and right auto
     /// margins take inline space before `justify-self`, remain physical in RTL, and apply to both sized and content-sized items.
-    /// Auto margins on the grid's top and bottom are not yet applied.
+    /// Top and bottom auto margins take block space before `align-self` for single-row items; they are not yet applied when an item
+    /// spans multiple grid rows.
     #[cfg(feature = "box-model")]
     #[must_use]
     pub const fn margin_auto(self, left: bool, top: bool, right: bool, bottom: bool) -> Self {

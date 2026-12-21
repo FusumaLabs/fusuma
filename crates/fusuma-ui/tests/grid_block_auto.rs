@@ -177,6 +177,27 @@ fn taffy(c: Case) -> (i32, u32) {
     (rect.location.y as i32, rect.size.height as u32)
 }
 #[test]
+fn grid_block_auto_calculation_preserves_overflow_and_integer_rounding() {
+    use tsubo::wrap::grid_block_with_auto;
+    assert_eq!(
+        grid_block_with_auto(CrossAlign::End, Some(11), 11, 40, 0, (true, true)),
+        (11, 14)
+    );
+    assert_eq!(
+        grid_block_with_auto(CrossAlign::End, Some(50), 50, 40, 0, (true, false)),
+        (50, 0)
+    );
+    assert_eq!(
+        grid_block_with_auto(CrossAlign::Stretch, None, 10, 40, 7, (true, false)),
+        (10, 23)
+    );
+    assert_eq!(
+        grid_block_with_auto(CrossAlign::Stretch, None, 10, 40, 0, (false, false)),
+        (40, 0)
+    );
+}
+
+#[test]
 fn single_row_grid_block_auto_margins_match_hand_values_and_taffy() {
     use SelfAlign::{Center, End, Start, Stretch};
     let cases = [
@@ -259,5 +280,53 @@ fn single_row_grid_block_auto_margins_match_hand_values_and_taffy() {
         for rtl in [false, true] {
             assert_eq!(toolkit(c, rtl), c.expected, "toolkit rtl={rtl} {c:?}");
         }
+    }
+}
+
+#[test]
+fn single_row_grid_block_auto_margin_restyle_updates_in_place() {
+    let mut tree = Tree::<8>::new();
+    let grid = tree
+        .grid(
+            None,
+            1,
+            Style::new()
+                .width(Length::Fixed(100))
+                .height(Length::Fixed(40))
+                .rows(Track::fixed(40)),
+        )
+        .unwrap();
+    let child = tree
+        .spacer(
+            Some(grid),
+            Style::new()
+                .width(Length::Fixed(20))
+                .height(Length::Fixed(10)),
+        )
+        .unwrap();
+    let mut pixels = [0u16; 1];
+    let screen = Embedded::new(Frame::new(1, 1, &mut pixels).unwrap());
+    for (rtl, auto, expected) in [
+        (false, (true, false), 30),
+        (false, (false, true), 0),
+        (true, (true, true), 15),
+        (true, (true, false), 30),
+        (false, (true, false), 30),
+    ] {
+        tree.set_rtl(rtl);
+        tree.set_style(
+            child,
+            Style::new()
+                .width(Length::Fixed(20))
+                .height(Length::Fixed(10))
+                .align_self(SelfAlign::End)
+                .margin_auto(false, auto.0, false, auto.1),
+        );
+        tree.update(&screen, &Theme::DARK, Rect::new(0, 0, 100, 40));
+        assert_eq!(
+            (tree.rect(child).unwrap().y, tree.rect(child).unwrap().h),
+            (expected, 10),
+            "rtl={rtl}, auto={auto:?}"
+        );
     }
 }
