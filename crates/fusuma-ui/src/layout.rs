@@ -1570,6 +1570,8 @@ impl<const N: usize> Tree<N> {
         let mut sums = Sums::default();
         let mut kept = [None::<Child>; KEPT];
         let mut count = 0;
+        let mut needs_final_baseline = false;
+        let mut baseline_ownership_known = true;
         let mut c = self.nodes[i].first;
         while let Some(ci) = c {
             let child = &self.nodes[usize::from(ci)];
@@ -1582,6 +1584,16 @@ impl<const N: usize> Tree<N> {
                     flip,
                     room_main,
                 );
+                // An intrinsic cross size was measured before flexing; defer that separate measurement problem.
+                if !scrolls
+                    && matches!(st.height, Length::Fixed(_))
+                    && asks.needs_final_baseline(axis)
+                {
+                    needs_final_baseline = true;
+                    // `flex_child` represents an explicit baseline equal to measured height as `None` too. Only a spacer is
+                    // unambiguously synthetic here; a text or container baseline may happen to equal that same height.
+                    baseline_ownership_known &= matches!(child.kind, Kind::Spacer);
+                }
                 sums.add(&line, &asks);
                 if let Some(slot) = kept.get_mut(count) {
                     *slot = Some(asks);
@@ -1638,6 +1650,32 @@ impl<const N: usize> Tree<N> {
             };
             line.run(&sums, &each, start)
         };
+        if needs_final_baseline && baseline_ownership_known {
+            let each_child = |f: &mut dyn FnMut(&Child)| {
+                if count <= KEPT {
+                    for child in kept.iter().flatten() {
+                        f(child);
+                    }
+                } else {
+                    let mut c = self.nodes[i].first;
+                    while let Some(ci) = c {
+                        let child = &self.nodes[usize::from(ci)];
+                        if !child.skipped() {
+                            f(&Self::flex_child(
+                                child,
+                                self.effective_style(child),
+                                &line,
+                                st.align,
+                                flip,
+                                room_main,
+                            ));
+                        }
+                        c = child.next;
+                    }
+                }
+            };
+            run.resolve_final_baselines(&each_child);
+        }
         let mut at = 0;
         let mut c = self.nodes[i].first;
         while let Some(ci) = c {

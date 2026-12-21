@@ -1471,9 +1471,13 @@ fn place_line<T: Nodes>(tree: &mut T, first: T::Id, st: &Style, inner: Rect) {
     let mut sums = Sums::default();
     let mut kept = [None::<(T::Id, Child)>; KEPT];
     let mut count = 0usize;
+    let mut needs_final_baseline = false;
     let mut c = Some(first);
     while let Some(ci) = c {
         if let Some(child) = child_of(tree, ci, st, &line) {
+            // An intrinsic cross size was measured before flexing; defer that separate measurement problem.
+            needs_final_baseline |=
+                matches!(st.height, Length::Fixed(_)) && child.needs_final_baseline(axis);
             sums.add(&line, &child);
             if let Some(slot) = kept.get_mut(count) {
                 *slot = Some((ci, child));
@@ -1489,6 +1493,14 @@ fn place_line<T: Nodes>(tree: &mut T, first: T::Id, st: &Style, inner: Rect) {
             }
         };
         let mut run = line.run(&sums, &each, 0);
+        if needs_final_baseline {
+            let each_child = |f: &mut dyn FnMut(&Child)| {
+                for (_, child) in kept.iter().flatten() {
+                    f(child);
+                }
+            };
+            run.resolve_final_baselines(&each_child);
+        }
         for (ci, child) in kept.iter().flatten() {
             let at = run.place(child).rect(inner, axis, st.reverse);
             put(tree, *ci, at);
@@ -1508,6 +1520,18 @@ fn place_line<T: Nodes>(tree: &mut T, first: T::Id, st: &Style, inner: Rect) {
         };
         line.run(&sums, &each, 0)
     };
+    if needs_final_baseline {
+        let each_child = |f: &mut dyn FnMut(&Child)| {
+            let mut c = Some(first);
+            while let Some(ci) = c {
+                if let Some(child) = child_of(tree, ci, st, &line) {
+                    f(&child);
+                }
+                c = tree.next_sibling(ci);
+            }
+        };
+        run.resolve_final_baselines(&each_child);
+    }
     let mut c = Some(first);
     while let Some(ci) = c {
         let next = tree.next_sibling(ci);
