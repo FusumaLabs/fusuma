@@ -78,7 +78,7 @@ fn apart(a: &dyn Probe, b: &dyn Probe, w: i32, h: i32) -> (f64, u8, (i32, i32)) 
 /// A scale maps 5,000 user pixels into 1,250 device pixels, exercising the oversized
 /// transformed-image fallback without requiring a device with a 5,000-pixel texture limit.
 #[test]
-fn regression_large_opaque_texel_all_sampling_modes_match_gpu_and_damage() {
+fn regression_large_uniform_opaque_images_all_sampling_modes_match_gpu_and_damage() {
     use fusuma_render::{Affine, Image, Sampling};
     fn paint<R: Renderer>(r: &mut R, clip: Rect, image: &Image<'_>)
     where
@@ -91,10 +91,17 @@ fn regression_large_opaque_texel_all_sampling_modes_match_gpu_and_damage() {
         r.restore().unwrap();
     }
     let data = [200u8, 30, 70, 255];
-    let image = Image::new(1, 1, &data).unwrap();
+    let four = data.repeat(4);
+    let images = [
+        Image::new(1, 1, &data).unwrap(),
+        Image::new(2, 2, &four).unwrap(),
+    ];
     let full = Rect::new(0, 0, 1300, 4);
     let Some(mut gpu) = gpu(1300, 4) else { return };
-    for sampling in [Sampling::Nearest, Sampling::Bilinear, Sampling::Bicubic] {
+    for (image, sampling) in images.into_iter().flat_map(|image| {
+        [Sampling::Nearest, Sampling::Bilinear, Sampling::Bicubic]
+            .map(move |sampling| (image, sampling))
+    }) {
         let image = image.sampling(sampling);
         let mut cpu = cpu_twin(1300, 4);
         let mut cpu_parts = cpu_twin(1300, 4);
@@ -104,7 +111,13 @@ fn regression_large_opaque_texel_all_sampling_modes_match_gpu_and_damage() {
         for x in [0, 260, 520, 780, 1040] {
             paint(&mut cpu_parts, Rect::new(x, 0, 260, 4), &image);
         }
-        assert_eq!(apart(&cpu, &cpu_parts, 1300, 4).1, 0, "CPU {sampling:?}");
+        assert_eq!(
+            apart(&cpu, &cpu_parts, 1300, 4).1,
+            0,
+            "CPU {}×{} {sampling:?}",
+            image.width(),
+            image.height()
+        );
         assert_eq!(cpu.pixel(1249, 1), Some(Color::rgb(200, 30, 70)));
         assert_eq!(cpu.pixel(1250, 1), Some(Color::BLACK));
 
@@ -119,7 +132,13 @@ fn regression_large_opaque_texel_all_sampling_modes_match_gpu_and_damage() {
         for x in [0, 260, 520, 780, 1040] {
             paint(&mut gpu, Rect::new(x, 0, 260, 4), &image);
         }
-        assert_eq!(gpu.read(), whole, "GPU {sampling:?}");
+        assert_eq!(
+            gpu.read(),
+            whole,
+            "GPU {}×{} {sampling:?}",
+            image.width(),
+            image.height()
+        );
     }
 }
 
