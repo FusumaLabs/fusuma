@@ -350,7 +350,7 @@ impl Style {
     /// (both sides) or at the far edge (the near side). A child with one does not stretch. In a grid the left and right auto
     /// margins take inline space before `justify-self`, remain physical in RTL, and apply to both sized and content-sized items.
     /// Top and bottom auto margins take block space before `align-self` for single-row items and tracked row spans in the first
-    /// 16 columns when `align-content` is Start, Center or End. Distributed alignment of row-spanning auto margins is not yet applied.
+    /// 16 columns. Distributed alignment of row-spanning auto margins requires uniform non-degenerate fixed rows with no special first row.
     #[cfg(feature = "box-model")]
     #[must_use]
     pub const fn margin_auto(self, left: bool, top: bool, right: bool, bottom: bool) -> Self {
