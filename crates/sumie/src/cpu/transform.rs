@@ -749,7 +749,17 @@ where
         if let Some(result) = self.xf_uniform_image(xf, image, rect) {
             return result;
         }
-        self.through_scratch(xf, rect, Some(rect), |s| s.draw_image_in(image, rect))
+        self.through_scratch(xf, rect, Some(rect), |s| {
+            // Scratch translation can put a large placement's origin outside
+            // image_rows' point band even when the visible footprint is small.
+            // The identical Pad fill uses the wide-coordinate image planner.
+            let origin = s.shift(Point::new(rect.x, rect.y));
+            if Scratch::point_ok(origin) {
+                s.draw_image_in(image, rect)
+            } else {
+                s.fill_image(rect, image, rect, fusuma_render::Extend::Pad)
+            }
+        })
     }
 
     pub(super) fn xf_fill_image(
