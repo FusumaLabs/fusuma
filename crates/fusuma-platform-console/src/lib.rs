@@ -87,46 +87,28 @@ impl<W: Write, S: AsRef<[Cell]> + AsMut<[Cell]>> Console<W, S> {
         Ok(())
     }
 
-    /// Feeds a byte the terminal sent; the input it completes, if any. `wants_text` is the app's
-    /// `App::wants_text`: with a text field focused the arrows and Backspace edit, otherwise they move the focus.
-    pub fn feed(&mut self, byte: u8, wants_text: bool) -> Option<Input> {
-        let key = self.decoder.push(byte)?;
-        input_of(key, wants_text)
+    /// Feeds a byte the terminal sent, mapping a completed key using the focused app.
+    /// Modified navigation chords are not downgraded to bare hierarchy or tab actions.
+    /// Apps must expose focus through [`App::semantics`]. Input may return `None` for
+    /// either an incomplete sequence or an event not mapped to Fusuma input.
+    pub fn feed<A: App>(&mut self, byte: u8, app: &A) -> Option<Input> {
+        input_of(self.decode(byte)?, app)
     }
 
-    /// Decodes one byte without losing CSI navigation modifiers. The caller can inspect a
-    /// completed shortcut before passing it to [`input_of_for`]. Partial input returns `None`.
+    /// Decodes one byte without losing CSI navigation modifiers. Shortcut handlers can
+    /// inspect a completed key before passing it to [`input_of`]. Partial input returns `None`.
     pub fn decode(&mut self, byte: u8) -> Option<ModifiedKey> {
         self.decoder.push_with_modifiers(byte)
     }
 
-    /// Feeds a byte through the opt-in modifier-aware route, scoped to the app's focused
-    /// hierarchy. Apps must expose that focus through [`App::semantics`]. Unlike [`Self::feed`],
-    /// CSI navigation chords are not turned into bare tree keys. Text and other widgets retain
-    /// the compatibility route. This convenience method drops those chords; hosts that handle
-    /// shortcuts should use [`Self::decode`] then offer the key before [`input_of_for`].
-    pub fn feed_for<A: App>(&mut self, byte: u8, app: &A) -> Option<Input> {
-        let key = self.decode(byte)?;
-        input_of_for(key, app)
-    }
-
-    /// Flushes an unfinished opt-in input sequence; lone Escape has the same behavior as
-    /// [`Self::flush`]. Do not interleave independent byte streams on one console.
-    pub fn flush_for<A: App>(&mut self, app: &A) -> Option<Input> {
-        let key = self.decoder.flush()?;
-        input_of(key, app.wants_text())
-    }
-
-    /// Input has paused: a lone Escape that was waiting is the Escape key.
-    pub fn flush(&mut self, wants_text: bool) -> Option<Input> {
-        let key = self.decoder.flush()?;
-        input_of(key, wants_text)
+    /// Input has paused: a lone Escape that was waiting is the Escape key. Do not
+    /// interleave independent byte streams on one console.
+    pub fn flush<A: App>(&mut self, app: &A) -> Option<Input> {
+        map_cell(self.decoder.flush()?, app.wants_text())
     }
 }
 
-/// `key` as Fusuma input, or `None` for what Fusuma does not use.
-#[must_use]
-pub fn input_of(key: CellKey, wants_text: bool) -> Option<Input> {
+fn map_cell(key: CellKey, wants_text: bool) -> Option<Input> {
     let edit = |e: Edit| wants_text.then_some(Input::Edit(e));
     match key {
         CellKey::Char(c) => {
@@ -167,10 +149,10 @@ pub fn input_of(key: CellKey, wants_text: bool) -> Option<Input> {
 }
 
 /// Maps a losslessly decoded terminal key using the focused application. A modified
-/// navigation chord is left to the caller when a hierarchy row is focused; it is not
-/// delivered as a bare tree action. The existing [`input_of`] contract is unchanged.
+/// navigation chord is left to the caller when a hierarchy row or grouped tab is focused; it is not
+/// delivered as a bare action. This is the mapping used by [`Console::feed`].
 #[must_use]
-pub fn input_of_for<A: App>(event: ModifiedKey, app: &A) -> Option<Input> {
+pub fn input_of<A: App>(event: ModifiedKey, app: &A) -> Option<Input> {
     let wants_text = app.wants_text();
     let m = event.modifiers;
     if !wants_text
@@ -196,7 +178,7 @@ pub fn input_of_for<A: App>(event: ModifiedKey, app: &A) -> Option<Input> {
             return None;
         }
     }
-    input_of(event.compatibility?, wants_text)
+    map_cell(event.compatibility?, wants_text)
 }
 
 #[cfg(test)]
@@ -208,6 +190,7 @@ mod tests {
 
     use fusuma_cells::{Cell, Style};
     use fusuma_gallery::Showcase;
+    use fusuma_render::{Rect, Renderer};
     use fusuma_ui::{App, CellTheme, deliver};
 
     use super::*;
@@ -262,9 +245,26 @@ mod tests {
         assert!(again.contains("\x1b[2J") && again.contains("hello"));
     }
 
+    struct TestApp(bool);
+
+    impl App for TestApp {
+        fn pointer(&mut self, _: Pointer) {}
+        fn key(&mut self, _: Key) {}
+        fn wants_text(&self) -> bool {
+            self.0
+        }
+        fn tick(&mut self, _: u32) -> bool {
+            false
+        }
+        fn frame<R: Renderer>(&mut self, _: &mut R) -> Result<Option<Rect>, R::Error> {
+            Ok(None)
+        }
+    }
+
     fn feed(c: &mut Console<String, Vec<Cell>>, bytes: &[u8], text: bool) -> Vec<Input> {
-        let mut v: Vec<Input> = bytes.iter().filter_map(|&b| c.feed(b, text)).collect();
-        v.extend(c.flush(text));
+        let app = TestApp(text);
+        let mut v: Vec<Input> = bytes.iter().filter_map(|&b| c.feed(b, &app)).collect();
+        v.extend(c.flush(&app));
         v
     }
 
@@ -338,7 +338,12 @@ mod tests {
         let r = app.rect_of(id).unwrap();
         let (x, y) = (r.x + (r.w / 2) as i32 + 1, r.y + 1);
         let report = std::format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m");
-        for input in feed(&mut c, report.as_bytes(), false) {
+        for &byte in report.as_bytes() {
+            if let Some(input) = c.feed(byte, &app) {
+                deliver(&mut app, input);
+            }
+        }
+        if let Some(input) = c.flush(&app) {
             deliver(&mut app, input);
         }
         let second = frame(&mut app, &mut c);

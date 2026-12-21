@@ -1,6 +1,4 @@
 //! Grouped tab keyboard routing in the console host.
-use fusuma_cells::CellKey;
-use fusuma_platform_console::input_of;
 use fusuma_ui::{Edit, Input, Key};
 
 struct FocusApp {
@@ -27,7 +25,7 @@ impl fusuma_ui::App for FocusApp {
 }
 
 #[test]
-fn regression_grouped_tab_modified_keys_do_not_change_legacy_mapping() {
+fn regression_grouped_tab_modified_keys_follow_focus() {
     use fusuma_cells::{Cell, Depth, Grid};
     use fusuma_platform_console::Console;
     let mut tree = fusuma_ui::Tree::<12>::new();
@@ -44,7 +42,7 @@ fn regression_grouped_tab_modified_keys_do_not_change_legacy_mapping() {
     let feed = |console: &mut Console<String, [Cell; 4]>, bytes: &[u8], app: &FocusApp| {
         bytes
             .iter()
-            .filter_map(|&b| console.feed_for(b, app))
+            .filter_map(|&b| console.feed(b, app))
             .collect::<Vec<_>>()
     };
     for seq in [
@@ -60,10 +58,6 @@ fn regression_grouped_tab_modified_keys_do_not_change_legacy_mapping() {
         [Input::Key(Key::Right)]
     );
     assert_eq!(feed(&mut console, b"\x1b[Z", &app), [Input::Key(Key::Prev)]);
-    assert_eq!(
-        input_of(CellKey::Right, false),
-        Some(Input::Key(Key::Right))
-    );
     assert!(app.tree.focus(standalone));
     assert_eq!(
         feed(&mut console, b"\x1b[1;5C", &app),
