@@ -92,6 +92,46 @@ explicit metrics. Hit testing is still horizontal at the existing y-coordinate, 
 With Sumie's `text` feature its CPU `Embedded` exposes matching opt-in measure, draw, caret, hit and selection methods
 for this type. `Renderer`, GPU, widgets and other backends do not automatically opt in.
 
+
+## Inspecting shaped font runs
+
+For opt-in diagnostics on an existing `Laid`, `font_diagnostics` reports the actual `FontData` for each shaped run,
+its glyph count and count of glyph id zero, and whether its face matches a caller-supplied reference. It works for
+legacy, explicit metrics and spaced layouts without reshaping or changing their cache entries.
+
+```rust
+use fusuma_render::Font;
+use fusuma_text::{TextEngine, TextMetrics, TextSpacing};
+
+let mut engine = TextEngine::new();
+// A representative run is a caller-selected reference, not an engine assertion about fallback.
+let reference = engine.layout("A", Font::Sans, 24)
+    .and_then(|laid| laid.runs.first())
+    .map(|run| run.font.clone());
+if let Some(reference) = reference {
+    let style = TextSpacing::new(TextMetrics::new(16, 24), 64);
+    if let Some(laid) = engine.layout_with_spacing("A文", Font::Sans, style) {
+        for run in laid.font_diagnostics(&reference) {
+            let _blob_id = run.font.data.id();
+            let _face_index = run.font.index;
+            let _glyphs = run.glyphs;
+            let _notdef = run.notdef_glyphs;
+            let _same_face = run.matches_reference;
+            // Correlate these with the host's own registered fonts and diagnostic policy.
+        }
+    }
+}
+```
+
+A face match compares **both** the actual blob resource id and collection index. IDs are process-local resource
+identities, not stable file hashes: separately registering identical bytes can produce a different id. The borrowed
+`FontData` also exposes its actual bytes and collection index for callers that need another comparison. A different
+face does **not** by itself prove a fallback was used; weight, script shaping or the supplied reference can explain it.
+The report does not name families, identify source-text byte ranges, identify variable-font instances, or count missing
+characters. Glyph zero is usually `.notdef`, but a shaped glyph count is not a character count and zero is not proof
+that a glyph is visually blank. Runs follow the existing laid order, not necessarily logical text order. The iterator
+allocates nothing; callers who keep the face beyond the layout borrow can clone `FontData`.
+
 ## Licence
 
 MIT.

@@ -80,6 +80,49 @@ pub struct Laid {
     pub runs: Vec<Run>,
 }
 
+/// One run's actual face and glyph counts, for opt-in font diagnostics.
+///
+/// This is not a classification of why a face was selected. In particular, a face
+/// different from a reference face can be a different weight or script face, not
+/// necessarily an added fallback. Glyph zero is usually `.notdef`, but its presence
+/// is not a count of missing Unicode characters or proof that visible ink is absent.
+#[derive(Clone, Copy, Debug)]
+pub struct FontRunDiagnostic<'a> {
+    /// Actual font bytes and collection-face index used to shape this run.
+    pub font: &'a FontData,
+    /// Whether the actual font's blob id and collection index both match the supplied reference.
+    pub matches_reference: bool,
+    /// Number of shaped glyphs, not characters or graphemes.
+    pub glyphs: usize,
+    /// Number of shaped glyphs with id zero.
+    pub notdef_glyphs: usize,
+}
+
+impl Laid {
+    /// Reports each already-shaped glyph run, in the same visual/line order as `runs`.
+    ///
+    /// `reference` can be a face obtained from a representative run in this engine;
+    /// callers decide what comparison is meaningful. Equality uses both blob identity
+    /// and collection-face index, not a family name or a byte-content hash. Blob IDs
+    /// are process-local resource identities: independently registered copies of the
+    /// same file may have different IDs. This does not explain the reason for font
+    /// choice, identify variable-font instances, or provide source-byte ranges. It performs
+    /// no shaping or allocation, and does not change the layout cache. Empty layouts
+    /// yield no reports.
+    pub fn font_diagnostics<'a>(
+        &'a self,
+        reference: &FontData,
+    ) -> impl Iterator<Item = FontRunDiagnostic<'a>> + 'a {
+        let identity = (reference.data.id(), reference.index);
+        self.runs.iter().map(move |run| FontRunDiagnostic {
+            font: &run.font,
+            matches_reference: (run.font.data.id(), run.font.index) == identity,
+            glyphs: run.glyphs.len(),
+            notdef_glyphs: run.glyphs.iter().filter(|glyph| glyph.id == 0).count(),
+        })
+    }
+}
+
 /// `v` rounded up to a whole pixel, at least 0. `f32::ceil` is not in `core`, so this does it by hand.
 fn ceil_px(v: f32) -> u32 {
     if v.is_nan() || v <= 0.0 {
@@ -1415,5 +1458,194 @@ mod tests {
             e.caret_x_with_spacing(text, Font::Sans, spacing, text.len())
                 .is_some()
         );
+    }
+    #[test]
+    fn font_diagnostics_report_actual_run_faces_without_changing_cached_layouts() {
+        static COLR: &[u8] = include_bytes!("../../sumie/tests/fonts/colr_1.ttf");
+        let mut engine = engine();
+        let primary = engine.layout("a", Font::Sans, 24).unwrap().runs[0]
+            .font
+            .clone();
+        let metrics = TextMetrics::new(16, 24);
+        let spacing = TextSpacing::new(metrics, 64);
+        let text = "a\u{F0100}b";
+        let legacy = engine.layout(text, Font::Sans, 24).unwrap().clone();
+        let explicit = engine
+            .layout_with_metrics(text, Font::Sans, metrics)
+            .unwrap()
+            .clone();
+        let spaced = engine
+            .layout_with_spacing(text, Font::Sans, spacing)
+            .unwrap()
+            .clone();
+        assert_eq!(engine.cache.len(), 4);
+        for laid in [&legacy, &explicit, &spaced] {
+            let reports: Vec<_> = laid.font_diagnostics(&primary).collect();
+            assert_eq!(reports.len(), 1);
+            assert!(reports[0].matches_reference);
+            assert!(core::ptr::eq(reports[0].font, &laid.runs[0].font));
+            assert_eq!(reports[0].glyphs, laid.runs[0].glyphs.len());
+            assert_eq!(
+                reports[0].notdef_glyphs,
+                laid.runs[0].glyphs.iter().filter(|g| g.id == 0).count()
+            );
+            assert!(
+                reports[0].notdef_glyphs > 0,
+                "the primary face lacks the test character"
+            );
+            let other_face = FontData::new(primary.data.clone(), primary.index ^ 1);
+            assert!(
+                !laid
+                    .font_diagnostics(&other_face)
+                    .next()
+                    .unwrap()
+                    .matches_reference,
+                "face index is part of identity"
+            );
+        }
+        let same_bytes_new_blob = FontData::new(
+            Blob::new(Arc::new(primary.data.data().to_vec())),
+            primary.index,
+        );
+        assert_eq!(same_bytes_new_blob.data.data(), primary.data.data());
+        assert_ne!(same_bytes_new_blob.data.id(), primary.data.id());
+        assert!(
+            !legacy
+                .font_diagnostics(&same_bytes_new_blob)
+                .next()
+                .unwrap()
+                .matches_reference,
+            "independently registered identical bytes have a different resource identity"
+        );
+        let fingerprint = |laid: &Laid| {
+            laid.font_diagnostics(&primary)
+                .map(|report| {
+                    (
+                        report.font.data.id(),
+                        report.font.index,
+                        report.matches_reference,
+                        report.glyphs,
+                        report.notdef_glyphs,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            fingerprint(engine.layout(text, Font::Sans, 24).unwrap()),
+            fingerprint(&legacy)
+        );
+        assert_eq!(
+            fingerprint(
+                engine
+                    .layout_with_metrics(text, Font::Sans, metrics)
+                    .unwrap()
+            ),
+            fingerprint(&explicit)
+        );
+        assert_eq!(
+            fingerprint(
+                engine
+                    .layout_with_spacing(text, Font::Sans, spacing)
+                    .unwrap()
+            ),
+            fingerprint(&spaced)
+        );
+        assert_eq!(
+            engine.cache.len(),
+            4,
+            "diagnostics did not add or evict cached requests"
+        );
+        for (now, before) in [
+            (
+                engine.layout(text, Font::Sans, 24).unwrap().clone(),
+                &legacy,
+            ),
+            (
+                engine
+                    .layout_with_metrics(text, Font::Sans, metrics)
+                    .unwrap()
+                    .clone(),
+                &explicit,
+            ),
+            (
+                engine
+                    .layout_with_spacing(text, Font::Sans, spacing)
+                    .unwrap()
+                    .clone(),
+                &spaced,
+            ),
+        ] {
+            assert_eq!(now.size, before.size);
+            assert_eq!(now.runs.len(), before.runs.len());
+            for (a, b) in now.runs.iter().zip(&before.runs) {
+                assert_eq!(a.font, b.font);
+                assert_eq!(a.size, b.size);
+                assert_eq!(a.glyphs, b.glyphs);
+            }
+        }
+        assert_eq!(engine.cache.len(), 4);
+        let empty = Laid {
+            size: Size::new(0, 0),
+            runs: Vec::new(),
+        };
+        assert_eq!(empty.font_diagnostics(&primary).count(), 0);
+
+        assert!(engine.add_fallback(COLR));
+        assert!(engine.cache.is_empty());
+        let after = [
+            engine.layout(text, Font::Sans, 24).unwrap().clone(),
+            engine
+                .layout_with_metrics(text, Font::Sans, metrics)
+                .unwrap()
+                .clone(),
+            engine
+                .layout_with_spacing(text, Font::Sans, spacing)
+                .unwrap()
+                .clone(),
+        ];
+        assert_eq!(
+            engine.cache.len(),
+            3,
+            "legacy, explicit and spaced remain separate"
+        );
+        for laid in &after {
+            let reports: Vec<_> = laid.font_diagnostics(&primary).collect();
+            assert_eq!(reports.len(), 3);
+            assert_eq!(
+                reports
+                    .iter()
+                    .map(|r| r.matches_reference)
+                    .collect::<Vec<_>>(),
+                [true, false, true]
+            );
+            assert_eq!(
+                reports[1].font.data.data(),
+                COLR,
+                "the actual fallback bytes, not a role label"
+            );
+            assert!(reports.iter().all(|r| r.notdef_glyphs == 0));
+            for (report, run) in reports.iter().zip(&laid.runs) {
+                assert!(core::ptr::eq(report.font, &run.font));
+                assert_eq!(report.font.index, run.font.index);
+                assert_eq!(report.glyphs, run.glyphs.len());
+                assert_eq!(
+                    report.notdef_glyphs,
+                    run.glyphs.iter().filter(|g| g.id == 0).count()
+                );
+            }
+        }
+        assert_eq!(engine.cache.len(), 3);
+        engine.set_fonts(FontSet::choose(None, Some("roboto"), None).unwrap());
+        assert!(engine.cache.is_empty());
+        let changed = engine
+            .layout_with_spacing(text, Font::Sans, spacing)
+            .unwrap();
+        let reports: Vec<_> = changed.font_diagnostics(&primary).collect();
+        assert!(
+            !reports[0].matches_reference,
+            "a different primary face is not the old resource"
+        );
+        assert_eq!(reports[1].font.data.data(), COLR);
+        assert_ne!(reports[0].font.data.id(), primary.data.id());
     }
 }
