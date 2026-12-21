@@ -974,17 +974,19 @@ pub fn dismissible_alert<'a, M: Clone + 'a>(
     body: &'a str,
     on_dismiss: M,
 ) -> impl View<M> + 'a {
-    wrap((
-        column((text(title), text(body).caption())).gap(2),
-        spacer(),
-        button("Dismiss").on_press(on_dismiss),
-    ))
-    .padding(8)
-    .gap(8)
-    .align(CrossAlign::Center)
-    .width(Length::Fill(1))
-    .background(Surface::ToneSoft(tone))
-    .round(Round::Medium)
+    Themed(move |theme: &fusuma_ui::Theme| {
+        wrap((
+            column((text(title), text(body).caption())).gap(theme.spacing.xs),
+            spacer(),
+            button("Dismiss").on_press(on_dismiss.clone()),
+        ))
+        .padding(theme.spacing.md)
+        .gap(theme.spacing.md)
+        .align(CrossAlign::Center)
+        .width(Length::Fill(1))
+        .background(Surface::ToneSoft(tone))
+        .round(Round::Medium)
+    })
 }
 
 /// How many stars a [`rating`] has.

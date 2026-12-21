@@ -762,7 +762,7 @@ fn regression_alert_dismiss_action_is_named_sized_and_kept_on_idle_sync() {
                 if width == 300 {
                     assert_eq!(
                         button_rect.right(),
-                        container.right() - 8,
+                        container.right() - theme.spacing.md as i32,
                         "roomy alerts keep the action at the trailing inset"
                     );
                 }
