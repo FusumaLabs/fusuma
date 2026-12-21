@@ -33,6 +33,14 @@ pub struct Hierarchy<'a, M> {
 /// IDs must be unique; after collapse or filtering the application must choose an appropriate
 /// visible selection. Focus is restored after rebuilding to the nearest surviving ancestor,
 /// then the selected row, then the first enabled row, and revealed after layout.
+///
+/// # Example
+/// ```
+/// use fusuma::{HierarchyRow, hierarchy};
+/// let rows = [HierarchyRow { id: 1, label: "Camera", depth: 0, expanded: None, enabled: true }];
+/// let scene = hierarchy("Scene", &rows, Some(1), |id| (id, None), |id, open| (id, Some(open)));
+/// # let _ = scene;
+/// ```
 #[must_use]
 pub const fn hierarchy<'a, M>(
     label: &'a str,
