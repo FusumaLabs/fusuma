@@ -65,6 +65,11 @@ def checked [program: string, ...args: string] {
     $r.stdout
 }
 
+# cargo-zigbuild's version flag belongs to its top-level executable, not `cargo zigbuild`.
+export def zigbuild_version [] {
+    checked cargo-zigbuild '--version' | str trim
+}
+
 def 'main install' [] {
     check_runner
     mkdir target
@@ -106,7 +111,7 @@ def 'main run' [] {
         host: (checked uname '-a' | str trim)
         rustc: (checked rustc '--version' | str trim)
         cargo: (checked cargo '--version' | str trim)
-        cargo_zigbuild: (checked cargo zigbuild '--version' | str trim)
+        cargo_zigbuild: (zigbuild_version)
         zig: (checked zig version | str trim)
         darling: (checked darling '--version' | str trim)
     } | to json --indent 2 | save ($dir | path join 'toolchain.json')
