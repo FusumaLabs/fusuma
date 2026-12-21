@@ -1325,7 +1325,9 @@ impl<const N: usize> Tree<N> {
                         sq.x + (side as i32 - size.w as i32) / 2,
                         sq.y + (side as i32 - size.h as i32) / 2,
                     );
-                    r.draw_text(text.as_str(), at, &style)?;
+                    // A long run or a glyph overhang can extend beyond its measured
+                    // box; gauge changes damage only this node's rectangle.
+                    Self::in_clip(r, rect, |r| r.draw_text(text.as_str(), at, &style))?;
                 }
                 Ok(())
             }
