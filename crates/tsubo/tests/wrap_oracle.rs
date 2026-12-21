@@ -574,10 +574,14 @@ fn wrapped_auto_margins_case(width: u32, justify: Justify) {
     assert_eq!(ours.run(), read(&taffy, &ids));
 }
 
-/// Flow reversal was not supported before wrapped flex; enabling flex must not reverse margins as a side effect.
+/// Centering must preserve physical margins in both row directions; reversal is not justification.
 #[test]
-fn regression_wrapped_justify_does_not_reverse_asymmetric_margins() {
-    let run = |reverse| {
+fn regression_wrapped_justify_preserves_asymmetric_margins_in_both_directions() {
+    // Two 40px children plus 16px of margins leave 4px: center uses 2px at either edge.
+    for (reverse, expected) in [
+        (false, [Rect::new(9, 0, 40, 10), Rect::new(54, 0, 40, 10)]),
+        (true, [Rect::new(56, 0, 40, 10), Rect::new(5, 0, 40, 10)]),
+    ] {
         let mut ours = Flat::new(Style {
             wrap: true,
             width: Length::Fixed(100),
@@ -585,6 +589,8 @@ fn regression_wrapped_justify_does_not_reverse_asymmetric_margins() {
             reverse,
             ..Style::DEFAULT
         });
+        let mut taffy = t::TaffyTree::<()>::new();
+        let mut ids = Vec::new();
         for margin in [[7, 0, 2, 0], [3, 0, 4, 0]] {
             ours.add(
                 Style {
@@ -595,12 +601,49 @@ fn regression_wrapped_justify_does_not_reverse_asymmetric_margins() {
                 },
                 Size::default(),
             );
+            ids.push(
+                taffy
+                    .new_leaf(t::Style {
+                        size: t::Size {
+                            width: t::Dimension::from_length(40.0),
+                            height: t::Dimension::from_length(10.0),
+                        },
+                        margin: t::Rect {
+                            left: t::LengthPercentageAuto::from_length(margin[0] as f32),
+                            top: t::LengthPercentageAuto::from_length(margin[1] as f32),
+                            right: t::LengthPercentageAuto::from_length(margin[2] as f32),
+                            bottom: t::LengthPercentageAuto::from_length(margin[3] as f32),
+                        },
+                        flex_shrink: 0.0,
+                        ..Default::default()
+                    })
+                    .unwrap(),
+            );
         }
-        ours.run()
-    };
-    let expected = vec![Rect::new(9, 0, 40, 10), Rect::new(54, 0, 40, 10)];
-    assert_eq!(run(false), expected);
-    assert_eq!(run(true), expected);
+        let root = taffy
+            .new_with_children(
+                t::Style {
+                    flex_wrap: t::FlexWrap::Wrap,
+                    flex_direction: if reverse {
+                        t::FlexDirection::RowReverse
+                    } else {
+                        t::FlexDirection::Row
+                    },
+                    size: t::Size {
+                        width: t::Dimension::from_length(100.0),
+                        height: t::Dimension::AUTO,
+                    },
+                    justify_content: t::JustifyContent::CENTER,
+                    align_items: t::AlignItems::START,
+                    ..Default::default()
+                },
+                &ids,
+            )
+            .unwrap();
+        taffy.compute_layout(root, t::Size::MAX_CONTENT).unwrap();
+        assert_eq!(ours.run(), expected, "Tsubo reverse={reverse}");
+        assert_eq!(read(&taffy, &ids), expected, "Taffy reverse={reverse}");
+    }
 }
 
 #[test]

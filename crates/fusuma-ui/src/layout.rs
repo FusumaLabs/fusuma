@@ -2487,6 +2487,45 @@ mod tests {
         assert_eq!((rect(&t, a).x, rect(&t, b).x), (53, 3));
     }
 
+    /// Centering is independent of direction: physical margins stay on their sides,
+    /// and RTL and row reverse cancel instead of reversing the margin properties.
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn regression_rtl_centered_wrapping_flow_keeps_asymmetric_margins() {
+        for (rtl, reverse, first, second) in [
+            (false, false, 9, 54),
+            (true, false, 56, 5),
+            (false, true, 56, 5),
+            (true, true, 9, 54),
+        ] {
+            let mut t = Tree::<8>::new();
+            t.set_rtl(rtl);
+            let flow = t
+                .flow(
+                    None,
+                    fixed(100, 30).justify(Justify::Center).reverse(reverse),
+                )
+                .unwrap();
+            let a = t
+                .spacer(Some(flow), fixed(40, 10).margin_sides(7, 0, 2, 0))
+                .unwrap();
+            let b = t
+                .spacer(Some(flow), fixed(40, 10).margin_sides(3, 0, 4, 0))
+                .unwrap();
+            t.update(&screen(), &THEME, Rect::new(0, 0, 100, 30));
+            assert_eq!(
+                rect(&t, a),
+                Rect::new(first, 0, 40, 10),
+                "rtl={rtl} reverse={reverse}"
+            );
+            assert_eq!(
+                rect(&t, b),
+                Rect::new(second, 0, 40, 10),
+                "rtl={rtl} reverse={reverse}"
+            );
+        }
+    }
+
     #[cfg(feature = "box-model")]
     #[test]
     fn regression_rtl_reversed_flow_keeps_auto_margin_physical() {
