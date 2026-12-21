@@ -5,9 +5,10 @@
 //! wide the columns of a grid are, and a [`Cursor`] hands out the children one by one with their place ([`Wrap::next`]). Nothing is
 //! allocated: a cursor tracks row spans only in the first 16 columns. A child extending past those columns spans one row.
 //!
-//! A grid follows CSS grid with automatic placement in rows: equal columns, or up to eight tracks (fixed, as wide as the widest
-//! cell, or a share of what is left), children over several columns and rows, rows that are fixed, equal, or as tall as their
-//! tallest cell, and a first row of its own. `fusuma-ui` checks it against Taffy (`grid_oracle.rs`).
+//! A grid follows CSS grid with automatic placement in rows: equal columns, or up to eight tracks (fixed, fixed/fixed minmax in
+//! definite-width grids, as wide as the widest cell, or a share of what is left), children over several columns and rows, rows
+//! that are fixed, equal, or as tall as their tallest cell, and a first row of its own. `fusuma-ui` checks it against Taffy
+//! (`grid_oracle.rs`).
 
 use crate::flex::{Child, Item, Line, Placed, Run, Sums};
 use crate::{Axis, CrossAlign, Justify, Length, SelfAlign, Size, Track, TrackSize};
@@ -893,7 +894,7 @@ impl Wrap {
                     .clone()
                     .fold(0u32, |a, k| {
                         a.saturating_add(match tracks[k].size() {
-                            TrackSize::Fixed(px) => u32::from(px),
+                            TrackSize::Fixed(px) | TrackSize::MinMax(px, _) => u32::from(px),
                             _ => widest[k],
                         })
                     })
@@ -931,10 +932,14 @@ impl Wrap {
             });
         }
         let mut w = [0u32; 8];
-        let (mut taken, mut weights) = (0u32, 0u32);
+        let (mut taken, mut weights, mut bounded) = (0u32, 0u32, false);
         for k in 0..usize::from(cols.min(8)) {
             match tracks[k].size() {
                 TrackSize::Fixed(px) => w[k] = u32::from(px),
+                TrackSize::MinMax(px, _) => {
+                    w[k] = u32::from(px);
+                    bounded = true;
+                }
                 TrackSize::Fill(f) if !natural => {
                     weights = weights.saturating_add(u32::from(f));
                     continue;
@@ -943,7 +948,35 @@ impl Wrap {
             }
             taken = taken.saturating_add(w[k]);
         }
-        let (mut room, mut left) = (shared.saturating_sub(taken), weights);
+        let mut room = shared.saturating_sub(taken);
+        if !natural && bounded {
+            // Fixed maxima are growth limits: maximize these tracks before
+            // distributing the remaining free space to fractions or auto tracks.
+            // Redistribute a capped track's unused share among the others.
+            loop {
+                let eligible = (0..usize::from(cols.min(8)))
+                    .filter(|&k| matches!(tracks[k].size(), TrackSize::MinMax(_, max) if w[k] < u32::from(max)))
+                    .count() as u32;
+                if room == 0 || eligible == 0 {
+                    break;
+                }
+                let (each, mut extra) = (room / eligible, room % eligible);
+                for k in 0..usize::from(cols.min(8)) {
+                    if let TrackSize::MinMax(_, max) = tracks[k].size() {
+                        let cap = u32::from(max).saturating_sub(w[k]);
+                        if cap == 0 {
+                            continue;
+                        }
+                        let share = each + u32::from(extra > 0);
+                        extra = extra.saturating_sub(1);
+                        let add = share.min(cap);
+                        w[k] += add;
+                        room -= add;
+                    }
+                }
+            }
+        }
+        let mut left = weights;
         for k in 0..usize::from(cols.min(8)) {
             if let (TrackSize::Fill(f), false) = (tracks[k].size(), natural) {
                 let f = u32::from(f);

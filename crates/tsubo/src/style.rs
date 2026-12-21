@@ -177,6 +177,8 @@ pub enum TrackSize {
     Auto,
     /// This many pixels (up to 16 383).
     Fixed(u16),
+    /// A fixed lower and upper bound in pixels, used for definite-width grid columns.
+    MinMax(u16, u16),
     /// A share of the room left once the others have theirs, in proportion to this weight.
     Fill(u16),
 }
@@ -191,6 +193,25 @@ impl Track {
     #[must_use]
     pub const fn fixed(px: u16) -> Self {
         Self(0x4000 | if px > 0x3FFF { 0x3FFF } else { px })
+    }
+
+    /// A fixed/fixed `minmax` column. Each bound must be at most 127 pixels; larger values return `None` rather than truncating.
+    /// If `min` exceeds `max`, the minimum wins. Column growth is supported for definite-width grids; intrinsic grids and
+    /// row tracks do not yet implement minmax sizing.
+    #[must_use]
+    pub const fn minmax(min: u16, max: u16) -> Option<Self> {
+        if min > 127 || max > 127 {
+            return None;
+        }
+        let max = if max < min { min } else { max };
+        let packed = (min << 7) | max;
+        // 0 and 1 already denote EQUAL and AUTO. These two otherwise-invalid
+        // min > max encodings retain (0,0) and (0,1) without enlarging Track.
+        Some(Self(match packed {
+            0 => 128,
+            1 => 256,
+            v => v,
+        }))
     }
 
     /// A share of the room left, in proportion to `weight` (1 to 32 767).
@@ -212,6 +233,9 @@ impl Track {
         match self.0 {
             0 => TrackSize::Equal,
             1 => TrackSize::Auto,
+            128 => TrackSize::MinMax(0, 0),
+            256 => TrackSize::MinMax(0, 1),
+            v if v < 0x4000 => TrackSize::MinMax(v >> 7, v & 0x7F),
             v if v & 0x8000 != 0 => TrackSize::Fill(v & 0x7FFF),
             v => TrackSize::Fixed(v & 0x3FFF),
         }

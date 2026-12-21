@@ -2495,7 +2495,8 @@ impl<const N: usize> Tree<N> {
     }
 
     /// Adds a grid with columns of the widths given (the first eight count): [`Track::fixed`], [`Track::AUTO`] (as wide as the
-    /// widest cell) or [`Track::fill`] (a share of what is left). A child with [`Style::span`] covers more than one column. Each
+    /// widest cell), [`Track::minmax`] (bounded fixed pixels in a definite-width grid), or [`Track::fill`] (a share of what is
+    /// left). A child with [`Style::span`] covers more than one column. Each
     /// row is as tall as its tallest cell; a cell covers rows of its own only (a child can span rows too: see `Style::row_span`).
     ///
     /// # Errors
