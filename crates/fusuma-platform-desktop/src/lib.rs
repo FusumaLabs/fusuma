@@ -431,6 +431,49 @@ struct State<A> {
     idle: bool,
 }
 
+// Temporary opt-in diagnostic. Never records application strings or window titles.
+fn q2_enabled() -> bool {
+    std::env::var_os("FUSUMA_Q2_PROBE").is_some()
+}
+
+// A separately laid out sample, not the actual app's text, face or theme settings.
+fn q2_text_sample(fonts: FontSet, fallbacks: &'static [&'static [u8]]) {
+    if !q2_enabled() {
+        return;
+    }
+    let height = std::env::var("FUSUMA_Q2_LINE_HEIGHT")
+        .ok()
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|&n| (1..=512).contains(&n))
+        .unwrap_or(16);
+    let mut engine = fusuma::text::TextEngine::new();
+    engine.set_fonts(fonts);
+    for &font in fallbacks {
+        let _ = engine.add_fallback(font);
+    }
+    let family = fonts.sans.map_or("bitmap fallback", |f| f.name);
+    match engine.layout("Ag", fusuma::render::Font::Sans, height) {
+        Some(laid) => {
+            eprintln!(
+                "Q2 sample=Ag requested_role=Sans requested_family={family:?} sample_line_height_px={height} laid_size={:?} runs={}",
+                laid.size,
+                laid.runs.len()
+            );
+            for run in &laid.runs {
+                let first = run.glyphs.first();
+                eprintln!(
+                    "Q2 sample_run layout_ppem={} first_glyph_layout_x_baseline={:?}",
+                    run.size,
+                    first.map(|g| (g.x, g.y))
+                );
+            }
+        }
+        None => eprintln!(
+            "Q2 sample=Ag requested_role=Sans requested_family={family:?} sample_line_height_px={height} runtime_layout=unavailable_probe_only"
+        ),
+    }
+}
+
 /// Where the picture is shown.
 enum Out {
     /// A buffer of the window the picture in memory is copied into.
@@ -709,6 +752,7 @@ impl<A: App> Handler<A> {
             input::device(false).with_insets_mode(self.options.insets),
         ));
         shell.input(resized(&canvas, window.scale_factor()));
+        q2_text_sample(self.fonts, self.options.fallback_fonts);
         Ok(State {
             fonts: self.fonts,
             fallbacks: self.options.fallback_fonts,
@@ -910,6 +954,24 @@ impl<A: App> State<A> {
         self.show = false;
         self.sync_ime();
         let (w, h) = self.canvas.size();
+        if q2_enabled() {
+            let factor = self.window.scale_factor();
+            let physical = self.window.inner_size();
+            let logical = physical.to_logical::<f64>(factor);
+            let input_percent = if self.canvas.format() == PixelFormat::Rgb565 {
+                100
+            } else {
+                input::scale_percent(factor)
+            };
+            eprintln!(
+                "Q2 host winit_factor={factor} window_logical={logical:?} window_physical={physical:?} input_scale_percent={input_percent} app_backing={:?} canvas_size={:?} canvas_zoom={} pixel_format={:?} canvas_to_window_factor={}",
+                self.canvas.app_size(),
+                self.canvas.size(),
+                self.canvas.zoom(),
+                self.canvas.format(),
+                self.canvas.zoom()
+            );
+        }
         let (Some(nw), Some(nh)) = (NonZeroU32::new(w), NonZeroU32::new(h)) else {
             return Ok(());
         };
@@ -921,6 +983,11 @@ impl<A: App> State<A> {
                 // A fresh app frame is a new picture even when it coincides with a retry deadline.
                 self.present_retry
                     .record(result, Instant::now(), retry, redrawn);
+                if q2_enabled() {
+                    eprintln!(
+                        "Q2 presenter=wgpu attempt_result={result:?} retry={retry} redrawn={redrawn}; Presented means queued, not observed on display"
+                    );
+                }
             }
             return Ok(());
         }
@@ -945,6 +1012,13 @@ impl<A: App> State<A> {
         let missing = self.history.missing(age);
         let width = w;
         let n = buffer.len().min(self.canvas.pixels().len());
+        if q2_enabled() {
+            eprintln!(
+                "Q2 presenter=softbuffer requested_buffer={w}x{h} buffer_pixels={} source_pixels={} copy_limit_pixels={n} age={age} filter=none_cpu_copy actual_platform_backend=unavailable",
+                buffer.len(),
+                self.canvas.pixels().len()
+            );
+        }
         present::copy(&self.canvas.pixels()[..n], &mut buffer[..n], width, missing);
         let rect = present::damage_rect(self.history.latest(), w, h);
         match rect.and_then(|(x, y, rw, rh)| {

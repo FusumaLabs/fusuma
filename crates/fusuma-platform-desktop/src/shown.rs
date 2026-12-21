@@ -75,6 +75,18 @@ impl Shown {
         surface.configure(&device, &config);
         let gpu = Gpu::with_device(device, queue, w, h)
             .map_err(|e| anyhow::anyhow!("no GPU engine: {e:?}"))?;
+        if crate::q2_enabled() {
+            let info = adapter.get_info();
+            eprintln!(
+                "Q2 presenter=wgpu adapter={:?} backend={:?} device_type={:?} surface_format={:?} configured_surface={}x{}",
+                info.name,
+                info.backend,
+                info.device_type,
+                config.format,
+                config.width,
+                config.height
+            );
+        }
         Ok((Self { surface, config }, gpu))
     }
 
@@ -116,6 +128,20 @@ impl Shown {
             height: self.config.height.min(picture.height()),
             depth_or_array_layers: 1,
         };
+        if crate::q2_enabled() {
+            eprintln!(
+                "Q2 presenter=wgpu configured_surface={}x{} acquired_texture={}x{} backing_texture={}x{} copy={}x{} format={:?} filter=none_texture_copy",
+                self.config.width,
+                self.config.height,
+                frame.texture.width(),
+                frame.texture.height(),
+                picture.width(),
+                picture.height(),
+                size.width,
+                size.height,
+                self.config.format
+            );
+        }
         let mut encoder = gpu
             .device()
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
