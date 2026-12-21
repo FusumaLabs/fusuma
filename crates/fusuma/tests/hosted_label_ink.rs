@@ -2,7 +2,7 @@
 #![cfg(all(feature = "sumie", feature = "text", feature = "fonts-fusuma"))]
 //! Hosted partial repaint against a fresh full frame, with an independent glyph-ink probe.
 //!
-//! This is an unrun regression candidate, not a claim that the current label path leaks ink.
+//! The label deliberately clips its text; the gauge regression checks a separate consumer.
 
 use fusuma_render::{Color, Font, Point, Probe, Rect, Renderer, Size, TextInkBounds};
 use fusuma_ui::{CrossAlign, NodeId, Style, TextRole, Theme, Tree};
@@ -269,4 +269,90 @@ fn un_clipped_text_control_exposes_stale_ink_outside_advance_damage() {
         stale > 0,
         "unclipped source ink should survive an advance-only repaint"
     );
+}
+
+#[test]
+fn gauge_signed_ink_change_matches_full_frame() {
+    // The advance fits the gauge exactly. Any horizontal ink outside it is
+    // therefore glyph overhang, not a deliberately overwide text run.
+    let mut theme = theme();
+    theme.fonts.body = Font::SansBold;
+    theme.text.body = 64;
+    let style = theme.text_style(TextRole::Body);
+    let mut probe = surface(true);
+    let measured = probe.measure_text_ink("Î", ORIGIN, &style).unwrap();
+    let ink = measured.ink.unwrap();
+    assert!(ink.left < i64::from(ORIGIN.x), "signed left ink: {ink:?}");
+    assert!(
+        ink.right > i64::from(ORIGIN.x) + i64::from(measured.advance.w),
+        "right ink: {ink:?}"
+    );
+    let scene = |text| {
+        let mut tree = Tree::<8>::new();
+        let root = tree
+            .column(None, Style::new().padding(24).align(CrossAlign::Start))
+            .unwrap();
+        let gauge = tree.gauge(Some(root), 600, text).unwrap();
+        tree.set_style(
+            gauge,
+            Style::new()
+                .width(fusuma_ui::Length::Fixed(measured.advance.w))
+                .height(fusuma_ui::Length::Fixed(measured.advance.h)),
+        );
+        (tree, gauge)
+    };
+    let (mut tree, gauge) = scene("Î");
+    let mut retained = surface(true);
+    tree.update(&retained, &theme, SCREEN);
+    let rect = tree.rect(gauge).unwrap();
+    assert_eq!(rect.w, measured.advance.w, "advance must fit exactly");
+    assert_eq!(
+        tree.paint_frame(&mut retained, &theme, SCREEN).unwrap(),
+        Some(SCREEN)
+    );
+    let before = pixels(&retained);
+
+    tree.set_text(gauge, "");
+    tree.update(&retained, &theme, SCREEN);
+    assert_eq!(tree.rect(gauge), Some(rect));
+    let damage = tree
+        .paint_frame(&mut retained, &theme, SCREEN)
+        .unwrap()
+        .unwrap();
+    assert_ne!(damage, SCREEN);
+    assert_eq!(damage.intersect(&rect), rect);
+    let after = pixels(&retained);
+    let (mut fresh_tree, _) = scene("");
+    let mut fresh = surface(true);
+    fresh_tree.update(&fresh, &theme, SCREEN);
+    assert_eq!(
+        fresh_tree.paint_frame(&mut fresh, &theme, SCREEN).unwrap(),
+        Some(SCREEN)
+    );
+    let full = pixels(&fresh);
+    assert!(before.iter().zip(&full).any(|(a, b)| a != b));
+    let side = rect.w.min(rect.h);
+    let square = Rect::new(
+        rect.x + (rect.w.saturating_sub(side) / 2) as i32,
+        rect.y + (rect.h.saturating_sub(side) / 2) as i32,
+        side,
+        side,
+    );
+    assert!(
+        before.iter().zip(&full).enumerate().any(|(i, (a, b))| {
+            let p = Point::new((i % W as usize) as i32, (i / W as usize) as i32);
+            rect.contains(p) && !square.contains(p) && a != b
+        }),
+        "the node clip must retain text outside the smaller ring square"
+    );
+    for (i, ((old, updated), full)) in before.iter().zip(&after).zip(&full).enumerate() {
+        let p = Point::new((i % W as usize) as i32, (i / W as usize) as i32);
+        if !damage.contains(p) {
+            assert_eq!(updated, old, "changed outside caller damage at {p:?}");
+        }
+        assert_eq!(
+            updated, full,
+            "stale signed gauge ink at {p:?}; gauge={rect:?}, damage={damage:?}"
+        );
+    }
 }

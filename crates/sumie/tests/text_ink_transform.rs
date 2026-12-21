@@ -114,3 +114,95 @@ fn regression_transformed_overhang_survives_scratch_clip_and_repaint() {
         }
     }
 }
+
+#[test]
+fn signed_left_overhang_survives_affine_and_retained_repaint() {
+    // Inter Bold's Î has ink to the left of its advance. The origin is at
+    // x=0, so that ink has genuinely negative user coordinates before the
+    // affine puts it on screen.
+    let style = TextStyle::new(64, Color::WHITE).font(Font::SansBold);
+    let at = Point::new(0, 30);
+    let surface = || {
+        let mut r = sumie::new(W, H).unwrap();
+        r.set_fonts(fusuma_fonts::FontSet::choose(Some("fusuma"), None, None).unwrap());
+        r.set_run_time_text(true);
+        r.clear(Color::BLACK).unwrap();
+        r
+    };
+    let mut source = surface();
+    let metrics = source
+        .measure_text_ink("Î", at, &style)
+        .expect("runtime ink");
+    assert!(
+        metrics.ink.unwrap().left < 0,
+        "fixture must have signed left ink"
+    );
+    let draw = |r: &mut Rgba, text: &str, clip: Rect| {
+        r.save().unwrap();
+        r.clip(clip).unwrap();
+        assert!(r.transform(Affine::translate(40.25, 0.25)).unwrap());
+        assert_eq!(
+            r.measure_text_ink(text, at, &style),
+            None,
+            "affine ink remains explicitly unknown"
+        );
+        r.draw_text(text, at, &style).unwrap();
+        r.restore().unwrap();
+    };
+    let mut retained = surface();
+    draw(&mut retained, "Î", SCREEN);
+    let mut witness = None;
+    for y in 0..H as i32 {
+        for x in 0..40 {
+            if retained.pixel(x, y).unwrap() != Color::BLACK {
+                witness = Some(Point::new(x, y));
+                break;
+            }
+        }
+        if witness.is_some() {
+            break;
+        }
+    }
+    let witness = witness.expect("transformed ink from negative source x must be visible");
+    let clip = Rect::new(witness.x, witness.y, 1, 1);
+    let mut clipped = surface();
+    draw(&mut clipped, "Î", clip);
+    for y in 0..H as i32 {
+        for x in 0..W as i32 {
+            let expected = if clip.contains(Point::new(x, y)) {
+                retained.pixel(x, y).unwrap()
+            } else {
+                Color::BLACK
+            };
+            assert_eq!(
+                clipped.pixel(x, y).unwrap(),
+                expected,
+                "caller clip ({x},{y})"
+            );
+        }
+    }
+
+    let damage = Rect::new(24, 0, 110, H);
+    for y in 0..H as i32 {
+        for x in 0..W as i32 {
+            if retained.pixel(x, y).unwrap() != Color::BLACK {
+                assert!(
+                    damage.contains(Point::new(x, y)),
+                    "old ink outside host damage ({x},{y})"
+                );
+            }
+        }
+    }
+    retained.save().unwrap();
+    retained.clip(damage).unwrap();
+    retained.fill_rect(damage, 0, Color::BLACK).unwrap();
+    retained.restore().unwrap();
+    draw(&mut retained, "i", damage);
+    let mut fresh = surface();
+    draw(&mut fresh, "i", SCREEN);
+    for y in 0..H as i32 {
+        for x in 0..W as i32 {
+            assert_eq!(retained.pixel(x, y), fresh.pixel(x, y), "repaint ({x},{y})");
+        }
+    }
+}
