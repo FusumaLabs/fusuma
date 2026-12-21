@@ -45,4 +45,4 @@ pub use shader::{Kernel, PARAMS, Shader, ShaderCx, Uniforms, Wgsl};
 pub use shader_text::{ParseError, TextShader};
 pub use shape::{Affine, Border, Paint, Shape};
 pub use stroke::{StrokeCap, StrokeJoin, StrokeStyle};
-pub use text::{Align, Font, TextStyle, left_edge};
+pub use text::{Align, Font, TextInkBounds, TextInkMetrics, TextStyle, left_edge};

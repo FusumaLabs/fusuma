@@ -3673,6 +3673,29 @@ where
         .map_err(Error::Target)
     }
 
+    #[cfg(feature = "text")]
+    fn measure_text_ink(
+        &mut self,
+        text: &str,
+        at: Point,
+        style: &TextStyle,
+    ) -> Option<fusuma_render::TextInkMetrics> {
+        // Bitmap/atlas and the icon renderer have different drawing paths; do not
+        // claim their ink bounds from runtime glyph masks. Affines use scratch.
+        if !self.run_time_text
+            || self.xf().is_some()
+            || matches!(style.font, fusuma_render::Font::Icons)
+        {
+            return None;
+        }
+        self.glyphs.ink_metrics(
+            text,
+            at,
+            style,
+            (i64::from(self.state.tx), i64::from(self.state.ty)),
+        )
+    }
+
     fn measure_text(&self, text: &str, style: &TextStyle) -> Size {
         #[cfg(feature = "icons")]
         if matches!(style.font, fusuma_render::Font::Icons) {

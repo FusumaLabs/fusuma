@@ -543,8 +543,29 @@ pub trait Renderer {
     /// Returns the backend's error.
     fn draw_text(&mut self, text: &str, at: Point, style: &TextStyle) -> Result<(), Self::Error>;
 
-    /// The size [`draw_text`](Self::draw_text) would cover.
+    /// The layout width and line height of the text, not necessarily its ink bounds.
     fn measure_text(&self, text: &str, style: &TextStyle) -> Size;
+
+    /// Measures actual glyph-mask coverage alongside the layout advance, when supported.
+    ///
+    /// `at` is the same anchor, in current coordinates, as [`draw_text`](Self::draw_text).
+    /// Bounds are in device pixels after translation, before clipping. They describe nonzero
+    /// glyph-mask coverage, not necessarily changed pixels after alpha rounding or compositing.
+    /// A run skipped because it is empty or its foreground is fully transparent may report no ink.
+    /// A supported empty run has `Some(metrics)` with `metrics.ink == None`; the outer `None`
+    /// means unavailable, including backends or text paths that do not provide these metrics.
+    /// Arbitrary transforms may be unsupported. A query may allocate, rasterize and scan glyphs,
+    /// and populate backend text caches, but does not draw. Callers must not use an unavailable
+    /// result as empty damage.
+    fn measure_text_ink(
+        &mut self,
+        text: &str,
+        at: Point,
+        style: &TextStyle,
+    ) -> Option<crate::TextInkMetrics> {
+        let _ = (text, at, style);
+        None
+    }
 
     /// Where a caret before byte `at` of `text` stands, in pixels from the left of the text. The default measures the text
     /// before it; a renderer that shapes text answers by its clusters (right-to-left text, ligatures).

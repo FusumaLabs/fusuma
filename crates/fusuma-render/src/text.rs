@@ -1,6 +1,33 @@
 //! Text style. A backend picks the font; `size` is the line height in pixels it should aim for.
 
 use crate::color::Color;
+use crate::geometry::Size;
+
+/// The half-open bounds of nonzero glyph-mask coverage in device pixels.
+///
+/// Coordinates are signed, so ink to the left of or above a text anchor is representable.
+/// These bounds are not clipped to the surface or the renderer's clip, and do not account for
+/// compositing or opacity rounding. They are not necessarily the set of pixels that change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextInkBounds {
+    /// Inclusive left edge.
+    pub left: i64,
+    /// Inclusive top edge.
+    pub top: i64,
+    /// Exclusive right edge.
+    pub right: i64,
+    /// Exclusive bottom edge.
+    pub bottom: i64,
+}
+
+/// A text run's layout advance and, when there is ink, its mask-coverage bounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextInkMetrics {
+    /// Layout width and line height, the same quantity as [`crate::Renderer::measure_text`].
+    pub advance: Size,
+    /// Bounds of nonzero glyph-mask coverage; `None` means the supported run has no ink.
+    pub ink: Option<TextInkBounds>,
+}
 
 /// Horizontal alignment relative to the anchor point of `draw_text`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

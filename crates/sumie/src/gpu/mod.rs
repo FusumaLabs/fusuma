@@ -3334,6 +3334,15 @@ impl Renderer for Gpu {
         self.cpu.borrow().measure_text(text, style)
     }
 
+    fn measure_text_ink(
+        &mut self,
+        text: &str,
+        at: Point,
+        style: &TextStyle,
+    ) -> Option<fusuma_render::TextInkMetrics> {
+        self.cpu.get_mut().measure_text_ink(text, at, style)
+    }
+
     fn caret_x(&self, text: &str, style: &TextStyle, at: usize) -> u32 {
         self.cpu.borrow().caret_x(text, style, at)
     }

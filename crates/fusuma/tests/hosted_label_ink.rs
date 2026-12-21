@@ -4,7 +4,7 @@
 //!
 //! This is an unrun regression candidate, not a claim that the current label path leaks ink.
 
-use fusuma_render::{Color, Font, Point, Probe, Rect, Renderer, Size};
+use fusuma_render::{Color, Font, Point, Probe, Rect, Renderer, Size, TextInkBounds};
 use fusuma_ui::{CrossAlign, NodeId, Style, TextRole, Theme, Tree};
 use sumie::Rgba;
 
@@ -53,15 +53,35 @@ fn outside_ink(theme: &Theme) -> (Size, Vec<Point>) {
     let mut style = theme.text_style(TextRole::Title);
     style.color = Color::WHITE;
     let size = r.measure_text(LONG, &style);
+    let metrics = r
+        .measure_text_ink(LONG, ORIGIN, &style)
+        .expect("runtime glyph metrics should be available");
+    assert_eq!(metrics.advance, size);
     let measured = Rect::new(ORIGIN.x, ORIGIN.y, size.w, size.h);
     r.draw_text(LONG, ORIGIN, &style).unwrap();
     let mut outside = Vec::new();
+    let mut actual: Option<TextInkBounds> = None;
     let mut total = 0;
     for y in 0..H as i32 {
         for x in 0..W as i32 {
             let p = Point::new(x, y);
             if r.pixel(x, y).unwrap() != Color::BLACK {
                 total += 1;
+                let (x, y) = (i64::from(x), i64::from(y));
+                actual = Some(match actual {
+                    None => TextInkBounds {
+                        left: x,
+                        top: y,
+                        right: x + 1,
+                        bottom: y + 1,
+                    },
+                    Some(b) => TextInkBounds {
+                        left: b.left.min(x),
+                        top: b.top.min(y),
+                        right: b.right.max(x + 1),
+                        bottom: b.bottom.max(y + 1),
+                    },
+                });
                 if !measured.contains(p) {
                     outside.push(p);
                 }
@@ -69,6 +89,7 @@ fn outside_ink(theme: &Theme) -> (Size, Vec<Point>) {
         }
     }
     assert!(total > 0, "font fixture must actually draw ink");
+    assert_eq!(metrics.ink, actual, "mask metrics must match rendered ink");
     assert!(
         outside.iter().any(|p| p.x < measured.x),
         "fixture must have nonzero ink left of the measured advance box: {measured:?}"

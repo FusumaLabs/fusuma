@@ -716,6 +716,33 @@ fn cpu_twin(w: u16, h: u16) -> sumie::Embedded<sumie::Frame32<Vec<u32>>, Vec<u32
     r
 }
 
+#[test]
+fn runtime_text_ink_metrics_are_forwarded_to_the_cpu_glyph_engine() {
+    use fusuma_render::{Font, TextStyle};
+    let Some(mut gpu) = gpu(640, 128) else {
+        return;
+    };
+    let mut cpu = cpu_twin(640, 128);
+    let fonts = fusuma_fonts::FontSet::choose(Some("fusuma"), None, None).unwrap();
+    gpu.set_fonts(fonts);
+    cpu.set_fonts(fonts);
+    gpu.translate(3, 4).unwrap();
+    cpu.translate(3, 4).unwrap();
+    let style = TextStyle::new(64, Color::WHITE).font(Font::SansBold);
+    let at = Point::new(64, 40);
+    let expected = cpu.measure_text_ink("ÎÉlévation Î", at, &style).unwrap();
+    assert!(expected.ink.is_some());
+    assert_eq!(
+        gpu.measure_text_ink("ÎÉlévation Î", at, &style),
+        Some(expected)
+    );
+    gpu.clip(Rect::new(0, 0, 2, 2)).unwrap();
+    assert_eq!(
+        gpu.measure_text_ink("ÎÉlévation Î", at, &style),
+        Some(expected)
+    );
+}
+
 /// Paths and text as coverage the GPU mixes: a stroke that crosses itself (its loop is covered once, not cut out),
 /// paths and text over the picture's edges, text over boxes and over text, a box drawn by the CPU engine (a clip by
 /// a rounded box) just before text.

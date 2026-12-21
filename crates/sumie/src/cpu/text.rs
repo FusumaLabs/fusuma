@@ -232,6 +232,54 @@ impl Glyphs {
         true
     }
 
+    /// The nonzero coverage of the same placed masks `draw_layout` would draw, before clipping.
+    pub(super) fn ink_metrics(
+        &mut self,
+        text: &str,
+        at: fusuma_render::Point,
+        style: &fusuma_render::TextStyle,
+        offset: (i64, i64),
+    ) -> Option<fusuma_render::TextInkMetrics> {
+        let advance = core::cell::Cell::new(None);
+        let valid = core::cell::Cell::new(true);
+        let mut ink = None;
+        let mut overflow = false;
+        let found = self.draw_layout(
+            text,
+            style.font,
+            style.size,
+            style.color,
+            |laid| {
+                advance.set(Some(laid.size));
+                // draw_text returns without painting in these cases.
+                if text.is_empty() || style.color.a == 0 {
+                    return None;
+                }
+                let left = fusuma_render::left_edge(at.x, laid.size.w, style.align);
+                let x = i64::from(left) + offset.0;
+                let y = i64::from(at.y) + offset.1;
+                // Match draw_laid's precision boundary; do not report an invented bound.
+                if x.abs() > 1 << 22 || y.abs() > 1 << 22 {
+                    valid.set(false);
+                    return None;
+                }
+                Some((x as f32, y as f32))
+            },
+            |placed| {
+                if add_mask_ink(&mut ink, placed).is_none() {
+                    overflow = true;
+                }
+            },
+        );
+        if !found || !valid.get() || overflow {
+            return None;
+        }
+        Some(fusuma_render::TextInkMetrics {
+            advance: advance.get()?,
+            ink,
+        })
+    }
+
     /// Each glyph of `laid` placed with its text's top left at `origin` (device pixels), in order: its mask (made
     /// when it is not kept yet) and where it goes.
     fn place(
@@ -296,6 +344,49 @@ impl Glyphs {
             }
         }
     }
+}
+
+/// Accumulates the actual nonzero mask samples, not the font outline or a padded mask box.
+fn add_mask_ink(ink: &mut Option<fusuma_render::TextInkBounds>, placed: Placed<'_>) -> Option<()> {
+    let mask = placed.mask;
+    let width = usize::try_from(mask.w).ok()?;
+    if width == 0 {
+        return Some(());
+    }
+    let mut bounds: Option<(usize, usize, usize, usize)> = None;
+    for (i, &alpha) in mask.alpha.iter().enumerate() {
+        if alpha == 0 {
+            continue;
+        }
+        let (x, y) = (i % width, i / width);
+        bounds = Some(match bounds {
+            None => (x, y, x, y),
+            Some((left, top, right, bottom)) => {
+                (left.min(x), top.min(y), right.max(x), bottom.max(y))
+            }
+        });
+    }
+    let Some((left, top, right, bottom)) = bounds else {
+        return Some(());
+    };
+    let x = placed.at.0.checked_add(i64::from(mask.left))?;
+    let y = placed.at.1.checked_add(i64::from(mask.top))?;
+    let part = fusuma_render::TextInkBounds {
+        left: x.checked_add(i64::try_from(left).ok()?)?,
+        top: y.checked_add(i64::try_from(top).ok()?)?,
+        right: x.checked_add(i64::try_from(right).ok()?)?.checked_add(1)?,
+        bottom: y.checked_add(i64::try_from(bottom).ok()?)?.checked_add(1)?,
+    };
+    *ink = Some(match *ink {
+        None => part,
+        Some(old) => fusuma_render::TextInkBounds {
+            left: old.left.min(part.left),
+            top: old.top.min(part.top),
+            right: old.right.max(part.right),
+            bottom: old.bottom.max(part.bottom),
+        },
+    });
+    Some(())
 }
 
 /// What [`Glyphs::place`] keeps and adds to.
@@ -488,6 +579,91 @@ mod tests {
             |p| got.push((p.at, p.mask.clone())),
         );
         (found, got)
+    }
+
+    #[test]
+    fn mask_ink_uses_nonzero_coverage_signed_offsets_and_checked_edges() {
+        let mask = Mask {
+            left: -2,
+            top: -1,
+            w: 3,
+            h: 2,
+            alpha: alloc::vec![0, 5, 0, 9, 0, 20],
+            ..Mask::default()
+        };
+        let mut ink = None;
+        assert_eq!(
+            add_mask_ink(
+                &mut ink,
+                Placed {
+                    at: (0, 0),
+                    mask: &mask
+                }
+            ),
+            Some(())
+        );
+        let expected = Some(fusuma_render::TextInkBounds {
+            left: -2,
+            top: -1,
+            right: 1,
+            bottom: 1,
+        });
+        assert_eq!(ink, expected);
+        assert_eq!(
+            add_mask_ink(
+                &mut ink,
+                Placed {
+                    at: (7, 3),
+                    mask: &mask
+                }
+            ),
+            Some(())
+        );
+        let expected = Some(fusuma_render::TextInkBounds {
+            left: -2,
+            top: -1,
+            right: 8,
+            bottom: 4,
+        });
+        assert_eq!(ink, expected, "the bounds must union all glyphs");
+        let empty = Mask {
+            w: 2,
+            h: 1,
+            alpha: alloc::vec![0, 0],
+            ..Mask::default()
+        };
+        assert_eq!(
+            add_mask_ink(
+                &mut ink,
+                Placed {
+                    at: (100, 100),
+                    mask: &empty
+                }
+            ),
+            Some(())
+        );
+        assert_eq!(
+            ink, expected,
+            "transparent padding must not expand the bounds"
+        );
+        let overflow = Mask {
+            left: 1,
+            w: 1,
+            h: 1,
+            alpha: alloc::vec![255],
+            ..Mask::default()
+        };
+        assert_eq!(
+            add_mask_ink(
+                &mut ink,
+                Placed {
+                    at: (i64::MAX, 0),
+                    mask: &overflow
+                }
+            ),
+            None
+        );
+        assert_eq!(ink, expected, "overflow must not return a truncated bound");
     }
 
     #[test]
