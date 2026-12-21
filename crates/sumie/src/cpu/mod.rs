@@ -283,6 +283,9 @@ struct State {
     round: [Option<cover::RoundRect>; ROUNDS],
     /// How many clips by a path ([`Renderer::clip_path`]) and by a mask are open: the first that many of
     /// `Embedded::masks` (with `alloc`; always 0 without).
+    #[cfg(feature = "alloc")]
+    masks: usize,
+    #[cfg(not(feature = "alloc"))]
     masks: u8,
     /// The transform from user space to device pixels when it is more than a move by whole pixels (`tx`, `ty`); only
     /// with `alloc`.
@@ -1113,7 +1116,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         let (w, h) = (clip.w as usize, clip.h as usize);
         let (x0, y0) = (i64::from(clip.x), i64::from(clip.y));
         let mut alpha = core::mem::take(&mut self.mask_room);
-        let open = usize::from(self.state.masks);
+        let open = self.state.masks;
         if self.masks.capacity() == 0 {
             // At the first clip: room for a picture's worth, two masks deep, and sixteen of them.
             let b = self.target.bounding_box().size;
@@ -1175,7 +1178,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
             serial: self.mask_serial,
         });
         self.mask_room = alpha;
-        self.state.masks = self.state.masks.saturating_add(1);
+        self.state.masks = self.masks.len();
         self.state.clip = area;
         Ok(())
     }
@@ -1342,7 +1345,7 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
     /// The clips by a path or a mask that are open.
     #[cfg(feature = "alloc")]
     fn open_masks(&self) -> &[ClipMask] {
-        &self.masks[..usize::from(self.state.masks).min(self.masks.len())]
+        &self.masks[..self.state.masks.min(self.masks.len())]
     }
 
     fn clip_cover(&self, y: i64, x: i64, buf: &mut [u8]) -> Cover {
@@ -3831,7 +3834,7 @@ where
             )
         } else {
             #[cfg(feature = "alloc")]
-            let open = usize::from(self.state.masks).min(self.masks.len());
+            let open = self.state.masks.min(self.masks.len());
             let mut masked = Masked {
                 target: &mut self.target,
                 round: self.state.round,
