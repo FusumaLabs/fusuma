@@ -68,7 +68,6 @@ fn slider_keyboard_proposals_are_rejected_or_committed_by_the_application() {
             "Opacity",
             slider(value).on_change(|v| Msg::Opacity(PropertyEdit::new(OPACITY, v))),
             100,
-            false,
         ),))
     }
     let mut value = 500;

@@ -36,7 +36,7 @@
 
 use crate::dense::Packer;
 use crate::flex::{Child, Cross, Extent, Item, Line, Stick, Sums, by_ratio};
-use crate::wrap::{Cell, Cells, ColumnCells, Cursor, Wrap, in_cell, in_line};
+use crate::wrap::{AdaptivePair, Cell, Cells, ColumnCells, Cursor, Wrap, in_cell, in_line};
 use crate::{Axis, CrossAlign, Justify, Length, Pin, Rect, SelfAlign, Size, Track};
 use core::cell::Cell as Slot;
 
@@ -314,6 +314,20 @@ pub trait Nodes {
     fn first_child(&self, id: Self::Id) -> Option<Self::Id>;
     /// The child after `id` under the same parent.
     fn next_sibling(&self, id: Self::Id) -> Option<Self::Id>;
+    /// The two direct in-flow children of an adaptive wrapping row, in label,
+    /// target order. Return `None` for an ordinary node (the default).
+    ///
+    /// The container must have `wrap = true`, `cols = 0`, and exactly these
+    /// two in-flow children in this order. The label's measured width sets the
+    /// target's preferred basis when it has content or fill width. Fixed and
+    /// percentage widths and both children's width constraints are preserved.
+    /// If this contract is not met, the ordinary wrapping-row policy is used.
+    /// The tree must call [`mark`] when the association changes, just as when
+    /// children or style change. Semantic relationships remain caller-owned.
+    fn adaptive_pair(&self, id: Self::Id) -> Option<(Self::Id, Self::Id)> {
+        let _ = id;
+        None
+    }
     /// What the content of a node without children asks for (a text, a picture); nothing by default.
     fn content(&self, id: Self::Id) -> Size {
         let _ = id;
@@ -499,6 +513,39 @@ fn packed<T: Nodes>(tree: &T, parent: T::Id, st: &Style) -> bool {
 }
 
 impl<T: Nodes> Kids<'_, T> {
+    fn adaptive_pair(&self, id: T::Id, line: &Line) -> Option<(AdaptivePair, bool)> {
+        let style = self.tree.style(self.parent);
+        if !style.wrap || style.cols != 0 || style.wraps_column() {
+            return None;
+        }
+        let (label, target) = self.tree.adaptive_pair(self.parent)?;
+        if first_in(self.tree, self.parent) != Some(label)
+            || next_in(self.tree, label) != Some(target)
+            || next_in(self.tree, target).is_some()
+        {
+            return None;
+        }
+        let is_label = id == label;
+        if !is_label && id != target {
+            return None;
+        }
+        let target_style = self.tree.style(target);
+        let label_child = child_of(self.tree, label, &style, line)?;
+        let target_child = child_of(self.tree, target, &style, line)?;
+        Some((
+            AdaptivePair::new(
+                line.main,
+                &self.cell(label),
+                &self.cell(target),
+                style.gap,
+                &label_child,
+                &target_child,
+                target_style.width,
+            ),
+            is_label,
+        ))
+    }
+
     /// Detect source-order placement once per walk when no index is available.
     fn dense_mode(&self) -> DenseMode {
         if !matches!(self.batch.mode.get(), DenseMode::Unknown) {
@@ -650,17 +697,32 @@ impl<T: Nodes> Cells for Kids<'_, T> {
         } else {
             style.width
         };
-        if main.is_percent() {
+        let adaptive = self.adaptive_pair(id, line);
+        if main.is_percent() && adaptive.is_none() {
             child.item.natural = cell.size.w;
+        }
+        if let Some((pair, is_label)) = adaptive {
+            child = pair.child(child, is_label);
         }
         child
     }
 
     fn flow_hint(&self, id: T::Id, cell: &Cell, line: &Line) -> (u32, bool, bool) {
         let style = self.tree.style(id);
-        if matches!(style.width, Length::Fill(_)) {
+        if self.adaptive_pair(id, line).is_some() {
             let child = self.flow_child(id, cell, line);
             let item = child.item;
+            let base = item.base().min(item.hi).max(item.lo);
+            (
+                base,
+                item.fill.is_some()
+                    || child.auto_main.0
+                    || child.auto_main.1
+                    || base != cell.size.w,
+                item.shrink > 0,
+            )
+        } else if matches!(style.width, Length::Fill(_)) {
+            let item = self.flow_child(id, cell, line).item;
             (item.base().min(item.hi).max(item.lo), true, false)
         } else {
             (

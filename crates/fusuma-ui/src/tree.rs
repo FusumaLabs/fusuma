@@ -1313,6 +1313,8 @@ pub(crate) enum Kind {
         label: Option<NodeId>,
         target: Option<NodeId>,
         error: Option<NodeId>,
+        /// The last allocated inner width for an adaptive pair, or None for a fixed-axis stack.
+        adaptive: Option<u32>,
     },
     /// A row that wraps: children go left to right and a child that does not fit starts the next line. `wrap_w` is the width
     /// it was last laid out at ([`NOT_PLACED`] until the first pass), which a line's breaks depend on.
@@ -2247,7 +2249,11 @@ impl<const N: usize> Tree<N> {
     fn count_kind(&mut self, kind: &Kind, added: bool) {
         let count = match kind {
             Kind::Dialog { .. } | Kind::Toast { .. } => &mut self.overlays,
-            Kind::Paragraph { .. } | Kind::Flow { .. } => &mut self.wrapped,
+            Kind::Paragraph { .. }
+            | Kind::Flow { .. }
+            | Kind::LabelledStack {
+                adaptive: Some(_), ..
+            } => &mut self.wrapped,
             Kind::Scroll { .. } => &mut self.scrolls,
             _ => return,
         };
@@ -3344,6 +3350,41 @@ impl<const N: usize> Tree<N> {
                 label: None,
                 target: None,
                 error: None,
+                adaptive: None,
+            },
+            style,
+        )
+    }
+
+    /// Adds an adaptive labelled pair whose editor stacks below its label when needed.
+    ///
+    /// A content- or fill-width editor fills the remaining width, using the
+    /// measured label width as its preferred basis. A fixed or percentage editor
+    /// retains its width. The pair stacks when the two constrained bases and
+    /// their gap and margins no longer fit; at equality it stays side by side.
+    /// The children's min/max and padding bounds are honored. A too-large bound
+    /// or unbreakable child content may overflow the container.
+    ///
+    /// Associate exactly two direct children, both in flow and in label-then-editor
+    /// order, using [`Self::set_labelled_stack`] with [`Axis::Row`]. If those
+    /// associations no longer match the visible in-flow children, layout falls
+    /// back to ordinary wrapping until the pair is restored.
+    ///
+    /// # Errors
+    /// [`BuildError`] when the node cannot be added there.
+    pub fn adaptive_labelled_stack(
+        &mut self,
+        parent: Option<NodeId>,
+        style: Style,
+    ) -> Result<NodeId, BuildError> {
+        self.add(
+            parent,
+            Kind::LabelledStack {
+                axis: Axis::Row,
+                label: None,
+                target: None,
+                error: None,
+                adaptive: Some(NOT_PLACED),
             },
             style,
         )
@@ -3356,9 +3397,24 @@ impl<const N: usize> Tree<N> {
             .is_some_and(|i| matches!(self.nodes[i].kind, Kind::LabelledStack { .. }))
     }
 
+    /// Whether this live node is an adaptive labelled stack.
+    #[must_use]
+    pub fn is_adaptive_labelled_stack(&self, id: NodeId) -> bool {
+        self.slot(id).is_some_and(|i| {
+            matches!(
+                self.nodes[i].kind,
+                Kind::LabelledStack {
+                    adaptive: Some(_),
+                    ..
+                }
+            )
+        })
+    }
+
     /// Reconciles the exact live label and editor owned by this stack and changes its axis.
     /// The label must be a label node, and both nodes must be direct children.
-    /// A stale, moved or removed child is never redirected.
+    /// A stale, moved or removed child is never redirected. An adaptive stack requires
+    /// [`Axis::Row`]; its arrangement is selected during layout.
     pub fn set_labelled_stack(
         &mut self,
         id: NodeId,
@@ -3378,15 +3434,24 @@ impl<const N: usize> Tree<N> {
         if !valid {
             return false;
         }
+        if self.is_adaptive_labelled_stack(id)
+            && (axis != Axis::Row
+                || self.first_child(id) != Some(label)
+                || self.next_sibling(label) != Some(target)
+                || self.next_sibling(target).is_some())
+        {
+            return false;
+        }
         if let Kind::LabelledStack {
             axis: old,
             label: old_label,
             target: old_target,
             error,
+            adaptive,
         } = &mut self.nodes[i].kind
         {
-            let layout = *old != axis;
             let changed = *old_label != Some(label) || *old_target != Some(target);
+            let layout = *old != axis || (adaptive.is_some() && changed);
             *old = axis;
             *old_label = Some(label);
             *old_target = Some(target);

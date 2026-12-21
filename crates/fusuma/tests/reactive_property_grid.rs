@@ -1,47 +1,42 @@
 //! Property rows compose heterogeneous controls and keep labels on the focusable node.
+use fusuma::render::Rect;
 use fusuma::{
     Host, View, lazy, memo, property_grid, property_read_only, property_row,
     property_validated_text, slider, text, text_field,
 };
-use fusuma_ui::{Role, Tree};
+use fusuma_ui::{CellMeasure, Role, Theme, Tree};
 
-fn view<'a>(
-    narrow: bool,
-    label: &'a str,
-    value: &'a str,
-    error: Option<&'a str>,
-) -> impl View<()> + use<'a> {
+fn view<'a>(label: &'a str, value: &'a str, error: Option<&'a str>) -> impl View<()> + use<'a> {
     property_grid((
-        property_validated_text(
-            label,
-            text_field(value).placeholder("metres"),
-            100,
-            narrow,
-            error,
-        ),
-        property_row("Opacity", slider(500), 100, narrow),
-        property_read_only("Area", "3 m²", 100, narrow),
+        property_validated_text(label, text_field(value).placeholder("metres"), 100, error),
+        property_row("Opacity", slider(500), 100),
+        property_read_only("Area", "3 m²", 100),
     ))
 }
 
 #[test]
-fn label_changes_and_axis_rebuild_preserve_focus_value_and_placeholder() {
+fn label_changes_and_allocated_width_preserve_focus_value_and_placeholder() {
     let mut tree = Tree::<64>::new();
     let mut host = Host::<(), 8>::new();
-    host.sync(&mut tree, None, &view(false, "Width", "2.5", None))
+    host.sync(&mut tree, None, &view("Width", "2.5", None))
         .unwrap();
     let field = tree
         .semantics()
         .find(|s| s.role == Role::TextField)
         .unwrap()
         .id;
+    let label = tree.semantics().find(|s| s.name == "Width").unwrap().id;
+    tree.update(&CellMeasure, &Theme::CELLS, Rect::new(0, 0, 500, 300));
+    assert_eq!(tree.rect(label).unwrap().y, tree.rect(field).unwrap().y);
     assert!(tree.focus(field));
     host.sync(
         &mut tree,
         None,
-        &view(true, "Height", "2.5", Some("Invalid length")),
+        &view("Height", "2.5", Some("Invalid length")),
     )
     .unwrap();
+    tree.update(&CellMeasure, &Theme::CELLS, Rect::new(0, 0, 150, 300));
+    assert!(tree.rect(field).unwrap().y >= tree.rect(label).unwrap().bottom());
     let s = tree.semantic(field).unwrap();
     assert!(s.focused);
     assert_eq!(
@@ -52,8 +47,7 @@ fn label_changes_and_axis_rebuild_preserve_focus_value_and_placeholder() {
         .error_message
         .expect("error is structurally linked to the field");
     assert_eq!(tree.semantic(error).unwrap().name, "Invalid length");
-    host.sync(&mut tree, None, &view(false, "", "2.5", None))
-        .unwrap();
+    host.sync(&mut tree, None, &view("", "2.5", None)).unwrap();
     let s = tree.semantic(field).unwrap();
     assert!(s.focused);
     assert_eq!((s.accessible_label, s.hint), ("", "metres"));
@@ -73,7 +67,6 @@ fn lazy_editor_skips_without_losing_its_label() {
             "Width",
             lazy(&1, || text_field("2.5").placeholder("metres")),
             100,
-            false,
         )
     }
     let mut tree = Tree::<16>::new();
@@ -94,7 +87,7 @@ fn lazy_editor_skips_without_losing_its_label() {
 #[test]
 fn lazy_entire_row_preserves_the_relation_without_rebuild() {
     fn row() -> impl View<()> {
-        lazy(&1, || property_row("Width", text_field("2.5"), 100, false))
+        lazy(&1, || property_row("Width", text_field("2.5"), 100))
     }
     let mut tree = Tree::<16>::new();
     let mut host = Host::<(), 8>::new();
@@ -111,7 +104,7 @@ fn lazy_entire_row_preserves_the_relation_without_rebuild() {
 #[test]
 fn memo_entire_row_preserves_the_relation_without_rebuild() {
     fn row() -> impl View<()> {
-        memo(1, property_row("Width", text_field("2.5"), 100, false))
+        memo(1, property_row("Width", text_field("2.5"), 100))
     }
     let mut tree = Tree::<16>::new();
     let mut host = Host::<(), 8>::new();
@@ -132,7 +125,7 @@ fn a_foreign_row_is_replaced_by_a_real_labelled_pair() {
     let mut host = Host::<(), 8>::new();
     let old = property_grid((column((text("Not a property pair"), text("Old"))),));
     host.sync(&mut tree, None, &old).unwrap();
-    let replacement = property_grid((property_row("Width", text_field("2.5"), 100, false),));
+    let replacement = property_grid((property_row("Width", text_field("2.5"), 100),));
     host.sync(&mut tree, None, &replacement).unwrap();
     let field = tree
         .semantics()
@@ -147,7 +140,7 @@ fn failed_root_property_row_mount_rolls_back_and_can_be_retried() {
     use fusuma_ui::BuildError;
     let mut tree = Tree::<4>::new();
     let mut host = Host::<(), 8>::new();
-    let row = property_row("Width", text_field("2.5"), 100, false);
+    let row = property_row("Width", text_field("2.5"), 100);
     for _ in 0..2 {
         assert_eq!(host.sync(&mut tree, None, &row), Err(BuildError::Full));
         assert_eq!(
@@ -171,8 +164,8 @@ fn failed_multirow_grid_mount_preserves_existing_nodes_and_retries_after_room() 
     assert!(tree.focus(existing));
     let mut host = Host::<(), 8>::new();
     let grid = property_grid((
-        property_row("Width", text_field("2.5"), 100, false),
-        property_row("Height", text_field("4.0"), 100, false),
+        property_row("Width", text_field("2.5"), 100),
+        property_row("Height", text_field("4.0"), 100),
     ));
     assert_eq!(
         host.sync(&mut tree, Some(root), &grid),
@@ -212,7 +205,7 @@ fn failed_optional_row_mount_restores_handlers_focus_and_sibling_then_retries() 
     fn view(add: bool) -> impl View<Msg> {
         property_grid((
             text_field("before").on_input(|_| Msg::Before),
-            add.then(|| property_row("New", text_field("new").on_input(|_| Msg::New), 100, false)),
+            add.then(|| property_row("New", text_field("new").on_input(|_| Msg::New), 100)),
             Some(text_field("keep").on_input(|_| Msg::Existing)),
         ))
     }

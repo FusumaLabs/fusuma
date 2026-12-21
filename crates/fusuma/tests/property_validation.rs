@@ -16,7 +16,6 @@ fn view<'a>(value: &'a str, error: Option<&'a str>) -> impl View<Msg> + 'a {
         "Width & size",
         text_field(value).placeholder("Width").on_input(changed),
         100,
-        false,
         error,
     )
 }
@@ -140,12 +139,7 @@ fn an_ordinary_row_never_inherits_a_previous_validation_error() {
     host.sync(&mut tree, None, &view("bad", Some("Problem")))
         .unwrap();
     let input = field(&tree);
-    let plain = property_row(
-        "Width & size",
-        text_field("bad").on_input(changed),
-        100,
-        false,
-    );
+    let plain = property_row("Width & size", text_field("bad").on_input(changed), 100);
     host.sync(&mut tree, None, &plain).unwrap();
     assert_eq!(tree.semantic(input).unwrap().error_message, None);
 }
@@ -157,7 +151,7 @@ fn a_foreign_button_is_replaced_not_marked_invalid() {
     host.sync(
         &mut tree,
         None,
-        &property_row("Width", button("Change").on_press(Msg::Pressed), 100, false),
+        &property_row("Width", button("Change").on_press(Msg::Pressed), 100),
     )
     .unwrap();
     let old = tree
@@ -211,12 +205,7 @@ fn failed_mount_rolls_back_nodes_and_handlers_and_can_retry() {
 fn full_capacity_plain_and_validated_transitions_reuse_the_reserved_error_slot() {
     let mut tree = Tree::<5>::new();
     let mut host = Host::<Msg, 8>::new();
-    let plain = property_row(
-        "Width & size",
-        text_field("bad").on_input(changed),
-        100,
-        false,
-    );
+    let plain = property_row("Width & size", text_field("bad").on_input(changed), 100);
     host.sync(&mut tree, None, &plain).unwrap();
     assert_eq!(tree.len(), 5);
     let input = field(&tree);

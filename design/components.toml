@@ -529,7 +529,7 @@ group = "Data display"
 kind = "layout"
 page = "Data"
 tokens = ["color/text", "color/text-muted"]
-look = "An aligned property label and caller-supplied editor; the caller chooses when the row stacks. Use the validated, read-only or mixed-boolean row for those states."
+look = "A property label and caller-supplied editor that stack when their allocated width is narrow. Use the validated, read-only or mixed-boolean row for those states."
 
 [[component]]
 name = "key_value"
