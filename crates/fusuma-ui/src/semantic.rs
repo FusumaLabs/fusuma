@@ -595,7 +595,7 @@ mod tests {
                 (1, Slider),
                 (1, Progress),
                 (1, TextField),
-                (1, Group),
+                (1, TabList),
                 (2, Tab),
                 (2, Tab),
                 (1, ScrollArea),

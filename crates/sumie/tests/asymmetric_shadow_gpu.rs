@@ -1,6 +1,6 @@
+//! CPU/GPU parity for uneven inner/cut shadows under clipped run-sink and CPU-fallback paths.
 #![cfg(feature = "gpu")]
 #![allow(clippy::unwrap_used, clippy::cast_precision_loss)]
-//! CPU/GPU parity for uneven inner/cut shadows under clipped run-sink and CPU-fallback paths.
 
 use fusuma_render::{Affine, Color, PathCmd, Point, Probe, Rect, Renderer, Shape, effects::Shadow};
 use sumie::{Embedded, Frame32, gpu::Gpu};

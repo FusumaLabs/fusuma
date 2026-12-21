@@ -1,6 +1,6 @@
+//! Unsupported bitmap/no-alloc renderers must report unknown, not empty ink.
 #![allow(clippy::unwrap_used)]
 #![cfg(not(feature = "text"))]
-//! Unsupported bitmap/no-alloc renderers must report unknown, not empty ink.
 
 use fusuma_render::{Color, Point, Renderer, TextStyle};
 use sumie::{Embedded, Frame};

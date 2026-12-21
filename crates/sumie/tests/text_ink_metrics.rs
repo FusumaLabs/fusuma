@@ -1,6 +1,6 @@
+//! Runtime-mask metrics against actual un-clipped RGBA output.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #![cfg(feature = "text")]
-//! Runtime-mask metrics against actual un-clipped RGBA output.
 
 use fusuma_render::{Align, Color, Font, Point, Probe, Rect, Renderer, TextInkBounds, TextStyle};
 use sumie::Rgba;
