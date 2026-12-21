@@ -84,6 +84,11 @@ No features are on by default.
 - Fills and text blend with their alpha on a target that can (`Blend`; the `Frame` of this crate does), and
   `Capabilities` then report alpha and anti-aliasing. A target that cannot blend gets the pixels at least half
   covered, solid.
+- Under a non-translation affine transform, scratch-dependent draws use at most 4096 user pixels per axis and may be
+  truncated when the visible inverse footprint is larger. One exception is `draw_image_in` of an opaque 1×1 image with
+  nearest sampling, which uses the clip-first transformed edge without an oversized scratch. Multi-pixel, translucent
+  and smoothed images, `fill_image`, text, gradients, shaders and effects retain the scratch limit; general tiling and
+  filter halos are not implemented.
 
 **Styled strokes.** `Renderer::stroke_path_styled` accepts `StrokeStyle::new(width)` with typed caps, joins, miter
 limit and an optional dash array and phase. The default solid style delegates to the existing stroke unchanged.
