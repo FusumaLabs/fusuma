@@ -90,6 +90,12 @@ impl<const N: usize> Tree<N> {
                     cached_target = self.hierarchy_tab_target(parent);
                 }
                 cached_target == Some(i)
+            } else if let Some(parent) = self.tab_group_parent(i) {
+                if cached_parent != Some(parent) {
+                    cached_parent = Some(parent);
+                    cached_target = self.tab_group_stop(parent);
+                }
+                cached_target == Some(i)
             } else {
                 true
             };
@@ -154,7 +160,7 @@ impl<const N: usize> Tree<N> {
     /// The key pass: moves the focus or presses the focused widget. Like the pointer pass it only
     /// changes state and queues [`Action`](crate::Action)s.
     pub fn key(&mut self, key: Key) {
-        if self.scoped_hierarchy_key(key) {
+        if self.scoped_hierarchy_key(key) || self.scoped_tab_key(key) {
             return;
         }
         // A custom widget with the focus is offered every key but the two that move the focus on (so it cannot trap it) and

@@ -402,6 +402,7 @@ pub struct Tab<'a, M> {
     text: &'a str,
     selected: bool,
     icon: Option<fusuma_icons::Icon>,
+    enabled: bool,
     on_select: Option<M>,
 }
 
@@ -424,6 +425,7 @@ pub const fn tab<M>(text: &str, selected: bool) -> Tab<'_, M> {
         text,
         selected,
         icon: None,
+        enabled: true,
         on_select: None,
     }
 }
@@ -442,12 +444,20 @@ impl<M> Tab<'_, M> {
         self.icon = Some(icon);
         self
     }
+
+    /// Whether this tab may be selected or focused. Tabs are enabled by default.
+    #[must_use]
+    pub const fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
 }
 
 impl<M: Clone> Tab<'_, M> {
     fn sync<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
         cx.tree.set_text(node, self.text);
         cx.tree.set_icon(node, self.icon);
+        cx.tree.set_enabled(node, self.enabled);
         cx.tree.set_checked(node, self.selected);
         if let Some(m) = &self.on_select {
             cx.msgs.on(node, Handler::Press(m.clone()));
@@ -891,6 +901,13 @@ pub const fn menu<C, M>(open: bool, anchor: fusuma_ui::Id, children: C) -> Speci
 }
 
 impl<C, M> Special<C, M> {
+    /// Name a tab bar for assistive technology. Apply after its layout modifiers.
+    /// On other special containers the name is ignored.
+    #[must_use]
+    pub fn accessible_label(self, label: &str) -> LabelledTabBar<C, M> {
+        LabelledTabBar { inner: self, label: fusuma_ui::SmallText::new(label) }
+    }
+
     /// A scroll container shows a [`Cue`](fusuma_ui::Cue) at rest when there is more than shows (a faint bar, a fade at the cut ends, or both), so
     /// it says that it scrolls; by default the bar shows while the content moves and then fades. Does nothing for the other kinds.
     ///
@@ -1093,6 +1110,32 @@ impl<M: Clone, C: Children<M>> View<M> for Special<C, M> {
 }
 
 impl<C, M> ViewMarker for Special<C, M> {}
+
+/// A tab bar with an accessible name, without adding storage to other special containers.
+#[derive(Clone, Copy, Debug)]
+pub struct LabelledTabBar<C, M> {
+    inner: Special<C, M>,
+    label: fusuma_ui::SmallText,
+}
+
+impl<M: Clone, C: Children<M>> View<M> for LabelledTabBar<C, M> {
+    fn build<const N: usize, const K: usize>(
+        &self,
+        cx: &mut Cx<'_, M, N, K>,
+        parent: Option<NodeId>,
+    ) -> Result<NodeId, BuildError> {
+        let node = self.inner.build(cx, parent)?;
+        cx.tree.set_tab_bar_label(node, self.label.as_str());
+        Ok(node)
+    }
+
+    fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        self.inner.rebuild(cx, node);
+        cx.tree.set_tab_bar_label(node, self.label.as_str());
+    }
+}
+
+impl<C, M> ViewMarker for LabelledTabBar<C, M> {}
 
 /// The axes a swipe is listened for on, and what it sends.
 type SwipeHandler<M> = (Swipe, fn(SwipeDir) -> M);

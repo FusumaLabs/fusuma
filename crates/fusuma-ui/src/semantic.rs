@@ -41,6 +41,8 @@ pub enum Role {
     Tree,
     /// A row of a hierarchy.
     TreeItem,
+    /// An accessible group of tabs.
+    TabList,
     /// A tab.
     Tab,
     /// A text field.
@@ -109,6 +111,8 @@ pub enum Assist<'a> {
     Expand(NodeId, bool),
     /// Deliver a navigation key to a named hierarchy row, bypassing global shortcuts.
     TreeKey(NodeId, Key),
+    /// Deliver an unmodified navigation key to an existing tab, bypassing global shortcuts.
+    TabKey(NodeId, Key),
     /// Move a slider one step up (`1`) or down (`-1`).
     Step(NodeId, i32),
     /// Type this into a text field (it takes the focus first).
@@ -135,6 +139,7 @@ impl<const N: usize> Tree<N> {
         | Assist::Focus(id)
         | Assist::Expand(id, _)
         | Assist::TreeKey(id, _)
+        | Assist::TabKey(id, _)
         | Assist::Step(id, _)
         | Assist::Type(id, _)
         | Assist::Reveal(id)) = request;
@@ -171,6 +176,17 @@ impl<const N: usize> Tree<N> {
                     return Assisted::Ignored;
                 }
                 done(self.hierarchy_key(i, key))
+            }
+            Assist::TabKey(id, key) => {
+                let Some(i) = self.slot(id) else { return Assisted::Gone };
+                if !matches!(key, Key::Left | Key::Right | Key::Home | Key::End)
+                    || self.tab_group_parent(i).is_none()
+                    || !self.tab_group_usable(i)
+                    || !self.focus(id)
+                {
+                    return Assisted::Ignored;
+                }
+                done(self.tab_group_key(i, key))
             }
             Assist::Step(id, by) => {
                 let Some(v) = self.slider_value(id) else {
@@ -245,7 +261,7 @@ impl<const N: usize> Tree<N> {
     }
 
     /// Whether node `i` is not on the screen by itself: a closed dialog, a toast that is not showing.
-    fn is_absent(&self, i: usize) -> bool {
+    pub(crate) fn is_absent(&self, i: usize) -> bool {
         if self.nodes[i].hidden() {
             return true;
         }
@@ -266,8 +282,9 @@ impl<const N: usize> Tree<N> {
             up = self.nodes[p].parent.map(usize::from);
         }
         let (role, name, hint, icon, checked, selected, value) = match &n.kind {
-            Kind::Stack(_, Some(name)) => (Role::Tree, name.as_str(), "", None, None, None, None),
-            Kind::Stack(_, None) | Kind::Flow { .. } => {
+            Kind::Stack(_, crate::tree::StackRole::Hierarchy(name)) => (Role::Tree, name.as_str(), "", None, None, None, None),
+            Kind::Stack(_, crate::tree::StackRole::TabList(name)) => (Role::TabList, name.as_str(), "", None, None, None, None),
+            Kind::Stack(_, crate::tree::StackRole::Ordinary) | Kind::Flow { .. } => {
                 (Role::Group, "", "", None, None, None, None)
             }
             Kind::Spacer | Kind::Surface { .. } => (Role::Spacer, "", "", None, None, None, None),

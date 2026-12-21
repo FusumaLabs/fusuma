@@ -1291,10 +1291,18 @@ pub(crate) enum Sheet {
 /// nothing is left inside is placed at 0, and that is a width like any other.)
 pub(crate) const NOT_PLACED: u32 = u32::MAX;
 
+/// Accessible purpose and inline name of a stack; ordinary layout stacks remain unnamed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StackRole {
+    Ordinary,
+    Hierarchy(SmallText),
+    TabList(SmallText),
+}
+
 /// What a node is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
-    Stack(Axis, Option<SmallText>),
+    Stack(Axis, StackRole),
     /// A row that wraps: children go left to right and a child that does not fit starts the next line. `wrap_w` is the width
     /// it was last laid out at ([`NOT_PLACED`] until the first pass), which a line's breaks depend on.
     Flow {
@@ -2368,7 +2376,7 @@ impl<const N: usize> Tree<N> {
     /// # Errors
     /// [`BuildError`] when the node cannot be added there.
     pub fn column(&mut self, parent: Option<NodeId>, style: Style) -> Result<NodeId, BuildError> {
-        self.add(parent, Kind::Stack(Axis::Column, None), style)
+        self.add(parent, Kind::Stack(Axis::Column, StackRole::Ordinary), style)
     }
 
     /// Adds a row.
@@ -2376,7 +2384,7 @@ impl<const N: usize> Tree<N> {
     /// # Errors
     /// [`BuildError`] when the node cannot be added there.
     pub fn row(&mut self, parent: Option<NodeId>, style: Style) -> Result<NodeId, BuildError> {
-        self.add(parent, Kind::Stack(Axis::Row, None), style)
+        self.add(parent, Kind::Stack(Axis::Row, StackRole::Ordinary), style)
     }
 
     /// Adds a row that wraps onto more lines when its children do not fit its width: `gap` is between children and between

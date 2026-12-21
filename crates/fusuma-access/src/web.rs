@@ -22,7 +22,7 @@ struct Row {
     selected: Option<bool>,
     tree_level: Option<u32>,
     expanded: Option<bool>,
-    tree_tabstop: bool,
+    roving_tabstop: bool,
     value: Option<i32>,
     rect: Rect,
     depth: usize,
@@ -46,7 +46,7 @@ impl Row {
             selected: s.selected,
             tree_level: s.level,
             expanded: s.expanded,
-            tree_tabstop: false,
+            roving_tabstop: false,
             value: s.value,
             rect: s.rect,
             depth: s.depth,
@@ -82,7 +82,7 @@ pub fn page_of(each: impl FnOnce(&mut dyn FnMut(&Semantic<'_>))) -> Page {
     let mut all: Vec<Row> = Vec::new();
     each(&mut |s| all.push(Row::of(s)));
     name_and_level(&mut all);
-    tree_tabstops(&mut all);
+    roving_tabstops(&mut all);
     let mut page = Page::default();
     let mut i = 0;
     while i < all.len() {
@@ -98,11 +98,13 @@ pub fn page_of(each: impl FnOnce(&mut dyn FnMut(&Semantic<'_>))) -> Page {
 }
 
 /// One DOM tab stop per hierarchy, matching keyboard focus in the native tree.
-fn tree_tabstops(all: &mut [Row]) {
+fn roving_tabstops(all: &mut [Row]) {
     for i in 0..all.len() {
-        if all[i].role != Role::Tree {
-            continue;
-        }
+        let member_role = match all[i].role {
+            Role::Tree => Role::TreeItem,
+            Role::TabList => Role::Tab,
+            _ => continue,
+        };
         let depth = all[i].depth;
         let mut first = None;
         let mut selected = None;
@@ -111,7 +113,7 @@ fn tree_tabstops(all: &mut [Row]) {
             if row.depth <= depth {
                 break;
             }
-            if row.depth == depth + 1 && row.role == Role::TreeItem && !row.disabled {
+            if row.depth == depth + 1 && row.role == member_role && !row.disabled {
                 first = first.or(Some(j));
                 if row.selected == Some(true) {
                     selected = Some(j);
@@ -122,7 +124,7 @@ fn tree_tabstops(all: &mut [Row]) {
             }
         }
         if let Some(j) = focused.or(selected).or(first) {
-            all[j].tree_tabstop = true;
+            all[j].roving_tabstop = true;
         }
     }
 }
@@ -217,8 +219,8 @@ fn element(out: &mut Page, all: &[Row], i: usize, parent: Role) -> usize {
     if s.role == Role::Spacer {
         return end;
     }
-    let inside = if s.role == Role::Menu {
-        Role::Menu
+    let inside = if matches!(s.role, Role::Menu | Role::TabList) {
+        s.role
     } else {
         container_role(all, i, end)
     };
@@ -268,6 +270,7 @@ fn describe(s: &Row, parent: Role, inside: Role) -> (&'static str, String, Strin
             s.role,
             Role::Group
                 | Role::Tree
+                | Role::TabList
                 | Role::Spacer
                 | Role::Label
                 | Role::Heading
@@ -294,8 +297,11 @@ fn describe(s: &Row, parent: Role, inside: Role) -> (&'static str, String, Strin
             }
             "div"
         }
-        Role::Tree => {
-            attr("role", "tree");
+        Role::Tree | Role::TabList => {
+            attr("role", if s.role == Role::Tree { "tree" } else { "tablist" });
+            if s.role == Role::TabList {
+                attr("data-tab-group", "true");
+            }
             if !name.is_empty() {
                 attr("aria-label", &name);
             }
@@ -313,7 +319,7 @@ fn describe(s: &Row, parent: Role, inside: Role) -> (&'static str, String, Strin
                 attr("aria-selected", on(selected));
             }
             disabled(&mut a, s);
-            a.push_str(if s.tree_tabstop {
+            a.push_str(if s.roving_tabstop {
                 " tabindex=\"0\""
             } else {
                 " tabindex=\"-1\""
@@ -411,7 +417,11 @@ fn describe(s: &Row, parent: Role, inside: Role) -> (&'static str, String, Strin
                 );
             }
             disabled(&mut a, s);
-            tabindex(&mut a);
+            if s.role == Role::Tab && parent == Role::TabList {
+                a.push_str(if s.roving_tabstop { " tabindex=\"0\"" } else { " tabindex=\"-1\"" });
+            } else {
+                tabindex(&mut a);
+            }
             text = name;
             "div"
         }

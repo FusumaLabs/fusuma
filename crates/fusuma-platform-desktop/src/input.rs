@@ -139,7 +139,7 @@ pub(crate) fn route_key<A: App>(
         shell.app.semantics(&mut |s| {
             focused_tree_item |= s.focused && s.role == fusuma::Role::TreeItem;
         });
-        if focused_tree_item {
+        if focused_tree_item || (tab_chord(key) && fusuma::focused_tab_group(&shell.app)) {
             return;
         }
     }
@@ -167,6 +167,10 @@ fn hierarchy_chord(key: &WKey) -> bool {
                 | NamedKey::Space
         )
     ) || matches!(key, WKey::Character(c) if c.as_str() == " ")
+}
+
+fn tab_chord(key: &WKey) -> bool {
+    matches!(key, WKey::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::Home | NamedKey::End))
 }
 
 /// The key a window key event means to the toolkit, if any. Tab moves the focus (Shift+Tab back), the arrows
@@ -1158,4 +1162,38 @@ mod tests {
             "zoom 0 is 1"
         );
     }
+
+    #[test]
+    fn regression_modified_tab_chords_offer_shortcuts_without_bare_navigation() {
+        let mut tree = fusuma::Tree::<8>::new();
+        let root = tree.column(None, fusuma::Style::new()).unwrap();
+        let group = tree.tab_bar(Some(root), fusuma::Style::new()).unwrap();
+        let tab = tree.tab(Some(group), None, "Plan", true).unwrap();
+        let plain_row = tree.row(Some(root), fusuma::Style::new()).unwrap();
+        let plain_tab = tree.tab(Some(plain_row), None, "Legacy", false).unwrap();
+        assert!(tree.focus(tab));
+        let mut shell = Shell::new(TestApp { tree: Some(tree), ..Default::default() });
+        let mut clip = TestClipboard::default();
+        for (key, modifiers) in [
+            (NamedKey::ArrowRight, Modifiers { control: true, ..Default::default() }),
+            (NamedKey::Home, Modifiers { alt: true, ..Default::default() }),
+            (NamedKey::End, Modifiers { super_key: true, ..Default::default() }),
+            (NamedKey::ArrowLeft, Modifiers { shift: true, ..Default::default() }),
+        ] {
+            route_key(&mut shell, &mut clip, &WKey::Named(key), None, modifiers, false, false);
+        }
+        assert_eq!(shell.app.shortcuts.len(), 4, "each chord is offered to the app first");
+        assert!(shell.app.keys.is_empty(), "unhandled chords cannot become bare tab keys");
+        route_key(&mut shell, &mut clip, &WKey::Named(NamedKey::ArrowRight), None,
+            Modifiers::default(), false, false);
+        route_key(&mut shell, &mut clip, &WKey::Named(NamedKey::Tab), None,
+            Modifiers { shift: true, ..Default::default() }, false, false);
+        assert_eq!(shell.app.keys, [Key::Right, Key::Prev]);
+        shell.app.keys.clear();
+        assert!(shell.app.tree.as_mut().unwrap().focus(plain_tab));
+        route_key(&mut shell, &mut clip, &WKey::Named(NamedKey::ArrowRight), None,
+            Modifiers { control: true, ..Default::default() }, false, false);
+        assert_eq!(shell.app.keys, [Key::Right], "legacy ungrouped tabs retain their route");
+    }
+
 }

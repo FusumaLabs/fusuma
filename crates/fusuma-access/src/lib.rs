@@ -41,6 +41,7 @@ fn role(r: Role) -> AkRole {
         Role::ListItem => AkRole::ListBoxOption,
         Role::Tree => AkRole::Tree,
         Role::TreeItem => AkRole::TreeItem,
+        Role::TabList => AkRole::TabList,
         Role::Tab => AkRole::Tab,
         Role::TextField => AkRole::TextInput,
         Role::ScrollArea => AkRole::ScrollView,
@@ -143,6 +144,7 @@ fn node(s: &Semantic<'_>) -> Node {
             s.role,
             Role::Group
                 | Role::Tree
+                | Role::TabList
                 | Role::Spacer
                 | Role::Label
                 | Role::Heading

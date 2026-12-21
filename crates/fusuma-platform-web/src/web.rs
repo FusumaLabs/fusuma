@@ -526,6 +526,27 @@ fn install_a11y<A: App + 'static>(state: &Shared<A>) {
                 return;
             }
         }
+        if let Some((id, el)) = widget_at(e.target())
+            && el.get_attribute("role").as_deref() == Some("tab")
+            && el.parent_element().and_then(|p| p.get_attribute("data-tab-group")).as_deref() == Some("true")
+        {
+            if e.is_composing() || e.shift_key() || e.ctrl_key() || e.alt_key() || e.meta_key() {
+                return;
+            }
+            let key = match key.as_str() {
+                "ArrowLeft" => Some(Key::Left),
+                "ArrowRight" => Some(Key::Right),
+                "Home" => Some(Key::Home),
+                "End" => Some(Key::End),
+                _ => None,
+            };
+            if let Some(key) = key {
+                e.prevent_default();
+                e.stop_propagation();
+                assist(&st, fusuma::Assist::TabKey(id, key));
+                return;
+            }
+        }
         // A slider moves a step with the arrow keys; the page does it itself, so the canvas's own keys do not move it twice.
         let by = match key.as_str() {
             "ArrowRight" | "ArrowUp" => 1,
@@ -684,6 +705,11 @@ fn modified_hierarchy_key(ev: &KeyboardEvent) -> bool {
             ev.key().as_str(),
             "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Home" | "End" | "Enter" | " "
         )
+}
+
+fn modified_tab_key(ev: &KeyboardEvent) -> bool {
+    (ev.shift_key() || ev.ctrl_key() || ev.alt_key() || ev.meta_key())
+        && matches!(ev.key().as_str(), "ArrowLeft" | "ArrowRight" | "Home" | "End")
 }
 
 /// A key as input, or `None` for what the app does not use. `wants_text`: a text field has the focus, so typing
@@ -854,6 +880,9 @@ fn install<A: App + 'static>(state: &Shared<A>) {
             if focused_tree_item {
                 return;
             }
+        }
+        if !wants && modified_tab_key(&e) && fusuma::focused_tab_group(&st.borrow().shell.app) {
+            return;
         }
         if let Some(input) = key_input(&e, wants) {
             e.prevent_default();

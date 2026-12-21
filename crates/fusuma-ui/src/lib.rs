@@ -32,6 +32,8 @@ mod gesture;
 mod glass;
 mod hidden;
 mod hierarchy;
+mod tab_group;
+mod tab_navigation;
 mod iconed;
 mod ids;
 mod layers;
@@ -79,6 +81,7 @@ mod widgets;
 
 pub use anchor::{Align, MAX_HOVERS, Side};
 pub use app::{App, Modifiers, ShortcutEvent, ShortcutKey};
+pub use tab_group::focused_tab_group;
 #[cfg(feature = "box-model")]
 pub use areas::{AreaError, Areas, MAX_AREAS, auto_fill};
 pub use blocks::Stepper;

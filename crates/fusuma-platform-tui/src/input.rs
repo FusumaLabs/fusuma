@@ -51,7 +51,7 @@ pub fn map_event_for<A: App>(event: &Event, app: &A) -> Option<Input> {
     {
         let mut focused_tree_item = false;
         app.semantics(&mut |s| focused_tree_item |= s.focused && s.role == Role::TreeItem);
-        if focused_tree_item {
+        if focused_tree_item || (matches!(k.code, KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End) && fusuma::focused_tab_group(app)) {
             return None;
         }
     }
@@ -370,4 +370,31 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn regression_tab_chords_use_context_without_changing_legacy_or_text() {
+        let mut tree = fusuma::Tree::<12>::new();
+        let root = tree.column(None, fusuma::Style::new()).unwrap();
+        let group = tree.tab_bar(Some(root), fusuma::Style::new()).unwrap();
+        let tab = tree.tab(Some(group), None, "Plan", true).unwrap();
+        let row = tree.row(Some(root), fusuma::Style::new()).unwrap();
+        let standalone = tree.tab(Some(row), None, "Legacy", false).unwrap();
+        let field = tree.text_input(Some(root), "abc").unwrap();
+        assert!(tree.focus(tab));
+        let mut app = FocusApp { tree };
+        for code in [KeyCode::Left, KeyCode::Right, KeyCode::Home, KeyCode::End] {
+            for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT, KeyModifiers::SUPER, KeyModifiers::SHIFT] {
+                let event = key(code, modifiers);
+                assert_eq!(map_event_for(&event, &app), None);
+                assert!(map_event(&event, false).is_some());
+            }
+        }
+        assert_eq!(map_event_for(&plain(KeyCode::Right), &app), Some(Input::Key(Key::Right)));
+        assert_eq!(map_event_for(&key(KeyCode::Tab, KeyModifiers::SHIFT), &app), Some(Input::Key(Key::Prev)));
+        assert!(app.tree.focus(standalone));
+        assert_eq!(map_event_for(&key(KeyCode::Right, KeyModifiers::CONTROL), &app), Some(Input::Key(Key::Right)));
+        assert!(app.tree.focus(field));
+        assert_eq!(map_event_for(&key(KeyCode::Right, KeyModifiers::CONTROL), &app), Some(Input::Edit(Edit::WordRight(false))));
+    }
+
 }

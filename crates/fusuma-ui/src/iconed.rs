@@ -70,7 +70,11 @@ impl<const N: usize> Tree<N> {
     /// # Errors
     /// [`BuildError`] when the node cannot be added there.
     pub fn tab_bar(&mut self, parent: Option<NodeId>, style: Style) -> Result<NodeId, BuildError> {
-        self.row(parent, style.align(crate::tree::CrossAlign::Stretch))
+        self.add(
+            parent,
+            Kind::Stack(crate::tree::Axis::Row, crate::tree::StackRole::TabList(SmallText::EMPTY)),
+            style.align(crate::tree::CrossAlign::Stretch),
+        )
     }
 
     /// Adds a tab to a tab bar (or any container): the tabs that share a parent are one group with at most one
