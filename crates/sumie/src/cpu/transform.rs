@@ -653,12 +653,11 @@ where
         image: &Image<'_>,
         rect: Rect,
     ) -> Result<(), Error<T::Error>> {
-        // A single opaque nearest-sampled texel is constant throughout the image.
+        // One opaque texel is constant under nearest, bilinear and bicubic sampling.
         // When the inverse footprint exceeds the bounded scratch, fill the same
         // transformed edge directly inside the clip rather than truncating it.
         if image.width() == 1
             && image.height() == 1
-            && image.sampled() == fusuma_render::Sampling::Nearest
             && let Some([r, g, b, 255]) = image.pixel(0, 0)
             && let Some(inv) = inverse(xf)
         {
@@ -1466,7 +1465,7 @@ mod tests {
     fn a_box_wider_or_taller_than_the_scratch_of_4096_is_put_as_far_as_the_scratch_reaches() {
         // Two equal opaque pixels retain the general image path. Its scratch is cut to
         // 4096: one pixel past is clamped, two past are not. The specialized 1x1
-        // opaque-nearest path has separate full-versus-clipped regressions below.
+        // opaque-texel path has separate full-versus-clipped regressions below.
         let data = [255u8, 0, 0, 255, 255, 0, 0, 255];
         let img = Image::new(2, 1, &data).unwrap();
         let mut r = wide(5200, 6, BLACK);
@@ -1503,7 +1502,15 @@ mod tests {
     fn regression_large_opaque_single_pixel_image_matches_cropped_references() {
         let data = [200u8, 30, 70, 255];
         let image = Image::new(1, 1, &data).unwrap();
-        for size in [4095u16, 4096, 4097, 5000] {
+        for (size, sampling) in [4095u16, 4096, 4097, 5000].into_iter().flat_map(|size| {
+            [
+                fusuma_render::Sampling::Nearest,
+                fusuma_render::Sampling::Bilinear,
+                fusuma_render::Sampling::Bicubic,
+            ]
+            .map(move |sampling| (size, sampling))
+        }) {
+            let image = image.sampling(sampling);
             for horizontal in [true, false] {
                 for shaped in [false, true] {
                     let (w, h) = if horizontal {
@@ -1566,7 +1573,7 @@ mod tests {
                     assert_eq!(
                         whole.target().pixels(),
                         parts.target().pixels(),
-                        "size={size}, horizontal={horizontal}, shaped={shaped}"
+                        "sampling={sampling:?}, size={size}, horizontal={horizontal}, shaped={shaped}"
                     );
                     if !shaped {
                         let (x, y) = if horizontal {
@@ -1638,9 +1645,14 @@ mod tests {
     }
 
     #[test]
-    fn regression_large_translucent_or_smoothed_single_pixel_images_keep_scratch_policy() {
-        for (rgba, smooth) in [([255u8, 0, 0, 128], false), ([255, 0, 0, 255], true)] {
-            let image = Image::new(1, 1, &rgba).unwrap().smooth(smooth);
+    fn regression_large_translucent_single_pixel_images_keep_scratch_policy() {
+        let rgba = [255u8, 0, 0, 128];
+        for sampling in [
+            fusuma_render::Sampling::Nearest,
+            fusuma_render::Sampling::Bilinear,
+            fusuma_render::Sampling::Bicubic,
+        ] {
+            let image = Image::new(1, 1, &rgba).unwrap().sampling(sampling);
             let mut r = wide(5002, 4, BLACK);
             assert!(r.transform(Affine::scale(1.0, 2.0)).unwrap());
             r.draw_image_in(&image, Rect::new(0, 0, 5000, 2)).unwrap();

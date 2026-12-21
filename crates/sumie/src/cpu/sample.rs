@@ -218,6 +218,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn opaque_one_texel_is_constant_for_every_bilinear_and_bicubic_phase() {
+        // 256 shown pixels map onto one source pixel, visiting every fractional
+        // phase. Pad makes every clamped tap read the same only source texel.
+        let axis = Axis {
+            start: 0,
+            shown: 256,
+            len: 1,
+            extend: Extend::Pad,
+        };
+        for rgba in [[0, 0, 0, 255], [1, 127, 254, 255], [255, 255, 255, 255]] {
+            let image = Image::new(1, 1, &rgba).unwrap();
+            for sampling in [Sampling::Bilinear, Sampling::Bicubic] {
+                for y in 0..256 {
+                    let rows = Rows::new(&axis, y, sampling);
+                    for x in 0..256 {
+                        assert_eq!(
+                            sample(&image, &axis, &rows, x, sampling),
+                            rgba,
+                            "{sampling:?} ({x}, {y})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_cubic_weights_sum_to_one_and_are_mitchells() {
         for f in 0..256 {
             let w = cubic(f);
