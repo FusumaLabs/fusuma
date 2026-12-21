@@ -500,6 +500,22 @@ tokens = ["color/text", "color/text-muted"]
 look = "Application-owned property rows in aligned label and editor columns; the caller owns edits and state."
 
 [[component]]
+name = "property_read_only"
+group = "Data"
+kind = "layout"
+page = "Data"
+tokens = []
+look = "Shows a labelled, non-editable property value as static text."
+
+[[component]]
+name = "property_boolean"
+group = "Data"
+kind = "layout"
+page = "Data"
+tokens = []
+look = "Shows a controlled boolean or mixed property value with explicit set-all actions."
+
+[[component]]
 name = "property_row"
 group = "Data display"
 kind = "layout"

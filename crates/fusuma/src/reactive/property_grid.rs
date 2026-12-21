@@ -1,9 +1,11 @@
 //! Composition for application-owned inspector properties.
 
-use fusuma_ui::{Axis, BuildError, CrossAlign, Length, NodeId, Style, TextRole};
+use core::fmt::Write;
+
+use fusuma_ui::{Axis, BuildError, CrossAlign, Length, NodeId, SmallText, Style, TextRole};
 
 use super::leaf::{FmtText, text_fmt};
-use super::{Children, Cx, View, ViewMarker, text};
+use super::{Children, Cx, View, ViewMarker, button, text};
 
 /// A proposed value for an application-owned property, identified by its stable key.
 ///
@@ -306,5 +308,176 @@ impl<M: Clone> View<M> for ReadOnlyText {
         cx.tree.set_style(node, Style::DEFAULT);
         cx.tree.set_class(node, 0);
         self.0.rebuild(cx, node);
+    }
+}
+
+/// The application-owned value of a boolean property across a non-empty selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PropertyBoolean {
+    /// Every selected item has this value, including `false`.
+    Uniform(bool),
+    /// Selected items have different values.
+    Mixed,
+}
+
+impl PropertyBoolean {
+    /// Computes the value of a selection without allocating. An empty selection
+    /// is `None`, not a mixed value or `Uniform(false)`.
+    #[must_use]
+    pub fn from_values(values: &[bool]) -> Option<Self> {
+        let (&first, rest) = values.split_first()?;
+        Some(if rest.iter().all(|&value| value == first) {
+            Self::Uniform(first)
+        } else {
+            Self::Mixed
+        })
+    }
+
+    const fn description(self) -> &'static str {
+        match self {
+            Self::Uniform(true) => "On",
+            Self::Uniform(false) => "Off",
+            Self::Mixed => "Multiple values",
+        }
+    }
+}
+
+/// A controlled boolean property across multiple selected items.
+///
+/// The row displays `On`, `Off`, or `Multiple values`; mixed is not represented as
+/// an unchecked checkbox. The two explicitly named buttons request setting all
+/// items on or off. Focusing, viewing, or rebuilding the row sends no message.
+/// `set_on` and `set_off` are application messages (typically checked proposals
+/// carrying a stable property ID); the application validates and applies them and
+/// supplies the resulting state. This view does not mutate or atomically update
+/// the selected items. An empty selection should not be rendered as `Mixed`.
+///
+/// This is a pair of ordinary buttons, not a tri-state checkbox: assistive tools
+/// receive the visible state text and individually named actions, not
+/// `aria-checked="mixed"`. The state and action words are currently fixed English.
+/// Action names include the property label, are stored in [`SmallText`], and are
+/// truncated at [`fusuma_ui::TEXT_CAP`] bytes. `label_width` and `narrow` are as
+/// in [`property_row`].
+///
+/// # Example
+/// ```
+/// use fusuma::{PropertyBoolean, property_boolean};
+/// #[derive(Clone)]
+/// enum Msg { SetVisible(bool) }
+/// let row = property_boolean("Visible", PropertyBoolean::Mixed,
+///     Msg::SetVisible(true), Msg::SetVisible(false), 100, false);
+/// # let _ = row;
+/// ```
+#[must_use]
+pub fn property_boolean<'a, M: Clone + 'a>(
+    label: &'a str,
+    state: PropertyBoolean,
+    set_on: M,
+    set_off: M,
+    label_width: u32,
+    narrow: bool,
+) -> impl View<M> + 'a {
+    let mut on_name = SmallText::EMPTY;
+    let mut off_name = SmallText::EMPTY;
+    let _ = write!(on_name, "Set all on: {label}");
+    let _ = write!(off_name, "Set all off: {label}");
+    property_row(
+        label,
+        BooleanControls {
+            state,
+            set_on,
+            set_off,
+            on_name,
+            off_name,
+        },
+        label_width,
+        narrow,
+        "",
+    )
+}
+
+/// The stable group containing the current state and the two explicit requests.
+struct BooleanControls<M> {
+    state: PropertyBoolean,
+    set_on: M,
+    set_off: M,
+    on_name: SmallText,
+    off_name: SmallText,
+}
+
+impl<M: Clone> BooleanControls<M> {
+    fn parts(&self) -> impl Children<M> + '_ {
+        (
+            text(self.state.description()),
+            button(self.on_name.as_str()).on_press(self.set_on.clone()),
+            button(self.off_name.as_str()).on_press(self.set_off.clone()),
+        )
+    }
+
+    fn style() -> Style {
+        Style::DEFAULT
+            .width(Length::Fill(1))
+            .align(CrossAlign::Stretch)
+            .gap(4)
+    }
+}
+
+impl<M> ViewMarker for BooleanControls<M> {}
+impl<M: Clone> View<M> for BooleanControls<M> {
+    fn build<const N: usize, const K: usize>(
+        &self,
+        cx: &mut Cx<'_, M, N, K>,
+        parent: Option<NodeId>,
+    ) -> Result<NodeId, BuildError> {
+        TransactionalColumn {
+            children: self.parts(),
+            style: Self::style(),
+        }
+        .build(cx, parent)
+    }
+
+    fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        let valid_group = cx.tree.is_column(node)
+            && cx
+                .tree
+                .semantic(node)
+                .is_some_and(|s| !s.gestures && s.app_id.is_none());
+        let first = cx.tree.first_child(node);
+        let second = first.and_then(|id| cx.tree.next_sibling(id));
+        let third = second.and_then(|id| cx.tree.next_sibling(id));
+        let clean = |id| {
+            cx.tree
+                .semantic(id)
+                .is_some_and(|s| !s.gestures && s.app_id.is_none() && s.accessible_label.is_empty())
+        };
+        let valid_children = match (first, second, third) {
+            (Some(a), Some(b), Some(c)) => {
+                cx.tree.is_label(a)
+                    && cx.tree.is_button(b)
+                    && cx.tree.is_button(c)
+                    && cx.tree.next_sibling(c).is_none()
+                    && clean(a)
+                    && clean(b)
+                    && clean(c)
+            }
+            _ => false,
+        };
+        if !valid_group || !valid_children {
+            cx.replace(self, node);
+            return;
+        }
+        // Clear presentation left by a foreign view before reusing its nodes.
+        cx.tree.set_enabled(node, true);
+        cx.tree.set_class(node, 0);
+        for child in [first, second, third].into_iter().flatten() {
+            cx.tree.set_enabled(child, true);
+            cx.tree.set_style(child, Style::DEFAULT);
+            cx.tree.set_class(child, 0);
+        }
+        TransactionalColumn {
+            children: self.parts(),
+            style: Self::style(),
+        }
+        .rebuild(cx, node);
     }
 }

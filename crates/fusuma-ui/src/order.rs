@@ -48,6 +48,17 @@ impl<const N: usize> Tree<N> {
         self.slot(id).map_or(0, |i| self.nodes[i].class)
     }
 
+    /// Whether `id` is an ordinary column (not a row or a labelled stack).
+    #[must_use]
+    pub fn is_column(&self, id: NodeId) -> bool {
+        self.slot(id).is_some_and(|i| {
+            matches!(
+                self.nodes[i].kind,
+                Kind::Stack(crate::tree::Axis::Column, crate::tree::StackRole::Ordinary)
+            )
+        })
+    }
+
     /// Whether `id` is a label (`text`, a title, a caption).
     #[must_use]
     pub fn is_label(&self, id: NodeId) -> bool {

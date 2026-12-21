@@ -109,6 +109,13 @@ Made from `design/components.toml` by the test `design_catalog`; do not edit. Ev
 | `text` | One line of text. | - | `color/text` `text/body` `font/body` | Data |
 | `marks` | Flags drawn as marks. | - | `color/primary` | Data |
 
+## Data
+
+| component | look | states | tokens | page |
+| --- | --- | --- | --- | --- |
+| `property_read_only` | Shows a labelled, non-editable property value as static text. | - | - | Data |
+| `property_boolean` | Shows a controlled boolean or mixed property value with explicit set-all actions. | - | - | Data |
+
 ## Overlays
 
 | component | look | states | tokens | page |

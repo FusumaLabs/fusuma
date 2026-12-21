@@ -85,7 +85,8 @@ pub use msgs::{Handler, Msgs};
 pub use navpane::{NavPane, NavSpan, nav_pane, nav_pane_push};
 pub use program::{Lost, Preset, Program, QUEUE, Runner, TIMERS};
 pub use property_grid::{
-    CheckedEditError, PropertyEdit, property_grid, property_read_only, property_row,
+    CheckedEditError, PropertyBoolean, PropertyEdit, property_boolean, property_grid,
+    property_read_only, property_row,
 };
 pub use task::{Effect, Recipe, SUB_CAP, Sub, TASK_CAP, Task};
 pub use tiling::{Tiles, tiling};
