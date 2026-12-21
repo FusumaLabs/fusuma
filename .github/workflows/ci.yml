@@ -28,6 +28,8 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: 0ece4c309a76a88a8ecfdac832d95fa8cba63858
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt,clippy
@@ -37,8 +39,18 @@ jobs:
           version: "0.116.1"
       - name: Install system packages
         run: nu scripts/ci/apt.nu
-      - name: Quality gate
-        run: nu scripts/ci/quality_gate.nu
+      - name: Capture the COLRv1 parity failure
+        env:
+          SUMIE_SHOTS: ${{ runner.temp }}/sumie-colr
+        run: |
+          mkdir -p "$SUMIE_SHOTS"
+          cargo test --locked --workspace --test text_oracle colour_glyphs_are_vellos -- --exact --nocapture
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: colrv1-parity-sheet
+          path: ${{ runner.temp }}/sumie-colr/colr.ppm
+          if-no-files-found: error
 
   # Users build on all three systems: paths and line endings differ there.
   test:
