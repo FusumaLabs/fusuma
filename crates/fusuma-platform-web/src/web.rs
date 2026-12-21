@@ -315,18 +315,17 @@ fn sync_text_area<A: App + 'static>(s: &mut State<A>) {
             );
         }
         let active = document().active_element();
-        let ours: &web_sys::Element = s.textarea.as_ref();
-        // A person typing in the page's own copy of the field (a screen reader's) keeps the focus there.
-        let in_copy = active.as_ref().is_some_and(|a| s.a11y.contains(Some(a)));
-        if active.as_ref() != Some(ours) && !in_copy {
+        // The canvas can hand text input to the textarea; the semantic copy and
+        // other page controls keep their own focus.
+        let canvas_focused = active.as_ref() == Some(s.canvas.as_ref());
+        if crate::lifecycle::take_text_focus(wants, canvas_focused) {
             focus_quietly(&s.textarea);
         }
     } else if s.typing {
-        let in_copy = document()
-            .active_element()
-            .is_some_and(|a| s.a11y.contains(Some(&a)));
+        let active = document().active_element();
+        let textarea_focused = active.as_ref() == Some(s.textarea.as_ref());
         let _ = s.textarea.blur();
-        if !in_copy {
+        if crate::lifecycle::return_canvas_focus(s.typing, wants, textarea_focused) {
             focus_quietly(&s.canvas);
         }
         s.composing = false;
@@ -860,10 +859,20 @@ fn install<A: App + 'static>(state: &Shared<A>) {
         }
         // In the hidden copy the page itself moves between elements and presses buttons (Tab, Enter, Space); the rest is
         // the app's keys as ever.
-        let in_copy = e
+        let target = e
             .target()
-            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-            .is_some_and(|el| st.borrow().a11y.contains(Some(&el)));
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+        let (in_copy, on_canvas, on_textarea) = {
+            let s = st.borrow();
+            (
+                target.as_ref().is_some_and(|el| s.a11y.contains(Some(el))),
+                target.as_ref() == Some(s.canvas.as_ref()),
+                target.as_ref() == Some(s.textarea.as_ref()),
+            )
+        };
+        if !crate::lifecycle::owns_keyboard(on_canvas, on_textarea, in_copy) {
+            return;
+        }
         if in_copy {
             let key = e.key();
             let field = e
