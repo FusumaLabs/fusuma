@@ -39,6 +39,11 @@ def main [] {
     # End-to-end driver exercise with synthetic commands only; no renderer or timings.
     let scratch = (($env.TMPDIR? | default '/tmp') | path join $"eng04-synthetic-(random uuid)")
     mkdir $scratch
+    # The runner intentionally rejects outputs under its source root. Keep the
+    # synthetic source and its receipts as siblings, just like a real run.
+    let source_dir = ($scratch | path join source)
+    mkdir $source_dir
+    let source = ($source_dir | path expand)
     let git = ($scratch | path join git)
     '#!/bin/sh
 case "$3" in
@@ -71,8 +76,23 @@ echo "test result: ok. 1 passed;"
     let runner = ($env.CURRENT_FILE | path dirname | path join ../bench/shader_eng04.nu | path expand)
     let artifact = ($scratch | path join result.json)
     let raw = ($scratch | path join raw)
+    # The source/output isolation guard itself must remain effective.
+    let forbidden = ($source | path join forbidden.json)
+    let inside = (with-env {PATH: ([$scratch] | append $env.PATH)} {
+        do { ^nu $runner --source $source --revision '1111111111111111111111111111111111111111' --binary $binary --sha256 $digest --output $forbidden --raw-dir ($scratch | path join forbidden-raw) --pairs 2 --batch 2 --samples 20 --timeout-seconds 5 --machine synthetic --conditions synthetic } | complete
+    })
+    assert ($inside.exit_code != 0)
+    assert ($inside.stderr | str contains 'output must be new and outside source')
+    assert (not ($forbidden | path exists))
+    let forbidden_raw = ($source | path join forbidden-raw)
+    let inside_raw = (with-env {PATH: ([$scratch] | append $env.PATH)} {
+        do { ^nu $runner --source $source --revision '1111111111111111111111111111111111111111' --binary $binary --sha256 $digest --output ($scratch | path join forbidden-raw.json) --raw-dir $forbidden_raw --pairs 2 --batch 2 --samples 20 --timeout-seconds 5 --machine synthetic --conditions synthetic } | complete
+    })
+    assert ($inside_raw.exit_code != 0)
+    assert ($inside_raw.stderr | str contains 'output must be new and outside source')
+    assert (not ($forbidden_raw | path exists))
     let r = (with-env {PATH: ([$scratch] | append $env.PATH)} {
-        do { ^nu $runner --source $scratch --revision '1111111111111111111111111111111111111111' --binary $binary --sha256 $digest --output $artifact --raw-dir $raw --pairs 2 --batch 2 --samples 20 --timeout-seconds 5 --machine synthetic --conditions synthetic } | complete
+        do { ^nu $runner --source $source --revision '1111111111111111111111111111111111111111' --binary $binary --sha256 $digest --output $artifact --raw-dir $raw --pairs 2 --batch 2 --samples 20 --timeout-seconds 5 --machine synthetic --conditions synthetic } | complete
     })
     if $r.exit_code != 0 { error make {msg: $"synthetic ENG-04 driver failed: ($r.stderr)"} }
     let report = (open $artifact)
@@ -88,16 +108,17 @@ exit 7
     let failed_digest = (open --raw $failed | hash sha256)
     let failed_raw = ($scratch | path join failure-raw)
     let failure = (with-env {PATH: ([$scratch] | append $env.PATH)} {
-        do { ^nu $runner --source $scratch --revision '1111111111111111111111111111111111111111' --binary $failed --sha256 $failed_digest --output ($scratch | path join failure.json) --raw-dir $failed_raw --pairs 2 --batch 2 --samples 20 --timeout-seconds 5 --machine synthetic --conditions synthetic } | complete
+        do { ^nu $runner --source $source --revision '1111111111111111111111111111111111111111' --binary $failed --sha256 $failed_digest --output ($scratch | path join failure.json) --raw-dir $failed_raw --pairs 2 --batch 2 --samples 20 --timeout-seconds 5 --machine synthetic --conditions synthetic } | complete
     })
     assert ($failure.exit_code != 0)
     let receipt = (open ($failed_raw | path join '0-reuse.json'))
     assert equal $receipt.exit_code 7
     assert ($receipt.stderr | str contains 'synthetic-error')
     let bad_hash = (with-env {PATH: ([$scratch] | append $env.PATH)} {
-        do { ^nu $runner --source $scratch --revision '1111111111111111111111111111111111111111' --binary $binary --sha256 ('0' | fill -a right -w 64 -c '0') --output ($scratch | path join drift.json) --raw-dir ($scratch | path join drift-raw) --pairs 2 --batch 2 --samples 20 --timeout-seconds 5 --machine synthetic --conditions synthetic } | complete
+        do { ^nu $runner --source $source --revision '1111111111111111111111111111111111111111' --binary $binary --sha256 ('0' | fill -a right -w 64 -c '0') --output ($scratch | path join drift.json) --raw-dir ($scratch | path join drift-raw) --pairs 2 --batch 2 --samples 20 --timeout-seconds 5 --machine synthetic --conditions synthetic } | complete
     })
     assert ($bad_hash.exit_code != 0)
+    assert ($bad_hash.stderr | str contains 'binary hash mismatch')
     assert (not (($scratch | path join drift-raw) | path exists))
     print 'ENG-04 parse, counters, samples, AB/BA process flow, failure receipts and hash rejection: synthetic pass'
 }
