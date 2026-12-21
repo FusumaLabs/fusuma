@@ -9,6 +9,7 @@ const W: u16 = 64;
 const H: u16 = 64;
 const BG: Color = Color::WHITE;
 const BOX: Rect = Rect::new(12, 12, 40, 40);
+const CLIP: Rect = Rect::new(8, 8, 50, 45);
 const EMPTY: Shadow = Shadow::drop(0, 0, 0);
 
 fn render<R: Renderer>(r: &mut R, radii: [u16; 4], inner: bool, masks: usize, xf: bool)
@@ -17,7 +18,7 @@ where
 {
     r.clear(BG).unwrap();
     r.save().unwrap();
-    r.clip(Rect::new(8, 8, 50, 45)).unwrap();
+    r.clip(CLIP).unwrap();
     let path = [
         PathCmd::MoveTo(Point::new(2, 2)),
         PathCmd::LineTo(Point::new(62, 2)),
@@ -97,6 +98,14 @@ fn regression_gpu_clipped_asymmetric_shadow_run_sink_and_cpu_fallback() {
                 for y in 0..i32::from(H) {
                     for x in 0..i32::from(W) {
                         let (a, b) = (gpu.pixel(x, y).unwrap(), cpu.pixel(x, y).unwrap());
+                        // A global mean can hide even a severe error at a few pixels. No
+                        // blending occurs outside the rectangular clip, on any device.
+                        if !CLIP.contains(Point::new(x, y)) {
+                            assert_eq!(
+                                a, BG,
+                                "GPU wrote outside clip at ({x},{y}); {radii:?} inner={inner} masks={masks} xf={xf}"
+                            );
+                        }
                         for (a, b) in [(a.r, b.r), (a.g, b.g), (a.b, b.b), (a.a, b.a)] {
                             let d = a.abs_diff(b);
                             total += u64::from(d);

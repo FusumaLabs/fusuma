@@ -14,6 +14,7 @@
 export def commands []: nothing -> list<list<string>> {
     [
         [cargo test --release -p sumie --features gpu --test gpu -- --test-threads "1"]
+        [cargo test --release -p sumie --features gpu --test asymmetric_shadow_gpu -- --test-threads "1"]
         [cargo test --release -p fusuma-platform-desktop --features gpu --test gpu_pages -- --ignored --nocapture]
     ]
 }

@@ -7,10 +7,11 @@ use ../ci/gpu.nu [commands]
 
 def "test gpu: the engine tests run one at a time, then the gallery" [] {
     let c = commands
-    assert equal ($c | length) 2
+    assert equal ($c | length) 3
     assert ($c.0 | any {|w| $w == "--test-threads" })
     assert equal ($c.0 | where $it == "gpu" | length) 2
-    assert ($c.1 | any {|w| $w == "--ignored" })
+    assert equal $c.1 [cargo test --release -p sumie --features gpu --test asymmetric_shadow_gpu -- --test-threads "1"]
+    assert ($c.2 | any {|w| $w == "--ignored" })
     assert ($c | all {|l| ($l | first 2) == [cargo test] and ("--release" in $l) })
 }
 
