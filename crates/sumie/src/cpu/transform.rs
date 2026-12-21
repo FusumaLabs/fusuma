@@ -85,7 +85,12 @@ fn inverse(xf: Affine) -> Option<Affine> {
 /// The bounding box, in whole pixels, of `rect` under `xf`.
 fn bounds(xf: Affine, rect: Rect) -> Rect {
     let (x0, y0) = (rect.x as f32, rect.y as f32);
-    let (x1, y1) = (x0 + rect.w as f32, y0 + rect.h as f32);
+    // Add in integer space before rounding to f32: large negative origins and large
+    // positive extents can otherwise cancel away a visible far edge.
+    let (x1, y1) = (
+        (i64::from(rect.x) + i64::from(rect.w)) as f32,
+        (i64::from(rect.y) + i64::from(rect.h)) as f32,
+    );
     let pts = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|p| xf.apply(p));
     let lo = |f: fn(&(f32, f32)) -> f32| pts.iter().map(f).fold(f32::MAX, f32::min);
     let hi = |f: fn(&(f32, f32)) -> f32| pts.iter().map(f).fold(f32::MIN, f32::max);
@@ -847,6 +852,39 @@ mod tests {
         assert_eq!((i64::from(big.x), i64::from(big.w)), (-1, half + 3));
         let big = bounds(Affine::scale(-1e6, -1e6), Rect::new(0, 0, 3000, 3000));
         assert_eq!((i64::from(big.x), i64::from(big.w)), (-half - 1, half + 3));
+    }
+
+    #[test]
+    fn regression_extreme_rectangle_bounds_keep_the_visible_far_edge() {
+        let span = (i32::MAX as u32) + 101;
+        let xf = Affine::scale(0.5, 1.5);
+        let x_wide = Rect::new(i32::MIN, 0, span, 2);
+        // Its mathematical source right edge is exactly 100, hence device edge 50.
+        assert_eq!(i64::from(x_wide.x) + i64::from(x_wide.w), 100);
+        assert_eq!(bounds(xf, x_wide).right(), 52);
+        // Reflection moves that same edge to -50, with the usual one-pixel margin.
+        assert_eq!(bounds(Affine::scale(-0.5, 1.5), x_wide).x, -51);
+        let y_wide = Rect::new(0, i32::MIN, 2, span);
+        assert_eq!(i64::from(y_wide.y) + i64::from(y_wide.h), 100);
+        assert_eq!(bounds(Affine::scale(1.5, 0.5), y_wide).bottom(), 52);
+    }
+
+    #[test]
+    fn regression_extreme_layer_bounds_fade_the_visible_far_edge() {
+        let (w, h) = (64u16, 4u16);
+        let count = usize::from(w) * usize::from(h);
+        let frame = Frame32::new(w, h, vec![0u32; count]).unwrap();
+        let mut r = Embedded::with_layers(frame, vec![0u32; count]);
+        r.clear(BLACK).unwrap();
+        assert!(r.transform(Affine::scale(0.5, 1.5)).unwrap());
+        let layer = Rect::new(i32::MIN, 0, (i32::MAX as u32) + 101, 2);
+        assert!(r.push_layer(layer, 128).unwrap());
+        r.fill_rect(Rect::new(0, 0, 100, 2), 0, RED).unwrap();
+        r.pop_layer().unwrap();
+        for x in [0, 1, 2, 30, 49] {
+            assert_eq!(at(&r, x, 1), Color::rgb(128, 0, 0), "at x={x}");
+        }
+        assert_eq!(at(&r, 50, 1), BLACK);
     }
 
     #[test]
@@ -1634,6 +1672,15 @@ mod tests {
 
         fn full(e: Result<Option<Rect>, Error<core::convert::Infallible>>) -> Option<Rect> {
             e.unwrap()
+        }
+
+        #[test]
+        fn regression_extreme_transformed_layer_returns_its_complete_gpu_mix_area() {
+            let mut r = wide(64, 4, BLACK);
+            assert!(r.transform(Affine::scale(0.5, 1.5)).unwrap());
+            let layer = Rect::new(i32::MIN, 0, (i32::MAX as u32) + 101, 2);
+            let got = full(r.gpu_push_layer(layer, 128, BlendMode::Normal));
+            assert_eq!(got, Some(Rect::new(0, 0, 52, 4)));
         }
 
         #[test]
