@@ -612,13 +612,34 @@ where
         at: Point,
         style: &TextStyle,
     ) -> Result<(), Error<T::Error>> {
+        // Avoid shaping/rasterizing when there is no visible clip, as through_scratch does.
+        if self.state.clip.is_empty() {
+            return Ok(());
+        }
         let size = self.measure_text(text, style);
         let left = fusuma_render::left_edge(at.x, size.w, style.align);
-        // A little room round the line for what reaches past its box (accents, a slanted letter).
+        // Keep the existing conservative box for paths without ink metrics (bitmap,
+        // atlas and icons). Runtime text may extend further than any fixed em margin.
         let user = grown(
             Rect::new(left, at.y, size.w, size.h.max(style.size)),
             style.size / 2 + 2,
         );
+        #[cfg(feature = "text")]
+        let user = if self.run_time_text {
+            // Scratch is in user coordinates, before xf and its device-space clip.
+            let ink = self.glyphs.ink_metrics(text, at, style, (0, 0));
+            let rect = ink.and_then(|m| m.ink).and_then(|b| {
+                Some(Rect::new(
+                    i32::try_from(b.left).ok()?,
+                    i32::try_from(b.top).ok()?,
+                    u32::try_from(b.right.checked_sub(b.left)?).ok()?,
+                    u32::try_from(b.bottom.checked_sub(b.top)?).ok()?,
+                ))
+            });
+            rect.map_or(user, |ink| user.union(&ink))
+        } else {
+            user
+        };
         self.through_scratch(xf, user, None, |s| s.draw_text(text, at, style))
     }
 
