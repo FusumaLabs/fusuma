@@ -426,7 +426,7 @@ struct State<A> {
     clipboard: SystemClipboard,
     /// An input method has an active, uncommitted composition.
     composing: bool,
-    /// Whether an input method is on, and where its candidate window was last put.
+    /// Whether an input method is on, and its last candidate area in physical window pixels.
     ime_on: bool,
     ime_area: Option<fusuma::render::Rect>,
     /// The window must be shown again even if nothing was redrawn (it was exposed, or resized).
@@ -803,6 +803,24 @@ impl<A: App> Handler<A> {
     }
 }
 
+/// Returns a changed candidate area in physical window pixels, with a nonempty
+/// size for winit. The cache uses the unadjusted physical rectangle.
+fn ime_area_update(
+    canvas: &Canvas,
+    cached: &mut Option<fusuma::render::Rect>,
+    caret: fusuma::render::Rect,
+) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
+    let physical = canvas.to_window(caret);
+    if *cached == Some(physical) {
+        return None;
+    }
+    *cached = Some(physical);
+    Some((
+        PhysicalPosition::new(physical.x, physical.y),
+        PhysicalSize::new(physical.w.max(1), physical.h.max(1)),
+    ))
+}
+
 impl<A: App> State<A> {
     fn pointer(&mut self, p: Pointer) {
         self.shell.input(Input::Pointer(p));
@@ -819,14 +837,9 @@ impl<A: App> State<A> {
         }
         if wants
             && let Some(c) = self.shell.app.text_cursor()
-            && self.ime_area != Some(c)
+            && let Some((position, size)) = ime_area_update(&self.canvas, &mut self.ime_area, c)
         {
-            let w = self.canvas.to_window(c);
-            self.window.set_ime_cursor_area(
-                PhysicalPosition::new(w.x, w.y),
-                PhysicalSize::new(w.w.max(1), w.h.max(1)),
-            );
-            self.ime_area = Some(c);
+            self.window.set_ime_cursor_area(position, size);
         }
     }
 
@@ -1385,6 +1398,47 @@ mod tests {
         assert!(!raw.srgb_render_view);
         let encoded = GpuSurfaces::new(Box::new(|_, _, _, _, _| Ok(()))).srgb_render_view();
         assert!(encoded.srgb_render_view);
+    }
+
+    #[test]
+    fn regression_rgb565_ime_area_tracks_physical_zoom_and_suppresses_duplicates() {
+        let fonts = FontSet::default();
+        let one = Canvas::zoomed(PixelFormat::Rgb565, 80, 60, 1, fonts).unwrap();
+        let two = Canvas::zoomed(PixelFormat::Rgb565, 80, 60, 2, fonts).unwrap();
+        let caret = fusuma::render::Rect::new(3, -4, 5, 0);
+        let mut cached = None;
+
+        assert_eq!(
+            ime_area_update(&one, &mut cached, caret),
+            Some((PhysicalPosition::new(3, -4), PhysicalSize::new(5, 1)))
+        );
+        assert_eq!(ime_area_update(&one, &mut cached, caret), None);
+        // The app-space rectangle is identical, but a scale change moves the
+        // physical candidate area and must not be hidden by the cache.
+        assert_eq!(
+            ime_area_update(&two, &mut cached, caret),
+            Some((PhysicalPosition::new(6, -8), PhysicalSize::new(10, 1)))
+        );
+        assert_eq!(ime_area_update(&two, &mut cached, caret), None);
+        assert_eq!(cached, Some(two.to_window(caret)));
+        // The host clears this cache on an IME enable/disable transition.
+        cached = None;
+        assert_eq!(
+            ime_area_update(&two, &mut cached, caret),
+            Some((PhysicalPosition::new(6, -8), PhysicalSize::new(10, 1)))
+        );
+        assert_eq!(ime_area_update(&two, &mut cached, caret), None);
+        assert_eq!(
+            ime_area_update(&one, &mut cached, caret),
+            Some((PhysicalPosition::new(3, -4), PhysicalSize::new(5, 1)))
+        );
+        assert_eq!(ime_area_update(&one, &mut cached, caret), None);
+        let empty = fusuma::render::Rect::new(0, 0, 0, 0);
+        assert_eq!(
+            ime_area_update(&two, &mut cached, empty),
+            Some((PhysicalPosition::new(0, 0), PhysicalSize::new(1, 1)))
+        );
+        assert_eq!(ime_area_update(&two, &mut cached, empty), None);
     }
 
     #[test]
