@@ -39,18 +39,20 @@ jobs:
           version: "0.116.1"
       - name: Install system packages
         run: nu scripts/ci/apt.nu
-      - name: Capture COLRv1 parity with the supersampled reference
+      - name: Capture COLRv1 parity with padded Glifo intermediate bounds
         env:
           SUMIE_SHOTS: ${{ runner.temp }}/sumie-colr
           DIAGNOSTIC_REF: ${{ github.sha }}
         run: |
           git fetch origin "$DIAGNOSTIC_REF"
           git show "$DIAGNOSTIC_REF:.github/colrv1-reference-audit.patch" > "$RUNNER_TEMP/colrv1-reference-audit.patch"
-          git apply --check "$RUNNER_TEMP/colrv1-reference-audit.patch"
-          git apply "$RUNNER_TEMP/colrv1-reference-audit.patch"
+          glifo_manifest=$(cargo metadata --locked --format-version 1 | jq -er '.packages[] | select(.name == "glifo" and .version == "0.5.0") | .manifest_path')
+          glifo_candidate="$RUNNER_TEMP/glifo-0.5.0"
+          cp -R "$(dirname "$glifo_manifest")" "$glifo_candidate"
+          git -C "$glifo_candidate" apply --check "$RUNNER_TEMP/colrv1-reference-audit.patch"
+          git -C "$glifo_candidate" apply "$RUNNER_TEMP/colrv1-reference-audit.patch"
           mkdir -p "$SUMIE_SHOTS"
-          cargo test --locked --workspace --test text_oracle resolve_2x_uses_all_four_samples_and_keeps_bounds -- --exact --nocapture
-          cargo test --locked --workspace --test text_oracle colour_glyphs_are_vellos -- --exact --nocapture
+          cargo --config "patch.crates-io.glifo.path='$glifo_candidate'" test --offline --workspace --test text_oracle colour_glyphs_are_vellos -- --exact --nocapture
       - uses: actions/upload-artifact@v7
         if: ${{ always() }}
         with:
