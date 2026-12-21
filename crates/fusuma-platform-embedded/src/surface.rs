@@ -254,7 +254,7 @@ mod tests {
         s.row(1, 0, &mut row);
         assert_eq!(row, [0, 0xf800, 0]);
         let mut block = [9u16; 3];
-        s.rows(Block::band(1, 0, 3, ByteOrder::Native), &mut block);
+        s.rows(Block::band(0, 1, 3, ByteOrder::Native), &mut block);
         assert_eq!(block, row);
 
         #[cfg(feature = "rgba8")]
@@ -267,7 +267,7 @@ mod tests {
                 .unwrap();
             s.row(1, 0, &mut row);
             assert_eq!(row, [0, 0xf800, 0]);
-            s.rows(Block::band(1, 0, 3, ByteOrder::Native), &mut block);
+            s.rows(Block::band(0, 1, 3, ByteOrder::Native), &mut block);
             assert_eq!(block, row);
         }
     }
