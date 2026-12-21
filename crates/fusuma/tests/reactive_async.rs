@@ -7,8 +7,8 @@ use std::cell::RefCell;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::task::{Context, Poll, Wake, Waker};
 
 use fusuma::{
@@ -75,6 +75,8 @@ struct State {
     got: Vec<u32>,
     inbox: Inbox<String>,
     read: Option<String>,
+    /// A test can hold a thread until the runner has polled its future.
+    thread_gate: Option<Arc<Mutex<mpsc::Receiver<()>>>>,
 }
 
 struct Loader;
@@ -120,8 +122,17 @@ impl Program for Loader {
         }
         if id == 100 {
             let inbox = s.inbox.clone();
+            let gate = s.thread_gate.clone();
             return work(async move {
-                inbox.put(blocking(|| String::from("a page")).await);
+                inbox.put(
+                    blocking(move || {
+                        if let Some(gate) = gate {
+                            gate.lock().unwrap().recv().unwrap();
+                        }
+                        String::from("a page")
+                    })
+                    .await,
+                );
                 Msg::Read
             });
         }
@@ -292,7 +303,10 @@ impl Bell {
 
 #[test]
 fn a_host_that_can_be_woken_is_and_is_not_asked_back_on_the_clock() {
-    let mut app = App1::new(100, 100);
+    let (release, gate) = mpsc::channel();
+    let mut initial = Loader::init();
+    initial.thread_gate = Some(Arc::new(Mutex::new(gate)));
+    let mut app = App1::with_state(initial, 100, 100);
     let bell = Arc::new(Bell::default());
     app.waker(Waker::from(Arc::clone(&bell)));
     assert_eq!(bell.rung(), 0);
@@ -320,11 +334,16 @@ fn a_host_that_can_be_woken_is_and_is_not_asked_back_on_the_clock() {
     app.send(Msg::Load(100));
     bell.rung();
     app.tick(1);
-    let mut waited = 0;
+    assert_eq!(app.working(), 1, "the blocked future has been polled");
+    assert_eq!(bell.rung(), 0, "the worker has not been released");
+    release.send(()).unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while bell.rung() == 0 {
-        assert!(waited < 30_000, "the thread never woke the host");
+        assert!(
+            std::time::Instant::now() < until,
+            "the thread never woke the host"
+        );
         std::thread::sleep(std::time::Duration::from_millis(1));
-        waited += 1;
     }
     app.tick(1);
     assert_eq!(app.state().read.as_deref(), Some("a page"));
