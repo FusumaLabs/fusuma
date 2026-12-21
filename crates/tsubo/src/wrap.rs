@@ -1295,6 +1295,31 @@ pub fn in_cell(place: SelfAlign, sized: bool, own: u32, area: u32, margins: u32)
     (width, dx)
 }
 
+/// Height and block-start offset of a single-row grid item. Block auto margins consume free space before alignment and
+/// prevent content-sized items from stretching; the booleans are physical top and bottom. Overflow leaves auto margins zero.
+#[inline]
+#[must_use]
+pub fn grid_block_with_auto(
+    align: CrossAlign,
+    fixed: Option<u32>,
+    own: u32,
+    area: u32,
+    margins: u32,
+    auto: (bool, bool),
+) -> (u32, u32) {
+    if !auto.0 && !auto.1 {
+        return in_line(align, fixed, own, area, margins);
+    }
+    let (height, _) = in_line(CrossAlign::Start, fixed, own, area, margins);
+    let free = area.saturating_sub(margins).saturating_sub(height);
+    let offset = match auto {
+        (true, true) => free / 2,
+        (true, false) => free,
+        (false, _) => 0,
+    };
+    (height, offset)
+}
+
 /// How tall a child is in its line and how far from the top of the line it begins. A child with a height of its own (`fixed`)
 /// keeps it, a stretched one is as tall as the line, any other as tall as it asks for (`own`); `Center` and `End` move it down.
 /// `line` is the height of the line and `margins` both margins of the child.

@@ -67,7 +67,8 @@ pub struct Style {
     /// Room around the box: left, top, right, bottom.
     pub margin: [u32; 4],
     /// Which margins are `auto`: left, top, right, bottom. In grids, the inline auto margins take free space before
-    /// `justify_self`, also for content-sized items; block-axis grid auto margins are not yet applied.
+    /// `justify_self`, also for content-sized items. Block auto margins take free space before `align_self` for single-row items;
+    /// auto margins of items spanning multiple grid rows are not yet applied.
     pub auto_margin: [bool; 4],
     /// The least width and height.
     pub min: Size,
@@ -1653,7 +1654,18 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
             _ => None,
         };
         let align = align_of(cs.align_self, st.align);
-        let (mut h, dy) = in_line(align, fixed, size.h, slot.line_h, m2h);
+        let (mut h, dy) = if grid.count() > 0 && cs.row_span <= 1 {
+            crate::wrap::grid_block_with_auto(
+                align,
+                fixed,
+                size.h,
+                slot.line_h,
+                m2h,
+                (cs.auto_margin[1], cs.auto_margin[3]),
+            )
+        } else {
+            in_line(align, fixed, size.h, slot.line_h, m2h)
+        };
         // A stretched child over several rows reaches down to the bottom of its last one: a copy of the walk goes on until
         // that row is known.
         if cs.row_span > 1
