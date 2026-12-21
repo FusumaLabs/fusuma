@@ -8160,7 +8160,13 @@ mod atlas_text_tests {
                 assert!(scene.draw_glyphs(run.run().font(), em, &glyphs, (2.0, 2.0)));
             }
         }
-        let pixels = scene.pixels().chunks_exact(4).map(|p| p[1]).collect();
+        let pixels = scene
+            .pixels()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p[1])
+            .collect();
         (layout.width().ceil() as u32, pixels)
     }
 

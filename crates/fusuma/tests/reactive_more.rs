@@ -475,7 +475,9 @@ fn regression_form_label_uses_body_role_and_keeps_interaction_and_idle() {
     ] {
         for colors in [palette.dark, palette.light] {
             for density in [fusuma::Density::Compact, fusuma::Density::Comfortable] {
-                for (width, scale) in [(140, 100), (240, 100), (240, 150)] {
+                // This fixture checks the complete label and hint; the smaller width must
+                // accommodate both after the container padding and em-sized text.
+                for (width, scale) in [(200, 100), (240, 100), (240, 150)] {
                     let theme = base.with_colors(colors).with_density(density).scaled(scale);
                     let bounds = Rect::new(0, 0, width, 180);
                     let mut tree = Tree::<16>::new();
