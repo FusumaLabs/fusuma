@@ -2,7 +2,7 @@
 
 use fusuma_ui::{Axis, BuildError, CrossAlign, Length, NodeId, Style, TextRole};
 
-use super::{Children, Cx, View, ViewMarker, column, text};
+use super::{Children, Cx, View, ViewMarker, text};
 
 /// A column of inspector property rows. The caller supplies a shared label width to each wide row.
 ///
@@ -14,9 +14,46 @@ use super::{Children, Cx, View, ViewMarker, column, text};
 /// ```
 #[must_use]
 pub fn property_grid<M: Clone, C: Children<M>>(rows: C) -> impl View<M> {
-    column(rows)
-        .width(Length::Fill(1))
-        .align(CrossAlign::Stretch)
+    TransactionalColumn {
+        children: rows,
+        style: Style::DEFAULT
+            .width(Length::Fill(1))
+            .align(CrossAlign::Stretch),
+    }
+}
+
+/// A column whose initial mount either installs all children or removes the new subtree.
+struct TransactionalColumn<C> {
+    children: C,
+    style: Style,
+}
+
+impl<C> ViewMarker for TransactionalColumn<C> {}
+impl<M: Clone, C: Children<M>> View<M> for TransactionalColumn<C> {
+    fn build<const N: usize, const K: usize>(
+        &self,
+        cx: &mut Cx<'_, M, N, K>,
+        parent: Option<NodeId>,
+    ) -> Result<NodeId, BuildError> {
+        let node = cx.tree.column(parent, self.style)?;
+        cx.tree.set_select_fx(node, None);
+        let handlers = cx.msgs.len();
+        let (shift, parts) = (cx.branch_shift, cx.parts);
+        if let Err(error) = self.children.build_all(cx, node) {
+            cx.tree.remove(node);
+            cx.msgs.truncate(handlers);
+            // Some Children implementations restore this context only on success.
+            (cx.branch_shift, cx.parts) = (shift, parts);
+            return Err(error);
+        }
+        Ok(node)
+    }
+
+    fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        cx.tree.set_style(node, self.style);
+        cx.tree.set_select_fx(node, None);
+        self.children.rebuild_all(cx, node);
+    }
 }
 
 /// One row: the editor is the direct, exact target of its label.
@@ -36,11 +73,21 @@ impl<M: Clone, V: View<M>> View<M> for Pair<'_, V> {
         parent: Option<NodeId>,
     ) -> Result<NodeId, BuildError> {
         let node = cx.tree.labelled_stack(parent, self.axis(), self.style())?;
-        let label = cx.tree.label(Some(node), self.label, TextRole::Caption)?;
-        cx.tree.set_style(label, self.label_style());
-        let editor = self.editor.build(cx, Some(node))?;
-        cx.tree.set_labelled_stack(node, self.axis(), label, editor);
-        Ok(node)
+        let handlers = cx.msgs.len();
+        let (shift, parts) = (cx.branch_shift, cx.parts);
+        let result = (|| {
+            let label = cx.tree.label(Some(node), self.label, TextRole::Caption)?;
+            cx.tree.set_style(label, self.label_style());
+            let editor = self.editor.build(cx, Some(node))?;
+            cx.tree.set_labelled_stack(node, self.axis(), label, editor);
+            Ok(node)
+        })();
+        if result.is_err() {
+            cx.tree.remove(node);
+            cx.msgs.truncate(handlers);
+            (cx.branch_shift, cx.parts) = (shift, parts);
+        }
+        result
     }
     fn rebuild<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
         if !cx.tree.is_labelled_stack(node) {
@@ -105,16 +152,16 @@ pub fn property_row<'a, M: Clone + 'a, V: View<M> + 'a>(
     narrow: bool,
     status: &'a str,
 ) -> impl View<M> + 'a {
-    column((
-        Pair {
-            label,
-            editor,
-            width: label_width,
-            narrow,
-        },
-        text(status).caption(),
-    ))
-    .width(Length::Fill(1))
-    .gap(2)
-    .padding(4)
+    TransactionalColumn {
+        children: (
+            Pair {
+                label,
+                editor,
+                width: label_width,
+                narrow,
+            },
+            text(status).caption(),
+        ),
+        style: Style::DEFAULT.width(Length::Fill(1)).gap(2).padding(4),
+    }
 }

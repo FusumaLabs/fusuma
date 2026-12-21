@@ -126,6 +126,15 @@ impl<M: Clone, const K: usize> Msgs<M, K> {
         }
     }
 
+    /// Discards registrations made after a failed subtree mount, retaining earlier handlers.
+    pub(crate) fn truncate(&mut self, len: usize) {
+        let len = len.min(self.len);
+        for slot in &mut self.slots[len..self.len] {
+            *slot = None;
+        }
+        self.len = len;
+    }
+
     /// How many handlers there are.
     #[must_use]
     pub const fn len(&self) -> usize {
