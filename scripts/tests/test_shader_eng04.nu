@@ -91,6 +91,79 @@ echo "test result: ok. 1 passed;"
     assert ($inside_raw.exit_code != 0)
     assert ($inside_raw.stderr | str contains 'output must be new and outside source')
     assert (not ($forbidden_raw | path exists))
+    # Existing symlink ancestors must not turn a new in-source destination into
+    # an apparent external one; test output and raw independently.
+    let alias = ($scratch | path join source-link)
+    ^ln -s $source $alias
+    let alias_output = ($alias | path join alias-output.json)
+    let alias_out_run = (with-env {PATH: ([$scratch] | append $env.PATH)} {
+        do { ^nu $runner --source $source --revision '1111111111111111111111111111111111111111' --binary $binary --sha256 $digest --output $alias_output --raw-dir ($scratch | path join alias-out-raw) --pairs 2 --batch 2 --samples 20 --timeout-seconds 5 --machine synthetic --conditions synthetic } | complete
+    })
+    assert ($alias_out_run.exit_code != 0)
+    assert ($alias_out_run.stderr | str contains 'output must be new and outside source')
+    assert (not ($alias_output | path exists))
+    let alias_raw = ($alias | path join missing raw)
+    let alias_raw_run = (with-env {PATH: ([$scratch] | append $env.PATH)} {
+        do { ^nu $runner --source $source --revision '1111111111111111111111111111111111111111' --binary $binary --sha256 $digest --output ($scratch | path join alias-raw.json) --raw-dir $alias_raw --pairs 2 --batch 2 --samples 20 --timeout-seconds 5 --machine synthetic --conditions synthetic } | complete
+    })
+    assert ($alias_raw_run.exit_code != 0)
+    assert ($alias_raw_run.stderr | str contains 'output must be new and outside source')
+    assert (not ($alias | path join missing | path exists))
+    # `..` after an existing symlink is resolved physically, not lexically:
+    # link/../indirect.json lands in source, not beside the link.
+    let inner = ($source | path join inner)
+    mkdir $inner
+    let inner_link = ($scratch | path join inner-link)
+    ^ln -s $inner $inner_link
+    let indirect = ([$inner_link '..' 'indirect.json'] | path join)
+    let indirect_run = (with-env {PATH: ([$scratch] | append $env.PATH)} {
+        do { ^nu $runner --source $source --revision '1111111111111111111111111111111111111111' --binary $binary --sha256 $digest --output $indirect --raw-dir ($scratch | path join indirect-raw) --pairs 2 --batch 2 --samples 20 --timeout-seconds 5 --machine synthetic --conditions synthetic } | complete
+    })
+    assert ($indirect_run.exit_code != 0)
+    assert ($indirect_run.stderr | str contains 'output must be new and outside source')
+    assert (not ($source | path join indirect.json | path exists))
+    # Dangling or looping links and traversal through a nonexistent parent are
+    # rejected before creating either output or invoking a child process.
+    let broken = ($scratch | path join broken)
+    let looping = ($scratch | path join looping)
+    ^ln -s ($scratch | path join absent-target) $broken
+    ^ln -s $looping $looping
+    for bad in [($broken | path join out.json) ($looping | path join out.json) ($binary | path join out.json) ([$scratch absent '..' out.json] | path join)] {
+        let bad_raw = ($scratch | path join $"bad-raw-(random uuid)")
+        let invalid = (with-env {PATH: ([$scratch] | append $env.PATH)} {
+            do { ^nu $runner --source $source --revision '1111111111111111111111111111111111111111' --binary $binary --sha256 $digest --output $bad --raw-dir $bad_raw --pairs 2 --batch 2 --samples 20 --timeout-seconds 5 --machine synthetic --conditions synthetic } | complete
+        })
+        assert ($invalid.exit_code != 0)
+        assert ($invalid.stderr | str contains 'cannot resolve output path')
+        assert (not ($bad_raw | path exists))
+    }
+    # Existing external symlinks are valid, including a new nested raw folder.
+    let outside = ($scratch | path join source-neighbor)
+    mkdir $outside
+    let outside_link = ($scratch | path join outside-link)
+    ^ln -s ($outside | path expand) $outside_link
+    let outside_output = ($outside_link | path join result.json)
+    let outside_raw = ($outside_link | path join nested raw)
+    let valid = (with-env {PATH: ([$scratch] | append $env.PATH)} {
+        do { ^nu $runner --source $source --revision '1111111111111111111111111111111111111111' --binary $binary --sha256 $digest --output $outside_output --raw-dir $outside_raw --pairs 2 --batch 2 --samples 20 --timeout-seconds 5 --machine synthetic --conditions synthetic } | complete
+    })
+    if $valid.exit_code != 0 { error make {msg: $"external alias rejected: ($valid.stderr)"} }
+    assert ($outside | path join result.json | path exists)
+    assert ($outside | path join nested raw '0-reuse.json' | path exists)
+    let existing = ($outside | path join result.json)
+    let existing_before = (open --raw $existing | hash sha256)
+    let already = (with-env {PATH: ([$scratch] | append $env.PATH)} {
+        do { ^nu $runner --source $source --revision '1111111111111111111111111111111111111111' --binary $binary --sha256 $digest --output $existing --raw-dir ($scratch | path join existing-raw) --pairs 2 --batch 2 --samples 20 --timeout-seconds 5 --machine synthetic --conditions synthetic } | complete
+    })
+    assert ($already.exit_code != 0)
+    assert ($already.stderr | str contains 'output must be new and outside source')
+    assert equal (open --raw $existing | hash sha256) $existing_before
+    let relative = (with-env {PATH: ([$scratch] | append $env.PATH)} {
+        cd $outside
+        do { ^nu $runner --source $source --revision '1111111111111111111111111111111111111111' --binary $binary --sha256 $digest --output '../relative.json' --raw-dir '../relative-raw' --pairs 2 --batch 2 --samples 20 --timeout-seconds 5 --machine synthetic --conditions synthetic } | complete
+    })
+    if $relative.exit_code != 0 { error make {msg: $"relative external path rejected: ($relative.stderr)"} }
+    assert ($scratch | path join relative.json | path exists)
     let r = (with-env {PATH: ([$scratch] | append $env.PATH)} {
         do { ^nu $runner --source $source --revision '1111111111111111111111111111111111111111' --binary $binary --sha256 $digest --output $artifact --raw-dir $raw --pairs 2 --batch 2 --samples 20 --timeout-seconds 5 --machine synthetic --conditions synthetic } | complete
     })

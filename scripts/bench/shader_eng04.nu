@@ -62,6 +62,47 @@ export def summarize [rows: list] {
     })
     $result | insert paired_parse_draw_over_reuse_median ($ratios | math median)
 }
+# Resolve each existing component before appending missing components. A plain
+# `path expand` leaves symlinked ancestors unresolved when the leaf is absent.
+# This is a preflight, not an atomic defense against concurrent path replacement;
+# run with operator-owned source and output directories.
+def new-path [value: string] {
+    let parts = ($value | path split)
+    if ($parts | is-empty) { fail 'invalid output path' }
+    mut base = (pwd | path expand --strict)
+    mut missing = []
+    for item in ($parts | enumerate) {
+        let part = $item.item
+        if $part == '/' and $item.index == 0 {
+            $base = '/'
+        } else if $part == '~' and $item.index == 0 {
+            $base = ('~' | path expand --strict)
+        } else if $part == '.' {
+            continue
+        } else if $part == '..' {
+            # Traversal through a nonexistent component is ambiguous and must
+            # not be normalized into a seemingly safe destination.
+            if ($missing | is-not-empty) { fail 'cannot resolve output path' }
+            $base = ($base | path dirname)
+        } else if ($missing | is-not-empty) {
+            $missing = ($missing | append $part)
+        } else {
+            if ($base | path type) != 'dir' { fail 'cannot resolve output path' }
+            let next = ([$base $part] | path join)
+            if ($next | path type) == null {
+                $missing = ($missing | append $part)
+            } else {
+                $base = (try { $next | path expand --strict } catch { fail 'cannot resolve output path' })
+            }
+        }
+    }
+    if ($missing | is-empty) { fail 'output must be new and outside source' }
+    [$base ...$missing] | path join
+}
+def inside [path: path, root: path] {
+    $root == '/' or $path == $root or ($path | str starts-with $"($root)/")
+}
+
 def check-source [root: path, revision: string] {
     if (command-output git ['-C' $root 'rev-parse' '--show-toplevel'] | path expand) != ($root | path expand) { fail 'source is not the worktree root' }
     if (command-output git ['-C' $root 'rev-parse' '--verify' 'HEAD^{commit}']) != $revision { fail 'wrong commit' }
@@ -80,14 +121,16 @@ def child [binary: path, digest: string, mode: string, batch: int, samples: int,
     {mode: $mode, result: $result, raw: $raw}
 }
 
-def main [--source: path, --revision: string, --binary: path, --sha256: string, --output: path, --raw-dir: path, --pairs: int = 10, --batch: int = 10, --samples: int = 20, --timeout-seconds: int = 180, --machine: string, --conditions: string] {
+# Keep destinations as strings: Nushell's `path` argument coercion removes `..`
+# before symlink resolution, changing the path that the caller supplied.
+def main [--source: path, --revision: string, --binary: path, --sha256: string, --output: string, --raw-dir: string, --pairs: int = 10, --batch: int = 10, --samples: int = 20, --timeout-seconds: int = 180, --machine: string, --conditions: string] {
     let required = [$source $revision $binary $sha256 $output $raw_dir $machine $conditions]
     if ($required | any {|x| $x == null }) { fail 'required flags missing; see --help' }
     if $revision !~ '^[0-9a-f]{40}$' or $sha256 !~ '^[0-9a-f]{64}$' or $pairs < 2 or ($pairs mod 2) != 0 or $batch < 1 or $batch > 1000 or $samples < 20 or $samples > 1000 or $timeout_seconds < 1 { fail 'invalid configuration' }
     if (($machine | str trim | is-empty) or ($conditions | str trim | is-empty)) { fail 'record machine and conditions' }
     if (command-output timeout ['--version']) !~ 'GNU coreutils' { fail 'GNU timeout required' }
-    let root = ($source | path expand); let out = ($output | path expand); let raw = ($raw_dir | path expand); let bin = ($binary | path expand)
-    if ($out | path exists) or ($raw | path exists) or ($out | str starts-with $"($root)/") or ($raw | str starts-with $"($root)/") { fail 'output must be new and outside source' }
+    let root = ($source | path expand); let out = (new-path $output); let raw = (new-path $raw_dir); let bin = ($binary | path expand)
+    if (inside $out $root) or (inside $raw $root) { fail 'output must be new and outside source' }
     check-source $root $revision
     if (sha $bin) != $sha256 { fail 'binary hash mismatch' }
     mkdir $raw
