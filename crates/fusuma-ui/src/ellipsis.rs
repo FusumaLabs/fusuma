@@ -234,6 +234,64 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "q2-label-probe")]
+    #[test]
+    fn q2_observes_the_same_ellipsized_label_as_the_renderer() {
+        use crate::q2_label_probe::{LabelDraw, with_label_observer};
+        use std::{cell::RefCell, string::String, vec::Vec};
+        struct ObservedLabel {
+            original: String,
+            shown: String,
+            x: i32,
+            role: TextRole,
+            style: TextStyle,
+            measured: Size,
+        }
+        std::thread_local! {
+            static SEEN: RefCell<Vec<ObservedLabel>> = const { RefCell::new(Vec::new()) };
+        }
+        fn capture(draw: LabelDraw<'_>) {
+            SEEN.with(|s| {
+                s.borrow_mut().push(ObservedLabel {
+                    original: draw.original.into(),
+                    shown: draw.shown.into(),
+                    x: draw.at.x,
+                    role: draw.role,
+                    style: draw.style,
+                    measured: draw.measured,
+                })
+            });
+        }
+        let mut r = Said(sumie::new(200, 80).unwrap(), Vec::new(), Vec::new());
+        let theme = Theme::DARK;
+        let mut tree = Tree::<8>::new();
+        let root = tree
+            .column(None, Style::new().align(CrossAlign::Start))
+            .unwrap();
+        let label = tree
+            .label(Some(root), "A label far too long for it", TextRole::Body)
+            .unwrap();
+        tree.set_style(label, Style::new().width(Length::Fixed(70)).padding(4));
+        tree.update(&r, &theme, Rect::new(0, 0, 200, 80));
+        SEEN.with(|s| s.borrow_mut().clear());
+        with_label_observer(capture, || tree.paint(&mut r, &theme).unwrap());
+        SEEN.with(|s| {
+            let seen = s.borrow();
+            assert_eq!(seen.len(), 1);
+            let observed = &seen[0];
+            assert_eq!(observed.original, "A label far too long for it");
+            assert_eq!(observed.shown, r.1[0]);
+            assert!(observed.shown.ends_with(DOTS));
+            assert_eq!(observed.x, r.2[0]);
+            assert_eq!(observed.role, TextRole::Body);
+            assert_eq!(observed.style, theme.text_style(TextRole::Body));
+            assert_eq!(
+                observed.measured,
+                r.0.measure_text(&observed.shown, &observed.style)
+            );
+        });
+    }
+
     #[test]
     fn a_label_narrower_than_its_text_is_drawn_with_an_ellipsis_that_fits_its_box() {
         let theme = Theme::DARK;

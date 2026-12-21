@@ -10,6 +10,8 @@ repository.workspace = true
 publish = false
 
 [features]
+# Temporary diagnostic for the existing desktop Q2 probe.
+q2-label-probe = ["fusuma/q2-label-probe"]
 default = ["fonts", "box-model", "vector", "charts", "code"]
 # Pinned boxes (the frosted card of the Effects page). Every node grows by 16 bytes with it, so a chip leaves it off.
 box-model = ["fusuma/box-model"]

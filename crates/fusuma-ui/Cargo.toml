@@ -13,6 +13,8 @@ keywords = ["gui", "toolkit", "layout", "embedded", "no-std"]
 categories = ["gui", "embedded", "no-std"]
 
 [features]
+# Temporary, std-only label draw observation for the Q2 gallery diagnostic.
+q2-label-probe = []
 # Text fields keep 250 bytes instead of 64. Every node of a tree grows by the difference, so leave it off on a chip.
 long-text = []
 # The box model of a style: least and most size, margin, `justify` and `align_self`. Every node grows by 16 bytes with it, so a chip leaves it off.

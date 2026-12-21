@@ -17,6 +17,8 @@ env_logger = { version = "0.11", default-features = false, features = ["auto-col
 
 # `cargo run -p fusuma-showcase-desktop --features accessibility`: the window tells a screen reader what is on it.
 [features]
+# Adds the gallery-owned live label report to FUSUMA_Q2_PROBE.
+q2-label-probe = ["fusuma-gallery/q2-label-probe"]
 accessibility = ["fusuma-platform-desktop/accessibility"]
 # `cargo run -p fusuma-showcase-desktop --features gpu -- --pixels gpu`: drawn by sumie's GPU engine, shown by the GPU.
 gpu = ["fusuma-platform-desktop/gpu"]
