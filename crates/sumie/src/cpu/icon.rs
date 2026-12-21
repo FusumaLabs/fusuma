@@ -126,16 +126,18 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
                 {
                     self.cover_outline(&o, ink)?;
                 }
-                let whole = fill::Outline::stroke_icon(
+                let whole = match fill::Outline::stroke_icon(
                     commands(shape.clone(), n),
                     width,
                     origin,
                     steps(size),
-                )
-                .ok();
+                ) {
+                    Ok(outline) => self.cover_outline(&outline, ink)?,
+                    Err(_) => false,
+                };
                 // Too many edges (or crossings of a line) for one outline: stroke it a command at a time, the round
-                // caps joining the pieces.
-                if !whole.is_some_and(|o| self.cover_outline(&o, ink).unwrap_or(true)) {
+                // caps joining the pieces. Target errors instead return immediately.
+                if !whole {
                     self.stroke_pieces(shape, n, width, origin, size, ink)?;
                 }
             }
