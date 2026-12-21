@@ -1041,6 +1041,8 @@ impl Wrap {
                 cur.spans.begin_row();
             }
             let (mut width, mut height, mut count, mut end) = (0u32, 0u32, 0u32, 0u32);
+            // Preserve an oversized first child's full width for the next comparison.
+            let mut exact_width = 0u64;
             let mut flexible = false;
             let mut d = at;
             while let Some(di) = d {
@@ -1074,17 +1076,17 @@ impl Wrap {
                         scrolls: false,
                     };
                     let (base, grows, shrinks) = kids.flow_hint(di, &n, &line);
-                    let outer = base.saturating_add(n.margin[0]).saturating_add(n.margin[2]);
-                    let add = if count > 0 {
-                        gap.saturating_add(outer)
-                    } else {
-                        outer
-                    };
-                    if count > 0 && width.saturating_add(add) > avail {
+                    // Compare in a wider type: saturation at u32::MAX would
+                    // make an overfull line appear to fit at u32::MAX.
+                    let outer = u64::from(base) + u64::from(n.margin[0]) + u64::from(n.margin[2]);
+                    let add = outer + if count > 0 { u64::from(gap) } else { 0 };
+                    let total = exact_width + add;
+                    if count > 0 && total > u64::from(avail) {
                         break;
                     }
-                    width = width.saturating_add(add);
-                    flexible |= grows || (shrinks && outer > avail);
+                    exact_width = total;
+                    width = total.min(u64::from(u32::MAX)) as u32;
+                    flexible |= grows || (shrinks && outer > u64::from(avail));
                 }
                 // A child that lies over rows below is as tall as them all: it does not set this row's height.
                 if cols == 0 || row_span <= 1 {
@@ -1348,6 +1350,46 @@ pub fn in_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overflowing_width_sum_does_not_fit_u32_max() {
+        struct Pair;
+        impl Cells for Pair {
+            type Id = usize;
+            fn first(&self) -> Option<usize> {
+                Some(0)
+            }
+            fn after(&self, id: usize) -> Option<usize> {
+                (id == 0).then_some(1)
+            }
+            fn cell(&self, _: usize) -> Cell {
+                Cell::new(Size::new(0x8000_0000, 1))
+            }
+        }
+        assert_eq!(Wrap::flow(1).size(&Pair, u32::MAX, false).h, 3);
+    }
+
+    #[test]
+    fn overflowing_first_child_is_not_forgotten_before_zero_width_child() {
+        struct Pair;
+        impl Cells for Pair {
+            type Id = usize;
+            fn first(&self) -> Option<usize> {
+                Some(0)
+            }
+            fn after(&self, id: usize) -> Option<usize> {
+                (id == 0).then_some(1)
+            }
+            fn cell(&self, id: usize) -> Cell {
+                let mut cell = Cell::new(Size::new(if id == 0 { u32::MAX } else { 0 }, 1));
+                if id == 0 {
+                    cell.margin[0] = 1;
+                }
+                cell
+            }
+        }
+        assert_eq!(Wrap::flow(0).size(&Pair, u32::MAX, false).h, 2);
+    }
 
     #[test]
     fn lay05_free_run_clear_one() {
