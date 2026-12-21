@@ -377,7 +377,9 @@ pub trait Nodes {
         let _ = (id, cell);
     }
     /// Bytes a dense grid's placement may use while it is worked out: one for every row of the tallest dense grid (never more
-    /// than its children's row spans added up). None by default, and a grid that needs more places its children in order.
+    /// than its children's row spans added up). None by default, and a grid that needs more places its children in order and
+    /// clears every in-flow child's stored cell. If the caller changes scratch capacity, it must [`mark`] each affected grid
+    /// before the next layout; a clean retained tree otherwise keeps its previous layout and cells.
     fn scratch(&mut self) -> &mut [u8] {
         &mut []
     }
@@ -775,8 +777,13 @@ fn pack<T: Nodes>(tree: &mut T, id: T::Id, cols: u8) {
     } else {
         tree.dense_index_mut(id).fill(None);
     }
-    if !fits && let Some(first) = first_in(tree, id) {
-        tree.set_cell(first, None);
+    if !fits {
+        // The first cell is the fallback sentinel, but the caller can observe every cell. Discard the whole partial pack.
+        let mut c = first_in(tree, id);
+        while let Some(ci) = c {
+            c = next_in(tree, ci);
+            tree.set_cell(ci, None);
+        }
     }
 }
 
