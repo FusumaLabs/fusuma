@@ -72,4 +72,6 @@ At `4b9f826`, the full quality gate, scoped clippy, 95 host/renderer library tes
 
 ## Release decision
 
+- [ ] **REG-01 · Offline registry consumer resolution:** The [indexed receipt slice](REGISTRY-INDEXED-RECEIPT.md) binds a self-reported first-prefix receipt and unexecuted 21-prefix job plan to the checked source/archive/index snapshot; it does not run Cargo or establish tool, execution or provenance claims. The current archive verifier rejects third-party `.crate` files, so do not bypass it to run consumers. A separately validated third-party inventory, safe isolated prefix views, archive/index dependency-edge reconciliation, guarded offline runner and actual checked receipts for all prefixes remain open, as do independent provenance and desktop GPU checks.
+
 No version bump, tag or publish until both reports are closed against this checklist and CI plus Codeberg mirror are green. Any scope deferral needs the owner's explicit approval recorded next to the open task; do not use lack of hardware as an automatic waiver. The Wayland desktop shell in [DESKTOP.md](DESKTOP.md) is separate, deferred to the owner's Linux machine.
