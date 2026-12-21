@@ -11,7 +11,7 @@ use crossterm::event::{self, Event, KeyCode, KeyModifiers};
 use fusuma::cells::{Cell, Depth, Grid};
 use fusuma::{App, CellTheme, Input};
 use fusuma_gallery::{Page, Showcase};
-use fusuma_platform_tui::{Terminal, map_event};
+use fusuma_platform_tui::{Terminal, map_event_for};
 
 fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -48,7 +48,7 @@ fn main() -> io::Result<()> {
                 if let Event::Resize(w, h) = ev {
                     term.resize(w, h);
                 }
-                if let Some(input) = map_event(&ev, app.wants_text()) {
+                if let Some(input) = map_event_for(&ev, &app) {
                     deliver(&mut app, input);
                 }
                 if !event::poll(Duration::ZERO)? {

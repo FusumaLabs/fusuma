@@ -408,6 +408,8 @@ fn key_name(key: Key) -> &'static str {
         Key::Cancel => "Escape",
         Key::Up => "Up",
         Key::Down => "Down",
+        Key::Home => "Home",
+        Key::End => "End",
         Key::Left => "Left",
         Key::Right => "Right",
     }
@@ -421,6 +423,8 @@ fn parse_key(name: &str) -> Option<Key> {
         "Escape" | "Cancel" => Key::Cancel,
         "Up" => Key::Up,
         "Down" => Key::Down,
+        "Home" => Key::Home,
+        "End" => Key::End,
         "Left" => Key::Left,
         "Right" => Key::Right,
         _ => return None,

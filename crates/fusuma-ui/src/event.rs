@@ -251,6 +251,10 @@ impl<const N: usize> Tree<N> {
                     return false;
                 }
                 self.set_active(i, true);
+                self.hierarchy_pressed = self
+                    .pointer
+                    .filter(|&p| self.hierarchy_disclosure_at(i, p))
+                    .map(|_| self.id_of(i));
                 if let Some(p) = self.pointer {
                     self.custom_pointer_at(i, crate::custom::PointerEvent::Down(p));
                 }
@@ -279,6 +283,7 @@ impl<const N: usize> Tree<N> {
                     return true;
                 }
                 self.set_active(i, false);
+                let pressed_disclosure = self.hierarchy_pressed.take() == Some(self.id_of(i));
                 if matches!(self.nodes[i].kind, Kind::Splitter { .. }) {
                     let source = self.id_of(i);
                     self.push_action(crate::Action {
@@ -291,7 +296,17 @@ impl<const N: usize> Tree<N> {
                     && !self.is_slider(i)
                     && !matches!(self.nodes[i].kind, Kind::TextInput { .. })
                 {
-                    self.activate(i);
+                    let released_disclosure = self
+                        .pointer
+                        .is_some_and(|p| self.hierarchy_disclosure_at(i, p));
+                    if pressed_disclosure && released_disclosure {
+                        self.hierarchy_disclose(i);
+                    } else if !pressed_disclosure
+                        && !released_disclosure
+                        && !self.hierarchy_pointer_select(i)
+                    {
+                        self.activate(i);
+                    }
                 }
                 true
             }

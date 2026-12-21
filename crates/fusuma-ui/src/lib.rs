@@ -31,6 +31,7 @@ mod generated;
 mod gesture;
 mod glass;
 mod hidden;
+mod hierarchy;
 mod iconed;
 mod ids;
 mod layers;
@@ -70,6 +71,8 @@ mod theme;
 mod toast;
 mod transition;
 mod tree;
+/// Controlled, allocation-free navigation decisions for hierarchical views.
+pub mod tree_navigation;
 mod virtual_list;
 mod wake;
 mod widgets;

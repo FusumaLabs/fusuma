@@ -17,6 +17,8 @@ pub enum Handler<M> {
     /// Like `Toggle`, with a number the view gave the node (which field of a form built at run time): the message is made from
     /// the number and the new state.
     ToggleOf(u16, fn(u16, bool) -> M),
+    /// A controlled toggle identified by an application-owned 32-bit key.
+    ToggleKey(u32, fn(u32, bool) -> M),
     /// Like `Value`, with the node's number.
     ValueOf(u16, fn(u16, u16) -> M),
     /// Like `Text`, with the node's number.
@@ -186,6 +188,7 @@ impl<M: Clone, const K: usize> Msgs<M, K> {
                 (Handler::Press(m), ActionKind::Clicked | ActionKind::Selected) => Some(m.clone()),
                 (Handler::Toggle(f), ActionKind::Toggled(on)) => Some(f(on)),
                 (Handler::ToggleOf(id, f), ActionKind::Toggled(on)) => Some(f(*id, on)),
+                (Handler::ToggleKey(id, f), ActionKind::Toggled(on)) => Some(f(*id, on)),
                 (Handler::ValueOf(id, f), ActionKind::Changed(v)) => Some(f(*id, v)),
                 (Handler::TextOf(id, f), ActionKind::TextChanged) => {
                     Some(f(*id, tree.text(action.source)?))

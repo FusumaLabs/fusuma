@@ -1294,7 +1294,7 @@ pub(crate) const NOT_PLACED: u32 = u32::MAX;
 /// What a node is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
-    Stack(Axis),
+    Stack(Axis, Option<SmallText>),
     /// A row that wraps: children go left to right and a child that does not fit starts the next line. `wrap_w` is the width
     /// it was last laid out at ([`NOT_PLACED`] until the first pass), which a line's breaks depend on.
     Flow {
@@ -1357,6 +1357,8 @@ pub(crate) enum Kind {
         selected: bool,
         /// An icon before the text.
         icon: Option<Icon>,
+        /// Hierarchy metadata, present only for a native tree row.
+        hierarchy: Option<crate::hierarchy::RowMeta>,
     },
     /// One tab of a tab bar: the tabs that share a parent are one group with at most one selected, like list items.
     Tab {
@@ -1837,12 +1839,16 @@ pub struct Tree<const N: usize> {
     pub(crate) pointer: Option<Point>,
     /// The widget that gets the release of a press.
     pub(crate) captured: Option<NodeId>,
+    /// The hierarchy disclosure slot that received the current pointer press, if any.
+    pub(crate) hierarchy_pressed: Option<NodeId>,
     /// A press inside a scroll container, which becomes a scroll when dragged far enough.
     pub(crate) drag: Option<Drag>,
     /// What a scroll container is doing after a finger let go: a fling, or a bounce back from an end.
     pub(crate) motion: Option<crate::scrollphys::Motion>,
     /// A press stopped a moving scroll: the lift after it is not a click.
     pub(crate) caught: bool,
+    /// A focus request to apply after disabled state has been updated.
+    pub(crate) pending_focus: Option<NodeId>,
     /// A widget to scroll into view at the next layout.
     pub(crate) pending_reveal: Option<NodeId>,
     /// Where the next character of the focused text field will appear, as of the last layout.
@@ -2010,9 +2016,11 @@ impl<const N: usize> Tree<N> {
             backdrop: crate::Backdrop::None,
             pointer: None,
             captured: None,
+            hierarchy_pressed: None,
             drag: None,
             motion: None,
             caught: false,
+            pending_focus: None,
             pending_reveal: None,
             caret: None,
             preedit: InputText::EMPTY,
@@ -2279,7 +2287,7 @@ impl<const N: usize> Tree<N> {
                 let i = self.slot(p).ok_or(BuildError::NoSuchParent)?;
                 if !matches!(
                     self.nodes[i].kind,
-                    Kind::Stack(_)
+                    Kind::Stack(_, _)
                         | Kind::Flow { .. }
                         | Kind::Scroll { .. }
                         | Kind::Dialog { .. }
@@ -2360,7 +2368,7 @@ impl<const N: usize> Tree<N> {
     /// # Errors
     /// [`BuildError`] when the node cannot be added there.
     pub fn column(&mut self, parent: Option<NodeId>, style: Style) -> Result<NodeId, BuildError> {
-        self.add(parent, Kind::Stack(Axis::Column), style)
+        self.add(parent, Kind::Stack(Axis::Column, None), style)
     }
 
     /// Adds a row.
@@ -2368,7 +2376,7 @@ impl<const N: usize> Tree<N> {
     /// # Errors
     /// [`BuildError`] when the node cannot be added there.
     pub fn row(&mut self, parent: Option<NodeId>, style: Style) -> Result<NodeId, BuildError> {
-        self.add(parent, Kind::Stack(Axis::Row), style)
+        self.add(parent, Kind::Stack(Axis::Row, None), style)
     }
 
     /// Adds a row that wraps onto more lines when its children do not fit its width: `gap` is between children and between
@@ -2387,7 +2395,7 @@ impl<const N: usize> Tree<N> {
         let style = {
             let in_row = parent
                 .and_then(|p| self.slot(p))
-                .is_some_and(|p| matches!(self.nodes[p].kind, Kind::Stack(Axis::Row)));
+                .is_some_and(|p| matches!(self.nodes[p].kind, Kind::Stack(Axis::Row, _)));
             let gives_way =
                 in_row && style.shrink_of() == 0 && style.wrapping() != Intrinsic::MaxContent;
             if gives_way { style.shrink(1) } else { style }
@@ -2625,6 +2633,7 @@ impl<const N: usize> Tree<N> {
                 text: SmallText::new(text),
                 selected: false,
                 icon: None,
+                hierarchy: None,
             },
             Style::DEFAULT,
         )?;
@@ -2928,7 +2937,7 @@ impl<const N: usize> Tree<N> {
         // It takes the whole of the other side: the height of a row, the width of a column.
         let in_column = parent
             .and_then(|p| self.slot(p))
-            .is_some_and(|i| matches!(self.nodes[i].kind, Kind::Stack(Axis::Column)));
+            .is_some_and(|i| matches!(self.nodes[i].kind, Kind::Stack(Axis::Column, _)));
         let style = if in_column {
             Style::DEFAULT.width(Length::Fill(1))
         } else {

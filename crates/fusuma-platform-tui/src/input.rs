@@ -4,7 +4,7 @@ use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use fusuma::render::Point;
-use fusuma::{Edit, Input, InputText, Key, Pointer, wheel_pixels};
+use fusuma::{App, Edit, Input, InputText, Key, Pointer, Role, wheel_pixels};
 
 /// Rows a wheel notch scrolls: a layout in cells is one row a line.
 pub const WHEEL_ROWS: i32 = 3;
@@ -24,6 +24,38 @@ pub fn map_event(event: &Event, wants_text: bool) -> Option<Input> {
         }),
         _ => None,
     }
+}
+
+/// Maps a terminal event with focused application context. Modified navigation/activation
+/// chords are not downgraded to bare keys while a hierarchy row owns focus. The caller can
+/// still inspect the original event for shortcuts. [`map_event`] preserves its legacy contract.
+#[must_use]
+pub fn map_event_for<A: App>(event: &Event, app: &A) -> Option<Input> {
+    let wants_text = app.wants_text();
+    if let Event::Key(k) = event
+        && !wants_text
+        && k.modifiers.intersects(
+            KeyModifiers::SHIFT | KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER,
+        )
+        && matches!(
+            k.code,
+            KeyCode::Up
+                | KeyCode::Down
+                | KeyCode::Left
+                | KeyCode::Right
+                | KeyCode::Home
+                | KeyCode::End
+                | KeyCode::Enter
+                | KeyCode::Char(' ')
+        )
+    {
+        let mut focused_tree_item = false;
+        app.semantics(&mut |s| focused_tree_item |= s.focused && s.role == Role::TreeItem);
+        if focused_tree_item {
+            return None;
+        }
+    }
+    map_event(event, wants_text)
 }
 
 fn map_key(k: &KeyEvent, wants_text: bool) -> Option<Input> {
@@ -69,8 +101,10 @@ fn map_key(k: &KeyEvent, wants_text: bool) -> Option<Input> {
         KeyCode::Right => Some(Input::Key(Key::Right)),
         KeyCode::Backspace => edit(Edit::Backspace),
         KeyCode::Delete => edit(Edit::Delete),
-        KeyCode::Home => edit(Edit::Home(shift)),
-        KeyCode::End => edit(Edit::End(shift)),
+        KeyCode::Home if wants_text => edit(Edit::Home(shift)),
+        KeyCode::End if wants_text => edit(Edit::End(shift)),
+        KeyCode::Home => Some(Input::Key(Key::Home)),
+        KeyCode::End => Some(Input::Key(Key::End)),
         _ => None,
     }
 }
@@ -101,6 +135,89 @@ mod tests {
         key(code, KeyModifiers::NONE)
     }
 
+    struct FocusApp {
+        tree: fusuma::Tree<12>,
+    }
+    impl App for FocusApp {
+        fn pointer(&mut self, _: fusuma::Pointer) {}
+        fn key(&mut self, _: fusuma::Key) {}
+        fn wants_text(&self) -> bool {
+            self.tree.wants_text()
+        }
+        fn semantics(&self, visit: &mut dyn FnMut(&fusuma::Semantic<'_>)) {
+            self.tree.semantics().for_each(|semantic| visit(&semantic));
+        }
+        fn tick(&mut self, _: u32) -> bool {
+            false
+        }
+        fn frame<R: fusuma::render::Renderer>(
+            &mut self,
+            _: &mut R,
+        ) -> Result<Option<fusuma::render::Rect>, R::Error> {
+            Ok(None)
+        }
+    }
+
+    #[test]
+    fn focused_tree_chords_are_scoped_without_changing_legacy_or_text() {
+        let mut tree = fusuma::Tree::<12>::new();
+        let root = tree.column(None, fusuma::Style::new()).unwrap();
+        let group = tree
+            .hierarchy(Some(root), "Outline", fusuma::Style::new())
+            .unwrap();
+        let item = tree
+            .hierarchy_item(Some(group), "Room", 0, None, true)
+            .unwrap();
+        let list = tree.list_item(Some(root), "Ordinary", false).unwrap();
+        let field = tree.text_input(Some(root), "abc").unwrap();
+        assert!(tree.focus(item));
+        let mut app = FocusApp { tree };
+        for code in [
+            KeyCode::Home,
+            KeyCode::End,
+            KeyCode::Up,
+            KeyCode::Down,
+            KeyCode::Left,
+            KeyCode::Right,
+        ] {
+            for modifiers in [
+                KeyModifiers::CONTROL,
+                KeyModifiers::ALT,
+                KeyModifiers::SUPER,
+                KeyModifiers::SHIFT,
+            ] {
+                let event = key(code, modifiers);
+                assert_eq!(map_event_for(&event, &app), None);
+                assert!(
+                    map_event(&event, false).is_some(),
+                    "legacy mapper unchanged"
+                );
+            }
+        }
+        assert_eq!(
+            map_event_for(&plain(KeyCode::Home), &app),
+            Some(Input::Key(Key::Home))
+        );
+        assert_eq!(
+            map_event_for(&key(KeyCode::Tab, KeyModifiers::SHIFT), &app),
+            Some(Input::Key(Key::Prev))
+        );
+        assert!(app.tree.focus(list));
+        assert_eq!(
+            map_event_for(&key(KeyCode::Right, KeyModifiers::CONTROL), &app),
+            Some(Input::Key(Key::Right))
+        );
+        assert!(app.tree.focus(field));
+        assert_eq!(
+            map_event_for(&key(KeyCode::Home, KeyModifiers::SHIFT), &app),
+            Some(Input::Edit(Edit::Home(true)))
+        );
+        assert_eq!(
+            map_event_for(&key(KeyCode::Right, KeyModifiers::CONTROL), &app),
+            Some(Input::Edit(Edit::WordRight(false)))
+        );
+    }
+
     #[test]
     fn keys_move_the_focus_and_press() {
         let k = |code| map_event(&plain(code), false);
@@ -116,6 +233,34 @@ mod tests {
         assert_eq!(k(KeyCode::Down), Some(Input::Key(Key::Down)));
         assert_eq!(k(KeyCode::Backspace), None, "no field: nothing to edit");
         assert_eq!(k(KeyCode::F(5)), None);
+    }
+
+    #[test]
+    fn home_and_end_navigate_without_overriding_text_editing() {
+        assert_eq!(
+            map_event(&plain(KeyCode::Home), false),
+            Some(Input::Key(Key::Home))
+        );
+        assert_eq!(
+            map_event(&plain(KeyCode::End), false),
+            Some(Input::Key(Key::End))
+        );
+        assert_eq!(
+            map_event(&plain(KeyCode::Home), true),
+            Some(Input::Edit(Edit::Home(false)))
+        );
+        assert_eq!(
+            map_event(&plain(KeyCode::End), true),
+            Some(Input::Edit(Edit::End(false)))
+        );
+        assert_eq!(
+            map_event(&key(KeyCode::Home, KeyModifiers::SHIFT), true),
+            Some(Input::Edit(Edit::Home(true)))
+        );
+        assert_eq!(
+            map_event(&key(KeyCode::End, KeyModifiers::SHIFT), true),
+            Some(Input::Edit(Edit::End(true)))
+        );
     }
 
     #[test]

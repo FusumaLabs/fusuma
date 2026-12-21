@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Hierarchy accessibility overlay fixture</title>
+<style>html,body{margin:0;width:100%;height:100%}canvas{width:100%;height:100%}#result{position:fixed;top:0;right:0;background:white;z-index:10000}</style>
+<canvas id="fusuma"></canvas><pre id="result">RUNNING</pre>
+<script type="module">
+// Serve alongside wasm-bindgen --target web output for the hierarchy_fixture example.
+// This dispatches to actual DOM treeitems, not the canvas listener or Tree::key directly.
+import init from './hierarchy_fixture.js';
+const result = document.getElementById('result');
+const assert = (ok, message) => { if (!ok) throw new Error(message); };
+const wait = async (test, message) => {
+  for (let i = 0; i < 180; i++) {
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    if (test()) return;
+  }
+  throw new Error(message);
+};
+const items = () => [...document.querySelectorAll('[role="treeitem"]')];
+const byName = name => items().find(el => el.textContent === name);
+const shortcutStolen = () => [...document.querySelectorAll('[data-fid]')].some(el => el.childElementCount === 0 && el.textContent === 'Shortcut stolen');
+const key = (el, name) => {
+  const event = new KeyboardEvent('keydown', {key:name, bubbles:true, cancelable:true});
+  el.dispatchEvent(event);
+  assert(event.defaultPrevented, `${name} was not claimed by the treeitem`);
+};
+try {
+  await init();
+  await wait(() => byName('Scene'), 'tree did not mount');
+  const tree = document.querySelector('[role="tree"]');
+  assert(tree.getAttribute('aria-label') === 'Scene hierarchy', 'tree name');
+  assert(byName('Scene').getAttribute('aria-expanded') === 'false', 'initial collapsed state');
+  let leaked = 0;
+  document.addEventListener('keydown', () => leaked++);
+  byName('Scene').focus();
+  // Modified keys must bubble without a synthetic bare navigation or activation. The
+  // document listener is installed before ours, so this also exercises that path.
+  for (const [name, modifiers] of [
+    ['Home', {ctrlKey:true}], ['End', {metaKey:true}],
+    ['ArrowRight', {altKey:true}], ['ArrowDown', {shiftKey:true}],
+    ['Enter', {ctrlKey:true}], [' ', {metaKey:true}],
+  ]) {
+    const event = new KeyboardEvent('keydown', {key:name, bubbles:true, cancelable:true, ...modifiers});
+    byName('Scene').dispatchEvent(event);
+    assert(!event.defaultPrevented, `${name} chord was consumed`);
+  }
+  assert(leaked === 6, 'modified hierarchy chords did not bubble');
+  assert(byName('Scene').getAttribute('aria-expanded') === 'false', 'modified chord changed the tree');
+  assert(!shortcutStolen(), 'modified chord was downgraded to a global bare key');
+  leaked = 0;
+  key(byName('Scene'), 'ArrowRight');
+  await wait(() => byName('Camera') && byName('Scene').getAttribute('aria-expanded') === 'true', 'Right did not expand');
+  assert(!shortcutStolen(), 'global shortcut stole tree key');
+  assert(leaked === 0, 'overlay key leaked to document/canvas');
+  assert(items().filter(el => el.tabIndex === 0).length === 1, 'tree must have one tab stop');
+  key(byName('Scene'), 'ArrowDown');
+  await wait(() => document.activeElement === byName('Camera'), 'Down did not focus Camera');
+  key(byName('Camera'), 'ArrowDown');
+  await wait(() => document.activeElement === byName('Light 1'), 'Down did not skip disabled Mesh');
+  key(byName('Light 1'), 'End');
+  await wait(() => byName('Last object')?.getAttribute('aria-selected') === 'true' && document.activeElement === byName('Last object'), 'End did not select and focus last row');
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const last = byName('Last object');
+  assert(last.getAttribute('aria-level') === '2', 'logical child level');
+  const scroll = document.querySelector('[role="tree"]').parentElement;
+  const a = last.getBoundingClientRect(), b = scroll.getBoundingClientRect();
+  assert(a.top >= b.top - 1 && a.bottom <= b.bottom + 1, 'focused row was not revealed in scroll viewport');
+  key(last, 'Home');
+  await wait(() => document.activeElement === byName('Scene'), 'Home did not focus the root');
+  key(byName('Scene'), 'Enter');
+  await wait(() => !byName('Camera') && byName('Scene').getAttribute('aria-expanded') === 'false', 'Enter did not collapse exactly once');
+  assert(!shortcutStolen(), 'global shortcut was invoked');
+  assert(leaked === 0, 'tree keys leaked to the document');
+  result.textContent = 'PASS: hierarchy overlay keyboard, focus and reveal';
+  document.body.dataset.result = 'pass';
+} catch (error) {
+  result.textContent = `FAIL: ${error.stack || error}`;
+  document.body.dataset.result = 'fail';
+}
+</script>

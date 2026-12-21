@@ -1,6 +1,7 @@
 //! Checkbox, radio button, list item and progress bar: what pressing them does, how big they
 //! are and how they look.
 
+use fusuma_icons::Icon;
 use fusuma_render::{Color, PathCmd, Point, Rect, Renderer, Size, TextStyle};
 
 use crate::paint::centred;
@@ -57,6 +58,16 @@ impl<const N: usize> Tree<N> {
 
     pub(crate) fn activate(&mut self, i: usize) {
         if self.nodes[i].disabled_eff {
+            return;
+        }
+        if matches!(
+            self.nodes[i].kind,
+            Kind::ListItem {
+                hierarchy: Some(_),
+                ..
+            }
+        ) {
+            self.hierarchy_activate(i);
             return;
         }
         let source = self.id_of(i);
@@ -186,7 +197,7 @@ impl<const N: usize> Tree<N> {
         self.nodes[i].parent.is_some_and(|p| {
             matches!(
                 self.nodes[usize::from(p)].kind,
-                Kind::Stack(crate::tree::Axis::Column)
+                Kind::Stack(crate::tree::Axis::Column, _)
             )
         })
     }
@@ -583,8 +594,20 @@ impl<const N: usize> Tree<N> {
                 } else {
                     0
                 };
+                let tree_indent = match self.nodes[i].kind {
+                    Kind::ListItem {
+                        hierarchy: Some(row),
+                        ..
+                    } => row
+                        .depth
+                        .min(16)
+                        .saturating_add(1)
+                        .saturating_mul((theme.row() / 2).max(1)),
+                    _ => 0,
+                };
                 Size::new(
                     t.w.saturating_add(theme.pad_md().saturating_mul(2))
+                        .saturating_add(tree_indent)
                         .saturating_add(extra)
                         .saturating_add(bar)
                         .max(theme.compact_min_target()),
@@ -821,6 +844,7 @@ impl<const N: usize> Tree<N> {
                 text,
                 selected,
                 icon,
+                hierarchy,
             } => {
                 let state = self.widget_state(i);
                 let mut look = theme.item_in(n.class, state, selected);
@@ -857,7 +881,11 @@ impl<const N: usize> Tree<N> {
                 } else {
                     theme.decor.bar
                 };
-                let leading = side.saturating_add(bar);
+                let tree_indent = hierarchy.map_or(0, |row| {
+                    let (indent, unit) = row.slot(rect);
+                    indent.saturating_add(unit)
+                });
+                let leading = side.saturating_add(bar).saturating_add(tree_indent);
                 let room = rect.w.saturating_sub(leading.saturating_add(side));
                 let (m, shown) =
                     Self::fit_icon_text(r, theme, icon, selected, text.as_str(), room, &mut short);
@@ -868,6 +896,19 @@ impl<const N: usize> Tree<N> {
                     px(rect.x, leading)
                 };
                 let behind = look.fill.unwrap_or_else(|| self.behind(i, theme));
+                if let Some(row) = hierarchy
+                    && let Some(expanded) = row.expanded
+                {
+                    let disclosure = if expanded {
+                        Icon::ChevronDown
+                    } else {
+                        Icon::ChevronRight
+                    };
+                    let measure = Self::measure_icon_text(r, theme, Some(disclosure), false, "");
+                    let (indent, _) = row.slot(rect);
+                    let at = px(rect.x, indent);
+                    Self::paint_icon_text(r, theme, rect, at, measure, "", (label, behind))?;
+                }
                 Self::paint_icon_text(r, theme, rect, x, m, shown, (label, behind))?;
                 self.ring(i, r, theme, look.radius)
             }

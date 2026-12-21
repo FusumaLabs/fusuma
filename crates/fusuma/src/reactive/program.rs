@@ -713,6 +713,13 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> App for Runner<
     }
 
     fn key(&mut self, key: Key) {
+        // A focused hierarchy owns its navigation keys, including at a boundary; shortcuts
+        // must not steal arrows from it (and other focused widgets keep the existing policy).
+        if self.tree.scoped_hierarchy_key(key) {
+            self.collect_actions();
+            self.drain();
+            return;
+        }
         // A shortcut the program subscribed to takes the key before the widgets do.
         let mut consumed = false;
         for i in 0..self.active.len() {

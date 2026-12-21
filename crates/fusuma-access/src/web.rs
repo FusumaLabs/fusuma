@@ -20,6 +20,9 @@ struct Row {
     icon: Option<&'static str>,
     checked: Option<bool>,
     selected: Option<bool>,
+    tree_level: Option<u32>,
+    expanded: Option<bool>,
+    tree_tabstop: bool,
     value: Option<i32>,
     rect: Rect,
     depth: usize,
@@ -41,6 +44,9 @@ impl Row {
             icon: s.icon.map(|i| i.name()),
             checked: s.checked,
             selected: s.selected,
+            tree_level: s.level,
+            expanded: s.expanded,
+            tree_tabstop: false,
             value: s.value,
             rect: s.rect,
             depth: s.depth,
@@ -76,6 +82,7 @@ pub fn page_of(each: impl FnOnce(&mut dyn FnMut(&Semantic<'_>))) -> Page {
     let mut all: Vec<Row> = Vec::new();
     each(&mut |s| all.push(Row::of(s)));
     name_and_level(&mut all);
+    tree_tabstops(&mut all);
     let mut page = Page::default();
     let mut i = 0;
     while i < all.len() {
@@ -88,6 +95,36 @@ pub fn page_of(each: impl FnOnce(&mut dyn FnMut(&Semantic<'_>))) -> Page {
         .map(|s| s.name.clone())
         .unwrap_or_default();
     page
+}
+
+/// One DOM tab stop per hierarchy, matching keyboard focus in the native tree.
+fn tree_tabstops(all: &mut [Row]) {
+    for i in 0..all.len() {
+        if all[i].role != Role::Tree {
+            continue;
+        }
+        let depth = all[i].depth;
+        let mut first = None;
+        let mut selected = None;
+        let mut focused = None;
+        for (j, row) in all.iter().enumerate().skip(i + 1) {
+            if row.depth <= depth {
+                break;
+            }
+            if row.depth == depth + 1 && row.role == Role::TreeItem && !row.disabled {
+                first = first.or(Some(j));
+                if row.selected == Some(true) {
+                    selected = Some(j);
+                }
+                if row.focused {
+                    focused = Some(j);
+                }
+            }
+        }
+        if let Some(j) = focused.or(selected).or(first) {
+            all[j].tree_tabstop = true;
+        }
+    }
 }
 
 /// What the tree does not say: a heading's level is one more than the number of other depths that hold a heading above it (the
@@ -230,6 +267,7 @@ fn describe(s: &Row, parent: Role, inside: Role) -> (&'static str, String, Strin
         && !matches!(
             s.role,
             Role::Group
+                | Role::Tree
                 | Role::Spacer
                 | Role::Label
                 | Role::Heading
@@ -254,6 +292,33 @@ fn describe(s: &Row, parent: Role, inside: Role) -> (&'static str, String, Strin
                 Role::Tab => attr("role", "tablist"),
                 _ => {}
             }
+            "div"
+        }
+        Role::Tree => {
+            attr("role", "tree");
+            if !name.is_empty() {
+                attr("aria-label", &name);
+            }
+            "div"
+        }
+        Role::TreeItem => {
+            attr("role", "treeitem");
+            if let Some(level) = s.tree_level {
+                attr("aria-level", &level.to_string());
+            }
+            if let Some(expanded) = s.expanded {
+                attr("aria-expanded", on(expanded));
+            }
+            if let Some(selected) = s.selected {
+                attr("aria-selected", on(selected));
+            }
+            disabled(&mut a, s);
+            a.push_str(if s.tree_tabstop {
+                " tabindex=\"0\""
+            } else {
+                " tabindex=\"-1\""
+            });
+            text = name;
             "div"
         }
         Role::Label => {

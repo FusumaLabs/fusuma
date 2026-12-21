@@ -186,6 +186,9 @@ impl<const N: usize> Tree<N> {
     /// A paragraph or flow whose width came out other than the one it was measured at settles in a second, full pass.
     pub fn update<M: fusuma_render::Measure>(&mut self, renderer: &M, theme: &Theme, bounds: Rect) {
         self.update_disabled();
+        if let Some(id) = self.pending_focus.take() {
+            self.focus(id);
+        }
         if self.flat_cards != theme.decor.flat_cards {
             self.flat_cards = theme.decor.flat_cards;
             self.invalidate();
@@ -517,7 +520,7 @@ impl<const N: usize> Tree<N> {
         let mut above = n.parent;
         while let Some(p) = above {
             let p = &self.nodes[usize::from(p)];
-            if matches!(p.kind, Kind::Stack(Axis::Row)) {
+            if matches!(p.kind, Kind::Stack(Axis::Row, _)) {
                 less = less.saturating_add(self.taken_beside(p));
             }
             let [l, _, r, _] = p.style.margins();
@@ -711,7 +714,7 @@ impl<const N: usize> Tree<N> {
                 let text = size.h.saturating_sub(theme.pad_sm().saturating_mul(2));
                 (size.h / 2).saturating_add(share(text, 3, 10))
             }
-            Kind::Stack(_)
+            Kind::Stack(_, _)
             | Kind::Flow { .. }
             | Kind::Scroll { .. }
             | Kind::Dialog { .. }
@@ -805,9 +808,12 @@ impl<const N: usize> Tree<N> {
             | Kind::Toast { .. }
             | Kind::TextInput { .. } => self.measure_widget(i, renderer, theme),
             Kind::Custom { .. } => self.measure_custom(i, renderer, theme),
-            Kind::Stack(_) | Kind::Scroll { .. } | Kind::Dialog { .. } | Kind::Surface { .. } => {
+            Kind::Stack(_, _)
+            | Kind::Scroll { .. }
+            | Kind::Dialog { .. }
+            | Kind::Surface { .. } => {
                 let axis = match n.kind {
-                    Kind::Stack(axis) => axis,
+                    Kind::Stack(axis, _) => axis,
                     Kind::Scroll { x: true, .. } => Axis::Row,
                     _ => Axis::Column,
                 };
@@ -1296,7 +1302,7 @@ impl<const N: usize> Tree<N> {
     fn place_pinned(&mut self, i: usize) {
         if !matches!(
             self.nodes[i].kind,
-            Kind::Stack(_)
+            Kind::Stack(_, _)
                 | Kind::Scroll { .. }
                 | Kind::Dialog { .. }
                 | Kind::Surface { .. }
@@ -1335,7 +1341,7 @@ impl<const N: usize> Tree<N> {
     /// Puts the children of a stack, a scroll area, a dialog or a surface inside it, along its direction.
     fn place_in_flow(&mut self, i: usize) {
         let (axis, scrolls) = match self.nodes[i].kind {
-            Kind::Stack(axis) => (axis, false),
+            Kind::Stack(axis, _) => (axis, false),
             Kind::Scroll { x, .. } => (if x { Axis::Row } else { Axis::Column }, true),
             Kind::Dialog { .. } | Kind::Surface { .. } => (Axis::Column, false),
             _ => return,
@@ -4483,7 +4489,7 @@ mod tests {
                     _ => t.spacer(Some(parent), style),
                 };
                 if let Ok(id) = id
-                    && matches!(t.nodes[t.slot(id).unwrap()].kind, Kind::Stack(_))
+                    && matches!(t.nodes[t.slot(id).unwrap()].kind, Kind::Stack(_, _))
                 {
                     containers.push(id);
                 }
@@ -4497,7 +4503,7 @@ mod tests {
             t.update(&screen(), &THEME, bounds);
             for &c in &containers {
                 let i = t.slot(c).unwrap();
-                let Kind::Stack(axis) = t.nodes[i].kind else {
+                let Kind::Stack(axis, _) = t.nodes[i].kind else {
                     continue;
                 };
                 let (st, rect) = (t.nodes[i].style, t.nodes[i].rect);

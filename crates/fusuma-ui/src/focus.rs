@@ -18,6 +18,10 @@ pub enum Key {
     Down,
     /// The arrow towards the start.
     Up,
+    /// The first item of a focused hierarchy.
+    Home,
+    /// The last item of a focused hierarchy.
+    End,
     /// Enter or Space: presses the focused widget.
     Activate,
     /// Escape or a back button: asks to close the open dialog (it sends `Dismissed`); nothing else uses it.
@@ -37,6 +41,7 @@ impl<const N: usize> Tree<N> {
 
     /// Gives the focus to `target` (or takes it away with `None`), redrawing the two that change.
     pub(crate) fn set_focus(&mut self, target: Option<usize>, visible: bool) {
+        self.pending_focus = None;
         let new = target.map(|i| self.id_of(i));
         let changed = self.focus != new || self.focus_visible != visible;
         if !changed {
@@ -74,9 +79,21 @@ impl<const N: usize> Tree<N> {
         let cur = self.focus.and_then(|id| self.slot(id));
         let (mut first, mut last, mut before, mut after) = (None, None, None, None);
         let mut seen = false;
+        // Sibling rows share one target. Compute it once per hierarchy instead of scanning
+        // the entire hierarchy again for every row in the preorder walk.
+        let (mut cached_parent, mut cached_target) = (None, None);
         let mut at = Some(root);
         while let Some(i) = at {
-            if self.focusable(i) {
+            let stop = if let Some(parent) = self.hierarchy_parent(i) {
+                if cached_parent != Some(parent) {
+                    cached_parent = Some(parent);
+                    cached_target = self.hierarchy_tab_target(parent);
+                }
+                cached_target == Some(i)
+            } else {
+                true
+            };
+            if self.focusable(i) && stop {
                 first = first.or(Some(i));
                 last = Some(i);
                 if Some(i) == cur {
@@ -108,6 +125,15 @@ impl<const N: usize> Tree<N> {
         }
     }
 
+    /// Requests focus after the next disabled-state update, then reveals the target after layout.
+    /// A stale or disabled target is ignored; any intervening focus change cancels the request.
+    pub fn focus_after_update(&mut self, id: NodeId) {
+        if let Some(i) = self.slot(id) {
+            self.pending_focus = Some(id);
+            self.request(i, Flags::LAYOUT);
+        }
+    }
+
     /// Takes the focus away from whatever has it.
     pub fn clear_focus(&mut self) {
         self.set_focus(None, false);
@@ -128,6 +154,9 @@ impl<const N: usize> Tree<N> {
     /// The key pass: moves the focus or presses the focused widget. Like the pointer pass it only
     /// changes state and queues [`Action`](crate::Action)s.
     pub fn key(&mut self, key: Key) {
+        if self.scoped_hierarchy_key(key) {
+            return;
+        }
         // A custom widget with the focus is offered every key but the two that move the focus on (so it cannot trap it) and
         // Enter (which `activate` hands it). What it does not use goes on to the tree.
         if !matches!(key, Key::Next | Key::Prev | Key::Activate)
@@ -138,6 +167,7 @@ impl<const N: usize> Tree<N> {
             return;
         }
         match key {
+            Key::Home | Key::End => {}
             Key::Cancel => {
                 if self.dragging.is_some() {
                     self.drag_cancel();

@@ -37,6 +37,10 @@ pub enum Role {
     Progress,
     /// A row of a list.
     ListItem,
+    /// A hierarchy container.
+    Tree,
+    /// A row of a hierarchy.
+    TreeItem,
     /// A tab.
     Tab,
     /// A text field.
@@ -72,6 +76,10 @@ pub struct Semantic<'a> {
     pub checked: Option<bool>,
     /// Chosen, for a list item or a tab.
     pub selected: Option<bool>,
+    /// One-based hierarchy level, for a tree row.
+    pub level: Option<u32>,
+    /// Whether a hierarchy branch is expanded; leaves have no value.
+    pub expanded: Option<bool>,
     /// A slider's or a progress bar's value in thousandths; how far a scroll area is scrolled in pixels.
     pub value: Option<i32>,
     /// Where it is on the screen.
@@ -97,6 +105,10 @@ pub enum Assist<'a> {
     Click(NodeId),
     /// Move the keyboard focus to it.
     Focus(NodeId),
+    /// Request a hierarchy branch to expand or collapse.
+    Expand(NodeId, bool),
+    /// Deliver a navigation key to a named hierarchy row, bypassing global shortcuts.
+    TreeKey(NodeId, Key),
     /// Move a slider one step up (`1`) or down (`-1`).
     Step(NodeId, i32),
     /// Type this into a text field (it takes the focus first).
@@ -121,6 +133,8 @@ impl<const N: usize> Tree<N> {
     pub fn assist(&mut self, request: Assist<'_>) -> Assisted {
         let (Assist::Click(id)
         | Assist::Focus(id)
+        | Assist::Expand(id, _)
+        | Assist::TreeKey(id, _)
         | Assist::Step(id, _)
         | Assist::Type(id, _)
         | Assist::Reveal(id)) = request;
@@ -137,6 +151,27 @@ impl<const N: usize> Tree<N> {
         match request {
             Assist::Click(id) => done(self.activate_node(id)),
             Assist::Focus(id) => done(self.focus(id)),
+            Assist::Expand(id, expanded) => done(self.hierarchy_request_expand(id, expanded)),
+            Assist::TreeKey(id, key) => {
+                let Some(i) = self.slot(id) else {
+                    return Assisted::Gone;
+                };
+                if !matches!(
+                    key,
+                    Key::Up
+                        | Key::Down
+                        | Key::Left
+                        | Key::Right
+                        | Key::Home
+                        | Key::End
+                        | Key::Activate
+                ) || !self.hierarchy_member(i)
+                    || !self.focus(id)
+                {
+                    return Assisted::Ignored;
+                }
+                done(self.hierarchy_key(i, key))
+            }
             Assist::Step(id, by) => {
                 let Some(v) = self.slider_value(id) else {
                     // A custom widget is stepped with the arrow keys.
@@ -160,7 +195,14 @@ impl<const N: usize> Tree<N> {
                 Assisted::Done
             }
             Assist::Reveal(id) => {
-                self.scroll_to(id, 0);
+                if self.hierarchy_depth(id).is_some() {
+                    if let Some(i) = self.slot(id) {
+                        self.pending_reveal = Some(id);
+                        self.request(i, crate::tree::Flags::LAYOUT);
+                    }
+                } else {
+                    self.scroll_to(id, 0);
+                }
                 Assisted::Done
             }
         }
@@ -224,7 +266,10 @@ impl<const N: usize> Tree<N> {
             up = self.nodes[p].parent.map(usize::from);
         }
         let (role, name, hint, icon, checked, selected, value) = match &n.kind {
-            Kind::Stack(_) | Kind::Flow { .. } => (Role::Group, "", "", None, None, None, None),
+            Kind::Stack(_, Some(name)) => (Role::Tree, name.as_str(), "", None, None, None, None),
+            Kind::Stack(_, None) | Kind::Flow { .. } => {
+                (Role::Group, "", "", None, None, None, None)
+            }
             Kind::Spacer | Kind::Surface { .. } => (Role::Spacer, "", "", None, None, None, None),
             Kind::Label { text, role } => {
                 let r = match role {
@@ -265,8 +310,13 @@ impl<const N: usize> Tree<N> {
                 text,
                 selected,
                 icon,
+                hierarchy,
             } => (
-                Role::ListItem,
+                if hierarchy.is_some() {
+                    Role::TreeItem
+                } else {
+                    Role::ListItem
+                },
                 text.as_str(),
                 "",
                 *icon,
@@ -362,6 +412,10 @@ impl<const N: usize> Tree<N> {
                 (Role::ScrollArea, "", "", None, None, None, Some(*offset))
             }
         };
+        let hierarchy = match n.kind {
+            Kind::ListItem { hierarchy, .. } => hierarchy,
+            _ => None,
+        };
         Semantic {
             id,
             app_id: self.id_of_node(id),
@@ -371,6 +425,8 @@ impl<const N: usize> Tree<N> {
             icon,
             checked,
             selected,
+            level: hierarchy.map(|h| h.depth.saturating_add(1)),
+            expanded: hierarchy.and_then(|h| h.expanded),
             value,
             rect: n.rect,
             depth,

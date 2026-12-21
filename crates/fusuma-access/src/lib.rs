@@ -39,6 +39,8 @@ fn role(r: Role) -> AkRole {
         Role::Slider => AkRole::Slider,
         Role::Progress => AkRole::ProgressIndicator,
         Role::ListItem => AkRole::ListBoxOption,
+        Role::Tree => AkRole::Tree,
+        Role::TreeItem => AkRole::TreeItem,
         Role::Tab => AkRole::Tab,
         Role::TextField => AkRole::TextInput,
         Role::ScrollArea => AkRole::ScrollView,
@@ -81,6 +83,23 @@ fn node(s: &Semantic<'_>) -> Node {
     if let Some(on) = s.selected {
         n.set_selected(on);
     }
+    if let Some(level) = s.level {
+        n.set_level(level.saturating_sub(1) as usize);
+    }
+    if s.role == Role::TreeItem {
+        // Unlike a scroll container, a tree row reveals itself through its scroll ancestors.
+        n.add_action(Action::ScrollIntoView);
+    }
+    if let Some(expanded) = s.expanded {
+        n.set_expanded(expanded);
+        if !s.disabled {
+            n.add_action(if expanded {
+                Action::Collapse
+            } else {
+                Action::Expand
+            });
+        }
+    }
     if s.disabled {
         n.set_disabled();
     }
@@ -107,6 +126,7 @@ fn node(s: &Semantic<'_>) -> Node {
         | Role::Radio
         | Role::Switch
         | Role::ListItem
+        | Role::TreeItem
         | Role::Tab
         | Role::Menu => {
             if !s.disabled {
@@ -122,6 +142,7 @@ fn node(s: &Semantic<'_>) -> Node {
         && !matches!(
             s.role,
             Role::Group
+                | Role::Tree
                 | Role::Spacer
                 | Role::Label
                 | Role::Heading
@@ -214,6 +235,8 @@ pub fn assist_of(request: &ActionRequest) -> Option<(NodeId, Assist<'_>)> {
     let a = match request.action {
         Action::Click => Assist::Click(id),
         Action::Focus => Assist::Focus(id),
+        Action::Expand => Assist::Expand(id, true),
+        Action::Collapse => Assist::Expand(id, false),
         Action::Increment => Assist::Step(id, 1),
         Action::Decrement => Assist::Step(id, -1),
         Action::ReplaceSelectedText => match &request.data {

@@ -171,7 +171,7 @@ impl<const N: usize> Tree<N> {
             || self.is_inside(to, i)
             || !matches!(
                 self.nodes[to].kind,
-                Kind::Stack(_)
+                Kind::Stack(_, _)
                     | Kind::Flow { .. }
                     | Kind::Scroll { .. }
                     | Kind::Dialog { .. }

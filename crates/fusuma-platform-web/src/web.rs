@@ -499,6 +499,33 @@ fn install_a11y<A: App + 'static>(state: &Shared<A>) {
     let st = state.clone();
     listen(&target, "keydown", move |e: KeyboardEvent| {
         let key = e.key();
+        // A treeitem owns its navigation keys; dispatch straight to that row, never through
+        // the document/canvas shortcut path. This also establishes native focus and reveal.
+        if let Some((id, el)) = widget_at(e.target())
+            && el.get_attribute("role").as_deref() == Some("treeitem")
+        {
+            // A chord belongs to the page/application, not to the tree's bare-key path.
+            // Return before generic Enter/Space activation too; do not prevent or stop it.
+            if e.is_composing() || e.shift_key() || e.ctrl_key() || e.alt_key() || e.meta_key() {
+                return;
+            }
+            let key = match key.as_str() {
+                "ArrowUp" => Some(Key::Up),
+                "ArrowDown" => Some(Key::Down),
+                "ArrowLeft" => Some(Key::Left),
+                "ArrowRight" => Some(Key::Right),
+                "Home" => Some(Key::Home),
+                "End" => Some(Key::End),
+                "Enter" | " " => Some(Key::Activate),
+                _ => None,
+            };
+            if let Some(key) = key {
+                e.prevent_default();
+                e.stop_propagation();
+                assist(&st, fusuma::Assist::TreeKey(id, key));
+                return;
+            }
+        }
         // A slider moves a step with the arrow keys; the page does it itself, so the canvas's own keys do not move it twice.
         let by = match key.as_str() {
             "ArrowRight" | "ArrowUp" => 1,
@@ -649,6 +676,16 @@ fn app_scrolls<A: App + 'static>(state: &Shared<A>, p: Point, x: bool, d: i32) -
     state.borrow().shell.app.scrolls_at(p, x, d)
 }
 
+// Only the keys owned by a hierarchy are guarded; other widgets and Shift+Tab
+// keep their existing behavior. The caller checks whether a tree item has focus.
+fn modified_hierarchy_key(ev: &KeyboardEvent) -> bool {
+    (ev.shift_key() || ev.ctrl_key() || ev.alt_key() || ev.meta_key())
+        && matches!(
+            ev.key().as_str(),
+            "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Home" | "End" | "Enter" | " "
+        )
+}
+
 /// A key as input, or `None` for what the app does not use. `wants_text`: a text field has the focus, so typing
 /// arrives through the text area and the edit keys edit.
 fn key_input(ev: &KeyboardEvent, wants_text: bool) -> Option<Input> {
@@ -669,8 +706,10 @@ fn key_input(ev: &KeyboardEvent, wants_text: bool) -> Option<Input> {
         "ArrowRight" => Some(Input::Key(Key::Right)),
         "Backspace" => edit(Edit::Backspace),
         "Delete" => edit(Edit::Delete),
-        "Home" => edit(Edit::Home(shift)),
-        "End" => edit(Edit::End(shift)),
+        "Home" if wants_text => edit(Edit::Home(shift)),
+        "End" if wants_text => edit(Edit::End(shift)),
+        "Home" => Some(Input::Key(Key::Home)),
+        "End" => Some(Input::Key(Key::End)),
         k if ctrl && wants_text && k.eq_ignore_ascii_case("a") => edit(Edit::SelectAll),
         k if ctrl && wants_text && k.eq_ignore_ascii_case("z") => {
             edit(if shift { Edit::Redo } else { Edit::Undo })
@@ -807,6 +846,15 @@ fn install<A: App + 'static>(state: &Shared<A>) {
             return;
         }
         let wants = st.borrow().shell.app.wants_text();
+        if !wants && modified_hierarchy_key(&e) {
+            let mut focused_tree_item = false;
+            st.borrow().shell.app.semantics(&mut |s| {
+                focused_tree_item |= s.focused && s.role == fusuma::Role::TreeItem;
+            });
+            if focused_tree_item {
+                return;
+            }
+        }
         if let Some(input) = key_input(&e, wants) {
             e.prevent_default();
             send(&st, input);

@@ -14,6 +14,7 @@ mod custom;
 mod dynamic;
 mod env;
 mod extra;
+mod hierarchy;
 mod host;
 mod keyed;
 mod leaf;
@@ -63,6 +64,7 @@ pub use extra::{
     navigation_drawer, number_stepper, otp_input, range_ordered, range_slider, rich_tooltip,
     stepped, swatch_picker, swatch_surface, tag_field, tooltip,
 };
+pub use hierarchy::{Hierarchy, HierarchyRow, hierarchy};
 pub use host::Host;
 pub use keyed::{
     Custom, Each, Either, Either3, Either4, Imperative, Lazy, Memo, each, imperative, lazy, memo,

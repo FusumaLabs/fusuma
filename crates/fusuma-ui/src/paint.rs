@@ -457,7 +457,7 @@ impl<const N: usize> Tree<N> {
             return Ok(());
         }
         match n.kind {
-            Kind::Stack(_) | Kind::Flow { .. } | Kind::Scroll { .. } => {
+            Kind::Stack(_, _) | Kind::Flow { .. } | Kind::Scroll { .. } => {
                 if let Some(color) = theme.surface_in(n.class, n.style.background) {
                     // A lifted box is drawn inside the room it keeps for what is under it.
                     let level = crate::Theme::resolve_elevation(

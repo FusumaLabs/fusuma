@@ -131,6 +131,18 @@ pub(crate) fn route_key<A: App>(
         shell.input(Input::Edit(edit));
         return;
     }
+    // A modified navigation/activation chord that was not claimed by the app must not be
+    // downgraded into a bare hierarchy key. Other widgets retain their existing key routing.
+    let modified = modifiers.shift || modifiers.control || modifiers.alt || modifiers.super_key;
+    if !wants && modified && hierarchy_chord(key) {
+        let mut focused_tree_item = false;
+        shell.app.semantics(&mut |s| {
+            focused_tree_item |= s.focused && s.role == fusuma::Role::TreeItem;
+        });
+        if focused_tree_item {
+            return;
+        }
+    }
     if let Some(text) = typed_text(text, command) {
         shell.inputs(fusuma::text_inputs(text));
         return;
@@ -138,6 +150,23 @@ pub(crate) fn route_key<A: App>(
     if let Some(key) = map_key(key, modifiers.shift) {
         shell.input(Input::Key(key));
     }
+}
+
+// Only keys a hierarchy owns; Shift+Tab and unrelated controls keep their old route.
+fn hierarchy_chord(key: &WKey) -> bool {
+    matches!(
+        key,
+        WKey::Named(
+            NamedKey::ArrowUp
+                | NamedKey::ArrowDown
+                | NamedKey::ArrowLeft
+                | NamedKey::ArrowRight
+                | NamedKey::Home
+                | NamedKey::End
+                | NamedKey::Enter
+                | NamedKey::Space
+        )
+    ) || matches!(key, WKey::Character(c) if c.as_str() == " ")
 }
 
 /// The key a window key event means to the toolkit, if any. Tab moves the focus (Shift+Tab back), the arrows
@@ -150,6 +179,8 @@ pub fn map_key(key: &WKey, shift: bool) -> Option<Key> {
         WKey::Named(NamedKey::ArrowUp) => Some(Key::Up),
         WKey::Named(NamedKey::ArrowLeft) => Some(Key::Left),
         WKey::Named(NamedKey::ArrowRight) => Some(Key::Right),
+        WKey::Named(NamedKey::Home) => Some(Key::Home),
+        WKey::Named(NamedKey::End) => Some(Key::End),
         // Space is text: a text field types it, anything else is pressed by it (the toolkit decides).
         WKey::Named(NamedKey::Enter) => Some(Key::Activate),
         // Android Back is BrowserBack in winit; like Escape it dismisses a dialog.
@@ -348,6 +379,7 @@ mod tests {
         edits: Vec<Edit>,
         focused: bool,
         consume: bool,
+        tree: Option<fusuma::Tree<8>>,
     }
 
     impl App for TestApp {
@@ -367,6 +399,11 @@ mod tests {
         }
         fn wants_text(&self) -> bool {
             self.focused
+        }
+        fn semantics(&self, visit: &mut dyn FnMut(&fusuma::Semantic<'_>)) {
+            if let Some(tree) = &self.tree {
+                tree.semantics().for_each(|semantic| visit(&semantic));
+            }
         }
         fn tick(&mut self, _: u32) -> bool {
             false
@@ -517,6 +554,153 @@ mod tests {
     }
 
     #[test]
+    fn modified_hierarchy_chords_reach_shortcuts_but_not_bare_navigation() {
+        let mut tree = fusuma::Tree::<8>::new();
+        let root = tree
+            .hierarchy(None, "Outline", fusuma::Style::new())
+            .unwrap();
+        let row = tree
+            .hierarchy_item(Some(root), "Room", 0, Some(false), true)
+            .unwrap();
+        assert!(tree.focus(row));
+        let mut shell = Shell::new(TestApp {
+            tree: Some(tree),
+            ..Default::default()
+        });
+        let mut clip = TestClipboard::default();
+        for (key, modifiers) in [
+            (
+                NamedKey::Home,
+                Modifiers {
+                    control: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                NamedKey::End,
+                Modifiers {
+                    super_key: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                NamedKey::ArrowRight,
+                Modifiers {
+                    alt: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                NamedKey::ArrowDown,
+                Modifiers {
+                    shift: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                NamedKey::Enter,
+                Modifiers {
+                    control: true,
+                    ..Default::default()
+                },
+            ),
+        ] {
+            route_key(
+                &mut shell,
+                &mut clip,
+                &WKey::Named(key),
+                None,
+                modifiers,
+                false,
+                false,
+            );
+        }
+        assert_eq!(shell.app.shortcuts.len(), 5, "offered to the app first");
+        assert!(
+            shell.app.keys.is_empty(),
+            "unhandled chords cannot become bare tree keys"
+        );
+        shell.app.consume = true;
+        route_key(
+            &mut shell,
+            &mut clip,
+            &WKey::Named(NamedKey::Home),
+            None,
+            Modifiers {
+                control: true,
+                ..Default::default()
+            },
+            false,
+            false,
+        );
+        assert_eq!(
+            shell.app.shortcuts.len(),
+            6,
+            "handled chord is offered once"
+        );
+        assert!(
+            shell.app.keys.is_empty(),
+            "handled chord is never navigated"
+        );
+        shell.app.consume = false;
+        route_key(
+            &mut shell,
+            &mut clip,
+            &WKey::Named(NamedKey::Home),
+            None,
+            Modifiers::default(),
+            false,
+            false,
+        );
+        route_key(
+            &mut shell,
+            &mut clip,
+            &WKey::Named(NamedKey::Tab),
+            None,
+            Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+            false,
+            false,
+        );
+        assert_eq!(shell.app.keys, [Key::Home, Key::Prev]);
+        shell.app.focused = true;
+        route_key(
+            &mut shell,
+            &mut clip,
+            &WKey::Named(NamedKey::Home),
+            None,
+            Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+            false,
+            false,
+        );
+        assert_eq!(shell.app.edits, [Edit::Home(true)]);
+    }
+
+    #[test]
+    fn non_tree_modified_navigation_keeps_existing_routing() {
+        let mut shell = Shell::new(TestApp::default());
+        let mut clip = TestClipboard::default();
+        route_key(
+            &mut shell,
+            &mut clip,
+            &WKey::Named(NamedKey::ArrowRight),
+            None,
+            Modifiers {
+                control: true,
+                ..Default::default()
+            },
+            false,
+            false,
+        );
+        assert_eq!(shell.app.keys, [Key::Right]);
+    }
+
+    #[test]
     fn focus_and_ime_take_priority_and_super_is_independent() {
         let mut shell = Shell::new(TestApp {
             focused: true,
@@ -598,6 +782,16 @@ mod tests {
         assert_eq!(
             map_key(&named(NamedKey::ArrowRight), false),
             Some(Key::Right)
+        );
+        assert_eq!(map_key(&named(NamedKey::Home), false), Some(Key::Home));
+        assert_eq!(map_key(&named(NamedKey::End), false), Some(Key::End));
+        assert_eq!(
+            map_edit(&named(NamedKey::Home), false, false),
+            Some(Edit::Home(false))
+        );
+        assert_eq!(
+            map_edit(&named(NamedKey::End), false, false),
+            Some(Edit::End(false))
         );
         assert_eq!(map_key(&named(NamedKey::Enter), false), Some(Key::Activate));
         assert_eq!(

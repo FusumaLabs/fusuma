@@ -36,6 +36,35 @@ pub enum CellKey {
     Mouse(Mouse),
 }
 
+/// Modifiers carried by a CSI navigation sequence. Terminal Meta is not necessarily
+/// the same physical key as a desktop Super key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeyModifiers {
+    /// Shift was held.
+    pub shift: bool,
+    /// Alt was held.
+    pub alt: bool,
+    /// Control was held.
+    pub control: bool,
+    /// Terminal Meta was held.
+    pub meta: bool,
+}
+
+/// A decoded key with CSI navigation modifiers when the terminal supplies them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModifiedKey {
+    /// The decoded key.
+    pub key: CellKey,
+    /// CSI navigation modifiers; default for legacy keys and Alt-character sequences.
+    pub modifiers: KeyModifiers,
+    /// False for unsupported or malformed CSI navigation modifiers; scoped consumers must
+    /// not downgrade these to bare navigation.
+    pub modifiers_known: bool,
+    /// What [`Decoder::push`] would have returned for this sequence. Some detailed CSI
+    /// forms are absent from the legacy route, so compatibility consumers can leave them alone.
+    pub compatibility: Option<CellKey>,
+}
+
 /// What the mouse did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MouseKind {
@@ -142,6 +171,46 @@ impl Decoder {
         }
     }
 
+    /// Feeds one byte using the opt-in CSI navigation-modifier route.
+    ///
+    /// Like [`Self::push`], partial sequences remain pending and unknown/overlong sequences
+    /// are dropped. `push` retains its compatibility behavior, including ignoring CSI modifiers.
+    /// CSI modifier values 1 through 16 use the conventional Shift/Alt/Control/Meta bit mask.
+    /// Unsupported modifiers are marked unknown if legacy decoding produced a key; scoped
+    /// consumers must not downgrade those events to bare navigation.
+    pub fn push_with_modifiers(&mut self, byte: u8) -> Option<ModifiedKey> {
+        let before = *self;
+        let ordinary = self.push(byte);
+        if !before.skip
+            && before.len >= 2
+            && before.len < PENDING
+            && before.buf[..2] == [0x1b, b'[']
+            && matches!(byte, b'A' | b'B' | b'C' | b'D' | b'H' | b'F' | b'~')
+        {
+            let params = &before.buf[2..before.len];
+            if params.contains(&b';') {
+                return match modified_csi(params, byte) {
+                    Some(mut event) => {
+                        event.compatibility = ordinary;
+                        Some(event)
+                    }
+                    None => ordinary.map(|key| ModifiedKey {
+                        key,
+                        modifiers: KeyModifiers::default(),
+                        modifiers_known: false,
+                        compatibility: Some(key),
+                    }),
+                };
+            }
+        }
+        ordinary.map(|key| ModifiedKey {
+            key,
+            modifiers: KeyModifiers::default(),
+            modifiers_known: true,
+            compatibility: Some(key),
+        })
+    }
+
     /// Input has paused: a lone Escape that was waiting is the Escape key; anything else unfinished is dropped.
     pub fn flush(&mut self) -> Option<CellKey> {
         let lone = self.len == 1 && self.buf[0] == 0x1b;
@@ -206,6 +275,50 @@ fn escape(s: &[u8]) -> Step {
         [0x1b, c @ 0x20..=0x7e] => Step::Key(CellKey::Alt(char::from(*c))),
         _ => Step::Drop,
     }
+}
+
+// Only CSI navigation uses this path. Reject extra parameters and unknown modifier bits:
+// an unrecognized chord must never silently become its unmodified equivalent.
+fn modified_csi(params: &[u8], last: u8) -> Option<ModifiedKey> {
+    let mut parts = params.split(|&b| b == b';');
+    let first = parts.next()?;
+    let modifier = parts.next()?;
+    if parts.next().is_some() || modifier.is_empty() {
+        return None;
+    }
+    let n = modifier.iter().try_fold(0u8, |n, b| {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        n.checked_mul(10)?.checked_add(*b - b'0')
+    })?;
+    if !(1..=16).contains(&n) {
+        return None;
+    }
+    let bits = n - 1;
+    let key = if last == b'~' {
+        match first {
+            b"1" | b"7" => CellKey::Home,
+            b"4" | b"8" => CellKey::End,
+            _ => return None,
+        }
+    } else {
+        if !first.is_empty() && first != b"1" {
+            return None;
+        }
+        arrow(last)?
+    };
+    Some(ModifiedKey {
+        key,
+        compatibility: None,
+        modifiers_known: true,
+        modifiers: KeyModifiers {
+            shift: bits & 1 != 0,
+            alt: bits & 2 != 0,
+            control: bits & 4 != 0,
+            meta: bits & 8 != 0,
+        },
+    })
 }
 
 /// The numbers of a mouse report (`button;column;row`), as what happened.
@@ -333,6 +446,84 @@ mod tests {
             keys(b"\x1b[1;5C"),
             [Right],
             "Ctrl+Right is still Right for now"
+        );
+    }
+
+    #[test]
+    fn detailed_csi_navigation_is_lossless_and_compatibility_is_unchanged() {
+        let finals = [
+            (b'A', CellKey::Up),
+            (b'B', CellKey::Down),
+            (b'C', CellKey::Right),
+            (b'D', CellKey::Left),
+            (b'H', CellKey::Home),
+            (b'F', CellKey::End),
+        ];
+        for (last, key) in finals {
+            for n in 2u8..=16 {
+                let seq = format!("\x1b[1;{}{}", n, char::from(last));
+                let bytes = seq.as_bytes();
+                let mut d = Decoder::new();
+                for &b in &bytes[..bytes.len() - 1] {
+                    assert_eq!(d.push_with_modifiers(b), None, "partial {seq:?}");
+                }
+                let decoded = d.push_with_modifiers(bytes[bytes.len() - 1]).unwrap();
+                let mask = n - 1;
+                assert_eq!(decoded.key, key);
+                assert_eq!(decoded.compatibility, Some(key));
+                assert_eq!(
+                    decoded.modifiers,
+                    KeyModifiers {
+                        shift: mask & 1 != 0,
+                        alt: mask & 2 != 0,
+                        control: mask & 4 != 0,
+                        meta: mask & 8 != 0,
+                    }
+                );
+                assert_eq!(keys(bytes), [key], "legacy route ignores modifiers");
+            }
+        }
+        for (seq, key) in [
+            ("\x1b[1;5~", CellKey::Home),
+            ("\x1b[4;3~", CellKey::End),
+            ("\x1b[7;2~", CellKey::Home),
+            ("\x1b[8;9~", CellKey::End),
+        ] {
+            let mut d = Decoder::new();
+            let got: Vec<_> = seq
+                .bytes()
+                .filter_map(|b| d.push_with_modifiers(b))
+                .collect();
+            assert_eq!(got.len(), 1);
+            assert_eq!(got[0].key, key);
+            assert_eq!(got[0].compatibility, None);
+            assert_eq!(keys(seq.as_bytes()), [], "legacy tilde form is unchanged");
+        }
+    }
+
+    #[test]
+    fn detailed_route_preserves_literals_escape_and_rejects_bad_modifiers() {
+        let mut d = Decoder::new();
+        assert_eq!(d.push_with_modifiers(b'x').unwrap().key, CellKey::Char('x'));
+        assert_eq!(d.push_with_modifiers(0x1b), None);
+        assert_eq!(d.flush(), Some(CellKey::Escape));
+        assert_eq!(d.push_with_modifiers(0x1b), None);
+        assert_eq!(d.push_with_modifiers(b'b').unwrap().key, CellKey::Alt('b'));
+        for seq in [b"\x1b[1;99A".as_slice(), b"\x1b[1;2;3A".as_slice()] {
+            let events: Vec<_> = seq
+                .iter()
+                .filter_map(|&b| d.push_with_modifiers(b))
+                .collect();
+            assert_eq!(events.len(), 1);
+            assert!(!events[0].modifiers_known);
+            assert_eq!(events[0].compatibility, Some(CellKey::Up));
+            assert_eq!(d.push_with_modifiers(b'z').unwrap().key, CellKey::Char('z'));
+        }
+        let bytes = "é".as_bytes();
+        assert_eq!(d.push_with_modifiers(bytes[0]), None);
+        assert_eq!(
+            d.push_with_modifiers(bytes[1]).unwrap().key,
+            CellKey::Char('é')
         );
     }
 

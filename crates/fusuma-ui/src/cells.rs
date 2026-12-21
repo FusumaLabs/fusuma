@@ -614,7 +614,7 @@ impl<const N: usize> Tree<N> {
         let disabled = state == ButtonState::Disabled;
         let ink = if disabled { c.text_disabled } else { c.text };
         match n.kind {
-            Kind::Stack(_) | Kind::Flow { .. } => {
+            Kind::Stack(_, _) | Kind::Flow { .. } => {
                 if let Some(bg) = look.theme.surface_in(n.class, n.style.background) {
                     pen.fill(rect, ' ', look.style(c.text, Some(bg), Attrs::NONE));
                 }
@@ -828,6 +828,7 @@ impl<const N: usize> Tree<N> {
                 text,
                 selected,
                 icon,
+                hierarchy,
             } => {
                 let (fg, bg) = if disabled {
                     (c.text_disabled, None)
@@ -850,12 +851,30 @@ impl<const N: usize> Tree<N> {
                     }),
                 );
                 pen.fill(Rect::new(rect.x, row, rect.w, 1), ' ', st);
-                let marker = if selected { g.marker } else { "  " };
-                pen.text(rect.x, row, marker, st);
+                let indent = if let Some(meta) = hierarchy {
+                    let (offset, _) = meta.slot(rect);
+                    if let Some(expanded) = meta.expanded {
+                        let x = rect
+                            .x
+                            .saturating_add(i32::try_from(offset).unwrap_or(i32::MAX));
+                        pen.text(x, row, if expanded { "v" } else { ">" }, st);
+                    }
+                    offset.saturating_add(1)
+                } else {
+                    let marker = if selected { g.marker } else { "  " };
+                    pen.text(rect.x, row, marker, st);
+                    2
+                };
                 self.cells_icon_text(
                     pen,
                     look,
-                    Rect::new(rect.x + 2, rect.y, rect.w.saturating_sub(2), rect.h),
+                    Rect::new(
+                        rect.x
+                            .saturating_add(i32::try_from(indent).unwrap_or(i32::MAX)),
+                        rect.y,
+                        rect.w.saturating_sub(indent),
+                        rect.h,
+                    ),
                     row,
                     icon,
                     text.as_str(),
@@ -1513,6 +1532,53 @@ mod tests {
         golden("gallery-unicode", &gallery_snapshot(&CellTheme::UNICODE));
         golden("gallery-ascii", &gallery_snapshot(&CellTheme::ASCII));
         golden("gallery-mono", &gallery_snapshot(&CellTheme::MONO));
+    }
+
+    #[test]
+    fn hierarchy_rows_paint_disclosure_and_depth_in_cells() {
+        use crate::tree::Length;
+        let mut t = Tree::<8>::new();
+        let root = t.column(None, LayoutStyle::new()).unwrap();
+        let group = t
+            .hierarchy(
+                Some(root),
+                "Outline",
+                LayoutStyle::new().width(Length::Fixed(20)),
+            )
+            .unwrap();
+        let branch = t
+            .hierarchy_item(Some(group), "Branch", 0, Some(false), false)
+            .unwrap();
+        let leaf = t
+            .hierarchy_item(Some(group), "Leaf", 1, None, false)
+            .unwrap();
+        t.update(&CellMeasure, &Theme::CELLS, Rect::new(0, 0, 20, 6));
+        let branch_rect = t.rect(branch).unwrap();
+        let leaf_rect = t.rect(leaf).unwrap();
+        let mut g = grid(20, 6);
+        t.paint_cells(&mut g, &Theme::CELLS, &CellTheme::ASCII);
+        let branch_line: String = g
+            .row(branch_rect.y as u16)
+            .unwrap()
+            .iter()
+            .map(|c| c.ch)
+            .collect();
+        let leaf_line: String = g
+            .row(leaf_rect.y as u16)
+            .unwrap()
+            .iter()
+            .map(|c| c.ch)
+            .collect();
+        assert_eq!(
+            g.row(branch_rect.y as u16).unwrap()[branch_rect.x as usize].ch,
+            '>'
+        );
+        assert!(branch_line.contains("Branch"), "{branch_line:?}");
+        assert_eq!(
+            g.row(leaf_rect.y as u16).unwrap()[leaf_rect.x as usize].ch,
+            ' '
+        );
+        assert!(leaf_line.contains("Leaf"), "{leaf_line:?}");
     }
 
     #[test]
