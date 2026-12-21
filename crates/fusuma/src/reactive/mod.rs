@@ -84,7 +84,7 @@ pub use more::{
 pub use msgs::{Handler, Msgs};
 pub use navpane::{NavPane, NavSpan, nav_pane, nav_pane_push};
 pub use program::{Lost, Preset, Program, QUEUE, Runner, TIMERS};
-pub use property_grid::{property_grid, property_row};
+pub use property_grid::{CheckedEditError, PropertyEdit, property_grid, property_row};
 pub use task::{Effect, Recipe, SUB_CAP, Sub, TASK_CAP, Task};
 pub use tiling::{Tiles, tiling};
 #[cfg(feature = "ui-data")]

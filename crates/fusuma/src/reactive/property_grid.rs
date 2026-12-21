@@ -4,6 +4,85 @@ use fusuma_ui::{Axis, BuildError, CrossAlign, Length, NodeId, Style, TextRole};
 
 use super::{Children, Cx, View, ViewMarker, text};
 
+/// A proposed value for an application-owned property, identified by its stable key.
+///
+/// An editor can put this in its message; the application chooses the current
+/// property by `id` and calls [`PropertyEdit::apply_to`] in its update. The proposal
+/// is not itself a committed value. IDs and their lifetime belong to the application.
+///
+/// This adapter only guards the supplied state slot. It does not prevent an editor
+/// from changing its transient widget state, enforce read-only, validate raw text,
+/// associate an error with accessibility, or provide a multi-property transaction.
+/// The application must rebuild its controlled view after accepting or rejecting an
+/// edit; a control may retain a transient value while it is actively being dragged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PropertyEdit<T> {
+    /// Application-owned stable property identity, not a row index.
+    pub id: u32,
+    /// The proposed, not yet committed, typed value.
+    pub value: T,
+}
+
+/// A proposal that could not be applied to the supplied property.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckedEditError<T, E> {
+    /// The target key did not match; validation was not called.
+    WrongProperty(PropertyEdit<T>),
+    /// Validation rejected the proposal. Both the proposal and reason are returned.
+    Rejected {
+        /// The unchanged proposal, which the app may retain or inspect.
+        edit: PropertyEdit<T>,
+        /// The application's validation error.
+        error: E,
+    },
+}
+
+impl<T> PropertyEdit<T> {
+    /// A typed proposal for `id`.
+    #[must_use]
+    pub const fn new(id: u32, value: T) -> Self {
+        Self { id, value }
+    }
+
+    /// Applies this proposal only when `id` matches and `validate` accepts it.
+    ///
+    /// The validator receives the current and proposed values, in that order. On
+    /// either error, this method does not assign to `current`, and returns the
+    /// original proposal. The caller must pass the key and slot of the same live
+    /// property, and is responsible for stale revisions and validator side effects.
+    ///
+    /// # Errors
+    /// Returns [`CheckedEditError::WrongProperty`] for a mismatched key, without
+    /// invoking `validate`, or [`CheckedEditError::Rejected`] with its error.
+    ///
+    /// # Example
+    /// ```
+    /// use fusuma::{CheckedEditError, PropertyEdit};
+    /// let mut opacity = 500_u16;
+    /// let edit = PropertyEdit::new(70000, 1100);
+    /// let result = edit.apply_to(70000, &mut opacity, |_, next| {
+    ///     if *next <= 1000 { Ok(()) } else { Err("out of range") }
+    /// });
+    /// assert_eq!(opacity, 500);
+    /// assert_eq!(result, Err(CheckedEditError::Rejected { edit, error: "out of range" }));
+    /// ```
+    pub fn apply_to<E>(
+        self,
+        id: u32,
+        current: &mut T,
+        validate: impl FnOnce(&T, &T) -> Result<(), E>,
+    ) -> Result<(), CheckedEditError<T, E>> {
+        if self.id != id {
+            return Err(CheckedEditError::WrongProperty(self));
+        }
+        if let Err(error) = validate(current, &self.value) {
+            return Err(CheckedEditError::Rejected { edit: self, error });
+        }
+        *current = self.value;
+        Ok(())
+    }
+}
+
 /// A column of inspector property rows. The caller supplies a shared label width to each wide row.
 ///
 /// # Example
@@ -135,8 +214,10 @@ impl<V> Pair<'_, V> {
 /// An aligned property row. `narrow` is chosen by the app from the available panel width;
 /// narrow rows stack the editor below the label. `label_width` is shared by all wide rows.
 /// The application supplies the editor, all edit/validation state, and a visible explanation
-/// such as "Read only", "Mixed", or a validation error. The label names the editor's root
-/// node only; composite editors must provide their own names for individual focusable children.
+/// such as "Read only", "Mixed", or a validation error. The status is informational: it
+/// does not change the editor's behavior or enforce read-only. [`PropertyEdit`] can help
+/// the application check typed proposals before changing its state. The label names the
+/// editor's root node only; composite editors must name individual focusable children.
 ///
 /// # Example
 /// ```
