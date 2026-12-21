@@ -115,7 +115,7 @@ pub enum Assist<'a> {
     TreeKey(NodeId, Key),
     /// Deliver an unmodified navigation key to an existing tab, bypassing global shortcuts.
     TabKey(NodeId, Key),
-    /// Move a slider one step up (`1`) or down (`-1`).
+    /// Move a slider or splitter one step up (`1`) or down (`-1`), like an arrow key.
     Step(NodeId, i32),
     /// Type this into a text field (it takes the focus first).
     Type(NodeId, &'a str),
@@ -234,9 +234,28 @@ impl<const N: usize> Tree<N> {
                         .is_some_and(|i| self.custom_key(i, key));
                     return done(used);
                 };
-                let step = i32::from(crate::focus::SLIDER_STEP);
-                let to = (i32::from(v) + by.signum() * step).clamp(0, 1000);
-                self.set_slider(id, u16::try_from(to).unwrap_or(0));
+                let Some(i) = self.slot(id) else {
+                    return Assisted::Gone;
+                };
+                if !self.focusable(i) {
+                    return Assisted::Ignored;
+                }
+                if by != 0 {
+                    let step = crate::focus::SLIDER_STEP;
+                    let to = if by > 0 {
+                        v.saturating_add(step).min(1000)
+                    } else {
+                        v.saturating_sub(step)
+                    };
+                    self.move_slider(i, to);
+                    // Like an arrow key, a splitter ends the adjustment even at a bound.
+                    if matches!(self.nodes[i].kind, Kind::Splitter { .. }) {
+                        self.push_action(crate::Action {
+                            source: id,
+                            kind: crate::ActionKind::Released,
+                        });
+                    }
+                }
                 Assisted::Done
             }
             Assist::Type(id, text) => {
