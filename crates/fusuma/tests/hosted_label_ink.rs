@@ -1,0 +1,251 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![cfg(all(feature = "sumie", feature = "text", feature = "fonts-fusuma"))]
+//! Hosted partial repaint against a fresh full frame, with an independent glyph-ink probe.
+//!
+//! This is an unrun regression candidate, not a claim that the current label path leaks ink.
+
+use fusuma_render::{Color, Font, Point, Probe, Rect, Renderer, Size};
+use fusuma_ui::{CrossAlign, NodeId, Style, TextRole, Theme, Tree};
+use sumie::Rgba;
+
+const W: u32 = 800;
+const H: u32 = 220;
+const SCREEN: Rect = Rect::new(0, 0, W, H);
+const ORIGIN: Point = Point::new(48, 48);
+const LONG: &str = "ÎÉlévation Î";
+const SHORT: &str = "Hi";
+
+fn theme() -> Theme {
+    let mut theme = Theme::DARK;
+    theme.fonts.title = Font::SansBold;
+    theme.text.title = 64;
+    theme
+}
+
+fn surface(runtime: bool) -> Rgba {
+    let mut r = sumie::new(W, H).unwrap();
+    r.set_fonts(fusuma::fonts::FontSet::choose(Some("fusuma"), None, None).unwrap());
+    r.set_run_time_text(runtime);
+    r
+}
+
+fn pixels(r: &Rgba) -> Vec<Color> {
+    (0..H as i32)
+        .flat_map(|y| (0..W as i32).map(move |x| (x, y)))
+        .map(|(x, y)| r.pixel(x, y).unwrap())
+        .collect()
+}
+
+fn tree(text: &str, role: TextRole) -> (Tree<8>, NodeId) {
+    let mut t = Tree::new();
+    let root = t
+        .column(None, Style::new().padding(24).align(CrossAlign::Start))
+        .unwrap();
+    let label = t.label(Some(root), text, role).unwrap();
+    (t, label)
+}
+
+/// The renderer's un-clipped ink outside its own measured layout box, in screen coordinates.
+/// This checks actual non-background pixels, not just the font's outline bounds.
+fn outside_ink(theme: &Theme) -> (Size, Vec<Point>) {
+    let mut r = surface(true);
+    r.clear(Color::BLACK).unwrap();
+    let mut style = theme.text_style(TextRole::Title);
+    style.color = Color::WHITE;
+    let size = r.measure_text(LONG, &style);
+    let measured = Rect::new(ORIGIN.x, ORIGIN.y, size.w, size.h);
+    r.draw_text(LONG, ORIGIN, &style).unwrap();
+    let mut outside = Vec::new();
+    let mut total = 0;
+    for y in 0..H as i32 {
+        for x in 0..W as i32 {
+            let p = Point::new(x, y);
+            if r.pixel(x, y).unwrap() != Color::BLACK {
+                total += 1;
+                if !measured.contains(p) {
+                    outside.push(p);
+                }
+            }
+        }
+    }
+    assert!(total > 0, "font fixture must actually draw ink");
+    assert!(
+        outside.iter().any(|p| p.x < measured.x),
+        "fixture must have nonzero ink left of the measured advance box: {measured:?}"
+    );
+    assert!(
+        outside.iter().any(|p| p.x >= measured.right()),
+        "fixture must have nonzero ink right of the measured advance box: {measured:?}"
+    );
+    (size, outside)
+}
+
+/// Compare actual host-style `paint_frame` on the retained old image with a separately built full frame.
+fn long_to_short(
+    theme: &Theme,
+    long: &str,
+    short: &str,
+    role: TextRole,
+    runtime: bool,
+    overhang: Option<(Size, Vec<Point>)>,
+) {
+    let (mut t, label) = tree(long, role);
+    let mut incremental = surface(runtime);
+    t.update(&incremental, theme, SCREEN);
+    let old = t.rect(label).unwrap();
+    assert_eq!(
+        t.paint_frame(&mut incremental, theme, SCREEN).unwrap(),
+        Some(SCREEN)
+    );
+    let before = pixels(&incremental);
+
+    if let Some((size, ink)) = overhang {
+        assert_eq!(
+            (old.w, old.h),
+            (size.w, size.h),
+            "label must use the measured box"
+        );
+        let mut witnessed = 0;
+        for p in ink {
+            let mapped = Point::new(old.x + p.x - ORIGIN.x, old.y + p.y - ORIGIN.y);
+            if SCREEN.contains(mapped) && !old.contains(mapped) {
+                witnessed += 1;
+                let i = mapped.y as usize * W as usize + mapped.x as usize;
+                assert_eq!(
+                    before[i], theme.colors.background,
+                    "un-clipped source ink at {mapped:?} must be clipped by the label's old rect {old:?}"
+                );
+            }
+        }
+        assert!(witnessed > 0, "mapped ink fixture must be on screen");
+    }
+
+    t.set_text(label, short);
+    t.update(&incremental, theme, SCREEN);
+    let new = t.rect(label).unwrap();
+    assert!(new.w < old.w, "fixture must shrink: {old:?} -> {new:?}");
+    let damage = t
+        .paint_frame(&mut incremental, theme, SCREEN)
+        .unwrap()
+        .expect("text changed");
+    assert_ne!(
+        damage, SCREEN,
+        "fixture must exercise hosted partial repaint"
+    );
+    assert_eq!(
+        damage.intersect(&old),
+        old,
+        "damage must include the old label"
+    );
+    assert_eq!(
+        damage.intersect(&new),
+        new,
+        "damage must include the new label"
+    );
+    let after = pixels(&incremental);
+
+    // Independently build the short scene on a fresh retained surface. Its first
+    // `paint_frame` must cover the screen, not reuse the incremental tree or image.
+    let (mut fresh_tree, _) = tree(short, role);
+    let mut fresh = surface(runtime);
+    fresh_tree.update(&fresh, theme, SCREEN);
+    assert_eq!(
+        fresh_tree.paint_frame(&mut fresh, theme, SCREEN).unwrap(),
+        Some(SCREEN)
+    );
+    let full = pixels(&fresh);
+    assert!(
+        before.iter().zip(&full).any(|(a, b)| a != b),
+        "the label update must change pixels"
+    );
+    for (i, ((old_pixel, part_pixel), full_pixel)) in
+        before.iter().zip(&after).zip(&full).enumerate()
+    {
+        let p = Point::new((i % W as usize) as i32, (i / W as usize) as i32);
+        if !damage.contains(p) {
+            assert_eq!(
+                part_pixel, old_pixel,
+                "incremental paint touched {p:?} outside {damage:?}"
+            );
+            assert_eq!(
+                old_pixel, full_pixel,
+                "changed pixel {p:?} lies outside damage {damage:?}"
+            );
+        }
+        assert_eq!(
+            part_pixel, full_pixel,
+            "incremental differs from full at {p:?}; old={old:?}, new={new:?}, damage={damage:?}"
+        );
+    }
+    // An identical assignment is a control for a genuinely settled hosted frame.
+    t.set_text(label, short);
+    t.update(&incremental, theme, SCREEN);
+    assert_eq!(
+        t.paint_frame(&mut incremental, theme, SCREEN).unwrap(),
+        None
+    );
+    assert_eq!(pixels(&incremental), after);
+}
+
+#[test]
+fn runtime_bold_accented_long_to_short_matches_full_frame() {
+    let theme = theme();
+    let overhang = outside_ink(&theme);
+    long_to_short(&theme, LONG, SHORT, TextRole::Title, true, Some(overhang));
+}
+
+#[test]
+fn bitmap_ascii_long_to_short_control_matches_full_frame() {
+    let mut theme = theme();
+    theme.fonts.body = Font::Bitmap;
+    theme.text.body = 28;
+    long_to_short(
+        &theme,
+        "Long normal label",
+        SHORT,
+        TextRole::Body,
+        false,
+        None,
+    );
+}
+
+#[test]
+fn un_clipped_text_control_exposes_stale_ink_outside_advance_damage() {
+    // Deliberately *not* Tree::paint_frame: this is a positive control for the
+    // candidate mechanism, not a claim about the clipped hosted label path.
+    let theme = theme();
+    let _ = outside_ink(&theme);
+    let mut style = theme.text_style(TextRole::Title);
+    style.color = Color::WHITE;
+    let mut partial = surface(true);
+    partial.clear(Color::BLACK).unwrap();
+    let size = partial.measure_text(LONG, &style);
+    let damage = Rect::new(ORIGIN.x, ORIGIN.y, size.w, size.h);
+    partial.draw_text(LONG, ORIGIN, &style).unwrap();
+    partial.save().unwrap();
+    partial.clip(damage).unwrap();
+    partial.clear(Color::BLACK).unwrap();
+    partial.draw_text(SHORT, ORIGIN, &style).unwrap();
+    partial.restore().unwrap();
+
+    let mut fresh = surface(true);
+    fresh.clear(Color::BLACK).unwrap();
+    fresh.draw_text(SHORT, ORIGIN, &style).unwrap();
+    let incremental = pixels(&partial);
+    let full = pixels(&fresh);
+    let mut stale = 0;
+    for (i, (a, b)) in incremental.iter().zip(&full).enumerate() {
+        if a != b {
+            let p = Point::new((i % W as usize) as i32, (i / W as usize) as i32);
+            assert!(
+                !damage.contains(p),
+                "positive control changed inside the repainted region at {p:?}"
+            );
+            stale += 1;
+        }
+    }
+    assert!(
+        stale > 0,
+        "unclipped source ink should survive an advance-only repaint"
+    );
+}
