@@ -121,7 +121,7 @@ fn oversized_opaque_uniform_fill_matches_bounded_reference_for_all_samplers_and_
 }
 
 #[test]
-fn empty_placement_is_a_noop_and_nonuniform_or_translucent_fills_keep_the_scratch_policy() {
+fn empty_placement_is_a_noop_and_nonuniform_or_translucent_fills_reach_far_edge() {
     let red = [200u8, 30, 70, 255];
     for place in [Rect::new(0, 0, 0, 2), Rect::new(0, 0, 2, 0)] {
         for extend in [Extend::Pad, Extend::Repeat, Extend::Reflect] {
@@ -149,10 +149,13 @@ fn empty_placement_is_a_noop_and_nonuniform_or_translucent_fills_keep_the_scratc
             Extend::Repeat,
         )
         .unwrap();
-        if rgba[3] != 0 {
-            assert_ne!(r.pixel(100, 1), Some(BLACK));
-        }
-        assert_eq!(r.pixel(4999, 1), Some(BLACK));
+        let expected = if rgba[3] == 0 {
+            BLACK
+        } else {
+            Color::rgb(100, 15, 35)
+        };
+        assert_eq!(r.pixel(100, 1), Some(expected));
+        assert_eq!(r.pixel(4999, 1), Some(expected));
     }
     let rgba = [200, 30, 70, 255, 0, 60, 200, 255];
     let image = Image::new(2, 1, &rgba).unwrap();
@@ -166,12 +169,12 @@ fn empty_placement_is_a_noop_and_nonuniform_or_translucent_fills_keep_the_scratc
         Extend::Repeat,
     )
     .unwrap();
-    assert_ne!(r.pixel(100, 1), Some(BLACK));
-    assert_eq!(r.pixel(4999, 1), Some(BLACK));
+    assert_eq!(r.pixel(100, 1), Some(RED));
+    assert_eq!(r.pixel(4999, 1), Some(Color::rgb(0, 60, 200)));
 }
 
 #[test]
-fn scratch_threshold_and_uniform_scan_budget_are_bounded() {
+fn scratch_threshold_and_uniform_scan_boundary_preserve_pixels() {
     for size in [4095u16, 4096, 4097] {
         let rgba = [200u8, 30, 70, 255];
         let image = Image::new(1, 1, &rgba).unwrap();
@@ -217,16 +220,13 @@ fn scratch_threshold_and_uniform_scan_budget_are_bounded() {
     }
     for n in [255u32, 256, 257] {
         let data = [200u8, 30, 70, 255].repeat(n as usize);
-        assert_eq!(
-            far(&data, n),
-            if n <= 256 { RED } else { BLACK },
-            "{n} source pixels"
-        );
+        assert_eq!(far(&data, n), RED, "{n} source pixels");
     }
     for (index, channel) in [(0usize, 3usize), (1, 0), (127, 3), (255, 0), (255, 3)] {
         let mut data = [200u8, 30, 70, 255].repeat(256);
         data[index * 4 + channel] = data[index * 4 + channel].saturating_sub(1);
-        assert_eq!(far(&data, 256), BLACK, "pixel {index}, channel {channel}");
+        // The modified texels are not at the selected far-edge sample.
+        assert_eq!(far(&data, 256), RED, "pixel {index}, channel {channel}");
     }
 }
 

@@ -3,7 +3,8 @@
 //! Boxes, circles, shapes, paths and strokes are outlines in user space whose points are mapped through the transform
 //! before they are filled, so their edges are exact at any scale or turn. Text, images, gradients, shaders and shadows
 //! are drawn as they are into a scratch picture (premultiplied RGBA8, user pixels), which is then sampled through the
-//! inverse transform, bilinear, inside the clip: sharp under a turn or a scale down, soft under a scale up.
+//! inverse transform, bilinear, inside the clip: sharp under a turn or a scale down, soft under a scale up. Oversized
+//! immutable images compute the same scratch pixels on demand, without materializing the whole source footprint.
 
 use alloc::vec::Vec;
 use core::fmt::Debug;
@@ -20,7 +21,8 @@ use crate::raster::{fill, shape};
 /// The scratch a transformed drawing is made in.
 type Scratch = Embedded<Frame32<Vec<u32>>, Vec<u32>>;
 
-/// The widest or tallest scratch picture, in pixels: past that the drawing is cut to it.
+/// The widest or tallest materialized scratch picture, in pixels. Oversized immutable images
+/// use a virtual scratch; other scratch-dependent drawings remain cut to this limit.
 const MOST: i64 = 4096;
 
 /// Maximum number of source texels checked for the constant-image fast path.
@@ -560,7 +562,6 @@ where
             Err(e) => return Err(map_err(e)),
         }
         let device = bounds(xf, seen).intersect(&clip);
-        let (sx, sy) = (seen.x as f32, seen.y as f32);
         // The box's own coverage of each device pixel, where it has an edge.
         let (dw, dh) = (device.w as usize, device.h as usize);
         let mut inside = core::mem::take(&mut self.scratch_cover);
@@ -601,6 +602,26 @@ where
             let v = pixels[(y * w + x) as usize];
             [(v >> 16) & 255, (v >> 8) & 255, v & 255, v >> 24]
         };
+        let result = self.scratch_sample_onto(xf, inv, seen, (w, h), edge.is_some(), &inside, at);
+        self.scratch_cover = inside;
+        result
+    }
+
+    /// Samples a virtual premultiplied scratch using the original global origin and phase.
+    #[allow(clippy::too_many_arguments)]
+    fn scratch_sample_onto(
+        &mut self,
+        xf: Affine,
+        inv: Affine,
+        seen: Rect,
+        (w, h): (i64, i64),
+        edge: bool,
+        inside: &[u8],
+        at: impl Fn(i64, i64) -> [u32; 4],
+    ) -> Result<(), Error<T::Error>> {
+        let device = bounds(xf, seen).intersect(&self.state.clip);
+        let (sx, sy) = (seen.x as f32, seen.y as f32);
+        let dw = device.w as usize;
         let mut cover = [0u8; 128];
         for y in device.y..device.bottom() {
             let mut x = device.x;
@@ -617,7 +638,7 @@ where
                     } else {
                         u32::from(c)
                     };
-                    if edge.is_some() {
+                    if edge {
                         let at = (y - device.y) as usize * dw + (x - device.x) as usize + i;
                         k = (k * u32::from(inside[at]) + 127) / 255;
                     }
@@ -657,15 +678,11 @@ where
                     let un = |v: u32| ((v * 255 + s[3] / 2) / s[3]).min(255) as u8;
                     let color = Color::rgba(un(s[0]), un(s[1]), un(s[2]), 255);
                     let alpha = ((s[3].min(255) * k + 127) / 255) as u8;
-                    if let Err(e) = self.blend_plain_one(px_x, y, alpha, px(color)) {
-                        self.scratch_cover = inside;
-                        return Err(e);
-                    }
+                    self.blend_plain_one(px_x, y, alpha, px(color))?;
                 }
                 x += n as i32;
             }
         }
-        self.scratch_cover = inside;
         Ok(())
     }
 
@@ -740,6 +757,90 @@ where
         None
     }
 
+    /// Samples immutable oversized image fills as a virtual scratch, without
+    /// allocating or replaying a giant source rectangle. Each tap uses the same
+    /// image sampler and transparent-RGBA blend as a real scratch pixel.
+    fn xf_oversized_image(
+        &mut self,
+        xf: Affine,
+        image: &Image<'_>,
+        rect: Rect,
+        place: Rect,
+        extend: fusuma_render::Extend,
+    ) -> Option<Result<(), Error<T::Error>>> {
+        let inv = inverse(xf)?;
+        let seen = bounds(inv, self.state.clip).intersect(&rect);
+        if seen.is_empty() || (i64::from(seen.w) <= MOST && i64::from(seen.h) <= MOST) {
+            return None;
+        }
+        if place.is_empty() || image.width() == 0 || image.height() == 0 {
+            return Some(Ok(()));
+        }
+        // `bounds` clamps its origins to half the i32 range before growing by
+        // one, so negation is representable. Match Scratch::translate and
+        // Rect::translate, including saturating placement arithmetic.
+        let (tx, ty) = (-seen.x, -seen.y);
+        let area = rect.translate(tx, ty);
+        let placed = place.translate(tx, ty);
+        let ax = super::sample::Axis {
+            start: i64::from(placed.x),
+            shown: placed.w,
+            len: image.width(),
+            extend,
+        };
+        let ay = super::sample::Axis {
+            start: i64::from(placed.y),
+            shown: placed.h,
+            len: image.height(),
+            extend,
+        };
+        let sampling = if (placed.w, placed.h) == (image.width(), image.height()) {
+            fusuma_render::Sampling::Nearest
+        } else {
+            image.sampled()
+        };
+        let (w, h) = (i64::from(seen.w), i64::from(seen.h));
+        let at = |x: i64, y: i64| {
+            let (x, y) = (x.clamp(0, w - 1), y.clamp(0, h - 1));
+            let (left, top) = (i64::from(area.x), i64::from(area.y));
+            if x < left || y < top || x >= left + i64::from(area.w) || y >= top + i64::from(area.h)
+            {
+                return [0; 4];
+            }
+            let rows = super::sample::Rows::new(&ay, y, sampling);
+            let [r, g, b, a] = super::sample::sample(image, &ax, &rows, x, sampling);
+            let premult = super::Rgba8::mix(0, super::Rgba8::pack_rgb(r, g, b), a);
+            super::Rgba8::parts(premult)
+        };
+        let device = bounds(xf, seen).intersect(&self.state.clip);
+        let (dw, dh) = (device.w as usize, device.h as usize);
+        let mut inside = core::mem::take(&mut self.scratch_cover);
+        inside.clear();
+        inside.resize(dw * dh, 0);
+        let (x0, y0) = (i64::from(device.x), i64::from(device.y));
+        let rasterized = self.with_paths(|_, sc| {
+            image_edge_in(&mut sc.outline, rect, xf).map_err(|_| Error::TooComplex)?;
+            fill::rasterize_in(
+                &mut sc.rows,
+                &sc.outline,
+                fill::Rule::NonZero,
+                (x0, y0, x0 + dw as i64, y0 + dh as i64),
+                |y, x, run| {
+                    let at = (y - y0) as usize * dw + (x - x0) as usize;
+                    match run {
+                        fill::Run::Solid(n) => inside[at..at + n].fill(255),
+                        fill::Run::Edge(a) => inside[at..at + a.len()].copy_from_slice(a),
+                    }
+                },
+            )
+            .map_err(|_| Error::TooComplex)
+        });
+        let result = rasterized
+            .and_then(|()| self.scratch_sample_onto(xf, inv, seen, (w, h), true, &inside, at));
+        self.scratch_cover = inside;
+        Some(result)
+    }
+
     pub(super) fn xf_image(
         &mut self,
         xf: Affine,
@@ -747,6 +848,11 @@ where
         rect: Rect,
     ) -> Result<(), Error<T::Error>> {
         if let Some(result) = self.xf_uniform_image(xf, image, rect) {
+            return result;
+        }
+        if let Some(result) =
+            self.xf_oversized_image(xf, image, rect, rect, fusuma_render::Extend::Pad)
+        {
             return result;
         }
         self.through_scratch(xf, rect, Some(rect), |s| {
@@ -774,6 +880,9 @@ where
         if !place.is_empty()
             && let Some(result) = self.xf_uniform_image(xf, image, rect)
         {
+            return result;
+        }
+        if let Some(result) = self.xf_oversized_image(xf, image, rect, place, extend) {
             return result;
         }
         self.through_scratch(xf, rect, Some(rect), |s| {
@@ -1464,7 +1573,7 @@ mod tests {
     fn regression_fractional_image_far_edge_in_a_bounded_source_clip() {
         // Independent source colours: the final column/row differs from its predecessor.
         // The clipped inverse footprint is only a handful of pixels even when the image is
-        // 4097 long, so this does not change or rely on the legacy oversized-scratch policy.
+        // 4097 long; this checks the bounded scratch path independently of the virtual path.
         const PREVIOUS: [u8; 4] = [40, 80, 120, 255];
         const LAST: [u8; 4] = [200, 40, 20, 255];
         let xf = Affine::translate(0.25, 0.25);
@@ -1533,9 +1642,8 @@ mod tests {
                 let (x, y) = point(0);
                 assert_eq!(at(&part, x, y), BLACK, "outside the parent clip");
 
-                // A whole draw is a valid independent ordering control only when its
-                // logical source fits the existing scratch. The 4097 case deliberately
-                // exercises a small clipped footprint instead, not a legacy-policy change.
+                // This control compares the original materialized scratch path on both
+                // renders. Oversized whole draws have separate virtual-scratch tests.
                 if size <= 4096 {
                     let full = draw(Rect::new(0, 0, u32::from(sw), u32::from(sh)));
                     for y in clip.y..clip.bottom().min(i32::from(sh)) {
@@ -1553,10 +1661,9 @@ mod tests {
     }
 
     #[test]
-    fn a_box_wider_or_taller_than_the_scratch_of_4096_is_put_as_far_as_the_scratch_reaches() {
-        // Two different opaque pixels retain the general image path. Its scratch is cut to
-        // 4096: one pixel past is clamped, two past are not. Uniform images have separate
-        // full-versus-clipped regressions below.
+    fn nonuniform_image_reaches_beyond_the_scratch_limit() {
+        // Two different opaque pixels retain the general image path. Both axes must
+        // sample the far side instead of clamping or skipping past 4096.
         let data = [255u8, 0, 0, 255, 254, 0, 0, 255];
         let second = Color::rgb(254, 0, 0);
         let img = Image::new(2, 1, &data).unwrap();
@@ -1567,9 +1674,9 @@ mod tests {
             (0, 0, RED),
             (4095, 0, second),
             (4096, 3, second),
-            (4097, 0, BLACK),
-            (4097, 3, BLACK),
-            (4999, 0, BLACK),
+            (4097, 0, second),
+            (4097, 3, second),
+            (4999, 0, second),
             (100, 4, BLACK),
         ] {
             assert_eq!(at(&r, x, y), want, "({x}, {y})");
@@ -1581,9 +1688,9 @@ mod tests {
             (0, 0, RED),
             (0, 4095, RED),
             (3, 4096, second),
-            (0, 4097, BLACK),
-            (3, 4097, BLACK),
-            (0, 4999, BLACK),
+            (0, 4097, RED),
+            (3, 4097, second),
+            (0, 4999, RED),
             (4, 100, BLACK),
         ] {
             assert_eq!(at(&r, x, y), want, "({x}, {y})");
@@ -1749,31 +1856,32 @@ mod tests {
 
     #[test]
     fn regression_uniform_image_scan_is_bounded_and_checks_every_texel() {
-        fn far(data: &[u8], width: u32) -> Color {
+        fn uses_uniform_fast_path(data: &[u8], width: u32) -> bool {
             let image = Image::new(width, 1, data).unwrap();
             let mut r = wide(5002, 4, BLACK);
-            assert!(r.transform(Affine::scale(1.0, 2.0)).unwrap());
-            r.draw_image_in(&image, Rect::new(0, 0, 5000, 2)).unwrap();
-            assert_ne!(at(&r, 100, 1), BLACK);
-            at(&r, 4999, 1)
+            r.xf_uniform_image(Affine::scale(1.0, 2.0), &image, Rect::new(0, 0, 5000, 2))
+                .is_some()
         }
         for n in [255u32, 256, 257] {
             let data = [255u8, 0, 0, 255].repeat(usize::try_from(n).unwrap());
             assert_eq!(
-                far(&data, n),
-                if n <= 256 { RED } else { BLACK },
+                uses_uniform_fast_path(&data, n),
+                n <= 256,
                 "{n} source pixels"
             );
         }
         for (index, channel) in [(0usize, 3usize), (1, 0), (127, 3), (255, 0), (255, 3)] {
             let mut data = [255u8, 0, 0, 255].repeat(256);
             data[index * 4 + channel] = 254;
-            assert_eq!(far(&data, 256), BLACK, "pixel {index}, channel {channel}");
+            assert!(
+                !uses_uniform_fast_path(&data, 256),
+                "pixel {index}, channel {channel}"
+            );
         }
     }
 
     #[test]
-    fn regression_large_translucent_single_pixel_images_keep_scratch_policy() {
+    fn regression_large_translucent_single_pixel_images_reach_far_side() {
         let rgba = [255u8, 0, 0, 128];
         for sampling in [
             fusuma_render::Sampling::Nearest,
@@ -1784,9 +1892,10 @@ mod tests {
             let mut r = wide(5002, 4, BLACK);
             assert!(r.transform(Affine::scale(1.0, 2.0)).unwrap());
             r.draw_image_in(&image, Rect::new(0, 0, 5000, 2)).unwrap();
-            assert_ne!(at(&r, 100, 1), BLACK);
-            assert_eq!(at(&r, 4097, 1), BLACK);
-            assert_eq!(at(&r, 4999, 1), BLACK);
+            let red = Color::rgb(128, 0, 0);
+            assert_eq!(at(&r, 100, 1), red);
+            assert_eq!(at(&r, 4097, 1), red);
+            assert_eq!(at(&r, 4999, 1), red);
         }
     }
 

@@ -114,7 +114,7 @@ fn far_visible_image_respects_existing_rectangular_and_path_clips() {
 }
 
 #[test]
-fn nonuniform_far_origin_keeps_the_capped_scratch_fallback() {
+fn nonuniform_far_origin_reaches_far_side() {
     let rgba = [20, 40, 120, 255, 200, 30, 70, 128];
     let image = Image::new(2, 1, &rgba).unwrap();
     let rect = Rect::new(0, 0, 20_005_000, 2);
@@ -126,7 +126,7 @@ fn nonuniform_far_origin_keeps_the_capped_scratch_fallback() {
     assert!(fill.transform(xf).unwrap());
     fill.fill_image(rect, &image, rect, Extend::Pad).unwrap();
     assert_ne!(fill.pixel(100, 1), Some(Color::BLACK));
-    assert_eq!(fill.pixel(9_000, 1), Some(Color::BLACK));
+    assert_eq!(fill.pixel(9_000, 1), Some(Color::rgb(100, 15, 35)));
     let mismatch = draw
         .target()
         .pixels()
@@ -137,15 +137,15 @@ fn nonuniform_far_origin_keeps_the_capped_scratch_fallback() {
 }
 
 #[test]
-fn ordinary_translucent_oversized_scratch_remains_capped() {
+fn ordinary_translucent_oversized_image_reaches_far_side() {
     let rgba = [255, 0, 0, 128];
     let image = Image::new(1, 1, &rgba).unwrap();
     let mut r = surface(5002, 4);
     assert!(r.transform(Affine::scale(1.0, 2.0)).unwrap());
     r.draw_image_in(&image, Rect::new(0, 0, 5000, 2)).unwrap();
     assert_ne!(r.pixel(100, 1), Some(Color::BLACK));
-    assert_eq!(r.pixel(4097, 1), Some(Color::BLACK));
-    assert_eq!(r.pixel(4999, 1), Some(Color::BLACK));
+    assert_eq!(r.pixel(4097, 1), Some(Color::rgb(128, 0, 0)));
+    assert_eq!(r.pixel(4999, 1), Some(Color::rgb(128, 0, 0)));
 }
 
 #[test]
@@ -180,7 +180,7 @@ fn far_visible_translucent_image_on_rgb565_matches_pad_fill() {
 }
 
 #[test]
-fn far_origin_scratch_threshold_is_unchanged() {
+fn far_origin_reaches_all_sides_across_scratch_threshold() {
     let rgba = [20, 40, 120, 255, 200, 30, 70, 128];
     let image = Image::new(2, 1, &rgba).unwrap();
     // These are even because f32 coordinates at 20 million have a two-pixel ULP.
@@ -192,11 +192,7 @@ fn far_origin_scratch_threshold_is_unchanged() {
         r.draw_image_in(&image, rect).unwrap();
         assert_ne!(r.pixel(100, 1), Some(Color::BLACK));
         let far = r.pixel(i32::from(tail) * 2 - 1, 1);
-        if tail <= 4096 {
-            assert_ne!(far, Some(Color::BLACK), "tail={tail}");
-        } else {
-            assert_eq!(far, Some(Color::BLACK), "tail={tail}");
-        }
+        assert_eq!(far, Some(Color::rgb(100, 15, 35)), "tail={tail}");
     }
 }
 
