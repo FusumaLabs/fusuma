@@ -7781,19 +7781,38 @@ mod atlas_text_tests {
     #[test]
     #[cfg(feature = "text")]
     fn runtime_medium_and_semibold_paint_distinct_ink_and_reuse_correct_face() {
+        use fusuma_fonts::Face;
+
         let mut r = screen(240, 56);
         let text = "Settings 123";
+        // Merely enabling the `text` feature does not activate runtime text.
+        // The default atlas deliberately maps medium to regular.
+        paint(&mut r, text, Font::Sans, 40);
+        let atlas_regular = grey(&r, 240, 56);
+        paint(&mut r, text, Font::SansMedium, 40);
+        assert_eq!(atlas_regular, grey(&r, 240, 56));
+
+        r.set_run_time_text(true);
         let pictures: Vec<_> = [
-            Font::Sans,
-            Font::SansMedium,
-            Font::SansSemibold,
-            Font::SansBold,
-            Font::SansMedium,
+            (Font::Sans, Face::Sans, 400),
+            (Font::SansMedium, Face::SansMedium, 500),
+            (Font::SansSemibold, Face::SansSemibold, 600),
+            (Font::SansBold, Face::SansBold, 700),
+            (Font::SansMedium, Face::SansMedium, 500),
         ]
         .into_iter()
-        .map(|font| {
+        .map(|(font, face, expected_weight)| {
+            let file = r.fonts.file(face).unwrap().1;
+            assert_eq!(file.weight, expected_weight);
             let size = r.measure_text(text, &TextStyle::new(40, Color::WHITE).font(font));
             assert!(size.w > 0 && size.h > 0);
+            let layout_size = r.glyphs.with(|engine| {
+                let layout = engine.layout(text, font, 40).unwrap();
+                assert_eq!(layout.runs.len(), 1);
+                assert_eq!(layout.runs[0].font.data.data(), file.data, "{font:?}");
+                layout.size
+            });
+            assert_eq!(size, layout_size, "measurement must use runtime layout");
             paint(&mut r, text, font, 40);
             grey(&r, 240, 56)
         })
