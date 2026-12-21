@@ -387,6 +387,7 @@ struct State<A> {
     cursor: Option<fusuma::render::Point>,
     /// A finger has touched the window: the device has a touch screen.
     touch_seen: bool,
+    pointer_owner: input::PointerOwner<winit::event::DeviceId>,
     modifiers: fusuma::Modifiers,
     clipboard: SystemClipboard,
     /// An input method has an active, uncommitted composition.
@@ -698,6 +699,7 @@ impl<A: App> Handler<A> {
             started: Instant::now(),
             cursor: None,
             touch_seen: false,
+            pointer_owner: input::PointerOwner::default(),
             modifiers: fusuma::Modifiers::default(),
             composing: false,
             clipboard: SystemClipboard::new(),
@@ -1043,11 +1045,15 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
             WindowEvent::CursorMoved { position, .. } => {
                 let p = st.canvas.to_app(input::point(position));
                 st.cursor = Some(p);
-                st.pointer(Pointer::Move(p));
+                if let Some(event) = st.pointer_owner.mouse_move(p) {
+                    st.pointer(event);
+                }
             }
             WindowEvent::CursorLeft { .. } => {
                 st.cursor = None;
-                st.pointer(Pointer::Leave);
+                if let Some(event) = st.pointer_owner.mouse_leave() {
+                    st.pointer(event);
+                }
             }
             WindowEvent::MouseInput {
                 state,
@@ -1055,14 +1061,19 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
                 ..
             } => {
                 if let Some(p) = st.cursor {
-                    st.pointer(match state {
-                        ElementState::Pressed => Pointer::Down(p),
-                        ElementState::Released => Pointer::Up(p),
-                    });
+                    let event = match state {
+                        ElementState::Pressed => st.pointer_owner.mouse_down(p),
+                        ElementState::Released => st.pointer_owner.mouse_up(p),
+                    };
+                    if let Some(event) = event {
+                        st.pointer(event);
+                    }
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                if let Some(p) = st.cursor {
+                if let Some(p) = st.cursor
+                    && st.pointer_owner.mouse_allowed()
+                {
                     // A turn in lines is in the app's pixels already; one in pixels is in the window's.
                     let zoom = match delta {
                         winit::event::MouseScrollDelta::PixelDelta(_) => st.canvas.zoom(),
@@ -1083,11 +1094,18 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
                     ));
                 }
                 let at = st.canvas.to_app(input::point(t.location));
-                for e in input::touch(t.phase, at).into_iter().flatten() {
+                for e in st
+                    .pointer_owner
+                    .touch(t.device_id, t.id, t.phase, at)
+                    .into_iter()
+                    .flatten()
+                {
                     st.pointer(e);
                 }
             }
             WindowEvent::Focused(false) => {
+                let event = st.pointer_owner.cancel();
+                st.pointer(event);
                 st.modifiers = fusuma::Modifiers::default();
                 st.composing = false;
             }

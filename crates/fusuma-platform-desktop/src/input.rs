@@ -242,6 +242,77 @@ pub fn touch(phase: TouchPhase, at: Point) -> [Option<Pointer>; 2] {
     }
 }
 
+/// A single press owner across mouse and all touch devices.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PressOwner<D> {
+    Mouse,
+    Touch(D, u64),
+}
+
+pub(crate) struct PointerOwner<D> {
+    owner: Option<PressOwner<D>>,
+}
+impl<D> Default for PointerOwner<D> {
+    fn default() -> Self {
+        Self { owner: None }
+    }
+}
+impl<D: Copy + Eq> PointerOwner<D> {
+    pub(crate) fn touch(
+        &mut self,
+        device: D,
+        id: u64,
+        phase: TouchPhase,
+        at: Point,
+    ) -> [Option<Pointer>; 2] {
+        let source = PressOwner::Touch(device, id);
+        if phase == TouchPhase::Started {
+            if self.owner.is_some() {
+                return [None, None];
+            }
+            self.owner = Some(source);
+        } else if self.owner != Some(source) {
+            return [None, None];
+        }
+        let event = touch(phase, at);
+        if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            self.owner = None;
+        }
+        event
+    }
+    pub(crate) fn mouse_allowed(&self) -> bool {
+        !matches!(self.owner, Some(PressOwner::Touch(..)))
+    }
+    pub(crate) fn mouse_down(&mut self, at: Point) -> Option<Pointer> {
+        if self.owner.is_some() {
+            return None;
+        }
+        self.owner = Some(PressOwner::Mouse);
+        Some(Pointer::Down(at))
+    }
+    pub(crate) fn mouse_move(&self, at: Point) -> Option<Pointer> {
+        self.mouse_allowed().then_some(Pointer::Move(at))
+    }
+    pub(crate) fn mouse_up(&mut self, at: Point) -> Option<Pointer> {
+        if self.owner != Some(PressOwner::Mouse) {
+            return None;
+        }
+        self.owner = None;
+        Some(Pointer::Up(at))
+    }
+    pub(crate) fn mouse_leave(&mut self) -> Option<Pointer> {
+        if !self.mouse_allowed() {
+            return None;
+        }
+        self.owner = None;
+        Some(Pointer::Leave)
+    }
+    pub(crate) fn cancel(&mut self) -> Pointer {
+        self.owner = None;
+        Pointer::Leave
+    }
+}
+
 /// How many pixels of a screen with scale `factor` show one pixel of the RGB565 picture: the factor as a whole
 /// number, at least 1.
 #[must_use]
@@ -537,6 +608,156 @@ mod tests {
         assert_eq!(
             map_key(&WKey::Named(NamedKey::BrowserBack), false),
             Some(Key::Cancel)
+        );
+    }
+
+    #[test]
+    fn pointer_owner_blocks_mouse_and_touch_interference_in_both_orders() {
+        let p = Point::new(4, 5);
+        let mut owner = PointerOwner::<u64>::default();
+        assert_eq!(
+            owner.touch(10, 7, TouchPhase::Started, p),
+            [Some(Pointer::Down(p)), None]
+        );
+        assert_eq!(owner.mouse_move(p), None);
+        assert_eq!(owner.mouse_down(p), None);
+        assert_eq!(owner.mouse_up(p), None);
+        assert_eq!(owner.mouse_leave(), None);
+        assert_eq!(
+            owner.touch(11, 7, TouchPhase::Moved, p),
+            [None, None],
+            "same touch ID on another device cannot steal"
+        );
+        assert_eq!(owner.touch(11, 7, TouchPhase::Ended, p), [None, None]);
+        assert_eq!(
+            owner.touch(10, 7, TouchPhase::Ended, p),
+            [Some(Pointer::Up(p)), Some(Pointer::Leave)]
+        );
+        assert_eq!(owner.mouse_down(p), Some(Pointer::Down(p)));
+        assert_eq!(
+            owner.touch(10, 8, TouchPhase::Started, p),
+            [None, None],
+            "touch cannot replace mouse capture"
+        );
+        assert_eq!(owner.touch(10, 8, TouchPhase::Moved, p), [None, None]);
+        assert_eq!(owner.touch(10, 8, TouchPhase::Ended, p), [None, None]);
+        assert_eq!(owner.mouse_move(p), Some(Pointer::Move(p)));
+        assert_eq!(owner.mouse_up(p), Some(Pointer::Up(p)));
+        assert_eq!(owner.mouse_up(p), None, "stale mouse release ignored");
+        assert_eq!(owner.mouse_down(p), Some(Pointer::Down(p)));
+        assert_eq!(owner.cancel(), Pointer::Leave);
+        assert_eq!(owner.mouse_up(p), None, "blur cancels mouse capture");
+        assert_eq!(
+            owner.touch(10, 9, TouchPhase::Started, p),
+            [Some(Pointer::Down(p)), None]
+        );
+        assert_eq!(owner.cancel(), Pointer::Leave);
+        assert_eq!(
+            owner.touch(10, 9, TouchPhase::Ended, p),
+            [None, None],
+            "blur cancels touch capture"
+        );
+    }
+
+    #[test]
+    fn touch_owner_ignores_secondary_and_cancels_stale_ups_after_blur() {
+        let mut owner = PointerOwner::<u64>::default();
+        let p = Point::new(3, 4);
+        assert_eq!(
+            owner.touch(0, 1, TouchPhase::Started, p),
+            [Some(Pointer::Down(p)), None]
+        );
+        for phase in [
+            TouchPhase::Started,
+            TouchPhase::Moved,
+            TouchPhase::Ended,
+            TouchPhase::Cancelled,
+        ] {
+            assert_eq!(
+                owner.touch(0, 2, phase, p),
+                [None, None],
+                "secondary {phase:?}"
+            );
+        }
+        assert_eq!(
+            owner.touch(0, 1, TouchPhase::Moved, p),
+            [Some(Pointer::Move(p)), None]
+        );
+        assert_eq!(
+            owner.touch(0, 1, TouchPhase::Cancelled, p),
+            [Some(Pointer::Leave), None]
+        );
+        assert_eq!(
+            owner.touch(0, 1, TouchPhase::Ended, p),
+            [None, None],
+            "cancelled up is stale"
+        );
+        assert_eq!(
+            owner.touch(0, 3, TouchPhase::Started, p),
+            [Some(Pointer::Down(p)), None]
+        );
+        assert_eq!(owner.cancel(), Pointer::Leave);
+        assert_eq!(
+            owner.touch(0, 3, TouchPhase::Ended, p),
+            [None, None],
+            "blurred up is stale"
+        );
+        assert_eq!(
+            owner.touch(0, 4, TouchPhase::Started, p),
+            [Some(Pointer::Down(p)), None]
+        );
+        assert_eq!(
+            owner.touch(0, 4, TouchPhase::Ended, p),
+            [Some(Pointer::Up(p)), Some(Pointer::Leave)]
+        );
+    }
+
+    #[test]
+    fn touch_blur_leave_cancels_tree_capture_and_stale_up() {
+        let mut tree = fusuma::Tree::<8>::new();
+        let root = tree.column(None, fusuma::Style::new()).unwrap();
+        let button = tree
+            .button(Some(root), "Activate", fusuma::ButtonVariant::Primary)
+            .unwrap();
+        let screen = fusuma::sumie::new(200, 200).unwrap();
+        tree.update(
+            &screen,
+            &fusuma::Theme::DARK,
+            fusuma::render::Rect::new(0, 0, 200, 200),
+        );
+        let r = tree.rect(button).unwrap();
+        let p = Point::new(r.x + (r.w / 2) as i32, r.y + (r.h / 2) as i32);
+        let mut owner = PointerOwner::<u64>::default();
+        for event in owner
+            .touch(0, 1, TouchPhase::Started, p)
+            .into_iter()
+            .flatten()
+        {
+            tree.pointer(event);
+        }
+        assert_eq!(tree.captured(), Some(button));
+        tree.pointer(owner.cancel());
+        for event in owner
+            .touch(0, 1, TouchPhase::Ended, p)
+            .into_iter()
+            .flatten()
+        {
+            tree.pointer(event);
+        }
+        assert!(tree.captured().is_none());
+        assert_eq!(tree.pop_action(), None, "blurred stale up cannot click");
+        for event in owner
+            .touch(0, 2, TouchPhase::Started, p)
+            .into_iter()
+            .chain(owner.touch(0, 2, TouchPhase::Ended, p))
+            .flatten()
+        {
+            tree.pointer(event);
+        }
+        assert_eq!(
+            tree.pop_action().unwrap().source,
+            button,
+            "fresh touch still clicks"
         );
     }
 
