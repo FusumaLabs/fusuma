@@ -67,7 +67,7 @@
 //!   never waits for a release that will not come.
 //! * Disabled widgets get no events. A widget with [`Widget::INTERACTIVE`] `false` is never hit, so it is purely visual.
 
-use core::any::TypeId;
+use core::any::{Any, TypeId};
 use core::fmt;
 
 use fusuma_cells::Attrs;
@@ -491,6 +491,13 @@ pub trait Canvas {
     fn draw_image_in(&mut self, image: &Image<'_>, rect: Rect);
 }
 
+/// Internal orientation paint channel; ordinary custom widgets still see only [`Canvas`].
+#[doc(hidden)]
+pub trait StemCanvas {
+    fn canvas(&mut self) -> &mut dyn Canvas;
+    fn stem(&mut self, from: Point, to: Point, width: u32, color: Color);
+}
+
 /// A [`Canvas`] over a renderer: it moves and cuts the renderer to the widget, remembers the first error and ignores the
 /// calls after it.
 struct Brush<'a, R: Renderer> {
@@ -506,6 +513,21 @@ impl<R: Renderer> Brush<'_, R> {
         {
             self.error = Some(e);
         }
+    }
+}
+
+impl<R: Renderer> StemCanvas for Brush<'_, R> {
+    fn canvas(&mut self) -> &mut dyn Canvas {
+        self
+    }
+
+    fn stem(&mut self, from: Point, to: Point, width: u32, color: Color) {
+        self.run(|r| {
+            if !r.try_stroke_axis_pixel_aligned(from, to, width, color)? {
+                r.stroke_path(&[PathCmd::MoveTo(from), PathCmd::LineTo(to)], width, color)?;
+            }
+            Ok(())
+        });
     }
 }
 
@@ -727,7 +749,7 @@ pub trait Erased: Sync {
     ) -> Size;
     fn paint(
         &self,
-        canvas: &mut dyn Canvas,
+        canvas: &mut dyn StemCanvas,
         info: &Info<'_>,
         props: &Words<PROPS_WORDS>,
         state: &Words<STATE_WORDS>,
@@ -817,16 +839,24 @@ impl<W: Widget> Erased for W {
 
     fn paint(
         &self,
-        canvas: &mut dyn Canvas,
+        canvas: &mut dyn StemCanvas,
         info: &Info<'_>,
         props: &Words<PROPS_WORDS>,
         state: &Words<STATE_WORDS>,
     ) {
+        if let Some(orientation) =
+            (self as &dyn Any).downcast_ref::<crate::orientation_widget::OrientationBox>()
+        {
+            let props = unpack::<crate::orientation_widget::Part, PROPS_WORDS>(props);
+            let state = unpack::<crate::orientation_widget::State, STATE_WORDS>(state);
+            orientation.paint_internal(&paint_cx(info, &props, &state), canvas);
+            return;
+        }
         let (props, state) = (
             unpack::<W::Props, PROPS_WORDS>(props),
             unpack::<W::State, STATE_WORDS>(state),
         );
-        W::paint(self, &paint_cx(info, &props, &state), canvas);
+        W::paint(self, &paint_cx(info, &props, &state), canvas.canvas());
     }
 
     fn paint_cells(

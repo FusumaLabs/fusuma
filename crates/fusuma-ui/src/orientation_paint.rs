@@ -5,6 +5,7 @@
 
 use fusuma_render::{PathCmd, Point, Rect, TextStyle};
 
+use crate::custom::StemCanvas;
 use crate::orientation::{Axis, Hit, PixelGeometry};
 use crate::{Canvas, Colors, Theme};
 
@@ -24,16 +25,43 @@ pub struct PaintState {
 /// Paint a single geometry snapshot. The canvas is expected to be the geometry's square, and
 /// clips anything outside it. Axes are painted back to front, and Home is painted last, exactly
 /// matching [`PixelGeometry::hit`]. The host must arrange for repaint when its basis changes.
+/// This direct canvas painter keeps legacy stem strokes. [`OrientationBox`](crate::orientation_widget::OrientationBox)
+/// in a tree may instead request device-aligned orthogonal stems where its renderer supports them.
 pub fn paint(canvas: &mut dyn Canvas, geometry: &PixelGeometry, theme: &Theme, state: PaintState) {
+    paint_internal(&mut Direct(canvas), geometry, theme, state);
+}
+
+/// The public canvas path keeps the legacy stroke on any renderer.
+pub(crate) struct Direct<'a>(pub(crate) &'a mut dyn Canvas);
+
+impl StemCanvas for Direct<'_> {
+    fn canvas(&mut self) -> &mut dyn Canvas {
+        self.0
+    }
+
+    fn stem(&mut self, from: Point, to: Point, width: u32, color: fusuma_render::Color) {
+        self.0
+            .stroke_path(&[PathCmd::MoveTo(from), PathCmd::LineTo(to)], width, color);
+    }
+}
+
+pub(crate) fn paint_internal(
+    canvas: &mut dyn StemCanvas,
+    geometry: &PixelGeometry,
+    theme: &Theme,
+    state: PaintState,
+) {
     let colors = theme.colors;
     let point = |p: [i32; 2]| Point::new(p[0], p[1]);
     let centre = point(geometry.body_centre());
     let radius = geometry.body_radius();
     // The Bevy reference layers the disc over the scene instead of clearing it first.
-    canvas.fill_circle(centre, radius, colors.surface.with_alpha(184)); // 0.72
+    canvas
+        .canvas()
+        .fill_circle(centre, radius, colors.surface.with_alpha(184)); // 0.72
     let border = ((geometry.size() + 65) / 130).max(1);
     outline(
-        canvas,
+        canvas.canvas(),
         geometry.body_centre(),
         radius,
         border,
@@ -52,9 +80,8 @@ pub fn paint(canvas: &mut dyn Canvas, geometry: &PixelGeometry, theme: &Theme, s
         } else {
             ink
         };
-        let path = [PathCmd::MoveTo(centre), PathCmd::LineTo(point(axis.centre))];
         let stem = ((u64::from(geometry.size()) * 3 + 50) / 100).max(3) as u32;
-        canvas.stroke_path(&path, stem, ink);
+        canvas.stem(centre, point(axis.centre), stem, ink);
     }
 
     for axis in geometry.placed() {
@@ -81,10 +108,12 @@ pub fn paint(canvas: &mut dyn Canvas, geometry: &PixelGeometry, theme: &Theme, s
             } else {
                 ink
             };
-            canvas.fill_circle(point(axis.centre), axis.radius, fill);
+            canvas
+                .canvas()
+                .fill_circle(point(axis.centre), axis.radius, fill);
             let text = TextStyle::new((axis.radius * 3 / 2).max(8), Colors::on(fill));
-            let measured = canvas.measure_text(label, &text);
-            canvas.draw_text(
+            let measured = canvas.canvas().measure_text(label, &text);
+            canvas.canvas().draw_text(
                 label,
                 Point::new(
                     axis.centre[0].saturating_sub((measured.w / 2) as i32),
@@ -95,12 +124,14 @@ pub fn paint(canvas: &mut dyn Canvas, geometry: &PixelGeometry, theme: &Theme, s
         } else {
             // Negative axes are hollow rings: the scene beneath is not knocked out.
             if state.hovered == Some(target) || state.pressed == Some(target) {
-                canvas.fill_circle(point(axis.centre), axis.radius, ink);
+                canvas
+                    .canvas()
+                    .fill_circle(point(axis.centre), axis.radius, ink);
             }
             let r = axis.radius.min(i32::MAX as u32) as i32;
             let diameter = axis.radius.saturating_mul(2);
             let width = ((u64::from(axis.radius) * 34 + 50) / 100).max(2) as u32;
-            canvas.stroke_rect(
+            canvas.canvas().stroke_rect(
                 Rect::new(
                     axis.centre[0].saturating_sub(r),
                     axis.centre[1].saturating_sub(r),
@@ -121,8 +152,8 @@ pub fn paint(canvas: &mut dyn Canvas, geometry: &PixelGeometry, theme: &Theme, s
     } else {
         colors.surface_raised.with_alpha(217) // 0.85
     };
-    canvas.fill_circle(point(home), radius, home_fill);
-    outline(canvas, home, radius, border, colors.border);
+    canvas.canvas().fill_circle(point(home), radius, home_fill);
+    outline(canvas.canvas(), home, radius, border, colors.border);
     // A house outline works even when an icon font is unavailable.
     let r = (radius / 2).max(1) as i32;
     let path = [
@@ -140,19 +171,19 @@ pub fn paint(canvas: &mut dyn Canvas, geometry: &PixelGeometry, theme: &Theme, s
     } else {
         colors.text
     };
-    canvas.stroke_path(&path, 1, home_ink);
+    canvas.canvas().stroke_path(&path, 1, home_ink);
     // Draw focus last, including for an axis hidden behind another ball.
     match state.focused {
-        Some(Hit::Home) => focus(canvas, home, radius, colors.primary),
+        Some(Hit::Home) => focus(canvas.canvas(), home, radius, colors.primary),
         Some(Hit::Body) => focus(
-            canvas,
+            canvas.canvas(),
             geometry.body_centre(),
             geometry.body_radius(),
             colors.primary,
         ),
         Some(Hit::Axis(which)) => {
             if let Some(axis) = geometry.placed().iter().find(|axis| axis.axis == which) {
-                focus(canvas, axis.centre, axis.radius, colors.primary);
+                focus(canvas.canvas(), axis.centre, axis.radius, colors.primary);
             }
         }
         Some(Hit::Outside) | None => {}

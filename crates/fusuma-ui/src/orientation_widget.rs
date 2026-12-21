@@ -619,6 +619,47 @@ impl OrientationBox {
             .snapshot(p.id, p.revision)?
             .geometry(u32::from(p.size))
     }
+
+    pub(crate) fn paint_internal(
+        &self,
+        cx: &PaintCx<'_, Part, State>,
+        canvas: &mut dyn crate::custom::StemCanvas,
+    ) {
+        let Some(g) = self.geometry(cx.props) else {
+            return;
+        };
+        let target = cx.props.target();
+        if target == Hit::Body {
+            orientation_paint::paint_internal(
+                canvas,
+                &g,
+                cx.theme,
+                PaintState {
+                    hovered: cx.hovered.then_some(target),
+                    pressed: cx.pressed.then_some(target),
+                    focused: cx.focused.then_some(target),
+                    disabled: cx.disabled,
+                },
+            );
+        } else if cx.focused || cx.hovered || cx.pressed {
+            let radius = cx.size.w.saturating_sub(1) / 2;
+            let color = if cx.disabled {
+                cx.theme.colors.text_disabled
+            } else if cx.pressed {
+                cx.theme.colors.primary_active
+            } else if cx.focused {
+                cx.theme.colors.primary
+            } else {
+                cx.theme.colors.border_strong
+            };
+            orientation_paint::focus(
+                canvas.canvas(),
+                [radius as i32, radius as i32],
+                radius,
+                color,
+            );
+        }
+    }
 }
 
 /// Packed gesture state, with one synthetic pointer ID. The accumulated travel is capped only
@@ -718,35 +759,7 @@ impl Widget for OrientationBox {
     }
 
     fn paint(&self, cx: &PaintCx<'_, Part, State>, canvas: &mut dyn Canvas) {
-        let Some(g) = self.geometry(cx.props) else {
-            return;
-        };
-        let target = cx.props.target();
-        if target == Hit::Body {
-            orientation_paint::paint(
-                canvas,
-                &g,
-                cx.theme,
-                PaintState {
-                    hovered: cx.hovered.then_some(target),
-                    pressed: cx.pressed.then_some(target),
-                    focused: cx.focused.then_some(target),
-                    disabled: cx.disabled,
-                },
-            );
-        } else if cx.focused || cx.hovered || cx.pressed {
-            let radius = cx.size.w.saturating_sub(1) / 2;
-            let color = if cx.disabled {
-                cx.theme.colors.text_disabled
-            } else if cx.pressed {
-                cx.theme.colors.primary_active
-            } else if cx.focused {
-                cx.theme.colors.primary
-            } else {
-                cx.theme.colors.border_strong
-            };
-            orientation_paint::focus(canvas, [radius as i32, radius as i32], radius, color);
-        }
+        self.paint_internal(cx, &mut orientation_paint::Direct(canvas));
     }
 
     fn hit_test(&self, p: &Part, _: &State, at: Point, _: Size) -> bool {

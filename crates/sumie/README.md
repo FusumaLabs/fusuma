@@ -90,6 +90,12 @@ No features are on by default.
   scratch. Nonuniform, translucent and larger images, `fill_image`, text, gradients, shaders and effects retain the
   scratch limit; general tiling and filter halos are not implemented.
 
+**Device-aligned strokes.** The explicit `Renderer::try_stroke_axis_pixel_aligned` request can align
+round-capped, even-width horizontal or vertical strokes to device pixels. Sumie's CPU backend with
+`alloc` handles bounded translation-only transforms; it declines other cases without drawing, as do
+its no-allocation and GPU backends. Callers must draw the ordinary stroke after a decline, and must
+not draw a fallback after an error. Ordinary `stroke_path` remains unchanged.
+
 **Styled strokes.** `Renderer::stroke_path_styled` accepts `StrokeStyle::new(width)` with typed caps, joins, miter
 limit and an optional dash array and phase. The default solid style delegates to the existing stroke unchanged.
 The method returns `false` without drawing on a backend that does not support a requested style. Sumie builds one
