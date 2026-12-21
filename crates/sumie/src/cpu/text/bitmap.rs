@@ -703,6 +703,133 @@ mod tests {
     }
 
     #[test]
+    fn regression_last_inspected_sbix_strike_outranks_smaller_and_invalid_falls_back() {
+        fn be32(bytes: &[u8], at: usize) -> usize {
+            u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize
+        }
+        fn sbix_record(font: &[u8]) -> usize {
+            let count = u16::from_be_bytes(font[4..6].try_into().unwrap()) as usize;
+            (0..count)
+                .map(|i| 12 + i * 16)
+                .find(|&at| &font[at..at + 4] == b"sbix")
+                .unwrap()
+        }
+        fn strike(font: &[u8], ppem: u16) -> Vec<u8> {
+            let record = sbix_record(font);
+            let base = be32(font, record + 8);
+            let len = be32(font, record + 12);
+            assert_eq!(be32(font, base + 4), 1);
+            let start = base + be32(font, base + 8);
+            let mut result = font[start..base + len].to_vec();
+            result[..2].copy_from_slice(&ppem.to_be_bytes());
+            result
+        }
+        fn font_with_strikes(entries: &[Option<&[u8]>]) -> fusuma_text::FontData {
+            let mut font = include_bytes!("../../../tests/fonts/bitmap_sbix.ttf").to_vec();
+            let record = sbix_record(&font);
+            let base = be32(&font, record + 8);
+            let mut table = font[base..base + 4].to_vec();
+            table.extend_from_slice(&(entries.len() as u32).to_be_bytes());
+            let mut offset = 8 + entries.len() * 4;
+            for entry in entries {
+                let value = if let Some(bytes) = entry {
+                    let start = offset;
+                    offset += bytes.len();
+                    start as u32
+                } else {
+                    u32::MAX
+                };
+                table.extend_from_slice(&value.to_be_bytes());
+            }
+            for bytes in entries.iter().flatten() {
+                table.extend_from_slice(bytes);
+            }
+            let padded = font.len().next_multiple_of(4);
+            font.resize(padded, 0);
+            font[record + 8..record + 12].copy_from_slice(&(padded as u32).to_be_bytes());
+            font[record + 12..record + 16].copy_from_slice(&(table.len() as u32).to_be_bytes());
+            font.extend_from_slice(&table);
+            fusuma_text::FontData::new(font.into(), 0)
+        }
+        fn sample(font: &fusuma_text::FontData) -> Mask {
+            let mask = paint(font, 8, 16.0, 0).expect("must select a valid PNG strike");
+            assert!(mask.alpha.iter().any(|&a| a > 0));
+            assert!(!mask.colors.is_empty());
+            mask
+        }
+        fn assert_same(actual: &Mask, expected: &Mask) {
+            assert_eq!(
+                (actual.left, actual.top, actual.w, actual.h),
+                (expected.left, expected.top, expected.w, expected.h)
+            );
+            assert_eq!(actual.alpha, expected.alpha);
+            assert_eq!(actual.colors, expected.colors);
+        }
+
+        let small = strike(include_bytes!("../../../tests/fonts/bitmap_sbix.ttf"), 8);
+        let large = strike(include_bytes!("../../../tests/fonts/blocks_sbix.ttf"), 32);
+        let small_font = font_with_strikes(&[Some(&small)]);
+        let large_font = font_with_strikes(&[Some(&large)]);
+        for (font, size, width, height, first_pixel) in [
+            (&small_font, 8.0, 2, 2, [255, 0, 0, 255]),
+            (&large_font, 32.0, 8, 8, [255, 0, 0, 255]),
+        ] {
+            let face = skrifa::FontRef::new(font.data.data()).unwrap();
+            let strikes = BitmapStrikes::with_format(&face, BitmapFormat::Sbix).unwrap();
+            let source = strikes.get(0).unwrap().get(GlyphId::new(8)).unwrap();
+            assert_eq!(
+                (source.ppem_y, source.width, source.height),
+                (size, width, height)
+            );
+            let BitmapData::Png(png) = source.data else {
+                panic!("expected PNG")
+            };
+            assert_eq!(decode(png, width, height).unwrap()[0], first_pixel);
+        }
+        let smaller = sample(&small_font);
+        let larger = sample(&large_font);
+        assert_ne!(
+            smaller.alpha, larger.alpha,
+            "controls must identify different strikes"
+        );
+
+        let mut corrupt = large.clone();
+        let png = corrupt
+            .windows(8)
+            .position(|w| w == b"\x89PNG\r\n\x1a\n")
+            .unwrap();
+        corrupt[png] = 0;
+        for (index, bad_png, expected) in [
+            (STRIKE_INDICES - 1, false, &larger),
+            (STRIKE_INDICES, false, &smaller),
+            (STRIKE_INDICES - 1, true, &smaller),
+        ] {
+            let mut entries = vec![None; index + 1];
+            entries[0] = Some(small.as_slice());
+            entries[index] = Some(if bad_png {
+                corrupt.as_slice()
+            } else {
+                large.as_slice()
+            });
+            let font = font_with_strikes(&entries);
+            let face = skrifa::FontRef::new(font.data.data()).unwrap();
+            let strikes = BitmapStrikes::with_format(&face, BitmapFormat::Sbix).unwrap();
+            assert_eq!(strikes.len(), index + 1);
+            assert!(strikes.get(1).is_none());
+            let candidate = strikes.get(index).unwrap();
+            assert_eq!(candidate.ppem(), 32.0);
+            let glyph = candidate.get(GlyphId::new(8)).unwrap();
+            assert_eq!((glyph.width, glyph.height), (8, 8));
+            let BitmapData::Png(png) = glyph.data else {
+                panic!("expected PNG")
+            };
+            assert_eq!(decode(png, 8, 8).is_some(), !bad_png);
+            let mask = sample(&font);
+            assert_same(&mask, expected);
+        }
+    }
+
+    #[test]
     fn regression_strike_table_extent_preflight_covers_32_bit_overflow() {
         for stride in [4, 48] {
             let last = (u64::from(u32::MAX) - 8) / u64::from(stride);
