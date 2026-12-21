@@ -1436,6 +1436,20 @@ pub fn in_cell(place: SelfAlign, sized: bool, own: u32, area: u32, margins: u32)
     (width, dx)
 }
 
+/// Resolve an item's percentage height once its single-row grid area has a height. The intrinsic row measurement uses the
+/// content size first; the resulting area is then definite, even when it is zero. Padding cannot be clipped by a bound.
+#[must_use]
+pub fn grid_percent_height(
+    length: Length,
+    area: u32,
+    bounds: (u32, u32),
+    padding: u32,
+) -> Option<u32> {
+    length
+        .percent_of(area)
+        .map(|height| height.min(bounds.1).max(bounds.0).max(padding))
+}
+
 /// Height and block-start offset of a single-row grid item. Block auto margins consume free space before alignment and
 /// prevent content-sized items from stretching; the booleans are physical top and bottom. Overflow leaves auto margins zero.
 #[inline]
@@ -1515,6 +1529,30 @@ pub fn in_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grid_percent_height_honors_bounds_padding_and_saturation() {
+        assert_eq!(
+            grid_percent_height(Length::Percent(50), 40, (25, 30), 0),
+            Some(25)
+        );
+        assert_eq!(
+            grid_percent_height(Length::Percent(100), 40, (0, 30), 0),
+            Some(30)
+        );
+        assert_eq!(
+            grid_percent_height(Length::Percent(25), 40, (0, 12), 16),
+            Some(16)
+        );
+        assert_eq!(
+            grid_percent_height(Length::Percent(200), u32::MAX, (0, u32::MAX), 0),
+            Some(u32::MAX)
+        );
+        assert_eq!(
+            grid_percent_height(Length::Content, 40, (0, u32::MAX), 0),
+            None
+        );
+    }
 
     #[test]
     fn overflowing_width_sum_does_not_fit_u32_max() {

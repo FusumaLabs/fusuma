@@ -1272,6 +1272,20 @@ impl<const N: usize> Tree<N> {
             };
             let fixed = match style.height {
                 Length::Fixed(f) => Some(f),
+                height @ (Length::Percent(_) | Length::PercentBasisPoints(_))
+                    if grid.count() > 0 && style.rspan_of() == 1 =>
+                {
+                    #[cfg(feature = "box-model")]
+                    let resolved = style.with_bounds_in((None, Some(line_h)));
+                    #[cfg(not(feature = "box-model"))]
+                    let resolved = style;
+                    tsubo::wrap::grid_percent_height(
+                        height,
+                        line_h,
+                        resolved.bounds(Axis::Column),
+                        style.pad_h(),
+                    )
+                }
                 _ => None,
             };
             let align = across(&style, st.align);

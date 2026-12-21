@@ -21,8 +21,9 @@ pub enum Length {
     /// A share of the room that is left, in proportion to the weight (0 counts as 1).
     Fill(u16),
     /// This whole percent (0 to 255) of the room inside its parent, along a row or column; values above 100 may overflow the
-    /// parent. Resolution rounds to the nearest pixel with half pixels rounded up, saturating at `u32::MAX`. Where the parent has
-    /// no room of its own to measure against (it scrolls, or is a flow or grid) it counts as `Content`, as in CSS.
+    /// parent. Resolution rounds to the nearest pixel with half pixels rounded up, saturating at `u32::MAX`. An indefinite
+    /// size counts as `Content` during measurement. Scroll and wrapped-flow placement also use content; a single-row grid
+    /// item resolves its percentage height against the row once the row has been sized.
     Percent(u8),
     /// A percentage in hundredths of one percent: 1,250 means 12.50%.
     /// Resolution rounds to the nearest pixel, with exact half pixels rounded up;

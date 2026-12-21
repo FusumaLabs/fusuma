@@ -1769,6 +1769,16 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
         };
         let fixed = match cs.height {
             Length::Fixed(f) => Some(f),
+            height @ (Length::Percent(_) | Length::PercentBasisPoints(_))
+                if grid.count() > 0 && cs.row_span <= 1 =>
+            {
+                crate::wrap::grid_percent_height(
+                    height,
+                    slot.line_h,
+                    cs.bounds(Axis::Column),
+                    cs.padding[1].saturating_add(cs.padding[3]),
+                )
+            }
             _ => None,
         };
         let align = align_of(cs.align_self, st.align);
