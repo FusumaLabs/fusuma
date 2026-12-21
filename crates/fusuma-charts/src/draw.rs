@@ -1126,6 +1126,22 @@ fn gauge(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, w: f32, h: f32) {
     }
 }
 
+/// An emphasized axis-aligned radar spoke is a square-ended selection rule, not a data path.
+fn radar_spoke(c: &mut dyn Canvas, cx: f32, cy: f32, x: f32, y: f32, on: bool, ink: &Ink) {
+    let (a, b) = (pt(cx, cy), pt(x, y));
+    if on && a.x == b.x {
+        vline(c, cx, cy, y, 2, ink.strong);
+    } else if on && a.y == b.y {
+        hline(c, cx, x, cy, 2, ink.strong);
+    } else {
+        c.stroke_path(
+            &[PathCmd::MoveTo(a), PathCmd::LineTo(b)],
+            if on { 2 } else { 1 },
+            if on { ink.strong } else { ink.grid },
+        );
+    }
+}
+
 /// Shapes over spokes: how several things compare on the same measures.
 fn radar(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>, w: f32, h: f32) {
     let n = chart.points();
@@ -1178,11 +1194,7 @@ fn radar(c: &mut dyn Canvas, chart: &Chart<'_>, ink: &Ink, sel: Option<usize>, w
     for i in 0..n {
         let (x, y) = at(i, r);
         let on = sel == Some(i);
-        c.stroke_path(
-            &[PathCmd::MoveTo(pt(cx, cy)), PathCmd::LineTo(pt(x, y))],
-            if on { 2 } else { 1 },
-            if on { ink.strong } else { ink.grid },
-        );
+        radar_spoke(c, cx, cy, x, y, on, ink);
         let (lx, ly) = at(i, r + 10.0);
         let (dx, dy) = (angle(i).cos(), angle(i).sin());
         let align = if dx > 0.35 {
@@ -1493,6 +1505,71 @@ mod tests {
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn selected_radar_axis_spokes_are_two_crisp_pixels() {
+        use fusuma_render::{Affine, Probe, Renderer, Size};
+        use fusuma_ui::{MeasureCx, PaintCx, Style, Tree, Widget};
+
+        struct Spoke;
+        static SPOKE: Spoke = Spoke;
+        impl Widget for Spoke {
+            type Props = (bool, bool);
+            type State = ();
+            fn measure(&self, _: &MeasureCx<'_>, _: &Self::Props, _: &()) -> Size {
+                Size::new(24, 24)
+            }
+            fn paint(&self, cx: &PaintCx<'_, Self::Props, ()>, canvas: &mut dyn Canvas) {
+                let (vertical, reverse) = *cx.props;
+                let (mut a, mut b) = (3.0, 11.0);
+                if reverse {
+                    core::mem::swap(&mut a, &mut b);
+                }
+                let mut ink = Ink::of(cx.theme);
+                ink.strong = Color::WHITE;
+                if vertical {
+                    radar_spoke(canvas, 8.0, a, 8.0, b, true, &ink);
+                } else {
+                    radar_spoke(canvas, a, 8.0, b, 8.0, true, &ink);
+                }
+            }
+        }
+        for scale in [1u32, 2] {
+            for vertical in [false, true] {
+                for reverse in [false, true] {
+                    let mut tree = Tree::<4>::new();
+                    let root = tree.column(None, Style::new()).unwrap();
+                    tree.custom(Some(root), &SPOKE, (vertical, reverse), Style::new())
+                        .unwrap();
+                    let mut screen = sumie::new(24 * scale, 24 * scale).unwrap();
+                    tree.update(&screen, &Theme::DARK, Rect::new(0, 0, 24, 24));
+                    screen.clear(Color::BLACK).unwrap();
+                    if scale == 2 {
+                        assert!(screen.transform(Affine::scale(2.0, 2.0)).unwrap());
+                    }
+                    tree.paint(&mut screen, &Theme::DARK).unwrap();
+                    for y in 0..24 * scale {
+                        for x in 0..24 * scale {
+                            let (along, cross) = if vertical { (y, x) } else { (x, y) };
+                            let expected = if (3 * scale..12 * scale).contains(&along)
+                                && (8 * scale..10 * scale).contains(&cross)
+                            {
+                                Color::WHITE
+                            } else {
+                                Color::BLACK
+                            };
+                            assert_eq!(
+                                screen.pixel(x as i32, y as i32),
+                                Some(expected),
+                                "scale={scale}, vertical={vertical}, reverse={reverse}, pixel=({x},{y})"
+                            );
                         }
                     }
                 }
