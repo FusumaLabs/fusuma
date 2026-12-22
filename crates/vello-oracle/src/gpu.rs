@@ -119,7 +119,7 @@ impl TextureTarget<'_> {
 /// The encoder, affected readback region and attempt count of a successfully recorded frame.
 type RecordedFrame = (wgpu::CommandEncoder, (u32, u32, u32, u32), u8);
 
-/// A recorded presentation queued for execution, not yet known to have completed.
+/// A recorded draw, with or without a presentation copy, queued but not yet known to have completed.
 #[derive(Debug)]
 pub struct PresentSubmission {
     /// Submission to wait on with the same device before claiming completion.
@@ -128,7 +128,7 @@ pub struct PresentSubmission {
     pub attempts: u8,
 }
 
-/// The presentation could not be recorded and no submission was queued.
+/// The draw or presentation could not be recorded and no submission was queued.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PresentError {
     /// Both recording attempts failed; drawing remains queued for the next attempt.
@@ -369,8 +369,9 @@ impl GpuScene {
         t
     }
 
-    /// The texture that is rendered into, in `Rgba8Unorm`. It holds the last frame after
-    /// [`pixels`](Scene::pixels) has been called.
+    /// The texture that is rendered into, in `Rgba8Unorm`. Reading it does not submit queued
+    /// drawing. It holds a completed frame after waiting for a checked draw/presentation or
+    /// after a successful [`pixels`](Scene::pixels) readback.
     #[must_use]
     pub fn texture(&self) -> &wgpu::Texture {
         &self.texture
@@ -432,10 +433,33 @@ impl GpuScene {
                 depth_or_array_layers: 1,
             },
         );
+        Ok(self.submit_recorded(encoder, attempts))
+    }
+
+    /// Records and queues drawing into the retained native texture, without a presentation
+    /// copy or CPU readback. The returned index identifies this submission on [`queue`](Self::queue).
+    /// A later copy submitted on the same queue observes this draw in queue order. Wait for the
+    /// index on [`device`](Self::device) to establish completion; submission alone cannot report
+    /// asynchronous device or validation failures. Like [`present_checked`](Self::present_checked),
+    /// this does not refresh the retained CPU pixel snapshot.
+    ///
+    /// # Errors
+    /// [`PresentError::RecordFailed`] if both recording attempts failed and no submission was queued.
+    /// The draw remains pending for a later retry.
+    pub fn submit_checked(&mut self) -> Result<PresentSubmission, PresentError> {
+        let (encoder, _, attempts) = self.recorded().ok_or(PresentError::RecordFailed)?;
+        Ok(self.submit_recorded(encoder, attempts))
+    }
+
+    fn submit_recorded(
+        &mut self,
+        encoder: wgpu::CommandEncoder,
+        attempts: u8,
+    ) -> PresentSubmission {
         let index = self.queue.submit([encoder.finish()]);
         self.forget_drawn();
         self.dirty = false;
-        Ok(PresentSubmission { index, attempts })
+        PresentSubmission { index, attempts }
     }
 
     /// [`record`](Self::record) into a new encoder, tried again on a fresh renderer when it fails (a lost pipeline or a
@@ -1140,6 +1164,86 @@ mod present_tests {
                 .wait_finished()
         );
         assert_eq!(scene.failed, 0);
+
+        // The native path uses the same retry protocol but must not copy into the
+        // previous presentation target or refresh the CPU snapshot.
+        scene.set_paint(crate::common::PaintType::Solid(
+            crate::common::color::AlphaColor::from_rgba8(208, 43, 17, 255),
+        ));
+        scene.fill_rect(&KRect::new(0.0, 0.0, 8.0, 8.0));
+        let old_cpu = scene.pixels.clone();
+        scene.fail_renders = 2;
+        assert!(matches!(
+            scene.submit_checked(),
+            Err(PresentError::RecordFailed)
+        ));
+        assert!(scene.dirty, "failed native draw remains queued");
+        let native = scene.submit_checked().expect("native retry must succeed");
+        assert_eq!(native.attempts, 1);
+        assert!(
+            scene
+                .device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: Some(native.index),
+                    timeout: None,
+                })
+                .unwrap()
+                .wait_finished()
+        );
+        assert!(!scene.dirty);
+        assert_eq!(scene.pixels(), old_cpu, "native draw must not read back");
+
+        let buffer = scene.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("checked native and retained present readback"),
+            size: 2 * 256 * 8,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = scene
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("checked native and retained present readback"),
+            });
+        for (i, texture) in [&scene.texture, &target].into_iter().enumerate() {
+            encoder.copy_texture_to_buffer(
+                texture.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: (i * 256 * 8) as u64,
+                        bytes_per_row: Some(256),
+                        rows_per_image: None,
+                    },
+                },
+                texture.size(),
+            );
+        }
+        let index = scene.queue.submit([encoder.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
+        assert!(
+            scene
+                .device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: Some(index),
+                    timeout: None,
+                })
+                .unwrap()
+                .wait_finished()
+        );
+        rx.recv().unwrap().unwrap();
+        let mapped = buffer.slice(..).get_mapped_range().unwrap();
+        let center = 4 * 256 + 4 * 4;
+        assert_eq!(&mapped[center..center + 4], &[208, 43, 17, 255]);
+        let center_target = 256 * 8 + center;
+        assert_eq!(
+            &mapped[center_target..center_target + 4],
+            &[31, 77, 201, 255]
+        );
+        drop(mapped);
+        buffer.unmap();
     }
 }
 

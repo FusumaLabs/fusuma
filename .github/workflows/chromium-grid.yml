@@ -1,0 +1,66 @@
+name: Chromium intrinsic grid (manual exact SHA)
+
+# GitHub-hosted only. This is a real headless Chrome layout comparison, not
+# physical presentation or qualification of unrepresented CSS features.
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Full commit SHA of the dispatched ref
+        required: true
+        type: string
+
+  workflow_call:
+    inputs:
+      expected_sha:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  chromium-grid:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: '0.116.1'
+      - name: Validate workflow and capture controls
+        run: nu scripts/tests/test_chromium_grid_workflow.nu
+      - name: Obtain locked Cargo inputs
+        run: cargo fetch --locked
+      - name: Capture actual Chrome and compare both layout walks and storage modes
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          Q18_OUTPUT: ${{ runner.temp }}/fusuma-q18-${{ github.run_id }}-${{ github.run_attempt }}
+        run: nu scripts/ci/chromium_grid.nu "$EXPECTED_SHA" "$Q18_OUTPUT" /opt/google/chrome/chrome /usr/bin/timeout
+      - name: Preserve capture, both replays, and comparison even on failure
+        if: always()
+        uses: actions/upload-artifact@v7
+        env:
+          Q18_OUTPUT: ${{ runner.temp }}/fusuma-q18-${{ github.run_id }}-${{ github.run_attempt }}
+        with:
+          name: chromium-grid-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.Q18_OUTPUT }}/index.html
+            ${{ env.Q18_OUTPUT }}/cases.tsv
+            ${{ env.Q18_OUTPUT }}/dom.html
+            ${{ env.Q18_OUTPUT }}/browser.stderr
+            ${{ env.Q18_OUTPUT }}/browser.json
+            ${{ env.Q18_OUTPUT }}/provenance.json
+            ${{ env.Q18_OUTPUT }}/build-provenance.json
+            ${{ env.Q18_OUTPUT }}/walk-*.json
+            ${{ env.Q18_OUTPUT }}/replay-*.json
+            ${{ env.Q18_OUTPUT }}/taffy-*.json
+            ${{ env.Q18_OUTPUT }}/comparison.json
+          if-no-files-found: warn
+          retention-days: 14

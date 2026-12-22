@@ -9,12 +9,24 @@ on:
       seed:
         description: "Seed (default: from the date)"
         required: false
+      chromium_sha:
+        description: Full checkout SHA to run Chromium qualification instead of the random oracle
+        required: false
+        type: string
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  chromium-grid:
+    if: github.event_name == 'workflow_dispatch' && inputs.chromium_sha != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/chromium-grid.yml
+    with:
+      expected_sha: ${{ inputs.chromium_sha }}
   oracle:
+    if: github.event_name != 'workflow_dispatch' || inputs.chromium_sha == ''
     name: flex and grid against Taffy
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
@@ -22,7 +34,7 @@ jobs:
       - name: Install Rust
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
-          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: hustcer/setup-nu@v3
         with:
           version: "0.116.1"

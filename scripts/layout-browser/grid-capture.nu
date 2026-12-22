@@ -1,6 +1,7 @@
 #!/usr/bin/env nu
 # Operator-triggered capture. No browser is started by importing this module.
 use grid-intrinsic.nu [manifest generated capture]
+const ROOT = (path self | path dirname | path join '..' '..' | path expand --strict)
 
 def fail [s: string] { error make {msg: $'UNVERIFIED: ($s)'} }
 
@@ -45,7 +46,7 @@ def main [] { print 'Operator-only Chromium capture and fixed+alloc comparison; 
 # timeout-bin must be a GNU-compatible timeout; browser and timeout are explicit.
 def 'main capture' [manifest_path: path, out: path, browser: path, timeout_bin: path, dpr: float, host: string, commit: string] {
     if not ($dpr > 0 and $dpr <= 4) or ($host | str trim | is-empty) or ($commit !~ '^[a-f0-9]{40}$') { fail 'invalid requested DPR, host, or revision' }
-    let root = (path self | path dirname | path join '..' '..' | path expand --strict)
+    let root = $ROOT
     let head = (^git -C $root rev-parse HEAD | str trim)
     if $head != $commit { fail 'source revision mismatch' }
     if not ((^git -C $root status --porcelain --untracked-files=no | str trim | is-empty)) { fail 'source tree contains tracked edits' }

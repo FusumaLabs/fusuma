@@ -1,0 +1,16 @@
+name: Chromium intrinsic grid (unavailable on this forge)
+
+# No qualified ephemeral Chromium runner is provisioned for this forge.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unavailable:
+    runs-on: ubuntu-latest
+    steps:
+      - name: No qualified browser runner
+        run: >-
+          nu -c 'error make {msg: "ENVIRONMENT UNAVAILABLE: use the GitHub-hosted Chromium grid qualification lane."}'

@@ -13,6 +13,9 @@ use fusuma::render::Probe;
 use fusuma_gallery::Showcase;
 use sumie::gpu::{Gpu, wgpu};
 
+#[path = "support/matched_gallery.rs"]
+mod matched_gallery;
+
 #[test]
 fn regression_rgb_distance_widens_before_adding_channels() {
     use fusuma::render::Color;
