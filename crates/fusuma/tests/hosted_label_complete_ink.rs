@@ -278,6 +278,41 @@ fn frame_with_overhang() -> (Tree<8>, Rgba, fusuma_ui::NodeId, Theme) {
 }
 
 #[test]
+fn regression_hosted_ink_replacement_damages_old_coverage_without_full_screen() {
+    let (mut tree, mut actual, label, theme) = frame_with_overhang();
+    let old_rect = tree.rect(label).unwrap();
+    let outside = (0..SCREEN.h as i32)
+        .flat_map(|y| (0..SCREEN.w as i32).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            !old_rect.contains(Point::new(x, y))
+                && actual.pixel(x, y).unwrap() != theme.colors.background
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        !outside.is_empty(),
+        "the old frame must contain actual overhang"
+    );
+
+    tree.set_text(label, " ");
+    tree.update(&actual, &theme, SCREEN);
+    let damage = tree
+        .paint_frame(&mut actual, &theme, SCREEN)
+        .unwrap()
+        .expect("the replacement must redraw");
+    assert_ne!(
+        damage, SCREEN,
+        "a local replacement must not redraw the screen"
+    );
+    for (x, y) in outside {
+        assert!(
+            damage.contains(Point::new(x, y)),
+            "old overhang at ({x}, {y}) was not presented"
+        );
+    }
+    assert_pixels_equal(&actual, &fresh_frame(&tree, &theme), "bounded replacement");
+}
+
+#[test]
 fn regression_hosted_ink_moves_hides_and_returns_without_stale_pixels() {
     let (mut tree, mut actual, label, theme) = frame_with_overhang();
     let original = tree.rect(label).unwrap();

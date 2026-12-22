@@ -312,10 +312,17 @@ impl<const N: usize> Tree<N> {
         }
         self.label_ink_candidate = candidates;
         if !self.label_ink_painted.is_empty() || !self.label_ink_candidate.is_empty() {
-            // Correct first implementation: repaint the target rather than attempting sparse old/new
-            // damage or pixel shifts. Q20 must measure the cost before optimising this.
+            // A shift must not move pixels of a previously expanded label. Damage every old and
+            // candidate extent, including unchanged rectangles: a same-sized text or colour change
+            // can still change any pixel in an overhang. This also retires a removed label or an
+            // old expansion that has become ineligible, without repainting the entire screen.
             self.cancel_shift();
-            self.add_damage(screen);
+            for i in 0..self.label_ink_painted.len() {
+                self.add_damage(self.label_ink_painted[i].1);
+            }
+            for i in 0..self.label_ink_candidate.len() {
+                self.add_damage(self.label_ink_candidate[i].1);
+            }
         }
         self.label_ink_active = true;
     }
