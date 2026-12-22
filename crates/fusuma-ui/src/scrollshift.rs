@@ -212,6 +212,8 @@ impl<const N: usize> Tree<N> {
         theme: &Theme,
         screen: Rect,
     ) -> Result<Option<Rect>, R::Error> {
+        #[cfg(feature = "alloc")]
+        self.prepare_label_ink(renderer, theme, screen);
         // A renderer that starts each frame from nothing cannot keep the parts that did not change: it draws it all.
         let retains = renderer.capabilities().retains_picture;
         let shift = self.shift.take().filter(|_| retains);
@@ -237,6 +239,10 @@ impl<const N: usize> Tree<N> {
             // A change nobody can see (a focus ring on a tile below the edge, a node with no area) asked for a paint and
             // damaged nothing: the request is answered, or the app asks for a frame for ever.
             self.clear_requests(Flags::PAINT);
+            #[cfg(feature = "alloc")]
+            {
+                self.label_ink_active = false;
+            }
             return Ok(None);
         };
         // The parts to draw: the whole changed area, unless the pixels of a scroll could be moved.
@@ -287,9 +293,19 @@ impl<const N: usize> Tree<N> {
             self.pieces.clear();
             self.rest = None;
             self.add_damage(screen);
+            #[cfg(feature = "alloc")]
+            {
+                self.label_ink_active = false;
+            }
             return Err(e);
         }
         self.clear_requests(Flags::PAINT);
+        #[cfg(feature = "alloc")]
+        {
+            self.label_ink_active = false;
+            core::mem::swap(&mut self.label_ink_painted, &mut self.label_ink_candidate);
+            self.label_ink_candidate.clear();
+        }
         Ok(Some(
             self.grown_for_frost(present, theme).intersect(&screen),
         ))

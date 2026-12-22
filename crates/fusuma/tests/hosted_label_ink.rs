@@ -2,7 +2,7 @@
 #![cfg(all(feature = "sumie", feature = "text", feature = "fonts-fusuma"))]
 //! Hosted partial repaint against a fresh full frame, with an independent glyph-ink probe.
 //!
-//! The label deliberately clips its text; the gauge regression checks a separate consumer.
+//! Hosted labels keep permitted ink; the gauge regression checks a separate clipped consumer.
 
 use fusuma_render::{Color, Font, Point, Probe, Rect, Renderer, Size, TextInkBounds};
 use fusuma_ui::{CrossAlign, NodeId, Style, TextRole, Theme, Tree};
@@ -120,6 +120,7 @@ fn long_to_short(
     );
     let before = pixels(&incremental);
 
+    let expect_overhang = overhang.is_some();
     if let Some((size, ink)) = overhang {
         assert_eq!(
             (old.w, old.h),
@@ -127,18 +128,22 @@ fn long_to_short(
             "label must use the measured box"
         );
         let mut witnessed = 0;
+        let mut visible = 0;
         for p in ink {
             let mapped = Point::new(old.x + p.x - ORIGIN.x, old.y + p.y - ORIGIN.y);
             if SCREEN.contains(mapped) && !old.contains(mapped) {
                 witnessed += 1;
                 let i = mapped.y as usize * W as usize + mapped.x as usize;
-                assert_eq!(
-                    before[i], theme.colors.background,
-                    "un-clipped source ink at {mapped:?} must be clipped by the label's old rect {old:?}"
-                );
+                if before[i] != theme.colors.background {
+                    visible += 1;
+                }
             }
         }
         assert!(witnessed > 0, "mapped ink fixture must be on screen");
+        assert!(
+            visible > 0,
+            "the hosted label must preserve some actual outside ink"
+        );
     }
 
     t.set_text(label, short);
@@ -149,10 +154,17 @@ fn long_to_short(
         .paint_frame(&mut incremental, theme, SCREEN)
         .unwrap()
         .expect("text changed");
-    assert_ne!(
-        damage, SCREEN,
-        "fixture must exercise hosted partial repaint"
-    );
+    if expect_overhang {
+        assert_eq!(
+            damage, SCREEN,
+            "hosted overhang conservatively redraws the screen"
+        );
+    } else {
+        assert_ne!(
+            damage, SCREEN,
+            "ordinary clipped/bitmap labels retain partial repaint"
+        );
+    }
     assert_eq!(
         damage.intersect(&old),
         old,
@@ -233,7 +245,7 @@ fn bitmap_ascii_long_to_short_control_matches_full_frame() {
 #[test]
 fn un_clipped_text_control_exposes_stale_ink_outside_advance_damage() {
     // Deliberately *not* Tree::paint_frame: this is a positive control for the
-    // candidate mechanism, not a claim about the clipped hosted label path.
+    // advance-only damage mechanism, not a hosted paint-frame result.
     let theme = theme();
     let _ = outside_ink(&theme);
     let mut style = theme.text_style(TextRole::Title);

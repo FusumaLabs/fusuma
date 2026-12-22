@@ -106,6 +106,8 @@ impl<const N: usize> Tree<N> {
     /// # Errors
     /// The renderer's error.
     pub fn paint<R: Renderer>(&mut self, renderer: &mut R, theme: &Theme) -> Result<(), R::Error> {
+        #[cfg(feature = "alloc")]
+        self.retire_label_ink();
         let Some(root) = self.root.map(usize::from) else {
             return Ok(());
         };
@@ -120,7 +122,202 @@ impl<const N: usize> Tree<N> {
         self.damage = None;
         self.pieces.clear();
         self.rest = None;
+        #[cfg(feature = "alloc")]
+        {
+            self.label_ink_painted.clear();
+            self.label_ink_candidate.clear();
+        }
         Ok(())
+    }
+
+    /// The exact run and anchor shared by ink preparation and actual painting.
+    fn placed_label<'a, R: Renderer>(
+        &'a self,
+        i: usize,
+        r: &R,
+        theme: &Theme,
+        short: &'a mut [u8; crate::ellipsis::ROOM],
+    ) -> (&'a str, fusuma_render::TextStyle, Size, Point) {
+        let n = &self.nodes[i];
+        let Kind::Label { text, role } = &n.kind else {
+            unreachable!("label only")
+        };
+        let mut style = theme.text_style(*role);
+        if let Some(c) = n
+            .parent
+            .and_then(|p| theme.text_on(self.nodes[usize::from(p)].style.background))
+        {
+            style.color = c;
+        }
+        if *role == crate::TextRole::Icon {
+            style.knockout = Some(self.behind(i, theme));
+        }
+        let inner = self.effective_style(n).inner(n.rect);
+        let shown = if *role == crate::TextRole::Icon {
+            text.as_str()
+        } else {
+            crate::ellipsis::shortened(
+                text.as_str(),
+                inner.w,
+                crate::ellipsis::DOTS,
+                |s| r.measure_text(s, &style).w,
+                short,
+            )
+        };
+        let size = r.measure_text(shown, &style);
+        let at = Point::new(inner.x, centred(n.rect, size).y);
+        (shown, style, size, at)
+    }
+
+    /// Prepared extent is used only inside a hosted frame transaction. Raw region painting stays clipped.
+    fn label_paint_rect(&self, i: usize) -> Rect {
+        #[cfg(feature = "alloc")]
+        if self.label_ink_active {
+            let id = self.id_of(i);
+            if let Some((_, rect)) = self.label_ink_candidate.iter().find(|(key, _)| *key == id) {
+                return *rect;
+            }
+        }
+        self.nodes[i].rect
+    }
+
+    /// Retire any previously painted/partly attempted overhang before a raw region consumer takes damage.
+    #[cfg(feature = "alloc")]
+    pub(crate) fn retire_label_ink(&mut self) {
+        self.label_ink_active = false;
+        let mut area = None;
+        for (_, rect) in self
+            .label_ink_painted
+            .iter()
+            .chain(&self.label_ink_candidate)
+        {
+            area = Some(area.map_or(*rect, |old: Rect| old.union(rect)));
+        }
+        if let Some(rect) = area {
+            self.add_damage(rect);
+        }
+    }
+
+    /// Prepare label extents using the renderer at its actual host placement, before taking damage.
+    /// A candidate must fit all ancestor rectangles and not enter a sibling's allocated area.
+    /// Scroll, hosted surface, overlays and fade passes stay on their original clipped path.
+    #[cfg(feature = "alloc")]
+    pub(crate) fn prepare_label_ink<R: Renderer>(
+        &mut self,
+        r: &mut R,
+        theme: &Theme,
+        screen: Rect,
+    ) {
+        self.label_ink_active = false;
+        if self.damage.is_none() {
+            return;
+        }
+        let mut candidates = core::mem::take(&mut self.label_ink_candidate);
+        candidates.clear();
+        if let Some(root) = self
+            .root
+            .map(usize::from)
+            .filter(|_| self.scrolls == 0 && self.overlays == 0 && !self.host_surfaces)
+        {
+            let mut cur = Some(root);
+            while let Some(i) = cur {
+                cur = self.preorder_next(i, root);
+                let n = &self.nodes[i];
+                let Kind::Label { text, role } = &n.kind else {
+                    continue;
+                };
+                if *role == crate::TextRole::Icon || n.first.is_some() || n.parent.is_none() {
+                    continue;
+                }
+                let mut ancestors = n.parent.map(usize::from);
+                let mut allowed = screen;
+                let mut safe = !n.hidden() && self.fade_of(i).is_none();
+                while let Some(p) = ancestors {
+                    let a = &self.nodes[p];
+                    if a.hidden()
+                        || a.kind.out_of_flow()
+                        || self.fade_of(p).is_some()
+                        || a.style.round != crate::Round::None
+                    {
+                        safe = false;
+                        break;
+                    }
+                    allowed = allowed.intersect(&a.rect);
+                    ancestors = a.parent.map(usize::from);
+                }
+                if !safe || !contains(&allowed, &n.rect) {
+                    continue;
+                }
+                let mut short = [0; crate::ellipsis::ROOM];
+                let (shown, style, _, at) = self.placed_label(i, r, theme, &mut short);
+                // Truncated runs intentionally stay within their allocation.
+                if shown != text.as_str() {
+                    continue;
+                }
+                let Some(ink) = r.measure_text_ink(shown, at, &style).and_then(|m| m.ink) else {
+                    continue;
+                };
+                let (Ok(x), Ok(y), Ok(right), Ok(bottom)) = (
+                    i32::try_from(ink.left),
+                    i32::try_from(ink.top),
+                    i32::try_from(ink.right),
+                    i32::try_from(ink.bottom),
+                ) else {
+                    continue;
+                };
+                let (Ok(w), Ok(h)) = (
+                    u32::try_from(i64::from(right) - i64::from(x)),
+                    u32::try_from(i64::from(bottom) - i64::from(y)),
+                ) else {
+                    continue;
+                };
+                let rect = n.rect.union(&Rect::new(x, y, w, h)).intersect(&allowed);
+                if rect == n.rect || !contains(&rect, &n.rect) {
+                    continue;
+                }
+                // The added ink must not intrude into another visible branch's allocation.
+                let mut other = Some(root);
+                let mut blocked = false;
+                while let Some(j) = other {
+                    other = self.preorder_next(j, root);
+                    if j == i
+                        || self.is_inside(i, j)
+                        || self.is_inside(j, i)
+                        || self.nodes[j].hidden()
+                    {
+                        continue;
+                    }
+                    let intersection = rect.intersect(&self.nodes[j].rect);
+                    if !intersection.is_empty() && !contains(&n.rect, &intersection) {
+                        blocked = true;
+                        break;
+                    }
+                }
+                if blocked
+                    || candidates
+                        .iter()
+                        .any(|(_, prior): &(crate::tree::NodeId, Rect)| {
+                            let overlap = prior.intersect(&rect);
+                            !overlap.is_empty() && !contains(&n.rect, &overlap)
+                        })
+                {
+                    continue;
+                }
+                if candidates.try_reserve(1).is_err() {
+                    candidates.clear();
+                    break;
+                }
+                candidates.push((self.id_of(i), rect));
+            }
+        }
+        self.label_ink_candidate = candidates;
+        if !self.label_ink_painted.is_empty() || !self.label_ink_candidate.is_empty() {
+            // Correct first implementation: repaint the target rather than attempting sparse old/new
+            // damage or pixel shifts. Q20 must measure the cost before optimising this.
+            self.cancel_shift();
+            self.add_damage(screen);
+        }
+        self.label_ink_active = true;
     }
 
     /// Whether node `i` is a sticky child of a scroll container.
@@ -187,7 +384,7 @@ impl<const N: usize> Tree<N> {
                 continue;
             }
             let seen = region.is_none_or(|g| {
-                let o = self.nodes[i].rect.intersect(&g);
+                let o = self.label_paint_rect(i).intersect(&g);
                 o.w > 0 && o.h > 0
             });
             // A fading node is drawn as one at its opacity (a renderer with no layers shows it or not, at the half).
@@ -360,10 +557,14 @@ impl<const N: usize> Tree<N> {
         theme: &Theme,
         region: Rect,
     ) -> Result<(), R::Error> {
-        if self.root.is_none() || region.is_empty() {
+        #[cfg(feature = "alloc")]
+        self.retire_label_ink();
+        if region.is_empty() {
             return Ok(());
         }
-        self.paint_region_draw(renderer, theme, region)?;
+        if self.root.is_some() {
+            self.paint_region_draw(renderer, theme, region)?;
+        }
         // Everything that changed lies inside the region: nothing is left to redraw.
         let covered = self.damage.is_none_or(|d| region.intersect(&d) == d);
         if covered {
@@ -371,6 +572,11 @@ impl<const N: usize> Tree<N> {
             self.damage = None;
             self.pieces.clear();
             self.rest = None;
+            #[cfg(feature = "alloc")]
+            {
+                self.label_ink_painted.clear();
+                self.label_ink_candidate.clear();
+            }
         }
         Ok(())
     }
@@ -604,36 +810,17 @@ impl<const N: usize> Tree<N> {
             | Kind::Image { .. }
             | Kind::Chart { .. }
             | Kind::TextInput { .. } => self.paint_widget(i, r, theme),
-            Kind::Label { text, role } => {
-                let mut style = theme.text_style(role);
-                // On the main action's colour (a badge, an avatar) or a solid tone (an alert, a tag) text is in the colour
-                // made to read on it.
-                if let Some(c) = n
-                    .parent
-                    .and_then(|p| theme.text_on(self.nodes[usize::from(p)].style.background))
-                {
-                    style.color = c;
-                }
-                if role == crate::TextRole::Icon {
-                    style.knockout = Some(self.behind(i, theme));
-                }
-                // A label is one line: what does not fit ends in an ellipsis (an icon is never shortened).
-                let inner = self.effective_style(n).inner(rect);
-                let mut short = [0; crate::ellipsis::ROOM];
-                let shown = if role == crate::TextRole::Icon {
-                    text.as_str()
-                } else {
-                    crate::ellipsis::shortened(
-                        text.as_str(),
-                        inner.w,
-                        crate::ellipsis::DOTS,
-                        |s| r.measure_text(s, &style).w,
-                        &mut short,
-                    )
+            Kind::Label { .. } => {
+                #[cfg(feature = "q2-label-probe")]
+                let Kind::Label { text, role } = n.kind else {
+                    unreachable!("label only")
                 };
-                let size = r.measure_text(shown, &style);
-                let at = Point::new(inner.x, centred(rect, size).y);
-                Self::in_clip(r, rect, |r| {
+                let mut short = [0; crate::ellipsis::ROOM];
+                let (shown, style, size, at) = self.placed_label(i, r, theme, &mut short);
+                #[cfg(not(feature = "q2-label-probe"))]
+                let _ = size;
+                let clip = self.label_paint_rect(i);
+                Self::in_clip(r, clip, |r| {
                     #[cfg(feature = "q2-label-probe")]
                     crate::q2_label_probe::observe(crate::q2_label_probe::LabelDraw {
                         original: text.as_str(),
@@ -641,7 +828,7 @@ impl<const N: usize> Tree<N> {
                         role,
                         style,
                         measured: size,
-                        label_clip: rect,
+                        label_clip: clip,
                         at,
                         theme,
                     });

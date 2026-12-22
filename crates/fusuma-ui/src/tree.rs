@@ -1943,6 +1943,14 @@ pub struct Tree<const N: usize> {
     pub(crate) scrolls: u16,
     /// The area that needs painting again: everything that changed, as one bounding rectangle.
     pub(crate) damage: Option<Rect>,
+    /// Expanded label coverage from the last successful hosted frame and the current attempt.
+    /// The full generation is retained so slot reuse cannot associate ink with another label.
+    #[cfg(feature = "alloc")]
+    pub(crate) label_ink_painted: alloc::vec::Vec<(NodeId, Rect)>,
+    #[cfg(feature = "alloc")]
+    pub(crate) label_ink_candidate: alloc::vec::Vec<(NodeId, Rect)>,
+    #[cfg(feature = "alloc")]
+    pub(crate) label_ink_active: bool,
     /// The same damage as a few separate rectangles (see `pieces`), so a frame can skip what lies between them.
     pub(crate) pieces: crate::pieces::Pieces,
     /// The rectangles the last frame drew, cut to the screen.
@@ -2082,6 +2090,12 @@ impl<const N: usize> Tree<N> {
             wrapped: 0,
             scrolls: 0,
             damage: None,
+            #[cfg(feature = "alloc")]
+            label_ink_painted: alloc::vec::Vec::new(),
+            #[cfg(feature = "alloc")]
+            label_ink_candidate: alloc::vec::Vec::new(),
+            #[cfg(feature = "alloc")]
+            label_ink_active: false,
             pieces: crate::pieces::Pieces::new(),
             drawn: crate::pieces::Pieces::new(),
             changed: None,
@@ -2105,7 +2119,24 @@ impl<const N: usize> Tree<N> {
         for (g, n) in generations.iter_mut().zip(&self.nodes) {
             *g = n.generation.wrapping_add(1);
         }
+        #[cfg(feature = "alloc")]
+        let old_damage = self.damage;
+        #[cfg(feature = "alloc")]
+        let old_ink = core::mem::take(&mut self.label_ink_painted);
+        #[cfg(feature = "alloc")]
+        let attempted_ink = core::mem::take(&mut self.label_ink_candidate);
         *self = Self::new();
+        #[cfg(feature = "alloc")]
+        {
+            self.label_ink_painted = old_ink;
+            self.label_ink_candidate = attempted_ink;
+            if !self.label_ink_painted.is_empty() || !self.label_ink_candidate.is_empty() {
+                if let Some(rect) = old_damage {
+                    self.add_damage(rect);
+                }
+                self.retire_label_ink();
+            }
+        }
         for (g, n) in generations.iter().zip(&mut self.nodes) {
             n.generation = *g;
         }
@@ -3620,6 +3651,10 @@ impl<const N: usize> Tree<N> {
     /// since the last paint, in tree coordinates. Taking it clears it; pair it with
     /// [`paint_region`](Self::paint_region) to redraw only that part of the screen.
     pub fn take_damage(&mut self) -> Option<Rect> {
+        #[cfg(feature = "alloc")]
+        if self.damage.is_some() || self.shift.is_some() {
+            self.retire_label_ink();
+        }
         self.cancel_shift();
         self.rest = None;
         self.pieces.clear();
@@ -3645,6 +3680,10 @@ impl<const N: usize> Tree<N> {
     /// node bigger than the screen does not make the area bigger than the screen. Damage entirely
     /// outside `limit` is no damage.
     pub fn take_damage_in(&mut self, limit: Rect) -> Option<Rect> {
+        #[cfg(feature = "alloc")]
+        if self.damage.is_some() || self.shift.is_some() {
+            self.retire_label_ink();
+        }
         self.cancel_shift();
         self.rest = None;
         self.pieces.clear();
