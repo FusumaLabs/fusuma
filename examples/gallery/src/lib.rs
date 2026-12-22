@@ -5367,10 +5367,23 @@ mod tests {
         );
         let (mut s, _) = watch();
         open(&mut s, Page::Buttons);
+        fn count(tree: &Tree<NODES>, root: NodeId) -> usize {
+            1 + tree
+                .children(root)
+                .map(|child| count(tree, child))
+                .sum::<usize>()
+        }
+        // Measure page content, not host chrome or the stable keyboard-inset frame.
+        let small = count(s.tree(), s.find(wid::CONTENT).unwrap());
         assert!(
-            s.tree().len() - 6 - 4 - 4 - 15 - 6 < 15, // the closed dialog's six, the theme menu's four, the closed sheet's four, the closed palette's and side sheet's fifteen and the closed drawer's six are not the page
-            "the Buttons page is a button and a counter: {}",
-            s.tree().len()
+            s.widgets().click_me.is_some(),
+            "watch keeps the counter button"
+        );
+        go(&mut big, Page::Buttons);
+        let large = count(big.tree(), big.find(wid::CONTENT).unwrap());
+        assert!(
+            small + 6 < large,
+            "watch Buttons: {small}; tablet Buttons: {large}"
         );
     }
 
