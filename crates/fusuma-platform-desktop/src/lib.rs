@@ -880,6 +880,13 @@ fn ime_area_update(
     ))
 }
 
+/// Winit's Wayland backend does not replay a cursor rectangle to a newly
+/// entered text-input seat. A scale change also changes physical-to-logical mapping.
+#[cfg(any(target_os = "linux", test))]
+fn invalidate_ime_area(cached: &mut Option<fusuma::render::Rect>) {
+    *cached = None;
+}
+
 impl<A: App> State<A> {
     fn pointer(&mut self, p: Pointer) {
         self.shell.input(Input::Pointer(p));
@@ -930,9 +937,25 @@ impl<A: App> State<A> {
                 self.shell.input(clear);
                 self.shell.inputs(fusuma::text_inputs(&text));
             }
-            Ime::Enabled | Ime::Disabled => {
+            Ime::Enabled => {
                 self.composing = false;
                 self.shell.input(clear);
+                // On Wayland a newly entered text-input seat does not inherit the
+                // cursor rectangle from the previous seat. Re-send even when the
+                // app's physical caret did not move.
+                #[cfg(target_os = "linux")]
+                {
+                    invalidate_ime_area(&mut self.ime_area);
+                    self.sync_ime();
+                }
+            }
+            Ime::Disabled => {
+                self.composing = false;
+                self.shell.input(clear);
+                #[cfg(target_os = "linux")]
+                {
+                    invalidate_ime_area(&mut self.ime_area);
+                }
             }
         }
     }
@@ -1133,13 +1156,13 @@ impl<A: App> Handler<A> {
         };
         let r = android.content_rect();
         let size = st.window.inner_size();
-        let ins = input::system_insets(
+        if let Some(ins) = input::changed_system_insets(
+            st.insets,
             [r.left, r.top, r.right, r.bottom],
             (size.width, size.height),
             st.canvas.zoom(),
-        );
-        log::info!("content rect {r:?} in a {size:?} window: insets {ins:?}");
-        if ins != st.insets {
+        ) {
+            log::info!("content rect {r:?} in a {size:?} window: insets {ins:?}");
             st.insets = ins;
             st.shell.input(Input::Screen(
                 input::device(st.touch_seen, st.linux_phone)
@@ -1237,6 +1260,14 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 st.rescale(scale_factor, &layers);
+                // Winit converts the physical caret to Wayland surface coordinates
+                // using the window scale. Its logical rectangle can therefore change
+                // even if the cached physical rectangle did not.
+                #[cfg(target_os = "linux")]
+                {
+                    invalidate_ime_area(&mut st.ime_area);
+                    st.sync_ime();
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let p = st.canvas.to_app(input::point(position));
@@ -1343,6 +1374,11 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        // Winit 0.30's Android backend consumes ContentRectChanged without a
+        // WindowEvent. It does dispatch AboutToWait after processing that event,
+        // so re-read the rectangle here even if the native surface kept its size.
+        // This is event-driven and does not schedule an idle polling timer.
+        self.sync_insets();
         let Some(st) = self.state.as_mut() else {
             return;
         };
@@ -1498,6 +1534,28 @@ mod tests {
             Some((PhysicalPosition::new(0, 0), PhysicalSize::new(1, 1)))
         );
         assert_eq!(ime_area_update(&two, &mut cached, empty), None);
+    }
+
+    #[test]
+    fn regression_wayland_reentered_ime_seat_and_scale_receive_unchanged_caret() {
+        let canvas = Canvas::zoomed(PixelFormat::Rgba8, 80, 60, 1, FontSet::default()).unwrap();
+        let caret = fusuma::render::Rect::new(13, 17, 1, 21);
+        let expected = Some((PhysicalPosition::new(13, 17), PhysicalSize::new(1, 21)));
+        let mut cached = None;
+
+        // The first seat receives the caret once; duplicate calls are suppressed.
+        assert_eq!(ime_area_update(&canvas, &mut cached, caret), expected);
+        assert_eq!(ime_area_update(&canvas, &mut cached, caret), None);
+        // Leave and re-entry use distinct text-input instances. The physical
+        // caret can stay exactly the same while the new seat has no rectangle.
+        invalidate_ime_area(&mut cached);
+        assert_eq!(ime_area_update(&canvas, &mut cached, caret), expected);
+        assert_eq!(ime_area_update(&canvas, &mut cached, caret), None);
+        // The mapping to surface coordinates changes with the window scale even
+        // when this physical rectangle does not.
+        invalidate_ime_area(&mut cached);
+        assert_eq!(ime_area_update(&canvas, &mut cached, caret), expected);
+        assert_eq!(ime_area_update(&canvas, &mut cached, caret), None);
     }
 
     #[test]

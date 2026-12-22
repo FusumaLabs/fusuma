@@ -4,6 +4,8 @@ use fusuma::{App, FormFactor, Insets, InsetsMode};
 use fusuma_gallery::Showcase;
 use fusuma_platform_mobile::{Display, KeyboardChange, SoftKeyboard, ios};
 
+mod accessibility;
+
 // Bound allocations even if UIKit supplies a bad geometry.
 const MAX_PIXELS: u64 = 16_777_216;
 

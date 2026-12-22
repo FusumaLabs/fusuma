@@ -1,0 +1,3 @@
+# A confined diagnostic, not the Fusuma showcase.
+framework: ubuntu-sdk-20.04
+builder: pure

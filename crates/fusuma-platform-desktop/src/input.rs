@@ -28,6 +28,21 @@ pub fn system_insets(content: [i32; 4], window: (u32, u32), zoom: u32) -> fusuma
     }
 }
 
+/// Calculate a changed content rectangle in app coordinates, without waking an
+/// unchanged screen. NativeActivity can change this rectangle without resizing
+/// the window (for example, when a soft keyboard appears).
+#[must_use]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn changed_system_insets(
+    previous: fusuma::Insets,
+    content: [i32; 4],
+    window: (u32, u32),
+    zoom: u32,
+) -> Option<fusuma::Insets> {
+    let next = system_insets(content, window, zoom);
+    (next != previous).then_some(next)
+}
+
 /// What a window reports to the toolkit. Native mobile hosts and known Linux phone
 /// sessions report touch before the first finger. Ordinary desktops report touch only
 /// after winit delivers it. Pointer and keys remain available on both.

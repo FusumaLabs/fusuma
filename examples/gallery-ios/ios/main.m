@@ -14,11 +14,14 @@ extern uint8_t fusuma_ios_keyboard(Host *host);
 extern bool fusuma_ios_frame(Host *host, uint32_t dt);
 extern const uint32_t *fusuma_ios_pixels(const Host *host, uint32_t width, uint32_t height);
 
+#import "accessibility.m"
+
 @interface GalleryView : UIView <UIKeyInput>
 @end
 
 @implementation GalleryView {
     Host *_host;
+    FusumaAccessibility *_accessibility;
     CADisplayLink *_link;
     UIImage *_image;
     UITouch *_activeTouch;
@@ -28,6 +31,7 @@ extern const uint32_t *fusuma_ios_pixels(const Host *host, uint32_t width, uint3
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         _host = fusuma_ios_new();
+        _accessibility = [[FusumaAccessibility alloc] initWithView:self host:_host];
         self.opaque = YES;
         self.backgroundColor = UIColor.blackColor;
         self.multipleTouchEnabled = NO;
@@ -40,6 +44,7 @@ extern const uint32_t *fusuma_ios_pixels(const Host *host, uint32_t width, uint3
 - (void)dealloc {
     [_link invalidate];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [_accessibility invalidate];
     fusuma_ios_free(_host);
 }
 - (void)didMoveToWindow {
@@ -83,6 +88,7 @@ extern const uint32_t *fusuma_ios_pixels(const Host *host, uint32_t width, uint3
     if (change == 1) [self becomeFirstResponder];
     else if (change == 2) [self resignFirstResponder];
     if (!fusuma_ios_frame(_host, dt)) return;
+    [_accessibility refreshWithScale:scale];
     size_t width = (size_t)llround(self.bounds.size.width * scale);
     size_t height = (size_t)llround(self.bounds.size.height * scale);
     const uint32_t *pixels = fusuma_ios_pixels(_host, (uint32_t)width, (uint32_t)height);

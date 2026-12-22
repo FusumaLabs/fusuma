@@ -789,6 +789,28 @@ fn the_system_bars_are_what_lies_between_the_window_edge_and_the_content_rectang
 }
 
 #[test]
+fn regression_android_content_rect_changes_without_window_resize() {
+    let window = (1080, 2400);
+    let bars = [0, 100, 1080, 2350];
+    let keyboard = [0, 100, 1080, 1600];
+    let initial = changed_system_insets(fusuma::Insets::all(0), bars, window, 1).unwrap();
+    assert_eq!((initial.top, initial.bottom), (100, 50));
+    assert_eq!(changed_system_insets(initial, bars, window, 1), None);
+
+    // Both content-rect callbacks have the same window size and need a new
+    // Screen on show *and* hide, even if no winit Resized event is delivered.
+    let shown = changed_system_insets(initial, keyboard, window, 1).unwrap();
+    assert_eq!((shown.top, shown.bottom), (100, 800));
+    assert_eq!(changed_system_insets(shown, keyboard, window, 1), None);
+    assert_eq!(changed_system_insets(shown, bars, window, 1), Some(initial));
+
+    // The same native content rectangle has different app-space insets after zoom.
+    let scaled = changed_system_insets(shown, keyboard, window, 2).unwrap();
+    assert_eq!((scaled.top, scaled.bottom), (50, 400));
+    assert_eq!(changed_system_insets(scaled, keyboard, window, 2), None);
+}
+
+#[test]
 fn regression_modified_tab_chords_offer_shortcuts_without_bare_navigation() {
     let mut tree = fusuma::Tree::<8>::new();
     let root = tree.column(None, fusuma::Style::new()).unwrap();

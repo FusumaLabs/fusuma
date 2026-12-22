@@ -1,0 +1,15 @@
+{
+  "name": "probe.fusumalabs",
+  "title": "Fusuma shell probe",
+  "description": "Confined Ubuntu Touch shell diagnostic, not the Fusuma showcase",
+  "version": "0.1.0",
+  "framework": "ubuntu-sdk-20.04",
+  "maintainer": "Sorin Albu-Irimies <mihaiirimies@gmail.com>",
+  "architecture": "all",
+  "hooks": {
+    "probe": {
+      "apparmor": "apparmor.json",
+      "desktop": "probe.desktop"
+    }
+  }
+}

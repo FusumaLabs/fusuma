@@ -2,16 +2,17 @@
 
 The goal is a supported native gallery and applications on Android, iOS and Linux
 phones. A translation module or a simulator screenshot is not device support.
-This plan describes the source at `2b563c226482729fe2fb4bbfa5588df65cdf2778`;
-future changes must update the matrix with exact commits and evidence. No mobile
-SDK builds, screenshots, devices or screen readers were exercised for this plan.
+The integrated mobile host and showcase are present in the release candidate.
+No mobile SDK builds, screenshots, devices or screen readers were exercised by
+this documentation or its CI definitions. Compilation, simulator packaging,
+signed device installation and physical acceptance are distinct gates.
 
 ## Target matrix and entry points
 
 | Target | Current starting point | Required real-device coverage | Status |
 | --- | --- | --- | --- |
 | Android | `examples/showcase-mobile`, winit NativeActivity; `nu scripts/android.nu run` builds and installs | ARM64 physical phone; deployed APK and renderer, API level and device model recorded | Not verified |
-| iOS | `examples/gallery-ios` UIKit CPU gallery and `examples/showcase-mobile` winit simulator project | Signed ARM64 build on a physical iPhone, with safe area, IME and VoiceOver | Not verified; existing scripts target simulator only |
+| iOS | `examples/gallery-ios` UIKit CPU gallery and `examples/showcase-mobile` winit simulator project | Signed ARM64 build on a physical iPhone, with safe area, IME and VoiceOver | Not verified; device signing requires operator-provided profile and identity |
 | postmarketOS + Phosh | Linux desktop/winit Wayland host + mobile value translation | Real supported phone, actual distro, Phosh/compositor and ARM architecture | Not verified |
 | PureOS + Phosh / Purism Librem 5 | Same common Linux host; do not assume all PureOS hardware is Librem 5 | Actual Librem 5, PureOS image and Phosh/compositor | Not verified |
 | postmarketOS + Plasma Mobile | Same common Linux host | Real phone, Plasma Mobile/Wayland versions and input method | Not verified |
@@ -21,14 +22,72 @@ SDK builds, screenshots, devices or screen readers were exercised for this plan.
 Desktop Linux can offer a smoke run with `just showcase rgba8` in an existing
 session; it is **not** a Linux-phone device run. The current mobile crate
 (`crates/fusuma-platform-mobile`) provides value-level lifecycle, display and
-input translations; its Linux shell enum does not identify Lomiri. The host
-must wire these values to actual native events. The Android showcase is a native
+input translations. The Linux shell enum recognizes Lomiri, but recognition
+alone does not establish a working confined application or native events. The Android showcase is a native
 activity candidate, not proof of working IME/accessibility. The separate
 UIKit gallery's README explicitly excludes marked-text IME and accessibility;
 it cannot satisfy those gates unchanged. The iOS simulator script can boot a
 simulator and builds/ad-hoc-signs; do not run it without an approved slot. The
 Android `run` script installs an APK; it modifies a connected device and is not
 a read-only probe. Neither is authorized by this document.
+
+## Hosted compile and package qualification
+
+The manually dispatched GitHub `mobile-qualification.yml` accepts only `main`
+or `mobile-native-integration`, plus an independently supplied full 40-character
+SHA matching the checked-out commit. It uses GitHub-hosted runners, not an
+organization-owned machine and not pull-request refs. Once the workflow exists
+on the default branch, an authorized operator can dispatch:
+
+```nu
+gh workflow run mobile-qualification.yml --ref mobile-native-integration -f expected_sha=<full-commit>
+```
+
+The candidate workflow must itself be at the selected SHA. An owner should
+inspect the run's actual commit, all three job conclusions and retained artifacts;
+a missing, queued, cancelled, zero-work or failed job is not a pass. These jobs
+are deliberately independent of the physical-device inventory:
+
+- Android: installs SDK platform 35, build-tools 35.0.0, NDK 27.2.12479018 and
+  `cargo-ndk` 4.1.2 on the ephemeral runner, compiles ARM64 and x86_64, and
+  uploads the validated **debug-signed** APK. It neither tests an emulator nor
+  uses a distribution key. Cargo fetch is online; the actual showcase build is
+  locked/offline with two jobs. The public Cargo sparse index lists cargo-ndk
+  4.1.2; SDK installation and the build have not been verified on a runner.
+- iOS: builds/ad-hoc-signs the UIKit simulator gallery and cross-compiles the
+  ARM64 device static library on the Xcode runner. It does not sign a device
+  application, launch a simulator or prove runtime behavior. The exported
+  simulator archive and static library are compile artifacts, not device packages.
+- Linux: builds the common showcase **natively on Linux ARM64** with accessibility
+  support and uploads its executable. This does not package or execute it under
+  Phosh, Plasma Mobile, Sxmo or Lomiri and proves no distro compatibility.
+
+The identically named Gitea workflow deliberately fails on invocation: no
+qualified hosted matrix for that forge has been established. A runner label is
+not evidence of an eligible platform. No workflow uses secrets or automatically
+installs to devices. These newly defined lanes have not yet been dispatched;
+source checks of their definitions are not successful hosted builds.
+
+## Operator device verification
+
+Use the same candidate commit and its separately verified artifacts. On an
+approved Android phone, follow `examples/showcase-mobile/README.md` to install
+and run the debug APK; a deploy modifies the device. On an approved iOS Mac,
+`nu scripts/gallery-ios.nu build` builds the simulator app; launch and interact
+with it only in an authorized simulator. For a physical iPhone use
+`nu scripts/gallery-ios.nu build-device --identity <identity> --profile <path> --bundle-id <id> --output <new.app>`
+with the owner's existing matching signing setup, then install only with explicit
+device authorization. No automated provisioning is performed.
+
+On an approved ARM64 Linux phone build, install and launch using
+`nu scripts/linux-mobile.nu build`, `install` and `run` as documented in the
+showcase README. Test actual postmarketOS/Phosh, PureOS/Librem 5, Plasma Mobile,
+and Sxmo sessions separately; the same binary is not proof of equivalent
+compositor, OSK or accessibility protocols. Ubuntu Touch requires a validated
+confined Click package and verified display/IME interface: `scripts/ubuntu_touch.nu`
+is only a fail-closed diagnostic and cannot launch the app. Do not bypass
+confinement to manufacture a pass. Run every physical scenario below; an absent
+platform, missing device or unsupported feature remains open.
 
 ## Implement before calling a profile supported
 

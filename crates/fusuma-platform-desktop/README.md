@@ -23,7 +23,19 @@ touch capability and Comfortable density from the first frame. An explicit theme
 Generic GNOME/KDE and unknown sessions remain Desktop, even if a finger is later seen. The compositor
 provides the available window bounds; no status-bar or keyboard inset is guessed from the shell name.
 The session name does not prove a keyboard, an IME protocol, packaging, or physical-device support.
-This path has not yet been verified on Linux phones.
+
+For Wayland IME, winit 0.30.13 conditionally binds the compositor's
+`zwp_text_input_manager_v3` global at protocol version 1. When a text-input
+seat enters or the window scale changes, the host re-sends the focused caret
+rectangle, even if its physical coordinates are unchanged. This corrects the
+previous stale cache; it does not detect whether an OS keyboard exists or can
+show, nor provide keyboard-occlusion insets. A compositor lacking that global
+cannot be assumed to provide this input path. Winit does not expose the bound
+global through this host, so protocol and real keyboard availability must be
+checked on the actual session (for example with an independently installed
+Wayland registry inspector), not inferred from Phosh, Plasma Mobile or Sxmo.
+No Linux phone, compositor-version, or physical keyboard/IME run has verified
+this path yet.
 
 The window is `winit`. The CPU picture is shown through `softbuffer`; the GPU engine copies its texture to the
 window's GPU surface without a read-back, falling back to the CPU if it cannot set up the surface.
@@ -87,7 +99,7 @@ other GPU backends and device loss have not been tested here.
 | printable keys, Space | `Input::Text` (a text field types it; elsewhere a space presses the focused widget) |
 | Backspace, Delete, arrows, Home, End (Shift extends), Ctrl or Cmd+A | `Input::Edit` while a text field has the focus |
 | Ctrl or Cmd+C, X, V | copy, cut, paste through the system clipboard (arboard) |
-| input method (IME) | `Input::Preedit` while composing, `Input::Text` on commit; the candidate window is placed at the caret |
+| input method (IME) | where the winit backend delivers composition, `Input::Preedit` while composing and `Input::Text` on commit; caret placement depends on the platform backend |
 | resize, scale factor | `Input::Resize { width, height, scale_percent }` |
 
 ## Application shortcuts
@@ -120,6 +132,7 @@ reports an animation.
   Paragraphs wrap, and text fields include selection and undo. Fields use fixed storage (64 bytes by default).
 - Typing, edit keys, IME and clipboard are tested through the translation functions and the app, not with real
   keystrokes in a window: I could not drive the window's keyboard here. Try the Text page of the showcase.
+- Android NativeActivity content-rectangle changes are checked after each event-loop iteration, including changes without a resize. The host forwards changed insets to the app; actual soft-keyboard behavior and composition still need device verification. Winit 0.30's Android backend ignores caret-area placement and does not forward the NativeActivity content-rectangle notification itself.
 - On Wayland the clipboard needs a compositor with a data-control protocol or falls back to X11.
 
 ## What a chip would draw

@@ -295,6 +295,120 @@ impl<const N: usize> Tree<N> {
         (a != b).then(|| &text.as_str()[a..b])
     }
 
+    /// Snapshot of the focused editor. The text excludes the uncommitted preedit.
+    #[must_use]
+    pub fn editor_state(&self) -> Option<crate::EditorState<'_>> {
+        let i = self.focused_input()?;
+        let Kind::TextInput {
+            text,
+            cursor,
+            anchor,
+            ..
+        } = &self.nodes[i].kind
+        else {
+            return None;
+        };
+        Some(crate::EditorState {
+            owner: self.id_of(i),
+            epoch: self.editor_epoch,
+            text: text.as_str(),
+            cursor: usize::from(*cursor),
+            anchor: usize::from(*anchor),
+            preedit: self.preedit.as_str(),
+            caret: self.caret,
+        })
+    }
+
+    fn editor_guard_matches(&self, guard: crate::EditorGuard<'_>) -> bool {
+        self.editor_state().is_some_and(|s| {
+            s.owner == guard.owner
+                && s.epoch == guard.epoch
+                && s.text == guard.text
+                && (s.cursor, s.anchor) == guard.selection
+                && s.preedit == guard.preedit
+        })
+    }
+
+    /// Select exact grapheme-boundary UTF-8 byte offsets, or refuse a stale request.
+    pub fn editor_select(
+        &mut self,
+        guard: crate::EditorGuard<'_>,
+        selection: (usize, usize),
+    ) -> bool {
+        if !self.editor_guard_matches(guard)
+            || selection.0 > guard.text.len()
+            || selection.1 > guard.text.len()
+            || floor_boundary(guard.text, selection.0) != selection.0
+            || floor_boundary(guard.text, selection.1) != selection.1
+            || !guard.preedit.is_empty()
+        {
+            return false;
+        }
+        let Some(i) = self.focused_input() else {
+            return false;
+        };
+        let Kind::TextInput { cursor, anchor, .. } = &mut self.nodes[i].kind else {
+            return false;
+        };
+        (*cursor, *anchor) = (selection.0 as u8, selection.1 as u8);
+        self.history.break_run();
+        self.request(i, Flags::LAYOUT | Flags::PAINT);
+        true
+    }
+
+    /// Atomically replace an exact grapheme-boundary range without truncation.
+    pub fn editor_replace(
+        &mut self,
+        guard: crate::EditorGuard<'_>,
+        range: core::ops::Range<usize>,
+        text: &str,
+    ) -> bool {
+        if !self.editor_guard_matches(guard)
+            || range.start > range.end
+            || range.end > guard.text.len()
+            || floor_boundary(guard.text, range.start) != range.start
+            || floor_boundary(guard.text, range.end) != range.end
+        {
+            return false;
+        }
+        let Some(i) = self.focused_input() else {
+            return false;
+        };
+        let multiline = matches!(self.nodes[i].kind, Kind::TextInput { rows, .. } if rows > 0);
+        if text.len() > INPUT_CAP
+            || text.chars().any(|c| !allowed(c, multiline))
+            || guard.text.len() - (range.end - range.start) + text.len() > INPUT_CAP
+        {
+            return false;
+        }
+        self.history.break_run();
+        self.record(i, crate::textedit::Group::Typing);
+        let Kind::TextInput { cursor, anchor, .. } = &mut self.nodes[i].kind else {
+            return false;
+        };
+        (*anchor, *cursor) = (range.start as u8, range.end as u8);
+        self.type_text(text);
+        true
+    }
+
+    /// Set marked text only when its requested caret is at its end. No selection
+    /// inside marked text is currently representable by the paint/layout pipeline.
+    pub fn editor_preedit(
+        &mut self,
+        guard: crate::EditorGuard<'_>,
+        text: &str,
+        selection: (usize, usize),
+    ) -> bool {
+        if !self.editor_guard_matches(guard)
+            || selection != (text.len(), text.len())
+            || InputText::new(text).as_str() != text
+        {
+            return false;
+        }
+        self.set_preedit(text);
+        true
+    }
+
     /// The cursor of text field `id` as a byte offset, and the other end of the selection (equal when
     /// nothing is selected).
     #[must_use]
@@ -1010,6 +1124,81 @@ mod tests {
     fn state(u: &Ui) -> (String, usize, usize) {
         let (c, a) = u.t.input_cursor(u.field).unwrap();
         (u.t.text(u.field).unwrap().to_owned(), c, a)
+    }
+
+    #[test]
+    fn editor_transactions_reject_stale_focus_invalid_boundaries_and_partial_input() {
+        let mut u = ui("a\u{301}🙂z");
+        let s = u.t.editor_state().unwrap();
+        let epoch = s.epoch;
+        let original = "a\u{301}🙂z";
+        let len = original.len();
+        let guard = crate::EditorGuard {
+            owner: u.field,
+            epoch,
+            text: original,
+            selection: (len, len),
+            preedit: "",
+        };
+        assert!(!u.t.editor_select(guard, (1, 0)), "inside a grapheme");
+        assert!(!u.t.editor_replace(guard, 1..3, "x"));
+        assert!(
+            !u.t.editor_replace(guard, 0..3, "\n"),
+            "single-line control"
+        );
+        assert!(
+            !u.t.editor_replace(guard, 0..0, &"x".repeat(INPUT_CAP)),
+            "no partial insertion"
+        );
+        assert_eq!(u.t.editor_state().unwrap().text, original);
+        assert!(u.t.editor_select(guard, (3, 0)));
+        assert!(!u.t.editor_replace(guard, 0..3, "x"), "old selection");
+        let selected = crate::EditorGuard {
+            selection: (3, 0),
+            ..guard
+        };
+        assert!(u.t.editor_replace(selected, 0..3, "é"));
+        assert_eq!(u.t.editor_state().unwrap().text, "é🙂z");
+        u.t.edit(Edit::Undo);
+        assert_eq!(u.t.editor_state().unwrap().text, original);
+        assert!(u.t.focus(u.other));
+        assert!(u.t.editor_state().is_none());
+        assert!(!u.t.editor_replace(selected, 0..3, "x"));
+        assert!(u.t.focus(u.field));
+        assert_ne!(u.t.editor_state().unwrap().epoch, epoch);
+        assert!(
+            !u.t.editor_replace(selected, 0..3, "x"),
+            "refocus invalidates session"
+        );
+    }
+
+    #[test]
+    fn editor_marked_selection_refuses_unrepresentable_caret_and_commits_once() {
+        let mut u = ui("ab");
+        let s = u.t.editor_state().unwrap();
+        let guard = crate::EditorGuard {
+            owner: u.field,
+            epoch: s.epoch,
+            text: "ab",
+            selection: (s.cursor, s.anchor),
+            preedit: "",
+        };
+        assert!(!u.t.editor_preedit(guard, "日本", (0, 0)));
+        assert_eq!(u.t.preedit(), "");
+        assert!(u.t.editor_preedit(guard, "日本", (6, 6)));
+        assert!(!u.t.editor_preedit(guard, "x", (1, 1)), "stale composition");
+        let marked = crate::EditorGuard {
+            preedit: "日本",
+            ..guard
+        };
+        assert!(!u.t.editor_select(marked, (0, 0)));
+        assert!(u.t.editor_replace(marked, 2..2, "日本"));
+        assert_eq!(u.t.editor_state().unwrap().text, "ab日本");
+        assert_eq!(u.t.preedit(), "");
+        assert!(
+            !u.t.editor_replace(marked, 2..2, "日本"),
+            "duplicate commit"
+        );
     }
 
     #[test]

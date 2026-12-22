@@ -1875,6 +1875,8 @@ pub struct Tree<const N: usize> {
     pub(crate) pending_focus: Option<NodeId>,
     /// A widget to scroll into view at the next layout.
     pub(crate) pending_reveal: Option<NodeId>,
+    /// Changes on each focus acquisition to reject native edits from an earlier focus session.
+    pub(crate) editor_epoch: u64,
     /// Where the next character of the focused text field will appear, as of the last layout.
     pub(crate) caret: Option<Rect>,
     /// What an input method is composing, shown at the cursor of the focused text field.
@@ -2054,6 +2056,7 @@ impl<const N: usize> Tree<N> {
             caught: false,
             pending_focus: None,
             pending_reveal: None,
+            editor_epoch: 0,
             caret: None,
             preedit: InputText::EMPTY,
             pending_click: None,

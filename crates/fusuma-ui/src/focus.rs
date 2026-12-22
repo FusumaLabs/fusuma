@@ -61,6 +61,12 @@ impl<const N: usize> Tree<N> {
         for i in old_text.into_iter().chain(new_text) {
             self.request(i, Flags::LAYOUT | Flags::PAINT);
         }
+        if self.focus != new {
+            self.caret = None;
+            if new.is_some() {
+                self.editor_epoch = self.editor_epoch.wrapping_add(1);
+            }
+        }
         self.focus = new;
         self.focus_visible = visible && new.is_some();
         if let Some(i) = target {

@@ -2,7 +2,45 @@
 
 use fusuma_render::{Rect, Renderer};
 
-use crate::{Edit, Key, Pointer};
+use crate::{Edit, Key, NodeId, Pointer};
+
+/// Snapshot of the focused editor. Offsets are UTF-8 bytes in committed `text`.
+/// `owner` changes when focus moves to another field. The caret rectangle is
+/// from the last layout, not necessarily the most recent mutation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EditorState<'a> {
+    /// Identity of the currently focused field.
+    pub owner: NodeId,
+    /// Focus-session identifier; an old session cannot edit after refocus.
+    pub epoch: u64,
+    /// Committed text, excluding any marked text.
+    pub text: &'a str,
+    /// Active end of the committed selection, in UTF-8 bytes.
+    pub cursor: usize,
+    /// Fixed end of the committed selection, in UTF-8 bytes.
+    pub anchor: usize,
+    /// Marked text, drawn at the committed cursor but not yet committed.
+    pub preedit: &'a str,
+    /// Last-layout caret rectangle, if available.
+    pub caret: Option<Rect>,
+}
+
+/// Values captured from a prior editor snapshot, used to reject mismatched edits.
+/// This is a value comparison, not a document revision: an edit that restores
+/// every value in the same focus session is indistinguishable from no edit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EditorGuard<'a> {
+    /// Expected focused field.
+    pub owner: NodeId,
+    /// Expected focus-session identifier.
+    pub epoch: u64,
+    /// Exact expected committed text.
+    pub text: &'a str,
+    /// Expected active and fixed selection ends, in UTF-8 bytes.
+    pub selection: (usize, usize),
+    /// Expected marked text. Prevents overwriting a newer composition.
+    pub preedit: &'a str,
+}
 
 /// Keyboard modifiers reported by the host. Control and Super are kept separate;
 /// on macOS Super is the Command key. Alt is also known as Option.
@@ -102,6 +140,40 @@ pub trait App {
     /// An input method is composing `text`, not yet committed; empty ends the composition.
     fn preedit(&mut self, text: &str) {
         let _ = text;
+    }
+
+    /// Focused editor state; `None` also means this application does not expose a document.
+    fn editor_state(&self) -> Option<EditorState<'_>> {
+        None
+    }
+
+    /// Select UTF-8 grapheme-boundary offsets in a still-current focused document.
+    /// A matching focus session, text, marked text and selection are required;
+    /// the guard is not a monotonic revision and cannot detect same-value ABA.
+    fn editor_select(&mut self, _guard: EditorGuard<'_>, _selection: (usize, usize)) -> bool {
+        false
+    }
+
+    /// Replace a UTF-8 grapheme-boundary range in a still-current focused document.
+    /// Refuses unrepresentable or filtered input instead of silently truncating it.
+    fn editor_replace(
+        &mut self,
+        _guard: EditorGuard<'_>,
+        _range: core::ops::Range<usize>,
+        _text: &str,
+    ) -> bool {
+        false
+    }
+
+    /// Set marked text with byte offsets into it. Only a collapsed caret at the
+    /// end is presently supported; other selections are explicitly refused.
+    fn editor_preedit(
+        &mut self,
+        _guard: EditorGuard<'_>,
+        _text: &str,
+        _selection: (usize, usize),
+    ) -> bool {
+        false
     }
 
     /// Whether typing means something now (a text field has the focus). A platform turns an input method on

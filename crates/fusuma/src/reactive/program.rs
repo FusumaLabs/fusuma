@@ -756,6 +756,41 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> App for Runner<
         self.tree.set_preedit(text);
     }
 
+    fn editor_state(&self) -> Option<fusuma_ui::EditorState<'_>> {
+        self.tree.editor_state()
+    }
+
+    fn editor_select(
+        &mut self,
+        guard: fusuma_ui::EditorGuard<'_>,
+        selection: (usize, usize),
+    ) -> bool {
+        self.tree.editor_select(guard, selection)
+    }
+
+    fn editor_replace(
+        &mut self,
+        guard: fusuma_ui::EditorGuard<'_>,
+        range: core::ops::Range<usize>,
+        text: &str,
+    ) -> bool {
+        let changed = self.tree.editor_replace(guard, range, text);
+        if changed {
+            self.collect_actions();
+            self.drain();
+        }
+        changed
+    }
+
+    fn editor_preedit(
+        &mut self,
+        guard: fusuma_ui::EditorGuard<'_>,
+        text: &str,
+        selection: (usize, usize),
+    ) -> bool {
+        self.tree.editor_preedit(guard, text, selection)
+    }
+
     fn wants_text(&self) -> bool {
         self.tree.wants_text()
     }

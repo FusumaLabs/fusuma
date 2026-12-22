@@ -1,0 +1,101 @@
+name: Mobile qualification (hosted compile only)
+
+# Restricted to owner-selected exact refs. Does not install on a device or publish.
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Full commit SHA of main or mobile-native-integration
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: '0.116.1'
+      - name: Require trusted exact ref and SHA
+        env:
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          EXPECTED: ${{ inputs.expected_sha }}
+        run: nu scripts/ci/mobile_qualification.nu guard "$REF" "$SHA" "$EXPECTED"
+      - run: nu scripts/tests/test_mobile_qualification.nu
+
+  android:
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: '0.116.1'
+      - run: nu scripts/ci/apt.nu
+      - run: nu scripts/ci/mobile_qualification.nu android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-android-debug-apk
+          path: target/android/fusuma.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  ios:
+    needs: guard
+    runs-on: macos-14
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: '0.116.1'
+      - run: nu scripts/ci/mobile_qualification.nu ios
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-ios-compile-only
+          path: |
+            target/ios-gallery-simulator.tar.gz
+            target/aarch64-apple-ios/release/libfusuma_gallery_ios.a
+          if-no-files-found: error
+          retention-days: 7
+
+  linux-arm64:
+    needs: guard
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: '0.116.1'
+      - run: nu scripts/ci/apt.nu
+      - run: nu scripts/ci/mobile_qualification.nu linux-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-linux-arm64-binary
+          path: target/release/fusuma-showcase-mobile
+          if-no-files-found: error
+          retention-days: 7

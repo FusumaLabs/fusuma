@@ -30,12 +30,41 @@ Rust/compiler/dependency compatibility. The
 recommends Qt and does not establish a winit Wayland connection in the Click
 sandbox.
 
-The Linux showcase is expected to use desktop application ID
-`org.fusuma.Showcase`. A possible distinct Click package name is
-`showcase.fusumalabs`, hook `showcase`. These are **proposals**, not verified
-OpenStore ownership, and are not baked into a manifest. The common showcase
-binary path/name is also not yet established. Do not construct or publish a
-package using these placeholders.
+The shared Linux executable is `fusuma-showcase-mobile`, with desktop application
+ID `org.fusuma.Showcase`. A possible distinct showcase Click package name is
+`showcase.fusumalabs`, hook `showcase`. Store ownership and actual compatibility
+are not established. The bounded probe below uses its own `probe.fusumalabs`
+identity and is not a showcase package.
+
+## Confined shell probe (not Fusuma)
+
+`probe/` is a minimal, pure-QML Clickable project using Focal's official Qt
+entry point and an empty AppArmor policy-group list. It deliberately does not
+bundle Fusuma, request elevated confinement, access the network, or record
+entered text. Its touch counter, window dimensions, focus/keyboard field and
+activation count let an operator observe baseline Qt shell behavior. They do
+**not** test winit, a native Wayland socket, Fusuma rendering or accessibility.
+Visible display is an observation, not an automatic pass. The local package ID
+and maintainer are provisional and must not be published without ownership
+review; `0.1.0` is the probe version, unrelated to the library release.
+
+On an authorized Ubuntu Touch Focal device and a separately provisioned host
+with Clickable, its supported SDK/container and a connected device, from `probe/`:
+
+```text
+clickable build
+clickable install
+clickable launch
+```
+
+These are operator actions, **not run by this repository's tests**. Review the
+build and Click review output and verify the installed package and active
+AppArmor confinement before interpreting the result; do not disable review or
+confinement. Open the probe, tap the counter, rotate, enter composed text with
+the system keyboard, background and resume. Record the OS image and device and
+what actually worked or failed. The Qt window size is the app's logical size,
+not a physical-pixel or safe-area measurement. Do not type confidential data.
+No device, build or launch has yet been exercised for this project.
 
 ## Closure before enabling a package or launch command
 

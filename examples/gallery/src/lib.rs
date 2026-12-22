@@ -3222,6 +3222,36 @@ impl App for Showcase {
         self.app.preedit(text);
     }
 
+    fn editor_state(&self) -> Option<fusuma::EditorState<'_>> {
+        self.app.editor_state()
+    }
+
+    fn editor_select(&mut self, guard: fusuma::EditorGuard<'_>, selection: (usize, usize)) -> bool {
+        self.app.editor_select(guard, selection)
+    }
+
+    fn editor_replace(
+        &mut self,
+        guard: fusuma::EditorGuard<'_>,
+        range: core::ops::Range<usize>,
+        text: &str,
+    ) -> bool {
+        let changed = self.app.editor_replace(guard, range, text);
+        if changed {
+            self.settle();
+        }
+        changed
+    }
+
+    fn editor_preedit(
+        &mut self,
+        guard: fusuma::EditorGuard<'_>,
+        text: &str,
+        selection: (usize, usize),
+    ) -> bool {
+        self.app.editor_preedit(guard, text, selection)
+    }
+
     fn wants_text(&self) -> bool {
         self.app.wants_text()
     }

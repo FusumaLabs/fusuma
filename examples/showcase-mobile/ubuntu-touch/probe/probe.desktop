@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Fusuma shell probe
+Exec=qmlscene Main.qml
+Icon=probe.svg
+Terminal=false
+Type=Application
+X-Lomiri-Touch=true

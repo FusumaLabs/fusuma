@@ -1,0 +1,17 @@
+name: Mobile qualification (not available on this forge)
+
+# Gitea has no qualified isolated macOS/Android/ARM hosted matrix. Deliberately
+# fail rather than route trusted artifacts onto unqualified machines or claim a pass.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unavailable:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require GitHub-hosted mobile qualification
+        run: >-
+          nu -c 'error make {msg: "Unavailable on this forge; use GitHub-hosted mobile qualification."}'
