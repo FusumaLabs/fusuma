@@ -240,3 +240,130 @@ fn regression_hosted_ink_respects_translated_caller_clip() {
     reference.restore().unwrap();
     assert_pixels_equal(&actual, &reference, "translated caller clip");
 }
+
+/// Pick an actually visible overhang rather than assuming a particular font's
+/// metrics at one ppem. A renderer that clips every candidate must fail.
+fn frame_with_overhang() -> (Tree<8>, Rgba, fusuma_ui::NodeId, Theme) {
+    let samples = [
+        (TextRole::Caption, "Ăă Șș Țț café naïve"),
+        (TextRole::Caption, "Hello il1 | AV 08:42"),
+        (TextRole::Body, "jfj ÉÅgjypq"),
+        (TextRole::Body, "Hello il1 | AV 08:42"),
+        (TextRole::Title, "ÎÉlévation Î"),
+    ];
+    for scale in [100, 125, 150, 175, 200] {
+        let theme = Theme::FUSUMA.scaled(scale);
+        for (role, text) in samples {
+            let mut tree = Tree::<8>::new();
+            let root = tree
+                .column(None, Style::new().padding(24).align(CrossAlign::Start))
+                .unwrap();
+            let label = tree.label(Some(root), text, role).unwrap();
+            let mut actual = surface();
+            tree.update(&actual, &theme, SCREEN);
+            tree.paint_frame(&mut actual, &theme, SCREEN).unwrap();
+            let rect = tree.rect(label).unwrap();
+            let outside = (0..SCREEN.h as i32).any(|y| {
+                (0..SCREEN.w as i32).any(|x| {
+                    !rect.contains(Point::new(x, y))
+                        && actual.pixel(x, y).unwrap() != theme.colors.background
+                })
+            });
+            if outside {
+                return (tree, actual, label, theme);
+            }
+        }
+    }
+    panic!("the 25 real-font samples must contain a painted overhang");
+}
+
+#[test]
+fn regression_hosted_ink_moves_hides_and_returns_without_stale_pixels() {
+    let (mut tree, mut actual, label, theme) = frame_with_overhang();
+    let original = tree.rect(label).unwrap();
+    let root = tree.root().unwrap();
+    tree.set_style(root, Style::new().padding(60).align(CrossAlign::Start));
+    tree.update(&actual, &theme, SCREEN);
+    let moved = tree.rect(label).unwrap();
+    assert_ne!(
+        (original.x, original.y),
+        (moved.x, moved.y),
+        "movement precondition"
+    );
+    assert!(
+        tree.paint_frame(&mut actual, &theme, SCREEN)
+            .unwrap()
+            .is_some()
+    );
+    assert_pixels_equal(&actual, &fresh_frame(&tree, &theme), "moved label");
+
+    tree.set_hidden(label, true);
+    tree.update(&actual, &theme, SCREEN);
+    assert!(
+        tree.paint_frame(&mut actual, &theme, SCREEN)
+            .unwrap()
+            .is_some()
+    );
+    assert_pixels_equal(&actual, &fresh_frame(&tree, &theme), "hidden label");
+
+    tree.set_hidden(label, false);
+    tree.update(&actual, &theme, SCREEN);
+    assert!(
+        tree.paint_frame(&mut actual, &theme, SCREEN)
+            .unwrap()
+            .is_some()
+    );
+    assert_pixels_equal(&actual, &fresh_frame(&tree, &theme), "unhidden label");
+}
+
+#[test]
+fn regression_scroll_fallback_stays_clipped_when_a_label_moves() {
+    let theme = Theme::FUSUMA.scaled(150);
+    let mut tree = Tree::<8>::new();
+    let root = tree.column(None, Style::new().padding(24)).unwrap();
+    let scroll = tree
+        .scroll(
+            Some(root),
+            Style::new().height(fusuma_ui::Length::Fixed(45)),
+        )
+        .unwrap();
+    let first = tree
+        .label(Some(scroll), "ÎÉlévation Î", TextRole::Title)
+        .unwrap();
+    tree.label(Some(scroll), "jfj ÉÅgjypq", TextRole::Title)
+        .unwrap();
+    tree.label(Some(scroll), "Ăă Șș Țț café", TextRole::Title)
+        .unwrap();
+    let mut actual = surface();
+    tree.update(&actual, &theme, SCREEN);
+    let before = tree.rect(first).unwrap();
+    assert!(
+        tree.scroll_max(scroll).unwrap() > 0,
+        "scroll fixture must overflow"
+    );
+    tree.paint_frame(&mut actual, &theme, SCREEN).unwrap();
+
+    for offset in [20, 0] {
+        tree.scroll_to(scroll, offset);
+        tree.update(&actual, &theme, SCREEN);
+        if offset != 0 {
+            assert_ne!(
+                before.y,
+                tree.rect(first).unwrap().y,
+                "scroll must move the label"
+            );
+        }
+        assert!(
+            tree.paint_frame(&mut actual, &theme, SCREEN)
+                .unwrap()
+                .is_some()
+        );
+        // Independent legacy full-paint path clips labels inside scroll containers;
+        // it must agree pixel-for-pixel after both the downward and return scroll.
+        let mut reference_tree = tree.clone();
+        let mut reference = surface();
+        reference.clear(theme.colors.background).unwrap();
+        reference_tree.paint(&mut reference, &theme).unwrap();
+        assert_pixels_equal(&actual, &reference, "scroll clipped fallback");
+    }
+}
