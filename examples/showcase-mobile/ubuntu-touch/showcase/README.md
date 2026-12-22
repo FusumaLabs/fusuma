@@ -41,8 +41,12 @@ clickable -c examples/showcase-mobile/ubuntu-touch/showcase/clickable.yaml insta
 clickable -c examples/showcase-mobile/ubuntu-touch/showcase/clickable.yaml launch
 ```
 
-Check the installed Click identity, architecture, expected binary and active
-AppArmor confinement. Never disable confinement or review. The name
+The source manifest uses Clickable's `@CLICK_ARCH@` placeholder: inspect the
+**built Click's** manifest and executable, and require `arm64` for an ARM64
+build. The placeholder and static check alone do not prove substitution or the
+executable's architecture. Clickable's [build documentation](https://clickable-ut.dev/en/latest/commands.html#build)
+describes this substitution and its automatic post-build review. Check the
+installed Click identity, architecture, expected binary and active AppArmor confinement. Never disable confinement or review. The name
 `showcase.fusumalabs`, maintainer and 0.1.0 package version are provisional;
 verify ownership and final identity before publication. A successful package
 build does not prove display, keyboard, touch, accessibility or performance.

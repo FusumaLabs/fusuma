@@ -16,6 +16,8 @@ extern bool fusuma_ios_accessibility_action(Host *, uint32_t, uint8_t);
 @implementation FusumaAccessibleElement
 - (BOOL)accessibilityActivate { return fusuma_ios_accessibility_action(self.host, self.node, 0); }
 - (void)accessibilityElementDidBecomeFocused { (void)fusuma_ios_accessibility_action(self.host, self.node, 1); }
+- (void)accessibilityIncrement { (void)fusuma_ios_accessibility_action(self.host, self.node, 2); }
+- (void)accessibilityDecrement { (void)fusuma_ios_accessibility_action(self.host, self.node, 3); }
 @end
 
 @interface FusumaAccessibility : NSObject
@@ -55,6 +57,7 @@ extern bool fusuma_ios_accessibility_action(Host *, uint32_t, uint8_t);
     switch (item->role) {
         case 1: case 2: case 3: traits |= UIAccessibilityTraitButton; break;
         case 5: traits |= UIAccessibilityTraitHeader; break;
+        case 6: traits |= UIAccessibilityTraitAdjustable; break;
         case 7: traits |= UIAccessibilityTraitImage; break;
         case 8: traits |= UIAccessibilityTraitStaticText; break;
         default: break;

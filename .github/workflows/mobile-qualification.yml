@@ -32,6 +32,25 @@ jobs:
         run: nu scripts/ci/mobile_qualification.nu guard "$REF" "$SHA" "$EXPECTED"
       - run: nu scripts/tests/test_mobile_qualification.nu
 
+  editor-tests:
+    name: Host editor correctness (not native IME)
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: '0.116.1'
+      - run: nu scripts/ci/apt.nu
+      - run: cargo fetch --locked
+      - run: nu scripts/ci/mobile_editor_tests.nu
+
   android:
     needs: guard
     runs-on: ubuntu-latest

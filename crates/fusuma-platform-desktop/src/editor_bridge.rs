@@ -6,6 +6,9 @@
 //! A guard checks the focused owner, epoch and editor values. It cannot detect
 //! a same-value edit-and-restore in the same focus session.
 
+/// Android UTF-16 operation translation; no native view or JNI is installed.
+pub mod android;
+
 use std::ops::Range;
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::task::Waker;

@@ -244,6 +244,39 @@ impl Edit {
     }
 }
 
+/// The exact independent text runs drawn by a single-line input. Offsets in
+/// `starts` are byte offsets in the virtual document, not the committed text.
+struct EditorLine<'a> {
+    runs: [&'a str; 3],
+    starts: [usize; 3],
+    origins: [i32; 3],
+    top: i32,
+    height: u32,
+    caret_top: i32,
+    caret_height: u32,
+    field: Rect,
+    style: TextStyle,
+}
+
+impl EditorLine<'_> {
+    fn boundary(&self, at: usize) -> bool {
+        let mut bytes = [0u8; INPUT_CAP * 2];
+        let mut len = 0;
+        for run in self.runs {
+            let end = len + run.len();
+            if end > bytes.len() {
+                return false;
+            }
+            bytes[len..end].copy_from_slice(run.as_bytes());
+            len = end;
+        }
+        let Ok(text) = core::str::from_utf8(&bytes[..len]) else {
+            return false;
+        };
+        at <= len && floor_boundary(text, at) == at
+    }
+}
+
 impl<const N: usize> Tree<N> {
     pub(crate) fn focused_input_public(&self) -> Option<usize> {
         self.focused_input()
@@ -335,6 +368,213 @@ impl<const N: usize> Tree<N> {
                 && s.preedit == guard.preedit
                 && s.preedit_selection == guard.preedit_selection
         })
+    }
+
+    // Do not answer from stale layout or a different focus session. The caller
+    // must use the same renderer and theme as the last successful layout.
+    fn editor_line<M: fusuma_render::Measure>(
+        &self,
+        measure: &M,
+        theme: &Theme,
+        guard: crate::EditorGuard<'_>,
+    ) -> Option<EditorLine<'_>> {
+        if !self.editor_guard_matches(guard)
+            || self.pending_focus.is_some()
+            || self.pending_click.is_some()
+            || self.disabled_dirty
+            || self.measure_all
+            || self.root.is_none_or(|root| {
+                self.nodes[usize::from(root)]
+                    .sub
+                    .has(Flags::LAYOUT | Flags::PLACE)
+            })
+            || self.caret.is_none()
+        {
+            return None;
+        }
+        let i = self.focused_input()?;
+        let Kind::TextInput {
+            text,
+            cursor,
+            anchor,
+            rows: 0,
+            ..
+        } = &self.nodes[i].kind
+        else {
+            return None;
+        };
+        let s = text.as_str();
+        let marked = self.preedit.as_str();
+        let runs = if marked.is_empty() {
+            [s, "", ""]
+        } else {
+            let lo = usize::from(*cursor.min(anchor));
+            let hi = usize::from(*cursor.max(anchor));
+            [s.get(..lo)?, marked, s.get(hi..)?]
+        };
+        let style = theme.text_style(TextRole::Body);
+        let (shift, _) = self.input_metrics(i, measure, theme);
+        let inner = self.input_inner(i, theme);
+        let first = i32::try_from(i64::from(inner.x) - i64::from(shift)).ok()?;
+        let second =
+            first.checked_add(i32::try_from(measure.measure_text(runs[0], &style).w).ok()?)?;
+        let third =
+            second.checked_add(i32::try_from(measure.measure_text(runs[1], &style).w).ok()?)?;
+        let height = measure.measure_text("M", &style).h;
+        let top = centred(self.nodes[i].rect, fusuma_render::Size::new(0, height)).y;
+        Some(EditorLine {
+            runs,
+            starts: [0, runs[0].len(), runs[0].len() + runs[1].len()],
+            origins: [first, second, third],
+            top,
+            height,
+            caret_top: self.caret?.y,
+            caret_height: self.caret?.h,
+            field: Rect::new(inner.x, self.nodes[i].rect.y, inner.w, self.nodes[i].rect.h),
+            style,
+        })
+    }
+
+    /// Caret for an exact virtual-document UTF-8 grapheme boundary in the
+    /// focused single-line field. Geometry is in screen pixels and not clipped
+    /// by ancestor scroll containers. At visually ambiguous run joins, refuses.
+    #[must_use]
+    pub fn editor_caret<M: fusuma_render::Measure>(
+        &self,
+        measure: &M,
+        theme: &Theme,
+        guard: crate::EditorGuard<'_>,
+        at: usize,
+    ) -> Option<Rect> {
+        let line = self.editor_line(measure, theme, guard)?;
+        if !line.boundary(at) {
+            return None;
+        }
+        let mut x = None;
+        for n in 0..3 {
+            let start = line.starts[n];
+            let run = line.runs[n];
+            if run.is_empty() && n != 0 {
+                continue;
+            }
+            if at < start || at > start + run.len() {
+                continue;
+            }
+            let candidate = line.origins[n]
+                .checked_add(i32::try_from(measure.caret_x(run, &line.style, at - start)).ok()?)?;
+            if x.is_some_and(|previous| previous != candidate) {
+                return None;
+            }
+            x = Some(candidate);
+        }
+        Some(Rect::new(x?, line.caret_top, 2, line.caret_height))
+    }
+
+    /// Selection rectangles for a virtual-document UTF-8 range. Returns the
+    /// number written, or `None` for unavailable or insufficient capacity;
+    /// the caller must discard the buffer on failure. Rectangles are unclipped.
+    #[must_use]
+    pub fn editor_range_rects<M: fusuma_render::Measure>(
+        &self,
+        measure: &M,
+        theme: &Theme,
+        guard: crate::EditorGuard<'_>,
+        range: core::ops::Range<usize>,
+        out: &mut [Rect],
+    ) -> Option<usize> {
+        let line = self.editor_line(measure, theme, guard)?;
+        if range.start > range.end || !line.boundary(range.start) || !line.boundary(range.end) {
+            return None;
+        }
+        let mut count = 0usize;
+        let mut failed = false;
+        for n in 0..3 {
+            let start = line.starts[n];
+            let run = line.runs[n];
+            let lo = range.start.max(start);
+            let hi = range.end.min(start + run.len());
+            if lo >= hi {
+                continue;
+            }
+            measure.selection_spans(
+                run,
+                &line.style,
+                lo - start,
+                hi - start,
+                &mut |left, right| {
+                    let rect = line.origins[n]
+                        .checked_add(left)
+                        .zip(u32::try_from(i64::from(right) - i64::from(left)).ok());
+                    if let Some((x, width)) = rect
+                        && count < out.len()
+                    {
+                        out[count] = Rect::new(x, line.top, width, line.height);
+                        count += 1;
+                    } else {
+                        failed = true;
+                    }
+                },
+            );
+        }
+        (!failed).then_some(count)
+    }
+
+    /// Nearest virtual-document UTF-8 grapheme boundary to a screen point.
+    /// Refuses points outside the input and ambiguous equal-distance answers.
+    #[must_use]
+    pub fn editor_hit_test<M: fusuma_render::Measure>(
+        &self,
+        measure: &M,
+        theme: &Theme,
+        guard: crate::EditorGuard<'_>,
+        point: Point,
+    ) -> Option<usize> {
+        let line = self.editor_line(measure, theme, guard)?;
+        if !line.field.contains(point) {
+            return None;
+        }
+        // Consider every grapheme boundary, not just `index_at`: some renderers
+        // return a scalar inside a cluster, and different bidi runs may overlap.
+        let mut best: Option<(usize, i64)> = None;
+        let mut ambiguous = false;
+        for n in 0..3 {
+            let run = line.runs[n];
+            if run.is_empty() && n != 0 {
+                continue;
+            }
+            for at in run
+                .grapheme_indices(true)
+                .map(|(i, _)| i)
+                .chain(core::iter::once(run.len()))
+            {
+                let virtual_at = line.starts[n] + at;
+                if !line.boundary(virtual_at) {
+                    continue;
+                }
+                let x =
+                    i64::from(line.origins[n]) + i64::from(measure.caret_x(run, &line.style, at));
+                let distance = (x - i64::from(point.x)).abs();
+                match best {
+                    None => {
+                        best = Some((virtual_at, distance));
+                        ambiguous = false;
+                    }
+                    Some((_, d)) if distance < d => {
+                        best = Some((virtual_at, distance));
+                        ambiguous = false;
+                    }
+                    Some((old, d)) if distance == d && old != virtual_at => {
+                        ambiguous = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if ambiguous {
+            None
+        } else {
+            best.map(|(at, _)| at)
+        }
     }
 
     /// Select exact grapheme-boundary UTF-8 byte offsets, or refuse a stale request.
@@ -1225,6 +1465,67 @@ mod tests {
     }
 
     #[test]
+    fn virtual_document_geometry_uses_painted_runs_and_rejects_stale_requests() {
+        let mut u = ui("abXcd");
+        u.t.set_input_cursor(u.field, 3);
+        u.t.edit(Edit::Left(true));
+        let epoch = u.t.editor_state().unwrap().epoch;
+        let before = crate::EditorGuard {
+            owner: u.field,
+            epoch,
+            text: "abXcd",
+            selection: (2, 3),
+            preedit: "",
+            preedit_selection: (0, 0),
+        };
+        assert!(u.t.editor_preedit(before, "éz", (2, 2)));
+        let marked = crate::EditorGuard {
+            owner: u.field,
+            epoch,
+            text: "abXcd",
+            selection: (2, 3),
+            preedit: "éz",
+            preedit_selection: (2, 2),
+        };
+        let renderer = screen();
+        assert!(
+            u.t.editor_caret(&renderer, &THEME, marked, 4).is_none(),
+            "dirty layout"
+        );
+        u.t.update(&renderer, &THEME, Rect::new(0, 0, 300, 120));
+        assert!(
+            u.t.editor_caret(&renderer, &THEME, before, 2).is_none(),
+            "stale guard"
+        );
+        assert!(
+            u.t.editor_caret(&renderer, &THEME, marked, 3).is_none(),
+            "split UTF-8 scalar"
+        );
+        let caret = u.t.editor_caret(&renderer, &THEME, marked, 4).unwrap();
+        assert_eq!(caret, u.t.text_cursor().unwrap());
+        let mut rects = [Rect::new(0, 0, 0, 0); 4];
+        assert!(
+            u.t.editor_range_rects(&renderer, &THEME, marked, 2..4, &mut [])
+                .is_none()
+        );
+        assert_eq!(
+            u.t.editor_range_rects(&renderer, &THEME, marked, 2..4, &mut rects),
+            Some(1)
+        );
+        assert!(rects[0].w > 0);
+        assert_eq!(
+            u.t.editor_hit_test(&renderer, &THEME, marked, Point::new(caret.x, caret.y)),
+            Some(4)
+        );
+        assert!(
+            u.t.editor_hit_test(&renderer, &THEME, marked, Point::new(-100, -100))
+                .is_none()
+        );
+        assert!(u.t.focus(u.other));
+        assert!(u.t.editor_caret(&renderer, &THEME, marked, 4).is_none());
+    }
+
+    #[test]
     fn editor_transactions_reject_stale_focus_invalid_boundaries_and_partial_input() {
         let mut u = ui("a\u{301}🙂z");
         let s = u.t.editor_state().unwrap();
@@ -1688,6 +1989,38 @@ mod tests {
                 .min_by_key(|&i| (i64::from(self.caret_x(text, style, i)) - i64::from(x)).abs())
                 .unwrap_or(0)
         }
+    }
+
+    #[test]
+    fn virtual_geometry_refuses_visual_bidi_join_ambiguity() {
+        let mut u = ui("aXb");
+        u.t.set_input_cursor(u.field, 2);
+        u.t.edit(Edit::Left(true));
+        let epoch = u.t.editor_state().unwrap().epoch;
+        let before = crate::EditorGuard {
+            owner: u.field,
+            epoch,
+            text: "aXb",
+            selection: (1, 2),
+            preedit: "",
+            preedit_selection: (0, 0),
+        };
+        assert!(u.t.editor_preedit(before, "abc", (1, 1)));
+        let marked = crate::EditorGuard {
+            owner: u.field,
+            epoch,
+            text: "aXb",
+            selection: (1, 2),
+            preedit: "abc",
+            preedit_selection: (1, 1),
+        };
+        let r = Mirror(screen());
+        u.t.update(&r, &THEME, Rect::new(0, 0, 300, 120));
+        assert_eq!(u.t.editor_caret(&r, &THEME, marked, 2), u.t.text_cursor());
+        assert!(
+            u.t.editor_caret(&r, &THEME, marked, 1).is_none(),
+            "prefix and reversed marked text disagree on the join caret"
+        );
     }
 
     #[test]

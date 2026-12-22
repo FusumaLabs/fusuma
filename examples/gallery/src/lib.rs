@@ -3226,6 +3226,34 @@ impl App for Showcase {
         self.app.editor_state()
     }
 
+    fn editor_caret<M: fusuma::render::Measure>(
+        &self,
+        measure: &M,
+        guard: fusuma::EditorGuard<'_>,
+        offset: usize,
+    ) -> Option<Rect> {
+        self.app.editor_caret(measure, guard, offset)
+    }
+
+    fn editor_range_rects<M: fusuma::render::Measure>(
+        &self,
+        measure: &M,
+        guard: fusuma::EditorGuard<'_>,
+        range: core::ops::Range<usize>,
+        out: &mut [Rect],
+    ) -> Option<usize> {
+        self.app.editor_range_rects(measure, guard, range, out)
+    }
+
+    fn editor_hit_test<M: fusuma::render::Measure>(
+        &self,
+        measure: &M,
+        guard: fusuma::EditorGuard<'_>,
+        point: fusuma::render::Point,
+    ) -> Option<usize> {
+        self.app.editor_hit_test(measure, guard, point)
+    }
+
     fn editor_select(&mut self, guard: fusuma::EditorGuard<'_>, selection: (usize, usize)) -> bool {
         self.app.editor_select(guard, selection)
     }

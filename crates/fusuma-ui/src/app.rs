@@ -156,6 +156,42 @@ pub trait App {
         None
     }
 
+    /// Screen-pixel caret for a UTF-8 grapheme boundary in the virtual document.
+    /// `measure` must be the same renderer used for the last layout. Returns `None`
+    /// for stale state, unsupported fields, ambiguous joins, or unavailable geometry.
+    fn editor_caret<M: fusuma_render::Measure>(
+        &self,
+        _measure: &M,
+        _guard: EditorGuard<'_>,
+        _offset: usize,
+    ) -> Option<Rect> {
+        None
+    }
+
+    /// Screen-pixel rectangles for a virtual-document UTF-8 range, before ancestor
+    /// clipping. Returns the number written, or `None` if unavailable or `out` is
+    /// too small. On failure the contents of `out` must be ignored.
+    fn editor_range_rects<M: fusuma_render::Measure>(
+        &self,
+        _measure: &M,
+        _guard: EditorGuard<'_>,
+        _range: core::ops::Range<usize>,
+        _out: &mut [Rect],
+    ) -> Option<usize> {
+        None
+    }
+
+    /// Nearest virtual-document UTF-8 grapheme boundary to a screen-pixel point.
+    /// Refuses points outside the field and ambiguous answers rather than guessing.
+    fn editor_hit_test<M: fusuma_render::Measure>(
+        &self,
+        _measure: &M,
+        _guard: EditorGuard<'_>,
+        _point: fusuma_render::Point,
+    ) -> Option<usize> {
+        None
+    }
+
     /// Select UTF-8 grapheme-boundary offsets in a still-current focused document.
     /// A matching focus session, text, marked text and selection are required;
     /// the guard is not a monotonic revision and cannot detect same-value ABA.

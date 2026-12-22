@@ -2,6 +2,7 @@
 use std/assert
 use runner.nu *
 use ../ci/mobile_qualification.nu [trusted-ref required-file]
+use ../ci/mobile_editor_tests.nu [commands passed]
 
 const SHA = '1234567890123456789012345678901234567890'
 const ROOT = (path self | path dirname | path join '..' '..')
@@ -33,6 +34,10 @@ def 'test mobile workflow: qualified hosts and explicit artifacts' [] {
     assert equal ($gh.on | columns) [push workflow_dispatch]
     assert equal $gh.on.push.branches [mobile-native-integration]
     assert equal $gh.jobs.guard.runs-on ubuntu-latest
+    let editor = ($gh.jobs | get editor-tests)
+    assert equal $editor.runs-on ubuntu-latest
+    assert equal $editor.needs guard
+    assert (($editor.steps | get -o run | compact | str join ' ') | str contains 'nu scripts/ci/mobile_editor_tests.nu')
     assert equal $gh.jobs.android.runs-on ubuntu-latest
     assert equal $gh.jobs.ios.runs-on macos-14
     assert equal ($gh.jobs | get linux-arm64.runs-on) ubuntu-24.04-arm
@@ -46,6 +51,29 @@ def 'test mobile workflow: qualified hosts and explicit artifacts' [] {
     assert ('unavailable' in ($gt.jobs | columns))
     assert not ('android' in ($gt.jobs | columns))
     assert (($gt.jobs.unavailable.steps.0.run) | str contains 'error make')
+}
+
+def 'test mobile editor matrix: exact fixed alloc shaped adapter and transport cases' [] {
+    let matrix = commands
+    assert equal ($matrix | length) 26
+    for entry in [{kind: fixed, count: 7} {kind: alloc, count: 7} {kind: shaped, count: 1} {kind: ios-adapter, count: 4} {kind: transport, count: 3} {kind: android-adapter, count: 4}] {
+        assert equal ($matrix | where kind == $entry.kind | length) $entry.count
+    }
+    assert ($matrix | all {|t| '--locked' in $t.command and '--offline' in $t.command and '--exact' in $t.command and $t.name in $t.command })
+    assert ($matrix | all {|t| '--ignored' not-in $t.command and '--include-ignored' not-in $t.command })
+}
+
+def 'test mobile editor matrix: zero ignored duplicate and contradictory results fail' [] {
+    let name = 'editor::tests::virtual_composition_replaces_selection_and_commits_once'
+    let receipt = $"running 1 test\ntest ($name) ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s\n"
+    assert (passed $receipt $name)
+    assert not (passed ($receipt | str replace 'running 1 test' 'running 0 tests') $name)
+    assert not (passed ($receipt | str replace $'test ($name) ... ok' $'test ($name) ... ignored') $name)
+    assert not (passed ($receipt | str replace '0 ignored' '1 ignored') $name)
+    assert not (passed ($receipt | str replace 'test result: ok' 'test result: FAILED') $name)
+    assert not (passed $'($receipt)($receipt)' $name)
+    assert not (passed $"($receipt)\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s" $name)
+    assert not (passed '' $name)
 }
 
 def main [] { run-tests }

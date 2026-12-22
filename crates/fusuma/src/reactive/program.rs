@@ -760,6 +760,45 @@ impl<P: Program, const N: usize, const K: usize, const L: usize> App for Runner<
         self.tree.editor_state()
     }
 
+    fn editor_caret<M: fusuma_render::Measure>(
+        &self,
+        measure: &M,
+        guard: fusuma_ui::EditorGuard<'_>,
+        offset: usize,
+    ) -> Option<Rect> {
+        if self.dirty {
+            return None;
+        }
+        self.tree.editor_caret(measure, &self.theme, guard, offset)
+    }
+
+    fn editor_range_rects<M: fusuma_render::Measure>(
+        &self,
+        measure: &M,
+        guard: fusuma_ui::EditorGuard<'_>,
+        range: core::ops::Range<usize>,
+        out: &mut [Rect],
+    ) -> Option<usize> {
+        if self.dirty {
+            return None;
+        }
+        self.tree
+            .editor_range_rects(measure, &self.theme, guard, range, out)
+    }
+
+    fn editor_hit_test<M: fusuma_render::Measure>(
+        &self,
+        measure: &M,
+        guard: fusuma_ui::EditorGuard<'_>,
+        point: fusuma_render::Point,
+    ) -> Option<usize> {
+        if self.dirty {
+            return None;
+        }
+        self.tree
+            .editor_hit_test(measure, &self.theme, guard, point)
+    }
+
     fn editor_select(
         &mut self,
         guard: fusuma_ui::EditorGuard<'_>,

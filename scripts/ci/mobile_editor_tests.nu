@@ -1,0 +1,62 @@
+#!/usr/bin/env nu
+# Host-side editor correctness only: no iOS/Android UI or device acceptance.
+# Cargo dependencies and Linux platform packages are provisioned by the caller.
+
+export def commands []: nothing -> list<record> {
+    let ui = [
+        editor_transactions_reject_stale_focus_invalid_boundaries_and_partial_input
+        editor_marked_selection_checks_boundaries_and_commits_once
+        marked_selection_caret_and_rectangles_use_shaped_run_and_refuse_stale_updates
+        marked_selection_geometry_refuses_span_overflow
+        regression_preedit_virtually_replaces_selected_committed_range
+        virtual_document_geometry_uses_painted_runs_and_rejects_stale_requests
+        virtual_geometry_refuses_visual_bidi_join_ambiguity
+    ]
+    let ios = [
+        utf16_boundaries_refuse_surrogate_and_invalid_utf8_byte_splits
+        virtual_composition_replaces_selection_and_commits_once
+        stale_focus_and_selection_refuse_transactions
+        marked_selection_changes_do_not_change_committed_text
+    ]
+    let transport = [
+        guarded_composition_and_commit_reject_stale_focus
+        split_utf8_preedit_refused_without_losing_previous_state
+        queue_is_bounded_and_closed_host_refuses
+    ]
+    let base = [cargo test --locked --offline --jobs 2 --color never]
+    let fixed = ($ui | each {|name| {kind: fixed, name: $'textinput::tests::($name)', args: [-p fusuma-ui --lib]} })
+    let alloc = ($ui | each {|name| {kind: alloc, name: $'textinput::tests::($name)', args: [-p fusuma-ui --lib --features alloc]} })
+    let shaped = [{kind: shaped, name: 'textinput::tests::marked_internal_caret_and_selection_use_parley_bidi_geometry', args: [-p fusuma-ui --lib --features 'alloc,q5-shaped-caret-test']}]
+    let ios_tests = ($ios | each {|name| {kind: ios-adapter, name: $'editor::tests::($name)', args: [-p fusuma-gallery-ios --lib]} })
+    let bridge = ($transport | each {|name| {kind: transport, name: $name, args: [-p fusuma-platform-desktop --test editor_bridge]} })
+    let android = ([virtual_document_retains_selection_direction_and_utf16 composing_cursor_and_commit_are_fail_closed finish_preserves_guard_and_only_commits_an_end_caret bad_byte_offsets_never_produce_a_document] | each {|name|
+        {kind: android-adapter, name: $'editor_bridge::android::tests::($name)', args: [-p fusuma-platform-desktop --lib]}
+    })
+    [...$fixed ...$alloc ...$shaped ...$ios_tests ...$bridge ...$android] | each {|entry|
+        $entry | upsert command [...$base ...$entry.args -- --exact $entry.name]
+    }
+}
+
+# Reject zero, ignored, duplicate, contradictory and truncated libtest output.
+export def passed [output: string, name: string]: nothing -> bool {
+    let lines = ($output | lines | each {|line| $line | str trim })
+    let running = ($lines | where {|line| $line =~ '^running [0-9]+ tests?$' })
+    let names = ($lines | where {|line| ($line | str starts-with 'test ') and not ($line | str starts-with 'test result:') })
+    let summaries = ($lines | where {|line| $line | str starts-with 'test result:' })
+    if ($running != ['running 1 test']) or ($names != [$'test ($name) ... ok']) or ($summaries | length) != 1 { return false }
+    $summaries.0 =~ '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9.]+s$'
+}
+
+def main [] {
+    for test in (commands) {
+        print $'▶ mobile editor ($test.kind): ($test.name)'
+        let cmd = $test.command
+        let result = (do { run-external $cmd.0 ...($cmd | skip 1) } | complete)
+        if ($result.stdout | is-not-empty) { print $result.stdout }
+        if ($result.stderr | is-not-empty) { print --stderr $result.stderr }
+        if $result.exit_code != 0 or not (passed $result.stdout $test.name) {
+            error make {msg: $'mobile editor test did not execute exactly once and pass: ($test.name)'}
+        }
+    }
+    print 'Host editor fixtures passed; no native IME, device, or presentation acceptance is implied.'
+}

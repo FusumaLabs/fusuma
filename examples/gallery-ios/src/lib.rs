@@ -2,7 +2,7 @@
 use fusuma::sumie::{self, Rgba};
 use fusuma::{App, FormFactor, Insets, InsetsMode};
 use fusuma_gallery::Showcase;
-use fusuma_platform_mobile::{Display, KeyboardChange, SoftKeyboard, ios};
+use fusuma_platform_mobile::{Display, KeyboardChange, ios};
 
 mod accessibility;
 
@@ -26,7 +26,6 @@ pub struct Host {
     display: Display,
     app: Option<Box<Showcase>>,
     renderer: Option<Rgba>,
-    keyboard: SoftKeyboard,
 }
 
 impl Default for Host {
@@ -43,7 +42,6 @@ impl Host {
             display: Display::default(),
             app: None,
             renderer: None,
-            keyboard: SoftKeyboard::new(),
         }
     }
 
@@ -110,10 +108,27 @@ impl Host {
         }
     }
 
-    /// Returns a keyboard visibility transition, at most once per change.
-    pub fn keyboard_change(&mut self) -> KeyboardChange {
-        self.keyboard
-            .wanted(self.app.as_ref().is_some_and(|app| app.wants_text()))
+    /// Reconcile the focused editor with UIKit's observed first-responder state.
+    /// A refused responder transition is retried when the host next calls this.
+    #[must_use]
+    pub fn keyboard_change(&self, first_responder: bool) -> KeyboardChange {
+        match (
+            self.app.as_ref().is_some_and(|app| app.wants_text()),
+            first_responder,
+        ) {
+            (true, false) => KeyboardChange::Show,
+            (false, true) => KeyboardChange::Hide,
+            _ => KeyboardChange::None,
+        }
+    }
+
+    /// Whether the focused editor's current virtual document has any text.
+    #[must_use]
+    pub fn has_text(&self) -> bool {
+        self.app
+            .as_ref()
+            .and_then(|app| editor::Snapshot::capture(app.as_ref()))
+            .is_some_and(|snapshot| !snapshot.document().is_empty())
     }
 
     /// Ticks and paints; returns true when the framebuffer was updated.
@@ -205,15 +220,20 @@ mod ffi {
     }
 
     #[unsafe(no_mangle)]
-    unsafe extern "C" fn fusuma_ios_keyboard(host: *mut Host) -> u8 {
+    unsafe extern "C" fn fusuma_ios_keyboard(host: *mut Host, first_responder: bool) -> u8 {
         let Some(host) = (unsafe { host.as_mut() }) else {
             return 0;
         };
-        match host.keyboard_change() {
+        match host.keyboard_change(first_responder) {
             KeyboardChange::None => 0,
             KeyboardChange::Show => 1,
             KeyboardChange::Hide => 2,
         }
+    }
+
+    #[unsafe(no_mangle)]
+    pub(super) unsafe extern "C" fn fusuma_ios_has_text(host: *const Host) -> bool {
+        unsafe { host.as_ref() }.is_some_and(Host::has_text)
     }
 
     #[unsafe(no_mangle)]
@@ -271,6 +291,8 @@ mod tests {
     fn regression_ffi_allocates_and_releases_a_host() {
         let host = super::ffi::fusuma_ios_new();
         assert!(!host.is_null());
+        assert!(!unsafe { super::ffi::fusuma_ios_has_text(std::ptr::null()) });
+        assert!(!unsafe { super::ffi::fusuma_ios_has_text(host) });
         assert!(unsafe { super::ffi::fusuma_ios_pixels(host, 10, 10) }.is_null());
         let display = ios::display(10.0, 20.0, 1.0, 0, 0);
         assert!(unsafe { &mut *host }.set_display(display));
@@ -284,6 +306,10 @@ mod tests {
     #[test]
     fn regression_touch_text_keyboard_and_insets_reach_the_gallery() {
         let mut host = Host::new();
+        assert!(
+            !host.has_text(),
+            "no focused editor exists before display setup"
+        );
         let mut display = ios::display(1024.0, 1000.0, 1.0, 0, 0);
         display.inset_top = 30;
         display.inset_bottom = 20;
@@ -300,9 +326,15 @@ mod tests {
         let y = (rect.y + (rect.h / 2) as i32) as f32;
         host.touch(ios::PHASE_BEGAN, x, y);
         host.touch(ios::PHASE_ENDED, x, y);
-        assert_eq!(host.keyboard_change(), KeyboardChange::Show);
-        assert_eq!(host.keyboard_change(), KeyboardChange::None);
+        assert_eq!(host.keyboard_change(false), KeyboardChange::Show);
+        // If UIKit refuses to become first responder, the request is not lost.
+        assert_eq!(host.keyboard_change(false), KeyboardChange::Show);
+        assert_eq!(host.keyboard_change(true), KeyboardChange::None);
         host.text("XYZ");
+        assert!(
+            host.has_text(),
+            "UIKit must see the focused virtual document"
+        );
         let text = host
             .app
             .as_ref()
@@ -315,6 +347,10 @@ mod tests {
         host.backspace();
         let text = host.app.as_ref().unwrap().tree().text(field).unwrap();
         assert!(!text.contains("XYZ"));
+        let snapshot = editor::Snapshot::capture(host.app.as_ref().unwrap().as_ref()).unwrap();
+        let end = snapshot.document().encode_utf16().count();
+        assert!(snapshot.replace(host.app.as_mut().unwrap().as_mut(), 0..end, ""));
+        assert!(!host.has_text(), "the focused empty document has no text");
         display.keyboard = 300;
         assert!(host.set_display(display));
         assert_eq!(host.app.as_ref().unwrap().device().safe_bounds().h, 670);
@@ -322,6 +358,13 @@ mod tests {
         assert!(host.set_display(display));
         assert_eq!(host.app.as_ref().unwrap().device().scale(), 200);
         host.app.as_mut().unwrap().set_page(Page::Buttons);
-        assert_eq!(host.keyboard_change(), KeyboardChange::Hide);
+        assert!(
+            !host.has_text(),
+            "a previously focused editor must not leak"
+        );
+        assert_eq!(host.keyboard_change(true), KeyboardChange::Hide);
+        // If UIKit refuses to resign, keep requesting the transition.
+        assert_eq!(host.keyboard_change(true), KeyboardChange::Hide);
+        assert_eq!(host.keyboard_change(false), KeyboardChange::None);
     }
 }

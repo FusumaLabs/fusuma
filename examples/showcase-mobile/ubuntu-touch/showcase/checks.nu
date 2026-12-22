@@ -1,6 +1,14 @@
 #!/usr/bin/env nu
 use std/assert
 const HERE = (path self | path dirname)
+
+# Clickable substitutes the target architecture when building the Click; a fixed
+# host architecture or an absent field is not evidence of an ARM package.
+export def check-manifest [manifest: record] {
+    assert equal ($manifest | get -o architecture) '@CLICK_ARCH@'
+    assert equal ($manifest | get -o framework) ubuntu-sdk-20.04
+}
+
 def main [] {
     let manifest = (open ($HERE | path join manifest.json))
     let policy = (open ($HERE | path join apparmor.json))
@@ -9,7 +17,7 @@ def main [] {
     let cpp = (open --raw ($HERE | path join main.cpp))
     let rust = (open --raw ($HERE | path join src lib.rs))
     let cmake = (open --raw ($HERE | path join CMakeLists.txt))
-    assert equal $manifest.framework ubuntu-sdk-20.04
+    check-manifest $manifest
     assert equal $manifest.hooks.showcase.apparmor apparmor.json
     assert equal $policy.policy_groups []
     assert equal $policy.policy_version 20.04

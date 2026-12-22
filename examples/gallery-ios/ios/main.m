@@ -10,7 +10,8 @@ extern void fusuma_ios_display(Host *host, float width, float height, float scal
 extern void fusuma_ios_touch(Host *host, uint8_t phase, float x, float y);
 extern void fusuma_ios_text(Host *host, const char *text);
 extern void fusuma_ios_backspace(Host *host);
-extern uint8_t fusuma_ios_keyboard(Host *host);
+extern uint8_t fusuma_ios_keyboard(Host *host, bool firstResponder);
+extern bool fusuma_ios_has_text(const Host *host);
 extern bool fusuma_ios_frame(Host *host, uint32_t dt);
 extern const uint32_t *fusuma_ios_pixels(const Host *host, uint32_t width, uint32_t height);
 
@@ -62,7 +63,7 @@ extern const uint32_t *fusuma_ios_pixels(const Host *host, uint32_t width, uint3
 - (void)resignActive:(NSNotification *)note { (void)note; _link.paused = YES; _lastTime = 0; }
 - (void)becomeActive:(NSNotification *)note { (void)note; _lastTime = 0; _link.paused = NO; }
 - (BOOL)canBecomeFirstResponder { return YES; }
-- (BOOL)hasText { return YES; }
+- (BOOL)hasText { return fusuma_ios_has_text(_host); }
 - (void)insertText:(NSString *)text { fusuma_ios_text(_host, text.UTF8String); }
 - (void)deleteBackward { fusuma_ios_backspace(_host); }
 - (void)keyboardChanged:(NSNotification *)note {
@@ -84,7 +85,7 @@ extern const uint32_t *fusuma_ios_pixels(const Host *host, uint32_t width, uint3
     CGFloat scale = self.window.screen.scale;
     uint32_t dt = _lastTime == 0 ? 0 : (uint32_t)MIN((link.timestamp - _lastTime) * 1000, 100);
     _lastTime = link.timestamp;
-    uint8_t change = fusuma_ios_keyboard(_host);
+    uint8_t change = fusuma_ios_keyboard(_host, self.isFirstResponder);
     if (change == 1) [self becomeFirstResponder];
     else if (change == 2) [self resignFirstResponder];
     if (!fusuma_ios_frame(_host, dt)) return;
