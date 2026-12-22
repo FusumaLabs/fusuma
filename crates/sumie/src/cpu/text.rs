@@ -72,6 +72,33 @@ pub(super) struct Mask {
     pub serial: u64,
 }
 
+/// Snapshot of the runtime glyph-mask cache, available only with `text-profile`.
+///
+/// Counts are per renderer and saturate at `u64::MAX`. Resetting counts leaves
+/// cached entries intact. Payload bytes are current vector capacities, not
+/// total heap use or high-water marks; map, queue, hints, layout, icon masks,
+/// transient bitmaps, and GPU atlases are excluded.
+#[cfg(feature = "text-profile")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextCacheStats {
+    /// Existing mask lookups.
+    pub hits: u64,
+    /// Lookups which rasterized a new mask, including transient bitmaps.
+    pub misses: u64,
+    /// Masks removed by the count limit's clock.
+    pub count_evictions: u64,
+    /// Bitmap masks removed to satisfy the bitmap payload budget.
+    pub bitmap_evictions: u64,
+    /// Bitmap masks not retained because their payload cannot fit.
+    pub bitmap_transient: u64,
+    /// Current number of cached masks.
+    pub entries: usize,
+    /// Current total alpha and colour vector capacity in bytes.
+    pub payload_bytes: usize,
+    /// Current cached bitmap payload capacity in bytes.
+    pub bitmap_bytes: usize,
+}
+
 /// A bounded second-chance clock: the queue contains each live key exactly once.
 #[derive(Debug, Default)]
 struct MaskCache {
@@ -79,6 +106,8 @@ struct MaskCache {
     order: VecDeque<Key>,
     #[cfg(feature = "bitmap-color")]
     bitmap_bytes: usize,
+    #[cfg(feature = "text-profile")]
+    stats: TextCacheStats,
 }
 
 #[derive(Debug)]
@@ -90,6 +119,28 @@ struct CachedMask {
 }
 
 impl MaskCache {
+    #[cfg(feature = "text-profile")]
+    fn snapshot(&self) -> TextCacheStats {
+        let mut stats = self.stats;
+        stats.entries = self.entries.len();
+        stats.payload_bytes = self.entries.values().fold(0usize, |total, entry| {
+            total
+                .saturating_add(entry.mask.alpha.capacity())
+                .saturating_add(
+                    entry
+                        .mask
+                        .colors
+                        .capacity()
+                        .saturating_mul(core::mem::size_of::<fusuma_render::Color>()),
+                )
+        });
+        #[cfg(feature = "bitmap-color")]
+        {
+            stats.bitmap_bytes = self.bitmap_bytes;
+        }
+        stats
+    }
+
     /// Keep the original count-only clock for all masks, including feature-off builds.
     fn trim_count(&mut self) -> usize {
         let mut probes = 0;
@@ -102,6 +153,10 @@ impl MaskCache {
                 let entry = self.entries.get_mut(&oldest).expect("queued mask exists");
                 if !entry.recent || probe + 1 == EVICT_PROBES {
                     let removed = self.entries.remove(&oldest).expect("queued mask exists");
+                    #[cfg(feature = "text-profile")]
+                    {
+                        self.stats.count_evictions = self.stats.count_evictions.saturating_add(1);
+                    }
                     #[cfg(feature = "bitmap-color")]
                     {
                         self.bitmap_bytes -= removed.bitmap_bytes;
@@ -119,6 +174,12 @@ impl MaskCache {
 
     fn get_or_insert(&mut self, key: Key, make: impl FnOnce() -> Mask) -> &Mask {
         self.trim_count();
+        #[cfg(feature = "text-profile")]
+        if self.entries.contains_key(&key) {
+            self.stats.hits = self.stats.hits.saturating_add(1);
+        } else {
+            self.stats.misses = self.stats.misses.saturating_add(1);
+        }
         let entry = self.entries.entry(key).or_insert_with(|| {
             self.order.push_back(key);
             CachedMask {
@@ -159,6 +220,10 @@ impl MaskCache {
             if entry.bitmap_bytes != 0 && (!entry.recent || probe + 1 == remaining_probes) {
                 let removed = self.entries.remove(&oldest).expect("queued mask exists");
                 self.bitmap_bytes -= removed.bitmap_bytes;
+                #[cfg(feature = "text-profile")]
+                {
+                    self.stats.bitmap_evictions = self.stats.bitmap_evictions.saturating_add(1);
+                }
             } else {
                 if entry.bitmap_bytes != 0 {
                     entry.recent = false;
@@ -179,6 +244,10 @@ impl MaskCache {
     ) -> &'a Mask {
         let probes = self.trim_count();
         if self.entries.contains_key(&key) {
+            #[cfg(feature = "text-profile")]
+            {
+                self.stats.hits = self.stats.hits.saturating_add(1);
+            }
             let entry = self.entries.get_mut(&key).expect("key exists");
             entry.recent = true;
             return &entry.mask;
@@ -187,7 +256,15 @@ impl MaskCache {
         if !is_bitmap {
             return self.get_or_insert(key, || mask);
         }
+        #[cfg(feature = "text-profile")]
+        {
+            self.stats.misses = self.stats.misses.saturating_add(1);
+        }
         let Some(bytes) = Self::bitmap_payload(&mask) else {
+            #[cfg(feature = "text-profile")]
+            {
+                self.stats.bitmap_transient = self.stats.bitmap_transient.saturating_add(1);
+            }
             *transient = Some(mask);
             return transient.as_ref().expect("transient mask just set");
         };
@@ -195,6 +272,10 @@ impl MaskCache {
             self.trim_bitmap(bytes, limit, EVICT_PROBES - probes);
         }
         if bytes > limit || self.bitmap_bytes > limit - bytes {
+            #[cfg(feature = "text-profile")]
+            {
+                self.stats.bitmap_transient = self.stats.bitmap_transient.saturating_add(1);
+            }
             *transient = Some(mask);
             return transient.as_ref().expect("transient mask just set");
         }
@@ -324,6 +405,16 @@ pub(super) struct Placed<'a> {
 }
 
 impl Glyphs {
+    #[cfg(feature = "text-profile")]
+    pub(super) fn cache_stats(&self) -> TextCacheStats {
+        self.masks.snapshot()
+    }
+
+    #[cfg(feature = "text-profile")]
+    pub(super) fn reset_cache_stats(&mut self) {
+        self.masks.stats = TextCacheStats::default();
+    }
+
     pub(super) fn new(fonts: fusuma_fonts::FontSet) -> Self {
         Self {
             engine: RefCell::new(None),
@@ -1056,6 +1147,79 @@ mod tests {
         let mut g = Glyphs::default();
         assert_eq!(lay(&mut g, "a b", 20, (0.0, 0.0)).1.len(), 2, "the space");
         assert_eq!(lay(&mut g, "   ", 20, (0.0, 0.0)).1.len(), 0);
+    }
+
+    #[cfg(feature = "text-profile")]
+    #[test]
+    fn profile_counts_hits_misses_evictions_and_reset_without_flushing() {
+        let mut cache = MaskCache::default();
+        let key = |glyph| Key {
+            font: (0, 0),
+            glyph,
+            ppem: 0,
+            sub: 0,
+            fg: 0,
+        };
+        let make = || Mask {
+            alpha: alloc::vec![1, 2, 3],
+            ..Mask::default()
+        };
+        cache.get_or_insert(key(0), make);
+        cache.get_or_insert(key(0), || panic!("a hit must not rasterize"));
+        let s = cache.snapshot();
+        assert_eq!((s.hits, s.misses, s.entries), (1, 1, 1));
+        assert!(s.payload_bytes >= 3);
+        cache.stats = TextCacheStats::default();
+        assert_eq!(cache.snapshot().entries, 1);
+        assert_eq!(cache.snapshot().hits, 0);
+        cache.get_or_insert(key(0), || panic!("reset must not flush"));
+        for glyph in 1..=KEPT as u32 {
+            cache.get_or_insert(key(glyph), Mask::default);
+        }
+        // Trimming happens before the next lookup, even when it hits.
+        cache.get_or_insert(key(KEPT as u32), || panic!("last entry remains"));
+        let s = cache.snapshot();
+        assert_eq!(s.count_evictions, 1);
+        assert_eq!(s.entries, KEPT);
+        assert_eq!(s.misses, KEPT as u64);
+        assert_eq!(s.hits, 2);
+        cache.stats.hits = u64::MAX;
+        cache.get_or_insert(key(KEPT as u32), || panic!("last entry remains"));
+        assert_eq!(cache.snapshot().hits, u64::MAX, "counters saturate");
+    }
+
+    #[cfg(all(feature = "text-profile", feature = "bitmap-color"))]
+    #[test]
+    fn profile_counts_transient_bitmaps_and_bitmap_evictions() {
+        let mut cache = MaskCache::default();
+        let key = |glyph| Key {
+            font: (0, 0),
+            glyph,
+            ppem: 0,
+            sub: 0,
+            fg: 0,
+        };
+        let make = || {
+            (
+                Mask {
+                    alpha: alloc::vec![1; 8],
+                    ..Mask::default()
+                },
+                true,
+            )
+        };
+        let mut temporary = None;
+        cache.get_or_insert_bitmap(key(1), make, &mut temporary, 8);
+        cache.get_or_insert_bitmap(key(1), || panic!("bitmap hit"), &mut temporary, 8);
+        // A single queued entry gets a second chance, then is evicted.
+        cache.get_or_insert_bitmap(key(2), make, &mut temporary, 8);
+        cache.get_or_insert_bitmap(key(3), make, &mut temporary, 0);
+        let s = cache.snapshot();
+        assert_eq!((s.hits, s.misses), (1, 3));
+        assert_eq!(s.bitmap_evictions, 1);
+        assert_eq!(s.bitmap_transient, 1);
+        assert_eq!(s.bitmap_bytes, 8);
+        assert_eq!(s.entries, 1);
     }
 
     #[test]

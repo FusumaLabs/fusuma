@@ -67,8 +67,7 @@ fn bounds(r: &Rgba) -> Option<TextInkBounds> {
     result
 }
 
-/// The public cache has no counters. This produces many requested glyph/size pairs,
-/// not a claim that the private cache actually inserted or evicted a specific number.
+/// Request many glyph/size pairs; the optional profile snapshot reports actual cache activity.
 fn pressure(r: &mut Rgba) {
     for em in 8..=96 {
         let s = TextStyle::new(em + 4, Color::WHITE).typography(em, 0);
@@ -101,6 +100,28 @@ fn ink_query_does_not_change_pixels_and_matches_opaque_draw_bounds() {
     );
 }
 
+#[cfg(feature = "text-profile")]
+#[test]
+fn cache_counters_track_query_reuse_and_reset_without_flushing() {
+    let mut r = surface();
+    let initial = r.text_cache_stats();
+    assert_eq!((initial.hits, initial.misses, initial.entries), (0, 0, 0));
+    let first = query(&mut r);
+    let cold = r.text_cache_stats();
+    assert!(cold.misses > 0 && cold.entries > 0);
+    r.reset_text_cache_stats();
+    let reset = r.text_cache_stats();
+    assert_eq!((reset.hits, reset.misses), (0, 0));
+    assert_eq!(
+        (reset.entries, reset.payload_bytes),
+        (cold.entries, cold.payload_bytes)
+    );
+    assert_eq!(query(&mut r), first);
+    let warm = r.text_cache_stats();
+    assert!(warm.hits > 0);
+    assert_eq!(warm.misses, 0);
+}
+
 /// Prints raw individual elapsed nanoseconds. The caller must retain stdout, exact
 /// source/executable hashes, build/toolchain and machine/thermal conditions.
 #[test]
@@ -130,9 +151,16 @@ fn ink_query_cost_and_pressure() {
             if state == "pressure" {
                 pressure(&mut r);
             }
+            // Profiling snapshots traverse the cache and are always outside the timer.
+            #[cfg(feature = "text-profile")]
+            let setup = r.text_cache_stats();
+            #[cfg(feature = "text-profile")]
+            r.reset_text_cache_stats();
             let start = Instant::now();
             let measured = black_box(query(&mut r));
             let ns = start.elapsed().as_nanos();
+            #[cfg(feature = "text-profile")]
+            let request = r.text_cache_stats();
             assert!(measured.ink.is_some());
             // Validate pressure did not alter geometry, outside the measured interval.
             let mut reference = surface();
@@ -141,6 +169,26 @@ fn ink_query_cost_and_pressure() {
             reference.draw_text(LABEL, POINT, &style()).unwrap();
             assert_eq!(pixels(&r), pixels(&reference), "{state} sample {sample}");
             println!("Q20 sample={sample} state={state} elapsed_ns={ns}");
+            #[cfg(feature = "text-profile")]
+            println!(
+                "Q20_CACHE sample={sample} state={state} setup_hits={} setup_misses={} setup_count_evictions={} setup_bitmap_evictions={} setup_bitmap_transient={} setup_entries={} setup_payload_bytes={} setup_bitmap_bytes={} request_hits={} request_misses={} request_count_evictions={} request_bitmap_evictions={} request_bitmap_transient={} request_entries={} request_payload_bytes={} request_bitmap_bytes={}",
+                setup.hits,
+                setup.misses,
+                setup.count_evictions,
+                setup.bitmap_evictions,
+                setup.bitmap_transient,
+                setup.entries,
+                setup.payload_bytes,
+                setup.bitmap_bytes,
+                request.hits,
+                request.misses,
+                request.count_evictions,
+                request.bitmap_evictions,
+                request.bitmap_transient,
+                request.entries,
+                request.payload_bytes,
+                request.bitmap_bytes,
+            );
         }
         // Negative control checks that the host timer can observe an intentional delay;
         // it is not included in any query sample or performance summary.

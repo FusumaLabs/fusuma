@@ -27,6 +27,8 @@ pub use frame::{Blend, Buffer, Frame, Frame32, FrameView, PixelSource, mix565};
 pub use fusuma_text::{TextMetrics, TextSpacing};
 pub use mono::{Dither, MonoFrame, luma565};
 pub use pixel::{Pixel, Rgba8};
+#[cfg(feature = "text-profile")]
+pub use text::TextCacheStats;
 
 use core::fmt::Debug;
 
@@ -870,6 +872,21 @@ impl<P: Pixel, T: DrawTarget<Color = P>, L> Embedded<T, L> {
     #[cfg(feature = "text")]
     pub fn set_run_time_text(&mut self, on: bool) {
         self.run_time_text = on;
+    }
+
+    /// Snapshots CPU runtime glyph-mask cache counters and current payload capacity.
+    ///
+    /// This scans cached entries, does not include layout or GPU caches, and is
+    /// intended for profiling outside timed operations.
+    #[cfg(feature = "text-profile")]
+    pub fn text_cache_stats(&self) -> TextCacheStats {
+        self.glyphs.cache_stats()
+    }
+
+    /// Resets profiling counters without clearing any glyph masks.
+    #[cfg(feature = "text-profile")]
+    pub fn reset_text_cache_stats(&mut self) {
+        self.glyphs.reset_cache_stats();
     }
 
     /// Adds the font file `data` behind every font role, for text laid out at run time: a character the role's family
