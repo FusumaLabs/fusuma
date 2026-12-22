@@ -584,10 +584,24 @@ impl<const N: usize> Tree<N> {
         } else {
             (0, s.len())
         };
-        let mut caret = r.caret_x(&s[from..to], &style, at - from);
-        if focused {
-            caret = caret.saturating_add(r.measure_text(self.preedit.as_str(), &style).w);
-        }
+        let preedit = self.preedit.as_str();
+        let caret = if focused && *rows == 0 && !preedit.is_empty() {
+            // Single-line composition is painted as three separately shaped runs. Its
+            // caret must follow the painted prefix and preedit, not the caret of the
+            // unsplit text (which differs for bidi text and ligatures).
+            r.measure_text(&s[..at], &style).w.saturating_add(r.caret_x(
+                preedit,
+                &style,
+                preedit.len(),
+            ))
+        } else {
+            let caret = r.caret_x(&s[from..to], &style, at - from);
+            if focused {
+                caret.saturating_add(r.measure_text(preedit, &style).w)
+            } else {
+                caret
+            }
+        };
         let inner = self.input_inner(i, theme).w;
         let shift = if *rows > 0 {
             0
@@ -1292,6 +1306,87 @@ mod tests {
                 .min_by_key(|&i| (i64::from(self.caret_x(text, style, i)) - i64::from(x)).abs())
                 .unwrap_or(0)
         }
+    }
+
+    #[test]
+    fn regression_bidi_preedit_caret_follows_the_painted_runs() {
+        let text = "ab\u{301}cd";
+        let mut u = ui(text);
+        let r = Mirror(screen());
+        let style = TextStyle::new(THEME.text.body, THEME.colors.text).font(THEME.fonts.body);
+        let i = u.t.slot(u.field).unwrap();
+        let at = text.len();
+        let prefix = fusuma_render::Measure::measure_text(&r, text, &style).w;
+        assert_ne!(
+            fusuma_render::Measure::caret_x(&r, text, &style, at),
+            prefix,
+            "fixture must reverse the text"
+        );
+        u.t.set_preedit("xy");
+        let in_preedit = fusuma_render::Measure::caret_x(&r, "xy", &style, 2);
+        assert_ne!(
+            in_preedit,
+            fusuma_render::Measure::measure_text(&r, "xy", &style).w
+        );
+        u.t.update(&r, &THEME, Rect::new(0, 0, 300, 120));
+        let (shift, caret) = u.t.input_metrics(i, &r, &THEME);
+        assert_eq!(caret, prefix + in_preedit);
+        let inner = u.t.input_inner(i, &THEME);
+        assert_eq!(
+            u.t.text_cursor().unwrap().x,
+            inner.x + caret as i32 - shift as i32
+        );
+        assert_eq!(
+            state(&u).1,
+            at,
+            "preedit must not move the underlying grapheme cursor"
+        );
+        u.t.set_preedit("");
+        u.t.update(&r, &THEME, Rect::new(0, 0, 300, 120));
+        assert_eq!(
+            u.t.input_metrics(i, &r, &THEME).1,
+            fusuma_render::Measure::caret_x(&r, text, &style, at)
+        );
+    }
+
+    #[cfg(feature = "q5-shaped-caret-test")]
+    #[test]
+    fn regression_bidi_preedit_caret_with_parley() {
+        let text = "abc אבג";
+        let preedit = "אבג";
+        let mut theme = THEME;
+        theme.fonts.body = fusuma_render::Font::Sans;
+        let style = TextStyle::new(theme.text.body, theme.colors.text).font(theme.fonts.body);
+        let r = screen();
+        assert!(
+            r.measure_text_with_metrics(
+                text,
+                &style,
+                sumie::TextMetrics::new(theme.text.body, theme.text.body)
+            )
+            .is_some(),
+            "runtime vector text is required"
+        );
+        let prefix = Renderer::measure_text(&r, text, &style).w;
+        let before = Renderer::caret_x(&r, text, &style, text.len());
+        let preedit_width = Renderer::measure_text(&r, preedit, &style).w;
+        let preedit_end = Renderer::caret_x(&r, preedit, &style, preedit.len());
+        assert_ne!(before, prefix, "fixture must exercise the bidi caret");
+        assert_ne!(
+            preedit_end, preedit_width,
+            "fixture must exercise RTL preedit"
+        );
+        let mut u = ui(text);
+        u.t.set_preedit(preedit);
+        u.t.update(&r, &theme, Rect::new(0, 0, 300, 120));
+        let i = u.t.slot(u.field).unwrap();
+        let (shift, caret) = u.t.input_metrics(i, &r, &theme);
+        assert_eq!(caret, prefix + preedit_end);
+        assert_eq!(
+            u.t.text_cursor().unwrap().x,
+            u.t.input_inner(i, &theme).x + caret as i32 - shift as i32
+        );
+        assert_eq!(state(&u).1, text.len());
     }
 
     #[test]
