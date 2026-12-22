@@ -997,102 +997,64 @@ impl Wrap {
                 ..Cols::NONE
             };
         }
-        // In an intrinsic grid consisting only of Fill tracks, a full-width
-        // span contributes its outer width to the whole grid. This bounded
-        // case needs no track-by-track intrinsic constraints: every item
-        // covers the same tracks. Leave partial spans and mixed tracks to the
-        // existing algorithm until their competing contributions are solved.
-        if natural
-            && (2..=8).contains(&cols)
-            && tracks[..usize::from(cols)]
+        // A natural fixed/flexible grid uses the largest hypothetical flex
+        // fraction required by any item, including partial and offset spans.
+        // Keep the fraction exact until cumulative track boundaries are rounded:
+        // rounding each track's contribution independently changes the total.
+        // Auto/minmax tracks have separate intrinsic growth rules and stay on
+        // the general path below until their interaction is solved.
+        if natural && (1..=8).contains(&cols) {
+            let active = &tracks[..usize::from(cols)];
+            if active
                 .iter()
-                .all(|track| matches!(track.size(), TrackSize::Fill(_)))
-        {
-            let (mut full_spans, mut seen, mut need) = (true, false, 0u32);
-            self.each(kids, |n, col, span, _| {
-                seen = true;
-                full_spans &= col == 0 && span == u32::from(cols);
-                need = need.max(n.outer_w().saturating_sub(gaps));
-            });
-            if seen && full_spans {
-                let mut widths = [0u32; 8];
-                let mut weight = tracks[..usize::from(cols)]
+                .all(|track| matches!(track.size(), TrackSize::Fixed(_) | TrackSize::Fill(_)))
+                && active
                     .iter()
-                    .map(|track| match track.size() {
-                        TrackSize::Fill(w) => u32::from(w),
-                        _ => 0,
-                    })
-                    .sum::<u32>();
-                let mut remaining = need;
-                for (width, track) in widths.iter_mut().zip(&tracks).take(usize::from(cols)) {
-                    if let TrackSize::Fill(w) = track.size() {
-                        let w = u32::from(w);
-                        let share = ((u64::from(remaining) * u64::from(w) + u64::from(weight) / 2)
-                            / u64::from(weight)) as u32;
-                        *width = share.min(remaining);
-                        remaining -= *width;
-                        weight -= w;
+                    .any(|track| matches!(track.size(), TrackSize::Fill(_)))
+            {
+                let (mut numerator, mut denominator) = (0u64, 1u64);
+                self.each(kids, |n, col, span, _| {
+                    if col >= u32::from(cols) || span > u32::from(cols) - col {
+                        return;
+                    }
+                    let mut fixed = gap.saturating_mul(span - 1);
+                    let mut weight = 0u64;
+                    for track in &active[col as usize..(col + span) as usize] {
+                        match track.size() {
+                            TrackSize::Fixed(px) => fixed = fixed.saturating_add(u32::from(px)),
+                            TrackSize::Fill(fr) => weight += u64::from(fr),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let need = u64::from(n.outer_w().saturating_sub(fixed));
+                    if weight > 0 && need * denominator > numerator * weight {
+                        numerator = need;
+                        denominator = weight;
+                    }
+                });
+                // The maximum numerator is u32::MAX and at most eight
+                // 32767-weight tracks exist, so all products fit in u64.
+                let (mut cumulative, mut previous) = (0u64, 0u64);
+                let mut w = [0u32; 8];
+                for (width, track) in w.iter_mut().zip(active) {
+                    match track.size() {
+                        TrackSize::Fixed(px) => *width = u32::from(px),
+                        TrackSize::Fill(fr) => {
+                            cumulative += u64::from(fr);
+                            let boundary = (numerator * cumulative + denominator / 2) / denominator;
+                            *width =
+                                boundary.saturating_sub(previous).min(u64::from(u32::MAX)) as u32;
+                            previous = boundary;
+                        }
+                        _ => unreachable!(),
                     }
                 }
                 return Cols {
                     n: cols,
-                    w: widths,
+                    w,
                     tracks: true,
                     ..Cols::NONE
                 };
-            }
-        }
-        // A single partial span over fixed and flexible tracks also determines
-        // an intrinsic flex fraction. Limit this to whole-pixel fractions:
-        // fractional rounding and competing children need a shared solver.
-        if natural && (3..=8).contains(&cols) {
-            let active = &tracks[..usize::from(cols)];
-            let fills = active
-                .iter()
-                .filter(|track| matches!(track.size(), TrackSize::Fill(_)))
-                .count();
-            if fills >= 2
-                && fills < active.len()
-                && active
-                    .iter()
-                    .all(|track| matches!(track.size(), TrackSize::Fixed(_) | TrackSize::Fill(_)))
-            {
-                let (mut seen, mut valid, mut need, mut span_weight) = (false, true, 0u32, 0u32);
-                self.each(kids, |n, col, span, _| {
-                    if seen || col != 0 || span <= 1 || span >= u32::from(cols) {
-                        valid = false;
-                        return;
-                    }
-                    seen = true;
-                    let mut fixed = gap.saturating_mul(span - 1);
-                    for track in &active[..span as usize] {
-                        match track.size() {
-                            TrackSize::Fixed(px) => fixed = fixed.saturating_add(u32::from(px)),
-                            TrackSize::Fill(weight) => {
-                                span_weight = span_weight.saturating_add(u32::from(weight));
-                            }
-                            _ => {}
-                        }
-                    }
-                    need = n.outer_w().saturating_sub(fixed);
-                });
-                if seen && valid && span_weight > 0 && need.is_multiple_of(span_weight) {
-                    let fraction = need / span_weight;
-                    let mut w = [0u32; 8];
-                    for (width, track) in w.iter_mut().zip(active) {
-                        *width = match track.size() {
-                            TrackSize::Fixed(px) => u32::from(px),
-                            TrackSize::Fill(weight) => fraction.saturating_mul(u32::from(weight)),
-                            _ => 0,
-                        };
-                    }
-                    return Cols {
-                        n: cols,
-                        w,
-                        tracks: true,
-                        ..Cols::NONE
-                    };
-                }
             }
         }
         let (mut widest, mut limited) = ([0u32; 8], [false; 8]);
@@ -1103,8 +1065,8 @@ impl Wrap {
                 limited[col as usize] |= n.outer_w() > 0;
             }
         });
-        // Apart from the bounded cases above, only a single Fill has an intrinsic span contribution here.
-        // Other mixed and partial multiple-Fill cases retain their existing fallback.
+        // On the general Auto/MinMax path only a single Fill currently has an
+        // intrinsic span contribution; multiple Fill tracks retain the fallback.
         let single_fill = if natural {
             let mut fills = (0..usize::from(cols.min(8)))
                 .filter(|&k| matches!(tracks[k].size(), TrackSize::Fill(_)));
@@ -2879,8 +2841,91 @@ mod tests {
         assert_eq!(cols.width(0), u32::MAX / 2);
     }
 
-    /// A single filling track can contain the unmet intrinsic width of a span. An all-Fill grid sizes a full-grid span;
-    /// partial spans crossing multiple Fill tracks retain their previous behavior.
+    #[test]
+    fn regression_fractional_intrinsic_fixed_fill_spans_and_competing_items() {
+        let spanning = |width, span, margin| Cell {
+            span,
+            margin: [margin, 0, 0, 0],
+            ..cell(width, 10)
+        };
+        let mut tracks = [Track::AUTO; 8];
+        tracks[..3].copy_from_slice(&[Track::fixed(20), Track::fill(3), Track::fill(2)]);
+        let grid = Wrap {
+            tracks,
+            ..Wrap::grid(3, 1)
+        };
+        // 65 outer pixels minus the fixed track and internal gap: 44 / 3 px per fr.
+        let fractional = [spanning(64, 2, 1)];
+        let cols = grid.cols(&Kids(&fractional), 1000, true, None);
+        assert_eq!([cols.width(0), cols.width(1), cols.width(2)], [20, 44, 29]);
+        assert_eq!(grid.size(&Kids(&fractional), 1000, true).w, 95);
+        // A second row with a stronger fractional full-span constraint wins.
+        let competing = [spanning(64, 2, 1), cell(0, 10), spanning(100, 3, 0)];
+        let cols = grid.cols(&Kids(&competing), 1000, true, None);
+        assert_eq!([cols.width(0), cols.width(1), cols.width(2)], [20, 47, 31]);
+        assert_eq!(grid.size(&Kids(&competing), 1000, true).w, 100);
+        // A nonzero-start span also determines the global flex fraction.
+        let later = [cell(0, 10), spanning(71, 2, 0)];
+        let cols = grid.cols(&Kids(&later), 1000, true, None);
+        assert_eq!([cols.width(0), cols.width(1), cols.width(2)], [20, 42, 28]);
+        assert_eq!(grid.size(&Kids(&later), 1000, true).w, 92);
+    }
+
+    #[test]
+    fn regression_reported_full_spans_count_gaps_and_margins() {
+        let cases = [
+            // fixed, weights, gap, width, left, right, expected grid
+            (20, 1, 1, 0, 100, 0, 0, 100),
+            (20, 2, 1, 4, 101, 2, 1, 104),
+            (20, 2, 1, 3, 70, 2, 9, 81),
+        ];
+        for (fixed, first, second, gap, width, left, right, expected) in cases {
+            let mut tracks = [Track::AUTO; 8];
+            tracks[..3].copy_from_slice(&[
+                Track::fixed(fixed),
+                Track::fill(first),
+                Track::fill(second),
+            ]);
+            let grid = Wrap {
+                tracks,
+                ..Wrap::grid(3, gap)
+            };
+            let child = Cell {
+                span: 3,
+                margin: [left, 0, right, 0],
+                ..cell(width, 10)
+            };
+            assert_eq!(grid.size(&Kids(&[child]), 1000, true).w, expected);
+        }
+    }
+
+    #[test]
+    fn regression_intrinsic_fill_ratios_do_not_overflow() {
+        let mut tracks = [Track::AUTO; 8];
+        tracks[..2].copy_from_slice(&[Track::fill(32_767), Track::fill(32_767)]);
+        let grid = Wrap {
+            tracks,
+            ..Wrap::grid(2, 0)
+        };
+        let child = Cell {
+            span: 2,
+            ..cell(u32::MAX, 1)
+        };
+        let widths = grid.cols(&Kids(&[child]), u32::MAX, true, None);
+        assert_eq!(
+            u64::from(widths.width(0)) + u64::from(widths.width(1)),
+            u64::from(u32::MAX)
+        );
+        tracks[..2].copy_from_slice(&[Track::fill(1), Track::fill(32_767)]);
+        let grid = Wrap {
+            tracks,
+            ..Wrap::grid(2, 0)
+        };
+        let widths = grid.cols(&Kids(&[cell(u32::MAX, 1)]), u32::MAX, true, None);
+        assert_eq!([widths.width(0), widths.width(1)], [u32::MAX, u32::MAX]);
+    }
+
+    /// A fill track keeps intrinsic span contributions; fixed/fill spans share a flex fraction.
     #[test]
     fn regression_natural_span_with_one_fill_track_keeps_its_contribution() {
         let spanning = |width| Cell {
@@ -2980,8 +3025,8 @@ mod tests {
         let cols = partial_fill.cols(&Kids(&[spanning(50)]), 100, true, None);
         assert_eq!(
             [cols.width(0), cols.width(1), cols.width(2)],
-            [0, 0, 0],
-            "a partial span over multiple Fill tracks retains its fallback"
+            [25, 25, 25],
+            "a partial span determines the grid's shared fill fraction"
         );
     }
 
@@ -3048,7 +3093,11 @@ mod tests {
         tracks[1] = Track::fill(1);
         let fill = Wrap { tracks, ..equal };
         let cols = fill.cols(&Kids(&[cell(13, 10), cell(7, 10)]), 1000, true, None);
-        assert_eq!((cols.width(0), cols.width(1)), (13, 7));
+        assert_eq!(
+            (cols.width(0), cols.width(1)),
+            (13, 13),
+            "indefinite equal flex tracks share the largest item contribution"
+        );
         let cols = fill.cols(&Kids(&[]), 3, false, None);
         assert_eq!((cols.width(0), cols.width(1)), (2, 1));
     }

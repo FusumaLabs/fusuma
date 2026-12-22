@@ -470,6 +470,18 @@ impl<S: Scene> Backend<S> {
     }
 }
 
+/// Explicit em and tracking share one request across drawing, measurement and editing.
+/// Legacy styles ignore tracking as specified by `TextStyle`.
+#[cfg(feature = "text")]
+fn text_spacing(style: &TextStyle) -> Option<fusuma_text::TextSpacing> {
+    style.font_size.map(|em| {
+        fusuma_text::TextSpacing::new(
+            fusuma_text::TextMetrics::new(em, style.size),
+            style.tracking_64,
+        )
+    })
+}
+
 impl<S: Scene> Inner<S> {
     fn sync_transform(&mut self) {
         self.scene
@@ -497,7 +509,12 @@ impl<S: Scene> Inner<S> {
         if !self.scene.can_draw_glyphs() {
             return None;
         }
-        self.engine().measure(text, style.font, style.size)
+        match text_spacing(style) {
+            Some(spacing) => self
+                .engine()
+                .measure_with_spacing(text, style.font, spacing),
+            None => self.engine().measure(text, style.font, style.size),
+        }
     }
 
     /// The shaped answers for the caret and selection: `None` when the text is drawn with the bitmap font.
@@ -521,7 +538,11 @@ impl<S: Scene> Inner<S> {
         if !self.scene.can_draw_glyphs() {
             return false;
         }
-        let Some(laid) = self.engine().layout(text, style.font, style.size).cloned() else {
+        let laid = match text_spacing(style) {
+            Some(spacing) => self.engine().layout_with_spacing(text, style.font, spacing),
+            None => self.engine().layout(text, style.font, style.size),
+        };
+        let Some(laid) = laid.cloned() else {
             return false;
         };
         let left = left_edge(at.x, laid.size.w, style.align);
@@ -1102,7 +1123,10 @@ impl<S: Scene> Renderer for Backend<S> {
         if let Some(x) = self
             .inner
             .borrow_mut()
-            .shaped(|e| e.caret_x(text, style.font, style.size, at))
+            .shaped(|e| match text_spacing(style) {
+                Some(spacing) => e.caret_x_with_spacing(text, style.font, spacing, at),
+                None => e.caret_x(text, style.font, style.size, at),
+            })
         {
             return x.max(0.0).round() as u32;
         }
@@ -1114,7 +1138,10 @@ impl<S: Scene> Renderer for Backend<S> {
         if let Some(i) = self
             .inner
             .borrow_mut()
-            .shaped(|e| e.index_at(text, style.font, style.size, x as f32))
+            .shaped(|e| match text_spacing(style) {
+                Some(spacing) => e.index_at_with_spacing(text, style.font, spacing, x as f32),
+                None => e.index_at(text, style.font, style.size, x as f32),
+            })
         {
             return i;
         }
@@ -1133,7 +1160,10 @@ impl<S: Scene> Renderer for Backend<S> {
         if let Some(spans) = self
             .inner
             .borrow_mut()
-            .shaped(|e| e.selection_spans(text, style.font, style.size, lo, hi))
+            .shaped(|e| match text_spacing(style) {
+                Some(spacing) => e.selection_spans_with_spacing(text, style.font, spacing, lo, hi),
+                None => e.selection_spans(text, style.font, style.size, lo, hi),
+            })
         {
             for (a, b) in spans {
                 out(a.round() as i32, b.round() as i32);

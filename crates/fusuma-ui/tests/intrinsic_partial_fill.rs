@@ -274,7 +274,7 @@ fn restyling_the_partial_span_remeasures_the_grid() {
 }
 
 #[test]
-fn natural_columns_keep_unhandled_fallbacks() {
+fn natural_fixed_fill_columns_share_the_largest_intrinsic_fraction() {
     use tsubo::wrap::{Cell, Cells, Wrap};
     struct One(Cell);
     impl Cells for One {
@@ -295,14 +295,14 @@ fn natural_columns_keep_unhandled_fallbacks() {
     c.span = 2;
     let cols = wrap.cols(&One(c), 200, true, None);
     assert_eq!([cols.width(0), cols.width(1), cols.width(2)], [20, 60, 30]);
-    // Non-integral flex fraction remains on the existing fallback.
+    // A nonintegral fraction rounds at cumulative track boundaries.
     c.size.w = 81;
     let cols = wrap.cols(&One(c), 200, true, None);
-    assert_eq!([cols.width(0), cols.width(1), cols.width(2)], [20, 0, 0]);
-    // The full-span path and definite sizing retain their previous behavior.
+    assert_eq!([cols.width(0), cols.width(1), cols.width(2)], [20, 61, 31]);
+    // Full-span contributions also include both flexible tracks.
     c.span = 3;
     let cols = wrap.cols(&One(c), 200, true, None);
-    assert_eq!([cols.width(0), cols.width(1), cols.width(2)], [20, 0, 0]);
+    assert_eq!([cols.width(0), cols.width(1), cols.width(2)], [20, 41, 20]);
     let cols = wrap.cols(&One(c), 110, false, None);
     assert_eq!([cols.width(0), cols.width(1), cols.width(2)], [20, 60, 30]);
 
@@ -322,5 +322,5 @@ fn natural_columns_keep_unhandled_fallbacks() {
     c.span = 2;
     c.size.w = 80;
     let cols = wrap.cols(&Two(c), 200, true, None);
-    assert_eq!([cols.width(0), cols.width(1), cols.width(2)], [20, 0, 0]);
+    assert_eq!([cols.width(0), cols.width(1), cols.width(2)], [20, 60, 30]);
 }

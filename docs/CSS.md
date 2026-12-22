@@ -1,6 +1,6 @@
 # Layout against CSS
 
-What Fusuma's layout does of what CSS does, by W3C specification, and where each thing lives. There is no CSS parser:
+A source-level map of selected Fusuma layout capabilities to CSS concepts, not a CSS conformance claim. There is no CSS parser:
 the words are builder methods on `fusuma_ui::Style` (the layout words are `tsubo::style`, re-exported), so this is a map from
 what you know to what to call.
 
@@ -21,39 +21,41 @@ Legend: **yes**, **partly** (what is missing is said), **no, by choice**, **no, 
 |---|---|---|
 | `display: flex`, `flex-direction` row / column | yes: `Tree::row`, `Tree::column` | `tsubo/src/flex.rs`, `tsubo/src/tree.rs` |
 | `row-reverse`, `column-reverse` | yes: `Style::reverse` (not in a scroll container) | `fusuma-ui/src/tree.rs` |
-| `flex-wrap` | yes: `Style::wrapping` / `wrap_to` flows, `Tree::flow` | `tsubo/src/wrap.rs` |
+| `flex-wrap` | partly: row flows; `Tree::column_flow` wraps only with a fixed height, otherwise it falls back to row flow | `tsubo/src/wrap.rs`, `fusuma-ui/src/tree.rs` |
 | `wrap-reverse` | no, worth having only with a use | |
 | `flex-grow`, `flex-shrink`, `flex-basis` | yes: `Length::Fill(weight)`, `Style::shrink`, `Style::basis` | `tsubo/src/flex.rs` |
 | `order` | no, by choice: there is no style bit left | |
 | `justify-content` | yes: `Style::justify` (`Start`, `Center`, `End`, `SpaceBetween`, `SpaceAround`, `SpaceEvenly`) | `tsubo/src/style.rs` |
 | `align-items`, `align-self` | yes: `CrossAlign`, `SelfAlign` (incl. `Baseline`) | `tsubo/src/style.rs` |
-| `align-content` | yes in a wrapping flow (`Style::align_content`); not in a grid | `fusuma-ui/src/tree.rs` |
+| `align-content` | partly: wrapping flow and grid auto-row distribution via `Style::align_content` | `box-model`; `fusuma-ui/src/tree.rs` |
 | `gap`, `row-gap`, `column-gap` | yes: `Style::gap`, `row_gap` | |
 | `min-width`, `max-width`, `min-height`, `max-height` | yes: `Style::min_size`, `max_size`, and percent forms | `box-model` |
 | auto margins | yes: `Style::margin_auto(left, top, right, bottom)` | `box-model` |
-| `margin` per side | partly: one `margin` for all sides | worth having |
+| `margin` per side | yes: `Style::margin_sides(left, top, right, bottom)`; fixed `u8` pixels, last of it and `margin` wins | `box-model`; `fusuma-ui/src/tree.rs` |
 | `padding` per side | yes: `Style::padding_sides` | |
 
 ## CSS Grid Layout Level 1 (and 2 where noted)
 
 | CSS | Fusuma | Where |
 |---|---|---|
-| `display: grid`, `grid-template-columns` (fixed, `fr`, `auto`; no `minmax`) | yes: `Tree::grid`, `Tree::grid_tracks`, `Track::{Equal, Auto, Fixed, Fill}` | `tsubo/src/wrap.rs` (`Cells`), `style::Track` |
-| `repeat(auto-fill, ...)`, `auto-fit` | yes: auto-fill; columns that fit | `tsubo/src/wrap.rs` |
+| `display: grid`, `grid-template-columns` | partly: `Tree::grid` supports equal columns; `grid_tracks` takes the first eight fixed, auto, fill or fixed/fixed `Track::minmax` columns | `tsubo/src/wrap.rs` (`Cells`), `style::Track` |
+| `repeat(auto-fill, ...)`, `auto-fit` | partly: `auto_fill` counts fitting equal columns; not general CSS repeat, auto-fit collapsing or track-list semantics | `tsubo/src/areas.rs` |
 | `grid-column` / `grid-row` spans | yes: `Style::span` | |
 | `grid-template-areas` | yes: `Areas` | `tsubo/src/areas.rs` |
 | `grid-auto-flow: dense` | yes: `Style::dense` (2 to 8 columns, needs `alloc`) | `tsubo/src/dense.rs` |
 | `justify-items`, `align-items`, `justify-self` | yes: `Style::justify_items`, `justify_self` | |
-| `align-content`, `justify-content` on the tracks | no, worth having | |
+| `align-content`, `justify-content` on the tracks | partly: auto-row `align_content`; not general track distribution | `box-model`; `fusuma-ui/src/tree.rs` |
 | `subgrid` (Level 2) | no, by choice | |
 | `masonry` | no | |
+
+`Track::minmax(min, max)` accepts fixed pixel bounds at most 127 and returns `None` for larger inputs; if the minimum exceeds the maximum, the minimum wins. Growth is supported in definite grids and intrinsic grids without fill tracks, not intrinsic grids with fill tracks or row tracks. It does **not** express CSS `minmax(240px, 1fr)`. A simple equal-column grid can have up to 255 columns; explicit `grid_tracks` takes eight, dense packing takes eight, and row-span placement has an additional column-16 limit. These are different limits, not a universal eight-column cap. See the [engine gaps plan](plans/ASTRA-ENGINE-GAPS.md) for the reported intrinsic-span discrepancies and verification gates.
 
 ## CSS Box Sizing and Box Model
 
 | CSS | Fusuma | Where |
 |---|---|---|
 | `width`, `height`: length, `%`, `auto` | yes: `Length::{Fixed, Fill, Content, Percent}` | `tsubo/src/style.rs` |
-| `min-content`, `max-content`, `fit-content()` | yes: `Intrinsic`, `Style::fit_content` | `tsubo/src/style.rs` |
+| `min-content`, `max-content`, `fit-content()` | partly: `Intrinsic`, `Style::fit_content`; not complete CSS intrinsic track sizing | `tsubo/src/style.rs` |
 | `aspect-ratio` | yes: `Style::aspect` | |
 | `box-sizing` | border-box only | |
 | margin collapse | no, by choice | |
@@ -93,7 +95,7 @@ Legend: **yes**, **partly** (what is missing is said), **no, by choice**, **no, 
 | `text-overflow: ellipsis` | partly: a label, a button, a tab and a list item end in `…` (pixels); a label ends in `~`/`…` in cells; paragraphs and cell buttons still clip | `fusuma-ui/src/ellipsis.rs` |
 | `-webkit-line-clamp` | no, worth having for paragraphs | |
 | `white-space`, wrapping, `overflow-wrap` | yes: paragraphs wrap at spaces and break long words | `fusuma-text` |
-| `direction: rtl`, bidi | yes: right-to-left rows, flows and grids; the bidi algorithm for text | `fusuma-ui/src/layout.rs`, `fusuma-text` |
+| `direction: rtl`, bidi | partly: right-to-left rows, flows and grids and text bidi; not general logical properties or vertical writing | `fusuma-ui/src/layout.rs`, `fusuma-text` |
 | `writing-mode: vertical-*` | no, by choice | |
 | `columns` (multi-column) | no, by choice | |
 
@@ -108,5 +110,4 @@ Legend: **yes**, **partly** (what is missing is said), **no, by choice**, **no, 
 
 ## What to build next
 
-In this order: a line clamp for paragraphs; per-side
-margins; `align-content` in a grid. The rest above is left out on purpose.
+The [engine gaps plan](plans/ASTRA-ENGINE-GAPS.md) prioritizes verified intrinsic-grid discrepancies first, then staged opt-in track and layout capabilities. Separate no-alloc, bounded-storage and node-size constraints remain part of each design. This map does not imply full CSS layout, text, parsing, cascade or browser equivalence.

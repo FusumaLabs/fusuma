@@ -1,0 +1,133 @@
+# Astra: layout and renderer gaps after 0.4.0
+
+This is a work plan, not an acceptance report. Astra's two independent analyses targeted
+published `b84b9cf2686fcb0e0c762a10c4be5ef4b611dcc9`, not this candidate. This document
+attributes its measurements to Astra; the authoring pass inspected source and existing
+harnesses but did not rerun Chromium, Taffy, Vello, physical GPU workloads or timings.
+Keep the [retained-ink findings](REPORT-TASKS.md#astra-follow-up), physical evidence,
+release and mobile qualifications separately tracked. Astra reanalyzes the source directly;
+this plan does not require an evidence handoff.
+
+## Reported baseline and limits
+
+- Astra's typography recheck reports 105 targeted passes, 3 ignored and 0 failures; 25
+  isolated labels across 100–200% scaling lost no glyph pixels, versus 104 previously.
+  A different tree with an unrelated scroll sibling lost 42 title pixels; unrelated
+  accented labels reportedly expanded a counter update's damage from 437 to 521,566
+  pixels at 96 labels. Area is not elapsed time. Q21/Q22 changes and their tests need
+  exact-head qualification; overlays and hosted surfaces need separate bounds/lifecycle
+  evidence. Incremental-versus-fresh pixels, clip/AA and failure retry stay mandatory.
+- The second report says Chrome 154 at DPR 2, four Rust configurations and 14 intrinsic
+  grid fixtures produced exact toolkit/generic and fixed/alloc agreement, but four cases
+  differed from Chrome by more than one CSS pixel. It reports Taffy 0.15.1 matching the
+  four container widths: partial fractional span 95.33/95/22, full equal span
+  100/100/20, full weighted span with gaps 104/104/28, asymmetric logical margins
+  81/81/26 (Chrome/Taffy/Tsubo pixels). These are difficult selected fixtures, not a
+  percentage of CSS compatibility. Do not equate agreement of the two Tsubo walks with
+  an independent semantic oracle.
+- Astra's 126-case gallery timings and the experimental oracle correction are summarized
+  in [ENGINE-COMPARISON.md](ENGINE-COMPARISON.md#astras-corrected-adapter-comparison-at-040).
+  A queued batch is not synchronized frame latency or a presentation result. The report's
+  dense 6,400-child indexed versus fallback comparison is **within Tsubo**, not against
+  Taffy. Source inspection confirms the checked-in Vello oracle at this baseline calls
+  legacy `style.size` for vector measurement/layout and editor geometry; fix and test it
+  before treating styled gallery comparisons as valid.
+
+## Layout: staged CSS parity without changing compact-core defaults
+
+1. **CSS-01–03 · P0 · intrinsic spans and competing items.** First reproduce the four
+   exact inputs with real Chrome output and an independent Taffy fixture; retain failure
+   controls. Fix the shared Tsubo sizing rule, not one walk only. Carry wide integer
+   ratios through span constraints with checked/saturating arithmetic; validate the
+   algorithm against the oracles rather than assuming a ratio formula solves all cases.
+   Cover asymmetric physical/logical margins, gaps, fixed/auto/fill and weighted spans,
+   partial and full spans, multiple competing items, indefinite/definite sizing, zero
+   room and overflow. Require exact agreement of both walks and fixed/alloc configurations,
+   plus independent Chromium geometry within the existing one-CSS-pixel tolerance. Keep
+   actual Chrome provenance and explicit failures for absent browser execution. No new
+   filters to hide failures, and do not silently substitute synthetic browser data.
+2. **CSS-04–06 · P1 · tracks.** Design extended min/max, caller-owned arbitrary track
+   lists and independent row templates as an optional representation, not a larger
+   compact `Track` or `Node` imposed everywhere. Demonstrate `minmax(240px, 1fr)`,
+   >8 explicit columns, >16-column row-span behavior and row-track cases with independent
+   oracles; define finite scratch, lifetime, overflow and no-scratch fallback behavior.
+   Present compact fixed/fixed `Track::minmax` limits honestly until these ship.
+3. **CSS-07–09 · P1 · flow and direction.** Add intrinsic column wrapping, wrap reverse
+   and logical-edge/RTL behavior in separately testable slices. Compare mixed directions,
+   baseline and minimum-size interactions against Chrome; keep the existing fixed-height
+   column behavior compatible and exercise incremental reflow and accessibility order.
+4. **CSS-10–15 · P2/P3 · breadth.** Plan content-box, auto-fit/fill, implicit tracks,
+   column-dense placement, an expanded nested flex/grid differential corpus, optional
+   block layout and named lines. Treat CSS cascade/parser, complex text/line breaking,
+   floats, vertical writing, stacking contexts and subgrid as explicit future scope, not
+   as delivered merely because an API accepts similar words.
+
+Every layout change retains the zero-production-dependency, `no_std`, fixed-storage and
+allocation-free paths; node footprint remains 184/224 bytes. Run the existing layout gate,
+feature matrices and fixed/alloc seeded walk comparison, browser and Taffy regression
+corpus, debug overflow and embedded targets on a sufficiently provisioned host. Recheck
+performance and memory separately with and without optional scratch. Chrome/Taffy behavior
+and source-level API breadth are independent of timing.
+
+## Renderer: correctness first, then workload-level improvements
+
+1. **PERF-01 · P0 · oracle typography.** Forward effective em size and fractional tracking
+   consistently for measurement, drawing, caret, hit testing and selection. Verify fallback
+   and zero-spacing behavior, explicit size versus line height, fractional tracking,
+   weight/face, alignment, selection and hit round trips with nonvacuous tests; a font or
+   style silently ignored is failure. Re-run existing CPU/GPU gallery image gates without
+   loosening tolerances. The Vello adapter remains a development-only reference, never a
+   production dependency; shared font/shaping work limits its independence.
+2. **PERF-02/05 · P0/P1 · matched completed work and tails.** In each engine compare the
+   same scene, target format, device/queue, warmup and final presentation copy. Capture
+   all raw frames, output checksums and pixel/geometry comparisons; report submit,
+   completed render, copy and any actual presentation boundaries separately. Use serial
+   independent processes and balanced AB/BA ordering; record binary and source identity,
+   adapter/backend/driver, compiler flags, machine load, power and thermal conditions.
+   Report per-case p50/p95/p99 and sample counts (with enough frames for meaningful tails),
+   plus aggregate and individual losses. `engine_trace` currently reports per-process
+   median/p95 and geometry/checksum summaries, not raw samples or p99: extend or pair it
+   with a raw-sample harness before making tail claims. A completed offscreen copy does not
+   prove screen presentation. Keep the existing uneven-copy gallery results separately.
+3. **PERF-03 · P1 · Cyberdeck List CPU losses.** Reproduce both themes and pattern-on/off
+   with `engine_trace::profile_gallery`, e.g. `ENG03_MODE=cpu`, `ENG03_ENGINE=sumie|vello`,
+   `ENG03_CASE=1/List/true/false` (dark, patterns on) and `1/List/false/false` (light),
+   plus `/true` pattern-off controls; select `ENG03_FRAMES` on an isolated worker. The
+   existing harness forces lazy Vello CPU completion via `pixel(0,0)`. Compare matching
+   geometry and images before timing. Prior source-documented profile identifies `coverage_in`,
+   `fill_solid` and `Cells::line` as sampling leads and hatch/dots as a strong control,
+   not a proved cause. Use matched symbolized sampling, then one narrow change at a time;
+   don't remove effects, relax pixels, or infer speed saved from sample counts.
+4. **PERF-04 · P1 · dynamic vector.** Run the existing
+   [`dynamic_vector_cohort.nu` protocol](DYNAMIC-VECTOR-BENCH.md) on an authorized exclusive
+   worker: parity, actual completed copies, stable/cyclic/stream workloads, AB/BA processes,
+   raw samples, adapter metadata, binary identity and negative control. Run `gpu-profile`
+   counters separately: their instrumentation changes timing. Fixtures and validator passing
+   do not establish measured speed or physical-device performance.
+5. **PERF-06 · P1 · retained text.** Use the exact Q21/Q22 candidate and prior baseline on
+   matching inputs and outputs, with the [Q24 probe](../../scripts/bench/retained_ink.md)
+   across 1/8/32/96 titles. Keep `set_text`, update and paint times separate; paint includes
+   ink preparation, not just drawing. Preserve raw rectangles and compute covered union
+   separately from their area sum and the frame's presentation bounding box. Include a
+   geometry-changing workload before generalizing. Count ink queries and collision checks
+   in a separately instrumented run; no renderer-context identity exists to justify a
+   cross-frame measurement cache merely from node identity or equal bounds.
+6. **PERF-07 · P2 · GPU fallbacks and complex clips.** Source `GpuTrace` exposes opt-in
+   cumulative shader/path CPU fallback counts, path/glyph atlas hits and misses, clip
+   uploads, padded staged bytes, runs and submissions; callbacks include non-fallback work.
+   Read counters only after explicit flush and separately from performance arms. Compare
+   stable/reopened/changing/nested clips and asymmetric shadows with exact pixels, transform,
+   blend, mask and device-loss controls; distinguish staged bytes from true modified pixels
+   and counter deltas from GPU time. Query CPU path and shadow work separately before
+   replacing anything with GPU execution. General vector scenes and multilingual cache
+   pressure need their own matched cases; no feature-wide victory follows from UI gallery.
+
+### Promotion gates for each claimed workload
+
+Keep a named loss open until **the actual workload** passes image/geometry and functional
+oracles, shows an improvement against both its own prior version and the same-version Vello
+reference in balanced independent runs, and has no unacceptable p95/p99, memory, startup,
+feature-coverage or other-platform regression. Publish negative and neutral results; retain
+the fixed/no-alloc, embedded RGB565 and CPU fallback paths. A loss-free selected corpus is
+not a proof of superiority on all possible scenes, GPUs or objectives. Keep Vello/Taffy as
+independent development oracles rather than replacing Sumie/Tsubo or their production paths.

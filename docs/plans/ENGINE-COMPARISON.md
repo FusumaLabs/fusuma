@@ -4,6 +4,12 @@
 
 Astra’s `b84b9cf2` recheck found that 96 unrelated accented labels amplified a one-counter update’s reported damage from 437 to 521,566 pixels. This is a within-Fusuma damage-area observation, not an elapsed-time slowdown or a Sumie/Vello result. Correct glyph eligibility and damage locality first, then measure ink preparation and completed incremental frames on matching output. The historical comparisons below do not qualify the current tree. See [Q21–Q30](REPORT-TASKS.md#astra-follow-up).
 
+## Astra's corrected-adapter comparison at 0.4.0
+
+Astra reports three release/LTO runs at `b84b9cf2` on an Apple M4 Pro / Metal, using an **isolated experimental Vello adapter correction** for `font_size` and `tracking_64`, not the stock oracle. Reported 126-case, 1024×600 gallery sweep totals averaged **45.5 / 72.1 ms CPU**, **54.8 / 85.0 ms GPU synchronized**, and **26.0 / 65.6 ms GPU queued**, Sumie/Vello respectively. These are sums across gallery variants, not single-frame times; Vello alone paid the GPU presentation copy. Astra reports corrected CPU mean difference 0.334 and maximum flat-region difference 1 (GPU mean 0.333) under the existing gates, versus 9.152 and 255 on the uncorrected CPU adapter. We have not independently reproduced those runs on this candidate.
+
+Astra reports recurring Vello CPU wins on Cyberdeck dark/light List, and faster Tsubo on the specific dashboard and wrapping resize workloads. Its dense indexed/fallback numbers compare two Tsubo paths, **not Taffy**. These measurements do not establish universal renderer superiority, CSS conformance, p95/p99, physical presentation quality, or a cause for any loss. Correct the checked-in adapter and validate matched images first; use matched-copy completed-frame and controlled alternating comparisons before claiming improvements. [The staged plan](ASTRA-ENGINE-GAPS.md) records the new grid discrepancies, workload-level profiling and evidence gates. Historical sections below remain scoped to their stated revisions.
+
 ## Four-run repeat at 68512b1
 
 [Repeat measurements](bench-68512b1-repeat.txt) · [First session](#completed-frame-rerun-at-68512b1) · [Public summary](../BENCHMARKS.md)
