@@ -1049,15 +1049,7 @@ mod tests {
             r.set_run_time_text(runtime);
             if runtime {
                 assert!(
-                    r.measure_text_with_metrics(
-                        text,
-                        &style,
-                        sumie::TextMetrics::new(
-                            theme.text.body.font_size,
-                            theme.text.body.line_height
-                        )
-                    )
-                    .is_some(),
+                    r.measure_text_ink(text, Point::new(0, 0), &style).is_some(),
                     "runtime vector text is required"
                 );
             }
@@ -1424,21 +1416,14 @@ mod tests {
     #[cfg(feature = "q5-shaped-caret-test")]
     #[test]
     fn regression_preedit_selection_spans_preserve_parley_bidi_geometry() {
-        let r = screen();
+        let mut r = screen();
         let mut theme = THEME;
         theme.fonts.body = fusuma_render::Font::Sans;
         let style = theme.text_style(TextRole::Body);
         let text = "abc אבג";
         let cursor = "abc ".len();
         let preedit = "XY";
-        assert!(
-            r.measure_text_with_metrics(
-                text,
-                &style,
-                sumie::TextMetrics::new(theme.text.body.font_size, theme.text.body.line_height)
-            )
-            .is_some()
-        );
+        assert!(r.measure_text_ink(text, Point::new(0, 0), &style).is_some());
         let offset = (Renderer::measure_text(&r, &text[..cursor], &style).w
             + Renderer::measure_text(&r, preedit, &style).w) as i32;
         let mut expected = Vec::new();
@@ -1548,14 +1533,9 @@ mod tests {
         let mut theme = THEME;
         theme.fonts.body = fusuma_render::Font::Sans;
         let style = theme.text_style(TextRole::Body);
-        let r = screen();
+        let mut r = screen();
         assert!(
-            r.measure_text_with_metrics(
-                text,
-                &style,
-                sumie::TextMetrics::new(theme.text.body.font_size, theme.text.body.line_height)
-            )
-            .is_some(),
+            r.measure_text_ink(text, Point::new(0, 0), &style).is_some(),
             "runtime vector text is required"
         );
         let prefix = Renderer::measure_text(&r, text, &style).w;

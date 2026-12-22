@@ -122,55 +122,42 @@ hosts fall back to CPU; real window/browser recovery has not been verified.
 See the [renderer plan](https://github.com/FusumaLabs/fusuma/blob/main/docs/plans/SUMIE.md).
 
 
-### Opt-in explicit runtime text metrics on CPU
+### Text metrics and spacing
 
-With `text`, `sumie::Embedded` offers `measure_text_with_metrics` and `draw_text_with_metrics` for callers that need
-separate font em and line heights. Set `set_run_time_text(true)` first; pass the same text, font, `TextMetrics` and
-font configuration to both calls. The drawing method returns the actual size of the layout used for placement, or
-`Ok(None)` when unsupported, without falling back to atlas or bitmap text. Configured fallback *fonts* still apply.
+The standard `Renderer` text operations share one `TextStyle` on CPU and GPU. Its `size` is the line height;
+`.typography(em, tracking_64)` specifies the vector font's logical-pixel em and a nonnegative letter spacing in
+1/64 pixels (64 is one pixel). Use the same style for measurement, drawing, ink, caret, hit-testing and selection.
+Without explicit typography, backends use their usual size for the requested line height.
 
 ```ignore
-use fusuma_render::{Color, Point, TextStyle};
-use sumie::TextMetrics;
+use fusuma_render::{Color, Point, Renderer, TextStyle};
 
-// `renderer` is a CPU `sumie::Embedded` with linked runtime fonts.
+// `renderer` is a Sumie renderer with linked runtime fonts.
 renderer.set_run_time_text(true);
-let style = TextStyle::new(20, Color::BLACK);
-let metrics = TextMetrics::new(16, 24);
-let measured = renderer.measure_text_with_metrics("Hello", &style, metrics);
-let painted = renderer.draw_text_with_metrics("Hello", Point::new(8, 8), &style, metrics)?;
-assert_eq!(measured, painted);
+let style = TextStyle::new(24, Color::BLACK).typography(16, 32);
+let measured = renderer.measure_text("Hello", &style);
+renderer.draw_text("Hello", Point::new(8, 8), &style)?;
+let caret = renderer.caret_x("Hello", &style, 3);
+let _ = (measured, caret);
 ```
 
-`TextMetrics` supplies the logical-pixel em and line height; `TextStyle::size` is ignored for these two methods,
-while its font, color and alignment remain relevant. Parley derives the explicit baseline using font metrics and
-half-leading; ink may extend outside a short line box. Integer translations, current clipping and masks work as in
-normal runtime text, but a non-translation affine transform is unsupported and returns `None`. Runtime text disabled,
-zero values, unavailable vector fonts, bitmap and icons likewise return `None`; empty/transparent text still reports
-its size. Existing `Renderer` drawing and measurement, including legacy bitmap/icon behavior, are unchanged.
+A shaped request is not a guarantee of shaped output: when runtime text or a supported font is unavailable, the
+standard operations use their normal atlas or bitmap fallback consistently. Icons retain their square sizing. Ink
+measurement may return `None` when it cannot report exact ink; that is not an empty run. Integer translations and
+supported affine drawing follow the renderer's regular clipping rules. The standard caret, hit-test and selection
+methods use integer-pixel coordinates relative to the laid-out text's left edge; account for alignment and host
+translation. Selection can have multiple spans for bidi text.
 
-This is a low-level CPU-only path: it does not change `Renderer`, `Canvas`, GPU, widgets or desktop presentation.
-The ordinary renderer caret, selection and ink-metrics methods still use legacy sizing and must not be used as if
-they measured text drawn with these explicit metrics. Any consumer that needs editing must separately use matching `fusuma-text` metrics and
-must handle font configuration, coordinates and clipping consistently.
+#### Strict CPU runtime-text queries
 
-
-#### Explicit letter spacing
-
-With `text`, `sumie::TextSpacing::new(metrics, tracking_64)` opts into Parley's letter spacing; 64 means one logical
-pixel, and tracking is nonnegative. `Embedded::{measure_text_with_spacing, draw_text_with_spacing,
-caret_x_with_spacing, index_at_with_spacing, selection_spans_with_spacing}` share the same configured engine and
-spacing. The returned draw size is the size of the layout used for placement. As with explicit metrics, enable runtime
-text and use the same text, font, spacing and font configuration for every call; unsupported bitmap/icon fonts,
-missing fonts, zero font/line sizes and non-translation affine states return `None` (or `Ok(None)` for draw), with no
-silent atlas or bitmap fallback. Zero tracking selects the existing explicit-metrics request unchanged.
-
-Caret, hit-test and selection x coordinates are relative to the **left edge of the laid-out text**, not the drawing
-anchor: account for `TextStyle::align` and translation in the host. Selection spans may be disjoint for bidi text.
-These are horizontal, single-y editing operations, just like the current `fusuma-text` API; they do not supply a
-multiline point hit. `TextStyle::size` is ignored in favor of `spacing.metrics`. The regular `Renderer` methods,
-including its ink bounds and caret APIs, still use legacy metrics and must not be mixed with spaced drawing. This is
-CPU-only: no GPU, Canvas or widget integration is implied.
+With `text`, `sumie::Embedded` also exposes explicit `*_with_metrics` and `*_with_spacing` operations. These are
+**not interchangeable in every case** with the standard renderer: they return `None` (or `Ok(None)` for drawing)
+and draw nothing for disabled runtime text, invalid metrics, unavailable vector fonts, bitmap/icon fonts, and
+non-translation affine states. They never substitute atlas or bitmap drawing. They use the supplied
+`TextMetrics`/`TextSpacing`, ignoring `TextStyle::size` and typography fields. Their caret, hit-test and selection
+coordinates are `f32`, whereas the standard renderer exposes integer-pixel coordinates. Empty or transparent text
+still reports its shaped size when supported. These strict CPU-only calls remain for callers that require refusal or
+fractional geometry; they do not imply GPU support. For portable widget rendering, use `TextStyle` as above.
 
 ## Licence
 

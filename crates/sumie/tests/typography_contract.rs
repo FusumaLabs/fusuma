@@ -78,3 +78,47 @@ fn regression_bitmap_fallback_does_not_invent_spacing() {
         }
     }
 }
+
+#[cfg(feature = "text")]
+#[test]
+fn regression_styled_text_falls_back_when_strict_shaping_refuses() {
+    use sumie::{TextMetrics, TextSpacing};
+
+    let mut r = Embedded::new(Frame::new(128, 48, [0u16; 128 * 48]).unwrap());
+    let fonts = fusuma_fonts::FontSet::choose(Some("fusuma"), None, None).unwrap();
+    r.set_fonts(fonts);
+    let text = "Fallback";
+    let at = Point::new(2, 2);
+    let metrics = TextMetrics::new(16, 24);
+    let strict = TextSpacing::new(metrics, 64);
+    let style = TextStyle::new(24, Color::WHITE).typography(16, 64);
+
+    // The strict query explicitly refuses disabled runtime text. The common
+    // renderer must still paint its chosen fallback and measure it consistently.
+    r.set_run_time_text(false);
+    assert_eq!(r.measure_text_with_spacing(text, &style, strict), None);
+    assert_eq!(
+        r.draw_text_with_spacing(text, at, &style, strict).unwrap(),
+        None
+    );
+    let measured = r.measure_text(text, &style);
+    assert!(measured.w > 0 && measured.h > 0);
+    r.clear(Color::BLACK).unwrap();
+    r.draw_text(text, at, &style).unwrap();
+    assert!((0..48).any(|y| (0..128).any(|x| r.pixel(x, y) != Some(Color::BLACK))));
+
+    // A zero-em request is likewise refused by the strict interface; normal
+    // renderer calls use fallback rather than pretending that it was shaped.
+    r.set_run_time_text(true);
+    let invalid = TextStyle::new(24, Color::WHITE).typography(0, 64);
+    let bad = TextSpacing::new(TextMetrics::new(0, 24), 64);
+    assert_eq!(r.measure_text_with_spacing(text, &invalid, bad), None);
+    assert_eq!(
+        r.draw_text_with_spacing(text, at, &invalid, bad).unwrap(),
+        None
+    );
+    assert!(r.measure_text(text, &invalid).w > 0);
+    r.clear(Color::BLACK).unwrap();
+    r.draw_text(text, at, &invalid).unwrap();
+    assert!((0..48).any(|y| (0..128).any(|x| r.pixel(x, y) != Some(Color::BLACK))));
+}
