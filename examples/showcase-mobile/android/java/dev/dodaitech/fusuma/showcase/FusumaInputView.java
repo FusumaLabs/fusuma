@@ -24,6 +24,8 @@ public final class FusumaInputView extends View {
     public static final int COMPOSE = 2;
     public static final int COMMIT = 3;
     public static final int FINISH = 4;
+    public static final int DELETE_SURROUNDING = 5;
+    public static final int DELETE_SURROUNDING_CODEPOINTS = 6;
 
     /** Immutable virtual document in UTF-16 units. Revision changes on every mutation. */
     public static final class Snapshot {
@@ -237,12 +239,16 @@ public final class FusumaInputView extends View {
             result.partialEndOffset = -1;
             return result;
         }
-        // No local editable, partial batch, delete, or hardware-key forwarding:
+        // No local editable, partial batch, or hardware-key forwarding:
         // refusing is safer than duplicate or unacknowledged edits.
         @Override public boolean beginBatchEdit() { return false; }
         @Override public boolean endBatchEdit() { return false; }
-        @Override public boolean deleteSurroundingText(int before, int after) { return false; }
-        @Override public boolean deleteSurroundingTextInCodePoints(int before, int after) { return false; }
+        @Override public boolean deleteSurroundingText(int before, int after) {
+            return before >= 0 && after >= 0 && edit(DELETE_SURROUNDING, "", before, after);
+        }
+        @Override public boolean deleteSurroundingTextInCodePoints(int before, int after) {
+            return before >= 0 && after >= 0 && edit(DELETE_SURROUNDING_CODEPOINTS, "", before, after);
+        }
         @Override public boolean sendKeyEvent(KeyEvent event) { return false; }
         @Override public void closeConnection() { connectionClosed = true; }
     }

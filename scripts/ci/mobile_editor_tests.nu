@@ -35,7 +35,7 @@ export def commands []: nothing -> list<record> {
     let shaped = [{kind: shaped, name: 'textinput::tests::marked_internal_caret_and_selection_use_parley_bidi_geometry', args: [-p fusuma-ui --lib --features 'alloc,q5-shaped-caret-test']}]
     let ios_tests = ($ios | each {|name| {kind: ios-adapter, name: $'editor::tests::($name)', args: [-p fusuma-gallery-ios --lib]} })
     let bridge = ($transport | each {|name| {kind: transport, name: $name, args: [-p fusuma-platform-desktop --test editor_bridge]} })
-    let android = ([virtual_document_retains_selection_direction_and_utf16 composing_cursor_and_commit_are_fail_closed finish_preserves_guard_and_only_commits_an_end_caret bad_byte_offsets_never_produce_a_document] | each {|name|
+    let android = ([virtual_document_retains_selection_direction_and_utf16 composing_cursor_and_commit_are_fail_closed finish_preserves_guard_and_only_commits_an_end_caret bad_byte_offsets_never_produce_a_document deletion_respects_utf16_codepoints_graphemes_and_guard deletion_shortens_marked_text_without_touching_original_selection] | each {|name|
         {kind: android-adapter, name: $'editor_bridge::android::tests::($name)', args: [-p fusuma-platform-desktop --lib]}
     })
     let ios_native = ([byte_ranges_preserve_surrogates_and_virtual_replacement snapshot_ffi_exposes_virtual_utf16_selection_and_marked_range null_handles_do_not_expose_or_edit_a_document] | each {|name|

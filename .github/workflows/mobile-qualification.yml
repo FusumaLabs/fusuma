@@ -82,7 +82,7 @@ jobs:
 
   ios:
     needs: guard
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 90
     env:
       CARGO_BUILD_JOBS: 2

@@ -162,7 +162,7 @@ fn notify_activity(
                 JValue::Long(handle),
                 JValue::Long(session),
                 JValue::Long(serial),
-                JValue::Bool(u8::from(focused)),
+                JValue::Bool(focused),
             ],
         )?;
         Ok(())
@@ -327,6 +327,16 @@ fn edit(
         2 => document.compose(text, a),
         3 => document.commit(text, a),
         4 => document.finish(),
+        5 | 6 => usize::try_from(a)
+            .ok()
+            .zip(usize::try_from(b).ok())
+            .and_then(|(before, after)| {
+                if op == 5 {
+                    document.delete_surrounding(before, after)
+                } else {
+                    document.delete_surrounding_codepoints(before, after)
+                }
+            }),
         _ => None,
     };
     let Some(request) = request else {
@@ -403,10 +413,8 @@ pub extern "system" fn Java_dev_dodaitech_fusuma_showcase_NativeEditorTransport_
     handle: jlong,
     session: jlong,
 ) -> jni::sys::jboolean {
-    env.with_env(|_| -> jni::errors::Result<jni::sys::jboolean> {
-        Ok(u8::from(open(handle, session)))
-    })
-    .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+    env.with_env(|_| -> jni::errors::Result<jni::sys::jboolean> { Ok(open(handle, session)) })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
 }
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_dodaitech_fusuma_showcase_NativeEditorTransport_nativeSnapshot<
@@ -423,7 +431,7 @@ pub extern "system" fn Java_dev_dodaitech_fusuma_showcase_NativeEditorTransport_
             Err(_) => {
                 env.throw_new(
                     jni_str!("java/lang/IllegalStateException"),
-                    "editor result uncertain",
+                    jni_str!("editor result uncertain"),
                 )?;
                 Ok(JObject::null())
             }
@@ -459,7 +467,7 @@ pub extern "system" fn Java_dev_dodaitech_fusuma_showcase_NativeEditorTransport_
             Err(_) => {
                 env.throw_new(
                     jni_str!("java/lang/IllegalStateException"),
-                    "editor result uncertain",
+                    jni_str!("editor result uncertain"),
                 )?;
                 return Ok(JObject::null());
             }
@@ -471,7 +479,7 @@ pub extern "system" fn Java_dev_dodaitech_fusuma_showcase_NativeEditorTransport_
         env.new_object(
             jni_str!("dev/dodaitech/fusuma/showcase/FusumaInputView$EditResult"),
             jni_sig!("(ZLdev/dodaitech/fusuma/showcase/FusumaInputView$Snapshot;)V"),
-            &[JValue::Bool(u8::from(accepted)), JValue::Object(&snap)],
+            &[JValue::Bool(accepted), JValue::Object(&snap)],
         )
     })
     .resolve::<jni::errors::ThrowRuntimeExAndDefault>()

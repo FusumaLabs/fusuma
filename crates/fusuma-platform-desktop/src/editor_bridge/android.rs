@@ -6,14 +6,17 @@
 //! then send `updateSelection`/resync on the UI thread. Unsupported cases return
 //! `None`, including an empty composing span (not representable by this editor),
 //! selections outside a marked span and cursor positions beyond its edges.
-//! Never install this as a default `InputConnection` until those cases, focus,
-//! lifecycle, batch edits, hardware-key deduplication, and JNI are implemented.
+//! The showcase's opt-in JNI connection uses this translator, but focus,
+//! lifecycle and native IME behavior remain unverified. Batch edits, some
+//! deletion cases and hardware-key deduplication are not implemented.
 //!
 //! Cursor semantics follow Android SDK `InputConnection#setComposingText` and
 //! `#commitText`: positive values are relative to the inserted end minus one;
 //! zero and negative values are relative to its start.
 
 use std::ops::Range;
+
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::{Request, Snapshot};
 
@@ -164,6 +167,88 @@ impl Document {
         })
     }
 
+    /// Translate Android UTF-16 deletion around a collapsed selection.
+    /// Both lengths are clamped to the document. Split surrogates, split
+    /// graphemes and ranges crossing a composing boundary are refused.
+    #[must_use]
+    pub fn delete_surrounding(&self, before: usize, after: usize) -> Option<Request> {
+        let (active, fixed) = self.selection()?;
+        if active != fixed {
+            return None;
+        }
+        let end_units = self.text.encode_utf16().count();
+        let start = to_byte(&self.text, active.saturating_sub(before))?;
+        let end = to_byte(&self.text, active.saturating_add(after).min(end_units))?;
+        self.delete_bytes(start..end)
+    }
+
+    /// Translate Android deletion lengths measured in Unicode code points.
+    /// The same guarded and composition limitations as UTF-16 deletion apply.
+    #[must_use]
+    pub fn delete_surrounding_codepoints(&self, before: usize, after: usize) -> Option<Request> {
+        if self.selection.0 != self.selection.1 {
+            return None;
+        }
+        let cursor = self.selection.0;
+        let prefix = self.text.get(..cursor)?;
+        let suffix = self.text.get(cursor..)?;
+        let start = if before == 0 {
+            cursor
+        } else {
+            prefix
+                .char_indices()
+                .rev()
+                .nth(before - 1)
+                .map_or(0, |(i, _)| i)
+        };
+        let end = if after == 0 {
+            cursor
+        } else {
+            cursor
+                + suffix
+                    .char_indices()
+                    .nth(after)
+                    .map_or(suffix.len(), |(i, _)| i)
+        };
+        self.delete_bytes(start..end)
+    }
+
+    fn delete_bytes(&self, range: Range<usize>) -> Option<Request> {
+        if range.start == range.end || range.end > self.text.len() {
+            return None;
+        }
+        let boundary =
+            |at| at == self.text.len() || self.text.grapheme_indices(true).any(|(i, _)| i == at);
+        if !boundary(range.start) || !boundary(range.end) {
+            return None;
+        }
+        if let Some(marked) = &self.marked {
+            if range.start < marked.start || range.end > marked.end {
+                return None;
+            }
+            let start = range.start - marked.start;
+            let end = range.end - marked.start;
+            let mut text = self.snapshot.preedit.clone();
+            text.replace_range(start..end, "");
+            // An empty preedit unmasks the committed selection, which is not
+            // equivalent to deleting the visible composition over a selection.
+            if text.is_empty() && self.snapshot.selection.0 != self.snapshot.selection.1 {
+                return None;
+            }
+            Some(Request::Preedit {
+                expected: self.snapshot.clone(),
+                text,
+                selection: (start, start),
+            })
+        } else {
+            Some(Request::Replace {
+                expected: self.snapshot.clone(),
+                range,
+                text: String::new(),
+            })
+        }
+    }
+
     /// Translate `finishComposingText` only when committing cannot move the
     /// caret. `None` also covers no active composition: a caller must not
     /// mistake unsupported/no-op for an app-thread acknowledgement.
@@ -254,6 +339,74 @@ mod tests {
         s.preedit.clear();
         s.preedit_selection = (0, 0);
         assert!(Document::new(s).unwrap().finish().is_none());
+    }
+
+    #[test]
+    fn deletion_respects_utf16_codepoints_graphemes_and_guard() {
+        let mut s = snapshot();
+        s.text = "Ae\u{301}😀Z".into();
+        s.selection = (8, 8); // after emoji
+        s.preedit.clear();
+        s.preedit_selection = (0, 0);
+        let d = Document::new(s.clone()).unwrap();
+        assert!(d.delete_surrounding(1, 0).is_none()); // surrogate split
+        match d.delete_surrounding(2, 0).unwrap() {
+            Request::Replace {
+                expected,
+                range,
+                text,
+            } => {
+                assert_eq!(expected, s);
+                assert_eq!(range, 4..8);
+                assert!(text.is_empty());
+            }
+            _ => panic!("expected replacement"),
+        }
+        assert!(
+            matches!(d.delete_surrounding_codepoints(1, 0), Some(Request::Replace { range, .. }) if range == (4..8))
+        );
+        assert!(d.delete_surrounding_codepoints(2, 0).is_none()); // combining mark alone
+        assert!(
+            matches!(d.delete_surrounding_codepoints(3, 0), Some(Request::Replace { range, .. }) if range == (1..8))
+        );
+        assert!(
+            matches!(d.delete_surrounding_codepoints(0, 1), Some(Request::Replace { range, .. }) if range == (8..9))
+        );
+        assert!(d.delete_surrounding(0, 0).is_none());
+        s.selection = (1, 4);
+        assert!(Document::new(s).unwrap().delete_surrounding(1, 0).is_none());
+    }
+
+    #[test]
+    fn deletion_shortens_marked_text_without_touching_original_selection() {
+        let mut s = snapshot();
+        s.preedit_selection = (s.preedit.len(), s.preedit.len());
+        let d = Document::new(s.clone()).unwrap();
+        assert!(d.delete_surrounding(1, 0).is_none()); // surrogate split
+        match d.delete_surrounding(2, 0).unwrap() {
+            Request::Preedit {
+                expected,
+                text,
+                selection,
+            } => {
+                assert_eq!(expected, s);
+                assert_eq!(text, "文");
+                assert_eq!(selection, (3, 3));
+            }
+            _ => panic!("expected preedit"),
+        }
+        // Cannot expose the replaced committed selection when the last marked
+        // character is removed, or delete across the composition boundary.
+        assert!(d.delete_surrounding(3, 0).is_none());
+        assert!(d.delete_surrounding(4, 0).is_none());
+        s.selection = (1, 1);
+        let d = Document::new(s.clone()).unwrap();
+        assert!(
+            matches!(d.delete_surrounding(3, 0), Some(Request::Preedit { text, selection: (0, 0), .. }) if text.is_empty())
+        );
+        s.preedit = "e\u{301}".into();
+        s.preedit_selection = (s.preedit.len(), s.preedit.len());
+        assert!(Document::new(s).unwrap().delete_surrounding(1, 0).is_none());
     }
 
     #[test]

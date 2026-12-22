@@ -20,6 +20,7 @@ fusuma = { workspace = true, features = ["std", "toml", "sumie", "text", "icons"
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 softbuffer = "0.4"
 log = "0.4"
+unicode-segmentation.workspace = true
 # Waits for the GPU adapter and device of a window (feature `gpu`).
 pollster = { workspace = true, optional = true }
 anyhow = "1"

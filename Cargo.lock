@@ -1483,6 +1483,7 @@ dependencies = [
  "log",
  "pollster",
  "softbuffer",
+ "unicode-segmentation",
  "winit",
 ]
 

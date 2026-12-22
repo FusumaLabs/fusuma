@@ -5882,18 +5882,26 @@ mod tests {
         assert!(s.tree().scroll_max(content).unwrap() > 0);
         let from = Point::new(view.x + 4, view.y + (view.h as i32 * 3 / 4));
         let to = Point::new(from.x, from.y - 100);
-        for event in [
-            Pointer::Down(from),
-            Pointer::Move(to),
-            Pointer::Up(to),
-            Pointer::Leave,
-        ] {
-            s.pointer(event);
-        }
+        assert_eq!(
+            s.tree().scroll_offset(content),
+            Some(0),
+            "drag starts at the top"
+        );
+        s.pointer(Pointer::Down(from));
+        s.pointer(Pointer::Move(to));
+        let during_drag = s.tree().scroll_offset(content).unwrap();
+        assert!(
+            during_drag > 0,
+            "finger movement did not scroll the real Buttons page: view={view:?}, from={from:?}, to={to:?}, max={:?}",
+            s.tree().scroll_max(content),
+        );
+        s.pointer(Pointer::Up(to));
+        let after_release = s.tree().scroll_offset(content).unwrap();
+        s.pointer(Pointer::Leave);
         s.frame(&mut r).unwrap();
         assert!(
             s.tree().scroll_offset(content).unwrap() > 0,
-            "drag must scroll the real Buttons page"
+            "drag position was lost after release/frame: during={during_drag}, released={after_release}, view={view:?}"
         );
     }
 
@@ -5941,6 +5949,9 @@ mod tests {
             rect.y < viewport.bottom() && rect.bottom() > viewport.y,
             "focused field must be reachable above the modeled keyboard: {rect:?}, {viewport:?}"
         );
+        // A tap places the caret at the tapped glyph, not necessarily at the end.
+        // Explicitly move to the end before checking the insertion result.
+        App::edit(&mut s, fusuma::Edit::End(false));
         App::text(&mut s, "!");
         assert_eq!(s.tree().text(field), Some("Hello!"));
     }
