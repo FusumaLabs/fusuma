@@ -213,8 +213,17 @@ fn reference(case: Case) -> Vec<(i32, u32)> {
     out.extend(children.iter().map(|&id| r(id)));
     out
 }
-fn examples() -> [Case; 5] {
+fn examples() -> [Case; 6] {
     [
+        // The same 50px, two-equal-Fill case as the original Tsubo unit regression.
+        Case {
+            weights: [1, 1],
+            gap: 0,
+            widths: [50, 0],
+            count: 1,
+            margins: (0, 0),
+            expected: 50,
+        },
         Case {
             weights: [1, 1],
             gap: 0,

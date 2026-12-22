@@ -2826,8 +2826,8 @@ mod tests {
         assert_eq!(cols.width(0), u32::MAX / 2);
     }
 
-    /// A single filling track can contain the unmet intrinsic width of a span.
-    /// Multiple filling tracks retain their previous behavior; their weighted intrinsic sizing is separate work.
+    /// A single filling track can contain the unmet intrinsic width of a span. An all-Fill grid sizes a full-grid span;
+    /// partial spans crossing multiple Fill tracks retain their previous behavior.
     #[test]
     fn regression_natural_span_with_one_fill_track_keeps_its_contribution() {
         let spanning = |width| Cell {
@@ -2906,8 +2906,29 @@ mod tests {
         let cols = multiple.cols(&Kids(&[spanning(50)]), 100, true, None);
         assert_eq!(
             [cols.width(0), cols.width(1)],
-            [0, 0],
-            "multiple fills remain an explicit limitation"
+            [25, 25],
+            "a full span over two Fill tracks contributes to both"
+        );
+        let partial_mixed = Wrap {
+            tracks,
+            ..Wrap::grid(3, 0)
+        };
+        let cols = partial_mixed.cols(&Kids(&[spanning(50)]), 100, true, None);
+        assert_eq!(
+            [cols.width(0), cols.width(1), cols.width(2)],
+            [0, 0, 0],
+            "a partial span over mixed Fill and Auto tracks retains its fallback"
+        );
+        tracks[2] = Track::fill(1);
+        let partial_fill = Wrap {
+            tracks,
+            ..Wrap::grid(3, 0)
+        };
+        let cols = partial_fill.cols(&Kids(&[spanning(50)]), 100, true, None);
+        assert_eq!(
+            [cols.width(0), cols.width(1), cols.width(2)],
+            [0, 0, 0],
+            "a partial span over multiple Fill tracks retains its fallback"
         );
     }
 
