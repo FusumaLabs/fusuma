@@ -313,7 +313,7 @@ mod tests {
     use sumie::Rgba;
 
     use crate::event::Pointer;
-    use crate::theme::{ButtonVariant, Theme};
+    use crate::theme::{ButtonVariant, TextRole, Theme};
     use crate::tree::{ActionKind, CrossAlign, Length, NodeId, Style, Tree};
 
     const THEME: Theme = crate::theme::BITMAP_TEST;
