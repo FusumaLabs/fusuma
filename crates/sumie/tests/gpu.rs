@@ -930,6 +930,123 @@ fn regression_explicit_typography_cpu_gpu_geometry_ink_clips_and_cache() {
     }
 }
 
+/// Inter's bundled runtime weights and JetBrains Mono use the same explicit style
+/// through the standard CPU and GPU renderers. The explicit CPU spacing API is a
+/// separate contract check; both paths share shaping/rasterization, not an independent
+/// font oracle. Physical adapter and presentation acceptance are separate runs.
+#[test]
+fn styled_typography_roles_spacing_and_clip_match_cpu_and_gpu() {
+    use fusuma_render::{Font, TextStyle};
+    use sumie::{TextMetrics, TextSpacing};
+
+    const W: u16 = 256;
+    const H: u16 = 64;
+    const CLIP: Rect = Rect::new(16, 0, 80, 64);
+    let Some(mut gpu) = gpu(u32::from(W), u32::from(H)) else {
+        return;
+    };
+    let fonts = fusuma_fonts::FontSet::choose(Some("fusuma"), None, None).unwrap();
+    let sans = fonts.sans.expect("the Inter preset must be linked");
+    assert!(sans.medium.is_some() && sans.semibold.is_some() && sans.bold.is_some());
+    assert!(fonts.mono.is_some(), "the mono preset must be linked");
+    gpu.set_fonts(fonts);
+    let text = "AV Îé Șț café office";
+    let at = Point::new(2, 8);
+
+    for font in [
+        Font::Sans,
+        Font::SansMedium,
+        Font::SansSemibold,
+        Font::SansBold,
+        Font::Mono,
+    ] {
+        for (tracking, color) in [(32, Color::WHITE), (96, Color::rgba(220, 100, 40, 180))] {
+            let style = TextStyle::new(30, color)
+                .font(font)
+                .typography(20, tracking);
+            let spacing = TextSpacing::new(TextMetrics::new(20, 30), tracking);
+            let mut cpu = cpu_twin(W, H);
+            let mut explicit = cpu_twin(W, H);
+            let mut unclipped = cpu_twin(W, H);
+            for renderer in [&mut cpu, &mut explicit, &mut unclipped] {
+                renderer.set_fonts(fonts);
+                renderer.clear(Color::BLACK).unwrap();
+            }
+            cpu.clip(CLIP).unwrap();
+            explicit.clip(CLIP).unwrap();
+            gpu.clear(Color::BLACK).unwrap();
+            gpu.save().unwrap();
+            gpu.clip(CLIP).unwrap();
+
+            let expected = explicit
+                .measure_text_with_spacing(text, &style, spacing)
+                .expect("runtime shaping must accept these metrics");
+            let unspaced = explicit
+                .measure_text_with_spacing(
+                    text,
+                    &style,
+                    TextSpacing::new(TextMetrics::new(20, 30), 0),
+                )
+                .unwrap();
+            assert!(
+                expected.w > unspaced.w,
+                "{font:?}: tracking must affect advance"
+            );
+            assert_eq!(cpu.measure_text(text, &style), expected);
+            assert_eq!(gpu.measure_text(text, &style), expected);
+            cpu.draw_text(text, at, &style).unwrap();
+            gpu.draw_text(text, at, &style).unwrap();
+            gpu.restore().unwrap();
+            assert_eq!(
+                explicit
+                    .draw_text_with_spacing(text, at, &style, spacing)
+                    .unwrap(),
+                Some(expected)
+            );
+            unclipped.draw_text(text, at, &style).unwrap();
+
+            let mut visible = 0;
+            let mut clipped = 0;
+            for y in 0..i32::from(H) {
+                for x in 0..i32::from(W) {
+                    let pixel = cpu.pixel(x, y).unwrap();
+                    assert_eq!(
+                        pixel,
+                        explicit.pixel(x, y).unwrap(),
+                        "{font:?} tracking={tracking} ({x},{y})"
+                    );
+                    if pixel != Color::BLACK {
+                        visible += 1;
+                        assert!((16..96).contains(&x), "ink escaped the clip at ({x},{y})");
+                    } else if unclipped.pixel(x, y).unwrap() != Color::BLACK {
+                        clipped += 1;
+                    }
+                }
+            }
+            assert!(
+                visible > 0 && clipped > 0,
+                "{font:?} tracking={tracking}: clip must retain and remove ink"
+            );
+            assert_eq!(gpu.read().len(), usize::from(W) * usize::from(H));
+            let mut gpu_visible = 0;
+            for y in 0..i32::from(H) {
+                for x in 0..i32::from(W) {
+                    if gpu.pixel(x, y).unwrap() != Color::BLACK {
+                        gpu_visible += 1;
+                        assert!((16..96).contains(&x), "GPU ink escaped clip at ({x},{y})");
+                    }
+                }
+            }
+            assert!(
+                gpu_visible > 0,
+                "{font:?} tracking={tracking}: GPU must paint visible ink"
+            );
+            let (mean, most, position) = apart(&cpu, &gpu, i32::from(W), i32::from(H));
+            same(most, mean, position);
+        }
+    }
+}
+
 /// Paths and text as coverage the GPU mixes: a stroke that crosses itself (its loop is covered once, not cut out),
 /// paths and text over the picture's edges, text over boxes and over text, a box drawn by the CPU engine (a clip by
 /// a rounded box) just before text.

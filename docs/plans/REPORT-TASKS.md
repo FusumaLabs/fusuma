@@ -12,6 +12,21 @@ Checked local `main` at `2c592c8` with CodeGraph and native source/commit inspec
 - Layout: packed `tsubo::Track(u16)` already backs `grid_tracks` from reactive UI through the widget tree. `Cells` feeds both walks and holds one measured size; distinct intrinsic contributions are not already wired. Extend shared rules rather than reimplementing grid, and keep `Nodes::dense_index` as the caller-owned path.
 - Product: `Tree::virtual_list` already pools fixed-height rows; prototype variable-height anchoring against that baseline. Embedded e-paper already has refresh and sleep logic with bus tests; AUD-07 is panel qualification, not a new driver.
 
+## Astra follow-up
+
+Astra’s independent 0.4.0 recheck (`b84b9cf2`) reports 105 targeted passes, zero failures, and three ignored tests. The 25 isolated Sumie label cases at 100–200% scaling lost zero glyph pixels (previously 104 across 17 cases). This does not establish mixed-tree clipping, physical DPI, or fresh GPU parity. Astra also reports 34 host-side mobile platform/editor passes, not native keyboard or accessibility results. The integer-percentage overflow regressions passed; no active overflow defect reproduced.
+
+- [ ] **Q21 · P0 · Localize ink eligibility.** Astra reports 42 lost pixels for a stationary 150% title with a distant scroll sibling. Require exact pixels against a regular sibling with a real overhang witness. Keep true scroll ancestors and intentional clips intact. Overlay and hosted-surface eligibility remain conservative pending separate bounds and lifecycle verification.
+- [ ] **Q22 · P0 · Keep text damage local.** Astra reports 437 baseline pixels for a same-size counter edit versus 4,981 / 46,718 / 176,222 / 521,566 with 1 / 8 / 32 / 96 static accented labels. Require counter-only damage and exact retained/full pixels. Preserve same-bounds edits, old ink retirement, clip/eligibility transitions and failed-frame retry without growing `Node` or weakening fixed/no-alloc support.
+- [ ] **Q23 · P1 · Reduce ink preparation work.** Avoid ancestry walks for disjoint rectangles and linear lookup for ordinary paint nodes. Measure collision visits and ink queries before introducing a spatial index; cache across frames only with a renderer context and invalidation contract. The potential quadratic collision scan is not a measured bottleneck.
+- [ ] **Q24 · P1 · Benchmark dense typography and incremental changes.** Compare matched release builds with nonvacuous overhang and exact output. Keep raw damage rectangles and covered area separate from update/paint timings; record host, toolchain and backend.
+- [ ] **Q25 · P1 · Verify styled CPU/GPU typography parity.** Compare matched weights, faces, spacing and clips, identifying the actual adapter. Software GPU runs and physical GPU execution are separate; shared rasterization is not an independent font oracle.
+- [ ] **Q26 · P1 · Evaluate opt-in comfortable typography.** Compare Caption 12/16, Body 14/20 and Title 20/26 em/line height against current Fusuma roles. Keep defaults unchanged while testing density, wrapping, clipping and accessibility scaling.
+- [ ] **Q27 · P1 · Verify physical DPI/presentation.** Bind selected faces and observed fractional scale to backings and final presented pixels. See [Q16](Q16-DESKTOP-PRESENTATION.md).
+- [ ] **Q28 · P1 · Qualify native mobile editors after retained-rendering work.** Exercise actual system IME, focus, insets, deletion, selection and lifecycle. Keep host checks, emulator tests and physical TalkBack/VoiceOver evidence separate. See [mobile support](MOBILE-SUPPORT.md).
+- [ ] **Q29 · P2 · Expand browser layout differential corpus.** Run Chromium for intrinsic tracks, indefinite percentages, mixed direction and nested flex/grid while requiring exact fixed/alloc agreement. See [Q18](Q18-BROWSER-GRID.md).
+- [ ] **Q30 · P2 · Repeat matched engine comparisons.** Measure Sumie/Vello and Tsubo/Taffy on identical output and comparable execution boundaries. Separate scratchless/indexed placement and queued versus completed GPU work. See the [comparison plan](ENGINE-COMPARISON.md).
+
 ## Already verified
 
 - [x] **AUD-01 · D1:** Validate release order including versioned dev edges, publish eligibility, and error classification (`8c8f34a`). Embedded stays outside `PUBLISH`.

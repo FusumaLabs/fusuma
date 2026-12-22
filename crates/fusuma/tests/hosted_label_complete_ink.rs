@@ -313,7 +313,7 @@ fn regression_hosted_ink_replacement_damages_old_coverage_without_full_screen() 
 }
 
 #[test]
-fn regression_unrelated_dirty_sibling_repaints_unchanged_hosted_overhang() {
+fn regression_unrelated_dirty_sibling_does_not_repaint_unchanged_hosted_overhang() {
     let (mut tree, mut actual, label, theme) = frame_with_overhang();
     let root = tree.root().unwrap();
     // Keep the new sibling away from the first label's signed ink, so this is
@@ -374,12 +374,12 @@ fn regression_unrelated_dirty_sibling_repaints_unchanged_hosted_overhang() {
     for (x, y) in overhang {
         let p = Point::new(x, y);
         assert!(
-            tree.frame_rects().iter().any(|r| r.contains(p)),
-            "old overhang ({x}, {y}) was not repainted"
+            !tree.frame_rects().iter().any(|r| r.contains(p)),
+            "unrelated sibling repainted old overhang ({x}, {y})"
         );
         assert!(
-            damage.contains(p),
-            "old overhang ({x}, {y}) was not presented"
+            !damage.contains(p),
+            "unrelated sibling presented old overhang ({x}, {y})"
         );
     }
     assert_pixels_equal(

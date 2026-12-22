@@ -13,6 +13,27 @@ fn contains(outer: &Rect, inner: &Rect) -> bool {
         && inner.bottom() <= outer.bottom()
 }
 
+/// An unchanged extent only needs whole-ink damage when its allocation changed. Other
+/// intersections are already repainted through the region clip, including ink overhang.
+#[cfg(feature = "alloc")]
+fn ink_needs_damage(
+    entry: (crate::tree::NodeId, Rect),
+    other: &[(crate::tree::NodeId, Rect)],
+    allocation: Option<Rect>,
+    dirty: &crate::Pieces,
+) -> bool {
+    let same_extent = other
+        .binary_search_by_key(&entry.0.to_raw(), |(id, _)| id.to_raw())
+        .is_ok_and(|index| other[index].1 == entry.1);
+    !same_extent
+        || allocation.is_some_and(|rect| {
+            dirty
+                .as_slice()
+                .iter()
+                .any(|part| !part.intersect(&rect).is_empty())
+        })
+}
+
 /// Paint the same scene on every repaint, including a clipped damage repaint.
 fn backdrop<R: Renderer>(
     r: &mut R,
@@ -172,10 +193,13 @@ impl<const N: usize> Tree<N> {
     /// Prepared extent is used only inside a hosted frame transaction. Raw region painting stays clipped.
     fn label_paint_rect(&self, i: usize) -> Rect {
         #[cfg(feature = "alloc")]
-        if self.label_ink_active {
-            let id = self.id_of(i);
-            if let Some((_, rect)) = self.label_ink_candidate.iter().find(|(key, _)| *key == id) {
-                return *rect;
+        if self.label_ink_active && matches!(self.nodes[i].kind, Kind::Label { .. }) {
+            let id = self.id_of(i).to_raw();
+            if let Ok(index) = self
+                .label_ink_candidate
+                .binary_search_by_key(&id, |(key, _)| key.to_raw())
+            {
+                return self.label_ink_candidate[index].1;
             }
         }
         self.nodes[i].rect
@@ -199,8 +223,9 @@ impl<const N: usize> Tree<N> {
     }
 
     /// Prepare label extents using the renderer at its actual host placement, before taking damage.
-    /// A candidate must fit all ancestor rectangles and not enter a sibling's allocated area.
-    /// Scroll, hosted surface, overlays and fade passes stay on their original clipped path.
+    /// A candidate must fit all ancestor rectangles and not enter another branch's allocation.
+    /// A scroll ancestor, hosted surface, overlays and fade passes keep their clipped path. A
+    /// disjoint scroll sibling does not affect a label outside that viewport.
     #[cfg(feature = "alloc")]
     pub(crate) fn prepare_label_ink<R: Renderer>(
         &mut self,
@@ -217,7 +242,7 @@ impl<const N: usize> Tree<N> {
         if let Some(root) = self
             .root
             .map(usize::from)
-            .filter(|_| self.scrolls == 0 && self.overlays == 0 && !self.host_surfaces)
+            .filter(|_| self.overlays == 0 && !self.host_surfaces)
         {
             let mut cur = Some(root);
             while let Some(i) = cur {
@@ -235,6 +260,7 @@ impl<const N: usize> Tree<N> {
                 while let Some(p) = ancestors {
                     let a = &self.nodes[p];
                     if a.hidden()
+                        || matches!(a.kind, Kind::Scroll { .. })
                         || a.kind.out_of_flow()
                         || self.fade_of(p).is_some()
                         || a.style.round != crate::Round::None
@@ -280,15 +306,14 @@ impl<const N: usize> Tree<N> {
                 let mut blocked = false;
                 while let Some(j) = other {
                     other = self.preorder_next(j, root);
-                    if j == i
-                        || self.is_inside(i, j)
-                        || self.is_inside(j, i)
-                        || self.nodes[j].hidden()
-                    {
+                    if j == i || self.nodes[j].hidden() {
                         continue;
                     }
                     let intersection = rect.intersect(&self.nodes[j].rect);
-                    if !intersection.is_empty() && !contains(&n.rect, &intersection) {
+                    if !intersection.is_empty()
+                        && !contains(&n.rect, &intersection)
+                        && !self.is_inside(i, j)
+                    {
                         blocked = true;
                         break;
                     }
@@ -310,18 +335,41 @@ impl<const N: usize> Tree<N> {
                 candidates.push((self.id_of(i), rect));
             }
         }
+        // Admission is still in paint order. Sort only after resolving collisions so
+        // retained comparisons and paint lookups can use the full generational ID.
+        candidates.sort_unstable_by_key(|(id, _)| id.to_raw());
         self.label_ink_candidate = candidates;
-        if !self.label_ink_painted.is_empty() || !self.label_ink_candidate.is_empty() {
-            // A shift must not move pixels of a previously expanded label. Damage every old and
-            // candidate extent, including unchanged rectangles: a same-sized text or colour change
-            // can still change any pixel in an overhang. This also retires a removed label or an
-            // old expansion that has become ineligible, without repainting the entire screen.
+        // A shift may reuse pixels only if neither the previously painted nor the newly
+        // prepared expansion touches its window. Do not disable shifts for disjoint labels.
+        let shifted = self
+            .shift
+            .and_then(|s| self.slot(s.scroll))
+            .map(|i| self.nodes[i].rect);
+        if shifted.is_some_and(|window| {
+            self.label_ink_painted
+                .iter()
+                .chain(&self.label_ink_candidate)
+                .any(|(_, rect)| !rect.intersect(&window).is_empty())
+        }) {
             self.cancel_shift();
-            for i in 0..self.label_ink_painted.len() {
-                self.add_damage(self.label_ink_painted[i].1);
+        }
+        // Snapshot true dirty pieces before expanding them: newly added label damage must
+        // not cascade through unrelated labels. A generation-keyed identity/extent change
+        // retires both pictures; unchanged extents are expanded only when the label's own
+        // allocation is dirty (text, colour and metrics can change without changing bounds).
+        let dirty = self.pieces;
+        for i in 0..self.label_ink_painted.len() {
+            let (id, old) = self.label_ink_painted[i];
+            let allocation = self.slot(id).map(|index| self.nodes[index].rect);
+            if ink_needs_damage((id, old), &self.label_ink_candidate, allocation, &dirty) {
+                self.add_damage(old);
             }
-            for i in 0..self.label_ink_candidate.len() {
-                self.add_damage(self.label_ink_candidate[i].1);
+        }
+        for i in 0..self.label_ink_candidate.len() {
+            let (id, next) = self.label_ink_candidate[i];
+            let allocation = self.slot(id).map(|index| self.nodes[index].rect);
+            if ink_needs_damage((id, next), &self.label_ink_painted, allocation, &dirty) {
+                self.add_damage(next);
             }
         }
         self.label_ink_active = true;
@@ -898,6 +946,39 @@ mod tests {
     use crate::tree::{CrossAlign, Length, NodeId, Style};
     use fusuma_render::{Probe, Renderer};
     use sumie::Rgba;
+
+    #[cfg(feature = "alloc")]
+    #[test]
+    fn retained_ink_damage_tracks_identity_extent_and_dirty_allocation() {
+        let id = NodeId::from_raw(1);
+        let stale_id = NodeId::from_raw(0x1_0001);
+        let allocation = Rect::new(10, 10, 20, 10);
+        let ink = Rect::new(8, 8, 24, 14);
+        let entry = (id, ink);
+        let mut dirty = crate::Pieces::new();
+        dirty.add(Rect::new(100, 100, 4, 4));
+        assert!(!ink_needs_damage(entry, &[entry], Some(allocation), &dirty));
+        // A dirty overhang is redrawn through the region clip, without promoting the
+        // whole label; a changed text or colour dirties the allocation itself.
+        dirty.add(Rect::new(8, 8, 2, 2));
+        assert!(!ink_needs_damage(entry, &[entry], Some(allocation), &dirty));
+        dirty.add(Rect::new(15, 15, 1, 1));
+        assert!(ink_needs_damage(entry, &[entry], Some(allocation), &dirty));
+        let disjoint = crate::Pieces::new();
+        assert!(ink_needs_damage(entry, &[], Some(allocation), &disjoint));
+        assert!(ink_needs_damage(
+            entry,
+            &[(stale_id, ink)],
+            Some(allocation),
+            &disjoint
+        ));
+        assert!(ink_needs_damage(
+            entry,
+            &[(id, Rect::new(7, 8, 25, 14))],
+            Some(allocation),
+            &disjoint
+        ));
+    }
 
     const THEME: Theme = crate::theme::BITMAP_TEST;
     const W: u32 = 160;
