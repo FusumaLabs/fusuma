@@ -13,7 +13,8 @@ for(const c of cases){
   const root=document.createElement('div'); root.className='fixture';
   const grid=document.createElement('div'); grid.className='grid';
   const last=c.last_auto ? 'auto' : `minmax(0, ${c.fr2}fr)`;
-  grid.style.gridTemplateColumns=`${c.fixed}px minmax(0, ${c.fr1}fr) ${last}`;
+  grid.style.gridTemplateColumns=c.percent_height ? `${c.fixed}px` : `${c.fixed}px minmax(0, ${c.fr1}fr) ${last}`;
+  if(c.percent_height){ grid.style.width=`${c.fixed}px`; grid.style.flexShrink='0'; }
   grid.style.gap=`${c.gap}px`;
   const child=document.createElement('div'); child.className='child';
   Object.assign(child.style,{gridColumn:`span ${c.span}`,width:`${c.child_width}px`});
@@ -24,10 +25,19 @@ for(const c of cases){
     child.style.marginLeft=`${c.margin_left}px`;
     child.style.marginRight=`${c.margin_right}px`;
   }
+  let leaf=null;
+  if(c.percent_height){
+    Object.assign(child.style,{display:'flex',flexDirection:'column',alignSelf:'start',height:`${c.percent_height}%`});
+    leaf=document.createElement('div');
+    Object.assign(leaf.style,{width:'10px',height:`${c.intrinsic_height}px`,flexShrink:'0'});
+    child.append(leaf);
+  }
   grid.append(child); root.append(grid); document.querySelector('#fixtures').append(root);
   const base=root.getBoundingClientRect();
   const box=(r)=>[r.x-base.x,r.y-base.y,r.width,r.height];
-  out.push({id:c.id,rects:[box(base),box(grid.getBoundingClientRect()),box(child.getBoundingClientRect())]});
+  const rects=[box(base),box(grid.getBoundingClientRect()),box(child.getBoundingClientRect())];
+  if(leaf) rects.push(box(leaf.getBoundingClientRect()));
+  out.push({id:c.id,rects});
 }
 const target=document.querySelector('#result');
 target.textContent=JSON.stringify({schema:1,user_agent:navigator.userAgent,device_pixel_ratio:window.devicePixelRatio,cases:out});

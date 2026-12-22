@@ -1,6 +1,6 @@
 #!/usr/bin/env nu
 # One CPU/GPU cohort, one prebuilt executable, no build or implicit hardware selection.
-use dynamic_vector.nu [audit parse-run summarize run-child require-binary parity-adapter require-parity-adapter]
+use dynamic_vector.nu [audit parse-run summarize run-child require-binary parity-adapter require-parity-adapter completed]
 
 const CASES = [tiny-stable tiny-cycle tiny-stream large-stable large-cycle large-stream]
 const SCRIPT = (path self)
@@ -58,10 +58,6 @@ export def order [round: int] {
 
 def vector-env [mode: string, engine: string, frames: int, delay: int] {
     {VECTOR_MODE: $mode, VECTOR_ENGINE: $engine, VECTOR_FRAMES: ($frames | into string), VECTOR_DELAY_US: ($delay | into string), SUMIE_GPU_REQUIRED: '1'}
-}
-
-def completed [r: record] {
-    if $r.exit_code != 0 or $r.stdout !~ 'test result: ok\. 1 passed;' or (($r.stdout + $r.stderr) | str contains 'SKIPPED:') or ($r.stderr | str contains 'dynamic-vector GPU error:') or ($r.stderr | str contains 'dynamic-vector GPU lost:') { fail 'process failed, skipped or reported GPU error/device loss' }
 }
 
 def child-contract [r: record, binary: string, sha: string, args: list<string>, envs: record] {

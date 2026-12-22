@@ -13,7 +13,15 @@ export def validate-manifest [m: record] {
     mut ids = []
     for c in $m.cases {
         let fields = ($c | columns | sort)
-        if $fields != [child_width fixed fr1 fr2 gap id last_auto margin_left margin_right span] and $fields != [child_width fixed fr1 fr2 gap id last_auto logical margin_left margin_right span] { fail 'case fields' }
+        if $fields != [child_width fixed fr1 fr2 gap id last_auto margin_left margin_right span] and $fields != [child_width fixed fr1 fr2 gap id last_auto logical margin_left margin_right span] and $fields != [child_width fixed fr1 fr2 gap id intrinsic_height last_auto margin_left margin_right percent_height span] { fail 'case fields' }
+        if 'percent_height' in $fields {
+            for key in [percent_height intrinsic_height] {
+                let n = ($c | get $key)
+                if (($n | describe) != 'int') or $n < 1 or $n > 100 { fail $'invalid ($key)' }
+            }
+            # This mode is a single fixed column with one in-flow child and no margin/gap.
+            if $c.span != 1 or $c.last_auto != 1 or $c.gap != 0 or $c.margin_left != 0 or $c.margin_right != 0 { fail 'invalid auto-row case' }
+        }
         let logical = ($c | get -o logical | default 0)
         if (($logical | describe) != 'int') or ($logical not-in [0 1]) { fail 'invalid logical selector' }
         if (($c.id | describe) != 'string') or ($c.id !~ '^[a-z][a-z0-9_]*$') or ($c.id in $ids) { fail 'case id' }
@@ -29,14 +37,14 @@ export def validate-manifest [m: record] {
     $m
 }
 export def generated [m: record] {
-    let lines = ($m.cases | each {|c| [$c.id $c.fixed $c.fr1 $c.fr2 $c.child_width $c.gap $c.margin_left $c.margin_right $c.span $c.last_auto ($c | get -o logical | default 0)] | each {|x| $x | into string } | str join "\t" })
+    let lines = ($m.cases | each {|c| [$c.id $c.fixed $c.fr1 $c.fr2 $c.child_width $c.gap $c.margin_left $c.margin_right $c.span $c.last_auto ($c | get -o logical | default 0) ($c | get -o percent_height | default 0) ($c | get -o intrinsic_height | default 0)] | each {|x| $x | into string } | str join "\t" })
     let tsv = (($lines | str join "\n") + "\n")
     let cases = ($m.cases | to json -r | str replace -a '<' '\u003c')
     let html = (open --raw $TEMPLATE | str replace '__CASES__' $cases)
     {tsv: $tsv, html: $html}
 }
 def comparison-manifest [m: record] {
-    {cases: ($m.cases | each {|c| {id: $c.id, children: [null null]} })}
+    {cases: ($m.cases | each {|c| {id: $c.id, children: (if ('percent_height' in ($c | columns)) { [null null null] } else { [null null] })} })}
 }
 export def capture [manifest_path: path, provenance_path: path] {
     let m = (manifest $manifest_path)

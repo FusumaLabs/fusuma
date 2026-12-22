@@ -164,8 +164,11 @@ export def summarize [runs: list, pairs: int, budget_ns: int] {
     $out
 }
 
-def completed [r: record] {
-    if $r.exit_code != 0 or $r.stdout !~ 'test result: ok\. 1 passed;' or (($r.stdout + $r.stderr) | str contains 'SKIPPED:') or ($r.stderr | str contains 'dynamic-vector GPU error:') or ($r.stderr | str contains 'dynamic-vector GPU lost:') { fail 'process failed, skipped or reported GPU error/device loss' }
+# A subprocess must report one complete, unambiguous libtest summary. Checking
+# only for a success substring accepts truncated and contradictory receipts.
+export def completed [r: record] {
+    let summaries = ($r.stdout | lines | where {|line| $line | str starts-with 'test result:' })
+    if $r.exit_code != 0 or ($summaries | length) != 1 or ($summaries.0 !~ '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9]+\.[0-9]+s$') or (($r.stdout + $r.stderr) | str contains 'SKIPPED:') or ($r.stderr | str contains 'dynamic-vector GPU error:') or ($r.stderr | str contains 'dynamic-vector GPU lost:') { fail 'process failed, skipped, had an invalid libtest summary, or reported GPU error/device loss' }
 }
 
 # Reparse the raw records, recheck every receipt and independently recompute the summary.

@@ -27,13 +27,13 @@ def output [engine: string, mode: string, delay: int = 0, ns: int = 1] {
 }
 
 def child [mode: string, engine: string, delay: int, ns: int] {
-    let stdout = $"(output $engine $mode $delay $ns)\ntest result: ok. 1 passed;"
+    let stdout = $"(output $engine $mode $delay $ns)\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s"
     {binary_sha256: $SHA, argv: ([$BIN] | append $ARGS), vector_env: (envs $mode $engine $delay), started_utc: '2026-01-01T00:00:00Z', exit_code: 0, stdout: $stdout, stderr: '', results: (parse-run $stdout $engine $mode 32 $delay)}
 }
 
 def parity [mode: string] {
     let marker = (if $mode == 'gpu' { "VECTOR_PARITY_SHARED info=61646170746572\n" } else { '' })
-    {binary_sha256: $SHA, argv: [$BIN '--exact' $"regression_fixture_($mode)_pixel_parity" '--nocapture' '--test-threads=1'], vector_env: (envs $mode '' 0), started_utc: '2026-01-01T00:00:00Z', exit_code: 0, stdout: $"($marker)test result: ok. 1 passed;", stderr: ''}
+    {binary_sha256: $SHA, argv: [$BIN '--exact' $"regression_fixture_($mode)_pixel_parity" '--nocapture' '--test-threads=1'], vector_env: (envs $mode '' 0), started_utc: '2026-01-01T00:00:00Z', exit_code: 0, stdout: $"($marker)test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s", stderr: ''}
 }
 
 def build-log [] {
@@ -57,6 +57,16 @@ def main [] {
     assert equal (order 1) ((order 0) | reverse)
     let a = (fixture)
     assert (audit-cohort $a)
+    # A successful substring cannot certify contradictory or duplicate libtest summaries.
+    let failure = 'test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s'
+    let duplicate = ($a.runs.0.stdout + "\n" + $failure)
+    rejects { audit-cohort ($a | upsert runs.0.stdout $duplicate) | ignore }
+    rejects { audit-cohort ($a | upsert parity.cpu.stdout ($a.parity.cpu.stdout + "\n" + $failure)) | ignore }
+    rejects { audit-cohort ($a | upsert controls.gpu.stdout ($a.controls.gpu.stdout + "\n" + $failure)) | ignore }
+    rejects { audit-cohort ($a | upsert runs.0.stdout ($a.runs.0.stdout | str replace '0 ignored;' '1 ignored;')) | ignore }
+    rejects { audit-cohort ($a | upsert runs.0.stdout ($a.runs.0.stdout | str replace '0 failed;' '1 failed;')) | ignore }
+    rejects { audit-cohort ($a | upsert runs.0.stdout ($a.runs.0.stdout | str replace ' 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s' '')) | ignore }
+    rejects { audit-cohort ($a | upsert runs.0.stdout ($a.runs.0.stdout + "\n" + ($a.parity.cpu.stdout))) | ignore }
     let raw = (build-log)
     rejects { build-log-receipt ($raw | str replace '"opt_level":"3"' '"opt_level":"0"') '/synthetic/source' $BIN }
     rejects { build-log-receipt ($raw | str replace '"test":true' '"test":false') '/synthetic/source' $BIN }
@@ -77,8 +87,8 @@ def main [] {
     rejects { audit-cohort ($a | upsert runs.0.engine vello) | ignore }
     rejects { audit-cohort ($a | upsert runs.0.vector_env.VECTOR_MODE gpu) | ignore }
     rejects { audit-cohort ($a | upsert runs.0.binary_sha256 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb') | ignore }
-    rejects { audit-cohort ($a | upsert parity.gpu.stdout 'test result: ok. 1 passed;') | ignore }
-    rejects { audit-cohort ($a | upsert parity.gpu.stdout "VECTOR_PARITY_SHARED info=6f74686572\ntest result: ok. 1 passed;") | ignore }
+    rejects { audit-cohort ($a | upsert parity.gpu.stdout 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s') | ignore }
+    rejects { audit-cohort ($a | upsert parity.gpu.stdout "VECTOR_PARITY_SHARED info=6f74686572\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s") | ignore }
     rejects { audit-cohort ($a | upsert controls.cpu.stdout (($a.controls.cpu.stdout) | str replace 'delay_us=1' 'delay_us=0')) | ignore }
     rejects { audit-cohort ($a | upsert per_mode_summary.cpu.tiny-stable.sumie.median_of_process_p95_ns 999) | ignore }
     rejects { audit-cohort ($a | upsert cross_mode_summary.tiny-stable.sumie.cpu_over_gpu_median_of_paired_p95 999) | ignore }

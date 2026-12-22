@@ -71,7 +71,7 @@ def main [] {
     for i in 0..<2 {
         let order = (if $i == 0 { [sumie vello] } else { [vello sumie] })
         for engine in $order {
-            let stdout = $"(output $engine)\ntest result: ok. 1 passed;"
+            let stdout = $"(output $engine)\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s"
             $runs = ($runs | append {pair: $i engine: $engine binary_sha256: $hash exit_code: 0 stdout: $stdout stderr: '' results: (parse-run $stdout $engine cpu 32)})
         }
     }
@@ -80,9 +80,9 @@ def main [] {
     assert equal $summary.tiny-stable.sumie.median_of_process_medians_ns 16.5
     assert equal $summary.tiny-stable.sumie.median_of_process_p95_ns 31
     assert equal $summary.tiny-stable.sumie.budget_by_process.0.over_budget 16
-    let control_stdout = $"(output sumie cpu 1 1001)\ntest result: ok. 1 passed;"
+    let control_stdout = $"(output sumie cpu 1 1001)\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s"
     let control_receipt = {delay_us: 1 binary_sha256: $hash exit_code: 0 stdout: $control_stdout stderr: '' results: (parse-run $control_stdout sumie cpu 32 1)}
-    let parity = {binary_sha256: $hash exit_code: 0 stdout: 'test result: ok. 1 passed;' stderr: ''}
+    let parity = {binary_sha256: $hash exit_code: 0 stdout: 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s' stderr: ''}
     let artifact = {schema: 3 mode: cpu frames: 32 pairs: 2 warmup: 32 budget_ns: 10 binary_sha256: $hash parity: $parity runs: $runs negative_control: $control_receipt summary: (summarize $runs 2 10)}
     audit $artifact | ignore
     rejects { audit ($artifact | upsert runs.0.binary_sha256 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb') | ignore }
@@ -94,17 +94,17 @@ def main [] {
     for i in 0..<2 {
         let order = (if $i == 0 { [sumie vello] } else { [vello sumie] })
         for engine in $order {
-            let stdout = $"(output $engine gpu)\ntest result: ok. 1 passed;"
+            let stdout = $"(output $engine gpu)\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s"
             $gpu_runs = ($gpu_runs | append {pair: $i engine: $engine binary_sha256: $hash exit_code: 0 stdout: $stdout stderr: '' results: (parse-run $stdout $engine gpu 32)})
         }
     }
-    let gpu_control_stdout = $"(output sumie gpu 1 1001)\ntest result: ok. 1 passed;"
+    let gpu_control_stdout = $"(output sumie gpu 1 1001)\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s"
     let gpu_control = {delay_us: 1 binary_sha256: $hash exit_code: 0 stdout: $gpu_control_stdout stderr: '' results: (parse-run $gpu_control_stdout sumie gpu 32 1)}
-    let gpu_parity = {binary_sha256: $hash exit_code: 0 stdout: $"($shared)\ntest result: ok. 1 passed;" stderr: ''}
+    let gpu_parity = {binary_sha256: $hash exit_code: 0 stdout: $"($shared)\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s" stderr: ''}
     let gpu_artifact = ($artifact | upsert mode gpu | upsert parity $gpu_parity | upsert runs $gpu_runs | upsert negative_control $gpu_control | upsert summary (summarize $gpu_runs 2 10))
     audit $gpu_artifact | ignore
-    rejects { audit ($gpu_artifact | upsert parity.stdout 'test result: ok. 1 passed;') | ignore }
-    rejects { audit ($gpu_artifact | upsert parity.stdout "VECTOR_PARITY_SHARED info=6f74686572\ntest result: ok. 1 passed;") | ignore }
+    rejects { audit ($gpu_artifact | upsert parity.stdout 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s') | ignore }
+    rejects { audit ($gpu_artifact | upsert parity.stdout "VECTOR_PARITY_SHARED info=6f74686572\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s") | ignore }
 
     # Synthetic process only: a stub timeout and a child returning an error, never a renderer.
     let scratch = ($'/tmp/sumie/eng07-nu-test-(random uuid)' | path expand)
@@ -178,7 +178,7 @@ gpu:sumie:1) cat <<GCONTROL
 GCONTROL
 ;;
 esac
-echo "test result: ok. 1 passed;"
+echo "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s"
 '
     $fake_text | save $fake_bench
     ^chmod +x $fake_bench

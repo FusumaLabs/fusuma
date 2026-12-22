@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use fusuma_render::{Measure, Rect, Size, TextStyle};
-use fusuma_ui::{CrossAlign, Length, Style, Theme, Tree};
+use fusuma_ui::{CrossAlign, Length, SelfAlign, Style, Theme, Tree};
 use tsubo::tree::{Nodes, Style as Plain, layout};
 use tsubo::{Axis, Track};
 
@@ -19,6 +19,8 @@ struct Case {
     right: u8,
     span: u8,
     last_auto: bool,
+    percent_height: u8,
+    intrinsic_height: u8,
 }
 impl Case {
     fn tracks(&self) -> [Track; 3] {
@@ -49,6 +51,8 @@ fn parse(input: &str) -> Vec<Case> {
             span,
             last_auto,
             logical,
+            percent_height,
+            intrinsic_height,
         ] = fields.as_slice()
         else {
             panic!("invalid case: {line}")
@@ -70,17 +74,38 @@ fn parse(input: &str) -> Vec<Case> {
         // CSS inline-start/end map to physical left/right only in the template's
         // explicit horizontal-tb LTR mode. Do not mirror unsupported RTL here.
         assert!(matches!(*logical, "0" | "1"), "invalid logical selector");
+        let percent_height: u8 = percent_height.parse().unwrap();
+        let intrinsic_height: u8 = intrinsic_height.parse().unwrap();
+        let gap: u8 = gap.parse().unwrap();
+        let left: u8 = left.parse().unwrap();
+        let right: u8 = right.parse().unwrap();
+        assert!(
+            (percent_height == 0 && intrinsic_height == 0)
+                || (percent_height > 0
+                    && percent_height <= 100
+                    && intrinsic_height > 0
+                    && intrinsic_height <= 100
+                    && span == 1
+                    && last_auto
+                    && gap == 0
+                    && left == 0
+                    && right == 0
+                    && *logical == "0"),
+            "invalid auto-row case"
+        );
         cases.push(Case {
             id: (*id).into(),
             fixed: fixed.parse().unwrap(),
             fr1: fr1.parse().unwrap(),
             fr2: fr2.parse().unwrap(),
             width: width.parse().unwrap(),
-            gap: gap.parse().unwrap(),
-            left: left.parse().unwrap(),
-            right: right.parse().unwrap(),
+            gap,
+            left,
+            right,
             span,
             last_auto,
+            percent_height,
+            intrinsic_height,
         });
     }
     assert!(!cases.is_empty());
@@ -90,31 +115,41 @@ fn parse(input: &str) -> Vec<Case> {
 #[test]
 fn grid_fixture_parser_preserves_track_type_and_span() {
     let cases = parse(
-        "partial_weighted\t20\t2\t1\t80\t0\t0\t0\t2\t0\t0\n\
-         full_auto_tail\t20\t1\t1\t90\t2\t0\t0\t3\t1\t0\n",
+        "partial_weighted\t20\t2\t1\t80\t0\t0\t0\t2\t0\t0\t0\t0\n\
+         full_auto_tail\t20\t1\t1\t90\t2\t0\t0\t3\t1\t0\t0\t0\n\
+         auto_row\t100\t1\t1\t20\t0\t0\t0\t1\t1\t0\t50\t40\n",
     );
     assert_eq!(cases[0].span, 2);
     assert_eq!(cases[0].tracks()[2], Track::fill(1));
     assert_eq!(cases[1].span, 3);
     assert_eq!(cases[1].tracks()[2], Track::AUTO);
+    assert_eq!(
+        (cases[2].percent_height, cases[2].intrinsic_height),
+        (50, 40)
+    );
 }
 
 #[test]
 #[should_panic(expected = "invalid span")]
 fn grid_fixture_parser_rejects_out_of_range_span() {
-    parse("bad\t20\t1\t1\t60\t0\t0\t0\t4\t0\t0\n");
+    parse("bad\t20\t1\t1\t60\t0\t0\t0\t4\t0\t0\t0\t0\n");
 }
 
 #[test]
 #[should_panic(expected = "invalid auto selector")]
 fn grid_fixture_parser_rejects_unknown_track_kind() {
-    parse("bad\t20\t1\t1\t60\t0\t0\t0\t2\t2\t0\n");
+    parse("bad\t20\t1\t1\t60\t0\t0\t0\t2\t2\t0\t0\t0\n");
 }
 
 #[test]
 #[should_panic(expected = "invalid logical selector")]
 fn grid_fixture_parser_rejects_unknown_logical_selector() {
-    parse("bad\t20\t1\t1\t60\t0\t0\t0\t2\t0\t2\n");
+    parse("bad\t20\t1\t1\t60\t0\t0\t0\t2\t0\t2\t0\t0\n");
+}
+#[test]
+#[should_panic(expected = "invalid auto-row case")]
+fn grid_fixture_parser_rejects_missing_intrinsic_child() {
+    parse("bad\t100\t1\t1\t20\t0\t0\t0\t1\t1\t0\t50\t0\n");
 }
 struct Fake;
 impl Measure for Fake {
@@ -133,6 +168,40 @@ fn toolkit(c: &Case) -> Vec<Rect> {
                 .align(CrossAlign::Start),
         )
         .unwrap();
+    if c.percent_height != 0 {
+        let grid = t
+            .grid_tracks(
+                Some(root),
+                &[Track::fixed(c.fixed)],
+                Style::new()
+                    .width(Length::Fixed(u32::from(c.fixed)))
+                    .rows(Track::AUTO)
+                    .align(CrossAlign::Stretch),
+            )
+            .unwrap();
+        let child = t
+            .column(
+                Some(grid),
+                Style::new()
+                    .width(Length::Fixed(u32::from(c.width)))
+                    .height(Length::Percent(c.percent_height))
+                    .align_self(SelfAlign::Start),
+            )
+            .unwrap();
+        let leaf = t
+            .spacer(
+                Some(child),
+                Style::new()
+                    .width(Length::Fixed(10))
+                    .height(Length::Fixed(u32::from(c.intrinsic_height))),
+            )
+            .unwrap();
+        t.update(&Fake, &Theme::DARK, Rect::new(0, 0, 200, 100));
+        return [root, grid, child, leaf]
+            .into_iter()
+            .map(|id| t.rect(id).unwrap())
+            .collect();
+    }
     let grid = t
         .grid_tracks(Some(root), &c.tracks(), Style::new().gap(u32::from(c.gap)))
         .unwrap();
@@ -153,9 +222,10 @@ fn toolkit(c: &Case) -> Vec<Rect> {
         .collect()
 }
 struct Flat {
-    styles: [Plain; 3],
-    measured: [Size; 3],
-    rects: [Rect; 3],
+    styles: [Plain; 4],
+    measured: [Size; 4],
+    rects: [Rect; 4],
+    has_leaf: bool,
 }
 impl Nodes for Flat {
     type Id = usize;
@@ -166,6 +236,7 @@ impl Nodes for Flat {
         match id {
             1 => Some(0),
             2 => Some(1),
+            3 if self.has_leaf => Some(2),
             _ => None,
         }
     }
@@ -173,6 +244,7 @@ impl Nodes for Flat {
         match id {
             0 => Some(1),
             1 => Some(2),
+            2 if self.has_leaf => Some(3),
             _ => None,
         }
     }
@@ -195,6 +267,7 @@ impl Nodes for Flat {
 fn generic(c: &Case) -> Vec<Rect> {
     let mut tracks = [Track::EQUAL; 8];
     tracks[..3].copy_from_slice(&c.tracks());
+    let has_leaf = c.percent_height != 0;
     let mut t = Flat {
         styles: [
             Plain {
@@ -206,24 +279,62 @@ fn generic(c: &Case) -> Vec<Rect> {
             },
             Plain {
                 wrap: true,
-                cols: 3,
+                cols: if has_leaf { 1 } else { 3 },
                 tracks,
+                width: if has_leaf {
+                    Length::Fixed(u32::from(c.fixed))
+                } else {
+                    Length::Content
+                },
+                rows: Track::AUTO,
+                align: if has_leaf {
+                    CrossAlign::Stretch
+                } else {
+                    Plain::DEFAULT.align
+                },
                 gap: u32::from(c.gap),
                 ..Plain::DEFAULT
             },
             Plain {
                 width: Length::Fixed(u32::from(c.width)),
-                height: Length::Fixed(10),
+                height: if has_leaf {
+                    Length::Percent(c.percent_height)
+                } else {
+                    Length::Fixed(10)
+                },
+                align_self: if has_leaf {
+                    SelfAlign::Start
+                } else {
+                    Plain::DEFAULT.align_self
+                },
+                axis: Axis::Column,
                 span: c.span,
                 margin: [u32::from(c.left), 0, u32::from(c.right), 0],
                 ..Plain::DEFAULT
             },
+            Plain {
+                width: Length::Fixed(10),
+                height: Length::Fixed(u32::from(c.intrinsic_height)),
+                ..Plain::DEFAULT
+            },
         ],
-        measured: [Size::default(); 3],
-        rects: [Rect::default(); 3],
+        measured: [Size::default(); 4],
+        rects: [Rect::default(); 4],
+        has_leaf,
     };
     layout(&mut t, 0, Rect::new(0, 0, 200, 100));
-    t.rects.to_vec()
+    t.rects[..if has_leaf { 4 } else { 3 }].to_vec()
+}
+#[test]
+fn auto_row_percent_case_has_intrinsic_content_and_exact_walk_parity() {
+    let c = parse("auto_row\t100\t1\t1\t20\t0\t0\t0\t1\t1\t0\t50\t40\n");
+    let toolkit = toolkit(&c[0]);
+    let generic = generic(&c[0]);
+    assert_eq!(toolkit, generic, "both walks must agree exactly");
+    assert_eq!(toolkit.len(), 4);
+    assert_eq!(toolkit[1].h, 40, "auto row must see intrinsic content");
+    assert_eq!(toolkit[2].h, 20, "percentage resolves against sized row");
+    assert_eq!(toolkit[3].h, 40, "in-flow child remains non-shrinking");
 }
 fn output(cases: &[Case], which: fn(&Case) -> Vec<Rect>) -> String {
     let items = cases

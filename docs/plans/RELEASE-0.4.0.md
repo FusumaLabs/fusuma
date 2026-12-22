@@ -26,8 +26,21 @@ The Q5 integration candidate makes widget edits grapheme-safe. Before the fix, h
 - **Q9 / GPU tail latency:** merged harness has no new results. Run matched pixels and completed frames with exact source/build provenance, raw AB/BA samples and tail statistics. CPU wall time through a device wait is not a GPU timestamp or presentation latency.
 - Keep registry rehearsal, adapter evidence, and benchmark claims separate from historical worktree results. GPU surfaces and clip rollover are already merged; do not describe them as release-branch-only.
 
+## Astra Q11–Q20 evidence gate
+
+GitHub `main` fast-forwarded to `8e31a7dddef6ce09032d80638e72274f216c73fe` after [all seven CI jobs passed](https://github.com/FusumaLabs/fusuma/actions/runs/51030532088). This establishes integrated correctness coverage, not physical presentation, downloaded-font acceptance, or benchmark results. The follow-up fixtures and tools below still need their own exact-head CI.
+
+| Finding | Current evidence and remaining work |
+| --- | --- |
+| Q11 | Bounded hosted label damage and exact retained/full comparisons pass on the merged SHA. Follow-up real-font retry fixture needs CI; physical display and cost evidence remain open. |
+| Q12–Q14 | Canonical style is integrated. Preserve distinct strict refusal and fractional geometry until [the API decision](Q12-TEXT-CONTRACT.md) is accepted. Verify native theme and text rendering. |
+| Q15–Q16 | Explicit UI rules and desktop receipt checks exist. Fractional-scale fixtures and controlled backing export are follow-up coverage, not displayed pixels. See [desktop presentation](Q16-DESKTOP-PRESENTATION.md). |
+| Q17–Q18 | Completion and capture tools exist. Need a matched release cohort and real Chromium capture checked against both fixed and alloc, including the expanded corpus. Unsupported RTL remains explicit. |
+| Q19–Q20 | Required real-font GPU adapter reporting and profile correctness gates are integrated. Need staged font evidence, actual native GPU execution, and measured ink-query cost. See [native evidence handoff](ASTRA-NATIVE-EVIDENCE.md). |
+| REG-01 | Bound synthetic evidence checks pass. Local-view materialization is follow-up tooling; actual isolated, locked offline consumers remain unverified. |
+
 ## Consumer follow-ups and release gate
 
 - Gizmo: hover repaint remains unverified; hosted sRGB render views are opt-in (`71fcb47`). PropertyGrid: static read-only, controlled mixed booleans (`6c86128`), and text-field error associations for AccessKit/HTML (`82a69f2`) are merged. Broader mixed/validation editor coverage and width responsiveness remain open; consumer acceptance is not established. Web focus/composition: fixture merged; do not report synthetic composition as OS IME evidence.
-- Batch reviewed slices on `astra-final-integration`. Use narrow red/green checks only when needed to establish a defect or a fix; run full CI and the required evidence suite together on the final candidate. Do not close a finding merely because its fixture, API, or diagnostic landed.
+- Batch reviewed slices on `astra-q11-q20`. Use narrow red/green checks only when needed to establish a defect or a fix; run full CI and the required evidence suite together on the final candidate. Do not close a finding merely because its fixture, API, or diagnostic landed.
 - Before releasing: close every finding above, obtain green CI on the exact final commit, reconcile published crate versions and mirror state, and record consumer feedback without claiming independent local acceptance. No tag or publication before those conditions are met.

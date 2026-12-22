@@ -479,3 +479,193 @@ fn regression_scroll_fallback_stays_clipped_when_a_label_moves() {
         assert_pixels_equal(&actual, &reference, "scroll clipped fallback");
     }
 }
+
+/// Test-only seam: the real retained CPU renderer reports a failure *after* a
+/// text draw has changed the framebuffer. Ink measurement must be forwarded as
+/// well, otherwise the hosted overhang path silently falls back to clipping.
+struct FailAfterText {
+    inner: Rgba,
+    armed: bool,
+    injected: bool,
+    text_changed_pixels: bool,
+}
+
+impl Renderer for FailAfterText {
+    type Error = ();
+
+    fn size(&self) -> fusuma_render::Size {
+        self.inner.size()
+    }
+    fn capabilities(&self) -> fusuma_render::Capabilities {
+        self.inner.capabilities()
+    }
+    fn save(&mut self) -> Result<(), ()> {
+        self.inner.save().map_err(|_| ())
+    }
+    fn restore(&mut self) -> Result<(), ()> {
+        self.inner.restore().map_err(|_| ())
+    }
+    fn clip(&mut self, r: Rect) -> Result<(), ()> {
+        self.inner.clip(r).map_err(|_| ())
+    }
+    fn translate(&mut self, x: i32, y: i32) -> Result<(), ()> {
+        self.inner.translate(x, y).map_err(|_| ())
+    }
+    fn clear(&mut self, c: Color) -> Result<(), ()> {
+        self.inner.clear(c).map_err(|_| ())
+    }
+    fn fill_rect(&mut self, r: Rect, radius: u32, c: Color) -> Result<(), ()> {
+        self.inner.fill_rect(r, radius, c).map_err(|_| ())
+    }
+    fn stroke_rect(&mut self, r: Rect, radius: u32, w: u32, c: Color) -> Result<(), ()> {
+        self.inner.stroke_rect(r, radius, w, c).map_err(|_| ())
+    }
+    fn fill_circle(&mut self, p: Point, radius: u32, c: Color) -> Result<(), ()> {
+        self.inner.fill_circle(p, radius, c).map_err(|_| ())
+    }
+    fn fill_path(&mut self, p: &[fusuma_render::PathCmd], c: Color) -> Result<(), ()> {
+        self.inner.fill_path(p, c).map_err(|_| ())
+    }
+    fn stroke_path(&mut self, p: &[fusuma_render::PathCmd], w: u32, c: Color) -> Result<(), ()> {
+        self.inner.stroke_path(p, w, c).map_err(|_| ())
+    }
+    fn draw_text(
+        &mut self,
+        text: &str,
+        at: Point,
+        style: &fusuma_render::TextStyle,
+    ) -> Result<(), ()> {
+        let before: Vec<_> = if self.armed {
+            (0..SCREEN.h as i32)
+                .flat_map(|y| (0..SCREEN.w as i32).map(move |x| (x, y)))
+                .map(|(x, y)| self.inner.pixel(x, y))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.inner.draw_text(text, at, style).map_err(|_| ())?;
+        if self.armed {
+            self.armed = false;
+            self.injected = true;
+            self.text_changed_pixels = before.iter().enumerate().any(|(i, pixel)| {
+                let x = (i % SCREEN.w as usize) as i32;
+                let y = (i / SCREEN.w as usize) as i32;
+                *pixel != self.inner.pixel(x, y)
+            });
+            Err(())
+        } else {
+            Ok(())
+        }
+    }
+    fn measure_text(&self, text: &str, style: &fusuma_render::TextStyle) -> fusuma_render::Size {
+        self.inner.measure_text(text, style)
+    }
+    fn measure_text_ink(
+        &mut self,
+        text: &str,
+        at: Point,
+        style: &fusuma_render::TextStyle,
+    ) -> Option<fusuma_render::TextInkMetrics> {
+        self.inner.measure_text_ink(text, at, style)
+    }
+    fn draw_image(&mut self, image: &fusuma_render::Image<'_>, at: Point) -> Result<(), ()> {
+        self.inner.draw_image(image, at).map_err(|_| ())
+    }
+}
+
+#[test]
+fn regression_hosted_overhang_retry_after_partial_text_draw() {
+    let mut theme = Theme::FUSUMA.scaled(150);
+    theme.text.title = fusuma_ui::RoleMetrics::new(53, 64, 0);
+    let mut tree = Tree::<8>::new();
+    let root = tree
+        .column(None, Style::new().padding(24).align(CrossAlign::Start))
+        .unwrap();
+    let label = tree
+        .label(Some(root), "ÎÉlévation Î", TextRole::Title)
+        .unwrap();
+    let mut renderer = FailAfterText {
+        inner: surface(),
+        armed: false,
+        injected: false,
+        text_changed_pixels: false,
+    };
+    tree.update(&renderer, &theme, SCREEN);
+    let width = tree.rect(label).unwrap().w;
+    tree.set_style(label, Style::new().width(fusuma_ui::Length::Fixed(width)));
+    tree.update(&renderer, &theme, SCREEN);
+    assert_eq!(
+        tree.paint_frame(&mut renderer, &theme, SCREEN).unwrap(),
+        Some(SCREEN)
+    );
+    let rect = tree.rect(label).unwrap();
+    let outside = (0..SCREEN.h as i32)
+        .flat_map(|y| (0..SCREEN.w as i32).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            !rect.contains(Point::new(x, y))
+                && renderer.inner.pixel(x, y).unwrap() != theme.colors.background
+        })
+        .count();
+    assert!(
+        outside > 0,
+        "real glyph pixels must extend outside the label"
+    );
+    let before = fresh_frame(&tree, &theme);
+    assert_pixels_equal(&renderer.inner, &before, "initial retained frame");
+
+    tree.set_text(label, "Élévation");
+    tree.update(&renderer, &theme, SCREEN);
+    assert_eq!(
+        tree.rect(label).unwrap(),
+        rect,
+        "replacement keeps the same box"
+    );
+    renderer.armed = true;
+    assert!(tree.paint_frame(&mut renderer, &theme, SCREEN).is_err());
+    assert!(
+        renderer.injected,
+        "the failure must follow a real text draw"
+    );
+    assert!(
+        renderer.text_changed_pixels,
+        "the failed text draw itself must change pixels"
+    );
+    assert!(tree.needs_frame(), "the failed paint must stay pending");
+    assert!(
+        tree.frame_rects().is_empty(),
+        "a partial frame must not be presented"
+    );
+    assert_eq!(tree.changed(), None);
+
+    assert_eq!(
+        tree.paint_frame(&mut renderer, &theme, SCREEN).unwrap(),
+        Some(SCREEN)
+    );
+    assert_eq!(tree.frame_rects(), [SCREEN]);
+    // Rebuild the scene independently, without cloning retained ink or damage state.
+    let mut fresh_tree = Tree::<8>::new();
+    let fresh_root = fresh_tree
+        .column(None, Style::new().padding(24).align(CrossAlign::Start))
+        .unwrap();
+    let fresh_label = fresh_tree
+        .label(Some(fresh_root), "Élévation", TextRole::Title)
+        .unwrap();
+    fresh_tree.set_style(
+        fresh_label,
+        Style::new().width(fusuma_ui::Length::Fixed(width)),
+    );
+    let mut expected = surface();
+    fresh_tree.update(&expected, &theme, SCREEN);
+    assert_eq!(fresh_tree.rect(fresh_label).unwrap(), rect);
+    assert_eq!(
+        fresh_tree
+            .paint_frame(&mut expected, &theme, SCREEN)
+            .unwrap(),
+        Some(SCREEN)
+    );
+    assert_pixels_equal(&renderer.inner, &expected, "retry equals fresh scene");
+    assert_eq!(
+        tree.paint_frame(&mut renderer, &theme, SCREEN).unwrap(),
+        None
+    );
+}
