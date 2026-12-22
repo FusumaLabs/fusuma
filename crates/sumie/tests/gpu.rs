@@ -810,6 +810,96 @@ fn runtime_text_ink_metrics_are_forwarded_to_the_cpu_glyph_engine() {
     );
 }
 
+#[test]
+fn regression_explicit_typography_cpu_gpu_geometry_ink_clips_and_cache() {
+    use fusuma_render::{Affine, Font, TextStyle};
+    use sumie::{TextMetrics, TextSpacing};
+
+    let Some(mut gpu) = gpu(192, 96) else { return };
+    let mut cpu = cpu_twin(192, 96);
+    let fonts = fusuma_fonts::FontSet::choose(Some("fusuma"), None, None).unwrap();
+    gpu.set_fonts(fonts);
+    cpu.set_fonts(fonts);
+    let text = "AV Îé אב";
+    let at = Point::new(10, 15);
+    let style = TextStyle::new(28, Color::WHITE)
+        .font(Font::Sans)
+        .typography(18, 32);
+    let metrics = TextSpacing::new(TextMetrics::new(18, 28), 32);
+    assert_eq!(
+        cpu.measure_text(text, &style),
+        cpu.measure_text_with_spacing(text, &style, metrics)
+            .unwrap()
+    );
+    assert_eq!(
+        gpu.measure_text(text, &style),
+        cpu.measure_text(text, &style)
+    );
+    for i in [0, 1, 2, text.len()] {
+        let expected = cpu.caret_x_with_spacing(text, &style, metrics, i).unwrap();
+        assert_eq!(
+            cpu.caret_x(text, &style, i),
+            (expected.max(0.0) + 0.5) as u32
+        );
+        assert_eq!(gpu.caret_x(text, &style, i), cpu.caret_x(text, &style, i));
+        let x = cpu.caret_x(text, &style, i) as i32;
+        assert_eq!(
+            cpu.index_at(text, &style, x),
+            cpu.index_at_with_spacing(text, &style, metrics, x as f32)
+                .unwrap()
+        );
+        assert_eq!(gpu.index_at(text, &style, x), cpu.index_at(text, &style, x));
+    }
+    let mut cpu_spans = Vec::new();
+    let mut gpu_spans = Vec::new();
+    cpu.selection_spans(text, &style, 1, text.len(), &mut |a, b| {
+        cpu_spans.push((a, b))
+    });
+    gpu.selection_spans(text, &style, 1, text.len(), &mut |a, b| {
+        gpu_spans.push((a, b))
+    });
+    assert!(!cpu_spans.is_empty());
+    let shaped_spans: Vec<_> = cpu
+        .selection_spans_with_spacing(text, &style, metrics, 1, text.len())
+        .unwrap()
+        .into_iter()
+        .map(|(a, b)| (a.round() as i32, b.round() as i32))
+        .collect();
+    assert_eq!(cpu_spans, shaped_spans);
+    assert_eq!(cpu_spans, gpu_spans);
+    let ink = cpu.measure_text_ink(text, at, &style).unwrap();
+    assert!(ink.ink.is_some());
+    assert_eq!(ink.advance, cpu.measure_text(text, &style));
+    assert_eq!(gpu.measure_text_ink(text, at, &style), Some(ink));
+
+    for transformed in [false, true] {
+        cpu.clear(Color::BLACK).unwrap();
+        gpu.clear(Color::BLACK).unwrap();
+        for r in [&mut cpu as &mut dyn Renderer<Error = _>, &mut gpu] {
+            r.save().unwrap();
+            r.clip(Rect::new(3, 5, 120, 70)).unwrap();
+            if transformed {
+                assert!(r.transform(Affine::scale(1.25, 1.25)).unwrap());
+            }
+            r.draw_text(text, at, &style).unwrap();
+            r.restore().unwrap();
+        }
+        let (mean, most, position) = apart(&cpu, &gpu, 192, 96);
+        same(most, mean, position);
+        assert!((0..96).any(|y| (0..120).any(|x| cpu.pixel(x, y) != Some(Color::BLACK))));
+        let first = gpu.read();
+        gpu.clear(Color::BLACK).unwrap();
+        gpu.save().unwrap();
+        gpu.clip(Rect::new(3, 5, 120, 70)).unwrap();
+        if transformed {
+            assert!(gpu.transform(Affine::scale(1.25, 1.25)).unwrap());
+        }
+        gpu.draw_text(text, at, &style).unwrap();
+        gpu.restore().unwrap();
+        assert_eq!(gpu.read(), first, "cache hit changed the output");
+    }
+}
+
 /// Paths and text as coverage the GPU mixes: a stroke that crosses itself (its loop is covered once, not cut out),
 /// paths and text over the picture's edges, text over boxes and over text, a box drawn by the CPU engine (a clip by
 /// a rounded box) just before text.

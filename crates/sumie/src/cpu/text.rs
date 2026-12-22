@@ -247,6 +247,76 @@ pub(super) enum LayoutSize {
     Spaced(TextSpacing),
 }
 
+impl LayoutSize {
+    /// A legacy style retains its old line-height-derived em. Explicit styles use the
+    /// same request for measuring, painting, ink and editing.
+    pub(super) fn from_style(style: &fusuma_render::TextStyle) -> Self {
+        match style.font_size {
+            Some(em) => Self::Spaced(TextSpacing::new(
+                TextMetrics::new(em, style.size),
+                style.tracking_64,
+            )),
+            None => Self::Legacy(style.size),
+        }
+    }
+
+    pub(super) fn measure(
+        self,
+        e: &mut TextEngine,
+        text: &str,
+        font: fusuma_render::Font,
+    ) -> Option<fusuma_render::Size> {
+        match self {
+            Self::Legacy(size) => e.measure(text, font, size),
+            Self::Explicit(metrics) => e.measure_with_metrics(text, font, metrics),
+            Self::Spaced(spacing) => e.measure_with_spacing(text, font, spacing),
+        }
+    }
+
+    pub(super) fn caret(
+        self,
+        e: &mut TextEngine,
+        text: &str,
+        font: fusuma_render::Font,
+        at: usize,
+    ) -> Option<f32> {
+        match self {
+            Self::Legacy(size) => e.caret_x(text, font, size, at),
+            Self::Explicit(metrics) => e.caret_x_with_metrics(text, font, metrics, at),
+            Self::Spaced(spacing) => e.caret_x_with_spacing(text, font, spacing, at),
+        }
+    }
+
+    pub(super) fn index(
+        self,
+        e: &mut TextEngine,
+        text: &str,
+        font: fusuma_render::Font,
+        x: f32,
+    ) -> Option<usize> {
+        match self {
+            Self::Legacy(size) => e.index_at(text, font, size, x),
+            Self::Explicit(metrics) => e.index_at_with_metrics(text, font, metrics, x),
+            Self::Spaced(spacing) => e.index_at_with_spacing(text, font, spacing, x),
+        }
+    }
+
+    pub(super) fn selection(
+        self,
+        e: &mut TextEngine,
+        text: &str,
+        font: fusuma_render::Font,
+        lo: usize,
+        hi: usize,
+    ) -> Option<Vec<(f32, f32)>> {
+        match self {
+            Self::Legacy(size) => e.selection_spans(text, font, size, lo, hi),
+            Self::Explicit(metrics) => e.selection_spans_with_metrics(text, font, metrics, lo, hi),
+            Self::Spaced(spacing) => e.selection_spans_with_spacing(text, font, spacing, lo, hi),
+        }
+    }
+}
+
 /// A glyph to draw: its mask, and the device pixel its place starts at.
 pub(super) struct Placed<'a> {
     pub at: (i64, i64),
@@ -320,6 +390,7 @@ impl Glyphs {
 
     /// `text` laid out in `font` at `size` (from the engine's cache, not copied), when the engine has that font: `origin`
     /// gives where its top left goes from the layout (device pixels), and `each` is called with each glyph placed.
+    #[cfg(test)]
     pub(super) fn draw_layout(
         &mut self,
         text: &str,
@@ -376,10 +447,10 @@ impl Glyphs {
         let valid = core::cell::Cell::new(true);
         let mut ink = None;
         let mut overflow = false;
-        let found = self.draw_layout(
+        let found = self.draw_layout_kind(
             text,
             style.font,
-            style.size,
+            LayoutSize::from_style(style),
             style.color,
             |laid| {
                 advance.set(Some(laid.size));
@@ -907,6 +978,47 @@ mod tests {
             g.masks.entries.keys()
         );
         assert_eq!(g.hints.keys().map(|k| k.1).collect::<Vec<_>>(), [1058]);
+    }
+
+    #[test]
+    fn regression_explicit_typography_reuses_only_identical_glyph_masks() {
+        fn placed(g: &mut Glyphs, spacing: TextSpacing) -> Vec<((i64, i64), u64, Vec<u8>)> {
+            let mut placed = Vec::new();
+            assert!(g.draw_layout_kind(
+                "HH",
+                Font::Sans,
+                LayoutSize::Spaced(spacing),
+                Color::WHITE,
+                |_| Some((0.0, 0.0)),
+                |p| placed.push((p.at, p.mask.serial, p.mask.alpha.clone())),
+            ));
+            assert_eq!(placed.len(), 2);
+            placed
+        }
+
+        let mut glyphs = Glyphs::default();
+        let regular = TextSpacing::new(TextMetrics::new(16, 24), 0);
+        let tall = TextSpacing::new(TextMetrics::new(16, 32), 0);
+        let spaced = TextSpacing::new(TextMetrics::new(16, 24), 32);
+        let large = TextSpacing::new(TextMetrics::new(20, 24), 0);
+        let first = placed(&mut glyphs, regular);
+        let taller = placed(&mut glyphs, tall);
+        assert_eq!(first[0].1, taller[0].1);
+        assert_eq!(first[1].1, taller[1].1);
+        let shifted = placed(&mut glyphs, spaced);
+        assert_ne!(
+            first, shifted,
+            "fractional tracking must change placement or coverage"
+        );
+        let fresh = placed(&mut Glyphs::default(), spaced);
+        for (cached, cold) in shifted.iter().zip(&fresh) {
+            assert_eq!(cached.0, cold.0);
+            assert_eq!(cached.2, cold.2, "warm cache must match a cold mask");
+        }
+        assert_eq!(shifted, placed(&mut glyphs, spaced));
+        let enlarged = placed(&mut glyphs, large);
+        assert_ne!(first[0].1, enlarged[0].1, "em size changes the glyph mask");
+        assert_eq!(first, placed(&mut glyphs, regular));
     }
 
     #[test]

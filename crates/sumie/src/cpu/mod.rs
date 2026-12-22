@@ -2399,8 +2399,9 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
     /// Returns `Ok(None)` and draws nothing in the same unsupported cases as
     /// [`measure_text_with_metrics`](Self::measure_text_with_metrics), including affine
     /// transforms. Empty or transparent text still returns its measurement when supported.
-    /// This is a CPU `Embedded` API, not an opt-in for the `Renderer` trait or GPU. Its
-    /// legacy caret/selection methods use legacy sizing and do not match these metrics.
+    /// This inherent method is CPU-only. The standard [`Renderer`] operations on CPU and
+    /// GPU instead use the metrics in `style`; use the same metrics there to keep caret,
+    /// selection, ink, measurement and paint in agreement.
     ///
     /// # Errors
     /// Returns the target error if blending a glyph fails; earlier glyphs may already be painted.
@@ -3800,7 +3801,7 @@ where
         #[cfg(feature = "text")]
         if let Some(drawn) = self
             .run_time_text
-            .then(|| self.draw_laid(text, at, style, text::LayoutSize::Legacy(style.size)))
+            .then(|| self.draw_laid(text, at, style, text::LayoutSize::from_style(style)))
             .flatten()
         {
             return drawn.map(|_| ());
@@ -3881,7 +3882,7 @@ where
             .run_time_text
             .then(|| {
                 self.glyphs
-                    .with(|e| e.measure(text, style.font, style.size))
+                    .with(|e| text::LayoutSize::from_style(style).measure(e, text, style.font))
             })
             .flatten()
         {
@@ -3908,7 +3909,7 @@ where
             .run_time_text
             .then(|| {
                 self.glyphs
-                    .with(|e| e.caret_x(text, style.font, style.size, at))
+                    .with(|e| text::LayoutSize::from_style(style).caret(e, text, style.font, at))
             })
             .flatten()
         {
@@ -3922,8 +3923,9 @@ where
         if let Some(i) = self
             .run_time_text
             .then(|| {
-                self.glyphs
-                    .with(|e| e.index_at(text, style.font, style.size, x as f32))
+                self.glyphs.with(|e| {
+                    text::LayoutSize::from_style(style).index(e, text, style.font, x as f32)
+                })
             })
             .flatten()
         {
@@ -3944,8 +3946,9 @@ where
         if let Some(spans) = self
             .run_time_text
             .then(|| {
-                self.glyphs
-                    .with(|e| e.selection_spans(text, style.font, style.size, lo, hi))
+                self.glyphs.with(|e| {
+                    text::LayoutSize::from_style(style).selection(e, text, style.font, lo, hi)
+                })
             })
             .flatten()
         {
