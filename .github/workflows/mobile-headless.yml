@@ -1,0 +1,136 @@
+name: Mobile headless integration (opt-in)
+
+# Trusted current main/integration head only; never run PRs on native runners.
+# Android managed-device work requires a separately verified tap plan and a
+# provisioned Android/Gradle/KVM runner; it is deliberately not a passing job.
+# Lomiri preflight is not a running VM and is deliberately not a runtime job.
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Full current commit SHA of main or mobile-native-integration
+        required: true
+        type: string
+      target:
+        description: One independent native integration lane
+        required: true
+        type: choice
+        options: [ios, linux]
+      ios_device_type:
+        description: Installed Xcode device type identifier (required for iOS)
+        required: false
+        type: string
+      ios_runtime:
+        description: Installed Xcode iOS runtime identifier (required for iOS)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: '0.116.1'
+      - name: Require authorized ref and exact commit
+        env:
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          EXPECTED: ${{ inputs.expected_sha }}
+        run: nu scripts/ci/mobile_qualification.nu guard "$REF" "$SHA" "$EXPECTED"
+      - name: Require an explicitly supported target
+        env:
+          MOBILE_TARGET: ${{ inputs.target }}
+        run: >-
+          nu -c 'if $env.MOBILE_TARGET not-in [ios linux] { error make {msg: "unsupported mobile target"} }'
+      - run: nu scripts/tests/test_mobile_headless_workflow.nu
+
+  ios:
+    name: iOS Simulator (actual gallery)
+    needs: guard
+    if: inputs.target == 'ios'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: '0.116.1'
+      - run: rustup target add aarch64-apple-ios-sim
+      - run: cargo fetch --locked
+      - name: Run named XCUITest on an owned simulator
+        env:
+          IOS_DEVICE_TYPE: ${{ inputs.ios_device_type }}
+          IOS_RUNTIME: ${{ inputs.ios_runtime }}
+        run: nu scripts/ci/ios_simulator_ui.nu --device-type "$IOS_DEVICE_TYPE" --runtime "$IOS_RUNTIME" --output target/mobile-headless/ios
+      - name: Record exact checkout and simulator identifiers
+        env:
+          MOBILE_SHA: ${{ github.sha }}
+          IOS_DEVICE_TYPE: ${{ inputs.ios_device_type }}
+          IOS_RUNTIME: ${{ inputs.ios_runtime }}
+        run: >-
+          nu -c '{sha: $env.MOBILE_SHA, scope: "named-xcuitest-simulator-not-device", device_type: $env.IOS_DEVICE_TYPE, runtime: $env.IOS_RUNTIME} | to json | save target/mobile-headless/ios/ci-provenance.json'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-headless-ios-${{ github.sha }}
+          path: |
+            target/mobile-headless/ios/Results.xcresult
+            target/mobile-headless/ios/xcodebuild.stdout.log
+            target/mobile-headless/ios/xcodebuild.stderr.log
+            target/mobile-headless/ios/ci-provenance.json
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    name: Linux phone-sized compositor (not a shell qualification)
+    needs: guard
+    if: inputs.target == 'linux'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: '0.116.1'
+      - name: Install native build and headless compositor dependencies
+        run: nu scripts/ci/apt.nu sway grim
+      - run: cargo fetch --locked
+      - run: nu scripts/linux-mobile.nu build
+      - name: Run actual showcase on private headless Sway
+        run: nu scripts/mobile/linux_wayland.nu run --binary target/release/fusuma-showcase-mobile --output target/mobile-headless/linux
+      - name: Record exact checkout and binary hash
+        env:
+          MOBILE_SHA: ${{ github.sha }}
+        run: >-
+          nu -c '{sha: $env.MOBILE_SHA, scope: "headless-sway-window-geometry-only", binary_sha256: (open --raw target/release/fusuma-showcase-mobile | hash sha256)} | to json | save target/mobile-headless/linux/ci-provenance.json'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-headless-linux-${{ github.sha }}
+          path: |
+            target/mobile-headless/linux/result.json
+            target/mobile-headless/linux/portrait.png
+            target/mobile-headless/linux/landscape.png
+            target/mobile-headless/linux/sway.log
+            target/mobile-headless/linux/showcase.log
+            target/mobile-headless/linux/ci-provenance.json
+          if-no-files-found: error
+          retention-days: 7

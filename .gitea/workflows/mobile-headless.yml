@@ -1,0 +1,17 @@
+name: Mobile headless integration (not available on this forge)
+
+# No qualified isolated native runner matrix is provisioned here. Do not use
+# personal runners for untrusted PRs or convert missing prerequisites to skips.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unavailable:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require qualified headless runner
+        run: >-
+          nu -c 'error make {msg: "Unavailable on this forge; use qualified GitHub mobile headless lanes."}'

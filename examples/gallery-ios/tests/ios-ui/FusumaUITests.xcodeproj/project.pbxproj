@@ -1,0 +1,32 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1;
+ classes = {};
+ objectVersion = 56;
+ objects = {
+  A00000000000000000000001 = {isa = PBXProject; attributes = {LastUpgradeCheck = 1500; TargetAttributes = {A00000000000000000000005 = {CreatedOnToolsVersion = 15.0; }; A00000000000000000000006 = {CreatedOnToolsVersion = 15.0; TestTargetID = A00000000000000000000005; }; }; }; buildConfigurationList = A00000000000000000000010; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = A00000000000000000000002; productRefGroup = A00000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (A00000000000000000000005, A00000000000000000000006); };
+  A00000000000000000000002 = {isa = PBXGroup; children = (A00000000000000000000020, A00000000000000000000021, A00000000000000000000003); sourceTree = "<group>"; };
+  A00000000000000000000003 = {isa = PBXGroup; children = (A00000000000000000000022, A00000000000000000000023); name = Products; sourceTree = "<group>"; };
+  A00000000000000000000020 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ../../ios/main.m; sourceTree = "<group>"; };
+  A00000000000000000000021 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryUITests.swift; sourceTree = "<group>"; };
+  A00000000000000000000022 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = FusumaGallery.app; sourceTree = BUILT_PRODUCTS_DIR; };
+  A00000000000000000000023 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = GalleryUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+  A00000000000000000000024 = {isa = PBXBuildFile; fileRef = A00000000000000000000020; };
+  A00000000000000000000025 = {isa = PBXBuildFile; fileRef = A00000000000000000000021; };
+  A00000000000000000000030 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000024); runOnlyForDeploymentPostprocessing = 0; };
+  A00000000000000000000031 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000025); runOnlyForDeploymentPostprocessing = 0; };
+  A00000000000000000000032 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+  A00000000000000000000033 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+  A00000000000000000000005 = {isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000011; buildPhases = (A00000000000000000000030, A00000000000000000000032); buildRules = (); dependencies = (); name = FusumaGallery; productName = FusumaGallery; productReference = A00000000000000000000022; productType = "com.apple.product-type.application"; };
+  A00000000000000000000006 = {isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000012; buildPhases = (A00000000000000000000031, A00000000000000000000033); buildRules = (); dependencies = (A00000000000000000000035); name = GalleryUITests; productName = GalleryUITests; productReference = A00000000000000000000023; productType = "com.apple.product-type.bundle.ui-testing"; };
+  A00000000000000000000034 = {isa = PBXContainerItemProxy; containerPortal = A00000000000000000000001; proxyType = 1; remoteGlobalIDString = A00000000000000000000005; remoteInfo = FusumaGallery; };
+  A00000000000000000000035 = {isa = PBXTargetDependency; target = A00000000000000000000005; targetProxy = A00000000000000000000034; };
+  A00000000000000000000010 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000040); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+  A00000000000000000000011 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000041); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+  A00000000000000000000012 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000042); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+  A00000000000000000000040 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 15.0; }; };
+  A00000000000000000000041 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {PRODUCT_NAME = FusumaGallery; PRODUCT_BUNDLE_IDENTIFIER = org.fusuma.gallery.ios; INFOPLIST_FILE = ../../ios/Info.plist; CLANG_ENABLE_OBJC_ARC = YES; CODE_SIGNING_ALLOWED = NO; OTHER_LDFLAGS = ("$(inherited)", "$(FUSUMA_IOS_LIB)", "-framework", UIKit, "-framework", QuartzCore, "-framework", CoreGraphics, "-framework", Foundation); }; };
+  A00000000000000000000042 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {PRODUCT_NAME = GalleryUITests; PRODUCT_BUNDLE_IDENTIFIER = org.fusuma.gallery.ios.uitests; GENERATE_INFOPLIST_FILE = YES; SWIFT_VERSION = 5.0; TEST_TARGET_NAME = FusumaGallery; CODE_SIGNING_ALLOWED = NO; }; };
+ };
+ rootObject = A00000000000000000000001;
+}

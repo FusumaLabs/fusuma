@@ -68,3 +68,43 @@ verify ownership and final identity before publication. A successful package
 build does not prove display, keyboard, touch, accessibility or performance.
 Run `nu --no-config-file examples/showcase-mobile/ubuntu-touch/showcase/checks.nu`
 for static packaging/ABI checks; it does **not** build or execute this app.
+
+## Headless CI: prerequisite gate, not a VM test
+
+`nu scripts/mobile/ubuntu_touch_headless.nu run` deliberately fails: there is
+currently **no verified supported headless Ubuntu Touch/Lomiri VM image or
+reproducible guest-control protocol in this repository**. A Linux desktop
+session, Click archive review, or the adjacent QML probe is not a confined
+Fusuma run. Do not mark the lane green or substitute `QT_QPA_PLATFORM=offscreen`.
+
+For an owner-authorized private Linux runner, the following performs a
+**read-only prerequisite check only** (it does not launch a VM or install an
+app):
+
+```text
+nu scripts/mobile/ubuntu_touch_headless.nu preflight --arch arm64 --image /absolute/path/to/operator-supplied-image --image-sha256 <64-lowercase-hex> --click /absolute/path/to/showcase.click --click-sha256 <64-lowercase-hex>
+```
+
+This first candidate preflight expects an aarch64 Linux host with usable KVM,
+`qemu-system-aarch64`, `qemu-img`, `sha256sum`, `dpkg-deb`, `tar`, and the
+official `click-review`. The image and Click must be existing nonempty regular
+files with explicitly supplied hashes; the Click is inspected and reviewed by
+the existing real-package wrapper. The image is **not authenticated or booted**,
+and its hash does not establish that it is Ubuntu Touch, compatible with QEMU,
+or trustworthy. Provide an image only from an operator-approved source; the
+current check does not attest its provenance. Preflight completion is **not**
+VM support, app launch, confinement, or test evidence.
+
+To implement a real lane, first establish a legally obtainable, version-pinned
+Lomiri-capable Ubuntu Touch image and a documented supported headless boot mode
+on the selected runner, with isolated per-run writable storage and bounded
+teardown. Then establish a guest-side, noninteractive channel that can install
+the **same reviewed Click bytes**, launch its declared desktop entry normally,
+inspect the actual running process's AppArmor confinement, and drive and observe
+phone-size touch/scroll, keyboard composition and rotation. Record guest OS,
+architecture, shell, image/build identity, package digest, process/confinement,
+observations and nonzero test counts. All failures and missing outputs must be
+fatal; a self-reported receipt alone is not independent proof. Do not modify the
+guest to disable confinement. Until that is implemented and exercised on a
+trusted runner, the runtime lane remains unavailable and cannot satisfy 0.4.0
+Lomiri acceptance.
