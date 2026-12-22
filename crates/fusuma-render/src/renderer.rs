@@ -572,8 +572,10 @@ pub trait Renderer {
     /// Measures actual glyph-mask coverage alongside the layout advance, when supported.
     ///
     /// `at` is the same anchor, in current coordinates, as [`draw_text`](Self::draw_text).
-    /// Bounds are in device pixels after translation, before clipping. They describe nonzero
-    /// glyph-mask coverage, not necessarily changed pixels after alpha rounding or compositing.
+    /// Bounds are in the same caller coordinates as `at`, before clipping. They are measured at
+    /// the actual device placement, including the current translation and its effect on glyph
+    /// snapping, then expressed back in caller coordinates. They describe nonzero glyph-mask
+    /// coverage, not necessarily changed pixels after alpha rounding or compositing.
     /// A run skipped because it is empty or its foreground is fully transparent may report no ink.
     /// A supported empty run has `Some(metrics)` with `metrics.ink == None`; the outer `None`
     /// means unavailable, including backends or text paths that do not provide these metrics.

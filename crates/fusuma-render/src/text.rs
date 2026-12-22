@@ -3,7 +3,7 @@
 use crate::color::Color;
 use crate::geometry::Size;
 
-/// The half-open bounds of nonzero glyph-mask coverage in device pixels.
+/// The half-open bounds of nonzero glyph-mask coverage in the caller's coordinates.
 ///
 /// Coordinates are signed, so ink to the left of or above a text anchor is representable.
 /// These bounds are not clipped to the surface or the renderer's clip, and do not account for

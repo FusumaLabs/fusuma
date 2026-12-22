@@ -3864,12 +3864,17 @@ where
         {
             return None;
         }
-        self.glyphs.ink_metrics(
-            text,
-            at,
-            style,
-            (i64::from(self.state.tx), i64::from(self.state.ty)),
-        )
+        let (tx, ty) = (i64::from(self.state.tx), i64::from(self.state.ty));
+        // Placement is performed in device space, just as draw_text does; using a zero
+        // offset here could choose different snapped masks for large coordinates.
+        let mut metrics = self.glyphs.ink_metrics(text, at, style, (tx, ty))?;
+        if let Some(ink) = metrics.ink.as_mut() {
+            ink.left = ink.left.checked_sub(tx)?;
+            ink.right = ink.right.checked_sub(tx)?;
+            ink.top = ink.top.checked_sub(ty)?;
+            ink.bottom = ink.bottom.checked_sub(ty)?;
+        }
+        Some(metrics)
     }
 
     fn measure_text(&self, text: &str, style: &TextStyle) -> Size {

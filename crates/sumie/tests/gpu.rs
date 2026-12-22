@@ -798,7 +798,37 @@ fn runtime_text_ink_metrics_are_forwarded_to_the_cpu_glyph_engine() {
     let style = TextStyle::new(64, Color::WHITE).font(Font::SansBold);
     let at = Point::new(64, 40);
     let expected = cpu.measure_text_ink("ÎÉlévation Î", at, &style).unwrap();
-    assert!(expected.ink.is_some());
+    let ink = expected.ink.unwrap();
+    cpu.clear(Color::BLACK).unwrap();
+    cpu.draw_text("ÎÉlévation Î", at, &style).unwrap();
+    let mut device = None::<fusuma_render::TextInkBounds>;
+    for y in 0..128 {
+        for x in 0..640 {
+            if cpu.pixel(x, y).unwrap() == Color::BLACK {
+                continue;
+            }
+            let (x, y) = (i64::from(x), i64::from(y));
+            device = Some(match device {
+                None => fusuma_render::TextInkBounds {
+                    left: x,
+                    top: y,
+                    right: x + 1,
+                    bottom: y + 1,
+                },
+                Some(b) => fusuma_render::TextInkBounds {
+                    left: b.left.min(x),
+                    top: b.top.min(y),
+                    right: b.right.max(x + 1),
+                    bottom: b.bottom.max(y + 1),
+                },
+            });
+        }
+    }
+    let device = device.expect("runtime text must draw visible ink");
+    assert_eq!(
+        (ink.left + 3, ink.top + 4, ink.right + 3, ink.bottom + 4),
+        (device.left, device.top, device.right, device.bottom)
+    );
     assert_eq!(
         gpu.measure_text_ink("ÎÉlévation Î", at, &style),
         Some(expected)

@@ -49,26 +49,53 @@ fn actual_ink(r: &Rgba) -> Option<TextInkBounds> {
 #[test]
 fn runtime_metrics_match_rendered_pixels_for_alignment_and_translation() {
     for align in [Align::Left, Align::Center, Align::Right] {
-        let mut r = surface();
-        r.translate(3, 4).unwrap();
-        let style = TextStyle::new(64, Color::WHITE)
-            .font(Font::SansBold)
-            .aligned(align);
-        let metrics = r
-            .measure_text_ink(TEXT, ANCHOR, &style)
-            .expect("runtime glyphs");
-        assert_eq!(metrics.advance, r.measure_text(TEXT, &style));
-        r.draw_text(TEXT, ANCHOR, &style).unwrap();
-        assert_eq!(metrics.ink, actual_ink(&r), "alignment {align:?}");
-        let ink = metrics.ink.expect("accented text has ink");
-        let left = fusuma_render::left_edge(ANCHOR.x, metrics.advance.w, align);
-        let left = i64::from(left) + 3;
-        assert!(ink.left < left, "fixture has signed left overhang: {ink:?}");
-        assert!(
-            ink.right > left + i64::from(metrics.advance.w),
-            "fixture has right overhang: {ink:?}"
-        );
+        for (dx, dy) in [(0, 0), (3, 4), (-17, -11)] {
+            let mut r = surface();
+            r.translate(dx, dy).unwrap();
+            let style = TextStyle::new(64, Color::WHITE)
+                .font(Font::SansBold)
+                .aligned(align);
+            let metrics = r
+                .measure_text_ink(TEXT, ANCHOR, &style)
+                .expect("runtime glyphs");
+            assert_eq!(metrics.advance, r.measure_text(TEXT, &style));
+            r.draw_text(TEXT, ANCHOR, &style).unwrap();
+            let ink = metrics.ink.expect("accented text has ink");
+            let device_ink = TextInkBounds {
+                left: ink.left + i64::from(dx),
+                top: ink.top + i64::from(dy),
+                right: ink.right + i64::from(dx),
+                bottom: ink.bottom + i64::from(dy),
+            };
+            assert_eq!(Some(device_ink), actual_ink(&r), "{align:?} at {dx},{dy}");
+            let left = i64::from(fusuma_render::left_edge(ANCHOR.x, metrics.advance.w, align));
+            assert!(ink.left < left, "fixture has signed left overhang: {ink:?}");
+            assert!(
+                ink.right > left + i64::from(metrics.advance.w),
+                "fixture has right overhang: {ink:?}"
+            );
+        }
     }
+}
+
+#[test]
+fn caller_bounds_use_the_actual_translated_placement() {
+    // The local anchor is outside the runtime glyph precision boundary, but
+    // its translated placement is on-screen. Querying at zero translation
+    // would refuse the run even though drawing it here is supported.
+    let mut r = surface();
+    let dx = -(1 << 22);
+    let at = Point::new((1 << 22) + 450, 40);
+    let style = TextStyle::new(64, Color::WHITE).font(Font::SansBold);
+    assert_eq!(r.measure_text_ink(TEXT, at, &style), None);
+    r.translate(dx, 0).unwrap();
+    let ink = r.measure_text_ink(TEXT, at, &style).unwrap().ink.unwrap();
+    r.draw_text(TEXT, at, &style).unwrap();
+    let device_ink = actual_ink(&r).unwrap();
+    assert_eq!(ink.left + i64::from(dx), device_ink.left);
+    assert_eq!(ink.right + i64::from(dx), device_ink.right);
+    assert_eq!(ink.top, device_ink.top);
+    assert_eq!(ink.bottom, device_ink.bottom);
 }
 
 #[test]
