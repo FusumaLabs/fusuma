@@ -11,7 +11,7 @@ use fusuma::{App, FormFactor, Screen};
 use fusuma_gallery::{Page, Showcase};
 
 /// `(name, width, height, embed, touch)`: the sizes the site's frames and a browser window have.
-const SIZES: [(&str, u32, u32, bool, bool); 14] = [
+const SIZES: [(&str, u32, u32, bool, bool); 16] = [
     ("frame 320", 320, 448, true, true),
     ("frame 350", 350, 448, true, true),
     ("frame 390", 390, 700, true, true),
@@ -20,6 +20,8 @@ const SIZES: [(&str, u32, u32, bool, bool); 14] = [
     ("frame 768", 768, 600, true, false),
     ("frame 1100", 1100, 448, true, false),
     ("frame 2560", 2560, 900, true, false),
+    ("app 320", 320, 640, false, true),
+    ("app landscape", 844, 390, false, true),
     ("app 360", 360, 780, false, true),
     ("app 390", 390, 844, false, true),
     ("app 500", 500, 800, false, false),

@@ -15,9 +15,9 @@ import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 
 /**
- * Opt-in keyboard-owning view. This is not installed by NativeActivity yet.
- * The host must place it in the activity view hierarchy, connect a real transport,
- * and coordinate winit's keyboard ownership before calling activate().
+ * Opt-in keyboard-owning view installed by FusumaInputActivity only after an
+ * explicit native focus notification. The host must coordinate winit's competing
+ * keyboard ownership before requesting activation.
  */
 public final class FusumaInputView extends View {
     public static final int SELECT = 1;
@@ -98,18 +98,19 @@ public final class FusumaInputView extends View {
     }
 
     /** UI thread only. Session must be a nonzero, never-reused focus token. */
-    public void activate(long session) {
+    public boolean activate(long session) {
         requireUi();
         if (closed || session == 0 || activeSession != 0) throw new IllegalStateException("session unavailable");
         activeSession = session;
         if (!requestFocus()) {
             activeSession = 0;
             transport.close(session);
-            return;
+            return false;
         }
         InputMethodManager imm = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
         imm.restartInput(this);
         imm.showSoftInput(this, 0);
+        return true;
     }
 
     /** UI thread only. Invalidate this session before the focused editor changes. */

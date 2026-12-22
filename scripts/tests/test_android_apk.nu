@@ -1,7 +1,7 @@
 #!/usr/bin/env nu
 use std/assert
 use runner.nu *
-use ../android.nu [checked validate_archive validate_archive_entries validate_libraries build_java_dex validate_bridge_manifest]
+use ../android.nu [checked validate_archive validate_archive_entries validate_libraries build_java_dex validate_bridge_manifest apk_build_plan]
 
 const SCRIPT = (path self | path dirname | path join '..' android.nu)
 
@@ -144,6 +144,25 @@ def 'test Android Java bridge: manifest is explicit and matches activity' [] {
     }
     assert error {|| validate_bridge_manifest examples/showcase-mobile/android/AndroidManifest.xml dev.example.Entry }
     rm -r $root
+}
+
+def 'test Android editor APK: explicit opt-in binds manifest Java feature and output' [] {
+    let default = (apk_build_plan false null null null)
+    assert equal $default.java false
+    assert equal $default.cargo_features []
+    assert equal $default.output fusuma.apk
+    let editor = (apk_build_plan true null null null)
+    assert $editor.java
+    assert equal $editor.cargo_features ['--features' android-editor-bridge]
+    assert equal $editor.output fusuma-editor.apk
+    assert not ($editor.output == $default.output)
+    validate_bridge_manifest $editor.manifest $editor.entry
+    assert (($editor.sources | path join dev dodaitech fusuma showcase FusumaInputActivity.java) | path exists)
+    assert error {|| apk_build_plan true 'sources' 'dev.example.Entry' 'manifest' }
+    assert error {|| apk_build_plan false 'sources' null null }
+    let generic = (apk_build_plan false 'sources' 'dev.example.Entry' 'manifest')
+    assert equal $generic.cargo_features []
+    assert equal $generic.output fusuma.apk
 }
 
 def 'test Android Java bridge: dex names are exact' [] {

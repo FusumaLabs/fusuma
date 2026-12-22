@@ -48,7 +48,11 @@ export def commands []: nothing -> list<record> {
         {kind: doctor, name: $name, args: [-p fusuma-doctor --test doctor]}
     })
     let declarative = [{kind: declarative, name: declarative_text_round_trip_invalidates_guard_in_same_focus_session, args: [-p fusuma --test editor_generation]}]
-    [...$fixed ...$alloc ...$shaped ...$ios_tests ...$bridge ...$android ...$ios_native ...$cancellable ...$doctor ...$declarative] | each {|entry|
+    let focus = [{kind: transport, name: 'wake_tests::android_editor_focus_transitions_track_owner_epoch_blur_and_resume', args: [-p fusuma-platform-desktop --lib]}]
+    let gallery = ([mobile_gallery_pages_and_parts_are_reachable_in_phone_viewports mobile_gallery_page_scrolls_by_pointer_drag mobile_gallery_focused_field_survives_keyboard_inset] | each {|name|
+        {kind: gallery, name: $'tests::($name)', args: [-p fusuma-gallery --lib]}
+    })
+    [...$fixed ...$alloc ...$shaped ...$ios_tests ...$bridge ...$android ...$ios_native ...$cancellable ...$doctor ...$declarative ...$focus ...$gallery] | each {|entry|
         $entry | upsert command [...$base ...$entry.args -- --exact $entry.name]
     }
 }

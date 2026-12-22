@@ -41,11 +41,14 @@ fn android_main(android: winit::platform::android::activity::AndroidApp) {
             .with_tag("fusuma"),
     );
     #[cfg(feature = "android-editor-bridge")]
+    let (publish_editor, editor_focus) = android_editor::callbacks(android.clone());
+    #[cfg(feature = "android-editor-bridge")]
     let run = fusuma_platform_desktop::run_android_with_editor(
-        android,
+        android.clone(),
         Showcase::new,
         options(),
-        android_editor::publish,
+        publish_editor,
+        editor_focus,
     );
     #[cfg(not(feature = "android-editor-bridge"))]
     let run = fusuma_platform_desktop::run_android(android, Showcase::new, options());

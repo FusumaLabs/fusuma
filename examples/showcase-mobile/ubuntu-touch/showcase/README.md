@@ -32,20 +32,36 @@ for target/container setup; Qt's [QQuickPaintedItem](https://doc.qt.io/qt-5/qqui
 and [QInputMethodEvent](https://doc.qt.io/qt-5/qinputmethodevent.html) define the
 window/committed text adapter used here.
 
-From the repository root, using an already provisioned Clickable installation:
+From the repository root on an authorized Linux build host, with Clickable, its
+Focal SDK/container and target-architecture Rust cache already provisioned, plus
+`dpkg-deb`, `tar`, and the official `click-review` command, run:
 
 ```text
-clickable -c examples/showcase-mobile/ubuntu-touch/showcase/clickable.yaml build --arch arm64
-clickable -c examples/showcase-mobile/ubuntu-touch/showcase/clickable.yaml review
-clickable -c examples/showcase-mobile/ubuntu-touch/showcase/clickable.yaml install
-clickable -c examples/showcase-mobile/ubuntu-touch/showcase/clickable.yaml launch
+nu scripts/mobile/ubuntu_touch_click.nu build --arch arm64 --click <expected-new-click-path>
 ```
 
-The source manifest uses Clickable's `@CLICK_ARCH@` placeholder: inspect the
-**built Click's** manifest and executable, and require `arm64` for an ARM64
-build. The placeholder and static check alone do not prove substitution or the
-executable's architecture. Clickable's [build documentation](https://clickable-ut.dev/en/latest/commands.html#build)
-describes this substitution and its automatic post-build review. Check the
+The path must be the *actual* output location for the provisioned Clickable
+version and must not already exist. The command invokes Clickable, requires that
+path to be created, checks the built archive's identity, AppArmor policy, desktop
+entry and ELF architecture, then invokes `click-review` and hashes the package.
+The Rust build is locked/offline; Clickable's container preparation is separate
+and is not guaranteed offline. `armhf` may be selected instead of `arm64` when
+its SDK, linker and target cache have been prepared. Check an existing trusted
+artifact separately with:
+
+```text
+nu scripts/mobile/ubuntu_touch_click.nu review <click-path> --arch arm64
+```
+
+Do not treat passing review as install, runtime, or device acceptance. Installation
+and launch are separate operator actions only after the package is reviewed.
+
+The source manifest uses Clickable's `@CLICK_ARCH@` placeholder. The wrapper
+checks the **built Click's** manifest and ELF header, but this does not establish
+Qt ABI, loader or runtime compatibility. Clickable's [build documentation](https://clickable-ut.dev/en/latest/commands.html#build)
+describes substitution and automatic post-build review; this wrapper also runs
+the official reviewer explicitly. The wrapper and Clickable command remain
+unverified against a real SDK/Click. Check the
 installed Click identity, architecture, expected binary and active AppArmor confinement. Never disable confinement or review. The name
 `showcase.fusumalabs`, maintainer and 0.1.0 package version are provisional;
 verify ownership and final identity before publication. A successful package

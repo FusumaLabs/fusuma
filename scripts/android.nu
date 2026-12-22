@@ -125,13 +125,37 @@ export def build_java_dex [sources: string, entry: string, work: string, android
     $dex
 }
 
-def "main build" [--java-sources: string, --java-entry: string, --bridge-manifest: string] {
-    let bridge = ($java_sources != null or $java_entry != null or $bridge_manifest != null)
-    if $bridge and ($java_sources == null or $java_entry == null or $bridge_manifest == null) {
+# A named opt-in ties the Java entry point and manifest to the matching Rust JNI
+# feature and a separate output. Generic Java packaging remains independent.
+export def apk_build_plan [editor_bridge: bool, java_sources: any, java_entry: any, bridge_manifest: any] {
+    let generic = ($java_sources != null or $java_entry != null or $bridge_manifest != null)
+    if $editor_bridge and $generic {
+        error make {msg: '--editor-bridge cannot be combined with generic Java bridge options'}
+    }
+    if $generic and ($java_sources == null or $java_entry == null or $bridge_manifest == null) {
         error make {msg: 'Java bridge requires --java-sources, --java-entry and --bridge-manifest together'}
     }
-    let manifest = if $bridge { $bridge_manifest | path expand --strict } else { 'examples/showcase-mobile/android/AndroidManifest.xml' }
-    if $bridge { validate_bridge_manifest $manifest $java_entry }
+    if $editor_bridge {
+        {
+            java: true
+            sources: 'examples/showcase-mobile/android/java'
+            entry: 'dev.dodaitech.fusuma.showcase.FusumaInputActivity'
+            manifest: 'examples/showcase-mobile/android/AndroidManifest.input.xml'
+            cargo_features: ['--features' 'android-editor-bridge']
+            output: 'fusuma-editor.apk'
+        }
+    } else if $generic {
+        {java: true, sources: $java_sources, entry: $java_entry, manifest: $bridge_manifest, cargo_features: [], output: 'fusuma.apk'}
+    } else {
+        {java: false, sources: null, entry: null, manifest: 'examples/showcase-mobile/android/AndroidManifest.xml', cargo_features: [], output: 'fusuma.apk'}
+    }
+}
+
+def "main build" [--editor-bridge, --java-sources: string, --java-entry: string, --bridge-manifest: string] {
+    let plan = (apk_build_plan $editor_bridge $java_sources $java_entry $bridge_manifest)
+    let bridge = $plan.java
+    let manifest = ($plan.manifest | path expand --strict)
+    if $bridge { validate_bridge_manifest $manifest $plan.entry }
     let sdk = (sdk)
     let ndk = if ($env.ANDROID_NDK_HOME? | default '' | is-not-empty) { $env.ANDROID_NDK_HOME } else { newest ($sdk | path join ndk) }
     let tools = (newest ($sdk | path join build-tools))
@@ -147,11 +171,11 @@ def "main build" [--java-sources: string, --java-entry: string, --bridge-manifes
     let lib = ($work | path join lib)
     print $'Android staging directory: ($work)'
     with-env {ANDROID_NDK_HOME: $ndk} {
-        checked cargo ndk '-t' arm64-v8a '-t' x86_64 '-o' $lib build '--locked' '--offline' '--jobs' 2 '--release' '-p' fusuma-showcase-mobile | ignore
+        checked cargo ndk '-t' arm64-v8a '-t' x86_64 '-o' $lib build '--locked' '--offline' '--jobs' 2 '--release' '-p' fusuma-showcase-mobile ...$plan.cargo_features | ignore
     }
     let libs = (validate_libraries $lib)
     let dex = if $bridge {
-        let result = (build_java_dex $java_sources $java_entry $work ($platform | path join android.jar) 'javac' ($tools | path join d8))
+        let result = (build_java_dex $plan.sources $plan.entry $work ($platform | path join android.jar) 'javac' ($tools | path join d8))
         cp $result ($work | path join classes.dex)
         $work | path join classes.dex
     } else { null }
@@ -173,8 +197,8 @@ def "main build" [--java-sources: string, --java-entry: string, --bridge-manifes
     checked ($tools | path join apksigner) verify '--verbose' $signed | ignore
     checked ($tools | path join zipalign) '-c' '-P' 16 4 $signed | ignore
     if $bridge { validate_archive $signed $libs --dex $dex } else { validate_archive $signed $libs }
-    mv --force $signed ($out | path join fusuma.apk)
-    print $'Built debug-signed ($out | path join fusuma.apk); retained intermediate files in ($work)'
+    mv --force $signed ($out | path join $plan.output)
+    print $'Built debug-signed ($out | path join $plan.output); retained intermediate files in ($work)'
 }
 
 def "main run" [] {

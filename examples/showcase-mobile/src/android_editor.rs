@@ -21,6 +21,9 @@ use jni::{
 
 const WAIT: Duration = Duration::from_secs(2);
 static NEXT_HANDLE: AtomicU64 = AtomicU64::new(1);
+static ACTIVE_HANDLE: AtomicU64 = AtomicU64::new(0);
+static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
+static NEXT_SERIAL: AtomicU64 = AtomicU64::new(1);
 static REGISTRY: OnceLock<Mutex<Option<Endpoint>>> = OnceLock::new();
 fn registry() -> &'static Mutex<Option<Endpoint>> {
     REGISTRY.get_or_init(|| Mutex::new(None))
@@ -49,11 +52,31 @@ impl Drop for Busy {
     }
 }
 
+/// A callback pair belongs to one AndroidApp. An old activity's late suspend
+/// must never retire a newer activity's endpoint.
+pub(crate) fn callbacks(
+    app: winit::platform::android::activity::AndroidApp,
+) -> (impl FnMut(Option<Client>), impl FnMut(Option<(u32, u64)>)) {
+    let handle = Arc::new(AtomicU64::new(0));
+    let publish_handle = handle.clone();
+    let publish = move |client| publish(&publish_handle, client);
+    (publish, focus_callback(app, handle))
+}
+
 /// Called by winit on resume/suspend. Each resume invalidates old handles.
-pub(crate) fn publish(client: Option<Client>) {
+fn publish(owner: &AtomicU64, client: Option<Client>) {
     let Ok(mut slot) = registry().lock() else {
         return;
     };
+    if client.is_none() {
+        let old = owner.swap(0, Ordering::AcqRel);
+        if slot.as_ref().is_none_or(|endpoint| endpoint.handle != old) {
+            return;
+        }
+    } else {
+        owner.store(0, Ordering::Release);
+    }
+    ACTIVE_HANDLE.store(0, Ordering::Release);
     if let Some(session) = session_slot().load_full() {
         session.admission.close();
     }
@@ -70,28 +93,96 @@ pub(crate) fn publish(client: Option<Client>) {
                 client,
                 last_session: 0,
             });
+            owner.store(handle, Ordering::Release);
+            ACTIVE_HANDLE.store(handle, Ordering::Release);
         }
     }
 }
 
 fn current_handle() -> i64 {
-    registry()
-        .try_lock()
-        .ok()
-        .and_then(|slot| slot.as_ref().and_then(|v| i64::try_from(v.handle).ok()))
-        .unwrap_or(0)
+    i64::try_from(ACTIVE_HANDLE.load(Ordering::Acquire)).unwrap_or(0)
 }
 
-// Must precede Java activate(). No lazy session creation on the IME worker:
-// otherwise close can race an unregistered initial snapshot.
-fn open(handle: i64, session: i64) -> bool {
+fn next_positive(counter: &AtomicU64) -> Option<i64> {
+    let value = counter
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+            (n < i64::MAX as u64).then_some(n + 1)
+        })
+        .ok()?;
+    i64::try_from(value).ok().filter(|n| *n > 0)
+}
+
+/// The app thread closes the old admission *before* posting the new UI request.
+/// AndroidApp owns the borrowed global Activity reference for this closure's life.
+fn focus_callback(
+    app: winit::platform::android::activity::AndroidApp,
+    owner: Arc<AtomicU64>,
+) -> impl FnMut(Option<(u32, u64)>) {
+    let mut active: Option<(i64, i64)> = None;
+    move |focused| {
+        if let Some((handle, session)) = active.take() {
+            close(handle, session);
+            notify_activity(&app, handle, session, false);
+        }
+        if focused.is_some() {
+            let handle = i64::try_from(owner.load(Ordering::Acquire)).unwrap_or(0);
+            if handle != 0
+                && current_handle() == handle
+                && let Some(session) = next_positive(&NEXT_SESSION)
+            {
+                if register_session(handle, session) {
+                    active = Some((handle, session));
+                    notify_activity(&app, handle, session, true);
+                }
+            }
+        }
+    }
+}
+
+fn notify_activity(
+    app: &winit::platform::android::activity::AndroidApp,
+    handle: i64,
+    session: i64,
+    focused: bool,
+) {
+    let Some(serial) = next_positive(&NEXT_SERIAL) else {
+        return;
+    };
+    // SAFETY: AndroidApp owns this VM and activity global reference for its lifetime;
+    // the closure retains an AndroidApp clone and neither JNI reference is deleted here.
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        let raw: jni::sys::jobject = app.activity_as_ptr().cast();
+        let activity = unsafe { env.as_cast_raw::<jni::refs::Global<JObject>>(&raw)? };
+        env.call_method(
+            activity.as_ref(),
+            jni_str!("requestEditorFocus"),
+            jni_sig!("(JJJZ)V"),
+            &[
+                JValue::Long(handle),
+                JValue::Long(session),
+                JValue::Long(serial),
+                JValue::Bool(u8::from(focused)),
+            ],
+        )?;
+        Ok(())
+    });
+    if let Err(error) = result {
+        log::error!("Android editor focus callback failed: {error:?}");
+    }
+}
+
+// App-thread only, before posting the UI focus request. Replacing the slot is
+// safe while the old worker is resolving: Busy and the request retain the old
+// Session/Admission Arcs, and focus_callback closed that admission first.
+fn register_session(handle: i64, session: i64) -> bool {
     let (Ok(handle), Ok(session)) = (u64::try_from(handle), u64::try_from(session)) else {
         return false;
     };
     if handle == 0 || session == 0 {
         return false;
     }
-    let Ok(mut slot) = registry().try_lock() else {
+    let Ok(mut slot) = registry().lock() else {
         return false;
     };
     let Some(endpoint) = slot.as_mut().filter(|v| v.handle == handle) else {
@@ -99,11 +190,6 @@ fn open(handle: i64, session: i64) -> bool {
     };
     if session <= endpoint.last_session {
         return false;
-    }
-    if let Some(old) = session_slot().load_full() {
-        if !old.admission.settled() || old.busy.load(Ordering::Acquire) {
-            return false;
-        }
     }
     endpoint.last_session = session;
     session_slot().store(Some(Arc::new(Session {
@@ -114,6 +200,17 @@ fn open(handle: i64, session: i64) -> bool {
         snapshot: Mutex::new(None),
     })));
     true
+}
+
+// Java only validates the already-published session. It must never create a
+// session, since a queued UI focus request may arrive after the app blurred.
+fn open(handle: i64, session: i64) -> bool {
+    current_handle() == handle
+        && session_slot().load_full().is_some_and(|s| {
+            i64::try_from(s.handle).ok() == Some(handle)
+                && i64::try_from(s.id).ok() == Some(session)
+                && s.admission.is_open()
+        })
 }
 
 fn begin(handle: i64, session: i64) -> Option<(Client, Busy)> {
@@ -391,4 +488,44 @@ pub extern "system" fn Java_dev_dodaitech_fusuma_showcase_NativeEditorTransport_
         Ok(())
     })
     .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::task::{Wake, Waker};
+
+    struct WakeNothing;
+    impl Wake for WakeNothing {
+        fn wake(self: Arc<Self>) {}
+    }
+
+    #[test]
+    fn preregistered_sessions_refuse_late_open_and_old_activity_suspend() {
+        let owner1 = AtomicU64::new(0);
+        let owner2 = AtomicU64::new(0);
+        let waker = Waker::from(Arc::new(WakeNothing));
+        let (client1, _host1) = fusuma_platform_desktop::editor_bridge::channel(waker.clone());
+        publish(&owner1, Some(client1));
+        let h1 = i64::try_from(owner1.load(Ordering::Acquire)).expect("handle");
+        assert!(register_session(h1, 1));
+        assert!(open(h1, 1));
+        let old = session_slot().load_full().expect("session");
+        close(h1, 1);
+        assert!(!open(h1, 1));
+        assert!(register_session(h1, 2));
+        assert!(!old.admission.is_open());
+        assert!(!open(h1, 1));
+        assert!(open(h1, 2));
+        let (client2, _host2) = fusuma_platform_desktop::editor_bridge::channel(waker);
+        publish(&owner2, Some(client2));
+        let h2 = i64::try_from(owner2.load(Ordering::Acquire)).expect("handle");
+        assert_ne!(h1, h2);
+        publish(&owner1, None);
+        assert_eq!(current_handle(), h2);
+        assert!(register_session(h2, 3));
+        assert!(open(h2, 3));
+        publish(&owner2, None);
+        assert!(!open(h2, 3));
+    }
 }

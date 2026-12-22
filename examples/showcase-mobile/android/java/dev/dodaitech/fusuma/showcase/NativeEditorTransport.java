@@ -15,7 +15,7 @@ public final class NativeEditorTransport implements FusumaInputView.Transport {
     private static native FusumaInputView.Snapshot nativeSnapshot(long handle, long session);
     private static native FusumaInputView.EditResult nativeEdit(
             long handle, long session, long revision, int operation, String text, int a, int b);
-    private static native void nativeClose(long handle, long session);
+    static native void nativeClose(long handle, long session);
 
     @Override public FusumaInputView.Snapshot snapshot(long session) {
         return nativeSnapshot(handle, session);

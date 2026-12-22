@@ -17,6 +17,7 @@ extern const uint32_t *fusuma_ios_pixels(const Host *host, uint32_t width, uint3
 
 #import "accessibility.m"
 #import "text_input.m"
+#import "keyboard_inset.h"
 
 @interface GalleryView : UIView
 @end
@@ -29,6 +30,8 @@ extern const uint32_t *fusuma_ios_pixels(const Host *host, uint32_t width, uint3
     UIImage *_image;
     UITouch *_activeTouch;
     CGFloat _keyboardHeight;
+    CGRect _keyboardScreenRect;
+    BOOL _hasKeyboardFrame;
     CFTimeInterval _lastTime;
 }
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -59,25 +62,31 @@ extern const uint32_t *fusuma_ios_pixels(const Host *host, uint32_t width, uint3
         [_link invalidate];
         _link = nil;
         _lastTime = 0;
+        _hasKeyboardFrame = NO;
+        _keyboardHeight = 0;
     } else if (!_link) {
         _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
         _link.preferredFramesPerSecond = 30;
         [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     }
+    if (self.window) [self syncDisplay];
 }
 - (void)resignActive:(NSNotification *)note { (void)note; _link.paused = YES; _lastTime = 0; }
 - (void)becomeActive:(NSNotification *)note { (void)note; _lastTime = 0; _link.paused = NO; }
 - (void)keyboardChanged:(NSNotification *)note {
-    CGRect screenRect = [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
-    CGRect rect = [self convertRect:screenRect fromView:nil];
-    CGRect overlap = CGRectIntersection(self.bounds, rect);
-    _keyboardHeight = CGRectIsNull(overlap) ? 0 : CGRectGetHeight(overlap);
+    NSValue *frame = note.userInfo[UIKeyboardFrameEndUserInfoKey];
+    _hasKeyboardFrame = frame != nil;
+    _keyboardScreenRect = frame ? frame.CGRectValue : CGRectNull;
     [self syncDisplay];
 }
 - (void)layoutSubviews { [super layoutSubviews]; _textInput.frame = self.bounds; [self syncDisplay]; }
 - (void)safeAreaInsetsDidChange { [super safeAreaInsetsDidChange]; [self syncDisplay]; }
 - (void)syncDisplay {
-    CGFloat scale = self.window.screen.scale ?: UIScreen.mainScreen.scale;
+    UIWindow *window = self.window;
+    _keyboardHeight = window && _hasKeyboardFrame
+        ? FusumaKeyboardBottomInset(self.bounds, [self convertRect:_keyboardScreenRect fromCoordinateSpace:window.screen.coordinateSpace])
+        : 0;
+    CGFloat scale = window.screen.scale ?: UIScreen.mainScreen.scale;
     UIEdgeInsets i = self.safeAreaInsets;
     fusuma_ios_display(_host, self.bounds.size.width, self.bounds.size.height, scale, i.top, i.right, i.bottom, i.left, _keyboardHeight);
 }

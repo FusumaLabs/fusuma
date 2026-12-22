@@ -13,6 +13,17 @@ nu scripts/ios.nu run         # build the simulator app, install and start it
 
 Android needs the SDK, NDK, `cargo-ndk`, `zip`, `unzip`, an existing `~/.android/debug.keystore`, and the Rust targets `aarch64-linux-android` and `x86_64-linux-android`. Populate the locked Cargo cache before building: the script uses `--locked --offline --jobs 2`. It stages each build in a fresh directory, checks both native ELF architectures and packaged bytes, then aligns and verifies the debug-signed APK. The retained staging path is printed. The APK is for local development; it is **not** release-signed. For iOS the script needs `aarch64-apple-ios-sim` and an iOS simulator runtime. The renderer is chosen as on the desktop: sumie.
 
+### Experimental Android editor host
+
+The `android-editor-bridge` feature and separate input-activity manifest wire the
+focused editor to a Java-owned `InputConnection`, without changing the default
+NativeActivity APK. Focus sessions are registered on the app thread before the
+UI request and invalidated before a new focus or suspension. Raw hardware keys
+are currently withheld while an editor is focused to avoid duplicate insertion;
+software keyboard deletion and complete composition behavior remain incomplete.
+This path has not been linked, installed, or tested on an emulator or device.
+A build or Java fixture is not IME acceptance.
+
 ## Android device acceptance
 
 The NativeActivity uses the desktop winit host. Its source routes winit touch events through a single pointer owner, forwards IME commit/preedit, updates the window-derived content insets, and parks the application while the surface is suspended. Source routing does not prove that an Android keyboard or device supplies the expected events. Before marking a version supported, record the exact revision and APK hash, Android version, device/ABI, density and renderer, and exercise on a physical phone:

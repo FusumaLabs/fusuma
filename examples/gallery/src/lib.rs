@@ -5778,6 +5778,173 @@ mod tests {
         (s, r)
     }
 
+    /// Headless gallery layout only: insets model a keyboard occluding the bottom of the
+    /// surface. This does not start a host, keyboard, compositor or device.
+    #[test]
+    fn mobile_gallery_pages_and_parts_are_reachable_in_phone_viewports() {
+        let profiles = [
+            ("narrow portrait", 320, 640, 0),
+            ("portrait", 390, 844, 0),
+            ("landscape", 844, 390, 0),
+            ("keyboard inset", 390, 844, 300),
+        ];
+        for (profile, w, h, bottom) in profiles {
+            let mut s = Showcase::new(w, h);
+            s.send(Msg::Sliding(false));
+            App::screen(
+                &mut s,
+                fusuma::Screen::new(w, h)
+                    .with_form_factor(fusuma::FormFactor::Phone)
+                    .with_system_insets(fusuma::Insets {
+                        top: 0,
+                        right: 0,
+                        bottom,
+                        left: 0,
+                    }),
+            );
+            App::density(&mut s, fusuma::Density::Comfortable);
+            s.set_page(Page::ALL[0]);
+            let mut r = fusuma::sumie::new(w, h).unwrap();
+            for (index, page) in Page::ALL.iter().enumerate() {
+                s.frame(&mut r).unwrap();
+                assert_eq!(s.page(), *page, "{profile}: page {index}");
+                let content = s.find(wid::CONTENT).expect("page content");
+                let viewport = s.rect_of(content).expect("page viewport");
+                assert!(
+                    viewport.w > 0 && viewport.h > 0,
+                    "{profile}: {page:?}: {viewport:?}"
+                );
+                assert!(
+                    viewport.x >= 0
+                        && viewport.right() <= w as i32
+                        && viewport.y >= 0
+                        && viewport.bottom() <= (h - bottom) as i32,
+                    "{profile}: {page:?}: page outside usable screen {viewport:?}"
+                );
+                assert!(
+                    s.tree().scroll_max(content).is_some(),
+                    "{profile}: {page:?}: page does not scroll"
+                );
+                for title in page.parts() {
+                    let part = s
+                        .tree()
+                        .find_text(content, title)
+                        .unwrap_or_else(|| panic!("{profile}: {page:?}: missing part {title}"));
+                    let before = s.rect_of(part).expect("part bounds");
+                    let offset = s.tree().scroll_offset(content).unwrap();
+                    s.app
+                        .tree_mut()
+                        .scroll_to(content, offset + before.y - viewport.y);
+                    s.frame(&mut r).unwrap();
+                    let after = s.rect_of(part).expect("scrolled part bounds");
+                    assert!(
+                        after.y < viewport.bottom() && after.bottom() > viewport.y,
+                        "{profile}: {page:?}: {title} remains outside page after scrolling: {after:?}, {viewport:?}"
+                    );
+                }
+                let (_, next) = s.nav_buttons().expect("compact page navigation");
+                let nav = s.rect_of(next).expect("next bounds");
+                assert!(
+                    nav.w > 0
+                        && nav.h > 0
+                        && nav.x >= 0
+                        && nav.y >= 0
+                        && nav.right() <= w as i32
+                        && nav.bottom() <= (h - bottom) as i32,
+                    "{profile}: {page:?}: next outside usable screen {nav:?}"
+                );
+                tap(&mut s, next);
+                assert_eq!(
+                    s.page(),
+                    Page::ALL[(index + 1) % Page::COUNT],
+                    "{profile}: tapping Next from {page:?}"
+                );
+            }
+        }
+    }
+
+    /// A touch-like pointer sequence, not a native touch or compositor test.
+    #[test]
+    fn mobile_gallery_page_scrolls_by_pointer_drag() {
+        let (w, h) = (390, 844);
+        let mut s = Showcase::new(w, h);
+        s.send(Msg::Sliding(false));
+        App::screen(
+            &mut s,
+            fusuma::Screen::new(w, h).with_form_factor(fusuma::FormFactor::Phone),
+        );
+        App::density(&mut s, fusuma::Density::Comfortable);
+        s.set_page(Page::Buttons);
+        let mut r = fusuma::sumie::new(w, h).unwrap();
+        s.frame(&mut r).unwrap();
+        let content = s.find(wid::CONTENT).unwrap();
+        let view = s.rect_of(content).unwrap();
+        assert!(s.tree().scroll_max(content).unwrap() > 0);
+        let from = Point::new(view.x + 4, view.y + (view.h as i32 * 3 / 4));
+        let to = Point::new(from.x, from.y - 100);
+        for event in [
+            Pointer::Down(from),
+            Pointer::Move(to),
+            Pointer::Up(to),
+            Pointer::Leave,
+        ] {
+            s.pointer(event);
+        }
+        s.frame(&mut r).unwrap();
+        assert!(
+            s.tree().scroll_offset(content).unwrap() > 0,
+            "drag must scroll the real Buttons page"
+        );
+    }
+
+    /// Models a bottom keyboard inset arriving after a field is focused. No actual
+    /// keyboard is involved; `App::text` tests the shared editor path only.
+    #[test]
+    fn mobile_gallery_focused_field_survives_keyboard_inset() {
+        let (w, h) = (390, 844);
+        let mut s = Showcase::new(w, h);
+        s.send(Msg::Sliding(false));
+        let screen = fusuma::Screen::new(w, h).with_form_factor(fusuma::FormFactor::Phone);
+        App::screen(&mut s, screen);
+        App::density(&mut s, fusuma::Density::Comfortable);
+        s.set_page(Page::Text);
+        let mut r = fusuma::sumie::new(w, h).unwrap();
+        s.frame(&mut r).unwrap();
+        let field = s.widgets().field.unwrap();
+        tap(&mut s, field);
+        assert!(
+            App::wants_text(&s),
+            "touch-like tap must focus the actual field"
+        );
+        App::screen(
+            &mut s,
+            screen.with_system_insets(fusuma::Insets {
+                top: 0,
+                right: 0,
+                bottom: 300,
+                left: 0,
+            }),
+        );
+        s.frame(&mut r).unwrap();
+        assert!(App::wants_text(&s), "system inset must not discard focus");
+        let content = s.find(wid::CONTENT).unwrap();
+        let viewport = s.rect_of(content).unwrap();
+        let field = s.widgets().field.unwrap();
+        let rect = s.rect_of(field).unwrap();
+        let offset = s.tree().scroll_offset(content).unwrap();
+        s.app
+            .tree_mut()
+            .scroll_to(content, offset + rect.y - viewport.y);
+        s.frame(&mut r).unwrap();
+        let rect = s.rect_of(field).unwrap();
+        assert!(
+            rect.y < viewport.bottom() && rect.bottom() > viewport.y,
+            "focused field must be reachable above the modeled keyboard: {rect:?}, {viewport:?}"
+        );
+        App::text(&mut s, "!");
+        assert_eq!(s.tree().text(field), Some("Hello!"));
+    }
+
     #[test]
     fn the_layout_follows_the_responsive_rules_of_the_screen() {
         // Navigation: a phone upright and sideways have the buttons, a tablet and a desktop the sidebar.

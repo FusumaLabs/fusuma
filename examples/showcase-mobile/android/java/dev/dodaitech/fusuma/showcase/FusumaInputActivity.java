@@ -21,9 +21,10 @@ public final class FusumaInputActivity extends NativeActivity {
     @Override protected void onCreate(Bundle state) { super.onCreate(state); }
 
     @Override protected void onResume() {
-        super.onResume();
+        // NativeActivity can resume its app thread inside super.onResume().
         focusGate.resume();
         uiEpoch = focusGate.epoch();
+        super.onResume();
     }
 
     @Override protected void onPause() {
@@ -60,13 +61,21 @@ public final class FusumaInputActivity extends NativeActivity {
             if (session == inputSession) return;
             removeInputView();
             if (!NativeEditorTransport.nativeOpen(handle, session)) return;
-            inputView = new FusumaInputView(this, new NativeEditorTransport(handle));
-            inputSession = session;
-            // addContentView preserves NativeActivity's native surface and content view.
-            // No listener/background/click handler is installed on this 1px IME anchor.
-            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(1, 1, Gravity.TOP | Gravity.START);
-            addContentView(inputView, params);
-            inputView.activate(session);
+            try {
+                inputView = new FusumaInputView(this, new NativeEditorTransport(handle));
+                inputSession = session;
+                // addContentView preserves NativeActivity's native surface and content view.
+                // No listener/background/click handler is installed on this 1px IME anchor.
+                FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(1, 1, Gravity.TOP | Gravity.START);
+                addContentView(inputView, params);
+                if (!inputView.activate(session)) removeInputView();
+            } catch (RuntimeException | Error failure) {
+                // nativeOpen succeeded: release its admission even if construction,
+                // attachment, or focus setup fails before the view owns the session.
+                NativeEditorTransport.nativeClose(handle, session);
+                removeInputView();
+                throw failure;
+            }
         });
     }
 

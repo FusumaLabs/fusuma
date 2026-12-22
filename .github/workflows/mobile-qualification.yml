@@ -73,6 +73,12 @@ jobs:
           path: target/android/fusuma.apk
           if-no-files-found: error
           retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-android-experimental-editor-debug-apk
+          path: target/android/fusuma-editor.apk
+          if-no-files-found: error
+          retention-days: 7
 
   ios:
     needs: guard

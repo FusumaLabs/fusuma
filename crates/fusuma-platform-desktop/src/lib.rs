@@ -297,6 +297,7 @@ pub fn run_with_hosts<A: App + 'static>(
         density,
         linux_phone,
         None,
+        None,
     )
 }
 
@@ -337,6 +338,7 @@ pub fn run_with_gpu_surfaces<A: App + 'static>(
         density,
         linux_phone,
         None,
+        None,
     )
 }
 
@@ -356,13 +358,17 @@ pub fn run_android<A: App + 'static>(
     make: impl FnOnce(u32, u32) -> A + 'static,
     options: Options,
 ) -> anyhow::Result<()> {
-    run_android_inner(android, make, options, None)
+    run_android_inner(android, make, options, None, None)
 }
 
 /// Runs an Android app with an opt-in editor transport. The callback receives a
 /// fresh client after each window resumes and `None` when the window is suspended
 /// or the loop exits. A client must not be used to address a later activity.
-/// The callback runs on the app thread and must not wait for editor responses.
+/// Both callbacks run on the app thread and must not wait for editor responses.
+/// The second receives changes to `(owner raw node ID, focus epoch)` and `None`
+/// on blur/suspend. An integration must invalidate its old session synchronously
+/// before posting a new OS focus request. Winit's IME is disabled in this mode;
+/// raw keyboard input to focused editors is withheld to prevent duplicate edits.
 ///
 /// # Errors
 /// As [`run_android`].
@@ -372,11 +378,19 @@ pub fn run_android_with_editor<A: App + 'static>(
     make: impl FnOnce(u32, u32) -> A + 'static,
     options: Options,
     publish: impl FnMut(Option<editor_bridge::Client>) + 'static,
+    focus: impl FnMut(Option<(u32, u64)>) + 'static,
 ) -> anyhow::Result<()> {
-    run_android_inner(android, make, options, Some(Box::new(publish)))
+    run_android_inner(
+        android,
+        make,
+        options,
+        Some(Box::new(publish)),
+        Some(Box::new(focus)),
+    )
 }
 
 type EditorPublisher = Box<dyn FnMut(Option<editor_bridge::Client>)>;
+type EditorFocus = Box<dyn FnMut(Option<(u32, u64)>)>;
 
 #[cfg(target_os = "android")]
 fn run_android_inner<A: App + 'static>(
@@ -384,6 +398,7 @@ fn run_android_inner<A: App + 'static>(
     make: impl FnOnce(u32, u32) -> A + 'static,
     options: Options,
     publish: Option<EditorPublisher>,
+    focus: Option<EditorFocus>,
 ) -> anyhow::Result<()> {
     use winit::platform::android::EventLoopBuilderExtAndroid;
     let settings = match options.settings {
@@ -410,6 +425,7 @@ fn run_android_inner<A: App + 'static>(
         density,
         false,
         publish,
+        focus,
     )
 }
 
@@ -426,6 +442,7 @@ fn run_loop<A: App + 'static>(
     density: fusuma::Density,
     linux_phone: bool,
     publish_editor: Option<EditorPublisher>,
+    editor_focus: Option<EditorFocus>,
 ) -> anyhow::Result<()> {
     let mut handler = Handler {
         proxy: event_loop.create_proxy(),
@@ -442,6 +459,8 @@ fn run_loop<A: App + 'static>(
         android,
         editor_host: None,
         publish_editor,
+        editor_focus,
+        last_editor_focus: None,
         error: None,
     };
     let result = event_loop.run_app(&mut handler);
@@ -476,6 +495,8 @@ struct State<A> {
     clipboard: SystemClipboard,
     /// An input method has an active, uncommitted composition.
     composing: bool,
+    /// An opted-in Android view owns input rather than winit.
+    external_ime: bool,
     /// Whether an input method is on, and its last candidate area in physical window pixels.
     ime_on: bool,
     ime_area: Option<fusuma::render::Rect>,
@@ -609,11 +630,18 @@ struct Handler<A> {
     android: Option<Activity>,
     editor_host: Option<editor_bridge::Host>,
     publish_editor: Option<EditorPublisher>,
+    editor_focus: Option<EditorFocus>,
+    last_editor_focus: Option<(u32, u64)>,
     error: Option<anyhow::Error>,
 }
 
 impl<A> Handler<A> {
     fn detach_editor(&mut self) {
+        if self.last_editor_focus.take().is_some()
+            && let Some(focus) = self.editor_focus.as_mut()
+        {
+            focus(None);
+        }
         if self.editor_host.take().is_some()
             && let Some(publish) = self.publish_editor.as_mut()
         {
@@ -893,6 +921,7 @@ impl<A: App> Handler<A> {
             modifiers: fusuma::Modifiers::default(),
             composing: false,
             clipboard: SystemClipboard::new(),
+            external_ime: self.publish_editor.is_some(),
             ime_on: false,
             ime_area: None,
             show: true,
@@ -946,6 +975,9 @@ impl<A: App> State<A> {
     /// Keeps the input method in step with the app: on while a text field has the focus, with its candidate
     /// window next to the caret.
     fn sync_ime(&mut self) {
+        if self.external_ime {
+            return;
+        }
         let wants = self.shell.app.wants_text();
         if wants != self.ime_on {
             self.window.set_ime_allowed(wants);
@@ -1230,8 +1262,36 @@ impl<A: App> Handler<A> {
     fn sync_insets(&mut self) {}
 }
 
+fn editor_focus_changed(current: &mut Option<(u32, u64)>, next: Option<(u32, u64)>) -> bool {
+    if *current == next {
+        return false;
+    }
+    *current = next;
+    true
+}
+
+impl<A: App> Handler<A> {
+    fn sync_editor_focus(&mut self) {
+        if self.editor_focus.is_none() {
+            return;
+        }
+        let next = self.state.as_ref().and_then(|st| {
+            st.shell
+                .app
+                .editor_state()
+                .map(|s| (s.owner.to_raw(), s.epoch))
+        });
+        if editor_focus_changed(&mut self.last_editor_focus, next)
+            && let Some(notify) = self.editor_focus.as_mut()
+        {
+            notify(next);
+        }
+    }
+}
+
 impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
     fn user_event(&mut self, el: &ActiveEventLoop, event: UserEvent) {
+        self.sync_editor_focus();
         let Some(st) = self.state.as_mut() else {
             return;
         };
@@ -1280,6 +1340,7 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
                     self.editor_host = Some(host);
                     publish(Some(client));
                 }
+                self.sync_editor_focus();
             }
             Err(e) => self.fail(el, e),
         }
@@ -1406,7 +1467,7 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
                     super_key: m.super_key(),
                 };
             }
-            WindowEvent::Ime(ime) => st.ime(ime),
+            WindowEvent::Ime(ime) if !st.external_ime => st.ime(ime),
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed
                     && event.logical_key
@@ -1423,7 +1484,11 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
                 is_synthetic,
                 ..
             } if event.state == ElementState::Pressed => {
-                st.key(&event, is_synthetic);
+                // Until native hardware-key ownership is resolved, do not deliver
+                // raw keys to the same focused editor as the InputConnection.
+                if !(st.external_ime && st.shell.app.editor_state().is_some()) {
+                    st.key(&event, is_synthetic);
+                }
             }
             WindowEvent::RedrawRequested => {
                 if let Err(e) = st.step(true, false) {
@@ -1432,6 +1497,7 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
             }
             _ => {}
         }
+        self.sync_editor_focus();
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
@@ -1440,6 +1506,7 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
         // so re-read the rectangle here even if the native surface kept its size.
         // This is event-driven and does not schedule an idle polling timer.
         self.sync_insets();
+        self.sync_editor_focus();
         let Some(st) = self.state.as_mut() else {
             return;
         };
@@ -1454,6 +1521,10 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
             self.fail(el, e);
             return;
         }
+        self.sync_editor_focus();
+        let Some(st) = self.state.as_mut() else {
+            return;
+        };
         let now_ms = u64::try_from(st.started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let next = next_wake(st.shell.wake(now_ms), Instant::now());
         #[cfg(feature = "gpu")]
@@ -1465,6 +1536,18 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
 #[cfg(test)]
 mod wake_tests {
     use super::*;
+
+    #[test]
+    fn android_editor_focus_transitions_track_owner_epoch_blur_and_resume() {
+        let mut current = None;
+        assert!(!editor_focus_changed(&mut current, None));
+        assert!(editor_focus_changed(&mut current, Some((10, 4))));
+        assert!(!editor_focus_changed(&mut current, Some((10, 4))));
+        assert!(editor_focus_changed(&mut current, Some((11, 4))));
+        assert!(editor_focus_changed(&mut current, Some((11, 5))));
+        assert!(editor_focus_changed(&mut current, None));
+        assert!(editor_focus_changed(&mut current, Some((11, 5))));
+    }
 
     #[test]
     fn due_frames_include_independent_app_and_retry_deadlines() {

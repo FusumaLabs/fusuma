@@ -39,6 +39,12 @@ def 'test mobile workflow: qualified hosts and explicit artifacts' [] {
     assert equal $editor.needs guard
     assert (($editor.steps | get -o run | compact | str join ' ') | str contains 'nu scripts/ci/mobile_editor_tests.nu')
     assert equal $gh.jobs.android.runs-on ubuntu-latest
+    let android_uploads = ($gh.jobs.android.steps | where {|step| ($step.uses? | default '') | str starts-with 'actions/upload-artifact@' })
+    assert equal ($android_uploads | get with.path | sort) ['target/android/fusuma-editor.apk' 'target/android/fusuma.apk']
+    assert ($android_uploads | all {|step| $step.with.if-no-files-found == 'error' })
+    let lane = (open --raw ($ROOT | path join scripts ci mobile_qualification.nu))
+    assert ($lane | str contains "scripts/android.nu build '--editor-bridge'")
+    assert ($lane | str contains 'required-file target/android/fusuma-editor.apk')
     assert equal $gh.jobs.ios.runs-on macos-14
     assert equal ($gh.jobs | get linux-arm64.runs-on) ubuntu-24.04-arm
     for name in [android ios linux-arm64] {
@@ -55,8 +61,8 @@ def 'test mobile workflow: qualified hosts and explicit artifacts' [] {
 
 def 'test mobile editor matrix: exact fixed alloc shaped adapter and transport cases' [] {
     let matrix = commands
-    assert equal ($matrix | length) 46
-    for entry in [{kind: fixed, count: 9} {kind: alloc, count: 9} {kind: shaped, count: 1} {kind: ios-adapter, count: 5} {kind: transport, count: 9} {kind: android-adapter, count: 4} {kind: ios-native-ffi, count: 3} {kind: doctor, count: 5} {kind: declarative, count: 1}] {
+    assert equal ($matrix | length) 50
+    for entry in [{kind: fixed, count: 9} {kind: alloc, count: 9} {kind: shaped, count: 1} {kind: ios-adapter, count: 5} {kind: transport, count: 10} {kind: android-adapter, count: 4} {kind: ios-native-ffi, count: 3} {kind: doctor, count: 5} {kind: declarative, count: 1} {kind: gallery, count: 3}] {
         assert equal ($matrix | where kind == $entry.kind | length) $entry.count
     }
     assert ($matrix | all {|t| '--locked' in $t.command and '--offline' in $t.command and '--exact' in $t.command and $t.name in $t.command })

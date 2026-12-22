@@ -45,12 +45,14 @@ def 'main android' [] {
     if ($key | path exists) { error make {msg: 'expected a fresh hosted debug keystore'} }
     mkdir ($nu.home-dir | path join .android)
     checked keytool '-genkeypair' '-keystore' $key '-storepass' android '-alias' androiddebugkey '-keypass' android '-dname' 'CN=Android Debug,O=Android,C=US' '-keyalg' RSA '-keysize' 2048 '-validity' 3650
-    with-env {ANDROID_NDK_HOME: ($sdk | path join ndk 27.2.12479018)} {
+    let ndk = ($sdk | path join ndk 27.2.12479018)
+    with-env {ANDROID_NDK_HOME: $ndk, ANDROID_NDK_ROOT: $ndk} {
         checked nu '--no-config-file' scripts/android.nu build
-        # Compile the experimental JNI ABI separately; the default APK must stay native-only.
-        checked cargo ndk '-t' x86_64 '-p' '26' check '--locked' '--offline' '--jobs' '2' '-p' fusuma-showcase-mobile '--features' android-editor-bridge
+        # Separate, explicitly experimental APK with actual Java and Rust JNI bytes.
+        checked nu '--no-config-file' scripts/android.nu build '--editor-bridge'
     }
     required-file target/android/fusuma.apk
+    required-file target/android/fusuma-editor.apk
 }
 
 def 'main linux-arm64' [] {
