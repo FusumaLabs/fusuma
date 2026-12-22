@@ -10,7 +10,7 @@ use fusuma::{
     key_value, marks, navigation_bar, navigation_rail, search_bar, split_button, text, text_field,
     toggle_group, toolbar, top_bar,
 };
-use fusuma_render::{Point, Probe, Rect, Renderer, TextStyle};
+use fusuma_render::{Point, Probe, Rect, Renderer};
 use fusuma_ui::{CrossAlign, Length, NodeId, Pointer, Style, Surface, Theme, Tone, Tree};
 use sumie::{Embedded, Frame};
 
@@ -262,8 +262,7 @@ fn regression_form_hint_inherits_its_parent_and_error_keeps_its_tint() {
                 let row = tree.parent(hint).unwrap();
                 let rect = tree.rect(row).unwrap();
                 let hint_rect = tree.rect(hint).unwrap();
-                let hint_style = TextStyle::new(theme.text.caption, theme.colors.text_muted)
-                    .font(theme.fonts.body);
+                let hint_style = theme.text_style(fusuma::TextRole::Caption);
                 assert!(
                     screen.measure_text("On your profile", &hint_style).w <= hint_rect.w,
                     "narrow hint must remain visible"

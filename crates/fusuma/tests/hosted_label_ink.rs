@@ -18,7 +18,7 @@ const SHORT: &str = "Hi";
 fn theme() -> Theme {
     let mut theme = Theme::DARK;
     theme.fonts.title = Font::SansBold;
-    theme.text.title = 64;
+    theme.text.title = fusuma_ui::RoleMetrics::new(53, 64, 0);
     theme
 }
 
@@ -219,7 +219,7 @@ fn runtime_bold_accented_long_to_short_matches_full_frame() {
 fn bitmap_ascii_long_to_short_control_matches_full_frame() {
     let mut theme = theme();
     theme.fonts.body = Font::Bitmap;
-    theme.text.body = 28;
+    theme.text.body = fusuma_ui::RoleMetrics::new(23, 28, 0);
     long_to_short(
         &theme,
         "Long normal label",
@@ -277,7 +277,7 @@ fn gauge_signed_ink_change_matches_full_frame() {
     // therefore glyph overhang, not a deliberately overwide text run.
     let mut theme = theme();
     theme.fonts.body = Font::SansBold;
-    theme.text.body = 64;
+    theme.text.body = fusuma_ui::RoleMetrics::new(53, 64, 0);
     let style = theme.text_style(TextRole::Body);
     let mut probe = surface(true);
     let measured = probe.measure_text_ink("Î", ORIGIN, &style).unwrap();

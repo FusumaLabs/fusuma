@@ -296,7 +296,7 @@ impl<const N: usize> Tree<N> {
 
 #[cfg(test)]
 mod tests {
-    use fusuma_render::{Point, Probe, Rect, Renderer, TextStyle};
+    use fusuma_render::{Point, Probe, Rect, Renderer};
     use sumie::Rgba;
 
     use super::*;
@@ -520,10 +520,7 @@ mod tests {
     fn press_x(u: &Ui, n: usize, text: &str) -> (i32, i32) {
         let r = u.t.rect(u.field).unwrap();
         let w = screen()
-            .measure_text(
-                &text[..n],
-                &TextStyle::new(THEME.text.body, THEME.colors.text).font(THEME.fonts.body),
-            )
+            .measure_text(&text[..n], &THEME.text_style(crate::TextRole::Body))
             .w as i32;
         (
             r.x + THEME.spacing.sm as i32 + w + 1,

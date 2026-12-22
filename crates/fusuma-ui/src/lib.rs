@@ -126,8 +126,8 @@ pub use textinput::{Edit, INPUT_CAP, InputText};
 pub use theme::{
     Accent, AccentColors, ButtonState, ButtonStyle, ButtonVariant, Class as StyleClass, Colors,
     CompactDensity, Density, Design, Fade, Fonts, Hooks, ItemStyle, MotionBudget, MotionTimes,
-    Palette, PanelKind, PanelStyle, Radii, Round, SEGMENT, Spacing, Surface, TabStyle, TextRole,
-    TextSizes, Theme, ThemeError, Tone, mix,
+    Palette, PanelKind, PanelStyle, Radii, RoleMetrics, Round, SEGMENT, Spacing, Surface, TabStyle,
+    TextRole, TextSizes, Theme, ThemeError, Tone, mix,
 };
 pub use transition::Edge;
 pub use tree::{

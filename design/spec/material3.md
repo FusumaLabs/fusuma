@@ -63,13 +63,13 @@ WCAG sRGB contrast, before rounding; 4.5:1 for text, 3:1 for functional outlines
 
 ## Typography
 
-| role | font | size |
-| --- | --- | --- |
-| title | Inter | 28 |
-| body | Inter | 20 |
-| caption | Inter | 16 |
-| code | JetBrains Mono | 20 |
-| icon | Lucide | 20 |
+| role | font | em px | line px | tracking 1/64 px |
+| --- | --- | --- | --- | --- |
+| title | Inter | 23 | 28 | 0 |
+| body | Inter | 17 | 20 | 0 |
+| caption | Inter | 13 | 16 | 0 |
+| code | JetBrains Mono | 17 | 20 | 0 |
+| icon | Lucide | — | 20 | — |
 
 ## Spacing, shape and size
 

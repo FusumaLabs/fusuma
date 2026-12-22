@@ -29,13 +29,13 @@ Contrast is the WCAG ratio of the colour against the surface it is read on (`on-
 
 ## Typography
 
-| role | font | size |
-| --- | --- | --- |
-| title | Inter | 22 |
-| body | Inter | 15 |
-| caption | Inter | 11 |
-| code | JetBrains Mono | 15 |
-| icon | Lucide | 20 |
+| role | font | em px | line px | tracking 1/64 px |
+| --- | --- | --- | --- | --- |
+| title | Inter | 18 | 22 | 0 |
+| body | Inter | 12 | 15 | 0 |
+| caption | Inter | 9 | 11 | 0 |
+| code | JetBrains Mono | 12 | 15 | 0 |
+| icon | Lucide | — | 20 | — |
 
 ## Spacing, shape and size
 

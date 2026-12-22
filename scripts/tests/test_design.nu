@@ -4,7 +4,7 @@
 
 use std/assert
 use runner.nu *
-use ../design.nu [leaves system_files flat compact-checked flat-cards glass-decor m3-checked m3-pair-checked]
+use ../design.nu [leaves system_files flat compact-checked flat-cards glass-decor m3-checked m3-pair-checked font-name role-metrics-checked themes_rs]
 
 def "test design: a token leaf is a node with a value, groups are counted through" [] {
     assert equal (leaves { color: { a: { "$type": "color", "$value": "#000000" }, b: { "$type": "color", "$value": "#ffffff" } }, size: { x: { "$type": "number", "$value": 1 } } }) 3
@@ -38,6 +38,29 @@ def "test design: compact density rejects a typo and an unsupported padding step
     assert ($err | str contains "density.compact requires exactly control_height, min_target, padding_step, row_height")
     let err = (try { compact-checked ($good | upsert padding_step 2) "test"; "" } catch { |e| $e.msg })
     assert ($err | str contains "density.compact.padding_step must be 1")
+}
+
+def "test design: generated typography uses explicit font weights" [] {
+    for case in [[name variant]; [sans Sans] [sans-medium SansMedium] [sans-semibold SansSemibold] [sans-bold SansBold] [mono Mono] [bitmap Bitmap] [icons Icons]] {
+        assert equal (font-name $case.name) $case.variant
+    }
+    let bad = (try { font-name sans-semi; false } catch { true })
+    assert $bad
+    let source = (open design/systems/fusuma.toml)
+    let generated = (themes_rs design/systems)
+    assert equal $source.text.caption {font_size: 10, line_height: 12, tracking_64: 0}
+    assert equal $source.font.title sans-bold
+    assert ($generated | str contains 'text: TextSizes { caption: RoleMetrics::new(10, 12, 0), body: RoleMetrics::new(12, 15, 0), title: RoleMetrics::new(17, 20, 0), icon: 20 }')
+    assert ($generated | str contains 'fonts: Fonts { body: Font::Sans, title: Font::SansBold, mono: Font::Mono, icons: Font::Icons }')
+}
+
+def "test design: text roles reject missing, extra, zero and overflowing values" [] {
+    let good = {font_size: 10, line_height: 12, tracking_64: 0}
+    assert equal (role-metrics-checked $good 'test') $good
+    for bad in [($good | reject font_size) ($good | upsert typo 1) ($good | upsert font_size 0) ($good | upsert line_height 0) ($good | upsert tracking_64 (-1)) ($good | upsert tracking_64 65536) ($good | upsert font_size '10')] {
+        let rejected = (try { role-metrics-checked $bad 'test'; false } catch { true })
+        assert $rejected
+    }
 }
 
 def "test design: flat cards requires a boolean" [] {

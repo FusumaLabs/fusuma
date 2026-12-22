@@ -16,7 +16,7 @@ fn surface() -> Rgba {
 fn theme() -> Theme {
     let mut theme = Theme::DARK;
     theme.fonts.body = Font::Bitmap;
-    theme.text.body = 28;
+    theme.text.body = fusuma_ui::RoleMetrics::new(23, 28, 0);
     theme
 }
 

@@ -19,9 +19,9 @@ md = 16
 lg = 24
 
 [text]
-caption = 11
-body = 15
-title = 22
+caption = { font_size = 9, line_height = 11, tracking_64 = 0 }
+body = { font_size = 12, line_height = 15, tracking_64 = 0 }
+title = { font_size = 18, line_height = 22, tracking_64 = 0 }
 icon = 20
 
 [font]

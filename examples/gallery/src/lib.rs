@@ -53,9 +53,9 @@ pub const fn theme(dark: bool, palette: &Palette) -> Theme {
                 lg: 24,
             },
             text: fusuma::TextSizes {
-                caption: 14,
-                body: 18,
-                title: 26,
+                caption: fusuma::RoleMetrics::new(12, 14, 0),
+                body: fusuma::RoleMetrics::new(15, 18, 0),
+                title: fusuma::RoleMetrics::new(21, 26, 0),
                 icon: 24,
             },
             control_height: 56,
@@ -74,9 +74,9 @@ pub const fn theme(dark: bool, palette: &Palette) -> Theme {
         },
         Design::Glass => Theme {
             text: fusuma::TextSizes {
-                caption: 15,
-                body: 20,
-                title: 30,
+                caption: fusuma::RoleMetrics::new(12, 15, 0),
+                body: fusuma::RoleMetrics::new(17, 20, 0),
+                title: fusuma::RoleMetrics::new(25, 30, 0),
                 icon: 24,
             },
             control_height: 56,
@@ -4397,11 +4397,11 @@ mod tests {
         let w = s.widgets().click_me.unwrap();
         tap(&mut s, w);
         go(&mut s, Page::Controls);
-        let (base_h, base_text) = (s.theme().control_height, s.theme().text.body);
+        let (base_h, base_text) = (s.theme().control_height, s.theme().text.body.line_height);
         let base_row = s.theme().row();
         App::resized(&mut s, 2048, 1200, 200);
         assert_eq!(s.theme().control_height, base_h * 2);
-        assert_eq!(s.theme().text.body, base_text * 2);
+        assert_eq!(s.theme().text.body.line_height, base_text * 2);
         assert_eq!(s.page(), Page::Controls, "the page on show is kept");
         assert_eq!(s.clicks(), 1, "so is the state");
         let mut big = fusuma::sumie::new(2048, 1200).unwrap();
@@ -7039,7 +7039,10 @@ mod tests {
             after.h > before.h && after.w > before.w,
             "{before:?} {after:?}"
         );
-        assert!(s.theme().text.body > Theme::DARK.text.body, "bigger text");
+        assert!(
+            s.theme().text.body.line_height > Theme::DARK.text.body.line_height,
+            "bigger text"
+        );
         // The same value again changes nothing, and it is held to 50 to 400.
         let nodes = s.tree().len();
         s.set_text_scale(150);

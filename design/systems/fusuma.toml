@@ -19,12 +19,12 @@ md = 3
 lg = 4
 
 [text]
-caption = 12
-body = 15
-title = 20
+caption = { font_size = 10, line_height = 12, tracking_64 = 0 }
+body = { font_size = 12, line_height = 15, tracking_64 = 0 }
+title = { font_size = 17, line_height = 20, tracking_64 = 0 }
 icon = 20
 
-[font]               # sans | sans-bold | mono | bitmap | icons
+[font]               # sans | sans-medium | sans-semibold | sans-bold | mono | bitmap | icons
 body = "sans"
 title = "sans-bold"
 mono = "mono"

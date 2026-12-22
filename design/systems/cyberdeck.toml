@@ -24,9 +24,9 @@ kind = "chamfer"
 set = ["top-right", "bottom-left"]
 
 [text]
-caption = 10
-body = 14
-title = 18
+caption = { font_size = 8, line_height = 10, tracking_64 = 0 }
+body = { font_size = 12, line_height = 14, tracking_64 = 0 }
+title = { font_size = 15, line_height = 18, tracking_64 = 0 }
 icon = 18
 
 [font]

@@ -113,15 +113,56 @@ pub struct Radii {
     pub lg: u32,
 }
 
-/// Line heights of the text roles, in pixels. A backend picks the closest font it has.
+/// Independent font em, line height, and letter spacing for a text role.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoleMetrics {
+    /// Font size in pixels per em.
+    pub font_size: u32,
+    /// Requested line height in pixels.
+    pub line_height: u32,
+    /// Additional nonnegative letter spacing in 1/64 pixels.
+    pub tracking_64: u16,
+}
+
+impl RoleMetrics {
+    /// A role's font size, line height and additional spacing in 1/64 pixels.
+    #[must_use]
+    pub const fn new(font_size: u32, line_height: u32, tracking_64: u16) -> Self {
+        Self {
+            font_size,
+            line_height,
+            tracking_64,
+        }
+    }
+
+    const fn scaled(self, percent: u32) -> Self {
+        const fn scale(v: u32, p: u32, min: u32, max: u32) -> u32 {
+            let n = (v as u64 * p as u64 + 50) / 100;
+            if n > max as u64 {
+                max
+            } else if n < min as u64 {
+                min
+            } else {
+                n as u32
+            }
+        }
+        Self::new(
+            scale(self.font_size, percent, 1, u32::MAX),
+            scale(self.line_height, percent, 1, u32::MAX),
+            scale(self.tracking_64 as u32, percent, 0, u16::MAX as u32) as u16,
+        )
+    }
+}
+
+/// The text roles. Code uses body metrics with the mono font; icons use a square.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextSizes {
     /// Captions and hints.
-    pub caption: u32,
+    pub caption: RoleMetrics,
     /// Body text and button labels.
-    pub body: u32,
+    pub body: RoleMetrics,
     /// Headings.
-    pub title: u32,
+    pub title: RoleMetrics,
     /// Icons ([`TextRole::Icon`]): the side of their square.
     pub icon: u32,
 }
@@ -354,14 +395,9 @@ pub struct Fonts {
 }
 
 impl Fonts {
-    /// Inter for text, Inter Semibold for headings, JetBrains Mono for code, Lucide for icons (the text ones are
-    /// the families the build linked for that role).
-    pub const DEFAULT: Self = Self {
-        body: Font::Sans,
-        title: Font::SansSemibold,
-        mono: Font::Mono,
-        icons: Font::Icons,
-    };
+    /// The Fusuma design's font roles, generated from `design/systems/fusuma.toml`. The linked fonts may substitute
+    /// another family for a role; a backend without vector fonts uses its bitmap font.
+    pub const DEFAULT: Self = crate::generated::FUSUMA_THEME.fonts;
 }
 
 const fn scaled(radius: u32, permille: u32) -> u32 {
@@ -521,9 +557,9 @@ impl Theme {
         let grown = s(self.control_height, p);
         Self {
             text: TextSizes {
-                caption: s(self.text.caption, p),
-                body: s(self.text.body, p),
-                title: s(self.text.title, p),
+                caption: self.text.caption.scaled(p),
+                body: self.text.body.scaled(p),
+                title: self.text.title.scaled(p),
                 icon: s(self.text.icon, p),
             },
             control_height: if grown > self.control_height {
@@ -587,9 +623,9 @@ impl Theme {
                 lg: s(self.radii.lg, p, 0),
             },
             text: TextSizes {
-                caption: s(self.text.caption, p, 1),
-                body: s(self.text.body, p, 1),
-                title: s(self.text.title, p, 1),
+                caption: self.text.caption.scaled(p),
+                body: self.text.body.scaled(p),
+                title: self.text.title.scaled(p),
                 icon: s(self.text.icon, p, 1),
             },
             control_height: s(self.control_height, p, 1),
@@ -1362,12 +1398,8 @@ impl Theme {
             md: 10,
             lg: 16,
         },
-        text: TextSizes {
-            caption: 10,
-            body: 15,
-            title: 20,
-            icon: 20,
-        },
+        // Use the named Fusuma design's generated typography, not a second hand-maintained scale.
+        text: crate::generated::FUSUMA_THEME.text,
         fonts: Fonts::DEFAULT,
         m3: None,
         m3_scale: 100,
@@ -1418,9 +1450,9 @@ impl Theme {
             lg: 0,
         },
         text: TextSizes {
-            title: 1,
-            body: 1,
-            caption: 1,
+            title: RoleMetrics::new(1, 1, 0),
+            body: RoleMetrics::new(1, 1, 0),
+            caption: RoleMetrics::new(1, 1, 0),
             icon: 1,
         },
         fonts: Fonts {
@@ -1545,23 +1577,18 @@ impl Theme {
     /// The text style of a role.
     #[must_use]
     pub const fn text_style(&self, role: TextRole) -> TextStyle {
-        match role {
-            TextRole::Title => {
-                TextStyle::new(self.text.title, self.colors.text).font(self.fonts.title)
-            }
-            TextRole::Body => {
-                TextStyle::new(self.text.body, self.colors.text).font(self.fonts.body)
-            }
-            TextRole::Caption => {
-                TextStyle::new(self.text.caption, self.colors.text_muted).font(self.fonts.body)
-            }
-            TextRole::Code => {
-                TextStyle::new(self.text.body, self.colors.text).font(self.fonts.mono)
-            }
+        let (metrics, color, font) = match role {
+            TextRole::Title => (self.text.title, self.colors.text, self.fonts.title),
+            TextRole::Body => (self.text.body, self.colors.text, self.fonts.body),
+            TextRole::Caption => (self.text.caption, self.colors.text_muted, self.fonts.body),
+            TextRole::Code => (self.text.body, self.colors.text, self.fonts.mono),
             TextRole::Icon => {
-                TextStyle::new(self.text.icon, self.colors.text).font(self.fonts.icons)
+                return TextStyle::new(self.text.icon, self.colors.text).font(self.fonts.icons);
             }
-        }
+        };
+        TextStyle::new(metrics.line_height, color)
+            .font(font)
+            .typography(metrics.font_size, metrics.tracking_64)
     }
 
     /// How a button looks.
@@ -1922,8 +1949,8 @@ mod tests {
         let t = Theme::DARK;
         assert_eq!(t.with_text_scale(100), t);
         let big = t.with_text_scale(200);
-        assert_eq!(big.text.body, t.text.body * 2);
-        assert_eq!(big.text.title, t.text.title * 2);
+        assert_eq!(big.text.body.line_height, t.text.body.line_height * 2);
+        assert_eq!(big.text.title.line_height, t.text.title.line_height * 2);
         assert_eq!(
             big.control_height,
             t.control_height * 2,
@@ -1934,7 +1961,10 @@ mod tests {
             (t.spacing, t.radii, t.colors)
         );
         let small = t.with_text_scale(50);
-        assert_eq!(small.text.body, t.text.body.div_ceil(2));
+        assert_eq!(
+            small.text.body.line_height,
+            t.text.body.line_height.div_ceil(2)
+        );
         assert_eq!(
             small.control_height, t.control_height,
             "a touch target is not made smaller"
@@ -1944,9 +1974,13 @@ mod tests {
         assert_eq!(t.with_text_scale(9000), t.with_text_scale(400));
         let both = t.with_text_scale(150).scaled(200);
         assert!(
-            both.text.body.abs_diff(t.text.body * 3) <= 2,
+            both.text
+                .body
+                .line_height
+                .abs_diff(t.text.body.line_height * 3)
+                <= 2,
             "rounded twice: {}",
-            both.text.body
+            both.text.body.line_height
         );
         assert!(both.control_height >= t.control_height * 3);
     }
@@ -2272,9 +2306,12 @@ mod tests {
                     && t.spacing.md < t.spacing.lg
             );
             assert!(t.radii.sm < t.radii.md && t.radii.md < t.radii.lg);
-            assert!(t.text.caption < t.text.body && t.text.body < t.text.title);
             assert!(
-                t.text.icon >= t.text.body,
+                t.text.caption.line_height < t.text.body.line_height
+                    && t.text.body.line_height < t.text.title.line_height
+            );
+            assert!(
+                t.text.icon >= t.text.body.line_height,
                 "an icon is not smaller than the text beside it"
             );
             assert!(t.motion.fast_ms < t.motion.normal_ms && t.motion.normal_ms < t.motion.slow_ms);
@@ -2289,7 +2326,7 @@ mod tests {
         assert_eq!(t.surface(Surface::Surface), Some(t.colors.surface));
         assert_eq!(t.radius(Round::None), 0);
         assert_eq!(t.radius(Round::Large), t.radii.lg);
-        assert_eq!(t.text_style(TextRole::Title).size, t.text.title);
+        assert_eq!(t.text_style(TextRole::Title).size, t.text.title.line_height);
         assert_eq!(t.text_style(TextRole::Caption).color, t.colors.text_muted);
         assert_eq!(t.text_style(TextRole::Body).color, t.colors.text);
     }
@@ -2369,12 +2406,12 @@ mod tests {
         let big = base.scaled(200);
         assert_eq!(big.control_height, base.control_height * 2);
         assert_eq!(big.spacing.md, base.spacing.md * 2);
-        assert_eq!(big.text.body, base.text.body * 2);
+        assert_eq!(big.text.body.line_height, base.text.body.line_height * 2);
         assert_eq!(big.border_width, 2);
         assert_eq!((big.colors, big.motion), (base.colors, base.motion));
         let small = base.scaled(50);
         assert_eq!(small.border_width, 1, "a 1 px outline stays visible");
-        assert!(small.spacing.xs >= 1 && small.text.caption >= 1);
+        assert!(small.spacing.xs >= 1 && small.text.caption.line_height >= 1);
         assert_eq!(base.scaled(150).control_height, 66);
     }
 
@@ -2390,14 +2427,88 @@ mod tests {
     }
 
     #[test]
+    fn default_typography_is_the_generated_fusuma_design() {
+        let named = Theme::FUSUMA;
+        assert_eq!(
+            (
+                named.text.caption.line_height,
+                named.text.body.line_height,
+                named.text.title.line_height,
+                named.text.icon
+            ),
+            (12, 15, 20, 20)
+        );
+        assert_eq!(named.fonts.title, Font::SansBold);
+        assert_eq!(named.text.caption, RoleMetrics::new(10, 12, 0));
+        assert_eq!(named.text.body, RoleMetrics::new(12, 15, 0));
+        assert_eq!(named.text.title, RoleMetrics::new(17, 20, 0));
+        assert_eq!(Fonts::DEFAULT, named.fonts);
+        for theme in [Theme::default(), Theme::DARK, Theme::LIGHT] {
+            assert_eq!(theme.text, named.text);
+            assert_eq!(theme.fonts, named.fonts);
+            for role in [
+                TextRole::Caption,
+                TextRole::Body,
+                TextRole::Title,
+                TextRole::Code,
+                TextRole::Icon,
+            ] {
+                let a = theme.text_style(role);
+                let b = named.text_style(role);
+                assert_eq!((a.font, a.size), (b.font, b.size));
+                let a = theme.scaled(150).text_style(role);
+                let b = named.scaled(150).text_style(role);
+                assert_eq!((a.font, a.size), (b.font, b.size));
+            }
+        }
+        // A cell theme remains a distinct fixed-size bitmap design.
+        assert_eq!(Theme::CELLS.text.caption.line_height, 1);
+        assert_eq!(Theme::CELLS.fonts.title, Font::Bitmap);
+    }
+
+    #[test]
+    fn role_metrics_drive_styles_and_scale_all_three_dimensions() {
+        let mut theme = Theme::FUSUMA;
+        theme.text.body = RoleMetrics::new(12, 19, 32);
+        for role in [TextRole::Body, TextRole::Code] {
+            let style = theme.text_style(role);
+            assert_eq!(
+                (style.size, style.font_size, style.tracking_64),
+                (19, Some(12), 32)
+            );
+            let scaled = theme.scaled(200).text_style(role);
+            assert_eq!(
+                (scaled.size, scaled.font_size, scaled.tracking_64),
+                (38, Some(24), 64)
+            );
+            let scaled = theme.with_text_scale(200).text_style(role);
+            assert_eq!(
+                (scaled.size, scaled.font_size, scaled.tracking_64),
+                (38, Some(24), 64)
+            );
+        }
+        let icon = theme.text_style(TextRole::Icon);
+        assert_eq!(
+            (icon.size, icon.font_size, icon.tracking_64),
+            (theme.text.icon, None, 0)
+        );
+        theme.text.body = RoleMetrics::new(u32::MAX, u32::MAX, u16::MAX);
+        assert_eq!(theme.scaled(800).text.body, theme.text.body);
+        assert_eq!(
+            RoleMetrics::new(1, 1, 0).scaled(50),
+            RoleMetrics::new(1, 1, 0)
+        );
+    }
+
+    #[test]
     fn each_text_role_has_its_font_and_scaling_keeps_the_fonts() {
         use fusuma_render::Font;
         let th = Theme::DARK;
-        assert_eq!(th.text_style(TextRole::Title).font, Font::SansSemibold);
+        assert_eq!(th.text_style(TextRole::Title).font, Font::SansBold);
         assert_eq!(th.text_style(TextRole::Body).font, Font::Sans);
         assert_eq!(th.text_style(TextRole::Caption).font, Font::Sans);
         assert_eq!(th.text_style(TextRole::Code).font, Font::Mono);
-        assert_eq!(th.text_style(TextRole::Code).size, th.text.body);
+        assert_eq!(th.text_style(TextRole::Code).size, th.text.body.line_height);
         assert_eq!(
             th.scaled(200).fonts,
             th.fonts,

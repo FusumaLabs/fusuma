@@ -719,7 +719,7 @@ impl<const N: usize> Tree<N> {
             let inner = self.input_inner(i, theme);
             let x = i64::from(inner.x) + i64::from(caret) - i64::from(shift);
             let x = x.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-            let h = theme.text.body.min(self.nodes[i].rect.h);
+            let h = theme.text.body.line_height.min(self.nodes[i].rect.h);
             let area = matches!(self.nodes[i].kind, Kind::TextInput { rows, .. } if rows > 0);
             let y = if area {
                 // On the cursor's line, counted from the first one shown.
@@ -1052,7 +1052,10 @@ mod tests {
                     r.measure_text_with_metrics(
                         text,
                         &style,
-                        sumie::TextMetrics::new(theme.text.body, theme.text.body)
+                        sumie::TextMetrics::new(
+                            theme.text.body.font_size,
+                            theme.text.body.line_height
+                        )
                     )
                     .is_some(),
                     "runtime vector text is required"
@@ -1432,7 +1435,7 @@ mod tests {
             r.measure_text_with_metrics(
                 text,
                 &style,
-                sumie::TextMetrics::new(theme.text.body, theme.text.body)
+                sumie::TextMetrics::new(theme.text.body.font_size, theme.text.body.line_height)
             )
             .is_some()
         );
@@ -1550,7 +1553,7 @@ mod tests {
             r.measure_text_with_metrics(
                 text,
                 &style,
-                sumie::TextMetrics::new(theme.text.body, theme.text.body)
+                sumie::TextMetrics::new(theme.text.body.font_size, theme.text.body.line_height)
             )
             .is_some(),
             "runtime vector text is required"

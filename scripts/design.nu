@@ -63,7 +63,7 @@ export def m3-pair-checked [dark: any, light: any, name: string]: nothing -> not
 
 # The Rust source of every palette in design/palettes: one `Palette` constant each, from the dark and the light token file.
 export def palettes_rs [dir: string]: nothing -> string {
-    mut out = "//! The palettes, made from `design/palettes/<name>/*.tokens.json` by `nu scripts/design.nu generate`. Do not edit: change the\n//! tokens and generate again.\n\nuse fusuma_render::{Color, CornerKind, CornerSet, CornerStyle, Font};\n\nuse crate::decor::{Backdrop, Decor};\nuse crate::elevation::ElevationStyle;\nuse crate::select_fx::SelectFx;\nuse crate::theme::{Colors, CompactDensity, Density, Fonts, Hooks, MotionTimes, Palette, Radii, Spacing, TextSizes, Theme};\n"
+    mut out = "//! The palettes, made from `design/palettes/<name>/*.tokens.json` by `nu scripts/design.nu generate`. Do not edit: change the\n//! tokens and generate again.\n\nuse fusuma_render::{Color, CornerKind, CornerSet, CornerStyle, Font};\n\nuse crate::decor::{Backdrop, Decor};\nuse crate::elevation::ElevationStyle;\nuse crate::select_fx::SelectFx;\nuse crate::theme::{Colors, CompactDensity, Density, Fonts, Hooks, MotionTimes, Palette, Radii, RoleMetrics, Spacing, TextSizes, Theme};\n"
     let roles = [background surface surface-raised border border-strong text text-muted text-disabled primary primary-hover primary-active on-primary danger success warning info]
     $out += "use crate::palette_m3::{M3Pair, M3Roles};\n"
     for entry in (ls $dir | where type == dir | sort-by name) {
@@ -102,10 +102,31 @@ export def palettes_rs [dir: string]: nothing -> string {
     $out
 }
 
-const FONTS = {sans: "Sans", sans-bold: "SansBold", mono: "Mono", bitmap: "Bitmap", icons: "Icons"}
+const FONTS = {sans: "Sans", sans-medium: "SansMedium", sans-semibold: "SansSemibold", sans-bold: "SansBold", mono: "Mono", bitmap: "Bitmap", icons: "Icons"}
+
+# Design font roles map to renderer variants; unknown names fail rather than falling back to another weight.
+export def font-name [name: string]: nothing -> string {
+    $FONTS | get $name
+}
 const CORNER_KINDS = {round: "Round", chamfer: "Chamfer", scoop: "Scoop"}
 const CORNER_BITS = {top-left: 1, top-right: 2, bottom-right: 4, bottom-left: 8}
 const ELEVATIONS = {off: "Off", sheets: "Sheets", blur: "Blur"}
+
+# Role metrics are authoritative data: reject missing, zero, overflowing or unknown fields.
+export def role-metrics-checked [metrics: record, name: string]: nothing -> record {
+    if ($metrics | columns | sort) != [font_size line_height tracking_64] {
+        error make {msg: $"($name): text role requires font_size, line_height, tracking_64"}
+    }
+    for key in [font_size line_height tracking_64] {
+        let n = ($metrics | get $key)
+        let min = if $key == 'tracking_64' { 0 } else { 1 }
+        let max = if $key == 'tracking_64' { 65535 } else { 4294967295 }
+        if ($n | describe) != 'int' or $n < $min or $n > $max {
+            error make {msg: $"($name): invalid text role ($key)"}
+        }
+    }
+    $metrics
+}
 
 # Reject misspelled compact keys rather than silently ignoring them.
 export def compact-checked [compact: record, name: string]: nothing -> record {
@@ -163,7 +184,7 @@ export def themes_rs [dir: string]: nothing -> string {
         let glass = (glass-decor $t.decor $f.name)
         let c = ($id | str replace --all '-' '_' | str uppercase)
         let pal = ($t.palette | str replace --all '-' '_' | str uppercase)
-        let font = { |k| $FONTS | get ($t.font | get $k) }
+        let font = { |k| font-name ($t.font | get $k) }
         if $id == 'material3' {
             let m = $t.m3
             $out += $"\n/// Material 3 dimensions and interaction tokens from design/systems/material3.toml.\npub\(crate\) const MATERIAL3_TOKENS: crate::M3Tokens = crate::M3Tokens {\n"
@@ -178,7 +199,11 @@ export def themes_rs [dir: string]: nothing -> string {
         $out += $"    colors: ($pal).dark,\n    m3: None,\n    m3_scale: 100,\n"
         $out += $"    spacing: Spacing { xs: ($t.space.xs), sm: ($t.space.sm), md: ($t.space.md), lg: ($t.space.lg) },\n"
         $out += $"    radii: Radii { sm: ($t.radius.sm), md: ($t.radius.md), lg: ($t.radius.lg) },\n"
-        $out += $"    text: TextSizes { caption: ($t.text.caption), body: ($t.text.body), title: ($t.text.title), icon: ($t.text.icon) },\n"
+        let text_role = { |role|
+            let m = (role-metrics-checked ($t.text | get $role) $"($f.name): text.($role)")
+            $"RoleMetrics::new\(($m.font_size), ($m.line_height), ($m.tracking_64)\)"
+        }
+        $out += $"    text: TextSizes { caption: (do $text_role caption), body: (do $text_role body), title: (do $text_role title), icon: ($t.text.icon) },\n"
         $out += $"    fonts: Fonts { body: Font::(do $font body), title: Font::(do $font title), mono: Font::(do $font mono), icons: Font::(do $font icons) },\n"
         $out += $"    control_height: ($t.size.control_height),\n    density: Density::Comfortable,\n    compact: CompactDensity { control_height: ($compact.control_height), row_height: ($compact.row_height), min_target: ($compact.min_target), padding_step: ($compact.padding_step) },\n    elevation: ($t.size.elevation),\n"
         $out += $"    elevation_style: ElevationStyle::($ELEVATIONS | get $t.elevation_style),\n    elevation_blur: ($t.elevation_blur),\n"

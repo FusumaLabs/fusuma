@@ -29,13 +29,13 @@ Contrast is the WCAG ratio of the colour against the surface it is read on (`on-
 
 ## Typography
 
-| role | font | size |
-| --- | --- | --- |
-| title | JetBrains Mono | 18 |
-| body | JetBrains Mono | 14 |
-| caption | JetBrains Mono | 10 |
-| code | JetBrains Mono | 14 |
-| icon | Lucide | 18 |
+| role | font | em px | line px | tracking 1/64 px |
+| --- | --- | --- | --- | --- |
+| title | JetBrains Mono | 15 | 18 | 0 |
+| body | JetBrains Mono | 12 | 14 | 0 |
+| caption | JetBrains Mono | 8 | 10 | 0 |
+| code | JetBrains Mono | 12 | 14 | 0 |
+| icon | Lucide | — | 18 | — |
 
 ## Spacing, shape and size
 

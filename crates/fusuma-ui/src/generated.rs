@@ -8,8 +8,8 @@ use crate::elevation::ElevationStyle;
 use crate::palette_m3::{M3Pair, M3Roles};
 use crate::select_fx::SelectFx;
 use crate::theme::{
-    Colors, CompactDensity, Density, Fonts, Hooks, MotionTimes, Palette, Radii, Spacing, TextSizes,
-    Theme,
+    Colors, CompactDensity, Density, Fonts, Hooks, MotionTimes, Palette, Radii, RoleMetrics,
+    Spacing, TextSizes, Theme,
 };
 
 /// The `amber` palette, from design/palettes/amber.
@@ -1298,9 +1298,9 @@ pub(crate) const CYBERDECK_THEME: Theme = Theme {
         lg: 12,
     },
     text: TextSizes {
-        caption: 10,
-        body: 14,
-        title: 18,
+        caption: RoleMetrics::new(8, 10, 0),
+        body: RoleMetrics::new(12, 14, 0),
+        title: RoleMetrics::new(15, 18, 0),
         icon: 18,
     },
     fonts: Fonts {
@@ -1375,9 +1375,9 @@ pub(crate) const FUSUMA_THEME: Theme = Theme {
         lg: 4,
     },
     text: TextSizes {
-        caption: 12,
-        body: 15,
-        title: 20,
+        caption: RoleMetrics::new(10, 12, 0),
+        body: RoleMetrics::new(12, 15, 0),
+        title: RoleMetrics::new(17, 20, 0),
         icon: 20,
     },
     fonts: Fonts {
@@ -1452,9 +1452,9 @@ pub(crate) const GLASS_THEME: Theme = Theme {
         lg: 24,
     },
     text: TextSizes {
-        caption: 11,
-        body: 15,
-        title: 22,
+        caption: RoleMetrics::new(9, 11, 0),
+        body: RoleMetrics::new(12, 15, 0),
+        title: RoleMetrics::new(18, 22, 0),
         icon: 20,
     },
     fonts: Fonts {
@@ -1584,9 +1584,9 @@ pub(crate) const MATERIAL3_THEME: Theme = Theme {
         lg: 28,
     },
     text: TextSizes {
-        caption: 16,
-        body: 20,
-        title: 28,
+        caption: RoleMetrics::new(13, 16, 0),
+        body: RoleMetrics::new(17, 20, 0),
+        title: RoleMetrics::new(23, 28, 0),
         icon: 20,
     },
     fonts: Fonts {

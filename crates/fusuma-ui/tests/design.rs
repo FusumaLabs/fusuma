@@ -166,9 +166,21 @@ fn numbers(t: &Theme) -> Vec<(String, u32)> {
         ("radius/sm", t.radii.sm),
         ("radius/md", t.radii.md),
         ("radius/lg", t.radii.lg),
-        ("text/caption", t.text.caption),
-        ("text/body", t.text.body),
-        ("text/title", t.text.title),
+        ("text/caption", t.text.caption.line_height),
+        ("text/caption-font-size", t.text.caption.font_size),
+        (
+            "text/caption-tracking-64",
+            u32::from(t.text.caption.tracking_64),
+        ),
+        ("text/body", t.text.body.line_height),
+        ("text/body-font-size", t.text.body.font_size),
+        ("text/body-tracking-64", u32::from(t.text.body.tracking_64)),
+        ("text/title", t.text.title.line_height),
+        ("text/title-font-size", t.text.title.font_size),
+        (
+            "text/title-tracking-64",
+            u32::from(t.text.title.tracking_64),
+        ),
         ("text/icon", t.text.icon),
         ("size/control-height", t.control_height),
         ("density/compact-control-height", t.compact.control_height),
@@ -659,26 +671,30 @@ fn spec(s: &System) -> String {
         writeln!(o).unwrap();
     }
     writeln!(o, "## Typography\n").unwrap();
-    writeln!(o, "| role | font | size |\n| --- | --- | --- |").unwrap();
     writeln!(
         o,
-        "| title | {} | {} |",
-        family(t.fonts.title),
-        t.text.title
+        "| role | font | em px | line px | tracking 1/64 px |\n| --- | --- | --- | --- | --- |"
     )
     .unwrap();
-    writeln!(o, "| body | {} | {} |", family(t.fonts.body), t.text.body).unwrap();
+    for (role, font, m) in [
+        ("title", t.fonts.title, t.text.title),
+        ("body", t.fonts.body, t.text.body),
+        ("caption", t.fonts.body, t.text.caption),
+        ("code", t.fonts.mono, t.text.body),
+    ] {
+        writeln!(
+            o,
+            "| {role} | {} | {} | {} | {} |",
+            family(font),
+            m.font_size,
+            m.line_height,
+            m.tracking_64
+        )
+        .unwrap();
+    }
     writeln!(
         o,
-        "| caption | {} | {} |",
-        family(t.fonts.body),
-        t.text.caption
-    )
-    .unwrap();
-    writeln!(o, "| code | {} | {} |", family(t.fonts.mono), t.text.body).unwrap();
-    writeln!(
-        o,
-        "| icon | {} | {} |\n",
+        "| icon | {} | — | {} | — |\n",
         family(t.fonts.icons),
         t.text.icon
     )
