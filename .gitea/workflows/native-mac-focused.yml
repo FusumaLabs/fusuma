@@ -22,7 +22,7 @@ jobs:
       - uses: hustcer/setup-nu@1b8faed9a8ff673c8ce0beae243e0b72d0787241 # v3
         with:
           version: '0.116.1'
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable action
+      - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: '1.90.0'
       - name: Check focused receipt policy

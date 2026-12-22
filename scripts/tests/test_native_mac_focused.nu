@@ -101,7 +101,10 @@ def 'test native Mac: workflow pins hosted route and disables Gitea' [] {
     assert equal $gt.jobs.focused.if '${{ false }}'
     assert equal ($gh.jobs.focused.steps | each {|step| $step.run? | default '' }) ($gt.jobs.focused.steps | each {|step| $step.run? | default '' })
     assert equal $gh.jobs.focused.steps.0.with.ref '${{ github.sha }}'
-    assert equal $gh.jobs.focused.steps.2.with.toolchain '1.90.0'
+    for workflow in [$gh $gt] {
+        assert equal $workflow.jobs.focused.steps.2.uses 'dtolnay/rust-toolchain@master'
+        assert equal $workflow.jobs.focused.steps.2.with.toolchain '1.90.0'
+    }
     assert equal ($gh.jobs.focused.continue-on-error? | default false) false
 }
 
