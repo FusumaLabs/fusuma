@@ -16,6 +16,25 @@ def cmd [name: string, args: list<string>] {
 
 def digest [p: path] { open --raw $p | hash sha256 }
 
+# Cargo's JSON is evidence of what Cargo reported, not proof that the supplied
+# log was produced by this invocation, or that a fresh=false/true artifact
+# was built from the claimed source. Preserve bytes for independent re-audit.
+export def build-log-receipt [raw: string, source: string, binary: string] {
+    if ($raw | str length) > 16000000 { fail 'Cargo JSON log exceeds 16 MB limit' }
+    let rows = ($raw | lines | where {|line| not ($line | str trim | is-empty) } | each {|line|
+        try { $line | from json } catch { fail 'malformed Cargo JSON log' }
+    })
+    let finished = ($rows | where {|row| ($row | get -o reason) == 'build-finished' })
+    if ($finished | length) != 1 or ($finished.0 | get -o success) != true { fail 'Cargo build did not finish successfully' }
+    let target = ($rows | where {|row|
+        ($row | get -o reason) == 'compiler-artifact' and ($row | get -o target.name) == 'dynamic_vector_bench' and ($row | get -o executable) != null
+    })
+    if ($target | length) != 1 { fail 'expected exactly one executable benchmark artifact' }
+    let a = $target.0
+    if ($a | get -o manifest_path) != ($source | path join 'crates/vello-oracle/Cargo.toml') or ($a | get -o executable) != $binary or ($a | get -o target.kind) != ['test'] or ($a | get -o profile.test) != true or ($a | get -o profile.opt_level) != '3' or 'gpu' not-in ($a | get -o features | default []) { fail 'benchmark artifact source, executable, profile or GPU feature mismatch' }
+    {sha256: ($raw | into binary | hash sha256), raw_jsonl: $raw, package_id: $a.package_id, features: $a.features, profile: $a.profile, fresh: $a.fresh}
+}
+
 def fingerprint [source: path, binary: path, commit: string] {
     if (cmd git ['-C' $source 'rev-parse' '--show-toplevel'] | path expand) != $source { fail 'source must be a worktree root' }
     if not ((cmd git ['-C' $source 'status' '--porcelain=v1' '--untracked-files=all']) | is-empty) { fail 'source must be clean' }
@@ -91,6 +110,7 @@ export def audit-cohort [a: record] {
     }
     for key in [lock_sha256 cohort_sha256 runner_sha256] { if ($a.before | get $key) !~ '^[0-9a-f]{64}$' { fail 'invalid source fingerprint' } }
     if $a.rustc_before != $a.rustc_after or $a.environment_before != $a.environment_after { fail 'toolchain or environment changed' }
+    if (build-log-receipt $a.build_log.raw_jsonl $a.source $a.binary) != $a.build_log { fail 'Cargo build log receipt mismatch' }
     if $a.expected_adapter_hex !~ '^([0-9a-f]{2})+$' or (parity-adapter $a.parity.gpu.stdout) != $a.expected_adapter_hex { fail 'expected adapter differs from GPU parity' }
     if ($a.runs | length) != ($a.pairs * 4) { fail 'incomplete cohort' }
     let bench_args = ['--exact' 'benchmark_vector' '--ignored' '--nocapture' '--test-threads=1']
@@ -138,6 +158,7 @@ def main [
     --output: path
     --raw-dir: path
     --build: string
+    --build-log: path
     --cpu-model: string
     --adapter: string
     --expected-adapter-hex: string
@@ -145,7 +166,7 @@ def main [
     --audit: path
 ] {
     if $audit != null { let a = (open $audit); audit-cohort $a | ignore; print $"PASS: audited ($a.pairs) four-arm CPU/GPU rounds"; return }
-    if $binary == null or $expected_binary_sha256 == null or $source_commit == null or $budget_ns == null or $output == null or $raw_dir == null or $build == null or $cpu_model == null or $adapter == null or $expected_adapter_hex == null or $conditions == null { fail 'required flags missing; see --help' }
+    if $binary == null or $expected_binary_sha256 == null or $source_commit == null or $budget_ns == null or $output == null or $raw_dir == null or $build == null or $build_log == null or $cpu_model == null or $adapter == null or $expected_adapter_hex == null or $conditions == null { fail 'required flags missing; see --help' }
     if $expected_binary_sha256 !~ '^[0-9a-f]{64}$' or $source_commit !~ '^[0-9a-f]{40}$' or $expected_adapter_hex !~ '^([0-9a-f]{2})+$' or $pairs < 2 or ($pairs mod 2) != 0 or $frames < 32 or $frames > 32736 or $budget_ns <= 0 or $control_delay_us < 1 or $control_delay_us > 1000000 or $timeout < 1 { fail 'invalid run arguments' }
     for value in [$build $cpu_model $adapter $conditions] { if ($value | str trim | is-empty) { fail 'empty build, machine, adapter or conditions' } }
     let source = ($source | path expand); let binary = ($binary | path expand); let output = ($output | path expand); let raw = ($raw_dir | path expand)
@@ -154,6 +175,7 @@ def main [
     if ((which timeout | length) == 0) or not ((cmd timeout ['--version']) | str contains 'GNU coreutils') { fail 'GNU timeout is required' }
     let before = (fingerprint $source $binary $source_commit)
     require-binary $binary $expected_binary_sha256
+    let build_receipt = (build-log-receipt (open --raw $build_log) $source $binary)
     let rustc_before = (cmd rustc ['-Vv']); let env_before = (environment)
     let machine = {host: (sys host | select name os_version long_os_version kernel_version), cpu: (sys cpu | first | select -o brand vendor_id)}
     mkdir --fail-if-exists $raw
@@ -188,7 +210,7 @@ def main [
     }
     let after = (fingerprint $source $binary $source_commit)
     let per_mode = {cpu: (summarize ($runs | where mode == cpu) $pairs $budget_ns), gpu: (summarize ($runs | where mode == gpu) $pairs $budget_ns)}
-    let a = {schema: 1, kind: 'dynamic_vector_cpu_gpu_cohort', pairs: $pairs, frames: $frames, budget_ns: $budget_ns, delay_us: $control_delay_us, binary: $binary, binary_sha256: $expected_binary_sha256, before: $before, after: $after, rustc_before: $rustc_before, rustc_after: (cmd rustc ['-Vv']), environment_before: $env_before, environment_after: (environment), machine: $machine, nushell: (version | get version), source: $source, build_command: $build, cpu_model: $cpu_model, adapter_attestation: $adapter, expected_adapter_hex: $expected_adapter_hex, conditions: $conditions, parity: $parity, runs: $runs, controls: $controls, per_mode_summary: $per_mode, cross_mode_summary: (cohort-summary $runs $pairs)}
+    let a = {schema: 1, kind: 'dynamic_vector_cpu_gpu_cohort', pairs: $pairs, frames: $frames, budget_ns: $budget_ns, delay_us: $control_delay_us, binary: $binary, binary_sha256: $expected_binary_sha256, before: $before, after: $after, rustc_before: $rustc_before, rustc_after: (cmd rustc ['-Vv']), environment_before: $env_before, environment_after: (environment), machine: $machine, nushell: (version | get version), source: $source, build_command: $build, build_log: $build_receipt, cpu_model: $cpu_model, adapter_attestation: $adapter, expected_adapter_hex: $expected_adapter_hex, conditions: $conditions, parity: $parity, runs: $runs, controls: $controls, per_mode_summary: $per_mode, cross_mode_summary: (cohort-summary $runs $pairs)}
     audit-cohort $a | ignore
     $a | to json --indent 2 | save $output
     $a.cross_mode_summary | to json --indent 2 | print

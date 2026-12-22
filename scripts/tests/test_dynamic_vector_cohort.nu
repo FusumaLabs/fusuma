@@ -1,7 +1,7 @@
 #!/usr/bin/env nu
 use std/assert
 use ../bench/dynamic_vector.nu [geometry-hash parse-run summarize]
-use ../bench/dynamic_vector_cohort.nu [order cross-geometry cohort-summary audit-cohort]
+use ../bench/dynamic_vector_cohort.nu [order cross-geometry cohort-summary audit-cohort build-log-receipt]
 
 const CASES = [tiny-stable tiny-cycle tiny-stream large-stable large-cycle large-stream]
 const SHA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
@@ -36,6 +36,11 @@ def parity [mode: string] {
     {binary_sha256: $SHA, argv: [$BIN '--exact' $"regression_fixture_($mode)_pixel_parity" '--nocapture' '--test-threads=1'], vector_env: (envs $mode '' 0), started_utc: '2026-01-01T00:00:00Z', exit_code: 0, stdout: $"($marker)test result: ok. 1 passed;", stderr: ''}
 }
 
+def build-log [] {
+    let artifact = {reason: 'compiler-artifact', package_id: 'synthetic#vello-oracle@0.3.1', manifest_path: '/synthetic/source/crates/vello-oracle/Cargo.toml', target: {name: dynamic_vector_bench, kind: [test]}, profile: {opt_level: '3', test: true}, features: [std gpu], executable: $BIN, fresh: false}
+    [($artifact | to json --raw) ('{"reason":"build-finished","success":true}')] | str join "\n"
+}
+
 def fixture [] {
     mut runs = []
     for i in 0..<2 {
@@ -44,7 +49,7 @@ def fixture [] {
         }
     }
     let fp = {revision: '1111111111111111111111111111111111111111', lock_sha256: $SHA, cohort_sha256: $SHA, runner_sha256: $SHA, binary_sha256: $SHA}
-    {schema: 1, kind: 'dynamic_vector_cpu_gpu_cohort', pairs: 2, frames: 32, budget_ns: 10, delay_us: 1, binary: $BIN, binary_sha256: $SHA, source: '/synthetic/source', build_command: 'synthetic', cpu_model: 'synthetic', adapter_attestation: 'synthetic', expected_adapter_hex: '61646170746572', conditions: 'synthetic', before: $fp, after: $fp, rustc_before: 'synthetic', rustc_after: 'synthetic', environment_before: [], environment_after: [], parity: {cpu: (parity cpu), gpu: (parity gpu)}, runs: $runs, controls: {cpu: ((child cpu sumie 1 1001) | insert delay_us 1), gpu: ((child gpu sumie 1 1001) | insert delay_us 1)}, per_mode_summary: {cpu: (summarize ($runs | where mode == cpu) 2 10), gpu: (summarize ($runs | where mode == gpu) 2 10)}, cross_mode_summary: (cohort-summary $runs 2)}
+    {schema: 1, kind: 'dynamic_vector_cpu_gpu_cohort', pairs: 2, frames: 32, budget_ns: 10, delay_us: 1, binary: $BIN, binary_sha256: $SHA, source: '/synthetic/source', build_command: 'synthetic', build_log: (build-log-receipt (build-log) '/synthetic/source' $BIN), cpu_model: 'synthetic', adapter_attestation: 'synthetic', expected_adapter_hex: '61646170746572', conditions: 'synthetic', before: $fp, after: $fp, rustc_before: 'synthetic', rustc_after: 'synthetic', environment_before: [], environment_after: [], parity: {cpu: (parity cpu), gpu: (parity gpu)}, runs: $runs, controls: {cpu: ((child cpu sumie 1 1001) | insert delay_us 1), gpu: ((child gpu sumie 1 1001) | insert delay_us 1)}, per_mode_summary: {cpu: (summarize ($runs | where mode == cpu) 2 10), gpu: (summarize ($runs | where mode == gpu) 2 10)}, cross_mode_summary: (cohort-summary $runs 2)}
 }
 
 def main [] {
@@ -52,6 +57,16 @@ def main [] {
     assert equal (order 1) ((order 0) | reverse)
     let a = (fixture)
     assert (audit-cohort $a)
+    let raw = (build-log)
+    rejects { build-log-receipt ($raw | str replace '"opt_level":"3"' '"opt_level":"0"') '/synthetic/source' $BIN }
+    rejects { build-log-receipt ($raw | str replace '"test":true' '"test":false') '/synthetic/source' $BIN }
+    rejects { build-log-receipt ($raw | str replace '"gpu"' '"cpu"') '/synthetic/source' $BIN }
+    rejects { build-log-receipt ($raw | str replace '/synthetic/vector-test' '/other/vector-test') '/synthetic/source' $BIN }
+    rejects { build-log-receipt ($raw | str replace '/synthetic/source/crates/vello-oracle/Cargo.toml' '/other/Cargo.toml') '/synthetic/source' $BIN }
+    rejects { build-log-receipt ($raw | str replace '"success":true' '"success":false') '/synthetic/source' $BIN }
+    rejects { build-log-receipt $"($raw)\n($raw)" '/synthetic/source' $BIN }
+    rejects { build-log-receipt ($raw | str replace '"reason"' 'invalid') '/synthetic/source' $BIN }
+    rejects { audit-cohort ($a | upsert build_log.sha256 ('b' | fill -w 64 -c b)) | ignore }
     assert equal $a.cross_mode_summary.tiny-stable.sumie.cpu_over_gpu_median_of_paired_medians 1.0
     rejects { audit-cohort ($a | upsert after.revision '2222222222222222222222222222222222222222') | ignore }
     rejects { audit-cohort ($a | upsert rustc_after 'different') | ignore }
