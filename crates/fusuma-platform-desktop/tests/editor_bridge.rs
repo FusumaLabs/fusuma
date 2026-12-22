@@ -1,3 +1,5 @@
+//! Integration tests for the hosted editor request and cancellation bridge.
+
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -128,9 +130,14 @@ fn snapshot(
     host: &editor_bridge::Host,
     shell: &mut Shell<Editor>,
 ) -> editor_bridge::Snapshot {
-    let reply = client.submit(Request::Snapshot).unwrap();
+    let reply = client
+        .submit(Request::Snapshot)
+        .expect("snapshot request should fit in the empty queue");
     assert!(host.service(shell));
-    match reply.try_recv().unwrap() {
+    match reply
+        .try_recv()
+        .expect("host should reply to snapshot request")
+    {
         Response::Snapshot(Some(state)) => state,
         _ => panic!("expected editor"),
     }
