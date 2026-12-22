@@ -26,7 +26,7 @@ cargo test --locked --offline --jobs 2 -p sumie --features bitmap-color --test e
 cargo test --locked --offline --jobs 2 -p sumie --features bitmap-color --test external_emoji external_emoji_variation_and_zwj_diagnostics -- --ignored --exact --nocapture
 ```
 
-The first command runs only synthetic guard controls. The other two tests are explicitly ignored by default, require **all three** assets, and fail if any is absent or mismatched. The GPU test always requires a device even without the environment variable; without `gpu` the identically named test fails rather than claiming success. Separately record actual adapter, backend, device identity and host with an approved adapter receipt: this test does not expose those. A software adapter is not a physical GPU result. `WGPU_BACKEND` selection is not itself proof of adapter choice. Save raw stdout/stderr and the exact binary/toolchain/commit provenance.
+The first command runs three synthetic guard controls. The four named tests are ignored by default and must each be invoked explicitly. CPU, GPU and VS/ZWJ use all three fonts; the exact-strike oracle uses the two bitmap fonts. A missing or mismatched required font fails the corresponding test. The GPU test requires a device even without the environment variable; without `gpu` the identically named test fails. Each font's `Q19_GPU` line reports the adapter from the device used by that test, and the test checks device poll completion after readback. This is not hardware attestation: record host provenance independently and reject software adapters as physical GPU evidence. `WGPU_BACKEND` alone does not establish adapter choice. Save raw stdout/stderr and the exact binary/toolchain/commit provenance.
 
 ## Scope and gaps
 

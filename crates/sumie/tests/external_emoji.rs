@@ -266,7 +266,11 @@ fn external_emoji_gpu_required() {
         let mut gpu = sumie::gpu::Gpu::new(u32::from(W), u32::from(H))
             .expect("Q19 GPU test requires an adapter; no skips");
         let exact = gpu.blends_exactly() == Some(true);
-        eprintln!("GPU exact_blend={exact}; operator must record adapter/backend separately");
+        let adapter = gpu.device().adapter_info();
+        eprintln!(
+            "Q19_GPU font={} exact_blend={exact} adapter={adapter:?}",
+            asset.env
+        );
         assert!(gpu.add_fallback_font(font));
         for text in TEXTS {
             shape(font, text, 48);
@@ -309,6 +313,9 @@ fn external_emoji_gpu_required() {
                 assert!(mean < 0.5, "{} {text:?} mean={mean} max={most}", asset.env);
             }
         }
+        gpu.device()
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap_or_else(|error| panic!("{} GPU completion failed: {error}", asset.env));
     }
 }
 
