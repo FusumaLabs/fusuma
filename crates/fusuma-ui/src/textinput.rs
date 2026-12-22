@@ -158,6 +158,48 @@ fn next_boundary(s: &str, at: usize) -> usize {
         .unwrap_or(s.len())
 }
 
+/// Selection spans in the coordinate system of the separately painted composition runs.
+/// Each run is bounded to the same four spans used by the ordinary field painter.
+fn composition_selection_spans<M: fusuma_render::Measure>(
+    r: &M,
+    text: &str,
+    style: &TextStyle,
+    preedit: &str,
+    cursor: usize,
+    selected: core::ops::Range<usize>,
+    out: &mut dyn FnMut(i32, i32),
+) {
+    let (lo, hi) = (selected.start, selected.end);
+    let mut emit = |part: &str, a: usize, b: usize, offset: i32| {
+        let mut count = 0;
+        r.selection_spans(part, style, a, b, &mut |left, right| {
+            if count < 4 {
+                out(left.saturating_add(offset), right.saturating_add(offset));
+                count += 1;
+            }
+        });
+    };
+    if preedit.is_empty() {
+        emit(text, lo, hi, 0);
+        return;
+    }
+    let cursor = cursor.min(text.len());
+    if lo < cursor {
+        emit(&text[..cursor], lo, hi.min(cursor), 0);
+    }
+    if hi > cursor {
+        let prefix = r.measure_text(&text[..cursor], style).w;
+        let preedit = r.measure_text(preedit, style).w;
+        let offset = i32::try_from(prefix.saturating_add(preedit)).unwrap_or(i32::MAX);
+        emit(
+            &text[cursor..],
+            lo.saturating_sub(cursor),
+            hi - cursor,
+            offset,
+        );
+    }
+}
+
 /// Characters a field refuses: control characters (a tab, a bell), and a newline unless it is a text area's.
 fn allowed(c: char, multiline: bool) -> bool {
     !c.is_control() || (multiline && c == '\n')
@@ -868,11 +910,14 @@ impl<const N: usize> Tree<N> {
         };
         let clip = Rect::new(inner.x, rect.y, inner.w, rect.h);
         Self::in_clip(r, clip, |r| {
+            let cur = usize::from(cursor).min(s.len());
+            let pre = self.preedit.as_str();
             if focused && lo != hi {
-                // One stretch, or several where right-to-left text meets left-to-right.
-                let mut spans = [(0, 0); 4];
+                // During composition the prefix and suffix are shaped separately, with
+                // the preedit between them. Highlight those same runs, not the old text.
+                let mut spans = [(0, 0); 8];
                 let mut n = 0;
-                r.selection_spans(s, &style, lo, hi, &mut |a, b| {
+                composition_selection_spans(r, s, &style, pre, cur, lo..hi, &mut |a, b| {
                     if n < spans.len() {
                         spans[n] = (a, b);
                         n += 1;
@@ -886,8 +931,6 @@ impl<const N: usize> Tree<N> {
                 }
             }
             // The text, with the composition (if any) inserted at the cursor.
-            let cur = usize::from(cursor).min(s.len());
-            let pre = self.preedit.as_str();
             if focused && !pre.is_empty() {
                 r.draw_text(&s[..cur], Point::new(at(0, r), top), &style)?;
                 let px = at(cur, r);
@@ -1306,6 +1349,111 @@ mod tests {
                 .min_by_key(|&i| (i64::from(self.caret_x(text, style, i)) - i64::from(x)).abs())
                 .unwrap_or(0)
         }
+    }
+
+    #[test]
+    fn regression_preedit_selection_spans_follow_painted_runs() {
+        let r = screen();
+        let style = TextStyle::new(THEME.text.body, THEME.colors.text).font(THEME.fonts.body);
+        let text = "ab\u{301}cd";
+        let cur = "ab\u{301}".len();
+        let width = |s: &str| Renderer::measure_text(&r, s, &style).w as i32;
+        let mut spans = Vec::new();
+        let mut collect = |pre: &str, range| {
+            spans.clear();
+            composition_selection_spans(&r, text, &style, pre, cur, range, &mut |a, b| {
+                spans.push((a, b));
+            });
+            spans.clone()
+        };
+        let start = width("a");
+        let prefix = width(&text[..cur]);
+        let offset = prefix + width("ZZ");
+        assert_eq!(collect("ZZ", 1..cur), [(start, prefix)]);
+        assert_eq!(collect("ZZ", cur..cur + 1), [(offset, offset + width("c"))]);
+        assert_eq!(
+            collect("ZZ", 1..cur + 1),
+            [(start, prefix), (offset, offset + width("c"))]
+        );
+        assert_eq!(collect("", 1..cur + 1), [(start, width(&text[..cur + 1]))]);
+    }
+
+    #[cfg(feature = "q5-shaped-caret-test")]
+    #[test]
+    fn regression_preedit_selection_spans_preserve_parley_bidi_geometry() {
+        let r = screen();
+        let mut theme = THEME;
+        theme.fonts.body = fusuma_render::Font::Sans;
+        let style = TextStyle::new(theme.text.body, theme.colors.text).font(theme.fonts.body);
+        let text = "abc אבג";
+        let cursor = "abc ".len();
+        let preedit = "XY";
+        assert!(
+            r.measure_text_with_metrics(
+                text,
+                &style,
+                sumie::TextMetrics::new(theme.text.body, theme.text.body)
+            )
+            .is_some()
+        );
+        let offset = (Renderer::measure_text(&r, &text[..cursor], &style).w
+            + Renderer::measure_text(&r, preedit, &style).w) as i32;
+        let mut expected = Vec::new();
+        Renderer::selection_spans(
+            &r,
+            &text[cursor..],
+            &style,
+            0,
+            text.len() - cursor,
+            &mut |a, b| {
+                expected.push((a + offset, b + offset));
+            },
+        );
+        assert!(!expected.is_empty());
+        let mut got = Vec::new();
+        composition_selection_spans(
+            &r,
+            text,
+            &style,
+            preedit,
+            cursor,
+            cursor..text.len(),
+            &mut |a, b| {
+                got.push((a, b));
+            },
+        );
+        assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn regression_preedit_selection_paint_moves_with_suffix() {
+        let mut u = ui("ab cd");
+        u.t.set_input_cursor(u.field, 3);
+        u.t.edit(Edit::Left(true));
+        assert_eq!(u.t.selected_text(), Some(" "));
+        u.t.set_preedit("ZZ");
+        let mut r = screen();
+        u.t.update(&r, &THEME, Rect::new(0, 0, 300, 120));
+        let i = u.t.slot(u.field).unwrap();
+        let style = TextStyle::new(THEME.text.body, THEME.colors.text).font(THEME.fonts.body);
+        let width = |s: &str| Renderer::measure_text(&r, s, &style).w;
+        let space = width(" ");
+        assert!(space >= 4);
+        let (shift, _) = u.t.input_metrics(i, &r, &THEME);
+        let x = u.t.input_inner(i, &THEME).x - shift as i32
+            + (width("ab") + width("ZZ") + space / 2) as i32;
+        let line_h = Renderer::measure_text(&r, "M", &style).h;
+        let top = centred(
+            u.t.rect(u.field).unwrap(),
+            fusuma_render::Size::new(0, line_h),
+        )
+        .y;
+        r.clear(THEME.colors.background).unwrap();
+        u.t.paint(&mut r, &THEME).unwrap();
+        assert_eq!(
+            r.pixel(x, top + (line_h / 2) as i32),
+            Some(THEME.colors.primary)
+        );
     }
 
     #[test]
