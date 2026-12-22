@@ -6,6 +6,9 @@ use fusuma_platform_mobile::{Display, KeyboardChange, SoftKeyboard, ios};
 
 mod accessibility;
 
+/// Guarded UTF-16 document adaptation for a future UIKit text-input host.
+pub mod editor;
+
 // Bound allocations even if UIKit supplies a bad geometry.
 const MAX_PIXELS: u64 = 16_777_216;
 
