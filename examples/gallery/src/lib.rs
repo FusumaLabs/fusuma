@@ -5880,7 +5880,14 @@ mod tests {
         let content = s.find(wid::CONTENT).unwrap();
         let view = s.rect_of(content).unwrap();
         assert!(s.tree().scroll_max(content).unwrap() > 0);
-        let from = Point::new(view.x + 4, view.y + (view.h as i32 * 3 / 4));
+        // The leftmost 18px belongs to the closed phone navigation drawer's
+        // widened splitter hit target. Its edge drag is tested separately by
+        // `on_a_phone_the_sidebar_is_a_drawer_pulled_from_the_edge_by_a_finger`.
+        // Start in the actual page interior to exercise vertical scrolling.
+        let from = Point::new(
+            view.x + (view.w as i32 / 2),
+            view.y + (view.h as i32 * 3 / 4),
+        );
         let to = Point::new(from.x, from.y - 100);
         assert_eq!(
             s.tree().scroll_offset(content),
@@ -5890,6 +5897,10 @@ mod tests {
         s.pointer(Pointer::Down(from));
         s.pointer(Pointer::Move(to));
         let during_drag = s.tree().scroll_offset(content).unwrap();
+        assert!(
+            !s.model().nav.is_held(),
+            "interior drag must not own the drawer"
+        );
         assert!(
             during_drag > 0,
             "finger movement did not scroll the real Buttons page: view={view:?}, from={from:?}, to={to:?}, max={:?}",
