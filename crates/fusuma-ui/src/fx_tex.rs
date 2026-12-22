@@ -127,9 +127,10 @@ pub(crate) fn texture(
             let (mut x, mut i) = (0, 0);
             while x < wi {
                 let major = i % 5 == 0;
-                canvas.fill_rect(
-                    Rect::new(x, 0, 1, h),
-                    0,
+                canvas.vertical_rule(
+                    Point::new(x, 0),
+                    h,
+                    1,
                     alpha(ink, if major { a } else { a / 3 }),
                 );
                 x += p;
@@ -138,9 +139,10 @@ pub(crate) fn texture(
             let (mut y, mut i) = (0, 0);
             while y < hi {
                 let major = i % 5 == 0;
-                canvas.fill_rect(
-                    Rect::new(0, y, w, 1),
-                    0,
+                canvas.horizontal_rule(
+                    Point::new(0, y),
+                    w,
+                    1,
                     alpha(ink, if major { a } else { a / 3 }),
                 );
                 y += p;

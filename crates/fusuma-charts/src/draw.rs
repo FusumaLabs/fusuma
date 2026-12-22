@@ -96,14 +96,10 @@ fn hline(c: &mut dyn Canvas, x0: f32, x1: f32, y: f32, thickness: u32, color: Co
     if a.x == b.x {
         return;
     }
-    c.fill_rect(
-        Rect::new(
-            a.x.min(b.x),
-            a.y,
-            a.x.abs_diff(b.x).saturating_add(1),
-            thickness,
-        ),
-        0,
+    c.horizontal_rule(
+        Point::new(a.x.min(b.x), a.y),
+        a.x.abs_diff(b.x).saturating_add(1),
+        thickness,
         color,
     );
 }
@@ -113,14 +109,10 @@ fn vline(c: &mut dyn Canvas, x: f32, y0: f32, y1: f32, thickness: u32, color: Co
     if a.y == b.y {
         return;
     }
-    c.fill_rect(
-        Rect::new(
-            a.x,
-            a.y.min(b.y),
-            thickness,
-            a.y.abs_diff(b.y).saturating_add(1),
-        ),
-        0,
+    c.vertical_rule(
+        Point::new(a.x, a.y.min(b.y)),
+        a.y.abs_diff(b.y).saturating_add(1),
+        thickness,
         color,
     );
 }

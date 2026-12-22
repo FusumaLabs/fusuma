@@ -455,6 +455,24 @@ pub trait Canvas {
     fn translate(&mut self, dx: i32, dy: i32);
     /// A filled rectangle with rounded corners.
     fn fill_rect(&mut self, rect: Rect, radius: u32, color: Color);
+    /// A square-ended horizontal rule starting at the top-left `at`, `length` pixels long and
+    /// `thickness` pixels high. Its far edges are exclusive; a zero length or thickness paints
+    /// nothing. This is a filled pixel area, not a centered vector stroke. The current clip and
+    /// transform still apply: integer translation keeps its edges pixel-aligned, while scaling,
+    /// rotation or fractional device transforms can move them between device pixels.
+    fn horizontal_rule(&mut self, at: Point, length: u32, thickness: u32, color: Color) {
+        if length != 0 && thickness != 0 {
+            self.fill_rect(Rect::new(at.x, at.y, length, thickness), 0, color);
+        }
+    }
+    /// A square-ended vertical rule starting at the top-left `at`, `length` pixels long and
+    /// `thickness` pixels wide. Its far edges are exclusive. Zero sizes paint nothing; clipping
+    /// and transforms work as for [`horizontal_rule`](Self::horizontal_rule).
+    fn vertical_rule(&mut self, at: Point, length: u32, thickness: u32, color: Color) {
+        if length != 0 && thickness != 0 {
+            self.fill_rect(Rect::new(at.x, at.y, thickness, length), 0, color);
+        }
+    }
     /// An outlined rectangle.
     fn stroke_rect(&mut self, rect: Rect, radius: u32, width: u32, color: Color);
     /// A filled circle.
@@ -1347,6 +1365,125 @@ mod tests {
 
     fn screen() -> Rgba {
         sumie::new(120, 120).unwrap()
+    }
+
+    // Exercise the real Canvas adapter over fixed-storage RGB565 and RGBA8 targets.
+    fn rules_cover_only_their_area<R: Renderer + Probe>(r: &mut R)
+    where
+        R::Error: core::fmt::Debug,
+    {
+        for vertical in [false, true] {
+            for thickness in [0, 1, 2, 3] {
+                for length in [0, 1, 5] {
+                    r.clear(Color::BLACK).unwrap();
+                    let mut canvas = Brush {
+                        r: &mut *r,
+                        size: Size::new(12, 12),
+                        error: None,
+                    };
+                    if vertical {
+                        canvas.vertical_rule(Point::new(2, 3), length, thickness, Color::WHITE);
+                    } else {
+                        canvas.horizontal_rule(Point::new(2, 3), length, thickness, Color::WHITE);
+                    }
+                    assert!(canvas.error.is_none());
+                    for y in 0..12 {
+                        for x in 0..12 {
+                            let (w, h) = if vertical {
+                                (thickness, length)
+                            } else {
+                                (length, thickness)
+                            };
+                            let on = x >= 2 && y >= 3 && (x as u32) < 2 + w && (y as u32) < 3 + h;
+                            assert_eq!(
+                                r.pixel(x, y),
+                                Some(if on { Color::WHITE } else { Color::BLACK }),
+                                "vertical={vertical} width={thickness} length={length} at ({x},{y})"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        r.clear(Color::BLACK).unwrap();
+        let mut canvas = Brush {
+            r: &mut *r,
+            size: Size::new(12, 12),
+            error: None,
+        };
+        canvas.save();
+        canvas.translate(2, 1);
+        canvas.clip(Rect::new(1, 1, 6, 6));
+        canvas.horizontal_rule(Point::new(0, 2), 10, 2, RED);
+        canvas.vertical_rule(Point::new(4, 0), 10, 2, GREEN);
+        canvas.restore();
+        assert!(canvas.error.is_none());
+        for y in 0..12 {
+            for x in 0..12 {
+                let expected = if (6..8).contains(&x) && (2..8).contains(&y) {
+                    GREEN
+                } else if (3..9).contains(&x) && (3..5).contains(&y) {
+                    RED
+                } else {
+                    Color::BLACK
+                };
+                assert_eq!(r.pixel(x, y), Some(expected), "translated clip ({x},{y})");
+            }
+        }
+    }
+
+    #[test]
+    fn square_rules_obey_sizes_translation_and_clip_on_both_cpu_targets() {
+        let mut rgba = sumie::new(12, 12).unwrap();
+        rules_cover_only_their_area(&mut rgba);
+        let frame = sumie::Frame::new(12, 12, [0u16; 144]).unwrap();
+        let mut rgb565 = sumie::Embedded::new(frame);
+        rules_cover_only_their_area(&mut rgb565);
+    }
+
+    #[test]
+    fn square_rules_do_not_allocate_on_fixed_storage() {
+        let frame = sumie::Frame::new(12, 12, [0u16; 144]).unwrap();
+        let mut r = sumie::Embedded::new(frame);
+        let allocations = allocation_counter::measure(|| {
+            let mut canvas = Brush {
+                r: &mut r,
+                size: Size::new(12, 12),
+                error: None,
+            };
+            canvas.horizontal_rule(Point::new(1, 2), 8, 2, Color::WHITE);
+            canvas.vertical_rule(Point::new(4, 1), 8, 2, Color::WHITE);
+            assert!(canvas.error.is_none());
+        });
+        assert_eq!(allocations.count_total, 0);
+        assert_eq!(r.pixel(1, 2), Some(Color::WHITE));
+        assert_eq!(r.pixel(4, 1), Some(Color::WHITE));
+    }
+
+    #[test]
+    fn square_rules_scale_as_filled_areas() {
+        use fusuma_render::Affine;
+        let mut r = sumie::new(12, 12).unwrap();
+        r.clear(Color::BLACK).unwrap();
+        assert!(r.transform(Affine::scale(2.0, 2.0)).unwrap());
+        let mut canvas = Brush {
+            r: &mut r,
+            size: Size::new(6, 6),
+            error: None,
+        };
+        canvas.horizontal_rule(Point::new(1, 1), 3, 2, Color::WHITE);
+        assert!(canvas.error.is_none());
+        for y in 0..12 {
+            for x in 0..12 {
+                let expected = if (2..8).contains(&x) && (2..6).contains(&y) {
+                    Color::WHITE
+                } else {
+                    Color::BLACK
+                };
+                assert_eq!(r.pixel(x, y), Some(expected), "scaled rule ({x},{y})");
+            }
+        }
     }
 
     /// A widget that logs what it is asked, in a log of its own (each test has its own static).
