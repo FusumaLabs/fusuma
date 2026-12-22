@@ -1042,6 +1042,59 @@ impl Wrap {
                 };
             }
         }
+        // A single partial span over fixed and flexible tracks also determines
+        // an intrinsic flex fraction. Limit this to whole-pixel fractions:
+        // fractional rounding and competing children need a shared solver.
+        if natural && (3..=8).contains(&cols) {
+            let active = &tracks[..usize::from(cols)];
+            let fills = active
+                .iter()
+                .filter(|track| matches!(track.size(), TrackSize::Fill(_)))
+                .count();
+            if fills >= 2
+                && fills < active.len()
+                && active
+                    .iter()
+                    .all(|track| matches!(track.size(), TrackSize::Fixed(_) | TrackSize::Fill(_)))
+            {
+                let (mut seen, mut valid, mut need, mut span_weight) = (false, true, 0u32, 0u32);
+                self.each(kids, |n, col, span, _| {
+                    if seen || col != 0 || span <= 1 || span >= u32::from(cols) {
+                        valid = false;
+                        return;
+                    }
+                    seen = true;
+                    let mut fixed = gap.saturating_mul(span - 1);
+                    for track in &active[..span as usize] {
+                        match track.size() {
+                            TrackSize::Fixed(px) => fixed = fixed.saturating_add(u32::from(px)),
+                            TrackSize::Fill(weight) => {
+                                span_weight = span_weight.saturating_add(u32::from(weight));
+                            }
+                            _ => {}
+                        }
+                    }
+                    need = n.outer_w().saturating_sub(fixed);
+                });
+                if seen && valid && span_weight > 0 && need.is_multiple_of(span_weight) {
+                    let fraction = need / span_weight;
+                    let mut w = [0u32; 8];
+                    for (width, track) in w.iter_mut().zip(active) {
+                        *width = match track.size() {
+                            TrackSize::Fixed(px) => u32::from(px),
+                            TrackSize::Fill(weight) => fraction.saturating_mul(u32::from(weight)),
+                            _ => 0,
+                        };
+                    }
+                    return Cols {
+                        n: cols,
+                        w,
+                        tracks: true,
+                        ..Cols::NONE
+                    };
+                }
+            }
+        }
         let (mut widest, mut limited) = ([0u32; 8], [false; 8]);
         self.each(kids, |n, col, span, _| {
             if span == 1 && col < 8 {
@@ -1050,8 +1103,8 @@ impl Wrap {
                 limited[col as usize] |= n.outer_w() > 0;
             }
         });
-        // Apart from the full-width all-Fill case above, only a single fill has an intrinsic
-        // span contribution here. Leave mixed and partial multiple-Fill cases unchanged.
+        // Apart from the bounded cases above, only a single Fill has an intrinsic span contribution here.
+        // Other mixed and partial multiple-Fill cases retain their existing fallback.
         let single_fill = if natural {
             let mut fills = (0..usize::from(cols.min(8)))
                 .filter(|&k| matches!(tracks[k].size(), TrackSize::Fill(_)));
