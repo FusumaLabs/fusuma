@@ -296,6 +296,7 @@ pub fn run_with_hosts<A: App + 'static>(
         palette,
         density,
         linux_phone,
+        None,
     )
 }
 
@@ -335,6 +336,7 @@ pub fn run_with_gpu_surfaces<A: App + 'static>(
         palette,
         density,
         linux_phone,
+        None,
     )
 }
 
@@ -353,6 +355,35 @@ pub fn run_android<A: App + 'static>(
     android: winit::platform::android::activity::AndroidApp,
     make: impl FnOnce(u32, u32) -> A + 'static,
     options: Options,
+) -> anyhow::Result<()> {
+    run_android_inner(android, make, options, None)
+}
+
+/// Runs an Android app with an opt-in editor transport. The callback receives a
+/// fresh client after each window resumes and `None` when the window is suspended
+/// or the loop exits. A client must not be used to address a later activity.
+/// The callback runs on the app thread and must not wait for editor responses.
+///
+/// # Errors
+/// As [`run_android`].
+#[cfg(target_os = "android")]
+pub fn run_android_with_editor<A: App + 'static>(
+    android: winit::platform::android::activity::AndroidApp,
+    make: impl FnOnce(u32, u32) -> A + 'static,
+    options: Options,
+    publish: impl FnMut(Option<editor_bridge::Client>) + 'static,
+) -> anyhow::Result<()> {
+    run_android_inner(android, make, options, Some(Box::new(publish)))
+}
+
+type EditorPublisher = Box<dyn FnMut(Option<editor_bridge::Client>)>;
+
+#[cfg(target_os = "android")]
+fn run_android_inner<A: App + 'static>(
+    android: winit::platform::android::activity::AndroidApp,
+    make: impl FnOnce(u32, u32) -> A + 'static,
+    options: Options,
+    publish: Option<EditorPublisher>,
 ) -> anyhow::Result<()> {
     use winit::platform::android::EventLoopBuilderExtAndroid;
     let settings = match options.settings {
@@ -378,6 +409,7 @@ pub fn run_android<A: App + 'static>(
         palette,
         density,
         false,
+        publish,
     )
 }
 
@@ -393,6 +425,7 @@ fn run_loop<A: App + 'static>(
     palette: fusuma::Palette,
     density: fusuma::Density,
     linux_phone: bool,
+    publish_editor: Option<EditorPublisher>,
 ) -> anyhow::Result<()> {
     let mut handler = Handler {
         proxy: event_loop.create_proxy(),
@@ -407,9 +440,13 @@ fn run_loop<A: App + 'static>(
         state: None,
         parked: None,
         android,
+        editor_host: None,
+        publish_editor,
         error: None,
     };
-    event_loop.run_app(&mut handler)?;
+    let result = event_loop.run_app(&mut handler);
+    handler.detach_editor();
+    result?;
     handler.error.map_or(Ok(()), Err)
 }
 
@@ -570,7 +607,19 @@ struct Handler<A> {
     /// The activity, for what only it knows (the system bars).
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     android: Option<Activity>,
+    editor_host: Option<editor_bridge::Host>,
+    publish_editor: Option<EditorPublisher>,
     error: Option<anyhow::Error>,
+}
+
+impl<A> Handler<A> {
+    fn detach_editor(&mut self) {
+        if self.editor_host.take().is_some()
+            && let Some(publish) = self.publish_editor.as_mut()
+        {
+            publish(None);
+        }
+    }
 }
 
 /// A canvas for `plan` drawing with `fonts` (and the `fallbacks` behind them) on a screen of scale `factor`, stepping up
@@ -1190,6 +1239,9 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
             // The frame is run before the loop sleeps again (`about_to_wait`).
             UserEvent::Wake => {
                 let _ = el;
+                if let Some(host) = &self.editor_host {
+                    host.service(&mut st.shell);
+                }
                 st.shell.woken();
             }
             #[cfg(feature = "accessibility")]
@@ -1222,6 +1274,12 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
             Ok(s) => {
                 self.state = Some(s);
                 self.sync_insets();
+                if let Some(publish) = self.publish_editor.as_mut() {
+                    let wake = std::task::Waker::from(Arc::new(LoopWaker(self.proxy.clone())));
+                    let (client, host) = editor_bridge::channel(wake);
+                    self.editor_host = Some(host);
+                    publish(Some(client));
+                }
             }
             Err(e) => self.fail(el, e),
         }
@@ -1232,6 +1290,7 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
         if cfg!(any(target_os = "android", target_os = "ios"))
             && let Some(st) = self.state.take()
         {
+            self.detach_editor();
             self.parked = Some((st.shell, st.fill));
         }
     }

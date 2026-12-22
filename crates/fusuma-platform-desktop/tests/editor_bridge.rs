@@ -27,12 +27,14 @@ struct Editor {
     preedit_selection: (usize, usize),
     owner: NodeId,
     epoch: u64,
+    generation: u64,
     selection: (usize, usize),
 }
 impl Editor {
     fn matches(&self, guard: EditorGuard<'_>) -> bool {
         guard.owner == self.owner
             && guard.epoch == self.epoch
+            && guard.generation == self.generation
             && guard.text == self.text
             && guard.preedit == self.preedit
             && guard.preedit_selection == self.preedit_selection
@@ -52,6 +54,7 @@ impl App for Editor {
         Some(EditorState {
             owner: self.owner,
             epoch: self.epoch,
+            generation: self.generation,
             text: &self.text,
             cursor: self.selection.0,
             anchor: self.selection.1,
@@ -75,6 +78,7 @@ impl App for Editor {
         {
             return false;
         }
+        self.generation += 1;
         self.text.replace_range(range.clone(), text);
         self.selection = (range.start + text.len(), range.start + text.len());
         self.preedit.clear();
@@ -93,6 +97,7 @@ impl App for Editor {
         {
             return false;
         }
+        self.generation += 1;
         self.preedit = text.to_owned();
         self.preedit_selection = selection;
         true
@@ -113,6 +118,7 @@ fn setup() -> (
         preedit_selection: (0, 0),
         owner: NodeId::from_raw(1),
         epoch: 1,
+        generation: 1,
         selection: (3, 3),
     };
     (client, host, Shell::new(editor), wake)
@@ -331,12 +337,16 @@ fn cancellation_after_execution_starts_never_claims_no_mutation() {
         started: started_tx,
         proceed: go_rx,
     });
+    let admission = Arc::new(editor_bridge::Admission::new());
     let ticket = wake_client
-        .submit_cancellable(Request::Replace {
-            expected: initial,
-            range: 3..3,
-            text: "文".into(),
-        })
+        .submit_admitted(
+            Request::Replace {
+                expected: initial,
+                range: 3..3,
+                text: "文".into(),
+            },
+            admission.clone(),
+        )
         .unwrap();
     let worker = std::thread::spawn(move || {
         assert!(host.service(&mut shell));
@@ -349,6 +359,11 @@ fn cancellation_after_execution_starts_never_claims_no_mutation() {
         ticket.cancel(),
         editor_bridge::CancelOutcome::AlreadyRunning
     );
+    admission.close();
+    assert!(
+        !admission.settled(),
+        "running operations must resolve first"
+    );
     go_tx.send(()).unwrap();
     assert!(matches!(
         ticket
@@ -357,4 +372,79 @@ fn cancellation_after_execution_starts_never_claims_no_mutation() {
         Response::Edit { accepted: true, .. }
     ));
     assert_eq!(worker.join().unwrap(), "aé文");
+    assert!(admission.settled());
+}
+
+#[test]
+fn suspended_host_disconnects_pending_and_old_clients_before_fresh_session() {
+    let (old, host, mut shell, wake) = setup();
+    let before = snapshot(&old, &host, &mut shell);
+    let pending = old
+        .submit_cancellable(Request::Replace {
+            expected: before,
+            range: 3..3,
+            text: "文".into(),
+        })
+        .unwrap();
+    drop(host);
+    assert!(matches!(
+        pending.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    ));
+    assert_eq!(
+        old.submit_cancellable(Request::Snapshot).unwrap_err(),
+        SubmitError::Closed
+    );
+    assert_eq!(shell.app.text, "aé");
+    let (fresh, fresh_host) = editor_bridge::channel(Waker::from(wake));
+    let current = snapshot(&fresh, &fresh_host, &mut shell);
+    assert_eq!(current.text, "aé");
+}
+
+#[test]
+fn native_close_wins_before_admission_and_old_request_cannot_mutate() {
+    let (client, host, mut shell, _) = setup();
+    let initial = snapshot(&client, &host, &mut shell);
+    let admission = Arc::new(editor_bridge::Admission::new());
+    let pending = client
+        .submit_admitted(
+            Request::Replace {
+                expected: initial,
+                range: 3..3,
+                text: "文".into(),
+            },
+            admission.clone(),
+        )
+        .unwrap();
+    admission.close();
+    assert!(admission.settled());
+    assert!(host.service(&mut shell));
+    assert_eq!(shell.app.text, "aé");
+    assert!(matches!(
+        pending.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    ));
+    assert_eq!(
+        client
+            .submit_admitted(Request::Snapshot, admission)
+            .unwrap_err(),
+        SubmitError::Closed
+    );
+}
+
+#[test]
+fn cloneable_cancellation_prevents_dispatch_without_reply_ownership() {
+    let (client, host, mut shell, _) = setup();
+    let initial = snapshot(&client, &host, &mut shell);
+    let ticket = client
+        .submit_cancellable(Request::Replace {
+            expected: initial,
+            range: 3..3,
+            text: "文".into(),
+        })
+        .unwrap();
+    let cancel = ticket.cancellation();
+    assert_eq!(cancel.cancel(), editor_bridge::CancelOutcome::Cancelled);
+    assert!(host.service(&mut shell));
+    assert_eq!(shell.app.text, "aé");
 }

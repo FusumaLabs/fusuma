@@ -283,6 +283,7 @@ mod tests {
             Some(EditorState {
                 owner: NodeId::from_raw(1),
                 epoch: 1,
+                generation: 1,
                 text: "A😀xyZ",
                 cursor: 5,
                 anchor: 7,

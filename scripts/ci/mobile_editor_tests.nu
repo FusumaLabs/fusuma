@@ -11,9 +11,12 @@ export def commands []: nothing -> list<record> {
         regression_preedit_virtually_replaces_selected_committed_range
         virtual_document_geometry_uses_painted_runs_and_rejects_stale_requests
         virtual_geometry_refuses_visual_bidi_join_ambiguity
+        editor_generation_rejects_restored_text_selection_and_composition
+        editor_generation_exhaustion_fails_closed
     ]
     let ios = [
         utf16_boundaries_refuse_surrogate_and_invalid_utf8_byte_splits
+        marked_backspace_updates_preedit_without_deleting_committed_selection
         virtual_composition_replaces_selection_and_commits_once
         stale_focus_and_selection_refuse_transactions
         marked_selection_changes_do_not_change_committed_text
@@ -22,6 +25,9 @@ export def commands []: nothing -> list<record> {
         guarded_composition_and_commit_reject_stale_focus
         split_utf8_preedit_refused_without_losing_previous_state
         queue_is_bounded_and_closed_host_refuses
+        suspended_host_disconnects_pending_and_old_clients_before_fresh_session
+        native_close_wins_before_admission_and_old_request_cannot_mutate
+        cloneable_cancellation_prevents_dispatch_without_reply_ownership
     ]
     let base = [cargo test --locked --offline --jobs 2 --color never]
     let fixed = ($ui | each {|name| {kind: fixed, name: $'textinput::tests::($name)', args: [-p fusuma-ui --lib]} })
@@ -38,10 +44,11 @@ export def commands []: nothing -> list<record> {
     let cancellable = ([cancelled_native_request_cannot_modify_the_editor dropped_native_ticket_cancels_before_app_thread_dispatch cancellation_after_execution_starts_never_claims_no_mutation] | each {|name|
         {kind: transport, name: $name, args: [-p fusuma-platform-desktop --test editor_bridge]}
     })
-    let doctor = ([mobile_areas_are_distinct_and_named_incompatible_hosts_fail android_requires_both_abis_and_does_not_claim_a_verified_device a_synthetic_ready_click_host_still_does_not_claim_build_or_device] | each {|name|
+    let doctor = ([mobile_areas_are_distinct_and_named_incompatible_hosts_fail android_requires_both_abis_and_does_not_claim_a_verified_device a_synthetic_ready_click_host_still_does_not_claim_build_or_device project_targets_override_user_and_command_overrides_project invalid_target_layers_are_named_and_never_ignored_even_when_overridden] | each {|name|
         {kind: doctor, name: $name, args: [-p fusuma-doctor --test doctor]}
     })
-    [...$fixed ...$alloc ...$shaped ...$ios_tests ...$bridge ...$android ...$ios_native ...$cancellable ...$doctor] | each {|entry|
+    let declarative = [{kind: declarative, name: declarative_text_round_trip_invalidates_guard_in_same_focus_session, args: [-p fusuma --test editor_generation]}]
+    [...$fixed ...$alloc ...$shaped ...$ios_tests ...$bridge ...$android ...$ios_native ...$cancellable ...$doctor ...$declarative] | each {|entry|
         $entry | upsert command [...$base ...$entry.args -- --exact $entry.name]
     }
 }

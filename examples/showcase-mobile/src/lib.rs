@@ -5,6 +5,9 @@
 //! * Android: `nu scripts/android.nu run` builds the library, packs an APK and starts it on the emulator or a phone.
 //! * iOS: `ios_main` is the entry point an Xcode project calls (see the README).
 
+#[cfg(all(target_os = "android", feature = "android-editor-bridge"))]
+mod android_editor;
+
 use fusuma_gallery::Showcase;
 use fusuma_platform_desktop::Options;
 
@@ -37,7 +40,16 @@ fn android_main(android: winit::platform::android::activity::AndroidApp) {
             .with_max_level(log::LevelFilter::Info)
             .with_tag("fusuma"),
     );
-    if let Err(e) = fusuma_platform_desktop::run_android(android, Showcase::new, options()) {
+    #[cfg(feature = "android-editor-bridge")]
+    let run = fusuma_platform_desktop::run_android_with_editor(
+        android,
+        Showcase::new,
+        options(),
+        android_editor::publish,
+    );
+    #[cfg(not(feature = "android-editor-bridge"))]
+    let run = fusuma_platform_desktop::run_android(android, Showcase::new, options());
+    if let Err(e) = run {
         log::error!("the app stopped: {e:#}");
     }
 }

@@ -31,11 +31,12 @@ pub fn byte_to_utf16(text: &str, offset: usize) -> Option<usize> {
 
 /// Owned snapshot of the focused editor and its single-line virtual document.
 /// If marked text exists, it replaces the committed selection in `document`.
-/// It is not a document revision and does not prevent same-value ABA edits.
+/// Its generation prevents same-value ABA edits within one tree lifetime.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
     owner: NodeId,
     epoch: u64,
+    generation: u64,
     committed: String,
     cursor: usize,
     anchor: usize,
@@ -72,6 +73,7 @@ impl Snapshot {
         Some(Self {
             owner: state.owner,
             epoch: state.epoch,
+            generation: state.generation,
             committed: state.text.to_owned(),
             cursor: state.cursor,
             anchor: state.anchor,
@@ -86,6 +88,7 @@ impl Snapshot {
         EditorGuard {
             owner: self.owner,
             epoch: self.epoch,
+            generation: self.generation,
             text: &self.committed,
             selection: (self.cursor, self.anchor),
             preedit: &self.marked,
@@ -200,6 +203,7 @@ mod tests {
         anchor: usize,
         marked_selection: (usize, usize),
         epoch: u64,
+        generation: u64,
         focused: bool,
     }
 
@@ -212,6 +216,7 @@ mod tests {
                 anchor: 7,
                 marked_selection: (0, 0),
                 epoch: 1,
+                generation: 1,
                 focused: true,
             }
         }
@@ -219,6 +224,7 @@ mod tests {
             self.focused
                 && g.owner == NodeId::from_raw(1)
                 && g.epoch == self.epoch
+                && g.generation == self.generation
                 && g.text == self.text
                 && g.selection == (self.cursor, self.anchor)
                 && g.preedit == self.marked
@@ -238,6 +244,7 @@ mod tests {
             self.focused.then_some(EditorState {
                 owner: NodeId::from_raw(1),
                 epoch: self.epoch,
+                generation: self.generation,
                 text: &self.text,
                 cursor: self.cursor,
                 anchor: self.anchor,
@@ -251,6 +258,7 @@ mod tests {
             if !self.matches(g) {
                 return false;
             }
+            self.generation += 1;
             (self.cursor, self.anchor) = selection;
             true
         }
@@ -263,6 +271,7 @@ mod tests {
             if !self.matches(g) {
                 return false;
             }
+            self.generation += 1;
             self.marked = text.to_owned();
             self.marked_selection = selection;
             true
@@ -271,6 +280,7 @@ mod tests {
             if !self.matches(g) || self.text.get(range.clone()).is_none() {
                 return false;
             }
+            self.generation += 1;
             self.text.replace_range(range.clone(), text);
             self.cursor = range.start + text.len();
             self.anchor = self.cursor;

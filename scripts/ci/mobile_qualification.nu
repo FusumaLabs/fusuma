@@ -47,6 +47,8 @@ def 'main android' [] {
     checked keytool '-genkeypair' '-keystore' $key '-storepass' android '-alias' androiddebugkey '-keypass' android '-dname' 'CN=Android Debug,O=Android,C=US' '-keyalg' RSA '-keysize' 2048 '-validity' 3650
     with-env {ANDROID_NDK_HOME: ($sdk | path join ndk 27.2.12479018)} {
         checked nu '--no-config-file' scripts/android.nu build
+        # Compile the experimental JNI ABI separately; the default APK must stay native-only.
+        checked cargo ndk '-t' x86_64 '-p' '26' check '--locked' '--offline' '--jobs' '2' '-p' fusuma-showcase-mobile '--features' android-editor-bridge
     }
     required-file target/android/fusuma.apk
 }

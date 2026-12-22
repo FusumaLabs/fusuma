@@ -13,6 +13,11 @@ pub struct EditorState<'a> {
     pub owner: NodeId,
     /// Focus-session identifier; an old session cannot edit after refocus.
     pub epoch: u64,
+    /// Monotonic editor mutation generation within this tree instance's lifetime.
+    /// An implementation must change this on every observable document or selection
+    /// mutation, including a change subsequently reversed. It must not wrap.
+    /// A clone or replacement requires a separate host session identity.
+    pub generation: u64,
     /// Committed text, excluding any marked text.
     pub text: &'a str,
     /// Active end of the committed selection, in UTF-8 bytes.
@@ -33,14 +38,15 @@ pub struct EditorState<'a> {
 }
 
 /// Values captured from a prior editor snapshot, used to reject mismatched edits.
-/// This is a value comparison, not a document revision: an edit that restores
-/// every value in the same focus session is indistinguishable from no edit.
+/// `generation` also rejects edits restored to identical values in the same session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EditorGuard<'a> {
     /// Expected focused field.
     pub owner: NodeId,
     /// Expected focus-session identifier.
     pub epoch: u64,
+    /// Expected editor mutation generation.
+    pub generation: u64,
     /// Exact expected committed text.
     pub text: &'a str,
     /// Expected active and fixed selection ends, in UTF-8 bytes.
@@ -193,8 +199,8 @@ pub trait App {
     }
 
     /// Select UTF-8 grapheme-boundary offsets in a still-current focused document.
-    /// A matching focus session, text, marked text and selection are required;
-    /// the guard is not a monotonic revision and cannot detect same-value ABA.
+    /// A matching focus session, generation, text, marked text and selection are required.
+    /// Implementors exposing an editor must invalidate the generation on mutation.
     fn editor_select(&mut self, _guard: EditorGuard<'_>, _selection: (usize, usize)) -> bool {
         false
     }

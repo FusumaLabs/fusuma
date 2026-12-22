@@ -186,6 +186,7 @@ mod tests {
         Snapshot {
             owner: NodeId::from_raw(1),
             epoch: 1,
+            generation: 1,
             text: "A😀B".into(),
             selection: (5, 1),
             preedit: "文😀".into(),

@@ -51,6 +51,8 @@ keywords = ["graphics", "renderer", "embedded", "no-std", "2d"]
 categories = ["graphics", "embedded", "no-std", "rendering"]
 
 [workspace.dependencies]
+arc-swap = "1.9.5"
+jni = "0.22.5"
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 ab_glyph = "0.2"

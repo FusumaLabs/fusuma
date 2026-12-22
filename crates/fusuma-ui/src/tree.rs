@@ -1877,6 +1877,8 @@ pub struct Tree<const N: usize> {
     pub(crate) pending_reveal: Option<NodeId>,
     /// Changes on each focus acquisition to reject native edits from an earlier focus session.
     pub(crate) editor_epoch: u64,
+    /// Never wraps; exhaustion permanently refuses guarded editor snapshots.
+    pub(crate) editor_generation: Option<u64>,
     /// Where the next character of the focused text field will appear, as of the last layout.
     pub(crate) caret: Option<Rect>,
     /// What an input method is composing, shown at the cursor of the focused text field.
@@ -2062,6 +2064,7 @@ impl<const N: usize> Tree<N> {
             pending_focus: None,
             pending_reveal: None,
             editor_epoch: 0,
+            editor_generation: Some(0),
             caret: None,
             preedit: InputText::EMPTY,
             preedit_selection: (0, 0),
@@ -2130,6 +2133,8 @@ impl<const N: usize> Tree<N> {
         for (g, n) in generations.iter_mut().zip(&self.nodes) {
             *g = n.generation.wrapping_add(1);
         }
+        // Clearing must not reset editor revisions and resurrect a prior guard.
+        let editor_generation = self.editor_generation.and_then(|n| n.checked_add(1));
         #[cfg(feature = "alloc")]
         let old_damage = self.damage;
         #[cfg(feature = "alloc")]
@@ -2137,6 +2142,7 @@ impl<const N: usize> Tree<N> {
         #[cfg(feature = "alloc")]
         let attempted_ink = core::mem::take(&mut self.label_ink_candidate);
         *self = Self::new();
+        self.editor_generation = editor_generation;
         #[cfg(feature = "alloc")]
         {
             self.label_ink_painted = old_ink;
@@ -2198,6 +2204,11 @@ impl<const N: usize> Tree<N> {
             self.nodes[c].sub.insert(flag);
             cur = self.nodes[c].parent.map(usize::from);
         }
+    }
+
+    /// Invalidate all earlier editor snapshots, including after an ABA change.
+    pub(crate) fn invalidate_editor(&mut self) {
+        self.editor_generation = self.editor_generation.and_then(|n| n.checked_add(1));
     }
 
     pub(crate) fn request(&mut self, i: usize, flag: u8) {
@@ -3383,6 +3394,9 @@ impl<const N: usize> Tree<N> {
                 // The cursor goes to the end, like a field filled in by the program.
                 let end = t.as_str().len() as u8;
                 (*cursor, *anchor) = (end, end);
+                if self.focus == Some(id) {
+                    self.invalidate_editor();
+                }
                 self.request(i, Flags::LAYOUT | Flags::PAINT);
             }
             return;

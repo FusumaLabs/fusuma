@@ -19,7 +19,13 @@ fusuma-platform-desktop = { path = "../../crates/fusuma-platform-desktop" }
 anyhow = "1"
 log = "0.4"
 
+[features]
+# Compiles the experimental JNI endpoint; focus handoff is not wired yet.
+android-editor-bridge = ["dep:arc-swap", "dep:jni"]
+
 [target.'cfg(target_os = "android")'.dependencies]
+arc-swap = { workspace = true, optional = true }
+jni = { workspace = true, optional = true }
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "android-native-activity"] }
 android_logger = "0.15"
 

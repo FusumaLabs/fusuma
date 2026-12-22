@@ -344,6 +344,7 @@ impl<const N: usize> Tree<N> {
         Some(crate::EditorState {
             owner: self.id_of(i),
             epoch: self.editor_epoch,
+            generation: self.editor_generation?,
             text: text.as_str(),
             cursor: usize::from(*cursor),
             anchor: usize::from(*anchor),
@@ -363,6 +364,7 @@ impl<const N: usize> Tree<N> {
         self.editor_state().is_some_and(|s| {
             s.owner == guard.owner
                 && s.epoch == guard.epoch
+                && s.generation == guard.generation
                 && s.text == guard.text
                 && (s.cursor, s.anchor) == guard.selection
                 && s.preedit == guard.preedit
@@ -599,6 +601,7 @@ impl<const N: usize> Tree<N> {
             return false;
         };
         (*cursor, *anchor) = (selection.0 as u8, selection.1 as u8);
+        self.invalidate_editor();
         self.history.break_run();
         self.request(i, Flags::LAYOUT | Flags::PAINT);
         true
@@ -665,6 +668,7 @@ impl<const N: usize> Tree<N> {
         }
         self.preedit = InputText::new(text);
         self.preedit_selection = (selection.0 as u8, selection.1 as u8);
+        self.invalidate_editor();
         self.preedit_rect_count = None;
         self.caret = None;
         self.request(i, Flags::LAYOUT | Flags::PAINT);
@@ -688,6 +692,9 @@ impl<const N: usize> Tree<N> {
         let Some(i) = self.input_index(id) else {
             return;
         };
+        if self.focus == Some(id) {
+            self.invalidate_editor();
+        }
         if self.focus == Some(id) && !self.preedit.is_empty() {
             self.preedit = InputText::EMPTY;
             self.preedit_selection = (0, 0);
@@ -722,6 +729,7 @@ impl<const N: usize> Tree<N> {
             }
             return;
         };
+        self.invalidate_editor();
         self.preedit = InputText::EMPTY;
         self.preedit_selection = (0, 0);
         self.preedit_rect_count = None;
@@ -758,6 +766,7 @@ impl<const N: usize> Tree<N> {
         let Some(i) = self.focused_input() else {
             return;
         };
+        self.invalidate_editor();
         self.preedit = InputText::EMPTY;
         self.preedit_selection = (0, 0);
         self.preedit_rect_count = None;
@@ -918,6 +927,7 @@ impl<const N: usize> Tree<N> {
         let new = InputText::new(s);
         let end = new.as_str().len() as u8;
         if new != self.preedit || self.preedit_selection != (end, end) {
+            self.invalidate_editor();
             self.preedit = new;
             self.preedit_selection = (end, end);
             self.preedit_rect_count = None;
@@ -956,6 +966,11 @@ impl<const N: usize> Tree<N> {
     /// end its native composition when observing this change.
     pub(crate) fn input_press(&mut self, i: usize, x: i32) {
         if matches!(self.nodes[i].kind, Kind::TextInput { .. }) {
+            // A press on a different field can still cancel the current preedit
+            // before focus is transferred by the event dispatcher.
+            if self.focus.is_some() {
+                self.invalidate_editor();
+            }
             if !self.preedit.is_empty() {
                 self.preedit = InputText::EMPTY;
                 self.preedit_selection = (0, 0);
@@ -1063,6 +1078,9 @@ impl<const N: usize> Tree<N> {
         if let Some((id, x, click)) = self.pending_click.take()
             && let Some(i) = self.input_index(id)
         {
+            if self.focus == Some(id) {
+                self.invalidate_editor();
+            }
             let (shift, _) = self.input_metrics(i, r, theme);
             let style = theme.text_style(TextRole::Body);
             let inner = self.input_inner(i, theme);
@@ -1473,6 +1491,7 @@ mod tests {
         let before = crate::EditorGuard {
             owner: u.field,
             epoch,
+            generation: u.t.editor_state().unwrap().generation,
             text: "abXcd",
             selection: (2, 3),
             preedit: "",
@@ -1482,6 +1501,7 @@ mod tests {
         let marked = crate::EditorGuard {
             owner: u.field,
             epoch,
+            generation: u.t.editor_state().unwrap().generation,
             text: "abXcd",
             selection: (2, 3),
             preedit: "éz",
@@ -1535,6 +1555,7 @@ mod tests {
         let guard = crate::EditorGuard {
             owner: u.field,
             epoch,
+            generation: u.t.editor_state().unwrap().generation,
             text: original,
             selection: (len, len),
             preedit: "",
@@ -1554,6 +1575,7 @@ mod tests {
         assert!(u.t.editor_select(guard, (3, 0)));
         assert!(!u.t.editor_replace(guard, 0..3, "x"), "old selection");
         let selected = crate::EditorGuard {
+            generation: u.t.editor_state().unwrap().generation,
             selection: (3, 0),
             ..guard
         };
@@ -1579,6 +1601,7 @@ mod tests {
         let guard = crate::EditorGuard {
             owner: u.field,
             epoch: s.epoch,
+            generation: s.generation,
             text: "ab",
             selection: (s.cursor, s.anchor),
             preedit: "",
@@ -1592,6 +1615,7 @@ mod tests {
         assert!(u.t.editor_preedit(guard, "日本", (0, 3)));
         assert!(!u.t.editor_preedit(guard, "x", (1, 1)), "stale composition");
         let marked = crate::EditorGuard {
+            generation: u.t.editor_state().unwrap().generation,
             preedit: "日本",
             preedit_selection: (0, 3),
             ..guard
@@ -1615,6 +1639,67 @@ mod tests {
             !u.t.editor_replace(marked, 2..2, "日本"),
             "duplicate commit"
         );
+    }
+
+    #[test]
+    fn editor_generation_rejects_restored_text_selection_and_composition() {
+        let mut u = ui("ab");
+        let original = u.t.editor_state().unwrap();
+        let old = crate::EditorGuard {
+            owner: u.field,
+            epoch: original.epoch,
+            generation: original.generation,
+            text: "ab",
+            selection: (2, 2),
+            preedit: "",
+            preedit_selection: (0, 0),
+        };
+        // set_text is also the reconciliation path for a declarative text field.
+        u.t.set_text(u.field, "xy");
+        u.t.set_text(u.field, "ab");
+        assert_eq!(u.t.editor_state().unwrap().text, old.text);
+        assert!(!u.t.editor_replace(old, 0..2, "bad"));
+
+        let state = u.t.editor_state().unwrap();
+        let after_text = crate::EditorGuard {
+            generation: state.generation,
+            ..old
+        };
+        u.t.set_input_cursor(u.field, 0);
+        u.t.set_input_cursor(u.field, 2);
+        assert!(!u.t.editor_select(after_text, (0, 0)));
+
+        let state = u.t.editor_state().unwrap();
+        let after_selection = crate::EditorGuard {
+            generation: state.generation,
+            ..old
+        };
+        u.t.set_preedit("x");
+        u.t.set_preedit("");
+        assert!(!u.t.editor_preedit(after_selection, "new", (3, 3)));
+    }
+
+    #[test]
+    fn editor_generation_exhaustion_fails_closed() {
+        let mut u = ui("a");
+        u.t.editor_generation = Some(u64::MAX);
+        let s = u.t.editor_state().unwrap();
+        let guard = crate::EditorGuard {
+            owner: u.field,
+            epoch: s.epoch,
+            generation: s.generation,
+            text: "a",
+            selection: (1, 1),
+            preedit: "",
+            preedit_selection: (0, 0),
+        };
+        u.t.set_input_cursor(u.field, 0);
+        assert!(u.t.editor_state().is_none());
+        assert!(!u.t.editor_select(guard, (0, 0)));
+        u.t.set_input_cursor(u.field, 1);
+        assert!(u.t.editor_state().is_none(), "generation must never wrap");
+        u.t.clear();
+        assert_eq!(u.t.editor_generation, None, "clear must not revive it");
     }
 
     #[test]
@@ -2000,6 +2085,7 @@ mod tests {
         let before = crate::EditorGuard {
             owner: u.field,
             epoch,
+            generation: u.t.editor_state().unwrap().generation,
             text: "aXb",
             selection: (1, 2),
             preedit: "",
@@ -2009,6 +2095,7 @@ mod tests {
         let marked = crate::EditorGuard {
             owner: u.field,
             epoch,
+            generation: u.t.editor_state().unwrap().generation,
             text: "aXb",
             selection: (1, 2),
             preedit: "abc",
@@ -2032,6 +2119,7 @@ mod tests {
         let guard = crate::EditorGuard {
             owner: u.field,
             epoch,
+            generation: u.t.editor_state().unwrap().generation,
             text: "aXb",
             selection: (1, 2),
             preedit: "",
@@ -2068,6 +2156,7 @@ mod tests {
         assert_eq!(actual, expected);
         assert!(!u.t.editor_preedit(guard, "x", (1, 1)), "stale text");
         let marked = crate::EditorGuard {
+            generation: u.t.editor_state().unwrap().generation,
             preedit: "abc",
             preedit_selection: (1, 2),
             ..guard
@@ -2105,6 +2194,7 @@ mod tests {
         let guard = crate::EditorGuard {
             owner: u.field,
             epoch: s.epoch,
+            generation: s.generation,
             text: "ab",
             selection: (s.cursor, s.anchor),
             preedit: "",
@@ -2257,6 +2347,7 @@ mod tests {
         let guard = crate::EditorGuard {
             owner: u.field,
             epoch: u.t.editor_state().unwrap().epoch,
+            generation: u.t.editor_state().unwrap().generation,
             text: "abXcd",
             selection: (2, 3),
             preedit: "",

@@ -47,6 +47,7 @@ impl<const N: usize> Tree<N> {
         if !changed {
             return;
         }
+        self.invalidate_editor();
         if let Some(old) = self.focus.and_then(|id| self.slot(id)) {
             self.request(old, Flags::PAINT);
         }

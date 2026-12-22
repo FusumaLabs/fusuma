@@ -24,6 +24,8 @@ pub struct Snapshot {
     pub owner: NodeId,
     /// Focus session, changed by the app when focus leaves and returns.
     pub epoch: u64,
+    /// Monotonic mutation generation within the focused editor session.
+    pub generation: u64,
     /// Committed UTF-8 document, excluding marked text.
     pub text: String,
     /// Active and fixed selection ends, in UTF-8 bytes.
@@ -41,6 +43,7 @@ impl Snapshot {
         Self {
             owner: state.owner,
             epoch: state.epoch,
+            generation: state.generation,
             text: state.text.to_owned(),
             selection: (state.cursor, state.anchor),
             preedit: state.preedit.to_owned(),
@@ -52,6 +55,7 @@ impl Snapshot {
     fn matches(&self, state: EditorState<'_>) -> bool {
         self.owner == state.owner
             && self.epoch == state.epoch
+            && self.generation == state.generation
             && self.text == state.text
             && self.selection == (state.cursor, state.anchor)
             && self.preedit == state.preedit
@@ -62,6 +66,7 @@ impl Snapshot {
         EditorGuard {
             owner: self.owner,
             epoch: self.epoch,
+            generation: self.generation,
             text: &self.text,
             selection: self.selection,
             preedit: &self.preedit,
@@ -133,6 +138,122 @@ struct Envelope {
     request: Request,
     reply: mpsc::Sender<Response>,
     state: Arc<AtomicU8>,
+    admission: Option<Arc<Admission>>,
+}
+
+const SESSION_IDLE: u8 = 0;
+const SESSION_QUEUED: u8 = 1;
+const SESSION_RUNNING: u8 = 2;
+const SESSION_CLOSED: u8 = 3;
+const SESSION_CLOSING: u8 = 4;
+
+/// One native editor session. Close and app-thread execution linearize through
+/// the same atomic state: once close wins, queued work cannot mutate the app.
+#[derive(Debug)]
+pub struct Admission(AtomicU8);
+
+impl Default for Admission {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Admission {
+    /// A newly open, idle session.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self(AtomicU8::new(SESSION_IDLE))
+    }
+
+    /// Invalidate future and queued work without waiting for a running edit.
+    /// A running edit must still be resolved by its worker.
+    pub fn close(&self) {
+        let mut state = self.0.load(Ordering::Acquire);
+        loop {
+            let next = match state {
+                SESSION_IDLE | SESSION_QUEUED => SESSION_CLOSED,
+                SESSION_RUNNING => SESSION_CLOSING,
+                _ => return,
+            };
+            match self
+                .0
+                .compare_exchange_weak(state, next, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => return,
+                Err(actual) => state = actual,
+            }
+        }
+    }
+
+    /// Whether a closed session has no running app-thread operation left.
+    #[must_use]
+    pub fn settled(&self) -> bool {
+        self.0.load(Ordering::Acquire) == SESSION_CLOSED
+    }
+
+    /// Whether this session is still open for the current or a later request.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        matches!(
+            self.0.load(Ordering::Acquire),
+            SESSION_IDLE | SESSION_QUEUED | SESSION_RUNNING
+        )
+    }
+
+    fn queue(&self) -> bool {
+        self.0
+            .compare_exchange(
+                SESSION_IDLE,
+                SESSION_QUEUED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+    }
+    fn start(&self) -> bool {
+        self.0
+            .compare_exchange(
+                SESSION_QUEUED,
+                SESSION_RUNNING,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+    }
+    fn unqueue(&self) {
+        let _ = self.0.compare_exchange(
+            SESSION_QUEUED,
+            SESSION_IDLE,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+    }
+    fn finish(&self) {
+        if self
+            .0
+            .compare_exchange(
+                SESSION_RUNNING,
+                SESSION_IDLE,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_err()
+        {
+            let _ = self.0.compare_exchange(
+                SESSION_CLOSING,
+                SESSION_CLOSED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        }
+    }
+}
+
+struct InFlight(Arc<Admission>);
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.finish();
+    }
 }
 
 /// The cancellation outcome for a request handed to an app thread.
@@ -142,6 +263,27 @@ pub enum CancelOutcome {
     Cancelled,
     /// The app thread has already begun; await its reply and resynchronize.
     AlreadyRunning,
+}
+
+/// Cloneable cancellation-only handle. It can be held by the native UI thread
+/// without sharing the response receiver or waiting for the app thread.
+#[derive(Clone, Debug)]
+pub struct Cancellation {
+    state: Arc<AtomicU8>,
+}
+
+impl Cancellation {
+    /// Cancel only if execution has not started; otherwise resolve the reply.
+    #[must_use]
+    pub fn cancel(&self) -> CancelOutcome {
+        match self
+            .state
+            .compare_exchange(QUEUED, CANCELLED, Ordering::AcqRel, Ordering::Acquire)
+        {
+            Ok(_) | Err(CANCELLED) => CancelOutcome::Cancelled,
+            Err(_) => CancelOutcome::AlreadyRunning,
+        }
+    }
 }
 
 /// A cancellable pending request. Dropping this value tries to cancel it, but
@@ -173,12 +315,14 @@ impl Ticket {
     /// already have mutated the app, so a caller must not report it cancelled.
     #[must_use]
     pub fn cancel(&self) -> CancelOutcome {
-        match self
-            .state
-            .compare_exchange(QUEUED, CANCELLED, Ordering::AcqRel, Ordering::Acquire)
-        {
-            Ok(_) | Err(CANCELLED) => CancelOutcome::Cancelled,
-            Err(_) => CancelOutcome::AlreadyRunning,
+        self.cancellation().cancel()
+    }
+
+    /// Obtain a cancellation-only token, independently of the reply receiver.
+    #[must_use]
+    pub fn cancellation(&self) -> Cancellation {
+        Cancellation {
+            state: self.state.clone(),
         }
     }
 }
@@ -213,6 +357,7 @@ impl Client {
             request,
             reply,
             state,
+            admission: None,
         }) {
             Ok(()) => {
                 self.wake.wake_by_ref();
@@ -234,6 +379,7 @@ impl Client {
             request,
             reply,
             state: state.clone(),
+            admission: None,
         }) {
             Ok(()) => {
                 self.wake.wake_by_ref();
@@ -244,6 +390,42 @@ impl Client {
             }
             Err(TrySendError::Full(_)) => Err(SubmitError::Busy),
             Err(TrySendError::Disconnected(_)) => Err(SubmitError::Closed),
+        }
+    }
+
+    /// Queue a cancellable operation bound to a native session. `close` is
+    /// lock-free and shares its execution admission CAS with the app thread.
+    pub fn submit_admitted(
+        &self,
+        request: Request,
+        admission: Arc<Admission>,
+    ) -> Result<Ticket, SubmitError> {
+        if !admission.queue() {
+            return Err(SubmitError::Closed);
+        }
+        let (reply, result) = mpsc::channel();
+        let state = Arc::new(AtomicU8::new(QUEUED));
+        match self.tx.try_send(Envelope {
+            request,
+            reply,
+            state: state.clone(),
+            admission: Some(admission.clone()),
+        }) {
+            Ok(()) => {
+                self.wake.wake_by_ref();
+                Ok(Ticket {
+                    state,
+                    reply: result,
+                })
+            }
+            Err(TrySendError::Full(_)) => {
+                admission.unqueue();
+                Err(SubmitError::Busy)
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                admission.unqueue();
+                Err(SubmitError::Closed)
+            }
         }
     }
 }
@@ -274,6 +456,14 @@ impl Host {
     pub fn service<A: App>(&self, shell: &mut Shell<A>) -> bool {
         let Ok(envelope) = self.rx.try_recv() else {
             return false;
+        };
+        let _in_flight = if let Some(admission) = &envelope.admission {
+            if !admission.start() {
+                return true;
+            }
+            Some(InFlight(admission.clone()))
+        } else {
+            None
         };
         if envelope
             .state
