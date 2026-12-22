@@ -68,6 +68,14 @@ pub enum Font {
 pub struct TextStyle {
     /// Requested line height in pixels; backends use the closest font they have.
     pub size: u32,
+    /// Requested vector font size in pixels per em, independently of [`size`](Self::size).
+    /// `None` uses the backend's usual size for the requested line height. Bitmap and icon
+    /// backends may use their closest available size instead.
+    pub font_size: Option<u32>,
+    /// Additional nonnegative letter spacing in 1/64 pixels; 64 is one pixel.
+    /// Applied with an explicit [`font_size`](Self::font_size); ignored when it is `None`.
+    /// Backends that cannot shape spaced text use the same fallback for measurement and paint.
+    pub tracking_64: u16,
     /// Text color.
     pub color: Color,
     /// Alignment around the anchor.
@@ -85,11 +93,30 @@ impl TextStyle {
     pub const fn new(size: u32, color: Color) -> Self {
         Self {
             size,
+            font_size: None,
+            tracking_64: 0,
             color,
             align: Align::Left,
             font: Font::Sans,
             knockout: None,
         }
+    }
+
+    /// Independent font em size and letter spacing, keeping the requested line height.
+    /// `font_size` must be nonzero for vector text; tracking is in 1/64 pixels.
+    #[must_use]
+    pub const fn typography(self, font_size: u32, tracking_64: u16) -> Self {
+        Self {
+            font_size: Some(font_size),
+            tracking_64,
+            ..self
+        }
+    }
+
+    /// The same style with another foreground colour.
+    #[must_use]
+    pub const fn colored(self, color: Color) -> Self {
+        Self { color, ..self }
     }
 
     /// The same style in another font.
@@ -152,5 +179,21 @@ mod tests {
         assert_eq!(s.font(Font::Mono).font, Font::Mono);
         assert_eq!(s.font(Font::Bitmap).size, 20, "the rest is kept");
         assert_eq!(Font::default(), Font::Sans);
+    }
+
+    #[test]
+    fn explicit_typography_keeps_line_height_and_survives_style_changes() {
+        let base = TextStyle::new(22, Color::BLACK);
+        assert_eq!((base.font_size, base.tracking_64), (None, 0));
+        let style = base
+            .typography(17, 24)
+            .font(Font::SansMedium)
+            .colored(Color::WHITE);
+        assert_eq!(
+            (style.size, style.font_size, style.tracking_64),
+            (22, Some(17), 24)
+        );
+        assert_eq!((style.font, style.color), (Font::SansMedium, Color::WHITE));
+        assert_eq!(style.aligned(Align::Right).tracking_64, 24);
     }
 }

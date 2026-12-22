@@ -2,10 +2,10 @@
 //! together.
 
 use fusuma_icons::Icon;
-use fusuma_render::{Color, Point, Rect, Renderer, Size, TextStyle};
+use fusuma_render::{Color, Point, Rect, Renderer, Size};
 
 use crate::paint::centred;
-use crate::theme::{ButtonVariant, Theme};
+use crate::theme::{ButtonVariant, TextRole, Theme};
 use crate::tree::{BuildError, Flags, Kind, Length, NodeId, SmallText, Style, Tree};
 
 /// An icon and the text after it, measured.
@@ -171,7 +171,7 @@ impl<const N: usize> Tree<N> {
         filled: bool,
         text: &str,
     ) -> IconText {
-        let body = TextStyle::new(theme.text.body, Color::BLACK).font(theme.fonts.body);
+        let body = theme.text_style(TextRole::Body);
         let icon = icon.map(|icon| {
             let c = if filled {
                 icon.glyph_filled()
@@ -179,7 +179,7 @@ impl<const N: usize> Tree<N> {
                 icon.glyph()
             };
             let mut buf = [0u8; 4];
-            let style = TextStyle::new(theme.text.icon, Color::BLACK).font(theme.fonts.icons);
+            let style = theme.text_style(TextRole::Icon);
             (c, r.measure_text(c.encode_utf8(&mut buf), &style))
         });
         IconText {
@@ -206,7 +206,7 @@ impl<const N: usize> Tree<N> {
         }
         // What the icon and the gap take is not for the text.
         let for_text = room.saturating_sub(m.size().w.saturating_sub(m.text.w));
-        let body = TextStyle::new(theme.text.body, Color::BLACK).font(theme.fonts.body);
+        let body = theme.text_style(TextRole::Body);
         let shown = crate::ellipsis::shortened(
             text,
             for_text,
@@ -239,15 +239,16 @@ impl<const N: usize> Tree<N> {
             let mut at = x;
             if let Some((c, size)) = m.icon {
                 let mut buf = [0u8; 4];
-                let style = TextStyle::new(theme.text.icon, color)
-                    .font(theme.fonts.icons)
+                let style = theme
+                    .text_style(TextRole::Icon)
+                    .colored(color)
                     .knockout(behind);
                 let y = centred(area, size).y;
                 r.draw_text(c.encode_utf8(&mut buf), Point::new(at, y), &style)?;
                 at = at.saturating_add(i32::try_from(size.w.saturating_add(m.gap)).unwrap_or(0));
             }
             if m.text.w > 0 {
-                let style = TextStyle::new(theme.text.body, color).font(theme.fonts.body);
+                let style = theme.text_style(TextRole::Body).colored(color);
                 r.draw_text(text, Point::new(at, centred(area, m.text).y), &style)?;
             }
             Ok(())
@@ -356,6 +357,48 @@ mod tests {
     }
 
     #[test]
+    fn icon_and_text_fitting_measure_the_same_theme_roles_as_paint() {
+        use core::cell::RefCell;
+        use fusuma_render::{Measure, Size, TextStyle};
+
+        struct Recording(RefCell<Vec<(String, TextStyle)>>);
+        impl Measure for Recording {
+            fn measure_text(&self, text: &str, style: &TextStyle) -> Size {
+                self.0.borrow_mut().push((text.into(), *style));
+                Size::new(text.chars().count() as u32 * 10, style.size)
+            }
+        }
+
+        let mut theme = THEME;
+        theme.fonts.body = fusuma_render::Font::SansMedium;
+        let measured = Recording(RefCell::new(Vec::new()));
+        let mut scratch = [0; crate::ellipsis::ROOM];
+        let _ = Tree::<16>::fit_icon_text(
+            &measured,
+            &theme,
+            Some(Icon::Save),
+            false,
+            "longer than its room",
+            60,
+            &mut scratch,
+        );
+        let seen = measured.0.borrow();
+        assert!(seen.iter().any(|(s, _)| s == "longer than its room"));
+        assert!(
+            seen.len() > 2,
+            "the narrow case must exercise ellipsis fitting"
+        );
+        for (text, style) in seen.iter() {
+            let expected = if text.chars().next().and_then(Icon::from_glyph).is_some() {
+                theme.text_style(TextRole::Icon)
+            } else {
+                theme.text_style(TextRole::Body)
+            };
+            assert_eq!(*style, expected, "measuring {text:?}");
+        }
+    }
+
+    #[test]
     fn an_icon_widens_a_button_by_the_icon_and_a_gap_and_an_icon_alone_is_a_square_button() {
         let mut t = Tree::<16>::new();
         let root = t.column(None, Style::new().gap(4)).unwrap();
@@ -375,11 +418,7 @@ mod tests {
             t.rect(only).unwrap(),
         );
         let icon = screen()
-            .measure_text(
-                "S",
-                &fusuma_render::TextStyle::new(THEME.text.icon, Color::BLACK)
-                    .font(THEME.fonts.icons),
-            )
+            .measure_text("S", &THEME.text_style(TextRole::Icon))
             .w;
         assert!(icon > 0);
         assert_eq!(b.w, a.w + icon + THEME.spacing.sm, "icon, gap, text");

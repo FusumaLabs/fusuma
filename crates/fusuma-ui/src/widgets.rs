@@ -2,10 +2,10 @@
 //! are and how they look.
 
 use fusuma_icons::Icon;
-use fusuma_render::{Color, PathCmd, Point, Rect, Renderer, Size, TextStyle};
+use fusuma_render::{Color, PathCmd, Point, Rect, Renderer, Size};
 
 use crate::paint::centred;
-use crate::theme::Theme;
+use crate::theme::{TextRole, Theme};
 use crate::tree::{Action, ActionKind, Flags, Kind, NodeId, Tree};
 
 /// The colours of a checkbox or a radio button right now.
@@ -551,7 +551,7 @@ impl<const N: usize> Tree<N> {
         r: &M,
         theme: &Theme,
     ) -> Size {
-        let body = TextStyle::new(theme.text.body, Color::BLACK).font(theme.fonts.body);
+        let body = theme.text_style(TextRole::Body);
         let text = |t: &str| r.measure_text(t, &body);
         match self.nodes[i].kind {
             Kind::Checkbox { text: t, .. }
@@ -838,7 +838,7 @@ impl<const N: usize> Tree<N> {
                         r.stroke_path(&tick, 2, look.glyph)?;
                     }
                 }
-                let style = TextStyle::new(theme.text.body, look.text).font(theme.fonts.body);
+                let style = theme.text_style(TextRole::Body).colored(look.text);
                 let size = r.measure_text(text.as_str(), &style);
                 let at = Point::new(
                     px(rect.x, ind.saturating_add(theme.pad_md())),
@@ -963,7 +963,7 @@ impl<const N: usize> Tree<N> {
                 let knob = Point::new(px(knob_x, d / 2), px(top, h / 2));
                 let knob_color = if on { look.glyph } else { look.border };
                 r.fill_circle(knob, d / 2, knob_color)?;
-                let style = TextStyle::new(theme.text.body, look.text).font(theme.fonts.body);
+                let style = theme.text_style(TextRole::Body).colored(look.text);
                 let size = r.measure_text(text.as_str(), &style);
                 let at = Point::new(
                     px(rect.x, w.saturating_add(theme.pad_md())),
@@ -1577,7 +1577,12 @@ mod tests {
                     } else {
                         tree.list_item(Some(root), "Aurora", selected).unwrap()
                     };
-                    let mut r = Ids(sumie::new(300, 100).unwrap(), Vec::new(), Vec::new());
+                    let mut r = Ids(
+                        sumie::new(300, 100).unwrap(),
+                        Vec::new(),
+                        Vec::new(),
+                        Vec::new(),
+                    );
                     tree.update(&r.0, &t, Rect::new(0, 0, 300, 100));
                     let rect = tree.rect(row).unwrap();
                     tree.paint(&mut r, &t).unwrap();
@@ -1618,7 +1623,12 @@ mod tests {
                     .list_item(Some(root), "A long navigation label", selected)
                     .unwrap();
                 tree.set_style(row, Style::new().width(crate::Length::Fixed(width)));
-                let mut r = Ids(sumie::new(200, 100).unwrap(), Vec::new(), Vec::new());
+                let mut r = Ids(
+                    sumie::new(200, 100).unwrap(),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                );
                 tree.update(&r.0, &theme, Rect::new(0, 0, 200, 100));
                 let rect = tree.rect(row).unwrap();
                 match state {
@@ -1646,7 +1656,7 @@ mod tests {
                 let (shown, at, color) = r.2.iter().find(|(t, _, _)| !t.is_empty()).unwrap();
                 assert_ne!(shown, "A long navigation label");
                 assert!(at.x >= rect.x + (theme.decor.bar + theme.pad_md()) as i32);
-                let style = TextStyle::new(theme.text.body, *color).font(theme.fonts.body);
+                let style = theme.text_style(TextRole::Body).colored(*color);
                 let width = r.0.measure_text(shown, &style).w;
                 assert!(
                     at.x + width as i32 <= rect.right() - theme.pad_md() as i32,
@@ -2675,6 +2685,7 @@ mod tests {
         Rgba,
         Vec<Option<u64>>,
         Vec<(std::string::String, Point, Color)>,
+        Vec<(std::string::String, fusuma_render::TextStyle)>,
     );
 
     impl fusuma_render::Renderer for Ids {
@@ -2747,6 +2758,7 @@ mod tests {
             s: &fusuma_render::TextStyle,
         ) -> Result<(), Self::Error> {
             self.2.push((t.into(), p, s.color));
+            self.3.push((t.into(), *s));
             self.0.draw_text(t, p, s)
         }
         fn measure_text(&self, t: &str, s: &fusuma_render::TextStyle) -> fusuma_render::Size {
@@ -2771,6 +2783,32 @@ mod tests {
     }
 
     #[test]
+    fn widget_paint_uses_theme_body_typography_for_each_control() {
+        let mut tree = Tree::<8>::new();
+        let root = tree.column(None, Style::new()).unwrap();
+        tree.checkbox(Some(root), "check", false).unwrap();
+        tree.switch(Some(root), "switch", false).unwrap();
+        tree.button(Some(root), "button", crate::ButtonVariant::Primary)
+            .unwrap();
+        let mut theme = Theme::FUSUMA;
+        theme.fonts.body = fusuma_render::Font::SansMedium;
+        let mut r = Ids(
+            sumie::new(300, 180).unwrap(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        tree.update(&r, &theme, Rect::new(0, 0, 300, 180));
+        tree.paint(&mut r, &theme).unwrap();
+        let expected = theme.text_style(TextRole::Body);
+        for label in ["check", "switch", "button"] {
+            let (_, style) = r.3.iter().find(|(text, _)| text == label).unwrap();
+            // Colours vary with control state; all geometry fields must stay the same.
+            assert_eq!(style.colored(expected.color), expected, "{label}");
+        }
+    }
+
+    #[test]
     fn a_static_picture_is_named_by_where_it_is_so_a_gpu_keeps_it() {
         static ONE: [u8; 16] = [9; 16];
         static TWO: [u8; 16] = [9; 16];
@@ -2785,7 +2823,7 @@ mod tests {
                 .width(crate::tree::Length::Fixed(5))
                 .height(crate::tree::Length::Fixed(5)),
         );
-        let mut r = Ids(screen(), Vec::new(), Vec::new());
+        let mut r = Ids(screen(), Vec::new(), Vec::new(), Vec::new());
         t.update(&r, &THEME, Rect::new(0, 0, 100, 100));
         t.paint(&mut r, &THEME).unwrap();
         t.paint(&mut r, &THEME).unwrap();

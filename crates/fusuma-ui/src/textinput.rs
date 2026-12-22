@@ -5,7 +5,7 @@ use fusuma_render::{Point, Rect, Renderer, TextStyle};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::paint::centred;
-use crate::theme::Theme;
+use crate::theme::{TextRole, Theme};
 use crate::tree::{Action, ActionKind, Flags, Kind, NodeId, Tree};
 
 /// How many bytes of text a text field keeps: 64, or 250 with the `long-text` feature (every widget of the tree
@@ -594,7 +594,7 @@ impl<const N: usize> Tree<N> {
         else {
             return (0, 0, 0);
         };
-        let style = TextStyle::new(theme.text.body, theme.colors.text).font(theme.fonts.body);
+        let style = theme.text_style(TextRole::Body);
         let pitch = r.measure_text("M", &style).h.max(1);
         let pad = i32::try_from(theme.spacing.xs).unwrap_or(0);
         let line = line_and_column(text.as_str(), usize::from(*cursor)).0;
@@ -616,7 +616,7 @@ impl<const N: usize> Tree<N> {
         else {
             return (0, 0);
         };
-        let style = TextStyle::new(theme.text.body, theme.colors.text).font(theme.fonts.body);
+        let style = theme.text_style(TextRole::Body);
         let s = text.as_str();
         let at = usize::from(*cursor).min(s.len());
         let focused = self.focus == Some(self.id_of(i));
@@ -659,7 +659,7 @@ impl<const N: usize> Tree<N> {
             && let Some(i) = self.input_index(id)
         {
             let (shift, _) = self.input_metrics(i, r, theme);
-            let style = TextStyle::new(theme.text.body, theme.colors.text).font(theme.fonts.body);
+            let style = theme.text_style(TextRole::Body);
             let inner = self.input_inner(i, theme);
             let want = i64::from(x) - i64::from(inner.x) + i64::from(shift);
             // In a text area the press also picks the line, and the search runs along that line only.
@@ -776,13 +776,13 @@ impl<const N: usize> Tree<N> {
         } else {
             c.text
         };
-        let style = TextStyle::new(theme.text.body, color).font(theme.fonts.body);
+        let style = theme.text_style(TextRole::Body).colored(color);
         let (pitch, pad, first) = self.area_geometry(i, r, theme);
         let top = rect.y.saturating_add(pad);
         let clip = Rect::new(inner.x, rect.y, inner.w, rect.h);
         Self::in_clip(r, clip, |r| {
             if s.is_empty() && !placeholder.is_empty() {
-                let muted = TextStyle::new(theme.text.body, c.text_muted).font(theme.fonts.body);
+                let muted = theme.text_style(TextRole::Body).colored(c.text_muted);
                 return r.draw_text(placeholder, Point::new(inner.x, top), &muted);
             }
             let mut start = 0usize;
@@ -900,7 +900,7 @@ impl<const N: usize> Tree<N> {
         } else {
             c.text
         };
-        let style = TextStyle::new(theme.text.body, color).font(theme.fonts.body);
+        let style = theme.text_style(TextRole::Body).colored(color);
         let line_h = r.measure_text("M", &style).h;
         let top = centred(rect, fusuma_render::Size::new(0, line_h)).y;
         let origin = i64::from(inner.x) - i64::from(shift);
@@ -938,7 +938,7 @@ impl<const N: usize> Tree<N> {
                 r.draw_text(
                     pre,
                     Point::new(px, top),
-                    &TextStyle::new(theme.text.body, c.primary).font(theme.fonts.body),
+                    &theme.text_style(TextRole::Body).colored(c.primary),
                 )?;
                 let underline = Rect::new(
                     px,
@@ -950,7 +950,7 @@ impl<const N: usize> Tree<N> {
                 let tail = px.saturating_add(i32::try_from(pw).unwrap_or(0));
                 r.draw_text(&s[cur..], Point::new(tail, top), &style)?;
             } else if s.is_empty() && !placeholder.is_empty() {
-                let muted = TextStyle::new(theme.text.body, c.text_muted).font(theme.fonts.body);
+                let muted = theme.text_style(TextRole::Body).colored(c.text_muted);
                 r.draw_text(placeholder, Point::new(at(0, r), top), &muted)?;
             } else {
                 r.draw_text(s, Point::new(at(0, r), top), &style)?;
@@ -1043,7 +1043,7 @@ mod tests {
         );
         let mut theme = THEME;
         theme.fonts.body = fusuma_render::Font::Sans;
-        let style = TextStyle::new(theme.text.body, theme.colors.text).font(theme.fonts.body);
+        let style = theme.text_style(TextRole::Body);
         for runtime in [false, true] {
             let mut r = screen();
             r.set_run_time_text(runtime);
@@ -1105,6 +1105,49 @@ mod tests {
         let second = s.find('\n').unwrap() + 1;
         assert_eq!(line_and_column(s, "a\u{301}".len()), (0, 1));
         assert_eq!(byte_at_column(s, second, 1), second + "👩\u{200d}💻".len());
+    }
+
+    #[test]
+    fn input_measure_caret_and_pointer_use_the_theme_body_style() {
+        use core::cell::RefCell;
+        struct Recording {
+            inner: Rgba,
+            seen: RefCell<Vec<(&'static str, TextStyle)>>,
+        }
+        impl fusuma_render::Measure for Recording {
+            fn measure_text(&self, text: &str, style: &TextStyle) -> fusuma_render::Size {
+                self.seen.borrow_mut().push(("measure", *style));
+                Renderer::measure_text(&self.inner, text, style)
+            }
+            fn caret_x(&self, text: &str, style: &TextStyle, at: usize) -> u32 {
+                self.seen.borrow_mut().push(("caret", *style));
+                Renderer::caret_x(&self.inner, text, style, at)
+            }
+            fn index_at(&self, text: &str, style: &TextStyle, x: i32) -> usize {
+                self.seen.borrow_mut().push(("index", *style));
+                Renderer::index_at(&self.inner, text, style, x)
+            }
+        }
+        let mut u = ui("test");
+        let mut theme = THEME;
+        theme.fonts.body = fusuma_render::Font::SansMedium;
+        let r = Recording {
+            inner: screen(),
+            seen: RefCell::new(Vec::new()),
+        };
+        let i = u.t.slot(u.field).unwrap();
+        let _ = u.t.area_geometry(i, &r, &theme);
+        let _ = u.t.input_metrics(i, &r, &theme);
+        let rect = u.t.rect(u.field).unwrap();
+        u.t.pointer(Pointer::Down(Point::new(rect.x + 10, rect.y + 5)));
+        u.t.resolve_input(&r, &theme);
+        let seen = r.seen.borrow();
+        for name in ["measure", "caret", "index"] {
+            assert!(seen.iter().any(|(op, _)| *op == name), "missing {name}");
+        }
+        for (name, style) in seen.iter() {
+            assert_eq!(*style, theme.text_style(TextRole::Body), "{name}");
+        }
     }
 
     /// A renderer that reports a UTF-8 scalar boundary inside a grapheme.
@@ -1306,10 +1349,7 @@ mod tests {
         let inner_x = r.x + THEME.spacing.sm as i32;
         let w = |n: usize| {
             screen()
-                .measure_text(
-                    &"abcdef"[..n],
-                    &TextStyle::new(THEME.text.body, THEME.colors.text).font(THEME.fonts.body),
-                )
+                .measure_text(&"abcdef"[..n], &THEME.text_style(TextRole::Body))
                 .w as i32
         };
         let y = r.y + (r.h / 2) as i32;
@@ -1354,7 +1394,7 @@ mod tests {
     #[test]
     fn regression_preedit_selection_spans_follow_painted_runs() {
         let r = screen();
-        let style = TextStyle::new(THEME.text.body, THEME.colors.text).font(THEME.fonts.body);
+        let style = THEME.text_style(TextRole::Body);
         let text = "ab\u{301}cd";
         let cur = "ab\u{301}".len();
         let width = |s: &str| Renderer::measure_text(&r, s, &style).w as i32;
@@ -1384,7 +1424,7 @@ mod tests {
         let r = screen();
         let mut theme = THEME;
         theme.fonts.body = fusuma_render::Font::Sans;
-        let style = TextStyle::new(theme.text.body, theme.colors.text).font(theme.fonts.body);
+        let style = theme.text_style(TextRole::Body);
         let text = "abc אבג";
         let cursor = "abc ".len();
         let preedit = "XY";
@@ -1435,7 +1475,7 @@ mod tests {
         let mut r = screen();
         u.t.update(&r, &THEME, Rect::new(0, 0, 300, 120));
         let i = u.t.slot(u.field).unwrap();
-        let style = TextStyle::new(THEME.text.body, THEME.colors.text).font(THEME.fonts.body);
+        let style = THEME.text_style(TextRole::Body);
         let width = |s: &str| Renderer::measure_text(&r, s, &style).w;
         let space = width(" ");
         assert!(space >= 4);
@@ -1461,7 +1501,7 @@ mod tests {
         let text = "ab\u{301}cd";
         let mut u = ui(text);
         let r = Mirror(screen());
-        let style = TextStyle::new(THEME.text.body, THEME.colors.text).font(THEME.fonts.body);
+        let style = THEME.text_style(TextRole::Body);
         let i = u.t.slot(u.field).unwrap();
         let at = text.len();
         let prefix = fusuma_render::Measure::measure_text(&r, text, &style).w;
@@ -1504,7 +1544,7 @@ mod tests {
         let preedit = "אבג";
         let mut theme = THEME;
         theme.fonts.body = fusuma_render::Font::Sans;
-        let style = TextStyle::new(theme.text.body, theme.colors.text).font(theme.fonts.body);
+        let style = theme.text_style(TextRole::Body);
         let r = screen();
         assert!(
             r.measure_text_with_metrics(

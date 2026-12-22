@@ -3,10 +3,10 @@
 //! over everything (dialogs included), takes no presses and never moves the focus.
 
 use fusuma_anim::{Easing, Fx};
-use fusuma_render::{Color, Point, Rect, Renderer, TextStyle};
+use fusuma_render::{Color, Point, Rect, Renderer};
 
 use crate::paint::centred;
-use crate::theme::Theme;
+use crate::theme::{TextRole, Theme};
 use crate::tree::{BuildError, Flags, Kind, NodeId, SmallText, Style, Tree};
 
 /// How far a toast slides while it comes in, in pixels.
@@ -317,7 +317,7 @@ impl<const N: usize> Tree<N> {
             if let Some(border) = look.border {
                 corners.stroke(r, rect, theme.border_width, with(border))?;
             }
-            let style = TextStyle::new(theme.text.body, with(look.text)).font(theme.fonts.body);
+            let style = theme.text_style(TextRole::Body).colored(with(look.text));
             let size = r.measure_text(text.as_str(), &style);
             let at: Point = centred(rect, size);
             Self::in_clip(r, rect, |r| r.draw_text(text.as_str(), at, &style))

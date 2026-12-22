@@ -31,6 +31,14 @@ fn card<R: Renderer>(r: &mut R) -> Result<(), R::Error> {
 }
 ```
 
+`TextStyle` carries the same typography request through painting, measurement, caret
+positioning, hit testing and selection. Its `size` is the line height. Calling
+`.typography(em_pixels, tracking_64)` requests a separate vector em size and
+nonnegative letter spacing in 1/64 pixels; `TextStyle::new` without it leaves the
+backend's normal font-size selection in place. Bitmap, icon or unsupported backends
+may use their closest available fallback, but must use matching geometry for drawing
+and measuring. An ink-bounds query is optional and its absence does not mean empty ink.
+
 ## What a backend offers beyond the drawing calls
 
 The trait has optional parts with a safe default, so a backend that cannot do them still conforms: `shift_area` (move the

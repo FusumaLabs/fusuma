@@ -496,7 +496,7 @@ mod tests {
         let said: std::vec::Vec<&std::string::String> = r.1.iter().collect();
         // The icon is drawn too, so the button with one says two things.
         assert_eq!(said.len(), 6, "{said:?}");
-        let style = TextStyle::new(theme.text.body, Color::BLACK).font(theme.fonts.body);
+        let style = theme.text_style(TextRole::Body);
         let room = 96 - theme.spacing.md * 2;
         for text in &said[..3] {
             assert!(text.starts_with("Some") && text.ends_with(DOTS), "{text:?}");
