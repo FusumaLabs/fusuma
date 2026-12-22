@@ -1159,13 +1159,9 @@ fn regression_fractional_percent_in_both_walks() {
                 25
             }
         );
-        // An auto grid row with an empty child has zero intrinsic height.
-        assert_eq!(
-            ours[2].h,
-            if matches!(what, What::Grid(_)) { 0 } else { 20 },
-            "{}",
-            show(&all)
-        );
+        // A single row in this definite-height grid has 80px available, so
+        // 25% resolves to 20px just as it does for the other parent types.
+        assert_eq!(ours[2].h, 20, "{}", show(&all));
     }
 }
 
