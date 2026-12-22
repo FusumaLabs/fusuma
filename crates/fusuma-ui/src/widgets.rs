@@ -1095,27 +1095,16 @@ impl<const N: usize> Tree<N> {
                 } else {
                     c.border_strong
                 };
+                // Keep the entire rule inside the node's damage bounds, including
+                // when a theme requests a rule wider than the splitter itself.
+                let cross = if vertical { rect.h } else { rect.w };
+                let thickness = theme.border_width.max(1).min(cross);
+                let offset = cross / 2 - thickness / 2;
                 let line = Rect::new(
-                    if vertical {
-                        rect.x
-                    } else {
-                        px(rect.x, rect.w / 2)
-                    },
-                    if vertical {
-                        px(rect.y, rect.h / 2)
-                    } else {
-                        rect.y
-                    },
-                    if vertical {
-                        rect.w
-                    } else {
-                        1.max(theme.border_width)
-                    },
-                    if vertical {
-                        1.max(theme.border_width)
-                    } else {
-                        rect.h
-                    },
+                    if vertical { rect.x } else { px(rect.x, offset) },
+                    if vertical { px(rect.y, offset) } else { rect.y },
+                    if vertical { rect.w } else { thickness },
+                    if vertical { thickness } else { rect.h },
                 );
                 if theme.decor.quiet_splitter {
                     if !n.disabled_eff && (n.active || n.hovered()) {
@@ -1130,14 +1119,20 @@ impl<const N: usize> Tree<N> {
                         px(rect.x, (rect.w - w) / 2),
                         px(rect.y, rect.h / 4),
                         w,
-                        rect.h.saturating_sub(rect.h / 2).max(2),
+                        rect.h
+                            .saturating_sub(rect.h / 2)
+                            .max(2)
+                            .min(rect.h - rect.h / 4),
                     )
                 } else {
                     let h = rect.h.min(theme.control());
                     Rect::new(
                         px(rect.x, rect.w / 4),
                         px(rect.y, (rect.h - h) / 2),
-                        rect.w.saturating_sub(rect.w / 2).max(2),
+                        rect.w
+                            .saturating_sub(rect.w / 2)
+                            .max(2)
+                            .min(rect.w - rect.w / 4),
                         h,
                     )
                 };
@@ -1791,6 +1786,80 @@ mod tests {
                 !production.contains(concat!(".control", "_height")),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn splitter_rule_and_grip_stay_within_their_damage_bounds() {
+        let background = Color::rgb(7, 11, 13);
+        let ink = Color::rgb(240, 20, 30);
+        for vertical in [false, true] {
+            for (cross, border, offset, thickness) in [
+                (6, 1, 3_i32, 1_i32),
+                (6, 4, 1, 4),
+                (6, 20, 0, 6),
+                (1, 4, 0, 1),
+            ] {
+                let mut tree = Tree::<4>::new();
+                let root = if vertical {
+                    tree.column(None, Style::new())
+                } else {
+                    tree.row(None, Style::new())
+                }
+                .unwrap();
+                let bar = tree.splitter(Some(root), 500).unwrap();
+                let i = tree.slot(bar).unwrap();
+                let rect = if vertical {
+                    Rect::new(8, 8, 12, cross)
+                } else {
+                    Rect::new(8, 8, cross, 12)
+                };
+                tree.nodes[i].rect = rect;
+                let mut theme = THEME;
+                theme.border_width = border;
+                theme.colors.primary_active = ink;
+                theme.decor.quiet_splitter = true;
+                tree.nodes[i].active = true;
+                let mut surface = sumie::new(32, 32).unwrap();
+                surface.clear(background).unwrap();
+                tree.paint_widget(i, &mut surface, &theme).unwrap();
+                for y in 0..32 {
+                    for x in 0..32 {
+                        let (along, across) = if vertical {
+                            (x - 8, y - 8)
+                        } else {
+                            (y - 8, x - 8)
+                        };
+                        let on_line = (0..12).contains(&along)
+                            && (offset..offset + thickness).contains(&across);
+                        assert_eq!(
+                            surface.pixel(x, y),
+                            Some(if on_line { ink } else { background }),
+                            "vertical={vertical} cross={cross} border={border} at {x},{y}"
+                        );
+                    }
+                }
+                // The non-quiet rounded grip must also fit when the cross-axis is one pixel.
+                theme.decor.quiet_splitter = false;
+                theme.colors.border = background;
+                surface.clear(background).unwrap();
+                tree.paint_widget(i, &mut surface, &theme).unwrap();
+                for y in 0..32 {
+                    for x in 0..32 {
+                        if x < rect.x
+                            || y < rect.y
+                            || x >= rect.x + rect.w as i32
+                            || y >= rect.y + rect.h as i32
+                        {
+                            assert_eq!(
+                                surface.pixel(x, y),
+                                Some(background),
+                                "grip escaped {rect:?} at {x},{y}"
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 
