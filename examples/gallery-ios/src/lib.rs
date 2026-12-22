@@ -5,8 +5,9 @@ use fusuma_gallery::Showcase;
 use fusuma_platform_mobile::{Display, KeyboardChange, ios};
 
 mod accessibility;
+mod text_input;
 
-/// Guarded UTF-16 document adaptation for a future UIKit text-input host.
+/// Guarded UTF-16 document adaptation for the UIKit text-input host.
 pub mod editor;
 
 // Bound allocations even if UIKit supplies a bad geometry.

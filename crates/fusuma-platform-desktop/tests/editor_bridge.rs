@@ -228,3 +228,133 @@ fn queue_is_bounded_and_closed_host_refuses() {
         SubmitError::Closed
     );
 }
+
+#[test]
+fn cancelled_native_request_cannot_modify_the_editor() {
+    let (client, host, mut shell, _) = setup();
+    let initial = snapshot(&client, &host, &mut shell);
+    let ticket = client
+        .submit_cancellable(Request::Replace {
+            expected: initial,
+            range: 3..3,
+            text: "文".into(),
+        })
+        .unwrap();
+    assert_eq!(ticket.cancel(), editor_bridge::CancelOutcome::Cancelled);
+    assert_eq!(ticket.cancel(), editor_bridge::CancelOutcome::Cancelled);
+    assert!(host.service(&mut shell));
+    assert_eq!(shell.app.text, "aé");
+    assert!(ticket.try_recv().is_err());
+}
+
+#[test]
+fn native_request_already_started_must_report_the_real_result() {
+    let (client, host, mut shell, _) = setup();
+    let initial = snapshot(&client, &host, &mut shell);
+    let ticket = client
+        .submit_cancellable(Request::Replace {
+            expected: initial,
+            range: 3..3,
+            text: "文".into(),
+        })
+        .unwrap();
+    assert!(host.service(&mut shell));
+    assert_eq!(
+        ticket.cancel(),
+        editor_bridge::CancelOutcome::AlreadyRunning
+    );
+    assert!(matches!(
+        ticket.try_recv().unwrap(),
+        Response::Edit { accepted: true, .. }
+    ));
+    assert_eq!(shell.app.text, "aé文");
+}
+
+#[test]
+fn dropped_native_ticket_cancels_before_app_thread_dispatch() {
+    let (client, host, mut shell, _) = setup();
+    let initial = snapshot(&client, &host, &mut shell);
+    let ticket = client
+        .submit_cancellable(Request::Replace {
+            expected: initial,
+            range: 3..3,
+            text: "文".into(),
+        })
+        .unwrap();
+    drop(ticket);
+    assert!(host.service(&mut shell));
+    assert_eq!(shell.app.text, "aé");
+}
+
+#[test]
+fn cancellation_after_execution_starts_never_claims_no_mutation() {
+    use std::sync::mpsc;
+    struct BlockingEditor {
+        inner: Editor,
+        started: mpsc::Sender<()>,
+        proceed: mpsc::Receiver<()>,
+    }
+    impl App for BlockingEditor {
+        fn pointer(&mut self, p: Pointer) {
+            self.inner.pointer(p);
+        }
+        fn key(&mut self, k: Key) {
+            self.inner.key(k);
+        }
+        fn tick(&mut self, dt: u32) -> bool {
+            self.inner.tick(dt)
+        }
+        fn frame<R: Renderer>(&mut self, r: &mut R) -> Result<Option<Rect>, R::Error> {
+            self.inner.frame(r)
+        }
+        fn editor_state(&self) -> Option<EditorState<'_>> {
+            self.inner.editor_state()
+        }
+        fn editor_replace(
+            &mut self,
+            guard: EditorGuard<'_>,
+            range: std::ops::Range<usize>,
+            text: &str,
+        ) -> bool {
+            self.started.send(()).unwrap();
+            self.proceed.recv().unwrap();
+            self.inner.editor_replace(guard, range, text)
+        }
+    }
+    let (wake_client, host, shell, _) = setup();
+    let mut shell = shell;
+    let initial = snapshot(&wake_client, &host, &mut shell);
+    let (started_tx, started_rx) = mpsc::channel();
+    let (go_tx, go_rx) = mpsc::channel();
+    let mut shell = Shell::new(BlockingEditor {
+        inner: shell.app,
+        started: started_tx,
+        proceed: go_rx,
+    });
+    let ticket = wake_client
+        .submit_cancellable(Request::Replace {
+            expected: initial,
+            range: 3..3,
+            text: "文".into(),
+        })
+        .unwrap();
+    let worker = std::thread::spawn(move || {
+        assert!(host.service(&mut shell));
+        shell.app.inner.text
+    });
+    started_rx
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(
+        ticket.cancel(),
+        editor_bridge::CancelOutcome::AlreadyRunning
+    );
+    go_tx.send(()).unwrap();
+    assert!(matches!(
+        ticket
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap(),
+        Response::Edit { accepted: true, .. }
+    ));
+    assert_eq!(worker.join().unwrap(), "aé文");
+}

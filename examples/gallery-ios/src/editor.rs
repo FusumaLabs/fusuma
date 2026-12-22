@@ -1,7 +1,7 @@
-//! UTF-16 document snapshots and guarded edits for a future UIKit `UITextInput` host.
+//! UTF-16 document snapshots and guarded edits for the UIKit `UITextInput` host.
 //!
-//! This adapter does not implement `UITextInput`, provide geometry or hold a focus
-//! session open. A snapshot is point-in-time and edits can be refused by the app.
+//! Geometry is queried separately through the host's current renderer. A snapshot
+//! is point-in-time, does not hold focus open, and edits can be refused by the app.
 use std::ops::Range;
 
 use fusuma::{App, EditorGuard, EditorState, NodeId};
@@ -32,7 +32,7 @@ pub fn byte_to_utf16(text: &str, offset: usize) -> Option<usize> {
 /// Owned snapshot of the focused editor and its single-line virtual document.
 /// If marked text exists, it replaces the committed selection in `document`.
 /// It is not a document revision and does not prevent same-value ABA edits.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
     owner: NodeId,
     epoch: u64,
@@ -82,7 +82,7 @@ impl Snapshot {
         })
     }
 
-    fn guard(&self) -> EditorGuard<'_> {
+    pub(crate) fn guard(&self) -> EditorGuard<'_> {
         EditorGuard {
             owner: self.owner,
             epoch: self.epoch,

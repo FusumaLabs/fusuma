@@ -16,13 +16,15 @@ extern bool fusuma_ios_frame(Host *host, uint32_t dt);
 extern const uint32_t *fusuma_ios_pixels(const Host *host, uint32_t width, uint32_t height);
 
 #import "accessibility.m"
+#import "text_input.m"
 
-@interface GalleryView : UIView <UIKeyInput>
+@interface GalleryView : UIView
 @end
 
 @implementation GalleryView {
     Host *_host;
     FusumaAccessibility *_accessibility;
+    FusumaTextInput *_textInput;
     CADisplayLink *_link;
     UIImage *_image;
     UITouch *_activeTouch;
@@ -33,6 +35,8 @@ extern const uint32_t *fusuma_ios_pixels(const Host *host, uint32_t width, uint3
     if ((self = [super initWithFrame:frame])) {
         _host = fusuma_ios_new();
         _accessibility = [[FusumaAccessibility alloc] initWithView:self host:_host];
+        _textInput = [[FusumaTextInput alloc] initWithHost:_host];
+        [self addSubview:_textInput];
         self.opaque = YES;
         self.backgroundColor = UIColor.blackColor;
         self.multipleTouchEnabled = NO;
@@ -46,6 +50,7 @@ extern const uint32_t *fusuma_ios_pixels(const Host *host, uint32_t width, uint3
     [_link invalidate];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [_accessibility invalidate];
+    [_textInput invalidate];
     fusuma_ios_free(_host);
 }
 - (void)didMoveToWindow {
@@ -62,10 +67,6 @@ extern const uint32_t *fusuma_ios_pixels(const Host *host, uint32_t width, uint3
 }
 - (void)resignActive:(NSNotification *)note { (void)note; _link.paused = YES; _lastTime = 0; }
 - (void)becomeActive:(NSNotification *)note { (void)note; _lastTime = 0; _link.paused = NO; }
-- (BOOL)canBecomeFirstResponder { return YES; }
-- (BOOL)hasText { return fusuma_ios_has_text(_host); }
-- (void)insertText:(NSString *)text { fusuma_ios_text(_host, text.UTF8String); }
-- (void)deleteBackward { fusuma_ios_backspace(_host); }
 - (void)keyboardChanged:(NSNotification *)note {
     CGRect screenRect = [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
     CGRect rect = [self convertRect:screenRect fromView:nil];
@@ -73,7 +74,7 @@ extern const uint32_t *fusuma_ios_pixels(const Host *host, uint32_t width, uint3
     _keyboardHeight = CGRectIsNull(overlap) ? 0 : CGRectGetHeight(overlap);
     [self syncDisplay];
 }
-- (void)layoutSubviews { [super layoutSubviews]; [self syncDisplay]; }
+- (void)layoutSubviews { [super layoutSubviews]; _textInput.frame = self.bounds; [self syncDisplay]; }
 - (void)safeAreaInsetsDidChange { [super safeAreaInsetsDidChange]; [self syncDisplay]; }
 - (void)syncDisplay {
     CGFloat scale = self.window.screen.scale ?: UIScreen.mainScreen.scale;
@@ -85,10 +86,12 @@ extern const uint32_t *fusuma_ios_pixels(const Host *host, uint32_t width, uint3
     CGFloat scale = self.window.screen.scale;
     uint32_t dt = _lastTime == 0 ? 0 : (uint32_t)MIN((link.timestamp - _lastTime) * 1000, 100);
     _lastTime = link.timestamp;
-    uint8_t change = fusuma_ios_keyboard(_host, self.isFirstResponder);
-    if (change == 1) [self becomeFirstResponder];
-    else if (change == 2) [self resignFirstResponder];
-    if (!fusuma_ios_frame(_host, dt)) return;
+    uint8_t change = fusuma_ios_keyboard(_host, _textInput.isFirstResponder);
+    if (change == 1) [_textInput becomeFirstResponder];
+    else if (change == 2) [_textInput resignFirstResponder];
+    BOOL painted = fusuma_ios_frame(_host, dt);
+    [_textInput syncFromHost];
+    if (!painted) return;
     [_accessibility refreshWithScale:scale];
     size_t width = (size_t)llround(self.bounds.size.width * scale);
     size_t height = (size_t)llround(self.bounds.size.height * scale);

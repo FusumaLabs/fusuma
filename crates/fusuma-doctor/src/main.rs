@@ -4,13 +4,14 @@ use fusuma_doctor::{System, builtin, examine, fixes, json, parse, render};
 use std::io::IsTerminal;
 use std::process::ExitCode;
 
-const HELP: &str = "fusuma-doctor: can this machine build and run Fusuma apps?
+const HELP: &str = "fusuma-doctor: check local Fusuma development prerequisites
 
 usage: fusuma-doctor [fix] [AREA...] [--yes] [--json] [--checks FILE] [--no-color] [--list]
 
-  AREA          check only these (desktop, web, android, ios, linux-phone, esp, embedded...);
-                a missing piece in a named area fails the run. With none named, everything
-                is shown and only the core and desktop areas fail it.
+  AREA          check only these (core, desktop, web, android, ios, linux-phone,
+                ubuntu-touch, esp, embedded...); include core to check Rust as well.
+                A missing piece or unsupported host in a named area fails the run.
+                With none named, everything is shown; core and desktop are enforced.
   --checks FILE add or replace areas from a TOML file (the shape of the built-in checks.toml)
   fix           show the commands that install what is missing; with --yes, run them
   --yes         run the commands of `fix` (without it nothing is changed)
@@ -18,7 +19,9 @@ usage: fusuma-doctor [fix] [AREA...] [--yes] [--json] [--checks FILE] [--no-colo
   --list        the areas and what each is for
   --no-color    plain text (also when NO_COLOR is set or the output is not a terminal)
 
-exit code: 0 all well, 1 something needed is missing, 2 wrong use";
+Checks are read-only unless `fix --yes` is explicitly used. Tool presence does not
+verify builds, running apps, simulators, signing, or physical devices.
+exit code: 0 checked prerequisites found, 1 missing or unsupported host, 2 wrong use";
 
 fn main() -> ExitCode {
     match run() {

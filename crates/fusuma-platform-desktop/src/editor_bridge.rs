@@ -10,6 +10,8 @@
 pub mod android;
 
 use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::task::Waker;
 
@@ -123,9 +125,68 @@ pub enum SubmitError {
     Closed,
 }
 
+const QUEUED: u8 = 0;
+const RUNNING: u8 = 1;
+const CANCELLED: u8 = 2;
+
 struct Envelope {
     request: Request,
     reply: mpsc::Sender<Response>,
+    state: Arc<AtomicU8>,
+}
+
+/// The cancellation outcome for a request handed to an app thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CancelOutcome {
+    /// Cancelled before execution: the request cannot mutate the editor.
+    Cancelled,
+    /// The app thread has already begun; await its reply and resynchronize.
+    AlreadyRunning,
+}
+
+/// A cancellable pending request. Dropping this value tries to cancel it, but
+/// does not stop an operation that has already started.
+#[derive(Debug)]
+pub struct Ticket {
+    state: Arc<AtomicU8>,
+    reply: Receiver<Response>,
+}
+
+impl Ticket {
+    /// Poll the app's response without blocking. A disconnected channel is not
+    /// an acknowledgement: the host may have shut down without running it.
+    pub fn try_recv(&self) -> Result<Response, mpsc::TryRecvError> {
+        self.reply.try_recv()
+    }
+
+    /// Wait on a dedicated native worker, never the Android UI thread. A
+    /// timeout is not a failure acknowledgement: call [`Self::cancel`] and
+    /// resolve an already-running operation before resynchronizing the IME.
+    pub fn recv_timeout(
+        &self,
+        timeout: std::time::Duration,
+    ) -> Result<Response, mpsc::RecvTimeoutError> {
+        self.reply.recv_timeout(timeout)
+    }
+
+    /// Prevent a queued operation from running. Once execution starts it may
+    /// already have mutated the app, so a caller must not report it cancelled.
+    #[must_use]
+    pub fn cancel(&self) -> CancelOutcome {
+        match self
+            .state
+            .compare_exchange(QUEUED, CANCELLED, Ordering::AcqRel, Ordering::Acquire)
+        {
+            Ok(_) | Err(CANCELLED) => CancelOutcome::Cancelled,
+            Err(_) => CancelOutcome::AlreadyRunning,
+        }
+    }
+}
+
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        let _ = self.cancel();
+    }
 }
 
 /// Native-side sender. Clone only when the adapter defines ordering across senders.
@@ -147,10 +208,39 @@ impl Client {
     /// The native adapter must not block its UI thread awaiting that response.
     pub fn submit(&self, request: Request) -> Result<Receiver<Response>, SubmitError> {
         let (reply, result) = mpsc::channel();
-        match self.tx.try_send(Envelope { request, reply }) {
+        let state = Arc::new(AtomicU8::new(QUEUED));
+        match self.tx.try_send(Envelope {
+            request,
+            reply,
+            state,
+        }) {
             Ok(()) => {
                 self.wake.wake_by_ref();
                 Ok(result)
+            }
+            Err(TrySendError::Full(_)) => Err(SubmitError::Busy),
+            Err(TrySendError::Disconnected(_)) => Err(SubmitError::Closed),
+        }
+    }
+
+    /// Submit a request that can be cancelled before the app starts processing
+    /// it. Queue acceptance is not an edit acknowledgement. Never wait for the
+    /// reply on Android's UI thread; once running, resolve its actual outcome
+    /// before issuing dependent edits or reporting cancellation.
+    pub fn submit_cancellable(&self, request: Request) -> Result<Ticket, SubmitError> {
+        let (reply, result) = mpsc::channel();
+        let state = Arc::new(AtomicU8::new(QUEUED));
+        match self.tx.try_send(Envelope {
+            request,
+            reply,
+            state: state.clone(),
+        }) {
+            Ok(()) => {
+                self.wake.wake_by_ref();
+                Ok(Ticket {
+                    state,
+                    reply: result,
+                })
             }
             Err(TrySendError::Full(_)) => Err(SubmitError::Busy),
             Err(TrySendError::Disconnected(_)) => Err(SubmitError::Closed),
@@ -185,6 +275,14 @@ impl Host {
         let Ok(envelope) = self.rx.try_recv() else {
             return false;
         };
+        if envelope
+            .state
+            .compare_exchange(QUEUED, RUNNING, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            // Cancelled before the app acquired ownership: do not touch the editor.
+            return true;
+        }
         let response = match envelope.request {
             Request::Snapshot => {
                 Response::Snapshot(shell.app.editor_state().map(Snapshot::from_state))

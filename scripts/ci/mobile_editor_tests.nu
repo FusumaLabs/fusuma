@@ -32,7 +32,16 @@ export def commands []: nothing -> list<record> {
     let android = ([virtual_document_retains_selection_direction_and_utf16 composing_cursor_and_commit_are_fail_closed finish_preserves_guard_and_only_commits_an_end_caret bad_byte_offsets_never_produce_a_document] | each {|name|
         {kind: android-adapter, name: $'editor_bridge::android::tests::($name)', args: [-p fusuma-platform-desktop --lib]}
     })
-    [...$fixed ...$alloc ...$shaped ...$ios_tests ...$bridge ...$android] | each {|entry|
+    let ios_native = ([byte_ranges_preserve_surrogates_and_virtual_replacement snapshot_ffi_exposes_virtual_utf16_selection_and_marked_range null_handles_do_not_expose_or_edit_a_document] | each {|name|
+        {kind: ios-native-ffi, name: $'text_input::tests::($name)', args: [-p fusuma-gallery-ios --lib]}
+    })
+    let cancellable = ([cancelled_native_request_cannot_modify_the_editor dropped_native_ticket_cancels_before_app_thread_dispatch cancellation_after_execution_starts_never_claims_no_mutation] | each {|name|
+        {kind: transport, name: $name, args: [-p fusuma-platform-desktop --test editor_bridge]}
+    })
+    let doctor = ([mobile_areas_are_distinct_and_named_incompatible_hosts_fail android_requires_both_abis_and_does_not_claim_a_verified_device a_synthetic_ready_click_host_still_does_not_claim_build_or_device] | each {|name|
+        {kind: doctor, name: $name, args: [-p fusuma-doctor --test doctor]}
+    })
+    [...$fixed ...$alloc ...$shaped ...$ios_tests ...$bridge ...$android ...$ios_native ...$cancellable ...$doctor] | each {|entry|
         $entry | upsert command [...$base ...$entry.args -- --exact $entry.name]
     }
 }

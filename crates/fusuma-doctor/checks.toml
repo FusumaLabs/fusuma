@@ -132,7 +132,7 @@ about = "The browser host: scripts/web.nu build, or your own wasm-bindgen build.
 [[area]]
 id = "android"
 title = "Android"
-about = "The phone host as an APK for arm64 and x86_64."
+about = "Checks prerequisites for the debug showcase APK on this host. SDK directories are only presence checks; device, emulator and SDK contents are not verified."
 
   [[area.check]]
   name = "Android SDK"
@@ -170,9 +170,38 @@ about = "The phone host as an APK for arm64 and x86_64."
   name = "x86_64 target"
   kind = "rust-target"
   any = ["x86_64-linux-android"]
-  hint = "rustup target add x86_64-linux-android (the emulator on an Intel or Linux machine)"
+  hint = "rustup target add x86_64-linux-android (the showcase APK includes both arm64 and x86_64)"
   fix = "rustup target add x86_64-linux-android"
-  level = "optional"
+
+  [[area.check]]
+  name = "Android platforms directory"
+  kind = "path"
+  any = ["$ANDROID_HOME/platforms", "$ANDROID_SDK_ROOT/platforms", "~/Library/Android/sdk/platforms", "~/Android/Sdk/platforms"]
+  hint = "install an Android SDK platform containing android.jar; directory presence alone does not prove it exists"
+
+  [[area.check]]
+  name = "debug keystore"
+  kind = "path"
+  any = ["~/.android/debug.keystore"]
+  hint = "the showcase APK build requires a debug keystore at ~/.android/debug.keystore"
+
+  [[area.check]]
+  name = "Nushell"
+  kind = "command"
+  any = ["nu"]
+  hint = "install Nushell to run scripts/android.nu"
+
+  [[area.check]]
+  name = "zip"
+  kind = "command"
+  any = ["zip"]
+  hint = "install zip to package the showcase"
+
+  [[area.check]]
+  name = "unzip"
+  kind = "command"
+  any = ["unzip"]
+  hint = "install unzip to verify the showcase APK"
 
   [[area.check]]
   name = "adb"
@@ -184,8 +213,14 @@ about = "The phone host as an APK for arm64 and x86_64."
 [[area]]
 id = "ios"
 title = "iOS"
-about = "The phone host as an app, in the simulator or on a device."
+about = "Checks tool presence for the iOS showcase on macOS; simulator runtime, signing and devices are not verified."
 os = ["macos"]
+
+  [[area.check]]
+  name = "Nushell"
+  kind = "command"
+  any = ["nu"]
+  hint = "install Nushell to run scripts/gallery-ios.nu"
 
   [[area.check]]
   name = "Xcode"
@@ -216,8 +251,27 @@ os = ["macos"]
 
 [[area]]
 id = "linux-phone"
-title = "Linux phones (Ubuntu Touch, Plasma Mobile, postmarketOS, Phosh, Librem)"
-about = "The desktop host (winit) on a Wayland phone shell, built for arm64. Build on the phone itself, or cross-compile."
+title = "Linux phones (Phosh, Plasma Mobile, Sxmo)"
+about = "Prerequisites for a native Linux showcase build; shell, display, keyboard, devices and cross-linking are not verified. Ubuntu Touch uses its separate area."
+os = ["linux"]
+
+  [[area.check]]
+  name = "C compiler"
+  kind = "command"
+  any = ["cc", "gcc", "clang"]
+  hint = "install a native C compiler and linker"
+
+  [[area.check]]
+  name = "pkg-config"
+  kind = "command"
+  any = ["pkg-config", "pkgconf"]
+  hint = "install pkg-config"
+
+  [[area.check]]
+  name = "Nushell"
+  kind = "command"
+  any = ["nu"]
+  hint = "install Nushell to run scripts/linux-mobile.nu"
 
   [[area.check]]
   name = "arm64 Linux target"
@@ -246,16 +300,32 @@ about = "The desktop host (winit) on a Wayland phone shell, built for arm64. Bui
   name = "xkbcommon"
   kind = "pkg-config"
   any = ["xkbcommon"]
-  hint = "install libxkbcommon-dev (Debian, PureOS), libxkbcommon-dev (postmarketOS: apk add libxkbcommon-dev)"
-  level = "optional"
+  hint = "install libxkbcommon-dev (Debian, PureOS, postmarketOS)"
   os = ["linux"]
 
+[[area]]
+id = "ubuntu-touch"
+title = "Ubuntu Touch (Lomiri Click showcase)"
+about = "Checks tools for the confined Click showcase on Linux; image, Rust cache, confinement, IME and device are not verified."
+os = ["linux"]
+
   [[area.check]]
-  name = "clickable (Ubuntu Touch)"
+  name = "Clickable"
   kind = "command"
   any = ["clickable"]
-  hint = "pipx install clickable-ut: it packs the click for Ubuntu Touch (UBports)"
-  level = "optional"
+  hint = "install Clickable and prepare the Focal SDK image and offline Rust dependencies"
+
+  [[area.check]]
+  name = "container runtime"
+  kind = "command"
+  any = ["docker"]
+  hint = "install and configure Docker for the Clickable SDK container; presence does not verify daemon access"
+
+  [[area.check]]
+  name = "Nushell"
+  kind = "command"
+  any = ["nu"]
+  hint = "install Nushell for the showcase source checks"
 
 [[area]]
 id = "esp"

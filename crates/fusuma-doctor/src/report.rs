@@ -94,7 +94,7 @@ impl AreaReport {
     /// Whether this area fails the run.
     #[must_use]
     pub fn fails(&self) -> bool {
-        self.enforced && self.verdict() == Verdict::Missing
+        self.enforced && matches!(self.verdict(), Verdict::Missing | Verdict::NotHere)
     }
 }
 
@@ -273,6 +273,10 @@ pub fn render(report: &Report, color: bool) -> String {
         }
     }
     let _ = writeln!(out, "\n{}", summary(report));
+    let _ = writeln!(
+        out,
+        "Checks show tool and path presence only; build, runtime, signing and devices are not verified."
+    );
     out
 }
 
@@ -286,7 +290,10 @@ pub fn summary(report: &Report) -> String {
         .map(|a| a.id.as_str())
         .collect();
     if !failing.is_empty() {
-        return format!("Not ready: {} (see ✗ above).", failing.join(", "));
+        return format!(
+            "Not ready on this host: {} (see checks above).",
+            failing.join(", ")
+        );
     }
     let unset: Vec<&str> = report
         .areas
@@ -341,8 +348,9 @@ fn quote(s: &str) -> String {
     o
 }
 
-/// The report as JSON, for a script or an editor: `{"os","ok","areas":[{"id","title","applies","enforced","verdict","checks":[
-/// {"name","status","level","hint","fix"}]}]}`; `status` is `found`, `missing` or `old`.
+/// The report as JSON for a script or editor. `scope` is prerequisite presence only;
+/// build, runtime and device verification flags are always false. Each area includes
+/// checks whose `status` is `found`, `missing` or `old`.
 #[must_use]
 pub fn json(report: &Report) -> String {
     let verdict = |v: Verdict| match v {
@@ -385,7 +393,7 @@ pub fn json(report: &Report) -> String {
         })
         .collect();
     format!(
-        "{{\"os\":\"{}\",\"ok\":{},\"areas\":[{}]}}\n",
+        "{{\"os\":\"{}\",\"ok\":{},\"scope\":\"prerequisite-presence-only\",\"build_verified\":false,\"runtime_verified\":false,\"device_verified\":false,\"areas\":[{}]}}\n",
         report.os.word(),
         report.ok(),
         areas.join(",")

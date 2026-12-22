@@ -102,6 +102,7 @@ fn the_built_in_checks_are_valid_and_every_target_has_an_area() {
         "android",
         "ios",
         "linux-phone",
+        "ubuntu-touch",
         "esp",
         "embedded",
         "contributing",
@@ -159,16 +160,31 @@ fn an_area_not_named_does_not_fail_the_run_unless_it_is_a_default_one() {
 fn a_default_area_with_a_missing_piece_fails_the_run() {
     let r = examine(&small(), &machine(Os::Linux, &[]), &[]).unwrap();
     assert!(!r.ok());
-    assert!(summary(&r).starts_with("Not ready: web"), "{}", summary(&r));
+    assert!(
+        summary(&r).starts_with("Not ready on this host: web"),
+        "{}",
+        summary(&r)
+    );
 }
 
 #[test]
-fn an_area_for_another_system_is_not_here_and_never_fails() {
+fn explicitly_requested_area_for_another_system_fails_closed() {
     let r = examine(&small(), &machine(Os::Linux, &[]), &["ios".to_string()]).unwrap();
     let a = area(&r, "ios");
     assert_eq!(a.verdict(), Verdict::NotHere);
     assert!(a.results.is_empty());
-    assert!(r.ok(), "an iOS build is not asked of a Linux box");
+    assert!(
+        !r.ok(),
+        "an explicitly requested iOS build cannot run on a Linux box"
+    );
+    assert!(json(&r).contains("\"device_verified\":false"));
+    let all = examine(
+        &small(),
+        &machine(Os::Linux, &["RustTarget:wasm32-unknown-unknown"]),
+        &[],
+    )
+    .unwrap();
+    assert!(all.ok(), "an unselected incompatible area is not enforced");
     let r = examine(&small(), &machine(Os::Macos, &[]), &["ios".to_string()]).unwrap();
     assert_eq!(area(&r, "ios").verdict(), Verdict::Missing);
 }
@@ -446,5 +462,83 @@ fn json_escapes_text_and_says_status_level_and_fix() {
         "quotes and newlines are escaped: {j}"
     );
     assert!(j.contains("\"fix\":null"));
+    assert!(j.contains("\"scope\":\"prerequisite-presence-only\""));
+    assert!(j.contains("\"build_verified\":false"));
+    assert!(j.contains("\"runtime_verified\":false"));
+    assert!(j.contains("\"device_verified\":false"));
     assert_eq!(j.matches('{').count(), j.matches('}').count());
+}
+
+#[test]
+fn mobile_areas_are_distinct_and_named_incompatible_hosts_fail() {
+    let c = builtin();
+    let mac = machine(Os::Macos, &[]);
+    for id in ["linux-phone", "ubuntu-touch"] {
+        let r = examine(&c, &mac, &[id.into()]).unwrap();
+        assert_eq!(area(&r, id).verdict(), Verdict::NotHere);
+        assert!(!r.ok());
+    }
+    let linux = machine(Os::Linux, &[]);
+    let r = examine(&c, &linux, &["linux-phone".into(), "ubuntu-touch".into()]).unwrap();
+    assert_eq!(area(&r, "linux-phone").verdict(), Verdict::Missing);
+    assert_eq!(area(&r, "ubuntu-touch").verdict(), Verdict::Missing);
+    assert!(
+        area(&r, "ubuntu-touch")
+            .results
+            .iter()
+            .any(|c| c.name == "Clickable")
+    );
+    assert!(
+        !area(&r, "linux-phone")
+            .results
+            .iter()
+            .any(|c| c.name == "Clickable")
+    );
+}
+
+#[test]
+fn android_requires_both_abis_and_does_not_claim_a_verified_device() {
+    let m = machine(
+        Os::Macos,
+        &[
+            "Path:$ANDROID_HOME",
+            "Path:$ANDROID_HOME/ndk",
+            "Path:$ANDROID_HOME/build-tools",
+            "Path:$ANDROID_HOME/platforms",
+            "Path:~/.android/debug.keystore",
+            "Command:cargo-ndk",
+            "Command:nu",
+            "Command:zip",
+            "Command:unzip",
+            "RustTarget:aarch64-linux-android",
+        ],
+    );
+    let r = examine(&builtin(), &m, &["android".into()]).unwrap();
+    let a = area(&r, "android");
+    assert_eq!(a.verdict(), Verdict::Missing);
+    assert!(
+        a.results.iter().any(|f| f.name == "x86_64 target"
+            && f.found == Found::No
+            && f.level == Level::Required)
+    );
+    assert!(render(&r, false).contains("devices are not verified"));
+}
+
+#[test]
+fn a_synthetic_ready_click_host_still_does_not_claim_build_or_device() {
+    let m = machine(
+        Os::Linux,
+        &["Command:clickable", "Command:docker", "Command:nu"],
+    );
+    let r = examine(&builtin(), &m, &["ubuntu-touch".into()]).unwrap();
+    assert!(r.ok());
+    assert_eq!(area(&r, "ubuntu-touch").verdict(), Verdict::Ready);
+    let j = json(&r);
+    for key in [
+        "\"build_verified\":false",
+        "\"runtime_verified\":false",
+        "\"device_verified\":false",
+    ] {
+        assert!(j.contains(key), "{j}");
+    }
 }
