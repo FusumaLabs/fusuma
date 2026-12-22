@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><title>Uncaptured intrinsic grid comparisons</title>
+<style>
+html,body{margin:0;padding:0}
+.fixture{display:flex;flex-direction:column;align-items:flex-start;width:200px;height:100px;margin:0;padding:0;border:0;box-sizing:border-box}
+.grid{display:grid;align-self:start;box-sizing:border-box;margin:0;padding:0;border:0}
+.child{box-sizing:border-box;grid-column:span 2;height:10px;padding:0;border:0}
+</style>
+<main id="fixtures"></main><pre id="result" data-state="running"></pre>
+<script>
+const cases=__CASES__;
+const out=[];
+for(const c of cases){
+  const root=document.createElement('div'); root.className='fixture';
+  const grid=document.createElement('div'); grid.className='grid';
+  grid.style.gridTemplateColumns=`${c.fixed}px minmax(0, ${c.fr1}fr) minmax(0, ${c.fr2}fr)`;
+  grid.style.gap=`${c.gap}px`;
+  const child=document.createElement('div'); child.className='child';
+  Object.assign(child.style,{width:`${c.child_width}px`,marginLeft:`${c.margin_left}px`,marginRight:`${c.margin_right}px`});
+  grid.append(child); root.append(grid); document.querySelector('#fixtures').append(root);
+  const base=root.getBoundingClientRect();
+  const box=(r)=>[r.x-base.x,r.y-base.y,r.width,r.height];
+  out.push({id:c.id,rects:[box(base),box(grid.getBoundingClientRect()),box(child.getBoundingClientRect())]});
+}
+const target=document.querySelector('#result');
+target.textContent=JSON.stringify({schema:1,user_agent:navigator.userAgent,device_pixel_ratio:window.devicePixelRatio,cases:out});
+target.dataset.state='done';
+</script>

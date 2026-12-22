@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "description": "PROPOSED, UNCAPTURED: one partial-span child in an intrinsic fixed-plus-fractional grid. Coordinates include root, grid, child.",
+  "cases": [
+    {"id":"partial_equal", "fixed":20, "fr1":1, "fr2":1, "child_width":60, "gap":0, "margin_left":0, "margin_right":0},
+    {"id":"partial_weighted", "fixed":20, "fr1":2, "fr2":1, "child_width":80, "gap":0, "margin_left":0, "margin_right":0},
+    {"id":"partial_margins", "fixed":20, "fr1":1, "fr2":1, "child_width":55, "gap":0, "margin_left":2, "margin_right":3},
+    {"id":"partial_gap", "fixed":20, "fr1":1, "fr2":1, "child_width":65, "gap":5, "margin_left":0, "margin_right":0}
+  ]
+}
