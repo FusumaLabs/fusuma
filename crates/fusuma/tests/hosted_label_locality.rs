@@ -2,7 +2,7 @@
 #![cfg(all(feature = "sumie", feature = "text", feature = "fonts-fusuma"))]
 //! Real-font regressions for local ink eligibility and retained damage locality.
 
-use fusuma_render::{Color, Point, Probe, Rect, Renderer};
+use fusuma_render::{Color, Point, Probe, Rect};
 use fusuma_ui::{CrossAlign, Length, NodeId, Style, TextRole, Theme, Tree};
 use sumie::Rgba;
 
