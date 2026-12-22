@@ -133,9 +133,12 @@ fn regression_hosted_ink_repaints_same_box_replacement_and_removal() {
     let label = tree
         .label(Some(root), "ÎÉlévation Î", TextRole::Title)
         .unwrap();
-    // Fixed width makes this a same-footprint replacement, independent of text advance.
-    tree.set_style(label, Style::new().width(fusuma_ui::Length::Fixed(240)));
     let mut actual = surface();
+    tree.update(&actual, &theme, SCREEN);
+    // Pin the original advance width, not an arbitrary width that may truncate the
+    // original run or absorb its overhang. The replacement below is shorter.
+    let width = tree.rect(label).unwrap().w;
+    tree.set_style(label, Style::new().width(fusuma_ui::Length::Fixed(width)));
     tree.update(&actual, &theme, SCREEN);
     tree.paint_frame(&mut actual, &theme, SCREEN).unwrap();
     let original = tree.rect(label).unwrap();
@@ -152,7 +155,7 @@ fn regression_hosted_ink_repaints_same_box_replacement_and_removal() {
     );
     let before = fresh_frame(&tree, &theme);
     assert_pixels_equal(&actual, &before, "first frame");
-    tree.set_text(label, "ÎÉlévation É");
+    tree.set_text(label, "Élévation");
     tree.update(&actual, &theme, SCREEN);
     assert_eq!(
         tree.rect(label).unwrap(),
