@@ -34,4 +34,5 @@ def 'test grid browser: comparator rejects stale inputs and mismatched walks' []
     let duplicate = ($b | update cases.0.id $b.cases.1.id)
     assert error {|| grid-compare $m $duplicate $walks 'box-model' $tsv }
 }
-main
+
+def main [] { run-tests }
