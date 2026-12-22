@@ -157,12 +157,10 @@ fn sumie_on_the_gpu_against_vello_on_the_gpu() {
         return;
     };
     report_adapter("SUMIE", &g.device().adapter_info());
-    let v = vello_oracle::gpu::new(w, h);
-    let missing = matches!(v, Err(vello_oracle::gpu::GpuError::NoAdapter));
-    let Some(mut v) = adapter_or_skip(v, missing, required) else {
-        eprintln!("FUSUMA_ORACLE_RESULT=SKIP");
-        return;
-    };
+    // A matching adapter description is not a unique device identity. Both
+    // renderers use the exact same device and queue, including health callbacks.
+    let mut v = vello_oracle::gpu::from_device(g.device().clone(), g.queue().clone(), w, h)
+        .expect("Vello oracle on Sumie's device");
     v.with_scene(|scene| report_adapter("VELLO", &scene.device().adapter_info()));
     v.set_fonts(fusuma_fonts::FontSet::default());
     // What a window shows: Vello's picture is copied into it.
@@ -283,6 +281,7 @@ fn sumie_on_the_gpu_against_vello_on_the_gpu() {
         "pages where sumie is a fifth slower or more in a row: {slower:?}; most apart {most:.3}"
     );
     assert!(most < 2.0, "{most}");
+    g.status().expect("shared GPU device failed");
     eprintln!("FUSUMA_ORACLE_RESULT=PASS");
 }
 
@@ -374,12 +373,8 @@ fn regression_gpu_translucent_alpha_matches_on_solid_regions() {
         return;
     };
     report_adapter("SUMIE", &g.device().adapter_info());
-    let v = vello_oracle::gpu::new(32, 24);
-    let missing = matches!(v, Err(vello_oracle::gpu::GpuError::NoAdapter));
-    let Some(mut v) = adapter_or_skip(v, missing, required) else {
-        eprintln!("FUSUMA_ORACLE_RESULT=SKIP");
-        return;
-    };
+    let mut v = vello_oracle::gpu::from_device(g.device().clone(), g.queue().clone(), 32, 24)
+        .expect("Vello oracle on Sumie's device");
     v.with_scene(|scene| report_adapter("VELLO", &scene.device().adapter_info()));
     for r in [&mut g as &mut dyn Renderer<Error = _>, &mut v] {
         r.fill_rect(Rect::new(4, 4, 16, 12), 0, Color::rgba(255, 0, 0, 128))
@@ -401,5 +396,6 @@ fn regression_gpu_translucent_alpha_matches_on_solid_regions() {
     }
     assert_eq!(m.alpha_max, 0);
     assert_eq!(m.alpha_different, 0);
+    g.status().expect("shared GPU device failed");
     eprintln!("FUSUMA_ORACLE_RESULT=PASS");
 }

@@ -487,13 +487,22 @@ fn presented_image(
 
 // Capture actual adapter identity from each independently created device, not a caller's label.
 #[cfg(feature = "gpu")]
-fn report_adapter(case: Case, device: &sumie::gpu::wgpu::Device) {
+fn adapter_hex(device: &sumie::gpu::wgpu::Device) -> String {
     use std::fmt::Write;
     let mut encoded = String::new();
     for byte in format!("{:?}", device.adapter_info()).bytes() {
         write!(&mut encoded, "{byte:02x}").unwrap();
     }
-    println!("VECTOR_ADAPTER case={} info={encoded}", case.name());
+    encoded
+}
+
+#[cfg(feature = "gpu")]
+fn report_adapter(case: Case, device: &sumie::gpu::wgpu::Device) {
+    println!(
+        "VECTOR_ADAPTER case={} info={}",
+        case.name(),
+        adapter_hex(device)
+    );
 }
 
 // A successful queue submission and wait do not, on their own, prove that wgpu did not report a
@@ -541,21 +550,10 @@ fn regression_fixture_gpu_pixel_parity() {
         }
         Err(e) => panic!("Sumie GPU initialization: {e}"),
     };
-    let mut b = match vello_oracle::gpu::new(W, H) {
-        Ok(gpu) => gpu,
-        Err(vello_oracle::gpu::GpuError::NoAdapter) if !required => {
-            eprintln!("SKIPPED: Vello GPU adapter unavailable");
-            return;
-        }
-        Err(e) => panic!("Vello GPU initialization: {e}"),
-    };
-    assert_eq!(
-        a.device().adapter_info(),
-        b.with_scene(|g| g.device().adapter_info()),
-        "GPU parity devices do not identify the same adapter"
-    );
-    // Sumie owns device callbacks; preserve them and query its public health status.
-    let monitor_b = b.with_scene(|g| DeviceMonitor::attach(g.device()));
+    // A description can match two distinct physical adapters. Clone the actual device
+    // and queue instead, preserving Sumie's device-health callbacks for both engines.
+    let mut b = vello_oracle::gpu::from_device(a.device().clone(), a.queue().clone(), W, H)
+        .expect("Vello GPU initialization on Sumie's device");
     let target_a = shown(a.device(), a.texture().format());
     let (device_b, queue_b, target_b) = b.with_scene(|g| {
         (
@@ -587,10 +585,12 @@ fn regression_fixture_gpu_pixel_parity() {
             parity(&reference, &sumie);
             parity(&reference, &vello);
             parity(&sumie, &vello);
-            a.status().expect("Sumie GPU failed");
-            monitor_b.check();
+            a.status().expect("shared GPU device failed");
         }
     }
+    // One marker only after all phases and health checks pass. The runner binds it
+    // to the adapter records emitted by every separate timed process.
+    println!("\nVECTOR_PARITY_SHARED info={}", adapter_hex(a.device()));
 }
 
 #[cfg(feature = "gpu-profile")]

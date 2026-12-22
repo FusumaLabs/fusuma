@@ -38,6 +38,25 @@ export def parse-run [output: string, frames: int] {
     {meta: $meta, checks: ($checks | skip 1), samples: $samples}
 }
 
+# Required untimed CPU/GPU parity on all 96 phases, from the same binary as timing.
+export def parse-parity [output: string] {
+    let records = ($output | lines | where {|x| $x | str starts-with 'Q9_' } | each {|x| $x | split row (char tab) })
+    if ($records | length) != 1 { fail 'missing or duplicate parity record' }
+    let p = $records.0
+    if ($p | length) != 13 or $p.0 != 'Q9_PARITY' or $p.1 != '1' or $p.2 == '' or $p.5 == '' or $p.6 == '' or $p.9 not-in ['0' '1'] or $p.10 != '96' { fail 'parity metadata' }
+    for i in [3 4] { natural ($p | get $i) 'parity adapter id' | ignore }
+    for i in [6 7 8] {
+        let value = ($p | get $i)
+        if $value !~ '^([0-9a-f]{2})*$' or (try { ($value | decode hex | decode utf-8 | encode utf-8 | encode hex | str lowercase) != $value } catch { true }) { fail 'parity adapter encoding' }
+    }
+    for i in [11 12] { if (($p | get $i) !~ '^[0-9a-f]{16}$') { fail 'parity checksum encoding' } }
+    {adapter: ($p | skip 2 | first 7), exact_blend: ($p.9 == '1'), phases: 96, cpu_checksum: $p.11, gpu_checksum: $p.12}
+}
+
+export def validate-parity [parity: record, run: record] {
+    if $parity.adapter != ($run.meta | skip 7) { fail 'parity and timed adapters differ' }
+}
+
 # Nearest-rank quantiles on the retained individual completed-frame samples.
 export def summary [samples: list] {
     if ($samples | is-empty) { fail 'empty samples' }
@@ -101,6 +120,12 @@ def check-disk [paths: list<string>, minimum: int] {
     for p in $paths { if (free-kib $p) < $minimum { fail $"disk guard for ($p): less than ($minimum) KiB" } }
 }
 
+def parity-process [exe: string] {
+    let result = (with-env {SUMIE_GPU_REQUIRED: '1'} { do { ^$exe '--ignored' '--exact' 'q9_cpu_gpu_fixture_pixel_parity_required_adapter' '--nocapture' '--test-threads=1' } | complete })
+    if $result.exit_code != 0 or $result.stdout !~ 'test result: ok\. 1 passed;' or (($result.stdout + $result.stderr) | str contains 'SKIPPED:') { fail 'required CPU/GPU parity failed or did not run' }
+    $result | merge {parsed: (parse-parity $result.stdout)}
+}
+
 # `--conditions-attested` includes a separately supervised, continuous 16-GiB
 # guard; this runner checks only at process boundaries. See docs/Q9-GPU-TAIL.md.
 def main [source_a: path, executable_a: path, manifest_a: path, source_b: path, executable_b: path, manifest_b: path, preflight: path, output: path, --pairs: int = 20, --frames: int = 300, --conditions-attested] {
@@ -133,6 +158,12 @@ def main [source_a: path, executable_a: path, manifest_a: path, source_b: path, 
     let machine = {system: (sys host | reject hostname uptime boot_time), cpu: ($cpus | first | select -o brand vendor_id), logical_cpus: ($cpus | length), memory_total_bytes: (sys mem | get total | into int)}
     let environment = ($env | transpose name value | where {|row| ($row.name | str starts-with 'WGPU_') or ($row.name in ['RUSTFLAGS' 'CARGO_ENCODED_RUSTFLAGS' 'VK_ICD_FILENAMES' 'VK_DRIVER_FILES']) } | sort-by name)
     validate-preflight $conditions (date now)
+    check-disk $disk_paths 16777216
+    let parity_a = (parity-process $ea)
+    check-disk $disk_paths 16777216
+    let parity_b = (parity-process $eb)
+    if $parity_a.parsed != $parity_b.parsed { fail 'CPU/GPU parity checksums, threshold mode or adapters differ between arms' }
+    validate-preflight $conditions (date now)
     mut runs = []
     let started = (date now | format date '%+')
     for pair in 0..<($pairs) {
@@ -143,6 +174,7 @@ def main [source_a: path, executable_a: path, manifest_a: path, source_b: path, 
             let result = (with-env {Q9_FRAMES: ($frames | into string), SUMIE_GPU_REQUIRED: '1'} { do { ^$exe '--ignored' '--exact' 'gpu_tail_fixture' '--nocapture' '--test-threads=1' } | complete })
             if $result.exit_code != 0 { fail $"process failed for pair ($pair) arm ($arm): ($result.stderr)" }
             let parsed = (parse-run $result.stdout $frames)
+            validate-parity (if $arm == 'a' { $parity_a.parsed } else { $parity_b.parsed }) $parsed
             if not ($runs | is-empty) { validate-pair $runs.0.parsed $parsed }
             $runs = ($runs | append {pair: $pair, arm: $arm, exit_code: $result.exit_code, parsed: $parsed, stdout: $result.stdout, stderr: $result.stderr})
         }
@@ -154,5 +186,5 @@ def main [source_a: path, executable_a: path, manifest_a: path, source_b: path, 
     check-disk $disk_paths 16777216
     let sa = ($runs | where arm == 'a' | get parsed.samples | flatten)
     let sb = ($runs | where arm == 'b' | get parsed.samples | flatten)
-    {schema: 1, kind: 'offscreen_gpu_completed_frame', metric: 'cpu_wall_ns_through_device_poll_not_gpu_timestamp_or_present', runner_sha256: $runner_hash, started: $started, finished: (date now | format date '%+'), conditions_attested: true, preflight_attestation: $conditions, preflight_sha256: $preflight_hash, source_a: $a, source_b: $b, executable_a: $ea, executable_b: $eb, provenance_a: $before_a, provenance_b: $before_b, build_attestation_a: $build_a, build_attestation_b: $build_b, build_manifest_sha256_a: $manifest_before_a, build_manifest_sha256_b: $manifest_before_b, rustc: $toolchain, nushell: $nu_version, git: $git_version, host: $machine, environment: $environment, pairs: $pairs, frames_per_process: $frames, summaries: {a: (summary $sa), b: (summary $sb)}, runs: $runs} | to json --indent 2 | save $out
+    {schema: 2, kind: 'offscreen_gpu_completed_frame', metric: 'cpu_wall_ns_through_device_poll_not_gpu_timestamp_or_present', runner_sha256: $runner_hash, started: $started, finished: (date now | format date '%+'), conditions_attested: true, preflight_attestation: $conditions, preflight_sha256: $preflight_hash, source_a: $a, source_b: $b, executable_a: $ea, executable_b: $eb, provenance_a: $before_a, provenance_b: $before_b, build_attestation_a: $build_a, build_attestation_b: $build_b, build_manifest_sha256_a: $manifest_before_a, build_manifest_sha256_b: $manifest_before_b, parity_a: $parity_a, parity_b: $parity_b, rustc: $toolchain, nushell: $nu_version, git: $git_version, host: $machine, environment: $environment, pairs: $pairs, frames_per_process: $frames, summaries: {a: (summary $sa), b: (summary $sb)}, runs: $runs} | to json --indent 2 | save $out
 }

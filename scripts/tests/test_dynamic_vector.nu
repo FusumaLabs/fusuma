@@ -1,6 +1,6 @@
 #!/usr/bin/env nu
 use std/assert
-use ../bench/dynamic_vector.nu [geometry-hash parse-run check-pair budget-counts verify-control summarize audit require-binary run-child]
+use ../bench/dynamic_vector.nu [geometry-hash parse-run check-pair budget-counts verify-control summarize audit require-binary run-child parity-adapter require-parity-adapter]
 
 const CASES = [tiny-stable tiny-cycle tiny-stream large-stable large-cycle large-stream]
 const TEST = (path self)
@@ -51,6 +51,14 @@ def main [] {
     check-pair $gpu_a $gpu_b
     let other_adapter = (parse-run ((output vello gpu) | str replace -a 'info=61646170746572' 'info=6f74686572') vello gpu 32)
     rejects { check-pair $gpu_a $other_adapter }
+    let shared = 'VECTOR_PARITY_SHARED info=61646170746572'
+    assert equal (parity-adapter $shared) '61646170746572'
+    require-parity-adapter (parity-adapter $shared) $gpu_a
+    rejects { require-parity-adapter (parity-adapter $shared) $other_adapter }
+    rejects { parity-adapter '' | ignore }
+    rejects { parity-adapter $"($shared)\n($shared)" | ignore }
+    rejects { parity-adapter 'VECTOR_PARITY_SHARED info=ff' | ignore }
+    rejects { parity-adapter 'VECTOR_PARITY_SHAREDjunk info=61646170746572' | ignore }
     rejects { parse-run ((output vello gpu) | str replace 'attempts=1,1,1' 'attempts=1,2,1') vello gpu 32 | ignore }
     rejects { parse-run ((output vello gpu) | str replace 'records=64' 'records=63') vello gpu 32 | ignore }
     rejects { parse-run ((output sumie gpu) | str replace 'info=61646170746572' 'info=ff') sumie gpu 32 | ignore }
@@ -82,6 +90,21 @@ def main [] {
     rejects { audit ($artifact | upsert summary.tiny-stable.sumie.median_of_process_p95_ns 999) | ignore }
     rejects { audit ($artifact | upsert negative_control.stdout ($control_stdout | str replace 'delay_us=1' 'delay_us=0')) | ignore }
     rejects { audit ($artifact | upsert runs.2.pair 0) | ignore }
+    mut gpu_runs = []
+    for i in 0..<2 {
+        let order = (if $i == 0 { [sumie vello] } else { [vello sumie] })
+        for engine in $order {
+            let stdout = $"(output $engine gpu)\ntest result: ok. 1 passed;"
+            $gpu_runs = ($gpu_runs | append {pair: $i engine: $engine binary_sha256: $hash exit_code: 0 stdout: $stdout stderr: '' results: (parse-run $stdout $engine gpu 32)})
+        }
+    }
+    let gpu_control_stdout = $"(output sumie gpu 1 1001)\ntest result: ok. 1 passed;"
+    let gpu_control = {delay_us: 1 binary_sha256: $hash exit_code: 0 stdout: $gpu_control_stdout stderr: '' results: (parse-run $gpu_control_stdout sumie gpu 32 1)}
+    let gpu_parity = {binary_sha256: $hash exit_code: 0 stdout: $"($shared)\ntest result: ok. 1 passed;" stderr: ''}
+    let gpu_artifact = ($artifact | upsert mode gpu | upsert parity $gpu_parity | upsert runs $gpu_runs | upsert negative_control $gpu_control | upsert summary (summarize $gpu_runs 2 10))
+    audit $gpu_artifact | ignore
+    rejects { audit ($gpu_artifact | upsert parity.stdout 'test result: ok. 1 passed;') | ignore }
+    rejects { audit ($gpu_artifact | upsert parity.stdout "VECTOR_PARITY_SHARED info=6f74686572\ntest result: ok. 1 passed;") | ignore }
 
     # Synthetic process only: a stub timeout and a child returning an error, never a renderer.
     let scratch = ($'/tmp/sumie/eng07-nu-test-(random uuid)' | path expand)
@@ -129,6 +152,7 @@ echo 1111111111111111111111111111111111111111
     let ga_out = (output sumie gpu); let gb_out = (output vello gpu); let gc_out = (output sumie gpu 1 1001)
     let fake_text = $'#!/bin/sh
 case "$VECTOR_MODE:$VECTOR_ENGINE:$VECTOR_DELAY_US" in
+gpu::0) echo "VECTOR_PARITY_SHARED info=61646170746572" ;;
 cpu:sumie:0) cat <<SUMIE
 ($a_out)
 SUMIE

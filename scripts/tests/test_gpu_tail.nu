@@ -1,6 +1,6 @@
 #!/usr/bin/env nu
 use std/assert
-use ../bench/gpu_tail.nu [parse-run summary validate-pair validate-manifest validate-preflight]
+use ../bench/gpu_tail.nu [parse-run parse-parity validate-parity summary validate-pair validate-manifest validate-preflight]
 
 def fixture [] {
     let rows = (0..<100 | each {|i| $"Q9_SAMPLE\t($i)\t(($i + 1) * 10)\t1\t2\t3\t4\t5\t6\t7" })
@@ -18,6 +18,17 @@ def main [] {
     assert equal ($run.samples | length) 100
     assert equal (summary $run.samples) {count: 100, median_ns: 500, p95_ns: 950, p99_ns: 990, max_ns: 1000}
     validate-pair $run $run
+    let parity = 'Q9_PARITY	1	Metal	1	2	IntegratedGpu	61	62	63	1	96	0123456789abcdef	fedcba9876543210'
+    let matched = (parse-parity $parity)
+    assert equal $matched.phases 96
+    assert equal $matched.exact_blend true
+    validate-parity $matched $run
+    rejects { validate-parity (parse-parity ($parity | str replace 'Metal' 'Vulkan')) $run }
+    rejects { parse-parity '' | ignore }
+    rejects { parse-parity $"($parity)\n($parity)" | ignore }
+    rejects { parse-parity ($parity | str replace "\t96\t" "\t95\t") | ignore }
+    rejects { parse-parity ($parity | str replace "\t61\t" "\tff\t") | ignore }
+    rejects { parse-parity ($parity | str replace 'fedcba9876543210' 'invalid') | ignore }
     rejects { parse-run ($raw | str replace "Q9_SAMPLE\t5\t60" "Q9_SAMPLE\t4\t60") 100 | ignore }
     rejects { parse-run ($raw | str replace "Q9_SAMPLE\t7\t80" "Q9_SAMPLE\t7\t0") 100 | ignore }
     rejects { parse-run ($raw | str replace "Q9_META\t1" "Q9_META\t2") 100 | ignore }

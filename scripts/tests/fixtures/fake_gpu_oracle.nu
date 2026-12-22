@@ -5,6 +5,7 @@ let vello = 'FUSUMA_ORACLE_ADAPTER_VELLO=AdapterInfo { name: "llvmpipe", device_
 print 'fake oracle stdout'
 match $env.FAKE_ORACLE_CASE {
     'pass' => { print -e $"($sumie)\n($vello)\nFUSUMA_ORACLE_RESULT=PASS" }
+    'different-device' => { print -e $"($sumie)\n($vello | str replace 'name: "llvmpipe"' 'name: "other"')\nFUSUMA_ORACLE_RESULT=PASS" }
     'skip' => { print -e 'FUSUMA_ORACLE_RESULT=SKIP' }
     'partial-skip' => { print -e $"($sumie)\nFUSUMA_ORACLE_RESULT=SKIP" }
     'nonzero' => { print -e $"($sumie)\n($vello)\nFUSUMA_ORACLE_RESULT=PASS"; exit 23 }

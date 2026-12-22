@@ -99,6 +99,24 @@ export def parse-run [output: string, engine: string, mode: string, frames: int,
     $found
 }
 
+# Parity uses one shared device; separate timed processes are bound by reported
+# adapter metadata, which does not distinguish identical physical devices.
+export def parity-adapter [output: string] {
+    let rows = ($output | lines | where {|line| $line | str starts-with 'VECTOR_PARITY_SHARED' })
+    if ($rows | length) != 1 { fail 'missing or duplicate shared-device parity record' }
+    if ($rows | first) !~ '^VECTOR_PARITY_SHARED info=([0-9a-f]{2})+$' { fail 'malformed shared-device parity record' }
+    let f = (fields ($rows | first))
+    if ($f | columns) != [info] or $f.info !~ '^([0-9a-f]{2})+$' { fail 'malformed shared-device parity record' }
+    if (try { ($f.info | decode hex | decode utf-8 | encode utf-8 | encode hex | str lowercase) != $f.info } catch { true }) { fail 'invalid parity adapter UTF-8' }
+    $f.info
+}
+
+export def require-parity-adapter [info: string, run: record] {
+    for case in $CASES {
+        if ($run | get $case | get adapter) != $info { fail $"parity and measured adapter differ for ($case)" }
+    }
+}
+
 export def check-pair [a: record, b: record] {
     for case in $CASES {
         for field in [geometry geometry_frames paths commands ui_rects warm copies copy_bytes waits retries attempts adapter] {
@@ -155,6 +173,7 @@ export def audit [a: record] {
     if $a.schema != 3 or $a.mode not-in [cpu gpu] or $a.frames < 32 or $a.frames > 32736 or $a.pairs < 2 or $a.budget_ns <= 0 or $a.warmup != 32 or $a.binary_sha256 !~ '^[0-9a-f]{64}$' { fail 'invalid artifact configuration' }
     if $a.parity.binary_sha256 != $a.binary_sha256 { fail 'parity binary mismatch' }
     completed $a.parity
+    let parity_adapter = (if $a.mode == 'gpu' { parity-adapter $a.parity.stdout } else { null })
     if ($a.runs | length) != ($a.pairs * 2) { fail 'incomplete pairs' }
     mut references = {}
     for i in 0..<$a.pairs {
@@ -165,6 +184,7 @@ export def audit [a: record] {
             if $run.pair != $i or $run.engine != $engine or $run.binary_sha256 != $a.binary_sha256 { fail 'order or binary mismatch' }
             completed $run
             let parsed = (parse-run $run.stdout $engine $a.mode $a.frames)
+            if $a.mode == 'gpu' { require-parity-adapter $parity_adapter $parsed }
             if $parsed != $run.results { fail 'raw benchmark does not match parsed data' }
             if $engine in ($references | columns) {
                 let ref = ($references | get $engine)
@@ -265,6 +285,7 @@ def main [
     let env0 = {VECTOR_MODE: $mode VECTOR_FRAMES: ($frames | into string) VECTOR_DELAY_US: '0' SUMIE_GPU_REQUIRED: '1' VECTOR_ENGINE: ''}
     let parity = (run-child $binary $expected_binary_sha256 ['--exact' $"regression_fixture_($mode)_pixel_parity" '--nocapture' '--test-threads=1'] $env0 $timeout ($raw | path join 'parity.json'))
     completed $parity
+    let parity_adapter = (if $mode == 'gpu' { parity-adapter $parity.stdout } else { null })
     mut runs = []
     mut reference = {}
     for pair in 0..<$pairs {
@@ -275,6 +296,7 @@ def main [
             let child = (run-child $binary $expected_binary_sha256 ['--exact' 'benchmark_vector' '--ignored' '--nocapture' '--test-threads=1'] $envs $timeout ($raw | path join $"pair-($pair)-($engine).json"))
             completed $child
             let results = (parse-run $child.stdout $engine $mode $frames)
+            if $mode == 'gpu' { require-parity-adapter $parity_adapter $results }
             if $engine not-in ($reference | columns) { $reference = ($reference | insert $engine $results) }
             $current = ($current | insert $engine $results)
             $runs = ($runs | append ($child | merge {pair: $pair engine: $engine results: $results}))
@@ -285,6 +307,7 @@ def main [
     let child = (run-child $binary $expected_binary_sha256 ['--exact' 'benchmark_vector' '--ignored' '--nocapture' '--test-threads=1'] $control_env $timeout ($raw | path join 'negative-control.json'))
     completed $child
     let controlled = (parse-run $child.stdout sumie $mode $frames $control_delay_us)
+    if $mode == 'gpu' { require-parity-adapter $parity_adapter $controlled }
     verify-control $reference.sumie $controlled ($control_delay_us * 1000)
     let control = ($child | merge {delay_us: $control_delay_us results: $controlled})
     if (source-fingerprint $source $binary $source_commit) != $before { fail 'source, runner, lockfile or binary changed during run' }

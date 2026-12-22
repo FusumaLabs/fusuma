@@ -1,7 +1,7 @@
 #!/usr/bin/env nu
 use std/assert
 use runner.nu *
-use ../ci/gpu_oracle_receipt.nu [classify]
+use ../ci/gpu_oracle_receipt.nu [classify adapter-matches]
 
 def paths [] {
     let source = ($env.CURRENT_FILE | path dirname | path expand --strict)
@@ -63,7 +63,7 @@ def 'test receipt: skip and required adapter missing' [] {
 
 def 'test receipt: nonzero malformed duplicate or absent markers fail' [] {
     let p = paths
-    for case in [nonzero missing no-adapter malformed duplicate duplicate-adapter impossible-skip stdout-marker] {
+    for case in [nonzero missing no-adapter malformed duplicate duplicate-adapter impossible-skip stdout-marker different-device] {
         let result = (run-case $p $case $case)
         assert ($result.exit_code != 0)
         let r = (open ($p.scratch | path join $case 'receipt.json'))
@@ -106,7 +106,31 @@ def 'test receipt: create new never overwrites and rejects aliases' [] {
     assert equal $record.exit_code (-1)
 }
 
+def 'test receipt: expected adapter must match and summaries distinguish pass and skip' [] {
+    let p = paths
+    let summary = ($p.scratch | path join 'summary')
+    '' | save $summary
+    let options = ['--required' '--expect-backend' 'Vulkan' '--expect-device-type' 'Cpu' '--expect-name' 'llvmpipe']
+    let good = (with-env {GITHUB_STEP_SUMMARY: $summary} { run-case $p exact pass ...$options })
+    assert equal $good.exit_code 0
+    let r = (open ($p.scratch | path join 'exact' 'receipt.json'))
+    assert equal $r.expected_adapter {backend: Vulkan, device_type: Cpu, name: llvmpipe, matched: true}
+    let wrong = (run-case $p wrong pass '--required' '--expect-backend' 'Metal' '--expect-device-type' 'Cpu' '--expect-name' 'llvmpipe')
+    assert ($wrong.exit_code != 0)
+    assert equal (open ($p.scratch | path join 'wrong' 'receipt.json') | get status) 'FAIL'
+    assert ((run-case $p partial pass '--required' '--expect-backend' 'Vulkan').exit_code != 0)
+    assert ((run-case $p optional pass '--expect-backend' 'Vulkan' '--expect-device-type' 'Cpu' '--expect-name' 'llvmpipe').exit_code != 0)
+    assert equal (with-env {GITHUB_STEP_SUMMARY: $summary} { run-case $p skipped skip }).exit_code 0
+    assert ((open --raw $summary) | str contains 'GPU oracle: PASS')
+    assert ((open --raw $summary) | str contains 'GPU oracle: SKIP')
+    let line = 'FUSUMA_ORACLE_ADAPTER_SUMIE=AdapterInfo { name: "llvmpipe", device_type: Cpu, driver: "Mesa", driver_info: "fake", backend: Vulkan }'
+    assert (adapter-matches $line SUMIE Vulkan Cpu llvmpipe)
+    assert (not (adapter-matches $line VELLO Vulkan Cpu llvmpipe))
+    assert (not (adapter-matches $'($line), backend: Metal' SUMIE Vulkan Cpu llvmpipe))
+}
+
 def --env main [] {
     hide-env -i SUMIE_GPU_REQUIRED
+    hide-env -i GITHUB_STEP_SUMMARY
     run-tests
 }

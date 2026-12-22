@@ -108,11 +108,18 @@ fn animated_vector_text_split_damage_matches_cold_gpu() {
         }
         Err(error) => panic!("GPU initialization: {error}"),
     };
-    let fresh = Gpu::new(W as u32, H as u32).expect("second GPU renderer");
-    assert_eq!(
-        retained.device().adapter_info(),
-        fresh.device().adapter_info()
-    );
+    // A matching AdapterInfo alone can describe two identical physical adapters.
+    // Use the same device and queue for both renderers instead.
+    let fresh = Gpu::with_device(
+        retained.device().clone(),
+        retained.queue().clone(),
+        W as u32,
+        H as u32,
+    )
+    .expect("reference renderer on the retained device");
+    eprintln!("Q6_SHARED_ADAPTER={:?}", fresh.device().adapter_info());
+    // Constructing `fresh` installs the latest callbacks on the shared device;
+    // its status below must therefore be checked for failures of either renderer.
     let (retained, fresh) = check_sequence(retained, fresh, |r| {
         // Recreate target and path/glyph atlas, so the reference has cold GPU
         // coverage while the damage renderer retains and reuses its cache.
