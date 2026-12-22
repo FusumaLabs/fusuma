@@ -997,6 +997,51 @@ impl Wrap {
                 ..Cols::NONE
             };
         }
+        // In an intrinsic grid consisting only of Fill tracks, a full-width
+        // span contributes its outer width to the whole grid. This bounded
+        // case needs no track-by-track intrinsic constraints: every item
+        // covers the same tracks. Leave partial spans and mixed tracks to the
+        // existing algorithm until their competing contributions are solved.
+        if natural
+            && (2..=8).contains(&cols)
+            && tracks[..usize::from(cols)]
+                .iter()
+                .all(|track| matches!(track.size(), TrackSize::Fill(_)))
+        {
+            let (mut full_spans, mut seen, mut need) = (true, false, 0u32);
+            self.each(kids, |n, col, span, _| {
+                seen = true;
+                full_spans &= col == 0 && span == u32::from(cols);
+                need = need.max(n.outer_w().saturating_sub(gaps));
+            });
+            if seen && full_spans {
+                let mut widths = [0u32; 8];
+                let mut weight = tracks[..usize::from(cols)]
+                    .iter()
+                    .map(|track| match track.size() {
+                        TrackSize::Fill(w) => u32::from(w),
+                        _ => 0,
+                    })
+                    .sum::<u32>();
+                let mut remaining = need;
+                for (width, track) in widths.iter_mut().zip(&tracks).take(usize::from(cols)) {
+                    if let TrackSize::Fill(w) = track.size() {
+                        let w = u32::from(w);
+                        let share = ((u64::from(remaining) * u64::from(w) + u64::from(weight) / 2)
+                            / u64::from(weight)) as u32;
+                        *width = share.min(remaining);
+                        remaining -= *width;
+                        weight -= w;
+                    }
+                }
+                return Cols {
+                    n: cols,
+                    w: widths,
+                    tracks: true,
+                    ..Cols::NONE
+                };
+            }
+        }
         let (mut widest, mut limited) = ([0u32; 8], [false; 8]);
         self.each(kids, |n, col, span, _| {
             if span == 1 && col < 8 {
@@ -1005,8 +1050,8 @@ impl Wrap {
                 limited[col as usize] |= n.outer_w() > 0;
             }
         });
-        // Only a single fill has an unambiguous intrinsic contribution without
-        // solving weighted flex tracks. Leave multiple-fill behavior unchanged.
+        // Apart from the full-width all-Fill case above, only a single fill has an intrinsic
+        // span contribution here. Leave mixed and partial multiple-Fill cases unchanged.
         let single_fill = if natural {
             let mut fills = (0..usize::from(cols.min(8)))
                 .filter(|&k| matches!(tracks[k].size(), TrackSize::Fill(_)));
