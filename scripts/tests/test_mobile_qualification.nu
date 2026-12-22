@@ -30,7 +30,8 @@ def 'test mobile artifacts: empty missing and directories are rejected' [] {
 def 'test mobile workflow: qualified hosts and explicit artifacts' [] {
     let gh = (open ($ROOT | path join .github workflows mobile-qualification.yml))
     let gt = (open ($ROOT | path join .gitea workflows mobile-qualification.yml))
-    assert equal ($gh.on | columns) [workflow_dispatch]
+    assert equal ($gh.on | columns) [push workflow_dispatch]
+    assert equal $gh.on.push.branches [mobile-native-integration]
     assert equal $gh.jobs.guard.runs-on ubuntu-latest
     assert equal $gh.jobs.android.runs-on ubuntu-latest
     assert equal $gh.jobs.ios.runs-on macos-14

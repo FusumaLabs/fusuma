@@ -2,6 +2,8 @@ name: Mobile qualification (hosted compile only)
 
 # Restricted to owner-selected exact refs. Does not install on a device or publish.
 on:
+  push:
+    branches: [mobile-native-integration]
   workflow_dispatch:
     inputs:
       expected_sha:
@@ -26,7 +28,7 @@ jobs:
         env:
           REF: ${{ github.ref }}
           SHA: ${{ github.sha }}
-          EXPECTED: ${{ inputs.expected_sha }}
+          EXPECTED: ${{ github.event_name == 'push' && github.sha || inputs.expected_sha }}
         run: nu scripts/ci/mobile_qualification.nu guard "$REF" "$SHA" "$EXPECTED"
       - run: nu scripts/tests/test_mobile_qualification.nu
 
