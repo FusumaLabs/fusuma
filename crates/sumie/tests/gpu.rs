@@ -483,8 +483,8 @@ fn regression_icon_overlap_gpu_cache_clip_damage_and_size_boundary() {
     }
     let (_, most, at) = apart(&gpu_whole, &parts, 32, 32);
     assert_eq!(most, 0, "GPU shaped-clip damage at {at:?}");
-    // Runtime mask reuse is bounded to 512px; 513px deliberately takes the old shape-by-shape path.
-    for (size, want) in [(512, 128), (513, 192)] {
+    // Runtime mask reuse is bounded to 512px. At 513px the direct Plus outline must still blend once.
+    for size in [512, 513] {
         let mut cpu = cpu_twin(520, 520);
         let mut device = gpu(520, 520).unwrap();
         cpu.clear(Color::BLACK).unwrap();
@@ -494,7 +494,7 @@ fn regression_icon_overlap_gpu_cache_clip_damage_and_size_boundary() {
         let at = 2 + (size / 2) as i32;
         assert_eq!(
             cpu.pixel(at, at),
-            Some(Color::rgb(want, want, want)),
+            Some(Color::rgb(128, 128, 128)),
             "size={size}"
         );
         let (mean, most, at) = apart(&cpu, &device, 520, 520);
