@@ -2,6 +2,7 @@
 use std/assert
 use runner.nu *
 use ../layout-browser/grid-intrinsic.nu [manifest validate-manifest generated capture grid-compare]
+use ../layout-browser/grid-capture.nu [result-text both]
 const ROOT = (path self | path dirname | path join '..' 'layout-browser')
 const MANIFEST = ($ROOT | path join 'grid-intrinsic.json')
 const OLD = ($ROOT | path join 'captures' 'chrome-154-provenance.json')
@@ -45,6 +46,35 @@ def 'test grid browser: comparator rejects stale inputs and mismatched walks' []
     assert equal ((grid-compare $m $bad_browser $walks 'box-model' $tsv) | length) 2
     let duplicate = ($b | update cases.0.id $b.cases.1.id)
     assert error {|| grid-compare $m $duplicate $walks 'box-model' $tsv }
+}
+
+def 'test grid capture: only complete unique result at requested DPR is accepted' [] {
+    let good = '<pre id="result" data-state="done">{"schema":1,"user_agent":"Chrome/154","device_pixel_ratio":2,"cases":[]}</pre>'
+    assert equal ((result-text $good 2.0 | from json).user_agent) 'Chrome/154'
+    assert error {|| result-text ($good | str replace 'done' 'running') 2.0 }
+    assert error {|| result-text $'($good)($good)' 2.0 }
+    assert error {|| result-text $good 1.0 }
+    assert error {|| result-text '<pre id="result" data-state="done">&quot;bad&quot;</pre>' 2.0 }
+    assert error {|| result-text '<pre id="result" data-state="done">not json</pre>' 2.0 }
+    assert error {|| result-text ($good | str replace 'Chrome/154' '') 2.0 }
+}
+
+def 'test grid capture: both independent modes must match browser and their two walks' [] {
+    let m = (manifest $MANIFEST); let tsv = (generated $m).tsv; let b = (synthetic $m)
+    let c = {manifest: $m, browser: $b, tsv: $tsv}
+    let fixed = {feature_mode: 'box-model', cases_tsv: $tsv, toolkit: $b, tsubo: $b}
+    let alloc = ($fixed | update feature_mode 'box-model,alloc')
+    assert equal (both $c $fixed $alloc) {fixed: [], alloc: []}
+    assert error {|| both $c $fixed $fixed }
+    assert error {|| both $c ($fixed | update cases_tsv 'wrong') $alloc }
+    let changed = ($alloc | update tsubo.cases.0.rects.1.2 103)
+    let diff = (both $c $fixed $changed)
+    assert equal ($diff.fixed | length) 0
+    assert (($diff.alloc | length) > 0)
+    let browser_changed = ($c | update browser.cases.1.rects.1.0 4)
+    let diff = (both $browser_changed $fixed $alloc)
+    assert (($diff.fixed | length) > 0)
+    assert (($diff.alloc | length) > 0)
 }
 
 def main [] { run-tests }

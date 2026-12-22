@@ -8,6 +8,22 @@ The comparison adapter reuses the established Q10 validator: exact walk-to-walk 
 
 ## Authorized capture and replay
 
+The optional operator driver `scripts/layout-browser/grid-capture.nu` runs an explicitly named Chromium against the generated local file with a new profile, fixed 1280×720 window and requested DPR. It requires a clean tracked source tree at the supplied full commit, a new simple absolute output path, and an explicitly supplied GNU-compatible timeout binary. It captures the actual serialized `#result` text only after `data-state=done`, and rejects a bad process exit, ambiguous DOM, wrong DPR, or changed executable. It retains generated HTML/TSV, DOM, stderr, browser JSON and provenance including the executable SHA-256, full reported browser version, revision and host. Headless file capture and these operator-supplied fields are **not** attestation, do not establish network isolation or prove an actual window presentation, and do not replace preserving the exact source and independent logs. Review the browser output and stderr; never use `--no-sandbox`. Paths intentionally cannot contain spaces or URL metacharacters. The timeout must actually implement GNU timeout semantics. This driver and its tests are prepared, not yet validated against a real Chromium session.
+
+Example, with approved local paths and exact full commit (no browser is bundled or provisioned):
+
+```text
+nu scripts/layout-browser/grid-capture.nu capture scripts/layout-browser/grid-intrinsic.json /tmp/sumie/q18-real /absolute/path/to/chromium /absolute/path/to/timeout 2.0 'host and OS details' <full-commit>
+```
+
+After producing independent fixed and alloc walk files below, the single acceptance command is:
+
+```text
+nu scripts/layout-browser/grid-capture.nu compare-both scripts/layout-browser/grid-intrinsic.json /tmp/sumie/q18-real/provenance.json /tmp/sumie/q18-real/walk-fixed.json /tmp/sumie/q18-real/walk-alloc.json /tmp/sumie/q18-real/comparison.json
+```
+
+`compare-both` refuses a missing or aliased walk file, wrong mode/TSV/capture, or either mode's differences; it retains hashes and the exact per-mode differences, not the underlying walk or browser files, which must also be archived. A successful self-reported comparison is not proof of actual Chromium or Cargo execution. Preserve independent logs and toolchain/source provenance. The synthetic controls exercise rejection, not real Chromium.
+
 1. On a suitable approved Chromium host, from the exact integration source revision, generate into a new evidence directory:
 
    `nu scripts/layout-browser/grid-intrinsic.nu generate scripts/layout-browser/grid-intrinsic.json /tmp/sumie/q18-grid-generated`
