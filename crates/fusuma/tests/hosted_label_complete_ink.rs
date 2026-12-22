@@ -480,6 +480,75 @@ fn regression_scroll_fallback_stays_clipped_when_a_label_moves() {
     }
 }
 
+#[test]
+fn scrolling_a_disjoint_viewport_keeps_title_ink_and_reuses_pixels() {
+    let theme = Theme::FUSUMA.scaled(150);
+    let mut tree = Tree::<8>::new();
+    let root = tree
+        .column(None, Style::new().padding(24).align(CrossAlign::Start))
+        .unwrap();
+    tree.set_gap(root, 48);
+    let title = tree
+        .label(Some(root), "ÎÉlévation Î", TextRole::Title)
+        .unwrap();
+    let scroll = tree
+        .scroll(
+            Some(root),
+            Style::new()
+                .width(fusuma_ui::Length::Fixed(240))
+                .height(fusuma_ui::Length::Fixed(50)),
+        )
+        .unwrap();
+    for text in ["First row", "Second row", "Third row"] {
+        tree.label(Some(scroll), text, TextRole::Title).unwrap();
+    }
+    let mut retained = FailAfterText {
+        inner: surface(),
+        armed: false,
+        injected: false,
+        text_changed_pixels: false,
+        shift: None,
+        draw_area: 0,
+    };
+    tree.update(&retained.inner, &theme, SCREEN);
+    tree.paint_frame(&mut retained, &theme, SCREEN).unwrap();
+    let title = tree.rect(title).unwrap();
+    let viewport = tree.rect(scroll).unwrap();
+    assert!(
+        (title.y - 12..title.y).any(|y| {
+            (title.x..title.right())
+                .any(|x| retained.inner.pixel(x, y).unwrap() != theme.colors.background)
+        }),
+        "title needs visible ink above its allocation"
+    );
+    assert!(tree.scroll_max(scroll).unwrap() >= 12);
+    for offset in [12, 0] {
+        tree.scroll_to(scroll, offset);
+        tree.update(&retained.inner, &theme, SCREEN);
+        retained.shift = None;
+        retained.draw_area = 0;
+        assert_eq!(
+            tree.paint_frame(&mut retained, &theme, SCREEN).unwrap(),
+            Some(viewport)
+        );
+        // frame_rects can merge the overlapping bar and strip into the entire viewport.
+        // Observe what the renderer did instead of inferring it from the damage envelope.
+        assert_eq!(
+            retained.shift,
+            Some((viewport, if offset == 0 { 12 } else { -12 }))
+        );
+        assert!(
+            retained.draw_area > 0
+                && retained.draw_area < u64::from(viewport.w) * u64::from(viewport.h)
+        );
+        assert_pixels_equal(
+            &retained.inner,
+            &fresh_frame(&tree, &theme),
+            "scroll shift beside title",
+        );
+    }
+}
+
 /// Test-only seam: the real retained CPU renderer reports a failure *after* a
 /// text draw has changed the framebuffer. Ink measurement must be forwarded as
 /// well, otherwise the hosted overhang path silently falls back to clipping.
@@ -488,11 +557,24 @@ struct FailAfterText {
     armed: bool,
     injected: bool,
     text_changed_pixels: bool,
+    shift: Option<(Rect, i32)>,
+    draw_area: u64,
 }
 
 impl Renderer for FailAfterText {
     type Error = ();
 
+    fn will_draw(&mut self, r: Rect) {
+        self.draw_area += u64::from(r.w) * u64::from(r.h);
+        self.inner.will_draw(r);
+    }
+    fn shift_area(&mut self, r: Rect, dy: i32) -> bool {
+        let shifted = self.inner.shift_area(r, dy);
+        if shifted {
+            self.shift = Some((r, dy));
+        }
+        shifted
+    }
     fn size(&self) -> fusuma_render::Size {
         self.inner.size()
     }
@@ -589,6 +671,8 @@ fn regression_hosted_overhang_retry_after_partial_text_draw() {
         armed: false,
         injected: false,
         text_changed_pixels: false,
+        shift: None,
+        draw_area: 0,
     };
     tree.update(&renderer, &theme, SCREEN);
     let width = tree.rect(label).unwrap().w;
