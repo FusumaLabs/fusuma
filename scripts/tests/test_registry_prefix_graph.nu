@@ -64,9 +64,20 @@ def 'test prefix graph: third party transitive edge must agree across lock and m
     $f = ($f | update metadata.packages ($f.metadata.packages | append $leaf))
     $f = ($f | update metadata.resolve.nodes ($f.metadata.resolve.nodes | append $leafnode))
     $f = ($f | update metadata.resolve.nodes.1.dependencies [$leafid] | update metadata.resolve.nodes.1.deps [$edge])
-    let needle = $'name = "tsubo"\nversion = "1.2.3"\nsource = "($REGISTRY)"\n'
-    let changed = ($f.lock | str replace $needle $'($needle)dependencies = ["leaf"]\n')
-    let leaflock = $'\n[[package]]\nname = "leaf"\nversion = "2.0.0"\nsource = "($REGISTRY)"\nchecksum = "($digest)"\n'
+    let needle = $'name = "tsubo"
+version = "1.2.3"
+source = "($REGISTRY)"
+'
+    assert ($f.lock | str contains $needle)
+    let changed = ($f.lock | str replace $needle $'($needle)dependencies = ["leaf"]
+')
+    let leaflock = $'
+[[package]]
+name = "leaf"
+version = "2.0.0"
+source = "($REGISTRY)"
+checksum = "($digest)"
+'
     $f = ($f | update lock $'($changed)($leaflock)')
     assert equal (check $f).outcome 'self-reported-graph-consistency-only'
     let bad = ($f | update metadata.resolve.nodes.1.deps [])

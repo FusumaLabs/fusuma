@@ -95,14 +95,15 @@ export def check-prefix-graph [ordinal: int, version: string, allowed: list, loc
     }
     let nodes = $metadata.resolve.nodes
     if ($nodes | length) != ($ids | length) { error make {msg: 'metadata node count mismatch'} }
-    for p in $packages {
+    let graph_packages = $packages
+    for p in $graph_packages {
         let lp = ($lock.package | where {|l| $l.name == $p.name and $l.version == $p.version })
         let ns = ($nodes | where id == $p.id)
         if ($lp | length) != 1 or ($ns | length) != 1 { error make {msg: 'missing or duplicated lock package or metadata node'} }
         let raw = ($lp.0 | get -o dependencies)
         let refs = if $raw == null { [] } else { $raw }
         if not (list-like $refs) or ($refs | any {|r| ($r | describe) != 'string' }) or ($refs | uniq | length) != ($refs | length) { error make {msg: 'invalid lock dependency references'} }
-        let expected = ($refs | each {|r| ref-id $r $packages } | sort)
+        let expected = ($refs | each {|r| ref-id $r $graph_packages } | sort)
         let n = $ns.0
         let node_deps = ($n | get -o dependencies)
         let edges = ($n | get -o deps)
