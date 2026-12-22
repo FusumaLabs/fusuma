@@ -7099,11 +7099,31 @@ mod tests {
         go(&mut s, Page::Reading);
         settle(&mut s);
         s.frame(&mut r).unwrap();
+        let [_, para] = s.widgets().reading.map(Option::unwrap);
+        let desktop = s.rect_of(para).unwrap();
+        assert!(
+            desktop.h > s.theme().text.body.line_height,
+            "the desktop paragraph must wrap to more than one line: {desktop:?}"
+        );
+        // At the default size the updated font metrics let the desktop text fit in
+        // 120px. Enlarge text, not the display scale, to create real overflow
+        // while exercising the same Reading page and its native scroll view.
+        s.set_text_scale(200);
+        s.frame(&mut r).unwrap();
         let [view, para] = s.widgets().reading.map(Option::unwrap);
         let (v, p) = (s.rect_of(view).unwrap(), s.rect_of(para).unwrap());
         assert!(p.h > v.h, "more lines than fit: {p:?} in {v:?}");
-        assert!(s.tree().scroll_max(view).unwrap() > 0);
-        // On a phone the same text is narrower, so it is taller.
+        let max = s.tree().scroll_max(view).unwrap();
+        assert!(max > 0, "overflow must expose a scroll range");
+        assert_eq!(s.tree().scroll_offset(view), Some(0));
+        let step = max.min(48);
+        s.pointer(Pointer::Wheel(Point::new(v.x + 10, v.y + 10), step));
+        assert_eq!(s.tree().scroll_offset(view), Some(step));
+        s.frame(&mut r).unwrap();
+        let moved = s.rect_of(para).unwrap();
+        assert_eq!(moved.y, p.y - step, "paragraph moves with the scroll");
+        assert_eq!(moved.h, p.h, "scrolling must not rewrap the text");
+        // On a phone the same text at the default size is narrower, so it is taller.
         let (mut ph, mut pr) = phone();
         let (_, next) = ph.nav_buttons().unwrap();
         for _ in Page::ALL
@@ -7118,6 +7138,16 @@ mod tests {
         settle(&mut ph);
         ph.frame(&mut pr).unwrap();
         assert_eq!(ph.page(), Page::Reading);
+        let phone_para = ph.widgets().reading[1].unwrap();
+        let phone_rect = ph.rect_of(phone_para).unwrap();
+        assert!(
+            phone_rect.w < desktop.w,
+            "phone {phone_rect:?}, desktop {desktop:?}"
+        );
+        assert!(
+            phone_rect.h > desktop.h,
+            "phone {phone_rect:?}, desktop {desktop:?}"
+        );
     }
 
     /// The text of a frame of the text UI, a row to a line.
