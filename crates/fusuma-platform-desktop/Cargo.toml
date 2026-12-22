@@ -13,6 +13,7 @@ keywords = ["gui", "window", "desktop", "renderer"]
 categories = ["gui"]
 
 [dependencies]
+fusuma-platform.workspace = true
 fusuma = { workspace = true, features = ["std", "toml", "sumie", "text", "icons"] }
 # Without `wayland-csd-adwaita`: on a Wayland desktop that draws no decorations (GNOME) winit draws its plain
 # fallback frame instead of an Adwaita one, which would pull in a second rasteriser.

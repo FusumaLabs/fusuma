@@ -1,4 +1,4 @@
-# Fusuma gallery: iOS simulator host
+# Fusuma gallery: iOS host
 
 This **unpublished example** presents the shared Fusuma gallery through sumie's CPU RGBA8 renderer in a UIKit view. Rust supplies a static library; Objective-C owns the view, scene, framebuffer presentation and `UIKeyInput`. The shared mobile crate translates iOS touch phases, display geometry and keyboard visibility. The Rust host is also testable on macOS.
 
@@ -10,6 +10,31 @@ nu scripts/gallery-ios.nu shot /tmp/sumie/fusuma-ios.png
 cargo test -p fusuma-gallery-ios
 ```
 
-`build` constructs an ad-hoc-signed simulator `.app` under `$CARGO_TARGET_DIR/ios-gallery` (or `target/ios-gallery`). `run` requires exactly one booted simulator; it installs and launches that app. `shot` captures the booted simulator, not necessarily this app if another app is in front. The script does not create simulators, modify signing configuration, build for devices or publish anything.
+`build` constructs an ad-hoc-signed simulator `.app` under `$CARGO_TARGET_DIR/ios-gallery` (or `target/ios-gallery`). `run` requires exactly one booted simulator; it installs and launches that app. `shot` captures the booted simulator, not necessarily this app if another app is in front. The script does not create simulators or modify signing configuration.
+
+## Physical iPhone and iPad build
+
+The separate `build-device` command builds the same UIKit gallery for `aarch64-apple-ios` and signs a new `.app`; it does **not** create an Apple account, register a device or identifier, download a profile, install, launch, or publish anything. It needs Xcode with the iPhoneOS SDK, the already installed Rust target and offline dependency cache, plus all of these supplied by the operator:
+
+- A signing identity available in the user's keychain, for example the full `Apple Development: ...` identity or its SHA-1 fingerprint. Ad-hoc signing is refused.
+- An unexpired iOS provisioning profile with an **explicit** App ID, matching the exact bundle identifier and team, and authorizing the intended device. Wildcard App IDs are intentionally refused. Obtain these through the normal Apple/Xcode workflow; this script does not modify that workflow.
+- A new output path ending in `.app`. Existing output paths are refused. A failed build after output creation may leave an incomplete app; inspect and remove it yourself before retrying.
+
+From the repository root, for example (replace every placeholder):
+
+```nu
+nu scripts/gallery-ios.nu build-device --identity '<signing identity>' --profile '/absolute/path/Gallery.mobileprovision' --bundle-id 'org.example.gallery' --output '/absolute/path/FusumaGallery.app'
+```
+
+The build is `--locked --offline --jobs 2`, uses the iPhoneOS SDK and embeds the supplied profile. It reads the profile's team, iOS platform, expiry and explicit application identifier; the signed entitlements contain only that identifier, the team and the profile's `get-task-allow`. A local `codesign --verify --strict` checks the resulting signature. These checks do **not** prove that the profile came from Apple, that the identity is authorized by it, or that a particular device will accept the app; the platform performs the authoritative checks. No simulator app or provisioning settings are modified.
+
+Once an operator explicitly authorizes installing on a paired device included in the profile, use Xcode's Devices and Simulators window or the matching `xcrun devicectl` commands, for example:
+
+```text
+xcrun devicectl device install app --device <DEVICE-UDID> /absolute/path/FusumaGallery.app
+xcrun devicectl device process launch --device <DEVICE-UDID> org.example.gallery
+```
+
+A device may require normal developer-mode and trust setup. Do not bypass these protections. This physical-device build path has not yet been compiled, signed, installed, or tested on hardware; it is not device acceptance evidence. The signing input checks have synthetic tests in `scripts/tests/test_gallery_ios_device.nu`.
 
 The host renders in physical pixels, applies safe-area and keyboard overlap as system insets, forwards the first touch, and sends committed text and backspace from `UIKeyInput`. It does not implement `UITextInput` marked-text/IME composition, accessibility semantics, native clipboard, external keyboard commands, multi-touch, or a Metal surface. Touch, keyboard, scrolling, rotation, background/resume and screen-reader behavior have **not** been validated interactively in the simulator or on a device. CPU drawing is a baseline, not a performance claim; the host polls at up to 30 Hz and copies the framebuffer when it changes.

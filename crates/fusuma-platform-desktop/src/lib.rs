@@ -166,6 +166,8 @@ impl Icon {
 pub struct Options {
     /// The window title.
     pub title: &'static str,
+    /// Linux Wayland app ID and X11 window class. Match the desktop entry filename without `.desktop`.
+    pub app_id: Option<&'static str>,
     /// The window's icon (the title bar and task bar on Windows and Linux; macOS takes the app bundle's `.icns`). `None`: the system's.
     pub icon: Option<Icon>,
     /// The first size of the drawing area, in logical pixels (the display's scale is applied; it is kept inside the screen).
@@ -193,6 +195,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             title: "Fusuma",
+            app_id: None,
             icon: None,
             size: (1024, 640),
             settings: None,
@@ -276,7 +279,8 @@ pub fn run_with_hosts<A: App + 'static>(
     };
     let fonts = font_set(&settings.fonts)?;
     let palette = palette_for(&settings.theme)?;
-    let density = density_for(&settings.theme, fusuma::Density::Compact);
+    let linux_phone = linux_phone_session();
+    let density = density_for(&settings.theme, session_density(linux_phone));
     let layers = [settings.render, options.build];
     let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
     run_loop(
@@ -289,6 +293,7 @@ pub fn run_with_hosts<A: App + 'static>(
         fonts,
         palette,
         density,
+        linux_phone,
     )
 }
 
@@ -313,7 +318,8 @@ pub fn run_with_gpu_surfaces<A: App + 'static>(
     };
     let fonts = font_set(&settings.fonts)?;
     let palette = palette_for(&settings.theme)?;
-    let density = density_for(&settings.theme, fusuma::Density::Compact);
+    let linux_phone = linux_phone_session();
+    let density = density_for(&settings.theme, session_density(linux_phone));
     let layers = [settings.render, options.build];
     let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
     run_loop(
@@ -326,6 +332,7 @@ pub fn run_with_gpu_surfaces<A: App + 'static>(
         fonts,
         palette,
         density,
+        linux_phone,
     )
 }
 
@@ -368,6 +375,7 @@ pub fn run_android<A: App + 'static>(
         fonts,
         palette,
         density,
+        false,
     )
 }
 
@@ -382,6 +390,7 @@ fn run_loop<A: App + 'static>(
     fonts: FontSet,
     palette: fusuma::Palette,
     density: fusuma::Density,
+    linux_phone: bool,
 ) -> anyhow::Result<()> {
     let mut handler = Handler {
         proxy: event_loop.create_proxy(),
@@ -391,6 +400,7 @@ fn run_loop<A: App + 'static>(
         fonts,
         palette,
         density,
+        linux_phone,
         fill: surfaces,
         state: None,
         parked: None,
@@ -421,6 +431,7 @@ struct State<A> {
     cursor: Option<fusuma::render::Point>,
     /// A finger has touched the window: the device has a touch screen.
     touch_seen: bool,
+    linux_phone: bool,
     pointer_owner: input::PointerOwner<winit::event::DeviceId>,
     modifiers: fusuma::Modifiers,
     clipboard: SystemClipboard,
@@ -548,6 +559,7 @@ struct Handler<A> {
     /// The colours `[theme]` asks for, sent to the app before its first frame.
     palette: fusuma::Palette,
     density: fusuma::Density,
+    linux_phone: bool,
     fill: Hosts,
     state: Option<State<A>>,
     /// The app while its window is gone: a phone destroys the window when the app goes to the background and makes
@@ -642,6 +654,45 @@ fn resized(canvas: &Canvas, factor: f64) -> Input {
     }
 }
 
+/// A known phone shell uses touch-friendly spacing; `[theme]` still wins.
+fn session_density(linux_phone: bool) -> fusuma::Density {
+    if linux_phone {
+        fusuma::Density::Comfortable
+    } else {
+        fusuma::Density::Compact
+    }
+}
+
+/// Only a positive shell identity changes desktop behavior. The names are hints,
+/// not proof of device capabilities or virtual keyboard availability.
+#[cfg(any(target_os = "linux", test))]
+fn known_phone_session<'a>(names: impl IntoIterator<Item = &'a str>) -> bool {
+    names.into_iter().any(|name| {
+        fusuma_platform::linux_mobile::shell(name) != fusuma_platform::linux_mobile::Shell::Other
+    })
+}
+
+fn linux_phone_session() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let values = [
+            "XDG_CURRENT_DESKTOP",
+            "XDG_SESSION_DESKTOP",
+            "DESKTOP_SESSION",
+        ]
+        .map(std::env::var_os);
+        known_phone_session(
+            values
+                .iter()
+                .filter_map(|s| s.as_deref().and_then(|s| s.to_str())),
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// The host default or the density explicitly requested in `[theme]`.
 fn density_for(choice: &ThemeChoice, default: fusuma::Density) -> fusuma::Density {
     match choice.density.as_deref() {
@@ -710,6 +761,13 @@ impl<A: App> Handler<A> {
                     .fullscreen
                     .then_some(winit::window::Fullscreen::Borderless(None)),
             );
+        #[cfg(target_os = "linux")]
+        let attrs = if let Some(app_id) = self.options.app_id {
+            // Both backend extensions set winit's shared Unix application name.
+            winit::platform::wayland::WindowAttributesExtWayland::with_name(attrs, app_id, app_id)
+        } else {
+            attrs
+        };
         // With an assistive technology to talk to, the adapter must exist before the window is first shown.
         #[cfg(feature = "accessibility")]
         let attrs = attrs.with_visible(false);
@@ -765,7 +823,7 @@ impl<A: App> Handler<A> {
             shell.input(Input::Appearance(theme == winit::window::Theme::Dark));
         }
         shell.input(Input::Screen(
-            input::device(false).with_insets_mode(self.options.insets),
+            input::device(false, self.linux_phone).with_insets_mode(self.options.insets),
         ));
         shell.input(resized(&canvas, window.scale_factor()));
         q2_text_sample(self.fonts, self.options.fallback_fonts);
@@ -779,6 +837,7 @@ impl<A: App> Handler<A> {
             started: Instant::now(),
             cursor: None,
             touch_seen: false,
+            linux_phone: self.linux_phone,
             pointer_owner: input::PointerOwner::default(),
             modifiers: fusuma::Modifiers::default(),
             composing: false,
@@ -1083,7 +1142,7 @@ impl<A: App> Handler<A> {
         if ins != st.insets {
             st.insets = ins;
             st.shell.input(Input::Screen(
-                input::device(st.touch_seen)
+                input::device(st.touch_seen, st.linux_phone)
                     .with_system_insets(ins)
                     .with_insets_mode(self.options.insets),
             ));
@@ -1225,7 +1284,7 @@ impl<A: App> ApplicationHandler<UserEvent> for Handler<A> {
                     // The first finger tells us there is a touch screen: say so once.
                     st.touch_seen = true;
                     st.shell.input(Input::Screen(
-                        input::device(true)
+                        input::device(true, st.linux_phone)
                             .with_system_insets(st.insets)
                             .with_insets_mode(self.options.insets),
                     ));
@@ -1483,6 +1542,38 @@ mod tests {
         };
         let e = palette_for(&bad).unwrap_err().to_string();
         assert!(e.contains("[theme]") && e.contains("'red'"), "{e}");
+    }
+
+    #[test]
+    fn linux_phone_session_uses_explicit_shell_names_not_generic_desktops() {
+        for name in ["phosh:GNOME", "Plasma-Mobile", "Sxmo", "Lomiri"] {
+            assert!(known_phone_session([name]), "{name}");
+        }
+        assert!(known_phone_session(["GNOME", "phosh"]));
+        assert!(!known_phone_session(["GNOME", "KDE", "Plasma"]));
+        assert!(!known_phone_session(["Phoshy", "", "unknown"]));
+    }
+
+    #[test]
+    fn linux_phone_default_is_comfortable_but_settings_override_it() {
+        assert_eq!(session_density(true), fusuma::Density::Comfortable);
+        assert_eq!(session_density(false), fusuma::Density::Compact);
+        let compact = ThemeChoice {
+            density: Some("compact".into()),
+            ..ThemeChoice::default()
+        };
+        assert_eq!(
+            density_for(&compact, session_density(true)),
+            fusuma::Density::Compact
+        );
+        let comfortable = ThemeChoice {
+            density: Some("comfortable".into()),
+            ..ThemeChoice::default()
+        };
+        assert_eq!(
+            density_for(&comfortable, session_density(false)),
+            fusuma::Density::Comfortable
+        );
     }
 
     #[test]

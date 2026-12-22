@@ -22,6 +22,7 @@ ios = []
 linux = []
 
 [dependencies]
+fusuma-platform.workspace = true
 fusuma-ui.workspace = true
 fusuma-render.workspace = true
 

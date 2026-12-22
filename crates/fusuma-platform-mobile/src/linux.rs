@@ -15,51 +15,7 @@ pub const HOST: HostInfo = HostInfo {
     status: Status::Scaffold,
 };
 
-/// The phone shell a session runs under.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Shell {
-    /// Phosh (GNOME for phones): draws the status bar and the on-screen keyboard (Squeekboard).
-    Phosh,
-    /// Plasma Mobile.
-    PlasmaMobile,
-    /// Sxmo: a tiling window manager for phones, with a keyboard of its own.
-    Sxmo,
-    /// Anything else: assume a desktop with a touch screen.
-    Other,
-}
-
-/// The shell named by `XDG_CURRENT_DESKTOP` (a colon-separated list, compared without case).
-#[must_use]
-pub fn shell(xdg_current_desktop: &str) -> Shell {
-    let has = |name: &str| {
-        xdg_current_desktop
-            .split(':')
-            .any(|part| part.trim().eq_ignore_ascii_case(name))
-    };
-    if has("Phosh") {
-        Shell::Phosh
-    } else if has("Plasma-Mobile") || has("PlasmaMobile") {
-        Shell::PlasmaMobile
-    } else if has("sxmo") {
-        Shell::Sxmo
-    } else {
-        Shell::Other
-    }
-}
-
-impl Shell {
-    /// Whether the shell provides its own on-screen keyboard (so the app only asks for text input and does not draw one).
-    #[must_use]
-    pub const fn has_virtual_keyboard(self) -> bool {
-        !matches!(self, Self::Other)
-    }
-
-    /// Whether the shell reserves the top for its status bar, so the app's content starts below it.
-    #[must_use]
-    pub const fn draws_status_bar(self) -> bool {
-        matches!(self, Self::Phosh | Self::PlasmaMobile)
-    }
-}
+pub use fusuma_platform::linux_mobile::{Shell, shell};
 
 /// A `wl_output` transform: how the output is turned from its natural orientation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +96,9 @@ mod tests {
             "desktop Plasma is not Plasma Mobile"
         );
         assert_eq!(shell("sxmo"), Shell::Sxmo);
+        assert_eq!(shell("Lomiri"), Shell::Lomiri);
+        assert_eq!(shell("GNOME"), Shell::Other);
+        assert_eq!(shell("Plasma"), Shell::Other);
         assert_eq!(shell(""), Shell::Other);
         assert_eq!(shell("Phoshy"), Shell::Other, "a whole word, not a prefix");
     }

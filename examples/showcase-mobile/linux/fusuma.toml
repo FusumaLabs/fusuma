@@ -1,0 +1,6 @@
+# The Linux phone showcase uses touch-sized controls. Window/system insets remain host-managed.
+[theme]
+density = "comfortable"
+
+[fonts]
+sizes = [15, 20, 24, 30]

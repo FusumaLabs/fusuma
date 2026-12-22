@@ -1,0 +1,153 @@
+# Mobile support: implementation and real-device gates
+
+The goal is a supported native gallery and applications on Android, iOS and Linux
+phones. A translation module or a simulator screenshot is not device support.
+This plan describes the source at `2b563c226482729fe2fb4bbfa5588df65cdf2778`;
+future changes must update the matrix with exact commits and evidence. No mobile
+SDK builds, screenshots, devices or screen readers were exercised for this plan.
+
+## Target matrix and entry points
+
+| Target | Current starting point | Required real-device coverage | Status |
+| --- | --- | --- | --- |
+| Android | `examples/showcase-mobile`, winit NativeActivity; `nu scripts/android.nu run` builds and installs | ARM64 physical phone; deployed APK and renderer, API level and device model recorded | Not verified |
+| iOS | `examples/gallery-ios` UIKit CPU gallery and `examples/showcase-mobile` winit simulator project | Signed ARM64 build on a physical iPhone, with safe area, IME and VoiceOver | Not verified; existing scripts target simulator only |
+| postmarketOS + Phosh | Linux desktop/winit Wayland host + mobile value translation | Real supported phone, actual distro, Phosh/compositor and ARM architecture | Not verified |
+| PureOS + Phosh / Purism Librem 5 | Same common Linux host; do not assume all PureOS hardware is Librem 5 | Actual Librem 5, PureOS image and Phosh/compositor | Not verified |
+| postmarketOS + Plasma Mobile | Same common Linux host | Real phone, Plasma Mobile/Wayland versions and input method | Not verified |
+| postmarketOS + Sxmo | Same common Linux host where supported by that Sxmo setup | Actual compositor/session, keyboard provider and relevant physical controls | Not verified |
+| Ubuntu Touch + Lomiri | Investigate actual available display protocol and deployment contract; do not assume generic Wayland support | Real Ubuntu Touch device and Lomiri version; native app lifecycle and OSK | Not verified; integration and packaging unknown |
+
+Desktop Linux can offer a smoke run with `just showcase rgba8` in an existing
+session; it is **not** a Linux-phone device run. The current mobile crate
+(`crates/fusuma-platform-mobile`) provides value-level lifecycle, display and
+input translations; its Linux shell enum does not identify Lomiri. The host
+must wire these values to actual native events. The Android showcase is a native
+activity candidate, not proof of working IME/accessibility. The separate
+UIKit gallery's README explicitly excludes marked-text IME and accessibility;
+it cannot satisfy those gates unchanged. The iOS simulator script can boot a
+simulator and builds/ad-hoc-signs; do not run it without an approved slot. The
+Android `run` script installs an APK; it modifies a connected device and is not
+a read-only probe. Neither is authorized by this document.
+
+## Implement before calling a profile supported
+
+1. **One shared Linux phone host** where compositor capabilities permit: Wayland
+   display and event lifecycle, touch/pointer ownership and cancellation,
+   output scale/rotation, input method and text-input protocol, keyboard
+   visibility/insets, clipboard and AT-SPI. Detect and negotiate real protocol
+   capabilities; do not infer availability from a distribution or shell name.
+   Add narrow shell-specific adapters only when protocol or lifecycle semantics
+   actually differ. Sxmo's session may not offer the same Wayland protocols.
+   Determine Lomiri's actual supported interface on the chosen Ubuntu Touch
+   version; provide an appropriate backend rather than silently accepting a
+   broken Wayland assumption. No compositor fallback counts as a pass.
+2. **Android**: integrate the activity, surface creation/destruction and resumed
+   lifetime with the shared lifecycle model; real text composition and selection,
+   soft-keyboard insets, TalkBack accessibility, clipboard, back gesture, and
+   touch cancellation. Recreate graphics resources when required, not just redraw
+   into a destroyed surface.
+3. **iOS**: build a signed device target using an owner's existing, explicitly
+   authorized signing setup; implement `UITextInput` marked text and selection,
+   VoiceOver semantics and focus, clipboard, safe areas, orientation and keyboard
+   notifications, lifecycle/surface restoration, and native touch cancellation.
+   Simulator evidence and ad-hoc simulator signing do not prove device behavior.
+4. **Runnable gallery for each**: build one source revision with a visible page
+   containing scroll, text entry, dialogs, toggles, keyboard focus, theme/text
+   scale, and an accessible label. Provide reproducible platform packaging and
+   launch commands in each host's README. Do not hard-code SDK versions or install
+   tools as a side effect of a check. Record GPU versus CPU fallback explicitly.
+5. **Application and release**: test a downstream consumer outside the workspace
+   against the actual candidate package and features. No host gets called supported
+   merely because another shell runs the same shared code. Package signing,
+   distribution permissions and platform store submission are separate approvals.
+
+## Physical-device scenario inventory
+
+For each profile and exact build, document the model and architecture; OS image,
+version and shell/compositor; display pixels, native scale and rotation; backend
+and physical adapter (or CPU); app binary, package and Cargo.lock SHA-256; full
+commit; Rust/toolchain versions; build command and feature set; input method and
+screen reader; and operator/time. Avoid storing personal data or device IDs.
+Record raw, unmodified evidence plus descriptive operator observations for all:
+
+1. Launch from the platform launcher, verify the expected live app and first
+   visible frame. Exercise every showcase page at narrow phone width.
+2. Physical touch tap, drag, scroll, pointer capture/cancel and controls under
+   the finger; ensure a real scroll offset changes.
+3. Focus an editable field, show/hide the native soft keyboard, type and delete.
+4. Real native IME preedit, selection, commit and cancel (not synthesized events).
+5. Safe areas, cutouts, gesture regions and keyboard insets; show a caret above
+   the keyboard without hiding actionable controls.
+6. Rotate/resize and restore; hit testing follows the displayed pixels and scale.
+7. Background/foreground and suspend/resume without lost state or stale pixels.
+8. Destroy/recreate the surface (or a documented real system event that does so),
+   verify a successful present on the recreated surface and honest backend choice.
+9. Platform back navigation, modal dismissal and focus return.
+10. Native clipboard copy/paste including selection and Unicode.
+11. Actual screen-reader names, actions, text editing, focus order and modal
+    return with TalkBack, VoiceOver or the Linux screen reader in use. Accessibility
+    tree enumeration alone is not screen-reader acceptance.
+12. Reduced-motion setting and focus-visible contrast; capture human review.
+13. Backend diagnostics: physical device/driver, GPU or CPU fallback, errors,
+    and honest features. A software GPU is not physical GPU evidence.
+14. Clean exit and relaunch with no retained invalid process/surface state.
+
+A feature unavailable on a specific device is **open**, not passed or skipped.
+Keep the matrix row open until the agreed target coverage and the exact device
+scenarios are completed or the owner explicitly approves a tracked deferral.
+
+## Offline inventory validator
+
+`scripts/mobile/device_evidence.nu` validates one *self-reported* JSON inventory
+and the SHA-256 of local files. It does not drive, install, record, sign, or
+modify anything. It rejects duplicate JSON keys, a nonphysical device, an
+unexpected profile/commit or Linux shell, missing/extra/duplicate cases, any
+result other than `pass`, empty observation/evidence, and invalid or changed file
+hashes. It intentionally returns `complete-self-reported-inventory-unverified`,
+never `pass` or `accepted`. Each target profile, distribution and device still
+needs independent operator review and actual hardware evidence. Hashes alone do
+not establish executable provenance or that a screenshot depicts this process.
+
+Create a UTF-8 JSON receipt with this shape (the example values are placeholders;
+not a valid receipt):
+
+```json
+{
+  "schema": 1,
+  "commit": "<full 40-character lowercase commit>",
+  "profile": "linux-phosh",
+  "device": {"kind": "physical"},
+  "model": "device model", "architecture": "aarch64",
+  "os_version": "version", "distribution": "PureOS",
+  "shell": "phosh", "compositor": "version", "operator": "reviewer",
+  "executed_at": "timestamp", "build_command": "exact command and features",
+  "rustc": "rustc -Vv", "target": "target triple", "renderer": "CPU or GPU plus adapter",
+  "binary": {"path": "/absolute/path/to/binary", "sha256": "<64 lowercase hex>"},
+  "lockfile": {"path": "/absolute/path/to/Cargo.lock", "sha256": "<64 lowercase hex>"},
+  "scenarios": [{"name": "launch-present", "result": "pass",
+    "observation": "what was observed", "evidence": {"path": "/absolute/path/to/evidence", "sha256": "<64 lowercase hex>"}}]
+}
+```
+
+The array must have exactly the scenario names exported as `REQUIRED` by the
+script. Allowed profiles are `android`, `ios`, `linux-phosh`, `linux-plasma`,
+`linux-sxmo`, and `linux-lomiri`; for Linux `shell` must be the profile suffix.
+Use separate receipts for postmarketOS/Phosh and PureOS/Phosh, because the
+validator checks the profile but does not authenticate distribution identity.
+Absolute regular files must be nonempty; final-component symlinks are refused.
+Use an owned, non-mutating evidence directory: ancestor symlinks and concurrent
+filesystem changes are not a security boundary. Do not put credentials in the
+receipt. To inventory a completed run:
+
+```nu
+nu scripts/mobile/device_evidence.nu /absolute/receipt.json <full-commit> linux-phosh
+nu --no-config-file scripts/tests/test_mobile_device_evidence.nu
+```
+
+The test uses synthetic files only; a synthetic complete inventory is not mobile
+acceptance. The receipt's commit is an operator claim compared to the independently
+provided expected commit, not a proof linking the binary to the commit. Retain the
+independent build log, compare binary/package hashes to deployed bytes, and ask a
+second reviewer to examine actual evidence. This inventory does not replace exact
+final CI, device testing, dependency/license checks, or release approval.

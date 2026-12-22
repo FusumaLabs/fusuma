@@ -642,11 +642,11 @@ fn a_finger_is_down_move_then_up_and_leave() {
 
 #[test]
 fn a_desktop_window_says_what_it_is_and_a_narrow_one_is_a_phone_layout_not_a_watch() {
-    let d = device(false);
+    let d = device(false, false);
     assert_eq!(d.form_factor(), fusuma::FormFactor::Desktop);
     assert!(d.inputs.has(fusuma::Inputs::POINTER) && d.inputs.has(fusuma::Inputs::KEYS));
     assert!(!d.inputs.has(fusuma::Inputs::TOUCH));
-    assert!(device(true).inputs.has(fusuma::Inputs::TOUCH));
+    assert!(device(true, false).inputs.has(fusuma::Inputs::TOUCH));
     // A 300 px wide window: by width a watch, declared a desktop it is a phone layout.
     let narrow = fusuma::Screen {
         width: 300,
@@ -891,5 +891,26 @@ fn regression_modified_tab_chords_offer_shortcuts_without_bare_navigation() {
         shell.app.keys,
         [Key::Right],
         "legacy ungrouped tabs retain their route"
+    );
+}
+
+#[test]
+fn a_linux_phone_keeps_phone_layout_and_touch_after_first_contact_and_resize() {
+    for seen in [false, true] {
+        let phone = device(seen, true);
+        assert_eq!(phone.form_factor(), fusuma::FormFactor::Phone);
+        assert!(phone.inputs.has(fusuma::Inputs::TOUCH));
+        assert!(phone.inputs.has(fusuma::Inputs::POINTER));
+        assert!(phone.inputs.has(fusuma::Inputs::KEYS));
+        let resized = fusuma::Screen {
+            width: 1080,
+            height: 2400,
+            ..phone
+        };
+        assert_eq!(resized.form_factor(), fusuma::FormFactor::Phone);
+    }
+    assert_eq!(
+        device(true, false).form_factor(),
+        fusuma::FormFactor::Desktop
     );
 }

@@ -1470,6 +1470,7 @@ dependencies = [
  "fusuma",
  "fusuma-access",
  "fusuma-gallery",
+ "fusuma-platform",
  "log",
  "pollster",
  "softbuffer",
@@ -1488,6 +1489,7 @@ dependencies = [
 name = "fusuma-platform-mobile"
 version = "0.3.1"
 dependencies = [
+ "fusuma-platform",
  "fusuma-render",
  "fusuma-ui",
 ]

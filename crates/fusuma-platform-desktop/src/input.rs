@@ -28,15 +28,20 @@ pub fn system_insets(content: [i32; 4], window: (u32, u32), zoom: u32) -> fusuma
     }
 }
 
-/// What a desktop window is, for the toolkit: a desktop (so a window dragged narrow gets a phone's layout, never a watch's tiles),
-/// driven by a pointer and keys. winit reports no millimetres for a monitor, so the glass size stays unknown; a touch screen
-/// is added by the host once a finger is seen (`touch_seen`).
+/// What a window reports to the toolkit. Native mobile hosts and known Linux phone
+/// sessions report touch before the first finger. Ordinary desktops report touch only
+/// after winit delivers it. Pointer and keys remain available on both.
 #[must_use]
-pub const fn device(touch_seen: bool) -> fusuma::Screen {
+pub const fn device(touch_seen: bool, linux_phone: bool) -> fusuma::Screen {
+    let phone = linux_phone || cfg!(any(target_os = "android", target_os = "ios"));
     let inputs = fusuma::Inputs::POINTER.with(fusuma::Inputs::KEYS);
     fusuma::Screen::new(0, 0)
-        .with_form_factor(fusuma::FormFactor::Desktop)
-        .with_inputs(if touch_seen {
+        .with_form_factor(if phone {
+            fusuma::FormFactor::Phone
+        } else {
+            fusuma::FormFactor::Desktop
+        })
+        .with_inputs(if touch_seen || phone {
             inputs.with(fusuma::Inputs::TOUCH)
         } else {
             inputs

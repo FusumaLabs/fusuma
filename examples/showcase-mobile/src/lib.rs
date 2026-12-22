@@ -14,7 +14,13 @@ fn options() -> Options {
         title: "Fusuma components",
         icon: None,
         size: (390, 844),
-        settings: Some(include_str!("../fusuma.toml")),
+        settings: Some(if cfg!(target_os = "linux") {
+            include_str!("../linux/fusuma.toml")
+        } else {
+            include_str!("../fusuma.toml")
+        }),
+        #[cfg(target_os = "linux")]
+        app_id: Some("org.fusuma.Showcase"),
         build: fusuma_platform_desktop::RenderLayer::EMPTY,
         round: false,
         // The gallery decides what to keep clear of itself (Foundations page, Screen edges).

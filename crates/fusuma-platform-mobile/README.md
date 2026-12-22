@@ -23,7 +23,9 @@ fusuma-platform-mobile = { version = "0.2", features = ["android"] }   # or "ios
 
 - `android`: `MotionEvent` and `KeyEvent` codes to `Pointer`, `Key` and `Edit`; `android::display(..)` from `DisplayMetrics`.
 - `ios`: `UITouch` phases, hardware key commands, the edge-swipe back; `ios::display(..)` from a `UIScreen`.
-- `linux`: shell detection (Phosh, Plasma Mobile, Sxmo), `wl_output` rotation; `linux::display(..)` from a `wl_output`.
+- `linux`: shell detection (Phosh, Plasma Mobile, Sxmo, Lomiri), `wl_output` rotation; `linux::display(..)` from a `wl_output`.
 
-All three are scaffolds: no activity, view or window runs an app yet. When a host needs heavy dependencies (`android-activity`,
-`objc2`, a Wayland client) they come in behind the same feature.
+These modules are value-translation scaffolds, not complete operating-system integrations. The separate winit desktop host
+can open a Linux Wayland/X11 window and applies phone layout defaults when a known phone shell identifies itself.
+That host does not consume this unpublished crate; both use the shared `fusuma-platform` classifier. Native phone
+keyboard, shell integration, packaging and actual device behavior remain unverified.

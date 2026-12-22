@@ -8,6 +8,9 @@
 //! (a board file's `[render] pixels`, or a stored setting), then an **automatic** rule over the hardware
 //! facts. Whatever wins, the [`Choice`] says why, so an override is visible.
 
+/// Pure Linux mobile shell identification shared by window hosts.
+pub mod linux_mobile;
+
 /// What the choice is about: the screen, what the chip has, and what the settings say.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Machine {

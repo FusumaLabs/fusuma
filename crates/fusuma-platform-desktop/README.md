@@ -17,6 +17,14 @@ Overrides, strongest first: `Options::build`, the project's `fusuma.toml` (`Opti
 automatic rule; see `fusuma-platform` for the keys. The desktop sends Compact density at startup; `[theme] density`
 can override it. Touching a desktop window does not switch density.
 
+On Linux the winit host recognizes explicit Phosh, Plasma Mobile, Sxmo and Lomiri session names in
+`XDG_CURRENT_DESKTOP`, `XDG_SESSION_DESKTOP` or `DESKTOP_SESSION`; these sessions use Phone form factor,
+touch capability and Comfortable density from the first frame. An explicit theme density still wins.
+Generic GNOME/KDE and unknown sessions remain Desktop, even if a finger is later seen. The compositor
+provides the available window bounds; no status-bar or keyboard inset is guessed from the shell name.
+The session name does not prove a keyboard, an IME protocol, packaging, or physical-device support.
+This path has not yet been verified on Linux phones.
+
 The window is `winit`. The CPU picture is shown through `softbuffer`; the GPU engine copies its texture to the
 window's GPU surface without a read-back, falling back to the CPU if it cannot set up the surface.
 

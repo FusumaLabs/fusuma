@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Fusuma Showcase
+Comment=Explore the Fusuma component gallery
+Exec=fusuma-showcase-mobile
+Icon=applications-graphics
+Terminal=false
+Categories=Development;Utility;
+StartupWMClass=org.fusuma.Showcase
+X-Purism-FormFactor=Workstation;Mobile;
