@@ -291,7 +291,7 @@ fn toolkit_walk() {
 }
 
 #[test]
-fn natural_fill_tracks_keep_weights_and_ignore_partial_span_fallback() {
+fn natural_fill_tracks_keep_weights_for_full_and_partial_spans() {
     use tsubo::wrap::{Cell, Cells, Wrap};
     struct One(Cell);
     impl Cells for One {
@@ -315,10 +315,10 @@ fn natural_fill_tracks_keep_weights_and_ignore_partial_span_fallback() {
         (cols.width(0), cols.width(1), cols.span(0, 2, 6)),
         (28, 56, 90)
     );
-    // Partial spans still use the existing algorithm; this slice does not solve them.
+    // A one-track item establishes the natural fraction for all flexible tracks.
     cell.span = 1;
     let partial = wrap.cols(&One(cell), 200, true, None);
-    assert_eq!((partial.width(0), partial.width(1)), (90, 0));
+    assert_eq!((partial.width(0), partial.width(1)), (90, 180));
     // Definite grids retain their existing weighted distribution.
     let definite = wrap.cols(&One(cell), 96, false, None);
     assert_eq!((definite.width(0), definite.width(1)), (30, 60));

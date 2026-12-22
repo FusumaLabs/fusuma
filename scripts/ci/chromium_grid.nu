@@ -29,8 +29,11 @@ export def require-one-test [result: record, label: string] {
 }
 
 def log-run [file: path, command: list<string>] {
-    let r = (do { run-external $command.0 ...($command | skip 1) } | complete)
-    {command: $command, exit_code: $r.exit_code, stdout: $r.stdout, stderr: $r.stderr} | to json --indent 2 | save --force $file
+    let r = (do {
+        $env.CARGO_TERM_COLOR = 'never'
+        run-external $command.0 ...($command | skip 1)
+    } | complete)
+    {command: $command, exit_code: $r.exit_code, stdout: ($r.stdout | ansi strip), stderr: ($r.stderr | ansi strip)} | to json --indent 2 | save --force $file
     print --no-newline $r.stdout
     print --stderr --no-newline $r.stderr
     $r
