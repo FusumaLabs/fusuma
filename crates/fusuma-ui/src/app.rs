@@ -19,8 +19,15 @@ pub struct EditorState<'a> {
     pub cursor: usize,
     /// Fixed end of the committed selection, in UTF-8 bytes.
     pub anchor: usize,
-    /// Marked text, drawn at the committed cursor but not yet committed.
+    /// Marked text, not yet committed. For single-line fields it visually replaces
+    /// the committed byte range between `cursor` and `anchor`; those offsets do not change.
     pub preedit: &'a str,
+    /// Active and fixed ends inside marked text, as UTF-8 grapheme-boundary offsets.
+    pub preedit_selection: (usize, usize),
+    /// Last-layout marked selection rectangles in screen pixels, before field clipping.
+    /// `None` means unavailable, including for no marked text or four-span overflow;
+    /// `Some(&[])` denotes a collapsed selection. May be stale after layout changes.
+    pub preedit_rects: Option<&'a [Rect]>,
     /// Last-layout caret rectangle, if available.
     pub caret: Option<Rect>,
 }
@@ -40,6 +47,8 @@ pub struct EditorGuard<'a> {
     pub selection: (usize, usize),
     /// Expected marked text. Prevents overwriting a newer composition.
     pub preedit: &'a str,
+    /// Expected marked selection, active end first.
+    pub preedit_selection: (usize, usize),
 }
 
 /// Keyboard modifiers reported by the host. Control and Super are kept separate;
@@ -165,8 +174,8 @@ pub trait App {
         false
     }
 
-    /// Set marked text with byte offsets into it. Only a collapsed caret at the
-    /// end is presently supported; other selections are explicitly refused.
+    /// Set marked text and its active/fixed selection ends at UTF-8 grapheme boundaries.
+    /// Returns false for unsupported fields, invalid offsets or stale guards.
     fn editor_preedit(
         &mut self,
         _guard: EditorGuard<'_>,

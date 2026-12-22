@@ -1,0 +1,41 @@
+# Native Linux mobile packages
+
+This directory supplies **native package recipes**, not completed packages. Alpine/postmarketOS uses `abuild` and produces an `.apk`; Debian-compatible PureOS uses `dpkg-buildpackage` and produces a `.deb`. The Alpine recipe is independent of the shell: Phosh, Sxmo and Plasma Mobile on postmarketOS use the same package. Plasma Mobile on a Debian-compatible distribution uses the Debian recipe; other distributions require their own native recipe. Neither archive format is interchangeable with Android APKs or Ubuntu Touch Click packages.
+
+Both recipes build the existing gallery binary on the **target distribution and architecture**, from a complete vendored workspace, with `--frozen`, two jobs, and the desktop accessibility feature. They install `/usr/bin/fusuma-showcase-mobile` and `/usr/share/applications/org.fusuma.Showcase.desktop` from the single existing template. Dynamic dependencies are discovered by the respective packaging tools; Wayland and xkbcommon are explicitly listed because they can be loaded dynamically. The exact runtime package names and build toolchains must be verified against each target release. Rust and Cargo **1.90 or later** are required; if a distribution does not provide them, provision a supported compiler separately or use an appropriate clean builder. Do not silently substitute an older Rust or an x86 binary for ARM.
+
+## Source input and reproducibility
+
+The recipes target **0.4.0** and reject a workspace that identifies as another version. They cannot be tested with the present 0.3.1 workspace until the release bump. On a clean Linux build host, with GNU tar, Nushell, Git, Rust/Cargo and a **complete offline Cargo cache already installed**, prepare the source from the exact clean release commit. For example, with an absolute, new scratch directory in `$work`:
+
+```nu
+let version = '0.4.0'
+let sha = 'REPLACE_WITH_EXACT_40_DIGIT_RELEASE_COMMIT'
+let work = '/absolute/new/scratch-directory'
+if ($work | path exists) { error make {msg: 'scratch directory must not already exist'} }
+mkdir $work
+let epoch = (git show -s --format=%ct $sha | str trim)
+git archive --format=tar --prefix $'fusuma-($version)/' $sha | ^tar -xf - -C $work
+let src = ($work | path join $'fusuma-($version)')
+cd $src
+let vendor_config = (^cargo vendor --locked --offline vendor | complete)
+if $vendor_config.exit_code != 0 { error make {msg: 'offline vendor failed; do not build'} }
+let original = (open --raw .cargo/config.toml)
+$'($original)\n($vendor_config.stdout)' | save --force .cargo/config.toml
+cd $work
+^tar --sort=name --mtime=$'@($epoch)' --owner=0 --group=0 --numeric-owner -czf $'fusuma-($version)-vendored.tar.gz' $'fusuma-($version)'
+```
+
+Record the full source commit, Cargo.lock hash, vendor/config bytes, archive SHA-512, compiler, linker and package-tool versions; independently inspect the archive and all third-party licenses. This recipe makes archive member order, time and ownership deterministic; it does **not** by itself prove byte-identical binaries across builders, authorize package signing, establish origin authenticity, or meet downstream license policy. In particular, audit the vendored crate licenses before redistributing source or binary packages. The package maintainer and changelog identity are placeholders, not a publisher authorization.
+
+## postmarketOS (Phosh, Sxmo, Plasma Mobile)
+
+In a clean Alpine/postmarketOS package-builder environment for the target release and architecture, place the vendored archive and a copy of `alpine/APKBUILD` together. Confirm `pkgver` and archive/source commit agree. Run `abuild checksum` **in that isolated recipe copy** to record the archive's actual SHA-512, review the resulting checksum against the independently recorded digest, then run `abuild -r` with the distribution's normal signing and builder configuration. Inspect the resulting native `.apk` metadata, architecture, dynamically resolved dependencies and installed paths before any device installation. `options="!check"` is explicit: this recipe does not run Rust or device tests. An APK signed by a local key is not a published package.
+
+## PureOS / Librem 5 and compatible Debian-family Plasma Mobile
+
+Extract the same verified archive in an isolated builder for the target PureOS/Debian-compatible release and architecture. From its source root copy `examples/showcase-mobile/linux/packaging/debian` to `./debian` (there must not already be a `debian` directory), then run `dpkg-buildpackage -us -uc -b`. Inspect the resulting `.deb` control metadata and `dpkg-deb --contents`, including architecture and `${shlibs:Depends}` output. The recipe emits an unsigned local binary package, not a distro submission. `override_dh_auto_test` explicitly does not run application or device tests. The placeholder maintainer, copyright and vendored-license entries must be replaced with audited release data before redistribution.
+
+## Acceptance and limits
+
+No package recipe here has yet been built in an actual target distribution. Packaging, installation and a displayed launcher are separate checks. Test physical touch/scroll, keyboard and composition, rotation, scaling and insets, suspend/resume and screen-reader actions on each intended device and shell. Successful compilation, a virtual desktop, synthetic input, a checksum, or a built package alone does not establish those outcomes. Ubuntu Touch/Lomiri has different confinement and Click requirements and is deliberately not claimed by these recipes.

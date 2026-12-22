@@ -1,0 +1,35 @@
+# Native Alpine/postmarketOS build recipe. Run `abuild checksum` for the supplied
+# release-matched vendored source archive before building; see ../README.md.
+pkgname=fusuma-showcase-mobile
+pkgver=0.4.0
+pkgrel=0
+pkgdesc="Fusuma component gallery for Linux phones and desktops"
+url="https://github.com/FusumaLabs/fusuma"
+arch="all"
+license="MIT"
+makedepends="cargo rust build-base pkgconf"
+depends="libwayland-client libxkbcommon"
+options="!check"
+source="fusuma-$pkgver-vendored.tar.gz"
+builddir="$srcdir/fusuma-$pkgver"
+
+build() {
+	# Never resolve dependencies or change the release lockfile in a distro build.
+	test -d vendor || return 1
+	test -f .cargo/config.toml || return 1
+	grep -Eq '^[[:space:]]*replace-with[[:space:]]*=[[:space:]]*"vendored-sources"' .cargo/config.toml || return 1
+	grep -Eq '^[[:space:]]*directory[[:space:]]*=[[:space:]]*"vendor"' .cargo/config.toml || return 1
+	export CARGO_HOME="$builddir/.cargo-home"
+	cargo pkgid --frozen -p fusuma-showcase-mobile | grep -Fq "#fusuma-showcase-mobile@$pkgver" || return 1
+	CARGO_TARGET_DIR="$builddir/target" CARGO_BUILD_JOBS=2 cargo build --frozen --release -p fusuma-showcase-mobile \
+		--bin fusuma-showcase-mobile --features fusuma-platform-desktop/accessibility
+}
+
+package() {
+	install -Dm755 target/release/fusuma-showcase-mobile "$pkgdir/usr/bin/fusuma-showcase-mobile"
+	install -Dm644 examples/showcase-mobile/linux/org.fusuma.Showcase.desktop \
+		"$pkgdir/usr/share/applications/org.fusuma.Showcase.desktop"
+}
+
+# Filled by the package maintainer against the exact vendored archive, never guessed.
+sha512sums=""

@@ -1,0 +1,14 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: fusuma
+Source: https://github.com/FusumaLabs/fusuma
+
+Files: *
+Copyright: Fusuma contributors
+License: MIT
+ See the LICENSE file in the corresponding upstream source distribution.
+
+Files: vendor/*
+Copyright: See each vendored crate's source and license files.
+License: various
+ Vendored dependencies retain their individual licenses. A distributor must
+ audit and document them before redistributing this source or binary package.

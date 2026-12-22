@@ -1881,6 +1881,11 @@ pub struct Tree<const N: usize> {
     pub(crate) caret: Option<Rect>,
     /// What an input method is composing, shown at the cursor of the focused text field.
     pub(crate) preedit: InputText,
+    /// Marked active and fixed offsets (bounded by INPUT_CAP).
+    pub(crate) preedit_selection: (u8, u8),
+    /// Bounded last-layout marked selection rectangles and completeness flag.
+    pub(crate) preedit_rects: [Rect; 4],
+    pub(crate) preedit_rect_count: Option<u8>,
     /// A press on a text field, to put its cursor at the next layout (which has a renderer to measure with).
     pub(crate) pending_click: Option<(NodeId, i32, crate::textedit::Click)>,
     /// The y of that press, for a text area (which line it landed on).
@@ -2059,6 +2064,9 @@ impl<const N: usize> Tree<N> {
             editor_epoch: 0,
             caret: None,
             preedit: InputText::EMPTY,
+            preedit_selection: (0, 0),
+            preedit_rects: [Rect::new(0, 0, 0, 0); 4],
+            preedit_rect_count: None,
             pending_click: None,
             pending_y: 0,
             dragging: None,

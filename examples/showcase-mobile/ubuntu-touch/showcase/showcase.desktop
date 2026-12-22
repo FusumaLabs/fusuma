@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Fusuma showcase
+Exec=fusuma-lomiri
+Icon=showcase.svg
+Terminal=false
+Type=Application
+X-Lomiri-Touch=true

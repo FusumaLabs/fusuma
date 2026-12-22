@@ -1,11 +1,6 @@
 # Ubuntu Touch / Lomiri showcase: packaging gate
 
-The shared showcase's native Ubuntu Touch package is **not ready to launch**.
-The ordinary Linux Wayland host must first be verified under the actual confined
-Click application, not only in an SSH or desktop session. In particular we do
-not yet know that the winit client can connect to Lomiri, draw a frame, or use
-the shell's input method inside its application sandbox. A socket's existence
-alone cannot answer any of those questions.
+A dedicated [Qt/Fusuma showcase candidate](showcase/README.md) now packages the actual gallery using a private Rust/Qt CPU backing bridge. It has not yet been built, reviewed, installed or run on a device; its IME and accessibility support is incomplete. The ordinary Linux winit host remains independently unverified inside a confined Click application. A socket's existence alone cannot establish that connection or input behavior.
 
 `nu scripts/ubuntu_touch.nu` is a read-only diagnostic: it checks for a Linux
 session, an absolute existing `XDG_RUNTIME_DIR` and a Unix socket named by
@@ -66,7 +61,7 @@ what actually worked or failed. The Qt window size is the app's logical size,
 not a physical-pixel or safe-area measurement. Do not type confidential data.
 No device, build or launch has yet been exercised for this project.
 
-## Closure before enabling a package or launch command
+## Closure before treating the candidate as supported
 
 1. Agree on the shared Linux showcase executable, app ID, owner/maintainer,
    icon and package/version identity; verify the exact Click naming and store
@@ -74,14 +69,8 @@ No device, build or launch has yet been exercised for this project.
 2. Select a supported Ubuntu Touch image and SDK framework, and verify
    framework/runtime ABI, build dependencies and AppArmor policy with the
    official review tools. No broad policy or sandbox bypass as a workaround.
-3. Obtain a real confined app-session Wayland connection and show required
-   protocols and software-keyboard/IME behavior. If Lomiri's compositor or
-   confinement does not support winit, implement an appropriate native host
-   rather than advertising a working generic Wayland path.
-4. Only then add the checked manifest, policy, desktop entry, icon, reproducible
-   offline build/packaging recipe and launch instructions. Exercise install,
-   launch, background/resume, rotation, touch, keyboard/IME and accessibility
-   on actual supported devices. Keep OS image, hardware and output evidence.
+3. Verify that the Qt candidate opens its confined native window and obtains the required software-keyboard/IME behavior. Separately, establish a real confined app-session Wayland connection and protocols before claiming that the existing winit host works on Lomiri.
+4. Build and review the candidate manifest, policy, desktop entry, icon and locked offline recipe against the actual target SDK. Complete marked-text input, accessibility and system-inset integration, then exercise install, launch, background/resume, rotation, touch, keyboard/IME and accessibility on actual supported devices. Keep OS image, hardware and output evidence.
 
 No SDK, font, asset, simulator or device was installed or accessed for this
 note. A positive diagnostic or source fixture is **not** device acceptance.

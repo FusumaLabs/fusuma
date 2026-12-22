@@ -2,6 +2,8 @@
 
 mod canvas;
 mod clip;
+/// Opt-in app-thread editor request transport; not an OS input-method adapter.
+pub mod editor_bridge;
 mod input;
 mod plan;
 mod present;

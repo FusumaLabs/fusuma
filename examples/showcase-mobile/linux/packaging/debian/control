@@ -1,0 +1,15 @@
+Source: fusuma-showcase-mobile
+Section: x11
+Priority: optional
+Maintainer: Fusuma Labs <packaging@fusuma.invalid>
+Build-Depends: debhelper-compat (= 13), cargo (>= 1.90), rustc (>= 1.90), build-essential, pkg-config
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+Homepage: https://github.com/FusumaLabs/fusuma
+
+Package: fusuma-showcase-mobile
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, libwayland-client0, libxkbcommon0
+Description: Fusuma component gallery for Linux phones and desktops
+ A native gallery of Fusuma components, using the same display and input host
+ across compatible Linux Wayland and X11 shells.

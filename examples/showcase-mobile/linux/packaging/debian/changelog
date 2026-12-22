@@ -1,0 +1,5 @@
+fusuma-showcase-mobile (0.4.0-1) unstable; urgency=medium
+
+  * Initial local packaging recipe for the Fusuma mobile showcase.
+
+ -- Fusuma Labs <packaging@fusuma.invalid>  Tue, 22 Dec 2026 00:00:00 +0000

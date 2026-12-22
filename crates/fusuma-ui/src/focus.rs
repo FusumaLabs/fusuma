@@ -51,6 +51,8 @@ impl<const N: usize> Tree<N> {
             self.request(old, Flags::PAINT);
         }
         self.preedit = crate::textinput::InputText::EMPTY;
+        self.preedit_selection = (0, 0);
+        self.preedit_rect_count = None;
         let is_text =
             |nodes: &[crate::tree::Node], i: usize| matches!(nodes[i].kind, Kind::TextInput { .. });
         let old_text = self

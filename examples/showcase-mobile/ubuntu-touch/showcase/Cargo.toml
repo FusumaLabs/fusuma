@@ -1,0 +1,15 @@
+[package]
+name = "fusuma-lomiri-showcase"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+fusuma = { path = "../../../../crates/fusuma", features = ["std", "sumie", "text", "fonts-fusuma", "icons-all"] }
+fusuma-gallery = { path = "../../../gallery" }

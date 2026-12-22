@@ -315,6 +315,13 @@ impl<const N: usize> Tree<N> {
             cursor: usize::from(*cursor),
             anchor: usize::from(*anchor),
             preedit: self.preedit.as_str(),
+            preedit_selection: (
+                usize::from(self.preedit_selection.0),
+                usize::from(self.preedit_selection.1),
+            ),
+            preedit_rects: self
+                .preedit_rect_count
+                .map(|n| &self.preedit_rects[..usize::from(n)]),
             caret: self.caret,
         })
     }
@@ -326,6 +333,7 @@ impl<const N: usize> Tree<N> {
                 && s.text == guard.text
                 && (s.cursor, s.anchor) == guard.selection
                 && s.preedit == guard.preedit
+                && s.preedit_selection == guard.preedit_selection
         })
     }
 
@@ -391,8 +399,8 @@ impl<const N: usize> Tree<N> {
         true
     }
 
-    /// Set marked text only when its requested caret is at its end. No selection
-    /// inside marked text is currently representable by the paint/layout pipeline.
+    /// Set marked text and its active/fixed grapheme-boundary UTF-8 offsets.
+    /// Multiline marked text is refused until the text-area painter supports it.
     pub fn editor_preedit(
         &mut self,
         guard: crate::EditorGuard<'_>,
@@ -400,12 +408,26 @@ impl<const N: usize> Tree<N> {
         selection: (usize, usize),
     ) -> bool {
         if !self.editor_guard_matches(guard)
-            || selection != (text.len(), text.len())
+            || selection.0 > text.len()
+            || selection.1 > text.len()
+            || floor_boundary(text, selection.0) != selection.0
+            || floor_boundary(text, selection.1) != selection.1
+            || text.chars().any(|c| !allowed(c, false))
             || InputText::new(text).as_str() != text
         {
             return false;
         }
-        self.set_preedit(text);
+        let Some(i) = self.focused_input() else {
+            return false;
+        };
+        if matches!(self.nodes[i].kind, Kind::TextInput { rows, .. } if rows > 0) {
+            return false;
+        }
+        self.preedit = InputText::new(text);
+        self.preedit_selection = (selection.0 as u8, selection.1 as u8);
+        self.preedit_rect_count = None;
+        self.caret = None;
+        self.request(i, Flags::LAYOUT | Flags::PAINT);
         true
     }
 
@@ -421,10 +443,18 @@ impl<const N: usize> Tree<N> {
     }
 
     /// Moves the cursor of field `id` to byte `at` (rounded down to an extended grapheme boundary), collapsing the selection.
+    /// A programmatic move cancels any active marked text in that field.
     pub fn set_input_cursor(&mut self, id: NodeId, at: usize) {
         let Some(i) = self.input_index(id) else {
             return;
         };
+        if self.focus == Some(id) && !self.preedit.is_empty() {
+            self.preedit = InputText::EMPTY;
+            self.preedit_selection = (0, 0);
+            self.preedit_rect_count = None;
+            self.caret = None;
+            self.request(i, Flags::LAYOUT | Flags::PAINT);
+        }
         let Kind::TextInput {
             text,
             cursor,
@@ -453,6 +483,8 @@ impl<const N: usize> Tree<N> {
             return;
         };
         self.preedit = InputText::EMPTY;
+        self.preedit_selection = (0, 0);
+        self.preedit_rect_count = None;
         let before = self.input_text_at(i);
         let multiline = matches!(self.nodes[i].kind, Kind::TextInput { rows, .. } if rows > 0);
         self.record(i, crate::textedit::Group::Typing);
@@ -487,6 +519,8 @@ impl<const N: usize> Tree<N> {
             return;
         };
         self.preedit = InputText::EMPTY;
+        self.preedit_selection = (0, 0);
+        self.preedit_rect_count = None;
         let before = self.input_text_at(i);
         if matches!(e, Edit::Undo | Edit::Redo) {
             if self.undo_redo(e == Edit::Redo) {
@@ -637,11 +671,17 @@ impl<const N: usize> Tree<N> {
     pub fn set_preedit(&mut self, s: &str) {
         let Some(i) = self.focused_input() else {
             self.preedit = InputText::EMPTY;
+            self.preedit_selection = (0, 0);
+            self.preedit_rect_count = None;
             return;
         };
         let new = InputText::new(s);
-        if new != self.preedit {
+        let end = new.as_str().len() as u8;
+        if new != self.preedit || self.preedit_selection != (end, end) {
             self.preedit = new;
+            self.preedit_selection = (end, end);
+            self.preedit_rect_count = None;
+            self.caret = None;
             self.request(i, Flags::LAYOUT | Flags::PAINT);
         }
     }
@@ -671,10 +711,18 @@ impl<const N: usize> Tree<N> {
         }
     }
 
-    /// A press on a field puts the cursor where it landed. The characters' widths need a renderer, so the
-    /// position is worked out at the next layout.
+    /// A press on a field puts the cursor where it landed. Composition is cancelled
+    /// first: virtual-document hit testing is not yet available. The host must also
+    /// end its native composition when observing this change.
     pub(crate) fn input_press(&mut self, i: usize, x: i32) {
         if matches!(self.nodes[i].kind, Kind::TextInput { .. }) {
+            if !self.preedit.is_empty() {
+                self.preedit = InputText::EMPTY;
+                self.preedit_selection = (0, 0);
+                self.preedit_rect_count = None;
+                self.caret = None;
+                self.request(i, Flags::PAINT);
+            }
             let click = self.click_kind(i, x);
             self.pending_click = Some((self.id_of(i), x, click));
             self.history.break_run();
@@ -725,7 +773,11 @@ impl<const N: usize> Tree<N> {
         theme: &Theme,
     ) -> (u32, u32) {
         let Kind::TextInput {
-            text, cursor, rows, ..
+            text,
+            cursor,
+            anchor,
+            rows,
+            ..
         } = &self.nodes[i].kind
         else {
             return (0, 0);
@@ -745,11 +797,10 @@ impl<const N: usize> Tree<N> {
             // Single-line composition is painted as three separately shaped runs. Its
             // caret must follow the painted prefix and preedit, not the caret of the
             // unsplit text (which differs for bidi text and ligatures).
-            r.measure_text(&s[..at], &style).w.saturating_add(r.caret_x(
-                preedit,
-                &style,
-                preedit.len(),
-            ))
+            let insertion = usize::from(*cursor.min(anchor)).min(s.len());
+            r.measure_text(&s[..insertion], &style)
+                .w
+                .saturating_add(r.caret_x(preedit, &style, usize::from(self.preedit_selection.0)))
         } else {
             let caret = r.caret_x(&s[from..to], &style, at - from);
             if focused {
@@ -855,6 +906,47 @@ impl<const N: usize> Tree<N> {
             };
             Rect::new(x, y, 2, h)
         });
+        self.preedit_rect_count = None;
+        if let Some(i) = self.focused_input()
+            && let Kind::TextInput {
+                text,
+                cursor,
+                anchor,
+                rows: 0,
+                ..
+            } = &self.nodes[i].kind
+            && !self.preedit.as_str().is_empty()
+        {
+            let style = theme.text_style(TextRole::Body);
+            let (shift, _) = self.input_metrics(i, r, theme);
+            let inner = self.input_inner(i, theme);
+            let start = usize::from(*cursor.min(anchor));
+            let prefix = r.measure_text(&text.as_str()[..start], &style).w;
+            let origin = (i64::from(inner.x) + i64::from(prefix) - i64::from(shift))
+                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+            let h = r.measure_text("M", &style).h;
+            let top = centred(self.nodes[i].rect, fusuma_render::Size::new(0, h)).y;
+            let (a, b) = self.preedit_selection;
+            let (lo, hi) = (usize::from(a.min(b)), usize::from(a.max(b)));
+            let mut count = 0usize;
+            let mut overflow = false;
+            if lo != hi {
+                r.selection_spans(self.preedit.as_str(), &style, lo, hi, &mut |left, right| {
+                    if count == self.preedit_rects.len() {
+                        overflow = true;
+                    } else {
+                        let w =
+                            u32::try_from((i64::from(right) - i64::from(left)).max(0)).unwrap_or(0);
+                        self.preedit_rects[count] =
+                            Rect::new(origin.saturating_add(left), top, w, h);
+                        count += 1;
+                    }
+                });
+            }
+            if !overflow {
+                self.preedit_rect_count = Some(count as u8);
+            }
+        }
     }
 
     /// The lines of a text area: the ones from the first shown, each on its own row, the selection behind them and the caret on
@@ -1026,7 +1118,7 @@ impl<const N: usize> Tree<N> {
         Self::in_clip(r, clip, |r| {
             let cur = usize::from(cursor).min(s.len());
             let pre = self.preedit.as_str();
-            if focused && lo != hi {
+            if focused && lo != hi && pre.is_empty() {
                 // During composition the prefix and suffix are shaped separately, with
                 // the preedit between them. Highlight those same runs, not the old text.
                 let mut spans = [(0, 0); 8];
@@ -1046,8 +1138,14 @@ impl<const N: usize> Tree<N> {
             }
             // The text, with the composition (if any) inserted at the cursor.
             if focused && !pre.is_empty() {
-                r.draw_text(&s[..cur], Point::new(at(0, r), top), &style)?;
-                let px = at(cur, r);
+                // The committed selection is replaced virtually while composition is active.
+                r.draw_text(&s[..lo], Point::new(at(0, r), top), &style)?;
+                let px = at(lo, r);
+                if let Some(count) = self.preedit_rect_count {
+                    for rect in &self.preedit_rects[..usize::from(count)] {
+                        r.fill_rect(*rect, 0, c.surface_raised)?;
+                    }
+                }
                 let pw = r.measure_text(pre, &style).w;
                 r.draw_text(
                     pre,
@@ -1062,7 +1160,7 @@ impl<const N: usize> Tree<N> {
                 );
                 r.fill_rect(underline, 0, c.primary)?;
                 let tail = px.saturating_add(i32::try_from(pw).unwrap_or(0));
-                r.draw_text(&s[cur..], Point::new(tail, top), &style)?;
+                r.draw_text(&s[hi..], Point::new(tail, top), &style)?;
             } else if s.is_empty() && !placeholder.is_empty() {
                 let muted = theme.text_style(TextRole::Body).colored(c.text_muted);
                 r.draw_text(placeholder, Point::new(at(0, r), top), &muted)?;
@@ -1139,6 +1237,7 @@ mod tests {
             text: original,
             selection: (len, len),
             preedit: "",
+            preedit_selection: (0, 0),
         };
         assert!(!u.t.editor_select(guard, (1, 0)), "inside a grapheme");
         assert!(!u.t.editor_replace(guard, 1..3, "x"));
@@ -1173,7 +1272,7 @@ mod tests {
     }
 
     #[test]
-    fn editor_marked_selection_refuses_unrepresentable_caret_and_commits_once() {
+    fn editor_marked_selection_checks_boundaries_and_commits_once() {
         let mut u = ui("ab");
         let s = u.t.editor_state().unwrap();
         let guard = crate::EditorGuard {
@@ -1182,16 +1281,32 @@ mod tests {
             text: "ab",
             selection: (s.cursor, s.anchor),
             preedit: "",
+            preedit_selection: (0, 0),
         };
-        assert!(!u.t.editor_preedit(guard, "日本", (0, 0)));
+        assert!(
+            !u.t.editor_preedit(guard, "日本", (1, 0)),
+            "inside a codepoint"
+        );
         assert_eq!(u.t.preedit(), "");
-        assert!(u.t.editor_preedit(guard, "日本", (6, 6)));
+        assert!(u.t.editor_preedit(guard, "日本", (0, 3)));
         assert!(!u.t.editor_preedit(guard, "x", (1, 1)), "stale composition");
         let marked = crate::EditorGuard {
             preedit: "日本",
+            preedit_selection: (0, 3),
             ..guard
         };
         assert!(!u.t.editor_select(marked, (0, 0)));
+        assert!(
+            !u.t.editor_preedit(
+                crate::EditorGuard {
+                    preedit_selection: (6, 6),
+                    ..marked
+                },
+                "x",
+                (1, 1)
+            ),
+            "stale marked selection"
+        );
         assert!(u.t.editor_replace(marked, 2..2, "日本"));
         assert_eq!(u.t.editor_state().unwrap().text, "ab日本");
         assert_eq!(u.t.preedit(), "");
@@ -1576,6 +1691,98 @@ mod tests {
     }
 
     #[test]
+    fn marked_selection_caret_and_rectangles_use_shaped_run_and_refuse_stale_updates() {
+        let mut u = ui("aXb");
+        u.t.set_input_cursor(u.field, 2);
+        u.t.edit(Edit::Left(true));
+        let epoch = u.t.editor_state().unwrap().epoch;
+        let guard = crate::EditorGuard {
+            owner: u.field,
+            epoch,
+            text: "aXb",
+            selection: (1, 2),
+            preedit: "",
+            preedit_selection: (0, 0),
+        };
+        assert!(
+            !u.t.editor_preedit(guard, "a\u{301}b", (1, 0)),
+            "inside a grapheme"
+        );
+        assert!(u.t.editor_preedit(guard, "abc", (1, 2)));
+        assert!(u.t.editor_state().unwrap().preedit_rects.is_none());
+        let r = screen();
+        u.t.update(&r, &THEME, Rect::new(0, 0, 300, 120));
+        let style = THEME.text_style(TextRole::Body);
+        let i = u.t.slot(u.field).unwrap();
+        let (shift, _) = u.t.input_metrics(i, &r, &THEME);
+        let origin = u.t.input_inner(i, &THEME).x - shift as i32
+            + Renderer::measure_text(&r, "a", &style).w as i32;
+        let caret = fusuma_render::Measure::caret_x(&r, "abc", &style, 1);
+        assert_eq!(u.t.text_cursor().unwrap().x, origin + caret as i32);
+        let mut expected = Vec::new();
+        fusuma_render::Measure::selection_spans(&r, "abc", &style, 1, 2, &mut |a, b| {
+            expected.push((origin + a, (b - a) as u32))
+        });
+        assert!(!expected.is_empty());
+        let state = u.t.editor_state().unwrap();
+        assert_eq!(state.preedit_selection, (1, 2));
+        let actual: Vec<_> = state
+            .preedit_rects
+            .unwrap()
+            .iter()
+            .map(|r| (r.x, r.w))
+            .collect();
+        assert_eq!(actual, expected);
+        assert!(!u.t.editor_preedit(guard, "x", (1, 1)), "stale text");
+        let marked = crate::EditorGuard {
+            preedit: "abc",
+            preedit_selection: (1, 2),
+            ..guard
+        };
+        assert!(u.t.editor_preedit(marked, "abc", (2, 1)));
+        assert!(
+            !u.t.editor_preedit(marked, "abc", (2, 2)),
+            "stale selection"
+        );
+        assert!(u.t.editor_state().unwrap().preedit_rects.is_none());
+    }
+
+    #[test]
+    fn marked_selection_geometry_refuses_span_overflow() {
+        struct Many(Rgba);
+        impl fusuma_render::Measure for Many {
+            fn measure_text(&self, text: &str, style: &TextStyle) -> fusuma_render::Size {
+                Renderer::measure_text(&self.0, text, style)
+            }
+            fn selection_spans(
+                &self,
+                _: &str,
+                _: &TextStyle,
+                _: usize,
+                _: usize,
+                out: &mut dyn FnMut(i32, i32),
+            ) {
+                for x in 0..5 {
+                    out(x * 2, x * 2 + 1);
+                }
+            }
+        }
+        let mut u = ui("ab");
+        let s = u.t.editor_state().unwrap();
+        let guard = crate::EditorGuard {
+            owner: u.field,
+            epoch: s.epoch,
+            text: "ab",
+            selection: (s.cursor, s.anchor),
+            preedit: "",
+            preedit_selection: (0, 0),
+        };
+        assert!(u.t.editor_preedit(guard, "ab", (0, 2)));
+        u.t.update(&Many(screen()), &THEME, Rect::new(0, 0, 300, 120));
+        assert!(u.t.editor_state().unwrap().preedit_rects.is_none());
+    }
+
+    #[test]
     fn regression_preedit_selection_spans_follow_painted_runs() {
         let r = screen();
         let style = THEME.text_style(TextRole::Body);
@@ -1643,34 +1850,28 @@ mod tests {
     }
 
     #[test]
-    fn regression_preedit_selection_paint_moves_with_suffix() {
-        let mut u = ui("ab cd");
-        u.t.set_input_cursor(u.field, 3);
-        u.t.edit(Edit::Left(true));
-        assert_eq!(u.t.selected_text(), Some(" "));
-        u.t.set_preedit("ZZ");
-        let mut r = screen();
-        u.t.update(&r, &THEME, Rect::new(0, 0, 300, 120));
-        let i = u.t.slot(u.field).unwrap();
-        let style = THEME.text_style(TextRole::Body);
-        let width = |s: &str| Renderer::measure_text(&r, s, &style).w;
-        let space = width(" ");
-        assert!(space >= 4);
-        let (shift, _) = u.t.input_metrics(i, &r, &THEME);
-        let x = u.t.input_inner(i, &THEME).x - shift as i32
-            + (width("ab") + width("ZZ") + space / 2) as i32;
-        let line_h = Renderer::measure_text(&r, "M", &style).h;
-        let top = centred(
-            u.t.rect(u.field).unwrap(),
-            fusuma_render::Size::new(0, line_h),
-        )
-        .y;
-        r.clear(THEME.colors.background).unwrap();
-        u.t.paint(&mut r, &THEME).unwrap();
-        assert_eq!(
-            r.pixel(x, top + (line_h / 2) as i32),
-            Some(THEME.colors.primary)
-        );
+    fn regression_preedit_virtually_replaces_selected_committed_range() {
+        let mut selected = ui("abXcd");
+        selected.t.set_input_cursor(selected.field, 3);
+        selected.t.edit(Edit::Left(true));
+        assert_eq!(selected.t.selected_text(), Some("X"));
+        selected.t.set_preedit("ZZ");
+        let mut reference = ui("abcd");
+        reference.t.set_input_cursor(reference.field, 2);
+        reference.t.set_preedit("ZZ");
+        let mut a = screen();
+        let mut b = screen();
+        for (u, r) in [(&mut selected, &mut a), (&mut reference, &mut b)] {
+            u.t.update(r, &THEME, Rect::new(0, 0, 300, 120));
+            r.clear(THEME.colors.background).unwrap();
+            u.t.paint(r, &THEME).unwrap();
+        }
+        assert_eq!(selected.t.text_cursor(), reference.t.text_cursor());
+        for y in 0..120 {
+            for x in 0..300 {
+                assert_eq!(a.pixel(x, y), b.pixel(x, y), "at {x},{y}");
+            }
+        }
     }
 
     #[test]
@@ -1712,6 +1913,55 @@ mod tests {
             u.t.input_metrics(i, &r, &THEME).1,
             fusuma_render::Measure::caret_x(&r, text, &style, at)
         );
+    }
+
+    #[cfg(feature = "q5-shaped-caret-test")]
+    #[test]
+    fn marked_internal_caret_and_selection_use_parley_bidi_geometry() {
+        let mut u = ui("abXcd");
+        u.t.set_input_cursor(u.field, 3);
+        u.t.edit(Edit::Left(true));
+        let guard = crate::EditorGuard {
+            owner: u.field,
+            epoch: u.t.editor_state().unwrap().epoch,
+            text: "abXcd",
+            selection: (2, 3),
+            preedit: "",
+            preedit_selection: (0, 0),
+        };
+        let marked = "אבג";
+        assert!(u.t.editor_preedit(guard, marked, (2, 4)));
+        let mut theme = THEME;
+        theme.fonts.body = fusuma_render::Font::Sans;
+        let style = theme.text_style(TextRole::Body);
+        let mut r = screen();
+        assert!(
+            r.measure_text_ink(marked, Point::new(0, 0), &style)
+                .is_some()
+        );
+        u.t.update(&r, &theme, Rect::new(0, 0, 300, 120));
+        let i = u.t.slot(u.field).unwrap();
+        let (shift, _) = u.t.input_metrics(i, &r, &theme);
+        let origin = u.t.input_inner(i, &theme).x - shift as i32
+            + Renderer::measure_text(&r, "ab", &style).w as i32;
+        assert_eq!(
+            u.t.text_cursor().unwrap().x,
+            origin + Renderer::caret_x(&r, marked, &style, 2) as i32
+        );
+        let mut expected = Vec::new();
+        Renderer::selection_spans(&r, marked, &style, 2, 4, &mut |l, rt| {
+            expected.push((origin + l, (rt - l) as u32))
+        });
+        assert!(!expected.is_empty());
+        let actual: Vec<_> =
+            u.t.editor_state()
+                .unwrap()
+                .preedit_rects
+                .unwrap()
+                .iter()
+                .map(|r| (r.x, r.w))
+                .collect();
+        assert_eq!(actual, expected);
     }
 
     #[cfg(feature = "q5-shaped-caret-test")]

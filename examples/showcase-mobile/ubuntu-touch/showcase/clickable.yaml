@@ -1,0 +1,7 @@
+# Build inside the Focal SDK with an already provisioned Rust 1.90+ target/cache.
+root_dir: ../../../..
+framework: ubuntu-sdk-20.04
+builder: cmake
+src_dir: ${ROOT}/examples/showcase-mobile/ubuntu-touch/showcase
+prebuild: cargo build --manifest-path ${SRC_DIR}/Cargo.toml --locked --offline --jobs 2 --release --target ${ARCH_RUST} --target-dir ${ROOT}/target
+build_args: -DFUSUMA_ROOT=${ROOT} -DFUSUMA_RUST_TARGET=${ARCH_RUST}

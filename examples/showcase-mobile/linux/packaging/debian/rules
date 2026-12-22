@@ -1,0 +1,22 @@
+#!/usr/bin/make -f
+export CARGO_BUILD_JOBS = 2
+export CARGO_NET_OFFLINE = true
+export CARGO_TARGET_DIR = $(CURDIR)/target
+export CARGO_HOME = $(CURDIR)/.cargo-home
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	test -d vendor && test -f .cargo/config.toml
+	grep -Eq '^[[:space:]]*replace-with[[:space:]]*=[[:space:]]*"vendored-sources"' .cargo/config.toml
+	grep -Eq '^[[:space:]]*directory[[:space:]]*=[[:space:]]*"vendor"' .cargo/config.toml
+	cargo pkgid --frozen -p fusuma-showcase-mobile | grep -Fq '#fusuma-showcase-mobile@0.4.0'
+	cargo build --frozen --release -p fusuma-showcase-mobile --bin fusuma-showcase-mobile --features fusuma-platform-desktop/accessibility
+
+override_dh_auto_test:
+	@echo 'Runtime/device acceptance is separate from this native package build.'
+
+override_dh_auto_install:
+	install -Dm755 target/release/fusuma-showcase-mobile debian/fusuma-showcase-mobile/usr/bin/fusuma-showcase-mobile
+	install -Dm644 examples/showcase-mobile/linux/org.fusuma.Showcase.desktop debian/fusuma-showcase-mobile/usr/share/applications/org.fusuma.Showcase.desktop

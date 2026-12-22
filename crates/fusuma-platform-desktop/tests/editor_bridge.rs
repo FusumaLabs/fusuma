@@ -1,0 +1,230 @@
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+use std::task::{Wake, Waker};
+
+use fusuma::{
+    App, EditorGuard, EditorState, Key, NodeId, Pointer, Shell,
+    render::{Rect, Renderer},
+};
+use fusuma_platform_desktop::editor_bridge::{self, Request, Response, SubmitError};
+
+#[derive(Default)]
+struct WakeCounter(AtomicUsize);
+impl Wake for WakeCounter {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+struct Editor {
+    text: String,
+    preedit: String,
+    preedit_selection: (usize, usize),
+    owner: NodeId,
+    epoch: u64,
+    selection: (usize, usize),
+}
+impl Editor {
+    fn matches(&self, guard: EditorGuard<'_>) -> bool {
+        guard.owner == self.owner
+            && guard.epoch == self.epoch
+            && guard.text == self.text
+            && guard.preedit == self.preedit
+            && guard.preedit_selection == self.preedit_selection
+            && guard.selection == self.selection
+    }
+}
+impl App for Editor {
+    fn pointer(&mut self, _: Pointer) {}
+    fn key(&mut self, _: Key) {}
+    fn tick(&mut self, _: u32) -> bool {
+        false
+    }
+    fn frame<R: Renderer>(&mut self, _: &mut R) -> Result<Option<Rect>, R::Error> {
+        Ok(None)
+    }
+    fn editor_state(&self) -> Option<EditorState<'_>> {
+        Some(EditorState {
+            owner: self.owner,
+            epoch: self.epoch,
+            text: &self.text,
+            cursor: self.selection.0,
+            anchor: self.selection.1,
+            preedit: &self.preedit,
+            preedit_selection: self.preedit_selection,
+            preedit_rects: None,
+            caret: None,
+        })
+    }
+    fn editor_replace(
+        &mut self,
+        guard: EditorGuard<'_>,
+        range: std::ops::Range<usize>,
+        text: &str,
+    ) -> bool {
+        if !self.matches(guard)
+            || range.start > range.end
+            || range.end > self.text.len()
+            || !self.text.is_char_boundary(range.start)
+            || !self.text.is_char_boundary(range.end)
+        {
+            return false;
+        }
+        self.text.replace_range(range.clone(), text);
+        self.selection = (range.start + text.len(), range.start + text.len());
+        self.preedit.clear();
+        self.preedit_selection = (0, 0);
+        true
+    }
+    fn editor_preedit(
+        &mut self,
+        guard: EditorGuard<'_>,
+        text: &str,
+        selection: (usize, usize),
+    ) -> bool {
+        if !self.matches(guard)
+            || !text.is_char_boundary(selection.0)
+            || !text.is_char_boundary(selection.1)
+        {
+            return false;
+        }
+        self.preedit = text.to_owned();
+        self.preedit_selection = selection;
+        true
+    }
+}
+
+fn setup() -> (
+    editor_bridge::Client,
+    editor_bridge::Host,
+    Shell<Editor>,
+    Arc<WakeCounter>,
+) {
+    let wake = Arc::new(WakeCounter::default());
+    let (client, host) = editor_bridge::channel(Waker::from(wake.clone()));
+    let editor = Editor {
+        text: "aé".into(),
+        preedit: String::new(),
+        preedit_selection: (0, 0),
+        owner: NodeId::from_raw(1),
+        epoch: 1,
+        selection: (3, 3),
+    };
+    (client, host, Shell::new(editor), wake)
+}
+fn snapshot(
+    client: &editor_bridge::Client,
+    host: &editor_bridge::Host,
+    shell: &mut Shell<Editor>,
+) -> editor_bridge::Snapshot {
+    let reply = client.submit(Request::Snapshot).unwrap();
+    assert!(host.service(shell));
+    match reply.try_recv().unwrap() {
+        Response::Snapshot(Some(state)) => state,
+        _ => panic!("expected editor"),
+    }
+}
+
+#[test]
+fn guarded_composition_and_commit_reject_stale_focus() {
+    let (client, host, mut shell, _) = setup();
+    let initial = snapshot(&client, &host, &mut shell);
+    let reply = client
+        .submit(Request::Preedit {
+            expected: initial.clone(),
+            text: "文".into(),
+            selection: (3, 3),
+        })
+        .unwrap();
+    assert!(host.service(&mut shell));
+    let marked = match reply.try_recv().unwrap() {
+        Response::Edit {
+            accepted: true,
+            snapshot: Some(s),
+        } => s,
+        _ => panic!("preedit refused"),
+    };
+    assert_eq!(marked.preedit, "文");
+    shell.app.epoch += 1;
+    let reply = client
+        .submit(Request::Replace {
+            expected: marked,
+            range: 3..3,
+            text: "文".into(),
+        })
+        .unwrap();
+    assert!(host.service(&mut shell));
+    assert!(matches!(
+        reply.try_recv().unwrap(),
+        Response::Edit {
+            accepted: false,
+            ..
+        }
+    ));
+    assert_eq!(shell.app.text, "aé");
+    let fresh = snapshot(&client, &host, &mut shell);
+    let reply = client
+        .submit(Request::Replace {
+            expected: fresh,
+            range: 3..3,
+            text: "文".into(),
+        })
+        .unwrap();
+    assert!(host.service(&mut shell));
+    assert!(matches!(
+        reply.try_recv().unwrap(),
+        Response::Edit { accepted: true, .. }
+    ));
+    assert_eq!(shell.app.text, "aé文");
+}
+
+#[test]
+fn split_utf8_preedit_refused_without_losing_previous_state() {
+    let (client, host, mut shell, _) = setup();
+    let state = snapshot(&client, &host, &mut shell);
+    let reply = client
+        .submit(Request::Preedit {
+            expected: state,
+            text: "文".into(),
+            selection: (1, 0),
+        })
+        .unwrap();
+    assert!(host.service(&mut shell));
+    assert!(matches!(
+        reply.try_recv().unwrap(),
+        Response::Edit {
+            accepted: false,
+            ..
+        }
+    ));
+    assert_eq!(shell.app.preedit, "");
+}
+
+#[test]
+fn queue_is_bounded_and_closed_host_refuses() {
+    let (client, host, mut shell, wake) = setup();
+    let pending = client.submit(Request::Snapshot).unwrap();
+    assert_eq!(
+        client.submit(Request::Snapshot).unwrap_err(),
+        SubmitError::Busy
+    );
+    assert_eq!(wake.0.load(Ordering::SeqCst), 1);
+    assert!(host.service(&mut shell));
+    assert!(matches!(
+        pending.try_recv().unwrap(),
+        Response::Snapshot(Some(_))
+    ));
+    assert!(!host.service(&mut shell));
+    let pending = client.submit(Request::Snapshot).unwrap();
+    drop(host);
+    assert!(pending.try_recv().is_err());
+    assert_eq!(
+        client.submit(Request::Snapshot).unwrap_err(),
+        SubmitError::Closed
+    );
+}

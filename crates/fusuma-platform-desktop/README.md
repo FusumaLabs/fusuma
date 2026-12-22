@@ -133,6 +133,7 @@ reports an animation.
 - Typing, edit keys, IME and clipboard are tested through the translation functions and the app, not with real
   keystrokes in a window: I could not drive the window's keyboard here. Try the Text page of the showcase.
 - Android NativeActivity content-rectangle changes are checked after each event-loop iteration, including changes without a resize. The host forwards changed insets to the app; actual soft-keyboard behavior and composition still need device verification. Winit 0.30's Android backend ignores caret-area placement and does not forward the NativeActivity content-rectangle notification itself.
+- `editor_bridge` is an opt-in, bounded asynchronous request transport for a native editor adapter. It validates editor state again on the app thread and reports whether an edit was accepted; it is **not wired to Android or an `InputConnection`**. The caller must translate offsets, serialize requests, refresh after unrelated input, and prevent duplicate keyboard events. A dropped response does not cancel an already-running edit; same-value edits restored in the same focus session cannot be detected by the current guard. Native IME behavior and device validation remain open.
 - On Wayland the clipboard needs a compositor with a data-control protocol or falls back to X11.
 
 ## What a chip would draw

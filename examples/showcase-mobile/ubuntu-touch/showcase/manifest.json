@@ -1,0 +1,9 @@
+{
+  "name": "showcase.fusumalabs",
+  "title": "Fusuma showcase",
+  "description": "Fusuma component gallery on Ubuntu Touch",
+  "version": "0.1.0",
+  "framework": "ubuntu-sdk-20.04",
+  "maintainer": "Sorin Albu-Irimies <mihaiirimies@gmail.com>",
+  "hooks": { "showcase": { "apparmor": "apparmor.json", "desktop": "showcase.desktop" } }
+}
