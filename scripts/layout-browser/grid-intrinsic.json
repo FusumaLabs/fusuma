@@ -11,6 +11,9 @@
     {"id":"full_equal", "fixed":20, "fr1":1, "fr2":1, "child_width":100, "gap":0, "margin_left":0, "margin_right":0, "span":3, "last_auto":0},
     {"id":"full_weighted_gap", "fixed":20, "fr1":2, "fr2":1, "child_width":101, "gap":4, "margin_left":2, "margin_right":1, "span":3, "last_auto":0},
     {"id":"partial_auto_tail", "fixed":20, "fr1":1, "fr2":1, "child_width":70, "gap":2, "margin_left":1, "margin_right":1, "span":2, "last_auto":1},
-    {"id":"full_auto_tail", "fixed":20, "fr1":1, "fr2":1, "child_width":90, "gap":2, "margin_left":0, "margin_right":0, "span":3, "last_auto":1}
+    {"id":"full_auto_tail", "fixed":20, "fr1":1, "fr2":1, "child_width":90, "gap":2, "margin_left":0, "margin_right":0, "span":3, "last_auto":1},
+    {"id":"logical_start_ltr", "fixed":20, "fr1":1, "fr2":1, "child_width":55, "gap":0, "margin_left":7, "margin_right":0, "span":2, "last_auto":0, "logical":1},
+    {"id":"logical_end_ltr", "fixed":20, "fr1":1, "fr2":1, "child_width":55, "gap":0, "margin_left":0, "margin_right":7, "span":2, "last_auto":0, "logical":1},
+    {"id":"logical_asymmetric_ltr", "fixed":20, "fr1":2, "fr2":1, "child_width":70, "gap":3, "margin_left":2, "margin_right":9, "span":3, "last_auto":0, "logical":1}
   ]
 }

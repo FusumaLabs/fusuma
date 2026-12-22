@@ -313,6 +313,83 @@ fn regression_hosted_ink_replacement_damages_old_coverage_without_full_screen() 
 }
 
 #[test]
+fn regression_unrelated_dirty_sibling_repaints_unchanged_hosted_overhang() {
+    let (mut tree, mut actual, label, theme) = frame_with_overhang();
+    let root = tree.root().unwrap();
+    // Keep the new sibling away from the first label's signed ink, so this is
+    // genuinely a separate dirty region rather than a sibling overlap case.
+    tree.set_gap(root, 48);
+    tree.update(&actual, &theme, SCREEN);
+    tree.paint_frame(&mut actual, &theme, SCREEN).unwrap();
+    let label_rect = tree.rect(label).unwrap();
+    let overhang = (0..SCREEN.h as i32)
+        .flat_map(|y| (0..SCREEN.w as i32).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let p = Point::new(x, y);
+            !label_rect.contains(p) && actual.pixel(x, y).unwrap() != theme.colors.background
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        !overhang.is_empty(),
+        "the unchanged label must paint real overhang"
+    );
+    let sibling = tree
+        .label(Some(root), "Changed sibling", TextRole::Body)
+        .unwrap();
+    tree.update(&actual, &theme, SCREEN);
+    tree.paint_frame(&mut actual, &theme, SCREEN).unwrap();
+    assert_eq!(
+        tree.rect(label).unwrap(),
+        label_rect,
+        "first label must not move"
+    );
+    let sibling_rect = tree.rect(sibling).unwrap();
+    assert!(
+        overhang.iter().all(|&(x, y)| {
+            !sibling_rect.contains(Point::new(x, y))
+                && actual.pixel(x, y).unwrap() != theme.colors.background
+        }),
+        "the sibling must not cover the first label's ink"
+    );
+    assert!(
+        (sibling_rect.y..sibling_rect.bottom()).any(|y| {
+            (sibling_rect.x..sibling_rect.right())
+                .any(|x| actual.pixel(x, y).unwrap() != theme.colors.background)
+        }),
+        "the changed sibling must contain visible ink"
+    );
+
+    tree.set_text(sibling, " ");
+    tree.update(&actual, &theme, SCREEN);
+    assert_eq!(
+        tree.rect(label).unwrap(),
+        label_rect,
+        "first label must not move"
+    );
+    let damage = tree
+        .paint_frame(&mut actual, &theme, SCREEN)
+        .unwrap()
+        .expect("sibling change");
+    assert_ne!(damage, SCREEN, "unrelated changes must remain bounded");
+    for (x, y) in overhang {
+        let p = Point::new(x, y);
+        assert!(
+            tree.frame_rects().iter().any(|r| r.contains(p)),
+            "old overhang ({x}, {y}) was not repainted"
+        );
+        assert!(
+            damage.contains(p),
+            "old overhang ({x}, {y}) was not presented"
+        );
+    }
+    assert_pixels_equal(
+        &actual,
+        &fresh_frame(&tree, &theme),
+        "unrelated dirty sibling",
+    );
+}
+
+#[test]
 fn regression_hosted_ink_moves_hides_and_returns_without_stale_pixels() {
     let (mut tree, mut actual, label, theme) = frame_with_overhang();
     let original = tree.rect(label).unwrap();

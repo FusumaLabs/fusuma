@@ -12,7 +12,10 @@ export def validate-manifest [m: record] {
     if (($m | columns | sort) != [cases description schema]) or $m.schema != 1 or ($m.cases | is-empty) { fail 'manifest shape' }
     mut ids = []
     for c in $m.cases {
-        if (($c | columns | sort) != [child_width fixed fr1 fr2 gap id last_auto margin_left margin_right span]) { fail 'case fields' }
+        let fields = ($c | columns | sort)
+        if $fields != [child_width fixed fr1 fr2 gap id last_auto margin_left margin_right span] and $fields != [child_width fixed fr1 fr2 gap id last_auto logical margin_left margin_right span] { fail 'case fields' }
+        let logical = ($c | get -o logical | default 0)
+        if (($logical | describe) != 'int') or ($logical not-in [0 1]) { fail 'invalid logical selector' }
         if (($c.id | describe) != 'string') or ($c.id !~ '^[a-z][a-z0-9_]*$') or ($c.id in $ids) { fail 'case id' }
         $ids = ($ids | append $c.id)
         for key in [fixed fr1 fr2 child_width gap margin_left margin_right] {
@@ -26,7 +29,7 @@ export def validate-manifest [m: record] {
     $m
 }
 export def generated [m: record] {
-    let lines = ($m.cases | each {|c| [$c.id $c.fixed $c.fr1 $c.fr2 $c.child_width $c.gap $c.margin_left $c.margin_right $c.span $c.last_auto] | each {|x| $x | into string } | str join "\t" })
+    let lines = ($m.cases | each {|c| [$c.id $c.fixed $c.fr1 $c.fr2 $c.child_width $c.gap $c.margin_left $c.margin_right $c.span $c.last_auto ($c | get -o logical | default 0)] | each {|x| $x | into string } | str join "\t" })
     let tsv = (($lines | str join "\n") + "\n")
     let cases = ($m.cases | to json -r | str replace -a '<' '\u003c')
     let html = (open --raw $TEMPLATE | str replace '__CASES__' $cases)

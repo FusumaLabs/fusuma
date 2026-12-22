@@ -22,7 +22,21 @@ export def both [c: record, fixed: record, alloc: record] {
     use grid-intrinsic.nu grid-compare
     let a = (grid-compare $c.manifest $c.browser $fixed 'box-model' $c.tsv)
     let b = (grid-compare $c.manifest $c.browser $alloc 'box-model,alloc' $c.tsv)
-    {fixed: $a, alloc: $b}
+    mut cross_mode = []
+    for case in $c.manifest.cases {
+        for walk in [toolkit tsubo] {
+            let x = ($fixed | get $walk | get cases | where id == $case.id | get 0.rects)
+            let y = ($alloc | get $walk | get cases | where id == $case.id | get 0.rects)
+            for i in 0..(($x | length) - 1) {
+                for axis in 0..3 {
+                    let left = ($x | get $i | get $axis)
+                    let right = ($y | get $i | get $axis)
+                    if $left != $right { $cross_mode = ($cross_mode | append {walk: $walk, case: $case.id, node: $i, axis: ([x y width height] | get $axis), left: $left, right: $right, comparison: fixed_vs_alloc}) }
+                }
+            }
+        }
+    }
+    {fixed: $a, alloc: $b, cross_mode: $cross_mode}
 }
 
 def main [] { print 'Operator-only Chromium capture and fixed+alloc comparison; see --help.' }
@@ -73,6 +87,6 @@ def 'main compare-both' [manifest_path: path, provenance: path, fixed_path: path
     let fixed = (open $fixed_file); let alloc = (open $alloc_file)
     let differences = (both $c $fixed $alloc)
     {schema: 1, kind: 'grid_both_modes_comparison', capture_sha256: (open --raw $provenance | hash sha256), fixed_sha256: (open --raw $fixed_file | hash sha256), alloc_sha256: (open --raw $alloc_file | hash sha256), tolerance_px: 1, differences: $differences} | to json --indent 2 | save $out
-    if not (($differences.fixed | is-empty) and ($differences.alloc | is-empty)) { fail 'at least one mode differs; inspect report' }
-    print 'PASS: both mode records matched browser within 1px and their walks exactly; capture/build provenance is self-reported'
+    if not (($differences.fixed | is-empty) and ($differences.alloc | is-empty) and ($differences.cross_mode | is-empty)) { fail 'at least one mode or cross-mode comparison differs; inspect report' }
+    print 'PASS: both mode records matched browser within 1px, their walks exactly, and fixed vs alloc exactly; capture/build provenance is self-reported'
 }

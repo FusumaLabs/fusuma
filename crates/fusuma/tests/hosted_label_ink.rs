@@ -120,7 +120,6 @@ fn long_to_short(
     );
     let before = pixels(&incremental);
 
-    let expect_overhang = overhang.is_some();
     if let Some((size, ink)) = overhang {
         assert_eq!(
             (old.w, old.h),
@@ -154,17 +153,7 @@ fn long_to_short(
         .paint_frame(&mut incremental, theme, SCREEN)
         .unwrap()
         .expect("text changed");
-    if expect_overhang {
-        assert_eq!(
-            damage, SCREEN,
-            "hosted overhang conservatively redraws the screen"
-        );
-    } else {
-        assert_ne!(
-            damage, SCREEN,
-            "ordinary clipped/bitmap labels retain partial repaint"
-        );
-    }
+    assert_ne!(damage, SCREEN, "label changes retain bounded damage");
     assert_eq!(
         damage.intersect(&old),
         old,

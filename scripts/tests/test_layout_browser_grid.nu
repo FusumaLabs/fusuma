@@ -13,9 +13,13 @@ def synthetic [m: record] {
 def 'test grid browser: cases are generated but not captured' [] {
     let m = (manifest $MANIFEST)
     let g = (generated $m)
-    assert equal ($m.cases | length) 10
-    assert ($g.tsv | str contains "partial_weighted\t20\t2\t1\t80\t0\t0\t0\t2\t0\n")
-    assert ($g.tsv | str contains "full_auto_tail\t20\t1\t1\t90\t2\t0\t0\t3\t1\n")
+    assert equal ($m.cases | length) 13
+    assert ($g.tsv | str contains "partial_weighted\t20\t2\t1\t80\t0\t0\t0\t2\t0\t0\n")
+    assert ($g.tsv | str contains "full_auto_tail\t20\t1\t1\t90\t2\t0\t0\t3\t1\t0\n")
+    assert ($g.tsv | str contains "logical_asymmetric_ltr\t20\t2\t1\t70\t3\t2\t9\t3\t0\t1\n")
+    assert ($g.html | str contains 'direction:ltr;writing-mode:horizontal-tb')
+    assert ($g.html | str contains 'child.style.marginInlineStart=')
+    assert ($g.html | str contains 'child.style.marginInlineEnd=')
     assert ($g.html | str contains 'minmax(0,')
     assert (not ($g.html | str contains '__CASES__'))
     assert error {|| capture $MANIFEST $OLD }
@@ -31,6 +35,8 @@ def 'test grid browser: span and auto inputs are bounded and emitted' [] {
     assert error {|| validate-manifest ($m | update cases.0.last_auto 2) }
     assert error {|| validate-manifest ($m | update cases.0.fr1 0) }
     assert error {|| validate-manifest ($m | update cases.0.fr2 0) }
+    assert error {|| validate-manifest ($m | update cases.10.logical 2) }
+    assert error {|| validate-manifest ($m | update cases.10.logical '1') }
 }
 def 'test grid browser: comparator rejects stale inputs and mismatched walks' [] {
     let m = (manifest $MANIFEST); let tsv = (generated $m).tsv; let b = (synthetic $m)
@@ -64,7 +70,14 @@ def 'test grid capture: both independent modes must match browser and their two 
     let c = {manifest: $m, browser: $b, tsv: $tsv}
     let fixed = {feature_mode: 'box-model', cases_tsv: $tsv, toolkit: $b, tsubo: $b}
     let alloc = ($fixed | update feature_mode 'box-model,alloc')
-    assert equal (both $c $fixed $alloc) {fixed: [], alloc: []}
+    assert equal (both $c $fixed $alloc) {fixed: [], alloc: [], cross_mode: []}
+    # Both modes can be within one browser pixel and agree within each walk,
+    # yet differ from one another. That must still fail exact mode parity.
+    let close = ($alloc | update toolkit.cases.0.rects.1.2 101 | update tsubo.cases.0.rects.1.2 101)
+    let close_diff = (both $c $fixed $close)
+    assert equal $close_diff.fixed []
+    assert equal $close_diff.alloc []
+    assert equal ($close_diff.cross_mode | length) 2
     assert error {|| both $c $fixed $fixed }
     assert error {|| both $c ($fixed | update cases_tsv 'wrong') $alloc }
     let changed = ($alloc | update tsubo.cases.0.rects.1.2 103)

@@ -48,6 +48,7 @@ fn parse(input: &str) -> Vec<Case> {
             right,
             span,
             last_auto,
+            logical,
         ] = fields.as_slice()
         else {
             panic!("invalid case: {line}")
@@ -66,6 +67,9 @@ fn parse(input: &str) -> Vec<Case> {
             "1" => true,
             _ => panic!("invalid auto selector"),
         };
+        // CSS inline-start/end map to physical left/right only in the template's
+        // explicit horizontal-tb LTR mode. Do not mirror unsupported RTL here.
+        assert!(matches!(*logical, "0" | "1"), "invalid logical selector");
         cases.push(Case {
             id: (*id).into(),
             fixed: fixed.parse().unwrap(),
@@ -86,8 +90,8 @@ fn parse(input: &str) -> Vec<Case> {
 #[test]
 fn grid_fixture_parser_preserves_track_type_and_span() {
     let cases = parse(
-        "partial_weighted\t20\t2\t1\t80\t0\t0\t0\t2\t0\n\
-         full_auto_tail\t20\t1\t1\t90\t2\t0\t0\t3\t1\n",
+        "partial_weighted\t20\t2\t1\t80\t0\t0\t0\t2\t0\t0\n\
+         full_auto_tail\t20\t1\t1\t90\t2\t0\t0\t3\t1\t0\n",
     );
     assert_eq!(cases[0].span, 2);
     assert_eq!(cases[0].tracks()[2], Track::fill(1));
@@ -98,13 +102,19 @@ fn grid_fixture_parser_preserves_track_type_and_span() {
 #[test]
 #[should_panic(expected = "invalid span")]
 fn grid_fixture_parser_rejects_out_of_range_span() {
-    parse("bad\t20\t1\t1\t60\t0\t0\t0\t4\t0\n");
+    parse("bad\t20\t1\t1\t60\t0\t0\t0\t4\t0\t0\n");
 }
 
 #[test]
 #[should_panic(expected = "invalid auto selector")]
 fn grid_fixture_parser_rejects_unknown_track_kind() {
-    parse("bad\t20\t1\t1\t60\t0\t0\t0\t2\t2\n");
+    parse("bad\t20\t1\t1\t60\t0\t0\t0\t2\t2\t0\n");
+}
+
+#[test]
+#[should_panic(expected = "invalid logical selector")]
+fn grid_fixture_parser_rejects_unknown_logical_selector() {
+    parse("bad\t20\t1\t1\t60\t0\t0\t0\t2\t0\t2\n");
 }
 struct Fake;
 impl Measure for Fake {
