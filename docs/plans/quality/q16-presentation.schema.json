@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fusuma.dev/evidence/q16-presentation-v1.schema.json",
+  "title": "Q16 self-reported desktop presentation evidence",
+  "description": "Inventory only. Schema validity does not prove display, provenance, image quality, coverage, or acceptance.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "source_commit", "lockfile_sha256", "executable_sha256", "build", "operator", "font_configuration", "display_requests", "labels"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "source_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "lockfile_sha256": {"$ref": "#/$defs/sha256"},
+    "executable_sha256": {"$ref": "#/$defs/sha256"},
+    "build": {"$ref": "#/$defs/build"},
+    "operator": {"$ref": "#/$defs/nonempty"},
+    "font_configuration": {"$ref": "#/$defs/nonempty"},
+    "display_requests": {
+      "type": "object", "additionalProperties": false,
+      "required": ["100", "125", "150", "175", "200"],
+      "properties": {
+        "100": {"$ref": "#/$defs/displayRequest"},
+        "125": {"$ref": "#/$defs/displayRequest"},
+        "150": {"$ref": "#/$defs/displayRequest"},
+        "175": {"$ref": "#/$defs/displayRequest"},
+        "200": {"$ref": "#/$defs/displayRequest"}
+      }
+    },
+    "labels": {
+      "description": "Keys are theme/text scale percentages, not display scaling; each scale contains all five named samples.",
+      "type": "object", "additionalProperties": false,
+      "required": ["100", "125", "150", "175", "200"],
+      "properties": {
+        "100": {"$ref": "#/$defs/labelSet"},
+        "125": {"$ref": "#/$defs/labelSet"},
+        "150": {"$ref": "#/$defs/labelSet"},
+        "175": {"$ref": "#/$defs/labelSet"},
+        "200": {"$ref": "#/$defs/labelSet"}
+      }
+    }
+  },
+  "$defs": {
+    "nonempty": {"type": "string", "minLength": 1, "pattern": "\\S"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "artifact": {
+      "description": "Relative path and hash of retained original bytes; no independent verification is implied.",
+      "type": "object", "additionalProperties": false,
+      "required": ["path", "sha256", "description"],
+      "properties": {
+        "path": {"$ref": "#/$defs/nonempty"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "description": {"$ref": "#/$defs/nonempty"}
+      }
+    },
+    "build": {
+      "type": "object", "additionalProperties": false,
+      "required": ["command", "features", "toolchain", "target", "backend"],
+      "properties": {
+        "command": {"$ref": "#/$defs/nonempty"},
+        "features": {"type": "array", "items": {"$ref": "#/$defs/nonempty"}, "uniqueItems": true},
+        "toolchain": {"$ref": "#/$defs/nonempty"},
+        "target": {"$ref": "#/$defs/nonempty"},
+        "backend": {"$ref": "#/$defs/nonempty"}
+      }
+    },
+    "displayRequest": {
+      "description": "The enclosing key is the requested OS/window-system scale percentage. Actual scale is independently observed, never inferred from the request.",
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["status", "reason"],
+          "properties": {"status": {"const": "unavailable"}, "reason": {"$ref": "#/$defs/nonempty"}}
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["status", "observed_winit_scale_factor", "observed_scale_source", "os_compositor", "display_identity", "physical_display_pixels", "window_physical_pixels", "window_logical_size", "theme_text_scale_percent", "capture_method", "stationary_screen", "moving_screen", "backing", "probe_log", "visual_review", "capture_time_utc"],
+          "properties": {
+            "status": {"const": "captured"},
+            "observed_winit_scale_factor": {"type": "number", "exclusiveMinimum": 0},
+            "observed_scale_source": {"$ref": "#/$defs/nonempty"},
+            "os_compositor": {"$ref": "#/$defs/nonempty"},
+            "display_identity": {"$ref": "#/$defs/nonempty"},
+            "physical_display_pixels": {"$ref": "#/$defs/dimensions"},
+            "window_physical_pixels": {"$ref": "#/$defs/dimensions"},
+            "window_logical_size": {"$ref": "#/$defs/dimensions"},
+            "theme_text_scale_percent": {"type": "integer", "minimum": 1},
+            "capture_method": {"$ref": "#/$defs/nonempty"},
+            "stationary_screen": {"$ref": "#/$defs/artifact"},
+            "moving_screen": {"$ref": "#/$defs/artifact"},
+            "backing": {"$ref": "#/$defs/artifact"},
+            "probe_log": {"$ref": "#/$defs/artifact"},
+            "visual_review": {"$ref": "#/$defs/review"},
+            "capture_time_utc": {"type": "string", "format": "date-time"}
+          }
+        }
+      ]
+    },
+    "dimensions": {
+      "type": "object", "additionalProperties": false, "required": ["width", "height"],
+      "properties": {"width": {"type": "number", "exclusiveMinimum": 0}, "height": {"type": "number", "exclusiveMinimum": 0}}
+    },
+    "review": {
+      "type": "object", "additionalProperties": false, "required": ["result", "reviewer", "notes"],
+      "properties": {
+        "result": {"enum": ["pass", "fail", "not-reviewed"]},
+        "reviewer": {"$ref": "#/$defs/nonempty"},
+        "notes": {"$ref": "#/$defs/nonempty"}
+      }
+    },
+    "labelSet": {
+      "type": "object", "additionalProperties": false,
+      "required": ["caption_romanian", "caption_hello", "body_overhang", "body_hello", "title_accent"],
+      "properties": {
+        "caption_romanian": {"$ref": "#/$defs/labelCase"},
+        "caption_hello": {"$ref": "#/$defs/labelCase"},
+        "body_overhang": {"$ref": "#/$defs/labelCase"},
+        "body_hello": {"$ref": "#/$defs/labelCase"},
+        "title_accent": {"$ref": "#/$defs/labelCase"}
+      }
+    },
+    "labelCase": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["status", "reason"],
+          "properties": {"status": {"const": "unavailable"}, "reason": {"$ref": "#/$defs/nonempty"}}
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["status", "theme", "selected_face", "direct_reference", "actual_label", "comparison", "comparison_method", "missing_pixels", "inside_differences", "review"],
+          "properties": {
+            "status": {"const": "compared"},
+            "theme": {"$ref": "#/$defs/nonempty"},
+            "selected_face": {"$ref": "#/$defs/nonempty"},
+            "direct_reference": {"$ref": "#/$defs/artifact"},
+            "actual_label": {"$ref": "#/$defs/artifact"},
+            "comparison": {"$ref": "#/$defs/artifact"},
+            "comparison_method": {"$ref": "#/$defs/nonempty"},
+            "missing_pixels": {"type": "integer", "minimum": 0},
+            "inside_differences": {"type": "integer", "minimum": 0},
+            "review": {"$ref": "#/$defs/review"}
+          }
+        }
+      ]
+    }
+  }
+}
