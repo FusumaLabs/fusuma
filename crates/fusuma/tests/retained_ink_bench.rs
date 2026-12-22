@@ -191,6 +191,10 @@ fn retained_ink_workload_checks_real_overhang_and_fresh_pixels() {
 #[test]
 #[ignore = "controlled release-only CPU benchmark; see scripts/bench/retained_ink.md"]
 fn dense_retained_ink_update_probe() {
+    #[allow(
+        clippy::assertions_on_constants,
+        reason = "debug test builds may compile but must not report timings"
+    )]
     assert!(!cfg!(debug_assertions), "run the release executable");
     let samples: usize = std::env::var("Q24_SAMPLES")
         .unwrap_or_else(|_| "30".into())
