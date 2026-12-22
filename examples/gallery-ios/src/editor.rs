@@ -311,6 +311,25 @@ mod tests {
     }
 
     #[test]
+    fn marked_backspace_updates_preedit_without_deleting_committed_selection() {
+        let mut app = Fake::new();
+        let before = Snapshot::capture(&app).unwrap();
+        assert!(before.set_marked(&mut app, "日😀", 3, 3));
+        let marked = Snapshot::capture(&app).unwrap();
+        assert!(marked.set_marked(&mut app, "日", 1, 1));
+        assert_eq!(app.text, "A😀xyZ");
+        assert_eq!(Snapshot::capture(&app).unwrap().document(), "A😀日Z");
+        assert!(!marked.set_marked(&mut app, "", 0, 0), "stale backspace");
+        let remaining = Snapshot::capture(&app).unwrap();
+        assert!(remaining.set_marked(&mut app, "", 0, 0));
+        assert_eq!(
+            app.text, "A😀xyZ",
+            "cancelling marked text preserves selection"
+        );
+        assert_eq!(Snapshot::capture(&app).unwrap().selection(), Some((3, 5)));
+    }
+
+    #[test]
     fn stale_focus_and_selection_refuse_transactions() {
         let mut app = Fake::new();
         let snap = Snapshot::capture(&app).unwrap();

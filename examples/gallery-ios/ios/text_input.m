@@ -12,6 +12,8 @@ static const char *FusumaUTF8(NSString *text) {
     if (!bytes || strlen(bytes) != [text lengthOfBytesUsingEncoding:NSUTF8StringEncoding]) return NULL;
     return bytes;
 }
+
+#import "marked_backspace.h"
 typedef struct Host Host;
 typedef struct Document Document;
 typedef struct { int32_t x, y; uint32_t w, h; } FusumaRect;
@@ -158,6 +160,20 @@ extern bool fusuma_ios_document_hit(const Host *, const Document *, int32_t, int
 - (void)deleteBackward {
     FusumaRange *r = (FusumaRange *)self.selectedTextRange;
     if (![self validRange:r]) { [self resync]; return; }
+    size_t markedStart, markedEnd;
+    FusumaDocument *d = r.first.document;
+    if (fusuma_ios_document_marked(d.raw, &markedStart, &markedEnd)) {
+        if (markedEnd < markedStart || markedEnd > d.text.length ||
+            r.first.offset < markedStart || r.last.offset > markedEnd) { [self resync]; return; }
+        NSString *marked = [d.text substringWithRange:NSMakeRange(markedStart, markedEnd - markedStart)];
+        NSRange selected = NSMakeRange(r.first.offset - markedStart, r.last.offset - r.first.offset);
+        NSRange deleted;
+        if (!FusumaMarkedBackspaceRange(marked, selected, &deleted)) { [self resync]; return; }
+        if (deleted.length == 0) return;
+        NSString *next = [marked stringByReplacingCharactersInRange:deleted withString:@""];
+        [self setMarkedText:next selectedRange:NSMakeRange(deleted.location, 0)];
+        return;
+    }
     if (r.empty && r.first.offset > 0) {
         NSRange character = [r.first.document.text rangeOfComposedCharacterSequenceAtIndex:r.first.offset - 1];
         r = [self range:character.location end:r.first.offset document:r.first.document];

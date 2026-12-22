@@ -1,6 +1,9 @@
 //! The `fusuma-doctor` program.
 
-use fusuma_doctor::{System, builtin, examine, fixes, json, parse, render};
+use fusuma_doctor::{
+    System, builtin, examine, fixes, json, parse, read_target_layer, render, select_targets,
+    user_targets_path,
+};
 use std::io::IsTerminal;
 use std::process::ExitCode;
 
@@ -12,6 +15,8 @@ usage: fusuma-doctor [fix] [AREA...] [--yes] [--json] [--checks FILE] [--no-colo
                 ubuntu-touch, esp, embedded...); include core to check Rust as well.
                 A missing piece or unsupported host in a named area fails the run.
                 With none named, everything is shown; core and desktop are enforced.
+  Project defaults: .fusuma/targets.toml (project) overrides the user targets.toml.
+  Named AREA arguments override both; selection is not platform verification.
   --checks FILE add or replace areas from a TOML file (the shape of the built-in checks.toml)
   fix           show the commands that install what is missing; with --yes, run them
   --yes         run the commands of `fix` (without it nothing is changed)
@@ -75,7 +80,21 @@ fn run() -> Result<ExitCode, String> {
         }
         return Ok(ExitCode::SUCCESS);
     }
-    let report = examine(&checks, &System::new(), &named)?;
+    let user_path = user_targets_path();
+    let project_path = std::path::Path::new(".fusuma/targets.toml");
+    let user = user_path
+        .as_deref()
+        .map(read_target_layer)
+        .transpose()?
+        .flatten();
+    let project = read_target_layer(project_path)?;
+    let selected = select_targets(
+        &checks,
+        user_path.as_deref().zip(user.as_deref()),
+        project.as_deref().map(|text| (project_path, text)),
+        &named,
+    )?;
+    let report = examine(&checks, &System::new(), &selected)?;
     if fix {
         return Ok(run_fixes(&fixes(&report), yes));
     }

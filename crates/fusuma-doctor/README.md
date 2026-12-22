@@ -30,3 +30,15 @@ takes a `Probe`, so the rules are tested against a made-up machine.
 ## Licence
 
 MIT.
+
+## Project target defaults
+
+To check a project's chosen targets without repeating them on every invocation, create `.fusuma/targets.toml` in the current directory:
+
+```toml
+targets = ["core", "android", "ios"]
+```
+
+The optional user default is `$XDG_CONFIG_HOME/fusuma/targets.toml` (or `~/.config/fusuma/targets.toml`; on Windows, `%APPDATA%/fusuma/targets.toml`). Each file replaces the preceding list: **user → project → explicit command areas**. With no files or named areas, the existing all-area report and its default enforcement are unchanged. `--list` lists areas independently of target defaults. `--checks` areas are available to the configuration too. The file is read-only and its targets must be nonempty, unique, and known; invalid files are errors, even when a command overrides them. An explicitly selected target unsupported on the current host fails. Schema for editors: [`targets.schema.json`](targets.schema.json).
+
+Choosing a target expresses project intent. It does **not** certify implementation, a successful build, simulator, or device acceptance; JSON readiness remains prerequisite presence only. Project discovery does not search parent directories: run doctor from the project root.

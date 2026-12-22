@@ -542,3 +542,61 @@ fn a_synthetic_ready_click_host_still_does_not_claim_build_or_device() {
         assert!(j.contains(key), "{j}");
     }
 }
+
+#[test]
+fn project_targets_override_user_and_command_overrides_project() {
+    use fusuma_doctor::select_targets;
+    use std::path::Path;
+    let c = builtin();
+    let user = Some((Path::new("user.toml"), "targets = ['android']"));
+    let project = Some((
+        Path::new("project.toml"),
+        "targets = ['ios', 'linux-phone']",
+    ));
+    assert_eq!(
+        select_targets(&c, None, None, &[]).unwrap(),
+        Vec::<String>::new()
+    );
+    assert_eq!(select_targets(&c, user, None, &[]).unwrap(), ["android"]);
+    assert_eq!(
+        select_targets(&c, user, project, &[]).unwrap(),
+        ["ios", "linux-phone"]
+    );
+    assert_eq!(
+        select_targets(&c, user, project, &["web".into()]).unwrap(),
+        ["web"]
+    );
+    let selected = select_targets(&c, user, project, &[]).unwrap();
+    let report = examine(&c, &machine(Os::Linux, &[]), &selected).unwrap();
+    assert!(
+        !report.ok(),
+        "an iOS target on Linux must fail rather than be skipped"
+    );
+    assert_eq!(area(&report, "ios").verdict(), Verdict::NotHere);
+}
+
+#[test]
+fn invalid_target_layers_are_named_and_never_ignored_even_when_overridden() {
+    use fusuma_doctor::select_targets;
+    use std::path::Path;
+    let c = builtin();
+    for input in [
+        "targets = []",
+        "targets = ['typo']",
+        "targets = ['ios', 'ios']",
+        "target = ['ios']",
+        "targets = ['ios']\nextra = true",
+        "targets = 4",
+    ] {
+        let error = select_targets(
+            &c,
+            None,
+            Some((Path::new("app/.fusuma/targets.toml"), input)),
+            &["web".into()],
+        )
+        .unwrap_err();
+        assert!(error.contains("app/.fusuma/targets.toml"), "{error}");
+    }
+    let unknown = select_targets(&c, None, None, &["missing".into()]).unwrap();
+    assert!(examine(&c, &machine(Os::Linux, &[]), &unknown).is_err());
+}
