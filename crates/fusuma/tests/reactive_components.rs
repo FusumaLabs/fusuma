@@ -2554,13 +2554,10 @@ fn regression_tonal_icon_button_fits_and_keeps_interaction_and_idle() {
     ] {
         for colors in [palette.dark, palette.light] {
             for density in [fusuma::Density::Compact, fusuma::Density::Comfortable] {
-                // The built-in bitmap face is wider than the default linked fonts.
-                let widths = if cfg!(feature = "text") {
-                    [120, 160]
-                } else {
-                    [160, 200]
-                };
-                for width in widths {
+                // Keep the 120px case even if a particular font/theme needs ellipsis.
+                // The wider cases must still keep the complete icon and label whenever
+                // their measured content fits; 200px is our full-content control.
+                for width in [120, 160, 200] {
                     let theme = base.with_colors(colors).with_density(density);
                     let bounds = Rect::new(0, 0, width, 120);
                     let mut tree = Tree::<8>::new();
@@ -2593,11 +2590,23 @@ fn regression_tonal_icon_button_fits_and_keeps_interaction_and_idle() {
                     let text_w = screen
                         .measure_text("Share", &theme.text_style(fusuma::TextRole::Body))
                         .w;
-                    let pad = theme.m3.map_or(theme.pad_md(), |m| m.size.button_padding);
-                    assert!(
-                        rect.w >= icon_w + theme.spacing.sm + text_w + 2 * pad,
-                        "full icon and label fit {width}: {rect:?}"
-                    );
+                    let pad = theme.m3.map_or(theme.pad_md(), |m| {
+                        u32::try_from(
+                            (u64::from(m.size.button_padding) * u64::from(theme.m3_scale) + 50)
+                                / 100,
+                        )
+                        .unwrap_or(u32::MAX)
+                    });
+                    let needed = icon_w + theme.spacing.sm + text_w + 2 * pad;
+                    if width >= needed || width == 200 {
+                        assert!(
+                            rect.w >= needed,
+                            "full icon and label: theme={base:?} density={density:?} \
+                             viewport={width} icon={icon_w} gap={} text={text_w} pad={pad} \
+                             needed={needed} rect={rect:?}",
+                            theme.spacing.sm,
+                        );
+                    }
                     assert!(rect.right() <= tree.rect(root).unwrap().right());
                     let sample = Point::new(rect.x + (rect.w / 2) as i32, rect.y + 2);
                     assert_eq!(

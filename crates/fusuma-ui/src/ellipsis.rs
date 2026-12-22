@@ -234,6 +234,68 @@ mod tests {
         }
     }
 
+    #[test]
+    fn tonal_icon_button_uses_the_measured_room_for_full_or_ellipsized_text() {
+        use crate::{ButtonVariant, Density};
+        use fusuma_icons::Icon;
+
+        for (name, theme) in [
+            ("fusuma", Theme::FUSUMA),
+            ("cyberdeck", Theme::CYBERDECK),
+            ("glass", Theme::GLASS),
+            ("material3", Theme::MATERIAL3),
+        ] {
+            for density in [Density::Compact, Density::Comfortable] {
+                let theme = theme.with_density(density);
+                for width in [120, 160, 200] {
+                    let mut r = Said(sumie::new(width, 120).unwrap(), Vec::new(), Vec::new());
+                    let icon = Icon::Share;
+                    let mut glyph_buf = [0; 4];
+                    let glyph: &str = icon.glyph().encode_utf8(&mut glyph_buf);
+                    let body = theme.text_style(TextRole::Body);
+                    let icon_w = r.measure_text(glyph, &theme.text_style(TextRole::Icon)).w;
+                    let text_w = r.measure_text("Share", &body).w;
+                    let pad = theme
+                        .m3
+                        .map_or(theme.pad_md(), |m| theme.m3_px(m.size.button_padding));
+                    let mut tree = Tree::<8>::new();
+                    let root = tree.column(None, Style::new()).unwrap();
+                    let button = tree
+                        .button_with_icon(Some(root), icon, "Share", ButtonVariant::Tonal)
+                        .unwrap();
+                    tree.set_style(button, Style::new().width(Length::Fixed(width)));
+                    tree.update(&r, &theme, Rect::new(0, 0, width, 120));
+                    tree.paint(&mut r, &theme).unwrap();
+                    let rect = tree.rect(button).unwrap();
+                    let room = rect.w.saturating_sub(pad.saturating_mul(2));
+                    let text_room = room.saturating_sub(icon_w.saturating_add(theme.spacing.sm));
+                    let mark_w = r.measure_text(DOTS, &body).w;
+                    let diagnostic = format!(
+                        "theme={name} density={density:?} viewport={width} icon={icon_w} gap={} text={text_w} pad={pad} rect={rect:?} text_room={text_room} mark={mark_w} drawn={:?}",
+                        theme.spacing.sm, r.1
+                    );
+                    eprintln!("{diagnostic}");
+                    assert!(icon_w > 0 && text_w > 0, "{diagnostic}");
+                    assert_eq!(r.1.len(), 2, "{diagnostic}");
+                    assert_eq!(r.1[0], glyph, "{diagnostic}");
+                    let drawn = &r.1[1];
+                    if width == 200 {
+                        assert_eq!(drawn, "Share", "wide control: {diagnostic}");
+                    }
+                    if text_w <= text_room {
+                        assert_eq!(drawn, "Share", "{diagnostic}");
+                    } else if mark_w > 0 && mark_w <= text_room {
+                        assert!(drawn.ends_with(DOTS), "{diagnostic}");
+                        assert!(r.measure_text(drawn, &body).w <= text_room, "{diagnostic}");
+                    } else {
+                        // `shortened` keeps the original when even the mark cannot fit.
+                        assert_eq!(drawn, "Share", "{diagnostic}");
+                    }
+                }
+            }
+        }
+    }
+
     #[cfg(feature = "q2-label-probe")]
     #[test]
     fn q2_observes_the_same_ellipsized_label_as_the_renderer() {
