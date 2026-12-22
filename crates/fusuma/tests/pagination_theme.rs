@@ -67,7 +67,7 @@ fn wide_pagination_uses_theme_gap_and_keeps_actions() {
 fn narrow_row_keeps_automatic_flow_shrink_across_theme_rebuilds() {
     let mut tree = Tree::<24>::new();
     let root = tree
-        .row(None, Style::new().width(Length::Fixed(240)))
+        .row(None, Style::new().width(Length::Fixed(200)))
         .unwrap();
     let sibling = tree
         .spacer(Some(root), Style::new().width(Length::Fixed(80)))
@@ -96,12 +96,23 @@ fn narrow_row_keeps_automatic_flow_shrink_across_theme_rebuilds() {
             flow.right() <= parent.right(),
             "flow lost its row shrink: {flow:?} in {parent:?}"
         );
-        let first = tree.first_child(bar).unwrap();
-        let first_rect = tree.rect(first).unwrap();
+        let visible: Vec<_> = tree
+            .children(bar)
+            .filter(|child| !tree.is_hidden(*child))
+            .collect();
+        assert_eq!(visible.len(), 5, "two arrows and three page buttons");
+        let width_sum: u32 = visible.iter().map(|id| tree.rect(*id).unwrap().w).sum();
+        let one_line = width_sum + (visible.len() as u32 - 1) * theme.component_spacing().sm;
+        let room = (parent.right() - sibling_rect.right()) as u32;
         assert!(
-            tree.children(bar)
-                .filter(|child| !tree.is_hidden(*child))
-                .any(|child| tree.rect(child).unwrap().y > first_rect.y),
+            one_line > room,
+            "fixture must require wrapping: {one_line}px needed, {room}px available"
+        );
+        let first_rect = tree.rect(visible[0]).unwrap();
+        assert!(
+            visible
+                .iter()
+                .any(|child| tree.rect(*child).unwrap().y > first_rect.y),
             "narrow flow must wrap"
         );
     }
