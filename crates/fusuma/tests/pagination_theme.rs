@@ -82,7 +82,8 @@ fn narrow_row_keeps_automatic_flow_shrink_across_theme_rebuilds() {
     for theme in [small, large, small] {
         host.sync_themed(&mut tree, Some(root), &view, &theme)
             .unwrap();
-        tree.update(&CellMeasure, &theme, BOUNDS);
+        // Root layout takes its width from the viewport, not its Style width.
+        tree.update(&CellMeasure, &theme, Rect::new(0, 0, 200, BOUNDS.h));
         let bar = tree.next_sibling(sibling).unwrap();
         if let Some(old) = id {
             assert_eq!(old, bar);
