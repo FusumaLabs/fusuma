@@ -3511,6 +3511,19 @@ impl<const N: usize> Tree<N> {
         }
     }
 
+    /// Changes the gap between a node's children, preserving all other style settings.
+    ///
+    /// Like [`Style::gap`], the value is held to `u16::MAX`. A separately specified row gap
+    /// is unchanged; the default row gap continues to follow this gap.
+    pub fn set_gap(&mut self, id: NodeId, gap: u32) {
+        let Some(i) = self.slot(id) else { return };
+        let style = self.nodes[i].style.gap(gap);
+        if self.nodes[i].style != style {
+            self.nodes[i].style = style;
+            self.request(i, Flags::LAYOUT | Flags::PAINT);
+        }
+    }
+
     /// Changes the look of a button.
     pub fn set_variant(&mut self, id: NodeId, variant: ButtonVariant) {
         let Some(i) = self.slot(id) else { return };
@@ -3702,6 +3715,66 @@ impl<const N: usize> Tree<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn set_gap_changes_only_the_gap_and_ignores_stale_handles() {
+        let mut tree = Tree::<8>::new();
+        let row = tree.row(None, Style::new()).unwrap();
+        let flow = tree
+            .flow(Some(row), Style::new().gap(4).padding(7))
+            .unwrap();
+        let i = tree.slot(flow).unwrap();
+        let before = tree.nodes[i].style;
+        #[cfg(feature = "box-model")]
+        assert_eq!(before.shrink_of(), 1, "row flows receive automatic shrink");
+        tree.update(
+            &crate::CellMeasure,
+            &crate::Theme::FUSUMA,
+            fusuma_render::Rect::new(0, 0, 100, 100),
+        );
+        assert!(!tree.nodes[i].own.has(Flags::LAYOUT));
+        tree.set_gap(flow, 4);
+        assert!(
+            !tree.nodes[i].own.has(Flags::LAYOUT),
+            "unchanged gap does not request layout"
+        );
+        tree.set_gap(flow, 17);
+        assert!(tree.nodes[i].own.has(Flags::LAYOUT));
+        assert_eq!(tree.nodes[i].style, before.gap(17));
+        tree.set_gap(flow, u32::MAX);
+        assert_eq!(tree.nodes[i].style, before.gap(u32::MAX));
+        assert_eq!(tree.nodes[i].style.gap, u16::MAX);
+        assert!(tree.remove(flow));
+        let replacement = tree.row(Some(row), Style::new().gap(9)).unwrap();
+        let replacement_slot = tree.slot(replacement).unwrap();
+        let replacement_style = tree.nodes[replacement_slot].style;
+        tree.set_gap(flow, 1);
+        assert_eq!(tree.nodes[replacement_slot].style, replacement_style);
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn set_gap_keeps_explicit_row_gap_and_automatic_flow_shrink() {
+        let mut tree = Tree::<8>::new();
+        let row = tree.row(None, Style::new()).unwrap();
+        let flow = tree
+            .flow(Some(row), Style::new().gap(4).row_gap(12))
+            .unwrap();
+        let i = tree.slot(flow).unwrap();
+        let before = tree.nodes[i].style;
+        assert_eq!(before.shrink_of(), 1);
+        tree.set_gap(flow, 7);
+        assert_eq!(tree.nodes[i].style, before.gap(7));
+        assert_eq!(tree.nodes[i].style.shrink_of(), 1);
+        assert_eq!(tree.nodes[i].style.row_gap_px(), 12);
+        let col = tree.column(Some(row), Style::new()).unwrap();
+        let under_col = tree.flow(Some(col), Style::new().gap(4)).unwrap();
+        let ci = tree.slot(under_col).unwrap();
+        assert_eq!(tree.nodes[ci].style.shrink_of(), 0);
+        tree.set_gap(under_col, 9);
+        assert_eq!(tree.nodes[ci].style.shrink_of(), 0);
+        assert_eq!(tree.nodes[ci].style.row_gap_px(), 9);
+    }
 
     #[test]
     fn small_text_cuts_on_a_character_boundary_and_keeps_short_text() {

@@ -510,6 +510,7 @@ pub const fn pagination<M>(current: u32, total: u32, on_page: fn(u32) -> M) -> P
 
 impl<M: Clone> Pagination<M> {
     fn sync<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        cx.tree.set_gap(node, cx.theme.component_spacing().sm);
         let total = self.total.max(1);
         let c = self.current.clamp(1, total);
         let Some(prev) = cx.tree.first_child(node) else {
@@ -567,9 +568,12 @@ impl<M: Clone> View<M> for Pagination<M> {
         parent: Option<NodeId>,
     ) -> Result<NodeId, BuildError> {
         // The buttons go onto a second line when the width is narrow (a phone), rather than off the screen.
-        let bar = cx
-            .tree
-            .flow(parent, Style::new().gap(4).align(CrossAlign::Center))?;
+        let bar = cx.tree.flow(
+            parent,
+            Style::new()
+                .gap(cx.theme.component_spacing().sm)
+                .align(CrossAlign::Center),
+        )?;
         let prev = cx
             .tree
             .button(Some(bar), "", fusuma_ui::ButtonVariant::Secondary)?;

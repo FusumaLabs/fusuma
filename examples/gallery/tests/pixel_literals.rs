@@ -8,6 +8,7 @@ const PIXEL_CALLS: &[(&str, usize)] = &[
     (".padding(", 0),
     (".padding_sides(", 0),
     (".gap(", 0),
+    (".set_gap(", 1),
     (".boxed(", 0),
     (".size(", 0),
     (".fill(", 0),
@@ -36,77 +37,72 @@ const COMPONENT_LITERAL_DEBT: &[(usize, &str, &str)] = &[
         "accordion body inset and gap",
     ),
     (243, ".gap(4)", "accordion outer gap"),
+    (678, ".padding(6)", "steps circle inset"),
     (
-        572,
-        ".flow(parent, Style::new().gap(4).align(CrossAlign::Center))?;",
-        "pagination gap",
-    ),
-    (674, ".padding(6)", "steps circle inset"),
-    (
-        708,
+        712,
         ".row(parent, Style::new().gap(6).align(CrossAlign::Center))?;",
         "steps gap",
     ),
-    (718, ".height(Length::Fixed(1))", "steps rule thickness"),
+    (722, ".height(Length::Fixed(1))", "steps rule thickness"),
     (
-        1022,
+        1026,
         "row((star(1), star(2), star(3), star(4), star(5))).gap(2)",
         "rating gap",
     ),
     (
-        1065,
+        1069,
         ".width(Length::Fixed(if on { 10 } else { 6 }))",
         "page dots width by state",
     ),
     (
-        1066,
+        1070,
         ".height(Length::Fixed(if on { 10 } else { 6 }))",
         "page dots height by state",
     ),
     (
-        1087,
+        1091,
         ".row(parent, Style::new().gap(6).align(CrossAlign::Center))?;",
         "page dots gap",
     ),
-    (1137, ".gap(8)", "carousel controls gap"),
-    (1140, ".gap(8)", "carousel content gap"),
-    (1186, ".width(Length::Fixed(10))", "timeline dot width"),
-    (1187, ".height(Length::Fixed(10))", "timeline dot height"),
+    (1141, ".gap(8)", "carousel controls gap"),
+    (1144, ".gap(8)", "carousel content gap"),
+    (1190, ".width(Length::Fixed(10))", "timeline dot width"),
+    (1191, ".height(Length::Fixed(10))", "timeline dot height"),
     (
-        1225,
+        1229,
         ".row(Some(col), Style::new().gap(8).align(CrossAlign::Stretch))?;",
         "timeline row gap",
     ),
-    (1233, ".width(Length::Fixed(2))", "timeline rule width"),
+    (1237, ".width(Length::Fixed(2))", "timeline rule width"),
     (
-        1237,
+        1241,
         "let texts = cx.tree.column(Some(item), Style::new().gap(2))?;",
         "timeline text gap",
     ),
     (
-        1776,
+        1780,
         "sprite(art).boxed(36, 27),",
         "tile artwork bounding box",
     ),
-    (1780, ".gap(4)", "tile child gap"),
-    (1781, ".padding(8)", "tile inset"),
+    (1784, ".gap(4)", "tile child gap"),
+    (1785, ".padding(8)", "tile inset"),
     (
-        1995,
+        1999,
         "row(()).width(Length::Fixed(depth.saturating_mul(16))),",
         "tree item indentation step",
     ),
     (
-        2008,
+        2012,
         ".width(Length::Fixed(40))",
         "tree item fold control slot",
     ),
-    (2012, ".gap(2)", "tree item gap"),
+    (2016, ".gap(2)", "tree item gap"),
     (
-        2053,
+        2057,
         "row(()).width(Length::Fixed(depth.saturating_mul(16))),",
         "navigation row indentation step",
     ),
-    (2060, ".gap(4)", "navigation row gap"),
+    (2064, ".gap(4)", "navigation row gap"),
 ];
 
 /// Mask strings and comments so examples and labels do not look like Rust calls or dimensions.
@@ -389,6 +385,20 @@ fn regression_navigation_and_table_styles_have_no_pixel_literals() {
 }
 
 #[test]
+fn regression_pagination_uses_theme_gap_without_literal_pixels() {
+    let source = include_str!("../../../crates/fusuma/src/reactive/components.rs");
+    let body = source
+        .split_once("impl<M: Clone> Pagination<M> {")
+        .expect("pagination exists")
+        .1;
+    let body = body
+        .split_once("\nimpl<M> ViewMarker for Pagination<M>")
+        .expect("pagination ends")
+        .0;
+    assert!(unmarked(body).is_empty());
+}
+
+#[test]
 fn regression_components_pixel_literals_are_accounted_for() {
     let source = include_str!("../../../crates/fusuma/src/reactive/components.rs");
     let problems = unmarked(source);
@@ -408,6 +418,8 @@ fn regression_components_pixel_literals_are_accounted_for() {
 #[test]
 fn detector_rejects_an_unmarked_literal_and_accepts_explained_examples() {
     assert_eq!(unmarked("row(()).padding(37);").len(), 1);
+    assert_eq!(unmarked("tree.set_gap(node, 37);").len(), 1);
+    assert!(unmarked("tree.set_gap(node, theme.spacing.sm);").is_empty());
     assert_eq!(unmarked("sprite(ART).boxed(37, 40);").len(), 1);
     assert_eq!(unmarked("row(()).pin(Pin::TopLeft, 3, 5);").len(), 1);
     assert_eq!(unmarked("row(()).gap(37); // px: ").len(), 1);
