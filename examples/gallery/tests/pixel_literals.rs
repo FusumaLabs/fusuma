@@ -36,91 +36,77 @@ const COMPONENT_LITERAL_DEBT: &[(usize, &str, &str)] = &[
         "accordion body inset and gap",
     ),
     (243, ".gap(4)", "accordion outer gap"),
-    (304, ".padding(2)", "segmented container inset"),
-    (305, ".gap(2)", "segmented container gap"),
     (
-        381,
-        ".row(parent, Style::new().gap(4).align(CrossAlign::Center))?;",
-        "breadcrumbs gap",
-    ),
-    (
-        565,
+        572,
         ".flow(parent, Style::new().gap(4).align(CrossAlign::Center))?;",
         "pagination gap",
     ),
-    (667, ".padding(6)", "steps circle inset"),
+    (674, ".padding(6)", "steps circle inset"),
     (
-        701,
+        708,
         ".row(parent, Style::new().gap(6).align(CrossAlign::Center))?;",
         "steps gap",
     ),
-    (711, ".height(Length::Fixed(1))", "steps rule thickness"),
+    (718, ".height(Length::Fixed(1))", "steps rule thickness"),
     (
-        1015,
+        1022,
         "row((star(1), star(2), star(3), star(4), star(5))).gap(2)",
         "rating gap",
     ),
     (
-        1058,
+        1065,
         ".width(Length::Fixed(if on { 10 } else { 6 }))",
         "page dots width by state",
     ),
     (
-        1059,
+        1066,
         ".height(Length::Fixed(if on { 10 } else { 6 }))",
         "page dots height by state",
     ),
     (
-        1080,
+        1087,
         ".row(parent, Style::new().gap(6).align(CrossAlign::Center))?;",
         "page dots gap",
     ),
-    (1130, ".gap(8)", "carousel controls gap"),
-    (1133, ".gap(8)", "carousel content gap"),
-    (1179, ".width(Length::Fixed(10))", "timeline dot width"),
-    (1180, ".height(Length::Fixed(10))", "timeline dot height"),
+    (1137, ".gap(8)", "carousel controls gap"),
+    (1140, ".gap(8)", "carousel content gap"),
+    (1186, ".width(Length::Fixed(10))", "timeline dot width"),
+    (1187, ".height(Length::Fixed(10))", "timeline dot height"),
     (
-        1218,
+        1225,
         ".row(Some(col), Style::new().gap(8).align(CrossAlign::Stretch))?;",
         "timeline row gap",
     ),
-    (1226, ".width(Length::Fixed(2))", "timeline rule width"),
+    (1233, ".width(Length::Fixed(2))", "timeline rule width"),
     (
-        1230,
+        1237,
         "let texts = cx.tree.column(Some(item), Style::new().gap(2))?;",
         "timeline text gap",
     ),
     (
-        1281,
-        "Style::new().padding(4).background(match row {",
-        "table cell inset",
-    ),
-    (
-        1769,
+        1776,
         "sprite(art).boxed(36, 27),",
         "tile artwork bounding box",
     ),
-    (1773, ".gap(4)", "tile child gap"),
-    (1774, ".padding(8)", "tile inset"),
-    (1951, ".gap(2)", "combobox suggestions gap"),
-    (1954, ".gap(2)", "combobox input gap"),
+    (1780, ".gap(4)", "tile child gap"),
+    (1781, ".padding(8)", "tile inset"),
     (
-        1986,
+        1995,
         "row(()).width(Length::Fixed(depth.saturating_mul(16))),",
         "tree item indentation step",
     ),
     (
-        1999,
+        2008,
         ".width(Length::Fixed(40))",
         "tree item fold control slot",
     ),
-    (2003, ".gap(2)", "tree item gap"),
+    (2012, ".gap(2)", "tree item gap"),
     (
-        2044,
+        2053,
         "row(()).width(Length::Fixed(depth.saturating_mul(16))),",
         "navigation row indentation step",
     ),
-    (2051, ".gap(4)", "navigation row gap"),
+    (2060, ".gap(4)", "navigation row gap"),
 ];
 
 /// Mask strings and comments so examples and labels do not look like Rust calls or dimensions.
@@ -364,6 +350,7 @@ fn regression_theme_aware_composed_components_have_no_pixel_literals() {
         "dismissible_alert",
         "code_block",
         "code_view",
+        "combobox",
     ] {
         let marker = format!("pub fn {name}");
         let body = source.split_once(&marker).expect("component exists").1;
@@ -385,6 +372,20 @@ fn regression_kbd_style_has_no_pixel_literals() {
         .expect("key cap style ends")
         .0;
     assert!(unmarked(body).is_empty());
+}
+
+#[test]
+fn regression_navigation_and_table_styles_have_no_pixel_literals() {
+    let source = include_str!("../../../crates/fusuma/src/reactive/components.rs");
+    for (marker, end) in [
+        ("impl<M: Clone> Segmented<'_, M> {", "\n    fn sync"),
+        ("impl<M: Clone> Breadcrumbs<'_, M> {", "\n    fn sync"),
+        ("    fn cell_style(", "\n    fn sync"),
+    ] {
+        let body = source.split_once(marker).expect("component style exists").1;
+        let style = body.split_once(end).expect("component style ends").0;
+        assert!(unmarked(style).is_empty(), "{marker}");
+    }
 }
 
 #[test]

@@ -280,7 +280,18 @@ pub const fn segmented<'a, M>(
 }
 
 impl<M: Clone> Segmented<'_, M> {
+    fn style(theme: &fusuma_ui::Theme) -> Style {
+        Style::new()
+            .padding(theme.component_spacing().xs)
+            .gap(theme.component_spacing().xs)
+            .width(Length::Fill(1))
+            .align(CrossAlign::Stretch)
+            .background(Surface::Raised)
+            .round(Round::Medium)
+    }
+
     fn sync<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        cx.tree.set_style(node, Self::style(cx.theme));
         let mut at = cx.tree.first_child(node);
         for (i, label) in self.labels.iter().enumerate() {
             let Some(id) = at else { break };
@@ -298,16 +309,7 @@ impl<M: Clone> View<M> for Segmented<'_, M> {
         cx: &mut Cx<'_, M, N, K>,
         parent: Option<NodeId>,
     ) -> Result<NodeId, BuildError> {
-        let bar = cx.tree.row(
-            parent,
-            Style::new()
-                .padding(2)
-                .gap(2)
-                .width(Length::Fill(1))
-                .align(CrossAlign::Stretch)
-                .background(Surface::Raised)
-                .round(Round::Medium),
-        )?;
+        let bar = cx.tree.row(parent, Self::style(cx.theme))?;
         for (i, label) in self.labels.iter().enumerate() {
             let id = cx.tree.list_item(Some(bar), label, i == self.selected)?;
             cx.tree.set_style(id, Style::new().width(Length::Fill(1)));
@@ -353,7 +355,14 @@ pub const fn breadcrumbs<'a, M>(
 }
 
 impl<M: Clone> Breadcrumbs<'_, M> {
+    fn style(theme: &fusuma_ui::Theme) -> Style {
+        Style::new()
+            .gap(theme.component_spacing().sm)
+            .align(CrossAlign::Center)
+    }
+
     fn sync<const N: usize, const K: usize>(&self, cx: &mut Cx<'_, M, N, K>, node: NodeId) {
+        cx.tree.set_style(node, Self::style(cx.theme));
         let mut at = cx.tree.first_child(node);
         for (i, part) in self.parts.iter().enumerate() {
             if i > 0 {
@@ -376,9 +385,7 @@ impl<M: Clone> View<M> for Breadcrumbs<'_, M> {
         cx: &mut Cx<'_, M, N, K>,
         parent: Option<NodeId>,
     ) -> Result<NodeId, BuildError> {
-        let bar = cx
-            .tree
-            .row(parent, Style::new().gap(4).align(CrossAlign::Center))?;
+        let bar = cx.tree.row(parent, Self::style(cx.theme))?;
         for (i, part) in self.parts.iter().enumerate() {
             if i > 0 {
                 cx.tree.label(Some(bar), "/", TextRole::Caption)?;
@@ -1276,9 +1283,9 @@ impl Table<'_> {
         u8::try_from(self.headers.len().clamp(1, 255)).unwrap_or(1)
     }
 
-    fn cell_style(row: usize) -> Style {
+    fn cell_style(row: usize, theme: &fusuma_ui::Theme) -> Style {
         // Row 0 is the header.
-        Style::new().padding(4).background(match row {
+        Style::new().padding(theme.pad_sm()).background(match row {
             0 => Surface::Border,
             r if r % 2 == 1 => Surface::None,
             _ => Surface::Raised,
@@ -1295,7 +1302,7 @@ impl Table<'_> {
         for row in 0..=self.rows.len() {
             for col in 0..cols {
                 let Some(cell) = at else { return };
-                cx.tree.set_style(cell, Self::cell_style(row));
+                cx.tree.set_style(cell, Self::cell_style(row, cx.theme));
                 if let Some(l) = cx.tree.first_child(cell) {
                     let t = if row == 0 {
                         self.headers.get(col).copied()
@@ -1326,7 +1333,7 @@ impl<M: Clone> View<M> for Table<'_> {
         )?;
         for row in 0..=self.rows.len() {
             for _ in 0..self.cols() {
-                let cell = cx.tree.row(Some(grid), Self::cell_style(row))?;
+                let cell = cx.tree.row(Some(grid), Self::cell_style(row, cx.theme))?;
                 cx.tree.label(
                     Some(cell),
                     "",
@@ -1936,23 +1943,25 @@ pub fn combobox<'a, M: Clone + 'a>(
     suggestions: &'a [&'a str],
     on_pick: fn(usize) -> M,
 ) -> impl View<M> + 'a {
-    let slot = move |i: usize| {
-        let name = suggestions.get(i).copied();
-        show(
-            name.is_some(),
-            button(name.unwrap_or("")).on_press(on_pick(i)),
-        )
-    };
-    column((
-        text_field(value)
-            .placeholder(placeholder)
-            .on_input(on_input),
-        column((slot(0), slot(1), slot(2), slot(3), slot(4)))
-            .gap(2)
-            .align(CrossAlign::Stretch),
-    ))
-    .gap(2)
-    .align(CrossAlign::Stretch)
+    Themed(move |theme: &fusuma_ui::Theme| {
+        let slot = move |i: usize| {
+            let name = suggestions.get(i).copied();
+            show(
+                name.is_some(),
+                button(name.unwrap_or("")).on_press(on_pick(i)),
+            )
+        };
+        column((
+            text_field(value)
+                .placeholder(placeholder)
+                .on_input(on_input),
+            column((slot(0), slot(1), slot(2), slot(3), slot(4)))
+                .gap(theme.component_spacing().xs)
+                .align(CrossAlign::Stretch),
+        ))
+        .gap(theme.component_spacing().xs)
+        .align(CrossAlign::Stretch)
+    })
 }
 
 /// One row of a tree: indented by `depth`, a triangle that opens and closes it when it has children (`expanded` is `Some`), and
