@@ -17,13 +17,19 @@ struct Case {
     gap: u8,
     left: u8,
     right: u8,
+    span: u8,
+    last_auto: bool,
 }
 impl Case {
     fn tracks(&self) -> [Track; 3] {
         [
             Track::fixed(self.fixed),
             Track::fill(self.fr1),
-            Track::fill(self.fr2),
+            if self.last_auto {
+                Track::AUTO
+            } else {
+                Track::fill(self.fr2)
+            },
         ]
     }
 }
@@ -31,7 +37,19 @@ fn parse(input: &str) -> Vec<Case> {
     let mut cases = Vec::new();
     for line in input.lines() {
         let fields: Vec<_> = line.split('\t').collect();
-        let [id, fixed, fr1, fr2, width, gap, left, right] = fields.as_slice() else {
+        let [
+            id,
+            fixed,
+            fr1,
+            fr2,
+            width,
+            gap,
+            left,
+            right,
+            span,
+            last_auto,
+        ] = fields.as_slice()
+        else {
             panic!("invalid case: {line}")
         };
         assert!(
@@ -41,6 +59,13 @@ fn parse(input: &str) -> Vec<Case> {
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
         );
         assert!(!cases.iter().any(|c: &Case| c.id == *id), "duplicate case");
+        let span: u8 = span.parse().unwrap();
+        assert!((1..=3).contains(&span), "invalid span");
+        let last_auto = match *last_auto {
+            "0" => false,
+            "1" => true,
+            _ => panic!("invalid auto selector"),
+        };
         cases.push(Case {
             id: (*id).into(),
             fixed: fixed.parse().unwrap(),
@@ -50,10 +75,36 @@ fn parse(input: &str) -> Vec<Case> {
             gap: gap.parse().unwrap(),
             left: left.parse().unwrap(),
             right: right.parse().unwrap(),
+            span,
+            last_auto,
         });
     }
     assert!(!cases.is_empty());
     cases
+}
+
+#[test]
+fn grid_fixture_parser_preserves_track_type_and_span() {
+    let cases = parse(
+        "partial_weighted\t20\t2\t1\t80\t0\t0\t0\t2\t0\n\
+         full_auto_tail\t20\t1\t1\t90\t2\t0\t0\t3\t1\n",
+    );
+    assert_eq!(cases[0].span, 2);
+    assert_eq!(cases[0].tracks()[2], Track::fill(1));
+    assert_eq!(cases[1].span, 3);
+    assert_eq!(cases[1].tracks()[2], Track::AUTO);
+}
+
+#[test]
+#[should_panic(expected = "invalid span")]
+fn grid_fixture_parser_rejects_out_of_range_span() {
+    parse("bad\t20\t1\t1\t60\t0\t0\t0\t4\t0\n");
+}
+
+#[test]
+#[should_panic(expected = "invalid auto selector")]
+fn grid_fixture_parser_rejects_unknown_track_kind() {
+    parse("bad\t20\t1\t1\t60\t0\t0\t0\t2\t2\n");
 }
 struct Fake;
 impl Measure for Fake {
@@ -81,7 +132,7 @@ fn toolkit(c: &Case) -> Vec<Rect> {
             Style::new()
                 .width(Length::Fixed(u32::from(c.width)))
                 .height(Length::Fixed(10))
-                .span(2)
+                .span(c.span)
                 .margin_sides(c.left, 0, c.right, 0),
         )
         .unwrap();
@@ -153,7 +204,7 @@ fn generic(c: &Case) -> Vec<Rect> {
             Plain {
                 width: Length::Fixed(u32::from(c.width)),
                 height: Length::Fixed(10),
-                span: 2,
+                span: c.span,
                 margin: [u32::from(c.left), 0, u32::from(c.right), 0],
                 ..Plain::DEFAULT
             },

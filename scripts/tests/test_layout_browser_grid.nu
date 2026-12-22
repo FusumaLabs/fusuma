@@ -1,7 +1,7 @@
 #!/usr/bin/env nu
 use std/assert
 use runner.nu *
-use ../layout-browser/grid-intrinsic.nu [manifest generated capture grid-compare]
+use ../layout-browser/grid-intrinsic.nu [manifest validate-manifest generated capture grid-compare]
 const ROOT = (path self | path dirname | path join '..' 'layout-browser')
 const MANIFEST = ($ROOT | path join 'grid-intrinsic.json')
 const OLD = ($ROOT | path join 'captures' 'chrome-154-provenance.json')
@@ -12,12 +12,24 @@ def synthetic [m: record] {
 def 'test grid browser: cases are generated but not captured' [] {
     let m = (manifest $MANIFEST)
     let g = (generated $m)
-    assert equal ($m.cases | length) 4
-    assert ($g.tsv | str contains "partial_weighted\t20\t2\t1\t80\t0\t0\t0\n")
+    assert equal ($m.cases | length) 10
+    assert ($g.tsv | str contains "partial_weighted\t20\t2\t1\t80\t0\t0\t0\t2\t0\n")
+    assert ($g.tsv | str contains "full_auto_tail\t20\t1\t1\t90\t2\t0\t0\t3\t1\n")
     assert ($g.html | str contains 'minmax(0,')
     assert (not ($g.html | str contains '__CASES__'))
     assert error {|| capture $MANIFEST $OLD }
     assert error {|| capture $MANIFEST ($ROOT | path join 'captures' 'missing-grid.json') }
+}
+def 'test grid browser: span and auto inputs are bounded and emitted' [] {
+    let m = (manifest $MANIFEST)
+    let g = (generated $m)
+    assert ($g.html | str contains "gridColumn:`span ${c.span}`")
+    assert ($g.html | str contains "c.last_auto ? 'auto'")
+    assert error {|| validate-manifest ($m | update cases.0.span 0) }
+    assert error {|| validate-manifest ($m | update cases.0.span 4) }
+    assert error {|| validate-manifest ($m | update cases.0.last_auto 2) }
+    assert error {|| validate-manifest ($m | update cases.0.fr1 0) }
+    assert error {|| validate-manifest ($m | update cases.0.fr2 0) }
 }
 def 'test grid browser: comparator rejects stale inputs and mismatched walks' [] {
     let m = (manifest $MANIFEST); let tsv = (generated $m).tsv; let b = (synthetic $m)

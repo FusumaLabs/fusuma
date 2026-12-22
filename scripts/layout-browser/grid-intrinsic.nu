@@ -6,11 +6,13 @@ const TEMPLATE = ($DIR | path join '..' '..' 'crates' 'fusuma-platform-web' 'tes
 
 def fail [s: string] { error make {msg: $'UNVERIFIED: ($s)'} }
 export def manifest [path: path] {
-    let m = (open $path)
+    validate-manifest (open $path)
+}
+export def validate-manifest [m: record] {
     if (($m | columns | sort) != [cases description schema]) or $m.schema != 1 or ($m.cases | is-empty) { fail 'manifest shape' }
     mut ids = []
     for c in $m.cases {
-        if (($c | columns | sort) != [child_width fixed fr1 fr2 gap id margin_left margin_right]) { fail 'case fields' }
+        if (($c | columns | sort) != [child_width fixed fr1 fr2 gap id last_auto margin_left margin_right span]) { fail 'case fields' }
         if (($c.id | describe) != 'string') or ($c.id !~ '^[a-z][a-z0-9_]*$') or ($c.id in $ids) { fail 'case id' }
         $ids = ($ids | append $c.id)
         for key in [fixed fr1 fr2 child_width gap margin_left margin_right] {
@@ -18,11 +20,13 @@ export def manifest [path: path] {
             if (($n | describe) != 'int') or $n < 0 or $n > 255 { fail $'invalid ($key)' }
         }
         if $c.fr1 == 0 or $c.fr2 == 0 { fail 'zero fraction' }
+        if (($c.span | describe) != 'int') or $c.span < 1 or $c.span > 3 { fail 'invalid span' }
+        if (($c.last_auto | describe) != 'int') or ($c.last_auto not-in [0 1]) { fail 'invalid auto selector' }
     }
     $m
 }
 export def generated [m: record] {
-    let lines = ($m.cases | each {|c| [$c.id $c.fixed $c.fr1 $c.fr2 $c.child_width $c.gap $c.margin_left $c.margin_right] | each {|x| $x | into string } | str join "\t" })
+    let lines = ($m.cases | each {|c| [$c.id $c.fixed $c.fr1 $c.fr2 $c.child_width $c.gap $c.margin_left $c.margin_right $c.span $c.last_auto] | each {|x| $x | into string } | str join "\t" })
     let tsv = (($lines | str join "\n") + "\n")
     let cases = ($m.cases | to json -r | str replace -a '<' '\u003c')
     let html = (open --raw $TEMPLATE | str replace '__CASES__' $cases)

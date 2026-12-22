@@ -1,10 +1,16 @@
 {
   "schema": 1,
-  "description": "PROPOSED, UNCAPTURED: one partial-span child in an intrinsic fixed-plus-fractional grid. Coordinates include root, grid, child.",
+  "description": "PROPOSED, UNCAPTURED: one explicit-width child in an intrinsic fixed/fractional/content grid. Coordinates include root, grid, child.",
   "cases": [
-    {"id":"partial_equal", "fixed":20, "fr1":1, "fr2":1, "child_width":60, "gap":0, "margin_left":0, "margin_right":0},
-    {"id":"partial_weighted", "fixed":20, "fr1":2, "fr2":1, "child_width":80, "gap":0, "margin_left":0, "margin_right":0},
-    {"id":"partial_margins", "fixed":20, "fr1":1, "fr2":1, "child_width":55, "gap":0, "margin_left":2, "margin_right":3},
-    {"id":"partial_gap", "fixed":20, "fr1":1, "fr2":1, "child_width":65, "gap":5, "margin_left":0, "margin_right":0}
+    {"id":"partial_equal", "fixed":20, "fr1":1, "fr2":1, "child_width":60, "gap":0, "margin_left":0, "margin_right":0, "span":2, "last_auto":0},
+    {"id":"partial_weighted", "fixed":20, "fr1":2, "fr2":1, "child_width":80, "gap":0, "margin_left":0, "margin_right":0, "span":2, "last_auto":0},
+    {"id":"partial_margins", "fixed":20, "fr1":1, "fr2":1, "child_width":55, "gap":0, "margin_left":2, "margin_right":3, "span":2, "last_auto":0},
+    {"id":"partial_gap", "fixed":20, "fr1":1, "fr2":1, "child_width":65, "gap":5, "margin_left":0, "margin_right":0, "span":2, "last_auto":0},
+    {"id":"partial_fractional", "fixed":20, "fr1":3, "fr2":2, "child_width":64, "gap":1, "margin_left":1, "margin_right":0, "span":2, "last_auto":0},
+    {"id":"partial_weighted_reverse", "fixed":17, "fr1":1, "fr2":3, "child_width":62, "gap":3, "margin_left":0, "margin_right":0, "span":2, "last_auto":0},
+    {"id":"full_equal", "fixed":20, "fr1":1, "fr2":1, "child_width":100, "gap":0, "margin_left":0, "margin_right":0, "span":3, "last_auto":0},
+    {"id":"full_weighted_gap", "fixed":20, "fr1":2, "fr2":1, "child_width":101, "gap":4, "margin_left":2, "margin_right":1, "span":3, "last_auto":0},
+    {"id":"partial_auto_tail", "fixed":20, "fr1":1, "fr2":1, "child_width":70, "gap":2, "margin_left":1, "margin_right":1, "span":2, "last_auto":1},
+    {"id":"full_auto_tail", "fixed":20, "fr1":1, "fr2":1, "child_width":90, "gap":2, "margin_left":0, "margin_right":0, "span":3, "last_auto":1}
   ]
 }
