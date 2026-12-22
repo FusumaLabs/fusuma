@@ -391,7 +391,7 @@ impl<M: Clone> View<M> for Breadcrumbs<'_, M> {
                 cx.tree.label(Some(bar), "/", TextRole::Caption)?;
             }
             if i + 1 < self.parts.len() {
-                cx.tree.list_item(Some(bar), part, false)?;
+                cx.tree.list_action(Some(bar), part)?;
             } else {
                 cx.tree.label(Some(bar), part, TextRole::Body)?;
             }

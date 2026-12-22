@@ -84,3 +84,29 @@ fn cached_navigation_revisits_theme_changes() {
     check(&lazy(&0, || segmented(&LABELS, 1, choose)), true, 0);
     check(&lazy(&0, || breadcrumbs(&LABELS, choose)), false, 0);
 }
+
+#[test]
+fn breadcrumb_actions_repeat_without_rebuild_and_through_unchanged_lazy_sync() {
+    let mut tree = Tree::<32>::new();
+    let root = tree
+        .column(None, Style::new().width(Length::Fixed(900)))
+        .unwrap();
+    let mut host = Host::<u32, 16>::new();
+    let view = lazy(&0, || breadcrumbs(&LABELS, choose));
+    host.sync_themed(&mut tree, Some(root), &view, &Theme::FUSUMA)
+        .unwrap();
+    tree.update(&CellMeasure, &Theme::FUSUMA, BOUNDS);
+    let bar = tree.first_child(root).unwrap();
+    let first = tree.first_child(bar).unwrap();
+    let sem = tree.semantic(first).unwrap();
+    assert_eq!(sem.role, fusuma_ui::Role::Button);
+    assert_eq!(sem.selected, None);
+    assert_eq!(tap(&mut tree, &host, first), Some(0));
+    assert_eq!(tap(&mut tree, &host, first), Some(0));
+    host.sync_themed(&mut tree, Some(root), &view, &Theme::FUSUMA)
+        .unwrap();
+    assert_eq!(tree.first_child(bar), Some(first));
+    tree.update(&CellMeasure, &Theme::FUSUMA, BOUNDS);
+    assert_eq!(tap(&mut tree, &host, first), Some(0));
+    assert_eq!(tree.semantic(first).unwrap().selected, None);
+}

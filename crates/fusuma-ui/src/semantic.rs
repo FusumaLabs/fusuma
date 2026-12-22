@@ -419,9 +419,12 @@ impl<const N: usize> Tree<N> {
                 selected,
                 icon,
                 hierarchy,
+                action,
             } => (
                 if hierarchy.is_some() {
                     Role::TreeItem
+                } else if *action {
+                    Role::Button
                 } else {
                     Role::ListItem
                 },
@@ -429,7 +432,7 @@ impl<const N: usize> Tree<N> {
                 "",
                 *icon,
                 None,
-                Some(*selected),
+                if *action { None } else { Some(*selected) },
                 None,
             ),
             Kind::Tab {

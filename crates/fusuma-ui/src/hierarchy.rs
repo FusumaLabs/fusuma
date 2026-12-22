@@ -97,7 +97,12 @@ impl<const N: usize> Tree<N> {
         ) {
             return;
         }
-        let Kind::ListItem { hierarchy, .. } = &mut self.nodes[i].kind else {
+        let Kind::ListItem {
+            hierarchy,
+            action: false,
+            ..
+        } = &mut self.nodes[i].kind
+        else {
             return;
         };
         let value = Some(RowMeta { depth, expanded });

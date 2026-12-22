@@ -86,7 +86,7 @@ impl<const N: usize> Tree<N> {
             return;
         }
         let kind = match self.nodes[i].kind {
-            Kind::Button { .. } => Some(ActionKind::Clicked),
+            Kind::Button { .. } | Kind::ListItem { action: true, .. } => Some(ActionKind::Clicked),
             Kind::Checkbox { checked: on, .. } | Kind::Switch { on, .. } => {
                 self.set_flag(i, !on);
                 Some(ActionKind::Toggled(!on))
@@ -173,6 +173,9 @@ impl<const N: usize> Tree<N> {
     /// actions report what the user did.
     pub fn set_checked(&mut self, id: NodeId, on: bool) {
         let Some(i) = self.slot(id) else { return };
+        if matches!(self.nodes[i].kind, Kind::ListItem { action: true, .. }) {
+            return;
+        }
         if matches!(
             self.nodes[i].kind,
             Kind::Radio { .. } | Kind::ListItem { .. } | Kind::Tab { .. }
@@ -849,6 +852,7 @@ impl<const N: usize> Tree<N> {
                 selected,
                 icon,
                 hierarchy,
+                ..
             } => {
                 let state = self.widget_state(i);
                 let mut look = theme.item_in(n.class, state, selected);

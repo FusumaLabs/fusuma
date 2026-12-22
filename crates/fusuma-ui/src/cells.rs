@@ -829,6 +829,7 @@ impl<const N: usize> Tree<N> {
                 selected,
                 icon,
                 hierarchy,
+                ..
             } => {
                 let (fg, bg) = if disabled {
                     (c.text_disabled, None)

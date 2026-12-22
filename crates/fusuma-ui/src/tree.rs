@@ -1376,6 +1376,8 @@ pub(crate) enum Kind {
     ListItem {
         text: SmallText,
         selected: bool,
+        /// An action row activates repeatedly without joining the selection group.
+        action: bool,
         /// An icon before the text.
         icon: Option<Icon>,
         /// Hierarchy metadata, present only for a native tree row.
@@ -1622,7 +1624,12 @@ impl Kind {
         match self {
             Self::Checkbox { checked, .. } | Self::Radio { checked, .. } => Some(checked),
             Self::Switch { on, .. } => Some(on),
-            Self::ListItem { selected, .. } | Self::Tab { selected, .. } => Some(selected),
+            Self::ListItem {
+                selected,
+                action: false,
+                ..
+            }
+            | Self::Tab { selected, .. } => Some(selected),
             _ => None,
         }
     }
@@ -2666,6 +2673,7 @@ impl<const N: usize> Tree<N> {
             Kind::ListItem {
                 text: SmallText::new(text),
                 selected: false,
+                action: false,
                 icon: None,
                 hierarchy: None,
             },
@@ -2675,6 +2683,31 @@ impl<const N: usize> Tree<N> {
             self.set_checked(id, true);
         }
         Ok(id)
+    }
+
+    /// Adds a list-styled action that sends [`ActionKind::Clicked`] on every activation.
+    ///
+    /// Unlike [`Self::list_item`], this does not select itself or clear sibling selections.
+    /// Its accessible role is a button, and it has no selected state.
+    ///
+    /// # Errors
+    /// [`BuildError`] when the node cannot be added there.
+    pub fn list_action(
+        &mut self,
+        parent: Option<NodeId>,
+        text: &str,
+    ) -> Result<NodeId, BuildError> {
+        self.add(
+            parent,
+            Kind::ListItem {
+                text: SmallText::new(text),
+                selected: false,
+                action: true,
+                icon: None,
+                hierarchy: None,
+            },
+            Style::DEFAULT,
+        )
     }
 
     /// Adds a scroll container: a column that clips its children to itself and scrolls them when they are
