@@ -2130,27 +2130,24 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
     };
     let fixed_h = |px: u32| styled(Style::new().height(Length::Fixed(px)), spacer());
     let fixed_w = |px: u32| styled(Style::new().width(Length::Fixed(px)), spacer());
-    let framed = if ins.max() == 0 {
-        Either::First(page_column.width(Length::Fill(1)).height(Length::Fill(1)))
-    } else {
-        Either::Second(
-            column((
-                fixed_h(ins.top),
-                row((
-                    fixed_w(ins.left),
-                    page_column.width(Length::Fill(1)),
-                    fixed_w(ins.right),
-                ))
-                .height(Length::Fill(1))
-                .align(CrossAlign::Stretch),
-                fixed_h(ins.bottom),
-            ))
-            .width(Length::Fill(1))
-            .height(Length::Fill(1))
-            .align(CrossAlign::Stretch)
-            .background(backdrop),
-        )
-    };
+    // Keep the frame mounted even when every inset is zero. Switching view variants
+    // when an on-screen keyboard appears would replace the page subtree and blur
+    // its focused editor; zero-sized spacers keep its identity across that change.
+    let framed = column((
+        fixed_h(ins.top),
+        row((
+            fixed_w(ins.left),
+            page_column.width(Length::Fill(1)),
+            fixed_w(ins.right),
+        ))
+        .height(Length::Fill(1))
+        .align(CrossAlign::Stretch),
+        fixed_h(ins.bottom),
+    ))
+    .width(Length::Fill(1))
+    .height(Length::Fill(1))
+    .align(CrossAlign::Stretch)
+    .background(backdrop);
 
     // The confirmation dialog: closed until the Delete button opens it.
     let confirm = named(
@@ -5948,7 +5945,8 @@ mod tests {
         assert!(App::wants_text(&s), "system inset must not discard focus");
         let content = s.find(wid::CONTENT).unwrap();
         let viewport = s.rect_of(content).unwrap();
-        let field = s.widgets().field.unwrap();
+        let inset_field = s.widgets().field.unwrap();
+        assert_eq!(field, inset_field, "insets must preserve editor identity");
         let rect = s.rect_of(field).unwrap();
         let offset = s.tree().scroll_offset(content).unwrap();
         s.app
@@ -5965,6 +5963,19 @@ mod tests {
         App::edit(&mut s, fusuma::Edit::End(false));
         App::text(&mut s, "!");
         assert_eq!(s.tree().text(field), Some("Hello!"));
+        App::screen(&mut s, screen);
+        s.frame(&mut r).unwrap();
+        assert_eq!(
+            s.widgets().field,
+            Some(field),
+            "closing keyboard must preserve editor identity"
+        );
+        assert!(
+            App::wants_text(&s),
+            "closing keyboard must not discard focus"
+        );
+        App::text(&mut s, "?");
+        assert_eq!(s.tree().text(field), Some("Hello!?"));
     }
 
     #[test]
