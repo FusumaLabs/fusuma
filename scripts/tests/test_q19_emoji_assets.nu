@@ -3,6 +3,8 @@ use std/assert
 use runner.nu *
 use ../ci/q19_emoji_assets.nu [inspect-sfnt inspect-asset]
 
+const SCRIPT = (path self | path dirname | path join '..' 'ci' 'q19_emoji_assets.nu')
+
 # Minimal synthetic COLR v1: header, one table directory entry and two bytes.
 def fake-font [] { 0x[00 01 00 00 00 01 00 00 00 00 00 00 43 4f 4c 52 00 00 00 00 00 00 00 1c 00 00 00 02 00 01] }
 
@@ -48,7 +50,7 @@ def 'test Q19 asset: pin change and symlink fail' [] {
 }
 
 def 'test Q19 CLI: missing asset never passes' [] {
-    let script = (path self | path dirname | path join '..' 'ci' 'q19_emoji_assets.nu')
+    let script = $SCRIPT
     let fail = (do { ^nu --no-config-file $script verify /absent/cbdt /absent/colr /absent/sbix /absent/ofl /absent/dist /absent/art } | complete)
     assert ($fail.exit_code != 0)
     assert ($fail.stdout | is-empty)
@@ -57,7 +59,7 @@ def 'test Q19 CLI: missing asset never passes' [] {
 def 'test Q19 CLI: malformed and forged receipts fail' [] {
     let dir = (mktemp -d | path expand --strict)
     let path = ($dir | path join receipt.json)
-    let script = (path self | path dirname | path join '..' 'ci' 'q19_emoji_assets.nu')
+    let script = $SCRIPT
     '{"schema":1,"schema":1}' | save $path
     let duplicate = (do { ^nu --no-config-file $script recheck $path } | complete)
     assert ($duplicate.exit_code != 0)

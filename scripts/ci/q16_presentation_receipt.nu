@@ -7,7 +7,7 @@ const CASES = ['caption_romanian' 'caption_hello' 'body_overhang' 'body_hello' '
 
 def fail [message: string] { error make {msg: $message} }
 def fields [value: any, names: list<string>, context: string] {
-    if ($value | describe) != 'record' or ($value | columns | sort) != ($names | sort) { fail $'($context): missing or unexpected fields' }
+    if ($value | describe --detailed | get type) != 'record' or ($value | columns | sort) != ($names | sort) { fail $'($context): missing or unexpected fields' }
 }
 def text [value: any, context: string] {
     if ($value | describe) != 'string' or ($value | str trim | is-empty) { fail $'($context): nonempty string required' }

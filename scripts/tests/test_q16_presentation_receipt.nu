@@ -53,11 +53,11 @@ def 'test Q16: complete inventory is never presented as acceptance' [] {
 
 def 'test Q16: incomplete results remain open' [] {
     let f = (fixture)
-    let r = ($f.record | update display_requests.125 {status: unavailable, reason: 'host does not expose this factor'} | update labels.150.body_overhang.review.result not-reviewed | update labels.200.title_accent.missing_pixels 1)
+    let r = ($f.record | update display_requests."125" {status: unavailable, reason: 'host does not expose this factor'} | update labels."150".body_overhang.review.result not-reviewed | update labels."200".title_accent.missing_pixels 1)
     let got = (checked $f $r)
     assert equal $got.state incomplete
     assert equal ($got.open | length) 3
-    assert error {|| checked $f ($r | update display_requests.125.reason ' ') }
+    assert error {|| checked $f ($r | update display_requests."125".reason ' ') }
     rm -r $f.root
 }
 
@@ -68,11 +68,11 @@ def 'test Q16: wrong identity paths bytes scale and duplicates fail closed' [] {
     assert error {|| checked $f ($r | update source_commit ('a' | fill -w 40 -c 'a')) }
     assert error {|| checked $f ($r | update lockfile_sha256 ('0' | fill -w 64 -c '0')) }
     assert error {|| verify ($r | to json --raw | into binary) $COMMIT $f.lock ('changed' | into binary) $f.root }
-    assert error {|| checked $f ($r | update display_requests.125.observed_winit_scale_factor 2.0) }
-    assert error {|| checked $f ($r | update display_requests.100.moving_screen $r.display_requests.100.stationary_screen) }
-    assert error {|| checked $f ($r | update labels.100.body_hello.actual_label.path '../outside.png') }
-    assert error {|| checked $f ($r | update labels.100.body_hello.actual_label.sha256 ('0' | fill -w 64 -c '0')) }
-    assert error {|| checked $f ($r | update labels.100.body_hello.review.result 'maybe') }
+    assert error {|| checked $f ($r | update display_requests."125".observed_winit_scale_factor 2.0) }
+    assert error {|| checked $f ($r | update display_requests."100".moving_screen $r.display_requests."100".stationary_screen) }
+    assert error {|| checked $f ($r | update labels."100".body_hello.actual_label.path '../outside.png') }
+    assert error {|| checked $f ($r | update labels."100".body_hello.actual_label.sha256 ('0' | fill -w 64 -c '0')) }
+    assert error {|| checked $f ($r | update labels."100".body_hello.review.result 'maybe') }
     assert error {|| checked $f ($r | upsert unexpected true) }
     let duplicate = ($r | to json --raw | str replace '"schema_version":1' '"schema_version":1,"schema_version":1')
     assert error {|| verify ($duplicate | into binary) $COMMIT $f.lock $f.exe $f.root }
@@ -86,10 +86,10 @@ def 'test Q16: link and non-PNG capture are rejected' [] {
     let outside = (^mktemp -d | str trim | path expand --strict)
     $PNG | save --raw ($outside | path join outside.png)
     ^ln -s ($outside | path join outside.png) ($f.root | path join link.png)
-    let linked = ($f.record | update display_requests.100.stationary_screen.path link.png | update display_requests.100.stationary_screen.sha256 ($PNG | hash sha256))
+    let linked = ($f.record | update display_requests."100".stationary_screen.path link.png | update display_requests."100".stationary_screen.sha256 ($PNG | hash sha256))
     assert error {|| checked $f $linked }
     let not_png = (saved $f.root fake.png ('text' | into binary))
-    assert error {|| checked $f ($f.record | update display_requests.100.stationary_screen $not_png) }
+    assert error {|| checked $f ($f.record | update display_requests."100".stationary_screen $not_png) }
     rm -r $f.root $outside
 }
 

@@ -101,6 +101,8 @@ def checked [cbdt: string, colr: string, sbix: string, ofl: string, distributor:
     $first
 }
 
+def main [] { error make {msg: 'use verify or recheck'} }
+
 def 'main verify' [cbdt: string, colr: string, sbix: string, ofl: string, distributor: string, artwork: string] {
     checked $cbdt $colr $sbix $ofl $distributor $artwork | to json --indent 2
 }
