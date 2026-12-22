@@ -87,6 +87,54 @@ fn unrelated_scroll_sibling_cannot_clip_title_ink() {
     assert_pixels(&left, &right, "unrelated scroll sibling");
 }
 
+#[test]
+fn scrolling_a_disjoint_viewport_keeps_title_ink_and_reuses_pixels() {
+    let theme = Theme::FUSUMA.scaled(150);
+    let mut tree = Tree::<8>::new();
+    let root = tree
+        .column(None, Style::new().padding(24).align(CrossAlign::Start))
+        .unwrap();
+    tree.set_gap(root, 48);
+    let title = tree.label(Some(root), ACCENTED, TextRole::Title).unwrap();
+    let scroll = tree
+        .scroll(
+            Some(root),
+            Style::new()
+                .width(Length::Fixed(240))
+                .height(Length::Fixed(50)),
+        )
+        .unwrap();
+    for text in ["First row", "Second row", "Third row"] {
+        tree.label(Some(scroll), text, TextRole::Title).unwrap();
+    }
+    let mut retained = surface();
+    tree.update(&retained, &theme, SCREEN);
+    tree.paint_frame(&mut retained, &theme, SCREEN).unwrap();
+    let title = tree.rect(title).unwrap();
+    let viewport = tree.rect(scroll).unwrap();
+    assert!(outside_pixels(&retained, title, theme.colors.background) > 0);
+    assert!(tree.scroll_max(scroll).unwrap() >= 12);
+    for offset in [12, 0] {
+        tree.scroll_to(scroll, offset);
+        tree.update(&retained, &theme, SCREEN);
+        assert_eq!(
+            tree.paint_frame(&mut retained, &theme, SCREEN).unwrap(),
+            Some(viewport)
+        );
+        let draws = tree.frame_rects();
+        let drawn: u64 = draws.iter().map(|r| u64::from(r.w) * u64::from(r.h)).sum();
+        assert!(
+            drawn > 0 && drawn < u64::from(viewport.w) * u64::from(viewport.h),
+            "disjoint title must not disable strip repaint: {draws:?}"
+        );
+        assert_pixels(
+            &retained,
+            &fresh(&tree, &theme),
+            "scroll shift beside title",
+        );
+    }
+}
+
 fn counter_damage(count: usize, title: &str) -> (u64, Rect) {
     let theme = Theme::FUSUMA.scaled(150);
     let mut tree = Tree::<128>::new();
@@ -135,12 +183,9 @@ fn counter_damage(count: usize, title: &str) -> (u64, Rect) {
     tree.paint_frame(&mut retained, &theme, SCREEN)
         .unwrap()
         .unwrap();
-    let area: u64 = tree
-        .frame_rects()
-        .iter()
-        .map(|r| u64::from(r.w) * u64::from(r.h))
-        .sum();
-    assert!(area > 0, "counter change must damage pixels");
+    let draws = tree.frame_rects();
+    assert_eq!(draws, [counter_rect], "only the counter should be damaged");
+    let area = u64::from(counter_rect.w) * u64::from(counter_rect.h);
     assert_pixels(
         &retained,
         &fresh(&tree, &theme),

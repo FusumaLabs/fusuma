@@ -1,5 +1,9 @@
 # Sumie vs Vello, Tsubo vs Taffy — performance and feature work order
 
+## Astra follow-up at 0.4.0
+
+Astra’s `b84b9cf2` recheck found that 96 unrelated accented labels amplified a one-counter update’s reported damage from 437 to 521,566 pixels. This is a within-Fusuma damage-area observation, not an elapsed-time slowdown or a Sumie/Vello result. Correct glyph eligibility and damage locality first, then measure ink preparation and completed incremental frames on matching output. The historical comparisons below do not qualify the current tree. See [Q21–Q30](REPORT-TASKS.md#astra-follow-up).
+
 ## Four-run repeat at 68512b1
 
 [Repeat measurements](bench-68512b1-repeat.txt) · [First session](#completed-frame-rerun-at-68512b1) · [Public summary](../BENCHMARKS.md)
