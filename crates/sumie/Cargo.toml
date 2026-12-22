@@ -86,3 +86,7 @@ required-features = ["gpu"]
 [[test]]
 name = "gpu_probe"
 required-features = ["gpu"]
+
+[[test]]
+name = "external_emoji"
+required-features = ["bitmap-color"]
