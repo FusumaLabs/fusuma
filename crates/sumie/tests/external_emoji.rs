@@ -470,7 +470,9 @@ fn external_emoji_exact_bitmap_pixel_oracle() {
             };
             let decoded = independent_rgba(encoded, glyph.width, glyph.height);
             let expected: Vec<_> = decoded
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|p| {
                     let a = u32::from(p[3]);
                     let channel = |c: u8| ((u32::from(c) * a + 255 * (255 - a) + 127) / 255) as u8;
