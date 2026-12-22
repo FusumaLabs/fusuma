@@ -360,6 +360,29 @@ impl<const N: usize> Tree<N> {
         theme: &Theme,
         region: Rect,
     ) -> Result<(), R::Error> {
+        if self.root.is_none() || region.is_empty() {
+            return Ok(());
+        }
+        self.paint_region_draw(renderer, theme, region)?;
+        // Everything that changed lies inside the region: nothing is left to redraw.
+        let covered = self.damage.is_none_or(|d| region.intersect(&d) == d);
+        if covered {
+            self.clear_requests(Flags::PAINT);
+            self.damage = None;
+            self.pieces.clear();
+            self.rest = None;
+        }
+        Ok(())
+    }
+
+    /// Draw a frame piece without committing any retained requests. The caller must commit only
+    /// after every piece and its outer renderer state have succeeded.
+    pub(crate) fn paint_region_draw<R: Renderer>(
+        &self,
+        renderer: &mut R,
+        theme: &Theme,
+        region: Rect,
+    ) -> Result<(), R::Error> {
         let Some(root) = self.root.map(usize::from) else {
             return Ok(());
         };
@@ -384,17 +407,7 @@ impl<const N: usize> Tree<N> {
             result = self.paint_drag(renderer, theme, Some(region));
         }
         let restored = renderer.restore();
-        result?;
-        restored?;
-        // Everything that changed lies inside the region: nothing is left to redraw.
-        let covered = self.damage.is_none_or(|d| region.intersect(&d) == d);
-        if covered {
-            self.clear_requests(Flags::PAINT);
-            self.damage = None;
-            self.pieces.clear();
-            self.rest = None;
-        }
-        Ok(())
+        result.and(restored)
     }
 
     /// The look of a button right now.

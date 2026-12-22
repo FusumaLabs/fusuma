@@ -264,16 +264,32 @@ impl<const N: usize> Tree<N> {
             let part = self.grown_for_frost(part, theme).intersect(&screen);
             self.drawn.add(part);
             renderer.will_draw(part);
-            result = result.and_then(|()| renderer.save());
-            result = result.and_then(|()| renderer.clip(part));
-            result = result.and_then(|()| renderer.clear(theme.colors.background));
-            if result.is_ok() {
-                result = self.paint_region(renderer, theme, part);
+            if let Err(e) = renderer.save() {
+                result = Err(e);
+                break;
             }
+            let drawn = renderer
+                .clip(part)
+                .and_then(|()| renderer.clear(theme.colors.background))
+                .and_then(|()| self.paint_region_draw(renderer, theme, part));
             let restored = renderer.restore();
-            result = result.and(restored);
+            if let Err(e) = drawn.and(restored) {
+                result = Err(e);
+                break;
+            }
         }
-        result?;
+        if let Err(e) = result {
+            // A clear, a partial draw, or a successful shift may already have changed pixels.
+            // Retrying the whole screen is conservative even when the failing renderer does not
+            // report how far it got. Do not lose requests after an earlier piece succeeded.
+            self.drawn.clear();
+            self.changed = None;
+            self.pieces.clear();
+            self.rest = None;
+            self.add_damage(screen);
+            return Err(e);
+        }
+        self.clear_requests(Flags::PAINT);
         Ok(Some(
             self.grown_for_frost(present, theme).intersect(&screen),
         ))
@@ -348,6 +364,7 @@ mod tests {
         retains: bool,
         shifts: Vec<(Rect, i32)>,
         draws: Vec<Rect>,
+        fail_after_clear: Option<usize>,
     }
 
     impl<B: Back> Spy<B> {
@@ -358,6 +375,7 @@ mod tests {
                 retains: true,
                 shifts: Vec::new(),
                 draws: Vec::new(),
+                fail_after_clear: None,
             }
         }
 
@@ -370,7 +388,7 @@ mod tests {
     }
 
     impl<B: Back> Renderer for Spy<B> {
-        type Error = <B as Renderer>::Error;
+        type Error = ();
         fn size(&self) -> Size {
             self.inner.size()
         }
@@ -380,22 +398,33 @@ mod tests {
             c
         }
         fn save(&mut self) -> Result<(), Self::Error> {
-            self.inner.save()
+            self.inner.save().map_err(|_| ())
         }
         fn restore(&mut self) -> Result<(), Self::Error> {
-            self.inner.restore()
+            self.inner.restore().map_err(|_| ())
         }
         fn clip(&mut self, rect: Rect) -> Result<(), Self::Error> {
-            self.inner.clip(rect)
+            self.inner.clip(rect).map_err(|_| ())
         }
         fn translate(&mut self, dx: i32, dy: i32) -> Result<(), Self::Error> {
-            self.inner.translate(dx, dy)
+            self.inner.translate(dx, dy).map_err(|_| ())
         }
         fn clear(&mut self, color: Color) -> Result<(), Self::Error> {
-            self.inner.clear(color)
+            self.inner.clear(color).map_err(|_| ())?;
+            match self.fail_after_clear {
+                Some(0) => {
+                    self.fail_after_clear = None;
+                    Err(())
+                }
+                Some(left) => {
+                    self.fail_after_clear = Some(left - 1);
+                    Ok(())
+                }
+                None => Ok(()),
+            }
         }
         fn fill_rect(&mut self, rect: Rect, radius: u32, color: Color) -> Result<(), Self::Error> {
-            self.inner.fill_rect(rect, radius, color)
+            self.inner.fill_rect(rect, radius, color).map_err(|_| ())
         }
         fn stroke_rect(
             &mut self,
@@ -404,7 +433,9 @@ mod tests {
             width: u32,
             color: Color,
         ) -> Result<(), Self::Error> {
-            self.inner.stroke_rect(rect, radius, width, color)
+            self.inner
+                .stroke_rect(rect, radius, width, color)
+                .map_err(|_| ())
         }
         fn fill_circle(
             &mut self,
@@ -412,14 +443,16 @@ mod tests {
             radius: u32,
             color: Color,
         ) -> Result<(), Self::Error> {
-            self.inner.fill_circle(center, radius, color)
+            self.inner
+                .fill_circle(center, radius, color)
+                .map_err(|_| ())
         }
         fn fill_path(
             &mut self,
             path: &[fusuma_render::PathCmd],
             color: Color,
         ) -> Result<(), Self::Error> {
-            self.inner.fill_path(path, color)
+            self.inner.fill_path(path, color).map_err(|_| ())
         }
         fn stroke_path(
             &mut self,
@@ -427,7 +460,7 @@ mod tests {
             width: u32,
             color: Color,
         ) -> Result<(), Self::Error> {
-            self.inner.stroke_path(path, width, color)
+            self.inner.stroke_path(path, width, color).map_err(|_| ())
         }
         fn draw_text(
             &mut self,
@@ -435,7 +468,7 @@ mod tests {
             at: Point,
             style: &TextStyle,
         ) -> Result<(), Self::Error> {
-            self.inner.draw_text(text, at, style)
+            self.inner.draw_text(text, at, style).map_err(|_| ())
         }
         fn measure_text(&self, text: &str, style: &TextStyle) -> Size {
             self.inner.measure_text(text, style)
@@ -445,7 +478,7 @@ mod tests {
             image: &fusuma_render::Image<'_>,
             at: Point,
         ) -> Result<(), Self::Error> {
-            self.inner.draw_image(image, at)
+            self.inner.draw_image(image, at).map_err(|_| ())
         }
         fn shift_area(&mut self, rect: Rect, dy: i32) -> bool {
             if !self.allow {
@@ -844,6 +877,68 @@ mod tests {
         // What a platform that does not know `paint_frame` does: it hints the region it was told.
         r.inner.hint(region);
         same(&r, &full(&mut u), "old API");
+    }
+
+    #[test]
+    fn failed_second_piece_retries_the_whole_screen_after_a_partial_clear() {
+        let mut u = ui::<Rgba>(10, plain());
+        let mut r = Spy::<Rgba>::new(true);
+        frame(&mut u, &mut r).unwrap();
+        let root = u.t.root().unwrap();
+        let first = u.t.children(root).next().unwrap();
+        let last = u.t.children(root).last().unwrap();
+        u.t.set_text(first, "Head!");
+        u.t.set_text(last, "Foot!");
+        let screen = Rect::new(0, 0, W, H);
+        u.t.update(&r, &THEME, screen);
+        r.begin();
+        r.fail_after_clear = Some(1);
+        assert!(u.t.paint_frame(&mut r, &THEME, screen).is_err());
+        assert_eq!(
+            r.draws.len(),
+            2,
+            "the failure must follow one completed piece"
+        );
+        assert!(u.t.needs_frame(), "the failed frame must remain pending");
+        assert!(
+            u.t.frame_rects().is_empty(),
+            "a partial frame is not presented"
+        );
+        assert_eq!(u.t.changed(), None);
+        r.begin();
+        assert_eq!(
+            u.t.paint_frame(&mut r, &THEME, screen).unwrap(),
+            Some(screen)
+        );
+        assert_eq!(u.t.frame_rects(), [screen]);
+        same(&r, &full(&mut u), "retry after a partly written frame");
+    }
+
+    #[test]
+    fn failed_draw_after_scroll_shift_repaints_moved_pixels() {
+        let mut u = ui::<Rgba>(10, plain());
+        let mut r = Spy::<Rgba>::new(true);
+        frame(&mut u, &mut r).unwrap();
+        let window = u.t.rect(u.sc).unwrap();
+        u.t.pointer(Pointer::Wheel(Point::new(window.x + 20, window.y + 20), 13));
+        let screen = Rect::new(0, 0, W, H);
+        u.t.update(&r, &THEME, screen);
+        r.begin();
+        r.fail_after_clear = Some(0);
+        assert!(u.t.paint_frame(&mut r, &THEME, screen).is_err());
+        assert_eq!(r.shifts.len(), 1, "the failure must follow a pixel shift");
+        assert!(u.t.needs_frame());
+        r.begin();
+        assert_eq!(
+            u.t.paint_frame(&mut r, &THEME, screen).unwrap(),
+            Some(screen)
+        );
+        assert!(r.shifts.is_empty(), "a failed shift is not repeated");
+        same(
+            &r,
+            &full(&mut u),
+            "retry after a partly written scroll shift",
+        );
     }
 
     fn two_distant_changes_are_drawn_apart_and_the_picture_stays_exact<B: Back>() {
