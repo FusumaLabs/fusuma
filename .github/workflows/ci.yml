@@ -14,10 +14,6 @@ on:
         description: Also test on native macOS and Windows
         type: boolean
         default: false
-      darling_expanded:
-        description: Trial headless Fusuma and Sumie under Darling in addition to Tsubo
-        type: boolean
-        default: false
       cyberdeck_cpu:
         description: Capture a hosted, non-exclusive Cyberdeck List CPU baseline
         type: boolean
@@ -94,7 +90,7 @@ jobs:
         run: cargo install cargo-zigbuild --locked --version 0.22.1
       - name: Run Intel Mach-O tests under Darling
         env:
-          FUSUMA_DARLING_SCOPE: ${{ inputs.darling_expanded && 'expanded' || 'tsubo' }}
+          FUSUMA_DARLING_SCOPE: expanded
         run: nu scripts/ci/darling_cpu.nu '${{ runner.temp }}/fusuma-darling'
       - uses: actions/upload-artifact@v7
         if: always()
