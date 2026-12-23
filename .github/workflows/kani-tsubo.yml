@@ -34,7 +34,7 @@ jobs:
         run: nu scripts/tests/test_kani_tsubo.nu
       - name: Install pinned Kani on hosted runner
         run: |
-          cargo install --locked --version 0.63.0 kani-verifier
+          cargo install --locked --version 0.69.0 kani-verifier
           cargo kani setup
       - name: Obtain workspace inputs
         run: cargo fetch --locked

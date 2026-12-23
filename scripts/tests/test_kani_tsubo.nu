@@ -26,7 +26,7 @@ def 'test kani: hosted pin and unavailable forge explicit' [] {
     let s = (open --raw ($ROOT | path join 'scripts' 'ci' 'kani_tsubo.nu'))
     let proof = (open --raw ($ROOT | path join 'crates' 'tsubo' 'src' 'kani_definite_fill.rs'))
     assert ($w | str contains 'runs-on: ubuntu-24.04')
-    assert ($w | str contains 'cargo install --locked --version 0.63.0 kani-verifier')
+    assert ($w | str contains 'cargo install --locked --version 0.69.0 kani-verifier')
     assert ($w | str contains 'ref: ${{ github.sha }}')
     assert ($w | str contains 'cargo fetch --locked')
     assert ($g | str contains 'ENVIRONMENT UNAVAILABLE')

@@ -59,7 +59,7 @@ def 'test mutation: scopes features full cycle and PR routing are explicit' [] {
     assert ($d | str contains 'NO_MUTANTS_SELECTED')
     assert ($d | str contains 'merge-base --is-ancestor')
     assert ($g | str contains 'UNAVAILABLE')
-    assert ($g | str contains 'exit 1')
+    assert ($g | str contains 'error make')
 }
 
 def 'test mutation: reviewed exclusions are exact and fail closed when stale' [] {

@@ -36,8 +36,8 @@ def main [expected: string, output: path] {
     let status = (^git -C $ROOT status --porcelain --untracked-files=no)
     guard $expected $head $status
     let version = (do { ^cargo kani --version } | complete)
-    if $version.exit_code != 0 or not ($version.stdout | str contains '0.63.0') {
-        error make {msg: 'ENVIRONMENT UNAVAILABLE: Kani 0.63.0 is required'}
+    if $version.exit_code != 0 or not ($version.stdout | str contains '0.69.0') {
+        error make {msg: 'ENVIRONMENT UNAVAILABLE: Kani 0.69.0 is required'}
     }
     let out = ($output | path expand)
     if ($out | path exists) { error make {msg: 'INPUT ERROR: output directory must not already exist'} }

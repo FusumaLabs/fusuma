@@ -2,7 +2,7 @@
 
 **Status: suite prepared, not yet run by Kani.** The GitHub-hosted workflow is
 scheduled weekly and manually dispatchable on an exact commit. It installs
-Kani 0.63.0 on a disposable Linux runner; it is separate from tests, MSRV and
+Kani 0.69.0 on a disposable Linux runner; it is separate from tests, MSRV and
 release gates. The Gitea workflow explicitly reports unavailable. The new
 workflow must first reach the default branch for manual dispatch. Tool
 installation, compatibility, runtime and the first verdict remain unverified.
@@ -11,7 +11,7 @@ Each named harness is run separately, from a clean tracked checkout, against
 its actual production function. The runner retains full verifier stdout and
 stderr, an outcome per harness, and source/tool provenance, even on failure.
 Every harness must finish successfully; a nonzero exit, missing success verdict,
-600-second per-harness timeout or missing artifact is not a pass. The driver requires Kani 0.63.0,
+600-second per-harness timeout or missing artifact is not a pass. The driver requires Kani 0.69.0,
 uses fetched locked dependencies offline and does not change ordinary production
 dependencies. Explicit loop bounds include Kani's unwinding assertions; the
 loop-free harnesses require no unwind limit. The bounded domains are:
@@ -34,7 +34,7 @@ integration, performance, and timing are **not verified** here. Symbolic
 coverage is not a substitute for independent browser, renderer, or physical GPU
 tests. No successful Kani verdict is claimed until a hosted run actually passes.
 
-On an approved disposable Linux runner install `kani-verifier` version 0.63.0,
+On an approved disposable Linux runner install `kani-verifier` version 0.69.0,
 run `cargo kani setup`, `cargo fetch --locked`, and invoke
 `nu scripts/ci/kani_tsubo.nu <full-commit> <new-absolute-output-directory>`.
 A clean checkout and full exact SHA are mandatory; retain the resulting directory.
