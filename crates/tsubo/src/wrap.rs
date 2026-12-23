@@ -1602,6 +1602,15 @@ fn distribute_definite_fill<'a>(
     room
 }
 
+// Kani is a separate verification tool, not a production or Cargo dependency.
+#[allow(
+    unexpected_cfgs,
+    reason = "Kani supplies this cfg only to its verifier"
+)]
+#[cfg(kani)]
+#[path = "kani_definite_fill.rs"]
+mod kani_definite_fill;
+
 #[cfg(test)]
 mod tests {
     #[test]

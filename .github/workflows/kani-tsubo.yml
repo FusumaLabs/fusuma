@@ -1,0 +1,42 @@
+name: Kani Tsubo definite fill (manual)
+
+# Bounded proof on disposable GitHub-hosted Linux; not an MSRV or PR gate.
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Full commit SHA of dispatched ref
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  kani-tsubo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: '0.116.1'
+      - name: Check workflow and harness controls
+        run: nu scripts/tests/test_kani_tsubo.nu
+      - name: Install pinned Kani on hosted runner
+        run: |
+          cargo install --locked --version 0.63.0 kani-verifier
+          cargo kani setup
+      - name: Obtain workspace inputs
+        run: cargo fetch --locked
+      - name: Prove bounded definite-fill properties on exact source
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: nu scripts/ci/kani_tsubo.nu "$EXPECTED_SHA"

@@ -1,0 +1,61 @@
+name: Tsubo mutation pilot
+
+# This deliberately runs only on throwaway GitHub-hosted runners, never public
+# self-hosted runners or arbitrary PR refs. A survivor is not an allowed pass.
+on:
+  schedule:
+    - cron: '15 6 * * 2'
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Full SHA of the dispatched ref
+        required: true
+        type: string
+      base_sha:
+        description: Full ancestor SHA; mutate only changed Tsubo source lines
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  mutation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: '0.116.1'
+      - name: Validate pilot controls
+        run: nu scripts/tests/test_mutation_tsubo.nu
+      - name: Install pinned cargo-mutants
+        run: cargo install cargo-mutants --version 27.1.0 --locked
+      - name: Obtain workspace inputs
+        run: cargo fetch --locked
+      - name: Run bounded mutation pilot
+        env:
+          EXPECTED_SHA: ${{ github.event_name == 'schedule' && github.sha || inputs.expected_sha }}
+          BASE_SHA: ${{ inputs.base_sha }}
+          MUTATION_MODE: ${{ github.event_name == 'schedule' && 'schedule' || 'changed' }}
+          MUTATION_OUTPUT: ${{ runner.temp }}/fusuma-mutants-${{ github.run_id }}-${{ github.run_attempt }}
+          CARGO_NET_OFFLINE: 'true'
+        run: nu scripts/ci/mutation_tsubo.nu "$MUTATION_MODE" "$EXPECTED_SHA" "$BASE_SHA" "$MUTATION_OUTPUT"
+      - name: Preserve selection, baseline, outcomes and logs even on failure
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mutation-tsubo-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fusuma-mutants-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: warn
+          retention-days: 14

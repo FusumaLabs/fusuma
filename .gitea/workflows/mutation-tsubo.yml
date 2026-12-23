@@ -1,0 +1,13 @@
+name: Tsubo mutation pilot unavailable
+
+on:
+  workflow_dispatch:
+
+jobs:
+  unavailable:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Explicitly report missing trusted hosted runner contract
+        run: |
+          echo 'UNAVAILABLE: mutation qualification runs only on GitHub-hosted throwaway runners; no Gitea result is implied.'
+          exit 1
