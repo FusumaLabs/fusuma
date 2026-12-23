@@ -1,4 +1,4 @@
-name: Kani Tsubo and Sumie bounded verification
+name: Kani bounded verification
 
 # Exhaustive only within each harness's stated domain; not a GPU or release gate.
 on:
