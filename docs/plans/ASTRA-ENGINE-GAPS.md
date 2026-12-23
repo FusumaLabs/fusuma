@@ -69,6 +69,21 @@ corpus, debug overflow and embedded targets on a sufficiently provisioned host. 
 performance and memory separately with and without optional scratch. Chrome/Taffy behavior
 and source-level API breadth are independent of timing.
 
+### API milestones and acceptance fixtures
+
+| Slice | Public behavior | Required regression examples |
+| --- | --- | --- |
+| CSS-04–05 | Borrowed track descriptions and caller-owned output or scratch; a definite axis can express fixed, fractional, and fixed-min/fraction-max tracks without enlarging compact `Track`. | `minmax(240px, 1fr)` below its minimum, above its minimum, and among competing flexible tracks; a 1202 px dashboard with twelve 91 px tracks and eleven 10 px gaps; short workspace leaves outputs untouched. |
+| CSS-06 | Independent column and row templates consumed by both walks; axis sizing alone does not close this item. | Three explicit rows of 40/180/64 px inside a 300 px axis; spanning items and explicit row gaps with spare space; more than sixteen columns without silent span truncation. |
+| CSS-07–08 | Column wrapping under resolved constraints and opt-in reverse cross-start. Preserve child traversal order and existing default wrapping. | Auto height with an effective block constraint, asymmetric lines and gaps, row/column and main-axis reverse combinations, resize and retained reflow. |
+| CSS-09–10 | Logical edges map through direction; opt-in content-box affects specified sizes, keeping border-box as the default. | Asymmetric RTL/LTR margins and padding, percent sizes, independent min/max, auto margins, and asymmetric borders. |
+| CSS-11–12 | Distinct auto-fit/auto-fill semantics, implicit templates and column-dense placement. | 1000 px with 12 px gaps: three occupied auto-fit tracks at about 325⅓ px versus four 241 px auto-fill tracks; holes filled without reordering source traversal. |
+| CSS-13–15 | Extend browser fixtures alongside each feature; separate opt-in block layout and named line lookup. | Nested flex/grid with fractional gaps, logical edges and both storage modes; duplicate or unresolved names have documented behavior, not silently incorrect placement. |
+
+**Current browser checkpoint:** [14-case pass](https://github.com/FusumaLabs/fusuma/actions/runs/51147949441). The [18-case extension](https://github.com/FusumaLabs/fusuma/actions/runs/51206428895) found one unresolved placement discrepancy: an explicitly sized 30 px child in a 20 px fixed track is clamped by both walks, while Chrome preserves its width. Track widths agree in that case. Keep the fixture and 1 CSS px tolerance; qualify the placement fix independently of track sizing.
+
+**Verification layers:** bounded Kani proofs of production arithmetic (conservation, overflow, and valid placement ranges), unit regressions for concrete counterexamples, browser/Taffy differential tests for observable semantics, and measured budget/resize checks for performance. A proof about three tracks does not establish a twelve-column API, and a passing differential corpus does not prove all integer inputs are safe.
+
 ## Renderer: correctness first, then workload-level improvements
 
 1. **PERF-01 · P0 · oracle typography.** Forward effective em size and fractional tracking
