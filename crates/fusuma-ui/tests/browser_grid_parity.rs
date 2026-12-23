@@ -8,6 +8,13 @@ use tsubo::tree::{Nodes, Style as Plain, layout};
 use tsubo::{Axis, Track};
 
 #[derive(Debug)]
+struct Second {
+    width: u16,
+    left: u8,
+    right: u8,
+    span: u8,
+}
+#[derive(Debug)]
 struct Case {
     id: String,
     fixed: u16,
@@ -21,6 +28,7 @@ struct Case {
     last_auto: bool,
     percent_height: u8,
     intrinsic_height: u8,
+    second: Option<Second>,
 }
 impl Case {
     fn tracks(&self) -> [Track; 3] {
@@ -53,6 +61,10 @@ fn parse(input: &str) -> Vec<Case> {
             logical,
             percent_height,
             intrinsic_height,
+            second_width,
+            second_left,
+            second_right,
+            second_span,
         ] = fields.as_slice()
         else {
             panic!("invalid case: {line}")
@@ -93,6 +105,26 @@ fn parse(input: &str) -> Vec<Case> {
                     && *logical == "0"),
             "invalid auto-row case"
         );
+        let second_span: u8 = second_span.parse().unwrap();
+        let second_width: u16 = second_width.parse().unwrap();
+        let second_left: u8 = second_left.parse().unwrap();
+        let second_right: u8 = second_right.parse().unwrap();
+        assert!(
+            second_width <= 255 && second_span <= 3,
+            "invalid second child"
+        );
+        let second = if second_span == 0 {
+            assert_eq!((second_width, second_left, second_right), (0, 0, 0));
+            None
+        } else {
+            assert_eq!(percent_height, 0, "second child cannot be an auto-row leaf");
+            Some(Second {
+                width: second_width,
+                left: second_left,
+                right: second_right,
+                span: second_span,
+            })
+        };
         cases.push(Case {
             id: (*id).into(),
             fixed: fixed.parse().unwrap(),
@@ -106,6 +138,7 @@ fn parse(input: &str) -> Vec<Case> {
             last_auto,
             percent_height,
             intrinsic_height,
+            second,
         });
     }
     assert!(!cases.is_empty());
@@ -115,9 +148,9 @@ fn parse(input: &str) -> Vec<Case> {
 #[test]
 fn grid_fixture_parser_preserves_track_type_and_span() {
     let cases = parse(
-        "partial_weighted\t20\t2\t1\t80\t0\t0\t0\t2\t0\t0\t0\t0\n\
-         full_auto_tail\t20\t1\t1\t90\t2\t0\t0\t3\t1\t0\t0\t0\n\
-         auto_row\t100\t1\t1\t20\t0\t0\t0\t1\t1\t0\t50\t40\n",
+        "partial_weighted\t20\t2\t1\t80\t0\t0\t0\t2\t0\t0\t0\t0\t0\t0\t0\t0\n\
+         full_auto_tail\t20\t1\t1\t90\t2\t0\t0\t3\t1\t0\t0\t0\t0\t0\t0\t0\n\
+         auto_row\t100\t1\t1\t20\t0\t0\t0\t1\t1\t0\t50\t40\t0\t0\t0\t0\n",
     );
     assert_eq!(cases[0].span, 2);
     assert_eq!(cases[0].tracks()[2], Track::fill(1));
@@ -130,26 +163,51 @@ fn grid_fixture_parser_preserves_track_type_and_span() {
 }
 
 #[test]
+fn competing_spans_keep_both_children_and_offset_placement() {
+    let cases = parse(
+        "offset\t20\t2\t1\t30\t2\t0\t0\t1\t0\t0\t0\t0\t90\t2\t1\t2\n\
+         reversed\t20\t2\t1\t90\t2\t2\t1\t2\t0\t0\t0\t0\t30\t0\t0\t1\n",
+    );
+    for c in &cases {
+        let a = toolkit(c);
+        let b = generic(c);
+        assert_eq!(a, b, "{}: walks must agree", c.id);
+        assert_eq!(a.len(), 4, "both contributors are observed");
+        assert!(
+            a[3].x > a[2].x,
+            "the second item must start in a later track"
+        );
+        assert_eq!(a[2].y, a[3].y, "both items must occupy the same row");
+    }
+}
+
+#[test]
+#[should_panic(expected = "invalid second child")]
+fn grid_fixture_parser_rejects_invalid_second_span() {
+    parse("bad\t20\t1\t1\t60\t0\t0\t0\t2\t0\t0\t0\t0\t60\t0\t0\t4\n");
+}
+
+#[test]
 #[should_panic(expected = "invalid span")]
 fn grid_fixture_parser_rejects_out_of_range_span() {
-    parse("bad\t20\t1\t1\t60\t0\t0\t0\t4\t0\t0\t0\t0\n");
+    parse("bad\t20\t1\t1\t60\t0\t0\t0\t4\t0\t0\t0\t0\t0\t0\t0\t0\n");
 }
 
 #[test]
 #[should_panic(expected = "invalid auto selector")]
 fn grid_fixture_parser_rejects_unknown_track_kind() {
-    parse("bad\t20\t1\t1\t60\t0\t0\t0\t2\t2\t0\t0\t0\n");
+    parse("bad\t20\t1\t1\t60\t0\t0\t0\t2\t2\t0\t0\t0\t0\t0\t0\t0\n");
 }
 
 #[test]
 #[should_panic(expected = "invalid logical selector")]
 fn grid_fixture_parser_rejects_unknown_logical_selector() {
-    parse("bad\t20\t1\t1\t60\t0\t0\t0\t2\t0\t2\t0\t0\n");
+    parse("bad\t20\t1\t1\t60\t0\t0\t0\t2\t0\t2\t0\t0\t0\t0\t0\t0\n");
 }
 #[test]
 #[should_panic(expected = "invalid auto-row case")]
 fn grid_fixture_parser_rejects_missing_intrinsic_child() {
-    parse("bad\t100\t1\t1\t20\t0\t0\t0\t1\t1\t0\t50\t0\n");
+    parse("bad\t100\t1\t1\t20\t0\t0\t0\t1\t1\t0\t50\t0\t0\t0\t0\t0\n");
 }
 struct Fake;
 impl Measure for Fake {
@@ -215,9 +273,21 @@ fn toolkit(c: &Case) -> Vec<Rect> {
                 .margin_sides(c.left, 0, c.right, 0),
         )
         .unwrap();
+    let second = c.second.as_ref().map(|ch| {
+        t.spacer(
+            Some(grid),
+            Style::new()
+                .width(Length::Fixed(u32::from(ch.width)))
+                .height(Length::Fixed(10))
+                .span(ch.span)
+                .margin_sides(ch.left, 0, ch.right, 0),
+        )
+        .unwrap()
+    });
     t.update(&Fake, &Theme::DARK, Rect::new(0, 0, 200, 100));
     [root, grid, child]
         .into_iter()
+        .chain(second)
         .map(|id| t.rect(id).unwrap())
         .collect()
 }
@@ -226,6 +296,7 @@ struct Flat {
     measured: [Size; 4],
     rects: [Rect; 4],
     has_leaf: bool,
+    has_second: bool,
 }
 impl Nodes for Flat {
     type Id = usize;
@@ -237,6 +308,7 @@ impl Nodes for Flat {
             1 => Some(0),
             2 => Some(1),
             3 if self.has_leaf => Some(2),
+            3 if self.has_second => Some(1),
             _ => None,
         }
     }
@@ -248,8 +320,8 @@ impl Nodes for Flat {
             _ => None,
         }
     }
-    fn next_sibling(&self, _: usize) -> Option<usize> {
-        None
+    fn next_sibling(&self, id: usize) -> Option<usize> {
+        (id == 2 && self.has_second).then_some(3)
     }
     fn measured(&self, id: usize) -> Size {
         self.measured[id]
@@ -312,22 +384,33 @@ fn generic(c: &Case) -> Vec<Rect> {
                 margin: [u32::from(c.left), 0, u32::from(c.right), 0],
                 ..Plain::DEFAULT
             },
-            Plain {
-                width: Length::Fixed(10),
-                height: Length::Fixed(u32::from(c.intrinsic_height)),
-                ..Plain::DEFAULT
+            if let Some(ch) = &c.second {
+                Plain {
+                    width: Length::Fixed(u32::from(ch.width)),
+                    height: Length::Fixed(10),
+                    span: ch.span,
+                    margin: [u32::from(ch.left), 0, u32::from(ch.right), 0],
+                    ..Plain::DEFAULT
+                }
+            } else {
+                Plain {
+                    width: Length::Fixed(10),
+                    height: Length::Fixed(u32::from(c.intrinsic_height)),
+                    ..Plain::DEFAULT
+                }
             },
         ],
         measured: [Size::default(); 4],
         rects: [Rect::default(); 4],
         has_leaf,
+        has_second: c.second.is_some(),
     };
     layout(&mut t, 0, Rect::new(0, 0, 200, 100));
-    t.rects[..if has_leaf { 4 } else { 3 }].to_vec()
+    t.rects[..if has_leaf || c.second.is_some() { 4 } else { 3 }].to_vec()
 }
 #[test]
 fn auto_row_percent_case_has_intrinsic_content_and_exact_walk_parity() {
-    let c = parse("auto_row\t100\t1\t1\t20\t0\t0\t0\t1\t1\t0\t50\t40\n");
+    let c = parse("auto_row\t100\t1\t1\t20\t0\t0\t0\t1\t1\t0\t50\t40\t0\t0\t0\t0\n");
     let toolkit = toolkit(&c[0]);
     let generic = generic(&c[0]);
     assert_eq!(toolkit, generic, "both walks must agree exactly");

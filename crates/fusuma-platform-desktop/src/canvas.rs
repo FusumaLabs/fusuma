@@ -40,6 +40,9 @@ pub struct Canvas {
     bufs: Bufs,
     #[cfg(feature = "gpu")]
     gpu_hosts: GpuHosts,
+    /// A hosted frame failed after the app committed its retained damage.
+    #[cfg(feature = "gpu")]
+    gpu_composition_retry: bool,
     format: PixelFormat,
     /// How many screen pixels across one pixel of the app's picture is: 1, but for RGB565 on a dense screen.
     zoom: u32,
@@ -164,6 +167,8 @@ impl Canvas {
             bufs: Bufs::default(),
             #[cfg(feature = "gpu")]
             gpu_hosts: GpuHosts::default(),
+            #[cfg(feature = "gpu")]
+            gpu_composition_retry: false,
             format,
             zoom: shown,
             round: false,
@@ -269,12 +274,13 @@ impl Canvas {
                 let r: &mut Chip = r;
                 let drawn = log_err(shell.frame(now_ms, r))?;
                 let region = if hosts.any() {
-                    compose(shell, r, drawn, true, |r, id, rect| {
+                    let result = compose(shell, r, drawn, true, |r, id, rect| {
                         hosts
                             .pixels
                             .as_mut()
                             .is_some_and(|f| put_pixels(r, bufs, f, id, rect))
-                    })
+                    });
+                    composed_or_retry(shell, result)?
                 } else {
                     drawn
                 };
@@ -294,12 +300,13 @@ impl Canvas {
                 let r: &mut Window = r;
                 let drawn = log_err(shell.frame(now_ms, r))?;
                 let region = if hosts.any() {
-                    compose(shell, r, drawn, true, |r, id, rect| {
+                    let result = compose(shell, r, drawn, true, |r, id, rect| {
                         hosts
                             .pixels
                             .as_mut()
                             .is_some_and(|f| put_pixels(r, bufs, f, id, rect))
-                    })
+                    });
+                    composed_or_retry(shell, result)?
                 } else {
                     drawn
                 };
@@ -310,12 +317,13 @@ impl Canvas {
                 let g: &mut fusuma::sumie::gpu::Gpu = g;
                 let drawn = log_err(shell.frame(now_ms, g))?;
                 let region = if hosts.any() {
-                    compose(shell, g, drawn, true, |g, id, rect| {
+                    let result = compose(shell, g, drawn, true, |g, id, rect| {
                         hosts
                             .pixels
                             .as_mut()
                             .is_some_and(|f| put_pixels(g, bufs, f, id, rect))
-                    })
+                    });
+                    composed_or_retry(shell, result)?
                 } else {
                     drawn
                 };
@@ -340,7 +348,9 @@ impl Canvas {
     ///
     /// # Errors
     /// Returns an error when the canvas has no GPU, a surface is too large, the producer
-    /// fails, or the renderer cannot sample a hosted texture without CPU fallback.
+    /// fails, or a required composition pass fails. A failed composition requests a full
+    /// redraw on the next call without new input; apps using hosted GPU surfaces must
+    /// implement [`App::redraw_all`]. If they do not redraw, retry remains an error.
     #[cfg(feature = "gpu")]
     pub fn frame_with_gpu<A: App>(
         &mut self,
@@ -357,10 +367,17 @@ impl Canvas {
             .map_err(|e| anyhow::anyhow!("GPU unavailable: {e}"))?;
         let cache = &mut self.gpu_hosts;
         shell.app.host_surfaces(true);
+        if self.gpu_composition_retry {
+            shell.redraw_all();
+        }
         let Some(drawn) = shell
             .frame(now_ms, g)
             .map_err(|error| anyhow::anyhow!("GPU shell frame failed: {error:?}"))?
         else {
+            anyhow::ensure!(
+                !self.gpu_composition_retry,
+                "hosted GPU frame needs a full redraw after composition failure; app did not redraw"
+            );
             return Ok(None);
         };
         let active: Vec<u32> = shell.layers().map_or_else(Vec::new, |plan| {
@@ -473,11 +490,26 @@ impl Canvas {
                 true
             }
         });
-        if let Some(error) = failure {
-            return Err(error);
+        let result = match (failure, region) {
+            (Some(error), _) => Err(error),
+            (None, Err(error)) => Err(anyhow::anyhow!("hosted GPU composition failed: {error:?}")),
+            (None, Ok(region)) => Ok(region),
+        };
+        match result {
+            Ok(region) => {
+                self.gpu_composition_retry = false;
+                g.flush();
+                Ok(Some(region))
+            }
+            Err(error) => {
+                // The app has already committed the frame, and the producer may have
+                // partially overwritten the retained picture. Rebuild all backing UI
+                // and surfaces next time, even if the app receives no new input.
+                self.gpu_composition_retry = true;
+                shell.redraw_all();
+                Err(error)
+            }
         }
-        g.flush();
-        Ok(Some(region))
     }
 }
 
@@ -582,7 +614,7 @@ fn redraw_over<A: App, R: fusuma::render::Renderer>(
     r: &mut R,
     places: &[Rect],
     what: Over,
-) {
+) -> Result<(), R::Error> {
     // Each place is cut by those before it: translucent layers (a dimming scrim) must not be drawn twice over a part
     // that two places share.
     for (n, place) in places.iter().enumerate() {
@@ -591,15 +623,13 @@ fn redraw_over<A: App, R: fusuma::render::Renderer>(
             parts = parts.into_iter().flat_map(|p| minus(p, *before)).collect();
         }
         for part in parts {
-            let done = match what {
-                Over::Dialogs => shell.paint_overlays(r, part),
-                Over::Topmost => shell.paint_topmost(r, part),
-            };
-            if let Err(e) = done {
-                log::error!("what is above a surface could not be drawn: {e:?}");
+            match what {
+                Over::Dialogs => shell.paint_overlays(r, part)?,
+                Over::Topmost => shell.paint_topmost(r, part)?,
             }
         }
     }
+    Ok(())
 }
 
 /// What is left of `a` when `b` is taken out: up to four rectangles.
@@ -669,9 +699,9 @@ fn compose<A: App, R: fusuma::render::Renderer>(
     drawn: Rect,
     single: bool,
     mut put: impl FnMut(&mut R, u32, Rect) -> bool,
-) -> Rect {
+) -> Result<Rect, R::Error> {
     let Some(plan) = shell.layers() else {
-        return drawn;
+        return Ok(drawn);
     };
     let mut total = drawn;
     // What is new in the picture so far: the frame, and each surface put in. A surface under any of it is drawn again.
@@ -685,7 +715,7 @@ fn compose<A: App, R: fusuma::render::Renderer>(
         // The first layer inside a dialog: the dialogs, menus and toasts go over what was filled so far, so it comes over them.
         if layer.above && !flushed {
             flushed = true;
-            redraw_over(shell, r, &filled, Over::Dialogs);
+            redraw_over(shell, r, &filled, Over::Dialogs)?;
         }
         match layer.kind {
             fusuma::LayerKind::Ui => {}
@@ -698,9 +728,12 @@ fn compose<A: App, R: fusuma::render::Renderer>(
                 if !single {
                     r.will_draw(seen);
                 }
-                let _ = r.save();
-                let put_it = r.clip(seen).is_ok() && put(r, id, layer.rect);
-                let _ = r.restore();
+                r.save()?;
+                let clipped = r.clip(seen);
+                let put_it = clipped.is_ok() && put(r, id, layer.rect);
+                let restored = r.restore();
+                clipped?;
+                restored?;
                 if put_it {
                     total = total.union(&seen);
                     fresh.push(seen);
@@ -713,10 +746,8 @@ fn compose<A: App, R: fusuma::render::Renderer>(
                 }
             }
             fusuma::LayerKind::Over(id) => {
-                if last == Some(id)
-                    && let Err(e) = shell.paint_over(r, id, layer.visible)
-                {
-                    log::error!("what is over a surface could not be drawn: {e:?}");
+                if last == Some(id) {
+                    shell.paint_over(r, id, layer.visible)?;
                 }
             }
         }
@@ -724,10 +755,10 @@ fn compose<A: App, R: fusuma::render::Renderer>(
     // The host's pixels covered the dialogs and toasts: they are drawn again, once over every place. Surfaces inside
     // dialogs came after, so only toasts and a drag are drawn over them.
     if !flushed {
-        redraw_over(shell, r, &filled, Over::Dialogs);
+        redraw_over(shell, r, &filled, Over::Dialogs)?;
     }
-    redraw_over(shell, r, &high, Over::Topmost);
-    total
+    redraw_over(shell, r, &high, Over::Topmost)?;
+    Ok(total)
 }
 
 /// Blackens the pixels of `region` of `dst` (`width` pixels a row) that are outside the ellipse a round screen of `shown`
@@ -806,6 +837,20 @@ fn magnify(from: (&[u16], u32), region: Rect, zoom: u32, width: u32, dst: &mut [
         ((x1 - x0) * z) as u32,
         ((y1 - y0) * z) as u32,
     )
+}
+
+fn composed_or_retry<A: App, E: core::fmt::Debug>(
+    shell: &mut Shell<A>,
+    result: Result<Rect, E>,
+) -> Option<Rect> {
+    match result {
+        Ok(region) => Some(region),
+        Err(error) => {
+            log::error!("surface composition failed: {error:?}");
+            shell.redraw_all();
+            None
+        }
+    }
 }
 
 fn log_err<T, E: core::fmt::Debug>(r: Result<Option<T>, E>) -> Option<T> {

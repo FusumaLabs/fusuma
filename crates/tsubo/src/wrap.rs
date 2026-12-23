@@ -1175,19 +1175,16 @@ impl Wrap {
                 }
             }
         }
-        let mut left = weights;
-        for k in 0..usize::from(cols.min(8)) {
-            if let (TrackSize::Fill(f), false) = (tracks[k].size(), natural) {
-                let f = u32::from(f);
-                // To the nearest pixel; what is over or short is carried to the next, so the columns add up to the room.
-                let share = ((u64::from(room) * u64::from(f) + u64::from(left) / 2)
-                    .checked_div(u64::from(left))
-                    .unwrap_or(0) as u32)
-                    .min(room);
-                w[k] = share;
-                room = room.saturating_sub(share);
-                left = left.saturating_sub(f);
-            }
+        if !natural && weights > 0 {
+            let count = usize::from(cols.min(8));
+            // Fixed, bounded and auto tracks already have their widths; only fill tracks share the remainder.
+            let flexible = tracks[..count].iter().zip(&mut w[..count]).filter_map(
+                |(track, width)| match track.size() {
+                    TrackSize::Fill(weight) => Some((u32::from(weight), width)),
+                    _ => None,
+                },
+            );
+            room = distribute_definite_fill(room, weights, flexible);
         }
         // With nothing to fill, what is left goes to the auto tracks, equally (CSS stretches them, `justify-content: normal`).
         if weights == 0 && !natural {
@@ -1586,8 +1583,45 @@ pub fn in_line(
     (height, dy)
 }
 
+/// Assign flexible tracks in axis order, rounding each remaining share to the
+/// nearest pixel. The iterator must cover every track counted in `weights`.
+fn distribute_definite_fill<'a>(
+    mut room: u32,
+    mut weights: u32,
+    tracks: impl Iterator<Item = (u32, &'a mut u32)>,
+) -> u32 {
+    for (weight, width) in tracks {
+        let share = ((u64::from(room) * u64::from(weight) + u64::from(weights) / 2)
+            .checked_div(u64::from(weights))
+            .unwrap_or(0) as u32)
+            .min(room);
+        *width = share;
+        room -= share;
+        weights = weights.saturating_sub(weight);
+    }
+    room
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn definite_fill_rounds_in_order_and_is_not_limited_to_eight_slots() {
+        use super::distribute_definite_fill;
+
+        let mut short = [0; 3];
+        assert_eq!(
+            distribute_definite_fill(2, 3, (1..=3).map(|_| 1).zip(&mut short)),
+            0
+        );
+        assert_eq!(short, [1, 1, 0]);
+
+        let mut long = [0; 12];
+        assert_eq!(
+            distribute_definite_fill(1092, 12, [1; 12].into_iter().zip(&mut long)),
+            0
+        );
+        assert_eq!(long, [91; 12]);
+    }
     use super::*;
 
     #[test]

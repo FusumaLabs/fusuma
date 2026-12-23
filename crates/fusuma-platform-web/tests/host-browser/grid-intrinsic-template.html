@@ -32,11 +32,19 @@ for(const c of cases){
     Object.assign(leaf.style,{width:'10px',height:`${c.intrinsic_height}px`,flexShrink:'0'});
     child.append(leaf);
   }
-  grid.append(child); root.append(grid); document.querySelector('#fixtures').append(root);
+  grid.append(child);
+  let second=null;
+  if(c.second){
+    second=document.createElement('div'); second.className='child';
+    Object.assign(second.style,{gridColumn:`span ${c.second.span}`,width:`${c.second.child_width}px`,marginLeft:`${c.second.margin_left}px`,marginRight:`${c.second.margin_right}px`});
+    grid.append(second);
+  }
+  root.append(grid); document.querySelector('#fixtures').append(root);
   const base=root.getBoundingClientRect();
   const box=(r)=>[r.x-base.x,r.y-base.y,r.width,r.height];
   const rects=[box(base),box(grid.getBoundingClientRect()),box(child.getBoundingClientRect())];
   if(leaf) rects.push(box(leaf.getBoundingClientRect()));
+  if(second) rects.push(box(second.getBoundingClientRect()));
   out.push({id:c.id,rects});
 }
 const target=document.querySelector('#result');

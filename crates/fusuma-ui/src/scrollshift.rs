@@ -35,6 +35,15 @@ fn overlaps(a: &Rect, b: &Rect) -> bool {
 }
 
 impl<const N: usize> Tree<N> {
+    /// A toast is drawn over the page, so copying page pixels can move its stationary image.
+    /// Its panel hook may draw beyond the node rectangle: do not infer safety from allocation bounds.
+    fn has_visible_toast(&self) -> bool {
+        self.nodes.iter().any(|node| {
+            node.alive()
+                && matches!(node.kind, Kind::Toast { phase, .. } if phase != crate::toast::Phase::Hidden)
+        })
+    }
+
     /// Gives up a shift in progress: the whole window is redrawn.
     pub(crate) fn cancel_shift(&mut self) {
         let Some(s) = self.shift.take() else { return };
@@ -105,6 +114,7 @@ impl<const N: usize> Tree<N> {
             || rect.h == 0
             || root_layout
             || self.modal().is_some()
+            || self.has_visible_toast()
             || self.damage.is_some_and(|d| overlaps(&d, &rect))
         {
             return false;
@@ -133,6 +143,10 @@ impl<const N: usize> Tree<N> {
     /// Where the shifted container ended up, and what has to be drawn anew. `None` when moving the pixels is not
     /// worth it or not possible (it moved a window's height or more).
     fn shift_plan(&self, s: ShiftState, theme: &Theme) -> Option<Plan> {
+        // A toast can become visible after shift admission, before this frame is drawn.
+        if self.has_visible_toast() {
+            return None;
+        }
         let i = self.slot(s.scroll)?;
         let n = &self.nodes[i];
         let Kind::Scroll {
@@ -662,6 +676,68 @@ mod tests {
         );
     }
 
+    /// Holding toasts are stationary even though the scroll beneath them moves. Their pixels must not be copied.
+    fn a_holding_toast_over_the_scroll_is_not_moved_with_the_rows<B: Back>() {
+        let mut u = ui::<B>(12, plain().height(Length::Fixed(190)));
+        let toast = u.t.toast(u.t.root()).unwrap();
+        let mut r = Spy::<B>::new(true);
+        frame(&mut u, &mut r).unwrap();
+        let pending = super::ShiftState {
+            scroll: u.sc,
+            from: 0,
+        };
+        assert!(
+            u.t.shift_plan(pending, &THEME).is_some(),
+            "a hidden toast must not block planning"
+        );
+        let before: Vec<_> = (0..H as i32)
+            .flat_map(|y| (0..W as i32).map(move |x| (x, y)))
+            .map(|(x, y)| r.pixel(x, y))
+            .collect();
+        u.t.show_toast(toast, "Saved", 5000);
+        u.t.advance(&THEME, THEME.motion.normal_ms);
+        frame(&mut u, &mut r).unwrap();
+        let scroll = u.t.rect(u.sc).unwrap();
+        let overlap = scroll.intersect(&u.t.rect(toast).unwrap());
+        assert!(
+            overlap.w > 30 && overlap.h > 20,
+            "toast must overlap the scrolling picture: {overlap:?}"
+        );
+        // Observe actual toast ink away from the newly exposed strip and scrollbar.
+        let witness = (overlap.y + 2..overlap.bottom() - 13).any(|y| {
+            (overlap.x + 2..overlap.right() - 20)
+                .any(|x| before[(y as u32 * W + x as u32) as usize] != r.pixel(x, y))
+        });
+        assert!(
+            witness,
+            "the holding toast must visibly change pixels inside the scroll"
+        );
+        assert!(
+            u.t.shift_plan(pending, &THEME).is_none(),
+            "a newly shown toast vetoes an already admitted shift"
+        );
+        u.t.scroll_to(u.sc, 13);
+        assert!(
+            !u.t.shift_active(),
+            "a holding toast prevents shift admission"
+        );
+        frame(&mut u, &mut r).unwrap();
+        assert!(
+            r.shifts.is_empty(),
+            "stationary toast pixels must not shift"
+        );
+        same(&r, &full(&mut u), "holding toast above scroll");
+
+        u.t.hide_toast(toast);
+        u.t.advance(&THEME, THEME.motion.normal_ms);
+        frame(&mut u, &mut r).unwrap();
+        assert!(!u.t.is_toast_shown(toast));
+        u.t.scroll_to(u.sc, 26);
+        frame(&mut u, &mut r).unwrap();
+        assert_eq!(r.shifts.len(), 1, "a hidden toast must not prevent reuse");
+        same(&r, &full(&mut u), "scroll after toast hidden");
+    }
+
     fn a_scroll_moves_the_pixels_and_redraws_only_the_strip_and_the_scrollbar<B: Back>() {
         let (r, shown) = wheel_then_compare::<B>(plain(), 13);
         let window = Rect::new(0, 0, W, H);
@@ -1057,6 +1133,7 @@ mod tests {
         two_distant_changes_are_drawn_apart_and_the_picture_stays_exact,
         a_renderer_that_keeps_no_picture_is_drawn_whole,
         a_scroll_moves_the_pixels_and_redraws_only_the_strip_and_the_scrollbar,
+        a_holding_toast_over_the_scroll_is_not_moved_with_the_rows,
         the_picture_is_exactly_a_full_redraw_for_every_distance_and_direction,
         scrolling_back_up_and_across_many_frames_stays_exact,
         several_scrolls_before_one_frame_are_one_move,

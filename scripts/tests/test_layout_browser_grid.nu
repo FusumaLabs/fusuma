@@ -8,22 +8,24 @@ const MANIFEST = ($ROOT | path join 'grid-intrinsic.json')
 const OLD = ($ROOT | path join 'captures' 'chrome-154-provenance.json')
 
 def synthetic [m: record] {
-    {schema: 1, cases: ($m.cases | each {|c| {id: $c.id, rects: (if ('percent_height' in ($c | columns)) { [[0 0 200 100] [0 0 100 10] [0 0 60 10] [0 0 10 40]] } else { [[0 0 200 100] [0 0 100 10] [0 0 60 10]] })} })}
+    {schema: 1, cases: ($m.cases | each {|c| {id: $c.id, rects: (if ('percent_height' in ($c | columns)) or ('second' in ($c | columns)) { [[0 0 200 100] [0 0 100 10] [0 0 60 10] [0 0 10 40]] } else { [[0 0 200 100] [0 0 100 10] [0 0 60 10]] })} })}
 }
 def 'test grid browser: cases are generated but not captured' [] {
     let m = (manifest $MANIFEST)
     let g = (generated $m)
-    assert equal ($m.cases | length) 14
-    assert ($g.tsv | str contains "partial_weighted\t20\t2\t1\t80\t0\t0\t0\t2\t0\t0\t0\t0\n")
-    assert ($g.tsv | str contains "full_auto_tail\t20\t1\t1\t90\t2\t0\t0\t3\t1\t0\t0\t0\n")
-    assert ($g.tsv | str contains "logical_asymmetric_ltr\t20\t2\t1\t70\t3\t2\t9\t3\t0\t1\t0\t0\n")
-    assert ($g.tsv | str contains "auto_row_percent_height\t100\t1\t1\t20\t0\t0\t0\t1\t1\t0\t50\t40\n")
+    assert equal ($m.cases | length) 18
+    assert ($g.tsv | str contains "partial_weighted\t20\t2\t1\t80\t0\t0\t0\t2\t0\t0\t0\t0\t0\t0\t0\t0\n")
+    assert ($g.tsv | str contains "full_auto_tail\t20\t1\t1\t90\t2\t0\t0\t3\t1\t0\t0\t0\t0\t0\t0\t0\n")
+    assert ($g.tsv | str contains "logical_asymmetric_ltr\t20\t2\t1\t70\t3\t2\t9\t3\t0\t1\t0\t0\t0\t0\t0\t0\n")
+    assert ($g.tsv | str contains "auto_row_percent_height\t100\t1\t1\t20\t0\t0\t0\t1\t1\t0\t50\t40\t0\t0\t0\t0\n")
     assert ($g.html | str contains 'height:`${c.percent_height}%`')
     assert ($g.html | str contains 'height:`${c.intrinsic_height}px`')
     assert ($g.html | str contains 'direction:ltr;writing-mode:horizontal-tb')
     assert ($g.html | str contains 'child.style.marginInlineStart=')
     assert ($g.html | str contains 'child.style.marginInlineEnd=')
     assert ($g.html | str contains 'minmax(0,')
+    assert ($g.tsv | str contains "offset_single_then_span\t20\t2\t1\t30\t2\t0\t0\t1\t0\t0\t0\t0\t90\t2\t1\t2\n")
+    assert ($g.html | str contains 'gridColumn:`span ${c.second.span}`')
     assert (not ($g.html | str contains '__CASES__'))
     assert error {|| capture $MANIFEST $OLD }
     assert error {|| capture $MANIFEST ($ROOT | path join 'captures' 'missing-grid.json') }
@@ -45,6 +47,11 @@ def 'test grid browser: span and auto inputs are bounded and emitted' [] {
     assert error {|| validate-manifest ($m | update cases.13.span 2) }
     assert error {|| validate-manifest ($m | update cases.13.gap 1) }
     assert error {|| validate-manifest ($m | update cases.13 {|row| $row | reject intrinsic_height }) }
+    assert error {|| validate-manifest ($m | update cases.14.second.span 0) }
+    assert error {|| validate-manifest ($m | update cases.14.second.span 4) }
+    assert error {|| validate-manifest ($m | update cases.14.second.child_width 256) }
+    assert error {|| validate-manifest ($m | update cases.14.second {|row| $row | reject margin_left }) }
+    assert error {|| validate-manifest ($m | upsert cases.13.second $m.cases.14.second) }
 }
 def 'test grid browser: comparator rejects stale inputs and mismatched walks' [] {
     let m = (manifest $MANIFEST); let tsv = (generated $m).tsv; let b = (synthetic $m)
@@ -60,6 +67,10 @@ def 'test grid browser: comparator rejects stale inputs and mismatched walks' []
     assert equal ((grid-compare $m $bad_browser $walks 'box-model' $tsv) | length) 2
     let missing_leaf = ($b | update cases.13.rects ($b.cases.13.rects | drop))
     assert error {|| grid-compare $m $missing_leaf $walks 'box-model' $tsv }
+    let missing_second = ($b | update cases.14.rects ($b.cases.14.rects | drop))
+    assert error {|| grid-compare $m $missing_second $walks 'box-model' $tsv }
+    let changed_second = ($walks | update toolkit.cases.14.rects.3.0 1)
+    assert equal ((grid-compare $m $b $changed_second 'box-model' $tsv) | length) 1
     let changed_leaf = ($walks | update toolkit.cases.13.rects.3.3 41)
     assert equal ((grid-compare $m $b $changed_leaf 'box-model' $tsv) | length) 1
     let duplicate = ($b | update cases.0.id $b.cases.1.id)

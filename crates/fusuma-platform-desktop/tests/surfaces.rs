@@ -14,6 +14,8 @@ struct Rig {
     tree: Tree<64>,
     theme: fusuma::ui::Theme,
     bounds: Rect,
+    #[cfg(feature = "gpu")]
+    fail_pass: Option<&'static str>,
 }
 
 impl Rig {
@@ -25,6 +27,8 @@ impl Rig {
             tree,
             theme: fusuma::ui::Theme::DARK,
             bounds: Rect::new(0, 0, 320, 240),
+            #[cfg(feature = "gpu")]
+            fail_pass: None,
         }
     }
 
@@ -70,6 +74,11 @@ impl App for Rig {
         id: u32,
         region: Rect,
     ) -> Result<(), R::Error> {
+        #[cfg(feature = "gpu")]
+        if self.fail_pass == Some("over") {
+            self.fail_pass = None;
+            return injected_error(r);
+        }
         self.tree.paint_over(r, &self.theme, id, region)
     }
     fn paint_overlays<R: fusuma::render::Renderer>(
@@ -77,6 +86,11 @@ impl App for Rig {
         r: &mut R,
         region: Rect,
     ) -> Result<(), R::Error> {
+        #[cfg(feature = "gpu")]
+        if self.fail_pass == Some("overlay") {
+            self.fail_pass = None;
+            return injected_error(r);
+        }
         self.tree.paint_overlays(r, &self.theme, region)
     }
     fn paint_topmost<R: fusuma::render::Renderer>(
@@ -84,10 +98,35 @@ impl App for Rig {
         r: &mut R,
         region: Rect,
     ) -> Result<(), R::Error> {
+        #[cfg(feature = "gpu")]
+        if self.fail_pass == Some("topmost") {
+            self.fail_pass = None;
+            return injected_error(r);
+        }
         self.tree.paint_topmost(r, &self.theme, region)
     }
     fn layers(&self) -> Option<fusuma::LayerPlan> {
         Some(self.tree.layers())
+    }
+}
+
+/// Obtain a genuine renderer error while restoring every save that succeeded.
+#[cfg(feature = "gpu")]
+fn injected_error<R: fusuma::render::Renderer>(r: &mut R) -> Result<(), R::Error> {
+    let mut saved = 0;
+    loop {
+        match r.save() {
+            Ok(()) => {
+                saved += 1;
+                assert!(saved < 1024, "renderer did not enforce a state stack limit");
+            }
+            Err(error) => {
+                for _ in 0..saved {
+                    r.restore().expect("restore injected state");
+                }
+                return Err(error);
+            }
+        }
     }
 }
 
@@ -623,6 +662,137 @@ mod gpu_host {
             close(translucent, 0x84baf3),
             "straight encoded RGB at half alpha over white: {translucent:06x}"
         );
+    }
+
+    /// A failed pass after the first filled surface must leave an idle retry pending.
+    #[test]
+    fn hosted_composition_failures_retry_without_input_and_match_a_fresh_frame() {
+        let Some(mut canvas) = canvas(PixelFormat::Gpu) else {
+            assert!(
+                std::env::var_os("SUMIE_GPU_REQUIRED").is_none(),
+                "GPU required"
+            );
+            return;
+        };
+        let mut shell = Shell::new(Rig::new(|t| {
+            let root = t.root_id();
+            let base = t
+                .surface(
+                    root,
+                    1,
+                    Style::new().width(Length::Fill(1)).height(Length::Fill(1)),
+                )
+                .unwrap();
+            t.button(Some(base), "Under", ButtonVariant::Primary)
+                .unwrap();
+            let dialog = t.dialog(root, Style::new().padding(12)).unwrap();
+            let inside = t
+                .surface(
+                    Some(dialog),
+                    2,
+                    Style::new()
+                        .width(Length::Fixed(100))
+                        .height(Length::Fixed(60)),
+                )
+                .unwrap();
+            t.button(Some(inside), "Inside", ButtonVariant::Primary)
+                .unwrap();
+            t.open_dialog(dialog);
+        }));
+        let fail_producer = cell(false);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let fail = fail_producer.clone();
+        let calls = seen.clone();
+        let mut host = GpuSurfaces::new(Box::new(move |id, _, device, queue, texture| {
+            calls.borrow_mut().push(id);
+            if id == 2 && fail.replace(false) {
+                anyhow::bail!("injected second producer failure");
+            }
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            {
+                let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("composition-retry-test"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(if id == 1 {
+                                wgpu::Color::RED
+                            } else {
+                                wgpu::Color::GREEN
+                            }),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+            }
+            queue.submit([encoder.finish()]);
+            Ok(())
+        }));
+        for step in 0..30 {
+            shell.app.tick(30);
+            canvas
+                .frame_with_gpu(&mut shell, step * 30, &mut host)
+                .unwrap();
+        }
+        // Force one full frame with stable animation: this is the independently
+        // recomposed reference, not a crop or an inferred damage rectangle.
+        shell.redraw_all();
+        canvas
+            .frame_with_gpu(&mut shell, 1000, &mut host)
+            .unwrap()
+            .unwrap();
+        let fresh = canvas.gpu().unwrap().read();
+        for stage in ["producer", "over", "overlay", "topmost"] {
+            seen.borrow_mut().clear();
+            shell.redraw_all();
+            if stage == "producer" {
+                fail_producer.set(true);
+            } else {
+                shell.app.fail_pass = Some(stage);
+            }
+            let error = canvas
+                .frame_with_gpu(&mut shell, 1000, &mut host)
+                .unwrap_err();
+            if stage == "producer" {
+                assert!(
+                    error
+                        .to_string()
+                        .contains("injected second producer failure")
+                );
+                assert_eq!(&*seen.borrow(), &[1, 2], "first surface was already filled");
+            } else {
+                assert!(
+                    error.to_string().contains("composition failed"),
+                    "{stage}: {error}"
+                );
+                assert!(seen.borrow().contains(&1), "{stage}: a surface was filled");
+            }
+            // No invalidation, time advance, or other app input between calls.
+            assert!(
+                canvas
+                    .frame_with_gpu(&mut shell, 1000, &mut host)
+                    .unwrap()
+                    .is_some(),
+                "{stage}"
+            );
+            assert_eq!(
+                canvas.gpu().unwrap().read(),
+                fresh,
+                "{stage} retry differs from full fresh frame"
+            );
+            assert!(
+                canvas
+                    .frame_with_gpu(&mut shell, 1000, &mut host)
+                    .unwrap()
+                    .is_none(),
+                "{stage} did not settle"
+            );
+        }
     }
 
     #[test]

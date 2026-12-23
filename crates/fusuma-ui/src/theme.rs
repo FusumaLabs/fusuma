@@ -528,6 +528,30 @@ impl Theme {
         }
     }
 
+    /// An opt-in pixel typography preset: caption 12/16, body 14/20 and title 20/26
+    /// (em/line height). Existing tracking, fonts, icons, controls and other tokens
+    /// are unchanged. Apply this before [`with_text_scale`](Self::with_text_scale)
+    /// or [`scaled`](Self::scaled) so those settings scale the preset. Cell themes
+    /// are returned unchanged because their dimensions are in character cells.
+    ///
+    /// Larger text can wrap or clip in fixed-size containers; choosing this preset
+    /// is not a substitute for checking each application's layout and accessibility.
+    #[must_use]
+    pub const fn with_comfortable_typography(self) -> Self {
+        if self.cells {
+            return self;
+        }
+        Self {
+            text: TextSizes {
+                caption: RoleMetrics::new(12, 16, self.text.caption.tracking_64),
+                body: RoleMetrics::new(14, 20, self.text.body.tracking_64),
+                title: RoleMetrics::new(20, 26, self.text.title.tracking_64),
+                icon: self.text.icon,
+            },
+            ..self
+        }
+    }
+
     /// This theme with its text scaled by `percent` (the person's font-size setting, 50 to 400, 100 unchanged) and nothing else:
     /// the text sizes are multiplied, and a control grows with them so its label still fits (it never shrinks: a small touch
     /// target is not made smaller by small text). Spacing, radii and colours stay. Apply it to the base theme and
