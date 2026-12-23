@@ -13,7 +13,7 @@ pub fn percentiles(samples: &[u64]) -> Option<[u64; 3]> {
 
 /// ABBA ordering gives each engine equal first/second position per four cycles.
 pub fn engine_order(i: usize) -> [usize; 2] {
-    if i % 4 == 0 || i % 4 == 3 {
+    if matches!(i % 4, 0 | 3) {
         [0, 1]
     } else {
         [1, 0]

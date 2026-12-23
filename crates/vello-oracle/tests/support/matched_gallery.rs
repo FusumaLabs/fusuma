@@ -137,8 +137,10 @@ fn gate(images: &[Vec<u8>], case: &str) {
     assert_eq!(images[2], images[3], "Vello external copy differs: {case}");
     let mut metrics = Metrics::new(WIDTH, HEIGHT);
     for (i, (a, b)) in images[0]
-        .chunks_exact(4)
-        .zip(images[2].chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(images[2].as_chunks::<4>().0)
         .enumerate()
     {
         assert_eq!(a[3], 255, "Sumie alpha: {case} pixel {i}");
@@ -171,7 +173,7 @@ fn matched_gallery_native_and_external_copy() {
         .parse::<usize>()
         .expect("PERF02_FRAMES must be a positive integer");
     assert!(
-        samples >= 1000 && samples % 4 == 0,
+        samples >= 1000 && samples.is_multiple_of(4),
         "at least 1000 samples, divisible by four"
     );
     let selected = std::env::var("PERF02_CASE").ok();
