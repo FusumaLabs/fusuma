@@ -517,6 +517,25 @@ impl<const N: usize> Tree<N> {
     /// subtrees is not visible.
     #[cfg(any(test, feature = "check-layout"))]
     fn assert_placed_like_a_full_layout(&self, root: usize, bounds: Rect, margin: u32) {
+        match self.full_layout_mismatch(root, bounds, margin) {
+            None => {}
+            Some((i, None)) => panic!("node {i} is still marked as moved with its parent"),
+            Some((i, Some(expected))) => assert_eq!(
+                self.nodes[i].rect, expected,
+                "node {i} ({:?}) is not where a full layout puts it",
+                self.nodes[i].kind
+            ),
+        }
+    }
+
+    // Return the first mismatch so negative controls don't require panic unwinding.
+    #[cfg(any(test, feature = "check-layout"))]
+    fn full_layout_mismatch(
+        &self,
+        root: usize,
+        bounds: Rect,
+        margin: u32,
+    ) -> Option<(usize, Option<Rect>)> {
         #[cfg(test)]
         let counted = PLACED.with(core::cell::Cell::get);
         let mut full = self.clone();
@@ -526,17 +545,15 @@ impl<const N: usize> Tree<N> {
         for i in 0..self.nodes.len() {
             // A root that is hidden is not placed by anything, so it is wherever it was; a full layout puts it on the screen.
             if self.nodes[i].alive() && !(i == root && self.nodes[i].hidden()) {
-                assert!(
-                    !self.nodes[i].own.has(Flags::KEPT),
-                    "node {i} is still marked as moved with its parent"
-                );
-                assert_eq!(
-                    self.nodes[i].rect, full.nodes[i].rect,
-                    "node {i} ({:?}) is not where a full layout puts it",
-                    self.nodes[i].kind
-                );
+                if self.nodes[i].own.has(Flags::KEPT) {
+                    return Some((i, None));
+                }
+                if self.nodes[i].rect != full.nodes[i].rect {
+                    return Some((i, Some(full.nodes[i].rect)));
+                }
             }
         }
+        None
     }
 
     /// The first node, going down through the children that changed ([`Flags::LAYOUT`] in their subtree), after which `i` is
@@ -2191,30 +2208,24 @@ mod tests {
         let root_slot = tree.slot(root).unwrap();
         let child_slot = tree.slot(child).unwrap();
         tree.assert_placed_like_a_full_layout(root_slot, bounds, 0);
+        let root_rect = tree.nodes[root_slot].rect;
         tree.nodes[root_slot].rect.x += 1;
-        assert!(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-                || tree.assert_placed_like_a_full_layout(root_slot, bounds, 0)
-            ))
-            .is_err()
+        assert_eq!(
+            tree.full_layout_mismatch(root_slot, bounds, 0),
+            Some((root_slot, Some(root_rect)))
         );
-        tree.nodes[root_slot].rect.x -= 1;
+        tree.nodes[root_slot].rect = root_rect;
         let old = tree.nodes[child_slot].rect;
         tree.nodes[child_slot].rect.x += 1;
-        // The checker only clones the tree; no mutable borrow crosses an unwind.
-        assert!(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-                || tree.assert_placed_like_a_full_layout(root_slot, bounds, 0)
-            ))
-            .is_err()
+        assert_eq!(
+            tree.full_layout_mismatch(root_slot, bounds, 0),
+            Some((child_slot, Some(old)))
         );
         tree.nodes[child_slot].rect = old;
         tree.nodes[child_slot].own.insert(Flags::KEPT);
-        assert!(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-                || tree.assert_placed_like_a_full_layout(root_slot, bounds, 0)
-            ))
-            .is_err()
+        assert_eq!(
+            tree.full_layout_mismatch(root_slot, bounds, 0),
+            Some((child_slot, None))
         );
         tree.nodes[child_slot].own.remove(Flags::KEPT);
         tree.set_hidden(root, true);
