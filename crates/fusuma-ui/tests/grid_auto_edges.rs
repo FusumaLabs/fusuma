@@ -175,7 +175,16 @@ fn regression_explicit_grid_width_overflow_preserves_width_and_zeroes_auto_margi
         SelfAlign::End,
         SelfAlign::Stretch,
     ] {
-        for auto in [(false, false), (true, false), (false, true), (true, true)] {
+        let signed_offset = match alignment {
+            SelfAlign::Center => -15,
+            SelfAlign::End => -30,
+            _ => 0,
+        };
+        assert_eq!(
+            grid_explicit_cell_with_auto(alignment, 120, 100, 10, (false, false)),
+            (120, signed_offset)
+        );
+        for auto in [(true, false), (false, true), (true, true)] {
             assert_eq!(
                 grid_explicit_cell_with_auto(alignment, 120, 100, 10, auto),
                 (120, 0)
