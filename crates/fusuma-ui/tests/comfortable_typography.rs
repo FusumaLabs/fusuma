@@ -56,7 +56,7 @@ mod actual_text {
 
     #[test]
     fn larger_real_shaped_text_wraps_and_accessibility_name_is_preserved() {
-        let renderer = surface();
+        let mut renderer = surface();
         let base = Theme::FUSUMA;
         let comfortable = base.with_comfortable_typography();
         let old = renderer.measure_text(TEXT, &base.text_style(TextRole::Body));
