@@ -3,13 +3,15 @@
 //!
 //! ```text
 //! FUSUMA_LIST_REV=<full-commit> FUSUMA_LIST_HOST='<host and toolchain>' \
-//!   FUSUMA_LIST_MODE=paired FUSUMA_LIST_SAMPLES=100 \
+//!   FUSUMA_LIST_MODE=paired FUSUMA_LIST_PATTERN=on FUSUMA_LIST_SAMPLES=100 \
 //!   cargo test --release --locked -p vello-oracle --test cyberdeck_list_profile \
 //!   -- --ignored --nocapture --test-threads 1
 //! ```
 //!
 //! Set `FUSUMA_LIST_MODE=sumie` or `vello` with a large `FUSUMA_LIST_SAMPLES`
 //! to collect a process profile; no per-frame logging is done in those modes.
+//! Run again with `FUSUMA_LIST_PATTERN=off`; never pool those samples. Pattern
+//! on keeps Cyberdeck's default decor, off uses its real gallery preference.
 //! Each light/dark case uses the same laid-out gallery and bundled font set. Full
 //! RGB comparisons use the existing gallery oracle's mean < 1 and flat <= 8
 //! criteria before and after timing. This is not a bit-exact reference or a
@@ -25,7 +27,7 @@
 
 use fusuma::render::Probe;
 use fusuma::sumie::{Embedded, Frame32};
-use fusuma_gallery::Showcase;
+use fusuma_gallery::{Msg, Showcase};
 use std::time::Instant;
 
 type Sumie = Embedded<Frame32<Vec<u32>>, Vec<u32>>;
@@ -33,7 +35,7 @@ const W: u16 = 1024;
 const H: u16 = 600;
 const PIXELS: usize = W as usize * H as usize;
 
-fn compare(a: &dyn Probe, b: &dyn Probe, theme: &str, phase: &str) {
+fn compare(a: &dyn Probe, b: &dyn Probe, pattern: &str, theme: &str, phase: &str) {
     let px = |r: &dyn Probe, x: i32, y: i32| r.pixel(x, y).expect("in-bounds pixel");
     let mut sum = 0u64;
     let mut max_flat = 0u8;
@@ -64,7 +66,9 @@ fn compare(a: &dyn Probe, b: &dyn Probe, theme: &str, phase: &str) {
         mean < 1.0 && max_flat <= 8,
         "{theme} {phase}: mean={mean} max_flat={max_flat}"
     );
-    eprintln!("pixel_gate,theme={theme},phase={phase},mean={mean:.6},max_flat={max_flat}");
+    eprintln!(
+        "pixel_gate,pattern={pattern},theme={theme},phase={phase},mean={mean:.6},max_flat={max_flat}"
+    );
 }
 
 fn time(showcase: &mut Showcase, draw: &mut dyn FnMut(&mut Showcase)) -> u128 {
@@ -83,6 +87,8 @@ fn cyberdeck_list_cpu_matched_frames() {
     assert!(!host.trim().is_empty());
     let mode = std::env::var("FUSUMA_LIST_MODE").unwrap_or_else(|_| "paired".into());
     assert!(matches!(mode.as_str(), "paired" | "sumie" | "vello"));
+    let pattern = std::env::var("FUSUMA_LIST_PATTERN").unwrap_or_else(|_| "on".into());
+    assert!(matches!(pattern.as_str(), "on" | "off"));
     let samples: usize = std::env::var("FUSUMA_LIST_SAMPLES")
         .expect("set sample count")
         .parse()
@@ -93,7 +99,7 @@ fn cyberdeck_list_cpu_matched_frames() {
         "paired mode needs at least 20 rounds"
     );
     eprintln!(
-        "list_cpu,revision={revision},host={host:?},mode={mode},rounds={samples},resolution={W}x{H},warm=6,boundary=frame_plus_pixel,invalidate=outside"
+        "list_cpu,revision={revision},host={host:?},mode={mode},pattern={pattern},rounds={samples},resolution={W}x{H},warm=6,boundary=frame_plus_pixel,invalidate=outside"
     );
 
     for dark in [true, false] {
@@ -101,7 +107,23 @@ fn cyberdeck_list_cpu_matched_frames() {
         let mut showcase = Showcase::new(u32::from(W), u32::from(H));
         showcase.set_design(1);
         showcase.set_start(Some("List"), Some(dark), None, true, false);
+        if pattern == "off" {
+            showcase.send(Msg::Patterns(1));
+        }
         assert!(showcase.has_page("List"));
+        let decor = showcase.theme().decor;
+        if pattern == "off" {
+            assert_eq!(
+                (decor.hatch, decor.dots),
+                (0, 0),
+                "pattern-off must disable hatch and dots"
+            );
+        } else {
+            assert!(
+                decor.hatch != 0 || decor.dots != 0,
+                "Cyberdeck must have patterns enabled"
+            );
+        }
         let fonts = fusuma::fonts::FontSet::default();
         let mut sumie: Sumie = Embedded::with_layers(
             Frame32::new(W, H, vec![0; PIXELS]).unwrap(),
@@ -125,7 +147,7 @@ fn cyberdeck_list_cpu_matched_frames() {
                 time(&mut showcase, &mut b);
             }
         }
-        compare(&sumie, &vello, theme, "before");
+        compare(&sumie, &vello, &pattern, theme, "before");
         let mut records = Vec::new();
         if mode == "paired" {
             assert!(samples <= 100_000, "paired record limit");
@@ -164,17 +186,17 @@ fn cyberdeck_list_cpu_matched_frames() {
                 }
             }
             eprintln!(
-                "profile_window,theme={theme},mode={mode},rounds={samples},wall_ns={}",
+                "profile_window,pattern={pattern},theme={theme},mode={mode},rounds={samples},wall_ns={}",
                 start.elapsed().as_nanos()
             );
             // Refresh both outputs even in single-engine profile mode.
             time(&mut showcase, &mut a);
             time(&mut showcase, &mut b);
         }
-        compare(&sumie, &vello, theme, "after");
+        compare(&sumie, &vello, &pattern, theme, "after");
         for (round, slot, is_sumie, ns) in records {
             println!(
-                "sample,{theme},{round},{slot},{},{ns}",
+                "sample,{pattern},{theme},{round},{slot},{},{ns}",
                 if is_sumie { "sumie" } else { "vello" }
             );
         }
