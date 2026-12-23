@@ -664,6 +664,118 @@ mod gpu_host {
         );
     }
 
+    /// A partial nested update must not reblend the outer texture over stale pixels.
+    #[test]
+    fn translucent_outer_surface_is_not_double_blended_on_nested_update() {
+        let Some(mut canvas) = canvas(PixelFormat::Gpu) else {
+            assert!(
+                std::env::var_os("SUMIE_GPU_REQUIRED").is_none(),
+                "GPU required"
+            );
+            return;
+        };
+        let mut shell = Shell::new(Rig::new(|tree| {
+            let root = tree.root_id();
+            let outer = tree
+                .surface(
+                    root,
+                    1,
+                    Style::new()
+                        .width(Length::Fixed(240))
+                        .height(Length::Fixed(160)),
+                )
+                .unwrap();
+            tree.surface(
+                Some(outer),
+                2,
+                Style::new()
+                    .width(Length::Fixed(64))
+                    .height(Length::Fixed(48)),
+            )
+            .unwrap();
+        }));
+        shell.app.theme.colors.background = fusuma::render::Color::WHITE;
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let seen = calls.clone();
+        let mut host = GpuSurfaces::new(Box::new(move |id, _, device, queue, texture| {
+            seen.borrow_mut().push(id);
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let mut encoder = device.create_command_encoder(&Default::default());
+            {
+                let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("translucent nested damage regression"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(if id == 1 {
+                                wgpu::Color {
+                                    r: 0.0,
+                                    g: 0.0,
+                                    b: 0.0,
+                                    a: 0.5,
+                                }
+                            } else {
+                                wgpu::Color::RED
+                            }),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+            }
+            queue.submit([encoder.finish()]);
+            Ok(())
+        }));
+        canvas
+            .frame_with_gpu(&mut shell, 0, &mut host)
+            .unwrap()
+            .unwrap();
+        let outer = shell
+            .app
+            .tree
+            .layers()
+            .surfaces()
+            .find(|layer| layer.kind == fusuma::LayerKind::Surface(1))
+            .unwrap()
+            .visible;
+        let inner = shell
+            .app
+            .tree
+            .layers()
+            .surfaces()
+            .find(|layer| layer.kind == fusuma::LayerKind::Surface(2))
+            .unwrap()
+            .visible;
+        assert!(
+            !inner.is_empty() && outer.w > inner.w && outer.h > inner.h,
+            "fixture must have untouched outer pixels"
+        );
+        calls.borrow_mut().clear();
+        shell.app.tree.surface_changed(2);
+        let damage = canvas
+            .frame_with_gpu(&mut shell, 16, &mut host)
+            .unwrap()
+            .unwrap();
+        assert!(
+            damage.w < outer.w || damage.h < outer.h,
+            "fixture must repaint only part of the outer surface: {damage:?}"
+        );
+        assert_eq!(&*calls.borrow(), &[1, 2]);
+        let retained = canvas.gpu().unwrap().read();
+        shell.redraw_all();
+        canvas
+            .frame_with_gpu(&mut shell, 16, &mut host)
+            .unwrap()
+            .unwrap();
+        let fresh = canvas.gpu().unwrap().read();
+        assert_eq!(
+            retained, fresh,
+            "nested partial repaint differs from a fresh composition"
+        );
+    }
+
     /// A failed pass after the first filled surface must leave an idle retry pending.
     #[test]
     fn hosted_composition_failures_retry_without_input_and_match_a_fresh_frame() {

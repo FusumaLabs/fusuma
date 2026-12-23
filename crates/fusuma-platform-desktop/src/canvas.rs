@@ -274,7 +274,7 @@ impl Canvas {
                 let r: &mut Chip = r;
                 let drawn = log_err(shell.frame(now_ms, r))?;
                 let region = if hosts.any() {
-                    let result = compose(shell, r, drawn, true, |r, id, rect| {
+                    let result = compose(shell, r, drawn, true, false, |r, id, rect| {
                         hosts
                             .pixels
                             .as_mut()
@@ -300,7 +300,7 @@ impl Canvas {
                 let r: &mut Window = r;
                 let drawn = log_err(shell.frame(now_ms, r))?;
                 let region = if hosts.any() {
-                    let result = compose(shell, r, drawn, true, |r, id, rect| {
+                    let result = compose(shell, r, drawn, true, false, |r, id, rect| {
                         hosts
                             .pixels
                             .as_mut()
@@ -317,7 +317,7 @@ impl Canvas {
                 let g: &mut fusuma::sumie::gpu::Gpu = g;
                 let drawn = log_err(shell.frame(now_ms, g))?;
                 let region = if hosts.any() {
-                    let result = compose(shell, g, drawn, true, |g, id, rect| {
+                    let result = compose(shell, g, drawn, true, false, |g, id, rect| {
                         hosts
                             .pixels
                             .as_mut()
@@ -403,7 +403,8 @@ impl Canvas {
             }
         }
         let mut failure = None;
-        let region = compose(shell, g, drawn, true, |gpu, id, rect| {
+        let mut produced = std::collections::HashSet::new();
+        let region = compose(shell, g, drawn, true, true, |gpu, id, rect| {
             if failure.is_some() {
                 return false;
             }
@@ -455,15 +456,17 @@ impl Canvas {
                         },
                     );
                 }
-                // Submit pending reads before the producer overwrites a reused texture.
-                gpu.flush();
                 let texture = &cache.textures[&id].texture;
-                (hosts.fill)(id, rect, gpu.device(), gpu.queue(), texture)
-                    .map_err(|e| anyhow::anyhow!("hosted surface {id}: {e:#}"))?;
-                anyhow::ensure!(
-                    gpu.set_texture(gpu_surface_id(id), texture),
-                    "invalid hosted texture for surface {id}"
-                );
+                if produced.insert(id) {
+                    // Submit pending reads before the producer overwrites a reused texture.
+                    gpu.flush();
+                    (hosts.fill)(id, rect, gpu.device(), gpu.queue(), texture)
+                        .map_err(|e| anyhow::anyhow!("hosted surface {id}: {e:#}"))?;
+                    anyhow::ensure!(
+                        gpu.set_texture(gpu_surface_id(id), texture),
+                        "invalid hosted texture for surface {id}"
+                    );
+                }
                 let bytes = pixels * 4;
                 if bytes > cache.placeholder.len() {
                     cache
@@ -664,9 +667,47 @@ fn minus(a: Rect, b: Rect) -> Vec<Rect> {
     out
 }
 
+/// Intersect the surface with freshly redrawn regions, without ever painting a pixel twice.
+fn damage_parts(surface: Rect, damage: &[Rect]) -> Vec<Rect> {
+    let mut result = Vec::new();
+    for dirty in damage {
+        let part = surface.intersect(dirty);
+        if part.is_empty() {
+            continue;
+        }
+        let mut pending = vec![part];
+        for previous in &result {
+            pending = pending
+                .into_iter()
+                .flat_map(|p| minus(p, *previous))
+                .collect();
+        }
+        result.extend(pending);
+    }
+    result
+}
+
 #[cfg(test)]
 mod minus_tests {
     use super::*;
+
+    #[test]
+    fn overlapping_damage_is_clipped_and_never_blended_twice() {
+        let surface = Rect::new(1, 1, 8, 8);
+        let damage = [Rect::new(0, 0, 5, 5), Rect::new(3, 3, 8, 5)];
+        let parts = damage_parts(surface, &damage);
+        for y in 0..10 {
+            for x in 0..10 {
+                let point = fusuma::render::Point::new(x, y);
+                let expected = surface.contains(point) && damage.iter().any(|r| r.contains(point));
+                assert_eq!(
+                    parts.iter().filter(|r| r.contains(point)).count(),
+                    usize::from(expected)
+                );
+            }
+        }
+        assert!(damage_parts(surface, &[Rect::new(20, 20, 1, 1)]).is_empty());
+    }
 
     #[test]
     fn the_parts_left_cover_exactly_what_is_not_taken_out() {
@@ -691,23 +732,31 @@ mod minus_tests {
 }
 
 /// Goes through the layer plan back to front. `put` draws surface `id` (all of `rect`) with the host's picture and says
-/// whether it did; it is called with the clip set to the part that can be seen. Returns the rectangle that changed: the
-/// frame's and the surfaces'.
+/// whether it did; it is called with the clip set to the part that can be seen. Translucent GPU hosts additionally
+/// restrict composition to freshly redrawn regions, so unchanged backing pixels are not blended a second time.
+/// Returns the rectangle that changed: the frame's and the surfaces'.
 fn compose<A: App, R: fusuma::render::Renderer>(
     shell: &mut Shell<A>,
     r: &mut R,
     drawn: Rect,
     single: bool,
+    clip_to_damage: bool,
     mut put: impl FnMut(&mut R, u32, Rect) -> bool,
 ) -> Result<Rect, R::Error> {
     let Some(plan) = shell.layers() else {
         return Ok(drawn);
     };
     let mut total = drawn;
-    // What is new in the picture so far: the frame, and each surface put in. A surface under any of it is drawn again.
-    let mut fresh = vec![drawn];
+    // With opaque host pixels, each newly filled surface can make a larger area fresh.
+    // Translucent hosts must stay inside the app's freshly redrawn areas instead.
+    let mut fresh = if clip_to_damage && !shell.frame_rects().is_empty() {
+        shell.frame_rects().to_vec()
+    } else {
+        vec![drawn]
+    };
     let mut filled: Vec<Rect> = Vec::new();
     let mut last = None;
+    let mut last_parts = Vec::new();
     // The places filled so far that are not above the dialogs, and those that are.
     let mut flushed = false;
     let mut high: Vec<Rect> = Vec::new();
@@ -722,32 +771,44 @@ fn compose<A: App, R: fusuma::render::Renderer>(
             fusuma::LayerKind::Surface(id) => {
                 last = None;
                 let seen = layer.visible;
-                if !fresh.iter().any(|f| !f.intersect(&seen).is_empty()) {
-                    continue;
-                }
-                if !single {
-                    r.will_draw(seen);
-                }
-                r.save()?;
-                let clipped = r.clip(seen);
-                let put_it = clipped.is_ok() && put(r, id, layer.rect);
-                let restored = r.restore();
-                clipped?;
-                restored?;
-                if put_it {
-                    total = total.union(&seen);
-                    fresh.push(seen);
-                    if layer.above {
-                        high.push(seen);
-                    } else {
-                        filled.push(seen);
+                let parts = if clip_to_damage {
+                    damage_parts(seen, &fresh)
+                } else if fresh.iter().any(|f| !f.intersect(&seen).is_empty()) {
+                    vec![seen]
+                } else {
+                    Vec::new()
+                };
+                last_parts.clear();
+                for part in parts {
+                    if !single {
+                        r.will_draw(part);
                     }
-                    last = Some(id);
+                    r.save()?;
+                    let clipped = r.clip(part);
+                    let put_it = clipped.is_ok() && put(r, id, layer.rect);
+                    let restored = r.restore();
+                    clipped?;
+                    restored?;
+                    if put_it {
+                        total = total.union(&part);
+                        if !clip_to_damage {
+                            fresh.push(part);
+                        }
+                        if layer.above {
+                            high.push(part);
+                        } else {
+                            filled.push(part);
+                        }
+                        last = Some(id);
+                        last_parts.push(part);
+                    }
                 }
             }
             fusuma::LayerKind::Over(id) => {
                 if last == Some(id) {
-                    shell.paint_over(r, id, layer.visible)?;
+                    for part in &last_parts {
+                        shell.paint_over(r, id, *part)?;
+                    }
                 }
             }
         }

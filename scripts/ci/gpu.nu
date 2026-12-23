@@ -17,6 +17,7 @@ export def commands []: nothing -> list<list<string>> {
         [cargo test --release -p sumie --features gpu --test asymmetric_shadow_gpu -- --test-threads "1"]
         [cargo test --release -p sumie --no-default-features --features bitmap-color,gpu-profile --test bitmap_color -- --test-threads "1"]
         [cargo test --release -p fusuma-platform-desktop --features gpu --test gpu_pages -- --ignored --nocapture]
+        [cargo test --release -p fusuma-platform-desktop --features gpu --test surfaces -- --test-threads "1"]
         [cargo test --release -p vello-oracle --features gpu --lib gpu::present_tests::regression_checked_present_distinguishes_record_failure_and_submission -- --exact --test-threads "1"]
         [cargo test --release -p vello-oracle --features gpu --test gpu_pages -- --test-threads "1"]
         [cargo test --release -p vello-oracle --test gallery_pages sumie_draws_every_page_as_vello -- --ignored --exact --nocapture]
