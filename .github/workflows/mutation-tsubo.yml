@@ -49,7 +49,9 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.0'
       - uses: hustcer/setup-nu@v3
         with:
           version: '0.116.1'
@@ -61,10 +63,7 @@ jobs:
         run: cargo fetch --locked
       - name: Select deterministic weekly shard group
         id: group
-        shell: nu {0}
-        run: |
-          let week = ((date now | format date '%s' | into int) // 604800)
-          $'group=($week mod 8)' | save --append $env.GITHUB_OUTPUT
+        run: nu scripts/ci/mutation_week_group.nu
       - name: Run bounded mutation shard
         env:
           EXPECTED_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.expected_sha || github.sha }}

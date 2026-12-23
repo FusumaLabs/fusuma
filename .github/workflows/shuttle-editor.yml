@@ -29,10 +29,10 @@ jobs:
           version: '0.116.1'
       - name: Validate workflow controls
         run: nu scripts/tests/test_shuttle_editor.nu
-      - name: Fetch locked harness and workspace inputs
-        run: |
-          cargo fetch --locked --manifest-path scripts/concurrency/shuttle-editor/Cargo.toml
-          cargo fetch --locked
+      - name: Fetch locked harness inputs
+        run: cargo fetch --locked --manifest-path scripts/concurrency/shuttle-editor/Cargo.toml
+      - name: Fetch locked workspace inputs
+        run: cargo fetch --locked
       - name: Schedule actual transport atomic transitions and run native bridge tests
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
