@@ -51,6 +51,108 @@ pub struct Extent {
     pub unused: u32,
 }
 
+/// One definite axis in a batch, in the order its output widths are stored.
+#[derive(Clone, Copy, Debug)]
+pub struct Axis<'a> {
+    /// Caller-owned track descriptions.
+    pub tracks: &'a [Track],
+    /// Definite available width or height, including gaps.
+    pub available: u32,
+    /// Distance between adjacent tracks.
+    pub gap: u32,
+}
+
+/// Why a multi-axis request was rejected, before any buffer was changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BatchError {
+    /// The sum of track counts cannot fit in a `usize`.
+    CountOverflow,
+    /// The output has fewer slots than the sum of all axis track counts.
+    OutputTooShort,
+    /// The scratch has fewer slots than the sum of all axis track counts.
+    ScratchTooShort,
+    /// The extent output has fewer slots than the number of axes.
+    ExtentsTooShort,
+    /// An axis has an invalid track list or an overflowing gap/minimum/weight sum.
+    InvalidAxis {
+        /// Index into the input axis slice.
+        index: usize,
+        /// The axis-specific error.
+        error: Error,
+    },
+}
+
+/// Validate a complete batch without changing any geometry or storage.
+///
+/// This checks definite-axis inputs and the provided buffer capacities only. It
+/// does not walk a tree, calculate intrinsic sizes, or ensure that later layout
+/// constraints will produce the same definite sizes. The caller must keep the
+/// track descriptions and capacities unchanged until sizing.
+///
+/// # Errors
+///
+/// Returns the first invalid axis, count overflow, or a short buffer.
+pub fn preflight_axes(
+    axes: &[Axis<'_>],
+    output_len: usize,
+    scratch_len: usize,
+    extents_len: usize,
+) -> Result<(), BatchError> {
+    let mut total = 0usize;
+    for (index, axis) in axes.iter().enumerate() {
+        total = total
+            .checked_add(axis.tracks.len())
+            .ok_or(BatchError::CountOverflow)?;
+        validate_axis(axis.tracks, axis.gap)
+            .map_err(|error| BatchError::InvalidAxis { index, error })?;
+    }
+    if output_len < total {
+        return Err(BatchError::OutputTooShort);
+    }
+    if scratch_len < total {
+        return Err(BatchError::ScratchTooShort);
+    }
+    if extents_len < axes.len() {
+        return Err(BatchError::ExtentsTooShort);
+    }
+    Ok(())
+}
+
+/// Size several definite axes, rejecting the entire batch before any writes.
+///
+/// Widths and scratch slots are concatenated in axis order; `extents[i]`
+/// belongs to `axes[i]`. Unused buffer tails are not touched. This primitive
+/// does not configure either tree walk or provide intrinsic or row placement.
+///
+/// # Errors
+///
+/// Returns [`BatchError`] from [`preflight_axes`] without writing to any buffer.
+pub fn size_axes(
+    axes: &[Axis<'_>],
+    output: &mut [u32],
+    scratch: &mut [Scratch],
+    extents: &mut [Extent],
+) -> Result<(), BatchError> {
+    preflight_axes(axes, output.len(), scratch.len(), extents.len())?;
+    let mut offset = 0;
+    for (axis, extent) in axes.iter().zip(extents.iter_mut()) {
+        let end = offset + axis.tracks.len();
+        // Preflight checked every axis before the first write. Revalidate with
+        // the same immutable tracks and gap rather than keeping allocated state.
+        let validated =
+            validate_axis(axis.tracks, axis.gap).expect("a preflighted axis remains valid");
+        *extent = size_validated(
+            axis.tracks,
+            axis.available,
+            &mut output[offset..end],
+            &mut scratch[offset..end],
+            validated,
+        );
+        offset = end;
+    }
+    Ok(())
+}
+
 /// Sizes an axis without allocation, using the compact grid's fractional rounding.
 ///
 /// Fractional tracks that cannot satisfy their minimum are frozen at that
@@ -88,6 +190,20 @@ pub fn size_axis(
     if scratch.len() < tracks.len() {
         return Err(Error::ScratchTooShort);
     }
+    let validated = validate_axis(tracks, gap)?;
+    Ok(size_validated(
+        tracks, available, output, scratch, validated,
+    ))
+}
+
+#[derive(Clone, Copy)]
+struct Validated {
+    gaps: u32,
+    minimum: u32,
+    weights: u32,
+}
+
+fn validate_axis(tracks: &[Track], gap: u32) -> Result<Validated, Error> {
     let count = u32::try_from(tracks.len()).map_err(|_| Error::Overflow)?;
     let gaps = gap
         .checked_mul(count.saturating_sub(1))
@@ -108,6 +224,25 @@ pub fn size_axis(
         minimum = minimum.checked_add(min).ok_or(Error::Overflow)?;
     }
 
+    Ok(Validated {
+        gaps,
+        minimum,
+        weights,
+    })
+}
+
+fn size_validated(
+    tracks: &[Track],
+    available: u32,
+    output: &mut [u32],
+    scratch: &mut [Scratch],
+    validated: Validated,
+) -> Extent {
+    let Validated {
+        gaps,
+        minimum,
+        mut weights,
+    } = validated;
     let scratch = &mut scratch[..tracks.len()];
     let output = &mut output[..tracks.len()];
     if minimum >= available {
@@ -169,15 +304,223 @@ pub fn size_axis(
         // exceeds the definite available room.
         occupied += slot.width;
     }
-    Ok(Extent {
+    Extent {
         occupied,
         unused: available.saturating_sub(occupied),
-    })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_sizes_nested_axis_inputs_without_touching_tails() {
+        let outer = [Track::Fraction { min: 0, weight: 1 }; 12];
+        let rows = [Track::Fixed(40), Track::Fixed(180), Track::Fixed(64)];
+        let inner = [Track::Fixed(20), Track::Fraction { min: 0, weight: 2 }];
+        let axes = [
+            Axis {
+                tracks: &outer,
+                available: 1202,
+                gap: 10,
+            },
+            Axis {
+                tracks: &rows,
+                available: 300,
+                gap: 0,
+            },
+            Axis {
+                tracks: &inner,
+                available: 100,
+                gap: 4,
+            },
+        ];
+        let mut output = [0xfeed; 18];
+        let untouched = Scratch {
+            width: 0xbeef,
+            frozen: true,
+        };
+        let mut scratch = [untouched; 18];
+        let sentinel = Extent {
+            occupied: 77,
+            unused: 88,
+        };
+        let mut extents = [sentinel; 4];
+        assert_eq!(
+            size_axes(&axes, &mut output, &mut scratch, &mut extents),
+            Ok(())
+        );
+        assert_eq!(&output[..12], &[91; 12]);
+        assert_eq!(&output[12..15], &[40, 180, 64]);
+        assert_eq!(&output[15..17], &[20, 76]);
+        assert_eq!(
+            (output[17], scratch[17], extents[3]),
+            (0xfeed, untouched, sentinel)
+        );
+        assert_eq!(
+            &extents[..3],
+            &[
+                Extent {
+                    occupied: 1202,
+                    unused: 0
+                },
+                Extent {
+                    occupied: 284,
+                    unused: 16
+                },
+                Extent {
+                    occupied: 100,
+                    unused: 0
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn batch_matches_individual_axis_sizing_across_room_and_gap() {
+        let cols = [
+            Track::Fraction { min: 5, weight: 1 },
+            Track::Fixed(7),
+            Track::Fraction { min: 12, weight: 3 },
+        ];
+        let rows = [Track::Fixed(9), Track::Fraction { min: 3, weight: 2 }];
+        let placeholder = Extent {
+            occupied: 0,
+            unused: 0,
+        };
+        for available in 0..=100 {
+            for gap in 0..=4 {
+                let axes = [
+                    Axis {
+                        tracks: &cols,
+                        available,
+                        gap,
+                    },
+                    Axis {
+                        tracks: &rows,
+                        available: 100 - available,
+                        gap,
+                    },
+                ];
+                let mut output = [0; 5];
+                let mut scratch = [Scratch::default(); 5];
+                let mut extents = [placeholder; 2];
+                size_axes(&axes, &mut output, &mut scratch, &mut extents).unwrap();
+                let mut expected = [0; 5];
+                let mut separate_scratch = [Scratch::default(); 5];
+                let first = size_axis(
+                    &cols,
+                    available,
+                    gap,
+                    &mut expected[..3],
+                    &mut separate_scratch[..3],
+                )
+                .unwrap();
+                let second = size_axis(
+                    &rows,
+                    100 - available,
+                    gap,
+                    &mut expected[3..],
+                    &mut separate_scratch[3..],
+                )
+                .unwrap();
+                assert_eq!(output, expected);
+                assert_eq!(scratch, separate_scratch);
+                assert_eq!(extents, [first, second]);
+            }
+        }
+    }
+
+    #[test]
+    fn batch_preflight_rejects_late_failure_before_any_mutation() {
+        let good = [Track::Fixed(10)];
+        let bad = [Track::Fraction { min: 0, weight: 0 }];
+        let axes = [
+            Axis {
+                tracks: &good,
+                available: 20,
+                gap: 1,
+            },
+            Axis {
+                tracks: &bad,
+                available: 20,
+                gap: 1,
+            },
+        ];
+        let mut output = [42; 2];
+        let initial_scratch = Scratch {
+            width: 23,
+            frozen: true,
+        };
+        let mut scratch = [initial_scratch; 2];
+        let initial_extent = Extent {
+            occupied: 17,
+            unused: 19,
+        };
+        let mut extents = [initial_extent; 2];
+        assert_eq!(
+            size_axes(&axes, &mut output, &mut scratch, &mut extents),
+            Err(BatchError::InvalidAxis {
+                index: 1,
+                error: Error::ZeroWeight
+            })
+        );
+        assert_eq!(output, [42; 2]);
+        assert_eq!(scratch, [initial_scratch; 2]);
+        assert_eq!(extents, [initial_extent; 2]);
+    }
+
+    #[test]
+    fn batch_preflight_rejects_each_short_buffer_and_late_overflow() {
+        let tracks = [Track::Fixed(1), Track::Fraction { min: 0, weight: 1 }];
+        let axis = Axis {
+            tracks: &tracks,
+            available: 100,
+            gap: 1,
+        };
+        let axes = [axis, axis];
+        assert_eq!(preflight_axes(&axes, 4, 4, 2), Ok(()));
+        let mut output = [7; 4];
+        let mut scratch = [Scratch::default(); 4];
+        let initial = Extent {
+            occupied: 9,
+            unused: 8,
+        };
+        let mut extents = [initial; 2];
+        assert_eq!(
+            size_axes(&axes, &mut output[..3], &mut scratch, &mut extents),
+            Err(BatchError::OutputTooShort)
+        );
+        assert_eq!(
+            size_axes(&axes, &mut output, &mut scratch[..3], &mut extents),
+            Err(BatchError::ScratchTooShort)
+        );
+        assert_eq!(
+            size_axes(&axes, &mut output, &mut scratch, &mut extents[..1]),
+            Err(BatchError::ExtentsTooShort)
+        );
+        let overflow = [Track::Fixed(u32::MAX), Track::Fixed(1)];
+        let overflow_axes = [
+            axis,
+            Axis {
+                tracks: &overflow,
+                available: 100,
+                gap: 0,
+            },
+        ];
+        assert_eq!(
+            size_axes(&overflow_axes, &mut output, &mut scratch, &mut extents),
+            Err(BatchError::InvalidAxis {
+                index: 1,
+                error: Error::Overflow
+            })
+        );
+        assert_eq!(output, [7; 4]);
+        assert_eq!(scratch, [Scratch::default(); 4]);
+        assert_eq!(extents, [initial; 2]);
+        assert_eq!(size_axes(&[], &mut [], &mut [], &mut []), Ok(()));
+    }
 
     #[test]
     fn twelve_columns_and_independent_rows() {

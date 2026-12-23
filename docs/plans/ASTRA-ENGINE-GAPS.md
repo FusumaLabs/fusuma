@@ -83,6 +83,15 @@ corpus, debug overflow and embedded targets on a sufficiently provisioned host. 
 performance and memory separately with and without optional scratch. Chrome/Taffy behavior
 and source-level API breadth are independent of timing.
 
+The definite-axis primitive also supports all-or-nothing batch preflight and
+sizing of independently definite axis requests. This validates every supplied
+track list and the total output, scratch and extent capacities before changing
+buffers. It is not tree traversal or a whole-tree layout preflight: descendants
+whose definite size depends on layout cannot be supplied until their sizes are
+known. Neither walk consumes the batch API yet, and intrinsic tracks and row
+placement remain open. The standalone tests check failure atomicity; hosted
+feature, tree, browser, and performance gates remain required.
+
 ### API milestones and acceptance fixtures
 
 | Slice | Public behavior | Required regression examples |
