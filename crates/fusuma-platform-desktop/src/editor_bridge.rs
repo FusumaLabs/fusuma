@@ -3,8 +3,9 @@
 //! This is transport, not an Android `InputConnection` or a default host path.
 //! All offsets are UTF-8 bytes. The adapter must translate the OS's ranges,
 //! serialize requests, and resynchronize after rejection or unrelated input.
-//! A guard checks the focused owner, epoch and editor values. It cannot detect
-//! a same-value edit-and-restore in the same focus session.
+//! A guard checks the focused owner, epoch, editor generation and editor values.
+//! Detecting same-value edit-and-restore requires the app to advance the editor
+//! generation on each intervening edit.
 
 /// Android UTF-16 operation translation; no native view or JNI is installed.
 pub mod android;
