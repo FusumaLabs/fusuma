@@ -2907,6 +2907,12 @@ mod tests {
         let cols = grid.cols(&Kids(&competing), 1000, true, None);
         assert_eq!([cols.width(0), cols.width(1), cols.width(2)], [20, 47, 31]);
         assert_eq!(grid.size(&Kids(&competing), 1000, true).w, 100);
+        // A later contribution with a larger numerator but a smaller ratio must not win:
+        // 78 / 5 < 48 / 3. This also distinguishes multiplication from addition or division
+        // when comparing the accumulated ratio to a new one.
+        let weaker_later = [spanning(69, 2, 0), cell(0, 10), spanning(100, 3, 0)];
+        let cols = grid.cols(&Kids(&weaker_later), 1000, true, None);
+        assert_eq!([cols.width(0), cols.width(1), cols.width(2)], [20, 48, 32]);
         // A nonzero-start span also determines the global flex fraction.
         let later = [cell(0, 10), spanning(71, 2, 0)];
         let cols = grid.cols(&Kids(&later), 1000, true, None);
