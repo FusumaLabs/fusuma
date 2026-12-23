@@ -11,9 +11,12 @@ def main [output: path] {
     mkdir $output
     let out = ($output | path expand)
     let target = 'x86_64-apple-darwin'
-    # Sumie stays in native CI. Darling reproduced an RGBA8 shadow conformance
-    # failure; do not treat that run as native or renderer coverage.
-    let build = (do { ^cargo zigbuild --target $target --locked -p tsubo --no-default-features --lib --tests --message-format=json } | complete)
+    # The manual trial retains every test, including the Sumie shadow regression.
+    let packages = if ($env.FUSUMA_DARLING_SCOPE? | default 'tsubo') == 'expanded' {
+        [tsubo sumie fusuma-ui fusuma]
+    } else { [tsubo] }
+    let package_args = ($packages | each {|package| ['-p' $package] } | flatten)
+    let build = (do { ^cargo zigbuild --target $target --locked ...$package_args --no-default-features --lib --tests --message-format=json } | complete)
     $build.stdout | save ($out | path join 'build.jsonl')
     $build.stderr | save ($out | path join 'build.stderr')
     if $build.exit_code != 0 {
@@ -21,8 +24,13 @@ def main [output: path] {
         $build.stdout | lines | each {|line| try { $line | from json | get -o message.rendered } } | compact | each {|msg| print --stderr $msg } | ignore
         error make {msg: 'Darling Mach-O cross-build failed'}
     }
-    let bins = (test_executables ($build.stdout | lines) | where {|exe| ($exe | path basename) =~ '^tsubo-' })
-    if ($bins | length) != 1 { error make {msg: 'expected one Tsubo unit-test executable'} }
+    let candidates = (test_executables ($build.stdout | lines))
+    let bins = ($packages | each {|package|
+        let prefix = $'($package | str replace --all "-" "_")-'
+        let matches = ($candidates | where {|exe| ($exe | path basename) | str starts-with $prefix })
+        if ($matches | length) != 1 { error make {msg: $'expected one unit-test executable for ($package)'} }
+        $matches.0
+    })
     $bins | str join "\n" | save ($out | path join 'executables.txt')
     let archive = ($out | path join 'darling.zip')
     try {
