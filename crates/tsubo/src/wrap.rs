@@ -370,6 +370,60 @@ impl LineShifts {
     }
 }
 
+/// Read-only widths on one grid axis, without owning or allocating track storage.
+///
+/// `Borrowed` may reference the output of [`crate::extended_grid::size_axis`],
+/// including more than eight tracks. It does not configure a tree or cursor.
+/// A borrowed width beyond the slice is zero, matching compact tracked grids;
+/// a uniform width is the same at every index, matching compact equal grids.
+/// Callers must validate track counts and workspace before using this view for
+/// placement; the zero fallback is not a workspace check. Starts and spans
+/// saturate and visit only borrowed widths inside the requested range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackGeometry<'a> {
+    /// A width shared by every track.
+    Uniform(u32),
+    /// Per-track widths supplied by the caller.
+    Borrowed(&'a [u32]),
+}
+
+impl TrackGeometry<'_> {
+    /// Width at `index`; borrowed out-of-range indices have zero width.
+    #[must_use]
+    pub fn width(self, index: u32) -> u32 {
+        match self {
+            Self::Uniform(width) => width,
+            Self::Borrowed(widths) => widths.get(index as usize).copied().unwrap_or(0),
+        }
+    }
+
+    /// Distance from the axis start to track `index`, including its leading gaps.
+    #[must_use]
+    pub fn start(self, index: u32, gap: u32) -> u32 {
+        self.width_sum(0, index)
+            .saturating_add(gap.saturating_mul(index))
+    }
+
+    /// Extent of `count` tracks from `index`, including gaps between tracks.
+    #[must_use]
+    pub fn span(self, index: u32, count: u32, gap: u32) -> u32 {
+        self.width_sum(index, index.saturating_add(count))
+            .saturating_add(gap.saturating_mul(count.saturating_sub(1)))
+    }
+
+    fn width_sum(self, start: u32, end: u32) -> u32 {
+        match self {
+            Self::Uniform(width) => width.saturating_mul(end - start),
+            Self::Borrowed(widths) => widths
+                .iter()
+                .skip(start as usize)
+                .take((end - start) as usize)
+                .copied()
+                .fold(0, u32::saturating_add),
+        }
+    }
+}
+
 /// How wide the columns of a grid are: all the same, or one width for each of the first eight; and how tall its rows are, where
 /// the grid says.
 #[derive(Clone, Copy, Debug)]
@@ -433,30 +487,32 @@ impl Cols {
         delta.is_multiple_of(step).then_some((delta / step) as u32)
     }
 
+    /// Borrow the compact column widths as shared track geometry.
+    #[must_use]
+    pub fn geometry(&self) -> TrackGeometry<'_> {
+        if self.tracks {
+            TrackGeometry::Borrowed(&self.w)
+        } else {
+            TrackGeometry::Uniform(self.cell)
+        }
+    }
+
     /// How wide column `col` is.
     #[must_use]
     pub fn width(&self, col: u32) -> u32 {
-        if self.tracks {
-            self.w.get(col as usize).copied().unwrap_or(0)
-        } else {
-            self.cell
-        }
+        self.geometry().width(col)
     }
 
     /// Where column `col` starts, across the grid.
     #[must_use]
     pub fn start(&self, col: u32, gap: u32) -> u32 {
-        (0..col).fold(0u32, |at, k| {
-            at.saturating_add(self.width(k)).saturating_add(gap)
-        })
+        self.geometry().start(col, gap)
     }
 
     /// How wide `span` columns from `col` are with the gaps between them.
     #[must_use]
     pub fn span(&self, col: u32, span: u32, gap: u32) -> u32 {
-        (col..col.saturating_add(span))
-            .fold(0u32, |w, k| w.saturating_add(self.width(k)))
-            .saturating_add(gap.saturating_mul(span.saturating_sub(1)))
+        self.geometry().span(col, span, gap)
     }
 }
 
@@ -1613,6 +1669,67 @@ mod kani_definite_fill;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn borrowed_track_geometry_uses_all_twelve_sized_columns() {
+        use super::TrackGeometry;
+        use crate::extended_grid::{Scratch, Track, size_axis};
+
+        let tracks = [Track::Fraction { min: 0, weight: 1 }; 12];
+        let mut widths = [0; 12];
+        let mut scratch = [Scratch::default(); 12];
+        let extent = size_axis(&tracks, 1202, 10, &mut widths, &mut scratch)
+            .expect("twelve caller-owned tracks fit");
+        let geometry = TrackGeometry::Borrowed(&widths);
+        assert_eq!(widths, [91; 12]);
+        assert_eq!(geometry.width(8), 91);
+        assert_eq!(geometry.start(11, 10), 1111);
+        assert_eq!(geometry.span(9, 3, 10), 293);
+        assert_eq!(geometry.span(0, 12, 10), extent.occupied);
+        assert_eq!(geometry.width(12), 0);
+    }
+
+    #[test]
+    fn compact_track_geometry_preserves_width_start_span_semantics() {
+        use super::{Cols, TrackGeometry};
+
+        let tracked = Cols {
+            n: 3,
+            w: [2, 5, 9, 0, 0, 0, 0, 0],
+            tracks: true,
+            ..Cols::NONE
+        };
+        let uniform = Cols {
+            n: 3,
+            cell: 4,
+            ..Cols::NONE
+        };
+        for (columns, widths) in [
+            (&tracked, [2, 5, 9, 0, 0, 0, 0, 0, 0, 0]),
+            (&uniform, [4; 10]),
+        ] {
+            for index in 0..10u32 {
+                assert_eq!(columns.width(index), widths[index as usize]);
+                let expected = (0..index).fold(0u32, |at, k| {
+                    at.saturating_add(widths[k as usize]).saturating_add(3)
+                });
+                assert_eq!(columns.start(index, 3), expected);
+                for count in 0..=10 - index {
+                    let sum = (index..index + count)
+                        .fold(0u32, |at, k| at.saturating_add(widths[k as usize]));
+                    assert_eq!(
+                        columns.span(index, count, 3),
+                        sum.saturating_add(3 * count.saturating_sub(1))
+                    );
+                }
+            }
+        }
+        let overflow = [u32::MAX, 1];
+        let view = TrackGeometry::Borrowed(&overflow);
+        assert_eq!(view.start(2, 1), u32::MAX);
+        assert_eq!(view.span(0, 2, 1), u32::MAX);
+        assert_eq!(view.span(u32::MAX, 1, 0), 0);
+        assert_eq!(view.span(0, 0, u32::MAX), 0);
+    }
     #[test]
     fn definite_fill_rounds_in_order_and_is_not_limited_to_eight_slots() {
         use super::distribute_definite_fill;
