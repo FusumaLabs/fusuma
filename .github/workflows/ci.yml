@@ -18,6 +18,10 @@ on:
         description: Trial headless Fusuma and Sumie under Darling in addition to Tsubo
         type: boolean
         default: false
+      cyberdeck_cpu:
+        description: Capture a hosted, non-exclusive Cyberdeck List CPU baseline
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -97,6 +101,27 @@ jobs:
         with:
           name: darling-x86_64-cpu
           path: ${{ runner.temp }}/fusuma-darling
+
+  cyberdeck-cpu:
+    if: github.event_name == 'workflow_dispatch' && inputs.cyberdeck_cpu
+    name: Cyberdeck List CPU (hosted baseline)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: '0.116.1'
+      - name: Record paired List timings and pixel checks
+        run: nu scripts/ci/cyberdeck_cpu.nu '${{ runner.temp }}/fusuma-cyberdeck'
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: cyberdeck-list-hosted-cpu
+          path: ${{ runner.temp }}/fusuma-cyberdeck
 
   # The design files (OpenPencil / Figma): the .fig is built from the tracked tokens and must carry them, by name and value.
   design:
