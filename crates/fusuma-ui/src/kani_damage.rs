@@ -3,8 +3,10 @@
 
 use super::{MAX_PIECES, Pieces, Rect};
 
+// Production scans at most four pieces. Each restart removes one piece, so
+// the outer loop needs at most five visits. Unwinding checks remain enabled.
 #[kani::proof]
-#[kani::unwind(16)]
+#[kani::unwind(6)]
 fn damage_three_rectangles_coverage_and_bounds() {
     // All coordinates are 0..=15 and sizes are 1..=4. This excludes empty
     // rectangles and i32 saturation; overlapping and disjoint inputs remain.
@@ -37,8 +39,9 @@ fn damage_three_rectangles_coverage_and_bounds() {
     }
 }
 
+// Five insertions plus the terminating check fit the same unwind bound.
 #[kani::proof]
-#[kani::unwind(20)]
+#[kani::unwind(6)]
 fn damage_fifth_disjoint_rect_preserves_coverage() {
     // Five 1x1 rectangles at least ten pixels apart. A symbolic translation
     // in 0..=7 changes every origin without introducing overflow. The fifth
