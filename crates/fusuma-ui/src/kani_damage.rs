@@ -39,7 +39,9 @@ fn damage_three_rectangles_coverage_and_bounds() {
     }
 }
 
-// Five insertions plus the terminating check fit the same unwind bound.
+// Start at full capacity to prove the fifth insertion independently of the
+// path that built the first four pieces. The three-input proof and concrete
+// five-insertion regression still exercise accumulation from empty.
 #[kani::proof]
 #[kani::unwind(6)]
 fn damage_fifth_disjoint_rect_preserves_coverage() {
@@ -50,12 +52,14 @@ fn damage_fifth_disjoint_rect_preserves_coverage() {
     kani::assume(shift <= 7);
     let x = i32::from(shift);
     let rects = [0, 10, 20, 30, 40].map(|delta| Rect::new(x + delta, x, 1, 1));
-    let mut pieces = Pieces::new();
-    for (i, rect) in rects.into_iter().enumerate() {
-        pieces.add(rect);
-        assert_eq!(pieces.as_slice().len(), (i + 1).min(MAX_PIECES));
-    }
-    let bounds = pieces.bounds().expect("five nonempty rectangles");
+    let [a, b, c, d, next] = rects;
+    let mut pieces = Pieces {
+        list: [a, b, c, d],
+        len: MAX_PIECES,
+    };
+    pieces.add(next);
+    assert_eq!(pieces.as_slice().len(), MAX_PIECES);
+    let bounds = pieces.bounds().expect("full damage list");
     for rect in rects {
         assert!(pieces.covers(&rect));
         assert!(bounds.x <= rect.x && bounds.y <= rect.y);
