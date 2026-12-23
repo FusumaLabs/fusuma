@@ -4840,11 +4840,27 @@ mod tests {
     #[test]
     fn on_rgba8_shadows_fall_off_smoothly_and_the_box_hides_its_own() {
         fusuma_render::conformance::smooth_shadows(|| wide(240, 200, 0));
-        // The stacked boxes of the default do not: the suite would catch a backend that fell back to them.
-        let stacked = std::panic::catch_unwind(|| {
-            fusuma_render::conformance::smooth_shadows(|| Stacked(wide(240, 200, 0)));
-        });
-        assert!(stacked.is_err(), "stacked boxes are not smooth");
+        // The default stacked-box renderer must fail the same smoothness rule.
+        // Check the known step directly rather than deliberately unwinding a panic:
+        // Darwin compatibility layers need not support libtest's panic unwinding.
+        let mut stacked = Stacked(wide(240, 200, 0));
+        stacked.clear(Color::WHITE).unwrap();
+        stacked
+            .draw_elevation(
+                Rect::new(80, 80, 60, 40),
+                fusuma_render::Shape::rounded(12),
+                Shadow::drop(64, 0, 60),
+                Shadow::drop(0, 0, 0),
+                false,
+            )
+            .unwrap();
+        let last = stacked.pixel(144, 100).unwrap().r;
+        let next = stacked.pixel(145, 100).unwrap().r;
+        assert_eq!((last, next), (205, 213), "the default has a visible step");
+        assert!(
+            next - last > 2,
+            "the conformance rule rejects stacked boxes"
+        );
         // Cut: under the box nothing, beside it the same shadow as uncut.
         let (rect, s) = (Rect::new(40, 40, 60, 40), Shadow::drop(16, 4, 160));
         let none = Shadow::drop(0, 0, 0);
