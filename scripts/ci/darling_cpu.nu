@@ -3,7 +3,9 @@
 export def test_executables [lines: list<string>] {
     $lines | each {|line| try { $line | from json } catch { null } }
         | compact
-        | where {|record| $record.reason? == 'compiler-artifact' and $record.profile.test? == true and $record.executable? != null }
+        | where {|record|
+            ($record.reason? == 'compiler-artifact' and $record.profile.test? == true and $record.executable? != null) and ('lib' in ($record.target.kind? | default []))
+        }
         | get executable | uniq
 }
 
