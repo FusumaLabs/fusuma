@@ -187,9 +187,12 @@ impl Style {
         self.wrap || self.cols > 0
     }
 
-    /// Column wrapping is opt-in and currently requires an explicitly fixed height.
+    /// Column wrapping is opt-in and needs a fixed height or finite intrinsic maximum.
     const fn wraps_column(&self) -> bool {
-        self.wrap && self.column_wrap && self.cols == 0 && matches!(self.height, Length::Fixed(_))
+        self.wrap
+            && self.column_wrap
+            && self.cols == 0
+            && crate::wrap::column_wrap_limit(self.height, self.min.h, self.max.h).is_some()
     }
 
     /// Whether it is a row that wraps at a width its parent gives it: its height is known only once it is placed.
@@ -1321,10 +1324,7 @@ fn measure_one<T: Nodes>(
         if st.wraps_column() {
             // Both the wrap height and any definite cross width are imposed by the style;
             // only an indefinite cross width contributes to the measured container size.
-            let height = match st.height {
-                Length::Fixed(h) => h,
-                _ => 0,
-            };
+            let height = crate::wrap::column_wrap_limit(st.height, st.min.h, st.max.h).unwrap_or(0);
             let [_, t, _, b] = st.padding;
             let padding = t.saturating_add(b);
             let height = st.clamp(Size::new(0, height.max(padding))).h;
@@ -2274,6 +2274,36 @@ mod dirty_tests {
                 self.marks[id] = dirty;
             }
         }
+    }
+
+    #[test]
+    fn regression_intrinsic_column_wrap_respects_finite_maximum() {
+        let mut tree = Tiny::new();
+        let root = Style {
+            wrap: true,
+            column_wrap: true,
+            max: Size::new(u32::MAX, 50),
+            gap: 7,
+            row_gap: Some(11),
+            ..Style::DEFAULT
+        };
+        tree.styles[0] = root;
+        tree.styles[1].width = Length::Fixed(10);
+        tree.styles[1].height = Length::Fixed(30);
+        tree.styles[2].width = Length::Fixed(20);
+        tree.styles[2].height = Length::Fixed(40);
+        tree.sizes[1] = Size::new(10, 30);
+        tree.sizes[2] = Size::new(20, 40);
+        measure_one(&mut tree, 0, false, 0, None);
+        assert_eq!(tree.sizes[0], Size::new(41, 40));
+        super::place_column_wrap(&mut tree, 0, &root, Rect::new(0, 0, 41, 40));
+        assert_eq!(tree.rects[1], Rect::new(0, 0, 10, 30));
+        assert_eq!(tree.rects[2], Rect::new(21, 0, 20, 40));
+        tree.styles[0].max.h = u32::MAX;
+        assert!(!tree.styles[0].wraps_column());
+        tree.styles[0].height = Length::Percent(50);
+        tree.styles[0].max.h = 50;
+        assert!(!tree.styles[0].wraps_column());
     }
 
     #[test]

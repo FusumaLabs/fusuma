@@ -21,7 +21,7 @@ Legend: **yes**, **partly** (what is missing is said), **no, by choice**, **no, 
 |---|---|---|
 | `display: flex`, `flex-direction` row / column | yes: `Tree::row`, `Tree::column` | `tsubo/src/flex.rs`, `tsubo/src/tree.rs` |
 | `row-reverse`, `column-reverse` | yes: `Style::reverse` (not in a scroll container) | `fusuma-ui/src/tree.rs` |
-| `flex-wrap` | partly: row flows; `Tree::column_flow` wraps only with a fixed height, otherwise it falls back to row flow | `tsubo/src/wrap.rs`, `fusuma-ui/src/tree.rs` |
+| `flex-wrap` | partly: row flows; `Tree::column_flow` wraps at a fixed height or an intrinsic height with a finite `max-height`; unresolved heights use row flow | `tsubo/src/wrap.rs`, `fusuma-ui/src/tree.rs` |
 | `wrap-reverse` | no, worth having only with a use | |
 | `flex-grow`, `flex-shrink`, `flex-basis` | yes: `Length::Fill(weight)`, `Style::shrink`, `Style::basis` | `tsubo/src/flex.rs` |
 | `order` | no, by choice: there is no style bit left | |

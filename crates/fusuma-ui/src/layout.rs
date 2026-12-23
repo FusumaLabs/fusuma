@@ -1018,7 +1018,7 @@ impl<const N: usize> Tree<N> {
         Kids { tree: self, i }
     }
 
-    /// Whether this flow uses the explicit fixed-height column mode.
+    /// Whether this flow has a resolved block limit for column wrapping.
     fn column_wrap(&self, i: usize) -> bool {
         let n = &self.nodes[i];
         matches!(
@@ -1028,7 +1028,10 @@ impl<const N: usize> Tree<N> {
                 column_wrap: true,
                 ..
             }
-        ) && matches!(n.style.height, Length::Fixed(_))
+        ) && {
+            let (min, max) = n.style.bounds(Axis::Column);
+            tsubo::wrap::column_wrap_limit(n.style.height, min, max).is_some()
+        }
     }
 
     /// How flow or grid `i` sets its children out, in `tsubo`'s words.
@@ -1069,14 +1072,12 @@ impl<const N: usize> Tree<N> {
         self.wrap_of(i).size(&self.kids(i), avail, natural)
     }
 
-    /// Measures the opt-in fixed-height column flow without expanding the row hot path.
+    /// Measures a column flow against its resolved outer block limit.
     #[inline(never)]
     fn column_flow_size(&self, i: usize) -> Size {
         let style = self.effective_style(&self.nodes[i]);
-        let height = match style.height {
-            Length::Fixed(h) => h,
-            _ => 0,
-        };
+        let (min, max) = style.bounds(Axis::Column);
+        let height = tsubo::wrap::column_wrap_limit(style.height, min, max).unwrap_or(0);
         let padding = style.pad_h();
         let height = style.clamp(Size::new(0, height.max(padding))).h;
         // A definite cross width is imposed on the container, so only the

@@ -2509,9 +2509,10 @@ impl<const N: usize> Tree<N> {
         )
     }
 
-    /// Adds a wrapping column. With a fixed height, children run top to bottom and
-    /// then form another column; with any other height it falls back to a row flow.
-    /// Intrinsic column heights are not supported. Use [`set_wrap_reverse`](Self::set_wrap_reverse)
+    /// Adds a wrapping column. Children run top to bottom, then form another
+    /// column at a fixed height or an intrinsic height with a finite `max_size`
+    /// (`box-model`). Unresolved heights fall back to a row flow.
+    /// Use [`set_wrap_reverse`](Self::set_wrap_reverse)
     /// to place columns from the opposite cross edge without changing child order.
     ///
     /// # Errors

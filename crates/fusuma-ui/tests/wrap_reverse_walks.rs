@@ -44,7 +44,16 @@ impl Nodes for Three {
 
 #[test]
 fn generic_and_toolkit_agree_for_both_wrap_axes() {
-    for (column, reverse) in [(false, false), (false, true), (true, false), (true, true)] {
+    for (column, reverse, capped) in [
+        (false, false, false),
+        (false, true, false),
+        (true, false, false),
+        (true, true, false),
+        #[cfg(feature = "box-model")]
+        (true, false, true),
+        #[cfg(feature = "box-model")]
+        (true, true, true),
+    ] {
         let (w, h) = if column { (100, 50) } else { (50, 100) };
         let (a, b) = if column {
             ((10, 30), (20, 40))
@@ -57,8 +66,15 @@ fn generic_and_toolkit_agree_for_both_wrap_axes() {
                 .height(Length::Fixed(h))
         };
         let mut tree = Tree::<8>::new();
+        let root_style = style(w, h).gap(7);
+        #[cfg(feature = "box-model")]
+        let root_style = if capped {
+            root_style.height(Length::Content).max_size(w, h)
+        } else {
+            root_style
+        };
         let flow = if column {
-            tree.column_flow(None, style(w, h).gap(7))
+            tree.column_flow(None, root_style)
         } else {
             tree.flow(None, style(w, h).gap(7))
         }
@@ -72,7 +88,16 @@ fn generic_and_toolkit_agree_for_both_wrap_axes() {
             style: [
                 GenericStyle {
                     width: Length::Fixed(w),
-                    height: Length::Fixed(h),
+                    height: if capped {
+                        Length::Content
+                    } else {
+                        Length::Fixed(h)
+                    },
+                    max: if capped {
+                        Size::new(w, h)
+                    } else {
+                        GenericStyle::DEFAULT.max
+                    },
                     wrap: true,
                     column_wrap: column,
                     wrap_reverse: reverse,

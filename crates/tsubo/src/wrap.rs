@@ -13,6 +13,22 @@
 use crate::flex::{Child, Item, Line, Placed, Run, Sums};
 use crate::{Axis, CrossAlign, Justify, Length, SelfAlign, Size, Track, TrackSize};
 
+/// A definite outer block limit for a column flow, including min-height precedence.
+///
+/// An intrinsic height without a finite maximum has no resolved wrapping limit.
+/// Percent and fill heights remain unresolved here.
+#[must_use]
+pub const fn column_wrap_limit(height: Length, min: u32, max: u32) -> Option<u32> {
+    match height {
+        Length::Fixed(h) => {
+            let capped = if h < max { h } else { max };
+            Some(if capped > min { capped } else { min })
+        }
+        Length::Content if max != u32::MAX => Some(if min > max { min } else { max }),
+        _ => None,
+    }
+}
+
 /// What a flow or a grid needs to know of one child.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cell {
