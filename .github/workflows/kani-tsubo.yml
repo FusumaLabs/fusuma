@@ -1,7 +1,9 @@
-name: Kani Tsubo definite fill (manual)
+name: Kani Tsubo and Sumie bounded verification
 
-# Bounded proof on disposable GitHub-hosted Linux; not an MSRV or PR gate.
+# Exhaustive only within each harness's stated domain; not a GPU or release gate.
 on:
+  schedule:
+    - cron: '0 4 * * 2'
   workflow_dispatch:
     inputs:
       expected_sha:
@@ -13,9 +15,9 @@ permissions:
   contents: read
 
 jobs:
-  kani-tsubo:
+  kani-engines:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 90
     env:
       CARGO_BUILD_JOBS: '2'
       CARGO_TERM_COLOR: never
@@ -36,7 +38,16 @@ jobs:
           cargo kani setup
       - name: Obtain workspace inputs
         run: cargo fetch --locked
-      - name: Prove bounded definite-fill properties on exact source
+      - name: Verify all bounded engine harnesses on exact source
         env:
-          EXPECTED_SHA: ${{ inputs.expected_sha }}
-        run: nu scripts/ci/kani_tsubo.nu "$EXPECTED_SHA"
+          EXPECTED_SHA: ${{ inputs.expected_sha || github.sha }}
+          KANI_OUTPUT: ${{ runner.temp }}/fusuma-kani-${{ github.run_id }}-${{ github.run_attempt }}
+        run: nu scripts/ci/kani_tsubo.nu "$EXPECTED_SHA" "$KANI_OUTPUT"
+      - name: Retain per-harness verifier verdicts and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: kani-engines-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fusuma-kani-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: warn
+          retention-days: 14

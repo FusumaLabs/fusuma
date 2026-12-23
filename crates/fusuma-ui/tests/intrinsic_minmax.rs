@@ -231,11 +231,10 @@ fn reference(second: Second, width: u32, span: u8, two: bool) -> Vec<(i32, u32)>
     v
 }
 type Walk = fn(Second, u32, u8, bool) -> Vec<(i32, u32)>;
-fn check_fixed(walk: Walk, clips_to_cell: bool) {
+fn check_fixed(walk: Walk) {
     for width in [0, 10, 100] {
-        // Both walks intentionally clamp grid items to their cells (`wrap::in_cell`),
-        // unlike Taffy when an explicitly sized item overflows its grid area.
-        let child = if clips_to_cell { width.min(60) } else { width };
+        // A fixed-width child keeps its width even when its track is smaller.
+        let child = width;
         assert_eq!(
             walk(Second::Fixed, width, 1, true),
             vec![(0, 85), (0, child), (65, 10)],
@@ -243,7 +242,7 @@ fn check_fixed(walk: Walk, clips_to_cell: bool) {
         );
     }
     // Fixed track maxima cap the intrinsic contribution, not Taffy's item width.
-    let child = if clips_to_cell { 85 } else { 90 };
+    let child = 90;
     assert_eq!(walk(Second::Fixed, 90, 2, false), vec![(0, 85), (0, child)]);
     // Taffy 0.15.1's intrinsic span contribution also enlarges the auto track.
     assert_eq!(walk(Second::Auto, 90, 2, false), vec![(0, 130), (0, 90)]);
@@ -252,15 +251,15 @@ fn check_fixed(walk: Walk, clips_to_cell: bool) {
 }
 #[test]
 fn natural_fixed_minmax_reference() {
-    check_fixed(reference, false);
+    check_fixed(reference);
 }
 #[test]
 fn natural_fixed_minmax_generic() {
-    check_fixed(standalone, true);
+    check_fixed(standalone);
 }
 #[test]
 fn natural_fixed_minmax_toolkit() {
-    check_fixed(toolkit, true);
+    check_fixed(toolkit);
 }
 
 #[test]

@@ -1,5 +1,5 @@
 #!/usr/bin/env nu
-# Only Kani's own verdict on the named bounded harness counts as a proof.
+# Only Kani's own verdict on every explicitly named harness counts as a proof.
 const ROOT = (path self | path dirname | path join '..' '..' | path expand --strict)
 
 export def guard [expected: string, head: string, tracked_status: string] {
@@ -17,7 +17,21 @@ export def require-verdict [r: record] {
     }
 }
 
-def main [expected: string] {
+export def harnesses [] {
+    [
+        {crate: tsubo, name: tsubo_definite_fill_conservation}
+        {crate: tsubo, name: tsubo_definite_fill_eight_tracks}
+        {crate: tsubo, name: tsubo_rect_intersection_membership}
+        {crate: sumie, name: sumie_rgb565_mix_exact}
+        {crate: sumie, name: sumie_visible_row_index_bounds}
+        {crate: sumie, name: sumie_rgba_blend_opaque_exact}
+        {crate: fusuma-ui, name: damage_three_rectangles_coverage_and_bounds, cargo_flags: [--no-default-features]}
+        {crate: fusuma-ui, name: damage_fifth_disjoint_rect_preserves_coverage, cargo_flags: [--no-default-features]}
+        {crate: fusuma-platform-desktop, name: android_utf8_utf16_boundaries_round_trip, cargo_flags: [--no-default-features]}
+    ]
+}
+
+def main [expected: string, output: path] {
     let head = (^git -C $ROOT rev-parse HEAD | str trim)
     let status = (^git -C $ROOT status --porcelain --untracked-files=no)
     guard $expected $head $status
@@ -25,13 +39,28 @@ def main [expected: string] {
     if $version.exit_code != 0 or not ($version.stdout | str contains '0.63.0') {
         error make {msg: 'ENVIRONMENT UNAVAILABLE: Kani 0.63.0 is required'}
     }
-    print $version.stdout
-    print (^rustc -Vv)
-    print $'source=($head); proof=tsubo_definite_fill_conservation; bounds: 3 tracks, room <= 255, weights 0..7, total > 0'
+    let out = ($output | path expand)
+    if ($out | path exists) { error make {msg: 'INPUT ERROR: output directory must not already exist'} }
+    mkdir $out
+    let metadata = {source: $head, kani: ($version.stdout | str trim), rustc: (^rustc -Vv), harnesses: (harnesses)}
+    $metadata | to json --indent 2 | save ($out | path join 'provenance.json')
     cd $ROOT
     $env.CARGO_NET_OFFLINE = 'true'
-    let result = (do { ^cargo kani -p tsubo --harness tsubo_definite_fill_conservation } | complete)
-    print --no-newline $result.stdout
-    print --stderr --no-newline $result.stderr
-    require-verdict $result
+    $env.CARGO_TERM_COLOR = 'never'
+    mut failed = []
+    for h in (harnesses) {
+        print $'Proving ($h.crate)::($h.name)'
+        # A hung solver is a recorded failure, not a missing or successful verdict.
+        let flags = ($h.cargo_flags? | default [])
+        let result = (do { ^timeout 600s cargo kani -p $h.crate --harness $h.name ...$flags } | complete)
+        $result.stdout | ansi strip | save ($out | path join $'($h.name).stdout.log')
+        $result.stderr | ansi strip | save ($out | path join $'($h.name).stderr.log')
+        {crate: $h.crate, harness: $h.name, exit_code: $result.exit_code, success: ($result.exit_code == 0 and ($result.stdout | str contains 'VERIFICATION:- SUCCESSFUL'))} | to json --indent 2 | save ($out | path join $'($h.name).json')
+        print --no-newline $result.stdout
+        print --stderr --no-newline $result.stderr
+        if $result.exit_code != 0 or not ($result.stdout | str contains 'VERIFICATION:- SUCCESSFUL') {
+            $failed = ($failed | append $h.name)
+        }
+    }
+    if not ($failed | is-empty) { error make {msg: $'KANI FAILURE: ($failed | str join ", ")'} }
 }

@@ -262,6 +262,15 @@ impl Document {
     }
 }
 
+// Kani is a separate verifier, not a production or Cargo dependency.
+#[allow(
+    unexpected_cfgs,
+    reason = "Kani supplies this cfg only to its verifier"
+)]
+#[cfg(kani)]
+#[path = "kani_android_offsets.rs"]
+mod kani_android_offsets;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,6 +287,20 @@ mod tests {
             preedit_selection: (3, 3),
             caret: None,
         }
+    }
+
+    #[test]
+    fn utf16_offset_witnesses_include_multibyte_and_split_surrogate() {
+        let text = "aé😀b";
+        let points = [(0, 0), (1, 1), (3, 2), (7, 4), (8, 5)];
+        for (byte, units) in points {
+            assert_eq!(to_utf16(text, byte), Some(units));
+            assert_eq!(to_byte(text, units), Some(byte));
+        }
+        assert_eq!(to_byte(text, 3), None); // inside 😀's surrogate pair
+        assert_eq!(to_utf16(text, 2), None); // inside é's UTF-8 bytes
+        assert_eq!(to_byte(text, 6), None);
+        assert_eq!(to_utf16(text, 9), None);
     }
 
     #[test]

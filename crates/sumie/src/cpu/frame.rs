@@ -548,3 +548,51 @@ mod tests {
         assert_eq!(f.pixels(), &before[..]);
     }
 }
+
+// Kani verifies these production operations without changing normal builds.
+#[allow(
+    unexpected_cfgs,
+    reason = "Kani supplies this cfg only to its verifier"
+)]
+#[cfg(kani)]
+mod kani_cpu_frame {
+    use super::{mix565, visible};
+
+    #[kani::proof]
+    fn sumie_rgb565_mix_exact() {
+        let dst: u16 = kani::any();
+        let src: u16 = kani::any();
+        let alpha: u8 = kani::any();
+        let a = u32::from(alpha);
+        let d = u32::from(dst);
+        let s = u32::from(src);
+        let channel = |shift: u32, mask: u32| {
+            (((s >> shift) & mask) * a + ((d >> shift) & mask) * (255 - a) + 127) / 255
+        };
+        let expected = (channel(11, 31) << 11) | (channel(5, 63) << 5) | channel(0, 31);
+        assert_eq!(u32::from(mix565(dst, src, alpha)), expected);
+    }
+
+    #[kani::proof]
+    fn sumie_visible_row_index_bounds() {
+        let x: i32 = kani::any();
+        let len: usize = kani::any();
+        let width: usize = kani::any();
+        kani::assume((-128..=128).contains(&x));
+        kani::assume(len <= 128 && width <= 128);
+        let overlap = visible(x, len, width);
+        let from = i64::from(x).max(0);
+        let to = (i64::from(x) + len as i64).min(width as i64);
+        match overlap {
+            Some((skip, cols)) => {
+                assert!(from < to);
+                assert_eq!(cols.start as i64, from);
+                assert_eq!(cols.end as i64, to);
+                assert!(cols.end <= width && cols.start < cols.end);
+                assert!(skip <= len && cols.len() <= len - skip);
+                assert_eq!(i64::from(x) + skip as i64, from);
+            }
+            None => assert!(from >= to),
+        }
+    }
+}

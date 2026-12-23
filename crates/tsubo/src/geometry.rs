@@ -282,3 +282,28 @@ mod inset_tests {
         assert_eq!(r.inset_by(u32::MAX, u32::MAX, u32::MAX, u32::MAX).w, 0);
     }
 }
+
+// Verification-only: ordinary builds have no Kani dependency.
+#[allow(
+    unexpected_cfgs,
+    reason = "Kani supplies this cfg only to its verifier"
+)]
+#[cfg(kani)]
+mod kani_rect_geometry {
+    use super::{Point, Rect};
+
+    #[kani::proof]
+    fn tsubo_rect_intersection_membership() {
+        let a = Rect::new(kani::any(), kani::any(), kani::any(), kani::any());
+        let b = Rect::new(kani::any(), kani::any(), kani::any(), kani::any());
+        let p = Point::new(kani::any(), kani::any());
+        let overlap = a.intersect(&b);
+        assert_eq!(overlap.contains(p), a.contains(p) && b.contains(p));
+        if !overlap.is_empty() {
+            assert!(overlap.x >= a.x && overlap.x >= b.x);
+            assert!(overlap.y >= a.y && overlap.y >= b.y);
+            assert!(overlap.right() <= a.right() && overlap.right() <= b.right());
+            assert!(overlap.bottom() <= a.bottom() && overlap.bottom() <= b.bottom());
+        }
+    }
+}

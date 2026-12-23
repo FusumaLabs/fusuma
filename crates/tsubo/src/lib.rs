@@ -24,6 +24,7 @@
 pub mod anchor;
 pub mod areas;
 pub mod dense;
+pub mod extended_grid;
 pub mod flex;
 pub mod geometry;
 pub mod pin;

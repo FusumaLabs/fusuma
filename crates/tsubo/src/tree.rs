@@ -84,8 +84,11 @@ pub struct Style {
     pub wrap: bool,
     /// Opt in to wrapping top-to-bottom, then left-to-right, when `wrap` is true,
     /// `cols` is zero and `height` is fixed. Otherwise the legacy row wrap is used.
-    /// The column mode does not support reverse wrapping or intrinsic height.
+    /// The column mode requires a fixed height; intrinsic height is not supported.
     pub column_wrap: bool,
+    /// Lay wrapping flow lines from cross-end to cross-start, without changing
+    /// sibling order (`flex-wrap: wrap-reverse`). This does not affect grids.
+    pub wrap_reverse: bool,
     /// How many columns, if it is a grid (0: not a grid; at most 8 with `tracks`).
     pub cols: u8,
     /// The width of each column of a grid; all [`Track::EQUAL`] for equal columns.
@@ -139,6 +142,7 @@ impl Style {
         ratio: 0,
         wrap: false,
         column_wrap: false,
+        wrap_reverse: false,
         cols: 0,
         tracks: [Track::EQUAL; 8],
         rows: Track::AUTO,
@@ -1621,10 +1625,10 @@ fn place_column_wrap<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect)
         let x = slot
             .y
             .saturating_add(lines.shift(cur.lines().saturating_sub(1)))
-            .saturating_add(ml)
+            .saturating_add(if st.wrap_reverse { mr } else { ml })
             .saturating_add(dx);
-        let x = (i64::from(inner.x) + i64::from(x)).clamp(i64::from(i32::MIN), i64::from(i32::MAX))
-            as i32;
+        let cross = reverse_cross(st.wrap_reverse, inner.w, i64::from(x), width);
+        let x = (i64::from(inner.x) + cross).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
         let y = (i64::from(inner.y) + y).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
         put(tree, slot.id, Rect::new(x, y, width, height));
     }
@@ -1657,6 +1661,32 @@ pub fn grid_cell_with_auto(
         (true, true) => free / 2,
         (true, false) => free,
         (false, _) => 0,
+    };
+    (width, offset)
+}
+
+/// Width and inline offset for a grid item with an explicit fixed or percentage
+/// width. An explicit width can overflow its grid area; auto margins only consume
+/// positive free space. Offsets are measured from inline-start. Negative alignment
+/// offsets are not represented yet, so overflowing items remain at inline-start.
+#[must_use]
+pub fn grid_explicit_cell_with_auto(
+    place: SelfAlign,
+    width: u32,
+    area: u32,
+    margins: u32,
+    auto: (bool, bool),
+) -> (u32, u32) {
+    let free = area.saturating_sub(margins).saturating_sub(width);
+    let offset = match auto {
+        (true, true) => free / 2,
+        (true, false) => free,
+        (false, true) => 0,
+        (false, false) => match place {
+            SelfAlign::Center => free / 2,
+            SelfAlign::End => free,
+            _ => 0,
+        },
     };
     (width, offset)
 }
@@ -1737,14 +1767,12 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
                 }
                 _ => (false, size.w),
             };
-            let (w, dx) = grid_cell_with_auto(
-                place,
-                sized,
-                own,
-                slot.w,
-                m2w,
-                (cs.auto_margin[0], cs.auto_margin[2]),
-            );
+            let auto = (cs.auto_margin[0], cs.auto_margin[2]);
+            let (w, dx) = if sized {
+                grid_explicit_cell_with_auto(place, own, slot.w, m2w, auto)
+            } else {
+                grid_cell_with_auto(place, false, own, slot.w, m2w, auto)
+            };
             (w, i64::from(slot.x.saturating_add(ml).saturating_add(dx)))
         } else if st.justify == Justify::Start && !cur.flexible() {
             (size.w, i64::from(slot.x.saturating_add(start_margin)))
@@ -1833,17 +1861,22 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
         let y = slot
             .y
             .saturating_add(lines.shift(cur.lines().saturating_sub(1)));
-        let far = |base: i32, by: u32| {
-            (i64::from(base) + i64::from(by)).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-        };
         let left = if flip {
             i64::from(inner.x) + i64::from(inner.w) - x - i64::from(w)
         } else {
             i64::from(inner.x) + x
         };
+        let reverse_cross_axis = st.wrap_reverse && grid.count() == 0;
+        let near_margin = if reverse_cross_axis { mb } else { mt };
+        let cross = reverse_cross(
+            reverse_cross_axis,
+            inner.h,
+            i64::from(y.saturating_add(near_margin).saturating_add(dy)),
+            h,
+        );
         let rect = Rect::new(
             left.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
-            far(inner.y, y.saturating_add(mt).saturating_add(dy)),
+            (i64::from(inner.y) + cross).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
             w,
             h,
         );
@@ -1854,6 +1887,19 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
     while let Some(k) = left {
         put(tree, k, Rect::new(inner.x, inner.y, 0, 0));
         left = tree.next_sibling(k);
+    }
+}
+
+/// Mirrors an already-placed flow item across its container without reordering
+/// siblings. Signed results preserve overflow past the new cross-start edge.
+#[must_use]
+pub fn reverse_cross(reverse: bool, extent: u32, at: i64, size: u32) -> i64 {
+    if reverse {
+        i64::from(extent)
+            .saturating_sub(at)
+            .saturating_sub(i64::from(size))
+    } else {
+        at
     }
 }
 
@@ -1949,6 +1995,199 @@ fn child_of<T: Nodes>(tree: &T, id: T::Id, parent: &Style, line: &Line) -> Optio
 }
 
 #[cfg(test)]
+mod grid_explicit_overflow_tests {
+    use super::{Nodes, Style, grid_cell_with_auto, grid_explicit_cell_with_auto, layout};
+    use crate::{Axis, CrossAlign, Length, Rect, SelfAlign, Size, Track};
+
+    struct OffsetGrid {
+        styles: [Style; 4],
+        sizes: [Size; 4],
+        rects: [Rect; 4],
+    }
+    impl Nodes for OffsetGrid {
+        type Id = usize;
+        fn style(&self, id: usize) -> Style {
+            self.styles[id]
+        }
+        fn parent(&self, id: usize) -> Option<usize> {
+            match id {
+                1 => Some(0),
+                2 | 3 => Some(1),
+                _ => None,
+            }
+        }
+        fn first_child(&self, id: usize) -> Option<usize> {
+            match id {
+                0 => Some(1),
+                1 => Some(2),
+                _ => None,
+            }
+        }
+        fn next_sibling(&self, id: usize) -> Option<usize> {
+            (id == 2).then_some(3)
+        }
+        fn measured(&self, id: usize) -> Size {
+            self.sizes[id]
+        }
+        fn set_measured(&mut self, id: usize, size: Size) {
+            self.sizes[id] = size;
+        }
+        fn rect(&self, id: usize) -> Rect {
+            self.rects[id]
+        }
+        fn set_rect(&mut self, id: usize, rect: Rect) {
+            self.rects[id] = rect;
+        }
+    }
+
+    #[test]
+    fn grid_walk_keeps_explicit_width_beside_offset_span() {
+        let mut tracks = [Track::EQUAL; 8];
+        tracks[..3].copy_from_slice(&[Track::fixed(20), Track::fill(2), Track::fill(1)]);
+        let mut tree = OffsetGrid {
+            styles: [
+                Style {
+                    axis: Axis::Column,
+                    width: Length::Fixed(200),
+                    height: Length::Fixed(100),
+                    align: CrossAlign::Start,
+                    ..Style::DEFAULT
+                },
+                Style {
+                    wrap: true,
+                    cols: 3,
+                    tracks,
+                    gap: 2,
+                    ..Style::DEFAULT
+                },
+                Style {
+                    width: Length::Fixed(30),
+                    height: Length::Fixed(10),
+                    ..Style::DEFAULT
+                },
+                Style {
+                    width: Length::Fixed(90),
+                    height: Length::Fixed(10),
+                    span: 2,
+                    margin: [2, 0, 1, 0],
+                    ..Style::DEFAULT
+                },
+            ],
+            sizes: [Size::default(); 4],
+            rects: [Rect::default(); 4],
+        };
+        layout(&mut tree, 0, Rect::new(0, 0, 200, 100));
+        assert_eq!(
+            tree.rects,
+            [
+                Rect::new(0, 0, 200, 100),
+                Rect::new(0, 0, 115, 10),
+                Rect::new(0, 0, 30, 10),
+                Rect::new(24, 0, 90, 10)
+            ]
+        );
+    }
+
+    struct Pair {
+        styles: [Style; 2],
+        sizes: [Size; 2],
+        rects: [Rect; 2],
+    }
+    impl Nodes for Pair {
+        type Id = usize;
+        fn style(&self, id: usize) -> Style {
+            self.styles[id]
+        }
+        fn parent(&self, id: usize) -> Option<usize> {
+            (id == 1).then_some(0)
+        }
+        fn first_child(&self, id: usize) -> Option<usize> {
+            (id == 0).then_some(1)
+        }
+        fn next_sibling(&self, _: usize) -> Option<usize> {
+            None
+        }
+        fn measured(&self, id: usize) -> Size {
+            self.sizes[id]
+        }
+        fn set_measured(&mut self, id: usize, size: Size) {
+            self.sizes[id] = size;
+        }
+        fn rect(&self, id: usize) -> Rect {
+            self.rects[id]
+        }
+        fn set_rect(&mut self, id: usize, rect: Rect) {
+            self.rects[id] = rect;
+        }
+    }
+
+    #[test]
+    fn grid_walk_preserves_explicit_oversized_fixed_and_percent_widths() {
+        for (width, expected) in [(Length::Fixed(120), 120), (Length::Percent(150), 150)] {
+            let mut tree = Pair {
+                styles: [
+                    Style {
+                        wrap: true,
+                        cols: 1,
+                        width: Length::Fixed(100),
+                        height: Length::Fixed(30),
+                        ..Style::DEFAULT
+                    },
+                    Style {
+                        width,
+                        height: Length::Fixed(10),
+                        auto_margin: [true, false, false, false],
+                        ..Style::DEFAULT
+                    },
+                ],
+                sizes: [Size::default(); 2],
+                rects: [Rect::default(); 2],
+            };
+            layout(&mut tree, 0, Rect::new(0, 0, 100, 30));
+            assert_eq!((tree.rects[1].x, tree.rects[1].w), (0, expected));
+        }
+    }
+
+    #[test]
+    fn explicit_width_can_overflow_without_changing_legacy_helper() {
+        for align in [
+            SelfAlign::Auto,
+            SelfAlign::Start,
+            SelfAlign::Center,
+            SelfAlign::End,
+            SelfAlign::Stretch,
+        ] {
+            for auto in [(false, false), (true, false), (false, true), (true, true)] {
+                assert_eq!(
+                    grid_explicit_cell_with_auto(align, 120, 100, 10, auto),
+                    (120, 0)
+                );
+            }
+        }
+        assert_eq!(
+            grid_cell_with_auto(SelfAlign::Start, true, 120, 100, 10, (true, false)),
+            (90, 0)
+        );
+        assert_eq!(
+            grid_explicit_cell_with_auto(SelfAlign::Center, 20, 100, 10, (false, false)),
+            (20, 35)
+        );
+        assert_eq!(
+            grid_explicit_cell_with_auto(SelfAlign::End, 20, 100, 10, (false, false)),
+            (20, 70)
+        );
+        assert_eq!(
+            grid_explicit_cell_with_auto(SelfAlign::End, 20, 100, 10, (true, false)),
+            (20, 70)
+        );
+        assert_eq!(
+            grid_explicit_cell_with_auto(SelfAlign::End, 20, 100, 10, (false, true)),
+            (20, 0)
+        );
+    }
+}
+
+#[cfg(test)]
 mod dirty_tests {
     use super::{
         Axis, Batch, Dirty, Length, Nodes, Rect, Size, Style, enters, measure_one, measure_walk,
@@ -2027,6 +2266,95 @@ mod dirty_tests {
                 self.marks[id] = dirty;
             }
         }
+    }
+
+    #[test]
+    fn wrap_reverse_reflects_flow_lines_without_reordering_siblings() {
+        let mut tree = Tiny::new();
+        let root = Style {
+            wrap: true,
+            wrap_reverse: true,
+            gap: 7,
+            row_gap: Some(11),
+            ..Style::DEFAULT
+        };
+        tree.styles[0] = root;
+        tree.styles[1].width = Length::Fixed(30);
+        tree.styles[1].height = Length::Fixed(10);
+        tree.styles[2].width = Length::Fixed(40);
+        tree.styles[2].height = Length::Fixed(20);
+        tree.sizes[1] = Size::new(30, 10);
+        tree.sizes[2] = Size::new(40, 20);
+        super::place_wrapped(&mut tree, 0, &root, Rect::new(3, 5, 50, 100));
+        assert_eq!(tree.rects[1], Rect::new(3, 95, 30, 10));
+        assert_eq!(tree.rects[2], Rect::new(3, 64, 40, 20));
+        assert_eq!(tree.next_sibling(1), Some(2));
+
+        let plain = Style {
+            wrap_reverse: false,
+            ..root
+        };
+        super::place_wrapped(&mut tree, 0, &plain, Rect::new(3, 5, 50, 100));
+        assert_eq!(tree.rects[1], Rect::new(3, 5, 30, 10));
+        assert_eq!(tree.rects[2], Rect::new(3, 26, 40, 20));
+
+        // align-content end refers to the reversed cross-end, not physical bottom.
+        let end = Style {
+            align_content: crate::Justify::End,
+            ..root
+        };
+        super::place_wrapped(&mut tree, 0, &end, Rect::new(3, 5, 50, 100));
+        assert_eq!(tree.rects[1], Rect::new(3, 36, 30, 10));
+        assert_eq!(tree.rects[2], Rect::new(3, 5, 40, 20));
+    }
+
+    #[test]
+    fn wrap_reverse_reflects_item_alignment_and_asymmetric_margins() {
+        let mut tree = Tiny::new();
+        let root = Style {
+            wrap: true,
+            wrap_reverse: true,
+            gap: 7,
+            ..Style::DEFAULT
+        };
+        tree.styles[0] = root;
+        tree.styles[1].width = Length::Fixed(30);
+        tree.styles[1].height = Length::Fixed(10);
+        tree.styles[1].margin = [0, 3, 0, 5];
+        tree.styles[2].width = Length::Fixed(40);
+        tree.styles[2].height = Length::Fixed(20);
+        tree.sizes[1] = Size::new(30, 10);
+        tree.sizes[2] = Size::new(40, 20);
+        super::place_wrapped(&mut tree, 0, &root, Rect::new(0, 0, 100, 100));
+        assert_eq!(tree.rects[1], Rect::new(0, 85, 30, 10));
+        assert_eq!(tree.rects[2], Rect::new(37, 80, 40, 20));
+    }
+
+    #[test]
+    fn wrap_reverse_reflects_fixed_height_columns_and_overflow() {
+        let mut tree = Tiny::new();
+        let root = Style {
+            width: Length::Fixed(100),
+            height: Length::Fixed(50),
+            wrap: true,
+            column_wrap: true,
+            wrap_reverse: true,
+            gap: 7,
+            row_gap: Some(11),
+            ..Style::DEFAULT
+        };
+        tree.styles[0] = root;
+        tree.styles[1].width = Length::Fixed(10);
+        tree.styles[1].height = Length::Fixed(30);
+        tree.styles[2].width = Length::Fixed(20);
+        tree.styles[2].height = Length::Fixed(40);
+        tree.sizes[1] = Size::new(10, 30);
+        tree.sizes[2] = Size::new(20, 40);
+        super::place_column_wrap(&mut tree, 0, &root, Rect::new(3, 5, 100, 50));
+        assert_eq!(tree.rects[1], Rect::new(93, 5, 10, 30));
+        assert_eq!(tree.rects[2], Rect::new(62, 5, 20, 40));
+        assert_eq!(super::reverse_cross(true, 10, 7, 8), -5);
+        assert_eq!(super::reverse_cross(false, 10, 7, 8), 7);
     }
 
     #[test]

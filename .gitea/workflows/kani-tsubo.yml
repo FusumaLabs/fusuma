@@ -1,4 +1,4 @@
-name: Kani Tsubo definite fill (unavailable on this forge)
+name: Kani Tsubo and Sumie (unavailable on this forge)
 
 # No qualified ephemeral Kani runner is provisioned on this forge.
 on:
@@ -13,4 +13,4 @@ jobs:
     steps:
       - name: No qualified Kani runner
         run: >-
-          nu -c 'error make {msg: "ENVIRONMENT UNAVAILABLE: use the GitHub-hosted Kani Tsubo lane."}'
+          nu -c 'error make {msg: "ENVIRONMENT UNAVAILABLE: use the GitHub-hosted Kani engines lane."}'

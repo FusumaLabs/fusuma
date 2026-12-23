@@ -1,29 +1,40 @@
-# Tsubo definite-fill Kani pilot
+# Tsubo and Sumie Kani verification
 
-**Status: prepared, not yet run.** The manually dispatched GitHub-hosted
-`Kani Tsubo definite fill` workflow installs Kani 0.63.0 on a disposable Linux
-runner, fetches locked workspace inputs, and checks a full expected SHA against
-the checkout. Its verdict is separate from tests, MSRV and release gates. Gitea
-has no qualified runner and reports unavailable, not success. The initial workflow
-must first be reachable from the default branch before it can be manually
-triggered by GitHub.
+**Status: suite prepared, not yet run by Kani.** The GitHub-hosted workflow is
+scheduled weekly and manually dispatchable on an exact commit. It installs
+Kani 0.63.0 on a disposable Linux runner; it is separate from tests, MSRV and
+release gates. The Gitea workflow explicitly reports unavailable. The new
+workflow must first reach the default branch for manual dispatch. Tool
+installation, compatibility, runtime and the first verdict remain unverified.
 
-The harness invokes the private `distribute_definite_fill` used by `Wrap::widths`,
-not a copy. It symbolically considers three fill-track weights each from 0 to 7,
-with positive total, and initial room from 0 through 255. It checks every assigned
-width and the leftover are at most the initial room, and their sum plus the leftover
-is exactly the initial room. Total weight is constructed from the same three
-weights, as at the production call. The loop-unwind limit is 16; Kani must discharge
-unwinding assertions for a successful verdict. Those ranges are *proof assumptions*,
-not production limits. No conclusion is made for larger values, other track counts,
-track rounding quality, or a future extended-grid scratch interface. A proof of
-conservation also does not replace independent CSS or pixel checks.
+Each named harness is run separately, from a clean tracked checkout, against
+its actual production function. The runner retains full verifier stdout and
+stderr, an outcome per harness, and source/tool provenance, even on failure.
+Every harness must finish successfully; a nonzero exit, missing success verdict,
+600-second per-harness timeout or missing artifact is not a pass. The driver requires Kani 0.63.0,
+uses fetched locked dependencies offline and does not change ordinary production
+dependencies. Explicit loop bounds include Kani's unwinding assertions; the
+loop-free harnesses require no unwind limit. The bounded domains are:
 
-On an approved disposable Linux runner, run the workflow on the qualified ref with
-`expected_sha` set to its full commit. To reproduce outside the workflow, install
-`kani-verifier` version 0.63.0, run `cargo kani setup`, fetch with `cargo fetch
---locked`, then invoke `nu scripts/ci/kani_tsubo.nu <full-commit>` from a clean
-tracked checkout. The driver requires the named harness to run and a successful
-Kani verdict. Pin/toolchain availability and solver runtime remain to be verified
-on the hosted runner; neither passing script controls nor a compiled harness is a
-proof result.
+| Harness | Input domain | Checked property |
+| --- | --- | --- |
+| `tsubo_definite_fill_conservation` | 3 weights 0–7, positive total, room 0–255 | Widths bounded by room; widths plus remainder conserve room. |
+| `tsubo_definite_fill_eight_tracks` | 8 weights 0–7, positive total, room 0–65535 | Each width bounded, conserved sum, no remainder. |
+| `tsubo_rect_intersection_membership` | Arbitrary i32 origins, u32 sizes and i32 point | Intersection membership iff membership in both inputs; nonempty overlap contained in both saturated rectangles. |
+| `sumie_rgb565_mix_exact` | All u16 source and destination and u8 coverage | Real `mix565` equals a separately expressed per-channel rounded source-over reference. |
+| `sumie_visible_row_index_bounds` | x −128..128, run and row lengths 0..128 | Exact interval; skip and slice endpoints stay within run and row. |
+| `sumie_rgba_blend_opaque_exact` | All opaque RGBA8 source/destination channels and u8 coverage | Actual premultiplied RGBA blend equals channel reference, including opaque alpha. |
+
+Limits are assumptions of the proof, not production limits. The definite-fill
+claims do not prove CSS semantics or scratch-capacity behavior. The RGBA proof
+does not cover translucent source-over, frame lifecycle, or other pixel paths;
+the row proof does not cover unbounded `usize` inputs. These are CPU integer
+properties: GPU shaders, device drivers, GPU/CPU parity, presentation, mobile
+integration, performance, and timing are **not verified** here. Symbolic
+coverage is not a substitute for independent browser, renderer, or physical GPU
+tests. No successful Kani verdict is claimed until a hosted run actually passes.
+
+On an approved disposable Linux runner install `kani-verifier` version 0.63.0,
+run `cargo kani setup`, `cargo fetch --locked`, and invoke
+`nu scripts/ci/kani_tsubo.nu <full-commit> <new-absolute-output-directory>`.
+A clean checkout and full exact SHA are mandatory; retain the resulting directory.

@@ -1,10 +1,19 @@
-name: Tsubo mutation pilot
+name: Engine mutation coverage
 
-# This deliberately runs only on throwaway GitHub-hosted runners, never public
-# self-hosted runners or arbitrary PR refs. A survivor is not an allowed pass.
+# Bounded non-required lane. Public PR code runs only on GitHub-hosted runners;
+# opt in via repository variable after hosted receipts establish runtime/cost.
 on:
   schedule:
     - cron: '15 6 * * 2'
+  pull_request:
+    paths:
+      - 'crates/tsubo/src/**'
+      - 'crates/sumie/src/**'
+      - '.github/workflows/mutation-tsubo.yml'
+      - 'scripts/ci/mutation_tsubo.nu'
+      - 'scripts/ci/mutation_summary.nu'
+      - 'scripts/tests/test_mutation_tsubo.nu'
+      - 'docs/plans/ENGINE-MUTANT-EXCLUSIONS.json'
   workflow_dispatch:
     inputs:
       expected_sha:
@@ -12,7 +21,7 @@ on:
         required: true
         type: string
       base_sha:
-        description: Full ancestor SHA; mutate only changed Tsubo source lines
+        description: Full ancestor SHA; mutate only changed engine source lines
         required: true
         type: string
 
@@ -21,8 +30,15 @@ permissions:
 
 jobs:
   mutation:
+    if: github.event_name != 'pull_request' || vars.MUTATION_PR_ENABLED == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        profile: [tsubo, sumie-core, sumie-text-icons, sumie-gpu-unit]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       CARGO_BUILD_JOBS: '2'
       CARGO_INCREMENTAL: '0'
@@ -37,25 +53,56 @@ jobs:
       - uses: hustcer/setup-nu@v3
         with:
           version: '0.116.1'
-      - name: Validate pilot controls
+      - name: Validate mutation controls
         run: nu scripts/tests/test_mutation_tsubo.nu
       - name: Install pinned cargo-mutants
         run: cargo install cargo-mutants --version 27.1.0 --locked
       - name: Obtain workspace inputs
         run: cargo fetch --locked
-      - name: Run bounded mutation pilot
+      - name: Select deterministic weekly shard group
+        id: group
+        shell: nu {0}
+        run: |
+          let week = ((date now | format date '%s' | into int) // 604800)
+          $'group=($week mod 8)' | save --append $env.GITHUB_OUTPUT
+      - name: Run bounded mutation shard
         env:
-          EXPECTED_SHA: ${{ github.event_name == 'schedule' && github.sha || inputs.expected_sha }}
-          BASE_SHA: ${{ inputs.base_sha }}
+          EXPECTED_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.expected_sha || github.sha }}
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || inputs.base_sha }}
           MUTATION_MODE: ${{ github.event_name == 'schedule' && 'schedule' || 'changed' }}
           MUTATION_OUTPUT: ${{ runner.temp }}/fusuma-mutants-${{ github.run_id }}-${{ github.run_attempt }}
           CARGO_NET_OFFLINE: 'true'
-        run: nu scripts/ci/mutation_tsubo.nu "$MUTATION_MODE" "$EXPECTED_SHA" "$BASE_SHA" "$MUTATION_OUTPUT"
+          WEEK_GROUP: ${{ steps.group.outputs.group }}
+        run: nu scripts/ci/mutation_tsubo.nu "$MUTATION_MODE" "$EXPECTED_SHA" "$BASE_SHA" '${{ matrix.profile }}' '${{ matrix.shard }}' "$WEEK_GROUP" "$MUTATION_OUTPUT"
       - name: Preserve selection, baseline, outcomes and logs even on failure
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: mutation-tsubo-${{ github.sha }}-${{ github.run_attempt }}
+          name: mutation-${{ matrix.profile }}-${{ matrix.shard }}-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fusuma-mutants-${{ github.run_id }}-${{ github.run_attempt }}/
           if-no-files-found: warn
           retention-days: 14
+
+  summary:
+    if: always() && (github.event_name != 'pull_request' || vars.MUTATION_PR_ENABLED == 'true')
+    needs: [mutation]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: '0.116.1'
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: mutation-*-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mutation-receipts
+      - name: Require complete, matching shard receipts
+        env:
+          EXPECTED_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.expected_sha || github.sha }}
+          MUTATION_MODE: ${{ github.event_name == 'schedule' && 'schedule' || 'changed' }}
+          RECEIPTS: ${{ runner.temp }}/mutation-receipts
+        run: nu scripts/ci/mutation_summary.nu "$RECEIPTS" "$EXPECTED_SHA" "$MUTATION_MODE"

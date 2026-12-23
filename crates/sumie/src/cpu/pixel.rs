@@ -235,3 +235,28 @@ mod tests {
         assert_eq!(Rgb565::mix(a, b, 77), super::super::mix565(a, b, 77));
     }
 }
+
+#[allow(
+    unexpected_cfgs,
+    reason = "Kani supplies this cfg only to its verifier"
+)]
+#[cfg(kani)]
+mod kani_rgba_blend {
+    use super::{Pixel, Rgba8};
+
+    #[kani::proof]
+    fn sumie_rgba_blend_opaque_exact() {
+        // Independent channel reference for every opaque source/destination and coverage.
+        let dst: u32 = kani::any();
+        let src: u32 = kani::any();
+        let alpha: u8 = kani::any();
+        let dst = dst | 0xff00_0000;
+        let src = src | 0xff00_0000;
+        let out = Rgba8::mix(dst, src, alpha);
+        let a = u32::from(alpha);
+        let expected = |shift: u32| {
+            ((((src >> shift) & 255) * a + ((dst >> shift) & 255) * (255 - a) + 127) / 255) << shift
+        };
+        assert_eq!(out, 0xff00_0000 | expected(16) | expected(8) | expected(0));
+    }
+}

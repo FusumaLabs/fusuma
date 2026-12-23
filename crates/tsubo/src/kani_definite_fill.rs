@@ -24,3 +24,29 @@ fn tsubo_definite_fill_conservation() {
         u64::from(room)
     );
 }
+
+#[kani::proof]
+#[kani::unwind(32)]
+fn tsubo_definite_fill_eight_tracks() {
+    let room: u16 = kani::any();
+    let weights: [u8; 8] = kani::any();
+    let mut total = 0u32;
+    for &weight in &weights {
+        kani::assume(weight <= 7);
+        total += u32::from(weight);
+    }
+    kani::assume(total > 0);
+    let mut widths = [u32::MAX; 8];
+    let remainder = super::distribute_definite_fill(
+        u32::from(room),
+        total,
+        weights.into_iter().map(u32::from).zip(&mut widths),
+    );
+    let mut sum = u64::from(remainder);
+    for &width in &widths {
+        assert!(width <= u32::from(room));
+        sum += u64::from(width);
+    }
+    assert_eq!(sum, u64::from(room));
+    assert_eq!(remainder, 0);
+}

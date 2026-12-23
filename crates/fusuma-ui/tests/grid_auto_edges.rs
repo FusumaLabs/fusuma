@@ -114,7 +114,8 @@ fn regression_sized_grid_item_auto_margins_are_physical_in_both_walks() {
             75,
             25,
         ),
-        (Length::Fixed(120), (true, false), SelfAlign::Start, 0, 100),
+        (Length::Fixed(120), (true, false), SelfAlign::Start, 0, 120),
+        (Length::Percent(150), (false, true), SelfAlign::End, 0, 150),
     ] {
         let plain = standalone(width, auto, justify);
         assert_eq!(
@@ -150,11 +151,53 @@ fn regression_sized_grid_item_auto_margins_are_physical_in_both_walks() {
             let rect = t.rect(child).unwrap();
             assert_eq!(
                 (rect.x, rect.w),
-                (expected_x, expected_width),
+                (
+                    if rtl && expected_width > 100 {
+                        100 - expected_width as i32
+                    } else {
+                        expected_x
+                    },
+                    expected_width
+                ),
                 "toolkit rtl={rtl}, width={width:?}, auto={auto:?}, justify={justify:?}"
             );
         }
     }
+}
+
+#[test]
+fn regression_explicit_grid_width_overflow_preserves_width_and_zeroes_auto_margins() {
+    use tsubo::tree::grid_explicit_cell_with_auto;
+    for alignment in [
+        SelfAlign::Auto,
+        SelfAlign::Start,
+        SelfAlign::Center,
+        SelfAlign::End,
+        SelfAlign::Stretch,
+    ] {
+        for auto in [(false, false), (true, false), (false, true), (true, true)] {
+            assert_eq!(
+                grid_explicit_cell_with_auto(alignment, 120, 100, 10, auto),
+                (120, 0)
+            );
+        }
+    }
+    assert_eq!(
+        grid_explicit_cell_with_auto(SelfAlign::Center, 20, 100, 10, (false, false)),
+        (20, 35)
+    );
+    assert_eq!(
+        grid_explicit_cell_with_auto(SelfAlign::End, 20, 100, 10, (false, false)),
+        (20, 70)
+    );
+    assert_eq!(
+        grid_explicit_cell_with_auto(SelfAlign::End, 20, 100, 10, (true, false)),
+        (20, 70)
+    );
+    assert_eq!(
+        grid_explicit_cell_with_auto(SelfAlign::End, 20, 100, 10, (false, true)),
+        (20, 0)
+    );
 }
 
 /// Odd spare pixels use the inline-start half; mirroring can move the pixel.

@@ -1349,23 +1349,21 @@ impl<const N: usize> Tree<N> {
         (area, margins): (u32, u32),
         rtl: bool,
     ) -> (u32, u32) {
-        let (sized, own) = match child.width {
-            Length::Fixed(_) => (true, own),
-            _ if child.wrapping() != Intrinsic::Auto => (true, own),
+        let (explicit, sized, own) = match child.width {
+            Length::Fixed(_) => (true, true, own),
             p @ (Length::Percent(_) | Length::PercentBasisPoints(_)) => {
-                (true, p.percent_of(area).unwrap_or(0))
+                (true, true, p.percent_of(area).unwrap_or(0))
             }
-            _ => (false, own),
+            _ if child.wrapping() != Intrinsic::Auto => (false, true, own),
+            _ => (false, false, own),
         };
         let auto = child.autos(true, rtl).0;
-        tsubo::tree::grid_cell_with_auto(
-            Self::cell_place(child, grid),
-            sized,
-            own,
-            area,
-            margins,
-            auto,
-        )
+        let place = Self::cell_place(child, grid);
+        if explicit {
+            tsubo::tree::grid_explicit_cell_with_auto(place, own, area, margins, auto)
+        } else {
+            tsubo::tree::grid_cell_with_auto(place, sized, own, area, margins, auto)
+        }
     }
 
     /// Where a child of `grid` sits in its cell: its own `justify-self`, else the grid's `justify-items`.

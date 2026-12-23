@@ -1,0 +1,61 @@
+//! Bounded properties of production damage accumulation. These do not assert
+//! that damage is clipped to a viewport; `Pieces` intentionally does not clip.
+
+use super::{MAX_PIECES, Pieces, Rect};
+
+#[kani::proof]
+#[kani::unwind(16)]
+fn damage_three_rectangles_coverage_and_bounds() {
+    // All coordinates are 0..=15 and sizes are 1..=4. This excludes empty
+    // rectangles and i32 saturation; overlapping and disjoint inputs remain.
+    let x: [u8; 3] = kani::any();
+    let y: [u8; 3] = kani::any();
+    let w: [u8; 3] = kani::any();
+    let h: [u8; 3] = kani::any();
+    for i in 0..3 {
+        kani::assume(x[i] <= 15 && y[i] <= 15);
+        kani::assume((1..=4).contains(&w[i]) && (1..=4).contains(&h[i]));
+    }
+    let rects = core::array::from_fn::<_, 3, _>(|i| {
+        Rect::new(
+            i32::from(x[i]),
+            i32::from(y[i]),
+            u32::from(w[i]),
+            u32::from(h[i]),
+        )
+    });
+    let mut pieces = Pieces::new();
+    for rect in rects {
+        pieces.add(rect);
+        assert!(pieces.as_slice().len() <= MAX_PIECES);
+    }
+    let bounds = pieces.bounds().expect("three nonempty rectangles");
+    for rect in rects {
+        assert!(pieces.covers(&rect));
+        assert!(bounds.x <= rect.x && bounds.y <= rect.y);
+        assert!(bounds.right() >= rect.right() && bounds.bottom() >= rect.bottom());
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(20)]
+fn damage_fifth_disjoint_rect_preserves_coverage() {
+    // Five 1x1 rectangles at least ten pixels apart. A symbolic translation
+    // in 0..=7 changes every origin without introducing overflow. The fifth
+    // insertion reaches the full-list cheapest-join branch.
+    let shift: u8 = kani::any();
+    kani::assume(shift <= 7);
+    let x = i32::from(shift);
+    let rects = [0, 10, 20, 30, 40].map(|delta| Rect::new(x + delta, x, 1, 1));
+    let mut pieces = Pieces::new();
+    for (i, rect) in rects.into_iter().enumerate() {
+        pieces.add(rect);
+        assert_eq!(pieces.as_slice().len(), (i + 1).min(MAX_PIECES));
+    }
+    let bounds = pieces.bounds().expect("five nonempty rectangles");
+    for rect in rects {
+        assert!(pieces.covers(&rect));
+        assert!(bounds.x <= rect.x && bounds.y <= rect.y);
+        assert!(bounds.right() >= rect.right() && bounds.bottom() >= rect.bottom());
+    }
+}

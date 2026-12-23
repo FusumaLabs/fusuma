@@ -126,6 +126,15 @@ impl Pieces {
     }
 }
 
+// Kani is a separate verifier, not a production or Cargo dependency.
+#[allow(
+    unexpected_cfgs,
+    reason = "Kani supplies this cfg only to its verifier"
+)]
+#[cfg(kani)]
+#[path = "kani_damage.rs"]
+mod kani_damage;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,6 +171,32 @@ mod tests {
                     .any(|q| q.contains(fusuma_render::Point::new(x, y)))
             })
         })
+    }
+
+    #[test]
+    fn bounded_damage_witnesses_really_exercise_join_and_capacity_paths() {
+        let mut touching = Pieces::new();
+        let three = [r(0, 0, 2, 2), r(2, 0, 2, 2), r(12, 12, 1, 1)];
+        for rect in three {
+            touching.add(rect);
+        }
+        assert_eq!(touching.as_slice().len(), 2);
+        assert!(three.iter().all(|rect| touching.covers(rect)));
+
+        let mut full = Pieces::new();
+        let five = [
+            r(0, 0, 1, 1),
+            r(10, 0, 1, 1),
+            r(20, 0, 1, 1),
+            r(30, 0, 1, 1),
+            r(40, 0, 1, 1),
+        ];
+        for (index, rect) in five.into_iter().enumerate() {
+            full.add(rect);
+            assert_eq!(full.as_slice().len(), (index + 1).min(MAX_PIECES));
+        }
+        assert!(five.iter().all(|rect| full.covers(rect)));
+        assert_eq!(full.bounds(), Some(r(0, 0, 41, 1)));
     }
 
     #[test]

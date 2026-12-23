@@ -290,6 +290,18 @@ fn q18_reported_intrinsic_spans_match_taffy_in_both_walks() {
 }
 #[test]
 fn competing_partial_and_full_spans_match_taffy_in_both_orders() {
+    // Browser Q18 offset_single_then_span: the 30px item occupies a 20px
+    // fixed track, while its neighbour sets the intrinsic fraction.
+    let offset = Case {
+        name: "offset_single_then_span",
+        weights: [2, 1],
+        gap: 2,
+        children: [child(30, 1, 0, 0), child(90, 2, 2, 1)],
+        count: 2,
+    };
+    assert_eq!(reference(offset)[2], (0, 30));
+    check(offset);
+
     // Both spans start at column 1, so auto-placement places them in different
     // rows. Vary which constraint wins, then reverse source order.
     for (partial, full, expected) in [(80, 80, 140), (60, 140, 140), (60, 100, 100)] {

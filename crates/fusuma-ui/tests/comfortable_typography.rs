@@ -49,7 +49,8 @@ mod actual_text {
     const TEXT: &str = "comfortable typography wraps this text";
 
     fn surface() -> sumie::Rgba {
-        let mut renderer: sumie::Rgba = sumie::new(320, 240).unwrap();
+        let mut renderer: sumie::Rgba =
+            sumie::new(320, 240).expect("allocate typography fixture surface");
         renderer.set_run_time_text(true);
         renderer
     }

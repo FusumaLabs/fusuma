@@ -1585,7 +1585,7 @@ pub fn in_line(
 
 /// Assign flexible tracks in axis order, rounding each remaining share to the
 /// nearest pixel. The iterator must cover every track counted in `weights`.
-fn distribute_definite_fill<'a>(
+pub(crate) fn distribute_definite_fill<'a>(
     mut room: u32,
     mut weights: u32,
     tracks: impl Iterator<Item = (u32, &'a mut u32)>,

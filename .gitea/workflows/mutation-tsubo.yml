@@ -1,4 +1,4 @@
-name: Tsubo mutation pilot unavailable
+name: Tsubo and Sumie mutation coverage unavailable
 
 on:
   workflow_dispatch:
@@ -9,5 +9,5 @@ jobs:
     steps:
       - name: Explicitly report missing trusted hosted runner contract
         run: |
-          echo 'UNAVAILABLE: mutation qualification runs only on GitHub-hosted throwaway runners; no Gitea result is implied.'
+          echo 'UNAVAILABLE: Tsubo and Sumie mutation qualification runs only on GitHub-hosted throwaway runners; no Gitea result is implied.'
           exit 1

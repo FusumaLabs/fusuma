@@ -48,6 +48,8 @@ Legend: **yes**, **partly** (what is missing is said), **no, by choice**, **no, 
 | `subgrid` (Level 2) | no, by choice | |
 | `masonry` | no | |
 
+An explicitly fixed- or percentage-width grid item keeps its width when its grid area is narrower; the item can overflow rather than being shrunk to the track. This deliberately changes the prior walk behavior, which clamped explicit widths to the cell. Auto and intrinsic sizing retain the old clamp, and the standalone `wrap::in_cell` and `tree::grid_cell_with_auto` helpers retain their previous contract. Auto margins consume only positive free space. For an overflowing item, negative alignment offsets are not yet represented: inline-start is used even for center or end, so this is not full CSS overflow alignment. RTL mirrors inline-start in the toolkit walk; generic RTL is a separate open feature.
+
 `Track::minmax(min, max)` accepts fixed pixel bounds at most 127 and returns `None` for larger inputs; if the minimum exceeds the maximum, the minimum wins. Growth is supported in definite grids and intrinsic grids without fill tracks, not intrinsic grids with fill tracks or row tracks. It does **not** express CSS `minmax(240px, 1fr)`. A simple equal-column grid can have up to 255 columns; explicit `grid_tracks` takes eight, dense packing takes eight, and row-span placement has an additional column-16 limit. These are different limits, not a universal eight-column cap. See the [engine gaps plan](plans/ASTRA-ENGINE-GAPS.md) for the reported intrinsic-span discrepancies and verification gates.
 
 ## CSS Box Sizing and Box Model
