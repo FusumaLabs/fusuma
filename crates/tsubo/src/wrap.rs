@@ -516,6 +516,53 @@ impl Cols {
     }
 }
 
+/// A grid's resolved row metadata and column widths borrowed for one cursor walk.
+///
+/// This is an axis-placement primitive, not a tree layout API. Use the same
+/// view for every call made with a cursor. The cursor and compact [`Cols`]
+/// retain their existing fixed storage; widths are not copied into either.
+#[derive(Clone, Copy, Debug)]
+pub struct GridView<'a> {
+    cols: &'a Cols,
+    widths: TrackGeometry<'a>,
+}
+
+/// The supplied track widths cannot represent the grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GridViewError {
+    /// A flow with zero columns cannot use a borrowed grid.
+    NotGrid,
+    /// There is no width for every declared column.
+    ShortWidths,
+}
+
+impl<'a> GridView<'a> {
+    /// A compact grid or flow, using its original inline geometry.
+    #[must_use]
+    pub fn compact(cols: &'a Cols) -> Self {
+        Self {
+            cols,
+            widths: cols.geometry(),
+        }
+    }
+
+    /// Use caller-resolved column widths. Validate before beginning a cursor
+    /// walk, so a short buffer cannot advance it or silently supply zeros.
+    /// Extra entries are ignored. Row sizing remains that of `cols`.
+    pub fn borrowed(cols: &'a Cols, widths: &'a [u32]) -> Result<Self, GridViewError> {
+        if cols.n == 0 {
+            return Err(GridViewError::NotGrid);
+        }
+        if widths.len() < usize::from(cols.n) {
+            return Err(GridViewError::ShortWidths);
+        }
+        Ok(Self {
+            cols,
+            widths: TrackGeometry::Borrowed(widths),
+        })
+    }
+}
+
 /// The first column at or after `col` where `span` columns in a row of `cols` are all free (`occ` has a bit set for each column
 /// a child from a row above still lies over), or none if the rest of the row has no such place.
 fn free_run(col: u32, span: u32, cols: u32, occ: u16) -> Option<u32> {
@@ -1270,7 +1317,14 @@ impl Wrap {
     /// Begins the next line: how many children fit it and how tall it is, with the cursor left before its first child. False
     /// when there are no more lines. A line that no child fits (columns taken by children from above) is empty, and the next
     /// one begins.
-    fn line<K: Cells>(&self, kids: &K, avail: u32, grid: &Cols, cur: &mut Cursor<K::Id>) -> bool {
+    fn line<K: Cells>(
+        &self,
+        kids: &K,
+        avail: u32,
+        view: GridView<'_>,
+        cur: &mut Cursor<K::Id>,
+    ) -> bool {
+        let grid = view.cols;
         let gap = self.gap;
         let cols = u32::from(grid.n);
         let dense = self.dense;
@@ -1348,7 +1402,7 @@ impl Wrap {
                 d = kids.after(di);
             }
             if cols > 0 {
-                width = grid.span(0, end, gap);
+                width = view.widths.span(0, end, gap);
             }
             // The row reaches down to the bottom of any child that ends in it.
             height = height.max(cur.spans.floor.saturating_sub(cur.y));
@@ -1439,10 +1493,21 @@ impl Wrap {
     /// Walks every line without handing out the children, leaving the cursor at the end. A grid has to see its children (the ones
     /// that lie over rows below take columns from the lines after), so it goes through them one by one.
     pub fn lines<K: Cells>(&self, kids: &K, avail: u32, grid: &Cols, cur: &mut Cursor<K::Id>) {
-        if grid.n > 0 {
-            while self.next(kids, avail, grid, cur).is_some() {}
+        self.lines_in(kids, avail, GridView::compact(grid), cur);
+    }
+
+    /// Walks every line using validated borrowed or compact column geometry.
+    pub fn lines_in<K: Cells>(
+        &self,
+        kids: &K,
+        avail: u32,
+        view: GridView<'_>,
+        cur: &mut Cursor<K::Id>,
+    ) {
+        if view.cols.n > 0 {
+            while self.next_in(kids, avail, view, cur).is_some() {}
         } else {
-            while self.line(kids, avail, grid, cur) {
+            while self.line(kids, avail, view, cur) {
                 cur.left = 0;
             }
         }
@@ -1457,9 +1522,22 @@ impl Wrap {
         grid: &Cols,
         cur: &mut Cursor<K::Id>,
     ) -> Option<Slot<K::Id>> {
+        self.next_in(kids, avail, GridView::compact(grid), cur)
+    }
+
+    /// The next slot using resolved column widths. Keep `view`, `kids`, and
+    /// this `Wrap` unchanged until the cursor has finished. Row-span tracking
+    /// retains the existing 16-column limit; spans crossing it occupy one row.
+    pub fn next_in<K: Cells>(
+        &self,
+        kids: &K,
+        avail: u32,
+        view: GridView<'_>,
+        cur: &mut Cursor<K::Id>,
+    ) -> Option<Slot<K::Id>> {
         let gap = self.gap;
-        let cols = u32::from(grid.n);
-        if cur.left == 0 && !self.line(kids, avail, grid, cur) {
+        let cols = u32::from(view.cols.n);
+        if cur.left == 0 && !self.line(kids, avail, view, cur) {
             return None;
         }
         let ci = cur.next?;
@@ -1475,7 +1553,10 @@ impl Wrap {
             cur.spans
                 .lie_over(col, span, n.rows, ci, cur.y, n.outer_h());
             cur.col = col.saturating_add(span);
-            (grid.start(col, gap), grid.span(col, span, gap))
+            (
+                view.widths.start(col, gap),
+                view.widths.span(col, span, gap),
+            )
         } else {
             (cur.x, n.outer_w())
         };
@@ -2003,9 +2084,95 @@ mod tests {
     }
 
     #[test]
+    fn borrowed_cursor_uses_twelve_widths_and_preflights_short_slices() {
+        let cells = [cell(1, 10); 12];
+        let kids = Kids(&cells);
+        let wrap = Wrap::grid(12, 2);
+        let grid = wrap.cols(&kids, 100, false, None);
+        let widths = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+        let mut cur = Cursor::new();
+        assert_eq!(
+            GridView::borrowed(&grid, &widths[..11]).unwrap_err(),
+            GridViewError::ShortWidths
+        );
+        assert_eq!(
+            GridView::borrowed(&Cols::NONE, &widths).unwrap_err(),
+            GridViewError::NotGrid
+        );
+        assert_eq!(cur.lines(), 0);
+        let view = GridView::borrowed(&grid, &widths).unwrap();
+        for (i, &width) in widths.iter().enumerate() {
+            let slot = wrap.next_in(&kids, 100, view, &mut cur).unwrap();
+            assert_eq!(slot.id, i);
+            assert_eq!(slot.x, widths[..i].iter().sum::<u32>() + 2 * i as u32);
+            assert_eq!(slot.w, width);
+            assert_eq!(slot.y, 0);
+        }
+        assert!(wrap.next_in(&kids, 100, view, &mut cur).is_none());
+        assert_eq!(cur.size(), Size::new(100, 10));
+    }
+
+    #[test]
+    fn borrowed_cursor_retains_sixteen_column_row_span_boundary() {
+        let mut cells = [cell(1, 10); 36];
+        cells[15].rows = 2;
+        cells[15].size.h = 20;
+        cells[16].rows = 2;
+        let kids = Kids(&cells);
+        let wrap = Wrap::grid(18, 1);
+        let grid = wrap.cols(&kids, 500, false, None);
+        let widths = [10; 18];
+        let view = GridView::borrowed(&grid, &widths).unwrap();
+        let mut cursor = Cursor::new();
+        for i in 0..18 {
+            let slot = wrap.next_in(&kids, 500, view, &mut cursor).unwrap();
+            assert_eq!((slot.id, slot.x, slot.y), (i, i as u32 * 11, 0));
+            if i == 15 {
+                assert!(cursor.tracked_grid_span());
+            }
+            if i == 16 {
+                assert!(!cursor.tracked_grid_span());
+            }
+        }
+        for i in 18..33 {
+            let slot = wrap.next_in(&kids, 500, view, &mut cursor).unwrap();
+            assert_eq!((slot.id, slot.x, slot.y), (i, (i as u32 - 18) * 11, 11));
+        }
+        let slot = wrap.next_in(&kids, 500, view, &mut cursor).unwrap();
+        assert_eq!((slot.id, slot.x, slot.y), (33, 176, 11));
+    }
+
+    #[test]
+    fn borrowed_cursor_matches_compact_with_row_spans_and_line_measurement() {
+        let mut cells = [cell(3, 10); 10];
+        cells[0].rows = 2;
+        cells[0].size.h = 20;
+        cells[1].span = 2;
+        let kids = Kids(&cells);
+        let wrap = Wrap::grid(3, 2);
+        let grid = wrap.cols(&kids, 100, false, None);
+        let widths = [grid.width(0), grid.width(1), grid.width(2)];
+        let view = GridView::borrowed(&grid, &widths).unwrap();
+        let (mut original, mut borrowed) = (Cursor::new(), Cursor::new());
+        loop {
+            let a = wrap.next(&kids, 100, &grid, &mut original);
+            let b = wrap.next_in(&kids, 100, view, &mut borrowed);
+            assert_eq!(a, b);
+            assert_eq!(original.take_ended(), borrowed.take_ended());
+            if a.is_none() {
+                break;
+            }
+        }
+        let mut all = Cursor::new();
+        wrap.lines_in(&kids, 100, view, &mut all);
+        assert_eq!(all.size(), original.size());
+        assert_eq!(all.lines(), original.lines());
+    }
+
+    #[test]
     fn lay05_line_empty() {
         let mut cur = Cursor::new();
-        assert!(!Wrap::flow(0).line(&Kids(&[]), 100, &Cols::NONE, &mut cur));
+        assert!(!Wrap::flow(0).line(&Kids(&[]), 100, GridView::compact(&Cols::NONE), &mut cur));
         assert_eq!(cur.row, 0);
     }
 
@@ -2013,7 +2180,7 @@ mod tests {
     fn lay05_line_pair() {
         let cells = [cell(30, 10), cell(30, 20)];
         let mut cur = Cursor::new();
-        assert!(Wrap::flow(0).line(&Kids(&cells), 100, &Cols::NONE, &mut cur));
+        assert!(Wrap::flow(0).line(&Kids(&cells), 100, GridView::compact(&Cols::NONE), &mut cur));
         assert_eq!(
             (
                 cur.left, cur.next, cur.after, cur.widest, cur.line_h, cur.row
@@ -2026,7 +2193,7 @@ mod tests {
     fn lay05_line_oversize() {
         let cells = [cell(120, 10)];
         let mut cur = Cursor::new();
-        assert!(Wrap::flow(0).line(&Kids(&cells), 100, &Cols::NONE, &mut cur));
+        assert!(Wrap::flow(0).line(&Kids(&cells), 100, GridView::compact(&Cols::NONE), &mut cur));
         assert_eq!((cur.left, cur.next, cur.widest), (1, Some(0), 120));
     }
 
@@ -2037,7 +2204,7 @@ mod tests {
         let grid = wrap.cols(&kids, 100, false, None);
         let mut cur = Cursor::new();
         cur.spans.lie_over(0, 1, 2, 42, 0, 10);
-        assert!(!wrap.line(&kids, 100, &grid, &mut cur));
+        assert!(!wrap.line(&kids, 100, GridView::compact(&grid), &mut cur));
         assert_eq!(
             (cur.row, cur.spans.over[0].left, cur.spans.ended_n),
             (1, 0, 1)
@@ -2052,7 +2219,7 @@ mod tests {
         let grid = wrap.cols(&kids, 100, false, None);
         let mut cur = Cursor::new();
         cur.spans.lie_over(0, 1, 2, 42, 0, 10);
-        assert!(wrap.line(&kids, 100, &grid, &mut cur));
+        assert!(wrap.line(&kids, 100, GridView::compact(&grid), &mut cur));
         assert_eq!(
             (
                 cur.left,
@@ -2842,7 +3009,7 @@ mod tests {
         cur.spans.lie_over(0, 1, 2, 0, 0, 10);
         cur.spans.ended[0] = (Some(0), 0);
         cur.spans.ended_n = 1;
-        assert!(Wrap::flow(0).line(&kids, 100, &Cols::NONE, &mut cur));
+        assert!(Wrap::flow(0).line(&kids, 100, GridView::compact(&Cols::NONE), &mut cur));
         assert_eq!(cur.spans.over[0].left, 1);
         assert_eq!(cur.spans.ended_n, 1);
         assert_eq!(cur.spans.ended[0].1, 0);
