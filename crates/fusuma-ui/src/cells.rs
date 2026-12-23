@@ -1452,8 +1452,8 @@ mod tests {
         out
     }
 
-    /// The golden file `name`: its text, or an error telling how to make it.
-    fn golden(name: &str, got: &str) {
+    /// Compare against an embedded fixture so the test binary can run outside its build host.
+    fn golden(name: &str, want: &str, got: &str) {
         let path = std::format!("{}/tests/golden/{name}.txt", env!("CARGO_MANIFEST_DIR"));
         if std::env::var("FUSUMA_UPDATE_GOLDEN").is_ok() {
             std::fs::create_dir_all(std::format!("{}/tests/golden", env!("CARGO_MANIFEST_DIR")))
@@ -1461,9 +1461,6 @@ mod tests {
             std::fs::write(&path, got).unwrap();
             return;
         }
-        let want = std::fs::read_to_string(&path).unwrap_or_else(|_| {
-            panic!("{path} is missing: run the tests with FUSUMA_UPDATE_GOLDEN=1")
-        });
         assert!(
             want == got,
             "{name} changed (FUSUMA_UPDATE_GOLDEN=1 rewrites it):\n--- golden\n{want}\n--- now\n{got}"
@@ -1530,9 +1527,21 @@ mod tests {
 
     #[test]
     fn every_widget_in_each_cell_theme_is_the_text_the_golden_file_holds() {
-        golden("gallery-unicode", &gallery_snapshot(&CellTheme::UNICODE));
-        golden("gallery-ascii", &gallery_snapshot(&CellTheme::ASCII));
-        golden("gallery-mono", &gallery_snapshot(&CellTheme::MONO));
+        golden(
+            "gallery-unicode",
+            include_str!("../tests/golden/gallery-unicode.txt"),
+            &gallery_snapshot(&CellTheme::UNICODE),
+        );
+        golden(
+            "gallery-ascii",
+            include_str!("../tests/golden/gallery-ascii.txt"),
+            &gallery_snapshot(&CellTheme::ASCII),
+        );
+        golden(
+            "gallery-mono",
+            include_str!("../tests/golden/gallery-mono.txt"),
+            &gallery_snapshot(&CellTheme::MONO),
+        );
     }
 
     #[test]
@@ -1656,8 +1665,16 @@ mod tests {
 
     #[test]
     fn menus_dialogs_and_toasts_are_boxes_over_a_dimmed_page() {
-        golden("overlays-unicode", &overlays_snapshot(&CellTheme::UNICODE));
-        golden("overlays-ascii", &overlays_snapshot(&CellTheme::ASCII));
+        golden(
+            "overlays-unicode",
+            include_str!("../tests/golden/overlays-unicode.txt"),
+            &overlays_snapshot(&CellTheme::UNICODE),
+        );
+        golden(
+            "overlays-ascii",
+            include_str!("../tests/golden/overlays-ascii.txt"),
+            &overlays_snapshot(&CellTheme::ASCII),
+        );
     }
 
     #[test]

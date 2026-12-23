@@ -19,7 +19,9 @@ def main [output: path] {
     } else { [tsubo] }
     let builds = ($packages | each {|package|
         let features = match $package {
-            fusuma => [] # Default headless toolkit and CPU renderer.
+            # Darling cannot reliably unwind intentional panics. Native debug CI
+            # still runs those assertions; use the headless release suite here.
+            fusuma => ['--release']
             'fusuma-ui' => ['--no-default-features' '--features' 'box-model']
             _ => ['--no-default-features']
         }
