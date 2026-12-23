@@ -1119,6 +1119,13 @@ impl<const N: usize> Tree<N> {
             let lines = wrap.shifts(&columns, (inner.h, inner.w), &grid, st.content_align());
             (grid, lines)
         };
+        let reverse_cross = matches!(
+            self.nodes[i].kind,
+            Kind::Flow {
+                wrap_reverse: true,
+                ..
+            }
+        );
         let mut cur = Cursor::new();
         let mut flow = None;
         let mut flow_row = 0;
@@ -1172,15 +1179,11 @@ impl<const N: usize> Tree<N> {
             let x = slot
                 .y
                 .saturating_add(lines.shift(cur.lines().saturating_sub(1)))
-                .saturating_add(ml)
+                .saturating_add(if reverse_cross { mr } else { ml })
                 .saturating_add(dx);
+            let x = tsubo::tree::reverse_cross(reverse_cross, inner.w, i64::from(x), width);
             let (sx, sy) = n.shift;
-            let rect = Rect::new(
-                offset(inner.x, i64::from(x)),
-                offset(inner.y, y),
-                width,
-                height,
-            );
+            let rect = Rect::new(offset(inner.x, x), offset(inner.y, y), width, height);
             self.put_child(ci, rect.translate(i32::from(sx), i32::from(sy)));
         }
         let mut left = cur.left_out();
@@ -1221,6 +1224,14 @@ impl<const N: usize> Tree<N> {
         };
         // Reverse affects wrapping rows, not grids; RTL and reverse cancel as for a row.
         let flip = self.rtl != (grid.count() == 0 && st.is_reverse());
+        let reverse_cross = grid.count() == 0
+            && matches!(
+                self.nodes[i].kind,
+                Kind::Flow {
+                    wrap_reverse: true,
+                    ..
+                }
+            );
         let mut cur = Cursor::new();
         let mut flow = None;
         let mut flow_row = 0;
@@ -1320,12 +1331,14 @@ impl<const N: usize> Tree<N> {
             } else {
                 offset(inner.x, x)
             };
-            let rect = Rect::new(
-                left,
-                offset(inner.y, i64::from(y) + i64::from(mt) + i64::from(dy)),
-                bw,
-                h,
-            );
+            let near_margin = if reverse_cross { mb } else { mt };
+            let at = if reverse_cross {
+                i64::from(y.saturating_add(near_margin).saturating_add(dy))
+            } else {
+                i64::from(y) + i64::from(near_margin) + i64::from(dy)
+            };
+            let cross = tsubo::tree::reverse_cross(reverse_cross, inner.h, at, h);
+            let rect = Rect::new(left, offset(inner.y, cross), bw, h);
             self.put_child(ci, rect.translate(i32::from(sx), i32::from(sy)));
         }
         // The lines a clamp cut off have no room: their children are given none.

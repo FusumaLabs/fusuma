@@ -1324,6 +1324,8 @@ pub(crate) enum Kind {
         cols: u8,
         /// Opt-in vertical flow (only active with a fixed height and no grid columns).
         column_wrap: bool,
+        /// Reverse the cross axis of a wrapping flow, without reversing children.
+        wrap_reverse: bool,
         /// The width of each of the first eight columns of a grid; all [`Track::EQUAL`] for equal columns.
         tracks: [Track; 8],
         /// The most lines a wrapping row shows (0: all; a grid ignores it): [`Tree::set_flow_lines`].
@@ -2499,6 +2501,7 @@ impl<const N: usize> Tree<N> {
                 wrap_w: NOT_PLACED,
                 cols: 0,
                 column_wrap: false,
+                wrap_reverse: false,
                 tracks: [Track::EQUAL; 8],
                 max_lines: 0,
             },
@@ -2508,7 +2511,8 @@ impl<const N: usize> Tree<N> {
 
     /// Adds a wrapping column. With a fixed height, children run top to bottom and
     /// then form another column; with any other height it falls back to a row flow.
-    /// Reverse wrapping and intrinsic column heights are not supported.
+    /// Intrinsic column heights are not supported. Use [`set_wrap_reverse`](Self::set_wrap_reverse)
+    /// to place columns from the opposite cross edge without changing child order.
     ///
     /// # Errors
     /// [`BuildError`] when the node cannot be added there.
@@ -2523,6 +2527,7 @@ impl<const N: usize> Tree<N> {
                 wrap_w: NOT_PLACED,
                 cols: 0,
                 column_wrap: true,
+                wrap_reverse: false,
                 tracks: [Track::EQUAL; 8],
                 max_lines: 0,
             },
@@ -2550,6 +2555,7 @@ impl<const N: usize> Tree<N> {
                 wrap_w: NOT_PLACED,
                 cols: cols.max(1),
                 column_wrap: false,
+                wrap_reverse: false,
                 tracks: [Track::EQUAL; 8],
                 max_lines: 0,
             },
@@ -2586,6 +2592,7 @@ impl<const N: usize> Tree<N> {
                 wrap_w: NOT_PLACED,
                 cols: n as u8,
                 column_wrap: false,
+                wrap_reverse: false,
                 tracks: t,
                 max_lines: 0,
             },

@@ -1,0 +1,108 @@
+//! Direct comparison with the generic Tsubo tree walk.
+use fusuma_render::{Measure, Rect, Size, TextStyle};
+use fusuma_ui::{Length, Style, Theme, Tree};
+use tsubo::tree::{Nodes, Style as GenericStyle};
+
+struct MeasureOnly;
+impl Measure for MeasureOnly {
+    fn measure_text(&self, _: &str, _: &TextStyle) -> Size {
+        Size::new(0, 0)
+    }
+}
+struct Three {
+    style: [GenericStyle; 3],
+    measured: [Size; 3],
+    rect: [Rect; 3],
+}
+impl Nodes for Three {
+    type Id = usize;
+    fn style(&self, id: usize) -> GenericStyle {
+        self.style[id]
+    }
+    fn parent(&self, id: usize) -> Option<usize> {
+        (id != 0).then_some(0)
+    }
+    fn first_child(&self, id: usize) -> Option<usize> {
+        (id == 0).then_some(1)
+    }
+    fn next_sibling(&self, id: usize) -> Option<usize> {
+        (id == 1).then_some(2)
+    }
+    fn measured(&self, id: usize) -> Size {
+        self.measured[id]
+    }
+    fn set_measured(&mut self, id: usize, size: Size) {
+        self.measured[id] = size;
+    }
+    fn rect(&self, id: usize) -> Rect {
+        self.rect[id]
+    }
+    fn set_rect(&mut self, id: usize, rect: Rect) {
+        self.rect[id] = rect;
+    }
+}
+
+#[test]
+fn generic_and_toolkit_agree_for_both_wrap_axes() {
+    for (column, reverse) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (w, h) = if column { (100, 50) } else { (50, 100) };
+        let (a, b) = if column {
+            ((10, 30), (20, 40))
+        } else {
+            ((30, 10), (40, 20))
+        };
+        let style = |w, h| {
+            Style::new()
+                .width(Length::Fixed(w))
+                .height(Length::Fixed(h))
+        };
+        let mut tree = Tree::<8>::new();
+        let flow = if column {
+            tree.column_flow(None, style(w, h).gap(7))
+        } else {
+            tree.flow(None, style(w, h).gap(7))
+        }
+        .unwrap();
+        let first = tree.spacer(Some(flow), style(a.0, a.1)).unwrap();
+        let second = tree.spacer(Some(flow), style(b.0, b.1)).unwrap();
+        tree.set_wrap_reverse(flow, reverse);
+        let bounds = Rect::new(3, 5, w, h);
+        tree.update(&MeasureOnly, &Theme::default(), bounds);
+        let mut generic = Three {
+            style: [
+                GenericStyle {
+                    width: Length::Fixed(w),
+                    height: Length::Fixed(h),
+                    wrap: true,
+                    column_wrap: column,
+                    wrap_reverse: reverse,
+                    gap: 7,
+                    ..GenericStyle::DEFAULT
+                },
+                GenericStyle {
+                    width: Length::Fixed(a.0),
+                    height: Length::Fixed(a.1),
+                    ..GenericStyle::DEFAULT
+                },
+                GenericStyle {
+                    width: Length::Fixed(b.0),
+                    height: Length::Fixed(b.1),
+                    ..GenericStyle::DEFAULT
+                },
+            ],
+            measured: [Size::new(0, 0); 3],
+            rect: [Rect::new(0, 0, 0, 0); 3],
+        };
+        tsubo::tree::layout(&mut generic, 0, bounds);
+        assert_eq!(
+            tree.rect(first),
+            Some(generic.rect[1]),
+            "column={column} reverse={reverse}"
+        );
+        assert_eq!(
+            tree.rect(second),
+            Some(generic.rect[2]),
+            "column={column} reverse={reverse}"
+        );
+    }
+}

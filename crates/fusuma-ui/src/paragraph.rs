@@ -238,6 +238,25 @@ impl<const N: usize> Tree<N> {
         }
     }
 
+    /// Places a flow's wrapped lines from the opposite cross edge, without
+    /// changing child traversal or accessibility order. Applies to wrapping
+    /// rows and fixed-height [`Tree::column_flow`] columns; grids ignore it.
+    /// A stale ID or a non-flow ID is ignored. Changing the setting requests
+    /// layout and paint, so retained layouts are updated on the next frame.
+    pub fn set_wrap_reverse(&mut self, id: NodeId, on: bool) {
+        let Some(i) = self.slot(id) else { return };
+        if let Kind::Flow {
+            cols: 0,
+            wrap_reverse,
+            ..
+        } = &mut self.nodes[i].kind
+            && *wrap_reverse != on
+        {
+            *wrap_reverse = on;
+            self.request(i, Flags::LAYOUT | Flags::PAINT);
+        }
+    }
+
     /// Replaces the text of a paragraph with a `'static` one; the layout is redone.
     pub fn set_paragraph_static(&mut self, id: NodeId, to: &'static str) {
         let Some(i) = self.slot(id) else { return };
