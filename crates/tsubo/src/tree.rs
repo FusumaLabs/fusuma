@@ -1667,8 +1667,8 @@ pub fn grid_cell_with_auto(
 
 /// Width and inline offset for a grid item with an explicit fixed or percentage
 /// width. An explicit width can overflow its grid area; auto margins only consume
-/// positive free space. Offsets are measured from inline-start. Negative alignment
-/// offsets are not represented yet, so overflowing items remain at inline-start.
+/// positive free space. Signed offsets from inline-start allow center and end
+/// alignment to place overflowing items before the track.
 #[must_use]
 pub fn grid_explicit_cell_with_auto(
     place: SelfAlign,
@@ -1676,11 +1676,11 @@ pub fn grid_explicit_cell_with_auto(
     area: u32,
     margins: u32,
     auto: (bool, bool),
-) -> (u32, u32) {
-    let free = area.saturating_sub(margins).saturating_sub(width);
+) -> (u32, i64) {
+    let free = i64::from(area) - i64::from(margins) - i64::from(width);
     let offset = match auto {
-        (true, true) => free / 2,
-        (true, false) => free,
+        (true, true) => free.max(0) / 2,
+        (true, false) => free.max(0),
         (false, true) => 0,
         (false, false) => match place {
             SelfAlign::Center => free / 2,
@@ -1771,9 +1771,10 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
             let (w, dx) = if sized {
                 grid_explicit_cell_with_auto(place, own, slot.w, m2w, auto)
             } else {
-                grid_cell_with_auto(place, false, own, slot.w, m2w, auto)
+                let (w, dx) = grid_cell_with_auto(place, false, own, slot.w, m2w, auto);
+                (w, i64::from(dx))
             };
-            (w, i64::from(slot.x.saturating_add(ml).saturating_add(dx)))
+            (w, i64::from(slot.x) + i64::from(ml) + dx)
         } else if st.justify == Justify::Start && !cur.flexible() {
             (size.w, i64::from(slot.x.saturating_add(start_margin)))
         } else {
@@ -2160,7 +2161,14 @@ mod grid_explicit_overflow_tests {
             for auto in [(false, false), (true, false), (false, true), (true, true)] {
                 assert_eq!(
                     grid_explicit_cell_with_auto(align, 120, 100, 10, auto),
-                    (120, 0)
+                    (
+                        120,
+                        match (auto, align) {
+                            ((false, false), SelfAlign::Center) => -15,
+                            ((false, false), SelfAlign::End) => -30,
+                            _ => 0,
+                        }
+                    )
                 );
             }
         }

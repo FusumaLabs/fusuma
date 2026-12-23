@@ -1247,7 +1247,7 @@ impl<const N: usize> Tree<N> {
             let (m2w, m2h) = (ml.saturating_add(mr), mt.saturating_add(mb));
             let (bw, x) = if grid.count() > 0 {
                 let (bw, dx) = Self::in_cell(&style, &st, s.w, (w, m2w), self.rtl);
-                (bw, i64::from(x) + i64::from(m) + i64::from(dx))
+                (bw, i64::from(x) + i64::from(m) + dx)
             } else if st.justify_of() == tsubo::Justify::Start && !cur.flexible() {
                 (s.w, i64::from(x) + i64::from(m))
             } else {
@@ -1348,7 +1348,7 @@ impl<const N: usize> Tree<N> {
         own: u32,
         (area, margins): (u32, u32),
         rtl: bool,
-    ) -> (u32, u32) {
+    ) -> (u32, i64) {
         let (explicit, sized, own) = match child.width {
             Length::Fixed(_) => (true, true, own),
             p @ (Length::Percent(_) | Length::PercentBasisPoints(_)) => {
@@ -1362,7 +1362,8 @@ impl<const N: usize> Tree<N> {
         if explicit {
             tsubo::tree::grid_explicit_cell_with_auto(place, own, area, margins, auto)
         } else {
-            tsubo::tree::grid_cell_with_auto(place, sized, own, area, margins, auto)
+            let (w, dx) = tsubo::tree::grid_cell_with_auto(place, sized, own, area, margins, auto);
+            (w, i64::from(dx))
         }
     }
 
@@ -4026,7 +4027,7 @@ mod tests {
     }
 
     #[test]
-    fn a_child_with_a_width_of_its_own_keeps_it_in_its_cell_and_one_without_fills_it() {
+    fn an_explicit_grid_width_can_overflow_and_auto_width_fills_the_cell() {
         let mut t = Tree::<16>::new();
         let root = t.column(None, Style::new()).unwrap();
         let g = t
@@ -4050,7 +4051,7 @@ mod tests {
         assert_eq!((rect(&t, own).x, rect(&t, own).w), (0, 20));
         assert_eq!(rect(&t, percent).w, 25);
         assert_eq!((rect(&t, fills).x, rect(&t, fills).w), (0, 50));
-        assert_eq!((rect(&t, wide).x, rect(&t, wide).w), (50, 50));
+        assert_eq!((rect(&t, wide).x, rect(&t, wide).w), (50, 90));
     }
 
     #[cfg(feature = "box-model")]

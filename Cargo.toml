@@ -92,6 +92,7 @@ vello_common = { version = "0.4", default-features = false }
 vello_cpu = { version = "0.4", default-features = false, features = ["u8_pipeline"] }
 
 [workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 unsafe_code = "forbid"
 missing_debug_implementations = "warn"
 missing_docs = "warn"
